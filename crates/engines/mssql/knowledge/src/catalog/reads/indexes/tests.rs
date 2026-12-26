@@ -34,7 +34,7 @@ async fn shared_index_projection_keeps_column_names_order_exact_counts_and_redac
     let raw = decode(&row(), &layout(true)).unwrap();
     let MssqlIndexUsage::Observed(usage) = &raw.snapshot.usage else { panic!("usage") };
     assert_eq!(usage.user_seeks, Some(Counter::new(9_007_199_254_740_993)));
-    assert_eq!(usage.reset, culprit_model::ResetMarker::Unknown);
+    assert_eq!(usage.reset, culprit_model::ResetMarker::At("2026-11-10T05:00:10Z".into()));
     assert!(!serde_json::to_string(&raw.snapshot).unwrap().contains("private-owner"));
     assert!(raw.snapshot.key().is_ok());
     let app = raw.project().unwrap().row;
@@ -51,6 +51,7 @@ fn absent_native_row_unsupported_usage_and_a_measured_zero_remain_distinct() {
     let absent = decode(&cold(), &layout(true)).unwrap();
     let MssqlIndexUsage::Observed(usage) = &absent.snapshot.usage else { panic!("observation") };
     assert!(!usage.row_present && usage.user_seeks.is_none());
+    assert_eq!(usage.reset, culprit_model::ResetMarker::Unknown, "an index without a row dates nothing");
     assert_eq!(absent.project().unwrap().row.reads, Some(0.0));
     let not_requested = decode(&cold(), &layout(false)).unwrap();
     assert_eq!(not_requested.snapshot.usage, MssqlIndexUsage::NotCollected);

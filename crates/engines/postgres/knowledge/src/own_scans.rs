@@ -13,7 +13,10 @@ use crate::{
     reads::native::replication::project,
     replication::{self, concerns_database},
     retention::{self, RetentionCoverage, RetentionSnapshot, cleanup::RetentionRow},
-    scan::pressure::{ScanPressure, project_cleanup, push_checkpoint_signals},
+    scan::{
+        PostgresAcquisition,
+        pressure::{ScanPressure, project_cleanup, push_checkpoint_signals},
+    },
     scan_sources::{CHECKPOINTS, FILE_LATENCY, MULTIXACTS, SESSIONS},
 };
 use culprit_check_kit::{SharedCheck, storage::storage_rows};
@@ -32,8 +35,9 @@ use culprit_protocol::{
     DatasetFields::*,
     captured_snapshot::OperationalSource,
     saved_scan::{
-        CaptureSubject, CopyFact, CountedDeadlocks, OnlyLive, OwnParts, RowUse, RowsBySource, SavedCapture, SavedRow,
-        SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse, rows_by_source,
+        CaptureSubject, CopyFact, CountedDeadlocks, OnlyLive, OwnParts, RowUse, RowsBySource, SavedCapture,
+        SavedIndexReads, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse,
+        rows_by_source,
     },
 };
 use std::convert::Infallible;
@@ -154,6 +158,10 @@ where
 
     fn only_live(capability: Capability) -> Option<OnlyLive> {
         (capability == Capability::QueryPlans).then_some(OnlyLive::NoSavedPlans)
+    }
+
+    fn index_reads() -> Option<SavedIndexReads> {
+        Some(SavedIndexReads { scope: PostgresAcquisition::INDEX_USAGE_SCOPE, new_index_has_new_id: true })
     }
 
     fn rows(source: SavedSource<PostgresDataset>, subject: CaptureSubject) -> RowsBySource {

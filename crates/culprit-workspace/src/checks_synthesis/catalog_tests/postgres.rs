@@ -94,6 +94,7 @@ pub(super) fn index(
         ("indisready".into(), "true".into()),
         ("native_valid".into(), "true".into()),
         ("native_live".into(), "true".into()),
+        ("table_has_children".into(), "false".into()),
         ("native_keys".into(), keys.into()),
         ("native_key_count".into(), "1".into()),
         ("native_opclasses".into(), opc_oids.into()),

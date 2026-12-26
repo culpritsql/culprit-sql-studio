@@ -148,6 +148,7 @@ impl TableEngines {
                 last_read: None,
                 definition: None,
                 created_at_latest: None,
+                unread_days: None,
                 partition_of: None,
                 opclasses: None,
                 counters_since: None,

@@ -183,6 +183,7 @@ fn value_of(work: &RecordedWork, measure: LedgerMeasure) -> Option<LedgerValue> 
         LedgerMeasure::LongestRun => work.longest_normal_ms.map(|value| LedgerValue::Highest { value }),
         LedgerMeasure::ActiveEstimate
         | LedgerMeasure::ActiveSamples
+        | LedgerMeasure::UnreadMinutes
         | LedgerMeasure::WaitingAtOnce
         | LedgerMeasure::Used
         | LedgerMeasure::SecondsRead

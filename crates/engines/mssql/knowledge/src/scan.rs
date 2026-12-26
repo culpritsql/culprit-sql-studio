@@ -32,8 +32,10 @@ use culprit_model::catalog::IndexUsageScope;
 
 impl MssqlScanOriginals {
     /// The sys.dm_db_index_usage_stats counters describe the connected member only.
+    pub const INDEX_USAGE_SCOPE: IndexUsageScope = IndexUsageScope::ConnectedMember;
+
     pub fn index_usage_scope(&self) -> IndexUsageScope {
-        IndexUsageScope::ConnectedMember
+        Self::INDEX_USAGE_SCOPE
     }
 }
 

@@ -58,6 +58,10 @@ pub struct MssqlIndexPresentation {
     pub filter: Option<String>,
     pub filter_facts: Option<IndexFilterFacts>,
     pub last_read: Option<String>,
+    /// The latest that its usage counters may have started and that it may have been created. `None` for a scan, which
+    /// finds out more than one row can say.
+    pub counters_since: Option<String>,
+    pub created_at_latest: Option<String>,
 }
 fn display(value: Option<Counter>) -> Option<f64> {
     value.map(|value| value.get() as f64)
@@ -185,10 +189,11 @@ impl MssqlIndexSnapshot {
                 lookups,
                 last_read: presentation.last_read,
                 definition: None,
-                created_at_latest: None,
+                created_at_latest: presentation.created_at_latest,
+                unread_days: None,
                 partition_of: None,
                 opclasses: None,
-                counters_since: None,
+                counters_since: presentation.counters_since,
             },
             native: (!mssql.is_empty()).then_some(mssql),
         })

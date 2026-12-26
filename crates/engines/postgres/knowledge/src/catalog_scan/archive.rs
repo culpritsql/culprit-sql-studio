@@ -1,11 +1,15 @@
 //! PostgreSQL catalog interpretation after selection and original receipt validation.
 use super::{project_archived_index, project_sequence, project_table};
-use crate::family::retained_catalog::Relations;
+use crate::{
+    family::retained_catalog::{Relations, recorded_flag},
+    timescale::managed_schema,
+};
 use culprit_model::{
-    catalog::{NativeCatalogCounters, StatisticsInfo},
+    catalog::{IndexStat, NativeCatalogCounters, StatisticsInfo},
     native_counters::{NativeCounterSet, counter_number},
 };
 use culprit_protocol::{ProjectedCatalog as Projection, ProjectedCatalogRow as Row};
+use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub struct Archive {
@@ -69,17 +73,34 @@ impl Archive {
             if def.object_type != "pg_index" {
                 return None;
             }
-            project_archived_index(&def.properties, def.identity.qualifiers.get("table_oid")?, filter, names, |key| {
-                counter_number(&native.counters, key)
-            })
+            let table = def.identity.qualifiers.get("table_oid")?;
+            let counter = |key: &str| counter_number(&native.counters, key);
+            let mut index = project_archived_index(&def.properties, table, filter, names, counter)?;
+            if counts_all_reads(&index, &def.properties) {
+                let scans = native.counters.counters.iter().find(|counter| counter.key == "idx_scan");
+                index.counters_since = scans.and_then(|scans| scans.reset.at()).map(str::to_owned);
+            } else {
+                (index.reads, index.scans) = (None, None);
+            }
+            Some(index)
         })
     }
+}
+
+/// TimescaleDB keeps the rows of a table in chunks that inherit from it. So nobody reads the table's own index, and the one
+/// of a chunk only for as long as somebody asks for its days.
+fn counts_all_reads(index: &IndexStat, properties: &BTreeMap<String, String>) -> bool {
+    recorded_flag(properties, "table_has_children") == Some(false) && !managed_schema(&index.schema)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{Archive, NativeCatalogCounters, NativeCounterSet, Row, tables};
-    use culprit_model::{MeasurementScope, NativeIdentity, catalog::NativeCatalogDefinition};
+    use culprit_model::{
+        MeasurementScope, NativeIdentity, ResetMarker,
+        catalog::NativeCatalogDefinition,
+        native_counters::{CounterUnit, NativeCounterSample},
+    };
 
     fn sample() -> NativeCounterSet {
         NativeCounterSet {
@@ -155,6 +176,27 @@ mod tests {
             row.catalog.properties.insert(field.into(), "invalid".into());
             let invalid = archive.indexes([Some(&row)]);
             assert!(!invalid.complete && invalid.rows.is_empty(), "{field}");
+        }
+    }
+
+    #[test]
+    fn the_reads_of_a_table_that_is_kept_in_children_are_unknown_and_the_others_say_since_when_they_count() {
+        let read = |schema: &str, has_children: Option<&str>| {
+            let mut index = recorded_index();
+            index.catalog.properties.insert("schema_name".into(), schema.into());
+            index.catalog.properties.extend(has_children.map(|has| ("table_has_children".into(), has.into())));
+            let (scope, view) = (MeasurementScope::Database, "pg_stat_user_indexes");
+            let mut scans = NativeCounterSample::gauge("idx_scan", 0, CounterUnit::Count, scope, view, "idx_scan");
+            scans.reset = ResetMarker::At("2026-05-01T00:00:00Z".into());
+            index.counters.counters.push(scans);
+            let mut projected = Archive::default().indexes([Some(&index)]);
+            let Some((_, Row::Index(index))) = projected.rows.pop() else { panic!("an index") };
+            (index.reads, index.scans, index.counters_since)
+        };
+        let known = (Some(0.0), Some(0.0), Some("2026-05-01T00:00:00Z".into()));
+        assert_eq!(read("sales", Some("f")), known);
+        for (schema, has_children) in [("sales", Some("t")), ("sales", None), ("_timescaledb_internal", Some("f"))] {
+            assert_eq!(read(schema, has_children), (None, None, None), "{schema} {has_children:?}");
         }
     }
 

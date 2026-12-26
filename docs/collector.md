@@ -3496,6 +3496,13 @@ Each check is published with the capture that brings its evidence. The tables, i
 it explain what the checks find. A check that is only about them, such as `unused-index` or `config`, waits for the
 capture that has them. So an activity poll doesn't publish the same constraint again every minute.
 
+An index counts as unused after seven days without a read. A server forgets its counters when it restarts, so the
+collector adds the days up. With each capture of the indexes it saves for how long nobody has read them. The time between
+two captures counts only if the counters ran all the time, and only for an index that has the same ID and the same
+definition in both. What happens around a restart isn't known, so that time is left out and the days before it stay. This
+is kept for the 100 largest unread indexes of a database and needs less than 50 KB. SQL Server and PostgreSQL say how
+often an index is read. The captures of MySQL and YugabyteDB don't have that yet, and their analyses say so.
+
 A published finding has a `CaseId` beside its `FindingId`. The finding ID can hold the ID that a source gave a query, and
 that changes when the source forgets the query and records it again. The case ID is made of the database, the subject and
 the trouble, and a query counts there as its statement. So it stays the same in every hour, severity, language and

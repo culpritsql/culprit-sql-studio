@@ -33,8 +33,8 @@ use culprit_protocol::{
     DatasetFields::*,
     captured_snapshot::OperationalSource,
     saved_scan::{
-        CaptureSubject, CopyFact, OnlyLive, RowUse, RowsBySource, SavedCapture, SavedRow, SavedScans, SavedSource,
-        ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse, rows_by_source,
+        CaptureSubject, CopyFact, OnlyLive, RowUse, RowsBySource, SavedCapture, SavedIndexReads, SavedRow, SavedScans,
+        SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse, rows_by_source,
     },
 };
 use std::{collections::HashMap, convert::Infallible};
@@ -96,7 +96,15 @@ where
     }
 
     fn only_live(capability: Capability) -> Option<OnlyLive> {
-        (capability == Capability::QueryPlans).then_some(OnlyLive::NoSavedPlans)
+        match capability {
+            Capability::QueryPlans => Some(OnlyLive::NoSavedPlans),
+            Capability::IndexUsage => Some(OnlyLive::NoSavedIndexReads),
+            _ => None,
+        }
+    }
+
+    fn index_reads() -> Option<SavedIndexReads> {
+        None
     }
 
     fn rows(source: SavedSource<MysqlCaptureDataset>, _: CaptureSubject) -> RowsBySource {

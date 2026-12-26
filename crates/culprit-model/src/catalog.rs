@@ -224,6 +224,12 @@ pub struct IndexStat {
     /// Its usage counters cover the time since at least.
     /// `None`: as old as the counters, as far as anyone knows.
     pub created_at_latest: Option<String>,
+    /// For how many days its reads were counted and there were none, added up over the restarts of the counters by
+    /// somebody who saw them again and again. The time that nobody counted isn't in it. `None` for a scan, whose counters
+    /// answer alone, and for an index that is read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unread_days: Option<f64>,
     /// The partitioned index this one is a partition of (`schema.index`, PostgreSQL): every partition of a table gets its
     /// own copy of the parent's index. Judge it (unused, duplicate) at the parent. `None` for an index of its own.
     pub partition_of: Option<String>,

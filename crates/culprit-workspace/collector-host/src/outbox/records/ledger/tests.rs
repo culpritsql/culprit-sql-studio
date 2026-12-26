@@ -262,12 +262,31 @@ fn the_counted_size_is_that_of_everything_that_is_saved() {
     assert_eq!(change(&|tx| forget_before(tx, "database-1", UtcDay(9))), Less);
 }
 
-/// For a hundred unused indexes and the days on which nobody read them.
-const FOR_INDEXES: u64 = 64 * 1024;
+/// The page of a day with a hundred indexes that nobody has read for years.
+fn unread_indexes(day: i64) -> HourPage {
+    let index = |number: usize| {
+        let digest = Digest::sha256(&number.to_le_bytes());
+        let part = format!("IX_CustomerOrderHistoryLine_CustomerId_CreatedAt_{number:04} {:.12}", digest.as_str());
+        CauseSubject::Object {
+            schema: "dbo".into(),
+            name: format!("CustomerOrderHistoryLine_{number:04}"),
+            part: Some(part),
+        }
+    };
+    let minutes = ((5 * 365 + day) * 24 * 60) as f64;
+    let unread = |subject| (LedgerKey { subject, by: None, measure: LedgerMeasure::UnreadMinutes }, minutes);
+    let subjects = std::iter::once(CauseSubject::Database).chain((0..100).map(index));
+    HourPage {
+        source: "mssql:catalog:indexes".into(),
+        covered: Covered::part(0, 1).unwrap(),
+        ..page("database-1", day * 24, subjects.map(unread).collect())
+    }
+}
 
 /// Eleven days of hours and 24 more days, each with 32 statements that did every kind of work and also failed, and
 /// another statement in the list every hour. Others were left out in each hour, and parts of it left out the listed ones
-/// too. A day of them also has 120 plans in each hour, and all others have as many as may stay.
+/// too. A day of them also has 120 plans in each hour, and all others have as many as may stay. The database has a hundred
+/// unused indexes besides.
 #[test]
 fn a_full_ledger_of_one_database_fits_its_room() {
     let root = tempfile::tempdir().unwrap();
@@ -304,13 +323,17 @@ fn a_full_ledger_of_one_database_fits_its_room() {
     journal
         .with_tx(|tx| {
             (24 * 24..35 * 24).try_for_each(|hour| save_hour(tx, &full(hour)))?;
-            (0..24).try_for_each(|day| close_day(tx, &day_of(&full(day * 24))))
+            (0..24).try_for_each(|day| close_day(tx, &day_of(&full(day * 24))))?;
+            (24..35).try_for_each(|day| save_hour(tx, &unread_indexes(day)))?;
+            (0..24).try_for_each(|day| close_day(tx, &day_of(&unread_indexes(day))))
         })
         .unwrap();
     let used = journal.with_conn(|conn| scope_bytes(conn, "database-1")).unwrap();
-    assert!(used + FOR_INDEXES < room(1, &OutboxLimits::default()), "{used} bytes");
+    assert!(used < room(1, &OutboxLimits::default()), "{used} bytes");
     let charged = journal.with_conn(charged_bytes).unwrap();
     assert_eq!(charged, used);
-    let read = hours_of(&journal, "database-1");
+    let (read, of_indexes): (Vec<_>, Vec<_>) =
+        hours_of(&journal, "database-1").into_iter().partition(|page| page.source == "history");
     assert_eq!((read.len(), &read[263]), (264, &full(35 * 24 - 1)));
+    assert_eq!((of_indexes.len(), &of_indexes[10]), (11, &unread_indexes(34)));
 }

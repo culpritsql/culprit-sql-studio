@@ -57,6 +57,7 @@
   "collection.invalid_subject": "The requested collection subject has an invalid native identity.",
   "collection.manifest_failed": "The collection manifest could not be written.",
   "collection.only_live.application_log": "This check reads a log of the application that you open beside a scan. No capture of the collector has one.",
+  "collection.only_live.no_saved_index_reads": "This check needs to know how often each index is read. The captures of this engine don't say it, so only a scan can run it.",
   "collection.only_live.no_saved_plans": "This check reads execution plans. The captures of this engine have none, so only a scan can run it.",
   "collection.random_failed": "An observation identifier could not be created.",
   "collection.signal_failed": "The collection cancellation handler could not be installed.",

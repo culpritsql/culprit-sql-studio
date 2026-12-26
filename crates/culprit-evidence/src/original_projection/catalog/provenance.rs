@@ -61,6 +61,12 @@ impl CatalogProvenance {
         self.objects.entry(object).or_default().extend(positions.into_iter().map(|position| (input, position)));
     }
 
+    /// The positions of the rows in this input that say something about the object.
+    pub fn rows_of(&self, input: u16, object: &CatalogObjectRef) -> impl Iterator<Item = usize> {
+        let rows = self.objects.get(object).into_iter().flatten();
+        rows.filter(move |(of, _)| *of == input).map(|&(_, position)| position)
+    }
+
     /// Each row with the number of rows that its object has before it. So one row of every object comes before the
     /// second row of any of them, and an object with many rows doesn't take the links of the others.
     fn positions(&self, objects: &[CatalogObjectRef]) -> Result<BTreeMap<(u16, u32, usize), usize>> {

@@ -16,7 +16,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
         SharedCheck::UnusedIndex,
         Category::Indexes,
         culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
-        &[Requirement::IndexCatalog, Requirement::IndexHistory],
+        &[Requirement::IndexCatalog, Requirement::UnreadIndexes],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.unused_index.info.title"),
             description: culprit_model::t!("check.unused_index.info.description"),
@@ -48,6 +48,8 @@ pub struct UnreadIndexes<'s> {
     /// The youngest index, where it may be younger than the counters: its age in days, and the latest it may have been
     /// created. It has gone unread only since then.
     youngest: Option<(f64, &'s str)>,
+    /// The days that a collector counted for all of them, over the restarts of the counters.
+    added_up: Option<f64>,
     /// The days they have surely gone unread.
     days: Option<f64>,
     /// Those that lead with a foreign key's columns, with the key.
@@ -102,14 +104,15 @@ pub(super) fn word_unread(u: &UnreadIndexes<'_>, profile: &culprit_model::Profil
     let table_name = format!("{schema}.{table}");
     let mut words = Words::default();
     let n = u.indexes.len();
-    let since = u.usage.say(&match u.youngest {
-        Some((age, created)) => t!(
+    let since = u.usage.say(&match (u.added_up, &u.youngest) {
+        (Some(days), _) => t!("check.unused_index.since_counted", days = format::digits(days.floor().to_string())),
+        (None, Some((age, created))) => t!(
             "check.unused_index.since_created",
             days = culprit_model::format::digits(age.round().to_string()),
             date = format::friendly_date(created, u.taken_at),
             n = n
         ),
-        None => u.period.say(),
+        (None, None) => u.period.say(),
     });
     let everywhere = u.usage.counts_every_reader();
     words.title = match u.indexes.as_slice() {
@@ -179,6 +182,9 @@ pub(super) fn word_unread(u: &UnreadIndexes<'_>, profile: &culprit_model::Profil
     });
     words.verify = vec![t!("check.unused_index.verify.unread")];
     words.caveats.push(t!("check.unused_index.caveat.restarts"));
+    if u.added_up.is_some() {
+        words.caveats.push(t!("check.unused_index.caveat.added_up"));
+    }
     if !u.foreign_keys.is_empty() {
         let backers: Vec<String> = u
             .foreign_keys
@@ -233,11 +239,14 @@ pub(super) fn cases<'a>(
             let row = base.table(schema, table);
             let indexes: Vec<_> = group.iter().map(|i| &fields.indexes[*i]).collect();
             let size: f64 = indexes.iter().filter_map(|row| row.size_bytes).sum();
+            let added_up = indexes.iter().filter_map(|row| row.unread_days).reduce(f64::min);
             let writes = indexes
                 .iter()
                 .filter_map(|row| row.writes)
                 .reduce(f64::max)
-                .or_else(|| row.and_then(culprit_check_kit::index_findings::table_row_writes));
+                .or_else(|| row.and_then(culprit_check_kit::index_findings::table_row_writes))
+                // These were only counted since the last restart.
+                .filter(|_| added_up.is_none());
             let index_counted = profile.counts_per_index_writes() && indexes.iter().any(|row| row.writes.is_some());
             let youngest = group
                 .iter()
@@ -249,7 +258,7 @@ pub(super) fn cases<'a>(
                 })
                 .filter(|(age, _)| catalog.usage.watched_days.is_none_or(|days| *age < days))
                 .min_by(|a, b| a.0.total_cmp(&b.0));
-            let days = youngest.map(|(age, _)| age).or(catalog.usage.watched_days);
+            let days = added_up.or(youngest.map(|(age, _)| age)).or(catalog.usage.watched_days);
             let writes_a_day = writes.zip(reading.days).map(|(count, rate_days)| count / rate_days);
             let everywhere = catalog.usage.counts_every_reader();
             let costly = size >= 1024.0 * 1024.0 * 1024.0 || writes_a_day.is_some_and(|count| count >= UPKEEP_A_DAY);
@@ -272,6 +281,7 @@ pub(super) fn cases<'a>(
                 writes,
                 index_counted,
                 youngest,
+                added_up,
                 days,
                 foreign_keys,
                 keys_missing,

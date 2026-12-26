@@ -21,8 +21,8 @@ use culprit_protocol::{
     DatasetFields::*,
     own_rows::RowSource,
     saved_scan::{
-        CaptureSubject, OnlyLive, RowUse, RowsBySource, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer,
-        ScanParts, ScanRead, ScanSources, ScanUse, rows_by_source,
+        CaptureSubject, OnlyLive, RowUse, RowsBySource, SavedCapture, SavedIndexReads, SavedRow, SavedScans,
+        SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse, rows_by_source,
     },
 };
 use culprit_yugabyte_portable::reports::{NodeResources, TerminationReason};
@@ -71,7 +71,11 @@ where
         }
     }
 
-    fn only_live(_: Capability) -> Option<OnlyLive> {
+    fn only_live(capability: Capability) -> Option<OnlyLive> {
+        (capability == Capability::IndexUsage).then_some(OnlyLive::NoSavedIndexReads)
+    }
+
+    fn index_reads() -> Option<SavedIndexReads> {
         None
     }
 

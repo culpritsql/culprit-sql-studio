@@ -151,6 +151,11 @@ pub fn justified_by_reads(index: &IndexStat) -> bool {
         || index.partition_of.is_some())
 }
 
+/// Whether an index that only reads justify had none since its counters started. A small one costs too little to matter.
+pub fn unread_so_far(index: &IndexStat) -> bool {
+    justified_by_reads(index) && index.reads == Some(0.0) && index.size_bytes.unwrap_or(0.0) >= 64.0 * 1024.0
+}
+
 /// The most days the index can have been there, as far as the scans can tell.
 pub fn age_days(index: &IndexStat, taken_at: &str) -> Option<f64> {
     let created = epoch_seconds(index.created_at_latest.as_deref()?)?;

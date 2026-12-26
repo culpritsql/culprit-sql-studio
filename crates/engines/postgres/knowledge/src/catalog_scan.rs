@@ -199,6 +199,7 @@ pub fn index_query(version_num: u32, timescale: bool, deparse: bool, limit: Opti
                 x.indkey::text AS native_keys, x.indnkeyatts::text AS native_key_count,
                 x.indclass::text AS native_opclasses, x.indcollation::text AS native_collations,
                 x.indoption::text AS native_options, x.indisvalid AS native_valid, x.indislive AS native_live,
+                t.relhassubclass AS table_has_children,
                 (x.indpred IS NOT NULL) AS has_predicate,
                 md5(x.indpred::text) AS predicate_md5, md5(x.indexprs::text) AS expressions_md5
          FROM pg_index x
@@ -353,6 +354,8 @@ pub struct IndexEvidence {
     pub predicate: Option<String>,
     pub has_predicate: bool,
     pub scans: Option<u64>,
+    /// The latest that its scans can be counted since.
+    pub counted_since: Option<String>,
     pub estimated_bytes: Option<u64>,
     pub index_name: String,
 }
@@ -376,6 +379,7 @@ pub fn decode_index(row: &impl NativeRow, database_oid: Option<&str>) -> Result<
         "indisready",
         "native_valid",
         "native_live",
+        "table_has_children",
         "native_keys",
         "native_key_count",
         "native_opclasses",
@@ -405,6 +409,7 @@ pub fn decode_index(row: &impl NativeRow, database_oid: Option<&str>) -> Result<
         predicate: optional("filter"),
         has_predicate,
         scans: optional_count("idx_scan")?,
+        counted_since: optional("counted_since"),
         estimated_bytes: optional_count("estimated_bytes")?,
         index_name: text(row, "index_name")?.to_owned(),
     })
@@ -447,6 +452,7 @@ pub fn project_index(row: &impl NativeRow) -> IndexStat {
         last_read: optional("last_read"),
         definition: optional("definition"),
         created_at_latest: None,
+        unread_days: None,
         partition_of: optional("partition_of"),
         opclasses: opclasses(optional("key_opclasses").as_deref()),
         counters_since: number("idx_scan").and(optional("counted_since")),
@@ -567,6 +573,7 @@ pub fn project_archived_index(
         last_read: None,
         definition: None,
         created_at_latest: None,
+        unread_days: None,
         partition_of: properties.get("partition_of").cloned(),
         opclasses,
         counters_since: None,

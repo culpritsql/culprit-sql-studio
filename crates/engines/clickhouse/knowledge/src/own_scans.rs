@@ -4,7 +4,8 @@ use culprit_model::{Capability, Source as DeclaredSource, derived_diagnosis::Evi
 use culprit_protocol::{
     DatasetFields::*,
     saved_scan::{
-        CaptureSubject, OnlyLive, RowUse, RowsBySource, SavedScans, SavedSource, ScanAnswer, ScanUse, rows_by_source,
+        CaptureSubject, OnlyLive, RowUse, RowsBySource, SavedIndexReads, SavedScans, SavedSource, ScanAnswer, ScanUse,
+        rows_by_source,
     },
 };
 use std::convert::Infallible;
@@ -90,6 +91,10 @@ impl<Source: 'static, Row: 'static> SavedScans<Source, Row> for ClickhouseFact {
     }
 
     fn only_live(_: Capability) -> Option<OnlyLive> {
+        None
+    }
+
+    fn index_reads() -> Option<SavedIndexReads> {
         None
     }
 

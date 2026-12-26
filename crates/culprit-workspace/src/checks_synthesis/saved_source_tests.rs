@@ -219,13 +219,8 @@ fn every_source_of_a_capture_that_the_checks_read_reaches_one_or_says_why_not() 
 fn what_a_check_needs_comes_with_a_capture_of_its_engine_or_says_why_not() {
     // No capture brings these, and none of them says why. No line can be added: a check comes with its capture, or with
     // the reason why only a live scan can run it.
-    const WITHOUT_A_REASON: &[(&str, Capability, &[&str])] = &[
-        ("mssql", Capability::IndexUsage, &["overlapping-index", "unused-index"]),
-        ("mysql", Capability::IndexUsage, &["overlapping-index", "unused-index"]),
-        ("postgres", Capability::IndexUsage, &["overlapping-index", "unused-index"]),
-        ("yugabyte", Capability::IndexUsage, &["overlapping-index", "unused-index"]),
-        ("yugabyte", Capability::QueryPlans, &["filtered-scan", "plan-insights", "plan-warnings"]),
-    ];
+    const WITHOUT_A_REASON: &[(&str, Capability, &[&str])] =
+        &[("yugabyte", Capability::QueryPlans, &["filtered-scan", "plan-insights", "plan-warnings"])];
 
     let roster = culprit_portable_roster::builtin_roster();
     let pipeline = Pipeline::builtin();

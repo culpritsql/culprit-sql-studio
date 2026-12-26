@@ -1,0 +1,159 @@
+//! A week without reads adds up from the captures of the indexes, because a server forgets its counters when it restarts.
+use super::super::operational_tests::after;
+use super::*;
+use culprit_core::{
+    DerivedDiagnosis, Observation, ObservationBody,
+    facts::{EngineFact, MssqlFact},
+};
+use culprit_model::{
+    ResetMarker, check_evidence::CheckStatus, ledger::EarlierPages, native_counters::CounterNature, t,
+};
+use culprit_mssql_portable::reports::catalog::{MssqlIndexUsage, MssqlIndexUsageCounters};
+use culprit_protocol::AnalyzedHour;
+use std::ops::RangeInclusive;
+
+const UNUSED: &str = "unused-index";
+
+/// What the capture of the last of these January days says. Each is judged after the ones before it. `captures` gets a
+/// day and returns its indexes, with the catalogs that they are judged beside.
+async fn judged<const N: usize>(
+    days: RangeInclusive<u32>,
+    captures: impl AsyncFn(u32) -> [EvidenceCapture; N],
+) -> DerivedDiagnosis {
+    let (policy, display) = (policy(), display());
+    let mut kept = EarlierPages::default();
+    let mut last = None;
+    for day in days {
+        let captures = captures(day).await;
+        let originals = captures.each_ref().map(|capture| capture.verified_original().unwrap());
+        let selected = originals.each_ref();
+        let replayed = policy.replay(&selected, "2020-02-01T00:00:00Z", &display, vec![], after(&kept));
+        let (output, hours) = replayed.map(|replayed| (replayed.diagnosis, replayed.hours)).unwrap();
+        let [AnalyzedHour { page, .. }] = <[AnalyzedHour; 1]>::try_from(hours).unwrap();
+        kept.hours.push(page);
+        last = Some(output);
+    }
+    let last = last.expect("at least one day");
+    last.validate().unwrap();
+    last
+}
+
+/// The summaries of the findings about unused indexes, and why the check couldn't judge.
+fn unused(diagnosis: &DerivedDiagnosis) -> (Vec<&str>, Option<String>) {
+    let found = diagnosis.findings.iter().filter(|row| row.finding.check == UNUSED);
+    let checks = &diagnosis.description.finding_evaluations.checks;
+    let state = checks.iter().find(|state| state.check == UNUSED).expect("the check says something");
+    let reason = state.reason.as_ref().map(|reason| {
+        assert_eq!(state.status, CheckStatus::InsufficientEvidence);
+        reason.text().to_owned()
+    });
+    (found.map(|row| row.finding.summary.as_str()).collect(), reason)
+}
+
+fn at(day: u32, clock: &str) -> String {
+    format!("2020-01-{day:02}T{clock}Z")
+}
+
+/// The only index of a SQL Server table, with its catalogs. The server restarts late on the 5th.
+async fn mssql_on(anchor: &NativeProjection<'_>, day: u32, seeks: u64) -> [EvidenceCapture; 4] {
+    let (now, earlier, sequence) = (at(day, "10:00:00"), at(day, "09:00:00"), u64::from(day) * 10);
+    let (header, mut rows) = index_rows(anchor, &now, false, false);
+    let TelemetryRecord::Operational(Observation {
+        body: ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlIndex(index))),
+        ..
+    }) = &mut rows[0]
+    else {
+        panic!("an index")
+    };
+    index.filter = None;
+    index.reserved_bytes = Some(Counter::new(4 * 1_048_576));
+    index.usage = MssqlIndexUsage::Observed(Box::new(MssqlIndexUsageCounters {
+        row_present: true,
+        user_seeks: Some(Counter::new(seeks)),
+        user_scans: Some(Counter::new(0)),
+        user_lookups: Some(Counter::new(0)),
+        user_updates: Some(Counter::new(9_000)),
+        last_user_seek_without_offset: None,
+        last_user_scan_without_offset: None,
+        last_user_lookup_without_offset: None,
+        last_user_update_without_offset: None,
+        reset: ResetMarker::At(if day <= 5 { at(2, "00:00:00") } else { at(5, "22:00:00") }),
+    }));
+    let name = culprit_model::coverage::sources::FOREIGN_KEYS;
+    let keys = source(anchor, SnapshotDataset::ForeignKeys, name, &earlier, 0, false);
+    [
+        capture(header, rows, sequence, &now, EvidenceFamily::OperationalSamples).await,
+        table(anchor, &earlier, sequence + 1, false).await,
+        columns(anchor, &earlier, sequence + 2).await,
+        capture(keys, vec![], sequence + 3, &earlier, EvidenceFamily::ObjectDefinitions).await,
+    ]
+}
+
+/// On the 5th, the counters cover three days and ten hours. After the restart, they add a day with each capture.
+#[tokio::test]
+async fn an_unread_index_of_a_server_that_restarts_is_reported_after_seven_counted_days() {
+    let query = query().await;
+    let anchor = query.verified_original().unwrap();
+    let until = async |day, seeks| judged(2..=day, async |day| mssql_on(&anchor, day, seeks).await).await;
+
+    let week = until(10, 0).await;
+    let (found, reason) = unused(&week);
+    let [summary] = found[..] else { panic!("{found:?}, {reason:?}") };
+    assert!(summary.contains("on this server in the 7 days that were counted"), "{summary}");
+    assert!(summary.contains("If you have replicas, check them too"), "{summary}");
+
+    assert_eq!(unused(&until(9, 0).await), (vec![], Some(t!("evidence.index_usage_week"))));
+    assert_eq!(unused(&until(10, 5).await), (vec![], None), "somebody reads it");
+}
+
+/// Two indexes of a PostgreSQL table with counters that are months old, and the catalogs. The first index has this
+/// object ID on this day.
+async fn postgres_on(day: u32, oid: &str, scans: u64) -> [EvidenceCapture; 4] {
+    let (now, earlier, sequence) = (at(day, "10:00:00"), at(day, "09:00:00"), u64::from(day) * 10);
+    let index = |oid, name, column, scans| {
+        let mut row = postgres::index(oid, name, column, "3126", Some(""), None);
+        let TelemetryRecord::Operational(Observation { body: ObservationBody::CatalogCounters(index), .. }) = &mut row
+        else {
+            panic!("an index")
+        };
+        let (scope, view) = (MeasurementScope::Database, "pg_stat_user_indexes");
+        let mut counted = NativeCounterSample::gauge("idx_scan", scans, CounterUnit::Count, scope, view, "idx_scan");
+        counted.nature = CounterNature::Cumulative;
+        counted.reset = ResetMarker::At("2019-06-01T00:00:00Z".into());
+        index.counters.counters.push(counted);
+        row
+    };
+    let saved = async |dataset, source: &str, rows: Vec<_>, nth, at: &str, family| {
+        let mut header = postgres::snapshot(dataset, source, rows.len() as u32);
+        set_native_clock(&mut header, at);
+        capture(header, rows, sequence + nth, at, family).await
+    };
+    let (samples, definitions) = (EvidenceFamily::OperationalSamples, EvidenceFamily::ObjectDefinitions);
+    let indexes = vec![index(oid, "users_email_idx", "1", scans), index("50009", "users_tenant_idx", "2", 7)];
+    let columns = vec![postgres::column("email", "1"), postgres::column("tenant", "2")];
+    let tables = vec![postgres::table()];
+    [
+        saved(SnapshotDataset::Indexes, "pg_stat_user_indexes", indexes, 0, &now, samples).await,
+        saved(SnapshotDataset::Tables, "pg_stat_user_tables", tables, 1, &earlier, samples).await,
+        saved(SnapshotDataset::Columns, postgres::COLUMNS.source(), columns, 2, &earlier, definitions).await,
+        saved(SnapshotDataset::ForeignKeys, "pg_constraint", vec![], 3, &earlier, definitions).await,
+    ]
+}
+
+/// PostgreSQL doesn't say when an index was created. So its days start with the first capture that has it.
+#[tokio::test]
+async fn an_unread_index_of_unknown_age_is_reported_a_week_after_its_first_capture() {
+    let week = judged(2..=9, async |day| postgres_on(day, "50001", 0).await).await;
+    let (found, reason) = unused(&week);
+    let [summary] = found[..] else { panic!("{found:?}, {reason:?}") };
+    assert!(summary.contains("users_email_idx on this server in the 7 days that were counted"), "{summary}");
+
+    let too_short = || Some(t!("evidence.index_usage_week"));
+    let short = judged(2..=8, async |day| postgres_on(day, "50001", 0).await).await;
+    assert_eq!(unused(&short), (vec![], too_short()));
+    let created_again =
+        judged(2..=9, async |day| postgres_on(day, if day < 8 { "50001" } else { "50002" }, 0).await).await;
+    assert_eq!(unused(&created_again), (vec![], too_short()), "another index with the same name");
+    let healthy = judged(2..=9, async |day| postgres_on(day, "50001", 3).await).await;
+    assert_eq!(unused(&healthy), (vec![], None));
+}

@@ -38,6 +38,7 @@ mod local_owner;
 mod postgres;
 mod saved_state;
 mod schema;
+mod unread_indexes;
 use fixture::*;
 
 #[tokio::test]

@@ -41,8 +41,8 @@ use culprit_protocol::{
     CollectionTarget, IntervalRecording, ObservedSample, ProjectedFindings, QueryIdGeneration, SourcePartition,
     saved_scan::{
         ActiveSamples, CaptureSubject, CopyFact, DatabaseWaits, EarlierCapture, MeasuredRow, NameShared, OnlyLive,
-        OwnParts, ReadLimits, RowsBySource, SampledUse, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer,
-        ScanCatalog, ScanParts, ScanRead, ScanSources, ScanUse,
+        OwnParts, ReadLimits, RowsBySource, SampledUse, SavedCapture, SavedIndexReads, SavedRow, SavedScans,
+        SavedSource, ScanAnswer, ScanCatalog, ScanParts, ScanRead, ScanSources, ScanUse,
     },
     synthesis_catalog::coverage::{canonical_sources, delivers as catalog_delivers},
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
@@ -133,6 +133,8 @@ pub trait SavedCaptures: RowRules {
     fn supplies(&self, source: SavedSource<NativeDataset>) -> &'static [Source];
     /// Why no capture brings this capability. `None` if one does.
     fn only_live(&self, capability: Capability) -> Option<OnlyLive>;
+    /// How to understand the reads in a capture of the indexes. `None` if it has none.
+    fn index_reads(&self) -> Option<SavedIndexReads>;
     /// Each source of a capture that the engine reads for a scan, and what the checks do with its rows.
     fn rows(&self, source: SavedSource<NativeDataset>, subject: CaptureSubject) -> RowsBySource;
     /// How a resource history is read. `None` if no check judges this one.
@@ -224,6 +226,10 @@ impl SavedCaptures for SharedCaptures {
         never_saved(capability)
     }
 
+    fn index_reads(&self) -> Option<SavedIndexReads> {
+        None
+    }
+
     fn rows(&self, _: SavedSource<NativeDataset>, _: CaptureSubject) -> RowsBySource {
         RowsBySource::new()
     }
@@ -285,6 +291,8 @@ pub fn supplied(
         SavedSource::Snapshot(dataset) => {
             kind = canonical_sources(&dataset);
             delivered.extend(catalog_delivers(&dataset, engine.tables_dataset_proves_statistics_coverage()));
+            let has_reads = dataset == SnapshotDataset::Indexes && captures.index_reads().is_some();
+            delivered.extend(has_reads.then_some(Capability::IndexUsage));
         }
         SavedSource::DeadlockHistory => names.push(sources::DEADLOCKS),
         SavedSource::ResourceHistory | SavedSource::Activity => {}
@@ -339,6 +347,10 @@ where
 
     fn only_live(&self, capability: Capability) -> Option<OnlyLive> {
         never_saved(capability).or_else(|| Own::only_live(capability))
+    }
+
+    fn index_reads(&self) -> Option<SavedIndexReads> {
+        Own::index_reads()
     }
 
     fn rows(&self, source: SavedSource<NativeDataset>, subject: CaptureSubject) -> RowsBySource {

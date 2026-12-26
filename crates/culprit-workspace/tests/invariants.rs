@@ -2372,6 +2372,7 @@ fn applying_recommended_index_or_drop_resolves_the_finding() {
                         last_read: None,
                         definition: None,
                         created_at_latest: None,
+                        unread_days: None,
                         partition_of: None,
                         opclasses: None,
                         counters_since: None,

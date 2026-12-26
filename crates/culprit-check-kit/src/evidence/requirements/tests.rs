@@ -1135,6 +1135,39 @@ fn indexes_that_may_all_be_new_leave_no_history_to_judge() {
     assert!(judged(&[]), "there is nothing to judge");
 }
 
+/// A collector adds up the days over the restarts of a server. An index that somebody read needs none.
+#[test]
+fn an_index_without_a_counted_week_leaves_only_its_own_table_open() {
+    let judged = |indexes: &[(&str, Option<f64>, Option<f64>)]| {
+        let scan = indexes.iter().fold(ScanFixture::healthy(), |scan, &(table, reads, days)| {
+            scan.index(table, "ix_day", &["day"], |index| {
+                (index.reads, index.unread_days, index.size_bytes) = (reads, days, Some(1.0e6));
+                index.created_at_latest = Some(ScanFixture::TAKEN_AT.into());
+            })
+        });
+        let scan = scan.admit();
+        let source = ScopedSource(scan.base().clone(), None);
+        assess_in(&[Requirement::UnreadIndexes], &source, EngineAccess::admitted(scan.engine()))
+    };
+    let (week, short, read) = (Some(7.0), Some(6.9), Some(5.0));
+    let nobody = Some(0.0);
+    let waits_for_a_week = |assessed: CheckEvidence| match assessed {
+        CheckEvidence::Insufficient(reason) => assert_eq!(reason.text(), t!("evidence.index_usage_week")),
+        other => panic!("{other:?}"),
+    };
+    assert!(matches!(judged(&[("orders", nobody, week), ("items", read, None)]), CheckEvidence::Available));
+    assert!(matches!(judged(&[("orders", read, None)]), CheckEvidence::Available), "nothing is unread");
+    waits_for_a_week(judged(&[("orders", nobody, short), ("items", read, None)]));
+    let CheckEvidence::AllBut { findings, reason } = judged(&[("orders", nobody, week), ("items", nobody, short)])
+    else {
+        panic!("one of them is known")
+    };
+    assert_eq!(reason.text(), t!("evidence.index_usage_week"));
+    assert_eq!(findings.iter().map(ToString::to_string).collect::<Vec<_>>(), ["unused-index:app.items"]);
+    // Without a collector, the counters and the age of the index decide as before.
+    assert!(matches!(judged(&[("orders", nobody, None)]), CheckEvidence::Insufficient(_)), "it may be new");
+}
+
 fn posture_answers(measure: PostureMeasure, posture: PostureSnapshot) -> bool {
     let scan = ScopedSource(assemble(fields()), Some(posture));
     let access = EngineAccess::admitted(profile::engine());
@@ -1328,6 +1361,7 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
         last_read: None,
         definition: None,
         created_at_latest: None,
+        unread_days: None,
         partition_of: None,
         opclasses: None,
         filter_facts: None,

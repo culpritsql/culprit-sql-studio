@@ -33,6 +33,7 @@ mod room;
 mod sampled;
 mod schedule;
 mod seen_run;
+mod unread;
 
 pub use compared::{ComparedHour, compare};
 pub(crate) use compared::{call_pattern_of, of_window};
@@ -54,6 +55,7 @@ pub use ranked::{ReadInterval, hour_of, is_history_of, next_page_of, page_of, sc
 pub use room::{PageSize, Saving, next_saving, subjects, thin};
 pub use sampled::{SeenSamples, see_samples};
 pub use seen_run::{began_in, scope_of_polls, with_run};
+pub use unread::{SavedIndex, count_unread};
 
 /// A day is closed when its hours are older than this many days. Today is one of them.
 pub const DAYS_WITH_HOURS: u16 = 11;

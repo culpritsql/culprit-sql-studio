@@ -3,6 +3,7 @@ use culprit_check_kit::evidence::absence_is_supported;
 pub use culprit_check_kit::index_definition::KeyLayout;
 use culprit_check_kit::index_definition::{IndexDefinitionMatch, RedactedFilterComparison, compare_index_definition};
 use culprit_check_kit::index_findings::links::{CatalogLinks, index_subject_key, invalid_subject_key};
+use culprit_check_kit::index_findings::unread_so_far;
 pub(super) use culprit_check_kit::index_findings::{age_days, justified_by_reads, too_new};
 use culprit_model::FindingId;
 use culprit_model::catalog::{ForeignKey, IndexStat, IndexUsageScope};
@@ -169,12 +170,12 @@ impl Usage {
     /// Nobody read it where the reads were counted. One week of observations and an old enough index are required
     /// for absence. A key, constraint or storage index remains necessary even with no reads.
     pub fn unread(self, index: &IndexStat, taken_at: &str) -> bool {
-        justified_by_reads(index)
-            && self.scope.is_some()
-            && self.covers_week()
-            && index.reads == Some(0.0)
-            && index.size_bytes.unwrap_or(0.0) >= 64.0 * 1024.0
-            && !too_new(index, taken_at)
+        self.scope.is_some()
+            && unread_so_far(index)
+            && match index.unread_days {
+                Some(days) => absence_is_supported(Some(days)),
+                None => self.covers_week() && !too_new(index, taken_at),
+            }
     }
 }
 

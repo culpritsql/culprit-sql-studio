@@ -100,6 +100,8 @@ impl MssqlIndexSnapshot {
             filter: expression_text(self.filter.as_ref()),
             filter_facts: None,
             last_read: None,
+            counters_since: None,
+            created_at_latest: None,
         })
     }
 }

@@ -124,6 +124,36 @@ fn writes_are_said_of_what_was_counted() {
     assert!(metric(&PROFILE, Some(5.0)).contains(&of_table));
 }
 
+/// The time between the last capture and a restart isn't in the days, and the writes started over with the counters.
+#[test]
+fn days_that_a_collector_added_up_are_said_with_what_they_leave_out() {
+    let counted = |days: Option<f64>| {
+        let scan = one(&WRITES_INDEXES, |index| (index.unread_days, index.writes) = (days, Some(5_000_000.0)));
+        let scan = unread(scan, "ix_b", |index| index.unread_days = days.map(|days| days + 3.0)).admit();
+        let mut found = findings_prepared(&scan, |fixture| {
+            let catalog = catalog_counted_on(fixture, IndexUsageScope::ConnectedMember, 30.0);
+            run(fixture, &CatalogCheck::bind(catalog, CatalogRule::Unused))
+        });
+        assert_eq!(found.len(), 1);
+        found.remove(0)
+    };
+    let added_up = counted(Some(8.9));
+    let summary = &added_up.summary;
+    assert!(summary.contains(" on this server in the 8 days that were counted"), "{summary}");
+    assert!(summary.ends_with(" If you have replicas, check them too before you drop them."), "{summary}");
+    assert_eq!(added_up.severity, Severity::Low);
+    let metric = |key: &str| added_up.metrics.iter().find(|metric| metric.key == key).map(|metric| metric.value);
+    assert_eq!(metric("common.metric.counting_for"), Some(8.9), "the index with the fewest days decides");
+    let caveat = t!("check.unused_index.caveat.added_up");
+    assert!(added_up.caveats.contains(&caveat) && added_up.caveats.contains(&t!("check.unused_index.caveat.restarts")));
+
+    let of_a_scan = counted(None);
+    assert!(!of_a_scan.caveats.contains(&caveat));
+    let of_writes = t!("check.unused_index.metric.table_writes");
+    let says_writes = |finding: &Finding| finding.metrics.iter().any(|metric| metric.label == of_writes);
+    assert!(says_writes(&of_a_scan) && !says_writes(&added_up));
+}
+
 /// An index can't have gone unread for longer than it exists.
 #[test]
 fn a_young_index_says_since_when_it_exists() {

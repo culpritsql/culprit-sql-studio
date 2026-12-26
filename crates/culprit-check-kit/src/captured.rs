@@ -63,7 +63,8 @@ impl Captured {
         match requirement {
             Requirement::IndexCatalog => companion(&[sources::INDEXES, sources::TABLES, sources::CATALOG]),
             Requirement::ForeignKeys => companion(&[sources::FOREIGN_KEYS, sources::CATALOG]),
-            Requirement::IndexHistory => companion(&[sources::INDEXES, sources::CATALOG]),
+            // The indexes that came beside a capture were judged with their own one.
+            Requirement::IndexHistory | Requirement::UnreadIndexes => own(named(&[sources::INDEXES, sources::CATALOG])),
             Requirement::Tables(TableMeasure::Writes) if named(&[sources::TABLE_WRITES]) => {
                 Some(Brought { a_companion: true, brought: true })
             }
@@ -131,7 +132,7 @@ mod tests {
 
     #[test]
     fn a_check_about_tables_waits_for_the_capture_that_brings_them() {
-        let unused = [Requirement::IndexCatalog, Requirement::IndexHistory];
+        let unused = [Requirement::IndexCatalog, Requirement::UnreadIndexes];
         let constraint = [Requirement::Source(sources::CONSTRAINTS)];
         let setting = [Requirement::Settings, Requirement::ConfigurationApplicability];
         for other in [sources::DEADLOCKS, sources::WORKLOAD, "a poll"] {
@@ -139,7 +140,8 @@ mod tests {
                 assert!(!is_for(&[other], requirements), "{other} {requirements:?}");
             }
         }
-        assert!(is_for(&[sources::INDEXES], &unused) && is_for(&[sources::TABLES], &unused));
+        assert!(is_for(&[sources::INDEXES], &unused) && !is_for(&[sources::TABLES], &unused));
+        assert!(is_for(&[sources::TABLES], &unused[..1]), "what tables and indexes bring together");
         assert!(!is_for(&[sources::INDEXES], &constraint) && is_for(&[sources::CONSTRAINTS], &constraint));
         assert!(is_for(&[sources::SETTINGS], &setting) && !is_for(&[sources::TABLES], &setting));
         assert!(is_for(&["table_storage"], &[Requirement::Tables(TableMeasure::Bloat)]), "however the name is written");

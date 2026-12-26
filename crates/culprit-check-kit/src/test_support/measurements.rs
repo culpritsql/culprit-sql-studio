@@ -39,6 +39,7 @@ pub fn is_blanked(requires: &[Requirement<'_>]) -> bool {
         | Requirement::Tables(_)
         | Requirement::IndexCatalog
         | Requirement::IndexHistory
+        | Requirement::UnreadIndexes
         | Requirement::ForeignKeys
         | Requirement::Statistics
         | Requirement::Settings

@@ -12,7 +12,7 @@ use crate::{
 };
 use culprit_model::{
     Capability, CaptureIdentity, CheckId, Result, Source as DeclaredSource, SourceOutcome, UtcInstant,
-    catalog::{IndexStat, MissingIndex, Setting, TableStat},
+    catalog::{IndexStat, IndexUsageScope, MissingIndex, Setting, TableStat},
     derived_diagnosis::EvidenceUse,
     finding::FindingCause,
     i18n::Message,
@@ -146,6 +146,8 @@ pub enum OnlyLive {
     ApplicationLog,
     /// No capture of this engine has the plan of a statement.
     NoSavedPlans,
+    /// No capture of this engine says how often an index was read.
+    NoSavedIndexReads,
 }
 
 impl OnlyLive {
@@ -153,8 +155,19 @@ impl OnlyLive {
         match self {
             Self::ApplicationLog => message!("collection.only_live.application_log"),
             Self::NoSavedPlans => message!("collection.only_live.no_saved_plans"),
+            Self::NoSavedIndexReads => message!("collection.only_live.no_saved_index_reads"),
         }
     }
+}
+
+/// What the reads say that a capture counted on each index. They all count since the same moment, so the oldest time on
+/// any index is a start for all of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SavedIndexReads {
+    /// Whose reads they are.
+    pub scope: IndexUsageScope,
+    /// An index that somebody creates again gets another ID. Otherwise a row has to say how old its index is at most.
+    pub new_index_has_new_id: bool,
 }
 
 /// The sources of one capture. `None` for one that nobody decided about.
@@ -397,6 +410,8 @@ pub trait SavedScans<Source, Row>: FactOwner + 'static {
     fn supplies(source: SavedSource<Self::Dataset>) -> &'static [DeclaredSource];
     /// Why no capture of this engine brings a capability that one of its checks needs. `None` if one does.
     fn only_live(capability: Capability) -> Option<OnlyLive>;
+    /// How to understand the reads in a capture of the indexes. `None` if it has none.
+    fn index_reads() -> Option<SavedIndexReads>;
     /// Each source that this capture reads, by the declaration of the read itself, and what the checks do with its rows.
     /// Asked only for a capture that the engine reads for a scan. The others have one answer for all of their rows.
     fn rows(source: SavedSource<Self::Dataset>, subject: CaptureSubject) -> RowsBySource;

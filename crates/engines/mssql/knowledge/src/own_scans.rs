@@ -32,6 +32,7 @@ use crate::{
         sample::{ResourcePoint, ResourceSample},
         space::read::{StorageEvidence, StorageRead, StorageSource},
     },
+    scan::MssqlScanOriginals,
     snapshot_facts::MssqlSnapshotFacts,
     suspect_pages::{self, PageHistorySample},
     workload_advice::TuningAdvice,
@@ -54,8 +55,8 @@ use culprit_protocol::{
     captured_snapshot::{OperationalSource, history::HistorySource},
     query_definitions::{DefinitionSource, QueryDefinition},
     saved_scan::{
-        CaptureSubject, CopyFact, DatabaseWaits, OnlyLive, OwnParts, RowsBySource, SavedCapture, SavedRow, SavedScans,
-        SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse,
+        CaptureSubject, CopyFact, DatabaseWaits, OnlyLive, OwnParts, RowsBySource, SavedCapture, SavedIndexReads,
+        SavedRow, SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse,
     },
     source_observation::CollectionSource,
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
@@ -206,6 +207,11 @@ where
 
     fn only_live(_: Capability) -> Option<OnlyLive> {
         None
+    }
+
+    fn index_reads() -> Option<SavedIndexReads> {
+        // The number of an index is free again once somebody drops it.
+        Some(SavedIndexReads { scope: MssqlScanOriginals::INDEX_USAGE_SCOPE, new_index_has_new_id: false })
     }
 
     fn rows(source: SavedSource<MssqlDataset>, subject: CaptureSubject) -> RowsBySource {

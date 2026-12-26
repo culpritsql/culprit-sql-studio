@@ -212,6 +212,7 @@ fn table_ddl_preserves_postgres_identity_generated_sqlite_virtual_and_yugabyte_s
             last_read: None,
             definition: None,
             created_at_latest: None,
+            unread_days: None,
             partition_of: None,
             opclasses: None,
             counters_since: None,

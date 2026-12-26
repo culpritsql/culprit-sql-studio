@@ -1720,6 +1720,7 @@ keys = [
   "check.unused_index.impact",
   "check.unused_index.impact.invalid",
   "check.unused_index.impact.invalid_unsized",
+  "check.unused_index.since_counted",
   "check.unused_index.since_created",
   "check.unused_index.summary.invalid_never_read",
   "check.unused_index.summary.space",

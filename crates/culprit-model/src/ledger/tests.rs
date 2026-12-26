@@ -200,7 +200,7 @@ fn a_level_stays_between_its_lowest_and_highest_value() {
 fn each_measure_combines_its_parts_in_one_way() {
     let sums = [LOCKS, LedgerMeasure::Failures, LedgerMeasure::SecondsRead, LedgerMeasure::SecondsNearLimit];
     assert!(sums.iter().all(|measure| measure.combined() == Combined::Sum));
-    let highest = [LedgerMeasure::LongestRun, LedgerMeasure::WaitingAtOnce];
+    let highest = [LedgerMeasure::LongestRun, LedgerMeasure::WaitingAtOnce, LedgerMeasure::UnreadMinutes];
     assert!(highest.iter().all(|measure| measure.combined() == Combined::Highest));
     assert_eq!(LedgerMeasure::Used.combined(), Combined::Level);
 }

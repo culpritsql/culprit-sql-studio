@@ -176,7 +176,10 @@ pub enum Requirement<'a> {
     IndexCatalog,
     /// The foreign keys, and the size of every table one of them leaves without an index.
     ForeignKeys,
+    /// A week of counted reads for every index.
     IndexHistory,
+    /// A week without reads for every index that nobody read so far.
+    UnreadIndexes,
     Query(QueryMeasure),
     Tables(TableMeasure),
     Posture(PostureMeasure),
@@ -766,6 +769,38 @@ fn index_history<S: ScanEvidenceSource + ?Sized>(
     }
 }
 
+/// What can be judged about the indexes that nobody read so far.
+fn unread_indexes<S: ScanEvidenceSource + ?Sized>(
+    s: &S,
+    profile: &Profile,
+    contribution: &dyn EvidenceContribution<S>,
+) -> CheckEvidence {
+    use crate::index_findings::unread_so_far;
+    let mut unread = s.indexes();
+    let is_counted = unread.iter().any(|index| index.reads.is_some());
+    unread.retain(|index| unread_so_far(index));
+    if is_counted && unread.is_empty() {
+        return CheckEvidence::Available;
+    }
+    // Nobody added up the time over the restarts, so only the counters themselves can say it.
+    if unread.iter().all(|index| index.unread_days.is_none()) {
+        return index_history(s, profile, contribution);
+    }
+    let all = unread.len();
+    unread.retain(|index| !super::absence_is_supported(index.unread_days));
+    if unread.is_empty() {
+        return CheckEvidence::Available;
+    }
+    let too_short = message!("evidence.index_usage_week").into();
+    let of_table = |index: &&IndexStat| FindingId::new(&SharedCheck::UnusedIndex.id(), &index.qualified_table());
+    match unread.iter().map(of_table).collect::<Result<BTreeSet<_>, _>>() {
+        Ok(findings) if unread.len() < all => {
+            CheckEvidence::AllBut { findings: findings.into_iter().collect(), reason: too_short }
+        }
+        _ => CheckEvidence::Insufficient(too_short),
+    }
+}
+
 fn no_workload_reason<S: ScanEvidenceSource + ?Sized>(s: &S) -> LocalizedText {
     s.server()
         .missing
@@ -893,10 +928,11 @@ impl Requirement<'_> {
                 insufficient(message!("evidence.tables_unmeasured"))
             }
             Self::ForeignKeys => Available,
-            Self::IndexHistory if s.index_usage_scope().is_none() => {
+            Self::IndexHistory | Self::UnreadIndexes if s.index_usage_scope().is_none() => {
                 insufficient(message!("evidence.index_usage_scope"))
             }
             Self::IndexHistory => index_history(s, engine.profile(), contribution),
+            Self::UnreadIndexes => unread_indexes(s, engine.profile(), contribution),
             Self::Query(measure) => query(*measure, s, engine, contribution, beside.plans_of_day),
             Self::Tables(measure) => tables(*measure, s, policy),
             Self::Posture(measure) => posture_evidence(*measure, s, policy),

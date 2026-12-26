@@ -1304,7 +1304,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.indexes",
-        version: 7,
+        version: 8,
         purpose: RecipePurpose::Baseline,
         selects: Selects::Dataset(DatasetFields::Indexes),
         subjects: &[RecipeSubject::Database],

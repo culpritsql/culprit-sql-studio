@@ -80,3 +80,32 @@ fn native_json_oid_refuses_other_json_types_zero_overflow_and_noncanonical_text(
         );
     }
 }
+
+/// Whoever adds up the days without a read has to know when the counter started and what it can't see.
+#[test]
+fn a_saved_index_says_since_when_its_scans_count_and_whether_its_table_has_children() {
+    let sql = crate::catalog_scan::index_query(170_000, false, false, None);
+    assert!(sql.contains("AS counted_since") && sql.contains("t.relhassubclass AS table_has_children"));
+    let read = |counted_since: Option<&str>| {
+        let row = Row::from_fields(
+            [
+                ("index_oid", Some("24580")),
+                ("table_oid", Some("24576")),
+                ("schema_name", Some("public")),
+                ("table_name", Some("events")),
+                ("index_name", Some("by_day")),
+                ("has_predicate", Some("f")),
+                ("table_has_children", Some("f")),
+                ("idx_scan", Some("0")),
+                ("counted_since", counted_since),
+            ]
+            .map(|(name, value)| (name.to_owned(), value.map(str::to_owned))),
+        );
+        let index = indexes::decode(row, Some("16384"), crate::reads::fixture_owner().grammar()).unwrap().native;
+        assert_eq!(index.catalog.properties["table_has_children"], "f");
+        index.counters.counters.into_iter().find(|counter| counter.key == "idx_scan").unwrap().reset
+    };
+    let start = "2026-05-01T00:00:00Z";
+    assert_eq!(read(Some(start)), culprit_model::ResetMarker::At(start.into()));
+    assert_eq!(read(None), culprit_model::ResetMarker::Unknown);
+}

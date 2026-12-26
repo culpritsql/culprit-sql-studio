@@ -189,6 +189,7 @@ pub fn index(row: &impl NativeRow) -> Result<IndexStat> {
         lookups: None,
         last_read: None,
         created_at_latest: None,
+        unread_days: None,
         counters_since: None,
         filter_facts: None,
     })
@@ -474,6 +475,7 @@ pub fn project_archived_index(
         last_read: None,
         definition: None,
         created_at_latest: None,
+        unread_days: None,
         partition_of: properties.get("partition_of").cloned(),
         opclasses,
         counters_since: None,

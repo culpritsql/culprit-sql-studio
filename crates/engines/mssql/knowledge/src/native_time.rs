@@ -29,9 +29,22 @@ pub(crate) fn conservative_offset_free_age_days(without_offset: &str, observed_u
     Some((conservative_secs as f64) / 86_400.0)
 }
 
+/// The latest moment that an offset-free SQL Server time can mean.
+pub(crate) fn latest_utc(without_offset: &str) -> Option<String> {
+    let Some(Clock::Local(local)) = parse_clock(without_offset.trim()) else { return None };
+    let latest = local.and_utc().checked_add_signed(chrono::Duration::seconds(MAX_LOCAL_AHEAD_OF_UTC_SECS))?;
+    Some(latest.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_time_without_an_offset_is_dated_as_late_as_it_can_be() {
+        assert_eq!(latest_utc("2026-03-20T12:00:00.1234567").as_deref(), Some("2026-03-21T02:00:00Z"));
+        assert_eq!(latest_utc("yesterday"), None);
+    }
 
     #[test]
     fn conservative_age_subtracts_max_positive_timezone_and_rejects_sentinels() {

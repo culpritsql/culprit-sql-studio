@@ -34,6 +34,7 @@ pub mod catalog_findings;
 pub mod catalogs;
 pub(super) mod crowds;
 mod history;
+mod index_reads;
 pub mod native_operations;
 mod operational;
 pub(crate) mod own;

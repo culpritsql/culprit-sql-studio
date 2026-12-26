@@ -557,6 +557,7 @@ pub(crate) fn project_index(
         last_read: None,
         definition: sql,
         created_at_latest: None,
+        unread_days: None,
         partition_of: None,
         opclasses,
         counters_since: None,

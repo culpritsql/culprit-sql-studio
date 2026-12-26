@@ -2,7 +2,7 @@
 use super::*;
 use crate::catalog_scan::{self, IndexEvidence};
 use culprit_model::{
-    GrammarProfile, MeasurementScope,
+    GrammarProfile, MeasurementScope, ResetMarker,
     catalog::{
         CatalogExpression, IndexStat, MAX_CATALOG_EXPRESSION_BYTES, NativeCatalogCounters, NativeCatalogDefinition,
     },
@@ -36,6 +36,7 @@ pub fn decode(row: Row, database_oid: Option<&str>, grammar: &GrammarProfile) ->
         predicate,
         has_predicate,
         scans,
+        counted_since,
         estimated_bytes,
         index_name,
     } = catalog_scan::decode_index(&row, database_oid)?;
@@ -61,6 +62,7 @@ pub fn decode(row: Row, database_oid: Option<&str>, grammar: &GrammarProfile) ->
             );
             if column == "idx_scan" {
                 sample.nature = CounterNature::Cumulative;
+                sample.reset = counted_since.clone().map_or(ResetMarker::Unknown, ResetMarker::At);
             }
             counters.push(sample);
         }

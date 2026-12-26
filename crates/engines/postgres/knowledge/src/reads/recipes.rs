@@ -171,7 +171,7 @@ recipes! {
     "postgres.instance-operational", 1, Baseline, Shared(Instance), [Route::Snapshot(InstanceOperational)], measured::NONE, PAGES, ALL_STATS, paged::statements;
     "postgres.settings", 3, Baseline, Database, [Route::Snapshot(Settings)], measured::EVERY, paged::SETTINGS_LIMIT, OPEN, paged::statements;
     "postgres.tables", 3, Baseline, Database, [Route::Snapshot(Tables)], measured::NONE, PAGES, OPEN, paged::statements;
-    "postgres.indexes", 1, Baseline, Database, [Route::Snapshot(Indexes)], measured::NONE, PAGES, ALL_STATS, paged::statements;
+    "postgres.indexes", 2, Baseline, Database, [Route::Snapshot(Indexes)], measured::NONE, PAGES, ALL_STATS, paged::statements;
     "postgres.replication", 1, Baseline, Database, [Route::Snapshot(Replication)], measured::NONE, PAGES, ALL_STATS, paged::statements;
     "postgres.sequences", 1, Baseline, Database, [Route::Snapshot(Sequences)], measured::NONE, PAGES, TABLES, paged::statements;
     "postgres.cleanup", 1, Baseline, Database, [Route::Snapshot(Cleanup)], measured::NONE, PAGES, ALL_STATS, paged::statements;
