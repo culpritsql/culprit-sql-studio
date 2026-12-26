@@ -38,6 +38,13 @@ class Datasets:
 
 
 @dataclass(frozen=True)
+class Incidents:
+    """The incidents that an engine finds by itself, and the captures that can hold them."""
+    incident: str
+    family: str
+
+
+@dataclass(frozen=True)
 class Knowledge:
     """The package with an engine's own facts, the types of the host they hold, and the questions they answer."""
     package: str
@@ -51,6 +58,7 @@ class Knowledge:
     signal: str | None
     gauge: str | None
     recipe: str | None
+    incidents: Incidents | None
 
 
 @dataclass(frozen=True)
@@ -131,7 +139,7 @@ TYPE_PATH = re.compile(r"(?:[a-z][a-z0-9_]*::)*[A-Z][A-Za-z0-9]*")
 
 def parse_knowledge(tag: str, row: object) -> Knowledge:
     fields = {"package", "fact", "over", "answers"}
-    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"reports", "prepared", "datasets", "histories", "signal", "gauge", "recipe"}:
+    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"reports", "prepared", "datasets", "histories", "signal", "gauge", "recipe", "incidents"}:
         raise ValueError(f"{tag}: knowledge must declare {', '.join(sorted(fields))}")
     package, fact, reports = row["package"], row["fact"], row.get("reports")
     prepared, signal, gauge, recipe = row.get("prepared"), row.get("signal"), row.get("gauge"), row.get("recipe")
@@ -151,10 +159,15 @@ def parse_knowledge(tag: str, row: object) -> Knowledge:
     if "datasets" in row and (not isinstance(datasets, dict) or datasets.keys() != {"dataset", "question"}
                               or not all(isinstance(path, str) and TYPE_PATH.fullmatch(path) for path in datasets.values())):
         raise ValueError(f"{tag}: datasets must be the paths of two Rust types, dataset and question")
+    incidents = row.get("incidents")
+    if "incidents" in row and (not isinstance(incidents, dict) or incidents.keys() != {"incident", "family"}
+                               or not all(isinstance(path, str) and TYPE_PATH.fullmatch(path) for path in incidents.values())):
+        raise ValueError(f"{tag}: incidents must be the paths of two Rust types, incident and family")
     if type(row.get("histories", False)) is not bool:
         raise ValueError(f"{tag}: histories must say whether the engine compares its counters over several captures")
     return Knowledge(package, fact, tuple(row["over"]), tuple(row["answers"]), reports, prepared,
-                     Datasets(**datasets) if datasets else None, row.get("histories", False), signal, gauge, recipe)
+                     Datasets(**datasets) if datasets else None, row.get("histories", False), signal, gauge, recipe,
+                     Incidents(**incidents) if incidents else None)
 
 
 def parse_owner(row: object) -> Owner:
@@ -870,6 +883,21 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "        }",
             *lifted("dataset"),
             "",
+            *(line for variant, _, _ in having for line in (
+                f"        impl From<$union> for Option<{own_type(variant, 'dataset')}> {{",
+                "            fn from(any: $union) -> Self {",
+                '                #[allow(unreachable_patterns, reason = "One engine alone may have datasets")]',
+                f"                match any {{ $union::{variant}(own) => Some(own), _ => None }}",
+                "            }",
+                "        }",
+                "",
+            )),
+            "        impl From<$union> for Option<::std::convert::Infallible> {",
+            "            fn from(_: $union) -> Self {",
+            "                None",
+            "            }",
+            "        }",
+            "",
             "        /// An engine without datasets of its own.",
             "        impl From<::std::convert::Infallible> for $union {",
             "            fn from(none: ::std::convert::Infallible) -> Self {",
@@ -1217,6 +1245,76 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "}",
         ]
 
+    def incidents() -> list[str]:
+        """The incidents that only one engine knows, and the captures that hold them. What they mean is their owner's."""
+        having = [(owner.variant, f"$crate::{owner.tag.replace('-', '_')}", owner.knowledge.incidents)
+                  for owner in owners if owner.knowledge.incidents]
+        form, kit = "::culprit_protocol::own_incidents", "::culprit_check_kit::own_incidents"
+        places = "target: &::culprit_protocol::CollectionTarget, partition: &::culprit_protocol::SourcePartition, source: &str"
+
+        def lifts(name: str, paths: list[tuple[str, str]]) -> list[str]:
+            return [line for variant, path in paths for line in (
+                "",
+                f"        impl From<{path}> for {name} {{",
+                f"            fn from(own: {path}) -> Self {{",
+                f"                Self::{variant}(own)",
+                "            }",
+                "        }",
+                "",
+                "        /// Its own, if it is this engine's.",
+                f"        impl<'a> From<&'a {name}> for Option<&'a {path}> {{",
+                f"            fn from(any: &'a {name}) -> Self {{",
+                '                #[allow(unreachable_patterns, reason = "One engine alone may find incidents")]',
+                f"                match any {{ {name}::{variant}(own) => Some(own), _ => None }}",
+                "            }",
+                "        }",
+            )]
+
+        families = [(variant, f"{module}::{own.family}") for variant, module, own in having]
+        found = [(variant, f"{module}::{own.incident}") for variant, module, own in having]
+        return [
+            "",
+            "/// Declare the closed unions of the incidents that an engine finds by itself, and of the captures that hold them.",
+            "#[macro_export]",
+            "macro_rules! engine_incidents {",
+            "    ($(#[$family_meta:meta])* $family_vis:vis enum $families:ident; $(#[$meta:meta])* $vis:vis enum $incidents:ident) => {",
+            "        $(#[$family_meta])*",
+            "        $family_vis enum $families {",
+            *(f"            {variant}({path})," for variant, path in families),
+            "        }",
+            "",
+            f"        impl {form}::IncidentFamily for $families {{",
+            f"            fn measurement(self, {places}) -> Option<::culprit_model::MeasurementScope> {{",
+            "                match self { " + " ".join(f"Self::{variant}(own) => {form}::IncidentFamily::measurement(own, target, partition, source)," for variant, _ in families) + " }",
+            "            }",
+            "        }",
+            "",
+            "        impl $families {",
+            "            fn owner(&self) -> Option<::culprit_model::EngineId> {",
+            "                match self { " + " ".join(f"Self::{variant}(_) => Some({module}::ID)," for variant, module, _ in having) + " }",
+            "            }",
+            "        }",
+            "",
+            "        $(#[$meta])*",
+            "        $vis enum $incidents {",
+            *(f"            {variant}({path})," for variant, path in found),
+            "        }",
+            "",
+            "        impl $incidents {",
+            f"            fn known(&self) -> &dyn {kit}::KnownIncident {{",
+            "                match self { " + " ".join(f"Self::{variant}(own) => own," for variant, _ in found) + " }",
+            "            }",
+            "",
+            "            fn family(&self) -> $families {",
+            "                match self { " + " ".join(f"Self::{variant}(own) => $families::{variant}({form}::OwnIncident::family(own))," for variant, _ in found) + " }",
+            "            }",
+            "        }",
+            *lifts("$families", families),
+            *lifts("$incidents", found),
+            "    };",
+            "}",
+        ]
+
     def recipes() -> list[str]:
         """The focused questions that only one engine can ask, beside the ones that every engine can ask."""
         having = [(owner.variant, f"$crate::{owner.tag.replace('-', '_')}", owner.knowledge)
@@ -1271,6 +1369,11 @@ def render_knowledge_union(manifest: Manifest) -> str:
         lines.extend(f"            $each($crate::{owner.tag.replace('-', '_')}::ID, $($union)+::{owner.variant}),"
                      for owner in owners if group in owner.knowledge.answers)
         lines.extend(["        ]", "    };"])
+    lines.append("    (incidents, [$($union:tt)+], $each:ident) => {")
+    lines.append("        [")
+    lines.extend(f"            $each($crate::{owner.tag.replace('-', '_')}::ID, $($union)+::{owner.variant}),"
+                 for owner in owners if owner.knowledge.incidents)
+    lines.extend(["        ]", "    };"])
     lines.append("}")
     if any(owner.knowledge.reports for owner in owners):
         lines.extend(own_reports())
@@ -1281,6 +1384,8 @@ def render_knowledge_union(manifest: Manifest) -> str:
     if any(owner.knowledge.histories for owner in owners):
         lines.extend(histories())
     lines.extend(captures())
+    if any(owner.knowledge.incidents for owner in owners):
+        lines.extend(incidents())
     if any(owner.knowledge.signal for owner in owners):
         lines.extend(signals())
     if any(owner.knowledge.gauge for owner in owners):

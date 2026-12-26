@@ -32,7 +32,6 @@ fn error_row<'a>(row: &HistoryRow<'a>) -> Option<PostgresErrorRow<'a>> {
 }
 
 impl OwnHistories for PostgresFact<(), (), (), (), (), ()> {
-    type Family = PostgresIncidentFamily;
     type Series = PostgresSeries;
     type Readings = PostgresErrorReadings;
     type Change<'a> = &'a PostgresErrorInterval;

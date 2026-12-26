@@ -137,9 +137,9 @@ impl DiagnosticOriginalEvidence {
 
     pub(in crate::telemetry) fn add_counter_incidents(
         &mut self,
-        incidents: impl IntoIterator<Item = ProviderIncident>,
+        incidents: impl IntoIterator<Item = EngineIncident>,
     ) -> Result<()> {
-        for incident in incidents {
+        for incident in incidents.into_iter().map(ProviderIncident::Engine) {
             let opens_a_case = incident.opens_an_incident();
             let condition = DiagnosticOriginalCondition::Provider { incident };
             let reference = condition

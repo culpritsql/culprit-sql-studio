@@ -27,8 +27,9 @@ mod classifier;
 pub(in crate::telemetry) use classifier::OriginalCaptureClassifier;
 use culprit_clickhouse_knowledge::health::original::ClickHouseOriginalCondition;
 mod provider;
+use provider::{ByRow, shared_extent};
 pub use provider::{
-    OriginalIncidentDetail, OriginalObservationVerdict, ProviderIncident, ProviderIncidentSource,
+    EngineIncident, OriginalIncidentDetail, OriginalObservationVerdict, ProviderIncident, ProviderIncidentSource,
     mysql_purged_gtids_from_observation,
 };
 mod qualification;
@@ -344,10 +345,7 @@ impl DiagnosticOriginalCondition {
                 })
             }
             (DiagnosticSourceKind::WorkerQueues, TelemetryRecord::Operational(row))
-                if crate::engines::native_spec_for_id(&source.target.engine())
-                    .pressure()
-                    .waiting_for_a_worker(row)
-                    .is_some() =>
+                if shared_extent(source, row).is_some() =>
             {
                 Self::Mssql(MssqlOriginalCondition::WorkerQueue)
             }

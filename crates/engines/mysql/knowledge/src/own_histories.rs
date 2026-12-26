@@ -57,7 +57,6 @@ fn digests<'a>(row: &HistoryRow<'a>) -> impl Iterator<Item = DigestOriginal<'a>>
 }
 
 impl OwnHistories for MysqlFact<(), (), ()> {
-    type Family = MysqlIncidentFamily;
     type Series = MysqlSeries;
     type Readings = MysqlReadings;
     type Change<'a> = MysqlChange<'a>;

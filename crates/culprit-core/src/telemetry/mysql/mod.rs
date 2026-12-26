@@ -2,7 +2,6 @@
 
 mod galera;
 mod group_replication;
-mod mariadb_thread_pool;
 mod metadata_lock_context;
 mod replication_original;
 

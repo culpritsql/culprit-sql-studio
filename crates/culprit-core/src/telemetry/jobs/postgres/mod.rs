@@ -2,6 +2,7 @@
 use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
 use culprit_model::error::Result;
 use culprit_postgres_knowledge::timescale::jobs::evidence::TimescaleOriginal;
+use culprit_protocol::scheduler::SchedulerOriginal;
 
 use culprit_postgres_knowledge::timescale::jobs::evidence::{TimescaleJobPoint, TimescaleJobsMetadata};
 
@@ -15,7 +16,7 @@ impl CollectionDescription {
         else {
             return None;
         };
-        metadata.original(super::scheduler_original(self, snapshot)?)
+        metadata.original(SchedulerOriginal::of(self, snapshot)?)
     }
 }
 
@@ -51,7 +52,7 @@ pub(crate) fn timescale_metadata_matches_source(
     source: &CollectionDescription,
     snapshot: &StateSnapshotDescription,
 ) -> bool {
-    super::scheduler_original(source, snapshot).and_then(|header| metadata.original(header)).is_some()
+    SchedulerOriginal::of(source, snapshot).and_then(|header| metadata.original(header)).is_some()
 }
 
 pub type TimescaleJobsSnapshot =

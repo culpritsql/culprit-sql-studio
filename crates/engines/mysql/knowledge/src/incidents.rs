@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use culprit_model::{MeasurementScope, SharedResourceKind};
 use culprit_model::{NativeIdentity, ids::valid_evidence_key as valid_key, resources::SequenceCapacity};
-use culprit_protocol::{CollectionTarget, SourcePartition};
+use culprit_protocol::{CollectionTarget, SourcePartition, own_incidents::IncidentFamily};
 
 use crate::{
     galera::{MARIADB_GALERA_SOURCE, MARIADB_SERVER_UID_NAMESPACE, MariadbGaleraPoint},
@@ -45,8 +45,8 @@ pub enum MysqlIncidentFamily {
     Group,
 }
 
-impl MysqlIncidentFamily {
-    pub fn measurement(
+impl IncidentFamily for MysqlIncidentFamily {
+    fn measurement(
         self,
         target: &CollectionTarget,
         partition: &SourcePartition,

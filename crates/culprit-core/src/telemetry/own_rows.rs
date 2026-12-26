@@ -36,6 +36,7 @@ impl StoredRow for Observation {
     fn shared_body(&self) -> Option<SharedBody<'_>> {
         match &self.body {
             ObservationBody::CounterSet(set) => Some(SharedBody::Counters(set)),
+            ObservationBody::CatalogCounters(point) => Some(SharedBody::Catalog(point)),
             ObservationBody::RuntimeDistribution(point) => Some(SharedBody::RuntimeDistribution(point)),
             _ => None,
         }

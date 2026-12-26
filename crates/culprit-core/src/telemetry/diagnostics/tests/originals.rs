@@ -5,7 +5,7 @@ use super::{
 };
 use crate::telemetry::{
     CollectionDescription, DiagnosticInputQualification, DiagnosticOriginalCondition, DiagnosticSourceKind,
-    ProviderIncident, SourceObservation, StateSnapshotDescription, TelemetryCollection,
+    EngineIncident, ProviderIncident, SourceObservation, StateSnapshotDescription, TelemetryCollection,
     diagnostic_original_input_qualification, diagnostic_original_source_kind,
 };
 use culprit_clickhouse_knowledge::{
@@ -228,10 +228,10 @@ fn only_an_incident_that_should_carry_a_report_is_unresolved_without_one() {
         }
     }
     let provider = DiagnosticOriginalCondition::Provider {
-        incident: ProviderIncident::Mssql(MssqlDiagnosticIncident::AgentJobFailed {
+        incident: ProviderIncident::Engine(EngineIncident::Mssql(MssqlDiagnosticIncident::AgentJobFailed {
             job: "aa100000-0000-0000-0000-000000000001".into(),
             run: "431".into(),
-        }),
+        })),
     };
     assert_eq!(provider.settled_analysis(true), (DiagnosticAnalysisStatus::Analyzed, None));
     assert_eq!(
@@ -256,10 +256,10 @@ fn accepts_native_row(incident: ProviderIncident, native_key: NativeRecordIdenti
 fn a_job_failure_cannot_borrow_a_different_run_from_the_same_history() {
     let run_matches = |run: &str, row: &str| {
         accepts_native_row(
-            ProviderIncident::Mssql(MssqlDiagnosticIncident::AgentJobFailed {
+            ProviderIncident::Engine(EngineIncident::Mssql(MssqlDiagnosticIncident::AgentJobFailed {
                 job: "aa100000-0000-0000-0000-000000000001".into(),
                 run: run.into(),
-            }),
+            })),
             NativeRecordIdentity::Operational {
                 source: culprit_mssql::agent_jobs::HISTORY.into(),
                 key: culprit_model::plan::digest(row.as_bytes()),
@@ -276,11 +276,9 @@ fn a_lost_replication_slot_cannot_borrow_the_receipt_of_a_different_slot() {
     let source = culprit_postgres_knowledge::replication::slot_source();
     let matches = |name| {
         accepts_native_row(
-            ProviderIncident::Postgres(PostgresDiagnosticIncident::SlotLost(PostgresSlotLoss {
-                slot: "ledger".into(),
-                reason: None,
-                backend_start: None,
-            })),
+            ProviderIncident::Engine(EngineIncident::Postgres(PostgresDiagnosticIncident::SlotLost(
+                PostgresSlotLoss { slot: "ledger".into(), reason: None, backend_start: None },
+            ))),
             NativeRecordIdentity::Replication {
                 source: source.into(),
                 key: NativeIdentity::new(source).qualified("native_id", name).key().unwrap(),
@@ -295,11 +293,9 @@ fn a_lost_replication_slot_cannot_borrow_the_receipt_of_a_different_slot() {
 fn a_stopped_default_channel_cannot_borrow_another_replication_channel_receipt() {
     let matches = |name: &str| {
         accepts_native_row(
-            ProviderIncident::Mysql(MysqlDiagnosticIncident::ChannelStopped(MysqlChannelFailure {
-                channel: String::new(),
-                receiver: Some(1236),
-                applier: None,
-            })),
+            ProviderIncident::Engine(EngineIncident::Mysql(MysqlDiagnosticIncident::ChannelStopped(
+                MysqlChannelFailure { channel: String::new(), receiver: Some(1236), applier: None },
+            ))),
             NativeRecordIdentity::Replication {
                 source: culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE.into(),
                 key: NativeIdentity::new(serde_json::to_string(name).unwrap()).key().unwrap(),
@@ -317,12 +313,12 @@ fn suspended_movement_requires_its_exact_group_database_and_replica() {
     let replica = "cc300000-0000-0000-0000-000000000003";
     let matches = |a, b, c| {
         accepts_native_row(
-            ProviderIncident::Mssql(MssqlDiagnosticIncident::MovementSuspended {
+            ProviderIncident::Engine(EngineIncident::Mssql(MssqlDiagnosticIncident::MovementSuspended {
                 group: group.into(),
                 database: database.into(),
                 replica: replica.into(),
                 reason: None,
-            }),
+            })),
             NativeRecordIdentity::Replication {
                 source: culprit_mssql::replication::samples::AVAILABILITY_STATE_SOURCE.into(),
                 key: format!("ag:{a}:{b}:{c}"),

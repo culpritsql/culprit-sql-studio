@@ -1,77 +1,25 @@
-//! A current failure requires the native verdict and the identity of the resource that reported it.
-#[cfg(test)]
-use super::TelemetryRecord;
-use super::{
-    CollectionDescription, MssqlDiagnosticIncident, MssqlIncidentFamily, MysqlDiagnosticIncident,
-    PostgresDiagnosticIncident, ProviderIncident, ProviderIncidentSource,
-};
-use crate::telemetry::{ReplicationFact, ReplicationObservation};
-use culprit_model::ObservationBounds;
-#[cfg(test)]
-use culprit_model::{
-    NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
-};
-#[cfg(test)]
-use culprit_mssql::replication::samples::AvailabilityReplicaSample;
-use culprit_mysql_knowledge::incidents::MysqlIncidentFamily;
-use culprit_postgres_knowledge::incident_history::PostgresIncidentFamily;
-use culprit_postgres_knowledge::replication::slot::PostgresSlotLoss;
-#[cfg(test)]
-use culprit_protocol::SourcePartition;
-use culprit_protocol::TelemetryStream;
-#[cfg(test)]
-use {
-    crate::telemetry::{DiagnosticOriginalCondition, SnapshotDataset, SourceObservation, StateSnapshotDescription},
-    culprit_mssql::replication::{
-        MSSQL_REPLICATION_STATE_SOURCE,
-        samples::{AVAILABILITY_STATE_SOURCE, MssqlReplicaDatabaseProgress},
-    },
-};
+//! What the replication of an engine says about an incident beyond its own verdict.
 mod gtids;
 pub use gtids::mysql_purged_gtids_from_observation;
 
-impl ProviderIncident {
-    pub(super) fn from_replication(
-        family: ProviderIncidentSource,
-        source: &CollectionDescription,
-        row: &ReplicationObservation,
-    ) -> Option<Self> {
-        let snapshot = source.observation.snapshot()?;
-        if !snapshot.accepts(TelemetryStream::ReplicationSamples, &row.source) || !row.fits_source(source) {
-            return None;
-        }
-        let incident = match (family, &row.fact) {
-            (ProviderIncidentSource::Postgres(PostgresIncidentFamily::Slots), ReplicationFact::Native(point)) => {
-                let bounds = ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)?;
-                Self::Postgres(PostgresDiagnosticIncident::SlotLost(PostgresSlotLoss::from_record(
-                    &row.source,
-                    point,
-                    &bounds,
-                )?))
-            }
-            (ProviderIncidentSource::Mysql(MysqlIncidentFamily::Channels), ReplicationFact::Native(point)) => {
-                Self::Mysql(MysqlDiagnosticIncident::ChannelStopped(
-                    culprit_mysql_knowledge::incidents::channel_failure_from_sample(&row.source, point)?,
-                ))
-            }
-            (ProviderIncidentSource::Mssql(MssqlIncidentFamily::AvailabilityGroups), ReplicationFact::Engine(_)) => {
-                Self::Mssql(MssqlDiagnosticIncident::from_movement(row.fact.owner_sample()?, &row.source)?)
-            }
-            _ => return None,
-        };
-        (incident.source() == family && incident.native().is_valid()).then_some(incident)
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        AVAILABILITY_STATE_SOURCE, AvailabilityReplicaSample, CollectionDescription, DiagnosticOriginalCondition,
-        MSSQL_REPLICATION_STATE_SOURCE, MssqlDiagnosticIncident, MssqlIncidentFamily, MssqlReplicaDatabaseProgress,
-        NativeIdentity, ProviderIncident, ProviderIncidentSource, ReplicationFact, ReplicationObservation,
-        SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation,
-        SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
+    use super::super::{EngineIncident, ProviderIncident, ProviderIncidentSource};
+    use crate::telemetry::{
+        CollectionDescription, DiagnosticOriginalCondition, ReplicationFact, ReplicationObservation, SnapshotDataset,
+        SourceObservation, StateSnapshotDescription, TelemetryRecord,
     };
+    use culprit_model::{
+        NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
+    };
+    use culprit_mssql::{
+        diagnostic_incident::{MssqlDiagnosticIncident, MssqlIncidentFamily},
+        replication::{
+            MSSQL_REPLICATION_STATE_SOURCE,
+            samples::{AVAILABILITY_STATE_SOURCE, AvailabilityReplicaSample, MssqlReplicaDatabaseProgress},
+        },
+    };
+    use culprit_protocol::SourcePartition;
 
     #[test]
     fn availability_incidents_and_recovery_use_the_same_local_movement_verdict() {
@@ -131,7 +79,9 @@ mod tests {
                     matches!(
                         DiagnosticOriginalCondition::from_record(&source, record),
                         Some(DiagnosticOriginalCondition::Provider {
-                            incident: ProviderIncident::Mssql(MssqlDiagnosticIncident::MovementSuspended { .. }),
+                            incident: ProviderIncident::Engine(EngineIncident::Mssql(
+                                MssqlDiagnosticIncident::MovementSuspended { .. }
+                            )),
                         })
                     ),
                     problem

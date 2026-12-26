@@ -80,6 +80,7 @@ pub mod own_datasets;
 pub mod own_failures;
 pub mod own_followups;
 pub mod own_histories;
+pub mod own_incidents;
 pub mod own_recipes;
 pub mod own_rows;
 mod page_prerequisite;

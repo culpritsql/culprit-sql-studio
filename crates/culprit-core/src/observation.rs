@@ -136,12 +136,6 @@ impl Observation {
         Self::sample(source.to_owned(), key.to_owned(), ObservationBody::DeclaredSample(sample))
     }
 
-    /// Borrow a plain keyed counter sample. Additional acquisition coordinates describe a different envelope.
-    pub(crate) fn plain_counter_sample(&self, source: &str) -> Option<&NativeCounterSet> {
-        let ObservationBody::CounterSet(point) = &self.body else { return None };
-        (self.source == source && self.observed_sample().is_plain_counters(point)).then_some(point)
-    }
-
     pub fn from_counters(source: impl Into<SourceId>, counters: NativeCounterSet) -> Result<Self> {
         let key = counters.key()?;
         let scope = counters.scope;

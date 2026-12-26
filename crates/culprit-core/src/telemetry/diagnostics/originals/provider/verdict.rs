@@ -1,9 +1,10 @@
 //! Source-reported reasons attached to the exact original report independently of how episodes group.
 use super::{
-    CollectionDescription, Deserialize, OriginalIncidentDetail, ProviderIncident, Serialize, TS, TelemetryRecord,
+    CollectionDescription, Deserialize, EngineIncident, OriginalIncidentDetail, ProviderIncident, Serialize, TS,
+    TelemetryRecord,
 };
 use crate::telemetry::{DiagnosticOriginalCondition, DiagnosticSignal};
-use culprit_mysql_knowledge::incidents::MysqlPurgedGtids;
+use culprit_mysql_knowledge::{diagnostic_incident::MysqlDiagnosticIncident, incidents::MysqlPurgedGtids};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -46,7 +47,7 @@ impl OriginalObservationVerdict {
         match (self, incident) {
             (
                 Self::MysqlSourcePurgedGtids,
-                ProviderIncident::Mysql(super::MysqlDiagnosticIncident::ChannelStopped(failure)),
+                ProviderIncident::Engine(EngineIncident::Mysql(MysqlDiagnosticIncident::ChannelStopped(failure))),
             ) => failure.purged_gtid_subject(),
             _ => None,
         }
@@ -72,9 +73,10 @@ impl ProviderIncident {
         record: &TelemetryRecord,
     ) -> Option<OriginalObservationVerdict> {
         match (self, record) {
-            (Self::Mysql(super::MysqlDiagnosticIncident::ChannelStopped(_)), TelemetryRecord::Replication(row)) => {
-                self.receiver_verdict(source, row)
-            }
+            (
+                Self::Engine(EngineIncident::Mysql(MysqlDiagnosticIncident::ChannelStopped(_))),
+                TelemetryRecord::Replication(row),
+            ) => self.receiver_verdict(source, record, row),
             _ => None,
         }
     }

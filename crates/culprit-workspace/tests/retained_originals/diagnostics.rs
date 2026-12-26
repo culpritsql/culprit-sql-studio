@@ -1,6 +1,6 @@
 use crate::capture_fixtures::diagnostic_originals::{DiagnosticOriginalCase, diagnostic_original_evidence};
 use culprit_core::telemetry::{
-    DiagnosticOriginalCondition, DiagnosticSourceKind, ProviderIncident, TelemetryRecord,
+    DiagnosticOriginalCondition, DiagnosticSourceKind, EngineIncident, ProviderIncident, TelemetryRecord,
     diagnostic_original_source_kind,
 };
 use culprit_model::plan::digest;
@@ -59,7 +59,9 @@ fn agent_history_reports_only_failed_run_summaries_with_the_original_key() {
             if matches!(
                 condition(record),
                 Some(DiagnosticOriginalCondition::Provider {
-                    incident: ProviderIncident::Mssql(MssqlDiagnosticIncident::AgentJobFailed { .. })
+                    incident: ProviderIncident::Engine(EngineIncident::Mssql(
+                        MssqlDiagnosticIncident::AgentJobFailed { .. }
+                    ))
                 })
             ) {
                 let TelemetryRecord::Operational(point) = record else { panic!() };

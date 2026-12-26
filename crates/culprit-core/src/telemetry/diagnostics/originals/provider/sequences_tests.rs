@@ -1,14 +1,14 @@
-use super::{MeasurementScope, NativeCatalogCounters};
 use crate::telemetry::{
     CollectionDescription, DiagnosticOriginalCondition, ProviderIncident, SnapshotDataset, SourceObservation,
     StateSnapshotDescription, TelemetryRecord,
 };
 use culprit_model::EngineId;
-use culprit_model::{NativeIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_model::{
-    catalog::NativeCatalogDefinition,
+    MeasurementScope,
+    catalog::{NativeCatalogCounters, NativeCatalogDefinition},
     native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
 };
+use culprit_model::{NativeIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_protocol::SourcePartition;
 use std::collections::BTreeMap;
 

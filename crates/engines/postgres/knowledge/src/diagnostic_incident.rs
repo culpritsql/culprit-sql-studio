@@ -15,6 +15,7 @@ use culprit_model::{i18n::Message, message};
 use culprit_protocol::NativeRecordIdentity;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::diagnostic_revision::{IncidentRecovery, NativeIncident};
+use culprit_protocol::own_incidents::OwnIncident;
 use culprit_protocol::recipes::Trigger;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -58,8 +59,10 @@ pub enum PostgresDiagnosticIncident {
     },
 }
 
-impl PostgresDiagnosticIncident {
-    pub fn family(&self) -> PostgresIncidentFamily {
+impl OwnIncident for PostgresDiagnosticIncident {
+    type Family = PostgresIncidentFamily;
+
+    fn family(&self) -> PostgresIncidentFamily {
         match self {
             Self::SlotLost(_) => PostgresIncidentFamily::Slots,
             Self::PostgresCleanupHorizon { .. } => PostgresIncidentFamily::Cleanup,
@@ -71,7 +74,9 @@ impl PostgresDiagnosticIncident {
             }
         }
     }
+}
 
+impl PostgresDiagnosticIncident {
     pub fn from_failure(failure: CounterFailure) -> Option<Self> {
         Some(match failure {
             CounterFailure::Checksum { at } => Self::ChecksumFailure { at: at.try_into().ok()? },

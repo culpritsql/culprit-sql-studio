@@ -293,6 +293,14 @@ macro_rules! each_engine {
             $each($crate::postgres::ID, $($union)+::Postgres),
         ]
     };
+    (incidents, [$($union:tt)+], $each:ident) => {
+        [
+            $each($crate::mssql::ID, $($union)+::Mssql),
+            $each($crate::postgres::ID, $($union)+::Postgres),
+            $each($crate::yugabyte::ID, $($union)+::Yugabyte),
+            $each($crate::mysql::ID, $($union)+::Mysql),
+        ]
+    };
 }
 
 /// Declare the closed union of the reports that only their own engine has, and what they answer.
@@ -474,6 +482,33 @@ macro_rules! engine_datasets {
         impl From<$crate::mysql::capture_dataset::MysqlCaptureDataset> for $union {
             fn from(own: $crate::mysql::capture_dataset::MysqlCaptureDataset) -> Self {
                 Self::Mysql(own)
+            }
+        }
+
+        impl From<$union> for Option<$crate::mssql::dataset::MssqlDataset> {
+            fn from(any: $union) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may have datasets")]
+                match any { $union::Mssql(own) => Some(own), _ => None }
+            }
+        }
+
+        impl From<$union> for Option<$crate::postgres::source_question::PostgresDataset> {
+            fn from(any: $union) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may have datasets")]
+                match any { $union::Postgres(own) => Some(own), _ => None }
+            }
+        }
+
+        impl From<$union> for Option<$crate::mysql::capture_dataset::MysqlCaptureDataset> {
+            fn from(any: $union) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may have datasets")]
+                match any { $union::Mysql(own) => Some(own), _ => None }
+            }
+        }
+
+        impl From<$union> for Option<::std::convert::Infallible> {
+            fn from(_: $union) -> Self {
+                None
             }
         }
 
@@ -769,6 +804,162 @@ macro_rules! engine_captures {
                     question: |_| None::<::std::convert::Infallible>,
                 })),
             ]
+        }
+    };
+}
+
+/// Declare the closed unions of the incidents that an engine finds by itself, and of the captures that hold them.
+#[macro_export]
+macro_rules! engine_incidents {
+    ($(#[$family_meta:meta])* $family_vis:vis enum $families:ident; $(#[$meta:meta])* $vis:vis enum $incidents:ident) => {
+        $(#[$family_meta])*
+        $family_vis enum $families {
+            Mssql($crate::mssql::diagnostic_incident::MssqlIncidentFamily),
+            Postgres($crate::postgres::incident_history::PostgresIncidentFamily),
+            Yugabyte($crate::yugabyte::diagnostic_incident::YugabyteIncidentFamily),
+            Mysql($crate::mysql::incidents::MysqlIncidentFamily),
+        }
+
+        impl ::culprit_protocol::own_incidents::IncidentFamily for $families {
+            fn measurement(self, target: &::culprit_protocol::CollectionTarget, partition: &::culprit_protocol::SourcePartition, source: &str) -> Option<::culprit_model::MeasurementScope> {
+                match self { Self::Mssql(own) => ::culprit_protocol::own_incidents::IncidentFamily::measurement(own, target, partition, source), Self::Postgres(own) => ::culprit_protocol::own_incidents::IncidentFamily::measurement(own, target, partition, source), Self::Yugabyte(own) => ::culprit_protocol::own_incidents::IncidentFamily::measurement(own, target, partition, source), Self::Mysql(own) => ::culprit_protocol::own_incidents::IncidentFamily::measurement(own, target, partition, source), }
+            }
+        }
+
+        impl $families {
+            fn owner(&self) -> Option<::culprit_model::EngineId> {
+                match self { Self::Mssql(_) => Some($crate::mssql::ID), Self::Postgres(_) => Some($crate::postgres::ID), Self::Yugabyte(_) => Some($crate::yugabyte::ID), Self::Mysql(_) => Some($crate::mysql::ID), }
+            }
+        }
+
+        $(#[$meta])*
+        $vis enum $incidents {
+            Mssql($crate::mssql::diagnostic_incident::MssqlDiagnosticIncident),
+            Postgres($crate::postgres::diagnostic_incident::PostgresDiagnosticIncident),
+            Yugabyte($crate::yugabyte::diagnostic_incident::YugabyteDiagnosticIncident),
+            Mysql($crate::mysql::diagnostic_incident::MysqlDiagnosticIncident),
+        }
+
+        impl $incidents {
+            fn known(&self) -> &dyn ::culprit_check_kit::own_incidents::KnownIncident {
+                match self { Self::Mssql(own) => own, Self::Postgres(own) => own, Self::Yugabyte(own) => own, Self::Mysql(own) => own, }
+            }
+
+            fn family(&self) -> $families {
+                match self { Self::Mssql(own) => $families::Mssql(::culprit_protocol::own_incidents::OwnIncident::family(own)), Self::Postgres(own) => $families::Postgres(::culprit_protocol::own_incidents::OwnIncident::family(own)), Self::Yugabyte(own) => $families::Yugabyte(::culprit_protocol::own_incidents::OwnIncident::family(own)), Self::Mysql(own) => $families::Mysql(::culprit_protocol::own_incidents::OwnIncident::family(own)), }
+            }
+        }
+
+        impl From<$crate::mssql::diagnostic_incident::MssqlIncidentFamily> for $families {
+            fn from(own: $crate::mssql::diagnostic_incident::MssqlIncidentFamily) -> Self {
+                Self::Mssql(own)
+            }
+        }
+
+        /// Its own, if it is this engine's.
+        impl<'a> From<&'a $families> for Option<&'a $crate::mssql::diagnostic_incident::MssqlIncidentFamily> {
+            fn from(any: &'a $families) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may find incidents")]
+                match any { $families::Mssql(own) => Some(own), _ => None }
+            }
+        }
+
+        impl From<$crate::postgres::incident_history::PostgresIncidentFamily> for $families {
+            fn from(own: $crate::postgres::incident_history::PostgresIncidentFamily) -> Self {
+                Self::Postgres(own)
+            }
+        }
+
+        /// Its own, if it is this engine's.
+        impl<'a> From<&'a $families> for Option<&'a $crate::postgres::incident_history::PostgresIncidentFamily> {
+            fn from(any: &'a $families) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may find incidents")]
+                match any { $families::Postgres(own) => Some(own), _ => None }
+            }
+        }
+
+        impl From<$crate::yugabyte::diagnostic_incident::YugabyteIncidentFamily> for $families {
+            fn from(own: $crate::yugabyte::diagnostic_incident::YugabyteIncidentFamily) -> Self {
+                Self::Yugabyte(own)
+            }
+        }
+
+        /// Its own, if it is this engine's.
+        impl<'a> From<&'a $families> for Option<&'a $crate::yugabyte::diagnostic_incident::YugabyteIncidentFamily> {
+            fn from(any: &'a $families) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may find incidents")]
+                match any { $families::Yugabyte(own) => Some(own), _ => None }
+            }
+        }
+
+        impl From<$crate::mysql::incidents::MysqlIncidentFamily> for $families {
+            fn from(own: $crate::mysql::incidents::MysqlIncidentFamily) -> Self {
+                Self::Mysql(own)
+            }
+        }
+
+        /// Its own, if it is this engine's.
+        impl<'a> From<&'a $families> for Option<&'a $crate::mysql::incidents::MysqlIncidentFamily> {
+            fn from(any: &'a $families) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may find incidents")]
+                match any { $families::Mysql(own) => Some(own), _ => None }
+            }
+        }
+
+        impl From<$crate::mssql::diagnostic_incident::MssqlDiagnosticIncident> for $incidents {
+            fn from(own: $crate::mssql::diagnostic_incident::MssqlDiagnosticIncident) -> Self {
+                Self::Mssql(own)
+            }
+        }
+
+        /// Its own, if it is this engine's.
+        impl<'a> From<&'a $incidents> for Option<&'a $crate::mssql::diagnostic_incident::MssqlDiagnosticIncident> {
+            fn from(any: &'a $incidents) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may find incidents")]
+                match any { $incidents::Mssql(own) => Some(own), _ => None }
+            }
+        }
+
+        impl From<$crate::postgres::diagnostic_incident::PostgresDiagnosticIncident> for $incidents {
+            fn from(own: $crate::postgres::diagnostic_incident::PostgresDiagnosticIncident) -> Self {
+                Self::Postgres(own)
+            }
+        }
+
+        /// Its own, if it is this engine's.
+        impl<'a> From<&'a $incidents> for Option<&'a $crate::postgres::diagnostic_incident::PostgresDiagnosticIncident> {
+            fn from(any: &'a $incidents) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may find incidents")]
+                match any { $incidents::Postgres(own) => Some(own), _ => None }
+            }
+        }
+
+        impl From<$crate::yugabyte::diagnostic_incident::YugabyteDiagnosticIncident> for $incidents {
+            fn from(own: $crate::yugabyte::diagnostic_incident::YugabyteDiagnosticIncident) -> Self {
+                Self::Yugabyte(own)
+            }
+        }
+
+        /// Its own, if it is this engine's.
+        impl<'a> From<&'a $incidents> for Option<&'a $crate::yugabyte::diagnostic_incident::YugabyteDiagnosticIncident> {
+            fn from(any: &'a $incidents) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may find incidents")]
+                match any { $incidents::Yugabyte(own) => Some(own), _ => None }
+            }
+        }
+
+        impl From<$crate::mysql::diagnostic_incident::MysqlDiagnosticIncident> for $incidents {
+            fn from(own: $crate::mysql::diagnostic_incident::MysqlDiagnosticIncident) -> Self {
+                Self::Mysql(own)
+            }
+        }
+
+        /// Its own, if it is this engine's.
+        impl<'a> From<&'a $incidents> for Option<&'a $crate::mysql::diagnostic_incident::MysqlDiagnosticIncident> {
+            fn from(any: &'a $incidents) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may find incidents")]
+                match any { $incidents::Mysql(own) => Some(own), _ => None }
+            }
         }
     };
 }

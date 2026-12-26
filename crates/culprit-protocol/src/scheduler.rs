@@ -1,6 +1,9 @@
 //! One scheduler inventory carries the observed rows and original source populations.
 //! The metadata owner verifies what constitutes a valid job, run or event for that inventory.
-use crate::{CollectionTarget, NativeReadContext, SourcePartition};
+use crate::{
+    CollectionTarget, DatasetFields, NativeReadContext, SourcePartition, StateSnapshotDescription,
+    source_observation::CollectionSource,
+};
 use culprit_model::StateSourceCoverage;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -14,6 +17,28 @@ pub struct SchedulerOriginal<'a> {
     pub observed_until: &'a str,
     pub records: u32,
     pub coverage: &'a [StateSourceCoverage],
+}
+
+impl<'a> SchedulerOriginal<'a> {
+    /// `None` if the capture isn't a sound list of jobs.
+    pub fn of<D>(
+        source: &'a impl CollectionSource,
+        snapshot: &'a StateSnapshotDescription<DatasetFields<D>>,
+    ) -> Option<Self> {
+        if !matches!(snapshot.dataset, DatasetFields::Jobs) || !snapshot.is_valid() {
+            return None;
+        }
+        let (target, partition) = source.target_partition();
+        Some(Self {
+            source: source.source_name(),
+            target,
+            partition,
+            observed_from: &snapshot.observed_from,
+            observed_until: &snapshot.observed_until,
+            records: snapshot.records,
+            coverage: &snapshot.sources,
+        })
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]

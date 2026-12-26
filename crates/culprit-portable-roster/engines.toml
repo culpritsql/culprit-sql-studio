@@ -50,6 +50,7 @@ plan_rules = [
 # signal is the type of the signals that open and carry on a case of this engine alone.
 # gauge is the type of the numbers with which this engine shows that a replica falls behind.
 # recipe is the type of the focused questions that only this engine can ask.
+# incidents names the types of the incidents that this engine finds in its own captures, and of the captures that hold them.
 
 # The groups of questions that an engine's own facts answer. An engine answers a group whole or not at all: naming a
 # group in its `answers` makes the compiler ask it for every answer of that group.
@@ -95,6 +96,7 @@ answers = ["samples", "request_work", "jobs", "failures", "questions", "recovery
 datasets = { dataset = "dataset::MssqlDataset", question = "source_read::MssqlQuestion" }
 signal = "diagnostic_signal::MssqlDiagnosticSignal"
 recipe = "focused_recipe::MssqlFocusedRecipeKind"
+incidents = { incident = "diagnostic_incident::MssqlDiagnosticIncident", family = "diagnostic_incident::MssqlIncidentFamily" }
 reports = "own_reports::MssqlReport"
 prepared = "own_checks::MssqlPrepared"
 
@@ -120,6 +122,7 @@ datasets = { dataset = "source_question::PostgresDataset", question = "source_qu
 histories = true
 signal = "diagnostic_signal::PostgresDiagnosticSignal"
 gauge = "replication::PostgresReplicationGauge"
+incidents = { incident = "diagnostic_incident::PostgresDiagnosticIncident", family = "incident_history::PostgresIncidentFamily" }
 
 [[engines]]
 package = "culprit-yugabyte-portable"
@@ -140,6 +143,7 @@ package = "culprit-yugabyte-knowledge"
 fact = "evidence::YugabyteFact"
 over = ["MaintenanceRead"]
 answers = ["samples", "maintenance", "wording"]
+incidents = { incident = "diagnostic_incident::YugabyteDiagnosticIncident", family = "diagnostic_incident::YugabyteIncidentFamily" }
 
 [[engines]]
 package = "culprit-mysql-portable"
@@ -162,6 +166,7 @@ answers = ["samples", "request_work", "jobs", "failures", "questions", "health"]
 datasets = { dataset = "capture_dataset::MysqlCaptureDataset", question = "source_question::MysqlQuestion" }
 histories = true
 gauge = "replication_trends::MysqlReplicationGauge"
+incidents = { incident = "diagnostic_incident::MysqlDiagnosticIncident", family = "incidents::MysqlIncidentFamily" }
 
 [[engines]]
 package = "culprit-sqlite-portable"

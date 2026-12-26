@@ -15,6 +15,7 @@ use culprit_model::{ids::valid_evidence_key as valid_key, resources::LowSequence
 use culprit_protocol::NativeRecordIdentity;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::diagnostic_revision::{IncidentRecovery, NativeIncident};
+use culprit_protocol::own_incidents::OwnIncident;
 use culprit_protocol::recipes::Trigger;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -58,8 +59,10 @@ pub enum MysqlDiagnosticIncident {
     },
 }
 
-impl MysqlDiagnosticIncident {
-    pub fn family(&self) -> MysqlIncidentFamily {
+impl OwnIncident for MysqlDiagnosticIncident {
+    type Family = MysqlIncidentFamily;
+
+    fn family(&self) -> MysqlIncidentFamily {
         match self {
             Self::ChannelStopped(_) => MysqlIncidentFamily::Channels,
             Self::MysqlDigestRegression { .. } => MysqlIncidentFamily::Digests,
@@ -76,7 +79,9 @@ impl MysqlDiagnosticIncident {
             Self::GroupMemberError { .. } | Self::GroupMemberUnreachable { .. } => MysqlIncidentFamily::Group,
         }
     }
+}
 
+impl MysqlDiagnosticIncident {
     pub fn from_thread_group(point: &thread_pool::MariadbThreadGroup) -> Option<Self> {
         (point.is_valid() && point.stalled_with_waiters())
             .then_some(Self::ThreadPoolGroupStalled { group: point.group })

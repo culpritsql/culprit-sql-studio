@@ -5,6 +5,7 @@ use culprit_check_kit::incident_limit::{Extent, IncidentLimit, LimitedIncident};
 use culprit_model::{i18n::Message, message};
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::diagnostic_revision::{IncidentRecovery, NativeIncident};
+use culprit_protocol::own_incidents::{IncidentFamily, OwnIncident};
 use culprit_protocol::recipes::Trigger;
 use culprit_protocol::{CollectionTarget, NativeRecordIdentity, SourcePartition};
 use serde::{Deserialize, Serialize};
@@ -18,8 +19,8 @@ pub enum MssqlIncidentFamily {
     AgentJobs,
 }
 
-impl MssqlIncidentFamily {
-    pub fn measurement(
+impl IncidentFamily for MssqlIncidentFamily {
+    fn measurement(
         self,
         target: &CollectionTarget,
         partition: &SourcePartition,
@@ -40,14 +41,18 @@ pub enum MssqlDiagnosticIncident {
     AgentJobFailed { job: String, run: String },
 }
 
-impl MssqlDiagnosticIncident {
-    pub fn family(&self) -> MssqlIncidentFamily {
+impl OwnIncident for MssqlDiagnosticIncident {
+    type Family = MssqlIncidentFamily;
+
+    fn family(&self) -> MssqlIncidentFamily {
         match self {
             Self::MovementSuspended { .. } => MssqlIncidentFamily::AvailabilityGroups,
             Self::AgentJobFailed { .. } => MssqlIncidentFamily::AgentJobs,
         }
     }
+}
 
+impl MssqlDiagnosticIncident {
     pub fn from_movement(sample: Sample<'_>, source: &str) -> Option<Self> {
         let AvailabilityMovement::Suspended { group, database, replica, reason } =
             sample.availability_movement(source)?

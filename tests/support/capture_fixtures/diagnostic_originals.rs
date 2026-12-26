@@ -1,7 +1,7 @@
 //! Controlled original facts reuse existing native-shaped corpora. They are not runtime/native qualification.
 use super::{
     ActivitySessionContext, CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription,
-    StorageWaitObservation, TelemetryRecord,
+    TelemetryRecord,
 };
 use crate::capture_fixtures::{
     cleanup::{CleanupCase, cleanup_evidence},
@@ -346,11 +346,13 @@ fn history(
     (source, rows)
 }
 
-pub fn ysql_storage_wait_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let node = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-    let reading = YsqlStorageWaitEvidence {
+const YSQL_NODE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+/// A request that three samples show in the same storage wait.
+pub fn ysql_storage_wait() -> YsqlStorageWaitEvidence {
+    YsqlStorageWaitEvidence {
         request: YsqlStorageRequest {
-            node: node.into(),
+            node: YSQL_NODE.into(),
             database_oid: 16384,
             query_id: "-42".into(),
             request_id: "12345678-1111-2222-3333-444444444444".into(),
@@ -359,8 +361,16 @@ pub fn ysql_storage_wait_evidence() -> (CollectionDescription, Vec<TelemetryReco
         samples: ["2020-01-01T11:58:58Z", "2020-01-01T11:59:24Z", "2020-01-01T11:59:28Z"].map(str::to_owned),
         transaction_conflict: true,
         process: Some(4711),
-    };
-    let row = reading.observation("2020-01-01T11:55:00Z", "2020-01-01T12:00:00Z").unwrap();
+    }
+}
+
+/// The row that a read of this window writes about it.
+pub fn ysql_storage_wait_row(wait: &YsqlStorageWaitEvidence, from: &str, until: &str) -> culprit_core::Observation {
+    culprit_core::Observation::from_counters(YSQL_ASH_SOURCE, wait.counters(from, until).unwrap()).unwrap()
+}
+
+pub fn ysql_storage_wait_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let row = ysql_storage_wait_row(&ysql_storage_wait(), "2020-01-01T11:55:00Z", "2020-01-01T12:00:00Z");
     let source = CollectionDescription {
         target: culprit_model::DatabaseIdentity::server(
             culprit_portable_roster::engine_ids::YUGABYTE,
@@ -371,7 +381,7 @@ pub fn ysql_storage_wait_evidence() -> (CollectionDescription, Vec<TelemetryReco
         )
         .into(),
         partition: SourcePartition::Target,
-        source: ysql_operational_source(node),
+        source: ysql_operational_source(YSQL_NODE),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Operational,

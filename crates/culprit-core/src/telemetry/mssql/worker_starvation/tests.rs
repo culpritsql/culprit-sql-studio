@@ -4,6 +4,7 @@ use crate::telemetry::{
     SourceReadExecutionScope, SourceReadQuestion, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::telemetry::{NativeDataset, SnapshotDataset};
+use culprit_check_kit::own_incidents::{IncidentRead, OwnIncidents, Recorded};
 use culprit_model::Counter;
 use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, SourceContinuity, StateSourceCoverage};
@@ -14,8 +15,9 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::CollectionSubject;
 use culprit_protocol::SourceReadHeader;
+use culprit_protocol::own_rows::RowView;
 use culprit_protocol::source_read::SharedReadAuthority;
-use culprit_protocol::{CollectionTarget, SourcePartition};
+use culprit_protocol::{CollectionTarget, DatasetFields, NativeReadContext, SourcePartition};
 #[test]
 fn local_readonly_and_shared_resource_scopes_are_distinct_and_shared_role_is_not_fabricated() {
     let mut context = point::<ActivityObservation>().context;
@@ -56,6 +58,22 @@ fn worker_queue() -> crate::Observation {
     )
 }
 
+fn operational_capture(owner: &NativeReadContext, dataset: SnapshotDataset, label: &str) -> CollectionDescription {
+    CollectionDescription {
+        target: owner.target.clone(),
+        partition: SourcePartition::Target,
+        source: label.into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+            dataset,
+            observed_from: owner.observed_from.clone(),
+            observed_until: owner.observed_until.clone(),
+            records: 1,
+            sources: vec![StateSourceCoverage::collected(label.into(), 1)],
+        }),
+    }
+}
+
 #[test]
 fn a_worker_queue_cannot_be_exported_as_grants_or_as_the_answer_to_an_unasked_question() {
     use culprit_protocol::captured_snapshot::CapturedPopulation;
@@ -75,19 +93,7 @@ fn a_worker_queue_cannot_be_exported_as_grants_or_as_the_answer_to_an_unasked_qu
             false,
         ),
     ] {
-        let source = CollectionDescription {
-            target: owner.target.clone(),
-            partition: SourcePartition::Target,
-            source: label.into(),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-                dataset,
-                observed_from: owner.observed_from.clone(),
-                observed_until: owner.observed_until.clone(),
-                records: 1,
-                sources: vec![StateSourceCoverage::collected(label.into(), 1)],
-            }),
-        };
+        let source = operational_capture(&owner, dataset, label);
         let mut row = worker_queue();
         row.source = label.into();
         row.key = key.into();
@@ -102,20 +108,29 @@ fn a_worker_queue_cannot_be_exported_as_grants_or_as_the_answer_to_an_unasked_qu
     }
 }
 
+/// As an incident asks it.
+fn waits_for_a_worker(row: &crate::Observation) -> bool {
+    let owner = point::<ActivityObservation>().context;
+    let source = operational_capture(&owner, SnapshotDataset::Operational, row.source.as_str());
+    let read = IncidentRead { source: &source, dataset: DatasetFields::Operational, recorded: Recorded::Nothing };
+    let own: Option<&crate::facts::MssqlFact> = row.body.engine_fact().and_then(Option::from);
+    OwnIncidents::extent(&read, &RowView { own, row }).is_some()
+}
+
 #[test]
 fn positive_worker_queue_is_not_a_task_count_foreign_source_or_absence_claim() {
     let row = worker_queue();
-    assert!(row.mssql_waiting_for_a_worker().is_some());
+    assert!(waits_for_a_worker(&row));
     let mut wrong = row.clone();
     wrong.source = culprit_mssql::read_sources::activity::PENDING_GRANTS.id.into();
-    assert!(wrong.mssql_waiting_for_a_worker().is_none());
+    assert!(!waits_for_a_worker(&wrong));
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::Queue(queue))) =
         &mut wrong.body
     else {
         panic!()
     };
     queue.kind = QueueKind::MemoryGrants;
-    assert!(wrong.mssql_waiting_for_a_worker().is_none());
+    assert!(!waits_for_a_worker(&wrong));
     let mut zero = row;
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::Queue(queue))) =
         &mut zero.body
@@ -124,7 +139,7 @@ fn positive_worker_queue_is_not_a_task_count_foreign_source_or_absence_claim() {
     };
     queue.count = Counter::new(0);
     queue.longest_wait_ms = None;
-    assert!(zero.mssql_waiting_for_a_worker().is_none());
+    assert!(!waits_for_a_worker(&zero));
 }
 
 #[test]

@@ -41,7 +41,7 @@ mod originals;
 mod tasks;
 pub use originals::{
     DiagnosticInputQualification, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticSourceKind,
-    OriginalIncidentDetail, OriginalObservationVerdict, ProviderIncident, ProviderIncidentSource,
+    EngineIncident, OriginalIncidentDetail, OriginalObservationVerdict, ProviderIncident, ProviderIncidentSource,
     diagnostic_original_input_qualification, diagnostic_original_observed_until, diagnostic_original_source_kind,
     mysql_purged_gtids_from_observation, original_revision,
 };

@@ -3,7 +3,8 @@ use super::{
     timescale_jobs_from_source,
 };
 use crate::telemetry::{
-    DiagnosticOriginalCondition, ExportedRecord, ProviderIncident, ProviderIncidentSource, TelemetryRecord,
+    DiagnosticOriginalCondition, EngineIncident, ExportedRecord, ProviderIncident, ProviderIncidentSource,
+    TelemetryRecord,
 };
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::{CaptureIdentity, StateSourceCoverage};
@@ -241,10 +242,9 @@ fn a_deadline_uses_the_source_clock_and_the_exact_materialization_and_objective(
         };
         assert!(matches!(
             incident,
-            ProviderIncident::Postgres(PostgresDiagnosticIncident::TimescaleMaterializationLate {
-                max_lag_minutes: 60,
-                ..
-            })
+            ProviderIncident::Engine(EngineIncident::Postgres(
+                PostgresDiagnosticIncident::TimescaleMaterializationLate { max_lag_minutes: 60, .. }
+            ))
         ));
         assert!(incident.original_detail(&source, record).is_some());
         assert!(

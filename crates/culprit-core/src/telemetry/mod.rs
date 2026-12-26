@@ -161,7 +161,6 @@ pub use storage::StorageRead;
 mod task_space;
 mod tuning;
 mod wait_semantics;
-mod yugabyte;
 pub use activity::{
     ActivityEvidence, ActivityObservation, ActivitySessionContext, ActivityWait, CapturedActivity, SessionNativeContext,
 };
@@ -205,11 +204,11 @@ pub use diagnostics::{
     DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticCheckpoint, DiagnosticCheckpointPart,
     DiagnosticEpisode, DiagnosticInputQualification, DiagnosticOriginalCondition, DiagnosticPopulation,
     DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, DiagnosticScope, DiagnosticSignal,
-    DiagnosticSourceKind, EngineSignal, MAX_DIAGNOSTIC_INPUTS, MssqlDiagnosticSignal, NativeDiagnosticReport,
-    OriginalIncidentDetail, OriginalObservationVerdict, PageFocusPrerequisite, PageSelectionPrerequisite,
-    PostgresDiagnosticSignal, ProviderIncident, ProviderIncidentSource, ReportActivityEvidence,
-    diagnostic_original_input_qualification, diagnostic_original_observed_until, diagnostic_original_source_kind,
-    mysql_purged_gtids_from_observation, original_revision,
+    DiagnosticSourceKind, EngineIncident, EngineSignal, MAX_DIAGNOSTIC_INPUTS, MssqlDiagnosticSignal,
+    NativeDiagnosticReport, OriginalIncidentDetail, OriginalObservationVerdict, PageFocusPrerequisite,
+    PageSelectionPrerequisite, PostgresDiagnosticSignal, ProviderIncident, ProviderIncidentSource,
+    ReportActivityEvidence, diagnostic_original_input_qualification, diagnostic_original_observed_until,
+    diagnostic_original_source_kind, mysql_purged_gtids_from_observation, original_revision,
 };
 pub use fleet::{FleetInventory, FleetSchedule, FleetTarget, ScheduledCollection};
 pub use focus::{
@@ -272,7 +271,6 @@ pub type CollectionResource = culprit_protocol::CollectionResource<TelemetryColl
 pub use task_space::{TaskSpaceObservation, TaskSpaceSnapshot};
 pub use tuning::{TuningFact, TuningObservation};
 pub use wait_semantics::{WaitCounterBinding, checked_wait_counters};
-pub use yugabyte::StorageWaitObservation;
 
 /// Only admitted focused selections can choose a recipe or a scope.
 enum FocusedSnapshot<'a> {

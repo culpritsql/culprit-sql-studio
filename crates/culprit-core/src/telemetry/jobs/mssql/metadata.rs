@@ -3,6 +3,7 @@ use crate::telemetry::{CollectionDescription, SourceObservation, StateSnapshotDe
 use culprit_mssql::agent_jobs::AgentRowRef;
 use culprit_mssql::agent_jobs::MssqlAgentJobsMetadata;
 use culprit_mssql::agent_jobs::incidents::AgentOriginal;
+use culprit_protocol::scheduler::SchedulerOriginal;
 
 impl CollectionDescription {
     pub(crate) fn agent_original(&self) -> Option<AgentOriginal<'_>> {
@@ -14,7 +15,7 @@ impl CollectionDescription {
         else {
             return None;
         };
-        metadata.original(super::super::scheduler_original(self, snapshot)?)
+        metadata.original(SchedulerOriginal::of(self, snapshot)?)
     }
 }
 
@@ -23,7 +24,7 @@ pub(crate) fn agent_metadata_matches_source(
     source: &CollectionDescription,
     snapshot: &StateSnapshotDescription,
 ) -> bool {
-    super::super::scheduler_original(source, snapshot).and_then(|header| metadata.original(header)).is_some()
+    SchedulerOriginal::of(source, snapshot).and_then(|header| metadata.original(header)).is_some()
 }
 
 impl crate::ObservationBody {

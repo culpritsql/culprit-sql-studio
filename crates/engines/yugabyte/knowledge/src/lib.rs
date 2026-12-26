@@ -17,6 +17,7 @@ pub mod evidence;
 pub mod evidence_rules;
 pub mod hints;
 pub mod maintenance_progress;
+mod own_incidents;
 pub mod own_rows;
 pub mod own_scans;
 mod questions;

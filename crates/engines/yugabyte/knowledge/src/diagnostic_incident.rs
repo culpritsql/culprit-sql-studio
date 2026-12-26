@@ -7,11 +7,12 @@ use crate::{
     storage_wait::{YSQL_ASH_SOURCE, YsqlStorageRequest},
 };
 use culprit_check_kit::incident_limit::{Extent, IncidentLimit, LimitedIncident};
-use culprit_model::{UtcInstant, i18n::MessageValue, native_counters::NativeCounterSet};
+use culprit_model::{MeasurementScope, UtcInstant, i18n::MessageValue, native_counters::NativeCounterSet};
 use culprit_model::{i18n::Message, message};
 use culprit_protocol::NativeRecordIdentity;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::diagnostic_revision::{IncidentRecovery, NativeIncident};
+use culprit_protocol::own_incidents::{IncidentFamily, OwnIncident};
 use culprit_protocol::recipes::Trigger;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 use culprit_yugabyte_portable::reports::TerminationReason;
@@ -38,6 +39,33 @@ pub enum YugabyteDiagnosticIncident {
         reason: TerminationReason,
         ended_at: UtcInstant,
     },
+}
+
+/// The captures in which YugabyteDB finds incidents by itself.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = culprit_yugabyte_portable::ID)]
+pub enum YugabyteIncidentFamily {
+    #[serde(rename = "ysql-operational")]
+    Operational,
+}
+
+impl IncidentFamily for YugabyteIncidentFamily {
+    fn measurement(
+        self,
+        target: &CollectionTarget,
+        partition: &SourcePartition,
+        source: &str,
+    ) -> Option<MeasurementScope> {
+        crate::evidence::incidents::incident_measurement(target, partition, source)
+    }
+}
+
+impl OwnIncident for YugabyteDiagnosticIncident {
+    type Family = YugabyteIncidentFamily;
+
+    fn family(&self) -> YugabyteIncidentFamily {
+        YugabyteIncidentFamily::Operational
+    }
 }
 
 impl YugabyteDiagnosticIncident {

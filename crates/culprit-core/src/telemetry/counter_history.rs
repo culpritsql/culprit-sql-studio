@@ -1,7 +1,7 @@
 //! Adjacent scheduled captures support exact native counter intervals. Each engine owns the meaning of its counters.
 use super::{
     CollectionDescription, DiagnosticOriginalEvidence, DiagnosticOriginalRow, DiagnosticScope, DiagnosticSourceKind,
-    ProviderIncident, ProviderIncidentSource, Result, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
+    EngineIncident, ProviderIncidentSource, Result, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
     TelemetryRecord, diagnostic_original_source_kind,
 };
 use crate::ObservationBody;
@@ -16,7 +16,7 @@ use culprit_protocol::{
 use std::sync::Arc;
 
 culprit_knowledge_roster::engine_histories! {
-    ProviderIncidentSource find ProviderIncident;
+    ProviderIncidentSource find EngineIncident;
     pub enum CounterHistorySeries, CounterReadings, CounterIncidentInterval<'a>
 }
 

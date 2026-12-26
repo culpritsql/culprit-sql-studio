@@ -65,7 +65,7 @@ use crate::operations::queues::QueueSample;
 use crate::operations::table_memory::{MssqlTableMemory, MssqlTableMemoryMetadata};
 use crate::operations::transactions::{MssqlCleanupHorizon, MssqlCleanupTransaction};
 use crate::replication::hyperscale::{MssqlHyperscaleReplica, MssqlReplicationScope};
-use crate::replication::samples::{AvailabilityReplicaSample, GeoReplicationSample, MssqlAzureReplicaState};
+use crate::replication::samples::{AvailabilityReplicaSample, GeoReplicationSample, MssqlAzureReplicaState, Sample};
 use crate::resources::hyperscale_log_components::HyperscaleLogComponent;
 use crate::resources::log_rates::ConfiguredLogRateLimits;
 use crate::resources::managed_instance::{MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceSample};
@@ -1128,6 +1128,16 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
 
     pub fn is_jobs_scope(&self) -> bool {
         matches!(self, Self::MssqlAgentJobsScope { .. })
+    }
+
+    pub fn replication_sample(&self) -> Option<Sample<'_>> {
+        Some(match self {
+            Self::AvailabilityGroup(row) => Sample::Availability(row),
+            Self::GeoLink(row) => Sample::Geo(row),
+            Self::HyperscaleReplica(row) => Sample::Hyperscale(row),
+            Self::AzureReplicaState(row) => Sample::AzureLocal(row),
+            _ => return None,
+        })
     }
 
     pub fn agent_row(&self) -> Option<AgentRowRef<'_>> {

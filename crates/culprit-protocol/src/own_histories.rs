@@ -7,6 +7,7 @@ use crate::{
     CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, ObservedSample, StateSnapshotDescription,
     StatementPoint,
     counter_history::{CounterEvidence, CounterHistoryFamily},
+    own_incidents::OwnIncident,
     own_rows::FactOwner,
 };
 use culprit_model::{Result, native_counters::NativeCounterSet};
@@ -37,17 +38,15 @@ impl<'a> HistoryRow<'a> {
 }
 
 pub trait OwnHistories: FactOwner {
-    /// The captures in which the engine finds incidents by itself.
-    type Family: Copy;
     type Series: CounterHistoryFamily;
     /// What one capture adds to a series.
     type Readings: Clone + Debug;
     /// A change between such readings, as an incident recorded it.
     type Change<'a>: Copy;
-    type Incident;
+    type Incident: OwnIncident;
 
     /// The series that a capture belongs to. `None` if one capture alone says everything.
-    fn series_of(family: Self::Family) -> Option<Self::Series>;
+    fn series_of(family: <Self::Incident as OwnIncident>::Family) -> Option<Self::Series>;
 
     /// The series that a list of statements would belong to if the read had recorded which server ran it. Such a capture
     /// can't be compared, and the ones before it can't be reached across it.

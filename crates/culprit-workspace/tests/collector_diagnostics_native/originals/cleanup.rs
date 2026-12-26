@@ -116,7 +116,10 @@ fn complete_cleanup_capture_preserves_tied_holders_and_the_separate_catalog_boun
         let DiagnosticSignal::OriginalObservation {
             condition:
                 DiagnosticOriginalCondition::Provider {
-                    incident: ProviderIncident::Postgres(PostgresDiagnosticIncident::PostgresCleanupHorizon { pin }),
+                    incident:
+                        ProviderIncident::Engine(EngineIncident::Postgres(
+                            PostgresDiagnosticIncident::PostgresCleanupHorizon { pin },
+                        )),
                 },
             ..
         } = &episode.signal

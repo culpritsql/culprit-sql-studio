@@ -207,10 +207,6 @@ impl NativePressure for Mssql {
             queue: Some(culprit_mssql::worker_queue::words),
         }
     }
-
-    fn waiting_for_a_worker(&self, row: &crate::Observation) -> Option<culprit_check_kit::incident_limit::Extent> {
-        row.mssql_waiting_for_a_worker()
-    }
 }
 
 impl NativeSections for Mssql {

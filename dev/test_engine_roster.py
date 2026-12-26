@@ -300,6 +300,21 @@ class EngineRosterTests(unittest.TestCase):
             channel = f"if let Some((own, value)) = <{path} as ::culprit_check_kit::replication::OwnGauge>::of_channel"
             self.assertEqual(gauges.count(channel), 1 if owner.knowledge.gauge else 0, owner.tag)
 
+    def test_every_engine_with_incidents_of_its_own_answers_for_them(self):
+        text = roster.render_knowledge_union(self.manifest)
+        incidents = text.split("macro_rules! engine_incidents")[1].split("macro_rules!")[0]
+        asked = text.split("(incidents, ")[1].split("};")[0]
+        for owner in self.manifest.owners:
+            module, own = f"$crate::{owner.tag.replace('-', '_')}", owner.knowledge.incidents
+            for kind in ("incident", "family"):
+                path = f"{owner.variant}({module}::{getattr(own, kind)})," if own else f"{owner.variant}({module}::"
+                self.assertEqual(incidents.count(path), 1 if own else 0, f"{owner.tag} {kind}")
+            self.assertEqual(f"$each({module}::ID, $($union)+::{owner.variant})" in asked, own is not None, owner.tag)
+        nobody = deepcopy(self.data)
+        for row in nobody["engines"]:
+            row["knowledge"].pop("incidents", None)
+        self.assertNotIn("engine_incidents", roster.render_knowledge_union(roster.parse_manifest(nobody)))
+
     def test_only_the_engine_that_asks_a_focused_question_states_its_rules(self):
         text = roster.render_knowledge_union(self.manifest)
         recipes = text.split("macro_rules! engine_recipes")[1].split("macro_rules!")[0]
@@ -323,6 +338,8 @@ class EngineRosterTests(unittest.TestCase):
             ({"signal": "signal()"}, "must be the path of a Rust type"),
             ({"gauge": "gauge<Row>"}, "must be the path of a Rust type"),
             ({"recipe": 7}, "must be the path of a Rust type"),
+            ({"incidents": {"incident": "incidents::Own"}}, "incidents must be the paths of two Rust types"),
+            ({"incidents": {"incident": "incidents::Own", "family": "own()"}}, "incidents must be the paths of two Rust types"),
             ({"limit": 5}, "knowledge must declare"),
         )
         for change, message in cases:

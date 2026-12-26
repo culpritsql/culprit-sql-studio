@@ -30,7 +30,10 @@ async fn native_vacuum_horizon() {
     let DiagnosticSignal::OriginalObservation {
         condition:
             DiagnosticOriginalCondition::Provider {
-                incident: ProviderIncident::Postgres(PostgresDiagnosticIncident::PostgresCleanupHorizon { pin }),
+                incident:
+                    ProviderIncident::Engine(EngineIncident::Postgres(PostgresDiagnosticIncident::PostgresCleanupHorizon {
+                        pin,
+                    })),
             },
         ..
     } = &revision.episode.signal

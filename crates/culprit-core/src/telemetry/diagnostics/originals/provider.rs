@@ -1,39 +1,40 @@
-//! Positive provider verdicts from a sealed source. Classification never opens a connection.
+//! Incidents that an engine finds by itself in a sealed capture. Classification never opens a connection.
 use super::{
     CollectionDescription, CounterIncidentInterval, Deserialize, ReplicationPressureTrigger, Serialize, TS,
     TelemetryRecord,
 };
-use crate::telemetry::StorageWaitObservation;
 use culprit_check_kit::incident_limit::{Extent, IncidentLimit, LimitedIncident};
 use culprit_check_kit::replication::OwnGauge;
-use culprit_model::MeasurementScope;
-use culprit_mssql::diagnostic_incident::{MssqlDiagnosticIncident, MssqlIncidentFamily};
-use culprit_mysql_knowledge::diagnostic_incident::MysqlDiagnosticIncident;
-use culprit_mysql_knowledge::incidents::MysqlIncidentFamily;
-use culprit_postgres_knowledge::diagnostic_incident::PostgresDiagnosticIncident;
-use culprit_postgres_knowledge::incident_history::PostgresIncidentFamily;
-use culprit_postgres_knowledge::incident_history::counter_events::{
-    FailurePopulation, qualified_sequence, recorded_failure,
-};
 use culprit_protocol::diagnostic_revision::NativeIncident;
-use culprit_yugabyte_knowledge::diagnostic_incident::YugabyteDiagnosticIncident;
-use culprit_yugabyte_knowledge::{
-    evidence::{TerminationSample, YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE},
-    storage_wait::{YSQL_ASH_SOURCE, YsqlStorageWaitEvidence},
-};
 
-pub(super) mod postgres;
+mod own;
 mod presentation;
 mod recovery;
 mod replication;
-mod sequences;
+#[cfg(test)]
+mod sequences_tests;
 mod source;
 mod verdict;
 
+pub(super) use own::ByRow;
 pub use presentation::OriginalIncidentDetail;
 pub use replication::mysql_purged_gtids_from_observation;
-pub use source::ProviderIncidentSource;
+pub(super) use source::shared_extent;
 pub use verdict::OriginalObservationVerdict;
+
+culprit_knowledge_roster::engine_incidents! {
+    /// The captures in which an engine finds incidents by itself.
+    #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+    #[serde(untagged)]
+    #[ts(export)]
+    #[engine_owners(owner = Self::owner)]
+    pub enum ProviderIncidentSource;
+    /// An incident that only its own engine knows. Its fields already say which one it is.
+    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+    #[serde(untagged)]
+    #[ts(export)]
+    pub enum EngineIncident
+}
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
@@ -44,64 +45,40 @@ pub enum ProviderIncident {
         trigger: Box<ReplicationPressureTrigger>,
     },
     #[serde(untagged)]
-    Postgres(PostgresDiagnosticIncident),
-    #[serde(untagged)]
-    Mysql(MysqlDiagnosticIncident),
-    #[serde(untagged)]
-    Yugabyte(YugabyteDiagnosticIncident),
-    #[serde(untagged)]
-    Mssql(MssqlDiagnosticIncident),
-}
-
-/// An incident of one engine, with everything that only the engine knows about it.
-trait EngineIncident: NativeIncident + LimitedIncident {}
-impl<T: NativeIncident + LimitedIncident> EngineIncident for T {}
-
-enum IncidentOwner<'a> {
-    Replication(&'a ReplicationPressureTrigger),
-    Engine(&'a dyn EngineIncident),
+    Engine(EngineIncident),
 }
 
 impl LimitedIncident for ProviderIncident {
     fn incident_limit(&self) -> IncidentLimit {
-        match self.owner() {
-            IncidentOwner::Replication(trigger) => trigger.gauge.incident_limit(),
-            IncidentOwner::Engine(incident) => incident.incident_limit(),
+        match self {
+            Self::ReplicationPressure { trigger } => trigger.gauge.incident_limit(),
+            Self::Engine(incident) => incident.known().incident_limit(),
         }
     }
 
     fn incident_extent(&self) -> Extent {
-        match self.owner() {
-            IncidentOwner::Replication(trigger) => Extent::of_bytes(Some(trigger.confirmation.value.get())),
-            IncidentOwner::Engine(incident) => incident.incident_extent(),
+        match self {
+            Self::ReplicationPressure { trigger } => Extent::of_bytes(Some(trigger.confirmation.value.get())),
+            Self::Engine(incident) => incident.known().incident_extent(),
         }
     }
 }
 
 impl ProviderIncident {
     fn admission_owner(&self) -> Option<culprit_model::EngineId> {
-        self.source().admission_owner()
+        self.source().owner()
     }
 
     pub(super) fn counter_interval(&self) -> Option<CounterIncidentInterval<'_>> {
-        CounterIncidentInterval::of(self)
+        let Self::Engine(incident) = self else { return None };
+        CounterIncidentInterval::of(incident)
     }
 
-    /// Bind one concrete verdict once. Neither report consumers nor lifecycle rules dispatch by engine.
-    fn owner(&self) -> IncidentOwner<'_> {
-        IncidentOwner::Engine(match self {
-            Self::ReplicationPressure { trigger } => return IncidentOwner::Replication(trigger),
-            Self::Postgres(incident) => incident,
-            Self::Mysql(incident) => incident,
-            Self::Yugabyte(incident) => incident,
-            Self::Mssql(incident) => incident,
-        })
-    }
-
+    /// Neither report consumers nor lifecycle rules dispatch by engine.
     pub fn native(&self) -> &dyn NativeIncident {
-        match self.owner() {
-            IncidentOwner::Replication(trigger) => trigger,
-            IncidentOwner::Engine(incident) => incident,
+        match self {
+            Self::ReplicationPressure { trigger } => &**trigger,
+            Self::Engine(incident) => incident.known(),
         }
     }
 
@@ -115,127 +92,35 @@ impl ProviderIncident {
             return interval.matches_after(source, row);
         }
         match self {
-            Self::Postgres(PostgresDiagnosticIncident::PostgresCleanupHorizon { pin }) => source
-                .cleanup_capture()
-                .zip(row.cleanup_row())
-                .is_some_and(|(capture, input)| capture.matches_pin(input, pin)),
             Self::ReplicationPressure { trigger } => trigger.persists(source, row),
-            _ => Self::from_record(self.source(), source, row).as_ref() == Some(self),
+            Self::Engine(incident) => own::rules_of(&source.target.engine())
+                .and_then(|rules| rules.still_says(incident, source, row))
+                .unwrap_or_else(|| Self::from_record(self.source(), source, row).as_ref() == Some(self)),
         }
     }
 
     pub(super) fn source(&self) -> ProviderIncidentSource {
         match self {
-            Self::Postgres(incident) => ProviderIncidentSource::Postgres(incident.family()),
-            Self::Mysql(incident) => ProviderIncidentSource::Mysql(incident.family()),
-            Self::Mssql(incident) => ProviderIncidentSource::Mssql(incident.family()),
-            Self::Yugabyte(_) => ProviderIncidentSource::YsqlOperational,
+            Self::Engine(incident) => incident.family(),
             Self::ReplicationPressure { trigger } => trigger.gauge.incident_family(),
         }
     }
 
+    /// The incident that this row shows by itself.
     pub(super) fn from_record(
         family: ProviderIncidentSource,
         header: &CollectionDescription,
         record: &TelemetryRecord,
     ) -> Option<Self> {
-        if let TelemetryRecord::Replication(row) = record {
-            return Self::from_replication(family, header, row);
-        }
-        let TelemetryRecord::Operational(row) = record else { return None };
-        let snapshot = header.observation.snapshot()?;
-        if !snapshot.accepts(record.stream(), &row.source) {
-            return None;
-        }
-        let incident = match (family, &row.body) {
-            (ProviderIncidentSource::Mysql(MysqlIncidentFamily::ThreadPool), crate::ObservationBody::CounterSet(_)) => {
-                let point = row.recorded_thread_group(snapshot)?;
-                Self::Mysql(MysqlDiagnosticIncident::from_thread_group(&point)?)
-            }
-            (ProviderIncidentSource::Postgres(PostgresIncidentFamily::TimescaleJobs), _) => {
-                let original = header.timescale_original()?.incident(row)?;
-                Self::Postgres(PostgresDiagnosticIncident::from_scheduler(original)?)
-            }
-            (
-                ProviderIncidentSource::Postgres(PostgresIncidentFamily::Sequences),
-                crate::ObservationBody::CatalogCounters(point),
-            ) => {
-                let sequence = qualified_sequence(&row.source, point)?;
-                let steps = sequences::capacity_steps(row, point, &sequence)?;
-                Self::Postgres(PostgresDiagnosticIncident::SequenceBoundary {
-                    sequence: sequence.name,
-                    remaining_steps: std::num::NonZeroU16::new(steps),
-                })
-            }
-            (
-                ProviderIncidentSource::Postgres(PostgresIncidentFamily::Database)
-                | ProviderIncidentSource::Postgres(PostgresIncidentFamily::Archiver),
-                crate::ObservationBody::CounterSet(point),
-            ) => {
-                if point.key().ok()? != row.key {
-                    return None;
-                }
-                let population = match family {
-                    ProviderIncidentSource::Postgres(PostgresIncidentFamily::Database) => {
-                        FailurePopulation::Database(&header.target.database()?.database)
-                    }
-                    _ => FailurePopulation::Archiver,
-                };
-                let failure = recorded_failure(population, &row.source, point, &snapshot.observed_until)?;
-                Self::Postgres(PostgresDiagnosticIncident::from_failure(failure)?)
-            }
-            (ProviderIncidentSource::YsqlOperational, _) if row.source == YSQL_ASH_SOURCE => {
-                let request = Box::new(YsqlStorageWaitEvidence::from_original(header, row)?.request);
-                Self::Yugabyte(YugabyteDiagnosticIncident::YsqlStorageWait { request })
-            }
-            (ProviderIncidentSource::YsqlOperational, crate::ObservationBody::CounterSet(point))
-                if row.source == YB_SERVERS_METRICS_SOURCE && point.key().ok()? == row.key =>
-            {
-                Self::Yugabyte(YugabyteDiagnosticIncident::from_memory(
-                    point,
-                    &snapshot.observed_from,
-                    &snapshot.observed_until,
-                )?)
-            }
-            (ProviderIncidentSource::YsqlOperational, _) if row.source == YB_TERMINATED_QUERIES_SOURCE => {
-                let point = row.terminated_query().filter(|point| point.key().is_ok_and(|key| key == row.key))?;
-                Self::Yugabyte(YugabyteDiagnosticIncident::from_termination(
-                    point,
-                    &header.target,
-                    &header.partition,
-                    &header.source,
-                    &snapshot.observed_until,
-                )?)
-            }
-            (ProviderIncidentSource::Mssql(MssqlIncidentFamily::AgentJobs), _) => {
-                let run = header.agent_original()?.failed_run(row)?;
-                Self::Mssql(MssqlDiagnosticIncident::from_run(run))
-            }
-            (
-                ProviderIncidentSource::Mysql(MysqlIncidentFamily::Allocators),
-                crate::ObservationBody::CatalogCounters(point),
-            ) => {
-                let sequence = culprit_mysql_knowledge::incidents::recorded_allocator(
-                    &header.target.database()?.database,
-                    &row.source,
-                    point,
-                )?;
-                let steps = sequences::capacity_steps(row, point, &sequence)?;
-                Self::Mysql(MysqlDiagnosticIncident::AutoIncrementBoundary {
-                    column: sequence.name,
-                    remaining_steps: std::num::NonZeroU16::new(steps),
-                })
-            }
-            (
-                ProviderIncidentSource::Mysql(MysqlIncidentFamily::Galera)
-                | ProviderIncidentSource::Mysql(MysqlIncidentFamily::Group),
-                _,
-            ) => {
-                let failure = header.replication_original()?.recorded_member(row)?.failure()?;
-                Self::Mysql(MysqlDiagnosticIncident::from_failure(failure))
-            }
+        let source = match record {
+            TelemetryRecord::Operational(row) => row.source.as_str(),
+            TelemetryRecord::Replication(row) if row.fits_source(header) => row.source.as_str(),
             _ => return None,
         };
-        (incident.source() == family && incident.native().is_valid()).then_some(incident)
+        if !header.observation.snapshot()?.accepts(record.stream(), source) {
+            return None;
+        }
+        let incident = own::rules_of(&header.target.engine())?.incident(family, header, record)?;
+        (incident.family() == family && incident.known().is_valid()).then_some(Self::Engine(incident))
     }
 }

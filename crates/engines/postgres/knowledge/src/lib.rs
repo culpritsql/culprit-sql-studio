@@ -39,6 +39,7 @@ pub mod multixact;
 pub mod native_failures;
 mod own_failures;
 pub mod own_histories;
+mod own_incidents;
 mod own_logs;
 pub mod own_rows;
 pub mod own_scans;

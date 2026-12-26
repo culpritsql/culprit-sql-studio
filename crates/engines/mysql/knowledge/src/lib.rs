@@ -36,6 +36,7 @@ pub mod operational_sections;
 pub mod operations;
 mod own_failures;
 pub mod own_histories;
+mod own_incidents;
 pub mod own_rows;
 pub mod own_scans;
 pub mod paged_capture;

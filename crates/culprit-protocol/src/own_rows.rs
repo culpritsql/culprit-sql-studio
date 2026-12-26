@@ -9,7 +9,7 @@ use crate::{
     SourcePartition, captured_snapshot::OperationalSource, source_observation::CollectionSource,
 };
 use culprit_model::{
-    Result, SourceId, SourceState, locate_error, native_counters::NativeCounterSet,
+    Result, SourceId, SourceState, catalog::NativeCatalogCounters, locate_error, native_counters::NativeCounterSet,
     workload::StatementRuntimeDistribution,
 };
 
@@ -74,6 +74,8 @@ pub fn describe<Row, Scope>(
 #[derive(Clone, Copy, Debug)]
 pub enum SharedBody<'a> {
     Counters(&'a NativeCounterSet),
+    /// The counters of one object of the catalog.
+    Catalog(&'a NativeCatalogCounters),
     RuntimeDistribution(&'a StatementRuntimeDistribution),
 }
 
@@ -88,6 +90,14 @@ pub trait StoredRow {
 pub struct RowView<'a, Own, Row> {
     pub own: Option<&'a Own>,
     pub row: &'a Row,
+}
+
+impl<'a, Own, Row: StoredRow> RowView<'a, Own, Row> {
+    /// Its counters, if nothing but their own key and scope names them.
+    pub fn plain_counters(&self) -> Option<&'a NativeCounterSet> {
+        let Some(SharedBody::Counters(counters)) = self.row.shared_body() else { return None };
+        self.row.sample().is_plain_counters(counters).then_some(counters)
+    }
 }
 
 impl<Own, Row> RowView<'_, Own, Row> {

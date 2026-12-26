@@ -1,7 +1,9 @@
 use super::*;
 use crate::capture_fixtures::clickhouse::clickhouse_repeated_failures;
 use crate::capture_fixtures::diagnostic_originals::DiagnosticOriginalCase as Case;
-use crate::capture_fixtures::diagnostic_originals::diagnostic_original_evidence;
+use crate::capture_fixtures::diagnostic_originals::{
+    diagnostic_original_evidence, ysql_storage_wait, ysql_storage_wait_row,
+};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::{
@@ -22,7 +24,7 @@ use culprit_protocol::{
 };
 use culprit_yugabyte_knowledge::{
     evidence::{YB_TERMINATED_QUERIES_SOURCE, YsqlTerminationObservation, ysql_operational_source},
-    storage_wait::{YsqlStorageOperation, YsqlStorageRequest, YsqlStorageWaitEvidence},
+    storage_wait::{YsqlStorageOperation, YsqlStorageWaitEvidence},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -850,7 +852,6 @@ mod thread_pool;
 fn repeated_ysql_storage_waits_keep_one_request_episode_and_source_verified_conflict_evidence() {
     let (source, rows) = crate::capture_fixtures::diagnostic_originals::ysql_storage_wait_evidence();
     let [TelemetryRecord::Operational(row)] = rows.as_slice() else { panic!() };
-    let evidence = YsqlStorageWaitEvidence::from_original(&source, row).unwrap();
     let first = observe(&source, &rows, None, "ysql-storage");
     let [episode] = &first.checkpoint.episodes[..] else { panic!("expected an incident for the request") };
     let DiagnosticSignal::OriginalObservation { condition: DiagnosticOriginalCondition::Provider { incident }, .. } =
@@ -859,9 +860,9 @@ fn repeated_ysql_storage_waits_keep_one_request_episode_and_source_verified_conf
         panic!()
     };
     assert!(incident.original_detail(&source, &rows[0]).unwrap().contains("conflicting transaction"));
-    let evidence = YsqlStorageWaitEvidence { transaction_conflict: false, ..evidence };
-    let repeated =
-        [TelemetryRecord::Operational(evidence.observation("2020-01-01T11:55:01Z", "2020-01-01T12:00:01Z").unwrap())];
+    let without_conflict = YsqlStorageWaitEvidence { transaction_conflict: false, ..ysql_storage_wait() };
+    let repeated = ysql_storage_wait_row(&without_conflict, "2020-01-01T11:55:01Z", "2020-01-01T12:00:01Z");
+    let repeated = [TelemetryRecord::Operational(repeated)];
     let second = observe(&source, &repeated, Some(&first.checkpoint), "ysql-storage-again");
     assert_eq!(second.checkpoint.episodes.len(), 1);
     assert_eq!(second.checkpoint.episodes[0].id, episode.id);
@@ -887,7 +888,8 @@ fn repeated_ysql_storage_waits_keep_one_request_episode_and_source_verified_conf
             }
         }
         invalid.key = point.key().unwrap();
-        assert!(YsqlStorageWaitEvidence::from_original(&source, &invalid).is_none(), "{change}");
+        let invalid = TelemetryRecord::Operational(invalid);
+        assert!(DiagnosticOriginalCondition::from_record(&source, &invalid).is_none(), "{change}");
     }
 }
 
@@ -921,8 +923,6 @@ fn polls_saw(process: u32, at: &str, is_named: bool) -> PollWatch {
 #[test]
 fn a_sampled_storage_wait_opens_no_second_incident_for_a_wait_that_has_one() {
     let (source, rows) = crate::capture_fixtures::diagnostic_originals::ysql_storage_wait_evidence();
-    let [TelemetryRecord::Operational(row)] = rows.as_slice() else { panic!() };
-    let evidence = YsqlStorageWaitEvidence::from_original(&source, row).unwrap();
     let opened = observe(&source, &rows, None, "storage-alone");
     let [alone] = &opened.checkpoint.episodes[..] else { panic!("without the lock view it is the only sign") };
     assert_eq!(alone.goes_on_in, None);
@@ -936,9 +936,9 @@ fn a_sampled_storage_wait_opens_no_second_incident_for_a_wait_that_has_one() {
     assert_eq!(after(polls_saw(4712, between, true), &rows), 1, "another session waited for that lock");
     assert_eq!(after(polls_saw(4711, "2020-01-01T11:58:57Z", true), &rows), 1, "that wait was over by then");
 
-    let request = YsqlStorageRequest { operation: YsqlStorageOperation::Read, ..evidence.request.clone() };
-    let reading = YsqlStorageWaitEvidence { request, ..evidence };
-    let read = reading.observation("2020-01-01T11:55:00Z", "2020-01-01T12:00:00Z").unwrap();
+    let mut reading = ysql_storage_wait();
+    reading.request.operation = YsqlStorageOperation::Read;
+    let read = ysql_storage_wait_row(&reading, "2020-01-01T11:55:00Z", "2020-01-01T12:00:00Z");
     let read = [TelemetryRecord::Operational(read)];
     assert_eq!(after(polls_saw(4711, between, true), &read), 0);
     assert_eq!(after(polls_saw(4711, between, false), &read), 1, "a statement that reads has a name in the lock view");
