@@ -54,7 +54,7 @@ impl Original {
                 else {
                     return None;
                 };
-                (definition.context.identity.key().unwrap() == run.context.identity.key().unwrap()).then_some(position)
+                definition.context.identity.same_statement(&run.context.identity).then_some(position)
             })
             .collect::<Vec<_>>();
         let [position] = positions.as_slice() else {
@@ -161,7 +161,7 @@ fn explain(capture: &Captured, position: usize, statement: &CachedStatementIdent
     else {
         panic!()
     };
-    assert_eq!(definition.context.identity.key().unwrap(), statement.key().unwrap());
+    assert!(definition.context.identity.same_statement(statement));
     if definition.parameter_context_proof.is_none() {
         crate::assertions::scalar_plan_diagnostics::report(source, definition);
     }

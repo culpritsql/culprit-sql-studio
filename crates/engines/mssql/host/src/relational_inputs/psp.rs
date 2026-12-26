@@ -103,10 +103,10 @@ impl PspAcceptanceHost for Host {
 }
 
 fn select(capture: &Captured, variant: PspVariant) -> SelectedVariant {
-    let key = variant.identity.key().unwrap();
     let mut positions = capture.records.iter().enumerate().filter(|(_, row)| {
         definition(&row.record).is_some_and(|definition| {
-            definition.context.database_id == variant.database_id && definition.context.identity.key().unwrap() == key
+            definition.context.database_id == variant.database_id
+                && definition.context.identity.same_statement(&variant.identity)
         })
     });
     let (position, row) = positions.next().expect("each native variant has one retained original");
@@ -189,7 +189,7 @@ fn definition(row: &TelemetryRecord) -> Option<&MssqlRetainedPlanDefinition> {
 fn explain(source: &CollectionDescription, row: &TelemetryRecord, variant: &PspVariant) -> Plan {
     let definition = definition(row).expect("retained native definition");
     assert_eq!(definition.context.database_id, variant.database_id);
-    assert_eq!(definition.context.identity.key().unwrap(), variant.identity.key().unwrap());
+    assert!(definition.context.identity.same_statement(&variant.identity));
     assert!(definition.parameter_context_proof.is_some());
     let DefinitionPayload::Available { text: xml, .. } = &definition.batch_plan.payload else {
         panic!("original native variant XML is unavailable")

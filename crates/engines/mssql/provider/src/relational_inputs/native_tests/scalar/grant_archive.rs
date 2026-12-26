@@ -301,7 +301,7 @@ fn require_native_wait_window(original: &RecordedRun, sampled_wait_ms: u64, wind
 }
 
 fn require_unchanged_execution(original: &RecordedRun, counterpart: &RecordedRun) {
-    assert_eq!(original.context.identity.key().unwrap(), counterpart.context.identity.key().unwrap());
+    assert!(original.context.identity.same_statement(&counterpart.context.identity));
     assert_eq!(original.result, counterpart.result);
     let pair = native_runtime_pair(&original.plan, &counterpart.plan);
     assert_eq!(pair.relation(), NativeRuntimeInputRelation::Same);

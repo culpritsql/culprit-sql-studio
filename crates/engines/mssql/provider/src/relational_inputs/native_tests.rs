@@ -163,10 +163,9 @@ async fn named_definitions(reader: &mut ReadSession, object: i64, marker: &str) 
 }
 
 async fn exact_definitions(reader: &mut impl NativeRead, expected: &CachedStatementContext) -> Vec<NamedDefinition> {
-    let key = expected.identity.key().unwrap();
     verified_definitions(reader, |row| {
         let current = crate::cached_statements::context(row).unwrap();
-        current.database_id == expected.database_id && current.identity.key().unwrap() == key
+        current.database_id == expected.database_id && current.identity.same_statement(&expected.identity)
     })
     .await
 }

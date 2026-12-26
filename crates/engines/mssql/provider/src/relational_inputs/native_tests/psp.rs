@@ -87,8 +87,8 @@ async fn healthy(fixture: &OwnedSourceFixture, database: &str, host: &mut impl P
         let plain_small=probe.record(2,RoutingExpectation::Ordinary,None).await;
         let plain_large=probe.record(1,RoutingExpectation::Ordinary,Some(&plain_small.recorded.context)).await;
         assert_same_incarnation(&plain_small.recorded.context,&plain_large.recorded.context);
-        assert_ne!(plain_large.recorded.context.identity.key().unwrap(),common.recorded.context.identity.key().unwrap());
-        assert_ne!(plain_large.recorded.context.identity.key().unwrap(),rare.recorded.context.identity.key().unwrap());
+        assert!(!plain_large.recorded.context.identity.same_statement(&common.recorded.context.identity));
+        assert!(!plain_large.recorded.context.identity.same_statement(&rare.recorded.context.identity));
         assert_eq!(plain_large.recorded.result,common.recorded.result,"identical SQL and input, unchanged data/statistics/indexes");
         assert_eq!(plain_small.recorded.result,rare.recorded.result);
         assert_eq!(plain_large.recorded.plan.facts().parameter_context.as_ref().unwrap().retrieved_from_cache,Some(true));
@@ -109,7 +109,7 @@ async fn healthy(fixture: &OwnedSourceFixture, database: &str, host: &mut impl P
 }
 fn assert_same_incarnation(original: &CachedStatementContext, current: &CachedStatementContext) {
     assert_eq!(original.database_id, current.database_id);
-    assert_eq!(original.identity.key().unwrap(), current.identity.key().unwrap());
+    assert!(original.identity.same_statement(&current.identity));
 }
 fn assert_same_variant(original: &probe::Run, current: &probe::Run) {
     assert_eq!(original.variant, current.variant);
@@ -123,7 +123,7 @@ fn assert_distinct_native_children(common: &probe::Run, rare: &probe::Run) {
     assert_ne!(common.variant, rare.variant);
     assert_ne!(common.plan_hash, rare.plan_hash);
     assert_eq!(common.recorded.context.database_id, rare.recorded.context.database_id);
-    assert_ne!(common.recorded.context.identity.key().unwrap(), rare.recorded.context.identity.key().unwrap());
+    assert!(!common.recorded.context.identity.same_statement(&rare.recorded.context.identity));
     // SQL Server documents the shared query hash across native variants; it cannot select either child.
     assert_eq!(common.recorded.context.query_hash, rare.recorded.context.query_hash);
 }

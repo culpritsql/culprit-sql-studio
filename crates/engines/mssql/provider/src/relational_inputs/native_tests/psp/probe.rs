@@ -82,7 +82,7 @@ impl<'a> Probe<'a> {
                     let before = exact_definitions(&mut reader, original).await;
                     assert!(
                         before.iter().any(|row| row.fact.context.database_id == original.database_id
-                            && row.fact.context.identity.key().unwrap() == original.identity.key().unwrap()),
+                            && row.fact.context.identity.same_statement(&original.identity)),
                         "the exact original generation must exist before execution"
                     );
                 }

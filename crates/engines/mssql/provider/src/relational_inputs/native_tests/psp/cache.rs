@@ -59,7 +59,7 @@ async fn lookup(
         || !crate::read::text(row, "query_plan_hash")?.eq_ignore_ascii_case(&identity.plan_hash)
         || original.is_some_and(|original| {
             original.database_id != context.database_id
-                || original.identity.key().unwrap() != context.identity.key().unwrap()
+                || !original.identity.same_statement(&context.identity)
         })
     {
         return Err(CollectionStop::SourceChanged.error());

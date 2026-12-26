@@ -136,7 +136,7 @@ async fn changed_statistics(fixture: &OwnedSourceFixture, database: &str) {
             "explicit_procedure_recompile_dispatches":1,
             "original_cache_identity":&original.context.identity,
             "counterpart_cache_identity":&counterpart.context.identity,
-            "observed_cache_identity_changed":original.context.identity.key().unwrap()!=counterpart.context.identity.key().unwrap(),
+            "observed_cache_identity_changed":!original.context.identity.same_statement(&counterpart.context.identity),
             "original_native_retrieved_from_cache":original.plan.facts().parameter_context.as_ref().and_then(|context|context.retrieved_from_cache),
             "counterpart_native_retrieved_from_cache":counterpart.plan.facts().parameter_context.as_ref().and_then(|context|context.retrieved_from_cache),
             "owned_application_executions":3,"owned_actual_plan_capture_dispatches":9,

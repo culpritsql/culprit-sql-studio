@@ -254,10 +254,9 @@ impl ScalarGrantArchive for Archive {
     async fn retained_plan(&mut self, statement: &CachedStatementContext) -> Result<()> {
         let capture = self.plan_point()?;
         require_consecutive(self.waiting_point()?, capture)?;
-        let key = statement.identity.key()?;
         let mut matches = capture.records.iter().enumerate().filter(|(_, row)| {
             retained_definition(&row.record)
-                .is_some_and(|definition| definition.context.identity.key().is_ok_and(|candidate| candidate == key))
+                .is_some_and(|definition| definition.context.identity.same_statement(&statement.identity))
         });
         let (position, _) = matches.next().ok_or_else(invalid)?;
         if matches.next().is_some() {

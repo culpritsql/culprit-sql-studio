@@ -50,7 +50,7 @@ async fn compare(fixture: &OwnedSourceFixture, database: &str, direction: Direct
     let mut probe = Probe::new(fixture, database, IndexCoverage::LookupRequired).await;
     let original = probe.record(direction.initial(), CacheExpectation::New).await;
     let affected = probe.record(direction.affected(), CacheExpectation::Reused(&original.context)).await;
-    assert_eq!(original.context.identity.key().unwrap(), affected.context.identity.key().unwrap());
+    assert!(original.context.identity.same_statement(&affected.context.identity));
     assert_context(&original, ParameterValues::Same);
     assert_context(&affected, ParameterValues::Different);
     match direction {
@@ -72,7 +72,7 @@ async fn compare(fixture: &OwnedSourceFixture, database: &str, direction: Direct
     let mut retained = Original::capture(&probe, &affected).await;
     probe.edit(ScalarEdit::Recompile).await;
     let fresh = probe.record(direction.affected(), CacheExpectation::New).await;
-    assert_ne!(affected.context.identity.key().unwrap(), fresh.context.identity.key().unwrap());
+    assert!(!affected.context.identity.same_statement(&fresh.context.identity));
     assert_eq!(affected.result, fresh.result, "identical input and SQL must retain identical semantics");
     assert_context(&fresh, ParameterValues::Same);
     match direction {
@@ -211,7 +211,7 @@ async fn counted_lookup(fixture: &OwnedSourceFixture, database: &str) {
     let mut retained = Original::capture(&probe, &affected).await;
     probe.edit(ScalarEdit::Recompile).await;
     let scan_run = probe.record_native(1, CacheExpectation::New).await;
-    assert_ne!(affected.context.identity.key().unwrap(), scan_run.context.identity.key().unwrap());
+    assert!(!affected.context.identity.same_statement(&scan_run.context.identity));
     assert_eq!(affected.result, scan_run.result);
     assert_context(&scan_run, ParameterValues::Same);
     assert!(scan_run.plan.nodes().iter().all(|node| node.kind != culprit_model::plan::NodeKind::Lookup));
