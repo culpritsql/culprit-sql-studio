@@ -341,6 +341,13 @@ impl Connections<'_> {
         self.select(name)?.telemetry_recipes()
     }
 
+    /// Which reads of this connection's engine a case asks for.
+    #[cfg(feature = "collector")]
+    pub(crate) fn questions(&self, name: &str) -> Result<culprit_protocol::recipes::Questions> {
+        let engine = self.roster.require(&self.store.get(name)?.engine)?;
+        Ok(self.registration_in(engine)?.questions())
+    }
+
     pub fn qualification_component(&self, name: &str) -> Result<Option<culprit_model::ComponentVersion>> {
         let engine = self.roster.require(&self.store.get(name)?.engine)?;
         Ok(self.registration_in(engine)?.qualification_component().cloned())

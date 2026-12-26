@@ -789,6 +789,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "",
             f"        impl {trouble}::Trouble for $union {{",
             *answer("responsible(&self) -> ::culprit_protocol::derived_diagnosis::responsibility::Responsibility", f"{trouble}::Trouble::responsible(own)"),
+            *answer("trigger(&self) -> ::culprit_protocol::recipes::Trigger", f"{trouble}::Trouble::trigger(own)"),
             *answer(f"incident_limit(&self) -> ::std::option::Option<{trouble}::IncidentLimit>", f"{trouble}::Trouble::incident_limit(own)"),
             *answer("shared_trouble(&self) -> ::std::option::Option<::std::borrow::Cow<'_, str>>", f"{trouble}::Trouble::shared_trouble(own)"),
             *answer("contended_resource(&self) -> ::std::option::Option<&::culprit_model::wait_resources::ObservedWaitResource>",

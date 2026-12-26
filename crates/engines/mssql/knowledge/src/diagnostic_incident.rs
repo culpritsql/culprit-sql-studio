@@ -5,6 +5,7 @@ use culprit_check_kit::incident_limit::{Extent, IncidentLimit, LimitedIncident};
 use culprit_model::{i18n::Message, message};
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::diagnostic_revision::{IncidentRecovery, NativeIncident};
+use culprit_protocol::recipes::Trigger;
 use culprit_protocol::{CollectionTarget, NativeRecordIdentity, SourcePartition};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -105,6 +106,10 @@ impl NativeIncident for MssqlDiagnosticIncident {
             Self::MovementSuspended { .. } => IncidentRecovery::CompleteScope,
             Self::AgentJobFailed { .. } => IncidentRecovery::PointOnly,
         }
+    }
+
+    fn trigger(&self) -> Trigger {
+        Trigger::Own(self.asks())
     }
 
     fn responsible(&self) -> Responsibility {

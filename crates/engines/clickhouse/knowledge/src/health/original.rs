@@ -16,7 +16,7 @@ use culprit_model::{
     plan::DefinitionPayload,
     valid_digest,
 };
-use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, SourcePartition};
+use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, SourcePartition, recipes::Trigger};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -82,7 +82,11 @@ impl ClickHouseOriginalCondition {
     }
 
     pub fn declared(&self) -> RecordedTrouble {
-        RecordedTrouble { limit: self.incident.incident_limit(), responsible: self.incident.responsible() }
+        RecordedTrouble {
+            limit: self.incident.incident_limit(),
+            responsible: self.incident.responsible(),
+            trigger: Trigger::Own(self.incident.asks()),
+        }
     }
 
     pub fn investigation_label(&self) -> Message {

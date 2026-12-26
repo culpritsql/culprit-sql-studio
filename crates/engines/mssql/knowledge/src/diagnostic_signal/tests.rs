@@ -186,6 +186,52 @@ fn only_a_page_that_was_found_in_time_leads_to_its_writers() {
     assert!(in_time.came_in_time() && !late.came_in_time());
 }
 
+/// The collector plans its first questions here and asks only what is declared. A read that the declaration forgot would
+/// never be asked.
+#[test]
+fn a_signal_declares_the_reads_of_its_first_questions() {
+    use crate::{
+        capture_recipes::{DECLARED, Selects},
+        diagnostic_report::MssqlDiagnosticReport,
+    };
+    let mut page = waiting(None, RequestDatabase);
+    page.wait.as_mut().unwrap().identified_resources = vec![resource(WaitResourceKind::MemoryPage, "5:1:42")];
+    let (focus, ..) = page_waits::holder();
+    let known = MssqlDiagnosticReport::PageWait {
+        observation: focus.participant.parent.clone(),
+        blocking_contexts: vec![],
+        after_wait: false,
+    };
+    let requests = [Class::ExecutionGrant, Class::CompilationAdmission]
+        .map(|class| Signal::request(&waiting(Some(class), RequestDatabase)).unwrap());
+    let mut asked = Vec::new();
+    for (signal, report) in requests
+        .into_iter()
+        .map(|signal| (signal, None))
+        .chain(Signal::pages(&page).flat_map(|signal| [(signal.clone(), None), (signal, Some(&known))]))
+    {
+        for question in signal.primary_questions(report).into_iter().flatten() {
+            let reads =
+                DECLARED.iter().filter(|read| matches!(read.selects, Selects::Focused(kind) if kind == question));
+            for read in reads {
+                assert!(signal.asks().includes(read.id), "{}", read.id);
+                asked.push(read.id);
+            }
+        }
+    }
+    asked.sort_unstable();
+    asked.dedup();
+    let expected = [
+        "mssql.focused-compiler-admission",
+        "mssql.focused-page-wait",
+        "mssql.focused-page-wait-writers",
+        "mssql.focused-request-memory",
+        "mssql.focused-shared-compiler-admission",
+        "mssql.focused-shared-tempdb-page-wait",
+    ];
+    assert_eq!(asked, expected);
+}
+
 /// A task address is used again, so the page that was read with the task tells which wait it was.
 #[test]
 fn a_waiting_task_is_known_by_the_page_that_was_read_with_it() {

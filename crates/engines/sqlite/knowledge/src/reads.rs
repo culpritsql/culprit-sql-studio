@@ -1,7 +1,7 @@
 //! A declaration describes pure evidence. It does not open a file, run a pragma or settle the session.
 
 use culprit_model::{DatabaseIdentity, DatabaseLocation, EngineOwners, Error, ErrorCode, Result, Source, SourceId, t};
-use culprit_protocol::recipes::DeclaredReads;
+use culprit_protocol::recipes::{DeclaredReads, Questions};
 use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSources};
 use culprit_protocol::{
     CapturedRead, CollectionBudget, CollectionSubject, CollectionTarget, DatasetFields, EngineTypes, MeaningKey,
@@ -260,7 +260,12 @@ pub const SOURCES: &[Source] = &[
 ];
 
 /// What a host registers for SQLite. A file has no login, so no read needs a right.
-pub const DECLARED_READS: DeclaredReads = DeclaredReads { sources: SOURCES, rights: |_| &[] };
+pub const DECLARED_READS: DeclaredReads = DeclaredReads {
+    sources: SOURCES,
+    rights: |_| &[],
+    // The collector doesn't watch files.
+    questions: Questions::NONE,
+};
 
 /// The host accounts for the application query log.
 const ARCHIVE: ArchiveSources =

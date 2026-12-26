@@ -441,6 +441,9 @@ macro_rules! engine_signals {
             fn responsible(&self) -> ::culprit_protocol::derived_diagnosis::responsibility::Responsibility {
                 match self { Self::Mssql(own) => ::culprit_check_kit::incident_limit::Trouble::responsible(own), Self::Postgres(own) => ::culprit_check_kit::incident_limit::Trouble::responsible(own), }
             }
+            fn trigger(&self) -> ::culprit_protocol::recipes::Trigger {
+                match self { Self::Mssql(own) => ::culprit_check_kit::incident_limit::Trouble::trigger(own), Self::Postgres(own) => ::culprit_check_kit::incident_limit::Trouble::trigger(own), }
+            }
             fn incident_limit(&self) -> ::std::option::Option<::culprit_check_kit::incident_limit::IncidentLimit> {
                 match self { Self::Mssql(own) => ::culprit_check_kit::incident_limit::Trouble::incident_limit(own), Self::Postgres(own) => ::culprit_check_kit::incident_limit::Trouble::incident_limit(own), }
             }

@@ -223,6 +223,27 @@ mod tests {
         }
     }
 
+    /// An investigation that nobody asks for would look like a working one.
+    #[test]
+    fn a_case_asks_for_every_investigation_of_its_engine_or_the_engine_says_why_not() {
+        use culprit_protocol::recipes::{RecipeAdmission, RegisteredRead};
+        let mut found = Vec::new();
+        for owner in culprit_portable_roster::builtin_roster().engines() {
+            let Ok(registration) = registration(owner.id()) else { continue };
+            let reads: Vec<_> = registration
+                .telemetry_recipes()
+                .iter()
+                .map(|recipe| RegisteredRead {
+                    id: &recipe.id,
+                    purpose: recipe.purpose,
+                    approved: !matches!(recipe.admission, RecipeAdmission::Unqualified),
+                })
+                .collect();
+            found.extend(registration.questions().mistakes(&reads));
+        }
+        assert!(found.is_empty(), "{found:#?}");
+    }
+
     /// The rule for every engine: a baseline read with a built-in policy belongs to the default schedule. The answer
     /// comes from the engine's reads, never from the list that its adapter declares.
     #[cfg(feature = "collector")]

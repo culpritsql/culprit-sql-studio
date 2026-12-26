@@ -515,35 +515,9 @@ impl ClickHouseIncident {
             Self::SustainedCpu | Self::LowMemoryHeadroom | Self::GrowingMergeQueue | Self::GlobalWorkerQueueDelay
         )
     }
+    /// Whether the log of finished queries has the statements that failed or spilled.
     pub fn has_execution_lookup(self) -> bool {
-        matches!(
-            self,
-            Self::DistributedQueryRegression
-                | Self::ExternalSort
-                | Self::ExternalAggregation
-                | Self::ExternalJoin
-                | Self::ExternalDistinct
-                | Self::ExternalSet
-                | Self::PackedPartWriterSpill
-                | Self::MemoryOvercommitWait
-                | Self::WorkerQueueWait
-                | Self::CpuSlotWait
-                | Self::ThreadPoolLockWait
-                | Self::ReadWriteLockWait
-                | Self::MemoryLimit
-                | Self::Timeout
-                | Self::PartsLimit
-                | Self::DiskSpace
-                | Self::QueryLimit
-                | Self::ConcurrencyLimit
-                | Self::TaskSchedulingFailure
-                | Self::DeadlockAvoided
-                | Self::ReplicaUnavailable
-                | Self::NetworkFailure
-                | Self::ReadOnlyWrite
-                | Self::Keeper
-                | Self::RejectedQuery
-        )
+        !self.asks().reads().is_empty()
     }
     pub fn title(self) -> Message {
         match self {

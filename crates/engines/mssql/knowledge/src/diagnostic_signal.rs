@@ -8,6 +8,7 @@ use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
 use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity};
 use culprit_protocol::activity::{ActivityPoint, CodeIdentity, RequestWork};
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
+use culprit_protocol::recipes::Trigger;
 use culprit_protocol::{ActivityWaitClass, DiagnosticEvidenceRef, NativeRecordIdentity, TelemetryStream};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -219,6 +220,10 @@ impl OwnSignal for MssqlDiagnosticSignal {
 }
 
 impl Trouble for MssqlDiagnosticSignal {
+    fn trigger(&self) -> Trigger {
+        Trigger::Own(self.asks())
+    }
+
     fn responsible(&self) -> Responsibility {
         match self {
             Self::RequestMemory { .. } => crate::who::MEMORY,

@@ -1,6 +1,7 @@
 //! A replication-pressure episode retains its three source measurements unchanged.
 use crate::derived_diagnosis::responsibility::Responsibility;
 use crate::diagnostic_revision::{IncidentRecovery, NativeIncident};
+use crate::recipes::{Asks, Trigger};
 use crate::{DiagnosticEvidenceRef, NativeRecordIdentity, valid_key};
 use culprit_model::{Counter, NativeIdentity};
 use serde::{Deserialize, Serialize};
@@ -108,6 +109,11 @@ impl<Gauge: ReplicationMeasurement> NativeIncident for ReplicationPressureTrigge
 
     fn responsible(&self) -> Responsibility {
         self.gauge.responsible()
+    }
+
+    /// Its three readings are the whole evidence.
+    fn trigger(&self) -> Trigger {
+        Trigger::Own(Asks::OwnReport)
     }
 
     fn guidance(&self) -> culprit_model::i18n::Message {

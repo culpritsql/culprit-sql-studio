@@ -20,6 +20,7 @@ use culprit_model::{
 use culprit_mssql::dataset::DatasetRules;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::diagnostic_revision::{OriginalAcquisition, RecoveryInventory, RevisionEpisode};
+use culprit_protocol::recipes::{Asks, SharedTrigger, Trigger};
 use culprit_protocol::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 
 use crate::telemetry::{CounterIncidentInterval, ReplicationPressureTrigger, SnapshotDataset, TelemetryCollection};
@@ -173,21 +174,31 @@ impl DiagnosticOriginalCondition {
     /// Each engine declares what it recorded itself. What every engine can record is declared here.
     #[deny(clippy::wildcard_enum_match_arm)]
     fn declared(&self) -> RecordedTrouble {
-        let (limit, responsible) = match self {
-            Self::Provider { incident } => (incident.incident_limit(), incident.native().responsible()),
+        // The log says which statement failed, and why.
+        let failed = |limit| (limit, who::FAILED_STATEMENT, Trigger::Own(Asks::OwnReport));
+        let (limit, responsible, trigger) = match self {
+            Self::Provider { incident } => {
+                let native = incident.native();
+                (incident.incident_limit(), native.responsible(), native.trigger())
+            }
             Self::ClickHouse(condition) => return condition.declared(),
             Self::Mssql(condition) => return condition.declared(),
-            Self::DeadlockEvent => (IncidentLimit::Once("the server ended the work of one of them"), who::DEADLOCK),
+            Self::DeadlockEvent => (
+                IncidentLimit::Once("the server ended the work of one of them"),
+                who::DEADLOCK,
+                Trigger::Shared(SharedTrigger::Deadlock),
+            ),
             Self::MysqlError | Self::PostgresFailure => {
-                (IncidentLimit::Once("only failures that count once become this condition"), who::FAILED_STATEMENT)
+                failed(IncidentLimit::Once("only failures that count once become this condition"))
             }
-            Self::RepeatedFailure { .. } => (IncidentLimit::SAME_EVENT, who::FAILED_STATEMENT),
+            Self::RepeatedFailure { .. } => failed(IncidentLimit::SAME_EVENT),
             Self::HeavyStatement { .. } => (
                 IncidentLimit::Decided("it needed far more of an hour than in the hours before"),
                 who::MEASURED_STATEMENT,
+                Trigger::Shared(SharedTrigger::HeavyStatement),
             ),
         };
-        RecordedTrouble { limit, responsible }
+        RecordedTrouble { limit, responsible, trigger }
     }
 
     pub(crate) fn incident_limit(&self) -> IncidentLimit {
@@ -196,6 +207,10 @@ impl DiagnosticOriginalCondition {
 
     pub(super) fn responsible(&self) -> Responsibility {
         self.declared().responsible
+    }
+
+    pub(super) fn trigger(&self) -> Trigger {
+        self.declared().trigger
     }
 
     pub fn investigation_label(&self) -> Message {

@@ -11,6 +11,7 @@ const APPLICABLE_ENGINES: &[culprit_model::EngineId] = &[ID];
 pub use family_knowledge as family;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixtures;
+mod questions;
 pub mod reads;
 pub mod settings;
 pub use settings::NON_CONFIG_SETTINGS;

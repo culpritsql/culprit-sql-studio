@@ -1096,6 +1096,14 @@ sources. Each [`Source`](../crates/culprit-model/src/coverage.rs) has a stable n
 capabilities it delivers. `Coverage::read` records a source failure as a note and explains which capabilities are
 unavailable. A failed detail read limits the claims a check can make.
 
+`DECLARED_READS` also says what makes the collector open a read that isn't on its schedule. For each trigger of a case, the
+engine's `questions.rs` lists the reads that it asks for, or says that the first report is the whole story, that another
+case asks, or why nobody asks. Some triggers exist on every engine, such as a lock wait. The others belong to one engine,
+and a new one doesn't compile without its row. A read for an investigation that no case asks for stands in a list of its
+own with the reason. [The rule](../crates/culprit-protocol/src/recipes/asked.rs) compares this with the registered
+recipes, and a test of the Workspace registry fails if a read is never asked for, or is asked for without an approval of
+its cost. The planner asks nothing that isn't declared for the trigger, so the list can't fall behind the collector.
+
 Source names are stored in snapshots and archive references. Core's
 [catalog of names](../crates/culprit-core/src/coverage.rs) is the union of what the engines declare in their `SCAN_SOURCES`,
 sorted by name, so a new source is added in its engine only. In a shared report, a name that isn't in the catalog is hidden.

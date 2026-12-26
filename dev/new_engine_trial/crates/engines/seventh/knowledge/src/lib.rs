@@ -2,7 +2,7 @@
 
 use culprit_check_kit::engine_policy::EngineAnalysisPolicy;
 use culprit_model::{catalog_key, coverage::Source};
-use culprit_protocol::recipes::DeclaredReads;
+use culprit_protocol::recipes::{DeclaredReads, Questions};
 use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSources};
 
 pub mod facts;
@@ -14,7 +14,8 @@ pub use culprit_seventh_portable::ID;
 pub const CACHE_FILE: &str = "seventh-cache-file";
 pub const SOURCES: &[Source] = &[Source { name: CACHE_FILE, reads: catalog_key!("common.metric.size"), delivers: &[] }];
 /// The one read is a file, and a file has no login.
-pub const DECLARED_READS: DeclaredReads = DeclaredReads { sources: SOURCES, rights: |_| &[] };
+pub const DECLARED_READS: DeclaredReads =
+    DeclaredReads { sources: SOURCES, rights: |_| &[], questions: Questions::NONE };
 const ARCHIVE: ArchiveSources = ArchiveSources { scan: SOURCES, independent: &[], additional: &[] };
 pub const SCAN_SOURCES: ScanSources = ScanSources {
     described: SOURCES,

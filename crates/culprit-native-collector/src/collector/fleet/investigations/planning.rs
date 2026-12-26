@@ -543,7 +543,7 @@ impl<'a> Questions<'a> {
     ) -> Planned<PreparedInvestigation> {
         let journal = self.evidence.journal;
         let requested = question.selector();
-        self.route(target, binding, &requested)?;
+        self.declared_route(target, binding, episode, &requested)?;
         if let EpisodeQuestion::Followup(stage) = question
             && matches!(
                 journal.focused_stage(&stage.key(&episode.id).map_err(Rejected::Rule)?).await?,
@@ -565,7 +565,7 @@ impl<'a> Questions<'a> {
             None
         };
         let focus = self.evidence.focus(outbox, target, episode, binding, question.clone()).await?;
-        let route = self.route(target, binding, &focus.selector())?;
+        let route = self.declared_route(target, binding, episode, &focus.selector())?;
         let (intent, mut job) = self.evidence.question(outbox, target, &route, episode, binding, *focus).await?;
         if let Some(issue) = self.bindings.refusal(&job).cloned() {
             if population_stage.is_none() {
@@ -617,6 +617,23 @@ impl<'a> Questions<'a> {
         }
         self.bindings.remember_who_gave(key, &target.id);
         Ok(())
+    }
+
+    /// A case asks only what its engine has declared for it. So the declaration can't miss a question that is asked.
+    fn declared_route(
+        &mut self,
+        target: &FleetTarget,
+        binding: &RouteBinding,
+        episode: &DiagnosticEpisode,
+        selector: &RecipeSelector,
+    ) -> Planned<SelectedRoute> {
+        let route = self.route(target, binding, selector)?;
+        let backend = self.evidence.backend;
+        let declared = metadata(backend.asks(&target.connection, episode.trigger(), &route.recipe.id))?;
+        if declared != Some(true) {
+            return Err(Unasked::Never(DiagnosticAnalysisIssue::Unsupported));
+        }
+        Ok(route)
     }
 
     fn route(

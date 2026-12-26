@@ -6,12 +6,14 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod approval;
+mod asked;
 mod cost;
 mod execution;
 mod scope;
 #[cfg(test)]
 mod tests;
 pub use approval::BuiltinRecipeSafety;
+pub use asked::{Asks, OwnTrigger, Questions, RegisteredRead, SharedTrigger, Trigger};
 pub use cost::RecipeCostReceipt;
 pub use execution::RecipeExecutionAdmission;
 pub use scope::{RecipeCostScope, RecipeDiagnostic};
@@ -24,6 +26,8 @@ pub struct DeclaredReads {
     /// What the login needs for the read with this recipe ID. A refusal names it. A read that any login may make needs
     /// nothing.
     pub rights: fn(recipe: &str) -> &'static [DeclaredRight],
+    /// Which reads a case asks for, and why it doesn't ask for the others.
+    pub questions: Questions,
 }
 
 /// What the login needs for the read with this recipe ID, from the ID and the rights of each of the engine's reads. For

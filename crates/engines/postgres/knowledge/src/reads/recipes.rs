@@ -190,4 +190,5 @@ recipes! {
 pub const DECLARED_READS: DeclaredReads = DeclaredReads {
     sources: crate::scan_sources::ALL,
     rights: |recipe| rights_among(REGISTRATIONS.iter().map(|read| (read.id, read.rights)), recipe),
+    questions: crate::questions::QUESTIONS,
 };

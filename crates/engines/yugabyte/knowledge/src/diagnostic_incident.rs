@@ -12,6 +12,7 @@ use culprit_model::{i18n::Message, message};
 use culprit_protocol::NativeRecordIdentity;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::diagnostic_revision::{IncidentRecovery, NativeIncident};
+use culprit_protocol::recipes::Trigger;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 use culprit_yugabyte_portable::reports::TerminationReason;
 use serde::{Deserialize, Serialize};
@@ -122,6 +123,10 @@ impl NativeIncident for YugabyteDiagnosticIncident {
 
     fn group_namespace(&self) -> Option<&'static str> {
         matches!(self, Self::TempFileLimit { .. }).then_some("diagnostic-temporary-file-limit-v1")
+    }
+
+    fn trigger(&self) -> Trigger {
+        Trigger::Own(self.asks())
     }
 
     fn responsible(&self) -> Responsibility {

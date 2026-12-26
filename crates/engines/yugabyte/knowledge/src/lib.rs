@@ -19,6 +19,7 @@ pub mod hints;
 pub mod maintenance_progress;
 pub mod own_rows;
 pub mod own_scans;
+mod questions;
 pub mod reads;
 pub mod retries;
 pub mod retry_check;

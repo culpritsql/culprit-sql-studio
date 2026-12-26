@@ -15,7 +15,7 @@ use culprit_native_collector::collector::{
 use culprit_protocol::{
     SourceWorkState,
     collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},
-    recipes::recipe_catalog_is_valid,
+    recipes::{Trigger, recipe_catalog_is_valid},
 };
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -49,6 +49,9 @@ impl FleetBackend<BuiltinCaptureFiles> for Workspace {
     }
     fn telemetry_recipes(&self, connection: &str) -> Result<Vec<RecipeDescriptor>> {
         self.connections().telemetry_recipes(connection)
+    }
+    fn asks(&self, connection: &str, trigger: Trigger, recipe: &str) -> Result<bool> {
+        Ok(self.connections().questions(connection)?.of(trigger).includes(recipe))
     }
     fn qualification_component(&self, connection: &str) -> Result<Option<culprit_model::ComponentVersion>> {
         self.connections().qualification_component(connection)

@@ -175,4 +175,5 @@ pub const SCAN_SOURCES: ScanSources = ScanSources {
 pub const DECLARED_READS: DeclaredReads = DeclaredReads {
     sources: super::SOURCES,
     rights: |recipe| rights_among(recipes().map(|read| (read.id, read.rights)), recipe),
+    questions: crate::questions::QUESTIONS,
 };

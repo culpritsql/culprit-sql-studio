@@ -9,7 +9,7 @@ use culprit_mssql::request_work::page_waits::{
 };
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::activity::AskedChain;
-use culprit_protocol::recipes::RecipeSubject;
+use culprit_protocol::recipes::{RecipeSubject, Trigger};
 
 use super::super::{
     RouteBindings,
@@ -286,6 +286,10 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
             recipe.version = 0;
         }
         Ok(std::iter::once(recipe).chain(self.additional_recipes.iter().cloned()).collect())
+    }
+    /// These tests make up the names of their reads, so no engine declares them.
+    fn asks(&self, _: &str, _: Trigger, _: &str) -> Result<bool> {
+        Ok(true)
     }
     fn route_revision(&self, _: &str) -> Result<Option<String>> {
         if let Some(error) = &self.route_error {

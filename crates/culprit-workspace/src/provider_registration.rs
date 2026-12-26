@@ -8,7 +8,7 @@ use culprit_model::{
     error::{DeclaredRight, Error, Result},
 };
 use culprit_protocol::connection::ConnectionSpec;
-use culprit_protocol::recipes::recipe_catalog_is_valid;
+use culprit_protocol::recipes::{Questions, recipe_catalog_is_valid};
 #[cfg(feature = "collector")]
 use culprit_provider_contract::CostQualification;
 use culprit_provider_contract::{BuiltinSafety, ProviderDeclaration};
@@ -50,6 +50,7 @@ pub struct ProviderRegistration {
     construction: ProviderConstructionPolicy,
     recipes: Vec<RecipeDescriptor>,
     rights: fn(&str) -> &'static [DeclaredRight],
+    questions: Questions,
     builtin_safety: Option<(ComponentVersion, BuiltinSafetyVerifier)>,
     #[cfg(feature = "collector")]
     profile_selectors: Vec<RecipeSelector>,
@@ -76,6 +77,7 @@ impl ProviderRegistration {
             construction,
             recipes,
             rights: |_| &[],
+            questions: Questions::NONE,
             builtin_safety: None,
             #[cfg(feature = "collector")]
             profile_selectors: Vec::new(),
@@ -108,7 +110,9 @@ impl ProviderRegistration {
             profile_selectors,
             cost_qualification,
         } = declaration;
-        let mut registration = Self::new(engine, factory, construction, recipes)?.with_rights(reads.rights);
+        let mut registration = Self::new(engine, factory, construction, recipes)?
+            .with_rights(reads.rights)
+            .with_questions(reads.questions);
         if let Some(BuiltinSafety { component, verifier }) = builtin_safety {
             registration = registration.with_builtin_safety(component, verifier)?;
         }
@@ -146,6 +150,16 @@ impl ProviderRegistration {
     pub fn with_rights(mut self, rights: fn(&str) -> &'static [DeclaredRight]) -> Self {
         self.rights = rights;
         self
+    }
+
+    /// Which of its reads a case asks for. Without it, the collector asks nothing about a case of this engine.
+    pub fn with_questions(mut self, questions: Questions) -> Self {
+        self.questions = questions;
+        self
+    }
+
+    pub fn questions(&self) -> Questions {
+        self.questions
     }
 
     /// What the login needs for the read that answers this request. A request that no registered read answers has no

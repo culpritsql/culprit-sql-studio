@@ -10,6 +10,7 @@ use crate::collector::fleet::{
 use crate::collector::outbox::{Outbox, UnsettledCapture};
 use culprit_core::telemetry::*;
 use culprit_model::{ComponentVersion, Error, ErrorCode, Result};
+use culprit_protocol::recipes::Trigger;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, FleetCollectionEvent, SourceWorkState,
     collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},
@@ -45,6 +46,9 @@ impl FleetBackend<BuiltinCaptureFiles> for Busy<'_> {
     }
     fn telemetry_recipes(&self, connection: &str) -> Result<Vec<RecipeDescriptor>> {
         self.source.telemetry_recipes(connection)
+    }
+    fn asks(&self, connection: &str, trigger: Trigger, recipe: &str) -> Result<bool> {
+        self.source.asks(connection, trigger, recipe)
     }
     fn route_revision(&self, connection: &str) -> Result<Option<String>> {
         self.source.route_revision(connection)

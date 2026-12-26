@@ -7,6 +7,7 @@ use culprit_check_kit::{
 use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity, wait_resources::ObservedWaitResource};
 use culprit_protocol::activity::ActivityPoint;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
+use culprit_protocol::recipes::Trigger;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use ts_rs::TS;
@@ -76,6 +77,10 @@ impl OwnSignal for PostgresDiagnosticSignal {
 }
 
 impl Trouble for PostgresDiagnosticSignal {
+    fn trigger(&self) -> Trigger {
+        Trigger::Own(self.asks())
+    }
+
     fn responsible(&self) -> Responsibility {
         let Self::TransactionMetadataWait { .. } = self;
         crate::who::METADATA

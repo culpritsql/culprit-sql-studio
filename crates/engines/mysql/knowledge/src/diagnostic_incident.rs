@@ -15,6 +15,7 @@ use culprit_model::{ids::valid_evidence_key as valid_key, resources::LowSequence
 use culprit_protocol::NativeRecordIdentity;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::diagnostic_revision::{IncidentRecovery, NativeIncident};
+use culprit_protocol::recipes::Trigger;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -201,6 +202,10 @@ impl NativeIncident for MysqlDiagnosticIncident {
             Self::ReplicationMemberChange { interval } => interval.recorded_details(),
             _ => Vec::new(),
         }
+    }
+
+    fn trigger(&self) -> Trigger {
+        Trigger::Own(self.asks())
     }
 
     fn responsible(&self) -> Responsibility {

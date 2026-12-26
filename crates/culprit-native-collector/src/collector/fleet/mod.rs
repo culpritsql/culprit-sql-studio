@@ -1,6 +1,7 @@
 //! Destination-independent static fleet collection. The embedding backend retains authentication and native guards.
 
 use culprit_protocol::lost_read::{ReadEnd, RecordedSessions};
+use culprit_protocol::recipes::Trigger;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, FleetCollectionEvent, FleetSummary, FleetWork,
     SourceWorkState,
@@ -109,6 +110,10 @@ pub trait FleetBackend<D: CaptureFileDomain<Request: Send>>: Send + Sync {
     /// An empty catalog is explicitly undeclared; it never inherits another provider's native recipes.
     fn telemetry_recipes(&self, _connection: &str) -> Result<Vec<RecipeDescriptor>> {
         Ok(Vec::new())
+    }
+    /// Whether the engine declares that a case with this trigger asks for the read. The collector asks nothing else.
+    fn asks(&self, _connection: &str, _trigger: Trigger, _recipe: &str) -> Result<bool> {
+        Ok(false)
     }
     /// Fingerprint saved source-routing metadata only; never resolve credentials or open a provider.
     fn route_revision(&self, _connection: &str) -> Result<Option<String>> {

@@ -157,4 +157,5 @@ pub fn instance_reads(platform: &native::instance::Platform) -> Vec<InstanceRead
 pub const DECLARED_READS: DeclaredReads = DeclaredReads {
     sources: crate::reads::sources::ALL,
     rights: |recipe| rights_among(DECLARED.iter().map(|read| (read.id, read.rights)), recipe),
+    questions: crate::questions::QUESTIONS,
 };

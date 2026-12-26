@@ -191,6 +191,7 @@ impl CaptureRead {
 pub const DECLARED_READS: DeclaredReads = DeclaredReads {
     sources: crate::sources::ALL,
     rights: |recipe| rights_among(DECLARED.iter().map(|read| (read.id, read.rights)), recipe),
+    questions: crate::questions::QUESTIONS,
 };
 
 pub const DECLARED: &[CaptureRead] = &[

@@ -40,6 +40,7 @@ pub mod paged_capture;
 mod plan_catalog;
 pub mod plan_labels;
 pub mod probe;
+mod questions;
 pub mod read_request;
 pub mod reads;
 pub mod redact;

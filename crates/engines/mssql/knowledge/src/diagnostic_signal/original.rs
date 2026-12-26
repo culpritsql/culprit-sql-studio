@@ -8,7 +8,7 @@ use culprit_check_kit::incident_limit::{
     Extent, FailureLimit, FailureWeight, IncidentLimit, RecordedTrouble, WaitLimit,
 };
 use culprit_model::{ActivityKey, NativeActivityIdentity, NativeIdentity, i18n::Message, message};
-use culprit_protocol::NativeRecordIdentity;
+use culprit_protocol::{NativeRecordIdentity, recipes::Trigger};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use ts_rs::TS;
@@ -58,7 +58,7 @@ impl MssqlOriginalCondition {
             Self::TemporarySpace { .. } => (IncidentLimit::TEMPORARY_SPACE, who::TEMPORARY_SPACE),
             Self::QueryHistory { .. } => (IncidentLimit::Failures(FailureLimit::STATEMENT), who::STOPPED_EXECUTIONS),
         };
-        RecordedTrouble { limit, responsible }
+        RecordedTrouble { limit, responsible, trigger: Trigger::Own(self.asks()) }
     }
 
     pub fn investigation_label(&self) -> Option<Message> {

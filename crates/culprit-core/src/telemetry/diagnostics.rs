@@ -26,6 +26,7 @@ pub use culprit_mssql::diagnostic_signal::MssqlDiagnosticSignal;
 use culprit_mssql::request_work::page_waits::capture::AskedRequests;
 pub use culprit_postgres_knowledge::diagnostic_signal::PostgresDiagnosticSignal;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
+use culprit_protocol::recipes::{SharedTrigger, Trigger};
 use culprit_protocol::{
     ActivityCondition, CollectionTarget, NativeReadContext, NativeRecordIdentity, SourcePartition,
     activity::SessionKind,
@@ -245,6 +246,17 @@ impl Trouble for DiagnosticSignal {
         }
     }
 
+    fn trigger(&self) -> Trigger {
+        Trigger::Shared(match self {
+            Self::OriginalObservation { condition, .. } => return condition.trigger(),
+            Self::Engine(signal) => return signal.trigger(),
+            Self::Activity { condition: ActivityCondition::LongRunning, .. } => SharedTrigger::LongRequest,
+            Self::Activity { condition: ActivityCondition::Blocked | ActivityCondition::IdleBlocker, .. }
+            | Self::LockWait { .. } => SharedTrigger::LockWait,
+            Self::ClientResultOutput { .. } => SharedTrigger::ClientWait,
+        })
+    }
+
     fn incident_limit(&self) -> Option<IncidentLimit> {
         match self {
             Self::LockWait { .. } => Some(IncidentLimit::Wait(WaitLimit::WAIT)),
@@ -444,6 +456,11 @@ impl std::ops::DerefMut for DiagnosticEpisode {
 impl DiagnosticEpisode {
     pub fn into_history(self) -> culprit_protocol::diagnostic_revision::HistoryOf<Self> {
         self.0
+    }
+
+    /// What opened the case.
+    pub fn trigger(&self) -> Trigger {
+        self.signal.trigger()
     }
 
     fn admission_owner(&self) -> Option<culprit_model::EngineId> {

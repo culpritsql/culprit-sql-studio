@@ -5,6 +5,7 @@ use crate::blocking::{
 };
 use culprit_check_kit::incident_limit::WaitLimit;
 use culprit_model::UtcInstant;
+use culprit_protocol::recipes::{Asks, Trigger};
 
 /// The name of what several requests wait for, or nothing.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -13,6 +14,9 @@ struct Pool(Option<&'static str>);
 impl Trouble for Pool {
     fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
         culprit_check_kit::who::WORKERS
+    }
+    fn trigger(&self) -> Trigger {
+        Trigger::Own(Asks::OwnReport)
     }
     fn incident_limit(&self) -> Option<IncidentLimit> {
         Some(IncidentLimit::Wait(WaitLimit::WAIT))

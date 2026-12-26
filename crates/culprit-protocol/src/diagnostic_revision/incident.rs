@@ -1,6 +1,8 @@
 //! An engine supplies the identity, recovery requirements and wording of an original incident.
 //! Only the protocol joins that declaration to a qualified population and its later receipt.
-use crate::{DiagnosticLifecycle, NativeRecordIdentity, derived_diagnosis::responsibility::Responsibility};
+use crate::{
+    DiagnosticLifecycle, NativeRecordIdentity, derived_diagnosis::responsibility::Responsibility, recipes::Trigger,
+};
 use culprit_model::{NativeQueryIdentity, i18n::Message};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -30,6 +32,8 @@ pub trait NativeIncident {
     fn title(&self) -> Message;
     /// Who or what can be responsible for it, and what shows that.
     fn responsible(&self) -> Responsibility;
+    /// What opened a case with it, which decides what the collector asks the server.
+    fn trigger(&self) -> Trigger;
     fn guidance(&self) -> Message;
     fn verification(&self) -> Message;
 

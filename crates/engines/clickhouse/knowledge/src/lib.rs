@@ -15,6 +15,7 @@ pub mod health;
 pub mod lost_read;
 pub mod own_rows;
 pub mod own_scans;
+mod questions;
 pub mod reads;
 pub mod sql_lint;
 pub mod wait_policy;
