@@ -1,7 +1,7 @@
 //! Process-list reads and native action authority share the same held database identity.
 use super::deadlocks::{BlockingEvidence, LastStatements};
 use crate::{
-    activity::APPLICATION_LOCK_STATE,
+    activity::waits_for_the_application,
     innodb_transactions::waits_for_a_row,
     reads::{
         Flavor,
@@ -40,6 +40,11 @@ pub struct LiveRows {
 }
 
 impl LiveRows {
+    #[cfg(test)]
+    pub fn of(rows: Vec<Rec>) -> Self {
+        Self { rows, context: None, instrumented: false }
+    }
+
     pub fn session_actions(&self) -> Vec<SessionAction> {
         let mut cancel = false;
         let mut terminate = false;
@@ -229,7 +234,7 @@ impl LiveRows {
         let waiting_on_lock = native::activity::waiting_on_lock(wait.as_deref(), blocked || row_wait);
         let raw_wait = wait.as_deref().unwrap_or_default().to_ascii_lowercase();
         let unresolved_metadata = !blocked && raw_wait.contains("metadata lock");
-        let unresolved_application_lock = !blocked && raw_wait.eq_ignore_ascii_case(APPLICATION_LOCK_STATE);
+        let unresolved_application_lock = !blocked && waits_for_the_application(&raw_wait);
         let wait_class = active.then_some(if waiting_on_lock == Some(true) {
             "Lock"
         } else if raw_wait.starts_with("waiting") {

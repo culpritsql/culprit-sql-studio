@@ -370,3 +370,76 @@ fn only_a_wait_for_a_metadata_lock_needs_the_servers_record_of_them() {
     let refused = answer(waiter(), false, vec![]).err().unwrap();
     assert_eq!(refused.to_string(), without_metadata_locks().to_string());
 }
+
+fn lock_of_an_application(waiting: u64, holder: u64) -> Rec {
+    in_front((waiting, "EXCLUSIVE"), (holder, "EXCLUSIVE"), "GRANTED")
+        .with_fields(&[("resource", "USER LEVEL LOCK".into())])
+}
+
+/// Session 1 waits for a row of session 2, which waits in `GET_LOCK()` for a lock of session 3.
+#[test]
+fn a_server_without_a_list_of_these_locks_is_asked_for_the_name_that_the_statement_says() {
+    use ActivityBlockingStatus::{OnlyCandidate, Unknown};
+    use BlockingClosureStatus::{DepthLimit, Observed};
+    let updating = || waiter().with_fields(&[("state", "updating".into())]);
+    let in_get_lock =
+        |event: u64| row_with(2, "Query", true, &[("state", "User lock".into()), ("event_id", event.into())]);
+    let alone = "SELECT GET_LOCK('order 4711', 30)";
+    let more = "UPDATE shop.items SET price=1 WHERE GET_LOCK('order 4711', 30)=1";
+    for (statement, last, told, how) in [
+        (alone, 3, Observed, Some(Unknown)),
+        (alone, 4, Observed, Some(OnlyCandidate)),
+        (more, 3, Observed, Some(OnlyCandidate)),
+        ("SELECT GET_LOCK(?, 30)", 3, DepthLimit, None),
+    ] {
+        let look = |event| {
+            let transactions =
+                [("requesting_transaction_id", 421u64.into()), ("blocking_transaction_id", 420u64.into())];
+            let row_lock = edge().with_fields(&transactions).with_fields(&[("blocker_state", "User lock".into())]);
+            let holders = how.map(|_| Ok(vec![lock_of_an_application(2, 3)]));
+            let sessions = [updating(), in_get_lock(event)].into_iter().chain(how.map(|_| row(3, "Sleep", false)));
+            [Ok(vec![row_lock]), Ok(vec![text(2, event, statement)])]
+                .into_iter()
+                .chain(holders)
+                .chain([Ok(sessions.collect())])
+        };
+        let replies = look(3).chain(look(last)).chain([Ok(vec![text(2, 3, statement)])]).collect();
+        let (seen, _) = observed(updating(), false, replies).unwrap();
+        assert_eq!(seen.status, told, "{statement} {last}");
+        let [_, queued, holder @ ..] = seen.frame.rows.as_slice() else { panic!("who waits in GET_LOCK()") };
+        assert_eq!(holder.len(), usize::from(how.is_some()), "{statement}");
+        let Some(how) = how else { continue };
+        let wait = queued.wait.as_ref().unwrap();
+        let third = ActivityWaitOwner::Session { id: "3".into(), generation: Some("103".into()) };
+        assert_eq!((wait.owners.as_slice(), queued.blocking_status), ([third].as_slice(), how), "{statement} {last}");
+        assert_eq!(wait.resources.as_ref().unwrap()[0].object, None, "an application makes the name up");
+    }
+}
+
+#[test]
+fn whoever_waits_in_get_lock_learns_who_has_the_lock_without_the_servers_list() {
+    let root = || waiter().with_fields(&[("state", "User lock".into())]);
+    let statement = || text(1, 3, "SELECT GET_LOCK('order 4711', 30)");
+    let look = || {
+        let sessions = vec![root(), row(2, "Sleep", false)];
+        [Ok(vec![]), Ok(vec![statement()]), Ok(vec![lock_of_an_application(1, 2)]), Ok(sessions)]
+    };
+    let replies = look().into_iter().chain(look()).chain([Ok(vec![])]).collect();
+    let (seen, _) = observed(root(), false, replies).unwrap();
+    assert_eq!(seen.status, BlockingClosureStatus::Observed);
+    let [waiting, _] = seen.frame.rows.as_slice() else { panic!("both sessions") };
+    assert_eq!((waiting.waiting_on_lock, waiting.wait.as_ref().unwrap().owners.len()), (Some(true), 1));
+}
+
+/// It can be the number of a customer.
+#[test]
+fn the_name_of_a_lock_reaches_the_server_only_as_a_bound_value() {
+    let mut reader = Read::with(vec![Ok(vec![text(2, 3, "DO GET_LOCK('order 4711', 30)")]), Ok(vec![])]);
+    let grammar = culprit_mysql_portable::PROFILE.grammar();
+    let server = metadata();
+    let asked = native::locks::selected::by_name(&mut reader, &server, &[102], grammar);
+    assert!(complete(asked).unwrap().edges.is_empty());
+    let (sql, bound, _) = &reader.queries[1];
+    assert_eq!(bound, &[Value::UInt(102), "order 4711".into()]);
+    assert!(sql.contains("IS_USED_LOCK(?)") && !sql.contains("4711"));
+}

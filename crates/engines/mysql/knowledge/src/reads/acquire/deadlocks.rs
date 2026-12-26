@@ -28,6 +28,7 @@ use crate::{
     reads::native::locks::{self, Blocker, prepared::Prepared},
 };
 
+#[derive(Default)]
 pub struct BlockingEvidence {
     pub blockers: HashMap<String, String>,
     /// Those of the blockers in which no session works.
@@ -90,15 +91,7 @@ async fn blocking_for_version(
         likely: likely.iter().map(u64::to_string).collect(),
         locks,
         resources,
-        notes: coverage
-            .on_platforms(platforms)
-            .problems()
-            .into_iter()
-            .map(|note| {
-                let (source, said) = (note.collector, note.message.message());
-                message!("provider.mysql.live.source_note", source = source, message = said).into()
-            })
-            .collect(),
+        notes: notes(coverage),
         lists_table_locks,
     }
 }
@@ -134,6 +127,15 @@ async fn blockers(
         (session, name, owner)
     });
     named.collect()
+}
+
+/// What the live view says about the reads that didn't answer.
+pub fn notes(coverage: Coverage) -> Vec<ReportText> {
+    let notes = coverage.finish().2.into_iter().map(|note| {
+        let (source, said) = (note.collector, note.message.message());
+        message!("provider.mysql.live.source_note", source = source, message = said).into()
+    });
+    notes.collect()
 }
 
 /// Whether the server lists the locks on its tables at all. If it doesn't, the reader learns what stays unknown and how

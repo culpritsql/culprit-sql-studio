@@ -2,7 +2,9 @@ use culprit_protocol::CollectionBudget;
 use culprit_protocol::MAX_BLOCKING_PARTICIPANTS;
 // Seven owned setup phases, both metadata5 bounds, consumers+MDL2, exact root2,
 // paired data/metadata edges8, paired selected participants4 and their texts2. PREPARE is always charged.
-// Only if somebody waits in front of the request, paired edges4 say who is at the head of that queue.
+// Only if somebody waits in front of the request, paired edges4 say who is at the head of that queue. A server without a
+// list of metadata locks needs neither those nor the metadata edges4. There, paired texts4 and owners4 say who has the lock
+// of a `GET_LOCK()`.
 // A row can also belong to a transaction without a session. One query more says what that is called, and without room for it
 // the whole question would fail.
 pub const MAX_QUERIES: u32 = 40;
@@ -289,10 +291,16 @@ async fn observe<R: QueryRead>(
     if !metadata_locks && root.rows.iter().any(waits_for_metadata) {
         return Err(without_metadata_locks());
     }
-    let before = edges::read(reader, meta, focus, budget.max_snapshot_rows, metadata_locks).await?;
+    let record = if metadata_locks {
+        edges::Record::List
+    } else {
+        let in_get_lock = |row: &MysqlActivityPoint| crate::activity::waits_for_the_application(&row.state);
+        edges::Record::Names { root_waits: root.rows.iter().any(in_get_lock), grammar }
+    };
+    let before = edges::read(reader, meta, focus, budget.max_snapshot_rows, record).await?;
     let selection = before.participants(focus, budget.max_snapshot_rows)?;
     let first = participants::selected(reader, meta, &selection.ids, &root.at).await?;
-    let after = edges::read(reader, meta, focus, budget.max_snapshot_rows, metadata_locks).await?;
+    let after = edges::read(reader, meta, focus, budget.max_snapshot_rows, record).await?;
     let end = participants::selected(reader, meta, &selection.ids, &first.at).await?;
     ordered(&root.at, &first.at)?;
     ordered(&first.at, &end.at)?;

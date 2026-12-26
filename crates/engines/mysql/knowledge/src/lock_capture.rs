@@ -65,7 +65,7 @@ pub const METADATA_INSTRUMENT_SQL: &str =
 const TRANSACTIONS: &str = "(SELECT trx_id, trx_mysql_thread_id, trx_state, trx_requested_lock_id FROM information_schema.INNODB_TRX LIMIT 100000)";
 
 /// Every session with its number and with what the process list says that it does.
-const SESSIONS: &str = "(SELECT THREAD_ID,PROCESSLIST_ID,PROCESSLIST_COMMAND,PROCESSLIST_STATE FROM performance_schema.threads WHERE PROCESSLIST_ID>0 LIMIT 100000)";
+pub(crate) const SESSIONS: &str = "(SELECT THREAD_ID,PROCESSLIST_ID,PROCESSLIST_COMMAND,PROCESSLIST_STATE FROM performance_schema.threads WHERE PROCESSLIST_ID>0 LIMIT 100000)";
 
 /// What the lock `b` is on. Nothing if it's the only one of its kind, like the one of `FLUSH TABLES WITH READ LOCK`.
 const OBJECT: &str = "CONCAT_WS('.',NULLIF(b.db,''),NULLIF(b.name,''))";

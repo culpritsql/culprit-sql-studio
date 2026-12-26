@@ -22,6 +22,10 @@ pub const SOURCE: &str = "mysql-current-activity";
 /// <https://dev.mysql.com/doc/refman/8.4/en/general-thread-states.html>
 pub(crate) const APPLICATION_LOCK_STATE: &str = "User lock";
 
+pub(crate) fn waits_for_the_application(state: &str) -> bool {
+    state.eq_ignore_ascii_case(APPLICATION_LOCK_STATE)
+}
+
 /// "The thread has invoked a `SLEEP()` call." MariaDB has the same state.
 /// <https://dev.mysql.com/doc/refman/8.4/en/general-thread-states.html>
 pub const OWN_PAUSE_STATE: &str = "User sleep";

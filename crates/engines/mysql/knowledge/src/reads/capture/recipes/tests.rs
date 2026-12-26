@@ -51,11 +51,13 @@ struct Host {
     many_digests: bool,
     /// A transaction without a session has the row that somebody waits for.
     prepared_owner: bool,
+    /// The server keeps no list of metadata locks, and whoever is in front of the request waits in `GET_LOCK()`.
+    in_get_lock: bool,
 }
 
 impl Host {
     /// Each case takes a branch that sends another statement.
-    fn cases(version: &'static str) -> [Self; 8] {
+    fn cases(version: &'static str) -> [Self; 9] {
         let usual = Self { version, instrumented: true, ..Default::default() };
         [
             usual,
@@ -66,6 +68,7 @@ impl Host {
             Self { without_process: true, ..usual },
             Self { many_digests: true, ..usual },
             Self { prepared_owner: true, ..usual },
+            Self { in_get_lock: true, ..usual },
         ]
     }
 
@@ -158,6 +161,7 @@ impl Session {
                 .is_ok_and(|query| shape(&query) == shape(sql))
         };
         Ok(match sql {
+            lock_capture::METADATA_INSTRUMENT_SQL if self.host.in_get_lock => vec![named("enabled", "NO")],
             identity::UPTIME_SHOW_SQL if self.host.uptime_denied => {
                 return Err(Error::new(ErrorCode::PermissionDenied, "denied"));
             }
@@ -198,16 +202,30 @@ impl Session {
             _ if sql == crate::request_work::statement_query() => vec![request::statement(&[])],
             _ if sql.contains("events_stages_current") => vec![request::stage(&[])],
             _ if edges(SelectedLockFamily::Metadata { waiters: 1 }) => vec![edge()],
+            _ if edges(SelectedLockFamily::Data) && self.host.in_get_lock => {
+                let owner = [("requesting_transaction_id", 421u64.into()), ("blocking_transaction_id", 420u64.into())];
+                vec![edge().with_fields(&owner).with_fields(&[("blocker_state", "User lock".into())])]
+            }
             _ if edges(SelectedLockFamily::Data) => {
                 Vec::from_iter(self.host.prepared_owner.then(|| row_edge(0u64, Value::Null)))
             }
             _ if sql == native::locks::prepared::list_sql(self.host.flavor()) => vec![],
+            _ if sql.contains("IS_USED_LOCK") => vec![],
             _ if sql.contains("OWNER_EVENT_ID") => endpoint(AT),
-            _ if sql == crate::activity::selected_request_query(payload::COLUMNS, 2) => vec![waiter()],
+            _ if sql == crate::activity::selected_request_query(payload::COLUMNS, 2) => {
+                vec![if self.host.in_get_lock {
+                    waiter().with_fields(&[("state", "updating".into())])
+                } else {
+                    waiter()
+                }]
+            }
             _ if sql.contains("PROCESSLIST_ID IN (") => sessions()
                 .into_iter()
                 .filter(|row| row.unsigned("id").is_ok_and(|id| parameters.contains(&Value::UInt(id.unwrap()))))
                 .collect(),
+            _ if sql.contains("e.THREAD_ID IN (") && self.host.in_get_lock => {
+                vec![actor::text(2, 3, "SELECT GET_LOCK('order 4711', 30)")]
+            }
             _ if sql.contains("e.THREAD_ID IN (") => vec![actor::text(2, 3, "UPDATE shop.items SET price = 2")],
             _ if sql.contains("AS lock_waiting_sessions") => {
                 vec![waiter().with_fields(&[("sessions", 1u64.into()), ("lock_waiting_sessions", 1u64.into())])]
@@ -397,8 +415,8 @@ fn verified(unchanged: Result<bool>) -> Result<()> {
     unchanged?.then_some(()).ok_or_else(|| CollectionStop::SourceChanged.error())
 }
 
-/// The number of bound values and the row limit follow the budget and the rows that came before, and so do the amounts of
-/// work that a digest has to pass.
+/// The number of bound values, of questions about a lock and the row limit follow the budget and the rows that came before,
+/// and so do the amounts of work that a digest has to pass.
 fn shape(sql: &str) -> String {
     let mut parts = sql.split('>');
     let mut text = parts.next().unwrap_or_default().to_owned();
@@ -410,6 +428,7 @@ fn shape(sql: &str) -> String {
     while text.contains("?,?") {
         text = text.replace("?,?", "?");
     }
+    text = text.replace(&format!(" UNION ALL {}", crate::application_locks::QUESTION), "");
     match text.rsplit_once(" LIMIT ") {
         Some((query, limit)) if limit.bytes().all(|digit| digit.is_ascii_digit()) => format!("{query} LIMIT n"),
         _ => text,

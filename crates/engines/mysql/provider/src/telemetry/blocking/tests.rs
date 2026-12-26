@@ -533,6 +533,41 @@ async fn a_transaction_without_a_session_beside_an_owner_that_waits_fits_into_th
         [ActivityWaitOwner::Session { id, .. }] if id == "3"));
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
+/// The server keeps no list of metadata locks. Its answers about the two names cost what the list would.
+#[cfg(test)]
+#[tokio::test]
+async fn whoever_has_the_lock_of_a_get_lock_is_named_within_the_declared_queries() {
+    let (_, mut reader) = row_lock(false).await;
+    reader.io.replies[4] = Ok(vec![Rec::from_values(vec![("enabled", "NO".into())])]);
+    let named = metadata_edge().with_fields(&[
+        ("session", 2u64.into()),
+        ("requesting_native_thread", 102u64.into()),
+        ("blocking", 3u64.into()),
+        ("blocking_native_thread", 103u64.into()),
+        ("resource", "USER LEVEL LOCK".into()),
+        ("object", Value::Null),
+        ("blocker_mode", "EXCLUSIVE".into()),
+    ]);
+    for (edges, sessions, at) in [(9, 11, "2020-01-01T06:00:01.300000Z"), (6, 8, "2020-01-01T06:00:01.200000Z")] {
+        let state = [("state", "User lock".into()), ("observed_at", at.into())];
+        let queued = actor::in_transaction(actor::row_with(2, "Query", true, &state), 420, 90_000, None);
+        let head = actor::row_with(3, "Sleep", false, &[("observed_at", at.into())]);
+        let rows = reader.io.replies[sessions].as_mut().unwrap();
+        rows.truncate(1);
+        rows.extend([queued, head]);
+        reader.io.replies[edges] = Ok(vec![row_edge().with_fields(&[("blocker_state", "User lock".into())])]);
+        reader.io.replies[edges + 1] = Ok(vec![actor::text(2, 3, "SELECT GET_LOCK('order 4711', 30)")]);
+        reader.io.replies.insert(edges + 2, Ok(vec![named.with_fields(&[])]));
+    }
+    let capture = observe_blocking(&mut reader).await.unwrap();
+    assert_eq!((reader.query_count(), MAX_QUERIES), (39, 40));
+    let [_, queued, _] = capture.frame.rows.as_slice() else { panic!("three sessions") };
+    assert!(matches!(queued.wait.as_ref().unwrap().owners.as_slice(),
+        [ActivityWaitOwner::Session { id, .. }] if id == "3"));
+    assert_eq!(capture.closure.status, BlockingClosureStatus::Observed);
+    assert!(!format!("{:?}", capture.frame.rows).contains("4711"), "an application makes the name up");
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
 #[cfg(test)]
 #[tokio::test]
 async fn a_caller_with_less_than_the_declared_queries_gets_no_answer_with_a_gap() {

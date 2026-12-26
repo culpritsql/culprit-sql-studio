@@ -5,10 +5,14 @@ pub use crate::lock_capture::{
 };
 use crate::reads::session::Value;
 use crate::{
-    reads::native::{self, metadata::Metadata},
+    application_locks::{AwaitedLock, in_front_query},
+    reads::native::{self, activity::payload, metadata::Metadata},
     reads::session::QueryRead,
 };
-use culprit_model::Result;
+use culprit_model::{GrammarProfile, Result};
+
+/// The server keeps the first 1,024 bytes of a statement unless somebody raised that.
+const MAX_STATEMENT_BYTES: usize = 8 * 1024;
 
 pub struct Edges {
     pub edges: Vec<Edge>,
@@ -30,6 +34,42 @@ pub async fn rows<R: QueryRead>(reader: &mut R, meta: &Metadata, waiter: u64, li
 /// Who is in front of these threads that wait for a metadata lock.
 pub async fn metadata<R: QueryRead>(reader: &mut R, meta: &Metadata, threads: &[u64], limit: usize) -> Result<Edges> {
     read(reader, meta, Family::Metadata { waiters: threads.len() }, threads, limit).await
+}
+
+/// Who has the lock for which each of these threads waits in `GET_LOCK()`, on a server that doesn't list these locks. A
+/// thread whose statement doesn't say the name of its lock isn't in the answer.
+pub async fn by_name<R: QueryRead>(
+    reader: &mut R,
+    meta: &Metadata,
+    threads: &[u64],
+    grammar: &GrammarProfile,
+) -> Result<Edges> {
+    let parameters = [MAX_STATEMENT_BYTES as u64].iter().chain(threads).copied().map(Value::UInt).collect();
+    let texts = reader.read(&payload::texts_query(threads.len())?, parameters, threads.len() + 1).await?;
+    let mut awaited = Vec::new();
+    for text in &texts {
+        let thread = native::integer(text, "thread_id")?;
+        let (_, sql) = payload::decode(text, MAX_STATEMENT_BYTES, grammar)?;
+        awaited.extend(sql.and_then(|sql| AwaitedLock::of(&sql, grammar)).map(|lock| (thread, lock)));
+    }
+    if awaited.is_empty() {
+        return Ok(Edges { edges: vec![], limited: false, unnamed: false });
+    }
+    let parameters = awaited.iter().flat_map(|(thread, lock)| [Value::UInt(*thread), lock.name().into()]).collect();
+    let rows = reader.read(&in_front_query(awaited.len())?, parameters, awaited.len()).await?;
+    let family = Family::Metadata { waiters: awaited.len() };
+    let mut edges = Vec::new();
+    for row in &rows {
+        let edge = decode_selected_edge(row, meta.connection.flavor, &meta.connection.version, family)?;
+        edges.extend(edge.map(|mut edge| {
+            if !awaited.iter().any(|(thread, lock)| *thread == edge.waiter_thread && lock.is_only_one) {
+                edge.proof = Proof::OnlyCandidate;
+            }
+            edge
+        }));
+    }
+    let unnamed = edges.len() < rows.len();
+    Ok(Edges { edges, limited: false, unnamed })
 }
 
 async fn read<R: QueryRead>(

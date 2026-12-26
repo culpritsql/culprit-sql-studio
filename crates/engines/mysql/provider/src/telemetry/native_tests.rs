@@ -31,6 +31,7 @@ use culprit_protocol::{
 };
 use culprit_read::FrozenStream;
 
+mod application_locks;
 mod innodb_waits;
 
 pub(in crate::telemetry) fn fixture() -> crate::MysqlProvider {

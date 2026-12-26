@@ -16,6 +16,16 @@ pub(super) struct Roster {
     unclear: Vec<Edge>,
     /// Whether somebody is in the way whom the server doesn't name.
     unnamed: bool,
+    /// The threads whose own statement said which lock they wait for.
+    by_name: BTreeSet<u64>,
+}
+/// How the server says who has a metadata lock.
+#[derive(Clone, Copy)]
+pub(super) enum Record<'a> {
+    /// It lists them all.
+    List,
+    /// It doesn't, and only says who has the lock with a certain name. Those are the locks of `GET_LOCK()`.
+    Names { root_waits: bool, grammar: &'a culprit_model::GrammarProfile },
 }
 /// Paired selected native edge rosters retain their original acquisition order.
 pub(super) struct RosterPair {
@@ -53,6 +63,9 @@ impl Roster {
         }
         Ok(())
     }
+    fn waiting_owners(&self) -> BTreeSet<u64> {
+        self.edges.iter().filter(|edge| edge.owner_waits).filter_map(|edge| edge.owner_thread).collect()
+    }
     /// Whether somebody may be in the way whom these edges don't name.
     pub fn unclear(&self) -> bool {
         self.unclear.iter().any(|edge| !self.edges.iter().any(|named| named.owner() == edge.owner()))
@@ -78,23 +91,31 @@ pub(super) async fn read<R: QueryRead>(
     meta: &Metadata,
     focus: RequestOrigin<'_>,
     cap: u32,
-    metadata_locks: bool,
+    record: Record<'_>,
 ) -> Result<Roster> {
     let root = session_id(&focus.actor.session.id)?;
     let thread = native_thread(focus)?;
     let limit = super::edge_limit(cap);
-    let mut roster = Roster { edges: Vec::new(), limited: false, unclear: Vec::new(), unnamed: false };
+    let mut roster =
+        Roster { edges: Vec::new(), limited: false, unclear: Vec::new(), unnamed: false, by_name: BTreeSet::new() };
     roster.add(selected::rows(reader, meta, root, limit).await?, &[thread])?;
-    if !metadata_locks {
-        return Ok(roster);
-    }
-    roster.add(selected::metadata(reader, meta, &[thread], limit).await?, &[thread])?;
-    // Whoever is in front of this request and waits as well says who is at the head.
-    let in_front: BTreeSet<_> =
-        roster.edges.iter().filter(|edge| edge.owner_waits).filter_map(|edge| edge.owner_thread).collect();
-    if !in_front.is_empty() {
-        let threads: Vec<_> = in_front.into_iter().collect();
-        roster.add(selected::metadata(reader, meta, &threads, limit).await?, &threads)?;
+    match record {
+        Record::List => {
+            roster.add(selected::metadata(reader, meta, &[thread], limit).await?, &[thread])?;
+            // Whoever is in front of this request and waits as well says who is at the head.
+            let threads = Vec::from_iter(roster.waiting_owners());
+            if !threads.is_empty() {
+                roster.add(selected::metadata(reader, meta, &threads, limit).await?, &threads)?;
+            }
+        }
+        Record::Names { root_waits, grammar } => {
+            let threads = Vec::from_iter(roster.waiting_owners().into_iter().chain(root_waits.then_some(thread)));
+            if !threads.is_empty() {
+                let answer = selected::by_name(reader, meta, &threads, grammar).await?;
+                roster.by_name = answer.edges.iter().map(|edge| edge.waiter_thread).collect();
+                roster.add(answer, &threads)?;
+            }
+        }
     }
     Ok(roster)
 }
@@ -214,9 +235,13 @@ pub(super) fn correlate(
         }
     }
     for row in &mut observed {
-        let in_front = Queued::of(before.edges.iter().filter(|edge| is(&row.key.session, edge.waiter())));
+        let mut in_front = Queued::of(before.edges.iter().filter(|edge| is(&row.key.session, edge.waiter())));
         // A poll doesn't call somebody blocked who waits in `GET_LOCK()`. In a chain it isn't the head either.
-        let waits_for_the_application = row.state.eq_ignore_ascii_case(crate::activity::APPLICATION_LOCK_STATE);
+        let waits_for_the_application = crate::activity::waits_for_the_application(&row.state);
+        // Its next statement can wait for another lock than the one that named it.
+        let by_name = before.by_name.iter().any(|thread| row.key.session.generation == thread.to_string());
+        let same_wait = end.rows.iter().any(|last| last.key == row.key && last.state == row.state);
+        in_front.is_listed &= !by_name || waits_for_the_application && same_wait;
         let waits = row.waiting_on_lock == Some(true) || waits_for_the_application;
         if !in_front.owners.is_empty() {
             in_front.show_in(row);

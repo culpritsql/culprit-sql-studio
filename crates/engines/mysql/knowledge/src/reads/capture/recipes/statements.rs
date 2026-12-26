@@ -59,7 +59,9 @@ pub(super) fn activity(read: &ReadDeclaration, server: Server<'_>) -> Statements
 }
 
 pub(super) fn blocking(read: &ReadDeclaration, server: Server<'_>) -> Statements {
-    lock_statements(read, server)
+    let mut statements = lock_statements(read, server)?;
+    statements.push(crate::application_locks::in_front_query(read.budget().max_snapshot_rows as usize)?);
+    Ok(statements)
 }
 
 pub(super) fn metadata_locks(read: &ReadDeclaration, server: Server<'_>) -> Statements {

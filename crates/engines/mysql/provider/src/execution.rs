@@ -10,7 +10,7 @@ use culprit_mysql_knowledge::{
     read_request::progress_session_id,
     reads::{
         acquire::{
-            deadlocks,
+            application_locks, deadlocks,
             live::{LiveReply, live_rows},
             pressure,
         },
@@ -62,6 +62,7 @@ async fn live_from(reader: &mut impl OwnedRead, host: &impl SessionHost, product
         let rows = live_rows(reader, host.target(), production, host.flavor()).await?;
         let mut blocking = deadlocks::blocking_evidence(reader).await;
         let owner = host.owner();
+        application_locks::add_holders(reader, &rows, &mut blocking, owner.grammar()).await;
         let latest = deadlocks::last_statements(reader, owner.grammar(), &mut blocking.notes).await;
         Ok(rows.project(now, blocking, latest, owner.grammar()))
     }
