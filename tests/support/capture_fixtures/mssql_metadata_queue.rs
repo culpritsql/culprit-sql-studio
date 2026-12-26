@@ -224,6 +224,7 @@ pub fn mssql_metadata_queue_evidence(case: MssqlMetadataQueueCase) -> (Collectio
         Box::new(ActivityBlockingFocusResult {
             left_out: 0,
             answers: Vec::new(),
+            missing: Vec::new(),
             focus,
             binding: FocusedRequestBinding::Matched,
             membership: FocusedRequestMembership::Observed,

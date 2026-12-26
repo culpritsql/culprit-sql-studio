@@ -461,6 +461,15 @@ pub enum DiagnosticAnalysisIssue {
 }
 
 impl DiagnosticAnalysisIssue {
+    /// A read, or a part of it, ran into its time limit, and the server confirmed that it stopped.
+    pub fn not_in_time() -> Self {
+        Self::SourceUnavailable { code: Some(ErrorCode::Timeout), stopped: Some(CollectionStop::TimedOut) }
+    }
+
+    pub fn is_not_in_time(&self) -> bool {
+        matches!(self, Self::SourceUnavailable { stopped: Some(CollectionStop::TimedOut), .. })
+    }
+
     /// The source refused the login itself. A failed login, a timeout or a busy server is not this.
     pub fn lacks_permission(&self) -> bool {
         matches!(

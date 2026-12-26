@@ -2,9 +2,9 @@
 //! An incomplete replay never makes a missing owner or a changed statement current.
 
 use super::{
-    ActivityFocusSource, ActivityIndex, ActivityLock, ActivityRequestFocus, AskedChain, BlockingClosureDescription,
-    BlockingClosureStatus, ChainAnswer, LockedObject, MissingPart, NativeSessionDetails, RequestPoint, RequestSession,
-    WorkKind, all_observed,
+    ActivityFocusSource, ActivityIndex, ActivityLock, ActivityRequestFocus, AnswerPart, AskedChain,
+    BlockingClosureDescription, BlockingClosureStatus, ChainAnswer, LockedObject, MissingPart, MissingReason,
+    NativeSessionDetails, RequestPoint, RequestSession, WorkKind, all_observed,
     chain::{are_valid, is_zero},
     missing_parts,
 };
@@ -83,6 +83,16 @@ impl<Row> ActivityBlockingFocusResult<Row> {
 
     pub fn has_visible_point(&self, context: &NativeReadContext, snapshot: &ActivitySnapshotDescription) -> bool {
         self.observed_locally(context) && snapshot.coverage.error_code != Some(ErrorCode::PermissionDenied)
+    }
+
+    /// Another try can still bring a part that ran out of time. One that the server refuses stays missing.
+    pub fn ran_out_of_time(&self) -> bool {
+        self.missing.iter().any(|part| part.reason == MissingReason::NotInTime)
+    }
+
+    /// Who waits for whom is always there. This is about what stands with each of them.
+    pub fn has_gaps_in_the_chain(&self) -> bool {
+        self.missing.iter().any(|one| matches!(one.part, AnswerPart::Locks | AnswerPart::Statements))
     }
 
     /// The bounded traversal finished and the request still named the original statement when rechecked.

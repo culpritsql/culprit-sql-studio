@@ -158,11 +158,13 @@ pub fn observe_diagnostic_activity(
             return None;
         }
         let issue = if gone {
-            // A request that ended can't be read any more. What an earlier read found or brought back still counts.
+            // A request that ended can't be read any more. What an earlier read found or brought back still counts, and so
+            // does the reason of one that ran out of time.
             let read = episode.analysis == DiagnosticAnalysisStatus::Collecting
                 || episode.analysis == DiagnosticAnalysisStatus::Partial && episode.brought_something();
             (episode.owes_primary_analysis() && !read && !can_still_ask(episode))
-                .then_some(DiagnosticAnalysisIssue::NativeContextGone)
+                .then(|| episode.issue.clone().filter(DiagnosticAnalysisIssue::is_not_in_time))
+                .map(|late| late.unwrap_or(DiagnosticAnalysisIssue::NativeContextGone))
         } else {
             matches!(&episode.signal, DiagnosticSignal::Activity { policy: original, .. } if original != policy)
                 .then_some(DiagnosticAnalysisIssue::PolicyChanged)

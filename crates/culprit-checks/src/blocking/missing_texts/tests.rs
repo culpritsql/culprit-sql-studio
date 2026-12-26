@@ -1,9 +1,10 @@
 use super::*;
 use crate::blocking::{
     SeenAt,
-    made_up_engine::{Point, idle_session, index, receipt, request, session_owner, waits_on},
+    made_up_engine::{Point, focus_on, idle_session, index, receipt, request, session_owner, waits_on},
     taking_part,
 };
+use culprit_model::ErrorCode;
 use culprit_protocol::CollectionStop;
 use std::collections::BTreeMap;
 
@@ -69,4 +70,44 @@ fn an_answer_that_came_speaks_for_itself() {
     ] {
         assert_eq!(said(&chain(text), DiagnosticAnalysisStatus::Deferred, queued.clone()), None);
     }
+}
+
+fn gaps(missing: Vec<MissingPart>, left_out: u32) -> Vec<String> {
+    let named = chain(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
+    let answers = ActivityBlockingFocusResult { missing, left_out, ..focus_on(&request("60")) };
+    let issue = stopped(CollectionStop::TimedOut);
+    about_gaps(&named, DiagnosticAnalysisStatus::Partial, issue.as_ref(), Some(&answers))
+        .iter()
+        .map(Message::render)
+        .collect()
+}
+
+#[test]
+fn each_part_that_did_not_come_has_its_reason_and_the_texts_are_not_missed_twice() {
+    let part = |part, reason| MissingPart { part, reason };
+    let refused = |code| MissingReason::Refused { code };
+    let said = gaps(
+        vec![
+            part(AnswerPart::Statements, MissingReason::NotInTime),
+            part(AnswerPart::LockTaker, refused(ErrorCode::PermissionDenied)),
+            part(AnswerPart::ObjectName, refused(ErrorCode::QueryFailed)),
+        ],
+        2,
+    );
+    assert_eq!(
+        said,
+        [
+            "The chain is longer than one question can ask about. Sessions left out: 2.",
+            "Culprit's question about the SQL of these statements ran out of time.",
+            "The server doesn't let Culprit's login see which statement took the lock.",
+            "The server refused Culprit's question about the name of what was locked.",
+        ]
+    );
+    let said = gaps(vec![part(AnswerPart::Locks, MissingReason::NotInTime)], 0);
+    let [texts, locks] = said.as_slice() else { panic!("{said:?}") };
+    assert_eq!(
+        texts,
+        "The SQL of these statements wasn't read. This follow-up ran out of time before it had everything."
+    );
+    assert_eq!(locks, "Culprit's question about the locks of these sessions ran out of time.");
 }

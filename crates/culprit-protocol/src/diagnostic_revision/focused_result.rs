@@ -9,17 +9,24 @@ pub struct FocusResult<Report> {
     analysis: DiagnosticAnalysisStatus,
     issue: Option<DiagnosticAnalysisIssue>,
     report: Option<Report>,
+    /// The report lacks something that the server can show at another time.
+    has_gaps: bool,
     statements: Option<DiagnosticCaptureRef>,
 }
 
 impl<Report> FocusResult<Report> {
     fn new(analysis: DiagnosticAnalysisStatus, issue: Option<DiagnosticAnalysisIssue>, report: Option<Report>) -> Self {
-        Self { analysis, issue, report, statements: None }
+        Self { analysis, issue, report, has_gaps: false, statements: None }
     }
 
     /// The same capture also has statements that the poll had named.
     pub fn with_statements(self, capture: DiagnosticCaptureRef) -> Self {
         Self { statements: Some(capture), ..self }
+    }
+
+    /// A report with gaps doesn't take the place of an earlier one.
+    pub fn with_gaps(self) -> Self {
+        Self { has_gaps: true, ..self }
     }
 
     pub fn analyzed(report: Report) -> Self {
@@ -51,14 +58,17 @@ impl<Report> FocusResult<Report> {
     ) {
         state.analysis = self.analysis;
         state.issue = self.issue;
-        if let Some(report) = self.report {
+        let is_late = state.issue.as_ref().is_some_and(DiagnosticAnalysisIssue::is_not_in_time);
+        if let Some(report) = self.report
+            && !(self.has_gaps && state.report.is_some())
+        {
             state.report = Some(report.into());
         }
         if self.statements.is_some() {
             state.statements = self.statements;
         }
         // Another try wouldn't find it either once the wait is over.
-        let gone = matches!(state.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
+        let gone = is_late || matches!(state.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
         if gone && state.lifecycle == DiagnosticLifecycle::Resolved && !state.brought_something() {
             state.analysis = DiagnosticAnalysisStatus::Unresolved;
         }

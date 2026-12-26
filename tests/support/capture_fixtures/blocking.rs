@@ -173,6 +173,7 @@ pub fn blocking_evidence(case: BlockingCase) -> (CollectionDescription, Vec<Tele
     let result = ActivityBlockingFocusResult {
         left_out: 0,
         answers: Vec::new(),
+        missing: Vec::new(),
         focus,
         membership,
         binding: match case {

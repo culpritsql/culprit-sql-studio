@@ -425,6 +425,7 @@ pub(crate) fn issue_message(issue: &DiagnosticAnalysisIssue) -> Message {
             Some(CollectionStop::Pressure) => "busy",
             Some(CollectionStop::PressureUnavailable) => "load-unknown",
             Some(CollectionStop::CancellationUnconfirmed) => "cut-off",
+            Some(CollectionStop::TimedOut) => "late",
             _ => "source",
         },
         DiagnosticAnalysisIssue::BudgetExhausted => "budget",

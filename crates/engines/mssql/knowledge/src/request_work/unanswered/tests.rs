@@ -256,7 +256,7 @@ fn a_long_request_says_how_long_it_ran_and_whether_it_waited() {
 
 #[test]
 fn the_end_of_the_incident_decides_what_can_still_become_known() {
-    let gone = DiagnosticAnalysisIssue::NativeContextGone;
+    let (gone, late) = (DiagnosticAnalysisIssue::NativeContextGone, DiagnosticAnalysisIssue::not_in_time());
     let mut long = request("61");
     long.elapsed_ms = Some(Counter::new(120_000));
     let lock = waits("61", "LCK_M_S", Some(3_000), vec![]);
@@ -267,6 +267,10 @@ fn the_end_of_the_incident_decides_what_can_still_become_known() {
         let resolved = cause(DiagnosticLifecycle::Resolved, None);
         assert!(resolved.contains("has ended. It isn't known w"), "{resolved}");
         assert!(cause(DiagnosticLifecycle::Active, None).contains("It isn't known yet w"));
+        for lifecycle in [DiagnosticLifecycle::Active, DiagnosticLifecycle::Resolved] {
+            let late = cause(lifecycle, Some(&late));
+            assert!(late.contains("Culprit's question about it ran out of time, so it isn't known w"), "{late}");
+        }
     }
 }
 
@@ -484,6 +488,7 @@ fn a_lock_wait_that_is_over_says_what_the_follow_up_still_found() {
             focus: identified_request(),
             left_out: 0,
             answers: vec![waited, held],
+            missing: Vec::new(),
             binding: FocusedRequestBinding::ParticipantMissing,
             membership: FocusedRequestMembership::NotObserved,
             request_end: BlockingRequestState::Missing,

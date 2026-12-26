@@ -9,7 +9,6 @@ use crate::telemetry::{
     DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticActivityRow, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocus,
     DiagnosticSignal, ExportedRecord, SourceObservation, analyze_diagnostic_blocking, observe_diagnostic_activity,
 };
-use culprit_model::MeasurementScope;
 use culprit_model::identity::BlockingRequestState;
 use culprit_model::plan::{DefinitionPayload, digest};
 use culprit_model::{
@@ -21,6 +20,7 @@ use culprit_model::{
     CaptureIdentity, CaptureRevision, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
     StateSourceCoverage,
 };
+use culprit_model::{ErrorCode, MeasurementScope};
 use culprit_mssql::activity::session_context::MssqlSessionTransaction;
 use culprit_protocol::ActivityWaitOwner;
 use culprit_protocol::{
@@ -34,8 +34,8 @@ use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRe
 use culprit_protocol::{
     MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS,
     activity::{
-        AskedChain, BlockingClosureDescription, BlockingClosureStatus, ChainAnswer, ChainMember, HeldLock, LockTaker,
-        MAX_BLOCKING_DEPTH,
+        AnswerPart, AskedChain, BlockingClosureDescription, BlockingClosureStatus, ChainAnswer, ChainMember, HeldLock,
+        LockTaker, MAX_BLOCKING_DEPTH, MissingPart, MissingReason,
     },
     derived_diagnosis::participants::DerivedUnproven,
 };
@@ -429,13 +429,22 @@ fn native_lock_wait_without_a_duration_plans_one_question_and_a_timed_symptom_do
 }
 
 fn current_references(source: &CollectionDescription, rows: &[ActivityObservation]) -> Vec<DiagnosticEvidenceRef> {
+    references_of("later-focused-blocking-native-read", "2", source, rows)
+}
+
+fn references_of(
+    read: &str,
+    sequence: &str,
+    source: &CollectionDescription,
+    rows: &[ActivityObservation],
+) -> Vec<DiagnosticEvidenceRef> {
     let roster = culprit_portable_roster::builtin_roster();
     let capture = CaptureIdentity {
-        observation_id: "later-focused-blocking-native-read".into(),
+        observation_id: read.into(),
         revision: Some(CaptureRevision {
             outbox_id: digest(b"controlled blocking reader outbox"),
             owner_epoch: "1".into(),
-            sequence: "2".into(),
+            sequence: sequence.into(),
         }),
     };
     rows.iter()
@@ -763,6 +772,61 @@ fn a_chain_that_is_gone_leaves_its_statements_if_the_server_still_knew_them() {
         assert_eq!(episode.statements, known.then_some(input));
         assert_eq!(episode.recovery, None, "a later look at the sessions says nothing about the end of the wait");
     }
+}
+
+/// The follow-up read who waits for whom, and one of its later questions ran out of time. The chain counts, the incident
+/// says why the rest is missing, and the next poll asks again.
+#[test]
+fn a_part_that_ran_out_of_time_keeps_the_question_open_and_never_costs_an_answer_that_is_there() {
+    use DiagnosticAnalysisStatus::{Analyzed, Partial};
+    let late = |part| MissingPart { part, reason: MissingReason::NotInTime };
+    let refused = MissingReason::Refused { code: ErrorCode::PermissionDenied };
+    let late_issue = Some(DiagnosticAnalysisIssue::not_in_time());
+    let answered = |checkpoint: &DiagnosticCheckpoint, sequence: &str, missing: Vec<MissingPart>| {
+        let (mut source, _, mut rows) = fixture(true);
+        rows[0].wait.as_mut().unwrap().owners.retain(|owner| matches!(owner, ActivityWaitOwner::Session { .. }));
+        let SourceObservation::Activity {
+            header: Some(ActivityCaptureHeader::FocusedBlocking { result: read }), ..
+        } = &mut source.observation
+        else {
+            unreachable!()
+        };
+        read.missing = missing;
+        let references = references_of(&format!("read-{sequence}"), sequence, &source, &rows);
+        let observed = rows
+            .iter()
+            .zip(&references)
+            .map(|(observation, reference)| DiagnosticActivityRow { reference, observation })
+            .collect::<Vec<_>>();
+        let input = references[0].capture_ref();
+        let at = "2026-11-13T11:00:01Z";
+        let update = analyze_diagnostic_blocking(&source, &input, &observed, checkpoint, at, None).unwrap();
+        (update.checkpoint, input)
+    };
+    let (_, asked, _) = fixture(true);
+    let (_, opened) = original_checkpoint(&asked.focus);
+    let read_by = |checkpoint: &DiagnosticCheckpoint| {
+        checkpoint.episodes[0].report.as_ref().map(|report| report.evidence().capture_ref())
+    };
+
+    let (first, first_input) = answered(&opened, "2", vec![late(AnswerPart::Statements)]);
+    let episode = &first.episodes[0];
+    assert_eq!((episode.analysis, &episode.issue), (Partial, &late_issue));
+    assert_eq!(read_by(&first).as_ref(), Some(&first_input), "the chain is there without the texts");
+
+    // The next one lacks a part of the chain too, so it doesn't take the place of the first.
+    let (again, _) = answered(&first, "3", vec![late(AnswerPart::Locks)]);
+    assert_eq!((again.episodes[0].analysis, &again.episodes[0].issue), (Partial, &late_issue));
+    assert_eq!(read_by(&again).as_ref(), Some(&first_input));
+
+    // This one has the whole chain, and only a name is still open.
+    let (whole, whole_input) = answered(&first, "4", vec![late(AnswerPart::ObjectName)]);
+    assert_eq!((whole.episodes[0].analysis, read_by(&whole).as_ref()), (Partial, Some(&whole_input)));
+
+    // Asking again wouldn't change a refusal.
+    let denied = MissingPart { part: AnswerPart::Statements, reason: refused };
+    let (ended, _) = answered(&opened, "5", vec![denied]);
+    assert_eq!((ended.episodes[0].analysis, &ended.episodes[0].issue), (Analyzed, &None));
 }
 
 #[test]

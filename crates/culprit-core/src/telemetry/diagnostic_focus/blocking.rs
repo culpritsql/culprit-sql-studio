@@ -36,6 +36,7 @@ pub fn analyze_diagnostic_blocking(
             let found = |found: FocusResult<DiagnosticReport>| {
                 if known { found.with_statements(input.clone()) } else { found }
             };
+            let late = result.ran_out_of_time().then(DiagnosticAnalysisIssue::not_in_time);
             if result.binding == FocusedRequestBinding::Matched
                 && result.membership == FocusedRequestMembership::Observed
                 && let Some(waiter) = frame.row(&result.focus.original.key).and_then(|row| row.reference)
@@ -48,20 +49,23 @@ pub fn analyze_diagnostic_blocking(
                         .map(|row| row.reference.clone())
                         .collect(),
                 };
-                if frame.has_complete_owner_context(result) {
-                    return Ok(found(FocusResult::analyzed(report)));
-                }
-                let issue = if result.closure.is_limited() {
-                    DiagnosticAnalysisIssue::BudgetExhausted
+                let issue = if frame.has_complete_owner_context(result) {
+                    late
+                } else if result.closure.is_limited() {
+                    Some(DiagnosticAnalysisIssue::BudgetExhausted)
                 } else {
-                    DiagnosticAnalysisIssue::EvidenceUnavailable
+                    late.or(Some(DiagnosticAnalysisIssue::EvidenceUnavailable))
                 };
-                return Ok(found(FocusResult::partial(Some(report), issue)));
+                let explained = match issue {
+                    None => FocusResult::analyzed(report),
+                    Some(issue) => FocusResult::partial(Some(report), issue),
+                };
+                return Ok(found(if result.has_gaps_in_the_chain() { explained.with_gaps() } else { explained }));
             }
-            Ok(if known {
-                found(FocusResult::partial(None, DiagnosticAnalysisIssue::OnlyStatements))
-            } else {
-                FocusResult::missing_detail(result.binding)
+            let brought = known.then_some(DiagnosticAnalysisIssue::OnlyStatements);
+            Ok(match late.or(brought) {
+                Some(issue) => found(FocusResult::partial(None, issue)),
+                None => FocusResult::missing_detail(result.binding),
             })
         },
     )?;

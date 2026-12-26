@@ -2286,6 +2286,7 @@ prefixes = [
   "view.advisor.table.",
   "view.advisor.unjudged.",
   "view.blocking.limit.",
+  "view.blocking.missing.",
   "view.blocking.summary.",
   "view.blocking.synthesis.idle_transaction.",
   "view.blocking.texts.",

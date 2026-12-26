@@ -223,13 +223,12 @@ impl<'a> IncidentExplanations<'a> {
             }
         }
         if matches!(episode.signal, DiagnosticSignal::LockWait { .. }) {
-            let taken = case.participants();
-            let missing =
-                culprit_checks::blocking::about_missing_texts(taken, episode.analysis, episode.issue.as_ref());
+            let of_report = episode.report.as_ref().map(|report| report.evidence().capture_ref());
+            let answers = self.texts(episode.statements.as_ref().or(of_report.as_ref()))?.map(|read| read.result);
+            let (taken, issue) = (case.participants(), episode.issue.as_ref());
+            let gaps = culprit_checks::blocking::about_gaps(taken, episode.analysis, issue, answers);
             let earlier = culprit_checks::blocking::about_earlier_texts(taken);
-            let left_out = self.answers(episode)?.and_then(culprit_checks::blocking::about_left_out);
-            let sentences = earlier.into_iter().chain(missing).chain(left_out);
-            sentences.for_each(|sentence| case.add_limitation(sentence));
+            earlier.into_iter().chain(gaps).for_each(|sentence| case.add_limitation(sentence));
         }
         for sentence in episode.recurrence.iter().flat_map(culprit_checks::blocking::how_often) {
             case.claim(DerivedClaimKind::Observed, sentence);

@@ -113,6 +113,7 @@ pub(in crate::request_work) fn wait_end(
 ) -> MessageValue {
     MessageValue::keyword(match (issue, lifecycle) {
         (Some(DiagnosticAnalysisIssue::NativeContextGone), _) => "unseen",
+        (Some(issue), _) if issue.is_not_in_time() => "late",
         (_, DiagnosticLifecycle::Resolved) => "seen",
         _ => "open",
     })
