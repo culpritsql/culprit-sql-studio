@@ -3,15 +3,16 @@
 use crate::{
     disk_space,
     evidence::{ClickHouseObservation, ClickhouseFact},
-    health::check,
+    health::{check, operational_dashboard},
 };
 use culprit_check_kit::{
     Check, SharedCheck,
     index_findings::links::CatalogLinks,
     own_checks::{CatalogRead, CheckPlace, NothingShared, OwnCheck, OwnChecks, OwnEvidence, OwnFacts, OwnIndexAdvice},
+    own_dashboard::{DashboardFacts, OwnDashboard, OwnTiles},
     own_history::{Comparison, OwnHistory},
 };
-use culprit_model::{BaselineReference, Result, reports::advice::IndexCandidate};
+use culprit_model::{BaselineReference, Result, finding::DashboardSignalSlot, reports::advice::IndexCandidate};
 use std::convert::Infallible;
 
 pub type ClickhousePrepared<'s> = NothingShared<'s>;
@@ -59,6 +60,15 @@ impl OwnHistory for ClickhouseFact {
 
     fn baselines(_: &OwnFacts<'_, Self>) -> Vec<BaselineReference> {
         Vec::new()
+    }
+}
+
+impl OwnDashboard for ClickhouseFact {
+    fn tiles(dashboard: &DashboardFacts<'_, Self>) -> OwnTiles {
+        let worst = (dashboard.headline)(DashboardSignalSlot::ColumnarHealth);
+        let points = observations(&dashboard.facts);
+        let (health, replication) = operational_dashboard(points, dashboard.sources, worst, dashboard.product);
+        OwnTiles { health: Some(health), replication: Some(replication), failures: None }
     }
 }
 

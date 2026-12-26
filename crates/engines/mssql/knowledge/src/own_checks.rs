@@ -13,6 +13,7 @@ use culprit_check_kit::{
     Check, SharedCheck,
     index_findings::links::CatalogLinks,
     own_checks::{CatalogRead, CheckPlace, OwnCheck, OwnChecks, OwnEvidence, OwnFacts, OwnIndexAdvice},
+    own_dashboard::{DashboardFacts, OwnDashboard, OwnTiles},
     own_history::{Comparison, OwnHistory},
 };
 use culprit_model::{BaselineReference, Result, reports::advice::IndexCandidate};
@@ -103,6 +104,18 @@ where
 
     fn baselines(facts: &OwnFacts<'_, Self>) -> Vec<BaselineReference> {
         facts.recorded.map(MssqlSnapshotFacts::baseline_references).unwrap_or_default()
+    }
+}
+
+impl<Session, Lock, Source, Row> OwnDashboard for Fact<Session, Lock, Source, Row>
+where
+    Session: RequestSession + 'static,
+    Lock: ActivityLock + 'static,
+    Source: 'static,
+    Row: 'static,
+{
+    fn tiles(_: &DashboardFacts<'_, Self>) -> OwnTiles {
+        OwnTiles::default()
     }
 }
 

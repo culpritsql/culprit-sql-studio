@@ -25,9 +25,7 @@ macro_rules! decline_policies {
 }
 use decline_policies;
 
-pub(crate) mod clickhouse;
 pub(crate) mod counter_sets;
-pub(crate) use clickhouse::CLICKHOUSE_OPERATIONAL_READ;
 mod inputs;
 #[cfg(test)]
 mod lookup_observer;

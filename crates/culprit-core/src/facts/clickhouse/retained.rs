@@ -1,7 +1,7 @@
 //! Replay the exact operational capture with the owner facts it recorded.
 use super::{
     CapturedOperationalRead, CollectionDescription, DiagnosticOriginalCondition, EngineCondition, TelemetryRecord,
-    validation::{checked_rows, qualify_captured_observations},
+    validation::{check_header, check_record, checked_rows, qualify_captured_observations},
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::{
@@ -9,7 +9,9 @@ use crate::{
     evidence::{EvidenceCapture, NativeProjection},
     retained_synthesis::{
         checks_synthesis::explanations::Explanation,
-        collected_evidence::native_operations::{OperationalProjection, QualifiedWindowProjection},
+        collected_evidence::native_operations::{
+            CaptureRegistration, OperationalProjection, QualifiedWindowProjection, ReadProjection,
+        },
     },
 };
 use culprit_clickhouse_knowledge::evidence::ClickHouseObservation;
@@ -23,6 +25,14 @@ use culprit_model::{Roster, derived_diagnosis::DerivedClaimKind, error_detail::D
 use culprit_model::{error::Result, locate_error};
 use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::{derived_diagnosis::DefinedQuery, reports::incident_history_report::IncidentHistoryEvidence};
+
+pub(crate) const REGISTRATION: CaptureRegistration = CaptureRegistration {
+    claims: meaning::owns_operational_meaning,
+    meaning: ReadProjection::Operational(&Projection),
+    check_description: check_header,
+    check_record,
+    plain_records: false,
+};
 
 pub(crate) struct Projection;
 

@@ -2,7 +2,7 @@
 //! A known source claim can invalidate a foreign observation. It can never install an owner.
 
 use super::NativeEngineSpec;
-use crate::engines::{clickhouse, mssql, mysql, postgres, yugabyte};
+use crate::engines::{mssql, mysql, postgres, yugabyte};
 use culprit_check_kit::engine_policy::AnalysisPolicies;
 use culprit_check_kit::own_policies::OwnEngine;
 use culprit_model::{EngineId, RosterBuildError};
@@ -32,7 +32,6 @@ static SPECS: &[Implementation] = &[
     Implementation { engine: &culprit_postgres_knowledge::ID, spec: &postgres::Postgres },
     Implementation { engine: &culprit_yugabyte_knowledge::ID, spec: &yugabyte::Yugabyte },
     Implementation { engine: &culprit_mysql_knowledge::ID, spec: &mysql::Mysql },
-    Implementation { engine: &culprit_clickhouse_knowledge::ID, spec: &clickhouse::ClickHouse },
 ];
 
 pub(in crate::engines) struct Registry {

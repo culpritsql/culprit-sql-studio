@@ -9,6 +9,7 @@ use culprit_check_kit::{
     Check, SharedCheck,
     index_findings::links::CatalogLinks,
     own_checks::{CatalogRead, CheckPlace, NothingShared, OwnCheck, OwnChecks, OwnEvidence, OwnFacts, OwnIndexAdvice},
+    own_dashboard::{DashboardFacts, OwnDashboard, OwnTiles},
     own_history::{Comparison, OwnHistory},
 };
 use culprit_model::{BaselinePurpose, BaselineReference, Result, reports::advice::IndexCandidate};
@@ -71,6 +72,12 @@ impl OwnHistory for SqliteFact {
         let reference = before
             .map(|before| BaselineReference::new(BaselinePurpose::Operations, &before.at, before.reference.as_ref()));
         reference.into_iter().collect()
+    }
+}
+
+impl OwnDashboard for SqliteFact {
+    fn tiles(_: &DashboardFacts<'_, Self>) -> OwnTiles {
+        OwnTiles::default()
     }
 }
 

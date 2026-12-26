@@ -78,7 +78,7 @@ pub(crate) enum ReadProjection {
 }
 
 static BUILTIN_READS: &[CaptureRegistration] = &[
-    crate::engines::CLICKHOUSE_OPERATIONAL_READ,
+    crate::facts::clickhouse::retained::REGISTRATION,
     crate::engines::mssql::suspect_pages::REGISTRATION,
     crate::facts::sqlite::selected::REGISTRATION,
 ];

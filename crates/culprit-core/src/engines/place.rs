@@ -5,14 +5,17 @@
 use crate::{
     NativeSnapshotFacts, ObservationBody, SnapshotDraft,
     analysis::checks::{KitCheck, context::CheckContext, own},
+    engines::OperationalDashboard,
     facts::EngineFact,
 };
 use culprit_check_kit::{
     Check,
     index_findings::links::CatalogLinks,
     own_checks::{CheckPlace, OwnFacts, OwnIndexAdvice},
+    own_dashboard::{DashboardFacts, OwnDashboard, OwnTiles},
     own_history::OwnHistory,
 };
+use culprit_checks::views::dashboard::family_in;
 use culprit_model::{BaselineReference, CheckPlans, EngineId, Result, ScanReference, reports::advice::IndexCandidate};
 use std::sync::LazyLock;
 
@@ -48,6 +51,8 @@ pub(crate) trait EnginePlace: Send + Sync {
     fn compare(&self, previous: &SnapshotDraft, current: &mut SnapshotDraft, scan: &ScanReference);
     /// The earlier scans that the engine's own facts were compared with.
     fn baselines(&self, snapshot: &SnapshotDraft) -> Vec<BaselineReference>;
+    /// The dashboard tiles that the engine fills from its own facts.
+    fn tiles(&self, dashboard: &OperationalDashboard<'_>) -> OwnTiles;
     /// The name of every check in the engine's list.
     #[cfg(test)]
     fn listed(&self) -> Vec<&'static str>;
@@ -74,7 +79,7 @@ impl<Own: OwnIndexAdvice> Place<Own> {
     }
 }
 
-impl<Own: OwnIndexAdvice + OwnHistory> EnginePlace for Place<Own>
+impl<Own: OwnIndexAdvice + OwnHistory + OwnDashboard> EnginePlace for Place<Own>
 where
     EngineFact: From<Own>,
 {
@@ -118,6 +123,16 @@ where
 
     fn baselines(&self, snapshot: &SnapshotDraft) -> Vec<BaselineReference> {
         Own::baselines(&self.facts(snapshot))
+    }
+
+    fn tiles(&self, dashboard: &OperationalDashboard<'_>) -> OwnTiles {
+        let snapshot = dashboard.source.wire();
+        Own::tiles(&DashboardFacts {
+            facts: self.facts(snapshot),
+            sources: &snapshot.sources,
+            product: family_in(&snapshot.server, dashboard.source.engine().spec()),
+            headline: &|slot| dashboard.findings.headline(slot),
+        })
     }
 
     #[cfg(test)]
