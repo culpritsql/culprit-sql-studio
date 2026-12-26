@@ -8,6 +8,7 @@
 
 use super::*;
 use crate::registry::mssql_server_tests::{FixtureSource, capture_request};
+use culprit_check_kit::incident_limit::WaitLimit;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 use culprit_model::{
@@ -40,7 +41,7 @@ async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &Cancella
     let endpoint = fixture.endpoint()?;
     let mut captures = OwnedCaptures::new()?;
     eprintln!("owned mssql output retention phase: start actors");
-    let (output_id, waiter_id) = Box::pin(fixture.start(cancellation)).await?;
+    let (output_id, waiter_id) = Box::pin(fixture.start(WaitLimit::WAIT.lasts_ms, cancellation)).await?;
 
     eprintln!("owned mssql output retention phase: capture basis Activity");
     let basis =

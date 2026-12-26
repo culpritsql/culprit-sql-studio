@@ -40,8 +40,11 @@ impl OutputRetentionFixture<'_> {
         SourceEndpoint::from_fixture(self.fixture)
     }
 
+    /// Returns once the server says that both have waited for `lasts_ms`. The result first fills the buffers on its way to
+    /// the client, and each packet starts a new wait, so a fixed pause here can be too short.
     pub async fn start(
         &mut self,
+        lasts_ms: u64,
         cancellation: &CancellationToken,
     ) -> Result<(NativeActivityIdentity, NativeActivityIdentity)> {
         owned_case::require_active(cancellation)?;
@@ -111,13 +114,7 @@ impl OutputRetentionFixture<'_> {
         )
         .await?;
 
-        self.wait_for_native_state(&output_identity, &waiter_identity, cancellation).await?;
-        // Ensure both native elapsed_ms and wait_time cross the 1,000 ms minimum ActivityPolicy floor.
-        tokio::select! {
-            _ = cancellation.cancelled() => return Err(CollectionStop::Cancelled.error()),
-            _ = tokio::time::sleep(Duration::from_millis(1150)) => (),
-        }
-        owned_case::require_active(cancellation)?;
+        self.wait_for_native_state(&output_identity, &waiter_identity, lasts_ms, cancellation).await?;
         Ok((output_identity, waiter_identity))
     }
 
@@ -159,6 +156,7 @@ impl OutputRetentionFixture<'_> {
         &self,
         output: &NativeActivityIdentity,
         waiter: &NativeActivityIdentity,
+        lasts_ms: u64,
         cancellation: &CancellationToken,
     ) -> Result<()> {
         let mut observer = self.fixture.client("mssql-output-retention-oracle").await?;
@@ -169,19 +167,20 @@ impl OutputRetentionFixture<'_> {
                 CONVERT(bigint, CASE WHEN EXISTS(
                     SELECT 1 FROM sys.dm_exec_requests r
                     JOIN sys.dm_exec_query_memory_grants mg ON mg.session_id=r.session_id AND mg.request_id=r.request_id
-                    WHERE r.session_id={out_spid} AND r.wait_type=N'ASYNC_NETWORK_IO' AND ISNULL(mg.granted_memory_kb,0)>0
+                    WHERE r.session_id={out_spid} AND r.wait_type=N'ASYNC_NETWORK_IO' AND r.wait_time>={lasts_ms} AND ISNULL(mg.granted_memory_kb,0)>0
                 ) THEN 1 ELSE 0 END) AS output_ready,
                 CONVERT(bigint, CASE WHEN EXISTS(
                     SELECT 1 FROM sys.dm_exec_requests w
-                    WHERE w.session_id={wait_spid} AND w.blocking_session_id={out_spid}
+                    WHERE w.session_id={wait_spid} AND w.blocking_session_id={out_spid} AND w.wait_time>={lasts_ms}
                 ) THEN 1 ELSE 0 END) AS waiter_ready,
+                CONVERT(bigint, ISNULL((SELECT TOP(1) r.wait_time FROM sys.dm_exec_requests r WHERE r.session_id={out_spid}), 0)) AS out_waited_ms,
                 ISNULL((SELECT TOP(1) NULLIF(r.wait_type, N'') FROM sys.dm_exec_requests r WHERE r.session_id={out_spid}), N'NONE') AS out_wait,
                 CONVERT(bigint, ISNULL((SELECT TOP(1) mg.granted_memory_kb FROM sys.dm_exec_query_memory_grants mg WHERE mg.session_id={out_spid}), 0)) AS out_grant,
                 CONVERT(bigint, ISNULL((SELECT TOP(1) w.blocking_session_id FROM sys.dm_exec_requests w WHERE w.session_id={wait_spid}), 0)) AS wait_blocker"
         );
         let outcome = async {
             let mut last = String::new();
-            for _ in 0..80 {
+            for _ in 0..200 {
                 owned_case::require_active(cancellation)?;
                 let rows = crate::conn::query(&mut observer, &probe_sql).await.map_err(map_error)?;
                 let [row] = rows.as_slice() else { return Err(invalid("oracle returned no row")) };
@@ -189,8 +188,9 @@ impl OutputRetentionFixture<'_> {
                     return Ok(());
                 }
                 last = format!(
-                    "out_wait={}, out_grant={}, wait_blocker={}",
+                    "out_wait={}, out_waited_ms={}, out_grant={}, wait_blocker={}",
                     text(row, "out_wait")?,
+                    integer(row, "out_waited_ms")?,
                     integer(row, "out_grant")?,
                     integer(row, "wait_blocker")?
                 );
