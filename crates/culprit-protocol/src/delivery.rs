@@ -68,3 +68,9 @@ pub struct QuarantineCounts {
     pub unknown: u32,
     pub overflow: u32,
 }
+impl QuarantineCounts {
+    pub fn total(&self) -> u32 {
+        let Self { by_rule, unknown, overflow } = self;
+        by_rule.values().sum::<u32>() + unknown + overflow
+    }
+}

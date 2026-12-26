@@ -182,7 +182,12 @@ impl State {
             reasons.push(Reason::new(ReasonCode::ReadUnconfirmed, t!("outbox.unconfirmed", count = count)));
         }
         if let Some(limit) = &self.outbox_limit {
-            let text = t!("collector.ready.outbox_full", limit = limit.clone());
+            let mut text = t!("collector.ready.outbox_full", limit = limit.clone());
+            // These leave only when an operator lets them go, and a small queue can be full with a few of them.
+            let quarantined = sample.quarantine_rules.total();
+            if quarantined > 0 {
+                text = format!("{text} {}", t!("outbox.quarantined", count = format::count(f64::from(quarantined))));
+            }
             reasons.push(Reason::new(ReasonCode::OutboxFull, text));
         }
         let waited = sample.oldest_unarchived_ms.map(|ended| crate::clock::now().timestamp_millis() - ended);

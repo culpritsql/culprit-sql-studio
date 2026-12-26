@@ -146,9 +146,7 @@ pub struct OutboxStatus<Req> {
 
 impl<Req> OutboxStatus<Req> {
     pub fn held(&self) -> HeldCaptures {
-        let crate::QuarantineCounts { by_rule, unknown, overflow } = &self.quarantine_rules;
-        let quarantined = by_rule.values().sum::<u32>() + unknown + overflow;
-        HeldCaptures { unconfirmed: self.unconfirmed_sources, quarantined }
+        HeldCaptures { unconfirmed: self.unconfirmed_sources, quarantined: self.quarantine_rules.total() }
     }
 }
 

@@ -3934,7 +3934,8 @@ A quarantined capture keeps its slot, because the archive never takes it. To giv
 quarantined, and deletes nothing. Add `--quarantined` to delete its files and the analysis it still owed. If it was the
 record of a failed read, what that read had fetched goes too. A capture that a running investigation or a current
 diagnosis needs is refused. The next start of the collector logs what was discarded as `outbox-discarded`, with the ID,
-the rule and the time. The `outbox-full` event and `culprit collect outbox status` count the quarantined captures.
+the rule and the time. The `outbox-full` event, `/ready` while the outbox is full and `culprit collect outbox status`
+count the quarantined captures.
 
 `culprit collect outbox status` also says in which stages work on the captures of this outbox failed lately, with the
 sentences of `/ready`, and it works beside a running collector. The stages `archive`, `eviction` and `delivery` have

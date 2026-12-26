@@ -230,6 +230,12 @@ fn a_full_outbox_is_named_and_its_reads_are_not_late() {
     is(&health, true, &["outbox-full"], "the reads wait for room");
     let (_, lines) = health.readiness().unwrap();
     assert!(lines[0].contains(&full.message), "it names the limit: {lines:?}");
+    assert!(!lines[0].contains("outbox discard"), "the archive can make room: {lines:?}");
+    let mut held = status(0);
+    held.quarantine_rules.unknown = 1;
+    health.outbox(&held).unwrap();
+    let (_, lines) = health.readiness().unwrap();
+    assert!(lines[0].contains("integrity check failed: 1.") && lines[0].contains("outbox discard"), "{lines:?}");
     health.outbox_refusal(None).unwrap();
     is(&health, true, &[], "there is room again, and the reads have their usual time to come");
     pass(&health, 5);
