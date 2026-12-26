@@ -279,6 +279,9 @@ class EngineRosterTests(unittest.TestCase):
             for step in steps:
                 self.assertEqual(any(step in part.split("$crate::")[0] for part in of_owner[1:]), asks,
                                  (owner.tag, step))
+            # What an earlier answer spares goes through the host's rule about the same original and the same server.
+            spares = f"(Self::{owner.variant}(own), $proofs::{owner.variant}(proof)) => ::culprit_protocol::own_followups::earlier_input::<$host, "
+            self.assertEqual(followups.count(spares), 1 if asks else 0, owner.tag)
             # The answers of another engine never reach it.
             earlier = f"($proofs::{owner.variant}(proof), $answers::{owner.variant}(answer)) => Some((proof, answer)), _ => None"
             self.assertEqual(followups.count(earlier), 3 if asks else 0, owner.tag)

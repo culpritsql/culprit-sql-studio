@@ -1,20 +1,20 @@
 //! An engine that exists only here asks the same question twice, and the second time needs its first answer. It's written
 //! as an engine's knowledge is: for every host that lends it its own facts and signals, and without naming one.
 use super::activity_fixture::{Point, Record, Source, receipts, running, source};
-use culprit_model::{Result, error_detail::CollectionStop, i18n::Message};
+use culprit_model::{Result, SourceState, error_detail::CollectionStop, i18n::Message};
 use culprit_protocol::{
     CaptureExport, CollectionTarget, DatasetFields, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticOriginalRow,
-    ExportedRecord, NativeReadContext, QueryHistoryDescription,
+    ExportedRecord, NativeReadContext, QueryHistoryDescription, SourcePartition,
     activity::ActivityRequestFocus,
     own_datasets::OwnQuestions,
     own_followups::{
         CauseQuestions, FollowupCapture, FollowupCause, FollowupHost, FollowupIncident, FollowupRecord, FoundRequest,
         FreshRead, Nomination, OwnAnswers, OwnFollowups, ReadResponse, RecordedAnswer, RecordedProof, ShowsSignal,
-        StartsFrom, VerifiedRead,
+        StartsFrom, VerifiedRead, earlier_input,
     },
     own_rows::{FactOwner, Lends, MemberReads},
     secondary_recovery::SecondaryRecovery,
-    source_read::{FollowupOrigin, QuestionDefinition},
+    source_read::{FollowupOrigin, NoSharedResource, QuestionDefinition, SnapshotReceipts},
 };
 use std::convert::Infallible;
 
@@ -35,6 +35,7 @@ enum Proof {
 
 struct Answer {
     seconds: u32,
+    read: SnapshotReceipts,
 }
 
 impl<Row> FactOwner for OwnFact<Row> {
@@ -99,11 +100,11 @@ impl<Host: FollowupHost> RecordedAnswer<Host> for Answer {
     }
 
     fn original(&self) -> (&DiagnosticEvidenceRef, &NativeReadContext) {
-        unreachable!("no test saves the answer")
+        (&self.read.basis, &self.read.basis_context)
     }
 
     fn result(&self) -> &DiagnosticCaptureRef {
-        unreachable!("no test saves the answer")
+        &self.read.result
     }
 
     fn references(&self) -> Vec<&DiagnosticEvidenceRef> {
@@ -111,7 +112,7 @@ impl<Host: FollowupHost> RecordedAnswer<Host> for Answer {
     }
 
     fn response(&self) -> ReadResponse<'_> {
-        unreachable!("no test saves the answer")
+        ReadResponse { context: &self.read.result_context, state: self.read.source_state, saw_work_at: None }
     }
 
     fn next_step(&self) -> Option<Message> {
@@ -206,7 +207,7 @@ where
     type Answer = Answer;
 
     fn answer((): (), _: &Proof, read: FreshRead<'_, Host>) -> Result<Answer> {
-        Ok(Answer { seconds: read.read.rows.declared() })
+        Ok(Answer { seconds: read.read.rows.declared(), read: read.read.receipts })
     }
 
     fn answered(_: &Answer) {}
@@ -244,6 +245,10 @@ where
     fn is_due(_: &Proof, earlier: &[(&Proof, &Answer)], cooldown_seconds: u32) -> bool {
         earlier.first().is_none_or(|(_, first)| first.seconds >= cooldown_seconds)
     }
+
+    fn input_from<'a>(proof: &Proof, earlier: &'a Answer) -> Option<&'a DiagnosticEvidenceRef> {
+        (*proof == Proof::Wait).then_some(&earlier.read.basis)
+    }
 }
 
 struct Journal;
@@ -267,6 +272,7 @@ impl FollowupHost for Journal {
     type Fact = Fact;
     type Condition = Infallible;
     type Runs = Infallible;
+    type Shared = NoSharedResource;
     type Incident = Incident;
 }
 
@@ -350,8 +356,36 @@ impl FollowupIncident<Journal> for Incident {
 
 type Own = OwnFact<Point>;
 
+fn original() -> DiagnosticEvidenceRef {
+    receipts(&source(1), &[running("7")]).remove(0)
+}
+
 fn incident() -> Incident {
-    Incident { first: receipts(&source(1), &[running("7")]).remove(0), waits: Some(OwnWait), is_answered: false }
+    Incident { first: original(), waits: Some(OwnWait), is_answered: false }
+}
+
+/// A read of the server that was started at `epoch`, while its database could be written to or not.
+fn read_in(epoch: &str, database_writable: bool) -> NativeReadContext {
+    let Source { target, mut partition, snapshot, .. } = source(1);
+    if let SourcePartition::InstanceLocal { epoch: started, .. } = &mut partition {
+        *started = Some(epoch.into());
+    }
+    NativeReadContext {
+        target,
+        partition,
+        observed_from: snapshot.observed_from,
+        observed_until: snapshot.observed_until,
+        database_writable: Some(database_writable),
+    }
+}
+
+/// An answer about the original row, which was read while the first run of the server was a secondary.
+fn answer(seconds: u32, result_context: NativeReadContext) -> Answer {
+    let basis = original();
+    let result = basis.capture_ref();
+    let basis_context = read_in("started", false);
+    let source_state = SourceState::Collected;
+    Answer { seconds, read: SnapshotReceipts { basis, basis_context, result, result_context, source_state } }
 }
 
 #[test]
@@ -362,7 +396,7 @@ fn a_question_that_goes_on_from_an_answer_needs_that_answer() {
         let found = <Own as OwnAnswers<Journal>>::continues((), earlier, &incident, &capture, (&incident.first, &row));
         found.unwrap().map(|found| found.proof)
     };
-    let first = Answer { seconds: 30 };
+    let first = answer(30, read_in("started", false));
     let answered = [(&Proof::Wait, &first)];
     assert_eq!(again(&[]), None);
     let next = again(&answered).unwrap();
@@ -371,10 +405,40 @@ fn a_question_that_goes_on_from_an_answer_needs_that_answer() {
     let follows = |proof: &Proof, earlier: &[(&Proof, &Answer)]| <Own as OwnAnswers<Journal>>::follows(proof, earlier);
     assert!(follows(&Proof::Wait, &[]) && follows(&next, &answered));
     assert!(!follows(&next, &[]), "without the answer that it goes on from");
-    assert!(!follows(&next, &[(&Proof::Wait, &Answer { seconds: 31 })]), "after another answer");
+    let other = answer(31, read_in("started", false));
+    assert!(!follows(&next, &[(&Proof::Wait, &other)]), "after another answer");
 
     let is_due = |cooldown| <Own as OwnAnswers<Journal>>::is_due(&next, &answered, cooldown);
     assert!(is_due(30) && !is_due(31));
+}
+
+/// Whether the answer spares a question about this original row its own read.
+fn is_spared(proof: Proof, basis: &DiagnosticEvidenceRef, earlier: &Answer) -> bool {
+    earlier_input::<Journal, Own>(&proof, basis, earlier).is_some()
+}
+
+#[test]
+fn an_answer_spares_only_a_question_that_starts_from_the_same_row_and_can_use_it() {
+    let earlier = answer(30, read_in("started", false));
+    assert!(is_spared(Proof::Wait, &original(), &earlier));
+    assert!(!is_spared(Proof::Again { after: 30 }, &original(), &earlier), "the engine has no use for it");
+    let later = receipts(&source(1), &[running("8")]).remove(0);
+    assert!(!is_spared(Proof::Wait, &later, &earlier), "the question starts from another row");
+}
+
+#[test]
+fn a_question_reads_again_when_the_server_was_started_again_before_the_earlier_answer() {
+    assert!(is_spared(Proof::Wait, &original(), &answer(30, read_in("started", false))));
+    assert!(!is_spared(Proof::Wait, &original(), &answer(30, read_in("started-again", false))));
+}
+
+#[test]
+fn a_question_reads_again_when_the_server_got_another_role_before_the_earlier_answer() {
+    let mut earlier = answer(30, read_in("started", false));
+    earlier.read.basis_context = read_in("started", true);
+    assert!(!is_spared(Proof::Wait, &original(), &earlier), "it was the primary when the original was read");
+    earlier.read.basis_context.database_writable = None;
+    assert!(is_spared(Proof::Wait, &original(), &earlier), "nothing is known against it");
 }
 
 #[test]

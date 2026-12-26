@@ -172,15 +172,14 @@ impl CurrentExecutionProfileAnswer {
                     && profile_point_key(&self.result_context, focus, &self.observed_at).is_ok_and(|expected| key == &expected))
     }
 
-    /// A valid sibling can supply only the identical cache context from this request and work point.
-    pub fn relational_input_reference(
+    /// Its row, if that shows the inputs of exactly this cached plan, as this row of current work named it.
+    pub(super) fn relational_input_reference(
         &self,
-        basis: &DiagnosticEvidenceRef,
         work: &DiagnosticEvidenceRef,
         cache: &CachedStatementContext,
     ) -> Option<&DiagnosticEvidenceRef> {
         let inputs = self.evidence.relational_inputs.as_deref()?;
-        (basis == &self.basis && work == &self.current_work && inputs.is_valid_for(cache)).then_some(&self.observation)
+        (work == &self.current_work && inputs.is_valid_for(cache)).then_some(&self.observation)
     }
 
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {

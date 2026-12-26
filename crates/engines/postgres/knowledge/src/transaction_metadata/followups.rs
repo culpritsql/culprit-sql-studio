@@ -250,4 +250,8 @@ where
     fn is_due(proof: &Self::Proof, earlier: &[(&Self::Proof, &PostgresAnswer)], cooldown_seconds: u32) -> bool {
         proof.due_after(initial_answer(earlier), cooldown_seconds)
     }
+
+    fn input_from<'a>(_: &Self::Proof, _: &'a PostgresAnswer) -> Option<&'a DiagnosticEvidenceRef> {
+        None
+    }
 }

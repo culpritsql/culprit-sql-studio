@@ -18,7 +18,7 @@ use crate::{
     invalid_page,
     own_datasets::OwnQuestions,
     own_rows::Lends,
-    source_read::{FollowupOrigin, SnapshotReceipts},
+    source_read::{FollowupOrigin, SharedReadAuthority, SnapshotReceipts, SourceReadExecutionScope},
 };
 use culprit_model::{
     ActivityKey, EngineId, EngineOwners, NativeIdentity, NativeQueryIdentity, Result, SourceState, i18n::Message,
@@ -36,6 +36,8 @@ pub trait FollowupHost: Sized + 'static {
     type Condition: 'static;
     /// The runs of a query that a history counted.
     type Runs: 'static;
+    /// What a read can be about if its rows belong to more than one database.
+    type Shared: SharedReadAuthority;
     type Incident: FollowupIncident<Self>;
 }
 
@@ -456,6 +458,25 @@ pub trait OwnAnswers<Host: FollowupHost>: OwnFollowups<Host> {
 
     /// Whether enough time has passed since the answer that it continues.
     fn is_due(proof: &Self::Proof, earlier: &[(&Self::Proof, &Self::Answer)], cooldown_seconds: u32) -> bool;
+
+    /// The row of an earlier answer that already shows what the question would read. `None` if the question needs its own
+    /// read. A host asks through [`earlier_input`], which offers only answers about the same original row.
+    fn input_from<'a>(proof: &Self::Proof, earlier: &'a Self::Answer) -> Option<&'a DiagnosticEvidenceRef>;
+}
+
+/// The row of an earlier answer that spares the question with this proof its own read. Both start from the same original
+/// row. The answer doesn't count if the server was started again or got another role in the meantime, because it's about
+/// something else then. An answer isn't too old only because its incident is over.
+pub fn earlier_input<'a, Host: FollowupHost, Own: OwnAnswers<Host>>(
+    proof: &Own::Proof,
+    basis: &DiagnosticEvidenceRef,
+    earlier: &'a Own::Answer,
+) -> Option<&'a DiagnosticEvidenceRef> {
+    let (original, read_in) = earlier.original();
+    let authority = Own::definition(Own::answered(earlier)).policy().authority;
+    let answered_in = SourceReadExecutionScope::<Host::Shared>::under(authority, earlier.response().context);
+    let is_same_server = answered_in.is_ok_and(|scope| scope.matches_original_context(read_in));
+    (original == basis && is_same_server).then(|| Own::input_from(proof, earlier)).flatten()
 }
 
 /// Declares the answers of one engine, each with the question that it belongs to. The rest of [`RecordedAnswer`]

@@ -136,6 +136,10 @@ impl OwnAnswers<IncidentJournal> for SecondaryRecovery {
     fn is_due(_: &Self::Proof, _: &[(&Self::Proof, &Self::Answer)], _: u32) -> bool {
         true
     }
+
+    fn input_from<'a>(_: &Self::Proof, _: &'a Self::Answer) -> Option<&'a DiagnosticEvidenceRef> {
+        None
+    }
 }
 
 impl RecordedProof<IncidentJournal> for SecondaryReader<ActivityObservation> {

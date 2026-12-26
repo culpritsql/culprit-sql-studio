@@ -13,6 +13,7 @@ use crate::{
         execution_profile::CurrentExecutionProfileAnswer,
         log_rate::LogRateAnswer,
         output_grant::OutputGrantRetentionAnswer,
+        prerequisite::MssqlPrerequisite,
         query_compilation::{QueryCompilationAnswer, QueryCompilationSelection},
         recent_compilations::RecentCompilationsAnswer,
         relational_input::RelationalInputAnswer,
@@ -255,5 +256,17 @@ where
 
     fn is_due(_: &Self::Proof, _: &[(&Self::Proof, &MssqlAnswer)], _: u32) -> bool {
         true
+    }
+
+    /// The profile of the running statement can already show the inputs of the plan that the other question looks up.
+    fn input_from<'a>(proof: &Self::Proof, earlier: &'a MssqlAnswer) -> Option<&'a DiagnosticEvidenceRef> {
+        let (
+            MssqlPrerequisite::ObservedCurrentRequestPlan { observation, context, .. },
+            MssqlAnswer::CurrentExecutionProfile(profile),
+        ) = (proof, earlier)
+        else {
+            return None;
+        };
+        profile.relational_input_reference(observation, context)
     }
 }

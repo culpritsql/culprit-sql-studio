@@ -1082,6 +1082,17 @@ macro_rules! engine_followups {
                 match (self, proof) { $((Self::$answer(own), $proofs::$proof(proof)) => Some(<$owner as ::culprit_protocol::own_followups::OwnAnswers<$host>>::verify_reopened(own, proof, read, complete)),)* (Self::Mssql(own), $proofs::Mssql(proof)) => Some(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::verify_reopened(own, proof, read, complete)), (Self::Postgres(own), $proofs::Postgres(proof)) => Some(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::verify_reopened(own, proof, read, complete)), (Self::Mysql(own), $proofs::Mysql(proof)) => Some(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::verify_reopened(own, proof, read, complete)), _ => None }
             }
 
+            /// The row that spares another question of the same incident its own read. `None` for the proof of another owner.
+            fn input_for(&self, proof: &$proofs, basis: &::culprit_protocol::DiagnosticEvidenceRef) -> Option<&::culprit_protocol::DiagnosticEvidenceRef> {
+                match (self, proof) {
+                    $((Self::$answer(own), $proofs::$proof(proof)) => ::culprit_protocol::own_followups::earlier_input::<$host, $owner>(proof, basis, own),)*
+                    (Self::Mssql(own), $proofs::Mssql(proof)) => ::culprit_protocol::own_followups::earlier_input::<$host, <<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own>(proof, basis, own),
+                    (Self::Postgres(own), $proofs::Postgres(proof)) => ::culprit_protocol::own_followups::earlier_input::<$host, <<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own>(proof, basis, own),
+                    (Self::Mysql(own), $proofs::Mysql(proof)) => ::culprit_protocol::own_followups::earlier_input::<$host, <<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own>(proof, basis, own),
+                    _ => None,
+                }
+            }
+
             /// What the report of its incident says about it. `None` if the proof belongs to another owner.
             pub(crate) fn explained(&self, reopened: &::culprit_protocol::own_explanations::Reopened<'_, $host, $proofs, $answers>) -> Option<::culprit_model::Result<::culprit_protocol::derived_diagnosis::explanation::IncidentExplanation>> {
                 match (self, reopened.proof) {

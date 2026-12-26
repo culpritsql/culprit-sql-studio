@@ -1,7 +1,7 @@
 //! What the same made-up engine says about its answer in a report. The host asks for another engine, too, and never
 //! shows one of them what belongs to the other.
 use super::*;
-use culprit_model::{Roster, SourceState, message};
+use culprit_model::{Roster, message};
 use culprit_protocol::{
     derived_diagnosis::explanation::IncidentExplanation,
     own_explanations::{AskedQuestion, ExplainsAnswers, Reopened, ReopenedCapture, ReportHost},
@@ -95,7 +95,7 @@ fn an_engine_explains_its_answer_without_seeing_what_another_engine_asked() {
     let (row, rows) = (saved(&question, &["7"]), saved(&poll, &["7", "8"]));
     let (read, poll) = (Saved { source: &question, rows: &row }, Saved { source: &poll, rows: &rows });
     let proofs = [AnyProof::MadeUp(Proof::Wait), AnyProof::Another, AnyProof::MadeUp(Proof::Again { after: 30 })];
-    let answers = [AnyAnswer::MadeUp(Answer { seconds: 30 }), AnyAnswer::Another];
+    let answers = [AnyAnswer::MadeUp(answer(30, read_in("started", false))), AnyAnswer::Another];
     let questions: Vec<AskedQuestion<'_, _, _>> =
         vec![(&proofs[0], Some(&answers[0])), (&proofs[1], Some(&answers[1])), (&proofs[2], None)];
     let (captures, roster) = ([read, poll], Roster::new([], &[]).unwrap());
