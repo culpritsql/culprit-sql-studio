@@ -176,6 +176,8 @@ fn a_saved_loss_holds_together() {
     assert!(broken(|loss| loss.member.id = "b".into()), "the row is about another member");
     assert!(broken(|loss| loss.missing = loss.listed.clone()), "both from one read");
     assert!(broken(|loss| std::mem::swap(&mut loss.missing, &mut loss.still_missing)), "in the wrong order");
+    assert!(broken(|loss| loss.missing.observed_at = "2026-12-26T07:06:01Z".into()), "a restart takes that long");
+    assert!(!broken(|loss| loss.missing.observed_at = "2026-12-26T07:06:00Z".into()));
     assert!(broken(|loss| loss.still_missing.reference = loss.listed.reference.clone()), "the member is there again");
     assert!(broken(|loss| loss.still_missing.observed_at = "2026-12-26T08:05:01Z".into()), "more than an hour later");
 }

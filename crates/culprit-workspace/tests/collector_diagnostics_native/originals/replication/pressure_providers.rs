@@ -2,7 +2,7 @@ use super::*;
 use crate::capture_fixtures::galera::GaleraCase;
 use crate::capture_fixtures::galera::galera_evidence;
 use crate::capture_fixtures::group_replication::GroupReplicationCase;
-use crate::capture_fixtures::group_replication::group_replication_evidence;
+use crate::capture_fixtures::group_replication::{group_read_at, group_replication_evidence};
 use culprit_model::Counter;
 use culprit_model::resources::REPLICA_BEHIND_BYTES;
 use culprit_model::{
@@ -57,23 +57,11 @@ pub(super) fn group(index: u32, queue: u64) -> Frame {
 /// This read of a group at another time, with this queue on its server if there is one.
 pub(super) fn group_at(
     index: u32,
-    mut source: CollectionDescription,
-    mut records: Vec<TelemetryRecord>,
+    source: CollectionDescription,
+    records: Vec<TelemetryRecord>,
     queue: Option<u64>,
 ) -> Frame {
-    let SourceObservation::Snapshot {
-        snapshot,
-        header: None,
-        scope:
-            Some(culprit_core::facts::EngineFact::Mysql(culprit_mysql_knowledge::facts::MysqlFact::GroupReplicationScope {
-                metadata,
-            })),
-    } = &mut source.observation
-    else {
-        unreachable!()
-    };
-    (snapshot.observed_from, snapshot.observed_until) = timestamps(index);
-    metadata.observed_at.clone_from(&snapshot.observed_from);
+    let (source, mut records) = group_read_at((source, records), timestamps(index).into());
     for record in &mut records {
         let TelemetryRecord::Operational(row) = record else { unreachable!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
@@ -82,14 +70,9 @@ pub(super) fn group_at(
         else {
             unreachable!()
         };
-        match point.as_mut() {
-            MysqlGroupReplicationPoint::Member(member) => member.observed_at.clone_from(&metadata.observed_at),
-            MysqlGroupReplicationPoint::Statistics(stats) => {
-                stats.observed_at.clone_from(&metadata.observed_at);
-                if let Some(queue) = queue.map(Counter::new) {
-                    (stats.applier_queue, stats.certification_queue) = (Some(queue), Some(queue));
-                }
-            }
+        if let (MysqlGroupReplicationPoint::Statistics(stats), Some(queue)) = (point.as_mut(), queue.map(Counter::new))
+        {
+            (stats.applier_queue, stats.certification_queue) = (Some(queue), Some(queue));
         }
     }
     Frame { source, records }

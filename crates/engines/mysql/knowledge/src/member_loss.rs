@@ -17,7 +17,12 @@ use culprit_protocol::{
     DiagnosticEvidenceRef, MAX_COUNTER_HISTORY_SPAN, NativeRecordIdentity, counter_history::CounterEvidence,
 };
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 use ts_rs::TS;
+
+/// A server that is updated comes back after a few minutes. Two lists that are closer together can both be from that
+/// time.
+const RESTART: Duration = Duration::from_secs(4 * 60);
 
 /// One row of the list. The host has checked its receipt.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -144,7 +149,8 @@ impl GroupMemberLoss {
             && self.member.is_valid()
             && (1..self.members).contains(&self.online)
             && reads.iter().all(|read| read.is_valid())
-            && reads.windows(2).all(|pair| pair[1].follows(pair[0]))
+            && reads.windows(2).all(|pair| pair[1].after(pair[0]).is_some())
+            && self.still_missing.after(&self.missing).is_some_and(|between| between >= RESTART)
             && is_member(&self.listed.reference.native_key)
             && !is_member(observer)
             && *observer == self.still_missing.reference.native_key
@@ -187,12 +193,12 @@ impl GroupListRead {
         self.reference.is_valid() && self.reference.native_key.is_operational_from(MYSQL_GROUP_MEMBERS_SOURCE)
     }
 
-    fn follows(&self, before: &Self) -> bool {
-        before.reference.capture != self.reference.capture
-            && before.reference.source_scope_id == self.reference.source_scope_id
-            && ObservationBounds::new(&before.observed_at, &self.observed_at).is_some_and(|between| {
-                between.has_positive_duration() && between.duration_at_most(MAX_COUNTER_HISTORY_SPAN)
-            })
+    /// How long after the other read this one was. `None` if they don't belong to one history.
+    fn after(&self, before: &Self) -> Option<Duration> {
+        let is_another = before.reference.capture != self.reference.capture
+            && before.reference.source_scope_id == self.reference.source_scope_id;
+        let between = ObservationBounds::new(&before.observed_at, &self.observed_at).filter(|_| is_another)?;
+        between.duration().filter(|time| !time.is_zero() && *time <= MAX_COUNTER_HISTORY_SPAN)
     }
 }
 

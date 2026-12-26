@@ -3,8 +3,8 @@ use super::{
     CollectionDescription, ExportedRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription,
     TelemetryRecord, replication::reads_a_cluster_member,
 };
-use culprit_core::telemetry::NativeDataset;
 pub use culprit_core::telemetry::fixture::cases::GroupReplicationCase;
+use culprit_core::{ObservationBody, facts::EngineFact, telemetry::NativeDataset};
 use culprit_model::Counter;
 use culprit_model::{
     CaptureIdentity,
@@ -15,6 +15,7 @@ use culprit_model::{
 };
 use culprit_model::{ErrorCode, SourceState};
 use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
+use culprit_mysql_knowledge::facts::MysqlFact;
 use culprit_mysql_knowledge::group_replication::{
     MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_REPLICATION_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE,
 };
@@ -43,9 +44,7 @@ fn sample(point: MysqlGroupReplicationPoint) -> TelemetryRecord {
     TelemetryRecord::Operational(culprit_core::Observation::sample(
         point.source(),
         point.key().unwrap(),
-        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-            culprit_mysql_knowledge::facts::MysqlFact::MysqlGroupReplication(Box::new(point)),
-        )),
+        ObservationBody::Engine(EngineFact::Mysql(MysqlFact::MysqlGroupReplication(Box::new(point)))),
     ))
 }
 
@@ -59,6 +58,35 @@ pub fn group_members_evidence(members: &[(&str, &str)]) -> (CollectionDescriptio
     snapshot.records = records.len() as u32;
     let listed = StateSourceCoverage::observed(MYSQL_GROUP_MEMBERS_SOURCE.into(), members.len() as u32, true);
     *snapshot.sources.iter_mut().find(|read| read.source == MYSQL_GROUP_MEMBERS_SOURCE).unwrap() = listed;
+    (source, records)
+}
+
+/// The same read of a group between two other times.
+pub fn group_read_at(
+    (mut source, mut records): (CollectionDescription, Vec<TelemetryRecord>),
+    [from, until]: [String; 2],
+) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let SourceObservation::Snapshot {
+        snapshot,
+        scope: Some(EngineFact::Mysql(MysqlFact::GroupReplicationScope { metadata })),
+        ..
+    } = &mut source.observation
+    else {
+        unreachable!()
+    };
+    (snapshot.observed_from, snapshot.observed_until) = (from, until);
+    metadata.observed_at.clone_from(&snapshot.observed_from);
+    for record in &mut records {
+        let TelemetryRecord::Operational(row) = record else { unreachable!() };
+        let ObservationBody::Engine(EngineFact::Mysql(MysqlFact::MysqlGroupReplication(point))) = &mut row.body else {
+            unreachable!()
+        };
+        let observed_at = match point.as_mut() {
+            MysqlGroupReplicationPoint::Member(member) => &mut member.observed_at,
+            MysqlGroupReplicationPoint::Statistics(statistics) => &mut statistics.observed_at,
+        };
+        observed_at.clone_from(&metadata.observed_at);
+    }
     (source, records)
 }
 

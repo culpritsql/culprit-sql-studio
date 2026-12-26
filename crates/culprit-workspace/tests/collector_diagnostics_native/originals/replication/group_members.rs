@@ -1,12 +1,14 @@
 //! A member of a MySQL group fails, and the group takes it off its list. Nobody can read of it any more that it's back.
 use super::*;
-use crate::capture_fixtures::group_replication::group_members_evidence;
+use crate::capture_fixtures::group_replication::{group_members_evidence, group_read_at};
 use culprit_checks::following::open_end;
 use culprit_protocol::diagnostic_revision::ReadLacks;
 
+/// The list is read every five minutes.
 fn listed(index: u32, members: &[(&str, &str)]) -> Frame {
-    let (source, records) = group_members_evidence(members);
-    pressure_providers::group_at(index, source, records, None)
+    let times = [0, 1].map(|second| format!("2020-01-01T12:{:02}:0{second}Z", index * 5));
+    let (source, records) = group_read_at(group_members_evidence(members), times);
+    Frame { source, records }
 }
 
 /// What becomes of the incident about the third member, after each of these lists.

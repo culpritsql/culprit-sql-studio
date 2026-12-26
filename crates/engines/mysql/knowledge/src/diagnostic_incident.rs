@@ -147,7 +147,9 @@ impl LimitedIncident for MysqlDiagnosticIncident {
             Self::GroupMemberUnreachable { .. } | Self::GroupMemberError { .. } => {
                 IncidentLimit::Once("the group has one member less")
             }
-            Self::GroupMemberGone { .. } => IncidentLimit::Decided("two lists in a row lack it"),
+            Self::GroupMemberGone { .. } => {
+                IncidentLimit::Decided("two lists lack it that are farther apart than a restart takes")
+            }
         }
     }
 
