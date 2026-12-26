@@ -9,7 +9,7 @@ use culprit_read::ReadBatch;
 use scripted::{StreamScript, cache as native};
 mod connected;
 mod grants;
-mod selected;
+pub(crate) mod selected;
 mod snapshots;
 
 type Source = Box<TelemetrySource>;

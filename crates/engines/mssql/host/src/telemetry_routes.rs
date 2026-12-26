@@ -1,7 +1,9 @@
 //! Composed telemetry-source and analysis tests driven through the installed SQL Server binding.
 
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
-use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourceShutdown, TelemetryStream};
+use culprit_protocol::{
+    CaptureFileDomain, CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourceShutdown, TelemetryStream,
+};
 mod activity;
 mod backup_history;
 mod blocking;
@@ -25,6 +27,7 @@ mod worker_starvation;
 use super::MssqlBinding;
 use culprit_core::{Observation, ObservationBody, telemetry::*};
 use culprit_mssql::row::{NativeRow, Val};
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mssql_provider::native_test_support::scripted::{
     self, ReadTrace, ScriptError, StreamScript, database_context, instance_epoch, instance_metadata, instance_pressure,
     pool_member, replace,
@@ -129,29 +132,70 @@ pub(super) fn scheduled_source(
     Ok(profile.watch_source(source))
 }
 
-/// Some of these reads bind their approval themselves, before the first row. The source around them binds it once more
-/// from the description, and both must agree.
+/// A case that asks `question`, with what a server answers. A new question doesn't compile until it has one here.
+async fn case_of(question: MssqlQuestion) -> (CollectionRequest, StreamScript) {
+    let replies =
+        |(_, request, replies): (&'static str, CollectionRequest, Replies)| (request, scripted_replies(replies));
+    match question {
+        MssqlQuestion::CompilationHistory => crate::scripted::compilation::question(),
+        MssqlQuestion::HyperscaleLogComponents => crate::scripted::hyperscale_log_components::question(),
+        MssqlQuestion::TemporarySpaceContributors => replies(task_space::question().await),
+        MssqlQuestion::WorkerStarvation => replies(worker_starvation::question().await),
+        MssqlQuestion::RelationalInputContext => crate::scripted::cache::selected::plan_question().await,
+        MssqlQuestion::CurrentExecutionProfile => {
+            let (request, replies) = crate::activity_live_routes::current_execution_profile::question().await;
+            (request, scripted_replies(replies))
+        }
+        MssqlQuestion::OutputGrantRetention => replies(request_memory::output::question().await),
+        MssqlQuestion::StatementDefinitions => crate::scripted::cache::selected::statements_question().await,
+    }
+}
+
+fn scripted_replies(replies: Replies) -> StreamScript {
+    StreamScript { replies, ..Default::default() }
+}
+
+/// The collector compares what the source says of its answer with the question twice, before the first row and after the
+/// last one, and keeps nothing if they differ. An approved read binds its approval once more from that description.
 #[tokio::test]
-async fn an_approved_source_question_answers_over_the_connection_it_bound() {
-    for (id, mut request, replies) in [
-        readable_secondary_recovery::question().await,
-        request_memory::output::question().await,
-        task_space::question().await,
-        worker_starvation::question().await,
-    ] {
-        let declared = crate::declaration();
+async fn every_question_of_a_case_gets_an_answer_that_the_collector_keeps() {
+    let declared = crate::declaration();
+    for question in MssqlQuestion::ALL.iter().map(|question| Some(*question)).chain([None]) {
+        let asked = async || match question {
+            Some(question) => case_of(question).await,
+            None => {
+                let (_, request, replies) = readable_secondary_recovery::question().await;
+                (request, scripted_replies(replies))
+            }
+        };
+        let (mut request, _) = asked().await;
         let recipe = declared.recipes.iter().find(|recipe| recipe.accepts(&request)).unwrap();
-        assert_eq!(recipe.id, id);
         request.budget = recipe.budget.clone();
-        let profile = builtin_admission(&request, || true);
-        let (mut source, _) = safety_source(replies, &request, &profile, Some(1));
-        let description = source.describe().await.unwrap_or_else(|error| panic!("{id} refused itself: {error:?}"));
-        description.matches_request(&request).unwrap();
-        let described = description.observation.snapshot().unwrap().records;
-        let rows = drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await;
-        assert!(!rows.is_empty() && rows.len() == described as usize, "{id}: {} of {described} rows", rows.len());
-        assert!(source.finish().await.is_ok(), "{id}");
-        assert_eq!(source.close().await, SourceShutdown::Quiescent, "{id}");
+        let approved = matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_));
+        let profile = approved.then(|| builtin_admission(&request, || true));
+        for profile in std::iter::once(None).chain(profile.as_ref().map(Some)) {
+            let id = format!("{}, {}", recipe.id, if profile.is_some() { "approved" } else { "asked for" });
+            // An approval holds for one connection, so the server has to say which one it is.
+            let script = StreamScript { generation: Some(1), ..asked().await.1 };
+            let (driver, _) = script.provider("fixture.invalid", 1433).unwrap();
+            let asked = match profile {
+                Some(profile) => TelemetryRequest::Profiled { request: &request, profile },
+                None => TelemetryRequest::Ordinary(&request),
+            };
+            let mut source = MssqlBinding(driver).telemetry_source(asked).unwrap();
+            let first = source.describe().await.unwrap_or_else(|error| panic!("{id} refused itself: {error:?}"));
+            first.matches_request(&request).unwrap_or_else(|error| panic!("{id}, before the first row: {error:?}"));
+            let mut rows = 0;
+            for stream in <BuiltinCaptureFiles as CaptureFileDomain>::streams(&request) {
+                rows += drain_stream(source.as_mut(), *stream).await.len();
+            }
+            assert!(rows > 0, "{id} has no answer");
+            let completion = source.finish().await.unwrap_or_else(|error| panic!("{id} didn't finish: {error:?}"));
+            let completed = first.completed(completion).unwrap().unwrap_or_else(|| panic!("{id} changed"));
+            completed.matches_request(&request).unwrap_or_else(|error| panic!("{id}, after the last row: {error:?}"));
+            assert!(completed.observation.covers_request(), "{id}");
+            assert_eq!(source.close().await, SourceShutdown::Quiescent, "{id}");
+        }
     }
 }
 

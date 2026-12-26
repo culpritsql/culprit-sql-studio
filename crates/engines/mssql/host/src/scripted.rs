@@ -4,13 +4,13 @@ use culprit_model::error_detail::CollectionStop;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, ResourceDiscoveryRequest, SourceShutdown, TelemetryStream,
 };
-mod cache;
+pub(super) mod cache;
 pub(super) mod catalog;
 mod columnstore;
-mod compilation;
+pub(super) mod compilation;
 mod domain_captures;
 mod full_text;
-mod hyperscale_log_components;
+pub(super) mod hyperscale_log_components;
 mod pool_discovery;
 mod query_store;
 mod table_memory;

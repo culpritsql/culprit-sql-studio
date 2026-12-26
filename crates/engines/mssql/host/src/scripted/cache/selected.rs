@@ -38,7 +38,16 @@ fn row_of(read: CacheRead, selected: &CachedStatementContext) -> NativeRow {
         ],
     )
 }
+pub(crate) async fn plan_question() -> (CollectionRequest, StreamScript) {
+    let (request, _, script) = asked(13, Failure::None).await;
+    (request, script)
+}
 async fn fixture(total: u32, failure: Failure) -> (Source, CollectionRequest, CachedStatementContext, Arc<ReadTrace>) {
+    let (request, selected, script) = asked(total, failure).await;
+    let (source, trace) = bind(CacheRead::RetainedPlans, &request, script);
+    (source, request, selected, trace)
+}
+async fn asked(total: u32, failure: Failure) -> (CollectionRequest, CachedStatementContext, StreamScript) {
     let before = authority("2020-01-01T12:00:03Z", true);
     let metadata = instance_metadata();
     let epoch = instance_epoch(100);
@@ -94,8 +103,7 @@ async fn fixture(total: u32, failure: Failure) -> (Source, CollectionRequest, Ca
         pause_batches: matches!(failure, Failure::Cancelled),
         ..Default::default()
     };
-    let (source, trace) = bind(CacheRead::RetainedPlans, &request, script);
-    (source, request, selected, trace)
+    (request, selected, script)
 }
 async fn consume(source: &mut Source) -> culprit_model::Result<Vec<TelemetryRecord>> {
     let CollectionRead::Page { records, next_cursor } =
@@ -143,8 +151,7 @@ async fn selected_original_uses_one_native_payload_and_binding_reader_with_exact
     }
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
-#[tokio::test]
-async fn the_statements_that_an_incident_names_come_back_through_the_installed_source() {
+pub(crate) async fn statements_question() -> (CollectionRequest, StreamScript) {
     let (metadata, epoch) = (instance_metadata(), instance_epoch(100));
     let before = authority("2020-01-01T12:00:03Z", true);
     let owner = native::original_owner(metadata.clone(), epoch.clone(), before.clone()).await;
@@ -172,6 +179,11 @@ async fn the_statements_that_an_incident_names_come_back_through_the_installed_s
         batches: vec![Ok(ReadBatch { rows: vec![row], complete: true })],
         ..Default::default()
     };
+    (request, script)
+}
+#[tokio::test]
+async fn the_statements_that_an_incident_names_come_back_through_the_installed_source() {
+    let (request, script) = statements_question().await;
     let (mut source, _) = bind(CacheRead::StatementDefinitions, &request, script);
     let initial = source.describe().await.unwrap();
     initial.matches_request(&request).unwrap();

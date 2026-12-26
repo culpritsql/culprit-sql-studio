@@ -119,6 +119,9 @@ fn request() -> CollectionRequest {
         },
     }
 }
+pub(crate) fn question() -> (CollectionRequest, scripted::StreamScript) {
+    (request(), Script::default().stream())
+}
 fn prerequisite(original: &ActivityRequestFocus) -> DiagnosticEvidenceRef {
     let roster = culprit_portable_roster::builtin_roster();
     let waiter = CompilerWaiterObservation { observed_at: FIRST.into(), request: original.original.clone() };

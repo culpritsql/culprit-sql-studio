@@ -342,6 +342,10 @@ async fn execution_profile_request(writable: bool, begin: u32) -> CollectionRequ
     }
 }
 
+pub(crate) async fn question() -> (CollectionRequest, Replies) {
+    (execution_profile_request(true, 0).await, replies())
+}
+
 fn extract_profile_point(records: &[TelemetryRecord]) -> &MssqlCurrentExecutionProfilePoint {
     let TelemetryRecord::Operational(Observation {
         body: ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlCurrentExecutionProfile(point))),

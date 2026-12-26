@@ -213,9 +213,7 @@ fn log_rate_request() -> CollectionRequest {
     }
 }
 
-#[tokio::test]
-async fn source_read_uses_the_same_native_stream_with_separate_logical_and_execution_scopes_and_eight_queries() {
-    let request = log_rate_request();
+pub(crate) fn question() -> (CollectionRequest, StreamScript) {
     let before = replace(&database_context(5), &[("observed_at", Val::Text("2020-01-01T08:01:00Z".into()))]);
     let after = replace(&database_context(5), &[("observed_at", Val::Text("2020-01-01T08:01:01Z".into()))]);
     let layout = replace(&layout_row(), &[("database_id", Val::Int(7))]);
@@ -233,6 +231,12 @@ async fn source_read_uses_the_same_native_stream_with_separate_logical_and_execu
         batches: vec![Ok(ReadBatch { rows: vec![component], complete: true })],
         ..Default::default()
     };
+    (log_rate_request(), script)
+}
+
+#[tokio::test]
+async fn source_read_uses_the_same_native_stream_with_separate_logical_and_execution_scopes_and_eight_queries() {
+    let (request, script) = question();
     let (mut source, trace) = bind(&request, script);
     let initial = source.describe().await.unwrap();
     assert_eq!(source.query_count(), 4);

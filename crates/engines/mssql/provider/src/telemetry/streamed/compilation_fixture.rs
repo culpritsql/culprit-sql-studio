@@ -27,15 +27,9 @@ fn recorded_state(state: &str) -> Rec {
     Rec::of(&[("actual_state_desc", Val::Text(state.into()))])
 }
 /// `recording` is what Query Store says of itself after the read.
-pub(super) fn with_authority(
-    before: Rec,
-    after: Rec,
-    shutdown: SourceShutdown,
-    selected: bool,
-    recording: &str,
-) -> StreamingRead {
+pub(super) fn answers(before: Rec, after: Rec, selected: bool, recording: &str) -> Vec<ReadResult<Vec<Rec>>> {
     let (first_proof, last_proof) = if selected { (clock(LAST), after) } else { (after, clock(LAST)) };
-    let answers = vec![
+    vec![
         Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
         Ok(vec![before]),
         Ok(vec![clock(FIRST)]),
@@ -44,8 +38,16 @@ pub(super) fn with_authority(
         Ok(vec![recorded_state(recording)]),
         Ok(vec![first_proof]),
         Ok(vec![last_proof]),
-    ];
-    let mut native = FakeRead::new(answers);
+    ]
+}
+pub(super) fn with_authority(
+    before: Rec,
+    after: Rec,
+    shutdown: SourceShutdown,
+    selected: bool,
+    recording: &str,
+) -> StreamingRead {
+    let mut native = FakeRead::new(answers(before, after, selected, recording));
     native.shutdown = shutdown;
     StreamingRead {
         native,

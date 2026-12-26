@@ -60,6 +60,15 @@ impl Default for Script {
 }
 
 impl Script {
+    /// The same answers for a question that goes through the whole provider.
+    pub fn stream(self) -> super::fixture_stream::script::StreamScript {
+        super::fixture_stream::script::StreamScript {
+            replies: original::answers(self.before, self.after, true, self.query_store),
+            batches: self.batches,
+            ..Default::default()
+        }
+    }
+
     pub fn capture(self, budget: &CollectionBudget, focus: Option<LogicalFocus>) -> (LogicalCapture, Arc<ReadTrace>) {
         let before = self.before;
         let after = self.after;

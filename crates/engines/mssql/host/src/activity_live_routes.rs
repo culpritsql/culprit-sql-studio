@@ -4,7 +4,7 @@ use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
 use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourceShutdown, TelemetryStream};
 mod activity;
 mod blocking;
-mod current_execution_profile;
+pub(super) mod current_execution_profile;
 mod current_request_work;
 
 use super::MssqlBinding;
