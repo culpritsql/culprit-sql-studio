@@ -7,6 +7,11 @@ import type { Moment } from "./Moment";
  */
 export type Moments = { times: number, first: Moment, last: Moment, 
 /**
+ * Between two of these times the work may have gone well, and nobody knows. No read showed a good run, and the last one
+ * didn't reach back far enough.
+ */
+has_gap?: boolean, 
+/**
  * It had happened before that, in an incident of its own. It is known when this one opens.
  */
 before?: EarlierMoments, };

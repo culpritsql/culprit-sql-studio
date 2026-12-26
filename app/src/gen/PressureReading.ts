@@ -19,6 +19,6 @@ resource?: LimitedResource,
  */
 metric?: string, value?: number, 
 /**
- * Reads wait at this value and above it.
+ * Reads wait at this value and above it. None if the server itself says that it has too little, with no number.
  */
 limit?: number, sample_age_seconds?: number, };

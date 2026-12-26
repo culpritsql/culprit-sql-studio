@@ -3,7 +3,7 @@ import type { CollectionTarget } from "./CollectionTarget";
 import type { DiagnosticCaptureRef } from "./DiagnosticCaptureRef";
 import type { EndedStatement } from "./EndedStatement";
 import type { PollWatch } from "./PollWatch";
-import type { RecordedCrowd } from "./RecordedCrowd";
+import type { Recorded } from "./Recorded";
 
 /**
  * Bounded recovery-only checkpoint rows; assembly must establish the complete working set before state restoration.
@@ -13,4 +13,4 @@ export type DiagnosticCheckpointPart<Episode> = { id: string, controller_version
  * Only the first part has this, `ended` and `recorded`. So how much they take changes nothing about how large an
  * incident can be.
  */
-watch: PollWatch | null, ended: Array<EndedStatement>, recorded?: Array<RecordedCrowd>, episodes: Array<Episode>, };
+watch: PollWatch | null, ended: Array<EndedStatement>, recorded?: Array<Recorded>, episodes: Array<Episode>, };

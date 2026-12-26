@@ -6,4 +6,12 @@ import type { MysqlConnectionRefusalInterval } from "./MysqlConnectionRefusalInt
 import type { MysqlDigestRegression } from "./MysqlDigestRegression";
 import type { ReplicationMemberInterval } from "./ReplicationMemberInterval";
 
-export type MysqlDiagnosticIncident = { "kind": "channel-stopped" } & MysqlChannelFailure | { "kind": "mysql-digest-regression", regression: MysqlDigestRegression, } | { "kind": "connection-refusals", interval: MysqlConnectionRefusalInterval, } | { "kind": "innodb-purge-backlog", crossing: InnodbPurgeBacklog, } | { "kind": "innodb-waits", interval: InnodbWaitInterval, } | { "kind": "replication-member-change", interval: ReplicationMemberInterval, } | { "kind": "auto-increment-boundary", column: string, remaining_steps?: number, } | { "kind": "thread-pool-group-stalled", group: number, } | { "kind": "galera-non-primary" } | { "kind": "galera-disconnected" } | { "kind": "group-member-unreachable", member: string, } | { "kind": "group-member-error", member: string, };
+export type MysqlDiagnosticIncident = { "kind": "channel-stopped" } & MysqlChannelFailure | { "kind": "mysql-digest-regression", regression: MysqlDigestRegression, } | { "kind": "connection-refusals", interval: MysqlConnectionRefusalInterval, } | { "kind": "innodb-purge-backlog", crossing: InnodbPurgeBacklog, } | { "kind": "innodb-waits", interval: InnodbWaitInterval, } | { "kind": "replication-member-change", interval: ReplicationMemberInterval, } | { "kind": "auto-increment-boundary", column: string, remaining_steps?: number, } | { "kind": "thread-pool-group-stalled", group: number, } | { "kind": "galera-non-primary" } | { "kind": "galera-disconnected" } | { "kind": "group-member-unreachable", member: string, 
+/**
+ * How many members the group had, with this one.
+ */
+members?: number, } | { "kind": "group-member-error", member: string, 
+/**
+ * How many members the group had, with this one.
+ */
+members?: number, };

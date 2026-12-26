@@ -12,6 +12,10 @@ id: string,
  */
 session: string | null, victim: boolean, statement: string | null, 
 /**
+ * Only the beginning of the statement is here, because the whole was too long to hide its values.
+ */
+statement_is_cut?: boolean, 
+/**
  * What the server calls every statement of this shape. Its query history has the statement that waited under the same
  * hash, with its whole text.
  */

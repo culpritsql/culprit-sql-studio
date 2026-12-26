@@ -19,7 +19,12 @@ recorded_execution?: Period,
  * Protection confirmed by the native provider for this measured execution. An imported or retained plan cannot
  * establish how Culprit executed it, and therefore leaves this unknown.
  */
-execution_protection?: ExecutionProtection, constants_redacted?: boolean, estimated_cost_unavailable?: boolean, elapsed_ms?: number | null, cpu_ms?: number | null, planning_ms?: number | null, compile_ms?: number | null, compile_cpu_ms?: number | null, compile_memory_kb?: number | null, memory_desired_kb?: number | null, memory_requested_kb?: number | null, memory_granted_kb?: number | null, memory_max_used_kb?: number | null, memory_grant_wait_ms?: number | null, 
+execution_protection?: ExecutionProtection, constants_redacted?: boolean, estimated_cost_unavailable?: boolean, elapsed_ms?: number | null, cpu_ms?: number | null, planning_ms?: number | null, compile_ms?: number | null, compile_cpu_ms?: number | null, compile_memory_kb?: number | null, memory_desired_kb?: number | null, 
+/**
+ * The engine gives a run more memory than its plan names, so the desired amount is only a part of it. A measured
+ * grant always has the whole.
+ */
+memory_desired_is_partial?: boolean, memory_requested_kb?: number | null, memory_granted_kb?: number | null, memory_max_used_kb?: number | null, memory_grant_wait_ms?: number | null, 
 /**
  * Native feedback belongs to this selected plan; it establishes neither parameter causation nor current load.
  */

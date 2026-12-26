@@ -3,7 +3,7 @@ import type { CollectionTarget } from "./CollectionTarget";
 import type { DiagnosticCaptureRef } from "./DiagnosticCaptureRef";
 import type { EndedStatement } from "./EndedStatement";
 import type { PollWatch } from "./PollWatch";
-import type { RecordedCrowd } from "./RecordedCrowd";
+import type { Recorded } from "./Recorded";
 
 export type DiagnosticCheckpoint<Episode> = { controller_version: number, target: CollectionTarget, input: DiagnosticCaptureRef, 
 /**
@@ -15,6 +15,6 @@ watch: PollWatch | null,
  */
 ended: Array<EndedStatement>, 
 /**
- * What many waited for at once in the last recorded read of each scope.
+ * What the reads that no poll makes leave to the next ones.
  */
-recorded?: Array<RecordedCrowd>, episodes: Array<Episode>, };
+recorded?: Array<Recorded>, episodes: Array<Episode>, };

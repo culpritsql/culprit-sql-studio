@@ -5,6 +5,7 @@ import type { CollectionStop } from "./CollectionStop";
 import type { CostliestPart } from "./CostliestPart";
 import type { ErrorCode } from "./ErrorCode";
 import type { FailureKindsPart } from "./FailureKindsPart";
+import type { ListedTables } from "./ListedTables";
 import type { MissingRight } from "./MissingRight";
 import type { RefusedAnswer } from "./RefusedAnswer";
 import type { SourceState } from "./SourceState";
@@ -85,4 +86,8 @@ all_rows?: number,
  * Set when the copy of the database that answered is the only one that takes writes. An engine says it only if there is
  * never a second one, so that no other copy took them at that time.
  */
-only_writer?: boolean, };
+only_writer?: boolean, 
+/**
+ * Set when a list that was read in several parts lacks tables, or has some that were gone at its end.
+ */
+tables?: ListedTables, };

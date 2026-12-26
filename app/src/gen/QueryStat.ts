@@ -34,7 +34,8 @@ statement?: StatementId, requests: RequestEvidence | null,
  */
 resolved_write_target: string | null, id: string, query_hash: string | null, text: string, 
 /**
- * The server keeps only the beginning of a long statement. What `text` doesn't show can still be in the statement.
+ * The server keeps only the beginning of a long statement, and a shared copy shows only that of a very long one. What
+ * `text` doesn't show can still be in the statement.
  */
 text_is_cut?: boolean, 
 /**

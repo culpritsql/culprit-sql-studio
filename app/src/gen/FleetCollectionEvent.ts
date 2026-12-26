@@ -21,6 +21,11 @@ native_coverage?: SourceState,
  */
 unavailable_sources?: Array<StateSourceCoverage>, 
 /**
+ * The lists of what a schema has, of a complete capture, that a limit ended before their last row. No check judges
+ * them.
+ */
+cut_lists?: Array<StateSourceCoverage>, 
+/**
  * What this activity poll couldn't read about the server. Without it no session can be followed to the next
  * poll, so the poll keeps its rows but opens no session incident.
  */
@@ -35,7 +40,8 @@ resting_definitions?: number, capture: CaptureIdentity | null, error_code: Error
  */
 diagnostic?: ErrorDiagnostic, 
 /**
- * Work that didn't finish may start again after this time at the earliest. Other reads of its server can come first.
+ * Work that didn't finish, or whose next turn comes later than its schedule says, may start again after this time at
+ * the earliest. Other reads of its server can come first.
  */
 next_allowed_seconds?: number, 
 /**

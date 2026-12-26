@@ -15,4 +15,9 @@ recent_pause?: RecentPause,
  * The members of a MySQL replication group that weren't online in two saved captures in a row. `None` for a node
  * that isn't in such a group.
  */
-absent_members?: Array<GroupMember>, };
+absent_members?: Array<GroupMember>, 
+/**
+ * How many members such a group has, if all of them are online and it can't lose one, in two saved captures in a
+ * row.
+ */
+none_to_spare?: number, };

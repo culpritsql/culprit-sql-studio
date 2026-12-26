@@ -4,4 +4,4 @@ import type { MissingRight } from "./MissingRight";
 /**
  * Why a read can't show whether the trouble is over.
  */
-export type ReadLacks = { "reason": "limit", taken: number, } | { "reason": "right", right: MissingRight, } | { "reason": "part" } | { "reason": "row" } | { "reason": "comparison" };
+export type ReadLacks = { "reason": "limit", taken: number, } | { "reason": "right", right: MissingRight, } | { "reason": "part" } | { "reason": "row" } | { "reason": "comparison" } | { "reason": "other-server" };
