@@ -406,6 +406,27 @@ fn a_session_number_without_its_generation_identifies_nobody() {
 }
 
 #[test]
+fn only_a_blocker_that_no_reading_shows_has_a_reason_why() {
+    let session = ActivityWaitOwner::Session { id: "61".into(), generation: None };
+    let transaction =
+        ActivityWaitOwner::Transaction { native_id: "7001".into(), owner: crate::TransactionWaitOwner::Active };
+    let unseen = |actor, role| {
+        let mut entry = DerivedParticipant::new(Some(actor), DerivedWhen::look(FIRST), [role]);
+        entry.unseen = Some(DerivedUnseen::OnNode { node: "node-2".into() });
+        entry.evidence = vec![receipt("75")];
+        DerivedParticipants::default().add(entry).is_ok()
+    };
+    for owner in [session.clone(), transaction] {
+        assert!(unseen(DerivedActor::WaitOwner(owner.clone()), Role::LastKnownBlocker), "{owner:?}");
+    }
+    assert!(!unseen(DerivedActor::WaitOwner(session), Role::HeadBlocker), "nobody saw that the chain ended with it");
+    assert!(!unseen(DerivedActor::Activity(key("61")), Role::LastKnownBlocker), "it has a row of its own");
+    let mut seen = seen("61", Role::LastKnownBlocker, FIRST, None);
+    seen.unseen = Some(DerivedUnseen::NotListed);
+    assert!(DerivedParticipants::default().add(seen).is_err());
+}
+
+#[test]
 fn a_candidate_needs_a_reason_and_running_is_none() {
     assert!(DerivedParticipants::default().add(with(head("61"), supported("s"))).is_ok());
     let with_support = |support| DerivedParticipantStatement::Supported {

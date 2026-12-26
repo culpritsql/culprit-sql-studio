@@ -525,7 +525,12 @@ impl DerivedParticipant {
     fn is_only_named(&self) -> bool {
         self.sightings.is_empty()
             && !self.is(Role::HeadBlocker)
-            && matches!(self.actor, Some(DerivedActor::WaitOwner(ActivityWaitOwner::Session { .. })))
+            && matches!(
+                self.actor,
+                Some(DerivedActor::WaitOwner(
+                    ActivityWaitOwner::Session { .. } | ActivityWaitOwner::Transaction { .. }
+                ))
+            )
     }
 
     /// Whether the row can be one of this session and this request. Only a row of the activity names them.
