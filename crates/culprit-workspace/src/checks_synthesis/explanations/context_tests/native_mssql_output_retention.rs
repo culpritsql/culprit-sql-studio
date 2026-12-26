@@ -76,7 +76,7 @@ async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &Cancella
     }
 
     let reopened =
-        Box::pin(reopen_all(&captures, [&basis, &grant_cap, &block_cap, &grant_ended, &block_ended, &recovered]))
+        Box::pin(reopen_all(&captures, &[&basis, &grant_cap, &block_cap, &grant_ended, &block_ended, &recovered]))
             .await?;
     let reopened_refs = reopened.captures().collect::<Vec<_>>();
     let [r_basis, r_grant, r_block, r_grant_ended, r_block_ended, r_recovered] = reopened_refs.as_slice() else {
@@ -135,33 +135,7 @@ async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &Cancella
     )?;
     assert_eq!(block_report.output_retention.evidence.status, OutputBlockingStatus::Observed);
 
-    let block_diag_rows = block_refs
-        .iter()
-        .zip(block_orig.records())
-        .map(|(r, row)| {
-            let TelemetryRecord::Activity(obs) = &row.row().record else { panic!() };
-            DiagnosticActivityRow { reference: r, observation: obs }
-        })
-        .collect::<Vec<_>>();
-    let block_ckpt = DiagnosticCheckpoint {
-        controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
-        target: basis_original.source().target.clone(),
-        input: basis_original.original().clone(),
-        watch: None,
-        episodes: vec![lock_ep],
-    };
-    let answered_lock_rev = analyze_diagnostic_blocking(
-        block_orig.source(),
-        block_orig.original(),
-        &block_diag_rows,
-        &block_ckpt,
-        &chrono::Utc::now().to_rfc3339(),
-        None,
-    )?
-    .revisions
-    .into_iter()
-    .find(|r| matches!(r.episode.signal, DiagnosticSignal::LockWait { .. }))
-    .unwrap();
+    let answered_lock_rev = answered_lock_wait(&basis_original, &block_orig, lock_ep, &chrono::Utc::now().to_rfc3339());
     drop(block_orig);
 
     let ended_block_orig = r_block_ended.verified_original()?;
@@ -206,7 +180,7 @@ async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &Cancella
     Ok(())
 }
 
-fn synthesize(
+pub(super) fn synthesize(
     input: &SynthesisInput,
     histories: &[&EvidenceCapture],
     captures: &[&SynthesisCapture],
@@ -224,7 +198,7 @@ fn synthesize(
     .analyze_originals(&originals, input.recorded_at(), input.display(), vec![])
 }
 
-async fn capture(
+pub(super) async fn capture(
     captures: &mut OwnedCaptures,
     endpoint: &SourceEndpoint,
     selection: CollectionSelection,
@@ -242,7 +216,7 @@ async fn capture(
     Ok(cap)
 }
 
-async fn reopen_all(captures: &OwnedCaptures, originals: [&Captured; 6]) -> Result<SynthesisInput> {
+pub(super) async fn reopen_all(captures: &OwnedCaptures, originals: &[&Captured]) -> Result<SynthesisInput> {
     let budget = CompletedCaptureBudget::default();
     let operation = OperationGuard::new(budget.timeout)?;
     let request = SynthesisRequest {
@@ -253,15 +227,9 @@ async fn reopen_all(captures: &OwnedCaptures, originals: [&Captured; 6]) -> Resu
     captures.delivery().with_synthesis_inputs(request, operation.handle(), (), Ok).await
 }
 
-fn select_episodes(
-    basis: &Captured,
-    output_id: &NativeActivityIdentity,
-    waiter_id: &NativeActivityIdentity,
-    policy: &ActivityPolicy,
-) -> Result<(DiagnosticEpisode, SourceReadFocus, SourceReadExecutionScope, DiagnosticEpisode, ActivityRequestFocus)> {
-    let source = basis.source()?;
+fn observed(basis: &Captured, policy: &ActivityPolicy) -> Result<DiagnosticObservationUpdate> {
     let refs = (0..basis.records.len()).map(|i| basis.reference(i)).collect::<Result<Vec<_>>>()?;
-    let diag_rows = basis
+    let rows = basis
         .records
         .iter()
         .zip(&refs)
@@ -270,23 +238,47 @@ fn select_episodes(
             DiagnosticActivityRow { reference: r, observation: obs }
         })
         .collect::<Vec<_>>();
-    let update = observe_diagnostic_activity(
-        source,
-        &basis.capture_ref()?,
-        &diag_rows,
-        None,
-        policy,
-        &chrono::Utc::now().to_rfc3339(),
-    )?;
+    let at = chrono::Utc::now().to_rfc3339();
+    observe_diagnostic_activity(basis.source()?, &basis.capture_ref()?, &rows, None, policy, &at)
+}
+
+/// The case of this waiting session, and what the collector asks about it.
+pub(super) fn lock_wait(
+    basis: &Captured,
+    waiter: &NativeActivityIdentity,
+    policy: &ActivityPolicy,
+) -> Result<(DiagnosticEpisode, ActivityRequestFocus)> {
+    let episode = observed(basis, policy)?
+        .checkpoint
+        .episodes
+        .into_iter()
+        .find(|ep| matches!(&ep.signal, DiagnosticSignal::LockWait { key, .. } if key.session == *waiter))
+        .unwrap();
+    let is_waiter = |row: &TelemetryRecord| matches!(row, TelemetryRecord::Activity(obs) if obs.key.session == *waiter);
+    let at = basis.records.iter().position(|row| is_waiter(&row.record)).unwrap();
+    let TelemetryRecord::Activity(observation) = &basis.records[at].record else { panic!() };
+    let DiagnosticFocusPlan::Ready(planned) =
+        episode.plan_focus(basis.source()?, observation, &basis.reference(at)?)?
+    else {
+        panic!()
+    };
+    let DiagnosticFocus::Blocking { focus, .. } = *planned else { panic!() };
+    Ok((episode, *focus))
+}
+
+fn select_episodes(
+    basis: &Captured,
+    output_id: &NativeActivityIdentity,
+    waiter_id: &NativeActivityIdentity,
+    policy: &ActivityPolicy,
+) -> Result<(DiagnosticEpisode, SourceReadFocus, SourceReadExecutionScope, DiagnosticEpisode, ActivityRequestFocus)> {
+    let source = basis.source()?;
+    let refs = (0..basis.records.len()).map(|i| basis.reference(i)).collect::<Result<Vec<_>>>()?;
+    let update = observed(basis, policy)?;
     let output_pos = basis
         .records
         .iter()
         .position(|r| matches!(&r.record, TelemetryRecord::Activity(obs) if obs.key.session == *output_id))
-        .unwrap();
-    let waiter_pos = basis
-        .records
-        .iter()
-        .position(|r| matches!(&r.record, TelemetryRecord::Activity(obs) if obs.key.session == *waiter_id))
         .unwrap();
     let output_ep = update
         .checkpoint
@@ -306,19 +298,8 @@ fn select_episodes(
     let output_exec =
         SourceReadExecutionScope::from_context(output_focus.question, &output_focus.original_context(source)?)?;
 
-    let lock_ep = update
-        .checkpoint
-        .episodes
-        .iter()
-        .find(|ep| matches!(&ep.signal, DiagnosticSignal::LockWait { key, .. } if key.session == *waiter_id))
-        .cloned()
-        .unwrap();
-    let TelemetryRecord::Activity(waiter_obs) = &basis.records[waiter_pos].record else { panic!() };
-    let DiagnosticFocusPlan::Ready(planned) = lock_ep.plan_focus(source, waiter_obs, &refs[waiter_pos])? else {
-        panic!()
-    };
-    let DiagnosticFocus::Blocking { focus: lock_focus, .. } = *planned else { panic!() };
-    Ok((output_ep, output_focus, output_exec, lock_ep, *lock_focus))
+    let (lock_ep, lock_focus) = lock_wait(basis, waiter_id, policy)?;
+    Ok((output_ep, output_focus, output_exec, lock_ep, lock_focus))
 }
 
 fn evaluate_grant(

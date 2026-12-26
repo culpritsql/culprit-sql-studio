@@ -438,6 +438,10 @@ impl ReadSession {
         // The task owns the socket until result completion or Attention acknowledgement/disconnect. Dropping the
         // caller requests cancellation instead of dropping a future while leaving SQL work running on the server.
         let wait = lock_wait_ms(self.budget.statement_timeout_ms);
+        #[cfg(all(feature = "native-test-support", debug_assertions))]
+        let reworded = self.pool.reworded.map(|reword| reword(sql));
+        #[cfg(all(feature = "native-test-support", debug_assertions))]
+        let sql = reworded.as_deref().unwrap_or(sql);
         let mut query = ReadQuery::new(sql, parameters, row_limit, byte_limit, output, dispatch, wait);
         query.admission = self.admission.clone();
         query.profile = self.profile.clone();

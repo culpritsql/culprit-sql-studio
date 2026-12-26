@@ -594,6 +594,9 @@ impl IdleClient {
 pub(crate) struct Pool {
     #[cfg(all(feature = "native-test-support", debug_assertions))]
     pub(crate) script: Option<crate::read::scripted::Slot>,
+    /// Changes a statement on its way to a real server, for a test that needs it to wait.
+    #[cfg(all(feature = "native-test-support", debug_assertions))]
+    pub(crate) reworded: Option<fn(&str) -> String>,
     #[cfg(any(test, feature = "native-test-support"))]
     recv_buffer_bytes: Option<u32>,
     config: Config,
@@ -638,6 +641,8 @@ impl Pool {
         Pool {
             #[cfg(all(feature = "native-test-support", debug_assertions))]
             script: None,
+            #[cfg(all(feature = "native-test-support", debug_assertions))]
+            reworded: None,
             #[cfg(any(test, feature = "native-test-support"))]
             recv_buffer_bytes: None,
             config,

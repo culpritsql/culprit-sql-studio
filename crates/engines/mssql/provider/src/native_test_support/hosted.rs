@@ -109,6 +109,7 @@ pub use crate::activity::page_targets::native_tests::ag_redo_blocking::{
     save_ag_redo_blocking_receipt,
 };
 
+pub use crate::activity::page_targets::native_tests::late_text::{LATE_TEXT_HEAD, LateTextFixture, run_late_text_case};
 pub use crate::activity::page_targets::native_tests::output_retention::{
     OUTPUT_APPLICATION, OUTPUT_STREAM_ROWS, OUTPUT_WAITER_APPLICATION, OutputRetentionFixture,
     run_output_retention_case, save_output_retention_receipt,

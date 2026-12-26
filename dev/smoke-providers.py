@@ -156,7 +156,8 @@ MSSQL_REFUSED_CONNECTION = "registry::mssql::refused_connection::"
 MSSQL_RELATIONAL_INPUT_TESTS = "registry::mssql::relational_inputs::"
 MSSQL_NATIVE_CAPTURES = "registry::mssql::native_captures::"
 MSSQL_EXPLANATION_TESTS = tuple(f"checks_synthesis::explanations::context_tests::native_{name}::"
-                                for name in ("mssql_output_retention", "parallel_operator", "serial_tvp"))
+                                for name in ("mssql_late_text", "mssql_output_retention", "parallel_operator",
+                                             "serial_tvp"))
 MSSQL_UNSETTLED_TEST = "unsettled::real_server::"
 MSSQL_SCAN_FULL_TEST = "registry::mssql::scan::full_scan::"
 MSSQL_SCAN_STORAGE_TEST = (

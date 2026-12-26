@@ -130,7 +130,14 @@ fn blocking_answer(
     episode: DiagnosticEpisode,
     at: &str,
 ) -> DiagnosticRevision {
-    let output = captured.verified_original().unwrap();
+    answered_lock_wait(&basis.verified_original().unwrap(), &captured.verified_original().unwrap(), episode, at)
+}
+fn answered_lock_wait(
+    basis: &NativeProjection<'_>,
+    output: &NativeProjection<'_>,
+    episode: DiagnosticEpisode,
+    at: &str,
+) -> DiagnosticRevision {
     let references =
         (0..output.records().len()).map(|position| output.reference(position).unwrap()).collect::<Vec<_>>();
     let rows = references
@@ -144,7 +151,7 @@ fn blocking_answer(
     let checkpoint = DiagnosticCheckpoint {
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: basis.source().target.clone(),
-        input: basis.verified_original().unwrap().original().clone(),
+        input: basis.original().clone(),
         watch: None,
         episodes: vec![episode],
     };
@@ -821,6 +828,8 @@ mod mysql_row_lock;
 mod output_blocking;
 mod output_grant;
 
+#[cfg(feature = "mssql-native-tests")]
+mod native_mssql_late_text;
 #[cfg(feature = "mssql-native-tests")]
 mod native_mssql_output_retention;
 #[cfg(feature = "mssql-native-tests")]
