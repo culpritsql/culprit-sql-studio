@@ -94,7 +94,7 @@ pub fn maintenance_blocking_evidence(case: MaintenanceBlockingCase) -> Maintenan
         partition: original_closure.partition.clone(),
         source: "postgres-maintenance-progress".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::maintenance_progress(
+        observation: SourceObservation::focused_request(
             StateSnapshotDescription {
                 dataset: SnapshotDataset::MaintenanceProgress,
                 observed_from: at.into(),

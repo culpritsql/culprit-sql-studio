@@ -9,8 +9,8 @@ use culprit_protocol::{
 };
 
 use super::{
-    ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityRequestFocus, CurrentRequestWorkProfile, Deserialize,
-    DiagnosticFocus, DiagnosticScope, EngineFocus, FocusedRequestResult, NativeSettingsContext, Result, Serialize,
+    ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityRequestFocus, Deserialize, DiagnosticFocus,
+    DiagnosticScope, EngineFocus, FocusedRequestResult, NativeSettingsContext, Result, Serialize,
     SnapshotCompletionHeader, SnapshotDataset, SourceCompletion, SourceReadExecutionScope, SourceReadFocus,
     StateSnapshotDescription, TS,
 };
@@ -41,10 +41,7 @@ use culprit_protocol::SampleHistoryHeader;
 
 pub type DiagnosticCaptureDescription = culprit_protocol::DiagnosticCaptureDescription<DiagnosticScope>;
 
-pub type FocusedSnapshotHeader =
-    culprit_protocol::FocusedSnapshotHeader<CurrentRequestWorkProfile, FocusedRequestResult>;
-pub type SnapshotCaptureHeader =
-    culprit_protocol::SnapshotCaptureHeader<NativeSettingsContext, CurrentRequestWorkProfile, FocusedRequestResult>;
+pub type SnapshotCaptureHeader = culprit_protocol::SnapshotCaptureHeader<NativeSettingsContext, FocusedRequestResult>;
 pub type PagedCaptureHeader = culprit_protocol::PagedCaptureHeader<NativeSettingsContext>;
 pub type ActivityCaptureHeader = culprit_protocol::ActivityCaptureHeader<ActivityBlockingFocusResult>;
 
@@ -52,7 +49,6 @@ pub type ActivityCaptureHeader = culprit_protocol::ActivityCaptureHeader<Activit
 pub type SourceObservation = culprit_protocol::source_observation::SourceObservation<
     SnapshotDataset,
     NativeSettingsContext,
-    CurrentRequestWorkProfile,
     FocusedRequestResult,
     ActivityBlockingFocusResult,
     DiagnosticScope,
@@ -110,7 +106,7 @@ impl CollectionDescription {
             } => scope.scope_activity_focus(),
 
             SourceObservation::Snapshot {
-                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
+                header: Some(SnapshotCaptureHeader::FocusedRequest { result }),
                 scope: None,
                 ..
             } => result.focus.as_deref(),
@@ -126,10 +122,10 @@ impl CollectionDescription {
                 Some(DiagnosticFocus::Blocking { focus: Box::new(result.focus.clone()), chain: AskedChain::none() })
             }
             SourceObservation::Snapshot {
-                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: Some(_), result })),
+                snapshot,
+                header: Some(SnapshotCaptureHeader::FocusedRequest { result }),
                 scope: None,
-                ..
-            } => result
+            } if snapshot.dataset == SnapshotDataset::CurrentRequestWork => result
                 .focus
                 .as_deref()
                 .map(|focus| DiagnosticFocus::CurrentRequestWork { focus: Box::new(focus.clone()) }),

@@ -7,16 +7,8 @@ use crate::{
 };
 use culprit_model::{ActivityScopeBasis, MeasurementScope, Result, locate_error};
 
-impl<Dataset, Settings, Profile, Request, Session, Lock, Scope, Fact>
-    SourceObservation<
-        Dataset,
-        Settings,
-        Profile,
-        Request,
-        ActivityBlockingFocusResult<RequestPoint<Session, Lock>>,
-        Scope,
-        Fact,
-    >
+impl<Dataset, Settings, Request, Session, Lock, Scope, Fact>
+    SourceObservation<Dataset, Settings, Request, ActivityBlockingFocusResult<RequestPoint<Session, Lock>>, Scope, Fact>
 where
     Session: RequestSession,
     Lock: ActivityLock,

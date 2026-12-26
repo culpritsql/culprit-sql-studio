@@ -7,8 +7,9 @@ use culprit_model::{
 pub mod original;
 pub mod progress;
 
-use culprit_check_kit::request_work::{RequestWorkDetails, RequestWorkGuidance, counter_metrics};
-use culprit_model::{Metric, format, key};
+use crate::{facts::MssqlFact, read_sources::activity::MSSQL_CURRENT_REQUEST_WORK};
+use culprit_check_kit::request_work::{OwnRequestWork, RequestWorkDetails, RequestWorkGuidance, counter_metrics};
+use culprit_model::{ActivityKey, ActivityScopeBasis, Metric, NativeIdentity, format, key};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -34,15 +35,25 @@ pub enum MssqlCurrentPlanUnavailable {
     NotCollected,
 }
 
-pub fn guidance() -> RequestWorkGuidance {
-    let mut guidance = RequestWorkGuidance::new(message!("view.current_request_work.mssql.not_observed"));
-    guidance.scope = vec![
-        ReportText::from(message!("view.current_request_work.mssql.limit.visibility")),
-        ReportText::from(message!("view.current_request_work.mssql.limit.parallel")),
-        ReportText::from(message!("view.current_request_work.mssql.limit.clock")),
-        ReportText::from(message!("view.current_request_work.mssql.limit.plan")),
-    ];
-    guidance
+impl<Request, Source, Row> OwnRequestWork for MssqlFact<Request, Source, Row> {
+    fn request_source() -> &'static str {
+        MSSQL_CURRENT_REQUEST_WORK.id
+    }
+
+    fn identifies_request(actor: &ActivityKey, scope: ActivityScopeBasis, statement: &NativeIdentity) -> bool {
+        matches_identity(actor, scope, statement)
+    }
+
+    fn request_guidance(_: &[&Self]) -> RequestWorkGuidance {
+        let mut guidance = RequestWorkGuidance::new(message!("view.current_request_work.mssql.not_observed"));
+        guidance.scope = vec![
+            ReportText::from(message!("view.current_request_work.mssql.limit.visibility")),
+            ReportText::from(message!("view.current_request_work.mssql.limit.parallel")),
+            ReportText::from(message!("view.current_request_work.mssql.limit.clock")),
+            ReportText::from(message!("view.current_request_work.mssql.limit.plan")),
+        ];
+        guidance
+    }
 }
 
 /// What the numbers of a run mean before SQL Server has counted one.

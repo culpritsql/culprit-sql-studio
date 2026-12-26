@@ -1,7 +1,6 @@
 use super::{
-    ActivityKey, ActivityRequestFocus, ActivityScopeBasis, CurrentRequestWorkProfile, CurrentRequestWorkSnapshot,
-    DatabaseIdentity, NativeActivityIdentity, SourcePartition, StateSourceCoverage, TelemetryRecord, focus, snapshot,
-    source,
+    ActivityKey, ActivityRequestFocus, ActivityScopeBasis, CurrentRequestWorkSnapshot, DatabaseIdentity,
+    NativeActivityIdentity, SourcePartition, StateSourceCoverage, TelemetryRecord, focus, snapshot, source,
 };
 use crate::telemetry::RequestFocusPolicy;
 use culprit_model::Counter;
@@ -42,7 +41,6 @@ fn edit_mssql_row(input: &mut CurrentRequestWorkSnapshot, f: impl FnOnce(&mut Ms
 pub(in crate::telemetry) fn input() -> CurrentRequestWorkSnapshot {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let mut input = snapshot();
-    input.profile = CurrentRequestWorkProfile::MssqlRequest;
     input.source = culprit_mssql::read_sources::activity::MSSQL_CURRENT_REQUEST_WORK.id.into();
     input.context.target =
         DatabaseIdentity::server(culprit_portable_roster::engine_ids::MSSQL, "sample", "owned.invalid", 1433, None)
@@ -98,14 +96,14 @@ fn request_native_identity_and_signed_time_preserve_independent_unknowns_without
     assert_eq!(native["reads"], "9007199254740993");
     assert!(native["logical_reads"].is_null());
     let source = source(&input);
-    assert!(input.observations[0].fits_current_request_work_source(&source));
+    assert!(input.observations[0].fits_request_read(&source));
     let record = TelemetryRecord::Operational(input.observations[0].clone());
     assert_eq!(record.definition_payloads().count(), 1);
 }
 
 #[test]
 fn malformed_or_foreign_mssql_statement_and_request_identity_cannot_fit_a_current_work_source() {
-    for defect in ["database", "offset", "handle", "request", "clock", "counter-width", "kind"] {
+    for defect in ["database", "offset", "handle", "request", "clock", "counter-width", "source"] {
         let mut input = input();
         match defect {
             "database" => edit_mssql_row(&mut input, |row| {
@@ -120,7 +118,11 @@ fn malformed_or_foreign_mssql_statement_and_request_identity_cannot_fit_a_curren
             "counter-width" => {
                 edit_mssql_row(&mut input, |row| row.work.reads = Some(Counter::new(9_223_372_036_854_775_808)));
             }
-            _ => input.profile = CurrentRequestWorkProfile::MysqlStatementEvent,
+            _ => {
+                input.source = "mysql-current-request-work".into();
+                input.coverage.source.clone_from(&input.source);
+                input.observations[0].source = input.source.as_str().into();
+            }
         }
         assert!(!input.is_valid(), "{defect}");
     }

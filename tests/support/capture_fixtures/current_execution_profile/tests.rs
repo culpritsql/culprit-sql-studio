@@ -1,8 +1,7 @@
 use super::{
-    DiagnosticEpisode, DiagnosticSignal, ExecutionProfileCase, ExportedRecord, FocusedSnapshotHeader,
-    MssqlCurrentExecutionProfilePoint, SnapshotCaptureHeader, SourceObservation, SourceReadFocus, SourceReadQuestion,
-    TelemetryRecord, capture, current_execution_profile_fixture,
-    current_execution_profile_fixture_without_exchange_wait,
+    DiagnosticEpisode, DiagnosticSignal, ExecutionProfileCase, ExportedRecord, MssqlCurrentExecutionProfilePoint,
+    SnapshotCaptureHeader, SourceObservation, SourceReadFocus, SourceReadQuestion, TelemetryRecord, capture,
+    current_execution_profile_fixture, current_execution_profile_fixture_without_exchange_wait,
 };
 use culprit_core::telemetry::{
     CurrentExecutionPrerequisite, MssqlAnswer, MssqlPrerequisite, SourceReadAnswer, SourceReadPrerequisite,
@@ -97,8 +96,7 @@ fn a_native_parallel_wait_without_an_adverse_original_or_exact_current_work_cann
             _ => {
                 let SourceObservation::Snapshot {
                     snapshot,
-                    header:
-                        Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: Some(_), result })),
+                    header: Some(SnapshotCaptureHeader::FocusedRequest { result }),
                     scope: None,
                 } = &mut fixture.work_source.observation
                 else {

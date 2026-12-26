@@ -114,7 +114,7 @@ pub fn readable_secondary_original(engine: EngineId) -> ReadableSecondaryOrigina
         (old.source, *actor)
     } else {
         let (source, _) = mssql_current_work_evidence(MssqlWorkCase::Observed);
-        let Some((_, _, result)) = source.observation.current_request_work_result() else { panic!() };
+        let Some((_, result)) = source.observation.current_request_work_result() else { panic!() };
         let focus = result.focus.clone().unwrap();
         let source = CollectionDescription {
             target: focus.target.clone(),

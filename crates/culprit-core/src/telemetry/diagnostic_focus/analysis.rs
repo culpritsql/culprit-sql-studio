@@ -93,7 +93,7 @@ impl CollectionDescription {
         if self.observation.focused_blocking_result().is_some() {
             return Some(FocusedAnalysis::database(blocking));
         }
-        if let Some((_, _, result)) = self.observation.current_request_work_result() {
+        if let Some((_, result)) = self.observation.current_request_work_result() {
             return result
                 .focus
                 .as_deref()

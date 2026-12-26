@@ -399,7 +399,7 @@ fn running(activity: &Captured) -> Result<ActivityRequestFocus> {
 fn request_of(activity: &Captured, application: Option<&str>) -> Result<ActivityRequestFocus> {
     request(activity, |focus| {
         let client = focus.original.client.as_ref().and_then(|client| client.application.as_deref());
-        CurrentRequestWorkProfile::MssqlRequest.accepts_focus(focus) && (application.is_none() || client == application)
+        focus.is_current_request_work_focus() && (application.is_none() || client == application)
     })
 }
 
@@ -501,7 +501,7 @@ async fn followup_about(
     let selection = CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestWork, asked.clone());
     let work = Box::pin(captures.capture(selection, &CancellationToken::new())).await?;
     let reference = work.reference(0)?;
-    let Some((_, snapshot, result)) = work.source()?.observation.current_request_work_result() else {
+    let Some((snapshot, result)) = work.source()?.observation.current_request_work_result() else {
         return Err(missing("no work of a request"));
     };
     let TelemetryRecord::Operational(row) = &work.records[0].record else { return Err(missing("no work")) };

@@ -43,8 +43,7 @@ async fn genuine_copy_stdin_retains_exact_original_native_scope_request_and_prog
             assert_eq!(original.focus.original.scope, ActivityScopeBasis::SessionDatabase);
             let point = owned_fixture::capture(&fixture.specification, request(&original), &fixture.cancellation).await;
             let source = point.source();
-            let (profile, snapshot, result) = source.observation.current_request_work_result().unwrap();
-            assert_eq!(profile, CurrentRequestWorkProfile::PostgresCopy);
+            let (snapshot, result) = source.observation.current_request_work_result().unwrap();
             assert_eq!(result.binding, FocusedRequestBinding::Matched);
             assert_eq!(result.membership, FocusedRequestMembership::Observed);
             assert_eq!(result.focus.as_deref(), Some(&original.focus));
@@ -84,8 +83,7 @@ async fn genuine_copy_stdin_retains_exact_original_native_scope_request_and_prog
             fixture.release_and_complete().await;
             let absent =
                 owned_fixture::capture(&fixture.specification, request(&original), &fixture.cancellation).await;
-            let (profile, snapshot, result) = absent.source().observation.current_request_work_result().unwrap();
-            assert_eq!(profile, CurrentRequestWorkProfile::PostgresCopy);
+            let (snapshot, result) = absent.source().observation.current_request_work_result().unwrap();
             assert_eq!(result.membership, FocusedRequestMembership::NotObserved);
             // release_and_complete closes this actor and verifies its original native backend has exited.
             // A later request cannot replace that missing participant.

@@ -1,8 +1,8 @@
 //! Controlled originals reuse the existing TVP native corpus; only ordinary canonical writers create proof handles.
 use super::{
-    CollectionDescription, DiagnosticEpisode, DiagnosticReport, DiagnosticSignal, ExportedRecord,
-    FocusedSnapshotHeader, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotCaptureHeader, SnapshotDataset,
-    SourceObservation, SourceReadFocus, SourceReadQuestion, StateSnapshotDescription, TelemetryRecord,
+    CollectionDescription, DiagnosticEpisode, DiagnosticReport, DiagnosticSignal, ExportedRecord, ObjectDefinitionFact,
+    ObjectDefinitionRecord, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadFocus,
+    SourceReadQuestion, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::capture_fixtures::{
     current_request_work::mssql::{MssqlWorkCase, mssql_current_work_evidence},
@@ -72,7 +72,7 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
     let (mut work_source, mut work_records) = mssql_current_work_evidence(MssqlWorkCase::Observed);
     let SourceObservation::Snapshot {
         snapshot,
-        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: Some(_), result })),
+        header: Some(SnapshotCaptureHeader::FocusedRequest { result }),
         scope: None,
     } = &mut work_source.observation
     else {

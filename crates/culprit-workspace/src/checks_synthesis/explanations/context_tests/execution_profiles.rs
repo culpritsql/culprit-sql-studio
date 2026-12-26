@@ -65,10 +65,8 @@ async fn slow_request_beside(others: Vec<TelemetryRecord>, fixture: ExecutionPro
     let original = basis.verified_original().unwrap();
     let first = original.reference(0).unwrap();
     let mut work_source = fixture.work_source;
-    let SourceObservation::Snapshot {
-        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
-        ..
-    } = &mut work_source.observation
+    let SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::FocusedRequest { result }), .. } =
+        &mut work_source.observation
     else {
         panic!()
     };

@@ -8,8 +8,8 @@ use super::{
     ScopeProof, SnapshotProof, SourceObservation,
 };
 use crate::{
-    ActivityCaptureHeader, CollectionRequestFields, CollectionSubject, CollectionTarget, FocusedSnapshotHeader,
-    PagedCaptureHeader, SnapshotCaptureHeader, SourcePartition,
+    ActivityCaptureHeader, CollectionRequestFields, CollectionSubject, CollectionTarget, PagedCaptureHeader,
+    SnapshotCaptureHeader, SourcePartition,
     activity::{
         ActivityBlockingFocusResult, ActivityFocusSource, ActivityLock, ActivityRequestFocus, RequestPoint,
         RequestSession, SnapshotSelectionFocus,
@@ -30,9 +30,7 @@ use culprit_model::{CaptureIdentity, Result, SourceContinuity, SourceState, Stat
 type SelectedRequest<D, Row, Target, Focus, Execution> =
     CollectionRequestFields<CollectionSelection<D, Row, Target, Focus, Execution>>;
 
-impl<D, Settings, Profile, Request, Blocking, Scope, Fact>
-    SourceObservation<D, Settings, Profile, Request, Blocking, Scope, Fact>
-{
+impl<D, Settings, Request, Blocking, Scope, Fact> SourceObservation<D, Settings, Request, Blocking, Scope, Fact> {
     /// Configured attempt receipts must never acquire a native database's scope.
     pub fn connection_attempt_header<'a>(
         source: &'a impl CollectionSource<Observation = Self>,
@@ -138,11 +136,10 @@ impl<D: PartialEq> PagedSnapshotDescription<D> {
     }
 }
 
-impl<D, Settings, Profile, N, L, Scope, Fact>
+impl<D, Settings, N, L, Scope, Fact>
     SourceObservation<
         DatasetFields<D>,
         Settings,
-        Profile,
         FocusedRequestResult<RequestPoint<N, L>>,
         ActivityBlockingFocusResult<RequestPoint<N, L>>,
         Scope,
@@ -158,7 +155,7 @@ where
     N: RequestSession,
     L: ActivityLock,
     ActivityBlockingFocusResult<RequestPoint<N, L>>: BlockingReceipt,
-    FocusedRequestResult<RequestPoint<N, L>>: RequestReceipt<DatasetFields<D>, Profile>,
+    FocusedRequestResult<RequestPoint<N, L>>: RequestReceipt<DatasetFields<D>>,
     Scope: DiagnosticScopeKey,
 {
     /// Admit the actual recorded observation before comparing the selected family,
@@ -213,18 +210,12 @@ where
                 Ok(())
             }
             (
-                Self::Snapshot {
-                    header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile, .. })),
-                    scope: None,
-                    ..
-                },
+                Self::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::FocusedRequest { .. }), scope: None },
                 CollectionSelection::Snapshot {
                     dataset,
                     input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(_), partition: None }),
                 },
-            ) if (*dataset == DatasetFields::MaintenanceProgress && profile.is_none())
-                || (*dataset == DatasetFields::CurrentRequestWork && profile.is_some()) =>
-            {
+            ) if *dataset == snapshot.dataset && dataset.follows_a_request() => {
                 Self::matches_focused_snapshot(source, request)
             }
             (
@@ -279,7 +270,7 @@ where
             ),
             Self::Snapshot {
                 snapshot,
-                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
+                header: Some(SnapshotCaptureHeader::FocusedRequest { result }),
                 scope: None,
             } => Some(observation.covers_request() && result.is_valid_source(source, snapshot)),
             _ => None,
@@ -330,11 +321,11 @@ where
     {
         let observation = source.observation();
         let (snapshot, result) = match observation {
-            Self::Snapshot {
-                snapshot,
-                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
-                ..
-            } if observation.covers_request() => (snapshot, result),
+            Self::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::FocusedRequest { result }), .. }
+                if observation.covers_request() =>
+            {
+                (snapshot, result)
+            }
             _ => return Err(locate_error!(invalid_page(), "telemetry.request.focused_snapshot_covers_request")),
         };
         if !result.is_valid_source(source, snapshot) {

@@ -34,7 +34,7 @@ fn frame(second: u32, token: bool) -> Frame {
             row.statement_identity = Some(
                 mssql_request_statement_identity(&"AB".repeat(64), 0, -1, 5).expect("valid synthetic native statement"),
             );
-            assert!(CurrentRequestWorkProfile::MssqlRequest.matches_identity(
+            assert!(culprit_mssql::request_work::matches_identity(
                 &row.key,
                 row.scope,
                 row.statement_identity.as_ref().unwrap()

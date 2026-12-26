@@ -38,8 +38,7 @@ pub mod capture_history;
 pub mod capture_references;
 pub mod captured_snapshot;
 pub use capture_headers::{
-    ActivityCaptureHeader, FocusedSnapshotHeader, PagedCaptureHeader, SnapshotCaptureHeader, SnapshotCompletionHeader,
-    SourceReadHeader,
+    ActivityCaptureHeader, PagedCaptureHeader, SnapshotCaptureHeader, SnapshotCompletionHeader, SourceReadHeader,
 };
 pub mod connection;
 mod event_history;

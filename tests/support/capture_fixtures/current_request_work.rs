@@ -1,8 +1,8 @@
 //! Controlled current MySQL/MariaDB events replay through the ordinary authenticated operational envelope.
 use super::{
     ActivityObservation, ActivityRequestFocus, CollectionDescription, CollectionRequest, CollectionSelection,
-    CurrentRequestWorkProfile, ExportedRecord, FocusedRequestResult, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, TelemetryRecord,
+    ExportedRecord, FocusedRequestResult, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    TelemetryRecord,
 };
 use crate::capture_fixtures::{Recovery, activity::activity_observation, assert_operational_capture};
 use culprit_clickhouse_knowledge::evidence::{
@@ -177,8 +177,7 @@ fn evidence(case: Case) -> (CollectionDescription, Vec<TelemetryRecord>) {
         partition: partition(case),
         source: SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::current_request_work(
-            CurrentRequestWorkProfile::MysqlStatementEvent,
+        observation: SourceObservation::focused_request(
             StateSnapshotDescription {
                 dataset: SnapshotDataset::CurrentRequestWork,
                 observed_from: FROM.into(),
@@ -273,8 +272,7 @@ pub fn clickhouse_current_request_work_evidence() -> (CollectionDescription, Vec
     let key = fact.capture_key(&source.source).unwrap();
     let row = culprit_core::Observation::engine_sample(source.source.as_str(), key, fact.into());
     let rows = vec![TelemetryRecord::Operational(row)];
-    source.observation = SourceObservation::current_request_work(
-        CurrentRequestWorkProfile::ClickHouseProcess,
+    source.observation = SourceObservation::focused_request(
         StateSnapshotDescription {
             dataset: SnapshotDataset::CurrentRequestWork,
             observed_from: FROM.into(),
@@ -402,7 +400,7 @@ pub fn assert_current_request_work_capture(
     rows: &[TelemetryRecord],
 ) {
     assert_operational_capture(capture, source, rows);
-    let Some((_, snapshot, result)) = source.observation.current_request_work_result() else {
+    let Some((snapshot, result)) = source.observation.current_request_work_result() else {
         panic!("current request work header")
     };
     assert_eq!(snapshot.dataset, SnapshotDataset::CurrentRequestWork);

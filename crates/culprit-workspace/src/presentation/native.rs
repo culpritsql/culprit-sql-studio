@@ -1406,7 +1406,7 @@ mod mssql_current_request_work_tests {
         let (source, records) = crate::capture_fixtures::current_request_work::mssql::mssql_current_work_evidence(
             crate::capture_fixtures::current_request_work::mssql::MssqlWorkCase::CacheChanged,
         );
-        let (profile, snapshot, result) = source.observation.current_request_work_result().unwrap();
+        let (snapshot, result) = source.observation.current_request_work_result().unwrap();
         let observations = records
             .into_iter()
             .map(|record| {
@@ -1416,7 +1416,6 @@ mod mssql_current_request_work_tests {
             .collect();
         let report = culprit_core::analysis::current_request_work::explain(
             &CurrentRequestWorkSnapshot {
-                profile,
                 source: source.source.clone(),
                 context: result.read_context(&source, snapshot),
                 coverage: snapshot.sources[0].clone(),

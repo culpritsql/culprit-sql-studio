@@ -109,10 +109,8 @@ async fn captures(case: TvpLoopCase) -> Captures {
     .await;
     let basis = reference(&activity, 0);
     let mut work_source = fixture.work_source;
-    let SourceObservation::Snapshot {
-        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
-        ..
-    } = &mut work_source.observation
+    let SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::FocusedRequest { result }), .. } =
+        &mut work_source.observation
     else {
         panic!()
     };
@@ -373,10 +371,8 @@ async fn custom_retained_gold(
     )
     .await;
     let basis = reference(&activity, 0);
-    let SourceObservation::Snapshot {
-        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
-        ..
-    } = &mut fixture.work_source.observation
+    let SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::FocusedRequest { result }), .. } =
+        &mut fixture.work_source.observation
     else {
         panic!()
     };

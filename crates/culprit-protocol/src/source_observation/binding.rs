@@ -106,7 +106,7 @@ pub trait BlockingReceipt {
     fn accepts_header(&self, snapshot: &ActivitySnapshotDescription) -> bool;
 }
 
-pub trait RequestReceipt<D, Profile> {
+pub trait RequestReceipt<D> {
     fn focus_key(&self) -> Result<Option<String>>;
-    fn accepts_header(&self, snapshot: &StateSnapshotDescription<D>, profile: Option<&Profile>) -> bool;
+    fn accepts_header(&self, snapshot: &StateSnapshotDescription<D>) -> bool;
 }

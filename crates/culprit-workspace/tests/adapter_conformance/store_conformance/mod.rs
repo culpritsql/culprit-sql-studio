@@ -478,8 +478,8 @@ macro_rules! analytical_store_conformance_tests {
                 $crate::adapter_conformance::store_conformance::current_request_work::copy_native_kind_and_exact_counters_cannot_be_replaced_before_authenticated_recovery::<$harness>().await;
             }
             #[tokio::test]
-            async fn public_copy_profile_is_explicit_authenticated_semantics_even_without_a_retained_native_body() {
-                $crate::adapter_conformance::store_conformance::current_request_work::public_copy_profile_is_explicit_authenticated_semantics_even_without_a_retained_native_body::<$harness>().await;
+            async fn what_a_published_read_asked_is_authenticated_even_without_a_retained_native_body() {
+                $crate::adapter_conformance::store_conformance::current_request_work::what_a_published_read_asked_is_authenticated_even_without_a_retained_native_body::<$harness>().await;
             }
             #[tokio::test]
             async fn mssql_current_request_and_cache_generation_share_the_canonical_reader_without_public_repair() {

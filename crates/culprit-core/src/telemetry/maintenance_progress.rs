@@ -35,7 +35,7 @@ fn accepts_coverage(target: &culprit_protocol::CollectionTarget, coverage: &Stat
     if SOURCES.iter().any(|sources| sources.recognizes(&coverage.source)) {
         return owner.admits(coverage);
     }
-    !super::CurrentRequestWorkProfile::ALL.into_iter().any(|request| request.source() == coverage.source)
+    !crate::facts::RequestWorkRules::reads(&coverage.source)
 }
 
 pub type MaintenanceProgressSnapshot =
@@ -59,7 +59,7 @@ impl culprit_postgres_knowledge::family::maintenance_progress::ProgressCapture<c
     }
 
     fn accepts_point(&self, context: &NativeReadContext, source: &str, row: &crate::Observation) -> bool {
-        row.matches_request_point(context, source, None, self)
+        row.matches_request_point(context, super::SnapshotDataset::MaintenanceProgress, source, self)
     }
 }
 

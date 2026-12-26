@@ -317,7 +317,7 @@ pub fn fixture_collection_selection(source: &CollectionDescription) -> Collectio
             result.focus.clone().expect("focused native maintenance fixture"),
         );
     }
-    if let Some((_, _, result)) = source.observation.current_request_work_result() {
+    if let Some((_, result)) = source.observation.current_request_work_result() {
         return CollectionSelection::focused_request_snapshot(
             SnapshotDataset::CurrentRequestWork,
             result.focus.clone().expect("focused native current-work fixture"),
@@ -480,7 +480,7 @@ async fn retain_focused_parent_on(
             ..
         } => &mut result.focus,
         SourceObservation::Snapshot {
-            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
+            header: Some(SnapshotCaptureHeader::FocusedRequest { result }),
             scope: None,
             ..
         } => result.focus.as_mut().expect("focused fixture retains its original actor"),

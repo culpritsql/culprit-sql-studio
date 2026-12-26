@@ -7,8 +7,8 @@ use crate::{
 };
 use culprit_model::Result;
 
-impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
-    SourceObservation<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
+impl<Dataset, Settings, Request, Blocking, Scope, Fact>
+    SourceObservation<Dataset, Settings, Request, Blocking, Scope, Fact>
 {
     pub fn requires_completion(&self) -> bool {
         matches!(self, Self::PagedSnapshot { .. })
@@ -23,8 +23,8 @@ impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
     }
 }
 
-impl<D, Settings, Profile, Request, Blocking, Scope, Fact>
-    SourceObservation<DatasetFields<D>, Settings, Profile, Request, Blocking, Scope, Fact>
+impl<D, Settings, Request, Blocking, Scope, Fact>
+    SourceObservation<DatasetFields<D>, Settings, Request, Blocking, Scope, Fact>
 where
     D: Copy + PartialEq + AcquisitionPolicy<Settings>,
     Settings: PartialEq,

@@ -55,7 +55,7 @@ impl ManualArchive {
             actor.statement_identity = Some(
                 mssql_request_statement_identity(&"AB".repeat(64), 0, -1, 5).expect("valid synthetic native statement"),
             );
-            assert!(CurrentRequestWorkProfile::MssqlRequest.matches_identity(
+            assert!(culprit_mssql::request_work::matches_identity(
                 &actor.key,
                 actor.scope,
                 actor.statement_identity.as_ref().unwrap()

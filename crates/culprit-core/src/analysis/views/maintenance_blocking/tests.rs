@@ -74,7 +74,7 @@ impl Pair {
             partition: later.partition.clone(),
             source: "postgres-maintenance-progress".into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::maintenance_progress(
+            observation: SourceObservation::focused_request(
                 StateSnapshotDescription {
                     dataset: SnapshotDataset::MaintenanceProgress,
                     observed_from: point.observed_at.clone(),

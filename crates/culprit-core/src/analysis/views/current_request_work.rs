@@ -1,6 +1,9 @@
 //! Native event counters describe the selected request's work, without deriving spill cost or resource limits.
 
-use crate::telemetry::{CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, FocusedRequestResult};
+use crate::{
+    facts::RequestWorkRules,
+    telemetry::{CurrentRequestWorkSnapshot, FocusedRequestResult, current_request_work::accepts_read},
+};
 use culprit_model::StateSourceCoverage;
 use culprit_model::{Error, Result, locate_error, t};
 use culprit_protocol::NativeReadContext;
@@ -12,14 +15,7 @@ pub fn explain(snapshot: &CurrentRequestWorkSnapshot, read_complete: bool) -> Re
     if snapshot.source != snapshot.coverage.source {
         return Err(locate_error!(invalid()));
     }
-    explain_read(
-        snapshot.profile,
-        snapshot.context.clone(),
-        &snapshot.coverage,
-        &snapshot.result,
-        &snapshot.observations,
-        read_complete,
-    )
+    explain_read(snapshot.context.clone(), &snapshot.coverage, &snapshot.result, &snapshot.observations, read_complete)
 }
 
 pub(crate) fn explain_recorded(
@@ -27,29 +23,29 @@ pub(crate) fn explain_recorded(
     rows: &[crate::Observation],
     read_complete: bool,
 ) -> Result<CurrentRequestWorkReport> {
-    let Some((profile, header, result)) = source.observation.current_request_work_result() else {
+    let Some((header, result)) = source.observation.current_request_work_result() else {
         return Err(locate_error!(invalid()));
     };
     let [coverage] = header.sources.as_slice() else { return Err(locate_error!(invalid())) };
-    explain_read(profile, source.snapshot_read_context()?, coverage, result, rows, read_complete)
+    explain_read(source.snapshot_read_context()?, coverage, result, rows, read_complete)
 }
 
 fn explain_read(
-    profile: CurrentRequestWorkProfile,
     context: NativeReadContext,
     coverage: &StateSourceCoverage,
     result: &FocusedRequestResult,
     rows: &[crate::Observation],
     read_complete: bool,
 ) -> Result<CurrentRequestWorkReport> {
-    if !profile.accepts_read(&context, coverage, result, rows, read_complete) {
+    if !accepts_read(&context, coverage, result, rows, read_complete) {
         return Err(locate_error!(invalid()));
     }
+    let rules = RequestWorkRules::of(&context.target.engine()).ok_or_else(|| locate_error!(invalid()))?;
     let observations = rows.iter().map(|row| row.request_work_entry(&context)).collect::<Result<_>>()?;
     culprit_checks::views::current_request_work::report(
         FocusedRequestRead { context, coverage: coverage.clone(), outcome: result.outcome(), observations },
         read_complete,
-        profile.guidance(rows),
+        rules.guidance(rows),
     )
 }
 

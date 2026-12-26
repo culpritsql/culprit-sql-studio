@@ -1,9 +1,10 @@
 //! Lifetime proofs and exact request counters for ClickHouse process-list reads.
 use super::*;
 use crate::reads::{Activity, DeclaredRead, Identity, ProcessRow};
+use culprit_check_kit::request_work::{OwnRequestWork, RequestWorkGuidance};
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, Counter, EngineId, MaintenanceKind, NativeActivityIdentity,
-    identity::FocusedRequestBinding, plan::PayloadUnavailable,
+    ActivityKey, ActivityScopeBasis, Counter, MaintenanceKind, NativeActivityIdentity, identity::FocusedRequestBinding,
+    plan::PayloadUnavailable,
 };
 use culprit_protocol::{
     activity::{ActivityWait, ActivityWaitClass},
@@ -20,10 +21,6 @@ pub const CURRENT_REQUEST_WORK: RequestWorkDeclaration =
     RequestWorkDeclaration { source: Activity::READ.source.name, scope: ActivityScopeBasis::SessionDatabase };
 
 impl RequestWorkDeclaration {
-    pub fn owner(&self) -> EngineId {
-        CurrentRequestWork::ENGINE
-    }
-
     pub const fn source(&self) -> &'static str {
         self.source
     }
@@ -35,11 +32,19 @@ impl RequestWorkDeclaration {
     pub fn matches_identity(&self, actor: &ActivityKey, basis: ActivityScopeBasis, statement: &NativeIdentity) -> bool {
         basis == self.scope && clickhouse_running_statement(actor).as_ref() == Some(statement)
     }
+}
 
-    pub fn guidance(&self) -> culprit_check_kit::request_work::RequestWorkGuidance {
-        culprit_check_kit::request_work::RequestWorkGuidance::new(culprit_model::message!(
-            "view.current_request_work.clickhouse.absent"
-        ))
+impl OwnRequestWork for ClickhouseFact {
+    fn request_source() -> &'static str {
+        CURRENT_REQUEST_WORK.source()
+    }
+
+    fn identifies_request(actor: &ActivityKey, scope: ActivityScopeBasis, statement: &NativeIdentity) -> bool {
+        CURRENT_REQUEST_WORK.matches_identity(actor, scope, statement)
+    }
+
+    fn request_guidance(_: &[&Self]) -> RequestWorkGuidance {
+        RequestWorkGuidance::new(culprit_model::message!("view.current_request_work.clickhouse.absent"))
     }
 }
 

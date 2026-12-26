@@ -1,5 +1,5 @@
 use super::{CollectionDescription, CollectionRequest, Result, SourceObservation};
-use crate::telemetry::{CollectionSelection, FocusedSnapshotHeader, SnapshotCaptureHeader, SnapshotDataset};
+use crate::telemetry::{CollectionSelection, SnapshotCaptureHeader, SnapshotDataset};
 use crate::telemetry::{
     DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticCaptureDescription, PagedSnapshotDescription,
     SourceReadExecutionScope, SourceReadQuestion, StateSnapshotDescription,
@@ -476,10 +476,8 @@ fn focused_blocking_defenses_check_coverage_source_and_subject_in_order() {
 #[test]
 fn focused_snapshot_defenses_check_coverage_source_subject_and_target() {
     let (source, request) = crate::telemetry::current_request_work::tests::focused_snapshot_request_fixture();
-    let SourceObservation::Snapshot {
-        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
-        ..
-    } = &source.observation
+    let SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::FocusedRequest { result }), .. } =
+        &source.observation
     else {
         unreachable!()
     };

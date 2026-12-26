@@ -317,10 +317,8 @@ async fn synthesize_scalar_episode(case: ScalarCase, seq_base: u64) -> DerivedDi
     )
     .await;
     let basis = reference(&activity, 0);
-    let SourceObservation::Snapshot {
-        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
-        ..
-    } = &mut fixture.work_source.observation
+    let SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::FocusedRequest { result }), .. } =
+        &mut fixture.work_source.observation
     else {
         panic!()
     };

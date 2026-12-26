@@ -1,47 +1,47 @@
 //! Constructors for completed captures and provisional pages.
 use super::*;
-impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact> From<StateSnapshotDescription<Dataset>>
-    for SourceObservation<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
+impl<Dataset, Settings, Request, Blocking, Scope, Fact> From<StateSnapshotDescription<Dataset>>
+    for SourceObservation<Dataset, Settings, Request, Blocking, Scope, Fact>
 {
     fn from(snapshot: StateSnapshotDescription<Dataset>) -> Self {
         Self::plain_snapshot(snapshot)
     }
 }
 
-impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact> From<PagedSnapshotDescription<Dataset>>
-    for SourceObservation<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
+impl<Dataset, Settings, Request, Blocking, Scope, Fact> From<PagedSnapshotDescription<Dataset>>
+    for SourceObservation<Dataset, Settings, Request, Blocking, Scope, Fact>
 {
     fn from(snapshot: PagedSnapshotDescription<Dataset>) -> Self {
         Self::paged(snapshot)
     }
 }
 
-impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact> From<ActivitySnapshotDescription>
-    for SourceObservation<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
+impl<Dataset, Settings, Request, Blocking, Scope, Fact> From<ActivitySnapshotDescription>
+    for SourceObservation<Dataset, Settings, Request, Blocking, Scope, Fact>
 {
     fn from(snapshot: ActivitySnapshotDescription) -> Self {
         Self::plain_activity(snapshot)
     }
 }
 
-impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact> From<SampleHistoryDescription>
-    for SourceObservation<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
+impl<Dataset, Settings, Request, Blocking, Scope, Fact> From<SampleHistoryDescription>
+    for SourceObservation<Dataset, Settings, Request, Blocking, Scope, Fact>
 {
     fn from(history: SampleHistoryDescription) -> Self {
         Self::retained_samples(history)
     }
 }
 
-impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact> From<EventHistoryDescription>
-    for SourceObservation<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
+impl<Dataset, Settings, Request, Blocking, Scope, Fact> From<EventHistoryDescription>
+    for SourceObservation<Dataset, Settings, Request, Blocking, Scope, Fact>
 {
     fn from(history: EventHistoryDescription) -> Self {
         Self::event_history(history)
     }
 }
 
-impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
-    SourceObservation<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
+impl<Dataset, Settings, Request, Blocking, Scope, Fact>
+    SourceObservation<Dataset, Settings, Request, Blocking, Scope, Fact>
 {
     pub fn plain_snapshot(snapshot: StateSnapshotDescription<Dataset>) -> Self {
         Self::Snapshot { snapshot, header: None, scope: None }
@@ -97,23 +97,10 @@ impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
         }
     }
 
-    pub fn maintenance_progress(snapshot: StateSnapshotDescription<Dataset>, result: impl Into<Box<Request>>) -> Self {
-        Self::focused_request(snapshot, FocusedSnapshotHeader { profile: None, result: result.into() })
-    }
-
-    pub fn current_request_work(
-        profile: Profile,
-        snapshot: StateSnapshotDescription<Dataset>,
-        result: impl Into<Box<Request>>,
-    ) -> Self {
-        Self::focused_request(snapshot, FocusedSnapshotHeader { profile: Some(profile), result: result.into() })
-    }
-
-    fn focused_request(
-        snapshot: StateSnapshotDescription<Dataset>,
-        header: FocusedSnapshotHeader<Profile, Request>,
-    ) -> Self {
-        Self::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::FocusedRequest(header)), scope: None }
+    /// What one request is doing: its own work or its maintenance, whichever the snapshot's dataset names.
+    pub fn focused_request(snapshot: StateSnapshotDescription<Dataset>, result: impl Into<Box<Request>>) -> Self {
+        let header = SnapshotCaptureHeader::FocusedRequest { result: result.into() };
+        Self::Snapshot { snapshot, header: Some(header), scope: None }
     }
 
     pub fn paged(snapshot: PagedSnapshotDescription<Dataset>) -> Self {
@@ -208,21 +195,17 @@ impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
     }
 }
 
-impl<D, Settings, Profile, Request, Blocking, Scope, Fact>
-    SourceObservation<DatasetFields<D>, Settings, Profile, Request, Blocking, Scope, Fact>
+impl<D, Settings, Request, Blocking, Scope, Fact>
+    SourceObservation<DatasetFields<D>, Settings, Request, Blocking, Scope, Fact>
 {
-    /// The original profile determines the dataset. Its native coverage owns the population.
+    /// The coverage that the engine reported says how many rows there are.
     pub fn from_request_read(
-        header: FocusedSnapshotHeader<Profile, Request>,
+        dataset: DatasetFields<D>,
+        result: impl Into<Box<Request>>,
         observed_from: String,
         observed_until: String,
         coverage: StateSourceCoverage,
     ) -> Self {
-        let dataset = if header.profile.is_some() {
-            DatasetFields::CurrentRequestWork
-        } else {
-            DatasetFields::MaintenanceProgress
-        };
         let snapshot = StateSnapshotDescription {
             dataset,
             observed_from,
@@ -230,6 +213,14 @@ impl<D, Settings, Profile, Request, Blocking, Scope, Fact>
             records: coverage.records,
             sources: vec![coverage],
         };
-        Self::focused_request(snapshot, header)
+        Self::focused_request(snapshot, result)
+    }
+
+    pub fn maintenance_progress_result(&self) -> Option<(&StateSnapshotDescription<DatasetFields<D>>, &Request)> {
+        self.request_result().filter(|(snapshot, _)| matches!(snapshot.dataset, DatasetFields::MaintenanceProgress))
+    }
+
+    pub fn current_request_work_result(&self) -> Option<(&StateSnapshotDescription<DatasetFields<D>>, &Request)> {
+        self.request_result().filter(|(snapshot, _)| matches!(snapshot.dataset, DatasetFields::CurrentRequestWork))
     }
 }

@@ -9,11 +9,10 @@ use crate::{
 use culprit_model::{Result, UtcInstant, time::ObservationBounds};
 use std::borrow::Cow;
 
-impl<D, Settings, Profile, Activity, Blocking, Scope, Fact: SnapshotProof<DatasetFields<D>>>
+impl<D, Settings, Activity, Blocking, Scope, Fact: SnapshotProof<DatasetFields<D>>>
     SourceObservation<
         DatasetFields<D>,
         Settings,
-        Profile,
         crate::request_work::FocusedRequestResult<Activity>,
         Blocking,
         Scope,

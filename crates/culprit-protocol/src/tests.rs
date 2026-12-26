@@ -510,12 +510,11 @@ fn export_protocol_declarations() {
     diagnostic_revision::DiagnosticReport::<(), ()>::export(&config).unwrap();
     DiagnosticCheckpoint::<()>::export(&config).unwrap();
     DiagnosticCheckpointPart::<()>::export(&config).unwrap();
-    source_observation::SourceObservation::<(), (), (), (), (), (), ()>::export(&config).unwrap();
+    source_observation::SourceObservation::<(), (), (), (), (), ()>::export(&config).unwrap();
     SampleHistoryHeader::export(&config).unwrap();
     ActivityCaptureHeader::<()>::export(&config).unwrap();
-    FocusedSnapshotHeader::<(), ()>::export(&config).unwrap();
     PagedCaptureHeader::<()>::export(&config).unwrap();
-    SnapshotCaptureHeader::<(), (), ()>::export(&config).unwrap();
+    SnapshotCaptureHeader::<(), ()>::export(&config).unwrap();
     SourceReadHeader::export(&config).unwrap();
     PagedSnapshotDescription::<()>::export(&config).unwrap();
     StateSnapshotDescription::<()>::export(&config).unwrap();
@@ -899,7 +898,7 @@ fn inconsistent_or_overflowed_reference_counts_cannot_attest_integrity() {
 
 #[test]
 fn acquisition_headers_require_explicit_context_and_keep_its_owner() {
-    type Completed = SnapshotCaptureHeader<String, String, String>;
+    type Completed = SnapshotCaptureHeader<String, String>;
     type Paged = PagedCaptureHeader<String>;
     let frame = description(FIRST, (), 1);
     let execution = Box::new(NativeReadContext {
@@ -923,13 +922,16 @@ fn acquisition_headers_require_explicit_context_and_keep_its_owner() {
 }
 
 #[test]
-fn focused_headers_distinguish_a_missing_profile_from_an_explicit_null() {
-    type Header = FocusedSnapshotHeader<String, String>;
-    let header = Header { profile: None, result: Box::new("observed".into()) };
-    let wire = json!({ "profile": null, "result": "observed" });
+fn the_header_of_a_followed_request_holds_only_what_was_found() {
+    type Header = SnapshotCaptureHeader<String, String>;
+    let header = Header::FocusedRequest { result: Box::new("observed".into()) };
+    let wire = json!({ "kind": "focused-request", "data": { "result": "observed" } });
     assert_eq!(serde_json::to_value(&header).unwrap(), wire);
     assert_eq!(serde_json::from_value::<Header>(wire).unwrap(), header);
-    assert!(serde_json::from_value::<Header>(json!({ "result": "observed" })).is_err());
+    // The engine of the target says whose answer it is, so nobody can claim another beside it.
+    let claims = json!({ "kind": "focused-request", "data": { "result": "observed", "engine": "another" } });
+    assert!(serde_json::from_value::<Header>(claims).is_err());
+    assert!(serde_json::from_value::<Header>(json!({ "kind": "focused-request", "data": {} })).is_err());
 }
 
 #[test]

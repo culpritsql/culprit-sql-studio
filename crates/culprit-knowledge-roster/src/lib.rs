@@ -383,6 +383,14 @@ macro_rules! ask_engines {
 /// gets the type of what the engine records about one.
 #[macro_export]
 macro_rules! each_engine {
+    (request_work, [$($union:tt)+], $each:ident) => {
+        [
+            $each($crate::mssql::ID, $($union)+::Mssql),
+            $each($crate::postgres::ID, $($union)+::Postgres),
+            $each($crate::mysql::ID, $($union)+::Mysql),
+            $each($crate::clickhouse::ID, $($union)+::Clickhouse),
+        ]
+    };
     (failures, [$($union:tt)+], $each:ident) => {
         [
             $each($crate::mssql::ID, $($union)+::Mssql),

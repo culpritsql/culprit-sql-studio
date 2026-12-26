@@ -1,8 +1,8 @@
 //! Family-specific admission and cardinality of completed observations.
 use super::*;
 use crate::source_read::ReadQuestion;
-impl<D: NativeDatasetRules, Settings, Profile, Request, Blocking, Scope, Fact>
-    SourceObservation<DatasetFields<D>, Settings, Profile, Request, Blocking, Scope, Fact>
+impl<D: NativeDatasetRules, Settings, Request, Blocking, Scope, Fact>
+    SourceObservation<DatasetFields<D>, Settings, Request, Blocking, Scope, Fact>
 {
     pub fn collection(&self) -> TelemetryCollection<DatasetFields<D>>
     where
@@ -14,15 +14,6 @@ impl<D: NativeDatasetRules, Settings, Profile, Request, Blocking, Scope, Fact>
             Self::EventHistory { .. } => TelemetryCollection::DeadlockHistory,
             Self::Activity { .. } => TelemetryCollection::Activity,
             Self::Snapshot { snapshot, header: None, scope: Some(scope) } => scope.snapshot_collection(snapshot),
-
-            Self::Snapshot {
-                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: None, .. })),
-                ..
-            } => TelemetryCollection::Snapshot(DatasetFields::MaintenanceProgress),
-            Self::Snapshot {
-                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: Some(_), .. })),
-                ..
-            } => TelemetryCollection::Snapshot(DatasetFields::CurrentRequestWork),
             Self::Diagnostics(_) => TelemetryCollection::Diagnostics,
             Self::DerivedDiagnosis(_) => TelemetryCollection::DerivedDiagnosis,
             Self::CollectorConnection(_) => TelemetryCollection::CollectorConnections,
@@ -67,7 +58,7 @@ impl<D: NativeDatasetRules, Settings, Profile, Request, Blocking, Scope, Fact>
         Fact: ReadScope + SnapshotProof<DatasetFields<D>> + SampleScope + ActivityScope<Blocking>,
         Fact::Question: ReadQuestion<Dataset = DatasetFields<D>>,
         Blocking: BlockingReceipt,
-        Request: RequestReceipt<DatasetFields<D>, Profile>,
+        Request: RequestReceipt<DatasetFields<D>>,
         Scope: DiagnosticScopeKey,
     {
         match self {
@@ -121,18 +112,9 @@ impl<D: NativeDatasetRules, Settings, Profile, Request, Blocking, Scope, Fact>
             }
             Self::Snapshot {
                 snapshot,
-                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: None, result })),
+                header: Some(SnapshotCaptureHeader::FocusedRequest { result }),
                 scope: None,
-            } => snapshot.dataset == DatasetFields::MaintenanceProgress && result.accepts_header(snapshot, None),
-            Self::Snapshot {
-                snapshot,
-                header:
-                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: Some(profile), result })),
-                scope: None,
-            } => {
-                snapshot.dataset == DatasetFields::CurrentRequestWork && result.accepts_header(snapshot, Some(profile))
-            }
-
+            } => snapshot.dataset.follows_a_request() && result.accepts_header(snapshot),
             Self::Diagnostics(description) => description.is_valid(),
             Self::Snapshot { snapshot, header: None, scope: None } => {
                 snapshot.dataset.permits_plain_capture() && snapshot.is_valid()

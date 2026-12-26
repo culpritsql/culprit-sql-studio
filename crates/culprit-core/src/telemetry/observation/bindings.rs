@@ -1,7 +1,7 @@
 //! Bind the protocol's native admission rules to the installed capture types.
 use crate::retained_synthesis::collected_evidence::{captures_of, every_engine};
 use crate::telemetry::{
-    ActivityRequestFocus, CurrentRequestWorkProfile, FocusedRequestResult, NativeDataset, NativeSettingsContext,
+    ActivityRequestFocus, FocusedRequestResult, NativeDataset, NativeSettingsContext, RequestFocusPolicy,
     SnapshotDataset, StateSnapshotDescription,
 };
 use culprit_check_kit::own_settings::OwnSettings;
@@ -33,13 +33,14 @@ impl AcquisitionPolicy<NativeSettingsContext> for NativeDataset {
     }
 }
 
-impl RequestReceipt<SnapshotDataset, CurrentRequestWorkProfile> for FocusedRequestResult {
+impl RequestReceipt<SnapshotDataset> for FocusedRequestResult {
     fn focus_key(&self) -> Result<Option<String>> {
         self.focus.as_deref().map(ActivityRequestFocus::key).transpose()
     }
-    fn accepts_header(&self, snapshot: &StateSnapshotDescription, profile: Option<&CurrentRequestWorkProfile>) -> bool {
+    fn accepts_header(&self, snapshot: &StateSnapshotDescription) -> bool {
         self.is_valid_header(snapshot)
-            && profile.is_none_or(|profile| self.focus.as_deref().is_none_or(|focus| profile.accepts_focus(focus)))
+            && (snapshot.dataset != SnapshotDataset::CurrentRequestWork
+                || self.focus.as_deref().is_none_or(ActivityRequestFocus::is_current_request_work_focus))
     }
 }
 

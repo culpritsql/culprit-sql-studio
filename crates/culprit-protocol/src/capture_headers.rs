@@ -1,4 +1,4 @@
-//! Header shape is shared by all readers. Profile, settings and focused-result evidence belong to their owners.
+//! Header shape is shared by all readers. Settings and focused-result evidence belong to their owners.
 use crate::{FileFeedRange, NativeReadContext, SourceCompletionFields};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -15,20 +15,10 @@ pub struct SourceReadHeader {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+#[serde(tag = "kind", content = "data", rename_all = "kebab-case", deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
-pub struct FocusedSnapshotHeader<Profile, Request> {
-    #[serde(deserialize_with = "Option::deserialize", bound(deserialize = "Profile: Deserialize<'de>"))]
-    pub profile: Option<Profile>,
-    pub result: Box<Request>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
-pub enum SnapshotCaptureHeader<Settings, Profile, Request> {
+pub enum SnapshotCaptureHeader<Settings, Request> {
     FileFeed(Box<FileFeedRange>),
     /// Completed ordinary snapshot with its original read owner, independent of the data namespace.
     Acquisition {
@@ -42,7 +32,10 @@ pub enum SnapshotCaptureHeader<Settings, Profile, Request> {
         database_writable: bool,
     },
     SourceRead(SourceReadHeader),
-    FocusedRequest(FocusedSnapshotHeader<Profile, Request>),
+    /// The dataset of the snapshot says what was asked about the request, and the target whose engine answered.
+    FocusedRequest {
+        result: Box<Request>,
+    },
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

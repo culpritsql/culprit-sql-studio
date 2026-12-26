@@ -348,10 +348,9 @@ async fn agent_and_workspace_progress_share_discard_and_structural_refusal_order
     let mut progress = QueryProgress::unobserved("42", engine_ids::POSTGRES, at.into());
     let (source, records) =
         crate::capture_fixtures::current_request_work::current_request_work_evidence_cases().remove(0);
-    let (profile, snapshot, result) = source.observation.current_request_work_result().unwrap();
+    let (snapshot, result) = source.observation.current_request_work_result().unwrap();
     let [TelemetryRecord::Operational(observation)] = records.as_slice() else { panic!("native work fixture") };
     let work = CurrentRequestWorkSnapshot {
-        profile,
         source: source.source.clone(),
         context: result.read_context(&source, snapshot),
         coverage: snapshot.sources[0].clone(),

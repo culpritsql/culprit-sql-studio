@@ -19,6 +19,8 @@ pub mod mysql;
 mod observation;
 pub mod postgres;
 pub mod recorded;
+mod request_work;
+pub(crate) use request_work::RequestWorkRules;
 mod singleton;
 pub mod sqlite;
 
@@ -49,7 +51,7 @@ use ts_rs::TS;
 
 use crate::telemetry::{
     ActivityBlockingFocusResult, ActivityObservation, ActivityRequestFocus, CapturedOperationalRead,
-    CollectionDescription, FocusedRequestResult, MaintenanceProgressSnapshot,
+    CollectionDescription, FocusedRequestResult, MaintenanceProgressSnapshot, SnapshotDataset,
 };
 use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot};
 use culprit_model::catalog::IndexUsageScope;
@@ -323,31 +325,25 @@ impl EngineFact {
         self.current_request_statement().is_some()
     }
 
-    pub(crate) fn is_maintenance_progress_sample(&self) -> bool {
-        ask!(maintenance, self, |fact| fact.maintenance_point().is_some(), false)
-    }
-
-    /// Bind the native point of the admitted observation. A missing profile denotes maintenance.
+    /// Bind the native point of the admitted observation. The dataset says what was asked about the request.
     pub(crate) fn matches_request_point(
         &self,
         context: &culprit_protocol::NativeReadContext,
+        dataset: SnapshotDataset,
         source: &str,
-        profile: Option<crate::telemetry::CurrentRequestWorkProfile>,
         result: &crate::telemetry::FocusedRequestResult,
     ) -> bool {
         if self.engine() != context.target.engine() {
             return false;
         }
-        match profile {
-            // Each engine follows a running request in one way of its own.
-            Some(profile) if profile.engine() == self.engine() => ask!(
+        match dataset {
+            SnapshotDataset::CurrentRequestWork => ask!(
                 request_work,
                 self,
                 |own| own.current_request_work().is_some_and(|point| result.matches_work(context, point)),
                 false
             ),
-            Some(_) => false,
-            None => ask!(
+            SnapshotDataset::MaintenanceProgress => ask!(
                 maintenance,
                 self,
                 |own| own.maintenance_point_from(source).is_some_and(|point| {
@@ -355,6 +351,7 @@ impl EngineFact {
                 }),
                 false
             ),
+            _ => false,
         }
     }
 

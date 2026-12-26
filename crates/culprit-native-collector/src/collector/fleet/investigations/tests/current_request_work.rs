@@ -124,8 +124,7 @@ pub(super) fn focused_frame(focus: &ActivityRequestFocus) -> Frame {
             partition: focus.partition.clone(),
             source: source.clone(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::current_request_work(
-                CurrentRequestWorkProfile::MysqlStatementEvent,
+            observation: SourceObservation::focused_request(
                 StateSnapshotDescription {
                     dataset: SnapshotDataset::CurrentRequestWork,
                     observed_from: observed_at.clone(),
@@ -152,9 +151,7 @@ pub(super) fn focused_frame(focus: &ActivityRequestFocus) -> Frame {
 fn missing_frame(focus: &ActivityRequestFocus) -> Frame {
     let mut frame = focused_frame(focus);
     let SourceObservation::Snapshot {
-        snapshot,
-        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
-        ..
+        snapshot, header: Some(SnapshotCaptureHeader::FocusedRequest { result }), ..
     } = &mut frame.source.observation
     else {
         panic!()

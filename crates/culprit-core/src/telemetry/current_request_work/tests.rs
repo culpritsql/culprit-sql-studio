@@ -1,7 +1,4 @@
-use super::{
-    ActivityKey, CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, FocusedRequestResult, NativeIdentity,
-    StateSourceCoverage,
-};
+use super::{ActivityKey, CurrentRequestWorkSnapshot, FocusedRequestResult, NativeIdentity, StateSourceCoverage};
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, CollectionRequest, CollectionSelection, ExportedRecord,
     SnapshotSelectionFocus, SourceObservation, TelemetryRecord,
@@ -45,17 +42,16 @@ fn empty_mssql_request_work_requires_its_declared_source_on_replay() {
 }
 
 fn require_declared_work_source(mut source: CollectionDescription) {
-    let (profile, mut header, mut result) = {
-        let (profile, header, result) = source.observation.current_request_work_result().unwrap();
-        (profile, header.clone(), result.clone())
+    let (mut header, mut result) = {
+        let (header, result) = source.observation.current_request_work_result().unwrap();
+        (header.clone(), result.clone())
     };
     header.records = 0;
     header.sources = vec![StateSourceCoverage::collected(source.source.clone(), 0)];
     result.membership = FocusedRequestMembership::NotObserved;
-    source.observation = SourceObservation::current_request_work(profile, header.clone(), Box::new(result.clone()));
+    source.observation = SourceObservation::focused_request(header.clone(), Box::new(result.clone()));
     assert!(result.is_valid_source(&source, &header));
     let mut read = CurrentRequestWorkSnapshot {
-        profile,
         source: source.source.clone(),
         context: result.read_context(&source, &header),
         coverage: header.sources[0].clone(),
@@ -66,8 +62,12 @@ fn require_declared_work_source(mut source: CollectionDescription) {
 
     source.source = "unrelated-source".into();
     header.sources[0].source.clone_from(&source.source);
-    source.observation = SourceObservation::current_request_work(profile, header.clone(), Box::new(result.clone()));
-    assert!(!result.is_valid_source(&source, &header), "{profile:?} accepted a foreign source for an empty answer");
+    source.observation = SourceObservation::focused_request(header.clone(), Box::new(result.clone()));
+    assert!(
+        !result.is_valid_source(&source, &header),
+        "{} accepted a foreign source for an empty answer",
+        source.target.engine()
+    );
     read.source = source.source;
     read.coverage = header.sources.remove(0);
     assert!(!read.is_valid());
@@ -147,7 +147,6 @@ fn snapshot() -> CurrentRequestWorkSnapshot {
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut context.partition else { panic!() };
     member.engine = culprit_portable_roster::engine_ids::MYSQL;
     CurrentRequestWorkSnapshot {
-        profile: CurrentRequestWorkProfile::MysqlStatementEvent,
         source: "mysql-current-request-work".into(),
         context,
         coverage: StateSourceCoverage::observed("mysql-current-request-work".into(), 1, false),
@@ -175,8 +174,7 @@ fn source(input: &CurrentRequestWorkSnapshot) -> CollectionDescription {
         partition: input.context.partition.clone(),
         source: input.source.clone(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::current_request_work(
-            input.profile,
+        observation: SourceObservation::focused_request(
             StateSnapshotDescription {
                 dataset: SnapshotDataset::CurrentRequestWork,
                 observed_from: input.context.observed_from.clone(),
@@ -273,7 +271,7 @@ fn exact_request_counters_and_untimed_linked_stages_roundtrip_without_inventing_
     assert_eq!(event.timer_start_ps, None);
     assert_eq!(event.work_completed, Some(Counter::new(0)));
     assert_eq!(point.work.created_tmp_disk_tables, Some(Counter::new(0)));
-    assert!(input.observations[0].fits_current_request_work_source(&source(&input)));
+    assert!(input.observations[0].fits_request_read(&source(&input)));
 }
 
 #[test]
@@ -294,7 +292,7 @@ fn current_request_work_requires_database_scope_on_the_snapshot_export_and_reope
     let reopened = wrong.validate_retained_native_row(&source).unwrap_err();
     assert_eq!(
         export.diagnostic().unwrap().locator_in_test(),
-        Some("telemetry.export.current_request_work_matches_source")
+        Some("telemetry.export.followed_request_matches_source")
     );
     assert_eq!(reopened.diagnostic().unwrap().locator_in_test(), export.diagnostic().unwrap().locator_in_test());
 }
@@ -302,7 +300,7 @@ fn current_request_work_requires_database_scope_on_the_snapshot_export_and_reope
 #[test]
 fn current_work_cannot_substitute_a_valid_result_or_clock_from_another_capture() {
     let source = source(&snapshot());
-    let (_, header, result) = source.observation.current_request_work_result().unwrap();
+    let (header, result) = source.observation.current_request_work_result().unwrap();
     assert!(result.is_valid_source(&source, header));
 
     let mut other = result.clone();
@@ -525,7 +523,7 @@ fn the_database_request_focus_belongs_to_one_dataset_and_partition() {
 }
 
 #[test]
-fn current_work_export_reports_source_admission_fact_kind_and_owner_separately() {
+fn current_work_export_reports_source_admission_shape_and_foreign_points_separately() {
     let roster = culprit_portable_roster::builtin_roster();
     use crate::{
         Observation, ObservationBody,
@@ -578,20 +576,17 @@ fn current_work_export_reports_source_admission_fact_kind_and_owner_separately()
     );
     edit_mysql_row(&mut input, |point| point.database = "foreign".into());
     let other_owner = input.observations.remove(0);
-    let mut seen = std::collections::BTreeSet::new();
     for (row, expected) in [
         (wrong_label, "telemetry.export.operational_stream_and_source_match"),
-        (wrong_shape, "telemetry.export.current_request_work_row_shape"),
-        (wrong_kind, "telemetry.export.current_request_work_fact_kind"),
-        (other_owner, "telemetry.export.current_request_work_matches_source"),
+        (wrong_shape, "telemetry.export.followed_request_row_shape"),
+        (other_owner, "telemetry.export.followed_request_matches_source"),
+        (wrong_kind, "telemetry.export.followed_request_matches_source"),
     ] {
         let error = TelemetryRecord::Operational(row)
             .into_export(&source, crate::test_support::engine(&roster, &source.target.engine()).spec())
             .err()
             .unwrap();
-        let rule = error.diagnostic().unwrap().locator_in_test().unwrap();
-        assert_eq!(rule, expected);
-        assert!(seen.insert(rule.to_owned()), "{rule}");
+        assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some(expected));
     }
 }
 
@@ -602,7 +597,7 @@ fn clickhouse_snapshot() -> CurrentRequestWorkSnapshot {
     use culprit_model::Counter;
 
     let source = crate::test_support::captures::clickhouse_source();
-    let (profile, header, result) = source.observation.current_request_work_result().unwrap();
+    let (header, result) = source.observation.current_request_work_result().unwrap();
     let focus = result.focus.as_deref().unwrap();
     let point = CurrentRequestWork {
         observed_at: "2020-01-01T12:00:01.5Z".into(),
@@ -625,7 +620,6 @@ fn clickhouse_snapshot() -> CurrentRequestWorkSnapshot {
     };
     let fact = ClickhouseFact::CurrentRequestWork(Box::new(point));
     CurrentRequestWorkSnapshot {
-        profile,
         source: source.source.clone(),
         context: result.read_context(&source, header),
         coverage: header.sources[0].clone(),

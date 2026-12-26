@@ -11,8 +11,8 @@ use culprit_model::{Result, SourceState};
 
 type Execution<Q> = SourceReadExecutionScope<<Q as ReadQuestion>::SharedAuthority>;
 
-impl<D, Settings, Profile, Request, Blocking, Scope, Fact>
-    SourceObservation<DatasetFields<D>, Settings, Profile, Request, Blocking, Scope, Fact>
+impl<D, Settings, Request, Blocking, Scope, Fact>
+    SourceObservation<DatasetFields<D>, Settings, Request, Blocking, Scope, Fact>
 where
     D: NativeDatasetRules,
     Fact: ReadScope,

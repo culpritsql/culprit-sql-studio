@@ -1,10 +1,12 @@
 //! Native request-work counters and presentation over a qualified point.
 
 use crate::{
-    activity, invalid,
-    reads::{Flavor, NativeEvidenceRow},
+    activity,
+    facts::MysqlFact,
+    invalid,
+    reads::{Flavor, NativeEvidenceRow, sources::CURRENT_REQUEST_WORK},
 };
-use culprit_check_kit::request_work::{RequestWorkDetails, RequestWorkGuidance, counter_metrics};
+use culprit_check_kit::request_work::{OwnRequestWork, RequestWorkDetails, RequestWorkGuidance, counter_metrics};
 use culprit_model::Counter;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, Metric, NativeIdentity, Result, format, key, plan::DefinitionPayload,
@@ -116,24 +118,33 @@ fn exact_counter(value: &str) -> bool {
 
 const PICOSECONDS_PER_MILLISECOND: f64 = 1_000_000_000.0;
 
-pub fn guidance<'a>(
-    mut rows: impl Iterator<Item = &'a MysqlCurrentRequestWorkObservation> + Clone,
-) -> RequestWorkGuidance {
-    let mut guidance = RequestWorkGuidance::new(message!("view.current_request_work.summary.not_observed"));
-    guidance.measurements = vec![
-        ReportText::from(message!("view.current_request_work.limit.temporary")),
-        ReportText::from(message!("view.current_request_work.limit.timers")),
-    ];
-    if rows.clone().any(|row| row.scope == ActivityScopeBasis::SessionDatabase) {
-        guidance.counters.push(ReportText::from(message!("view.current_request_work.limit.session_database")));
+impl<Row, Read, Focus> OwnRequestWork for MysqlFact<Row, Read, Focus> {
+    fn request_source() -> &'static str {
+        CURRENT_REQUEST_WORK.name
     }
-    if rows.clone().any(|row| row.work.rows_examined == Some(Counter::new(0))) {
-        guidance.counters.push(ReportText::from(message!("view.current_request_work.limit.rows_examined")));
+
+    fn identifies_request(actor: &ActivityKey, scope: ActivityScopeBasis, statement: &NativeIdentity) -> bool {
+        matches_identity(actor, scope, statement)
     }
-    if rows.any(|row| matches!(row.work.stage, MysqlStageObservation::Observed { .. })) {
-        guidance.stages.push(ReportText::from(message!("view.current_request_work.limit.stage")));
+
+    fn request_guidance(rows: &[&Self]) -> RequestWorkGuidance {
+        let events: Vec<_> = rows.iter().filter_map(|fact| fact.current_request_work()).collect();
+        let mut guidance = RequestWorkGuidance::new(message!("view.current_request_work.summary.not_observed"));
+        guidance.measurements = vec![
+            ReportText::from(message!("view.current_request_work.limit.temporary")),
+            ReportText::from(message!("view.current_request_work.limit.timers")),
+        ];
+        if events.iter().any(|event| event.scope == ActivityScopeBasis::SessionDatabase) {
+            guidance.counters.push(ReportText::from(message!("view.current_request_work.limit.session_database")));
+        }
+        if events.iter().any(|event| event.work.rows_examined == Some(Counter::new(0))) {
+            guidance.counters.push(ReportText::from(message!("view.current_request_work.limit.rows_examined")));
+        }
+        if events.iter().any(|event| matches!(event.work.stage, MysqlStageObservation::Observed { .. })) {
+            guidance.stages.push(ReportText::from(message!("view.current_request_work.limit.stage")));
+        }
+        guidance
     }
-    guidance
 }
 
 impl culprit_check_kit::request_work::ExplainRequestWork for MysqlCurrentRequestWorkObservation {

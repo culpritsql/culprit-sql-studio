@@ -53,10 +53,8 @@ async fn prepared_with_fence(qualified: bool, fence: Option<&culprit_evidence::d
     let intent = selected_intent(&runtime).await;
     let participant = intent.focus.activity_participant().unwrap();
     let mut source = original.work_source;
-    let SourceObservation::Snapshot {
-        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
-        ..
-    } = &mut source.observation
+    let SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::FocusedRequest { result }), .. } =
+        &mut source.observation
     else {
         panic!()
     };
@@ -168,7 +166,7 @@ async fn adverse_current_work_automatically_owes_one_selected_retained_question_
             .diagnostic_input(&observation.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
             .await
             .unwrap();
-        let (_, _, result) = input.source.observation.current_request_work_result().unwrap();
+        let (_, result) = input.source.observation.current_request_work_result().unwrap();
         assert_eq!(result.focus.as_ref().unwrap().parent, selected_basis);
     }
     assert_eq!(selected_basis, before.latest);

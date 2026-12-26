@@ -417,7 +417,7 @@ fn source(snapshot: &MaintenanceProgressSnapshot) -> CollectionDescription {
         partition: snapshot.context.partition.clone(),
         source: "postgres-maintenance-progress".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::maintenance_progress(
+        observation: SourceObservation::focused_request(
             StateSnapshotDescription {
                 dataset: SnapshotDataset::MaintenanceProgress,
                 observed_from: snapshot.context.observed_from.clone(),
@@ -455,7 +455,7 @@ fn a_consistently_relabelled_index_point_cannot_borrow_the_vacuum_coverage() {
     let mut read = snapshot();
     let point = &read.observations[0];
     assert!(read.is_valid());
-    assert!(point.maintenance_progress_fits(&source(&read)));
+    assert!(point.fits_request_read(&source(&read)));
 
     let vacuum = culprit_postgres_knowledge::maintenance_progress::VACUUM_PROGRESS_SOURCE;
     read.source = vacuum.into();
@@ -464,7 +464,7 @@ fn a_consistently_relabelled_index_point_cannot_borrow_the_vacuum_coverage() {
     assert!(pg_point(&read).is_valid(), "the native point itself is unchanged");
     let substituted = source(&read);
     assert!(!read.is_valid(), "a CREATE INDEX result cannot be observed by pg_stat_progress_vacuum");
-    assert!(!read.observations[0].maintenance_progress_fits(&substituted));
+    assert!(!read.observations[0].fits_request_read(&substituted));
     assert!(crate::analysis::maintenance_progress::explain(&read, true).is_err());
 }
 
@@ -505,7 +505,7 @@ fn maintenance_progress_requires_database_scope_on_the_snapshot_export_and_reope
     let reopened = wrong.validate_retained_native_row(&source).unwrap_err();
     assert_eq!(
         export.diagnostic().unwrap().locator_in_test(),
-        Some("telemetry.export.maintenance_progress_matches_source")
+        Some("telemetry.export.followed_request_matches_source")
     );
     assert_eq!(reopened.diagnostic().unwrap().locator_in_test(), export.diagnostic().unwrap().locator_in_test());
 }

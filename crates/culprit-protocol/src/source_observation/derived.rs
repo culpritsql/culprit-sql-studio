@@ -7,8 +7,8 @@ use crate::{
 };
 use culprit_model::{Result, locate_error, reports::jobs::NativeJobIdentity};
 
-impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
-    SourceObservation<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
+impl<Dataset, Settings, Request, Blocking, Scope, Fact>
+    SourceObservation<Dataset, Settings, Request, Blocking, Scope, Fact>
 {
     pub fn require_incident(source: &impl CollectionSource<Observation = Self>, row: &DerivedIncident) -> Result<()> {
         let Self::DerivedDiagnosis(header) = source.observation() else {

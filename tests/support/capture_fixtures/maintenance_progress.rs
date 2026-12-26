@@ -127,7 +127,7 @@ fn evidence(
         partition: original.partition,
         source: "pg_stat_progress_create_index".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::maintenance_progress(
+        observation: SourceObservation::focused_request(
             StateSnapshotDescription {
                 dataset: SnapshotDataset::MaintenanceProgress,
                 observed_from: at.into(),

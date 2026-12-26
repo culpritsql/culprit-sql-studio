@@ -202,7 +202,7 @@ async fn recovery_request(statement: &str) -> CollectionRequest {
         native::original_owner(instance_metadata(), instance_epoch(100), read_only_authority("2020-01-01T06:00:00Z"))
             .await;
     let (source, _) = culprit_core::telemetry::fixture::recorded::mssql_current_work_evidence_cases().remove(0);
-    let (_, _, result) = source.observation.current_request_work_result().unwrap();
+    let (_, result) = source.observation.current_request_work_result().unwrap();
     let mut focus = *result.focus.clone().unwrap();
     focus.database_writable = Some(false);
     focus.target = owner.target.clone();

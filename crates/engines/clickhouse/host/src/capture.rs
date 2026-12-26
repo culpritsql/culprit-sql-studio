@@ -187,7 +187,7 @@ fn bind_activity(
     let Some(focus) = focus else {
         return activity_frame(
             frame.activity(),
-            CURRENT_REQUEST_WORK.owner(),
+            culprit_clickhouse_knowledge::ID,
             CURRENT_REQUEST_WORK.source(),
             std::convert::identity,
         );

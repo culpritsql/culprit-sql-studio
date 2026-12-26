@@ -138,8 +138,8 @@ async fn bound_current_request_work_keeps_exact_owners_clocks_and_redaction_thro
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), 10);
 
-    let (profile, snapshot, result) = description.observation.current_request_work_result().unwrap();
-    assert_eq!(profile, CurrentRequestWorkProfile::MssqlRequest);
+    let (snapshot, result) = description.observation.current_request_work_result().unwrap();
+    assert_eq!(snapshot.dataset, SnapshotDataset::CurrentRequestWork);
     assert_eq!(result.binding, FocusedRequestBinding::Matched);
     assert_eq!(result.membership, FocusedRequestMembership::Observed);
     assert_eq!(snapshot.coverage_state().unwrap(), SourceState::Collected);
@@ -189,7 +189,7 @@ async fn bound_missing_or_reused_current_actor_never_proves_outcome_or_attribute
         let records = drain(&mut *source, TelemetryStream::OperationalSamples).await;
         assert!(records.is_empty());
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-        let (_, snapshot, result) = description.observation.current_request_work_result().unwrap();
+        let (snapshot, result) = description.observation.current_request_work_result().unwrap();
         assert_eq!(result.membership, FocusedRequestMembership::NotObserved);
         assert_eq!(snapshot.coverage_state().unwrap(), SourceState::Partial);
         if defect == "missing" {
@@ -213,7 +213,7 @@ async fn bound_missing_or_reused_current_actor_never_proves_outcome_or_attribute
     assert!(description.matches_request(&request).is_ok());
     let records = drain(&mut *source, TelemetryStream::OperationalSamples).await;
     assert!(records.is_empty());
-    let (_, _, result) = description.observation.current_request_work_result().unwrap();
+    let (_, result) = description.observation.current_request_work_result().unwrap();
     assert_eq!(result.membership, FocusedRequestMembership::NotObserved);
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -289,7 +289,7 @@ async fn bound_cache_change_or_unavailability_preserves_request_counters() {
         } else {
             assert!(matches!(work_point.work.current_plan, MssqlCurrentRequestPlan::Unavailable { .. }), "{defect}");
         }
-        let (_, _, result) = description.observation.current_request_work_result().unwrap();
+        let (_, result) = description.observation.current_request_work_result().unwrap();
         assert_eq!(result.binding, FocusedRequestBinding::Matched);
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);

@@ -16,9 +16,8 @@ use culprit_workspace::collected_resources;
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 
 fn raw(source: &CollectionDescription, records: &[TelemetryRecord]) -> CurrentRequestWorkSnapshot {
-    let (profile, snapshot, result) = source.observation.current_request_work_result().unwrap();
+    let (snapshot, result) = source.observation.current_request_work_result().unwrap();
     CurrentRequestWorkSnapshot {
-        profile,
         source: source.source.clone(),
         context: result.read_context(source, snapshot),
         coverage: snapshot.sources[0].clone(),
@@ -141,7 +140,7 @@ async fn absent_warehouse_rows_keep_original_positive_membership_without_promoti
 async fn missing_and_changed_requests_or_denied_source_remain_native_unknowns_after_complete_archive_read() {
     for (source, records) in current_request_work_evidence_cases().into_iter().filter(|(_, records)| records.is_empty())
     {
-        let (_, snapshot, result) = source.observation.current_request_work_result().unwrap();
+        let (snapshot, result) = source.observation.current_request_work_result().unwrap();
         let fixture = Fixture::new(source.clone(), records).await;
         let capture = fixture.read_families(FAMILY).await;
         let analysis = collected_resources::current_request_work(&capture).unwrap();

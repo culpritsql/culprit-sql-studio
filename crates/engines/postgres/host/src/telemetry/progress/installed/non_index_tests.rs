@@ -292,7 +292,6 @@ async fn live_copy_retains_native_current_work_without_a_fake_phase_or_completio
     let super::CapturedProgress::CurrentWork(snapshot) = &captured.progress else {
         panic!("COPY belongs to current work, not maintenance")
     };
-    assert_eq!(snapshot.profile, CurrentRequestWorkProfile::PostgresCopy);
     assert_eq!(snapshot.result.membership, FocusedRequestMembership::Observed);
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
         culprit_core::facts::PostgresFact::CurrentRequestWork(point),

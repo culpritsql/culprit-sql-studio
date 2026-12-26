@@ -1,5 +1,5 @@
 use super::{CurrentRequestWorkSnapshot, explain, t};
-use crate::telemetry::{CurrentRequestWorkProfile, FocusedRequestResult};
+use crate::telemetry::FocusedRequestResult;
 use culprit_model::Counter;
 use culprit_model::format;
 use culprit_model::{
@@ -90,7 +90,6 @@ fn snapshot() -> CurrentRequestWorkSnapshot {
         }),
     };
     CurrentRequestWorkSnapshot {
-        profile: CurrentRequestWorkProfile::MysqlStatementEvent,
         source: "mysql-current-request-work".into(),
         context: NativeReadContext {
             target: DatabaseIdentity::server(

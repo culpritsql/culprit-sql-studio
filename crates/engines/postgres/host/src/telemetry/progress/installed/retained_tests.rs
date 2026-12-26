@@ -91,7 +91,7 @@ async fn the_maintenance_route_preserves_its_distinct_native_command_source_and_
         partition: original.context.partition.clone(),
         source: "postgres-maintenance-progress".into(),
         continuity: culprit_model::SourceContinuity::Unverified,
-        observation: SourceObservation::maintenance_progress(
+        observation: SourceObservation::focused_request(
             StateSnapshotDescription {
                 dataset: SnapshotDataset::MaintenanceProgress,
                 observed_from: original.context.observed_from.clone(),

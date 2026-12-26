@@ -8,7 +8,7 @@ use crate::{
 };
 use culprit_model::{DatabaseIdentity, EngineId, Result, SourceContinuity};
 
-type Observation = SourceObservation<String, (), (), FocusedRequestResult<()>, (), (), NoScope>;
+type Observation = SourceObservation<String, (), FocusedRequestResult<()>, (), (), NoScope>;
 
 /// The page declares no scope, so none of these questions is asked.
 struct NoScope;

@@ -1,10 +1,9 @@
 use super::{
-    ActivityKey, ActivityScopeBasis, CaptureIdentity, CollectionDescription, CurrentRequestWorkProfile,
-    CurrentRequestWorkSnapshot, DefinitionPayload, ExportedRecord, FocusedRequestMembership, NativeActivityIdentity,
-    NativeIdentity, SourceObservation, SourcePartition, TelemetryRecord, focus, snapshot, source,
+    ActivityKey, ActivityScopeBasis, CaptureIdentity, CollectionDescription, CurrentRequestWorkSnapshot,
+    DefinitionPayload, ExportedRecord, FocusedRequestMembership, NativeActivityIdentity, NativeIdentity,
+    SnapshotDataset, SourceObservation, SourcePartition, TelemetryRecord, focus, snapshot, source,
 };
 use crate::telemetry::RequestFocusPolicy;
-use crate::telemetry::{FocusedSnapshotHeader, SnapshotCaptureHeader};
 use culprit_model::Counter;
 use culprit_model::plan::PayloadUnavailable;
 use culprit_postgres_knowledge::request_work::{
@@ -36,7 +35,6 @@ fn edit_pg_row(input: &mut CurrentRequestWorkSnapshot, f: impl FnOnce(&mut Postg
 
 pub(in crate::telemetry) fn copy_snapshot() -> CurrentRequestWorkSnapshot {
     let mut input = snapshot();
-    input.profile = CurrentRequestWorkProfile::PostgresCopy;
     input.source = "pg_stat_progress_copy".into();
     input.coverage.source = input.source.clone();
     input.context.target = culprit_model::identity::DatabaseIdentity::server(
@@ -180,37 +178,25 @@ fn copy_unknowns_remain_unknown_and_malformed_native_numbers_are_not_repaired() 
 }
 
 #[test]
-fn the_authenticated_profile_remains_required_even_when_the_native_body_is_missing() {
+fn an_answer_about_running_work_is_never_read_as_one_about_maintenance_even_without_its_row() {
     let mut input = copy_snapshot();
     let mut wrong = source(&input);
-    let SourceObservation::Snapshot {
-        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile, .. })),
-        ..
-    } = &mut wrong.observation
-    else {
-        panic!()
-    };
-    *profile = Some(CurrentRequestWorkProfile::MysqlStatementEvent);
-    assert!(!wrong.partition_is_consistent());
-    assert!(!input.observations[0].fits_current_request_work_source(&wrong));
+    let SourceObservation::Snapshot { snapshot, .. } = &mut wrong.observation else { panic!() };
+    snapshot.dataset = SnapshotDataset::MaintenanceProgress;
+    assert!(!input.observations[0].fits_request_read(&wrong));
+    let (snapshot, result) = wrong.observation.maintenance_progress_result().unwrap();
+    assert!(!result.is_valid_source(&wrong, snapshot));
+
     input.observations.clear();
     assert!(input.is_valid_read(false));
-    input.profile = CurrentRequestWorkProfile::MysqlStatementEvent;
-    assert!(!input.is_valid_read(false));
-    let value = serde_json::to_value(copy_snapshot()).unwrap();
-    for replacement in [None, Some("unknown-profile")] {
-        let mut damaged = value.clone();
-        match replacement {
-            None => {
-                damaged.as_object_mut().unwrap().remove("profile");
-            }
-            Some(value) => damaged["profile"] = serde_json::json!(value),
-        }
-        assert!(serde_json::from_value::<CurrentRequestWorkSnapshot>(damaged).is_err());
-    }
+    let mut foreign = input.clone();
+    foreign.source = "mysql-current-request-work".into();
+    foreign.coverage.source.clone_from(&foreign.source);
+    assert!(!foreign.is_valid_read(false));
+
     let mut header = serde_json::to_value(source(&copy_snapshot())).unwrap();
     let fields = header["observation"]["data"]["header"]["data"].as_object_mut().unwrap();
-    assert!(fields.remove("profile").is_some());
+    assert!(fields.remove("result").is_some());
     assert!(serde_json::from_value::<CollectionDescription>(header).is_err());
 }
 

@@ -230,7 +230,7 @@ pub async fn postgres_copy_uses_the_same_operational_projection_recovery_and_gap
             assert!(!missing.is_read_complete());
             assert!(missing.records().is_empty());
             assert_eq!(missing.gaps()[0].reason, EvidenceGapReason::MissingRows);
-            let (_, snapshot, result) = missing.source().observation.current_request_work_result().unwrap();
+            let (snapshot, result) = missing.source().observation.current_request_work_result().unwrap();
             assert_eq!(snapshot.records, 1);
             assert_eq!(result.membership, FocusedRequestMembership::Observed);
             assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), before_missing);
@@ -277,10 +277,14 @@ pub async fn copy_native_kind_and_exact_counters_cannot_be_replaced_before_authe
     }
 }
 
-pub async fn public_copy_profile_is_explicit_authenticated_semantics_even_without_a_retained_native_body<
+pub async fn what_a_published_read_asked_is_authenticated_even_without_a_retained_native_body<
     H: StoreEvidenceHarness,
 >() {
-    for replacement in [None, Some("unknown-profile"), Some("mysql-statement-event")] {
+    for (pointer, replacement) in [
+        ("/observation/data/snapshot/dataset", "maintenance-progress"),
+        ("/observation/data/snapshot/dataset", "unknown-dataset"),
+        ("/observation/data/membership", "not-observed"),
+    ] {
         let (source, records) =
             crate::capture_fixtures::current_request_work::postgres_copy::postgres_copy_evidence_cases().remove(0);
         let mut fixture = Fixture::new::<H>(source, records).await;
@@ -292,20 +296,16 @@ pub async fn public_copy_profile_is_explicit_authenticated_semantics_even_withou
             .position(|column| column.name == "SourceDescription")
             .unwrap();
         let mut public: Value = serde_json::from_str(fixture.publication[column].as_str().unwrap()).unwrap();
-        assert_eq!(public.pointer("/observation/data/profile"), Some(&json!("postgres-copy")));
-        match replacement {
-            None => {
-                public["observation"]["data"].as_object_mut().unwrap().remove("profile");
-            }
-            Some(value) => public["observation"]["data"]["profile"] = json!(value),
-        }
+        let recorded = public.pointer_mut(pointer).unwrap();
+        assert_ne!(recorded.as_str().unwrap(), replacement);
+        *recorded = json!(replacement);
         fixture.publication[column] = json!(serde_json::to_string(&public).unwrap());
         let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);
         fixture.replies(vec![fixture.rows.clone()]);
         assert_eq!(
             read(&fixture, false).await.unwrap_err().detail,
             Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
-            "{replacement:?}"
+            "{pointer} {replacement}"
         );
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
     }

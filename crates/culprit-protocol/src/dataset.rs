@@ -198,6 +198,11 @@ impl<D: NativeDatasetRules> DatasetFields<D> {
             Self::Native(native) => native.streams(),
         }
     }
+    /// The two questions about one running request, each with the request in the header of its capture.
+    pub fn follows_a_request(self) -> bool {
+        matches!(self, Self::CurrentRequestWork | Self::MaintenanceProgress)
+    }
+
     pub fn permits_plain_capture(self) -> bool {
         match self {
             Self::Jobs | Self::MaintenanceProgress | Self::CurrentRequestWork => false,

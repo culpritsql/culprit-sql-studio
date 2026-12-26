@@ -6,7 +6,6 @@ use super::{
 };
 use crate::capture_fixtures::Recovery;
 #[cfg(test)]
-use culprit_core::telemetry::FocusedSnapshotHeader;
 #[cfg(test)]
 use culprit_core::telemetry::SnapshotCaptureHeader;
 use culprit_model::Counter;
@@ -152,7 +151,7 @@ fn evidence(
         partition: original.partition.clone(),
         source: native_source.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::maintenance_progress(
+        observation: SourceObservation::focused_request(
             StateSnapshotDescription {
                 dataset: SnapshotDataset::MaintenanceProgress,
                 observed_from: POINT_AT.into(),
@@ -250,8 +249,8 @@ fn original_focus(source: &CollectionDescription, name: &str, command: Maintenan
 #[cfg(test)]
 mod tests {
     use super::{
-        CollectionTarget, ExportedRecord, FocusedSnapshotHeader, SnapshotCaptureHeader, SourceObservation,
-        TelemetryRecord, evidence_cases, fixture,
+        CollectionTarget, ExportedRecord, SnapshotCaptureHeader, SourceObservation, TelemetryRecord, evidence_cases,
+        fixture,
     };
     use culprit_model::identity::NativeIdentity;
     use culprit_postgres_knowledge::family::maintenance_command::MaintenanceCommand;
@@ -277,8 +276,7 @@ mod tests {
                 }
                 "role" => {
                     let SourceObservation::Snapshot {
-                        header:
-                            Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: None, result })),
+                        header: Some(SnapshotCaptureHeader::FocusedRequest { result }),
                         scope: None,
                         ..
                     } = &mut source.observation
@@ -294,7 +292,7 @@ mod tests {
                 "header" => {
                     let SourceObservation::Snapshot {
                         snapshot,
-                        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: None, .. })),
+                        header: Some(SnapshotCaptureHeader::FocusedRequest { .. }),
                         scope: None,
                     } = &mut source.observation
                     else {

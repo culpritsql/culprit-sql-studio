@@ -3,8 +3,8 @@
 use super::{MssqlPrerequisite, TelemetryRecord};
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
-    ActivityRequestFocus, CollectionDescription, CurrentRequestWorkProfile, DiagnosticEpisode, DiagnosticOriginalRow,
-    ExportedRecord, SourceReadFocus, SourceReadPrerequisite,
+    ActivityRequestFocus, CollectionDescription, DiagnosticEpisode, DiagnosticOriginalRow, ExportedRecord,
+    SourceReadFocus, SourceReadPrerequisite,
 };
 use culprit_model::Result;
 use culprit_mssql::source_read::current_work::CurrentWorkSelection;
@@ -16,16 +16,12 @@ fn selected_work<'a>(
     source: &'a CollectionDescription,
     record: &'a TelemetryRecord,
 ) -> Result<Option<(&'a ActivityRequestFocus, CurrentWorkSelection<'a>)>> {
-    let Some((CurrentRequestWorkProfile::MssqlRequest, snapshot, result)) =
-        source.observation.current_request_work_result()
-    else {
-        return Ok(None);
-    };
+    let Some((snapshot, result)) = source.observation.current_request_work_result() else { return Ok(None) };
     let TelemetryRecord::Operational(row) = record else { return Ok(None) };
     let Some(crate::facts::EngineFact::Mssql(fact)) = row.body.engine_fact() else { return Ok(None) };
     let Some(point) = fact.current_request_work() else { return Ok(None) };
     let Some(request) = result.focus.as_deref() else { return Ok(None) };
-    if !row.fits_current_request_work_source(source) {
+    if !row.fits_request_read(source) {
         return Ok(None);
     }
     let selection = CurrentWorkSelection::from_snapshot(

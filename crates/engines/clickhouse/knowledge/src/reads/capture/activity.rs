@@ -42,7 +42,7 @@ impl<S: Session> CaptureReader<S> {
         budget: &CollectionBudget,
     ) -> Result<ActivityFrame> {
         if let Some(original) = focus
-            && (original.target.engine() != CURRENT_REQUEST_WORK.owner()
+            && (original.target.engine() != crate::ID
                 || !original.statement_identity.as_ref().is_some_and(|statement| {
                     CURRENT_REQUEST_WORK.matches_identity(&original.actor, original.scope, statement)
                 }))

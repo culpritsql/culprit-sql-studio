@@ -11,7 +11,7 @@ use culprit_protocol::{
 
 fn original_activity() -> Frame {
     let (detail, _) = mssql_current_work_evidence(MssqlWorkCase::Observed);
-    let (_, _, result) = detail.observation.current_request_work_result().unwrap();
+    let (_, result) = detail.observation.current_request_work_result().unwrap();
     let focus = result.focus.as_ref().unwrap();
     let source = CollectionDescription {
         target: focus.target.clone(),
@@ -40,10 +40,8 @@ fn original_activity() -> Frame {
 }
 fn current_frame(focus: &ActivityRequestFocus, case: MssqlWorkCase) -> Frame {
     let (mut source, records) = mssql_current_work_evidence(case);
-    let SourceObservation::Snapshot {
-        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
-        ..
-    } = &mut source.observation
+    let SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::FocusedRequest { result }), .. } =
+        &mut source.observation
     else {
         panic!()
     };

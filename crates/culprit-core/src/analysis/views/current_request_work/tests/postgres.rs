@@ -1,7 +1,7 @@
 use super::{
-    ActivityKey, ActivityScopeBasis, CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, DatabaseIdentity,
-    DefinitionPayload, EngineFact, FocusedRequestMembership, NativeActivityIdentity, PayloadUnavailable,
-    SourcePartition, StateSourceCoverage, Unit, explain, metric, snapshot, t,
+    ActivityKey, ActivityScopeBasis, CurrentRequestWorkSnapshot, DatabaseIdentity, DefinitionPayload, EngineFact,
+    FocusedRequestMembership, NativeActivityIdentity, PayloadUnavailable, SourcePartition, StateSourceCoverage, Unit,
+    explain, metric, snapshot, t,
 };
 use crate::facts::PostgresFact;
 use culprit_model::Counter;
@@ -11,7 +11,6 @@ use culprit_postgres_knowledge::request_work::{PostgresCopyCommand, PostgresCopy
 
 fn copy() -> CurrentRequestWorkSnapshot {
     let mut input = snapshot();
-    input.profile = CurrentRequestWorkProfile::PostgresCopy;
     input.source = "pg_stat_progress_copy".into();
     input.coverage.source = input.source.clone();
     input.context.target =
@@ -145,6 +144,7 @@ fn copy_empty_and_missing_body_keep_their_declared_source_meaning_without_a_miss
     assert_eq!(empty.summary, t!("view.current_request_work.copy.summary.not_observed"));
     assert_ne!(empty.summary, t!("view.current_request_work.summary.not_observed"));
     assert!(empty.limitations.iter().any(|text| text.as_str() == t!("view.current_request_work.copy.limit.scope")));
-    input.profile = CurrentRequestWorkProfile::MysqlStatementEvent;
-    assert!(explain(&input, true).is_err(), "an incompatible profile cannot reinterpret an empty COPY read");
+    input.source = "mysql-current-request-work".into();
+    input.coverage.source.clone_from(&input.source);
+    assert!(explain(&input, true).is_err(), "another engine's source cannot reinterpret an empty COPY read");
 }

@@ -8,8 +8,8 @@ use super::{
 };
 use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::{
-    ActivityRequestFocus, CurrentRequestWorkProfile, DiagnosticFocus, FocusedRecipeKind, FocusedRequestResult,
-    RecipeSelector, analyze_diagnostic_current_request_work,
+    ActivityRequestFocus, DiagnosticFocus, FocusedRecipeKind, FocusedRequestResult, RecipeSelector,
+    analyze_diagnostic_current_request_work,
 };
 use crate::telemetry::{DiagnosticFocusPlan, DiagnosticFocusUpdate};
 use culprit_model::Counter;
@@ -150,8 +150,7 @@ fn result(
         },
         source: culprit_mysql_knowledge::reads::sources::CURRENT_REQUEST_WORK.name.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::current_request_work(
-            CurrentRequestWorkProfile::MysqlStatementEvent,
+        observation: SourceObservation::focused_request(
             StateSnapshotDescription {
                 dataset: SnapshotDataset::CurrentRequestWork,
                 observed_from: point.observed_at.clone(),

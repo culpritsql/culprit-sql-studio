@@ -3,8 +3,8 @@
 
 use crate::{
     ActivityCaptureHeader, ActivitySnapshotDescription, CollectedFile, DatasetFields, DiagnosticCaptureDescription,
-    DiagnosticScopeKey, EventHistoryDescription, FileFeedRange, FocusedSnapshotHeader, NativeDatasetRules,
-    NativeReadContext, PagedCaptureHeader, PagedSnapshotDescription, QueryHistoryDescription, SampleHistoryDescription,
+    DiagnosticScopeKey, EventHistoryDescription, FileFeedRange, NativeDatasetRules, NativeReadContext,
+    PagedCaptureHeader, PagedSnapshotDescription, QueryHistoryDescription, SampleHistoryDescription,
     SampleHistoryHeader, SnapshotCaptureHeader, SourceReadHeader, StateSnapshotDescription, TelemetryCollection,
     TelemetryRange, TelemetryStream, connection_control::CollectorConnectionDescription,
     derived_diagnosis::DerivedDiagnosisDescription, subject::same_time,
@@ -40,14 +40,14 @@ pub const DIAGNOSTICS_SOURCE: &str = "culprit-diagnostics";
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 #[serde(bound(
-    deserialize = "Dataset: Deserialize<'de>, Settings: Deserialize<'de>, Profile: Deserialize<'de>, Request: Deserialize<'de>, Blocking: Deserialize<'de>, Scope: Deserialize<'de>, Fact: Deserialize<'de>"
+    deserialize = "Dataset: Deserialize<'de>, Settings: Deserialize<'de>, Request: Deserialize<'de>, Blocking: Deserialize<'de>, Scope: Deserialize<'de>, Fact: Deserialize<'de>"
 ))]
-pub enum SourceObservation<Dataset, Settings, Profile, Request, Blocking, Scope, Fact> {
+pub enum SourceObservation<Dataset, Settings, Request, Blocking, Scope, Fact> {
     Snapshot {
         snapshot: StateSnapshotDescription<Dataset>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        header: Option<SnapshotCaptureHeader<Settings, Profile, Request>>,
+        header: Option<SnapshotCaptureHeader<Settings, Request>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         scope: Option<Fact>,
@@ -103,8 +103,8 @@ pub enum SourceObservationEnvelope<'a, Dataset, Scope> {
     QueryHistory(&'a QueryHistoryDescription),
 }
 
-impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
-    SourceObservation<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
+impl<Dataset, Settings, Request, Blocking, Scope, Fact>
+    SourceObservation<Dataset, Settings, Request, Blocking, Scope, Fact>
 {
     pub fn file_feed_range(&self) -> Option<&FileFeedRange> {
         match self {
@@ -171,28 +171,14 @@ impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
         }
     }
 
-    pub fn maintenance_progress_result(&self) -> Option<(&StateSnapshotDescription<Dataset>, &Request)> {
+    /// What a read of one request recorded, whichever question it answers.
+    pub fn request_result(&self) -> Option<(&StateSnapshotDescription<Dataset>, &Request)> {
         match self {
             Self::Snapshot {
                 snapshot,
-                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: None, result })),
+                header: Some(SnapshotCaptureHeader::FocusedRequest { result }),
                 scope: None,
             } => Some((snapshot, result)),
-            _ => None,
-        }
-    }
-
-    pub fn current_request_work_result(&self) -> Option<(Profile, &StateSnapshotDescription<Dataset>, &Request)>
-    where
-        Profile: Copy,
-    {
-        match self {
-            Self::Snapshot {
-                snapshot,
-                header:
-                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: Some(profile), result })),
-                scope: None,
-            } => Some((*profile, snapshot, result)),
             _ => None,
         }
     }

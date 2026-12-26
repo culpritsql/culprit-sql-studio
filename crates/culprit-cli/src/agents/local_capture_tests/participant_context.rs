@@ -241,7 +241,7 @@ async fn task_participant_context_requires_both_original_checks_and_preserves_ex
 #[tokio::test]
 async fn focused_work_keeps_original_client_context_separate_from_the_native_point_and_withholds_unverified_links() {
     for (source, rows) in current_request_work_evidence_cases() {
-        let (_, _, result) = source.observation.current_request_work_result().unwrap();
+        let (_, result) = source.observation.current_request_work_result().unwrap();
         let focus = result.focus.as_ref().unwrap();
         let original_at = focus.original_observed_at.clone();
         let original_actor = focus.original.key.clone();

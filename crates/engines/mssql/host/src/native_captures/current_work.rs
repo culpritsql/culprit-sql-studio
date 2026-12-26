@@ -161,18 +161,17 @@ fn request_focus(captured: &Captured, session: &NativeActivityIdentity) -> Resul
         statement_identity: row.statement_identity.clone(),
         original: (**row).clone(),
     };
-    if !CurrentRequestWorkProfile::MssqlRequest.accepts_focus(&focus) {
+    if !focus.is_current_request_work_focus() {
         return Err(culprit_model::error::Error::invalid("native focus is not a supported request identity"));
     }
     Ok(focus)
 }
 fn require_native_positive(captured: &Captured, focus: &ActivityRequestFocus) -> Result<()> {
     let source = captured.source()?;
-    let Some((profile, snapshot, result)) = source.observation.current_request_work_result() else {
+    let Some((snapshot, result)) = source.observation.current_request_work_result() else {
         return Err(culprit_model::error::Error::invalid("current-work header absent"));
     };
-    if profile != CurrentRequestWorkProfile::MssqlRequest
-        || snapshot.records != 1
+    if snapshot.records != 1
         || captured.records.len() != 1
         || result.focus.as_deref() != Some(focus)
         || result.binding != FocusedRequestBinding::Matched
@@ -208,7 +207,7 @@ fn require_native_positive(captured: &Captured, focus: &ActivityRequestFocus) ->
 }
 fn require_no_predecessor_work(captured: &Captured, focus: &ActivityRequestFocus) -> Result<()> {
     let source = captured.source()?;
-    let Some((_, snapshot, result)) = source.observation.current_request_work_result() else {
+    let Some((snapshot, result)) = source.observation.current_request_work_result() else {
         return Err(culprit_model::error::Error::invalid("current-work header absent"));
     };
     if result.focus.as_deref() != Some(focus)
@@ -226,7 +225,7 @@ fn require_no_predecessor_work(captured: &Captured, focus: &ActivityRequestFocus
 }
 fn report(captured: &Captured) -> Result<CurrentRequestWorkReport> {
     let source = captured.source()?;
-    let Some((profile, snapshot, result)) = source.observation.current_request_work_result() else {
+    let Some((snapshot, result)) = source.observation.current_request_work_result() else {
         return Err(culprit_model::error::Error::invalid("current-work header absent"));
     };
     let observations = captured

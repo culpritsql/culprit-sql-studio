@@ -1,6 +1,6 @@
 //! The closed roster selects the engine's declared current-work, recovery and wait policies.
 use super::ActivityRequestFocus;
-use crate::telemetry::CurrentRequestWorkProfile;
+use crate::facts::RequestWorkRules;
 use culprit_model::waits::WaitMechanism;
 use culprit_mssql::request_work::participant::MssqlRequestFocus;
 use culprit_protocol::SourcePartition;
@@ -14,7 +14,7 @@ pub trait RequestFocusPolicy {
 
 impl RequestFocusPolicy for ActivityRequestFocus {
     fn is_current_request_work_focus(&self) -> bool {
-        CurrentRequestWorkProfile::ALL.into_iter().any(|profile| profile.accepts_focus(self))
+        RequestWorkRules::of(&self.target.engine()).is_some_and(|rules| rules.accepts_focus(self))
     }
 
     fn is_readable_secondary_recovery_focus(&self) -> bool {

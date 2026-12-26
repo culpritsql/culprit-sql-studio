@@ -9,8 +9,8 @@ use crate::{
 };
 use culprit_model::{MeasurementScope, SharedResourceKind};
 
-impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
-    SourceObservation<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
+impl<Dataset, Settings, Request, Blocking, Scope, Fact>
+    SourceObservation<Dataset, Settings, Request, Blocking, Scope, Fact>
 {
     /// Only an unfiltered instance census can establish server-wide session membership.
     pub fn has_qualified_instance_activity(&self, target: &CollectionTarget, partition: &SourcePartition) -> bool {
@@ -31,7 +31,7 @@ impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
             Self::Snapshot { header: Some(header), scope, .. } => match header {
                 SnapshotCaptureHeader::SourceRead(_) => scope.is_none(),
                 SnapshotCaptureHeader::Acquisition { .. }
-                | SnapshotCaptureHeader::FocusedRequest(_)
+                | SnapshotCaptureHeader::FocusedRequest { .. }
                 | SnapshotCaptureHeader::LocalResource { .. }
                 | SnapshotCaptureHeader::FileFeed(_) => scope.is_some(),
             },
@@ -56,8 +56,8 @@ impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
     }
 }
 
-impl<D: NativeDatasetRules, Settings, Profile, Request, Blocking, Scope, Fact>
-    SourceObservation<DatasetFields<D>, Settings, Profile, Request, Blocking, Scope, Fact>
+impl<D: NativeDatasetRules, Settings, Request, Blocking, Scope, Fact>
+    SourceObservation<DatasetFields<D>, Settings, Request, Blocking, Scope, Fact>
 where
     Fact: ReadScope,
     Fact::Question: ReadQuestion<Dataset = DatasetFields<D>>,
@@ -98,8 +98,8 @@ where
     }
 }
 
-impl<Dataset, Settings, Profile, Request, Blocking, Source: DiagnosticSource, Fact>
-    SourceObservation<Dataset, Settings, Profile, Request, Blocking, DiagnosticScope<Source>, Fact>
+impl<Dataset, Settings, Request, Blocking, Source: DiagnosticSource, Fact>
+    SourceObservation<Dataset, Settings, Request, Blocking, DiagnosticScope<Source>, Fact>
 {
     /// Apply the common namespace rules after the target, partition shape and native
     /// bindings have been checked. An unidentified member cannot establish continuity.

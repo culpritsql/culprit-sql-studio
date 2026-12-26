@@ -892,9 +892,7 @@ async fn source_focus_result(origin: StatementOrigin, defect: Option<&str>) -> R
     let mut record = records.remove(0);
     if defect == Some("partial") {
         let SourceObservation::Snapshot {
-            snapshot,
-            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { .. })),
-            ..
+            snapshot, header: Some(SnapshotCaptureHeader::FocusedRequest { .. }), ..
         } = &mut description.observation
         else {
             panic!()

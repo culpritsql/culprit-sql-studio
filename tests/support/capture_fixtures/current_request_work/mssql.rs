@@ -1,8 +1,7 @@
 //! Same canonical current-request family, native SQL Server counters and independent cache context.
 use super::{
-    CollectionDescription, CollectionRequest, CollectionSelection, CurrentRequestWorkProfile, ExportedRecord, FROM,
-    FocusedRequestResult, PARENT_AT, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
-    UNTIL,
+    CollectionDescription, CollectionRequest, CollectionSelection, ExportedRecord, FROM, FocusedRequestResult,
+    PARENT_AT, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, UNTIL,
 };
 use crate::capture_fixtures::investigations::compiler_admission::compiler_admission_investigation_fixture;
 use culprit_model::CaptureIdentity;
@@ -159,8 +158,7 @@ pub fn mssql_current_work_evidence(case: MssqlWorkCase) -> (CollectionDescriptio
         partition: focus.partition.clone(),
         source: culprit_mssql::read_sources::activity::MSSQL_CURRENT_REQUEST_WORK.id.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::current_request_work(
-            CurrentRequestWorkProfile::MssqlRequest,
+        observation: SourceObservation::focused_request(
             StateSnapshotDescription {
                 dataset: SnapshotDataset::CurrentRequestWork,
                 observed_from: FROM.into(),

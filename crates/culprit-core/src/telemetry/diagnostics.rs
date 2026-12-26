@@ -4,8 +4,8 @@ export_bindings!(DiagnosticSignal, EngineSignal, EngineDiagnosis, DiagnosticEpis
 
 use super::{
     ActivityCaptureHeader, ActivityObservation, ActivityRequestFocus, CollectionDescription, Deserialize,
-    DiagnosticFocus, DiagnosticInvestigationIntent, Error, ExportedRecord, FocusedSnapshotHeader, Result, Serialize,
-    SnapshotCaptureHeader, SourceObservation, SourceReadStages, TS, TelemetryRecord,
+    DiagnosticFocus, DiagnosticInvestigationIntent, Error, ExportedRecord, Result, Serialize, SnapshotCaptureHeader,
+    SourceObservation, SourceReadStages, TS, TelemetryRecord,
 };
 use crate::facts::EngineFact;
 use culprit_check_kit::{
@@ -489,15 +489,14 @@ impl DiagnosticEpisode {
                 DiagnosticReport::CurrentRequestWork { .. },
                 SourceObservation::Snapshot {
                     snapshot,
-                    header:
-                        Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: Some(_), result })),
+                    header: Some(SnapshotCaptureHeader::FocusedRequest { result }),
                     scope: None,
                 },
                 TelemetryRecord::Operational(row),
             ) if row.body.engine_fact().is_some_and(|fact| fact.is_current_request_work()) => {
                 (result.focus.as_deref().is_some_and(|focus| self.matches_current_request_work_focus(focus))
                     && result.binding == FocusedRequestBinding::Matched
-                    && row.fits_current_request_work_source(source)
+                    && row.fits_request_read(source)
                     && (self.analysis != DiagnosticAnalysisStatus::Analyzed
                         || snapshot
                             .coverage_state()

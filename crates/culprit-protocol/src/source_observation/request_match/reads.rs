@@ -21,14 +21,14 @@ fn invalid_read_shape() -> culprit_model::Error {
     locate_error!(invalid_page(), "telemetry.request.snapshot_read_shape")
 }
 
-impl<D, Settings, Profile, Request, Blocking, Scope, Fact>
-    SourceObservation<DatasetFields<D>, Settings, Profile, Request, Blocking, Scope, Fact>
+impl<D, Settings, Request, Blocking, Scope, Fact>
+    SourceObservation<DatasetFields<D>, Settings, Request, Blocking, Scope, Fact>
 where
     D: NativeDatasetRules + PartialEq + AcquisitionPolicy<Settings>,
     Fact: ReadScope + SnapshotProof<DatasetFields<D>> + SampleScope + ActivityScope<Blocking>,
     Fact::Question: ReadQuestion<Dataset = DatasetFields<D>>,
     Blocking: BlockingReceipt,
-    Request: RequestReceipt<DatasetFields<D>, Profile>,
+    Request: RequestReceipt<DatasetFields<D>>,
     Scope: DiagnosticScopeKey,
 {
     pub fn matches_source_read_request<Row, Target, Focus>(

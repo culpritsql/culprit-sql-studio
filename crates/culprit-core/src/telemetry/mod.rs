@@ -49,7 +49,7 @@ pub use collection_activity::ActivityRecords;
 pub use collection_references::ObservationReferences;
 mod counter_history;
 mod counters;
-mod current_request_work;
+pub(crate) mod current_request_work;
 mod definitions;
 pub mod diagnostic_custody;
 mod diagnostic_focus;
@@ -165,7 +165,7 @@ use culprit_protocol::QueryHistoryDescription;
 pub use culprit_protocol::diagnostic_revision::DiagnosticInvestigationOutcome;
 use culprit_protocol::query_definitions::{PlanDefinition, QueryDefinition};
 use culprit_protocol::wait_semantics::WaitCounterObservation;
-pub use current_request_work::{CurrentRequestWorkProfile, CurrentRequestWorkSnapshot};
+pub use current_request_work::CurrentRequestWorkSnapshot;
 pub(crate) fn plan_for_profile(raw: &str, profile: &culprit_model::Profile) -> culprit_model::plan::DefinitionPayload {
     culprit_plans::redact::plan_for_profile(raw, profile.plan, profile.grammar())
 }
@@ -216,8 +216,8 @@ pub use jobs::{
 pub use maintenance_progress::MaintenanceProgressSnapshot;
 pub use observation::{
     ActivityCaptureHeader, CollectionDescription, CollectionSelection, DiagnosticCaptureDescription,
-    FocusedSnapshotHeader, PagedCaptureHeader, SnapshotCaptureHeader, SnapshotInput, SnapshotSelectionFocus,
-    SourceObservation, SourceObservationEnvelope, TelemetryCollection,
+    PagedCaptureHeader, SnapshotCaptureHeader, SnapshotInput, SnapshotSelectionFocus, SourceObservation,
+    SourceObservationEnvelope, TelemetryCollection,
 };
 pub type OutboxEntry = culprit_protocol::OutboxEntry<CollectionRequest>;
 pub type OutboxStatus = culprit_protocol::OutboxStatus<CollectionRequest>;

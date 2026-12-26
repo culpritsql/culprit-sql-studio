@@ -214,7 +214,7 @@ fn participant_with_authority(
 
 /// Match the original through the existing native result, not a session-number lookup in a later frame.
 pub fn focused_original(source: &CollectionDescription) -> Option<Value> {
-    let focus = if let Some((_, _, result)) = source.observation.current_request_work_result() {
+    let focus = if let Some((_, result)) = source.observation.current_request_work_result() {
         if result.binding != FocusedRequestBinding::Matched {
             return None;
         }

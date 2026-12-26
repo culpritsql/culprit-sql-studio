@@ -1,7 +1,6 @@
 use super::{
-    ActivityKey, ActivityScopeBasis, CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, DatabaseIdentity,
-    FocusedRequestMembership, NativeActivityIdentity, SourcePartition, SourceState, StateSourceCoverage, explain,
-    snapshot, t,
+    ActivityKey, ActivityScopeBasis, CurrentRequestWorkSnapshot, DatabaseIdentity, FocusedRequestMembership,
+    NativeActivityIdentity, SourcePartition, SourceState, StateSourceCoverage, explain, snapshot, t,
 };
 use culprit_model::Counter;
 use culprit_model::format;
@@ -13,7 +12,6 @@ use culprit_mssql::request_work::original::{
 
 fn input() -> CurrentRequestWorkSnapshot {
     let mut value = snapshot();
-    value.profile = CurrentRequestWorkProfile::MssqlRequest;
     value.source = "mssql-current-request-work".into();
     value.context.target =
         DatabaseIdentity::server(culprit_portable_roster::engine_ids::MSSQL, "shop", "fixture.invalid", 1433, None)

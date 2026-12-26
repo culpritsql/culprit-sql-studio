@@ -194,7 +194,7 @@ async fn a_new_incident_first_capture_can_progress_after_the_earlier_population_
         let TelemetryRecord::Activity(row) = row else { panic!() };
         row.key.session.generation = "2020-01-01T11:59:00.0000000".into();
         row.key.request.as_mut().unwrap().generation = "2020-01-01T11:59:01.0000000".into();
-        assert!(CurrentRequestWorkProfile::MssqlRequest.matches_identity(
+        assert!(culprit_mssql::request_work::matches_identity(
             &row.key,
             row.scope,
             row.statement_identity.as_ref().unwrap()

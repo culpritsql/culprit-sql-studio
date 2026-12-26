@@ -1,12 +1,12 @@
 use super::super::{MssqlPrerequisite, TelemetryRecord};
 use crate::telemetry::MssqlAnswer;
 use crate::telemetry::{
-    ActivityRequestFocus, CollectionDescription, CurrentRequestWorkProfile, DIAGNOSTIC_CONTROLLER_VERSION,
-    DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocusPlan, DiagnosticOriginalRow, DiagnosticReport,
-    DiagnosticRevision, DiagnosticSignal, ExportedRecord, FocusedRequestResult, FocusedSnapshotHeader,
-    ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
-    SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
-    SourceReadStageState, StateSnapshotDescription, analyze_diagnostic_current_request_work,
+    ActivityRequestFocus, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint,
+    DiagnosticEpisode, DiagnosticFocusPlan, DiagnosticOriginalRow, DiagnosticReport, DiagnosticRevision,
+    DiagnosticSignal, ExportedRecord, FocusedRequestResult, ObjectDefinitionFact, ObjectDefinitionRecord,
+    SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadAnswer, SourceReadExecutionScope,
+    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, StateSnapshotDescription,
+    analyze_diagnostic_current_request_work,
 };
 use culprit_model::Counter;
 use culprit_model::{
@@ -174,8 +174,7 @@ fn fixture_with_updateability(database_writable: bool) -> Fixture {
         partition: basis_source.partition.clone(),
         source: culprit_mssql::read_sources::activity::MSSQL_CURRENT_REQUEST_WORK.id.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::current_request_work(
-            CurrentRequestWorkProfile::MssqlRequest,
+        observation: SourceObservation::focused_request(
             StateSnapshotDescription {
                 dataset: SnapshotDataset::CurrentRequestWork,
                 observed_from: "2020-01-01T12:00:01Z".into(),
@@ -371,10 +370,8 @@ fn later_current_work_parent(f: &mut Fixture) -> (CollectionDescription, Exporte
     let selected =
         DiagnosticEvidenceRef::from_export(&later_source, &digest(b"later-adverse-original-manifest"), &later, 0)
             .unwrap();
-    let SourceObservation::Snapshot {
-        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
-        ..
-    } = &mut f.work_source.observation
+    let SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::FocusedRequest { result }), .. } =
+        &mut f.work_source.observation
     else {
         panic!()
     };

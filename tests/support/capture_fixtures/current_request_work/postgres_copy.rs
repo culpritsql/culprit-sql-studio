@@ -1,8 +1,7 @@
 //! Synthetic selected PostgreSQL COPY points use the same receipt/export framework as MySQL work.
 use super::{
-    Case, CollectionDescription, CollectionRequest, CollectionSelection, CurrentRequestWorkProfile, ExportedRecord,
-    FROM, FocusedRequestResult, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, UNTIL,
-    focus_from_original,
+    Case, CollectionDescription, CollectionRequest, CollectionSelection, ExportedRecord, FROM, FocusedRequestResult,
+    SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, UNTIL, focus_from_original,
 };
 use culprit_model::CaptureIdentity;
 use culprit_model::Counter;
@@ -161,8 +160,7 @@ fn evidence(case: CopyCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
         partition,
         source: "pg_stat_progress_copy".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::current_request_work(
-            CurrentRequestWorkProfile::PostgresCopy,
+        observation: SourceObservation::focused_request(
             StateSnapshotDescription {
                 dataset: SnapshotDataset::CurrentRequestWork,
                 observed_from: FROM.into(),

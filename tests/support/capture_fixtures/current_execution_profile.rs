@@ -1,9 +1,8 @@
 //! Controlled native-shaped originals. Only the ordinary canonical writer/EOF reader produces proof handles.
 use super::{
     ActivityRequestFocus, ActivityWait, CollectionDescription, DiagnosticEpisode, DiagnosticReport, DiagnosticSignal,
-    ExportedRecord, FocusedSnapshotHeader, MssqlCurrentExecutionProfilePoint, SnapshotCaptureHeader, SnapshotDataset,
-    SourceObservation, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, StateSnapshotDescription,
-    TelemetryRecord,
+    ExportedRecord, MssqlCurrentExecutionProfilePoint, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
+    SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::capture_fixtures::current_request_work::mssql::{MssqlWorkCase, mssql_current_work_evidence};
 use culprit_core::telemetry::NativeDataset;
@@ -52,7 +51,7 @@ pub fn current_execution_profile_basis() -> (CollectionDescription, Vec<Telemetr
 }
 fn basis_with_exchange_wait(native: Option<&str>) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (source, _) = mssql_current_work_evidence(MssqlWorkCase::Observed);
-    let Some((_, _, result)) = source.observation.current_request_work_result() else { panic!() };
+    let Some((_, result)) = source.observation.current_request_work_result() else { panic!() };
     let request = result.focus.as_ref().unwrap();
     let mut original = request.original.clone();
     original.elapsed_ms = Some(Counter::new(420_000));
@@ -90,9 +89,7 @@ pub fn current_execution_profile_work(request: &ActivityRequestFocus) -> (Collec
     source.target = request.target.clone();
     source.partition = request.partition.clone();
     let SourceObservation::Snapshot {
-        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: Some(_), result })),
-        scope: None,
-        ..
+        header: Some(SnapshotCaptureHeader::FocusedRequest { result }), scope: None, ..
     } = &mut source.observation
     else {
         panic!()

@@ -205,7 +205,7 @@ fn request_focus(capture: &Captured, session: &NativeActivityIdentity) -> Result
     }
     let focus =
         ActivityRequestFocus::from_original(source, row, &capture.reference(*position)?)?.map_err(|_| invalid())?;
-    if !CurrentRequestWorkProfile::MssqlRequest.accepts_focus(&focus) {
+    if !focus.is_current_request_work_focus() {
         return Err(invalid());
     }
     Ok(focus)

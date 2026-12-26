@@ -21,7 +21,6 @@ CollectionStatus.ts
 CommitPipelineFact.ts
 Confidence.ts
 ConnectionOutcomeSnapshot.ts
-CurrentRequestWorkProfile.ts
 CurrentRequestWorkSnapshot.ts DashboardLive.ts DataIoAccounting.ts
 DeclaredSample.ts
 DefinitionCoverage.ts
