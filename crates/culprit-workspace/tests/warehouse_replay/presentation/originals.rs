@@ -82,6 +82,10 @@ pub(super) fn originals(analysis: Analysis) -> (Original, Option<Original>) {
             "task-space" => task_space_evidence_cases().remove(0),
             "group-replication" => group_replication_evidence(GroupReplicationCase::Queued),
             "galera" => galera_evidence(GaleraCase::Queued),
+            "node-resources" => {
+                let node = cases::yugabyte_nodes::Node(cases::yugabyte_nodes::NODE, 1 << 30, 0.875);
+                cases::yugabyte_nodes::node_reading(["2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z"], Ok(&[node]))
+            }
             "session-memory" => session_memory_original(),
             "runtime-distributions" => {
                 crate::common::runtime_distributions::runtime_distribution_evidence_cases().remove(0)
