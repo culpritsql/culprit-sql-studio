@@ -279,7 +279,7 @@ mod tests {
         let denied = StateSourceCoverage::unavailable("pg_stat_user_tables".into(), denied, None);
         let whole = StateSourceCoverage::collected("pg_stat_user_tables".into(), 7);
         for (source, read_complete, state, word) in [
-            (cut, true, SourceState::Partial, "first 10000 of the 23456 rows of pg_stat_user_tables"),
+            (cut, true, SourceState::Partial, "first 10,000 of the 23,456 rows of pg_stat_user_tables"),
             (denied, true, SourceState::Unavailable, "SEE STATE"),
             (whole, false, SourceState::Partial, "incomplete"),
         ] {
