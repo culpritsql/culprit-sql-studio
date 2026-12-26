@@ -120,7 +120,7 @@ fn settings<'s>(scan: &Scan<'s>) -> Vec<Case<'s>> {
     // Read where the server's options can be read (not Azure SQL Database). The threshold decides which plans go
     // parallel, so where nothing can (MAXDOP 1, one processor) it changes nothing.
     let ctfp = value(base, &["cost threshold for parallelism"]).and_then(|v| v.parse::<f64>().ok());
-    if ctfp.is_some_and(|v| v <= 5.0) && !serial_only(base) {
+    if ctfp.is_some_and(|v| v <= 5.0) && runs_in_parallel(base) == Some(true) {
         out.push(Case::CostThreshold);
     }
     out
@@ -142,10 +142,8 @@ fn health(base: &SnapshotBase) -> Vec<Case<'_>> {
     let cpus = fields.pressure.as_ref().and_then(|p| p.cpus);
     let nodes = fields.pressure.as_ref().and_then(|p| p.numa_nodes).unwrap_or(1.0).max(1.0);
     let per_node = cpus.map(|c| (c / nodes).floor());
-    // Database-scoped configuration came with SQL Server 2016 (Azure SQL has it whatever version it reports); before
-    // that the cap is the server's. Where the database can have a cap, one that wasn't read may be there.
-    let scoped = fields.server.platform().is_some_and(|p| p.is_azure_sql())
-        || version_at_least(&fields.server.version, [13, 0, 0]);
+    // Without a cap for each database, it's the server's. Where the database can have one that wasn't read, it may be there.
+    let scoped = has_scoped_configuration(&fields.server);
     if server_maxdop == Some(0.0)
         && db_maxdop.map_or(!scoped, |v| v == 0.0)
         && let Some(cpus) = cpus.filter(|c| *c > 8.0)
@@ -312,13 +310,24 @@ fn words(case: &Case<'_>, wording: &Wording<'_>, workload: Option<&Workload>, pr
     }
 }
 
-/// Whether nothing in this database can run in parallel: its own MAXDOP is 1, or it defers (0) to a server MAXDOP of
-/// 1, or the server has a single processor.
-fn serial_only(base: &SnapshotBase) -> bool {
-    let db_maxdop = number(base, "MAXDOP");
-    let server_maxdop = number(base, "max degree of parallelism");
-    let cpus = base.fields().pressure.as_ref().and_then(|p| p.cpus);
-    db_maxdop == Some(1.0) || (db_maxdop.is_none_or(|d| d == 0.0) && server_maxdop == Some(1.0)) || cpus == Some(1.0)
+/// Database-scoped configuration came with SQL Server 2016. Azure SQL has it whatever version it reports.
+fn has_scoped_configuration(server: &ServerInfo) -> bool {
+    server.platform().is_some_and(|platform| platform.is_azure_sql()) || version_at_least(&server.version, [13, 0, 0])
+}
+
+/// Whether anything in this database can run in parallel. Nothing can on a single processor, under the database's own
+/// MAXDOP of 1, or where that defers (0) to a server MAXDOP of 1. None if the database can have a MAXDOP that wasn't read.
+fn runs_in_parallel(base: &SnapshotBase) -> Option<bool> {
+    let fields = base.fields();
+    if fields.pressure.as_ref().and_then(|pressure| pressure.cpus) == Some(1.0) {
+        return Some(false);
+    }
+    let maxdop = match number(base, "MAXDOP") {
+        None if has_scoped_configuration(&fields.server) => return None,
+        None | Some(0.0) => number(base, "max degree of parallelism"),
+        own => own,
+    };
+    Some(maxdop != Some(1.0))
 }
 
 /// A partial observation can prove a wait. Only qualified measurements on all eligible
@@ -726,16 +735,44 @@ mod tests {
         };
         let all = found(None);
         assert_eq!(all.len(), 7, "{all:?}");
-        for (group, own, assumed) in [
-            (Database, subjects::OF_THE_DATABASE, None),
-            // Without the database's own limit, the threshold is judged as if there was none.
-            (Scoped, subjects::OF_THE_SCOPED_CONFIGURATION, Some(subjects::COST_THRESHOLD)),
-            (Server, subjects::OF_THE_SERVER, None),
+        for (group, own) in [
+            (Database, subjects::OF_THE_DATABASE),
+            (Scoped, subjects::OF_THE_SCOPED_CONFIGURATION),
+            (Server, subjects::OF_THE_SERVER),
         ] {
             let own: BTreeSet<_> = own.iter().map(|subject| (*subject).to_owned()).collect();
-            let gone: BTreeSet<_> = &all - &found(Some(group));
-            assert_eq!(&own - &gone, assumed.into_iter().map(str::to_owned).collect(), "{group:?}");
-            assert!(gone.is_subset(&own), "{group:?}: {gone:?}");
+            assert_eq!(&all - &found(Some(group)), own, "{group:?}");
+        }
+    }
+
+    /// A database that allows one processor has no parallel plans, whatever the threshold is.
+    #[test]
+    fn the_cost_threshold_waits_for_a_maxdop_of_the_database_that_nobody_read() {
+        let judged = |version: &str, cpus, own: Option<&str>, server: &str| {
+            let fixture = crate::tests::healthy()
+                .setting("cost threshold for parallelism", "5")
+                .setting("max degree of parallelism", server)
+                .pressure(|pressure| pressure.cpus = cpus)
+                .with(|fields| fields.server.version = version.into());
+            let fixture = own.into_iter().fold(fixture, |fixture, own| fixture.setting("MAXDOP", own)).admit();
+            let found = settings(&fixture.scan()).iter().any(|case| matches!(case, Case::CostThreshold));
+            (runs_in_parallel(fixture.base()), found)
+        };
+        const SINCE_2016: &str = "16.0.1000.6";
+        const BEFORE: &str = "12.0.6024.0";
+        for (version, cpus, own, server, parallel) in [
+            (SINCE_2016, Some(16.0), None, "0", None),
+            (SINCE_2016, Some(16.0), None, "1", None),
+            (SINCE_2016, Some(1.0), None, "0", Some(false)),
+            (SINCE_2016, None, Some("1"), "0", Some(false)),
+            (SINCE_2016, None, Some("0"), "1", Some(false)),
+            (SINCE_2016, None, Some("0"), "0", Some(true)),
+            (SINCE_2016, None, Some("4"), "1", Some(true)),
+            (BEFORE, None, None, "0", Some(true)),
+            (BEFORE, None, None, "1", Some(false)),
+        ] {
+            let expected = (parallel, parallel == Some(true));
+            assert_eq!(judged(version, cpus, own, server), expected, "{version} {cpus:?} {own:?} {server}");
         }
     }
 

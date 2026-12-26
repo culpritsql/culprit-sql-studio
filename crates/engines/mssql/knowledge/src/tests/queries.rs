@@ -356,8 +356,8 @@ fn setting_off(queries: bool) -> Vec<Finding> {
 /// SQL Server's own cost threshold lets small queries run in parallel, where any may.
 fn parallel_from(cost: &str, maxdop: &str) -> Vec<Finding> {
     let fixture =
-        healthy().setting("cost threshold for parallelism", cost).setting("max degree of parallelism", maxdop).admit();
-    findings(&fixture, &MssqlConfigDiagnosis)
+        healthy().setting("cost threshold for parallelism", cost).setting("max degree of parallelism", maxdop);
+    findings(&fixture.setting("MAXDOP", "0").admit(), &MssqlConfigDiagnosis)
 }
 
 #[test]

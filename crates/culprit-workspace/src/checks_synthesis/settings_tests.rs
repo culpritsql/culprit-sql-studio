@@ -431,6 +431,23 @@ fn mssql_settings(format: NativeSettingsFormat, version: &str) -> (CollectionDes
             default_value: None,
             default_source: SettingDefaultSource::Unknown,
         }),
+        TelemetryRecord::Setting(SettingObservation {
+            source: culprit_core::source_id::SCOPED_SETTINGS.into(),
+            namespace: "sys.database_scoped_configurations".into(),
+            name: "MAXDOP".into(),
+            scope: MeasurementScope::Database,
+            nature: SettingNature::Configuration,
+            value: Some("0".into()),
+            value_in_use: None,
+            value_for_secondary: None,
+            unit: None,
+            native_context: None,
+            native_source: None,
+            pending_restart: None,
+            native_is_default: None,
+            default_value: None,
+            default_source: SettingDefaultSource::Unknown,
+        }),
     ];
     let source = CollectionDescription {
         target,
@@ -442,11 +459,12 @@ fn mssql_settings(format: NativeSettingsFormat, version: &str) -> (CollectionDes
                 dataset: SnapshotDataset::Settings,
                 observed_from: "2020-01-01T12:00:00Z".into(),
                 observed_until: "2020-01-01T12:00:01Z".into(),
-                records: 4,
+                records: 5,
                 sources: vec![
                     StateSourceCoverage::collected(culprit_core::source_id::DATABASE_SETTINGS.into(), 2),
                     StateSourceCoverage::collected(culprit_core::source_id::SERVER_SETTINGS.into(), 1),
                     StateSourceCoverage::collected(culprit_core::source_id::QUERY_STORE_SETTINGS.into(), 1),
+                    StateSourceCoverage::collected(culprit_core::source_id::SCOPED_SETTINGS.into(), 1),
                 ],
             },
             header: Some(SnapshotCaptureHeader::Acquisition {
@@ -488,7 +506,7 @@ async fn a_query_store_that_stopped_recording_is_a_finding_of_the_collector() {
         (why.name, why.value) = ("readonly_reason".into(), Some(reason.into()));
         records.push(TelemetryRecord::Setting(why));
         let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
-        snapshot.records = 5;
+        snapshot.records = 6;
         snapshot.sources[2] = StateSourceCoverage::collected(culprit_core::source_id::QUERY_STORE_SETTINGS.into(), 2);
         let capture = read(source, records, EvidenceFamily::SettingObservations).await;
         let output = policy().synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
