@@ -33,9 +33,10 @@ export function windowComparisonRequest(baseline: WarehouseWindowReport, current
 /** The pages read of one window, first to last. */
 type WindowPages = readonly WarehouseWindowReport[];
 
+/** By what each finding is about. Its own ID names the query as one hour does, and the check that spoke for it then. */
 function activeFindings(pages: WindowPages): Map<string, DerivedFinding> {
   const findings = pages.flatMap((page) => page.published).flatMap((analysis) => analysis.findings.map((row) => row.finding));
-  return new Map(findings.filter(({ finding }) => !finding.inactive).map((row) => [row.finding.id, row]));
+  return new Map(findings.filter(({ finding }) => !finding.inactive).map((row) => [row.identity.id, row]));
 }
 
 const readInFull = (pages: WindowPages) =>

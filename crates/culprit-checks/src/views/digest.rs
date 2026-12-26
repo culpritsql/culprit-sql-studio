@@ -22,7 +22,7 @@ use culprit_model::{
     identity::ScanReference,
     sql, t,
     time::MeasurementContext,
-    workload::Workload,
+    workload::{Workload, family::StatementId},
 };
 
 /// A statement this long is cut: enough to recognise it in a chat message, where the label says what it does.
@@ -37,6 +37,7 @@ pub struct DigestFindingInput<'a, Facts> {
     pub display_impact: &'a str,
     pub event_count: Option<f64>,
     pub plan_baseline: Option<&'a PlanBaseline>,
+    pub recorded_work: Option<&'a StatementId>,
 }
 
 /// A display finding may explain a change, but a counter increase also needs the
@@ -102,6 +103,12 @@ impl<'a, Facts> DigestBaseline<'a, Facts> {
         for finding in &self.findings {
             previous.entry(finding.id.as_str()).or_insert(finding);
         }
+        // Another check can speak for the same statement now.
+        let before = |input: &DigestFindingInput<'_, Facts>| {
+            let same =
+                || self.findings.iter().find(|prior| is_same_work(prior.recorded_work.as_ref(), input.recorded_work));
+            previous.get(input.evidence.id.as_str()).copied().or_else(same)
+        };
         // A stopped or informational finding is still present in the new scan.
         let mut present = BTreeMap::new();
         for input in current {
@@ -113,8 +120,7 @@ impl<'a, Facts> DigestBaseline<'a, Facts> {
                 .iter()
                 .filter(|input| !self.unlisted.contains(&input.evidence.id))
                 .filter(|input| {
-                    previous
-                        .get(input.evidence.id.as_str())
+                    before(input)
                         .is_none_or(|prior| !prior.actionability.is_actionable() && input.event_count.is_none())
                 })
                 .take(top)
@@ -128,6 +134,7 @@ impl<'a, Facts> DigestBaseline<'a, Facts> {
                         && prior.verification_basis != VerificationBasis::CounterChange
                         && prior.count.is_none()
                         && !present.contains_key(prior.id.as_str())
+                        && !current.iter().any(|input| is_same_work(prior.recorded_work.as_ref(), input.recorded_work))
                         && absence_assessed(prior)
                 })
                 .take(top)
@@ -140,7 +147,7 @@ impl<'a, Facts> DigestBaseline<'a, Facts> {
                         let note = Some(t!("model.verify.listed_again"));
                         return Some(DigestFinding { note, ..finding_item(input, None) });
                     }
-                    let prior = previous.get(input.evidence.id.as_str())?;
+                    let prior = before(input)?;
                     (input.event_count.is_none()
                         && prior.actionability.is_actionable()
                         && input.evidence.severity > prior.severity)
@@ -552,11 +559,16 @@ pub fn environment_name(environment: Environment) -> &'static str {
     }
 }
 
+fn is_same_work(prior: Option<&StatementId>, now: Option<&StatementId>) -> bool {
+    prior.is_some() && prior == now
+}
+
 fn finding_item<Facts>(input: &DigestFindingInput<'_, Facts>, was: Option<Severity>) -> DigestFinding {
     let evidence = input.evidence;
     DigestFinding {
         detail: None,
         plan_baseline: input.plan_baseline.cloned(),
+        recorded_work: input.recorded_work.cloned(),
         check: evidence.check.to_string(),
         queries: evidence.queries.iter().map(|query| query.id.clone()).collect(),
         id: evidence.id.to_string(),

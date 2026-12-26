@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 
 use crate::{Finding, NativeDigest, Report, ResolvedReport};
+use culprit_checks::refine::PortableFacts;
 use culprit_checks::views::digest::{
     self as portable, DigestBaseline, DigestComposeInput, DigestFindingInput, DigestWorkload,
 };
@@ -100,6 +101,7 @@ impl<'a> DigestView<'a> {
             display_impact: &display.impact.label,
             event_count: native.event_count(&raw.facts, &raw.metrics),
             plan_baseline: raw.facts.plan_baseline.as_ref(),
+            recorded_work: culprit_checks::cause::recorded_work(raw.facts.portable()),
         })
     }
 

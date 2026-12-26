@@ -10,6 +10,7 @@ use culprit_model::{
     identity::DatabaseIdentity,
     t,
     time::MeasurementContext,
+    workload::family::StatementId,
 };
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -45,6 +46,8 @@ struct PriorFinding {
     #[serde(default)]
     queries: Vec<String>,
     plan_baseline: Option<PlanBaseline>,
+    #[serde(default)]
+    recorded_work: Option<StatementId>,
     count: Option<f64>,
 }
 
@@ -58,6 +61,7 @@ impl PriorFinding {
             verification_basis: self.verification_basis,
             queries: self.queries,
             plan_baseline: self.plan_baseline,
+            recorded_work: self.recorded_work,
             count: self.count,
             title: String::new(),
             impact: String::new(),

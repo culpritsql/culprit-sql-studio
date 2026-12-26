@@ -59,8 +59,9 @@ pub fn identify<'q, Facts: PortableFacts>(
     Ok(CauseIdentity { subject, id })
 }
 
-/// The statement, if all that a finding says is how much of the recorded work it did.
-pub(crate) fn recorded_work(facts: &FindingFacts) -> Option<&StatementId> {
+/// The statement, if all that a finding says is how much of the recorded work it did. Two reports of one database compare
+/// such findings by it, because another check can speak for the statement in the second one.
+pub fn recorded_work(facts: &FindingFacts) -> Option<&StatementId> {
     facts.recorded_statement.as_ref().map(|recorded| &recorded.statement.id)
 }
 

@@ -2,6 +2,7 @@
 mod coverage;
 pub use coverage::{Coverage, PlanRecovery};
 
+use crate::{cause::recorded_work, refine::PortableFacts};
 use culprit_model::{
     finding::{Actionability, Finding, RecordedFindingMessages, SubjectKind, VerificationBasis},
     format,
@@ -67,7 +68,7 @@ pub struct Scan<'a, Facts> {
     pub coverage: Coverage<'a>,
 }
 
-impl<Facts: RecordedFindingMessages> Scan<'_, Facts> {
+impl<Facts: PortableFacts> Scan<'_, Facts> {
     fn report_id(&self) -> Option<String> {
         (!self.id.is_empty()).then(|| self.id.to_owned())
     }
@@ -79,6 +80,12 @@ impl<Facts: RecordedFindingMessages> Scan<'_, Facts> {
             index.entry(finding.id.as_str()).and_modify(|entry| *entry = None).or_insert(Some(finding));
         }
         index
+    }
+
+    /// Several checks say how much of the recorded work a statement did, and one of them speaks for it in each report.
+    fn about_the_same_work(&self, finding: &Finding<Facts>) -> Option<&Finding<Facts>> {
+        let statement = recorded_work(finding.facts.portable())?;
+        self.findings.iter().copied().find(|other| recorded_work(other.facts.portable()) == Some(statement))
     }
 
     fn still_present_note(&self, was: &Finding<Facts>, now: &Finding<Facts>) -> Option<String> {
@@ -95,7 +102,8 @@ impl<Facts: RecordedFindingMessages> Scan<'_, Facts> {
             return Some(history.note(self.connection));
         }
         let (before, after) = (was.impact.score, now.impact.score);
-        (before > 0.0 && after < before * SMALLER_IMPACT_RATIO)
+        // Two checks measure different kinds of work.
+        (was.check == now.check && before > 0.0 && after < before * SMALLER_IMPACT_RATIO)
             .then(|| t!("model.verify.smaller", before = was.recorded_impact(), now = now.recorded_impact()))
     }
 
@@ -119,7 +127,7 @@ fn concerns_queries<Facts>(finding: &Finding<Facts>) -> bool {
     !finding.queries.is_empty() || finding.subject.kind == SubjectKind::Query
 }
 
-impl<Facts: RecordedFindingMessages> ReportPair<'_, Facts> {
+impl<Facts: PortableFacts> ReportPair<'_, Facts> {
     /// An empty selection means all actionable findings in the earlier scan, in report order, then those that it left
     /// off a full list and that the later scan lists.
     pub fn verify(&self, ids: &[String], absence_problem: impl Fn(&Finding<Facts>) -> Option<String>) -> Verification {
@@ -156,6 +164,8 @@ impl<Facts: RecordedFindingMessages> ReportPair<'_, Facts> {
                     );
                 }
                 let (was, now) = (prior.copied().flatten(), current.copied().flatten());
+                let now = now.or_else(|| self.after.about_the_same_work(was?));
+                let was = was.or_else(|| self.before.about_the_same_work(now?));
                 let (status, note) = self.status(id, was, now, absence_problem);
                 outcome(id, was, now, status, note)
             })
@@ -173,6 +183,7 @@ impl<Facts: RecordedFindingMessages> ReportPair<'_, Facts> {
                     && f.is_actionable()
                     && after[f.id.as_str()].is_some()
                     && !before.contains_key(f.id.as_str())
+                    && self.before.about_the_same_work(f).is_none()
                     && !self.before.coverage.is_unlisted(&f.id)
                     && !selected.contains(f.id.as_str())
             })

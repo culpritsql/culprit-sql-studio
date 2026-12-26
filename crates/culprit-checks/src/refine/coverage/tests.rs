@@ -1,5 +1,6 @@
 //! Which findings explain a part of another one, and which only look like it.
 use super::{super::test_support::*, Decision, Policy, decide as decide_in};
+use crate::cause::{Places, identify};
 use crate::refine::{RefinePolicy::Coverage as Rule, lifecycle};
 use culprit_model::{
     Fix, Severity,
@@ -483,4 +484,16 @@ fn a_statement_has_one_finding_about_how_much_of_the_recorded_work_it_did() {
     let others =
         vec![says("work-share", Low, Some("0A")), says("lock-time", Low, Some("0B")), says("heavy-query", Low, None)];
     assert_eq!(left(others).len(), 3, "another statement and one without a proof");
+
+    // One check finds it first, and in a later hour another one speaks for it. It stays the case that it was.
+    let case = |mut findings: Vec<Finding>| {
+        refine(Rule(Policy::Statement), &s, &mut findings);
+        let [finding] = findings.as_slice() else { panic!("one finding for the statement") };
+        identify(Places { own: "shop", server: None }, finding, |_| None).unwrap()
+    };
+    let first = case(vec![says("work-share", Low, Some("0A"))]);
+    for later in [all(Low), all(Severity::High), vec![says("heavy-query", Medium, Some("0A"))]] {
+        assert_eq!(case(later), first);
+    }
+    assert_ne!(case(vec![says("heavy-query", Medium, Some("0B"))]), first);
 }

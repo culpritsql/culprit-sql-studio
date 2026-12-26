@@ -4,10 +4,11 @@ use crate::refine::test_support::{finding, subject};
 use culprit_model::{
     Capability, CheckId, LocalizedText,
     check_evidence::{CheckAssessment, CheckStatus},
-    finding::{Category, CheckInfo, FindingFacts, LockedCheck, QueryRef},
+    finding::{Category, CheckInfo, FindingFacts, FindingStatement, LockedCheck, QueryRef},
     refinement::{RefinementDecision, RefinementOutcome},
     reports::digest::PlanBaseline,
     time::ComparisonReason,
+    workload::family::{FamilyBasis, StatementFamily, StatementId},
 };
 
 fn about_table(key: &str) -> Finding {
@@ -177,6 +178,43 @@ fn a_new_finding_is_one_the_earlier_scan_would_have_shown() {
 
 /// A report lists the worst cases of a check. One that lost its place to a worse case isn't fixed. One that climbs onto
 /// the list isn't new, but the reader hasn't seen it yet.
+/// In the first scan the statement stands out by its share of all time, and in the second one also by its waits for locks.
+/// One finding speaks for both then. It isn't new, and the first one isn't fixed.
+#[test]
+fn a_statement_stays_one_finding_when_a_second_check_finds_it_later() {
+    let found = |check: &str, id: &str, hash: &str| {
+        let mut found = finding(check, id, Category::Queries, subject(SubjectKind::Query, id));
+        found.actionability = Actionability::NeedsAttention;
+        let statement = StatementFamily {
+            id: StatementId::HashOnly { hash: hash.into(), schema: None },
+            basis: FamilyBasis::QueryHashOnly,
+            text_digest: None,
+            differs_in: Default::default(),
+            also_in_callers: false,
+            members: vec![],
+            omitted: None,
+        };
+        found.facts.recorded_statement = Some(Box::new(FindingStatement {
+            statement,
+            shares: vec![],
+            over_day: vec![],
+            call_pattern: None,
+            omitted_plans: 0,
+        }));
+        found
+    };
+    let (share, heavy) = (found("work-share", "8", "0A"), found("heavy-query", "9", "0A"));
+    for (before, after) in [(&share, &heavy), (&heavy, &share)] {
+        let both = pair(std::slice::from_ref(before), std::slice::from_ref(after));
+        assert_eq!(both.first().0, VerifyStatus::StillPresent);
+        assert_eq!(both.new_ones(), Vec::<String>::new());
+        let asked = both.verify(&[after.id.as_str()], None);
+        assert_eq!(asked.findings[0].status, VerifyStatus::StillPresent, "it has another name in the first one");
+    }
+    let other = pair(&[share], &[found("heavy-query", "9", "0B")]);
+    assert_eq!((other.first().0, other.new_ones().len()), (VerifyStatus::Fixed, 1));
+}
+
 #[test]
 fn a_finding_that_a_full_list_left_out_is_still_there() {
     let known = about_table("orders");

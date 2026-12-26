@@ -69,12 +69,12 @@ describe("archive fleet triage", () => {
 
 /** One page of a window's published analyses. The last page has no cursor. */
 /** `conclusive`: the checks that had what they need in this window. */
-function windowPage(findings: Array<{ id: string; check?: string; inactive?: boolean }>, next: WarehouseWindowReport["next"] = null, unlisted: string[] = [], conclusive = ["fixture", ...unlisted], omitted = 0) {
+function windowPage(findings: Array<{ id: string; check?: string; inactive?: boolean; cause?: string }>, next: WarehouseWindowReport["next"] = null, unlisted: string[] = [], conclusive = ["fixture", ...unlisted], omitted = 0) {
   return {
     published: [{
       context: { description: { finding_evaluations: { checks: unlisted.map((check) => ({ check, unlisted: 3 })), omitted_assessments: omitted } } },
       conclusive_checks: conclusive,
-      findings: findings.map(({ id, check = "fixture", inactive = false }) => ({ finding: { finding: { id, check, inactive } } })),
+      findings: findings.map(({ id, check = "fixture", inactive = false, cause = id }) => ({ finding: { finding: { id, check, inactive }, identity: { id: cause } } })),
     }],
     next, gaps: next ? [{ kind: "more-published-analyses" }] : [],
   } as unknown as WarehouseWindowReport;
@@ -155,6 +155,14 @@ describe("archived plan & window compare", () => {
     );
     expect(newFindings?.map(({ finding }) => finding.id)).toEqual(["new", "back"]);
     expect(resolvedFindings?.map(({ finding }) => finding.id)).toEqual(["old"]);
+  });
+
+  test("a finding stays the same when another check speaks for it in the other window", () => {
+    const share = { id: "work-share:8", check: "work-share", cause: "statement" }, heavy = { id: "heavy-query:9", check: "heavy-query", cause: "statement" };
+    const read = (finding: { id: string }) => [windowPage([finding], null, [], ["work-share", "heavy-query"])];
+    for (const [before, after] of [[share, heavy], [heavy, share]] as const) {
+      expect(compareArchivedFindings(read(before), read(after))).toEqual({ newFindings: [], resolvedFindings: [], uncompared: 0 });
+    }
   });
 
   test("a finding that a full list may have dropped is neither new nor gone", () => {

@@ -37,6 +37,7 @@ fn projected(finding: &Finding<()>) -> DigestFindingInput<'_, ()> {
         display_impact: "shared impact",
         event_count: None,
         plan_baseline: None,
+        recorded_work: None,
     }
 }
 
@@ -66,6 +67,25 @@ fn recovery_needs_assessed_absence_and_never_uses_counter_or_stopped_rows() {
     assert_eq!(changes.fixed[0].id, "test:confirmed");
     assert_eq!(changes.fixed[0].title, "shared title");
     assert_eq!(changes.fixed[0].impact, "shared impact");
+}
+
+/// Whichever of the checks speaks for it, it is one statement that did much of the work.
+#[test]
+fn a_statement_is_neither_new_nor_fixed_when_another_check_speaks_for_it() {
+    let [share, heavy, other] = ["share", "heavy", "other"].map(evidence);
+    let id = |hash: &str| StatementId::HashOnly { hash: hash.into(), schema: None };
+    let (known, unknown) = (id("0A"), id("0B"));
+    let of = |finding, statement| DigestFindingInput { recorded_work: Some(statement), ..projected(finding) };
+    let changes = |before: DigestFindingInput<'_, ()>, now: DigestFindingInput<'_, ()>| {
+        let prior = DigestBaseline::from_scan(ScanReference::dated("2026-01-01T00:05:00Z"), [before].into_iter(), &[]);
+        let changes = prior.changes(std::slice::from_ref(&now), &[&now], 5, |_| true, |_, _, _| None);
+        (changes.new.len(), changes.fixed.len(), changes.worse.len())
+    };
+    assert_eq!(changes(of(&share, &known), of(&heavy, &known)), (0, 0, 0));
+    assert_eq!(changes(of(&heavy, &known), of(&share, &known)), (0, 0, 0));
+    let severe = Finding { severity: Severity::High, ..evidence("heavy") };
+    assert_eq!(changes(of(&share, &known), of(&severe, &known)), (0, 0, 1));
+    assert_eq!(changes(of(&share, &known), of(&other, &unknown)), (1, 1, 0));
 }
 
 /// The earlier report found it too, but its list was full. So it isn't new, but the reader hasn't seen it yet.
@@ -193,6 +213,7 @@ fn a_baseline_keeps_recovery_evidence_but_never_carries_prior_display_details() 
             mean_ms: 20.0,
             observed_until: "2026-01-01T00:00:00Z".into(),
         }),
+        recorded_work: None,
         detail: None,
     };
     let mut submitted = finding.clone();
