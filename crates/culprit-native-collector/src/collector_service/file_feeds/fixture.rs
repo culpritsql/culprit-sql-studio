@@ -96,6 +96,7 @@ impl Fixture {
             investigation: None,
             profile: None,
             definitions: None,
+            statements: None,
         };
         let mut work = SourceWorkState::NotStarted;
         self.feed

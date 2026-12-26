@@ -919,6 +919,7 @@ fn discovery_admission(workspace: &Workspace, name: &str) -> FleetSourceAdmissio
         investigation: None,
         profile: None,
         definitions: None,
+        statements: None,
     }
 }
 

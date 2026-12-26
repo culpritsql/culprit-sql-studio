@@ -20,6 +20,7 @@ use culprit_protocol::{
     FleetCollectionEvent, OutboxLimits, QueryHistoryDescription, ReferenceCoverage, SampleHistoryDescription,
     SourceWorkState,
     collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},
+    query_definitions::seen::SeenStatement,
 };
 use std::sync::Mutex;
 
@@ -57,6 +58,8 @@ pub(super) struct Backend {
     pub(super) ended: Mutex<Vec<RecordedSessions>>,
     /// How long the server keeps its samples, as its engine declares it.
     pub(super) keeps_seconds: Mutex<Option<u32>>,
+    /// What the sessions of the next read show of a statement.
+    pub(super) shows: Mutex<Option<SeenStatement>>,
 }
 impl Backend {
     fn database_of(&self, connection: &str) -> DatabaseIdentity {
@@ -112,6 +115,7 @@ impl Backend {
             sessions: Mutex::default(),
             ended: Mutex::default(),
             keeps_seconds: Mutex::default(),
+            shows: Mutex::default(),
         }
     }
 }
@@ -200,6 +204,10 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
             admission.start.admit(&request.budget).await?.check_start()?;
             self.start(connection)?;
             self.requests.lock().unwrap().push(request.clone());
+            let shown = self.shows.lock().unwrap().take();
+            if let (Some(statement), Some(seen)) = (shown, &admission.statements) {
+                seen.keep(&self.database_of(connection).into(), vec![statement]).await?;
+            }
             if self.refused.lock().unwrap().as_deref() == Some(connection) {
                 return Err(OutboxProblem::SourceUnconfirmed.error());
             }

@@ -310,6 +310,7 @@ fn admission() -> FleetSourceAdmission<'static> {
         investigation: None,
         profile: None,
         definitions: None,
+        statements: None,
     }
 }
 

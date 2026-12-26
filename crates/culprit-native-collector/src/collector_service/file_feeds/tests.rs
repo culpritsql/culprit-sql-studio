@@ -160,6 +160,7 @@ async fn cancelled_or_retargeted_admission_spends_no_file_work_or_outbox_slot() 
             investigation: None,
             profile: None,
             definitions: None,
+            statements: None,
         };
         let mut work = SourceWorkState::NotStarted;
         let error = fixture

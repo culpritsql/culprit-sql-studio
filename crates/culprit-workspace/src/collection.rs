@@ -156,6 +156,11 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Authenticat
         if let (Some(sessions), Ok(telemetry)) = (sessions, provider.telemetry()) {
             telemetry.journal_sessions(sessions);
         }
+        if let (Some(seen), Ok(telemetry)) =
+            (admitted.and_then(|admitted| admitted.statements.clone()), provider.telemetry())
+        {
+            telemetry.remember_statements(seen);
+        }
         if let Some(admitted) = admitted {
             admitted.start.window()?.check_start()?;
         }

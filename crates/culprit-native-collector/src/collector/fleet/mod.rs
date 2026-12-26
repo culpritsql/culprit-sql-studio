@@ -65,6 +65,8 @@ pub struct FleetSourceAdmission<'a> {
     pub profile: Option<culprit_read::SourceProfileAdmission<RecipeSelector>>,
     /// Available only to a scheduled Query Store reader with a verified source profile.
     pub definitions: Option<culprit_protocol::query_definitions::hydration::HistoryDefinitions>,
+    /// Where the reads of this collector keep the SQL that sessions show. A single read outside of it has no such place.
+    pub statements: Option<std::sync::Arc<dyn culprit_protocol::query_definitions::seen::SeenStatements>>,
 }
 
 /// The capture owner returns native closure independently of success, storage failures or translated errors.

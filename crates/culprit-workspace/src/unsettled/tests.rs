@@ -202,6 +202,7 @@ impl Fixture {
             investigation: None,
             profile: None,
             definitions: None,
+            statements: None,
         }
     }
 

@@ -27,7 +27,9 @@ use culprit_portable_roster::engine_ids;
 use culprit_protocol::connection::{ConnectionSpec, SshConfig};
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, OutboxLimits, SourceShutdown, SourceWorkState,
-    TelemetryStream, collector_fleet::IntervalDiscoveryRequest,
+    TelemetryStream,
+    collector_fleet::IntervalDiscoveryRequest,
+    query_definitions::seen::{SeenStatement, SeenStatements},
 };
 use std::{collections::BTreeMap, sync::Mutex, time::Duration};
 use tokio::{sync::Notify, time::Instant};
@@ -105,6 +107,7 @@ struct Boundaries {
     release: Notify,
     requests: Mutex<Vec<AuthenticationRoute>>,
     constructed: Mutex<Vec<SavedRoute>>,
+    statements: Mutex<Option<Arc<dyn SeenStatements>>>,
 }
 struct AuthenticationOwner(Arc<Boundaries>);
 impl Drop for AuthenticationOwner {
@@ -162,6 +165,16 @@ impl UnusedSecrets {
 const PROBE_RECIPE: &str = "fixture.operational";
 const PROBE_RIGHTS: &[culprit_model::error::DeclaredRight] =
     &[culprit_model::error::DeclaredRight::everywhere("pg_read_all_stats")];
+struct NoStatements;
+#[async_trait::async_trait]
+impl SeenStatements for NoStatements {
+    async fn known(&self, _: &culprit_protocol::CollectionTarget, _: &[String]) -> Result<Vec<Option<SeenStatement>>> {
+        Err(unused())
+    }
+    async fn keep(&self, _: &culprit_protocol::CollectionTarget, _: Vec<SeenStatement>) -> Result<()> {
+        Err(unused())
+    }
+}
 struct ProviderProbe(Arc<Boundaries>);
 #[async_trait::async_trait]
 impl TelemetryProvider for ProviderProbe {
@@ -170,6 +183,10 @@ impl TelemetryProvider for ProviderProbe {
         _: &culprit_protocol::lost_read::RecordedSessions,
     ) -> culprit_protocol::lost_read::ReadCheck {
         culprit_protocol::lost_read::ReadCheck::unknown(culprit_protocol::lost_read::EndUnknown::Unsupported)
+    }
+    fn remember_statements(&self, seen: Arc<dyn SeenStatements>) {
+        assert_eq!(self.0.sources.load(Ordering::SeqCst), 0, "a source has its store from its start on");
+        *self.0.statements.lock().unwrap() = Some(seen);
     }
     fn telemetry_source(&self, input: TelemetryRequest<'_>) -> Result<Box<TelemetrySource>> {
         input.require_ordinary()?;
@@ -315,6 +332,7 @@ fn admitted(workspace: &Workspace) -> FleetSourceAdmission<'static> {
         investigation: None,
         profile: None,
         definitions: None,
+        statements: None,
     }
 }
 fn assert_no_source(state: &Boundaries) {
@@ -642,14 +660,10 @@ async fn an_unchanged_admitted_route_can_reach_the_source_and_settle_its_confirm
         Outbox::create(crate::capture_fixture_roster(), &directory.path().join("outbox"), OutboxLimits::default())
             .unwrap();
     outbox.recover().await.unwrap();
+    let store: Arc<dyn SeenStatements> = Arc::new(NoStatements);
+    let admission = FleetSourceAdmission { statements: Some(store.clone()), ..admitted(&workspace) };
     let outcome = workspace
-        .collect_into_outbox_admitted(
-            "pilot",
-            baseline_request(),
-            &mut outbox,
-            &CancellationToken::new(),
-            &admitted(&workspace),
-        )
+        .collect_into_outbox_admitted("pilot", baseline_request(), &mut outbox, &CancellationToken::new(), &admission)
         .await;
     assert_eq!(outcome.source_work, SourceWorkState::Quiescent);
     let receipt = outcome.attempt.unwrap();
@@ -663,6 +677,7 @@ async fn an_unchanged_admitted_route_can_reach_the_source_and_settle_its_confirm
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
     assert_eq!(state.sources.load(Ordering::SeqCst), 1);
     assert_eq!(state.descriptions.load(Ordering::SeqCst), 1);
+    assert!(state.statements.lock().unwrap().as_ref().is_some_and(|given| Arc::ptr_eq(given, &store)));
     assert_eq!(state.closes.load(Ordering::SeqCst), 1);
     assert_eq!(state.secret_accesses.load(Ordering::SeqCst), 0);
     assert!(!workspace.collection_admission_status().await.unwrap().source_quiescence_required);

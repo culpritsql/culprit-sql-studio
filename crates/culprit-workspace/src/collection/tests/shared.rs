@@ -63,6 +63,7 @@ async fn an_admitted_shared_question_requires_its_sealed_owner_before_route_cred
         investigation: Some(intent),
         profile: None,
         definitions: None,
+        statements: None,
     };
     let outcome = workspace
         .collect_into_outbox_admitted(&route.name, request.clone(), &mut outbox, &CancellationToken::new(), &admitted)

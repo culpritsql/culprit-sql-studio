@@ -211,7 +211,13 @@ impl<'a> AdmittedBackend<'a> {
             #[cfg(any(test, feature = "test-support"))]
             Turn::Admitted(at) => ReadAdmission::granted(CollectionAdmissionWindow::new(at, budget)?),
         };
-        Ok(FleetSourceAdmission { start, route_revision, investigation: None, profile: None, definitions: None })
+        let statements = match &self.turn {
+            Turn::Waiting { journal, .. } => Some(journal.seen_statements()),
+            #[cfg(any(test, feature = "test-support"))]
+            Turn::Admitted(_) => None,
+        };
+        let (investigation, profile, definitions) = (None, None, None);
+        Ok(FleetSourceAdmission { start, route_revision, investigation, profile, definitions, statements })
     }
     pub fn used_route_revision(&self) -> Option<&str> {
         self.prepared.get().and_then(|prepared| prepared.route_revision.as_deref())
