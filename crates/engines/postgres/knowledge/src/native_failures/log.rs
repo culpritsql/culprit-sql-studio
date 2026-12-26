@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 
 use culprit_model::redact::public;
 use culprit_model::{
-    EngineOwners, Result,
+    Digest, EngineOwners, Result,
     plan::{
         ActivityClient, DefinitionPayload, MAX_NATIVE_FAILURE_OBSERVATIONS,
         deadlock::{Deadlock, DeadlockPattern, DeadlockProcess, DeadlockResource, LockHolder},
@@ -147,7 +147,8 @@ impl PostgresLogFailureObservation {
         };
         let processes = graph.processes.iter().map(process).collect();
         let resources = graph.resources.iter().map(resource).collect();
-        Some(Deadlock::new("postgres-structured-log", self.timestamp_utc.clone(), processes, resources))
+        let at = self.timestamp_utc.clone();
+        Some(Deadlock::with_id(graph.id.clone(), "postgres-structured-log", at, processes, resources))
     }
 
     fn valid_deadlock(&self, graph: &PostgresLogDeadlock) -> bool {
@@ -203,8 +204,8 @@ impl PostgresLogFailureObservation {
         public((leader_process_id, backend_type));
         redact_statement(statement);
         client.hide_secrets();
-        if let Some(PostgresLogDeadlock { processes, resources, pattern }) = deadlock {
-            public((resources, pattern));
+        if let Some(PostgresLogDeadlock { id, processes, resources, pattern }) = deadlock {
+            public((id, resources, pattern));
             for PostgresLogDeadlockProcess { process_id, victim, wait_mode, statement } in processes {
                 public((process_id, victim, wait_mode));
                 *statement = statement.as_deref().map(|sql| redact_sql_for_grammar(sql, PROFILE.grammar()));
@@ -213,12 +214,14 @@ impl PostgresLogFailureObservation {
     }
 }
 
-/// Only native graph inputs are retained. IDs, translated explanations and fixes are derived on read.
+/// Only native graph inputs are retained. Translated explanations and fixes are derived on read.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct PostgresLogDeadlock {
+    /// Made when the log was read, because a shared copy lacks the numbers that it comes from.
+    pub id: Digest,
     pub processes: Vec<PostgresLogDeadlockProcess>,
     pub resources: Vec<PostgresLogDeadlockResource>,
     pub pattern: DeadlockPattern,
@@ -462,6 +465,7 @@ mod tests {
             _ => unreachable!("test statement"),
         };
         observation.deadlock = Some(PostgresLogDeadlock {
+            id: Digest::sha256(b"deadlock"),
             processes: vec![
                 PostgresLogDeadlockProcess {
                     process_id: "539".into(),

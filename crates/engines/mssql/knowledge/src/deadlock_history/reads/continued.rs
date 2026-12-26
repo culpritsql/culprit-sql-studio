@@ -46,9 +46,9 @@ pub(super) struct Limits {
     pub bytes: u32,
 }
 
-/// What a position names of a deadlock. 64 bits tell a few hundred of them apart.
-fn short(position: &str) -> &str {
-    &position[..position.len().min(16)]
+/// What a position keeps of a deadlock's ID. 64 bits tell a few hundred of them apart.
+fn short(id: &str) -> &str {
+    &id[..id.len().min(16)]
 }
 
 /// The newest file, and the one before it if the newest begins too late. More are never opened: a file has up to 100 MB on
@@ -161,7 +161,7 @@ pub(super) async fn read<R: SqlServerSession>(io: &mut R, request: &Request<'_>)
             continue;
         }
         match std::mem::replace(&mut row.content, Content::NoRoom) {
-            Content::Read(event) if delivered.iter().any(|(_, name)| name == short(&event.position)) => {}
+            Content::Read(event) if event.ids().all(|id| delivered.iter().any(|(_, name)| name == short(id))) => {}
             Content::Read(event) if deadlocks + event.graphs.len() <= request.limits.deadlocks => {
                 deadlocks += event.graphs.len();
                 events.push(event);
@@ -201,7 +201,8 @@ pub(super) async fn read<R: SqlServerSession>(io: &mut R, request: &Request<'_>)
     let file = (!path.contains('*')).then(|| event_files::folder_and_name(&path).1.to_owned());
     let again = stopped.unwrap_or(until) - TimeDelta::seconds(super::system_health::LATE_BY_SECONDS.into());
     let mut remembered = delivered.to_vec();
-    remembered.extend(events.iter().map(|event: &Event| (event.at.clone(), short(&event.position).to_owned())));
+    remembered
+        .extend(events.iter().flat_map(|event: &Event| event.ids().map(|id| (event.at.clone(), short(id).to_owned()))));
     remembered.retain(|(at, _)| instant(at).is_ok_and(|at| at >= again));
     remembered.drain(..remembered.len().saturating_sub(REMEMBERED));
     let next =

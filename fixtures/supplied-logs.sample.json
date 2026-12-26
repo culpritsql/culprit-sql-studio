@@ -862,6 +862,7 @@
                 },
                 "database": "shop",
                 "deadlock": {
+                  "id": "77af46e7aea67467440fec3c3e37acda20539f9a75dc370f220302e55f0c17b8",
                   "pattern": "opposite-order",
                   "processes": [
                     {
@@ -1115,6 +1116,7 @@
                 },
                 "database": "shop",
                 "deadlock": {
+                  "id": "77af46e7aea67467440fec3c3e37acda20539f9a75dc370f220302e55f0c17b8",
                   "pattern": "opposite-order",
                   "processes": [
                     {
@@ -2067,7 +2069,7 @@
                 }
               ],
               "headline": "Two transactions locked culprit_xel_lab.dbo.a and culprit_xel_lab.dbo.b in opposite order and waited on each other; session 65's transaction was rolled back.",
-              "id": "128483a5b3beb7e4ad4ded2d8b39663d296502600feca0f362b70044605cb06b",
+              "id": "9d59c163b3a6defa98ef44da7fea6f96138acda1c94d29ddcb45ca822812f7e8",
               "messages": {
                 "explanation": {
                   "arguments": {
@@ -2764,7 +2766,7 @@
                 }
               ],
               "headline": "Two transactions locked culprit_xel_lab.dbo.a and culprit_xel_lab.dbo.b in opposite order and waited on each other; session 65's transaction was rolled back.",
-              "id": "128483a5b3beb7e4ad4ded2d8b39663d296502600feca0f362b70044605cb06b",
+              "id": "9d59c163b3a6defa98ef44da7fea6f96138acda1c94d29ddcb45ca822812f7e8",
               "messages": {
                 "explanation": {
                   "arguments": {

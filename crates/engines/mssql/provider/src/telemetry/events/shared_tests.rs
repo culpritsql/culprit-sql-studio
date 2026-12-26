@@ -288,6 +288,23 @@ async fn a_full_answer_says_how_far_it_reaches_and_the_next_read_goes_on_from_th
     assert_eq!(second.close().await, SourceShutdown::Quiescent);
 }
 
+/// Two sessions of Extended Events can write one deadlock into the same files.
+#[tokio::test]
+async fn an_event_that_the_files_have_twice_keeps_the_id_and_each_row_has_a_key_of_its_own() {
+    let [first, other] = <[Rec; 2]>::try_from(rows()).ok().unwrap();
+    let again = replace(&first, &[("file_offset", Val::Int(1024))]);
+    let io = replies(vec![first, other, again], vec![configuration()], metadata());
+    let mut source = fixture(io, &subject(), FROM, UNTIL, &budget(), "unused".into(), 1433).unwrap();
+    let (_, records) = consume(&mut source).await;
+    let numbers = |position: &str| {
+        let same = records.iter().filter(|event| event.position == position);
+        same.map(|event| event.graph_ordinal).collect::<Vec<_>>()
+    };
+    assert_eq!(records.len(), 3);
+    assert_eq!(numbers(&records[0].position), [0, 1]);
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+}
+
 #[tokio::test]
 async fn a_malformed_graph_never_becomes_an_empty_history() {
     let bad = file_row("2020-01-01T06:00:01Z", &KEY_LOOKUP_XDL.replace("</deadlock>", ""));

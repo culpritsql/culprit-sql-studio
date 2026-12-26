@@ -31,7 +31,7 @@
      }
     ],
     "headline": "Two transactions locked shop.customers and shop.orders in opposite order and waited on each other; session 75's transaction was rolled back.",
-    "id": "8e8d0546690aef93",
+    "id": "d5815aa08d151f363995fac3e6f4a0246e9928a150f2e0331f490babb3670efc",
     "objects": [
      "shop.customers",
      "shop.orders"
@@ -134,7 +134,7 @@
      }
     ],
     "headline": "Key-lookup deadlock on shop.customers: a read through ix_customers_email and a write to the same rows took their locks in opposite order; session 61's transaction was rolled back.",
-    "id": "948217a42dfae823",
+    "id": "40de602f1da8800dcf292a8e2ae7e0c888a247d18b704440f0ed92fa0a0343c0",
     "objects": [
      "shop.customers"
     ],
@@ -255,7 +255,7 @@
      }
     ],
     "headline": "Two transactions locked shop.customers and shop.orders in opposite order and waited on each other; session 75's transaction was rolled back.",
-    "id": "60c5fc0c135a790f",
+    "id": "988203a3d7514fc852df909e5cdab4d53c7bf6ce45197c5ab074aeb92c92fa95",
     "objects": [
      "shop.customers",
      "shop.orders"

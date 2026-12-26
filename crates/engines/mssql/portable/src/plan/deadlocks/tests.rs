@@ -1,5 +1,5 @@
 use super::*;
-use crate::plan::test_support::deadlocks::{KEY_LOOKUP_XDL, event};
+use crate::plan::test_support::deadlocks::{KEY_LOOKUP_XDL, event, whole_graph};
 use culprit_model::deadlock::DeadlockPattern;
 
 #[test]
@@ -186,4 +186,49 @@ fn a_claimed_deadlock_requires_a_graph_while_unrelated_events_can_be_empty() {
         parse_deadlock_xml(&partial, "system_health").is_err(),
         "a malformed claimed graph cannot yield a successful partial set"
     );
+}
+
+fn id(xml: &str) -> String {
+    let [graph] = <[_; 1]>::try_from(parse_deadlock_xml(xml, "pasted").unwrap()).unwrap();
+    graph.id
+}
+
+/// Management Studio saves the graph without its event, so the event's time can't be part of the ID.
+#[test]
+fn a_saved_graph_has_the_id_of_its_event() {
+    let graph = whole_graph("8194443284a0");
+    let saved = id(&graph);
+    assert_eq!(id(&format!("<deadlock-list>{graph}</deadlock-list>")), saved);
+    for (name, at) in [
+        ("xml_deadlock_report", "2026-10-11T12:05:01.123Z"),
+        ("database_xml_deadlock_report", "2026-10-11T12:05:01.1234567Z"),
+    ] {
+        let event = format!(r#"<event name="{name}" timestamp="{at}"><data><value>{graph}</value></data></event>"#);
+        assert_eq!(id(&event), saved, "{name}");
+    }
+    let mut shared = parse_deadlock_xml(&graph, "pasted").unwrap().remove(0);
+    redact(&mut shared);
+    assert_eq!(shared.id, saved);
+}
+
+/// Everybody may see the ID, so nobody can try values on it.
+#[test]
+fn deadlocks_that_only_a_value_tells_apart_have_one_id() {
+    assert_eq!(id(&whole_graph("8194443284a0")), id(&whole_graph("61a06abd401c")));
+}
+
+#[test]
+fn another_deadlock_of_the_same_sessions_has_its_own_id() {
+    let graph = whole_graph("8194443284a0");
+    let original = id(&graph);
+    for (was, is) in [
+        (r#"xactid="6615""#, r#"xactid="6616""#),
+        (r#"lasttranstarted="2026-10-11T12:04:58.070""#, r#"lasttranstarted="2026-10-11T12:04:58.073""#),
+        (r#"waittime="1891""#, r#"waittime="1892""#),
+        (r#"<victimProcess id="process6007a5c28"/>"#, r#"<victimProcess id="process6007a4478"/>"#),
+        (r#"id="lock60a4f5b80""#, r#"id="lock60a4f5b81""#),
+    ] {
+        assert!(graph.contains(was), "{was}");
+        assert_ne!(id(&graph.replace(was, is)), original, "{was}");
+    }
 }

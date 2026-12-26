@@ -1,6 +1,7 @@
 //! Parse already supplied InnoDB status; native reads, privileges and server timezone conversion remain caller-owned.
 use culprit_model::plan::deadlock::{
-    Deadlock, DeadlockPolicy, DeadlockProcess, DeadlockResource, LockHolder, classify_for,
+    Deadlock, DeadlockIdentity, DeadlockParticipant, DeadlockPolicy, DeadlockProcess, DeadlockResource, LockHolder,
+    classify_for,
 };
 use culprit_model::plan::{ClockWitness, DeadlockCodec};
 use culprit_model::{ClientName, Result, t};
@@ -104,6 +105,7 @@ pub fn parse_at(text: &str, at: Option<String>) -> Vec<Deadlock> {
 
     let mut txns: Vec<Txn> = Vec::new();
     let mut resources: Vec<DeadlockResource> = Vec::new();
+    let mut rows: Vec<String> = Vec::new();
     let mut victim: Option<String> = None;
     let mut current: Option<String> = None;
     // Some(true): lock lines that follow are held; Some(false): waited for; None: transaction header.
@@ -116,7 +118,8 @@ pub fn parse_at(text: &str, at: Option<String>) -> Vec<Deadlock> {
                  current: &Option<String>,
                  holding: Option<bool>,
                  txns: &[Txn],
-                 resources: &mut Vec<DeadlockResource>| {
+                 resources: &mut Vec<DeadlockResource>,
+                 rows: &mut Vec<String>| {
         let Some(Pending { object, index, page, mode, owner }) = pending.take() else { return };
         // The owner may be a transaction listed further down (MariaDB's CONFLICTING WITH): name it by its InnoDB id
         // until every transaction is known.
@@ -127,7 +130,11 @@ pub fn parse_at(text: &str, at: Option<String>) -> Vec<Deadlock> {
                 .unwrap_or(format!("trx:{trx}"))
         });
         let Some(process) = by_owner.or_else(|| current.clone()) else { return };
-        let id = format!("{object}/{index}/{page}/{}", heap.unwrap_or("?"));
+        let row = format!("{page}/{}", heap.unwrap_or("?"));
+        let id = format!("{object}/{index}/{row}");
+        if !page.is_empty() {
+            rows.push(row);
+        }
         let idx = match resources.iter().position(|r| r.id == id) {
             Some(i) => i,
             None => {
@@ -151,12 +158,12 @@ pub fn parse_at(text: &str, at: Option<String>) -> Vec<Deadlock> {
         let line = raw.trim_end();
         let t = line.trim();
         if t.starts_with("*** WAITING FOR THIS LOCK") || t.starts_with("*** CONFLICTING WITH") {
-            flush(&mut pending_record, None, &current, holding, &txns, &mut resources);
+            flush(&mut pending_record, None, &current, holding, &txns, &mut resources, &mut rows);
             holding = Some(t.starts_with("*** CONFLICTING"));
             continue;
         }
         if let Some(rest) = t.strip_prefix("*** (").and_then(|r| r.split_once(')')) {
-            flush(&mut pending_record, None, &current, holding, &txns, &mut resources);
+            flush(&mut pending_record, None, &current, holding, &txns, &mut resources, &mut rows);
             let (n, tail) = rest;
             let id = format!("({n})");
             if tail.contains("TRANSACTION:") {
@@ -172,7 +179,7 @@ pub fn parse_at(text: &str, at: Option<String>) -> Vec<Deadlock> {
             continue;
         }
         if let Some(rest) = t.strip_prefix("*** WE ROLL BACK TRANSACTION (") {
-            flush(&mut pending_record, None, &current, holding, &txns, &mut resources);
+            flush(&mut pending_record, None, &current, holding, &txns, &mut resources, &mut rows);
             victim = rest.split(')').next().map(|n| format!("({n})"));
             continue;
         }
@@ -205,7 +212,7 @@ pub fn parse_at(text: &str, at: Option<String>) -> Vec<Deadlock> {
             continue;
         }
         if t.starts_with("RECORD LOCKS ") || t.starts_with("TABLE LOCK ") {
-            flush(&mut pending_record, None, &current, holding, &txns, &mut resources);
+            flush(&mut pending_record, None, &current, holding, &txns, &mut resources, &mut rows);
             let owner = t.split("trx id ").nth(1).and_then(|r| r.split_whitespace().next()).map(str::to_string);
             let object = t
                 .split("table `")
@@ -220,7 +227,7 @@ pub fn parse_at(text: &str, at: Option<String>) -> Vec<Deadlock> {
                 .unwrap_or_default();
             if t.starts_with("TABLE LOCK ") {
                 pending_record = Some(Pending { object, index: "TABLE".into(), page: String::new(), mode, owner });
-                flush(&mut pending_record, None, &current, holding, &txns, &mut resources);
+                flush(&mut pending_record, None, &current, holding, &txns, &mut resources, &mut rows);
             } else {
                 let index =
                     t.split(" index ").nth(1).and_then(|r| r.split_whitespace().next()).unwrap_or("").to_string();
@@ -235,11 +242,11 @@ pub fn parse_at(text: &str, at: Option<String>) -> Vec<Deadlock> {
         }
         if let Some(rest) = t.strip_prefix("Record lock, heap no ") {
             let heap = rest.split_whitespace().next();
-            flush(&mut pending_record, heap, &current, holding, &txns, &mut resources);
+            flush(&mut pending_record, heap, &current, holding, &txns, &mut resources, &mut rows);
         }
         // Everything else is the record's contents, which Culprit doesn't keep.
     }
-    flush(&mut pending_record, None, &current, holding, &txns, &mut resources);
+    flush(&mut pending_record, None, &current, holding, &txns, &mut resources, &mut rows);
     for entry in resources.iter_mut().flat_map(|r| r.holders.iter_mut().chain(r.waiters.iter_mut())) {
         if let Some(trx) = entry.process.strip_prefix("trx:")
             && let Some(t) = txns.iter().find(|t| t.trx.as_deref() == Some(trx))
@@ -251,6 +258,7 @@ pub fn parse_at(text: &str, at: Option<String>) -> Vec<Deadlock> {
     if txns.is_empty() {
         return Vec::new();
     }
+    let id = identity(section, &txns, victim.as_deref(), rows).id();
     let processes = txns
         .into_iter()
         .map(|t| DeadlockProcess {
@@ -263,9 +271,23 @@ pub fn parse_at(text: &str, at: Option<String>) -> Vec<Deadlock> {
             ..Default::default()
         })
         .collect();
-    let mut d = Deadlock::new("InnoDB status", at, processes, resources);
+    let mut d = Deadlock::with_id(id, "InnoDB status", at, processes, resources);
     classify_for(deadlock_policy(), &mut d);
     vec![d]
+}
+
+/// What InnoDB printed of it, which every reader of its status has: the app, the collector and somebody who pasted it. The
+/// clock stays in the server's own time zone, because a pasted text doesn't say which one that is. A row is the place
+/// where it's stored, and its contents stay out.
+fn identity(section: &str, txns: &[Txn], victim: Option<&str>, rows: Vec<String>) -> DeadlockIdentity {
+    let participant = |txn: &Txn| DeadlockParticipant {
+        victim: victim == Some(txn.id.as_str()),
+        numbers: [("transaction", &txn.trx), ("thread", &txn.thread)]
+            .into_iter()
+            .filter_map(|(name, number)| Some((name, number.clone()?)))
+            .collect(),
+    };
+    DeadlockIdentity { at: local_time(section), participants: txns.iter().map(participant).collect(), locks: rows }
 }
 
 /// A lock line waiting for the record line that says which row (heap number) it is.
@@ -436,6 +458,37 @@ TRANSACTIONS
             (Some("45"), Some("UPDATE customers SET name = name WHERE id = 1"))
         );
         assert!(!serde_json::to_string(d).unwrap().contains("customer0@example.com"));
+    }
+
+    /// A pasted status has no time zone, and a server in another language has other names for the lock modes.
+    #[test]
+    fn a_deadlock_has_one_id_whether_its_time_zone_is_known_and_in_every_language() {
+        for status in [STATUS, MARIADB_STATUS] {
+            let id = |text: &str, at: Option<&str>| parse_at(text, at.map(Into::into)).remove(0).id;
+            let pasted = id(status, None);
+            assert_eq!(id(status, Some("2026-10-11T11:48:08Z")), pasted);
+            assert_eq!(id(latest_section(status).unwrap(), None), pasted);
+            assert_eq!(culprit_model::i18n::scope("de", || id(status, None)), pasted);
+        }
+    }
+
+    /// Everybody may see the ID, so nobody can try values on it.
+    #[test]
+    fn only_the_servers_own_numbers_make_the_id_of_a_deadlock() {
+        for status in [STATUS, MARIADB_STATUS] {
+            let id = |text: &str| parse_at(text, None).remove(0).id;
+            let other_values = status.replace("WHERE id = 1", "WHERE id = 2").replace("customer0@", "customer1@");
+            assert_ne!(other_values, status);
+            assert_eq!(id(&other_values), id(status));
+            let second = local_time(status).unwrap();
+            let later = status.replace(&second, &second.replace("2026-10-11", "2026-10-12"));
+            assert_ne!(id(&later), id(status), "transaction numbers can come back");
+        }
+        let other_transaction = STATUS.replace("2321", "2399");
+        assert_ne!(parse_at(&other_transaction, None)[0].id, parse_at(STATUS, None)[0].id);
+        let other_victim = STATUS.replace("*** WE ROLL BACK TRANSACTION (2)", "*** WE ROLL BACK TRANSACTION (1)");
+        assert_ne!(other_victim, STATUS);
+        assert_ne!(parse_at(&other_victim, None)[0].id, parse_at(STATUS, None)[0].id);
     }
 
     #[test]

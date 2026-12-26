@@ -918,7 +918,7 @@ pub(super) fn complete_deadlock_history(until: &str) -> RetainedCaptureBuffer {
         }),
     };
     let TelemetryRecord::Deadlock(mut second) = sample_deadlock_record() else { unreachable!() };
-    second.graph_ordinal = 1;
+    second.position = digest(b"deadlock-occurrence-2");
     RetainedCaptureBuffer::new(
         source,
         "db-deadlock-complete",

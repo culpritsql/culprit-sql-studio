@@ -98,14 +98,14 @@ async fn native_deadlock_graphs_keep_positions_and_share_the_interactive_parser(
             assert_eq!(shutdown, SourceShutdown::Quiescent);
             let (events, repeat, interactive) = observed?;
             assert_eq!(
-                events.iter().map(|event| &event.position).collect::<Vec<_>>(),
-                repeat.iter().map(|event| &event.position).collect::<Vec<_>>()
+                events.iter().map(|event| &event.proof).collect::<Vec<_>>(),
+                repeat.iter().map(|event| &event.proof).collect::<Vec<_>>()
             );
             let event = events.iter().find(|event| !event.graphs.is_empty()).ok_or_else(invalid_data)?;
             let graph = &event.graphs[0];
             assert_eq!(graph.processes.iter().filter(|process| process.victim).count(), 1);
             let mut exported = DeadlockEvent {
-                position: event.position.clone(),
+                position: graph.id.clone(),
                 file_id: event.file_id.clone(),
                 file_offset: event.offset.clone(),
                 graph_ordinal: 0,

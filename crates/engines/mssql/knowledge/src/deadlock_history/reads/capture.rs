@@ -9,7 +9,7 @@ use crate::{
     session::{ReadError, SqlServerSession},
 };
 use culprit_model::{
-    Result, SharedResourceKind,
+    OriginalDigest, Result, SharedResourceKind,
     time::{ObservationBounds, canonical_time},
 };
 use culprit_protocol::{
@@ -75,7 +75,8 @@ pub struct EventRead<R> {
     initial_at: Option<String>,
     description: Option<DeadlockHistoryHeader>,
     owner: Option<EventOwner>,
-    positions: Option<Vec<String>>,
+    /// What was read, so that a second read can tell whether it's still there unchanged.
+    proofs: Option<Vec<OriginalDigest>>,
     /// Why the events couldn't be read. The first page says it, because only then does somebody ask for them.
     refused: Option<culprit_model::Error>,
     records: Vec<DeadlockEvent>,
@@ -105,7 +106,7 @@ impl<R: SqlServerSession> EventRead<R> {
             initial_at: None,
             description: None,
             owner: None,
-            positions: None,
+            proofs: None,
             refused: None,
             records: vec![],
             offset: 0,
@@ -121,7 +122,7 @@ impl<R: SqlServerSession> EventRead<R> {
         self.initial_at = None;
         self.description = None;
         self.owner = None;
-        self.positions = None;
+        self.proofs = None;
         self.refused = None;
         self.records.clear();
         self.offset = 0;
@@ -133,7 +134,7 @@ impl<R: SqlServerSession> EventRead<R> {
         if let Some(error) = self.refused.take() {
             return Err(error);
         }
-        if self.positions.is_none() {
+        if self.proofs.is_none() {
             return Err(invalid_data());
         }
         let mut end = self.offset;
@@ -191,25 +192,25 @@ impl<R: SqlServerSession> EventRead<R> {
         }
         Ok(covered)
     }
-    fn same_positions(&self, events: &[native::Event]) -> bool {
-        self.positions.as_ref().is_some_and(|original| original.iter().eq(events.iter().map(|event| &event.position)))
+    fn is_unchanged(&self, events: &[native::Event]) -> bool {
+        self.proofs.as_ref().is_some_and(|original| original.iter().eq(events.iter().map(|event| &event.proof)))
     }
 
     /// Read the events and say in the header which part of the window they cover.
     async fn load(&mut self, history: &mut EventHistoryDescription) -> Result<()> {
         let Covered { events, retained_from, read_until, next } = self.read_native().await?;
-        let positions = events.iter().map(|event| event.position.clone()).collect();
+        let proofs = events.iter().map(|event| event.proof.clone()).collect();
         let mut records = Vec::new();
         for event in events {
-            for (ordinal, graph) in event.graphs.into_iter().enumerate() {
+            for graph in event.graphs {
                 if records.len() >= self.request.budget.max_snapshot_rows as usize {
                     return Err(CollectionStop::RowLimit.error());
                 }
                 let mut row = DeadlockEvent {
-                    position: event.position.clone(),
+                    position: graph.id,
                     file_id: event.file_id.clone(),
                     file_offset: event.offset.clone(),
-                    graph_ordinal: ordinal as u32,
+                    graph_ordinal: 0,
                     at: event.at.clone(),
                     processes: graph.processes,
                     resources: graph.resources,
@@ -219,7 +220,8 @@ impl<R: SqlServerSession> EventRead<R> {
                 records.push(row);
             }
         }
-        self.positions = Some(positions);
+        DeadlockEvent::number_look_alikes(&mut records);
+        self.proofs = Some(proofs);
         self.records = records;
         (history.retained_from, history.read_until, history.next) = (retained_from, read_until, next);
         Ok(())
@@ -378,10 +380,10 @@ impl<R: SqlServerSession> EventRead<R> {
             }
             if !configured {
                 let current_session = ConfiguredDatabaseSession::probe(&mut self.io).await?;
-                return Ok(current_session.is_none() && self.positions.as_deref() == Some(&[]));
+                return Ok(current_session.is_none() && self.proofs.as_deref() == Some(&[]));
             }
             return match self.read_native().await {
-                Ok(covered) => Ok(self.same_positions(&covered.events)),
+                Ok(covered) => Ok(self.is_unchanged(&covered.events)),
                 Err(error) if CollectionStop::from_error(&error) == CollectionStop::SourceChanged => Ok(false),
                 Err(error) => Err(error),
             };
@@ -416,7 +418,7 @@ impl<R: SqlServerSession> EventRead<R> {
             )?;
         }
 
-        Ok(owner_matches && self.refused.is_none() && self.positions.is_some())
+        Ok(owner_matches && self.refused.is_none() && self.proofs.is_some())
     }
     pub async fn close(&mut self) -> SourceShutdown {
         self.retire_observation();

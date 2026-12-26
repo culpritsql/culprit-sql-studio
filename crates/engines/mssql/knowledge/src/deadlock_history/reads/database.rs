@@ -328,24 +328,19 @@ fn decode_with_parser(
                     .filter(|node| node.has_tag_name("data") && node.attribute("name") == Some("xml_report")),
             )?;
             let value = only(report.children().filter(|node| node.has_tag_name("value")))?;
-            let position =
-                digest(&serde_json::to_vec(&(source, sequence, &at, native_xml)).map_err(|_| invalid_data())?);
+            let proof = Event::proof(&(source, sequence, &at, native_xml))?;
             let graphs = value
                 .descendants()
                 .filter(|node| node.has_tag_name("deadlock"))
-                .enumerate()
-                .map(|(ordinal, node)| {
-                    let mut graph =
-                        culprit_mssql_portable::plan::deadlocks::parse_deadlock_node(node, &label, Some(at.clone()))
-                            .ok_or_else(invalid_data)?;
-                    graph.id = digest(format!("mssql-ring-deadlock-v1:{position}:{ordinal}").as_bytes());
-                    Ok(graph)
+                .map(|node| {
+                    culprit_mssql_portable::plan::deadlocks::parse_deadlock_node(node, &label, Some(at.clone()))
+                        .ok_or_else(invalid_data)
                 })
                 .collect::<Result<Vec<_>>>()?;
             if graphs.is_empty() {
                 return Err(invalid_data());
             }
-            events.push(Event { position, file_id: source.to_owned(), offset: sequence.to_string(), at, graphs });
+            events.push(Event { proof, file_id: source.to_owned(), offset: sequence.to_string(), at, graphs });
         }
         // A cumulative drop or overwrite predating the window must not suppress future
         // observations. Without an event from before the window, loss may have taken its beginning:

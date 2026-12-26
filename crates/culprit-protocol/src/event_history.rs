@@ -1,12 +1,12 @@
 //! A retained event and its separately qualified history window.
 
 use culprit_model::{
-    Engine, ErrorCode, MeasurementScope, Profile, Result, parse_utc_instant,
+    Digest, Engine, ErrorCode, MeasurementScope, Profile, Result, parse_utc_instant,
     plan::deadlock::{Deadlock, DeadlockPattern, DeadlockProcess, DeadlockResource, redact_processes_and_resources_in},
     valid_digest,
 };
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
+use std::{collections::BTreeMap, time::Duration};
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
@@ -73,10 +73,11 @@ pub(crate) fn valid_position(position: &str) -> bool {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct DeadlockEvent {
-    /// Native file/buffer/event digest, established before redaction. Separate graphs have separate ordinals.
+    /// The deadlock's ID, the same as in the app and in a file.
     pub position: String,
     pub file_id: String,
     pub file_offset: String,
+    /// How many with the same ID came before it in this read.
     pub graph_ordinal: u32,
     pub at: String,
     pub processes: Vec<DeadlockProcess>,
@@ -84,15 +85,23 @@ pub struct DeadlockEvent {
     pub pattern: DeadlockPattern,
 }
 impl DeadlockEvent {
-    /// Position and graph ordinal distinguish simultaneous events even after redaction aliases their labels.
+    /// A source can have an event twice. The number tells such rows of one read apart, and the deadlock keeps its ID.
+    pub fn number_look_alikes(read: &mut [Self]) {
+        let mut before = BTreeMap::new();
+        for event in read {
+            let count = before.entry(event.position.clone()).or_default();
+            event.graph_ordinal = *count;
+            *count += 1;
+        }
+    }
+
     pub fn graph(&self, source: &str, scope: MeasurementScope, owner: Engine) -> Result<Deadlock> {
         if !self.is_valid() {
             return Err(culprit_model::error::Error::invalid(culprit_model::t!("collection.invalid_source")));
         }
-        let mut graph = Deadlock::new(source, Some(self.at.clone()), self.processes.clone(), self.resources.clone());
-        graph.id = culprit_model::plan::digest(
-            format!("retained-deadlock-v1:{}:{}", self.position, self.graph_ordinal).as_bytes(),
-        );
+        let id = Digest::parse(&self.position)?;
+        let mut graph =
+            Deadlock::with_id(id, source, Some(self.at.clone()), self.processes.clone(), self.resources.clone());
         culprit_model::deadlock::classify_retained_in(owner.spec(), &mut graph, scope);
         culprit_model::deadlock::redact_in(&mut graph, owner.spec());
         Ok(graph)
@@ -116,6 +125,24 @@ impl DeadlockEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_deadlock_that_a_source_has_twice_keeps_its_id_and_gets_a_number() {
+        let event = |id: &str| DeadlockEvent {
+            position: Digest::sha256(id.as_bytes()).into_string(),
+            file_id: Digest::sha256(b"file").into_string(),
+            file_offset: "512".into(),
+            graph_ordinal: 7,
+            at: "2026-03-04T12:00:00Z".into(),
+            processes: vec![DeadlockProcess::default()],
+            resources: vec![],
+            pattern: DeadlockPattern::Cycle,
+        };
+        let mut read = [event("first"), event("second"), event("first")];
+        DeadlockEvent::number_look_alikes(&mut read);
+        assert_eq!(read.each_ref().map(|event| event.graph_ordinal), [0, 0, 1]);
+        assert_eq!(read[0].position, read[2].position);
+    }
 
     #[test]
     fn retained_deadlock_clock_uses_exact_instants_and_rejects_unrepresentable_subseconds() {

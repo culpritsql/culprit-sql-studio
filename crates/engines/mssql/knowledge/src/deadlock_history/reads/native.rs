@@ -4,9 +4,9 @@ use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use crate::sql_time::UtcPredicate;
 
-use culprit_model::Deadlock;
 use culprit_model::plan::digest;
 use culprit_model::time::canonical_time;
+use culprit_model::{Deadlock, Digest, OriginalDigest};
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
@@ -20,11 +20,23 @@ pub enum Origin {
 }
 /// Kept private and never serialized. The source graph may contain identities and SQL literals.
 pub struct Event {
-    pub position: String,
+    /// Shows that two reads found the same event unchanged. It covers the statements, so it isn't a name of the event.
+    pub proof: OriginalDigest,
     pub file_id: String,
     pub offset: String,
     pub at: String,
     pub graphs: Vec<Deadlock>,
+}
+
+impl Event {
+    /// Covers everything that the source gave for the event, and where it stands there.
+    pub(super) fn proof(source: &(impl serde::Serialize + ?Sized)) -> culprit_model::Result<OriginalDigest> {
+        Digest::json(source).map(OriginalDigest::from).map_err(|_| invalid_data())
+    }
+
+    pub(super) fn ids(&self) -> impl Iterator<Item = &str> {
+        self.graphs.iter().map(|graph| graph.id.as_str())
+    }
 }
 
 /// What one read found, and which part of its window that covers.
@@ -110,24 +122,15 @@ pub fn decode_with_parser(row: &NativeRow) -> EventRead<Event> {
         return Err(invalid_data().into());
     }
     let file = text(row, "file_name")?;
-    let position =
-        digest(&serde_json::to_vec(&("xml_deadlock_report", &file, offset, &at, &xml)).map_err(|_| invalid_data())?);
+    let proof = Event::proof(&("xml_deadlock_report", &file, offset, &at, &xml))?;
     let mut parser = None;
-    let mut graphs = culprit_mssql_portable::plan::deadlocks::parse_with_time_observed(
+    let graphs = culprit_mssql_portable::plan::deadlocks::parse_with_time_observed(
         &xml,
         "system_health",
         Some(&at),
         |failure| parser = Some(failure),
     )
     .map_err(|error| ReadFailure { error, parser })?;
-    // Content/time/participants can repeat even within one native clock tick. Only this file decoder has
-    // the original event position; imported XML retains its independent content identity.
-    for (ordinal, graph) in graphs.iter_mut().enumerate() {
-        graph.id = digest(
-            &serde_json::to_vec(&("mssql-xel-deadlock-occurrence-v1", &position, ordinal))
-                .map_err(|_| invalid_data())?,
-        );
-    }
     // Invalid/unparseable native XML must not look like an empty successful event.
     culprit_mssql_portable::plan::xml::read(&xml, |doc| {
         doc.map(|_| ()).map_err(|failure| ReadFailure {
@@ -135,7 +138,7 @@ pub fn decode_with_parser(row: &NativeRow) -> EventRead<Event> {
             parser: Some(failure),
         })
     })?;
-    Ok(Event { position, file_id: digest(file.as_bytes()), offset: offset.to_string(), at, graphs })
+    Ok(Event { proof, file_id: digest(file.as_bytes()), offset: offset.to_string(), at, graphs })
 }
 
 #[cfg(test)]

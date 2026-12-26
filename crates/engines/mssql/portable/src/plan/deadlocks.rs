@@ -1,7 +1,10 @@
 //! Parse saved SQL Server graphs and native event envelopes without I/O.
 use culprit_model::{
     ClientName, Error, QueryHash, Result,
-    deadlock::{Deadlock, DeadlockPolicy, DeadlockProcess, DeadlockResource, LockHolder, classify_for},
+    deadlock::{
+        Deadlock, DeadlockIdentity, DeadlockParticipant, DeadlockPolicy, DeadlockProcess, DeadlockResource, LockHolder,
+        classify_for,
+    },
     message,
     plan::deadlock::redact_for_policy,
     t,
@@ -157,6 +160,36 @@ impl Ran {
     }
 }
 
+/// The times at which a session began its transaction and its batch, on the server's clock.
+const CLOCKS: [&str; 2] = ["lasttranstarted", "lastbatchstarted"];
+/// What else SQL Server says of a process that names it and nothing that somebody typed or stored. The time that it waited
+/// tells two deadlocks of one parallel query apart.
+const NUMBERS: [&str; 6] = ["id", "spid", "ecid", "xactid", "logused", "waittime"];
+
+/// SQL Server writes all of this into the graph itself, so a saved .xdl without its event has the same ID as the event in
+/// the files or the ring buffer. A `waitresource` isn't taken, because it has the hash of a key's values. Only a graph
+/// without any clock needs the time of its event.
+fn identity(node: Node, victims: &[String], at: Option<&str>) -> DeadlockIdentity {
+    let children = |list: &str| child(node, list).into_iter().flat_map(|list| list.children()).filter(Node::is_element);
+    let processes = || children("process-list").filter(|child| child.has_tag_name("process"));
+    let numbers = |process: Node| {
+        CLOCKS.iter().chain(&NUMBERS).filter_map(|name| Some((*name, attr(process, name)?))).collect::<Vec<_>>()
+    };
+    let has_clock = processes().any(|process| CLOCKS.iter().any(|clock| attr(process, clock).is_some()));
+    DeadlockIdentity {
+        at: at.filter(|_| !has_clock).map(str::to_owned),
+        participants: processes()
+            .map(|process| DeadlockParticipant {
+                victim: attr(process, "id").is_some_and(|id| victims.contains(&id)),
+                numbers: numbers(process),
+            })
+            .collect(),
+        locks: children("resource-list")
+            .filter_map(|lock| Some(format!("{} {}", lock.tag_name().name(), attr(lock, "id")?)))
+            .collect(),
+    }
+}
+
 /// Decode one supplied graph. Native adapters validate their event clock and position before calling this parser.
 pub fn parse_deadlock_node(node: Node, source: &str, at: Option<String>) -> Option<Deadlock> {
     let mut victims: Vec<String> = child(node, "victim-list")
@@ -221,7 +254,8 @@ pub fn parse_deadlock_node(node: Node, source: &str, at: Option<String>) -> Opti
                 .collect()
         })
         .unwrap_or_default();
-    let mut d = Deadlock::new(source, at, processes, resources);
+    let id = identity(node, &victims, at.as_deref()).id();
+    let mut d = Deadlock::with_id(id, source, at, processes, resources);
     classify(&mut d);
     Some(d)
 }

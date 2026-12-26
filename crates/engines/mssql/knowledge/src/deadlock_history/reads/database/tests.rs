@@ -18,7 +18,7 @@ async fn explicit_bounded_session_keeps_fractional_time_and_exact_event_identity
     let event = &events[0];
     assert_eq!(event.at, "2020-01-01T06:00:30.153333300Z");
     assert_eq!(event.offset, "9007199254740993");
-    assert_eq!(event.position.len(), 64);
+    assert!(event.proof.is_valid());
     assert_eq!(event.graphs.len(), 1);
     assert_eq!(event.graphs[0].at.as_deref(), Some(event.at.as_str()));
     assert_eq!(event.graphs[0].processes[0].session.as_deref(), Some("20"));
@@ -223,11 +223,12 @@ async fn stable_native_identity_survives_clock_jitter_and_same_time_sequences_so
     let mut io = FakeRead::new(vec![Ok(vec![configuration()]), Ok(vec![target(&events)])]);
     let original = capture(&mut io).await.unwrap();
     assert_eq!(original.iter().map(|event| event.offset.as_str()).collect::<Vec<_>>(), ["2", "10"]);
-    assert_ne!(original[0].graphs[0].id, original[1].graphs[0].id);
+    assert_eq!(original[0].graphs, original[1].graphs, "the place in the buffer isn't part of a deadlock's ID");
+    assert_ne!(original[0].proof, original[1].proof);
     let next_tick = replace(&configuration(), &[("created", Val::Text("2020-01-01T05:00:00.1566667".into()))]);
     let mut io = FakeRead::new(vec![Ok(vec![next_tick]), Ok(vec![target(&events)])]);
     let repeated = capture(&mut io).await.unwrap();
-    assert_eq!(original[0].position, repeated[0].position);
+    assert_eq!(original[0].proof, repeated[0].proof);
     for change in [
         ("session_key", Val::Text("b".repeat(64))),
         ("event_session_id", Val::Int(5)),
@@ -237,7 +238,8 @@ async fn stable_native_identity_survives_clock_jitter_and_same_time_sequences_so
         let mut io = FakeRead::new(vec![Ok(vec![replace(&configuration(), &[change])]), Ok(vec![target(&events)])]);
         let restarted = capture(&mut io).await.unwrap();
         assert_ne!(original[0].file_id, restarted[0].file_id);
-        assert_ne!(original[0].position, restarted[0].position);
+        assert_ne!(original[0].proof, restarted[0].proof);
+        assert_eq!(original[0].graphs, restarted[0].graphs);
     }
 }
 

@@ -1,7 +1,7 @@
 use super::fixture::file_row;
 use super::*;
 use crate::deadlock_history::reads::database;
-use crate::plan_capture::fixture::event;
+use crate::plan_capture::fixture::{event, whole_graph};
 use crate::row::{NativeRow, Val};
 use crate::session::ReadResult;
 use crate::session::scripted::FakeRead;
@@ -226,4 +226,42 @@ async fn a_list_of_locks_that_was_not_read_is_not_an_empty_one() {
     {
         assert_eq!(read(vec![row(list, Val::Null)]).await.unwrap_err().message, message);
     }
+}
+
+/// The collector and the app read it from the files of the server or from the ring buffer, and somebody imports a file of
+/// events or pastes a graph that Management Studio saved.
+#[tokio::test]
+async fn one_deadlock_has_one_id_in_every_reader_and_a_value_never_changes_it() {
+    use super::database::fixture as ring;
+    use culprit_mssql_portable::plan::{ExtendedEventsFormat, deadlocks::parse_deadlock_xml};
+    use culprit_protocol::own_logs::{LogRecords, SuppliedLog};
+
+    let at = "2020-01-01T06:00:30.1533333Z";
+    let read = async |value: &str| {
+        let graph = whole_graph(value);
+        let event = |name: &str| {
+            format!(
+                r#"<event name="{name}" package="sqlserver" timestamp="{at}"><action name="event_sequence" package="package0"><value>7</value></action><data name="xml_report"><value>{graph}</value></data></event>"#
+            )
+        };
+        let file = native::fixture::decode(&file_row(at, &event("xml_deadlock_report"))).unwrap();
+        let target = ring::target(&[event("database_xml_deadlock_report")]);
+        let mut io = FakeRead::new(vec![Ok(vec![ring::configuration()]), Ok(vec![target])]);
+        let window = ("2020-01-01T06:00:00Z", "2020-01-01T07:00:00Z");
+        let buffer = ring::read(&mut io, "db", window.0, window.1, 10, false).await.unwrap();
+        let exported = format!("<events>{}</events>", event("xml_deadlock_report"));
+        let imported: LogRecords<_, ()> = crate::native_failures::extended_events::decode_supplied(
+            &SuppliedLog { bytes: exported.as_bytes(), limits: Default::default(), complete: true, artifact: "file" },
+            ExtendedEventsFormat::Xml,
+        );
+        [
+            file.graphs[0].id.clone(),
+            buffer[0].graphs[0].id.clone(),
+            imported.events.unwrap().deadlocks[0].graph.id.clone(),
+            parse_deadlock_xml(&graph, "pasted").unwrap()[0].id.clone(),
+        ]
+    };
+    let ids = read("8194443284a0").await;
+    assert_eq!(ids, std::array::from_fn(|_| ids[0].clone()));
+    assert_eq!(ids, read("61a06abd401c").await);
 }

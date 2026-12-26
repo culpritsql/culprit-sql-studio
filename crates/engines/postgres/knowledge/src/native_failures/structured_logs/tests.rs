@@ -393,6 +393,26 @@ fn unsupported_graph_tail_is_not_silently_replaced_by_a_valid_cycle_prefix() {
     assert_eq!(pasted.len(), 1, "pasted log headers are separated before native DETAIL parsing");
 }
 
+/// The log exists as text, JSON and CSV, and a shared copy lacks the transactions and a clock without a known zone.
+#[test]
+fn one_deadlock_has_one_id_in_every_form_of_the_log_and_in_a_shared_copy() {
+    use culprit_model::native_failures::NativeFailureEvent;
+    use culprit_postgres_portable::plan::deadlocks::parse_deadlock_log;
+    for zone in ["UTC", "CET"] {
+        let mut value = native("40P01");
+        value["timestamp"] = json!(format!("2026-11-13 12:00:01.123 {zone}"));
+        value["detail"] = json!(DETAIL);
+        let json = json_batch(&[value.clone()]).records.pop().unwrap().into_observation().unwrap();
+        let csv = parse(csv_record(&value).as_bytes(), PostgresLogFormat::Csv, NativeLogLimits::default());
+        let csv = csv.unwrap().records.pop().unwrap().into_observation().unwrap();
+        let text = format!("2026-11-13 12:00:01 {zone} [539] ERROR:  deadlock detected\nDETAIL:  {DETAIL}");
+        let mut shared = json.clone();
+        shared.redact_event_for_sharing();
+        let ids = [json, csv, shared].map(|row| row.deadlock_graph().unwrap().id);
+        assert_eq!(ids, [(); 3].map(|()| parse_deadlock_log(&text)[0].id.clone()), "{zone}");
+    }
+}
+
 #[test]
 fn success_and_warning_records_remain_non_failure_context_without_an_absence_claim() {
     let batch = json_batch(&[native("00000"), native("01000"), native("02000")]);
@@ -447,7 +467,7 @@ fn a_shared_record_keeps_its_ids_its_graph_and_its_client_and_no_raw_diagnostics
     for private in ["message-private", "private-detail", "private-context", "sql-private"] {
         assert!(!encoded.contains(private), "{private}");
     }
-    for derived in ["id", "headline", "explanation", "fixes", "objects", "source", "at"] {
+    for derived in ["headline", "explanation", "fixes", "objects", "source", "at"] {
         assert!(json["deadlock"].get(derived).is_none(), "{derived} is derived presentation, not a native fact");
     }
     let mut oversize_clock = native("53200");

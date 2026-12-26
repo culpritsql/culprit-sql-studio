@@ -163,7 +163,7 @@ pub fn decode_supplied<Job>(
         events::{ChangeEvent, EventKind, EventSource},
         i18n::MessageValue,
         message,
-        plan::{ImportedEventDeadlock, digest},
+        plan::ImportedEventDeadlock,
     };
     use culprit_mssql_portable::plan::{
         ExtendedEventsFormat,
@@ -211,16 +211,8 @@ pub fn decode_supplied<Job>(
             unplaced_positions.push(row.position);
         }
     }
-    let deadlocks = batch
-        .deadlocks
-        .into_iter()
-        .enumerate()
-        .map(|(ordinal, (position, mut graph))| {
-            // Artifact identity keeps distinct supplied positions; it is never a native occurrence/execution count.
-            graph.id = digest(format!("imported-xe-graph-v1:{artifact}:{position}:{ordinal}").as_bytes());
-            ImportedEventDeadlock { position, graph }
-        })
-        .collect();
+    let deadlocks =
+        batch.deadlocks.into_iter().map(|(position, graph)| ImportedEventDeadlock { position, graph }).collect();
     LogRecords {
         rows: batch.records,
         issues: batch.issues,

@@ -2,9 +2,11 @@
 
 mod diagnosis;
 pub mod disclosure;
+mod identity;
 mod recording;
 
 use crate::ClientName;
+pub use identity::{DeadlockIdentity, DeadlockParticipant};
 use recording::MessageSlot;
 
 use crate::i18n::{Message, MessageValue};
@@ -294,7 +296,7 @@ impl DeadlockFixKind {
 #[derive(TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct Deadlock {
-    /// Stable for the same event: time plus participants.
+    /// The same for the same deadlock, wherever somebody reads it: see [`DeadlockIdentity`].
     pub id: String,
     /// When the engine detected it (RFC 3339 UTC), when known.
     pub at: Option<String>,
@@ -576,19 +578,16 @@ impl Deadlock {
         DeadlockGroup { pattern: self.pattern, objects: self.objects.clone() }
     }
 
-    /// A deadlock as an engine parsed it, before `classify` names it.
-    pub fn new(
+    /// A deadlock as an engine read it, before `classify` names it. Its ID comes from [`DeadlockIdentity::id`].
+    pub fn with_id(
+        id: Digest,
         source: &str,
         at: Option<String>,
         processes: Vec<DeadlockProcess>,
         resources: Vec<DeadlockResource>,
     ) -> Deadlock {
-        let mut participants: Vec<String> =
-            processes.iter().map(|p| p.session.clone().unwrap_or_else(|| p.id.clone())).collect();
-        participants.sort();
-        let id = format!("{:016x}", fnv(&format!("{}|{}", at.as_deref().unwrap_or(""), participants.join(","))));
         Deadlock {
-            id,
+            id: id.into_string(),
             at,
             source: source.to_string(),
             processes,
@@ -601,6 +600,23 @@ impl Deadlock {
             messages: DeadlockMessages::default(),
             advice_engine: None,
         }
+    }
+
+    /// A deadlock that a test made up. The product has the server's own numbers and uses [`Self::with_id`].
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn new(
+        source: &str,
+        at: Option<String>,
+        processes: Vec<DeadlockProcess>,
+        resources: Vec<DeadlockResource>,
+    ) -> Deadlock {
+        let participant = |process: &DeadlockProcess| DeadlockParticipant {
+            victim: process.victim,
+            numbers: vec![("session", process.session.clone().unwrap_or_else(|| process.id.clone()))],
+        };
+        let participants = processes.iter().map(participant).collect();
+        let id = DeadlockIdentity { at: at.clone(), participants, locks: Vec::new() }.id();
+        Self::with_id(id, source, at, processes, resources)
     }
 
     pub fn advice_engine(&self) -> Option<&crate::EngineId> {
@@ -653,10 +669,6 @@ impl Deadlock {
             ),
         }
     }
-}
-
-fn fnv(text: &str) -> u64 {
-    text.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3))
 }
 
 /// Presentation facts selected by the owner at the deadlock boundary.

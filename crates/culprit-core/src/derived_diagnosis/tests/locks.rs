@@ -58,6 +58,7 @@ fn an_advisory_lock_of_postgresql_leaves_its_key_behind() {
         reporter: Some("539"),
         statement: Some("SELECT pg_advisory_lock(47114711)"),
         context: Some(r#"while updating tuple (0,1) in relation "orders""#),
+        logged_at: AT,
         at: Some(AT.into()),
     };
     let graph = parse_deadlock_details(&detail, context).unwrap();

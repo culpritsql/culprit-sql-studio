@@ -80,6 +80,10 @@ async fn a_deadlock_in_two_windows_counts_once_also_after_a_restart_or_when_its_
     assert_eq!(times(&same.0), ["12:02:00"]);
     let restarted = Poll { epoch: "second start", ..Poll::new(answer(), first.next.as_deref(), window) }.run().await;
     assert_eq!(times(&restarted.0), ["12:02:00"]);
+    let elsewhere = [("file_name", Val::Text("/logs/copied.xel".into())), ("file_offset", Val::Int(4096))];
+    let copied = vec![replace(&known(), &elsewhere), deadlock("12:02:00", 1024)];
+    let copied = Poll { epoch: "second start", ..Poll::new(copied, first.next.as_deref(), window) }.run().await;
+    assert_eq!(times(&copied.0), ["12:02:00"], "a copy of the file has nothing new");
     let no_position = [SqlParameter::Text("".into()), SqlParameter::Integer(-1), SqlParameter::Integer(1)];
     assert_eq!(restarted.1[4..7], no_position, "the time since the last poll is asked for");
 

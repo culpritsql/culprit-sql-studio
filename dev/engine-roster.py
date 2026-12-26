@@ -399,6 +399,7 @@ def render_cargo(manifest: Manifest) -> str:
         "serde.workspace = true",
         "",
         "[dev-dependencies]",
+        'culprit-model = { path = "../culprit-model", default-features = false, features = ["test-support"] }',
         "serde_json.workspace = true",
         "",
     ]

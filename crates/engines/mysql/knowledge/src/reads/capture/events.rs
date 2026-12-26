@@ -62,18 +62,18 @@ impl DeadlockHistory {
         let (from, until) = history_bounds(&self.from, &self.until)?;
         let window = from..until;
         let mut records = vec![];
-        for (ordinal, graph) in native_plan::deadlocks::parse_at(buffer, Some(at.into())).into_iter().enumerate() {
+        for graph in native_plan::deadlocks::parse_at(buffer, Some(at.into())) {
             let at = graph.at.ok_or_else(native::invalid)?;
             let instant = parse_utc_instant(&at).map_err(|_| native::invalid())?;
             if !window.contains(&instant) {
                 continue;
             }
             let mut event = DeadlockEvent {
-                position: digest(buffer.as_bytes()),
+                position: graph.id,
                 file_id: digest(b"innodb-status-latest-deadlock-buffer"),
                 // Actual byte offset in the native SHOW ENGINE response. The file ID names the retained buffer.
                 file_offset: status.find(buffer).ok_or_else(native::invalid)?.to_string(),
-                graph_ordinal: ordinal as u32,
+                graph_ordinal: 0,
                 at,
                 processes: graph.processes,
                 resources: graph.resources,
@@ -85,6 +85,7 @@ impl DeadlockHistory {
             }
             records.push(event);
         }
+        DeadlockEvent::number_look_alikes(&mut records);
         Ok(records)
     }
 }
@@ -191,6 +192,7 @@ TRANSACTIONS
         let [event] = captured.as_slice() else { panic!("the one-nanosecond window contains the event") };
         assert_eq!(event.at, at);
         assert_eq!(event.processes.len(), 2);
+        assert_eq!(event.position, native_plan::deadlocks::parse_at(STATUS, None)[0].id, "as in the app");
         assert_eq!(events(at, before, after).unwrap(), captured);
         assert!(events(at, before, at).unwrap().is_empty());
         assert!(events(at, after, later).unwrap().is_empty());
