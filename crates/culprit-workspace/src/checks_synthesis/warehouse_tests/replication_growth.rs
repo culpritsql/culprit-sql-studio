@@ -190,6 +190,12 @@ fn a_series_goes_on_where_measures_cannot_be_subtracted_but_not_past_the_hour() 
     elsewhere.source = "another-read".into();
     assert_eq!(replication_series(&anchor, [(0, &elsewhere)]).unwrap().preceding, [0; 0]);
 
+    // Another kind of capture from the same source is no earlier round of this one.
+    let mut another_kind = partial.clone();
+    let SourceObservation::Snapshot { snapshot, .. } = &mut another_kind.observation else { unreachable!() };
+    snapshot.dataset = SnapshotDataset::Settings;
+    assert_eq!(replication_series(&anchor, [(0, &another_kind)]).unwrap().preceding, [0; 0]);
+
     let (late, _) = crate::capture_fixtures::replication::read_at(galera_sample(Queued, 0, 7), "02:30");
     let stale = replication_series(&late, [(0, &anchor)]).unwrap();
     assert!(stale.preceding.is_empty());

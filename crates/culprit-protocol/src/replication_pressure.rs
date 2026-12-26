@@ -25,15 +25,19 @@ pub struct ReplicationHeader<'a, Dataset> {
     pub snapshot: &'a crate::StateSnapshotDescription<Dataset>,
 }
 
-impl<Dataset> ReplicationHeader<'_, Dataset> {
+impl<Dataset: PartialEq> ReplicationHeader<'_, Dataset> {
+    /// Two kinds of captures can have the same source, such as the counters and the texts of statements.
     fn same_series(&self, other: &Self) -> bool {
-        self.source == other.source && self.target == other.target && self.partition == other.partition
+        self.source == other.source
+            && self.target == other.target
+            && self.partition == other.partition
+            && self.snapshot.dataset == other.snapshot.dataset
     }
 }
 
 /// Native bindings qualify the owner and extract typed readings from a record in that scope.
 pub trait ReplicationSource {
-    type Dataset;
+    type Dataset: PartialEq;
     type Record;
     type Gauge: ReplicationMeasurement + Ord;
 
