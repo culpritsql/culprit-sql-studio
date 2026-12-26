@@ -466,7 +466,7 @@ fn a_failed_query_says_how_often_its_statement_failed_and_no_count_is_impossible
     };
     let summary = failed(320, 12_801).summary();
     assert!(
-        summary.ends_with("In the time that was read, the statement failed this way in 320 of its 12.8K runs."),
+        summary.ends_with("In the time that was read, the statement failed this way in 320 of its 13K runs."),
         "{summary}"
     );
     for (failures, runs, possible) in [(1, 1, true), (0, 5, false), (6, 5, false)] {

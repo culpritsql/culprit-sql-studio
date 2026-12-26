@@ -1,5 +1,8 @@
 use super::*;
-use crate::evidence::{CLICKHOUSE_OPERATIONAL_SOURCE, ClickHouseDiskSpace, ClickHouseFailure, ClickHouseQueryFamily};
+use crate::evidence::{
+    CLICKHOUSE_OPERATIONAL_SOURCE, ClickHouseDiskSpace, ClickHouseFailure, ClickHouseQueryFamily,
+    ClickHouseQueryResources,
+};
 use culprit_model::{
     CaptureIdentity, DatabaseIdentity, SourceContinuity, StateSourceCoverage, plan::DefinitionPayload,
 };
@@ -46,7 +49,11 @@ fn moment(at: &str) -> i64 {
 
 fn family(id: &str, text: &str) -> ClickHouseObservation {
     ClickHouseObservation::QueryFamily(ClickHouseQueryFamily {
-        resources: Some(Box::default()),
+        resources: Some(Box::new(ClickHouseQueryResources {
+            latency_samples: 1,
+            p95_ms: Some(0.0),
+            ..Default::default()
+        })),
         node: "node".into(),
         database: "demo".into(),
         family: id.into(),
