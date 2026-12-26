@@ -35,6 +35,20 @@ pub(crate) fn hyperscale_id<'a>(target: &CollectionTarget, partition: &'a Source
     database_member(target, partition, HYPERSCALE_REPLICA).filter(|id| native_guid(id))
 }
 
+/// Whether this copy is the one that takes the writes of its Hyperscale database. No other one does at the same time:
+/// "Only the primary compute replica accepts read/write requests."
+/// <https://learn.microsoft.com/en-us/azure/azure-sql/database/service-tier-hyperscale-frequently-asked-questions-faq>
+/// When another one takes over, nothing goes on in the one before, whether it wrote or only read. Microsoft describes
+/// "active connections being dropped" during a failover
+/// (<https://learn.microsoft.com/en-us/azure/azure-sql/database/service-tier-hyperscale-replicas#high-availability-replica>)
+/// and says of the same switch at the end of scaling: "open connections to the current database engine will be terminated,
+/// and uncommitted transactions will be rolled back."
+/// <https://learn.microsoft.com/en-us/azure/azure-sql/database/scale-resources>
+/// The other tiers don't need it, because there the writable copy has the same name after a failover.
+pub(crate) fn is_only_writer(target: &CollectionTarget, partition: &SourcePartition, writable: Option<bool>) -> bool {
+    writable == Some(true) && hyperscale_id(target, partition).is_some()
+}
+
 /// Whether the partition is one copy of this very database, on Hyperscale or on another tier.
 pub(crate) fn is_database_copy(target: &CollectionTarget, partition: &SourcePartition) -> bool {
     hyperscale_id(target, partition).is_some()

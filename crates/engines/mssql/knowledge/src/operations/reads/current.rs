@@ -158,17 +158,21 @@ impl Capture {
         self.admit_profile(&owner)?;
         let profile_from = self.bind_profile(io, &owner, at, at)?;
         let mut frame = pool::read(io, &before, &self.budget).await?;
-        frame.sources = name_start(frame.sources, before.server_started_at());
+        frame.sources = name_process(frame.sources, before.server_started_at(), false);
         self.observed = Some(Observed { owner, until: frame.context.observed_until.clone(), profile_from });
         Ok(frame)
     }
 }
 
-/// The queue of the workers is gone after a restart, so the capture says when its process started. One source says it for
-/// all of them.
-fn name_start(mut sources: Vec<StateSourceCoverage>, started_at: Option<UtcInstant>) -> Vec<StateSourceCoverage> {
+/// The queue of the workers is gone after a restart and after a failover, so the capture says when its process started and
+/// whether it takes the writes. One source says it for all of them.
+fn name_process(
+    mut sources: Vec<StateSourceCoverage>,
+    started_at: Option<UtcInstant>,
+    only_writer: bool,
+) -> Vec<StateSourceCoverage> {
     if let Some(first) = sources.first_mut() {
-        *first = first.clone().with_server_start(started_at);
+        *first = first.clone().with_server_start(started_at).from_only_writer(only_writer);
     }
     sources
 }
@@ -292,7 +296,7 @@ impl FrozenDeclaration for Capture {
             }
         }
         sources.extend(properties);
-        let sources = name_start(sources, owner.server_started_at(&from));
+        let started_at = owner.server_started_at(&from);
         if !owner.accepts_observation_bounds(&from, &until) {
             return Err(CollectionStop::SourceChanged.error());
         }
@@ -307,6 +311,9 @@ impl FrozenDeclaration for Capture {
                 _ => None,
             },
         };
+        let only_writer =
+            crate::replica::is_only_writer(&context.target, &context.partition, context.database_writable);
+        let sources = name_process(sources, started_at, only_writer);
         self.observed = Some(Observed { owner, until, profile_from });
         Ok(OperationalFrame { context, pool: None, batches: rows.batches, sources })
     }

@@ -707,6 +707,17 @@ are over. What is on a disk or on another server goes on, and the next complete 
 later start of the same server, which the capture carries in `StateSourceCoverage::server_started_at`. A connection that
 fails or a source that can't say when its server started proves nothing. If the same trouble is there again in the new
 process, it's another incident.
+
+After a failover another copy of the database answers, and its name is new. It proves the same if three things are true:
+it's the same database by its identity, both copies said that they were the only one that takes writes
+(`StateSourceCoverage::only_writer`), and the collector began the read of the new copy after the one that saw the trouble
+last. That order is the collector's own (`CaptureIdentity::was_taken_after`), because the two servers have two clocks and
+the new one can have run beside the other for days. The proof carries the time of the first read, as nobody knows when
+exactly the copy took over. Only an engine that never has two writable copies, and whose failover ends every connection to
+the copy before, may say the second. SQL Server says it for Hyperscale, beside the sentences of Microsoft's documentation
+in [`replica.rs`](../crates/engines/mssql/knowledge/src/replica.rs). A copy that is only read proves nothing about the
+writable one, and the other way round.
+
 One-off page-wait investigations use the existing durable fleet scheduler, resource admission and cooldowns. Periodic
 work takes precedence; a focused attempt must fit its start window, native deadline, shutdown and resource gap before
 the next periodic deadline. A fresh baseline binds the selected saved route to its native source, epoch and population.

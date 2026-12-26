@@ -340,6 +340,11 @@ pub fn ended_by_restart(at: &UtcInstant) -> Message {
     message!("view.incident_history.ended_by_restart", at = MessageValue::Timestamp(at.to_string()))
 }
 
+/// The same after a failover. Nobody knows when it happened, only that the other copy was in use at this time.
+pub fn ended_by_takeover(first_read: &UtcInstant) -> Message {
+    message!("view.incident_history.ended_by_takeover", at = MessageValue::Timestamp(first_read.to_string()))
+}
+
 fn recorded_reasons<E: ReportedEpisode>(
     revision: &DiagnosticRevision<E, E::Intent>,
     mut reasons: Vec<Message>,

@@ -751,6 +751,7 @@ async fn builtin_focused_blocking_uses_the_same_native_reader_and_refuses_every_
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
         },
         measurement_scope: culprit_model::MeasurementScope::Database,
+        only_writer: false,
     };
     let request = request(original);
     let recipe = crate::recipes::declarations().into_iter().find(|recipe| recipe.id == "postgres.blocking").unwrap();

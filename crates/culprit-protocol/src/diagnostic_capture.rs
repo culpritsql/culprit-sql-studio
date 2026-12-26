@@ -171,6 +171,14 @@ pub enum DiagnosticRecoveryProof {
         /// When the new process started, as the server says it.
         at: culprit_model::UtcInstant,
     },
+    /// Another copy of the database takes its writes now, and the trouble lived in the server of the copy before. Nobody
+    /// knows when exactly it took over, and its own server can have run long before.
+    AnotherCopyTookOver {
+        /// The first read of the copy that took over. The collector began it after the trouble was last seen.
+        capture: DiagnosticCaptureRef,
+        /// When this read was made, by the clock of the copy that took over.
+        observed_at: culprit_model::UtcInstant,
+    },
 }
 impl DiagnosticRecoveryProof {
     pub fn capture(&self) -> &DiagnosticCaptureRef {
@@ -180,8 +188,14 @@ impl DiagnosticRecoveryProof {
             | Self::ReplicationGaugeReturned { capture, .. }
             | Self::QuietHours { capture, .. }
             | Self::HistoryReplaced { capture, .. }
-            | Self::ServerRestarted { capture, .. } => capture,
+            | Self::ServerRestarted { capture, .. }
+            | Self::AnotherCopyTookOver { capture, .. } => capture,
         }
+    }
+    /// Whether the trouble ended with the process that it lived in. The header of any read of the new process shows that,
+    /// whatever the read is about.
+    pub fn is_by_new_process(&self) -> bool {
+        matches!(self, Self::ServerRestarted { .. } | Self::AnotherCopyTookOver { .. })
     }
     pub fn observation(&self) -> Option<&DiagnosticEvidenceRef> {
         match self {
@@ -197,15 +211,17 @@ impl DiagnosticRecoveryProof {
         if !original.is_valid() || !capture.is_valid() || capture.capture == original.capture {
             return false;
         }
-        // Any read of the server can show that it was started again.
-        if matches!(self, Self::ServerRestarted { .. }) {
+        if self.is_by_new_process() {
             return true;
         }
         if !spans(&capture.source_scope_id) {
             return false;
         }
         match self {
-            Self::CompleteScope { .. } | Self::HistoryReplaced { .. } | Self::ServerRestarted { .. } => true,
+            Self::CompleteScope { .. }
+            | Self::HistoryReplaced { .. }
+            | Self::ServerRestarted { .. }
+            | Self::AnotherCopyTookOver { .. } => true,
             Self::QuietHours { since, until, .. } => since < until,
             Self::ObservedHealthySubject { observation, .. } => {
                 observation.is_valid()

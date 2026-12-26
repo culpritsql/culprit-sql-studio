@@ -190,6 +190,11 @@ impl<D> StateSnapshotDescription<D> {
         self.sources.iter().find_map(|source| started_before(source, &self.observed_until))
     }
 
+    /// Whether the copy of the database that was read is the only one that takes writes.
+    pub fn is_from_only_writer(&self) -> bool {
+        self.sources.iter().any(|source| source.only_writer)
+    }
+
     /// The header of a read that brought this many rows between two moments. Every reader counts them here, because a
     /// number that doesn't fit has to stop the capture. Cut off, it would say that a large read saw almost nothing.
     pub fn of_rows(

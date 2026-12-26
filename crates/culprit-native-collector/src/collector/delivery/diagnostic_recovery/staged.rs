@@ -326,10 +326,10 @@ impl<'a> StagedDiagnostics<'a> {
                 return Err(locate_error!(invalid(), "delivery.staged_diagnostics.recovery_receipt_matches"));
             }
             let intent = native_intent(capture)?;
-            let is_restart = matches!(proof, DiagnosticRecoveryProof::ServerRestarted { .. });
+            let is_new_process = proof.is_by_new_process();
             if matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. })
                 && episode.signal.heavy_statement().is_none()
-                && !is_restart
+                && !is_new_process
             {
                 let original = original_source_evidence(store, capture, original_sources).await?;
                 if intent.is_some_and(|intent| intent.shared_owner.is_some())
@@ -346,7 +346,7 @@ impl<'a> StagedDiagnostics<'a> {
                 return Err(locate_error!(invalid(), "delivery.staged_diagnostics.recovery_proof_matches_source"));
             }
             // The header is the whole proof of these.
-            if is_restart
+            if is_new_process
                 || matches!(
                     proof,
                     DiagnosticRecoveryProof::QuietHours { .. } | DiagnosticRecoveryProof::HistoryReplaced { .. }

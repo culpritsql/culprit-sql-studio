@@ -341,9 +341,9 @@ where
             if history.signal.original_span().is_none() {
                 return None;
             }
-            let restarted = groups.restart_proof(scope, history);
-            (restarted.is_some() || history.is_known_in(scope)).then(|| Absence {
-                recovery: restarted.or_else(|| groups.recovery_proof(scope, history, &recovered)),
+            let ended = groups.new_process_proof(scope, history);
+            (ended.is_some() || history.is_known_in(scope)).then(|| Absence {
+                recovery: ended.or_else(|| groups.recovery_proof(scope, history, &recovered)),
                 issue: None,
             })
         });

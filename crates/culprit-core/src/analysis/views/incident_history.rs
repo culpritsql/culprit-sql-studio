@@ -104,6 +104,9 @@ impl ReportedEpisode for DiagnosticEpisode {
             Some(DiagnosticRecoveryProof::ServerRestarted { at, .. }) => {
                 guidance.signal_reasons.push(culprit_checks::views::incident_history::ended_by_restart(at));
             }
+            Some(DiagnosticRecoveryProof::AnotherCopyTookOver { observed_at, .. }) => {
+                guidance.signal_reasons.push(culprit_checks::views::incident_history::ended_by_takeover(observed_at));
+            }
             _ => {}
         }
         if let Some(trigger) = self.signal.replication_pressure() {

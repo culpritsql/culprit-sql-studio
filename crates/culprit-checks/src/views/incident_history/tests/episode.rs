@@ -331,6 +331,7 @@ pub(super) fn opened() -> Revision {
         population: DiagnosticPopulation::Activity { population: ActivityPopulation::ClientBackends },
         measurement_scope: MeasurementScope::Database,
         native_epoch: Some("started".into()),
+        only_writer: false,
     };
     let history = EpisodeHistory::start(scope, Waits, at(0), waiting_in("first")).unwrap();
     DiagnosticRevision::between(None, Episode(history), at(1).as_str()).unwrap().unwrap()

@@ -346,6 +346,7 @@ mod tests {
             population: DiagnosticPopulation::Source { source: (), range: TelemetryRange::Current },
             measurement_scope: MeasurementScope::Database,
             native_epoch: None,
+            only_writer: false,
         };
         AdjacentCounters::new(&Arc::new(scope), sample(start, end).observation_bounds().unwrap(), start.to_owned())
     }

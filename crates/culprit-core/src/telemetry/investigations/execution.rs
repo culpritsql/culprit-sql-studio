@@ -143,7 +143,7 @@ impl DiagnosticInvestigationIntent {
         };
         self.is_valid()
             && episode.is_valid()
-            && episode.scope == *scope
+            && episode.scope.same_scope(scope)
             && episode.signal.seen_by_read().is_some_and(|seen| seen.request.belongs_to(&focus.parent.capture_ref()))
     }
 

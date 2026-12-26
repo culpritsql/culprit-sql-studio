@@ -48,6 +48,7 @@ fn database_queue(
             range: TelemetryRange::Current,
         },
         measurement_scope: measurement,
+        only_writer: false,
     };
     let mut point = reference("queue");
     point.source_scope_id = scope.receipt_scope_id()?;

@@ -172,11 +172,12 @@ impl RecoveryInventory {
             (DiagnosticRecoveryProof::ReplicationGaugeReturned { observed_at, .. }, _) => {
                 self.complete.len() == self.declared && observed_at == &self.until && last_seen <= self.from.datetime()
             }
-            // Hours come from a history, never from what a source has now. A restart needs no inventory.
+            // Hours come from a history, never from what a source has now. A new process needs no inventory.
             (
                 DiagnosticRecoveryProof::QuietHours { .. }
                 | DiagnosticRecoveryProof::HistoryReplaced { .. }
-                | DiagnosticRecoveryProof::ServerRestarted { .. },
+                | DiagnosticRecoveryProof::ServerRestarted { .. }
+                | DiagnosticRecoveryProof::AnotherCopyTookOver { .. },
                 _,
             ) => false,
         }

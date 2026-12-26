@@ -417,6 +417,8 @@ async fn bound_replica_members_process_restarts_and_missing_authority_preserve_l
     assert!(!primary.partition.same_member(&other.partition));
     assert_ne!(primary.logical_source_id().unwrap(), other.logical_source_id().unwrap());
     assert_ne!(primary.captured_range().unwrap().scope_id, other.captured_range().unwrap().scope_id);
+    let takes_writes = |poll: &CollectionDescription| poll.diagnostic_scope().unwrap().only_writer;
+    assert!(takes_writes(&primary) && takes_writes(&other) && !takes_writes(&secondary));
 
     let (restarted, _) =
         capture(replace(&database_context(5), &[("local_started_ticks", Val::Int(200))]), azure_row(42)).await;

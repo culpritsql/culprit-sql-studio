@@ -176,6 +176,7 @@ async fn focused_safety_profile_checks_the_selected_source_and_the_original_conn
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
         },
         measurement_scope: MeasurementScope::Database,
+        only_writer: false,
     };
     let declared = crate::declaration();
     let recipe = declared.recipes.iter().find(|recipe| recipe.id == "mssql.blocking").unwrap();

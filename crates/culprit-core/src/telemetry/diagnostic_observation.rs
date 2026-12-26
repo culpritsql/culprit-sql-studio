@@ -195,9 +195,9 @@ pub fn observe_diagnostic_activity<'l>(
     // The poll can be the first read of a new process. Then it speaks for everything that lived in the one before, also for
     // what another source saw there.
     batch.review_absences(|episode| {
-        if let Some(restarted) = episode.history().ended_by_restart(&scope, input, native.server_started_at()) {
+        if let Some(ended) = episode.history().ended_by_new_process(&scope, input, &at, native.server_started_at()) {
             let issue = (episode.owes_primary_analysis() && !was_answered(episode)).then(|| too_late(episode));
-            return Some(culprit_protocol::diagnostic_revision::Absence { recovery: Some(restarted), issue });
+            return Some(culprit_protocol::diagnostic_revision::Absence { recovery: Some(ended), issue });
         }
         if !scope.partition.is_qualified() || episode.signal.is_capture_point() || !episode.scope.same_member(&scope) {
             return None;

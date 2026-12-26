@@ -25,6 +25,7 @@ pub(crate) fn incident(signal: Signal) -> HistoryOf<Episode> {
         population: DiagnosticPopulation::Activity { population: ActivityPopulation::ClientBackends },
         measurement_scope: MeasurementScope::Server,
         native_epoch: None,
+        only_writer: false,
     };
     EpisodeHistory::start(scope, signal, at(0), evidence("first")).unwrap()
 }

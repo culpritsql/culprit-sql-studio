@@ -12866,6 +12866,7 @@
   "view.incident_history.condition": "{kind, select, long-running {Long-running request observation} blocked {Blocked activity observation} idle-blocker {Idle blocking activity observation} client-output {A request waited for its client to take the rows} lock {Lock-wait observation} memory {Request memory observation} compilation {Compilation-admission observation} log {Log-governance wait observation} page {Page-wait observation} task-page {A parallel query waited for a page in memory} deadlock {Deadlock} failure {Failure in the server’s log} other {Recorded source-observation group}}",
   "view.incident_history.earlier_not_followed": "This is about the same trouble as the incident that was first seen at {first}. Culprit stopped following that one at {since}, because its new samples broke a rule of Culprit.",
   "view.incident_history.ended_by_restart": "The server was restarted at {at}. The trouble ended with the old server process.",
+  "view.incident_history.ended_by_takeover": "Another copy of the database had taken over by {at}. The trouble ended with the copy that was used before.",
   "view.incident_history.entries": "Selected revisions",
   "view.incident_history.evidence.analysis": "Typed analysis original",
   "view.incident_history.evidence.attempt": "Recorded follow-up capture",

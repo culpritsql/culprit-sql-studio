@@ -102,6 +102,7 @@ fn execution_scope(request: &CollectionRequest, recipe: &RecipeDescriptor) -> Re
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
         },
         measurement_scope: culprit_model::MeasurementScope::Database,
+        only_writer: false,
     };
     RecipeCostScope::from_diagnostic(&scope, &recipe.selector)
 }

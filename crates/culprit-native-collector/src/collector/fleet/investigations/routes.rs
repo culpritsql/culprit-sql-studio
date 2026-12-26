@@ -95,7 +95,7 @@ impl RouteBinding {
         }
         if RecordedExecutionFocus::selector_for_scope(scope).is_some() {
             return matches!(self.source.observation, SourceObservation::Snapshot { header: None, scope: None, .. })
-                && self.source.diagnostic_scope().is_ok_and(|current| current == *scope);
+                && self.source.diagnostic_scope().is_ok_and(|current| current.same_scope(scope));
         }
         // An activity poll has the scope of another population, but it knows the server that recorded this one.
         if !matches!(&scope.population, DiagnosticPopulation::Activity { .. }) {

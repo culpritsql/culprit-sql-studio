@@ -240,12 +240,14 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
     }
 
     /// A complete scope without the participant ends the incident even while the server's clock is behind, because the
-    /// collector knows which capture is the later one. Every other proof is only as good as its time.
+    /// collector knows which capture is the later one. So does another copy of the database, which has a clock of its own.
+    /// Every other proof is only as good as its time.
     pub fn is_ended_by(&self, proof: &DiagnosticRecoveryProof, at: &UtcInstant) -> bool {
         self.last_seen_at <= *at
             || matches!(
                 proof,
                 DiagnosticRecoveryProof::CompleteScope { capture }
+                | DiagnosticRecoveryProof::AnotherCopyTookOver { capture, .. }
                     if capture.capture.was_taken_after(&self.latest.capture)
             )
     }
@@ -426,19 +428,28 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
             || self.signal.after_restart() == Some(AfterRestart::GoesOn)
     }
 
-    /// The proof that the trouble went away with the process it lived in. `input` is a read of this scope, whose server
-    /// says that it was started at `started_at`. A failed connection proves nothing.
-    pub fn ended_by_restart(
+    /// The proof that the trouble went away with the process it lived in. `input` is a read of this scope, made at `read_at`:
+    /// of the same server, which says that it was started again at `started_at`, or of the copy which takes the writes of
+    /// the database now. A failed connection proves nothing.
+    pub fn ended_by_new_process(
         &self,
         scope: &DiagnosticScope<Source>,
         input: &DiagnosticCaptureRef,
+        read_at: &UtcInstant,
         started_at: Option<&UtcInstant>,
     ) -> Option<DiagnosticRecoveryProof>
     where
         Source: DiagnosticSource,
     {
-        let proof = DiagnosticRecoveryProof::ServerRestarted { capture: input.clone(), at: started_at?.clone() };
-        (self.scope.can_be_another_run(scope) && self.accepts_recovery(&proof)).then_some(proof)
+        let capture = input.clone();
+        let proof = if self.scope.can_be_another_run(scope) {
+            DiagnosticRecoveryProof::ServerRestarted { capture, at: started_at?.clone() }
+        } else if scope.takes_over_from(&self.scope) {
+            DiagnosticRecoveryProof::AnotherCopyTookOver { capture, observed_at: read_at.clone() }
+        } else {
+            return None;
+        };
+        self.accepts_recovery(&proof).then_some(proof)
     }
 
     /// The original, most recent and peak captures are positive evidence. None can double as recovery.
@@ -451,9 +462,12 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
             return false;
         }
         let has_epoch = self.scope.native_epoch.is_some();
+        let lived_in_process = || self.signal.after_restart() == Some(AfterRestart::Over);
         match (self.signal.recovery_basis(), proof) {
-            (_, DiagnosticRecoveryProof::ServerRestarted { at, .. }) => {
-                self.signal.after_restart() == Some(AfterRestart::Over) && self.last_seen_at < *at
+            (_, DiagnosticRecoveryProof::ServerRestarted { at, .. }) => lived_in_process() && self.last_seen_at < *at,
+            // The two copies have two clocks. Which read came first, only the collector knows.
+            (_, DiagnosticRecoveryProof::AnotherCopyTookOver { capture, .. }) => {
+                lived_in_process() && capture.capture.was_taken_after(&self.latest.capture)
             }
             (
                 RecoveryBasis::Subject(subject) | RecoveryBasis::Listed(subject),
@@ -639,6 +653,7 @@ mod tests {
             population: DiagnosticPopulation::Activity { population: ActivityPopulation::ClientBackends },
             measurement_scope: culprit_model::MeasurementScope::Server,
             native_epoch: None,
+            only_writer: false,
         };
         let seen = UtcInstant::parse("2026-10-01T10:00:00.120Z").unwrap();
         EpisodeHistory {

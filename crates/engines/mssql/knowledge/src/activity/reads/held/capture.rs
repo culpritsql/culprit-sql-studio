@@ -274,6 +274,7 @@ impl PendingActivityFrame {
             database_writable = None;
             scope = MeasurementScope::Server;
         }
+        let only_writer = qualified && crate::replica::is_only_writer(&target, &partition, database_writable);
         let observations = baseline.frame.records.len() as u32;
         let activity = ActivitySnapshotDescription {
             epoch: context.epoch,
@@ -286,7 +287,7 @@ impl PendingActivityFrame {
             native_rows: baseline.native_rows,
             counted: baseline.counted,
             observations,
-            coverage: baseline.coverage,
+            coverage: baseline.coverage.from_only_writer(only_writer),
         };
         if !activity.is_valid() {
             return Err(CollectionStop::SourceChanged.error());

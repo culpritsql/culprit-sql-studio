@@ -491,7 +491,8 @@ impl CaptureIdentity {
         crate::hide_secrets(std::iter::once(observation_id).chain(outbox));
     }
 
-    /// The collector's own order, which holds even when the server's clock goes back between two captures.
+    /// The collector's own order, which holds even when the server's clock goes back between two captures. It makes one read
+    /// after the other, so the later one also began when the earlier one had ended.
     pub fn was_taken_after(&self, earlier: &Self) -> bool {
         let position = |revision: &CaptureRevision| {
             Some((Counter::parse(&revision.owner_epoch).ok()?.get(), Counter::parse(&revision.sequence).ok()?.get()))

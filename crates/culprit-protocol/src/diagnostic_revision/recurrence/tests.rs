@@ -59,6 +59,7 @@ fn open() -> History {
             population: DiagnosticPopulation::QueryHistory { history: CollectedQueryPopulation::Unpartitioned },
             measurement_scope: MeasurementScope::Database,
             native_epoch: None,
+            only_writer: false,
         },
         signal: (),
         revision: EpisodeRevision::FIRST,

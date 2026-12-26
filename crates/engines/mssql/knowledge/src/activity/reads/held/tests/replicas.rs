@@ -54,6 +54,22 @@ async fn native_process_restart_changes_the_scope_epoch_without_inventing_a_new_
     assert_ne!(before.snapshot.epoch, after.snapshot.epoch);
 }
 
+/// After a failover another copy takes the writes. Its first poll then shows that nothing goes on in the one before.
+#[tokio::test]
+async fn only_the_writable_copy_of_a_hyperscale_database_says_that_no_other_one_takes_writes() {
+    let says = async |fields: &[(&str, Val)]| {
+        let frame = captured(replace(&metadata(42), fields)).await;
+        (frame.snapshot.coverage.only_writer, frame.snapshot.server_started_at().is_some())
+    };
+    let other = ("replica_id", Val::Text(OTHER_REPLICA.into()));
+    assert_eq!(says(&[]).await, (true, true));
+    assert_eq!(says(std::slice::from_ref(&other)).await, (true, true));
+    assert_eq!(says(&[other, ("updateability", Val::Text("READ_ONLY".into()))]).await, (false, true));
+    let general = [("replica_id", Val::Null), ("database_edition", Val::Text("GeneralPurpose".into()))];
+    assert_eq!(says(&general).await, (false, true), "there the writable copy keeps its name");
+    assert!(!says(&[("updateability", Val::Null)]).await.0);
+}
+
 /// The rows of the tiers without a replica ID follow Microsoft's documentation. None was recorded there.
 #[tokio::test]
 async fn a_poll_follows_a_database_without_replica_ids_and_says_why_it_cannot_follow_another() {

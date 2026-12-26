@@ -542,8 +542,8 @@ impl Files {
         {
             let proof = revision.episode.recovery.as_ref().ok_or_else(|| rule_broken!())?;
             let episode = &revision.episode;
-            let verified = if matches!(proof, DiagnosticRecoveryProof::ServerRestarted { .. }) {
-                // The header alone says when the server started. The read can be one of another source than the incident.
+            let verified = if proof.is_by_new_process() {
+                // The header alone says which process it was. The read can be one of another source than the incident.
                 episode.matches_recovery_header(proof, &current.source, &current.parent, *intent)
             } else if matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. }) {
                 intent.is_none_or(|intent| intent.shared_owner.is_none())

@@ -89,6 +89,23 @@ impl CollectionDescription {
         }
     }
 
+    /// When a look at what the server has now was made.
+    pub(in crate::telemetry) fn looked_at(&self) -> Option<culprit_model::UtcInstant> {
+        let at = match self.observation.activity() {
+            Some(poll) => &poll.at,
+            None => &self.observation.snapshot()?.observed_until,
+        };
+        culprit_model::UtcInstant::parse(at).ok()
+    }
+
+    /// Whether the copy of the database that was read said that it's the only one that takes writes.
+    pub(in crate::telemetry) fn is_from_only_writer(&self) -> bool {
+        match self.observation.activity() {
+            Some(poll) => poll.coverage.only_writer,
+            None => self.observation.snapshot().is_some_and(StateSnapshotDescription::is_from_only_writer),
+        }
+    }
+
     pub fn accepts_blocking_frame(&self, frame: &ActivityFrameEvidence<'_>) -> bool {
         if self != frame.source() {
             return false;

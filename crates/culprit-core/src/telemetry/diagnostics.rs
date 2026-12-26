@@ -66,6 +66,7 @@ impl CollectionDescription {
             native_epoch: frame.epoch.clone(),
             population: DiagnosticPopulation::Activity { population: frame.population },
             measurement_scope: frame.scope,
+            only_writer: self.is_from_only_writer(),
         };
         if !value.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
@@ -123,9 +124,12 @@ impl DiagnosticEpisode {
         {
             return intent.is_none() && self.can_end_in(source, proof) && self.accepts_recovery_receipt(proof);
         }
-        if matches!(proof, DiagnosticRecoveryProof::ServerRestarted { .. }) {
-            let restarted = |scope| self.history().ended_by_restart(&scope, capture, source.server_started_at());
-            return intent.is_none() && source.diagnostic_scope().ok().and_then(restarted).as_ref() == Some(proof);
+        if proof.is_by_new_process() {
+            let read = source.diagnostic_scope().ok().zip(source.looked_at());
+            let ended = read.and_then(|(scope, at)| {
+                self.history().ended_by_new_process(&scope, capture, &at, source.server_started_at())
+            });
+            return intent.is_none() && ended.as_ref() == Some(proof);
         }
         if matches!(self.signal, DiagnosticSignal::OriginalObservation { .. }) {
             return intent.is_none_or(|intent| intent.shared_owner.is_none())
@@ -150,7 +154,8 @@ impl DiagnosticEpisode {
             | DiagnosticRecoveryProof::ReplicationGaugeReturned { .. }
             | DiagnosticRecoveryProof::QuietHours { .. }
             | DiagnosticRecoveryProof::HistoryReplaced { .. }
-            | DiagnosticRecoveryProof::ServerRestarted { .. } => false,
+            | DiagnosticRecoveryProof::ServerRestarted { .. }
+            | DiagnosticRecoveryProof::AnotherCopyTookOver { .. } => false,
             DiagnosticRecoveryProof::CompleteScope { .. } => source.observation.activity().is_some_and(|snapshot| {
                 snapshot.is_valid()
                     && UtcInstant::parse(&snapshot.at).is_ok_and(|at| self.history().is_ended_by(proof, &at))

@@ -212,7 +212,15 @@ impl CollectionDescription {
             (SourcePartition::Target, DiagnosticPopulation::CountedHistory { history })
         };
         let native_epoch = query_ids.id().map(str::to_owned);
-        let scope = DiagnosticScope { target, partition, source, population, measurement_scope, native_epoch };
+        let scope = DiagnosticScope {
+            target,
+            partition,
+            source,
+            population,
+            measurement_scope,
+            native_epoch,
+            only_writer: false,
+        };
         scope.is_valid().then_some(scope).ok_or_else(invalid)
     }
 

@@ -388,6 +388,7 @@ pub(in crate::telemetry) fn scope(source: &CollectionDescription) -> Result<Diag
             None => source.partition.native_epoch(),
         }
         .map(str::to_owned),
+        only_writer: source.is_from_only_writer(),
     };
     scope.is_valid().then_some(scope).ok_or_else(|| culprit_model::locate_error!(invalid()))
 }

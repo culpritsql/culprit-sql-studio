@@ -1246,6 +1246,11 @@ pub struct StateSourceCoverage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
     pub all_rows: Option<u64>,
+    /// Set when the copy of the database that answered is the only one that takes writes. An engine says it only if there is
+    /// never a second one, so that no other copy took them at that time.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub only_writer: bool,
 }
 impl StateSourceCoverage {
     /// Many servers only say for how long they have run, so that two reads would calculate two times that are a little
@@ -1253,6 +1258,10 @@ impl StateSourceCoverage {
     pub fn with_server_start(mut self, at: Option<UtcInstant>) -> Self {
         self.server_started_at = at.and_then(|at| UtcInstant::from_millis(at.millis().div_euclid(1000) * 1000).ok());
         self
+    }
+
+    pub fn from_only_writer(self, only_writer: bool) -> Self {
+        Self { only_writer, ..self }
     }
 
     /// What the source did deliver stays.
@@ -1488,6 +1497,7 @@ impl StateSourceCoverage {
             unknown_rest: false,
             server_started_at: None,
             all_rows: None,
+            only_writer: false,
         }
     }
     /// Without any rows of the source, for a reason that `state` names.

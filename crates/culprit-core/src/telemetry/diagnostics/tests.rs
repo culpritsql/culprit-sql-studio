@@ -73,6 +73,7 @@ fn activity_scope() -> DiagnosticScope {
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
         },
         measurement_scope: culprit_model::MeasurementScope::Database,
+        only_writer: false,
     }
 }
 fn episode() -> DiagnosticEpisode {

@@ -1,7 +1,7 @@
 use super::{
     ActivityObservation, CollectionDescription, DiagnosticAnalysisIssue, DiagnosticCaptureRef, DiagnosticEpisode,
     DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticRecoveryProof, DiagnosticSignal, ExportedRecord,
-    NativeIdentity, SourceObservation, SourcePartition, TelemetryRecord, actor, frame, lock_wait_actor, observe,
+    NativeIdentity, SourceObservation, SourcePartition, TelemetryRecord, actor, frame_at, lock_wait_actor, observe,
 };
 use crate::telemetry::{MssqlPrerequisite, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind, UtcInstant};
@@ -25,9 +25,18 @@ fn local_frame(
     partition: SourcePartition,
     rows: Vec<ActivityObservation>,
 ) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {
+    local_frame_at(sequence, sequence, partition, rows)
+}
+
+fn local_frame_at(
+    minute: u64,
+    sequence: u64,
+    partition: SourcePartition,
+    rows: Vec<ActivityObservation>,
+) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {
     let roster = culprit_portable_roster::builtin_roster();
     let qualified = partition.is_qualified();
-    let mut frame = frame(sequence, rows, qualified);
+    let mut frame = frame_at(minute, sequence, rows, qualified, culprit_portable_roster::engine_ids::MSSQL, 1433);
     let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut frame.0.observation else {
         panic!()
     };
@@ -245,6 +254,67 @@ fn the_same_trouble_in_the_new_process_is_another_incident() {
     assert_eq!(next.revisions.len(), 2);
     assert_eq!(of(DiagnosticLifecycle::Resolved).episode.id, opened.id);
     assert_ne!(of(DiagnosticLifecycle::Active).episode.id, opened.id);
+}
+
+/// The poll of the copy of a database that takes its writes, whose server was started long before. `minute` is the time by
+/// the clock of that copy, and `sequence` the place among the reads of the collector.
+fn poll_of_writer(
+    (minute, sequence): (u64, u64),
+    member: &str,
+    rows: Vec<ActivityObservation>,
+) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {
+    let partition = partition(Some(member), Some(&format!("start of {member}")));
+    let mut frame = local_frame_at(minute, sequence, partition, rows);
+    let SourceObservation::Activity { snapshot, .. } = &mut frame.0.observation else { panic!("a poll") };
+    let started = UtcInstant::parse("2019-12-01T00:00:00Z").unwrap();
+    snapshot.coverage = snapshot.coverage.clone().with_server_start(Some(started)).from_only_writer(true);
+    frame
+}
+
+#[test]
+fn the_first_poll_of_the_copy_that_took_over_ends_what_lived_in_the_one_before() {
+    let first = observe(&poll_of_writer((1, 1), "member-a", vec![actor()]), None);
+    let poll = poll_of_writer((3, 3), "member-b", vec![actor()]);
+    let next = observe(&poll, Some(&first.checkpoint));
+    let of = |lifecycle| next.revisions.iter().find(|revision| revision.episode.lifecycle == lifecycle).unwrap();
+    let (ended, goes_on) = (&of(DiagnosticLifecycle::Resolved).episode, &of(DiagnosticLifecycle::Active).episode);
+    assert_eq!((next.revisions.len(), &ended.id), (2, &first.checkpoint.episodes[0].id));
+    assert_ne!(goes_on.id, ended.id, "what the new copy shows is its own");
+    let Some(proof @ DiagnosticRecoveryProof::AnotherCopyTookOver { observed_at, .. }) = &ended.recovery else {
+        panic!("the copy that took over is what ended it")
+    };
+    assert_eq!(observed_at.as_str(), UtcInstant::parse("2020-01-01T00:03:00Z").unwrap().as_str());
+    assert!(ended.matches_recovery_header(proof, &poll.0, &poll.1, None), "whoever stores it comes to the same result");
+    let mut read_only = poll.0.clone();
+    let SourceObservation::Activity { snapshot, .. } = &mut read_only.observation else { panic!("a poll") };
+    snapshot.coverage.only_writer = false;
+    assert!(!ended.matches_recovery_header(proof, &read_only, &poll.1, None));
+}
+
+/// The clock of the new copy is behind that of the other one. The collector read it later all the same.
+#[test]
+fn a_copy_with_a_slow_clock_ends_what_the_collector_saw_in_the_other_one_before() {
+    let first = observe(&poll_of_writer((9, 1), "member-a", vec![actor()]), None);
+    let poll = poll_of_writer((3, 2), "member-b", vec![]);
+    let next = observe(&poll, Some(&first.checkpoint));
+    let [revision] = next.revisions.as_slice() else { panic!("one incident ended") };
+    let ended = &revision.episode;
+    assert_eq!((&ended.id, ended.lifecycle), (&first.checkpoint.episodes[0].id, DiagnosticLifecycle::Resolved));
+    let proof = ended.recovery.as_ref().unwrap();
+    assert!(matches!(proof, DiagnosticRecoveryProof::AnotherCopyTookOver { .. }));
+    assert!(ended.matches_recovery_header(proof, &poll.0, &poll.1, None));
+}
+
+/// The database was in the other copy between the two polls, and nobody saw that.
+#[test]
+fn a_failover_there_and_back_ends_only_what_the_poll_no_longer_shows() {
+    let first = observe(&poll_of_writer((1, 1), "member-a", vec![actor()]), None);
+    let id = &first.checkpoint.episodes[0].id;
+    let goes_on = observe(&poll_of_writer((3, 2), "member-a", vec![actor()]), Some(&first.checkpoint));
+    assert_eq!(goes_on.checkpoint.episodes.iter().map(|one| &one.id).collect::<Vec<_>>(), [id]);
+    let gone = observe(&poll_of_writer((3, 2), "member-a", vec![]), Some(&first.checkpoint));
+    let recovery = &gone.revisions[0].episode.recovery;
+    assert!(matches!(recovery, Some(DiagnosticRecoveryProof::CompleteScope { .. })), "{recovery:?}");
 }
 
 /// Two names of one process, for example when a clock was set. The incident was seen after this start.

@@ -81,6 +81,11 @@ pub struct DiagnosticScope<Source> {
     pub measurement_scope: culprit_model::MeasurementScope,
     /// A verified native generation, never a collector epoch or a fabricated uptime identity.
     pub native_epoch: Option<String>,
+    /// The copy of the database that was read is the only one that takes writes, as its engine says. It can change while
+    /// the process stays the same, so it says nothing about who that is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub only_writer: bool,
 }
 impl<Source> DiagnosticScope<Source> {
     /// Whether one incident can name captures with these two scope IDs. As with one ID, this alone proves nothing about a
@@ -179,6 +184,18 @@ impl<Source: DiagnosticSource> DiagnosticScope<Source> {
             && self.partition.member().is_some()
             && self.partition.same_member(&other.partition)
             && self.partition != other.partition
+    }
+    /// Whether this copy of the database takes the writes that the other one took. The connections to that one ended when it
+    /// stopped, as the engine that calls a copy the only writer has to know. A copy that is only read says nothing about it.
+    pub(crate) fn takes_over_from(&self, other: &Self) -> bool {
+        self.is_valid()
+            && other.is_valid()
+            && self.only_writer
+            && other.only_writer
+            && self.target.same_resource(&other.target)
+            && self.partition.member().is_some()
+            && other.partition.member().is_some()
+            && !self.partition.same_member(&other.partition)
     }
     /// The same history of the same database, which was restored or made anew since the other one. What belongs to the
     /// other one can't go on here. Without an ID on both sides, nobody knows that.
@@ -371,6 +388,7 @@ mod tests {
             population: DiagnosticPopulation::Source { source: Kind::Current, range: TelemetryRange::Current },
             measurement_scope: MeasurementScope::Database,
             native_epoch: Some("first".into()),
+            only_writer: false,
         }
     }
 
