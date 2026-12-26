@@ -5,7 +5,7 @@
 
 mod read;
 
-pub use read::{IncompleteSource, Kept, LendsRead, ReadBody, ReadRow, SavedRead};
+pub use read::{IncompleteSource, Kept, LendsRead, LentRow, ReadBody, ReadRow, SavedRead};
 
 use crate::{CollectionTarget, DatasetFields, WindowMemoryGrantKind, own_rows::FactOwner, own_scan::ScanFacts};
 use culprit_model::{

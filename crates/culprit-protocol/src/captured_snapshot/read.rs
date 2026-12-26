@@ -26,12 +26,15 @@ pub trait CapturedPopulation<Row>: CapturedSource {
         Row: 'a;
 }
 
-/// Operational coverage is defined only for the operational sample stream.
-pub trait OperationalSource<Row>: CapturedPopulation<Row> {
+/// What a capture says about itself, whatever rows follow.
+pub trait HeaderSource {
     type NativeDataset: 'static;
     fn operational_header(&self) -> Option<&StateSnapshotDescription<DatasetFields<Self::NativeDataset>>>;
     fn operational_context(&self) -> Result<NativeReadContext>;
 }
+
+/// Operational coverage is defined only for the operational sample stream.
+pub trait OperationalSource<Row>: CapturedPopulation<Row> + HeaderSource {}
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[serde(deny_unknown_fields)]

@@ -17,7 +17,7 @@ use culprit_check_kit::{
 };
 use culprit_model::{Result, SourceOutcome, error_detail::DeliveryProblem, locate_error};
 use culprit_protocol::{
-    DatasetFields, SourcePartition, captured_snapshot::OperationalSource, own_rows::StoredRow, own_scan::RowOf,
+    DatasetFields, SourcePartition, captured_snapshot::HeaderSource, own_rows::StoredRow, own_scan::RowOf,
     source_observation::CollectionSource,
 };
 use std::collections::BTreeSet;

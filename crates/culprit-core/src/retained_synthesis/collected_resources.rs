@@ -15,6 +15,7 @@ pub use source_overhead::{source_overhead, source_overhead_in};
 mod state;
 use super::activity;
 use state::CapturedState;
+pub(crate) use state::KeyedRow;
 mod blocking;
 pub use blocking::blocking_in;
 mod cached_plans;

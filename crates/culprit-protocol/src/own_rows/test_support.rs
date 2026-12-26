@@ -6,7 +6,7 @@ use crate::{
     NativeRecordIdentity, ObservedSample, ObservedSourceId, RetainedRecord, SourcePartition, StateSnapshotDescription,
     TelemetryStream,
     activity::{ActivityFocusSource, OriginalActivity},
-    captured_snapshot::{CapturedPopulation, CapturedSource, CapturedStreamRows, OperationalSource},
+    captured_snapshot::{CapturedPopulation, CapturedSource, CapturedStreamRows, HeaderSource, OperationalSource},
     redact::ShareRows,
     source_observation::CollectionSource,
 };
@@ -98,13 +98,15 @@ impl<D> ActivityFocusSource for SavedRead<D> {
     }
 }
 
-impl<D: Clone + PartialEq + 'static, Row> OperationalSource<Row> for SavedRead<D> {
+impl<D: Clone + PartialEq + 'static, Row> OperationalSource<Row> for SavedRead<D> {}
+
+impl<D: 'static> HeaderSource for SavedRead<D> {
     type NativeDataset = D;
     fn operational_header(&self) -> Option<&StateSnapshotDescription<DatasetFields<D>>> {
         Some(&self.snapshot)
     }
     fn operational_context(&self) -> Result<NativeReadContext> {
-        RowSource::<Row>::read_context(self)
+        Ok(self.snapshot.read_context(&self.target, &self.partition, None))
     }
 }
 

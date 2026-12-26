@@ -5,8 +5,7 @@ use culprit_model::{EngineId, Result};
 use culprit_protocol::wait_semantics::{counters::WaitCounterRead, snapshot::WaitCounterAuthority};
 use culprit_protocol::{
     CollectionStop, DatasetFields, ObservationReadContext, StateSnapshotDescription,
-    captured_snapshot::OperationalSource,
-    own_rows::HostSource,
+    captured_snapshot::HeaderSource,
     wait_semantics::{WaitCounterObservation, snapshot::WaitCounterSnapshot},
 };
 
@@ -26,8 +25,7 @@ impl WaitCounterAuthority for MssqlPoolCurrentAuthority {
     }
 }
 
-type Header<Source> =
-    StateSnapshotDescription<DatasetFields<<Source as OperationalSource<<Source as HostSource>::Row>>::NativeDataset>>;
+type Header<Source> = StateSnapshotDescription<DatasetFields<<Source as HeaderSource>::NativeDataset>>;
 
 pub(super) fn recorded_header<Source: OwnSource>(source: &Source) -> Option<&Header<Source>> {
     source.operational_header().filter(|snapshot| {

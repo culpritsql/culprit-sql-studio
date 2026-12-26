@@ -3,7 +3,7 @@
 
 use crate::{
     DatasetFields, DiagnosticCaptureRef, NativeReadContext, ObservedSample, StateSnapshotDescription,
-    captured_snapshot::{CapturedSnapshotRead, OperationalSource},
+    captured_snapshot::{CapturedSnapshotRead, HeaderSource, OperationalSource},
     own_rows::{EngineRow, FactOwner, KeptFact, Lends, SharedBody, StoredRow},
     source_observation::CollectionSource,
 };
@@ -58,6 +58,21 @@ impl<Fact: KeptFact> EngineRow for ReadRow<'_, Fact> {
     type Kept = Fact::Row;
 }
 
+/// A row as the host has it. Its envelope can be put together for the engine: not every stream of rows keeps one.
+pub struct LentRow<'a, Fact> {
+    pub sample: ObservedSample<'a>,
+    /// `None` is a row that no report can be about.
+    pub body: Option<ReadBody<'a, Fact>>,
+}
+
+impl<'a, Fact> LentRow<'a, Fact> {
+    /// A row that keeps its envelope, with the engine's fact in it, if it has one.
+    pub fn stored(row: &'a impl StoredRow, fact: Option<&'a Fact>) -> Self {
+        let body = fact.map(ReadBody::Own).or_else(|| row.shared_body().map(ReadBody::Shared));
+        Self { sample: row.sample(), body }
+    }
+}
+
 /// A source with fewer rows than its read delivered.
 #[derive(Clone, Copy, Debug)]
 pub struct IncompleteSource<'a> {
@@ -97,24 +112,22 @@ pub struct SavedRead<'a, Fact, Dataset> {
 }
 
 impl<'a, Fact, Dataset: Copy + 'a> SavedRead<'a, Fact, Dataset> {
-    /// The host's capture. It has checked the receipt, the owner and the place of each row. `fact` takes an engine's
-    /// fact out of a row. A row with neither such a fact nor a shared body refuses the capture.
+    /// The host's capture. It has checked the receipt, the owner and the place of each row. A row without a body that
+    /// an engine can read refuses the capture.
     ///
     /// A report about `only` some sources doesn't depend on what the others delivered, and is refused by none of their
     /// rows. A capture that asked none of them holds nothing for the report. One that asked in vain says how the read
     /// ended.
-    pub fn lend<Source, Row>(
+    pub fn lend<Source>(
         source: &'a Source,
         capture: &'a DiagnosticCaptureRef,
         scope: Option<&'a Fact>,
-        rows: impl IntoIterator<Item = &'a Row>,
-        fact: impl Fn(&'a Row) -> Option<&'a Fact>,
+        rows: impl IntoIterator<Item = LentRow<'a, Fact>>,
         complete: bool,
         only: Option<&[&str]>,
     ) -> Result<Self>
     where
-        Source: OperationalSource<Row, NativeDataset = Dataset> + CollectionSource,
-        Row: StoredRow + 'a,
+        Source: HeaderSource<NativeDataset = Dataset> + CollectionSource,
     {
         let header = source.operational_header().ok_or_else(|| locate_error!(broken()))?;
         let wanted = |source: &str| only.is_none_or(|only| only.contains(&source));
@@ -127,14 +140,10 @@ impl<'a, Fact, Dataset: Copy + 'a> SavedRead<'a, Fact, Dataset> {
             .into_iter()
             // A row of a source that nobody declared is lent, and `kept` refuses the capture for it.
             .filter(|row| {
-                let source = row.sample().source.as_str();
+                let source = row.sample.source.as_str();
                 wanted(source) || !declared(source)
             })
-            .map(|row| {
-                let own = fact(row).map(ReadBody::Own);
-                let body = own.or_else(|| row.shared_body().map(ReadBody::Shared));
-                Ok(ReadRow { sample: row.sample(), body: body.ok_or_else(|| locate_error!(broken()))? })
-            })
+            .map(|LentRow { sample, body }| Ok(ReadRow { sample, body: body.ok_or_else(|| locate_error!(broken()))? }))
             .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             context: source.operational_context()?,
@@ -251,8 +260,8 @@ where
             return Err(locate_error!(crate::invalid_page()));
         }
         let (source, capture) = (&self.description, &self.origin.capture);
-        SavedRead::lend(source, capture, source.lend(), &self.observations, Row::lend, self.read_complete, None)?
-            .narrow(Some, dataset)
+        let rows = self.observations.iter().map(|row| LentRow::stored(row, row.lend()));
+        SavedRead::lend(source, capture, source.lend(), rows, self.read_complete, None)?.narrow(Some, dataset)
     }
 }
 

@@ -291,15 +291,8 @@ impl Capture {
     }
 
     fn lend_sources(&self, only: Option<&[&str]>, complete: bool) -> Result<SavedRead<'_, HostFact, HostDataset>> {
-        SavedRead::lend(
-            &self.source,
-            &self.reference,
-            self.scope.as_ref(),
-            &self.rows,
-            |row| row.fact.as_ref(),
-            complete,
-            only,
-        )
+        let rows = self.rows.iter().map(|row| LentRow::stored(row, row.fact.as_ref()));
+        SavedRead::lend(&self.source, &self.reference, self.scope.as_ref(), rows, complete, only)
     }
 
     fn explain(&self, kind: RiverReport, complete: bool) -> Result<Made> {

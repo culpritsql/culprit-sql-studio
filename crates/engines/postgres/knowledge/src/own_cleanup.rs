@@ -18,7 +18,7 @@ use culprit_check_kit::{
     },
 };
 use culprit_model::{Result, SourceOutcome, error_detail::DeliveryProblem, locate_error};
-use culprit_protocol::{captured_snapshot::OperationalSource, own_scan::RowOf, source_observation::CollectionSource};
+use culprit_protocol::{captured_snapshot::HeaderSource, own_scan::RowOf, source_observation::CollectionSource};
 use std::{borrow::Cow, collections::BTreeSet};
 
 impl<Row, Focus, Actor, Original, Conflicts, Replay> OwnCleanup
