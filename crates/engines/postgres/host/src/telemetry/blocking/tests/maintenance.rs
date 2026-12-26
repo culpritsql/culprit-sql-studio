@@ -1,7 +1,7 @@
 //! A historical maintenance phase and a later blocking closure keep distinct receipts and owner authority.
 
 use culprit_postgres_knowledge::maintenance_progress::{
-    PostgresIndexWaitPhase, PostgresMaintenanceProgressObservation,
+    PostgresIndexBuildWait, PostgresIndexWaitPhase, PostgresMaintenanceProgressObservation,
 };
 
 use super::*;
@@ -16,6 +16,7 @@ use culprit_native_collector::collector::capture::SourceFactory;
 use culprit_native_collector::collector::capture::collect;
 use culprit_native_collector::collector::outbox::Outbox;
 use culprit_protocol::collector_fleet::ActivityPolicy;
+use culprit_protocol::own_rows::Lends;
 use culprit_protocol::text_query::MeteredQuery as _;
 use culprit_protocol::{
     ActivityWaitOwner, CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticEvidenceRef, OutboxLimits,
@@ -353,7 +354,7 @@ async fn a_fresh_native_blocker_different_from_the_historical_locker_does_not_re
     .unwrap();
     assert_eq!(report.original, focus.parent);
     let entry = report.maintenance_progress.as_ref().unwrap();
-    let wait = entry.wait.as_ref().unwrap();
+    let wait: &PostgresIndexBuildWait = entry.wait.as_ref().unwrap().lend().unwrap();
     assert_eq!(wait.phase, PostgresIndexWaitPhase::WritersBeforeBuild);
     assert_eq!(wait.unresolved_locker_pid.as_deref(), Some("43"));
     assert_eq!(entry.actor, focus.original.key);

@@ -3,6 +3,7 @@ use super::{
     CollectionDescription, ReplicationFact, ReplicationObservation, ReplicationSnapshot, SnapshotDataset,
     SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
+use culprit_core::facts::EngineFact;
 use culprit_model::Counter;
 use culprit_model::{DatabaseIdentity, ErrorCode, MeasurementScope};
 use culprit_model::{
@@ -29,6 +30,16 @@ pub use culprit_core::telemetry::fixture::cases::ReplicationCase;
 
 pub fn replication_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
     ReplicationCase::ALL.iter().copied().map(replication_evidence).collect()
+}
+
+/// Whether MySQL's Knowledge takes this for a read of one member of a cluster.
+pub fn reads_a_cluster_member(source: &CollectionDescription) -> bool {
+    let SourceObservation::Snapshot { snapshot, header: None, scope: Some(EngineFact::Mysql(fact)) } =
+        &source.observation
+    else {
+        return false;
+    };
+    fact.replication_capture(source, snapshot).is_some()
 }
 
 /// The same capture at another time of its day, such as `11:50`. The day a database was created stays, because the

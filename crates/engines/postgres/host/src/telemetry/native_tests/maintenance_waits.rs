@@ -3,7 +3,7 @@
 use culprit_model::Counter;
 use culprit_postgres_knowledge::{
     family::maintenance_command::MaintenanceCommand,
-    maintenance_progress::{PostgresIndexWaitPhase, PostgresMaintenanceWork},
+    maintenance_progress::{PostgresIndexBuildWait, PostgresIndexWaitPhase, PostgresMaintenanceWork},
 };
 
 use super::owned_fixture;
@@ -12,7 +12,7 @@ use culprit_model::{
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
     plan::DefinitionPayload,
 };
-use culprit_protocol::{ActivityWaitOwner, CollectionBudget, SourcePartition};
+use culprit_protocol::{ActivityWaitOwner, CollectionBudget, SourcePartition, own_rows::Lends};
 
 mod capture;
 
@@ -131,7 +131,8 @@ async fn an_original_native_activity_receipt_authenticates_the_focused_owner_and
             let progress =
                 report.maintenance_progress.as_ref().expect("the automatic blocker read retained the waiting index");
             assert_eq!(progress.actor, original_key);
-            assert_eq!(progress.wait.as_ref().unwrap().phase, PostgresIndexWaitPhase::WritersBeforeBuild);
+            let wait: &PostgresIndexBuildWait = progress.wait.as_ref().unwrap().lend().unwrap();
+            assert_eq!(wait.phase, PostgresIndexWaitPhase::WritersBeforeBuild);
             assert_eq!(report.binding, FocusedRequestBinding::Matched);
             assert!(report.context.has_qualified_local_owner());
             let holder = fixture.holder_pid.to_string();

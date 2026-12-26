@@ -1,9 +1,9 @@
 //! Controlled native facts for the one canonical EOF/receipt reader; these are not live native qualification.
 use super::{
     ActivityRequestFocus, CollectionDescription, DiagnosticEpisode, DiagnosticSignal, ExportedRecord,
-    MssqlReadableSecondaryRecoveryPoint, PostgresReadableSecondaryRecoveryPoint, PostgresRecoveryEndpoint,
-    ReadableSecondaryRecoveryAnswer, ReplicationFact, ReplicationObservation, SnapshotCaptureHeader, SourceObservation,
-    SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, TelemetryRecord, recovery_source_read,
+    MssqlReadableSecondaryRecoveryPoint, ReadableSecondaryRecoveryAnswer, ReplicationFact, ReplicationObservation,
+    SnapshotCaptureHeader, SourceObservation, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion,
+    TelemetryRecord, recovery_source_read,
 };
 use crate::capture_fixtures::{
     current_request_work::mssql::{MssqlWorkCase, mssql_current_work_evidence},
@@ -25,13 +25,15 @@ use culprit_model::{EngineId, MeasurementScope, ResetMarker};
 use culprit_mssql::replication::recovery::{MssqlRecoveryEndpoint, MssqlRedoRequest};
 use culprit_postgres_knowledge::{
     secondary_recovery::{
-        PostgresRecoveryConflictKind, PostgresRecoveryProcess, PostgresRecoveryRelationEdge, postgres_activity_epoch,
+        PostgresRecoveryConflictKind, PostgresRecoveryEndpoint, PostgresRecoveryProcess, PostgresRecoveryRelationEdge,
+        postgres_activity_epoch,
     },
     transaction_metadata::TransactionMetadataWait,
 };
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, ActivityPopulation, ActivitySnapshotDescription, DiagnosticCaptureRef,
     DiagnosticEvidenceRef, NativeReadContext, SourcePartition, collector_fleet::ActivityPolicy,
+    secondary_recovery::SecondaryRecoveryPoint,
 };
 use std::collections::BTreeMap;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -240,7 +242,7 @@ fn postgres_endpoint(
     original: &ActivityRequestFocus,
     after: bool,
     case: ReadableSecondaryCase,
-) -> PostgresRecoveryEndpoint {
+) -> PostgresRecoveryEndpoint<NativeCounterSet, NativeReplicationSample> {
     let measurements = NativeCounterSet {
         identity: NativeIdentity::new("pg_recovery"),
         scope: MeasurementScope::Server,
@@ -365,19 +367,17 @@ pub fn readable_secondary_result(
     };
     let (mut source, record) = if case.engine() == culprit_portable_roster::engine_ids::POSTGRES {
         recovery_source_read(
-            culprit_core::facts::PostgresFact::ReadableSecondaryRecovery(Box::new(
-                PostgresReadableSecondaryRecoveryPoint {
-                    context,
-                    focus: Box::new(original.clone()),
-                    observed_at: "2020-01-01T12:00:02.5Z".into(),
-                    checked_until: "2020-01-01T12:00:05Z".into(),
-                    binding: FocusedRequestBinding::Matched,
-                    membership: FocusedRequestMembership::Observed,
-                    request_end,
-                    before: Some(Box::new(postgres_endpoint(original, false, case))),
-                    after: Some(Box::new(postgres_endpoint(original, true, case))),
-                },
-            )),
+            culprit_core::facts::PostgresFact::ReadableSecondaryRecovery(Box::new(SecondaryRecoveryPoint {
+                context,
+                focus: Box::new(original.clone()),
+                observed_at: "2020-01-01T12:00:02.5Z".into(),
+                checked_until: "2020-01-01T12:00:05Z".into(),
+                binding: FocusedRequestBinding::Matched,
+                membership: FocusedRequestMembership::Observed,
+                request_end,
+                before: Some(Box::new(postgres_endpoint(original, false, case))),
+                after: Some(Box::new(postgres_endpoint(original, true, case))),
+            })),
             focus,
             Vec::new(),
         )

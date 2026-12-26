@@ -1,12 +1,12 @@
 //! One source-free corpus for native cache/SLRU/xmin evidence. These controlled rows are not native qualification.
 use super::{
     ActivityObservation, ActivitySessionContext, ActivityWait, CollectionDescription, DiagnosticActivityRow,
-    DiagnosticCheckpoint, DiagnosticEpisode, ExportedRecord, PostgresSubtransactionCache, PostgresTransactionMetadata,
-    SessionNativeContext, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadExecutionScope,
-    SourceReadFocus, SourceReadQuestion, StateSnapshotDescription, TelemetryRecord, observe_diagnostic_activity,
+    DiagnosticCheckpoint, DiagnosticEpisode, ExportedRecord, SessionNativeContext, SnapshotCaptureHeader,
+    SnapshotDataset, SourceObservation, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion,
+    StateSnapshotDescription, TelemetryRecord, observe_diagnostic_activity,
 };
 use crate::capture_fixtures::{activity::activity_observation, observations::retention_evidence};
-use culprit_core::telemetry::{DiagnosticSignal, EngineSignal, NativeDataset, PostgresAnswer, SourceReadAnswer};
+use culprit_core::telemetry::{DiagnosticSignal, EngineSignal, NativeDataset, SourceReadAnswer};
 use culprit_model::Counter;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, NativeActivityIdentity, UtcInstant,
@@ -21,8 +21,8 @@ use culprit_postgres_knowledge::family::activity_point::BackendSample;
 use culprit_postgres_knowledge::{
     retention::{CleanupHorizon, RetentionCoverage, RetentionSnapshot, RetentionSourceCoverage},
     transaction_metadata::{
-        POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresSlruCounters, PostgresSlruKind, TransactionMetadataAnswer,
-        TransactionMetadataWait,
+        POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresAnswer, PostgresSlruCounters, PostgresSlruKind,
+        PostgresSubtransactionCache, PostgresTransactionMetadata, TransactionMetadataAnswer, TransactionMetadataWait,
     },
 };
 use culprit_postgres_portable::capture::PostgresDataset;
@@ -453,7 +453,7 @@ pub fn transaction_metadata_evidence(case: TransactionMetadataCase) -> (Collecti
 }
 pub fn transaction_metadata_answer(
     case: TransactionMetadataCase,
-) -> (TransactionMetadataAnswer, Option<PostgresTransactionMetadata>) {
+) -> (TransactionMetadataAnswer, Option<PostgresTransactionMetadata<ActivityObservation>>) {
     let roster = culprit_portable_roster::builtin_roster();
     let original = transaction_metadata_original_of(case);
     let (source, rows) = transaction_metadata_result(&original.focus, &original.execution, case);

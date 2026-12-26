@@ -1,6 +1,10 @@
 use super::progress::focus_from_frame;
 use crate::captures::bind_mysql_frozen;
-use culprit_core::{blocking::metadata_queue, read_adapter::FrozenObservation, telemetry::*};
+use culprit_core::{
+    blocking::{NativeLockResource, metadata_queue},
+    read_adapter::FrozenObservation,
+    telemetry::*,
+};
 use culprit_model::blocking::{MetadataQueueIssue, MetadataQueueStatus};
 use culprit_mysql_knowledge::{facts::MysqlFact, frozen_capture::FrozenCapture, source_question::MysqlQuestion};
 use culprit_mysql_provider::native_test_support::acquire_blocking_fixture;
@@ -91,8 +95,9 @@ async fn retained_native_metadata_queue_keeps_granted_and_pending_actors_without
         assert_eq!(proof.status, MetadataQueueStatus::Unavailable);
         assert!(proof.cascades.is_empty());
         assert_eq!(proof.candidates.len(), 1);
-        assert_eq!(proof.candidates[0].pending_exclusive[0].actor.session.id, "3");
-        assert_eq!(proof.candidates[0].granted_holders[0].actor.session.id, "2");
+        let NativeLockResource::Mysql(candidate) = &proof.candidates[0] else { panic!() };
+        assert_eq!(candidate.pending_exclusive[0].actor.session.id, "3");
+        assert_eq!(candidate.granted_holders[0].actor.session.id, "2");
     }
 }
 

@@ -8,12 +8,14 @@ use super::{
 use culprit_core::telemetry::DiagnosticCheckpointPart;
 use culprit_core::telemetry::{
     DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticCaptureDescription, DiagnosticCheckpoint,
-    DiagnosticRevision, DiagnosticSignal, PostgresAnswer, SourceReadAnswer, SourceReadStageState,
+    DiagnosticRevision, DiagnosticSignal, EngineSignal, SourceReadAnswer, SourceReadStageState,
 };
-use culprit_core::telemetry::{EngineSignal, PostgresDiagnosticSignal};
 use culprit_model::Counter;
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest, time::SourceContinuity};
-use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
+use culprit_postgres_knowledge::{
+    diagnostic_signal::PostgresDiagnosticSignal,
+    transaction_metadata::{PostgresAnswer, TransactionMetadataWait},
+};
 use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, SourcePartition, collector_fleet::ActivityPolicy};
 
