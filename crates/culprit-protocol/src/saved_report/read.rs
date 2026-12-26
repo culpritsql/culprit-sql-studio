@@ -50,7 +50,8 @@ pub enum Kept<'a> {
     Unproven,
 }
 
-/// One saved capture, checked against its receipt.
+/// One saved capture, checked against its receipt. A report about one source of several gets only what that one
+/// delivered.
 pub struct SavedRead<'a, Fact, Dataset> {
     pub context: NativeReadContext,
     /// What the read calls itself. Its `sources` can have names of their own.
@@ -60,11 +61,13 @@ pub struct SavedRead<'a, Fact, Dataset> {
     pub continuity: &'a SourceContinuity,
     /// What the read recorded about itself, if it did.
     pub scope: Option<&'a Fact>,
-    /// Every source that the read declared, in its order. One without a row is among them.
+    /// The sources that the report is about, in the order of the read. One without a row is among them.
     pub sources: &'a [StateSourceCoverage],
-    /// How many rows the read delivered.
+    /// Every source that the read declared.
+    pub declared: &'a [StateSourceCoverage],
+    /// How many rows the read delivered from all of them.
     pub records: u32,
-    /// The rows that are still here, in the order of the read.
+    /// The rows of `sources` that are still here, in the order of the read.
     pub rows: Vec<ReadRow<'a, Fact>>,
     pub kept: Kept<'a>,
 }
@@ -72,6 +75,10 @@ pub struct SavedRead<'a, Fact, Dataset> {
 impl<'a, Fact, Dataset: Copy + 'a> SavedRead<'a, Fact, Dataset> {
     /// The host's capture. It has checked the receipt, the owner and the place of each row. `fact` takes an engine's
     /// fact out of a row. A row with neither such a fact nor a shared body refuses the capture.
+    ///
+    /// A report about the `only` source doesn't depend on what the others delivered, and is refused by none of their
+    /// rows. A capture that never asked this source holds nothing for the report. One that asked it in vain says how the
+    /// read ended.
     pub fn lend<Source, Row>(
         source: &'a Source,
         capture: &'a DiagnosticCaptureRef,
@@ -79,14 +86,24 @@ impl<'a, Fact, Dataset: Copy + 'a> SavedRead<'a, Fact, Dataset> {
         rows: impl IntoIterator<Item = &'a Row>,
         fact: impl Fn(&'a Row) -> Option<&'a Fact>,
         complete: bool,
+        only: Option<&str>,
     ) -> Result<Self>
     where
         Source: OperationalSource<Row, NativeDataset = Dataset> + CollectionSource,
         Row: StoredRow + 'a,
     {
         let header = source.operational_header().ok_or_else(|| locate_error!(broken()))?;
+        let sources = match only {
+            Some(only) => {
+                let at = header.sources.iter().position(|coverage| coverage.source == only);
+                let at = at.ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
+                &header.sources[at..=at]
+            }
+            None => &header.sources,
+        };
         let rows = rows
             .into_iter()
+            .filter(|row| only.is_none_or(|only| row.sample().source.as_str() == only))
             .map(|row| {
                 let own = fact(row).map(ReadBody::Own);
                 let body = own.or_else(|| row.shared_body().map(ReadBody::Shared));
@@ -100,9 +117,10 @@ impl<'a, Fact, Dataset: Copy + 'a> SavedRead<'a, Fact, Dataset> {
             dataset: header.dataset,
             continuity: source.continuity(),
             scope,
-            sources: &header.sources,
+            sources,
+            declared: &header.sources,
             records: header.records,
-            kept: kept(&header.sources, &rows, complete)?,
+            kept: kept(sources, &rows, complete)?,
             rows,
         })
     }
@@ -137,6 +155,7 @@ impl<'a, Fact, Dataset: Copy + 'a> SavedRead<'a, Fact, Dataset> {
             continuity: self.continuity,
             scope: self.scope.map(narrowed).transpose()?,
             sources: self.sources,
+            declared: self.declared,
             records: self.records,
             rows: rows.collect::<Result<_>>()?,
             kept: self.kept.clone(),
@@ -166,7 +185,7 @@ impl<Fact, Dataset> SavedRead<'_, Fact, Dataset> {
             observed_from: self.context.observed_from.clone(),
             observed_until: self.context.observed_until.clone(),
             records: self.records,
-            sources: self.sources.to_vec(),
+            sources: self.declared.to_vec(),
         }
     }
 
@@ -206,7 +225,7 @@ where
             return Err(locate_error!(crate::invalid_page()));
         }
         let (source, capture) = (&self.description, &self.origin.capture);
-        SavedRead::lend(source, capture, source.lend(), &self.observations, Row::lend, self.read_complete)?
+        SavedRead::lend(source, capture, source.lend(), &self.observations, Row::lend, self.read_complete, None)?
             .narrow(Some, dataset)
     }
 }

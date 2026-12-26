@@ -49,12 +49,15 @@ impl ReportPlace {
     }
 }
 
-/// How many sources a capture has to declare.
+/// Which sources of a capture a report is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadSources {
+    /// The capture has to declare exactly one.
     One,
     /// At least one. The report says for each how its read ended.
     All,
+    /// This one, whatever else the capture asked.
+    Only(&'static str),
 }
 
 /// Whether the archive offers a report, under which name, and what its JSON shows beside it.
@@ -152,6 +155,11 @@ pub struct SavedReport<Fact, Kind, Dataset, Report> {
 }
 
 impl<Fact, Kind, Dataset: PartialEq, Report> SavedReport<Fact, Kind, Dataset, Report> {
+    /// The source whose rows the host lends. `None` is the whole capture.
+    pub fn only_source(&self) -> Option<&'static str> {
+        if let ReadSources::Only(source) = self.sources { Some(source) } else { None }
+    }
+
     /// Whether the report can be about such a capture. The caller asks before it opens a row: a capture of something
     /// else may be perfectly valid.
     pub fn accepts(&self, target: &CollectionTarget, dataset: &DatasetFields<Dataset>) -> Result<()> {
@@ -163,7 +171,12 @@ impl<Fact, Kind, Dataset: PartialEq, Report> SavedReport<Fact, Kind, Dataset, Re
 
     pub fn explain(&self, read: &SavedRead<'_, Fact, Dataset>) -> Result<Report> {
         self.accepts(&read.context.target, &read.dataset)?;
-        if read.sources.is_empty() || self.sources == ReadSources::One && read.sources.len() != 1 {
+        let about = match self.sources {
+            ReadSources::One => read.sources.len() == 1,
+            ReadSources::All => !read.sources.is_empty(),
+            ReadSources::Only(source) => matches!(read.sources, [only] if only.source == source),
+        };
+        if !about {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
         (self.explain)(read)

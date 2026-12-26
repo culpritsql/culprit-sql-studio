@@ -50,6 +50,7 @@ impl Capture {
             continuity: &SourceContinuity::Unverified,
             scope: Some(&self.scope),
             sources: &self.sources,
+            declared: &self.sources,
             records: self.records,
             rows: rows.collect(),
             kept: if complete { Kept::Everything } else { Kept::Unproven },

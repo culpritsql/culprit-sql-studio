@@ -61,6 +61,8 @@ impl FactOwner for RiverFact {
 enum RiverReport {
     Flood,
     Basin,
+    /// Only what the lower gauges say about the river.
+    Mouth,
 }
 
 const FLOOD: DatasetFields<RiverDataset> = DatasetFields::Native(RiverDataset::Gauges);
@@ -116,6 +118,21 @@ impl SavedReports for RiverFact {
                 Ok((RiverReport::Basin, named, read.outcomes()?.into_iter().map(|source| source.state).collect()))
             },
         },
+        SavedReportDecl {
+            kind: RiverReport::Mouth,
+            datasets: &[LOCKS],
+            place: ReportPlace::Shared(&[SharedResourceKind::Instance]),
+            sources: ReadSources::Only("lower"),
+            archive: Archive::NoRoute,
+            local: None,
+            explain: |read| {
+                // What the read recorded about itself has to fit all of its sources.
+                if !read.header().is_valid() || read.header().sources.len() != 2 {
+                    return Err(DeliveryProblem::Integrity.error());
+                }
+                Ok((RiverReport::Mouth, levels(read)?, vec![read.only_outcome()?.state]))
+            },
+        },
     ];
 
     fn keep<Scan: ScanFacts<Self>>(kind: RiverReport) -> Option<Keep<Scan, u32>> {
@@ -124,7 +141,7 @@ impl SavedReports for RiverFact {
                 scan.add("gauges", MeasurementScope::Database, RiverFact::Level(*level));
                 Ok(())
             }),
-            RiverReport::Basin => None,
+            RiverReport::Basin | RiverReport::Mouth => None,
         }
     }
 }
@@ -248,6 +265,10 @@ impl Capture {
     }
 
     fn lend(&self, complete: bool) -> Result<SavedRead<'_, HostFact, HostDataset>> {
+        self.lend_source(None, complete)
+    }
+
+    fn lend_source(&self, only: Option<&str>, complete: bool) -> Result<SavedRead<'_, HostFact, HostDataset>> {
         SavedRead::lend(
             &self.source,
             &self.reference,
@@ -255,11 +276,13 @@ impl Capture {
             &self.rows,
             |row| row.fact.as_ref(),
             complete,
+            only,
         )
     }
 
     fn explain(&self, kind: RiverReport, complete: bool) -> Result<Made> {
-        report(kind).explain(&self.lend(complete)?)
+        let report = report(kind);
+        report.explain(&self.lend_source(report.only_source(), complete)?)
     }
 }
 
@@ -316,6 +339,35 @@ fn a_capture_that_lost_rows_names_the_source_that_they_came_from() {
     let named: Vec<_> = sources.iter().map(|source| (source.coverage.source.as_str(), source.kept)).collect();
     assert_eq!(named, [("lower", 0)]);
     assert_refused(capture.lend(true), DeliveryProblem::Integrity);
+}
+
+#[test]
+fn a_report_about_one_source_of_several_gets_only_its_rows_and_its_outcome() {
+    let mut capture = Capture::basin();
+    let mouth =
+        |levels: &[&str], state| (RiverReport::Mouth, levels.iter().map(|&level| level.into()).collect(), vec![state]);
+    assert_eq!(capture.explain(RiverReport::Mouth, true).unwrap(), mouth(&["south 7"], SourceState::Collected));
+
+    // The other source delivered something that the host knows and no engine can be lent.
+    let upper = std::mem::replace(&mut capture.rows[0].fact, None);
+    assert_eq!(capture.explain(RiverReport::Mouth, true).unwrap(), mouth(&["south 7"], SourceState::Collected));
+    assert_refused(capture.explain(RiverReport::Basin, true), DeliveryProblem::Integrity);
+    capture.rows[0].fact = upper;
+
+    // The row that is missing belongs to the other source. The archive still can't prove that this one has all.
+    let upper = capture.rows.remove(0);
+    assert!(matches!(capture.lend_source(Some("lower"), false).unwrap().kept, Kept::Unproven));
+    capture.rows[0] = upper;
+    let read = capture.lend_source(Some("lower"), false).unwrap();
+    assert!(matches!(&read.kept, Kept::Without(sources) if sources[0].kept == 0));
+
+    capture.source.snapshot.sources[1] =
+        StateSourceCoverage::unavailable("lower".into(), ErrorCode::PermissionDenied, None);
+    capture.source.snapshot.records = 1;
+    assert_eq!(capture.explain(RiverReport::Mouth, true).unwrap(), mouth(&[], SourceState::Unavailable));
+
+    capture.source.snapshot.sources[1].source = "middle".into();
+    assert_refused(capture.explain(RiverReport::Mouth, true), DeliveryProblem::UnsupportedSchema);
 }
 
 #[test]

@@ -39,8 +39,8 @@ pub fn keep_original(
 }
 
 fn explain_read(kind: EngineReportKind, read: &CapturedOperationalRead, access: EngineAccess) -> Result<EngineReport> {
-    explain(kind, &read.description, access, || {
-        lend(&read.description, &read.origin.capture, &read.observations, read.read_complete)
+    explain(kind, &read.description, access, |only| {
+        lend(&read.description, &read.origin.capture, &read.observations, read.read_complete, only)
     })
 }
 
@@ -51,9 +51,9 @@ pub(in crate::retained_synthesis) fn explain_original(
 ) -> Result<EngineReport> {
     let rows = CapturedRows::verified_points(original).map_err(broken)?;
     let access = SingleSource::admit_original(original, access.owner(), access.roster())?;
-    explain(kind, original.source(), access, || {
+    explain(kind, original.source(), access, |only| {
         let rows = rows.into_iter().map(|(_, row)| row);
-        lend(original.source(), original.original(), rows, original.is_read_complete())
+        lend(original.source(), original.original(), rows, original.is_read_complete(), only)
     })
 }
 
@@ -61,13 +61,13 @@ fn explain<'a>(
     kind: EngineReportKind,
     source: &'a CollectionDescription,
     access: EngineAccess,
-    read: impl FnOnce() -> Result<SavedRead<'a, EngineFact, NativeDataset>>,
+    read: impl FnOnce(Option<&str>) -> Result<SavedRead<'a, EngineFact, NativeDataset>>,
 ) -> Result<EngineReport> {
     let saved = kind.saved().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
     let header = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
     saved.accepts(&source.target, &header.dataset)?;
     access.require_owner(&saved.engine)?;
-    read().and_then(|read| saved.explain(&read)).map_err(broken)
+    read(saved.only_source()).and_then(|read| saved.explain(&read)).map_err(broken)
 }
 
 fn lend<'a>(
@@ -75,10 +75,11 @@ fn lend<'a>(
     capture: &'a DiagnosticCaptureRef,
     rows: impl IntoIterator<Item = &'a Observation>,
     complete: bool,
+    only: Option<&str>,
 ) -> Result<SavedRead<'a, EngineFact, NativeDataset>> {
     // The header can name an engine too, and nobody has asked it about a capture without a row.
     require_capture_owner(source, &source.target.engine())?;
-    SavedRead::lend(source, capture, source.recorded_scope(), rows, |row| row.body.engine_fact(), complete)
+    SavedRead::lend(source, capture, source.recorded_scope(), rows, |row| row.body.engine_fact(), complete, only)
 }
 
 /// What an engine says about rows that a test holds, as if they were read from a saved capture.
@@ -95,7 +96,7 @@ pub fn explain_rows<'a>(
         source_scope_id: String::new(),
     };
     let owner = crate::telemetry::fixture::fixture_engine(source.target.engine());
-    explain(kind, source, EngineAccess::admitted(owner), || lend(source, &capture, rows, complete))
+    explain(kind, source, EngineAccess::admitted(owner), |only| lend(source, &capture, rows, complete, only))
 }
 
 fn broken(cause: Error) -> Error {
