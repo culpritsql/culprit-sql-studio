@@ -165,6 +165,14 @@ impl ObservationReader<BuiltinCaptureFiles> for Reader {
     }
 }
 
+/// Without optimization, whoever builds a future keeps its room on the stack while it waits. Here the room is free again
+/// before that. The futures of many incidents together are too large for the stack of a test.
+pub(in crate::collector::fleet::investigations) fn boxed<F: Future>(
+    build: impl FnOnce() -> F,
+) -> std::pin::Pin<Box<F>> {
+    Box::pin(build())
+}
+
 /// Another saved connection to the same database. Its login may ask no question.
 pub(in crate::collector::fleet::investigations) const WITHOUT_RECIPES: &str = "without-recipes";
 

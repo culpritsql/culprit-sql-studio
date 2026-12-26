@@ -9,7 +9,7 @@ use super::{
         answered_gateways, log_rates, output_grants, query_history, statement_plans, temporary, transaction_metadata,
         workers,
     },
-    support::{Frame, Harness},
+    support::{Frame, Harness, boxed},
 };
 use crate::capture_fixtures::mysql_metadata_context::metadata_lock_original;
 use culprit_core::telemetry::*;
@@ -20,24 +20,34 @@ use culprit_postgres_portable::capture::PostgresQuestion;
 /// Incidents that ask this question next, one for each way to it. A new question doesn't compile before it has one here.
 async fn incidents_that_ask(question: SourceReadQuestion) -> Vec<Runtime> {
     use SourceReadQuestion::{Mssql, Mysql, Postgres, ReadableSecondaryRecovery};
+    let from = Runtime::from_fixture;
     vec![match question {
-        ReadableSecondaryRecovery => readable_secondary_recovery::runtime(true).await,
-        Postgres(PostgresQuestion::TransactionMetadata) => transaction_metadata::second_poll().await,
-        Mysql(MysqlQuestion::MetadataLockContext) => Runtime::from_fixture(metadata_lock(question).await).await,
+        ReadableSecondaryRecovery => boxed(|| readable_secondary_recovery::runtime(true)).await,
+        Postgres(PostgresQuestion::TransactionMetadata) => boxed(transaction_metadata::second_poll).await,
+        Mysql(MysqlQuestion::MetadataLockContext) => {
+            boxed(move || async move { from(metadata_lock(question).await).await }).await
+        }
         Mssql(question) => match question {
             MssqlQuestion::CompilationHistory => {
-                let failing_hour = Runtime::from_captured_fixture(query_history::fixture().await).await;
-                return vec![answered_gateways().await, failing_hour];
+                let failing_hour =
+                    boxed(|| async { Runtime::from_captured_fixture(query_history::fixture().await).await }).await;
+                return vec![boxed(answered_gateways).await, failing_hour];
             }
-            MssqlQuestion::HyperscaleLogComponents => Runtime::from_fixture(log_rates::fixture(true).await).await,
+            MssqlQuestion::HyperscaleLogComponents => {
+                boxed(|| async { from(log_rates::fixture(true).await).await }).await
+            }
             MssqlQuestion::TemporarySpaceContributors => {
-                Runtime::from_fixture(temporary::fixture(true, true).await).await
+                boxed(|| async { from(temporary::fixture(true, true).await).await }).await
             }
-            MssqlQuestion::WorkerStarvation => Runtime::from_fixture(workers::fixture(false, true).await).await,
-            MssqlQuestion::RelationalInputContext => relational_inputs::prepared(true).await,
-            MssqlQuestion::CurrentExecutionProfile => execution_profiles::prepared(true).await,
-            MssqlQuestion::OutputGrantRetention => Runtime::from_fixture(output_grants::fixture(true).await).await,
-            MssqlQuestion::StatementDefinitions => statement_plans::answered_memory().await,
+            MssqlQuestion::WorkerStarvation => {
+                boxed(|| async { from(workers::fixture(false, true).await).await }).await
+            }
+            MssqlQuestion::RelationalInputContext => boxed(|| relational_inputs::prepared(true)).await,
+            MssqlQuestion::CurrentExecutionProfile => boxed(|| execution_profiles::prepared(true)).await,
+            MssqlQuestion::OutputGrantRetention => {
+                boxed(|| async { from(output_grants::fixture(true).await).await }).await
+            }
+            MssqlQuestion::StatementDefinitions => boxed(statement_plans::answered_memory).await,
         },
     }]
 }

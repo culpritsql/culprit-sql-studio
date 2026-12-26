@@ -5,7 +5,7 @@ use super::{
     recorded::original_incident,
     runtime::Runtime,
     source_reads::{query_history, temporary, workers},
-    support::{Harness, WITHOUT_RECIPES, assert_no_lost_change},
+    support::{Harness, WITHOUT_RECIPES, assert_no_lost_change, boxed},
 };
 use crate::collector::outbox::pass;
 use culprit_clickhouse_knowledge::own_conditions::ClickhouseConditionFamily;
@@ -13,7 +13,7 @@ use culprit_core::telemetry::*;
 use culprit_model::SharedResourceKind;
 use culprit_mssql::dataset::IncidentFamily;
 use culprit_protocol::{CollectionTarget, collector_fleet::DiagnosticAnalysisIssue};
-use std::{pin::Pin, time::Duration};
+use std::time::Duration;
 
 const MINUTE: Duration = Duration::from_secs(60);
 
@@ -97,12 +97,6 @@ impl Place {
             Self::Pool => shared(SharedResourceKind::Pool).await,
         }
     }
-}
-
-/// Without optimization, whoever builds a future keeps its room on the stack while it waits. Here the room is free again
-/// before that. All these futures together are too large for the stack of a test.
-fn boxed<F: Future>(build: impl FnOnce() -> F) -> Pin<Box<F>> {
-    Box::pin(build())
 }
 
 impl Runtime {
