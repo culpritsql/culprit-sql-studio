@@ -19,11 +19,14 @@ use culprit_model::{
     workload::StatementOrigin,
 };
 
-use culprit_protocol::ActivityWaitOwner;
+use culprit_protocol::{ActivityWaitOwner, TransactionWaitOwner};
 
 use crate::reads::acquire::native_plan::deadlocks::{local_time, parse_at};
 use crate::reads::session::{query, query_one};
-use crate::{reads::Flavor, reads::native::locks};
+use crate::{
+    reads::Flavor,
+    reads::native::locks::{self, Blocker, prepared::Prepared},
+};
 
 pub struct BlockingEvidence {
     pub blockers: HashMap<String, String>,
@@ -58,16 +61,16 @@ async fn blocking_for_version(
         coverage.note("metadata_locks", unclear_lock());
     }
     let lists_table_locks = lists_table_locks(conn, &mut coverage).await;
-    let named = || rows.iter().filter_map(|row| Some((row, row.blocking?)));
-    let pairs = named().map(|(row, blocker)| (row.session.to_string(), blocker.name())).collect::<Vec<_>>();
-    let transactions = named()
-        .map(|(_, blocker)| blocker.owner(None))
-        .filter(|owner| matches!(owner, ActivityWaitOwner::Transaction { .. }));
-    let transactions = transactions.collect::<BTreeSet<_>>().into_iter().collect();
-    let has_named = named().map(|(row, _)| row.session).collect::<HashSet<_>>();
+    let named = blockers(conn, &version, &rows, &mut coverage).await;
+    let has_named = named.iter().map(|(session, ..)| *session).collect::<HashSet<_>>();
     if rows.iter().any(|row| !has_named.contains(&row.session)) {
         coverage.note(crate::reads::sources::LIVE_LOCKS.name, message!("provider.mysql.locks.unnamed"));
     }
+    let pairs = named.iter().map(|(session, name, _)| (session.to_string(), name.clone())).collect::<Vec<_>>();
+    let transactions = named
+        .into_iter()
+        .filter_map(|(_, native_id, owner)| owner.map(|owner| ActivityWaitOwner::Transaction { native_id, owner }));
+    let transactions = transactions.collect::<BTreeSet<_>>().into_iter().collect();
     // Whoever waits for several sessions still waits for one lock.
     let mut seen = HashSet::new();
     let locks = rows.iter().map(locks::LockPair::lock_wait).filter(|lock| seen.insert(lock.clone())).collect();
@@ -97,6 +100,39 @@ async fn blocking_for_version(
             .collect(),
         lists_table_locks,
     }
+}
+
+/// Each session that waits, with the name of who is in front of it, and with what that is if it isn't a session. Whoever
+/// ends a prepared transaction needs its XID, so that stands beside the number.
+async fn blockers(
+    conn: &mut impl crate::reads::session::QueryRead,
+    version: &Result<String>,
+    rows: &[locks::LockPair],
+    coverage: &mut Coverage,
+) -> Vec<(u64, String, Option<TransactionWaitOwner>)> {
+    let prepared = TransactionWaitOwner::Prepared;
+    let is_prepared = |blocker| matches!(blocker, Blocker::Transaction { owner, .. } if owner == prepared);
+    let told = match version {
+        Ok(version) if rows.iter().filter_map(|row| row.blocking).any(is_prepared) => {
+            let told = locks::prepared::read(conn, Flavor::of_version(version)).await;
+            coverage.read(&crate::reads::sources::LIVE_LOCKS, told)
+        }
+        _ => None,
+    };
+    let named = rows.iter().filter_map(|row| Some((row.session, row.blocking?)));
+    let named = named.map(|(session, blocker)| {
+        let (name, owner) = match blocker {
+            Blocker::Session(_) => (blocker.name(), None),
+            Blocker::Transaction { owner, .. } => match &told {
+                Some(Prepared::Only(xid)) if owner == prepared => (format!("{} ({xid})", blocker.name()), Some(owner)),
+                // It was open at a crash, and the server hasn't begun to undo it yet.
+                Some(Prepared::None) if owner == prepared => (blocker.name(), Some(TransactionWaitOwner::Recovery)),
+                _ => (blocker.name(), Some(owner)),
+            },
+        };
+        (session, name, owner)
+    });
+    named.collect()
 }
 
 /// Whether the server lists the locks on its tables at all. If it doesn't, the reader learns what stays unknown and how
@@ -275,7 +311,6 @@ mod tests {
     #[test]
     fn a_blocker_without_a_session_is_a_transaction_and_a_lock_of_nobody_is_said_to_be_one() {
         use crate::reads::testing::{Read, complete};
-        use culprit_protocol::TransactionWaitOwner;
         let wait = |session: u64, blocking: Option<u64>| {
             Rec::from_values(vec![
                 ("session", session.into()),
@@ -291,18 +326,32 @@ mod tests {
             ])
         };
         let version = || Ok(vec![Rec::from_values(vec![("version", "8.4.6".into())])]);
-        for (rows, blockers, transactions, notes) in [
-            (vec![wait(7, Some(0)), wait(8, Some(7))], vec![("7", "trx 1943"), ("8", "7")], 1, 0),
-            (vec![wait(7, None), wait(8, Some(7))], vec![("8", "7")], 0, 1),
-            (vec![wait(7, Some(7)), wait(7, Some(6))], vec![("7", "6")], 0, 0),
+        let xid = || {
+            Rec::from_values(vec![
+                ("formatID", 1u64.into()),
+                ("gtrid_length", 4u64.into()),
+                ("bqual_length", 0u64.into()),
+                ("data", "0x6C656674".into()),
+            ])
+        };
+        let behind = || vec![wait(7, Some(0)), wait(8, Some(7))];
+        let (prepared, recovery) = (TransactionWaitOwner::Prepared, TransactionWaitOwner::Recovery);
+        for (rows, told, blockers, transaction, notes) in [
+            (behind(), Some(vec![xid()]), vec![("7", "trx 1943 ('left')"), ("8", "7")], Some(prepared), 0),
+            (behind(), Some(vec![xid(), xid()]), vec![("7", "trx 1943"), ("8", "7")], Some(prepared), 0),
+            (behind(), Some(vec![]), vec![("7", "trx 1943"), ("8", "7")], Some(recovery), 0),
+            (vec![wait(7, None), wait(8, Some(7))], None, vec![("8", "7")], None, 1),
+            (vec![wait(7, Some(7)), wait(7, Some(6))], None, vec![("7", "6")], None, 0),
         ] {
-            let mut reader = Read::with(vec![version(), Ok(rows), Ok(vec![]), Ok(vec![])]);
+            let replies = [version(), Ok(rows), Ok(vec![]), Ok(vec![])].into_iter().chain(told.map(Ok));
+            let mut reader = Read::with(replies.collect());
             let seen = complete(blocking_evidence(&mut reader));
+            assert!(reader.replies.is_empty(), "only a prepared transaction is asked for its name");
+            let name = blockers[0].1.to_owned();
             let expected = blockers.into_iter().map(|(session, by)| (session.to_owned(), by.to_owned()));
             assert_eq!(seen.blockers, expected.collect::<HashMap<_, _>>());
-            let owner = TransactionWaitOwner::Prepared;
-            let prepared = ActivityWaitOwner::Transaction { native_id: "trx 1943".into(), owner };
-            assert_eq!(seen.transactions, Vec::from_iter((transactions == 1).then_some(prepared)));
+            let transaction = transaction.map(|owner| ActivityWaitOwner::Transaction { native_id: name, owner });
+            assert_eq!(seen.transactions, Vec::from_iter(transaction));
             assert_eq!(seen.notes.len(), notes);
         }
     }

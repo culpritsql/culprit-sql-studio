@@ -80,6 +80,7 @@ fn lock_statements(read: &ReadDeclaration, server: Server<'_>) -> Statements {
     let participants = participants as usize;
     statements.push(sessions::selected_participants_query(participants, participants + 1)?);
     statements.push(native::activity::payload::texts_query(participants)?);
+    statements.push(native::locks::prepared::list_sql(server.flavor).into());
     Ok(statements)
 }
 

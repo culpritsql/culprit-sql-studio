@@ -8,7 +8,7 @@ use crate::{
     read_request::BlockingRequest,
     reads::{
         capture::{
-            blocking::tests::{edge, waiter},
+            blocking::tests::{edge, row_edge, waiter},
             events::tests::STATUS,
             paged::PagedRead,
             profile::{CaptureHost, CaptureProfile, Releases, check_release},
@@ -49,11 +49,13 @@ struct Host {
     without_process: bool,
     /// The schema has more digests than a read lists, and the server takes long to go through them.
     many_digests: bool,
+    /// A transaction without a session has the row that somebody waits for.
+    prepared_owner: bool,
 }
 
 impl Host {
     /// Each case takes a branch that sends another statement.
-    fn cases(version: &'static str) -> [Self; 7] {
+    fn cases(version: &'static str) -> [Self; 8] {
         let usual = Self { version, instrumented: true, ..Default::default() };
         [
             usual,
@@ -63,6 +65,7 @@ impl Host {
             Self { few_queries: true, ..usual },
             Self { without_process: true, ..usual },
             Self { many_digests: true, ..usual },
+            Self { prepared_owner: true, ..usual },
         ]
     }
 
@@ -195,7 +198,10 @@ impl Session {
             _ if sql == crate::request_work::statement_query() => vec![request::statement(&[])],
             _ if sql.contains("events_stages_current") => vec![request::stage(&[])],
             _ if edges(SelectedLockFamily::Metadata { waiters: 1 }) => vec![edge()],
-            _ if edges(SelectedLockFamily::Data) => vec![],
+            _ if edges(SelectedLockFamily::Data) => {
+                Vec::from_iter(self.host.prepared_owner.then(|| row_edge(0u64, Value::Null)))
+            }
+            _ if sql == native::locks::prepared::list_sql(self.host.flavor()) => vec![],
             _ if sql.contains("OWNER_EVENT_ID") => endpoint(AT),
             _ if sql == crate::activity::selected_request_query(payload::COLUMNS, 2) => vec![waiter()],
             _ if sql.contains("PROCESSLIST_ID IN (") => sessions()

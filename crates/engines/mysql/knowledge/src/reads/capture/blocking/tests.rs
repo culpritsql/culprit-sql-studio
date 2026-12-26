@@ -259,7 +259,7 @@ fn a_request_that_waits_for_nobody_in_the_list_is_told_that_somebody_is_missing(
 }
 
 /// Session 1 waits for a row that the transaction 1943 has. The session of that one, if it has any, is `blocking`.
-fn row_edge(blocking: impl Into<Value>, thread: impl Into<Value>) -> Rec {
+pub(in crate::reads::capture) fn row_edge(blocking: impl Into<Value>, thread: impl Into<Value>) -> Rec {
     edge().with_fields(&[
         ("blocking", blocking.into()),
         ("blocking_native_thread", thread.into()),
