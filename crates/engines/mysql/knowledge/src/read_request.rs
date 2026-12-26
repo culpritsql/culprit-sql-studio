@@ -217,4 +217,23 @@ mod tests {
         assert_eq!(blocking_session_id(&u32::MAX.to_string()).unwrap(), u64::from(u32::MAX));
         assert!(blocking_session_id(&(u64::from(u32::MAX) + 1).to_string()).is_err());
     }
+
+    /// The question about a running statement's plan can't be prepared, so the session's number stands in its text.
+    #[test]
+    fn nothing_but_digits_gets_into_the_question_about_a_live_plan() {
+        use crate::{activity::live_plan_sql, reads::Flavor};
+        for value in
+            ["7; DROP TABLE orders", "7 OR 1=1", "7--", "7/**/", "0x7", "7e1", "\u{0667}", "\u{ff17}", "7\n", "7\0"]
+        {
+            assert!(progress_session_id(value).is_err(), "{value:?}");
+        }
+        for (flavor, question) in
+            [(Flavor::Mysql, "EXPLAIN FORMAT=JSON FOR CONNECTION "), (Flavor::Mariadb, "SHOW ANALYZE FORMAT=JSON FOR ")]
+        {
+            for value in ["7", "18446744073709551615"] {
+                let sql = live_plan_sql(flavor, progress_session_id(value).unwrap());
+                assert_eq!(sql.strip_prefix(question), Some(value));
+            }
+        }
+    }
 }
