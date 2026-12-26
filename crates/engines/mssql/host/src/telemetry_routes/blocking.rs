@@ -141,7 +141,7 @@ async fn the_real_frozen_adapter_pages_once_and_reuses_its_completed_native_fina
     let description = source.describe().await.unwrap();
     assert!(description.matches_request(&request).is_ok());
     let captured_queries = source.query_count();
-    assert_eq!(captured_queries, 9);
+    assert_eq!(captured_queries, 10);
     let mut cursor = None;
     let mut observed = Vec::new();
     loop {

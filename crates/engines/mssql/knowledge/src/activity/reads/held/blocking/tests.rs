@@ -198,7 +198,9 @@ async fn a_final_participant_clock_must_follow_the_frame_and_precede_the_final_n
 async fn missing_owner_generation_does_not_join_a_visible_reused_session_number() {
     let lookup = native_lookup().await;
     let unknown = replace(&waiter(), &[("blocker_generation", Val::Null)]);
-    let mut current = reader(replies(vec![unknown, owner()], true, true), CollectionBudget::default());
+    let mut values = replies(vec![unknown, owner()], true, true);
+    values[4] = Ok(vec![participant(0, &waiter())]); // The one that waits is the only one that is asked about.
+    let mut current = reader(values, CollectionBudget::default());
     let read = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
     assert_eq!(read.frame.rows.len(), 1);
     assert_eq!(read.frame.rows[0].key.session.id, "42");

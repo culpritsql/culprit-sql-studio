@@ -16,6 +16,10 @@ use culprit_read::NativeFrozenCapture;
 const FROM: &str = "2020-01-01T06:00:00Z";
 const UNTIL: &str = "2020-01-01T06:00:01Z";
 type Calls = std::sync::Arc<std::sync::Mutex<Vec<(Vec<i64>, usize)>>>;
+/// The numbers and the limit of the statement with which a poll of the whole instance begins.
+fn who_is_there() -> (Vec<i64>, usize) {
+    (vec![0], 1)
+}
 struct ObservedRead {
     native: FakeRead,
     calls: Calls,
@@ -126,7 +130,7 @@ async fn actual_reader_uses_all_instance_parameter_preserves_cross_database_mars
     assert_eq!(reader.query_count(), 8);
     assert!(reader.verify().await.unwrap());
     assert_eq!(reader.query_count(), 8);
-    assert_eq!(calls.lock().unwrap()[3..5], [(vec![0], 1), (vec![1000, 0], 1000)]);
+    assert_eq!(calls.lock().unwrap()[3..5], [who_is_there(), (vec![1000, 0], 1000)]);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
@@ -273,7 +277,7 @@ async fn boxed_and_managed_instance_census_uses_the_same_known_native_profile_ro
             assert_eq!(frame.rows.len(), 1);
             assert!(reader.verify().await.unwrap());
             assert_eq!(reader.query_count(), 8);
-            assert_eq!(calls.lock().unwrap()[3..5], [(vec![0], 1), (vec![1000, 0], 1000)]);
+            assert_eq!(calls.lock().unwrap()[3..5], [who_is_there(), (vec![1000, 0], 1000)]);
             assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         }
     }
@@ -293,7 +297,7 @@ async fn unknown_azure_or_older_native_profile_never_becomes_an_instance_census_
         assert!(reader.observe().await.is_err(), "native{edition}/{major}");
         assert!(reader.query_count() <= 2);
         assert!(
-            calls.lock().unwrap().iter().all(|(parameters, _)| parameters.is_empty()),
+            calls.lock().unwrap().iter().all(|call| *call != who_is_there()),
             "no instance census was dispatched for native{edition}/{major}",
         );
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);

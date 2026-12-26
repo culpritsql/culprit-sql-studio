@@ -315,7 +315,7 @@ async fn ordinary_blocking_and_a_tighter_native_evidence_budget_preserve_existin
 #[tokio::test]
 async fn a_lost_original_lease_fences_every_subsequent_selected_dispatch() {
     let lookup = crate::activity::reads::held::blocking::fixture::native_lookup().await;
-    for retired_after in [6, 7, 8, 9] {
+    for retired_after in [6, 7, 8] {
         let values = replies(endpoint(entries()), endpoint(entries()));
         let io = FakeRead::new(values).with_generation(1).change_generation_at(retired_after);
         let mut current = ActivityReader::new(

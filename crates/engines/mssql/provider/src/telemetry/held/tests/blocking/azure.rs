@@ -55,7 +55,7 @@ async fn verified_hyperscale_waiter_uses_only_database_participants_under_pressu
     let read = outcome.unwrap();
     assert_eq!(read.outcome.binding, FocusedRequestBinding::Matched);
     assert_eq!(read.frame.rows.len(), 2);
-    assert_eq!(held.query_count(), 7);
+    assert_eq!(held.query_count(), 8);
     let calls = &held.session().calls;
     assert!(calls[2].sql.contains("sys.dm_db_resource_stats"));
     assert!(calls.iter().all(|c| !c.sql.contains("dm_tran_locks") && !c.sql.contains("@output_cohort")));
@@ -70,7 +70,7 @@ async fn pressure_or_different_native_owner_withholds_the_investigation() {
         (row(5), high, row(5), 3),
         (moved.clone(), pressure(), row(5), 2),
         (hidden, pressure(), row(5), 2),
-        (row(5), pressure(), moved, 6),
+        (row(5), pressure(), moved, 7),
     ] {
         let (outcome, held) = capture(before, load, after).await;
         let error = outcome.err().expect("unverified investigation");

@@ -301,7 +301,9 @@ async fn bound_missing_or_changed_blocking_participant_and_unverified_owner_keep
 
     let unknown = replace(&waiter(), &[("blocker_generation", Val::Null)]);
     let request = blocking_request(original, CollectionBudget::default());
-    let (mut source, trace) = open_source(blocking_replies(vec![unknown, owner()], true, true), &request, Some(1));
+    let mut replies = blocking_replies(vec![unknown, owner()], true, true);
+    replies[4] = Ok(vec![participant(0, &waiter())]); // The one that waits is the only one that is asked about.
+    let (mut source, trace) = open_source(replies, &request, Some(1));
     let description = source.describe().await.unwrap();
     let records = drain(&mut *source, TelemetryStream::ActivityObservations).await;
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
@@ -682,7 +684,7 @@ async fn bound_settlement_mutations_denial_and_limits_preserve_explicit_metadata
     for (texts, reason, gives_up_the_connection) in lost.into_iter().chain(others) {
         let (mut source, trace) = open_source(Answers { parts: vec![texts], ..whole() }.in_order(), &request, Some(1));
         if gives_up_the_connection {
-            trace.change_generation_at(11);
+            trace.change_generation_at(12);
         }
         let description = source.describe().await.unwrap();
         let records = drain(&mut *source, TelemetryStream::ActivityObservations).await;

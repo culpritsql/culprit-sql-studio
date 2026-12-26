@@ -137,7 +137,7 @@ async fn a_question_that_runs_out_of_time_or_is_refused_costs_only_its_own_part(
             assert_only_this_part_differs(&read, &whole, part, &case);
             // Nothing follows the last question, so nobody has to know the state of the session.
             let check = u32::from(reason == LATE && position != 12);
-            assert_eq!(queries, 13 + check - u32::from(position == 4), "{case}");
+            assert_eq!(queries, 14 + check - u32::from(position == 4), "{case}");
         }
     }
 }
@@ -172,7 +172,7 @@ async fn after_the_second_time_limit_nothing_more_is_asked_and_the_graph_stays()
     assert_eq!(read.missing, lost.map(|part| MissingPart { part, reason: LATE }));
     assert_eq!(what_it_says(&read, AnswerPart::Locks), what_it_says(&whole, AnswerPart::Locks));
     assert_eq!((read.frame.rows.len(), read.request_end), (3, BlockingRequestState::SameStatement));
-    assert_eq!(queries, 13, "twelve questions and the one about the open transaction");
+    assert_eq!(queries, 14, "thirteen questions and the one about the open transaction");
 }
 
 /// The chain is gone by the time of the read, and the texts of what the poll saw take too long. What is left still

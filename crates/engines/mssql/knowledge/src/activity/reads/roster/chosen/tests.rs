@@ -142,7 +142,7 @@ fn the_second_statement_gets_a_one_for_each_chosen_session() {
 #[test]
 fn a_list_that_reached_its_limit_is_named_as_incomplete() {
     let sessions = [session(50, HERE, 0)];
-    let requests = |count| vec![request(50, HERE, RUNS, 5); count];
+    let requests = |count| (0..count).map(|id| format!("50,{id},{HERE},0,,0,5,{STARTED},running")).collect::<Vec<_>>();
     for (count, is_cut_off) in [(MOST_ENTRIES, false), (MOST_ENTRIES + 1, true)] {
         let read = Roster::read(&answer(&sessions, &requests(count), &[]), true).unwrap();
         assert_eq!(read.choose(count).is_cut_off(), is_cut_off);
