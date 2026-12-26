@@ -47,7 +47,6 @@ pub(crate) mod maintenance;
 #[cfg(test)]
 mod missing_evidence;
 pub(crate) mod mssql;
-pub(crate) mod mysql;
 pub(crate) mod own;
 pub(crate) mod posture;
 pub(crate) mod pressure;
@@ -58,7 +57,6 @@ pub mod tuning;
 mod unknown_values_tests;
 
 use culprit_check_kit::{SharedCheck as Shared, evidence::requirements::Beside};
-use culprit_mysql_knowledge::MysqlCheck as Mysql;
 
 pub(crate) trait KitCheck: Send + Sync {
     fn declaration(&self) -> &'static culprit_check_kit::CheckDecl;
@@ -144,12 +142,9 @@ macro_rules! check_table {
             #[allow(dead_code, reason = "It's only matched, to prove that the table has every entry of every list")]
             enum Listed {
                 Shared(Shared),
-                Mysql(Mysql),
             }
             let _: fn(Listed) = |check| match check {
                 $($(Listed::$owner($owner::$check) => {})+)+
-                // The engine's own list has them. The last step of the move takes this whole match with it.
-                Listed::Mysql(Mysql::ClusterHealth | Mysql::MissingHistogram) => {}
             };
         };
     };
@@ -202,8 +197,6 @@ check_table! {
         Shared::WorkerPressure => pressure::WorkerPressureCheck,
         Shared::HeldCleanup => pressure::HeldCleanupCheck,
         Shared::NetworkWait => pressure::NetworkWaitCheck,
-        Mysql::RowLockWaits => mysql::row_lock_waits::RowLockWaitsCheck,
-        Mysql::MetadataLockWaits => mysql::row_lock_waits::MetadataLockWaitsCheck,
     }
     SIGNALS {
         Shared::SequenceCapacity => signals::sequence_capacity::SequenceCapacityCheck,

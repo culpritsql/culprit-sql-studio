@@ -28,8 +28,6 @@ mod tests;
 pub(crate) mod words;
 pub(crate) mod worker_pressure;
 
-#[cfg(test)]
-pub(crate) use crate::analysis::checks::mysql::row_lock_waits::row_lock_waits;
 pub(crate) use held_cleanup::HeldCleanupCheck;
 #[cfg(test)]
 pub(crate) use held_cleanup::held_cleanup;
@@ -63,6 +61,11 @@ pub(crate) fn memory_queue(snapshot: &Snapshot) -> Vec<Finding> {
 #[cfg(test)]
 pub(crate) fn tier_limit(snapshot: &Snapshot) -> Vec<Finding> {
     crate::analysis::checks::test_own_run(&culprit_mssql::pressure_checks::tier_limit::DECLARATION, snapshot)
+}
+
+#[cfg(test)]
+pub(crate) fn row_lock_waits(snapshot: &Snapshot) -> Vec<Finding> {
+    super::test_own_run(&culprit_mysql_knowledge::checks::ROW_LOCK_WAITS, snapshot)
 }
 
 /// A minute of waiting an hour: below it, a share of waiting is a share of very little.

@@ -2,7 +2,10 @@
 //! them.
 
 use crate::{
-    checks::{self, ClusterHealthDiagnosis, ConfigDiagnosis},
+    checks::{
+        self, ClusterHealthDiagnosis, ConfigDiagnosis, RowLockWaitsDiagnosis,
+        metadata_lock_waits::{self, MetadataLockWaitsDiagnosis},
+    },
     facts::MysqlFact,
     galera::ClusterHealth,
     histograms::{self, HistogramDiagnosis, histogram_queries},
@@ -30,6 +33,18 @@ impl<Row: 'static, Read: 'static, Focus: 'static> OwnChecks for MysqlFact<Row, R
     type Planned = Infallible;
     type Prepared<'s> = MysqlPrepared<'s>;
     const CHECKS: &'static [OwnCheck<Self>] = &[
+        OwnCheck {
+            declaration: &checks::ROW_LOCK_WAITS,
+            place: CheckPlace::After(SharedCheck::NetworkWait),
+            observed: None,
+            bind: |_| Ok(Box::new(RowLockWaitsDiagnosis)),
+        },
+        OwnCheck {
+            declaration: &metadata_lock_waits::DECLARATION,
+            place: CheckPlace::After(SharedCheck::NetworkWait),
+            observed: None,
+            bind: |_| Ok(Box::new(MetadataLockWaitsDiagnosis)),
+        },
         OwnCheck {
             declaration: &checks::CLUSTER_HEALTH,
             place: CheckPlace::After(SharedCheck::OperationalErrors),
