@@ -2,9 +2,9 @@
 //! native clock and population before a point can participate in comparisons.
 use super::{CollectionSource, SnapshotProof, SourceObservation};
 use crate::{
-    CountedStatements, DatasetFields, PagedCaptureHeader, SourcePartition, StatementCounterRead,
+    CountedStatements, DatasetFields, PagedCaptureHeader, ShownStatements, SourcePartition, StatementCounterRead,
     StatementCounterSample, StatementCounterSnapshot, StatementObservation, StatementPoint, StatementPopulation,
-    invalid_page,
+    invalid_page, query_definitions::DefinitionSource,
 };
 use culprit_model::{Result, UtcInstant, time::ObservationBounds};
 use std::borrow::Cow;
@@ -47,6 +47,28 @@ impl<D, Settings, Profile, Activity, Blocking, Scope, Fact: SnapshotProof<Datase
             && Self::accepts_statements(source, &all.observed_at, |partition, owner_qualified| {
                 all.matches_partition(partition, owner_qualified)
             })
+    }
+
+    /// Whether the IDs are of this read. That its counters list the same statements shows only with all records.
+    pub fn accepts_shown_statements(
+        source: &(impl CollectionSource<Observation = Self> + DefinitionSource),
+        shown: &ShownStatements,
+    ) -> Result<bool> {
+        let dataset = match source.observation() {
+            Self::PagedSnapshot { snapshot, .. } => &snapshot.dataset,
+            Self::Snapshot { snapshot, .. } => &snapshot.dataset,
+            _ => return Ok(false),
+        };
+        let DatasetFields::StatementCounters = dataset else { return Ok(false) };
+        if !shown.is_valid() {
+            return Ok(false);
+        }
+        for definition in &shown.definitions {
+            if !definition.matches_source(source)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     fn accepts_statements(

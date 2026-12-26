@@ -261,7 +261,7 @@ impl CollectionDescription {
 fn counted(record: &TelemetryRecord) -> Vec<StatementPoint<'_>> {
     match record.operational().and_then(StatementObservation::counted_statements) {
         Some(CountedStatements::Listed(points)) => points,
-        Some(CountedStatements::All(_)) | None => Vec::new(),
+        Some(CountedStatements::All(_) | CountedStatements::Shown(_)) | None => Vec::new(),
     }
 }
 

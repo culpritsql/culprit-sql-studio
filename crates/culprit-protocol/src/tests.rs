@@ -386,6 +386,7 @@ fn export_protocol_declarations() {
     crate::maintenance::MaintenanceReport::export(&config).unwrap();
     ActivitySnapshotDescription::export(&config).unwrap();
     crate::StatementCounterBlock::export_with_parts(&config);
+    crate::ShownStatements::export(&config).unwrap();
     crate::StatementPopulation::export(&config).unwrap();
     crate::StatementsSince::export(&config).unwrap();
     crate::UnlistedStatements::export(&config).unwrap();

@@ -202,7 +202,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     NativeWaitMeaning QueryWaitSemantics WaitCaptureCoverage WaitCaptureState WaitDisposition
     StatementDistribution StatementCounterSample
     CounterName NoEarlier NumberKind PackedDistribution PackedEarlier PackedNumber PackedStatement StatementCounterBlock
-    StatementPopulation StatementsSince UnlistedStatements
+    ShownStatements StatementPopulation StatementsSince UnlistedStatements
     ActivityBlockingStatus ActivityCondition ActivityDetailStatus ActivityPopulation ActivityProgress ActivitySnapshotDescription
     ActivityWaitClass ActivityWaitOwner BlockingObservation CountedWaiters TransactionWaitOwner UnknownWaitOwner
     BlockingClosureDescription BlockingClosureStatus

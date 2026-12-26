@@ -42,6 +42,10 @@ impl SourceLabels {
         Self::new(profile, native.source_vocabulary(), native.samples())
     }
 
+    pub(super) fn grammar(&self) -> &'static culprit_model::GrammarProfile {
+        self.profile.grammar()
+    }
+
     pub(super) fn statement_error(&self, error: &str) -> String {
         self.vocabulary.public_statement_error(self.profile, error).unwrap_or_else(|| REDACTED_PLACEHOLDER.into())
     }

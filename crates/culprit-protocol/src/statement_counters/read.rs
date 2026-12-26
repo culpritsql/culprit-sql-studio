@@ -2,7 +2,9 @@
 
 use std::{borrow::Cow, collections::HashSet};
 
-use super::{EarlierTotals, StatementCounterSample, StatementPopulation, temporary_work::RecordedTotals};
+use super::{
+    EarlierTotals, ShownStatements, StatementCounterSample, StatementPopulation, temporary_work::RecordedTotals,
+};
 use crate::{CollectionBudget, NativeReadContext, ObservedSample, invalid_page, valid_key};
 use culprit_model::{
     Result, SourceState, StateSourceCoverage, reports::statement_outcomes::StatementOutcomeCounts,
@@ -64,6 +66,7 @@ impl<'a> StatementPoint<'a> {
 pub enum CountedStatements<'a> {
     Listed(Vec<StatementPoint<'a>>),
     All(&'a StatementPopulation),
+    Shown(&'a ShownStatements),
 }
 
 /// Native coverage describes the original population even if part of the archive could not be decoded.
@@ -74,6 +77,7 @@ pub struct StatementCounterRead<'a> {
     /// For each point, the position of its record among the observations. Several statements can share one.
     records: Vec<usize>,
     population: Option<&'a StatementPopulation>,
+    shown: Option<(usize, &'a ShownStatements)>,
     read_complete: bool,
 }
 
@@ -95,7 +99,7 @@ impl<'a> StatementCounterRead<'a> {
         {
             return Err(invalid_page());
         }
-        let Roster { points, records, population } = match context.as_deref() {
+        let Roster { points, records, population, shown } = match context.as_deref() {
             Some(native) => qualified_points(native, coverage, observations)?,
             None if observations.len() == 0
                 && !coverage.complete_scope
@@ -108,7 +112,7 @@ impl<'a> StatementCounterRead<'a> {
             }
             None => return Err(invalid_page()),
         };
-        Ok(Self { context, coverage, points, records, population, read_complete })
+        Ok(Self { context, coverage, points, records, population, shown, read_complete })
     }
 
     pub fn points(&self) -> &[StatementPoint<'a>] {
@@ -118,6 +122,11 @@ impl<'a> StatementCounterRead<'a> {
     /// All statements of the server together.
     pub fn population(&self) -> Option<&'a StatementPopulation> {
         self.population
+    }
+
+    /// The SQL that came with the counters, and the position of its record among the observations.
+    pub fn shown(&self) -> Option<(usize, &'a ShownStatements)> {
+        self.shown
     }
 
     /// Whether the read accounts for the work of all statements. It lists every one of them, or it compares itself with the
@@ -162,6 +171,7 @@ struct Roster<'a> {
     points: Vec<StatementPoint<'a>>,
     records: Vec<usize>,
     population: Option<&'a StatementPopulation>,
+    shown: Option<(usize, &'a ShownStatements)>,
 }
 
 fn qualified_points<'a>(
@@ -191,6 +201,12 @@ fn qualified_points<'a>(
                 }
                 continue;
             }
+            CountedStatements::Shown(shown) => {
+                if roster.shown.replace((record, shown)).is_some() {
+                    return Err(invalid_page());
+                }
+                continue;
+            }
         };
         for point in points {
             if point.source.as_str() != coverage.source
@@ -207,6 +223,9 @@ fn qualified_points<'a>(
     // The statements of a read are all compared with the same earlier one, or none is.
     let compared = roster.population.is_some_and(|all| all.since.is_some());
     if roster.points.iter().any(|point| point.earlier.is_some() != compared) {
+        return Err(invalid_page());
+    }
+    if roster.shown.is_some_and(|(_, shown)| !shown.belong_to(roster.points.iter().map(StatementPoint::sample))) {
         return Err(invalid_page());
     }
     Ok(roster)

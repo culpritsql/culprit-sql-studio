@@ -18,6 +18,7 @@ use culprit_protocol::{
     derived_diagnosis::DefinedQuery,
     query_definitions::{DefinitionSource, QueryDefinition},
 };
+use std::collections::HashSet;
 
 /// Only the closed record owner can decode a snapshot of counters or a statement definition.
 pub trait StatementRecord: RetainedRecord {
@@ -126,32 +127,74 @@ where
     where
         D: EvidenceDomain<Row = Row, Source = Row::Source>,
     {
-        let Some(original) = Companion::Definitions.select(self.original, &self.read.coverage().source, originals)?
-        else {
+        let own = Companion::Definitions.select(self.original, &self.read.coverage().source, originals)?;
+        let mut entries = own.map(definitions_of::<Row, D>).transpose()?.unwrap_or_default();
+        // A capture of the server's own texts goes before what a session has shown.
+        let recorded: HashSet<_> =
+            entries.iter().filter(|entry| entry.definition.sql.is_available()).map(|entry| entry.key()).collect();
+        let shown: Vec<_> = self.shown()?.into_iter().filter(|shown| !recorded.contains(&shown.key())).collect();
+        let named: HashSet<_> = shown.iter().map(SelectedDefinition::key).collect();
+        entries.retain(|entry| !named.contains(&entry.key()));
+        entries.extend(shown);
+        if let (None, []) = (own, entries.as_slice()) {
             return Ok(None);
-        };
-        verified_range::<D>(original)?;
-        if !complete_catalog(original) {
-            return Err(locate_error!(invalid()));
-        }
-        let mut entries = Vec::with_capacity(original.records().len());
-        for record in original.records() {
-            let definition = record.row().record.statement_definition().ok_or_else(|| locate_error!(invalid()))?;
-            if !definition.is_valid() || !definition.matches_source(original.source())? {
-                return Err(locate_error!(invalid()));
-            }
-            entries.push(definition);
         }
         let preceding = self.preceding::<D>(originals)?;
-        Ok(Some(SelectedDefinitions { counters: self, original, entries, preceding }))
+        Ok(Some(SelectedDefinitions { counters: self, entries, preceding }))
+    }
+
+    /// The SQL that came with the counters themselves.
+    fn shown(&self) -> Result<Vec<SelectedDefinition<'a, Row>>> {
+        let Some((record, shown)) = self.read.shown() else { return Ok(vec![]) };
+        let mut entries = Vec::with_capacity(shown.definitions.len());
+        for definition in &shown.definitions {
+            if !definition.matches_source(self.original.source())? {
+                return Err(locate_error!(invalid()));
+            }
+            entries.push(SelectedDefinition { definition, original: self.original, record });
+        }
+        Ok(entries)
+    }
+}
+
+/// Every record of a capture of definitions is one.
+fn definitions_of<'a, Row, D>(original: Original<'a, Row>) -> Result<Vec<SelectedDefinition<'a, Row>>>
+where
+    Row: StatementRecord,
+    Row::Source: CatalogSource + DefinitionSource,
+    D: EvidenceDomain<Row = Row, Source = Row::Source>,
+{
+    verified_range::<D>(original)?;
+    if !complete_catalog(original) {
+        return Err(locate_error!(invalid()));
+    }
+    let entry = |(record, row): (usize, &'a OriginalProjectionRecord<'a, ExportedRecord<Row>>)| {
+        let definition = row.row().record.statement_definition().ok_or_else(|| locate_error!(invalid()))?;
+        if !definition.is_valid() || !definition.matches_source(original.source())? {
+            return Err(locate_error!(invalid()));
+        }
+        Ok(SelectedDefinition { definition, original, record })
+    };
+    original.records().iter().enumerate().map(entry).collect()
+}
+
+/// A definition, and the record that has it.
+struct SelectedDefinition<'a, Row: RetainedRecord> {
+    definition: &'a QueryDefinition,
+    original: Original<'a, Row>,
+    record: usize,
+}
+
+impl<'a, Row: RetainedRecord> SelectedDefinition<'a, Row> {
+    fn key(&self) -> &'a NativeQueryIdentity {
+        &self.definition.identity
     }
 }
 
 /// A selected statement definition can only supply the SQL of the exact native entry it names.
 pub struct SelectedDefinitions<'read, 'a, Row: RetainedRecord> {
     counters: &'read CounterRoster<'a, Row>,
-    original: Original<'a, Row>,
-    entries: Vec<&'a QueryDefinition>,
+    entries: Vec<SelectedDefinition<'a, Row>>,
     preceding: Option<CounterRoster<'a, Row>>,
 }
 
@@ -160,7 +203,7 @@ where
     Row::Source: CatalogSource + DefinitionSource,
 {
     pub fn entries(&self) -> impl ExactSizeIterator<Item = &'a QueryDefinition> + '_ {
-        self.entries.iter().copied()
+        self.entries.iter().map(|entry| entry.definition)
     }
 
     /// The capture before this one. Its native owner decides whether the two intervals meet.
@@ -171,7 +214,8 @@ where
     pub fn bind(&self, contributions: Vec<StatementContribution>) -> Result<StatementEvidence> {
         let mut evidence = StatementEvidence::default();
         for row in contributions {
-            let definition = self.entries.get(row.definition).ok_or_else(|| locate_error!(invalid()))?;
+            let SelectedDefinition { definition, original, record } =
+                self.entries.get(row.definition).ok_or_else(|| locate_error!(invalid()))?;
             let identity = &definition.identity;
             if row.id != self.counters.entry_id(identity)? {
                 return Err(locate_error!(invalid()));
@@ -183,7 +227,7 @@ where
                 row.id,
                 DefinedQuery {
                     identity: definition.identity.clone(),
-                    reference: self.original.reference(row.definition)?,
+                    reference: original.reference(*record)?,
                     sql: definition.sql.clone(),
                 },
                 self.counters.reference(row.counter, identity)?,

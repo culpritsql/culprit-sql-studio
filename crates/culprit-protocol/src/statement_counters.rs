@@ -20,9 +20,11 @@ pub use population::{StatementPopulation, StatementsSince, UnlistedStatements};
 mod query_metrics;
 pub use query_metrics::StatementQueryMetrics;
 mod read;
+mod shown;
 mod snapshot;
 mod temporary_work;
 pub use read::{CountedStatements, StatementCounterRead, StatementPoint};
+pub use shown::ShownStatements;
 pub use snapshot::{StatementCounterSnapshot, StatementObservation};
 
 pub use culprit_model::runtime_measurement::StatementCounter;

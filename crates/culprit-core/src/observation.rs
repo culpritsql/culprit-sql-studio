@@ -64,7 +64,7 @@ pub struct Observation {
 
 impl StatementObservation for Observation {
     fn counted_statements(&self) -> Option<culprit_protocol::CountedStatements<'_>> {
-        use culprit_protocol::{CountedStatements, StatementPoint, StatementPopulation};
+        use culprit_protocol::{CountedStatements, ShownStatements, StatementPoint, StatementPopulation};
         let observed = self.observed_sample();
         match &self.body {
             ObservationBody::StatementCounters(sample) => {
@@ -74,6 +74,10 @@ impl StatementObservation for Observation {
             ObservationBody::StatementPopulation(all) => {
                 let own = observed.is_plain_at(all.scope) && self.key == StatementPopulation::KEY;
                 (own && all.is_valid()).then_some(CountedStatements::All(all))
+            }
+            ObservationBody::ShownStatements(shown) => {
+                let own = observed.is_plain_at(MeasurementScope::Database) && self.key == ShownStatements::KEY;
+                (own && shown.is_valid()).then_some(CountedStatements::Shown(shown))
             }
             _ => None,
         }
@@ -222,7 +226,8 @@ impl Observation {
         match &self.body {
             ObservationBody::StatementCounters(_)
             | ObservationBody::StatementCounterBlock(_)
-            | ObservationBody::StatementPopulation(_) => self.counted_statements().is_some(),
+            | ObservationBody::StatementPopulation(_)
+            | ObservationBody::ShownStatements(_) => self.counted_statements().is_some(),
             ObservationBody::Engine(fact) => fact.sample_payload().is_some_and(|owner| sample.matches_payload(owner)),
             ObservationBody::DeclaredSample(point) => {
                 sample.is_plain_at(MeasurementScope::Database)
@@ -278,6 +283,8 @@ pub enum ObservationBody {
     StatementCounterBlock(Box<culprit_protocol::StatementCounterBlock>),
     /// How many statements the server had, if the read lists only some of them.
     StatementPopulation(Box<culprit_protocol::StatementPopulation>),
+    /// The SQL of the statements that lead the read, if a session has shown it.
+    ShownStatements(Box<culprit_protocol::ShownStatements>),
     RuntimeDistribution(Box<StatementRuntimeDistribution>),
     DiagnosticRevision(Box<DiagnosticRevision>),
     DeclaredSample(DeclaredSample),
@@ -365,6 +372,7 @@ impl ObservationBody {
             Self::RuntimeDistribution(point) => point.scope,
             Self::Engine(fact) => fact.sample_payload().map_or(MeasurementScope::Unknown, |owner| owner.sample_scope()),
             Self::Sequence(_)
+            | Self::ShownStatements(_)
             | Self::DiagnosticRevision(_)
             | Self::DeclaredSample(_)
             | Self::Space(_)
@@ -392,6 +400,7 @@ impl ObservationBody {
             Self::StatementCounters(_)
             | Self::StatementCounterBlock(_)
             | Self::StatementPopulation(_)
+            | Self::ShownStatements(_)
             | Self::Engine(_)
             | Self::DeclaredSample(_)
             | Self::Space(_)
@@ -414,6 +423,7 @@ impl ObservationBody {
         match self {
             Self::CatalogCounters(counters) => counters.catalog.redact(profile.grammar()),
             Self::Engine(fact) => fact.redact_sample(profile.grammar()),
+            Self::ShownStatements(shown) => shown.redact(profile.grammar()),
             // The archive refuses these. They belong to a scan (`accepts_portable_sample`).
             Self::Space(_)
             | Self::Counter(_)
@@ -455,6 +465,14 @@ impl ObservationBody {
             .flatten()
             .collect(),
             Self::Engine(fact) => fact.definition_fields("/record/data/body/data/fact/data"),
+            Self::ShownStatements(shown) => {
+                let fields = shown.definitions.iter().enumerate().map(|(at, definition)| DefinitionReference {
+                    kind: DefinitionContentKind::Sql,
+                    pointer: format!("/record/data/body/data/definitions/{at}/sql").into(),
+                    payload: &definition.sql,
+                });
+                fields.collect()
+            }
             // They name no definition. A new kind of row has to be judged here.
             Self::Space(_)
             | Self::Counter(_)

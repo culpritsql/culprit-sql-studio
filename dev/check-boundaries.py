@@ -1177,6 +1177,7 @@ PORTABLE_OBSERVATION_BODIES = {
     "ProviderAcquisition",
     "RuntimeDistribution",
     "Sequence",
+    "ShownStatements",
     "SourceAcquisition",
     "Space",
     "StatementCounterBlock",
@@ -4879,8 +4880,7 @@ def verify_typed_capture_envelopes(root, rust):
         enum_file = root / enum_rel
         if enum_file.is_file():
             variants = _extract_pub_enum_variants(rust.read(enum_file).raw, enum_name)
-            if variants is not None and not (variants <= allowed_variants):
-                extra = sorted(variants - allowed_variants)
+            if variants is not None and (extra := sorted(variants - allowed_variants)):
                 raise RuntimeError(
                     f"{enum_rel} adds non-portable variant(s) to {enum_name}: {extra}; "
                     "keep engine-specific facts in their owner"
