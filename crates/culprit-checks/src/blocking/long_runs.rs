@@ -288,8 +288,7 @@ pub fn how_long(case: &LongRuns) -> Vec<Message> {
             }
         }
     };
-    let count = MessageValue::Count(f64::from(case.count()));
-    let several = (case.count() > 1).then(|| message!("view.long_runs.several", runs = count));
+    let several = (case.count() > 1).then(|| message!("view.long_runs.several", runs = case.count()));
     [said].into_iter().chain(several).collect()
 }
 

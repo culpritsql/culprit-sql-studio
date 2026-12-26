@@ -124,12 +124,11 @@ fn waits_of_one_page_count_everybody_and_nobody_twice() {
 
 /// One of the requests whose rows nobody takes.
 fn of_client(session: &str, application: &str, host: &str, statement: &str) -> DerivedParticipant {
-    let mut entry = with(
-        waited(session, FIRST, Some(1_900)),
-        Statement::Suffered {
-            statement: DerivedStatement { identity: Some(native(statement)), ..DerivedStatement::new(sql("SELECT 1")) },
-        },
-    );
+    let mut entry = waited(session, FIRST, Some(1_900));
+    // The row of the fixture runs a statement of its own.
+    entry.statements = vec![Statement::Suffered {
+        statement: DerivedStatement { identity: Some(native(statement)), ..DerivedStatement::new(sql("SELECT 1")) },
+    }];
     entry.client = Some(ActivityClient {
         application: Some(application.into()),
         user: Some("shop".into()),

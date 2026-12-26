@@ -264,11 +264,7 @@ fn render<Request: RequestObservation>(
     }
     if let Some(resource) = admission {
         let other = resource.admission.participants.len().saturating_sub(1);
-        details.push(message!(
-            "view.request_memory.admission.participants",
-            n = other,
-            count = MessageValue::Count(other as f64)
-        ));
+        details.push(message!("view.request_memory.admission.participants", n = other, count = other));
     }
     queue_details(observation, &mut details);
     for (value, metric_key) in [
@@ -414,7 +410,7 @@ impl ReservationDemand {
                 native_count = MessageValue::Digits(native_count.to_string()),
                 native_reserved = MessageValue::Digits(native_reserved.to_string()),
                 n = *count,
-                count = MessageValue::Count(*count as f64),
+                count = *count,
                 smallest = MessageValue::Digits(smallest.to_string()),
                 largest = MessageValue::Digits(largest.to_string())
             ),

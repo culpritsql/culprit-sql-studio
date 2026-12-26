@@ -113,16 +113,15 @@ impl<'a> HeldUp<'a> {
     /// The polls see only a few of the waits of an hour.
     fn sentence(&self) -> Message {
         let polls = self.waits.len();
-        let count = MessageValue::Count(polls as f64);
         let longest = self.waits.first().and_then(|wait| wait.waited);
         let seen = match longest {
             Some(longest) => message!(
                 "view.case.seen_waiting_for",
                 n = polls,
-                count = count,
+                count = polls,
                 longest = MessageValue::Duration(longest.get() as f64)
             ),
-            None => message!("view.case.seen_waiting", n = polls, count = count),
+            None => message!("view.case.seen_waiting", n = polls, count = polls),
         };
         Message::paragraph(vec![seen, message!("view.case.seen_waiting.others")])
     }

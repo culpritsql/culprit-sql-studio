@@ -33,8 +33,7 @@ impl UnreadTasks {
                 culprit_model::message!("provider.mssql.page_wait_targets.task_visibility_unavailable")
             }
             Self::ManyLockWaits => {
-                let most = culprit_model::i18n::MessageValue::Count(MAX_LOCK_WAITERS.into());
-                culprit_model::message!("provider.mssql.page_wait_targets.many_lock_waits", most = most)
+                culprit_model::message!("provider.mssql.page_wait_targets.many_lock_waits", most = MAX_LOCK_WAITERS)
             }
         }
     }

@@ -310,8 +310,8 @@ impl Gateway {
             healthy: Some(
                 culprit_model::message!(
                     "provider.mssql.signal.compiler_gateway.context",
-                    active = culprit_model::i18n::MessageValue::Count(self.active as f64),
-                    maximum = culprit_model::i18n::MessageValue::Count(self.maximum as f64)
+                    active = self.active,
+                    maximum = self.maximum
                 )
                 .into(),
             ),

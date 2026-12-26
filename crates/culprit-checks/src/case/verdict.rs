@@ -340,18 +340,23 @@ fn headline(judged: &Case, status: Status, waits: &Waits) -> Option<Message> {
     let kept_waiting = match waiting.or(overall) {
         None => message!("view.case.headline.waited_for", who = who),
         Some((requests, is_counted)) => {
-            let count = MessageValue::Count(f64::from(requests));
             let least = words::at_least(is_counted);
             match longest {
                 None => {
-                    message!("view.case.headline.kept_waiting", who = who, least = least, n = requests, count = count)
+                    message!(
+                        "view.case.headline.kept_waiting",
+                        who = who,
+                        least = least,
+                        n = requests,
+                        count = requests
+                    )
                 }
                 Some(longest) => message!(
                     "view.case.headline.kept_waiting_for",
                     who = who,
                     least = least,
                     n = requests,
-                    count = count,
+                    count = requests,
                     longest = MessageValue::Duration(longest.get() as f64)
                 ),
             }
@@ -382,13 +387,12 @@ fn untaken_rows(case: &DerivedParticipants) -> Option<Message> {
         Contended::Resource(_) | Contended::Shortage(_) => None,
     });
     let (requests, client) = of_a_client.max_by_key(|(requests, _)| *requests)?;
-    let count = MessageValue::Count(f64::from(requests));
     let waited = match client {
         KnownClient::Program { application, .. } => {
             let application = MessageValue::name(application);
-            message!("view.case.headline.client", n = requests, count = count, application = application)
+            message!("view.case.headline.client", n = requests, count = requests, application = application)
         }
-        KnownClient::Statement { .. } => message!("view.case.headline.unnamed_client", n = requests, count = count),
+        KnownClient::Statement { .. } => message!("view.case.headline.unnamed_client", n = requests, count = requests),
     };
     let (mut hosts, mut statements) = (Vec::new(), Vec::new());
     for entry in case.entries.iter().filter(|entry| is_request_of(entry, client)) {
@@ -410,8 +414,8 @@ fn untaken_rows(case: &DerivedParticipants) -> Option<Message> {
     }
     // The case can leave some of the requests out.
     if statements.len() > 1 {
-        let count = MessageValue::Count(statements.len() as f64);
-        said.push(message!("view.case.headline.client_statements", n = statements.len(), count = count));
+        let count = statements.len();
+        said.push(message!("view.case.headline.client_statements", n = count, count = count));
     }
     Some(Message::paragraph(said))
 }
@@ -444,7 +448,7 @@ fn first_of(mut names: Vec<Message>, count: usize) -> Message {
     names.truncate(MOST_NAMES);
     let more = count.saturating_sub(names.len());
     if more > 0 {
-        names.push(message!("view.case.headline.more", n = more, count = MessageValue::Count(more as f64)));
+        names.push(message!("view.case.headline.more", n = more, count = more));
     }
     Message::list(names)
 }

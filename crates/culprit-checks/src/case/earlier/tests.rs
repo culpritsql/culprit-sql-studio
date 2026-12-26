@@ -11,10 +11,13 @@ use culprit_model::{
     i18n::{Message, MessageValue},
     message,
 };
-use culprit_protocol::derived_diagnosis::{
-    DerivedMachines,
-    explanation::IncidentExplanation,
-    participants::{DerivedParticipant, DerivedParticipants, DerivedStatementProof},
+use culprit_protocol::{
+    batch_id,
+    derived_diagnosis::{
+        DerivedMachines,
+        explanation::IncidentExplanation,
+        participants::{DerivedParticipant, DerivedParticipants, DerivedStatementProof},
+    },
 };
 
 fn waited(session: &'static str, ms: f64) -> Message {
@@ -213,7 +216,9 @@ fn answer_from_two_captures() -> JudgedExplanation {
     let JudgedExplanation { explanation, .. } = first_answer();
     answer.add(explanation).unwrap();
     let mut alone = seen("80", Role::Affected, LATER, Some(true));
-    alone.sightings[0].evidence.capture.observation_id = "another-capture".into();
+    let row = &mut alone.sightings[0].evidence;
+    row.capture.observation_id = "another-capture".into();
+    row.batch_id = batch_id(&row.capture.observation_id, row.stream).unwrap();
     let added = IncidentExplanation { participants: case([alone]).participants, ..IncidentExplanation::default() };
     answer.add(added).unwrap();
     answer.judge(ANYBODY)

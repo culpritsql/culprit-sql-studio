@@ -324,12 +324,8 @@ fn evidence_links<E: ReportedEpisode>(
 }
 /// One read shows a trouble in more rows than its report lists.
 pub fn shortened_list(listed: usize, more: u32) -> Message {
-    let (listed, more) = (listed as f64, f64::from(more));
-    message!(
-        "view.incident_history.shortened_list",
-        all = MessageValue::Count(listed + more),
-        listed = MessageValue::Count(listed)
-    )
+    let all = listed as u64 + u64::from(more);
+    message!("view.incident_history.shortened_list", all = all, listed = listed)
 }
 
 /// Nobody read that the trouble was over. It lived in a process that is gone, and the new one started at this time.

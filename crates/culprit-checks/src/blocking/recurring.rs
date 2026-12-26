@@ -206,15 +206,14 @@ pub(super) fn came_too_late(issue: Option<&DiagnosticAnalysisIssue>) -> bool {
 
 /// How often the polls saw it. They don't see what happens between them.
 pub fn how_often(case: &WaitRecurrence) -> Vec<Message> {
-    let count = |number: u32| MessageValue::Count(f64::from(number));
     let mut said = vec![message!(
         "view.recurring.samples",
-        samples = count(case.samples),
-        polls = count(case.polls),
-        waiting = count(case.most_waiting)
+        samples = case.samples,
+        polls = case.polls,
+        waiting = case.most_waiting
     )];
     if case.samples > 1 {
-        said.push(message!("view.recurring.waits", waits = count(case.waiting)));
+        said.push(message!("view.recurring.waits", waits = case.waiting));
     }
     if let Some(earlier) = &case.earlier {
         let time = MessageValue::Timestamp(earlier.last_seen_at.as_str().into());

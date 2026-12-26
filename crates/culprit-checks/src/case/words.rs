@@ -102,17 +102,15 @@ fn recorded_share(share: &RecordedShare) -> Vec<Message> {
     let calls = share.calls.zip(share.per_call()).map(|(calls, each)| {
         message!("view.case.impact.calls", calls = MessageValue::Count(calls), each = amount(each))
     });
-    let count = |periods: u32| MessageValue::Count(f64::from(periods));
-    let read = (share.periods < share.expected_periods).then(|| {
-        message!("view.case.impact.periods", read = count(share.periods), all = count(share.expected_periods))
-    });
+    let read = (share.periods < share.expected_periods)
+        .then(|| message!("view.case.impact.periods", read = share.periods, all = share.expected_periods));
     std::iter::once(had).chain(calls).chain(read).chain(whole_unread(share)).collect()
 }
 
 /// Why a share can be smaller than it says: some rows of the source aren't in the whole.
 pub fn whole_unread(share: &RecordedShare) -> Option<Message> {
     let rows = share.whole_unread?;
-    Some(message!("view.case.impact.unread", n = rows, count = MessageValue::Count(f64::from(rows))))
+    Some(message!("view.case.impact.unread", n = rows, count = rows))
 }
 
 /// Whether a number can be too small.
@@ -126,7 +124,7 @@ fn waiting(waiting: &DerivedWaiting) -> Vec<Message> {
         at = MessageValue::Timestamp(waiting.observed_at.clone()),
         least = at_least(waiting.at_least),
         n = waiting.requests,
-        count = MessageValue::Count(f64::from(waiting.requests))
+        count = waiting.requests
     );
     let longest = waiting.longest_ms.map(|longest| message!("view.case.impact.longest", longest = duration(longest)));
     std::iter::once(waited).chain(longest).collect()
@@ -147,7 +145,7 @@ pub fn status(status: Status) -> Message {
 
 /// Sessions are known to have had a part in it, and not more.
 pub(super) fn contributed(sessions: usize) -> Message {
-    message!("view.case.status.contributed", n = sessions, count = MessageValue::Count(sessions as f64))
+    message!("view.case.status.contributed", n = sessions, count = sessions)
 }
 
 /// Those who waited for each other. Nobody is the head of a ring, so the sentence is about all of them.
@@ -158,7 +156,7 @@ pub(super) fn ring(members: &[&DerivedParticipant], when: &DerivedWhen, who: Mes
         }
         _ => false,
     };
-    let (n, count) = (members.len(), MessageValue::Count(members.len() as f64));
+    let (n, count) = (members.len(), members.len());
     if members.iter().all(|member| member.statements.iter().any(waited_with)) {
         message!("view.case.headline.ring", n = n, count = count, who = who)
     } else {
@@ -179,7 +177,7 @@ pub fn member_of_ring(member: &ListedMember) -> Vec<Message> {
 
 /// `None` if the list has all of them.
 pub fn more_in_ring(more: u32) -> Option<Message> {
-    (more > 0).then(|| message!("view.case.ring.more", n = more, count = MessageValue::Count(f64::from(more))))
+    (more > 0).then(|| message!("view.case.ring.more", n = more, count = more))
 }
 
 /// What a participant is called.
@@ -316,9 +314,7 @@ fn held(amount: Counter, unit: HeldUnit) -> MessageValue {
     let amount = amount.get();
     match unit {
         HeldUnit::Bytes => MessageValue::Bytes(amount as f64),
-        HeldUnit::Workers => {
-            message!("view.case.held.workers", n = amount, count = MessageValue::Count(amount as f64)).into()
-        }
+        HeldUnit::Workers => message!("view.case.held.workers", n = amount, count = amount).into(),
     }
 }
 
@@ -328,7 +324,7 @@ fn held_by_all(total: Counter, unit: HeldUnit) -> MessageValue {
         HeldUnit::Bytes => held(total, unit),
         HeldUnit::Workers => {
             let total = total.get();
-            message!("view.case.held.workers_checked", n = total, count = MessageValue::Count(total as f64)).into()
+            message!("view.case.held.workers_checked", n = total, count = total).into()
         }
     }
 }
@@ -347,7 +343,7 @@ pub(super) fn part_held(part: &HeldAmount, holders: usize) -> Message {
 /// The many who had only little, in one line.
 pub(super) fn small_holders(line: &DerivedSmallHolders) -> Message {
     let at = MessageValue::Timestamp(line.observed_at.clone());
-    let (n, count) = (line.holders, MessageValue::Count(f64::from(line.holders)));
+    let (n, count) = (line.holders, line.holders);
     let most = held(line.most_each, line.together.unit);
     match line.together.ratio() {
         Some(ratio) => {
@@ -363,7 +359,7 @@ pub(super) fn small_holders(line: &DerivedSmallHolders) -> Message {
 
 /// How many waited for it, as the server counts them.
 fn waited_for(waiters: CountedWaiters) -> Message {
-    let (n, count) = (waiters.at_least, MessageValue::Count(f64::from(waiters.at_least)));
+    let (n, count) = (waiters.at_least, waiters.at_least);
     match waiters.longest_ms {
         Some(longest) => {
             message!("view.case.seen.waited_for_longest", n = n, count = count, longest = duration(longest))
@@ -530,20 +526,15 @@ pub fn in_history(found: &DerivedHistoryMatch) -> Vec<Message> {
 }
 
 fn more_queries(omitted: u32) -> Option<Message> {
-    let count = MessageValue::Count(f64::from(omitted));
-    (omitted > 0).then(|| message!("view.case.history.more", n = omitted, count = count))
+    (omitted > 0).then(|| message!("view.case.history.more", n = omitted, count = omitted))
 }
 
 /// Each of its queries with the plans that it had.
 fn recorded_as(family: &StatementFamily) -> Vec<Message> {
     let named: Vec<_> = family.members.iter().map(|member| member.query.query_id.clone()).collect();
     let queries = family.members.len() + family.omitted.as_ref().map_or(0, |rest| rest.members as usize);
-    let all = message!(
-        "view.case.history.recorded",
-        n = queries,
-        count = MessageValue::Count(queries as f64),
-        queries = MessageValue::list(&named)
-    );
+    let all =
+        message!("view.case.history.recorded", n = queries, count = queries, queries = MessageValue::list(&named));
     let plans: Vec<_> =
         family.members.iter().flat_map(|member| &member.plans).map(|plan| plan.plan_id.clone()).collect();
     let plans = (!plans.is_empty()).then(|| message!("view.case.history.plans", plans = MessageValue::list(&plans)));
@@ -561,7 +552,7 @@ pub(super) fn narrowed(narrowing: &DerivedNarrowing) -> Message {
         "view.case.narrowed",
         object = MessageValue::name(&narrowing.object),
         n = narrowing.checked,
-        count = MessageValue::Count(f64::from(narrowing.checked))
+        count = narrowing.checked
     )
 }
 
@@ -670,7 +661,7 @@ fn being_changed(changed: Option<bool>) -> Option<Message> {
 /// How many waited for one thing at one moment.
 pub fn shared_wait(wait: &DerivedSharedWait) -> Message {
     let waiters = waiters(wait);
-    let (count, at) = (MessageValue::Count(f64::from(waiters)), MessageValue::name(&wait.observed_at));
+    let at = MessageValue::name(&wait.observed_at);
     let types = || wait.by_type.iter().map(|kind| kind.wait_type.clone());
     let resource = match &wait.waited_for {
         Contended::Resource(resource) => MessageValue::name(&resource.native.id),
@@ -679,14 +670,14 @@ pub fn shared_wait(wait: &DerivedSharedWait) -> Message {
             return message!(
                 "view.case.shared_wait.client",
                 n = waiters,
-                count = count,
+                count = waiters,
                 application = MessageValue::name(application),
                 login = MessageValue::name(login),
                 at = at
             );
         }
         Contended::Client(ClientWait { client: KnownClient::Statement { .. }, .. }) => {
-            return message!("view.case.shared_wait.unnamed_client", n = waiters, count = count, at = at);
+            return message!("view.case.shared_wait.unnamed_client", n = waiters, count = waiters, at = at);
         }
     };
     let waited = match &wait.object {
@@ -695,13 +686,13 @@ pub fn shared_wait(wait: &DerivedSharedWait) -> Message {
             message!(
                 "view.case.shared_wait.object",
                 n = waiters,
-                count = count,
+                count = waiters,
                 resource = resource,
                 object = object,
                 at = at
             )
         }
-        None => message!("view.case.shared_wait.resource", n = waiters, count = count, resource = resource, at = at),
+        None => message!("view.case.shared_wait.resource", n = waiters, count = waiters, resource = resource, at = at),
     };
     match being_changed(wait.being_changed) {
         Some(changed) => Message::paragraph(vec![waited, changed]),

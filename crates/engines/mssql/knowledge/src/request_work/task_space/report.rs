@@ -1,7 +1,6 @@
 //! Explanations reference original task counters without treating current request context as allocation ownership.
-use culprit_model::i18n::ReportText;
 use culprit_model::{
-    i18n::{Message, MessageValue},
+    i18n::{Message, ReportText},
     message,
 };
 use std::collections::BTreeSet;
@@ -134,7 +133,7 @@ pub fn explain<R: TaskSpaceRequest>(
             ReportText::from(message!(
                 "view.task_space.summary.observed",
                 n = observations.len(),
-                count = MessageValue::Count(observations.len() as f64)
+                count = observations.len()
             ))
         },
         limitations,
