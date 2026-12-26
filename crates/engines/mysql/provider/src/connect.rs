@@ -763,8 +763,12 @@ fn map_error_with_certificate_hint(error: mysql_async::Error, certificate_hint: 
 /// says it if somebody asks for the plan of another login's statement.
 pub fn map_statement_error(error: mysql_async::Error) -> Error {
     let refused = matches!(&error, mysql_async::Error::Server(server) if u32::from(server.code) == ACCESS_DENIED);
-    let error = map_error(error);
-    if refused { Error { code: ErrorCode::PermissionDenied, hint: None, ..error } } else { error }
+    let mut error = map_error(error);
+    if refused {
+        error.code = ErrorCode::PermissionDenied;
+        error.hint = None;
+    }
+    error
 }
 
 /// A prepared explain can ask for parameters before the driver dispatches it.
