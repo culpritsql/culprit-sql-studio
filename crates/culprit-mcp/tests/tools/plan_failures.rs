@@ -368,6 +368,7 @@ async fn sql_server_last_actual_plan_errors_are_safe_with_stats_access() {
             ("incarnation", Text("logical-guid")),
             ("physical_incarnation", Text("physical-guid")),
             ("replica_id", Text("91487244-730d-4b83-8e49-d482241c7288")),
+            ("database_edition", Text("Hyperscale")),
             ("updateability", Text("READ_WRITE")),
             ("observed_at", Text(at)),
             ("native_observed_at", Text("2020-01-01T08:00:00")),
