@@ -6,7 +6,6 @@ use crate::analytical::{
     read_store::AnalyticalReadPage,
 };
 use chrono::{DateTime, SecondsFormat, Utc};
-use culprit_model::derived_diagnosis::DerivedInputRole;
 use serde_json::{Map, Value, json};
 use std::{
     cmp::Reverse,
@@ -46,13 +45,8 @@ pub fn window_arrival(published: &[Values], request: &PublishedResourceQuery) ->
         .iter()
         .flat_map(|values| values["SourceDescription"].pointer("/observation/data/inputs").and_then(Value::as_array))
         .flatten()
-        .filter_map(|input| Some((input.pointer("/capture/capture/observation_id")?.as_str()?, &input["role"])))
-        .collect::<Vec<_>>();
-    let analyzed: BTreeSet<_> = inputs.iter().map(|(id, _)| *id).collect();
-    let observed = json!(DerivedInputRole::Observation);
-    let ids: BTreeSet<_> = known.iter().map(|values| text(values, "ObservationId")).collect();
-    let awaited: BTreeSet<_> =
-        inputs.iter().filter(|(id, role)| **role == observed && !ids.contains(id)).map(|(id, _)| *id).collect();
+        .filter_map(|input| input.pointer("/capture/capture/observation_id")?.as_str());
+    let analyzed: BTreeSet<_> = inputs.collect();
 
     let is_history = |values: &Values| PublishedResourceContent::QueryHistory.accepts_publication(values);
     let mut intervals = BTreeMap::new();
@@ -83,7 +77,6 @@ pub fn window_arrival(published: &[Values], request: &PublishedResourceQuery) ->
     let row = vec![
         json!(intervals.values().filter(|is_analyzed| !**is_analyzed).count()),
         json!(about.len()),
-        json!(awaited.len()),
         json!(newest.map(said).unwrap_or_default()),
         json!(json!(history).to_string()),
     ];

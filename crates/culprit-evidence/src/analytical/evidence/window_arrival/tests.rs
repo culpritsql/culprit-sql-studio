@@ -2,7 +2,7 @@ use super::{ArrivedInterval, WindowArrival, decode};
 use crate::analytical::evidence::CountedWindow;
 use culprit_model::{UtcInstant, plan::digest};
 use culprit_protocol::{
-    IncidentDatabaseSelector, PublishedResourceGap, PublishedResourceSelector, PublishedResourceWindow,
+    IncidentDatabaseSelector, PublishedResourceSelector, PublishedResourceWindow,
     WarehouseWindowGap, WarehouseWindowQuery, WarehouseWindowView,
 };
 use serde_json::json;
@@ -92,12 +92,8 @@ fn a_window_without_an_analysis_says_whether_something_is_still_to_come() {
         gap
     };
     let newest = |time: &str| WindowArrival { collected_until: Some(at(time)), ..Default::default() };
-    let collected = WindowArrival { captures: 3, awaited_captures: 1, ..newest("11:58:00") };
+    let collected = WindowArrival { captures: 3, ..newest("11:58:00") };
     assert!(matches!(said(collected), WarehouseWindowGap::DataWithoutAnalysis));
-    let ahead = said(WindowArrival { awaited_captures: 1, ..newest("12:01:00") });
-    assert!(
-        matches!(ahead, WarehouseWindowGap::PublicationDiscovery { gaps } if gaps == [PublishedResourceGap::NotPublished])
-    );
     let stopped = said(newest("10:41:00"));
     assert!(matches!(stopped, WarehouseWindowGap::DataEndsEarlier { until } if until == at("10:41:00")));
     assert!(matches!(said(newest("12:00:00")), WarehouseWindowGap::NoPublishedAnalyses), "nothing more is expected");
@@ -122,17 +118,17 @@ fn only_a_read_that_answers_from_analyses_speaks_about_them() {
 fn the_row_of_a_warehouse_is_read_strictly() {
     let hour = |from: &str, until: &str| json!([from, until, "2026-12-26T11:05:20.123456789Z"]).to_string();
     let row = |newest: &str, held: &[String]| {
-        vec![json!(1), json!(2), json!(0), json!(newest), json!(json!(held).to_string())]
+        vec![json!(1), json!(2), json!(newest), json!(json!(held).to_string())]
     };
     let older = hour("2026-12-26T09:00:00.0000000Z", "2026-12-26T10:00:00.0000000Z");
     let newer = hour("2026-12-26T10:00:00.0000000Z", "2026-12-26T11:00:00.0000000Z");
     let arrival = decode(&row("2026-12-26T11:14:34.8364837Z", &[older, newer])).unwrap();
-    assert_eq!((arrival.unanalyzed_intervals, arrival.captures, arrival.awaited_captures), (1, 2, 0));
+    assert_eq!((arrival.unanalyzed_intervals, arrival.captures), (1, 2));
     assert_eq!(arrival.history[0].until, at("11:00:00"), "the newest first, however they were sent");
     assert_eq!(decode(&row("", &[])).unwrap().collected_until, None);
     assert!(decode(&row("yesterday", &[])).is_err());
     let backwards = hour("2026-12-26T11:00:00Z", "2026-12-26T10:00:00Z");
     assert!(decode(&row("", &[backwards])).is_err());
     assert!(decode(&row("", &vec![hour("2026-12-26T09:00:00Z", "2026-12-26T10:00:00Z"); 25])).is_err());
-    assert!(decode(&row("", &[])[..4]).is_err());
+    assert!(decode(&row("", &[])[..3]).is_err());
 }

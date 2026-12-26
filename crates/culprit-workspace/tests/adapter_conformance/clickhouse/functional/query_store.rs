@@ -240,7 +240,16 @@ async fn answers_like_the_double(
     let rows = server.values(published, BTreeMap::from([("database".into(), database)]), &columns).await;
     let published: Vec<_> = rows.iter().map(|row| schema.logical_values(row).unwrap()).collect();
     let store = culprit_store_clickhouse::evidence::ClickHouseReadStore::new(server.client.clone()).unwrap();
-    let answer = store.window_arrival(contract, request, 1024 * 1024).await.unwrap();
+    let ask = async || store.window_arrival(contract, request, 1024 * 1024).await.unwrap();
+    let history = |answer: &culprit_evidence::analytical::read_store::AnalyticalReadPage| {
+        serde_json::from_str::<Vec<String>>(answer.rows[0][3].as_str().unwrap()).unwrap()
+    };
+    let this_year = chrono::Utc::now().format(",\"%Y-").to_string();
+    let arrived = history(&ask().await);
+    assert!(!arrived.is_empty() && arrived.iter().all(|interval| interval.contains(&this_year)), "{arrived:?}");
+    // As the guide leaves rows that were there before the column: for them the time of collection counts.
+    server.execute("ALTER TABLE CulpritPublishedRangesV1 UPDATE ArrivedAt=toDateTime64(0,9,'UTC') WHERE 1 SETTINGS mutations_sync=2");
+    let answer = ask().await;
     assert!(!published.is_empty() && answer.rows[0][1].as_u64().is_some_and(|captures| captures > 0));
     let double = culprit_evidence::analytical::test_support::window_arrival(&published, request);
     assert_eq!(answer.rows, double.rows);

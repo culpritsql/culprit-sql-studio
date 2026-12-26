@@ -8,7 +8,7 @@ use culprit_evidence::analytical::{
     read_store::AnalyticalReadPage,
 };
 use culprit_evidence::delivery::contract::Contract;
-use culprit_model::{Result, derived_diagnosis::DerivedInputRole, error_detail::DeliveryProblem};
+use culprit_model::{Result, error_detail::DeliveryProblem};
 use serde_json::json;
 use std::collections::BTreeMap;
 
@@ -32,7 +32,6 @@ pub(super) async fn read(
         ("pUntil".into(), json!(window.until)),
         ("pHistory".into(), json!(PublishedResourceContent::QueryHistory.observation_kind())),
         ("pAnalysis".into(), json!(PublishedResourceContent::DerivedDiagnosis.observation_kind())),
-        ("pObserved".into(), json!(DerivedInputRole::Observation)),
     ]);
     let query = render_friendly_query(
         include_str!("../kql/window_arrival.kql"),
@@ -45,7 +44,6 @@ pub(super) async fn read(
     let columns: Vec<_> = [
         ("Unanalyzed", "long"),
         ("Captures", "long"),
-        ("Awaited", "long"),
         ("NewestAt", "string"),
         ("History", "string"),
     ]
@@ -53,7 +51,7 @@ pub(super) async fn read(
     .into();
     let request = QueryRequest {
         text: format!(
-            "declare query_parameters(pContract:string,pSchema:string,pRecovery:string,pDatabase:string,pAsOf:datetime,pFrom:datetime,pUntil:datetime,pHistory:string,pAnalysis:string,pObserved:string);\n{query}"
+            "declare query_parameters(pContract:string,pSchema:string,pRecovery:string,pDatabase:string,pAsOf:datetime,pFrom:datetime,pUntil:datetime,pHistory:string,pAnalysis:string);\n{query}"
         ),
         parameters,
         columns: columns.clone(),

@@ -62,7 +62,7 @@ pub trait AnalyticalReadStore: Send + Sync {
     ) -> Result<AnalyticalReadPage> {
         Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()))
     }
-    /// How much of the window of the request has arrived, in one row: `Unanalyzed`, `Captures`, `Awaited`, the time of the
+    /// How much of the window of the request has arrived, in one row: `Unanalyzed`, `Captures`, the time of the
     /// newest data (or an empty text) and `History`. A hint that an answer can be incomplete, never evidence.
     async fn window_arrival(
         &self,

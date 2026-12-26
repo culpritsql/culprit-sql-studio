@@ -1,6 +1,6 @@
 //! How much of a window of one database has arrived. The publications are read back to the start of the window, because an
-//! interval can't be read before it starts, and an analysis can't be written before its input. ClickHouse doesn't record
-//! when a row arrived, so the time at which the data was collected stands for it.
+//! interval can't be read before it starts, and an analysis can't be written before its input. A publication
+//! from before the column `ArrivedAt` has no time of arrival, so the time at which the data was collected stands for it.
 use super::{ClickHouseReadStore, nanos};
 use crate::{client::QueryRequest, response::Column, schema::quote};
 use culprit_evidence::analytical::{
@@ -9,7 +9,7 @@ use culprit_evidence::analytical::{
     read_store::AnalyticalReadPage,
 };
 use culprit_evidence::delivery::contract::Contract;
-use culprit_model::{Result, derived_diagnosis::DerivedInputRole, error_detail::DeliveryProblem};
+use culprit_model::{Result, error_detail::DeliveryProblem};
 use std::collections::BTreeMap;
 
 pub(super) async fn read(
@@ -23,9 +23,6 @@ pub(super) async fn read(
         return Err(DeliveryProblem::InvalidContract.error());
     };
     let kind = |content: PublishedResourceContent| content.observation_kind().unwrap_or_default().to_owned();
-    let observed = serde_json::to_value(DerivedInputRole::Observation).ok();
-    let observed =
-        observed.as_ref().and_then(|role| role.as_str()).ok_or_else(|| DeliveryProblem::Integrity.error())?;
     let parameters = BTreeMap::from([
         ("contract".into(), contract.id()?),
         ("schema".into(), contract.schema_digest().into()),
@@ -36,7 +33,6 @@ pub(super) async fn read(
         ("until".into(), nanos(&window.until)?),
         ("history".into(), kind(PublishedResourceContent::QueryHistory)),
         ("analysis".into(), kind(PublishedResourceContent::DerivedDiagnosis)),
-        ("observed".into(), observed.into()),
     ]);
     let published = format!(
         "{} WHERE ContractId={{contract:String}} AND SchemaDigest={{schema:String}} AND RecoveryStoreId={{recovery:String}} AND ResourceKind='database' AND DatabaseSelector={{database:String}} AND CollectedUntil<=fromUnixTimestamp64Nano({{as_of:Int64}})",
@@ -55,7 +51,6 @@ pub(super) async fn read(
     let columns = [
         ("Unanalyzed", "UInt64"),
         ("Captures", "UInt64"),
-        ("Awaited", "UInt64"),
         ("NewestAt", "String"),
         ("History", "String"),
     ]

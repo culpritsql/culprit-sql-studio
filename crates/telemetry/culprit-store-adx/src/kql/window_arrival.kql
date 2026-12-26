@@ -12,8 +12,8 @@ let Since=materialize(Published
 let Analyzed=materialize(Since
     | where Kind == pAnalysis
     | mv-expand Input=Inputs
-    | project ObservationId=tostring(Input.capture.capture.observation_id),IsObserved=tostring(Input.role) == pObserved
-    | summarize IsObserved=max(IsObserved),IsInput=true by ObservationId);
+    | distinct ObservationId=tostring(Input.capture.capture.observation_id)
+    | extend IsInput=true);
 let Unanalyzed=toscalar(Since
     | where Kind == pHistory and IntervalFrom < pUntil and IntervalUntil > pFrom
     | join kind=leftouter Analyzed on ObservationId
@@ -24,10 +24,6 @@ let About=toscalar(Since
     | where Kind != pAnalysis and AboutFrom < pUntil and (AboutUntil > pFrom or AboutFrom >= pFrom)
     | distinct ObservationId
     | count);
-let Awaited=toscalar(Analyzed
-    | where IsObserved
-    | join kind=leftanti Published on ObservationId
-    | count);
 let Newest=toscalar(Published | summarize max(CollectedUntil));
 let Recent=toscalar(Published
     | where CollectedUntil >= pFrom-$LOOKBACK and CollectedUntil >= IntervalUntil and SourceDescription has pHistory
@@ -35,4 +31,4 @@ let Recent=toscalar(Published
     | summarize ArrivedAt=min(ArrivedAt) by IntervalFrom,IntervalUntil
     | top $RECENT by IntervalUntil desc
     | summarize make_list(tostring(pack_array(tostring(IntervalFrom),tostring(IntervalUntil),tostring(ArrivedAt)))));
-print Unanalyzed=Unanalyzed,Captures=About,Awaited=Awaited,NewestAt=tostring(Newest),History=tostring(Recent)
+print Unanalyzed=Unanalyzed,Captures=About,NewestAt=tostring(Newest),History=tostring(Recent)

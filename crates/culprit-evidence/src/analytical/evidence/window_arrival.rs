@@ -4,7 +4,7 @@
 use super::CountedWindow;
 use chrono::{DateTime, DurationRound, TimeDelta, Utc};
 use culprit_model::{Result, UtcInstant, error_detail::DeliveryProblem, locate_error};
-use culprit_protocol::{PublishedResourceGap, WarehouseWindowGap, WarehouseWindowQuery};
+use culprit_protocol::{WarehouseWindowGap, WarehouseWindowQuery};
 use serde_json::Value;
 
 /// So many of the newest intervals of query history say how long one takes to arrive.
@@ -22,8 +22,6 @@ pub struct WindowArrival {
     pub unanalyzed_intervals: u32,
     /// Captures about the window. Analyses aren't among them.
     pub captures: u32,
-    /// Captures that a published analysis has read and that aren't there. Only they could say which time it is about.
-    pub awaited_captures: u32,
     /// When the newest data of the database was collected, whatever it is about.
     pub collected_until: Option<UtcInstant>,
     /// The newest intervals of query history that were over when they were read, the newest first.
@@ -34,7 +32,7 @@ pub struct WindowArrival {
 pub struct ArrivedInterval {
     pub from: UtcInstant,
     pub until: UtcInstant,
-    /// When its first read was in the warehouse, or was collected if the warehouse doesn't record arrivals.
+    /// When its first read was in the warehouse, or was collected if the warehouse has no time of arrival for it.
     pub arrived: UtcInstant,
 }
 
@@ -67,9 +65,6 @@ impl WindowArrival {
     fn why_nobody_looked(&self, window_until: &UtcInstant) -> WarehouseWindowGap {
         match self.collected_until.as_ref().filter(|newest| *newest < window_until) {
             _ if self.captures > 0 => WarehouseWindowGap::DataWithoutAnalysis,
-            _ if self.awaited_captures > 0 => {
-                WarehouseWindowGap::PublicationDiscovery { gaps: vec![PublishedResourceGap::NotPublished] }
-            }
             Some(newest) => WarehouseWindowGap::DataEndsEarlier { until: newest.clone() },
             None => WarehouseWindowGap::NoPublishedAnalyses,
         }
@@ -107,7 +102,7 @@ fn whole_minute(time: DateTime<Utc>) -> DateTime<Utc> {
 
 pub(super) fn decode(row: &[Value]) -> Result<WindowArrival> {
     let invalid = || locate_error!(DeliveryProblem::Integrity.error());
-    let [unanalyzed, captures, awaited, newest, history] = row else { return Err(invalid()) };
+    let [unanalyzed, captures, newest, history] = row else { return Err(invalid()) };
     let number = |value: &Value| value.as_u64().and_then(|number| u32::try_from(number).ok()).ok_or_else(invalid);
     let instant = |text: &str| UtcInstant::parse(text).map_err(|_| invalid());
     let newest = newest.as_str().ok_or_else(invalid)?;
@@ -128,7 +123,6 @@ pub(super) fn decode(row: &[Value]) -> Result<WindowArrival> {
     Ok(WindowArrival {
         unanalyzed_intervals: number(unanalyzed)?,
         captures: number(captures)?,
-        awaited_captures: number(awaited)?,
         collected_until: (!newest.is_empty()).then(|| instant(newest)).transpose()?,
         history,
     })
