@@ -7,6 +7,7 @@ use crate::{
     read::test_support::Read,
 };
 use culprit_model::{Error, ErrorCode, SourceState};
+use culprit_mysql_knowledge::reads::session::SESSION_SETUP_QUERIES;
 use culprit_protocol::{CollectionReadFields, CollectionStop};
 use culprit_read::FrozenStream;
 
@@ -46,11 +47,10 @@ async fn constructing_a_session_memory_capture_does_not_connect_or_run_setup() {
 
 #[tokio::test]
 async fn the_final_owner_check_uses_the_remaining_caller_allowance_after_owned_setup() {
-    const SETUP_QUERIES: u32 = 7;
     for limit in [24, 22] {
         let limits = session_memory::bounded_budget(&CollectionBudget { max_queries: limit, ..budget() });
         let mut reader = reader();
-        reader.io = reader.io.with_query_budget(limits.max_queries, SETUP_QUERIES).with_native_phases();
+        reader.io = reader.io.with_query_budget(limits.max_queries, SESSION_SETUP_QUERIES).with_native_phases();
         let mut source = reader;
         assert!(source.observe().await.is_ok());
         assert_eq!(source.query_count(), 19);

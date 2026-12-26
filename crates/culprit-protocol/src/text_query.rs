@@ -151,6 +151,10 @@ pub trait NoticeRead: QueryRead {
 #[cfg(feature = "native-test-support")]
 pub mod scripted;
 
+/// What the driver counts for the setup of a session, before the first statement of a read.
+#[cfg(feature = "native-test-support")]
+pub const SESSION_SETUP_QUERIES: u32 = 1;
+
 /// The approval owner authenticates the native session around a multi-query read.
 /// The reader can bind and verify observed evidence, but cannot create an approval.
 pub trait ReadBinding: Send + Sync {

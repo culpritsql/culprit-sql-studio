@@ -32,6 +32,11 @@ pub fn missing_reason(error: culprit_model::Error) -> Result<culprit_protocol::a
     })
 }
 
+/// What the driver counts for the setup of a session, before the first statement of a read.
+pub const SESSION_SETUP_QUERIES: u32 = 7;
+/// The server prepares a statement with bound values, and then it executes it.
+pub const QUERIES_WITH_VALUES: u32 = 2;
+
 /// The time that the server gets for one statement of the collector. The client waits a little longer: if the server ends
 /// the statement itself, the session goes on and the read can say what it didn't get. If the client has to end it, the
 /// session is gone as well.

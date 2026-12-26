@@ -174,6 +174,8 @@ pub use archive_metrics::{
 };
 pub use archive_outbox::{ArchiveOutbox, ArchivedCapture};
 pub use archive_selector::IncidentDatabaseSelector;
+#[cfg(feature = "native-test-support")]
+pub use budget::QueryAllowance;
 pub use budget::{CollectionBudget, ReadBudget};
 pub use capture::{
     CapturedRead, CapturedReadFields, CollectionDescription, CollectionDescriptionFields, CollectionReadFields,

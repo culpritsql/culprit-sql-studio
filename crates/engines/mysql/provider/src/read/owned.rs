@@ -517,6 +517,9 @@ impl<F: FnOnce(&Connector) -> Result<String> + Send + Sync> Operation for Explai
     }
 }
 
+// The version, the autocommit, each `SESSION_SETUP` and the time limit. A read's declared limit counts them too.
+const _: () = assert!(3 + SESSION_SETUP.len() as u32 == culprit_mysql_knowledge::reads::session::SESSION_SETUP_QUERIES);
+
 async fn initialize(
     client: &mut Conn,
     connector: &Connector,

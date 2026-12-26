@@ -21,10 +21,10 @@ use crate::{
 use culprit_check_kit::statement_changes::MAX_LISTED;
 use culprit_model::{DatabaseIdentity, SourceFailure, UtcInstant, error::SourceRefusal};
 use culprit_protocol::{
-    CollectionTarget, SnapshotScope, SourcePartition,
+    CollectionTarget, QueryAllowance, SnapshotScope, SourcePartition,
     query_definitions::seen::{SeenStatement, SeenStatements},
     request_work::RequestOrigin,
-    text_query::{ArrayParameter, NoticeRead, QueryRead, Row, TimedQuery},
+    text_query::{ArrayParameter, NoticeRead, QueryRead, Row, SESSION_SETUP_QUERIES, TimedQuery},
 };
 use std::collections::BTreeSet;
 
@@ -38,12 +38,18 @@ struct Session {
     /// Whether nobody waits for anybody.
     calm: bool,
     sent: Vec<String>,
+    allowance: QueryAllowance,
+}
+
+/// What a read may still send after the driver has set up its session.
+fn allowed(budget: &CollectionBudget) -> u32 {
+    budget.max_queries - SESSION_SETUP_QUERIES
 }
 
 #[async_trait::async_trait]
 impl QueryRead for Session {
     async fn query(&mut self, sql: &str, _: usize) -> Result<Vec<Row>> {
-        self.sent.push(sql.into());
+        self.send(sql)?;
         Ok(self.answer(sql))
     }
     async fn query_array_rows(&mut self, sql: &str, _: ArrayParameter, limit: usize) -> Result<Vec<Row>> {
@@ -72,6 +78,16 @@ impl SeenStatements for Forgetful {
 }
 
 impl Session {
+    fn new(probe: Row, budget: &CollectionBudget) -> Self {
+        Self { probe, crowded: false, calm: false, sent: vec![], allowance: QueryAllowance::of(allowed(budget)) }
+    }
+
+    fn send(&mut self, sql: &str) -> Result<()> {
+        self.allowance.charge(1)?;
+        self.sent.push(sql.into());
+        Ok(())
+    }
+
     fn answer(&self, sql: &str) -> Vec<Row> {
         let one = |name, value| vec![row(&[(name, Some(value))])];
         match sql {
@@ -168,6 +184,7 @@ async fn run(route: Route, session: &mut Session, budget: CollectionBudget) -> R
             // The second poll sees the wait end. The third one has nothing to ask about it, and wants to know the SQL.
             for calm in [false, true, true] {
                 session.calm = calm;
+                session.allowance.renew(allowed(&budget));
                 let poll = activity::capture(session, HOST, PORT, &budget, Approval::default()).await?;
                 let (frame, answer) = poll.with_last_question(session, last.as_ref(), Some(&Forgetful)).await?;
                 let coverage = frame.snapshot.coverage;
@@ -204,7 +221,7 @@ async fn run(route: Route, session: &mut Session, budget: CollectionBudget) -> R
         Route::Snapshot(read) => {
             let mut capture = PageCapture::new(HOST.into(), PORT, fixture_owner(), read, budget);
             capture.describe(session, Approval::default()).await?;
-            session.sent.push(capture.request()?.sql);
+            session.send(&capture.request()?.sql)?;
             capture.recheck(session, Approval::default()).await.map(drop)
         }
     }
@@ -229,13 +246,15 @@ async fn every_read_sends_exactly_the_statements_of_its_row() {
         let mut stopped = vec![];
         for server in servers() {
             let known = decode_probe(&server, Some(NODE.into())).unwrap();
-            let mut session = Session { probe: server, crowded: false, calm: false, sent: vec![] };
             let budget = CollectionBudget::default().intersection(&read.limit);
+            let mut session = Session::new(server, &budget);
             let mut outcome = run(read.route, &mut session, budget.clone()).await;
             if matches!(read.route, Route::Snapshot(PageRead::Statements)) && outcome.is_ok() {
                 session.crowded = true;
+                session.allowance.renew(allowed(&budget));
                 outcome = run(read.route, &mut session, budget).await;
             }
+            assert!(!session.allowance.refused(), "{} needs more queries than it may send", read.id);
             let declared: BTreeSet<_> = match read.statements(&known) {
                 Ok(row) => row.iter().map(|sql| shape(sql)).collect(),
                 Err(refused) => {
@@ -333,7 +352,7 @@ fn the_docs_name_the_releases_that_each_read_is_approved_for() {
 #[tokio::test]
 async fn a_history_that_shows_only_the_login_s_own_work_says_so() {
     for (server, sees_all) in servers().into_iter().zip([true, true, false]) {
-        let mut session = Session { probe: server, crowded: false, calm: false, sent: vec![] };
+        let mut session = Session::new(server, &CollectionBudget::default());
         let mut capture = OperationalCapture::new(HOST.into(), PORT, CollectionBudget::default());
         capture.describe(&mut session, Approval::default()).await.unwrap();
         capture.begin(&mut session).await.unwrap();

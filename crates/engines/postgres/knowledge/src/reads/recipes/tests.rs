@@ -28,11 +28,11 @@ use crate::{
 };
 use culprit_model::{ActivityKey, NativeIdentity, UtcInstant, error::SourceRefusal};
 use culprit_protocol::{
-    CollectionSubject, CollectionTarget, LocalResourceReadScope, NativeReadContext,
+    CollectionSubject, CollectionTarget, LocalResourceReadScope, NativeReadContext, QueryAllowance,
     list_parts::Took,
     query_definitions::seen::{SeenStatement, SeenStatements},
     request_work::RequestOrigin,
-    text_query::{ArrayParameter, MeteredQuery, QueryRead, ReadBinding, Row, TimedQuery},
+    text_query::{ArrayParameter, MeteredQuery, QueryRead, ReadBinding, Row, SESSION_SETUP_QUERIES, TimedQuery},
 };
 use std::collections::BTreeSet;
 
@@ -147,6 +147,13 @@ fn aggregates(view: &Row, granular: bool, materialization: bool) -> Row {
 struct Session {
     host: Host,
     sent: Vec<String>,
+    allowance: QueryAllowance,
+}
+
+/// What the collector lets a read send that it starts by itself, after the driver has set up the session.
+fn allowance(read: &Registration) -> QueryAllowance {
+    let budget = CollectionBudget::default().intersection(&read.limit);
+    QueryAllowance::of(budget.max_queries - SESSION_SETUP_QUERIES)
 }
 
 #[async_trait::async_trait]
@@ -155,7 +162,7 @@ impl QueryRead for Session {
         Some(1)
     }
     async fn query(&mut self, sql: &str, _: usize) -> Result<Vec<Row>> {
-        self.sent.push(sql.into());
+        self.send(sql)?;
         Ok(self.answer(sql))
     }
     async fn query_array_rows(&mut self, sql: &str, _: ArrayParameter, limit: usize) -> Result<Vec<Row>> {
@@ -164,7 +171,7 @@ impl QueryRead for Session {
 }
 impl MeteredQuery for Session {
     fn queries(&self) -> u32 {
-        self.sent.len() as u32
+        SESSION_SETUP_QUERIES + self.sent.len() as u32
     }
 }
 
@@ -185,6 +192,12 @@ impl SeenStatements for Forgetful {
 }
 
 impl Session {
+    fn send(&mut self, sql: &str) -> Result<()> {
+        self.allowance.charge(1)?;
+        self.sent.push(sql.into());
+        Ok(())
+    }
+
     fn answer(&self, sql: &str) -> Vec<Row> {
         let version = self.host.version;
         let is = |known: String| shape(&known) == shape(sql);
@@ -364,7 +377,7 @@ struct Seen {
 }
 impl Seen {
     async fn on(host: Host) -> Result<Self> {
-        let mut session = Session { host, sent: vec![] };
+        let mut session = Session { host, sent: vec![], allowance: QueryAllowance::of(u32::MAX) };
         let metadata = native::metadata::activity(&mut session, HOST, PORT).await?;
         let owner = Context::observe(&mut session, &metadata).await?.unwrap();
         let point = decode_row(super::tests::session("42", host.version), "16384")?.facts.unwrap();
@@ -450,7 +463,7 @@ async fn run(read: &Registration, session: &mut Session, host: Host) -> Result<(
             let is_list = matches!(recipe, Tables | Indexes);
             let mut statement = Some(statement);
             while let Some(sent) = statement {
-                session.sent.push(sent.sql.clone());
+                session.send(&sent.sql)?;
                 if is_list {
                     observation.decode(&session.answer(&sent.sql), true)?;
                 }
@@ -487,8 +500,9 @@ async fn every_read_sends_exactly_the_statements_of_its_row() {
             let mut sent = BTreeSet::new();
             let mut finished_here = false;
             for host in Host::cases(version) {
-                let mut session = Session { host, sent: vec![] };
+                let mut session = Session { host, sent: vec![], allowance: allowance(read) };
                 let outcome = run(read, &mut session, host).await;
+                assert!(!session.allowance.refused(), "{} needs more queries than it may send to {version}", read.id);
                 assert!(!refused || outcome.is_err(), "{} has no statements for {version}", read.id);
                 finished_here |= outcome.is_ok();
                 sent.extend(session.sent.iter().map(|sql| shape(sql)));

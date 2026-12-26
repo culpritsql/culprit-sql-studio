@@ -6,7 +6,7 @@ use crate::{
     reads::{
         Flavor,
         native::{self, metadata::Metadata},
-        session::{QueryRead, Rec, Value, statement_limit},
+        session::{QUERIES_WITH_VALUES, QueryRead, Rec, SESSION_SETUP_QUERIES, Value, statement_limit},
         variables::VariableSet,
     },
 };
@@ -277,13 +277,9 @@ pub struct PagedRead {
     budget: CollectionBudget,
 }
 
-/// What the driver sends when a session opens: the version, autocommit, four settings and the time limit.
-pub const SETUP_QUERIES: u32 = 7;
 /// The session's setup, and at both ends which server answers. A list that left too little for the last one would lose
 /// everything that it has read.
-const CONTEXT_QUERIES: u32 = SETUP_QUERIES + 2 * native::metadata::IDENTITY_QUERIES;
-/// The server prepares a statement with bound values, and then it executes it.
-const QUERIES_OF_A_STATEMENT: u32 = 2;
+const CONTEXT_QUERIES: u32 = SESSION_SETUP_QUERIES + 2 * native::metadata::IDENTITY_QUERIES;
 
 /// The tables or the indexes of a schema, in parts if there are many. A database with more than this keeps the first ones
 /// by name, and the capture says how many there are.
@@ -295,7 +291,7 @@ const CATALOG_LIMIT: CollectionBudget = CollectionBudget {
     page_rows: 250,
     page_bytes: 4 * 1024 * 1024,
     total_bytes: 128 * 1024 * 1024,
-    max_queries: CONTEXT_QUERIES + 110 * QUERIES_OF_A_STATEMENT,
+    max_queries: CONTEXT_QUERIES + 110 * QUERIES_WITH_VALUES,
     statement_timeout_ms: 1000,
     total_timeout_ms: 15_000,
     ..CollectionBudget::upper_limits()
@@ -305,7 +301,7 @@ fn list_limits(budget: &CollectionBudget) -> ListLimits {
     ListLimits {
         statement: statement_limit(budget),
         read: Duration::from_millis(budget.total_timeout_ms.into()),
-        statements: budget.max_queries.saturating_sub(CONTEXT_QUERIES) / QUERIES_OF_A_STATEMENT,
+        statements: budget.max_queries.saturating_sub(CONTEXT_QUERIES) / QUERIES_WITH_VALUES,
         rows: budget.max_snapshot_rows as usize,
     }
 }

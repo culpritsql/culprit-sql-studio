@@ -8,7 +8,7 @@ use culprit_pgwire::scripted_server::{Reply, Server};
 use culprit_protocol::{
     CollectionBudget, SourceShutdown,
     lost_read::{EndUnknown, ReadCheck, ReadEnd, RecordedSession, RecordedSessions, SessionJournal, StatementKind},
-    text_query::MeteredQuery as _,
+    text_query::{MeteredQuery as _, SESSION_SETUP_QUERIES},
 };
 use culprit_read::slow_record::SlowRecord;
 use std::{
@@ -119,7 +119,7 @@ async fn an_engine_adds_a_setting_of_its_own_to_the_setup_without_another_questi
         connector.journal_sessions(journal.clone());
         let mut reader = ReadSession::new(connector.clone(), CollectionBudget::default());
         reader.query("SELECT rows", 1).await.unwrap();
-        assert_eq!(reader.queries(), 2, "the setup and the read");
+        assert_eq!(reader.queries(), SESSION_SETUP_QUERIES + 1, "the setup and the read");
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         let telemetry = server.log();
         assert_eq!(telemetry.len(), 3);
