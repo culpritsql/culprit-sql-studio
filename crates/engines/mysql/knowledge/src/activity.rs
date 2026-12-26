@@ -39,6 +39,9 @@ pub const GENERATION_COLUMNS: &str = "t.THREAD_ID AS thread_id, t.TYPE AS thread
 /// With `transactions` the answer also says who waits for a row and who has a transaction open. That needs PROCESS. The
 /// sessions that explain a block come first, so that a limit cuts off the others.
 ///
+/// While a session is inside a procedure, a function or a trigger, the server lists the statement that called it and every
+/// statement inside that still runs. The first one is the request of the client, and the others belong to it.
+///
 /// Both joined lists are read once, so don't join the tables themselves. MariaDB has no index on them, and reads each
 /// again for every session. With 3,000 open transactions a plain join took 1.4 to 2.7 s on average there and up to 3.9 s,
 /// where a poll has 1 s. This one took 22 to 24 ms. On MySQL 8.4 it's 41 ms instead of 164 to 288 ms.
@@ -66,7 +69,8 @@ pub fn instrumented_query(flavor: crate::reads::Flavor, version: &str, limit: u3
         t.PROCESSLIST_STATE AS state, t.PROCESSLIST_TIME AS seconds, {GENERATION_COLUMNS}{columns}{count}
         FROM performance_schema.threads t
         LEFT JOIN (SELECT THREAD_ID,EVENT_ID,TIMER_START,TIMER_WAIT,END_EVENT_ID,CURRENT_SCHEMA,DIGEST
-          FROM performance_schema.events_statements_current LIMIT 100000) e ON e.THREAD_ID=t.THREAD_ID
+          FROM performance_schema.events_statements_current WHERE NESTING_EVENT_LEVEL=0 LIMIT 100000) e
+          ON e.THREAD_ID=t.THREAD_ID
         {join}
         WHERE t.TYPE='FOREGROUND' AND t.PROCESSLIST_ID<>CONNECTION_ID() AND t.PROCESSLIST_DB=?
           AND t.PROCESSLIST_COMMAND NOT IN ('Daemon','Binlog Dump','Binlog Dump GTID')
@@ -220,7 +224,8 @@ fn selected_query(projection: &str, rows: SelectedRows, limit: usize) -> String 
     format!("SELECT t.PROCESSLIST_ID AS id, t.PROCESSLIST_DB AS db,
         t.PROCESSLIST_USER AS user_name, t.PROCESSLIST_HOST AS host, t.PROCESSLIST_COMMAND AS command,
         t.PROCESSLIST_STATE AS state, t.PROCESSLIST_TIME AS seconds, {GENERATION_COLUMNS}, {projection}{transaction}
-        FROM performance_schema.threads t LEFT JOIN performance_schema.events_statements_current e ON e.THREAD_ID=t.THREAD_ID
+        FROM performance_schema.threads t
+        LEFT JOIN performance_schema.events_statements_current e ON e.THREAD_ID=t.THREAD_ID AND e.NESTING_EVENT_LEVEL=0
         {join}
         WHERE t.TYPE='FOREGROUND' AND {selection} AND t.PROCESSLIST_ID<>CONNECTION_ID()
           AND {database}t.PROCESSLIST_COMMAND NOT IN ('Daemon','Binlog Dump','Binlog Dump GTID')
@@ -310,7 +315,7 @@ pub fn live_query(flavor: crate::reads::Flavor, actions: bool) -> String {
     let generations = if actions { format!(", {GENERATION_COLUMNS}") } else { String::new() };
     let joins = if actions {
         "LEFT JOIN performance_schema.threads t ON t.PROCESSLIST_ID=p.ID
-         LEFT JOIN performance_schema.events_statements_current e ON e.THREAD_ID=t.THREAD_ID"
+         LEFT JOIN performance_schema.events_statements_current e ON e.THREAD_ID=t.THREAD_ID AND e.NESTING_EVENT_LEVEL=0"
     } else {
         ""
     };

@@ -414,9 +414,18 @@ async fn the_poll_sees_who_waits_for_a_row_and_who_has_a_transaction_open_withou
     let mut waiter = provider.connector.connect_unconfigured().await.unwrap();
     waiter.query_drop("USE culprit_smoke").await.unwrap();
     waiter.query_drop("SET SESSION innodb_lock_wait_timeout=8").await.unwrap();
+    // Two procedures deep, the server lists three statements of this session that all still run.
+    for (name, body) in [("inner", "UPDATE smoke_rows SET value=value+1 WHERE id=1"), ("outer", "CALL culprit_inner()")]
+    {
+        waiter.query_drop(format!("DROP PROCEDURE IF EXISTS culprit_{name}")).await.unwrap();
+        waiter.query_drop(format!("CREATE PROCEDURE culprit_{name}() {body}")).await.unwrap();
+    }
     let waiter_id = waiter.id().to_string();
     let blocked = tokio::spawn(async move {
-        let result = waiter.query_drop("UPDATE smoke_rows SET value=value+1 WHERE id=1").await;
+        let result = waiter.query_drop("CALL culprit_outer()").await;
+        for name in ["inner", "outer"] {
+            let _ = waiter.query_drop(format!("DROP PROCEDURE culprit_{name}")).await;
+        }
         let _ = waiter.disconnect().await;
         result
     });
@@ -429,8 +438,8 @@ async fn the_poll_sees_who_waits_for_a_row_and_who_has_a_transaction_open_withou
     assert!(frame.snapshot.coverage.complete_scope);
     let waiting = frame.rows.iter().filter(|row| row.waiting_on_lock == Some(true)).count();
     assert_eq!(frame.snapshot.waiting_rows, Some(waiting as u32), "the server counts the same waits");
-    let waiter =
-        frame.rows.iter().find(|row| row.key.session.id == waiter_id).expect("the blocked request was not selected");
+    let waiters: Vec<_> = frame.rows.iter().filter(|row| row.key.session.id == waiter_id).collect();
+    let [waiter] = waiters.as_slice() else { panic!("the blocked request once, not {} times", waiters.len()) };
     assert!(waiter.key.request.is_some());
     assert!(waiter.statement_identity.is_some());
     assert_eq!(waiter.blocking_status, ActivityBlockingStatus::Unknown);
@@ -460,7 +469,7 @@ async fn the_poll_sees_who_waits_for_a_row_and_who_has_a_transaction_open_withou
         owner.transaction_age_ms
     );
     assert!(owner.previous.is_none(), "a poll doesn't read any statement");
-    for original in [owner, waiter] {
+    for original in [owner, *waiter] {
         let native = &original.session_context;
         assert_eq!(native.default_database.as_deref(), Some("culprit_smoke"));
         assert_eq!(native.thread_type.as_deref(), Some("FOREGROUND"));
