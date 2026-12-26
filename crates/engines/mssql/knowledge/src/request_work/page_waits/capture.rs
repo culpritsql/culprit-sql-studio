@@ -22,7 +22,7 @@ pub use culprit_mssql_portable::reports::page_holders::{ActivityRequestSelector,
 pub mod fixture;
 
 /// How many requests one question names. It stands twice in the file of its capture, and that file has a limit.
-pub const MAX_ASKED_REQUESTS: usize = 32;
+pub const MAX_ASKED_REQUESTS: usize = 30;
 
 pub trait ActivityPageRoster: Sized {
     fn is_valid(&self) -> bool;
