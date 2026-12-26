@@ -211,7 +211,8 @@ impl NativeIncident for MysqlDiagnosticIncident {
     fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool {
         match self {
             Self::MysqlDigestRegression { regression } => &regression.end.reference.native_key == identity,
-            Self::GroupMemberGone { loss } => &loss.still_missing.reference.native_key == identity,
+            // The incident is about the member, although the row of another one shows that it's gone.
+            Self::GroupMemberGone { loss } => &loss.listed.reference.native_key == identity,
             // None of these says enough to name its row. The key of a member, for example, has the name of the group.
             Self::AutoIncrementBoundary { .. }
             | Self::ThreadPoolGroupStalled { .. }

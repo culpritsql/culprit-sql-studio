@@ -148,15 +148,16 @@ fn a_loss_says_between_which_reads_it_was_and_that_nobody_knows_why() {
     assert!(second.ends(&loss) && !first.ends(&loss));
 }
 
-/// Every later list that lacks the member shows the incident too, but it opens from the row that it names.
+/// The row of the server that made the lists only shows that the member is gone.
 #[test]
-fn the_incident_opens_from_the_server_that_made_the_lists() {
+fn the_incident_is_about_the_row_of_the_member_and_no_other() {
     let [had, first, second] = [(0, ALL), (1, WITHOUT_C), (2, WITHOUT_C)].map(|(at, of)| list(at, of).unwrap());
     let [loss] = second.losses(&had, &first).try_into().unwrap();
-    let [own, other] = [&second.own, &second.others[0]].map(|row| row.reference.native_key.clone());
+    let subject = loss.evidence().subject().native_key.clone();
     let gone = MysqlDiagnosticIncident::GroupMemberGone { loss: Box::new(loss) };
     let judged = |row| (gone.can_open_from(row), gone.accepts_identity(row));
-    assert_eq!((judged(&own), judged(&other)), ((true, true), (false, true)));
+    assert_eq!(judged(&subject), (true, true));
+    assert_eq!(judged(&second.own.reference.native_key), (false, true));
 }
 
 /// Whoever reads a saved loss can't look at the lists again.
