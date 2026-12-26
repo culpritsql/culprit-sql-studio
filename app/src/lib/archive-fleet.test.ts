@@ -165,6 +165,18 @@ describe("archived plan & window compare", () => {
     expect(compareArchivedFindings(full, listed).newFindings?.map(({ finding }) => finding.id)).toEqual(["other"]);
   });
 
+  test("a finding that an analysis had no room for is neither new nor gone", () => {
+    const large = { id: "missing-index:orders", check: "missing-index" }, other = { id: "other" };
+    const saved = [windowPage([large, other])], without = windowPage([], null, [], ["fixture", "missing-index"]);
+    // Another analysis of the same window found nothing with this check, and that doesn't settle it.
+    const description = without.published[0]!.context.description;
+    without.published.push({ ...without.published[0]!, context: { ...without.published[0]!.context,
+      description: { ...description, left_out: { incidents: 0, findings: { "missing-index": 1 } } } } });
+    const { resolvedFindings, uncompared } = compareArchivedFindings(saved, [without]);
+    expect(resolvedFindings?.map(({ finding }) => finding.id)).toEqual(["other"]);
+    expect(uncompared).toBe(1);
+  });
+
   test("a finding is neither gone nor new when its check couldn't look in the other window", () => {
     const seen = [windowPage([{ id: "locks", check: "blocking" }, { id: "other" }], null, [], ["blocking", "fixture"])];
     const compared = (pages: WarehouseWindowReport[]) => {

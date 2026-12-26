@@ -1576,6 +1576,8 @@
   "view.synthesis.context.changed_subject": "Native object identities or modification times changed between the selected catalog reads.",
   "view.synthesis.context.clock": "The retained catalog's acquisition time is unknown.",
   "view.synthesis.context.job_executions": "Job execution assessment covers only the selected native observation and preserves its source gaps and unplaced records. Zero timeline events does not mean that no jobs ran or failed.",
+  "view.synthesis.context.left_out_findings": "{count, plural, one {# finding couldn't be saved with this analysis. Its check: {checks}.} other {# findings couldn't be saved with this analysis. Their checks: {checks}.}}",
+  "view.synthesis.context.left_out_incidents": "{count, plural, one {# incident couldn't be saved with this analysis.} other {# incidents couldn't be saved with this analysis.}}",
   "view.synthesis.context.limit": "Additional evidence was left out because this analysis reached its evidence limit.",
   "view.synthesis.context.limited_checks": "Some checks remain locked or lack evidence. A zero finding count does not establish database health.",
   "view.synthesis.context.missing_original": "Some original evidence was not retained locally. Related query or cause details may be missing.",

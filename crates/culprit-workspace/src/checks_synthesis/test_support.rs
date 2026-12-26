@@ -8,7 +8,7 @@ use culprit_model::{
     finding::{Actionability, Category, CheckInfo, Confidence, Impact, Subject, SubjectKind, VerificationBasis},
 };
 
-const CAPTURE_CHECK: &str = "controlled-capture";
+pub(super) const CAPTURE_CHECK: &str = "controlled-capture";
 
 pub(super) struct CaptureFinding {
     pub many: bool,
@@ -61,5 +61,21 @@ impl Check for CaptureFinding {
                 },
             })
             .collect()
+    }
+}
+
+/// A check that reports whatever this makes of its one finding.
+pub(super) struct Reports(pub fn(Finding) -> Vec<Finding>);
+impl Check for Reports {
+    fn info_in(&self, engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
+        CaptureFinding { many: false }.info_in(engines)
+    }
+    fn run_in(
+        &self,
+        snapshot: &SnapshotDraft,
+        engine: culprit_model::engine_access::EngineAccess,
+        plans: culprit_model::engine_access::CheckPlans<'_>,
+    ) -> Vec<Finding> {
+        CaptureFinding { many: false }.run_in(snapshot, engine, plans).into_iter().flat_map(self.0).collect()
     }
 }

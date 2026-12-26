@@ -1,16 +1,17 @@
 use super::case_reading::{Ran, TakingPart};
-use super::test_support::CaptureFinding;
+use super::test_support::{CAPTURE_CHECK, CaptureFinding, Reports};
 use super::*;
 use culprit_core::SnapshotDraft;
 use culprit_model::{
+    Severity,
     check_evidence::CheckStatus,
     coverage::StateSourceCoverage,
     derived_diagnosis::{
         DerivedAttributionStatus, DerivedContextIssue, DerivedOutputCoverage, DerivedOutputGap,
         DerivedParticipantRole as Role,
     },
-    error::{ErrorDetail, Result},
-    error_detail::DeliveryProblem,
+    error::Result,
+    finding::Actionability,
     plan::ActivityClient,
     time::canonical_time,
 };
@@ -20,7 +21,8 @@ use culprit_native_collector::collector::synthesis::SynthesisRequest;
 #[cfg(test)]
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
-    DiagnosticCaptureRef, DiagnosticLifecycle, TelemetryStream, derived_diagnosis::participants::DerivedActor,
+    DiagnosticCaptureRef, DiagnosticLifecycle, TelemetryStream,
+    derived_diagnosis::{DerivedLeftOut, MAX_DERIVED_ROWS, participants::DerivedActor},
 };
 
 use culprit_model::limits::OperationGuard;
@@ -287,7 +289,7 @@ async fn unqualified_task_point_has_no_caller_or_allocating_query_but_checked_ch
 }
 
 #[tokio::test]
-async fn injected_pipeline_rules_and_capture_wide_basis_are_preserved_and_output_is_bounded_before_retention() {
+async fn injected_pipeline_rules_and_capture_wide_basis_are_preserved_without_the_findings_that_have_no_room() {
     for many in [false, true] {
         let (source, records) = crate::capture_fixtures::queries::query_evidence();
         let fixture = LocalCaptureFixture::query_history(source, records).await;
@@ -302,17 +304,83 @@ async fn injected_pipeline_rules_and_capture_wide_basis_are_preserved_and_output
         )
         .unwrap();
         assert_eq!(policy.rules_version(), "controlled-plugin-policy-2");
-        let result = run(&fixture, vec![], policy).await;
+        let output = run(&fixture, vec![], policy).await.unwrap();
         if many {
-            assert_eq!(result.unwrap_err().detail, Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)));
+            assert!(output.findings.iter().all(|row| row.finding.check != CAPTURE_CHECK));
+            assert_eq!(output.description.left_out.unwrap().findings[CAPTURE_CHECK], 150);
         } else {
-            let output = result.unwrap();
+            assert_eq!(output.description.left_out, None);
             let finding = output.findings.iter().find(|row| row.finding.check == "controlled-capture").unwrap();
             assert!(finding.inputs.is_empty());
             assert!(!output.description.inputs.is_empty());
             assert_eq!(output.description.rules_version, "controlled-plugin-policy-2");
         }
     }
+}
+
+/// The findings of an analysis whose controlled check reports these, and what the analysis says about the others.
+async fn analysis_of(report: fn(Finding) -> Vec<Finding>) -> (Vec<Finding>, Option<DerivedLeftOut>, Vec<String>) {
+    let (source, records) = crate::capture_fixtures::queries::query_evidence();
+    let fixture = LocalCaptureFixture::query_history(source, records).await;
+    let pipeline = Arc::new(culprit_core::analysis::Pipeline::builtin().with_check_in(
+        Arc::new(Reports(report)),
+        culprit_model::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),
+    ));
+    let roster = Arc::new(culprit_portable_roster::builtin_roster());
+    let synthesizer = ChecksSynthesizer::new_in(pipeline, "controlled-rules-1", roster).unwrap();
+    let output = run(&fixture, vec![], synthesizer).await.unwrap();
+    let limitations = output.description.limitations();
+    (output.findings.into_iter().map(|row| row.finding).collect(), output.description.left_out, limitations)
+}
+
+fn named(one: &Finding, name: &str, change: impl FnOnce(&mut Finding)) -> Finding {
+    let mut one = one.clone();
+    one.base.id = culprit_model::FindingId::new(&one.base.check, name).unwrap();
+    change(&mut one);
+    one
+}
+
+/// One row is saved with at most 256 KB, and JSON knows no infinite number.
+#[tokio::test]
+async fn a_finding_that_cannot_be_saved_costs_only_itself_and_the_analysis_names_its_check() {
+    let (without, _, before) = analysis_of(|_| vec![]).await;
+    let (saved, left_out, limitations) = analysis_of(|one| {
+        let huge = |one: &mut Finding| one.base.verify = vec!["Compare originals".into(); 25_000];
+        let infinite = |one: &mut Finding| {
+            one.base.metrics = vec![culprit_model::Metric::new("Rows", f64::INFINITY, culprit_model::Unit::Count)];
+        };
+        vec![named(&one, "huge", huge), named(&one, "infinite", infinite), one]
+    })
+    .await;
+    assert_eq!(saved.len(), without.len() + 1);
+    let of_check = saved.iter().filter(|finding| finding.check == CAPTURE_CHECK).collect::<Vec<_>>();
+    assert_eq!(of_check.len(), 1);
+    assert_eq!(left_out.unwrap(), DerivedLeftOut::new(0, [CAPTURE_CHECK, CAPTURE_CHECK]).unwrap());
+    let said = "2 findings couldn't be saved with this analysis. Their checks: controlled-capture (2).";
+    assert!(limitations.contains(&said.into()) && !before.contains(&said.into()), "{limitations:?}");
+}
+
+/// The checks report more than one analysis can save.
+#[tokio::test]
+async fn an_analysis_with_too_many_findings_keeps_the_most_severe_ones() {
+    const REPORTED: usize = 4_200;
+    let (without, _, _) = analysis_of(|_| vec![]).await;
+    let (saved, left_out, _) = analysis_of(|one| {
+        let severe = |one: &mut Finding| {
+            (one.base.severity, one.base.actionability) = (Severity::High, Actionability::NeedsAttention);
+        };
+        let others = (1..REPORTED).map(|index| named(&one, &format!("other {index}"), |_| {}));
+        others.chain([named(&one, "severe", severe)]).collect()
+    })
+    .await;
+    assert_eq!(saved.len(), MAX_DERIVED_ROWS);
+    assert!(saved.iter().any(|finding| finding.severity == Severity::High && finding.check == CAPTURE_CHECK));
+    assert!(
+        without.iter().all(|usual| saved.iter().any(|finding| finding.id == usual.id)),
+        "the others are more useful"
+    );
+    let expected = without.len() + REPORTED - MAX_DERIVED_ROWS;
+    assert_eq!(left_out.unwrap().findings[CAPTURE_CHECK] as usize, expected);
 }
 
 #[tokio::test]

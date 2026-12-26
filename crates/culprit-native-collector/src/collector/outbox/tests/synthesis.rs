@@ -69,6 +69,7 @@ impl Synthesizer for ControlledAnalysis {
             finding_evaluations: Default::default(),
             change_evaluations: vec![],
             context_issues: input.derived_context_issues(),
+            left_out: None,
             output_coverage: DerivedOutputCoverageSet {
                 incidents: DerivedOutputCoverage::ContextUnavailable {
                     reason: DerivedOutputGap::NoDiagnosticRevisions,

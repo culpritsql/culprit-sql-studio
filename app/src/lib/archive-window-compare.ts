@@ -38,10 +38,13 @@ function activeFindings(pages: WindowPages): Map<string, DerivedFinding> {
 const readInFull = (pages: WindowPages) =>
   pages.at(-1)?.next === null && !pages.some((page) => page.gaps.some((gap) => HIDES_FINDINGS[gap.kind]));
 
-/** The checks that found more than they list. Such a check can still see a finding it doesn't show. */
+/** The checks that found more than they list or than the analysis could save. Such a check can still see a finding it
+ * doesn't show. */
 const cutShort = (pages: WindowPages) => new Set(pages.flatMap((page) => page.published)
-  .flatMap((analysis) => analysis.context.description.finding_evaluations.checks)
-  .flatMap(({ check, unlisted }) => unlisted > 0 ? [check] : []));
+  .flatMap(({ context: { description } }) => [
+    ...description.finding_evaluations.checks.flatMap(({ check, unlisted }) => unlisted > 0 ? [check] : []),
+    ...Object.keys(description.left_out?.findings ?? {}),
+  ]));
 
 /** Whether a window would show a finding of this check. The backend says which checks had what they need. When an
  * analysis left out how it assessed some of its inputs, nobody can tell. */

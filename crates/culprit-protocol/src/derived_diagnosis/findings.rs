@@ -155,11 +155,8 @@ impl<F: RecordedFinding> DerivedFinding<F> {
             && label(&self.finding.id)
             && label(&self.finding.check)
             && valid_receipts(&self.inputs)
-            && self.finding.metrics.iter().all(|metric| metric.value.is_finite())
+            && self.finding.has_finite_numbers()
             && self.has_canonical_finding()
-            && self.finding.impact.score.is_finite()
-            && self.finding.impact.db_time_share.is_none_or(f64::is_finite)
-            && self.finding.impact.time_ms_per_day.is_none_or(f64::is_finite)
             && self.case.is_valid()
             && within_record_limit(self)
     }

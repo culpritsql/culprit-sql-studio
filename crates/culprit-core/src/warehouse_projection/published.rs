@@ -25,7 +25,10 @@ impl PublishedAnswers for WindowPublishedAnalysis {
             WindowPublishedRules::OtherRules { expected: BUILTIN_RULES_VERSION.into() }
         };
         Self {
-            conclusive_checks: context.description.finding_evaluations.conclusive_checks().into_iter().collect(),
+            conclusive_checks: {
+                let DerivedDiagnosisDescription { finding_evaluations, left_out, .. } = &context.description;
+                finding_evaluations.conclusive_checks(left_out.as_ref()).into_iter().collect()
+            },
             copies: vec![context.capture.clone()],
             context,
             limitations: vec![],

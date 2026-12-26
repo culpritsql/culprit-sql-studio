@@ -73,6 +73,7 @@ impl Synthesizer for QueueAnalysis {
             input_read_complete: true,
             counts: DerivedDiagnosisCounts { incidents: 0, findings: 0, changes: 0 },
             context_issues: input.derived_context_issues(),
+            left_out: None,
             finding_evaluations: DerivedFindingEvaluations::default(),
             change_evaluations: vec![],
             output_coverage: DerivedOutputCoverageSet {

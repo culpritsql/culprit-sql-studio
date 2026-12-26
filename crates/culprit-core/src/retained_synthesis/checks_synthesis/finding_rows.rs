@@ -1,6 +1,5 @@
-//! Exercise the portable admission budget with a real stored finding.
+//! Bind real stored findings to their originals, up to the size that one saved row may have.
 mod tests {
-    use super::super::OutputBudget;
     use crate::analysis::cases::with_its_case;
     use crate::test_support::captures;
     use culprit_check_kit::who;
@@ -54,10 +53,9 @@ mod tests {
     }
 
     #[test]
-    fn finding_identity_requires_equal_originals_and_projections_and_charges_only_once() {
+    fn finding_identity_requires_equal_originals_and_projections_and_is_kept_once() {
         let (description, owner, row) = stored();
-        let mut budget = OutputBudget::new(&(), 1_000_000, 1, 1_000_000, 0).unwrap();
-        let mut rows = FindingRows::new(&description, row.database.clone(), owner.spec(), &mut budget);
+        let mut rows = FindingRows::new(&description, row.database.clone(), owner.spec());
         let (id, case, evidence) = (|| row.identity.clone(), || row.case.clone(), || links(&row.inputs));
         let original = &row.finding;
         rows.admit(original, id(), original.clone(), case(), evidence()).unwrap();
@@ -105,8 +103,7 @@ mod tests {
                 culprit_check_kit::who::MEASURED_STATEMENT,
             )
             .unwrap();
-            let mut budget = OutputBudget::for_replay(&()).unwrap();
-            let mut rows = FindingRows::new(&description, row.database.clone(), owner.spec(), &mut budget);
+            let mut rows = FindingRows::new(&description, row.database.clone(), owner.spec());
             rows.admit(&finding, row.identity.clone(), finding.clone(), case, links(&inputs)).unwrap();
             let saved = rows.finish().remove(0);
             assert!(saved.is_valid());
@@ -192,8 +189,7 @@ mod tests {
         let key = NativeRecordIdentity::Runtime(NativeIdentity::new("17-1"));
         let measured = Some(beside(&row.inputs[0], key, culprit_model::plan::digest(b"runtime")));
 
-        let mut budget = OutputBudget::for_replay(&()).unwrap();
-        let mut rows = FindingRows::new(&description, row.database.clone(), owner.spec(), &mut budget);
+        let mut rows = FindingRows::new(&description, row.database.clone(), owner.spec());
         let (finding, case) =
             with_its_case(row.finding.clone(), text, measured, &looked_at(), who::MEASURED_STATEMENT).unwrap();
         rows.admit(&row.finding, row.identity.clone(), finding, case, links(&row.inputs)).unwrap();

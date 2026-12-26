@@ -1,4 +1,4 @@
-//! Bind interpreted changes to authenticated rows before applying the common disclosure and output budget.
+//! Bind interpreted changes to authenticated rows before applying the common disclosure.
 use super::{OriginalProjection, SelectedOriginals, invalid, settings::Comparison, state::SnapshotEnvelope};
 use culprit_model::{
     Result,
@@ -11,7 +11,6 @@ use culprit_protocol::{
     DiagnosticEvidenceRef, IncidentDatabaseSelector, NativeRecordIdentity, RetainedRecord,
     derived_diagnosis::{DerivedChange, DerivedChangeEvaluation, DerivedDiagnosisDescription},
     replication_pressure::ReplicationSource,
-    synthesis_output_budget::OutputBudget,
 };
 use std::collections::BTreeMap;
 mod replication;
@@ -78,9 +77,8 @@ where
         self,
         description: &DerivedDiagnosisDescription,
         grammar: &GrammarProfile,
-        budget: &mut OutputBudget,
     ) -> Result<Vec<DerivedChange<Identity>>> {
-        let mut rows = ChangeRows { description, grammar, budget, changes: Vec::new() };
+        let mut rows = ChangeRows { description, grammar, changes: Vec::new() };
         for input in self.inputs {
             match input {
                 ChangeInput::Settings(settings) => rows.settings(settings)?,
@@ -115,11 +113,10 @@ impl<Row: RetainedRecord, Identity> JobChanges<'_, Row, Identity> {
     }
 }
 
-/// Each family binds its own evidence. Labels, disclosure, and admission are identical for every row.
+/// Each family binds its own evidence. Labels and disclosure are identical for every row.
 struct ChangeRows<'a, Identity> {
     description: &'a DerivedDiagnosisDescription,
     grammar: &'a GrammarProfile,
-    budget: &'a mut OutputBudget,
     changes: Vec<DerivedChange<Identity>>,
 }
 
@@ -169,7 +166,6 @@ impl<Identity: NativeJobIdentity> ChangeRows<'_, Identity> {
             inputs,
         };
         row.redact_for_grammar(self.grammar);
-        self.budget.admit(&row)?;
         self.changes.push(row);
         Ok(())
     }

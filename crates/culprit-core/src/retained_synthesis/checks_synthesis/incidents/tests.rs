@@ -319,3 +319,25 @@ async fn a_later_poll_of_the_same_request_never_supplies_the_statement() {
     assert!(!both.is_empty() && both.evidence().all(|receipt| receipt.capture == episode.first.capture));
     assert!(taking_part(&[&later]).is_empty());
 }
+
+/// An analysis without room for all of its incidents saves the first ones.
+#[test]
+fn the_worst_incident_comes_first_and_then_the_one_that_was_seen_last() {
+    let incident = |id: &str, score, last_seen: &str| {
+        let mut incident = crate::derived_diagnosis::tests::incident();
+        incident.entry.episode_id = id.into();
+        incident.entry.last_seen_at = culprit_model::UtcInstant::parse(last_seen).unwrap();
+        incident.case.impact.score = score;
+        incident
+    };
+    let ordered = super::worst_first(vec![
+        incident("small", 10.0, "2026-10-01T12:00:00Z"),
+        incident("earlier", 40.0, "2026-10-01T10:00:00Z"),
+        incident("later", 40.0, "2026-10-01T11:00:00Z"),
+        incident("worst", 90.0, "2026-10-01T09:00:00Z"),
+    ]);
+    assert_eq!(
+        ordered.iter().map(|one| one.entry.episode_id.as_str()).collect::<Vec<_>>(),
+        ["worst", "later", "earlier", "small"]
+    );
+}

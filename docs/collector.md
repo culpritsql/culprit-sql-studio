@@ -73,6 +73,10 @@ Tables, indexes and other catalogs only support an analysis. One that doesn't fi
 left out, and so are its older versions. The analysis then says that evidence was left out, and checks that need that
 catalog count as not assessed.
 
+A finding or an incident that can't be saved costs only itself: one that is larger than 256 KiB, or has a number that
+isn't finite. If an analysis finds more than 4,096 rows or 16 MiB, it keeps the worst incidents and findings. In each
+case it says how many it left out, and names the checks of the findings.
+
 List published database observations using the independent warehouse and recovery credentials in an evidence
 configuration:
 

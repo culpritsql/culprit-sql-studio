@@ -248,6 +248,7 @@ fn from_history(
         finding_evaluations: Default::default(),
         change_evaluations: vec![],
         context_issues: vec![],
+        left_out: None,
         input_read_complete: !partial,
         counts: DerivedDiagnosisCounts { incidents: 1, findings: 1, changes: 1 },
         output_coverage: DerivedOutputCoverageSet {

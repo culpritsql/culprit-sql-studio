@@ -180,7 +180,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     CauseId CauseIdentity SubjectId
     DerivedDiagnosisCounts DerivedOutputGap EvidenceUse DerivedOutputCoverage DerivedOutputCoverageSet
     DerivedContextIssue DerivedCheckEvaluation DerivedInputRole DerivedCatalogTime DerivedCatalogProvenance
-    DerivedDisplayContext DerivedGuidance DerivedAttributionStatus DerivedClaimKind
+    DerivedLeftOut DerivedDisplayContext DerivedGuidance DerivedAttributionStatus DerivedClaimKind
     DerivedParticipantRole DerivedPartKind DerivedSessionState DerivedTransactionStart DerivedObjectKind DerivedUnseen DerivedWaitBasis
     DerivedLockBasis DerivedPlanLink
     MetadataQueueIssue MetadataQueueHolder MetadataQueueAffected MetadataQueueStatus MetadataQueueCandidateActor

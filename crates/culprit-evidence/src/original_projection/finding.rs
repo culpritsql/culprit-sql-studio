@@ -18,7 +18,6 @@ use culprit_protocol::{
 use culprit_protocol::{
     IncidentDatabaseSelector,
     derived_diagnosis::{DerivedCase, DerivedDiagnosisDescription, DerivedFinding, RecordedFinding},
-    synthesis_output_budget::OutputBudget,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
@@ -143,7 +142,6 @@ pub struct FindingRows<'a, F> {
     description: &'a DerivedDiagnosisDescription,
     database: Option<IncidentDatabaseSelector>,
     profile: &'a Profile,
-    budget: &'a mut OutputBudget,
     identities: BTreeMap<FindingId, (F, usize)>,
     rows: Vec<DerivedFinding<F>>,
 }
@@ -153,9 +151,8 @@ impl<'a, F: RecordedFinding + Clone> FindingRows<'a, F> {
         description: &'a DerivedDiagnosisDescription,
         database: Option<IncidentDatabaseSelector>,
         profile: &'a Profile,
-        budget: &'a mut OutputBudget,
     ) -> Self {
-        Self { description, database, profile, budget, identities: BTreeMap::new(), rows: Vec::new() }
+        Self { description, database, profile, identities: BTreeMap::new(), rows: Vec::new() }
     }
 
     /// `case` says which statement or setting it is. The rows are linked as far as there is room for them.
@@ -194,7 +191,6 @@ impl<'a, F: RecordedFinding + Clone> FindingRows<'a, F> {
             }
             return Ok(());
         }
-        self.budget.admit(&projected)?;
         self.identities.insert(original.id.clone(), (original.clone(), self.rows.len()));
         self.rows.push(projected);
         Ok(())

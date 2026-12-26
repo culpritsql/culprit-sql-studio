@@ -23,6 +23,8 @@ mod findings;
 pub use findings::{DerivedFinding, RecordedFinding};
 mod incidents;
 pub use incidents::DerivedIncident;
+mod left_out;
+pub use left_out::DerivedLeftOut;
 pub mod messages;
 pub mod participants;
 pub mod responsibility;

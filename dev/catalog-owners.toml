@@ -2641,6 +2641,8 @@ keys = [
   "view.synthesis.context.changed_subject",
   "view.synthesis.context.clock",
   "view.synthesis.context.job_executions",
+  "view.synthesis.context.left_out_findings",
+  "view.synthesis.context.left_out_incidents",
   "view.synthesis.context.limit",
   "view.synthesis.context.limited_checks",
   "view.synthesis.context.missing_original",

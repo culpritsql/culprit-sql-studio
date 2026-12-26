@@ -272,6 +272,15 @@ impl<Facts> Finding<Facts> {
         }
     }
 
+    /// JSON has no other numbers, so any other one can't be saved.
+    pub fn has_finite_numbers(&self) -> bool {
+        let Impact { score, db_time_share, time_ms_per_day, .. } = &self.impact;
+        score.is_finite()
+            && db_time_share.is_none_or(f64::is_finite)
+            && time_ms_per_day.is_none_or(f64::is_finite)
+            && self.metrics.iter().all(|metric| metric.value.is_finite())
+    }
+
     pub fn is_actionable(&self) -> bool {
         !self.inactive && self.actionability.is_actionable()
     }
@@ -459,6 +468,47 @@ pub struct SeverityCount {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_finding_with_a_number_that_is_not_finite_is_known() {
+        type Change = fn(&mut Finding<()>, f64);
+        let changes: [Change; 4] = [
+            |one, value| one.impact.score = value,
+            |one, value| one.impact.db_time_share = Some(value),
+            |one, value| one.impact.time_ms_per_day = Some(value),
+            |one, value| one.metrics[0].value = value,
+        ];
+        let check = CheckId::parse("fixture").unwrap();
+        let usual = Finding {
+            id: FindingId::new(&check, "usual").unwrap(),
+            check,
+            category: Category::Queries,
+            severity: Severity::Low,
+            actionability: Default::default(),
+            confidence: Confidence::High,
+            title: String::new(),
+            summary: String::new(),
+            subject: Subject { kind: SubjectKind::Table, name: "orders".into() },
+            impact: Default::default(),
+            metrics: vec![Metric::new("Rows", 1.0, crate::Unit::Count)],
+            queries: Vec::new(),
+            fix: None,
+            verify: Vec::new(),
+            verification_basis: Default::default(),
+            caveats: Vec::new(),
+            last_seen: None,
+            inactive: false,
+            facts: (),
+        };
+        assert!(usual.has_finite_numbers(), "a number that is absent is no problem");
+        for change in changes {
+            for (value, is_finite) in [(0.0, true), (f64::MAX, true), (f64::NAN, false), (f64::INFINITY, false)] {
+                let mut one = usual.clone();
+                change(&mut one, value);
+                assert_eq!(one.has_finite_numbers(), is_finite, "{value}");
+            }
+        }
+    }
 
     #[test]
     fn check_applicability_does_not_claim_an_evidence_owner() {

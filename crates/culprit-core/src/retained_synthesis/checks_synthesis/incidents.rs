@@ -1,6 +1,6 @@
 use super::{
     CollectionDescription, DerivedIncident, DiagnosticEpisode, DiagnosticSignal, EarlierAnswers, ExportedRecord,
-    IncidentReferences, NativeReplay, OutputBudget, Result, explanations, invalid,
+    IncidentReferences, NativeReplay, Result, explanations, invalid,
 };
 use crate::evidence::NativeProjection;
 use crate::telemetry::{DiagnosticOriginalRow, DiagnosticRevision};
@@ -186,7 +186,6 @@ pub(super) fn project(
     replay: &NativeReplay<'_>,
     batch: &Batch<'_>,
     description: &DerivedDiagnosisDescription,
-    budget: &mut OutputBudget,
 ) -> Result<(Vec<DerivedIncident>, Vec<RefusedEvidence>)> {
     let Batch { revisions, explanations, refused } = batch;
     let primary = replay.selection.primary();
@@ -220,10 +219,16 @@ pub(super) fn project(
             incident.take_over_from(earlier, description);
         }
         incident.redact_for_grammar(replay.engine.owner().grammar())?;
-        budget.admit(&incident)?;
         output.push(incident);
     }
-    Ok((output, without_evidence))
+    Ok((worst_first(output), without_evidence))
+}
+
+/// If there is no room for all of them, the first ones are saved.
+fn worst_first(incidents: Vec<DerivedIncident>) -> Vec<DerivedIncident> {
+    let mut ranked: Vec<_> = incidents.into_iter().map(|incident| (incident.ranked(), incident)).collect();
+    ranked.sort_by(|(one, _), (other, _)| one.compare(other));
+    ranked.into_iter().map(|(_, incident)| incident).collect()
 }
 
 #[cfg(test)]

@@ -14,7 +14,9 @@ use culprit_model::{
 use culprit_protocol::{
     AnalyzedHour, MAX_SYNTHESIS_CAPTURES, ProjectedFindings, RefusedEvidence, ReplayOrigin, ReplaySource,
     SynthesisProjection,
-    derived_diagnosis::{DerivedDiagnosis, DerivedDiagnosisDescription, DerivedInputReference},
+    derived_diagnosis::{
+        DerivedDiagnosis, DerivedDiagnosisDescription, DerivedFinding, DerivedInputReference, DerivedLeftOut,
+    },
     synthesis_output_budget::OutputBudget,
 };
 
@@ -75,24 +77,37 @@ fn publish<P: SynthesisProjection>(mut description: DerivedDiagnosisDescription,
     let mut output = SynthesisOutput::<P>::empty(description.clone());
     let mut budget = OutputBudget::for_replay(&output)?;
     let mut evaluations = crate::evaluation::Evaluations::default();
-    let projected = projection.project(&description, &mut budget, &mut evaluations)?;
-    if let Some(incidents) = projected.incidents {
-        output.incidents = incidents;
+    let projected = projection.project(&description, &mut evaluations)?;
+    description.finding_evaluations = evaluations.finish();
+    if projected.incidents.is_some() {
         description.output_coverage.incidents = DerivedOutputCoverage::Evaluated;
     }
-    description.output_coverage.findings = match projected.findings {
-        ProjectedFindings::Evaluated(findings) => {
-            output.findings = findings;
-            DerivedOutputCoverage::Evaluated
-        }
-        ProjectedFindings::Unavailable(reason) => DerivedOutputCoverage::ContextUnavailable { reason },
-        ProjectedFindings::EvidenceOnly(used_for) => DerivedOutputCoverage::EvidenceOnly { used_for },
-        ProjectedFindings::AwaitsCheck(checks) => DerivedOutputCoverage::AwaitsCheck { checks },
+    let (coverage, findings) = match projected.findings {
+        ProjectedFindings::Evaluated(findings) => (DerivedOutputCoverage::Evaluated, findings),
+        ProjectedFindings::Unavailable(reason) => (DerivedOutputCoverage::ContextUnavailable { reason }, Vec::new()),
+        ProjectedFindings::EvidenceOnly(used_for) => (DerivedOutputCoverage::EvidenceOnly { used_for }, Vec::new()),
+        ProjectedFindings::AwaitsCheck(checks) => (DerivedOutputCoverage::AwaitsCheck { checks }, Vec::new()),
     };
-    output.changes = projected.changes;
-    description.finding_evaluations = evaluations.finish();
-    description.counts = output.counts().ok_or_else(|| DeliveryProblem::Capacity.error())?;
+    description.output_coverage.findings = coverage;
+    let incidents = projected.incidents.unwrap_or_default();
+    // The header needs its room in any case, even if it had to name every row as left out.
+    let checks = |findings: &[DerivedFinding<P::Finding>]| {
+        findings.iter().map(|row| row.finding.check.to_string()).collect::<Vec<_>>()
+    };
+    let every_check = checks(&findings);
+    description.left_out = DerivedLeftOut::new(incidents.len(), every_check.iter().map(String::as_str));
     budget.admit_header_growth(&output.description, &description)?;
+    // Their sources deliver at most some hundred small ones, and a reply has to have all of them.
+    for change in &projected.changes {
+        budget.admit(change)?;
+    }
+    let (incidents, other_incidents) = budget.fit(incidents);
+    let (findings, unsaved) = findings.into_iter().partition::<Vec<_>, _>(|row| row.finding.has_finite_numbers());
+    let (findings, other_findings) = budget.fit(findings);
+    let other_checks = [checks(&other_findings), checks(&unsaved)].concat();
+    description.left_out = DerivedLeftOut::new(other_incidents.len(), other_checks.iter().map(String::as_str));
+    (output.incidents, output.findings, output.changes) = (incidents, findings, projected.changes);
+    description.counts = output.counts().ok_or_else(|| DeliveryProblem::Capacity.error())?;
     output.description = description;
     output.validate()?;
     Ok(Replayed { diagnosis: output, hours: projected.hours, refused: projected.refused })
@@ -152,6 +167,7 @@ where
         change_evaluations: vec![],
         context_issues,
         counts: DerivedDiagnosisCounts::default(),
+        left_out: None,
         output_coverage: DerivedOutputCoverageSet {
             incidents: unavailable(DerivedOutputGap::NoDiagnosticRevisions),
             findings: unavailable(DerivedOutputGap::AnalysisSourceUnavailable),

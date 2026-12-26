@@ -226,6 +226,7 @@ async fn recorded() -> Recorded {
         finding_evaluations: Default::default(),
         change_evaluations: vec![],
         context_issues: vec![],
+        left_out: None,
         output_coverage: DerivedOutputCoverageSet {
             incidents: DerivedOutputCoverage::Evaluated,
             findings: DerivedOutputCoverage::ContextUnavailable { reason: DerivedOutputGap::AnalysisSourceUnavailable },

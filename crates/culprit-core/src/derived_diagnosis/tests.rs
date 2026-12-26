@@ -88,6 +88,7 @@ pub(crate) fn description() -> DerivedDiagnosisDescription {
         finding_evaluations: Default::default(),
         change_evaluations: vec![],
         context_issues: vec![],
+        left_out: None,
         input_read_complete: true,
         counts: DerivedDiagnosisCounts::default(),
         output_coverage: DerivedOutputCoverageSet {

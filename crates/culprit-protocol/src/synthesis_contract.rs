@@ -111,7 +111,6 @@ use crate::derived_diagnosis::{
     DerivedChange, DerivedChangeEvaluation, DerivedDiagnosisDescription, DerivedFinding, DerivedFindingScope,
     DerivedIncident, RecordedFinding,
 };
-use crate::synthesis_output_budget::OutputBudget;
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, DerivedContextIssue, DerivedOutputGap, EvidenceUse};
 use culprit_model::reports::jobs::NativeJobIdentity;
 use culprit_model::{CheckAssessment, CheckId, finding::LockedCheck};
@@ -174,10 +173,10 @@ pub trait SynthesisProjection: Sized {
 
     fn context_issues(&self) -> Vec<DerivedContextIssue>;
     fn change_evaluations(&self) -> Result<Vec<DerivedChangeEvaluation>>;
+    /// Every row that the evidence supports, the most important ones first. Synthesis keeps those that there is room for.
     fn project(
         self,
         description: &DerivedDiagnosisDescription,
-        budget: &mut OutputBudget,
         evaluations: &mut dyn EvaluationSink,
     ) -> Result<ProjectedEvidence<Self>>;
 }

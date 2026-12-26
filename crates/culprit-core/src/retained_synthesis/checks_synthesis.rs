@@ -38,7 +38,7 @@ use crate::retained_synthesis::{
 type IncidentReferences<'a> = culprit_evidence::original_projection::references::ReferenceIndex<'a, TelemetryRecord>;
 use culprit_protocol::{
     EvaluationSink, IncidentDatabaseSelector, ProjectedEvidence, ProjectedFindings, ReplayOrigin, ReplaySource,
-    SynthesisProjection, synthesis_output_budget::OutputBudget,
+    SynthesisProjection,
 };
 mod incidents;
 pub mod queries;
@@ -201,11 +201,10 @@ impl SynthesisProjection for NativeReplay<'_> {
     fn project(
         self,
         description: &DerivedDiagnosisDescription,
-        budget: &mut OutputBudget,
         evaluations: &mut dyn EvaluationSink,
     ) -> Result<ProjectedEvidence<Self>> {
         let incidents =
-            self.revisions.as_ref().map(|batch| incidents::project(&self, batch, description, budget)).transpose()?;
+            self.revisions.as_ref().map(|batch| incidents::project(&self, batch, description)).transpose()?;
         let (incidents, refused) = incidents.unzip();
         let Self {
             selection,
@@ -222,7 +221,7 @@ impl SynthesisProjection for NativeReplay<'_> {
         let primary = selection.primary();
         let originals = selection.all();
         let database = primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
-        let rows = FindingRows::new(description, database, engine.owner().spec(), budget);
+        let rows = FindingRows::new(description, database, engine.owner().spec());
         let mut context = FindingContext {
             pipeline: builder,
             engine,
@@ -251,11 +250,13 @@ impl SynthesisProjection for NativeReplay<'_> {
         }
         let FindingContext { rows, evaluated, hours, .. } = context;
         let findings = if evaluated {
-            ProjectedFindings::Evaluated(rows.finish())
+            let mut findings = rows.finish();
+            culprit_checks::rank_by(&mut findings, |row| &row.finding);
+            ProjectedFindings::Evaluated(findings)
         } else {
             collected_evidence::own::without_findings(primary.source())
         };
-        let changes = changes.project(description, engine.owner().grammar(), budget)?;
+        let changes = changes.project(description, engine.owner().grammar())?;
         Ok(ProjectedEvidence { incidents, findings, changes, hours, refused: refused.unwrap_or_default() })
     }
 }

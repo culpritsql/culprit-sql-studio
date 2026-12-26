@@ -49,6 +49,7 @@ fn description() -> DerivedDiagnosisDescription {
         finding_evaluations: Default::default(),
         change_evaluations: Vec::new(),
         context_issues: Vec::new(),
+        left_out: None,
     }
 }
 

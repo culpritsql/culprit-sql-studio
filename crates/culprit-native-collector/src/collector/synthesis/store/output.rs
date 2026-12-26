@@ -152,6 +152,7 @@ fn content_digest(diagnosis: &DerivedDiagnosis) -> Result<String> {
         finding_evaluations,
         change_evaluations,
         context_issues,
+        left_out,
     } = &diagnosis.description;
     let mut buffer = crate::collector::durable_fs::LimitedBuffer::new(OUTPUT_BYTES as usize);
     serde_json::to_writer(
@@ -166,6 +167,7 @@ fn content_digest(diagnosis: &DerivedDiagnosis) -> Result<String> {
             finding_evaluations,
             change_evaluations,
             context_issues,
+            left_out,
             &diagnosis.incidents,
             &diagnosis.findings,
             &diagnosis.changes,

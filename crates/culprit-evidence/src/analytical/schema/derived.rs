@@ -378,6 +378,7 @@ mod tests {
             finding_evaluations: Default::default(),
             change_evaluations: vec![],
             context_issues: vec![],
+            left_out: None,
             input_read_complete: true,
             counts: DerivedDiagnosisCounts { incidents: 1, findings: 0, changes: 0 },
             output_coverage: DerivedOutputCoverageSet {
