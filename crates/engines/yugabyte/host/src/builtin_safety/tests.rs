@@ -118,7 +118,8 @@ async fn an_approved_poll_names_its_node_and_says_that_nobody_knows_whether_it_m
     assert_eq!(member.native.id, NODE);
     assert_eq!(epoch, &polled.frame.snapshot.epoch);
     assert_eq!((context.database_writable, polled.frame.snapshot.database_writable), (None, None));
-    assert_eq!((context.observed_from.as_str(), context.observed_until.as_str()), (AT, AT));
+    let at = culprit_model::time::canonical_time(AT).unwrap();
+    assert_eq!((&context.observed_from, &context.observed_until), (&at, &at));
     assert_eq!(polled.frame.rows.len(), 1);
     assert_eq!(poll.reader.calls.len(), 3);
 }
@@ -181,7 +182,8 @@ async fn an_approved_page_describes_the_node_that_its_approval_was_bound_to() {
             let sums = ["statements", "w0", "w1", "w2", "w3", "w4", "calls", "rows", "total_exec_time"];
             replies.push_back(Ok(vec![row(&[("trusted", Some("t"))])]));
             replies.push_back(Ok(columns.map(|name| row(&[("attname", Some(name))])).to_vec()));
-            replies.push_back(Ok(vec![row(&sums.map(|name| (name, Some("1"))))]));
+            let survey = [&sums.map(|name| (name, Some("1")))[..], &[("observed_at", Some(AT))]].concat();
+            replies.push_back(Ok(vec![row(&survey)]));
         }
         let mut reader = Reader { replies, generation: Some(1), ..Default::default() };
         let releases = approved_releases(&policy).unwrap();

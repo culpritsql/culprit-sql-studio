@@ -513,11 +513,14 @@ fn declared_caps_preserve_every_stricter_caller_dimension_and_never_approve_nati
     assert!(!matches!(recipe.admission, RecipeAdmission::Measured(_)));
     assert_eq!(
         crate::recipes::profile_selectors(),
-        vec![
-            RecipeSelector::Collection(TelemetryCollection::Activity),
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::StatementCounters)),
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Settings))
+        [
+            TelemetryCollection::Activity,
+            TelemetryCollection::Snapshot(SnapshotDataset::StatementCounters),
+            TelemetryCollection::Snapshot(SnapshotDataset::Settings),
+            TelemetryCollection::Snapshot(SnapshotDataset::Tables),
+            TelemetryCollection::Snapshot(SnapshotDataset::Indexes),
         ]
+        .map(RecipeSelector::Collection)
     );
 }
 

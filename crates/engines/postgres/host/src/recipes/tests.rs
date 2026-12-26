@@ -216,7 +216,8 @@ fn focused_sources_preserve_native_profiles_while_generic_recipes_keep_larger_va
             assert_eq!(bounded.budget.statement_timeout_ms, 1_000);
             assert_eq!(bounded.budget.total_timeout_ms, 5_000);
         } else {
-            assert_eq!(bounded.budget, maximum, "{}", registration.id);
+            let own = if registration.is_guarded() { &registration.limit } else { &maximum };
+            assert_eq!(&bounded.budget, own, "{}", registration.id);
             assert!(bounded.budget.max_snapshot_rows > CollectionBudget::default().max_snapshot_rows);
         }
         assert_eq!(bind_descriptor(registration).budget, bounded.budget);
