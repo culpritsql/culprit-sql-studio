@@ -9,9 +9,7 @@ use crate::docdb::{self, Population, Visibility, Window};
 use crate::family::rights::{ALL_STATS, OPEN};
 use crate::operational::{OperationalHeader, OperationalRead as Kind, OperationalRow};
 use culprit_model::{ErrorCode, Result, SourceFailure};
-use culprit_protocol::{
-    CollectionBudget, CollectionStop, SnapshotRecheck, SnapshotRecord, SnapshotScope, text_query::NoticeRead,
-};
+use culprit_protocol::{CollectionBudget, SnapshotRecheck, SnapshotRecord, SnapshotScope, text_query::NoticeRead};
 use std::convert::Infallible;
 
 /// One statement or more for each of the sources, all of them about this node alone.
@@ -78,9 +76,6 @@ impl OperationalCapture {
                         record,
                         complete_scope: complete,
                     }));
-                    if rows.len() > self.budget.max_snapshot_rows as usize {
-                        return Err(CollectionStop::RowLimit.error());
-                    }
                     self.scopes.push(SnapshotScope::Available {
                         source: source.into(),
                         complete,

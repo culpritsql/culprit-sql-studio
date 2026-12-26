@@ -1760,6 +1760,22 @@ The last row comes from five databases in three pools. One of them has a read of
 once, nobody knows how long it takes, so it counts with its whole time limit. If it finds no place between the polls for
 that, it starts in the middle of them, and those behind it come late once.
 
+### Captures that reach their row limit
+
+On PostgreSQL, YugabyteDB, MySQL and MariaDB, a capture of settings, counters or a catalog keeps as many rows as
+`max_snapshot_rows` allows, 500 by default. If the server has more, the capture still ends in good order. The source that
+had more is incomplete and says that only its first rows were read. Catalogs come in the order of their IDs or names. The
+counters of waits, files and tables on MySQL and the SQL texts of PostgreSQL's statements start with the most expensive
+ones. So two captures have the same part as far as possible.
+
+A capture can have several sources. A long one leaves room for the others, and what they don't need goes back to it. If one
+PostgreSQL statement reads several sources, all of them are incomplete, because the rows that it left out can belong to any
+of them.
+
+An incomplete source never shows that an object doesn't exist, was dropped or has started to count again. Captures are only
+compared with each other if both are complete. A capture that reaches its limit of bytes or pages still fails as a whole,
+and so does a capture of a SQLite file at its row limit.
+
 ### SQL Server catalogs in pages
 
 SQL Server's tables, indexes, columns and statistics are read in pages, each with a statement of its own that has one

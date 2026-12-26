@@ -17,11 +17,13 @@ use crate::family::{
 };
 use crate::paged_capture::{PageHeader, PageRead as Recipe, PageRow};
 use crate::settings::cohort::PostgresSettingsContext;
-use culprit_model::{Engine, Error, ErrorCode, MeasurementScope, Result, SharedResourceIdentity, SourceFailure};
+use culprit_model::{
+    Engine, Error, ErrorCode, MeasurementScope, Result, SharedResourceIdentity, SourceFailure, coverage::SourcePart,
+};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, NativeReadContext, SnapshotRecheck,
     SnapshotScope, SourcePartition,
-    text_query::{ArrayParameter, QueryRead, ReadBinding, Row, check_declaration_limit},
+    text_query::{ArrayParameter, QueryRead, ReadBinding, Row, left_out_rows},
 };
 pub(super) use statements::statements;
 use std::sync::Arc;
@@ -297,10 +299,18 @@ impl PageRequest {
 
 impl PageObservation {
     /// What the next read of the statement counters compares itself with. The caller asks once this read is complete and
-    /// its server is still the same.
+    /// its server is still the same. A read that left out a statement leaves nothing either: the next read would take that
+    /// statement for a new one, with all that it ever counted.
     pub fn remembered(self) -> Option<Arc<EarlierStatements>> {
+        if self.is_cut() {
+            return None;
+        }
         let statements = Arc::new(self.statements?.remembered()?);
         Some(Arc::new(EarlierStatements { metadata: self.metadata, statements }))
+    }
+
+    fn is_cut(&self) -> bool {
+        left_out_rows(self.rows_read, row_limit(self.request.recipe, &self.request.budget))
     }
 
     pub async fn metadata(&self, io: &mut impl QueryRead) -> Result<Metadata> {
@@ -310,10 +320,7 @@ impl PageObservation {
     /// The records of these rows. `last` says that no more rows follow.
     pub fn decode(&mut self, rows: &[Row], last: bool) -> Result<Vec<PageRow>> {
         let request = &self.request;
-        if matches!(request.recipe, Recipe::Catalog(_) | Recipe::Replication | Recipe::Statements) {
-            self.rows_read += rows.len();
-            check_declaration_limit(self.rows_read, request.budget.max_snapshot_rows as usize)?;
-        }
+        self.rows_read += rows.len();
         if let Some(read) = &mut self.statements {
             return rows::statements(read, rows, last, &self.metadata, self.acquisition.is_some());
         }
@@ -344,7 +351,7 @@ impl PageObservation {
             None => true,
         };
 
-        let complete_scope = self.request.statistics_visible(io).await?;
+        let visible = self.request.statistics_visible(io).await?;
         let memory_after = self.request.memory_access(io, after.version).await?;
         let execution = if let Some(owner) = &self.acquisition {
             let context = native::local_context::complete_observed(io, before, Some(owner), &after)
@@ -356,19 +363,24 @@ impl PageObservation {
             None
         };
         let observed_until = execution.as_ref().map_or(after.at.clone(), |context| context.observed_until.clone());
+        let sources = rows::sources(recipe, before);
+        let cut = self.is_cut();
+        // One statement reads all sources of a recipe, so a row that it left out can belong to any of them.
+        let complete_scope = visible && !cut;
+        let part = (cut && sources.len() == 1).then_some(SourcePart::FirstRows);
         Ok(SnapshotRecheck {
             settings_context: self.acquisition.as_ref().and_then(|_| self.request.settings(after.version)),
             execution,
             unchanged: same_metadata && same_instance,
             observed_until,
-            scopes: rows::sources(recipe, before)
+            scopes: sources
                 .into_iter()
                 .map(|source| {
                     if source == native::memory::SOURCE_NAME {
                         return match self.memory_access {
                             native::memory::Access::Available => SnapshotScope::Available {
                                 source,
-                                complete: memory_after == native::memory::Access::Available,
+                                complete: memory_after == native::memory::Access::Available && !cut,
                                 failure: (memory_after != native::memory::Access::Available)
                                     .then(|| SourceFailure::missing(ALL_STATS)),
                                 unread_counts: Vec::new(),
@@ -388,10 +400,10 @@ impl PageObservation {
                         failure: if !recovery_scope {
                             Some(ErrorCode::Unsupported.into())
                         } else {
-                            (!complete_scope).then(|| SourceFailure::missing(ALL_STATS))
+                            (!visible).then(|| SourceFailure::missing(ALL_STATS))
                         },
                         unread_counts: Vec::new(),
-                        part: None,
+                        part: part.clone(),
                     }
                 })
                 .collect(),

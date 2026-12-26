@@ -313,3 +313,60 @@ async fn a_reset_a_restart_or_a_broken_full_list_brings_every_statement_again_ri
     let (listed, compared, _) = read(&server, Some(&full), "2020-01-02T02:10:00Z", RESET, "10").await;
     assert_eq!((listed, compared), (1, true));
 }
+
+/// A capture that reaches its row limit keeps the rows that it has. One statement reads all sources of a union, so a row
+/// that it left out can belong to any of them.
+#[tokio::test]
+async fn a_statement_that_left_out_rows_leaves_no_source_complete() {
+    let server = metadata(180_000);
+    let scopes = async |recipe, rows: usize| {
+        let budget = CollectionBudget { max_snapshot_rows: 2, ..CollectionBudget::upper_limits() };
+        let request = PageRequest { budget, ..request(recipe) };
+        let (_, statement, mut page) = request.describe(&mut Reader::default(), server.clone(), None).await.unwrap();
+        assert_eq!(statement.limit, 3, "one row more says whether there are more");
+        page.rows_read = rows;
+        let told = page.recheck(&mut Reader::default(), server.clone()).await.unwrap().scopes.into_iter();
+        let told = told.map(|scope| match scope {
+            SnapshotScope::Available { complete, part, .. } => (complete, part),
+            _ => panic!("the server has all of them"),
+        });
+        told.collect::<Vec<_>>()
+    };
+    assert_eq!(scopes(Recipe::Tables, 2).await, [(true, None)]);
+    assert_eq!(scopes(Recipe::Tables, 3).await, [(false, Some(SourcePart::FirstRows))]);
+    for (rows, complete) in [(2, true), (3, false)] {
+        let told = scopes(Recipe::Operational, rows).await;
+        assert!(told.len() > 1 && told.iter().all(|scope| *scope == (complete, None)), "{told:?}");
+    }
+}
+
+/// Without an order the server picks which rows a limit keeps, and the next capture can have other ones.
+#[test]
+fn a_list_with_a_limit_has_the_same_first_rows_each_time() {
+    use crate::catalog_scan::{SizeRead, index_query, sequence_query, table_query};
+    let limited = |limit| {
+        [
+            table_query(180_000, SizeRead::CatalogEstimate, limit),
+            index_query(180_000, false, false, limit),
+            sequence_query(limit),
+        ]
+    };
+    for sql in limited(Some(7)) {
+        assert!(sql.ends_with(".oid LIMIT 7") && sql.contains("ORDER BY"), "{sql}");
+    }
+    assert!(limited(None).iter().all(|sql| !sql.ends_with(".oid")), "a scan sorts its rows itself");
+}
+
+/// Two captures of the same server, and the first one left out a statement. In the second one it isn't a new statement.
+#[tokio::test]
+async fn a_statement_that_a_capture_left_out_has_not_started_in_the_next_one() {
+    let server = metadata(150_000);
+    let rows = ["1", "2"].map(|id| statement(id, "2020-01-02T00:00:00Z", "5", None));
+    for (limit, remembers) in [(1, false), (2, true)] {
+        let budget = CollectionBudget { max_snapshot_rows: limit, ..CollectionBudget::upper_limits() };
+        let request = PageRequest { budget, ..request(Recipe::Statements) };
+        let (_, _, mut page) = request.describe(&mut Reader::default(), server.clone(), None).await.unwrap();
+        page.decode(&rows, true).unwrap();
+        assert_eq!(page.remembered().is_some(), remembers, "{limit}");
+    }
+}

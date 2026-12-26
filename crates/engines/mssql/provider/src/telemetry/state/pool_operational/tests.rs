@@ -187,6 +187,21 @@ async fn effective_permission_unknown_or_denied_does_not_open_any_pool_family_or
         let _ = source.close().await;
     }
 }
+/// A group that finds the capture full stays unread. The capture used to be lost.
+#[tokio::test]
+async fn groups_without_room_are_unread_and_the_ones_before_them_stay() {
+    let mut data = replies();
+    data.drain(9..15);
+    let budget = CollectionBudget { max_snapshot_rows: 2, ..budget(22) };
+    let mut source = operational(FakeRead::new(data).with_generation(1), &pool_subject(), &budget).unwrap();
+    let frame = source.observe().await.unwrap();
+    let told = frame.sources.iter().map(|source| (source.records, source.stopped)).collect::<Vec<_>>();
+    let unread = (0, Some(CollectionStop::RowLimit));
+    assert_eq!(told, [(1, None), (1, None), unread, unread, unread]);
+    assert!(source.verify().await.unwrap());
+    let _ = source.close().await;
+}
+
 #[tokio::test]
 async fn foreign_file_or_counter_epoch_is_not_relabelled_as_pool_and_empty_family_remains_unavailable() {
     let mut data = replies();

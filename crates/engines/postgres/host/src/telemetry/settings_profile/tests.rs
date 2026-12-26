@@ -519,16 +519,19 @@ fn declared_caps_preserve_every_stricter_caller_dimension_and_never_approve_nati
 }
 
 #[tokio::test]
-async fn a_tighter_row_cap_cannot_turn_a_native_prefix_into_a_completed_settings_capture() {
+async fn a_tighter_row_cap_never_passes_the_first_settings_off_as_all_of_them() {
     let mut request = request();
     request.budget.page_rows = 1;
     request.budget.max_snapshot_rows = 1;
     let (reader, _) = reader(&request, true).await;
     let mut source = bound_source(reader, &request).unwrap();
     source.describe().await.unwrap();
-    assert_eq!(CollectionStop::from_error(&read_all(&mut source).await.unwrap_err()), CollectionStop::RowLimit);
-    assert!(source.finish().await.is_err());
-    assert_eq!(source.query_count(), 4);
+    assert_eq!(read_all(&mut source).await.unwrap().len(), 1);
+    let culprit_core::telemetry::SourceCompletion::Snapshot { snapshot, .. } = source.finish().await.unwrap() else {
+        panic!("a snapshot of the settings")
+    };
+    assert_eq!((snapshot.records, snapshot.sources[0].stopped), (1, Some(CollectionStop::RowLimit)));
+    assert!(!snapshot.sources[0].fully_observed());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 

@@ -509,14 +509,19 @@ mod snapshot_tests {
     }
 
     #[tokio::test]
-    async fn total_row_limits_are_independent_of_native_page_boundaries() {
+    async fn a_capture_that_reaches_its_row_limit_ends_in_good_order_and_says_that_there_are_more() {
         let mut source = source(Reader::new([batch(&[1], false), batch(&[2], false), batch(&[3], true)]));
         source.describe().await.unwrap();
         source.read_page(STREAM, None).await.unwrap();
         source.read_page(STREAM, Some("1")).await.unwrap();
-        let error = source.read_page(STREAM, Some("2")).await.err().unwrap();
-        assert_eq!(CollectionStop::from_error(&error), CollectionStop::RowLimit);
-        assert!(source.finish().await.is_err());
+        let Ok(CollectionRead::Page { records, next_cursor: None }) = source.read_page(STREAM, Some("2")).await else {
+            panic!("the end of the capture")
+        };
+        assert!(records.is_empty());
+        let SourceCompletion::Snapshot { snapshot, .. } = source.finish().await.unwrap() else { panic!("a snapshot") };
+        assert_eq!((snapshot.records, snapshot.sources[0].records), (2, 2));
+        assert_eq!(snapshot.sources[0].stopped, Some(CollectionStop::RowLimit));
+        assert!(!snapshot.sources[0].fully_observed());
     }
 
     #[tokio::test]

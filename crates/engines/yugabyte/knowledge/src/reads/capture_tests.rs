@@ -251,3 +251,37 @@ async fn catalog_estimates_keep_their_database_node_and_relation_type() {
     assert!(header.catalog(relation(OriginalRelation::Table, "99", None)).is_err());
     assert!(header.catalog(relation(OriginalRelation::Index, "42", None)).is_err());
 }
+
+/// A capture that reaches its row limit keeps the rows that it has and says that there are more.
+#[tokio::test]
+async fn a_node_with_more_tables_than_a_capture_takes_gives_the_first_ones() {
+    let table = |oid: &str| {
+        row(&[
+            ("native_id", Some(oid)),
+            ("row_estimate", None),
+            ("schema_name", Some("shop")),
+            ("name", Some("orders")),
+            ("kind", Some("r")),
+            ("persistence", Some("p")),
+            ("partition_of", None),
+            ("has_pk", Some("t")),
+            ("owner_oid", Some("10")),
+        ])
+    };
+    for (rows, complete) in [(2, true), (3, false)] {
+        let budget = CollectionBudget { max_snapshot_rows: 2, ..Default::default() };
+        let recipe = PageRead::Schema(SchemaRead::Tables);
+        let mut capture = PageCapture::new(HOST.into(), PORT, fixture_owner(), recipe, budget);
+        let mut replies = context(NODE, STARTED);
+        replies.extend(context(NODE, STARTED));
+        let mut reader = scripted(replies);
+        capture.describe(&mut reader).await.unwrap();
+        let request = capture.request().unwrap();
+        assert!(request.sql.ends_with("ORDER BY c.oid LIMIT 3") && request.limit == 3, "{}", request.sql);
+        let tables = (1..=rows).map(|oid| table(&oid.to_string())).collect::<Vec<_>>();
+        assert_eq!(capture.decode(&tables, true).unwrap().len(), rows);
+        let scopes = capture.recheck(&mut reader).await.unwrap().scopes;
+        let [SnapshotScope::Available { part, .. }] = scopes.as_slice() else { panic!("one source") };
+        assert_eq!(part.is_none(), complete, "{rows}");
+    }
+}

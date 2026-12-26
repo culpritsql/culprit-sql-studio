@@ -105,7 +105,10 @@ impl Capture {
             }
             point::Availability::Available => {}
         }
-        let remaining = rows.remaining()?;
+        let remaining = match rows.remaining(&source) {
+            Ok(remaining) => remaining,
+            Err(unread) => return Ok(unread),
+        };
         let held = HeldSubject::new(owner, self.profile.as_ref());
         held.admit(io).await?;
         let result = family.read(io, remaining.min(MAX_BUFFERED_FAMILY_ROWS), Some(owner)).await;
@@ -128,7 +131,6 @@ impl Capture {
             }
             let coverage = match read.properties {
                 Ok(point) => {
-                    rows.remaining()?;
                     point.key()?;
                     rows.push(OperationalBatch::new(
                         DATABASE_PROPERTIES_SOURCE,
@@ -171,8 +173,13 @@ impl Populations {
     fn new(limit: u32, rights: &'static [DeclaredRight]) -> Self {
         Self { batches: vec![], remaining: limit as usize, rights }
     }
-    fn remaining(&self) -> Result<usize> {
-        if self.remaining == 0 { Err(CollectionStop::RowLimit.error()) } else { Ok(self.remaining) }
+    /// Without room for another row the group that comes next stays unread. The groups before it keep their rows.
+    fn remaining(&self, source: &str) -> std::result::Result<usize, StateSourceCoverage> {
+        if self.remaining == 0 {
+            let stop = CollectionStop::RowLimit;
+            return Err(StateSourceCoverage::unavailable(source.into(), stop.error().code, Some(stop)));
+        }
+        Ok(self.remaining)
     }
     fn record(
         &mut self,
@@ -235,8 +242,10 @@ impl FrozenDeclaration for Capture {
             sources.push(self.family(io, &owner, *family, visible, &mut rows).await?);
         }
         if detail == GovernanceProjection::ConfiguredLogRates {
-            sources.push(match read.configured_log_rates {
-                Ok(Some(point)) => {
+            let room = rows.remaining(CONFIGURED_LOG_RATES_SOURCE);
+            sources.push(match (read.configured_log_rates, room) {
+                (Ok(Some(_)), Err(unread)) => unread,
+                (Ok(Some(point)), Ok(_)) => {
                     if let Some(at) = &point.observed_at
                         && UtcInstant::parse(at)? < UtcInstant::parse(&from)?
                     {
@@ -247,14 +256,13 @@ impl FrozenDeclaration for Capture {
                         OperationalPopulation::ConfiguredLogRates(Box::new(point)),
                         false,
                     );
-                    rows.remaining()?;
                     batch.validate()?;
                     rows.push(batch)?
                 }
-                Ok(None) => {
+                (Ok(None), _) => {
                     StateSourceCoverage::unavailable(CONFIGURED_LOG_RATES_SOURCE.into(), ErrorCode::Unsupported, None)
                 }
-                Err(error) => source_failure(CONFIGURED_LOG_RATES_SOURCE.into(), error, rights::STATE)?,
+                (Err(error), _) => source_failure(CONFIGURED_LOG_RATES_SOURCE.into(), error, rights::STATE)?,
             });
         }
         let (until, final_visible) = HeldSubject::new(&owner, self.profile.as_ref()).clock(io).await?;

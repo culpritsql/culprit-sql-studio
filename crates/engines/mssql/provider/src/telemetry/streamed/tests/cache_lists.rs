@@ -69,7 +69,7 @@ async fn a_list_follows_the_one_before_until_the_server_comes_under_load() {
         let [SnapshotScope::Available { part, .. }] = recheck.scopes.as_slice() else { panic!("one readable source") };
         let part = part.as_ref().map(|part| match part {
             culprit_model::coverage::SourcePart::Costliest(part) => (part.read, part.of),
-            culprit_model::coverage::SourcePart::Catalog(_) => panic!("the cache isn't a catalog"),
+            other => panic!("the costliest statements come first: {other:?}"),
         });
         assert_eq!(part, expected);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);

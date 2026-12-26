@@ -14,10 +14,10 @@ use crate::{
     probe::Probe,
     statements::{RELATION_COLUMNS_SQL, TRUSTED_EXTENSION_FUNCTION_SQL},
 };
-use culprit_model::{Engine, Error, ErrorCode, MeasurementScope, Result, t};
+use culprit_model::{Engine, Error, ErrorCode, MeasurementScope, Result, coverage::SourcePart, t};
 use culprit_protocol::{
     CatalogDefinitionKind, CollectionBudget, CollectionStop, SnapshotRecheck, SnapshotScope, SourcePartition,
-    text_query::{ArrayParameter, NoticeRead, Row, check_declaration_limit},
+    text_query::{ArrayParameter, NoticeRead, Row, left_out_rows},
 };
 use std::convert::Infallible;
 
@@ -211,10 +211,7 @@ impl PageCapture {
     /// The records of these rows. `last` says that no more rows follow.
     pub fn decode(&mut self, rows: &[Row], last: bool) -> Result<Vec<PageRow>> {
         let before = self.baseline.as_ref().ok_or_else(native::invalid)?;
-        if matches!(self.recipe, Recipe::Statements | Recipe::Definitions | Recipe::Schema(schema::Kind::Catalog(_))) {
-            self.rows_read = self.rows_read.checked_add(rows.len()).ok_or_else(native::invalid)?;
-            check_declaration_limit(self.rows_read, self.budget.max_snapshot_rows as usize)?;
-        }
+        self.rows_read += rows.len();
         if let Some(read) = &mut self.statements {
             let layout = before.layout.as_ref().ok_or_else(native::invalid)?;
             let samples =
@@ -233,6 +230,7 @@ impl PageCapture {
     pub async fn recheck(&mut self, reader: &mut impl NoticeRead) -> Result<SnapshotRecheck<Infallible>> {
         let before = self.baseline.as_ref().ok_or_else(native::invalid)?;
         let after = metadata::read(reader, &self.host, self.port).await?;
+        let cut = left_out_rows(self.rows_read, row_limit(self.recipe, &self.budget));
         Ok(SnapshotRecheck {
             unchanged: before.metadata.same_source(&after) && self.visible(reader).await?,
             observed_until: after.probe.now,
@@ -243,7 +241,7 @@ impl PageCapture {
                 complete: reader.notices() == before.notices,
                 failure: None,
                 unread_counts: Vec::new(),
-                part: None,
+                part: cut.then_some(SourcePart::FirstRows),
             }],
         })
     }

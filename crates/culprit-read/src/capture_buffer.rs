@@ -62,18 +62,18 @@ pub struct SnapshotBuffer<R> {
 impl<R: Serialize> SnapshotBuffer<R> {
     pub fn new(rows: Vec<SnapshotRecord<R>>, budget: &CollectionBudget) -> Result<Self> {
         budget.validate()?;
+        if rows.len() > budget.max_snapshot_rows as usize {
+            return Err(CollectionStop::RowLimit.error());
+        }
         Self::measure(rows.into_iter().map(Ok), budget, budget.total_bytes as usize)
     }
 
     pub(super) fn measure(
-        rows: impl ExactSizeIterator<Item = Result<SnapshotRecord<R>>>,
+        rows: impl Iterator<Item = Result<SnapshotRecord<R>>>,
         budget: &CollectionBudget,
         remaining: usize,
     ) -> Result<Self> {
-        if rows.len() > budget.max_snapshot_rows as usize {
-            return Err(CollectionStop::RowLimit.error());
-        }
-        let mut measured = VecDeque::with_capacity(rows.len());
+        let mut measured = VecDeque::new();
         let mut payload_bytes = 0;
         for row in rows {
             let row = row?;

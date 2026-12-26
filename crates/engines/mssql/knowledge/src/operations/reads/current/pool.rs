@@ -48,7 +48,13 @@ pub(super) async fn read(
             sources.push(StateSourceCoverage::unavailable(family.source().name.into(), failure, None));
             continue;
         };
-        let remaining = rows.remaining()?;
+        let remaining = match rows.remaining(family.source().name) {
+            Ok(remaining) => remaining,
+            Err(unread) => {
+                sources.push(unread);
+                continue;
+            }
+        };
         before.current.check_transport(reader)?;
         crate::resources::reads::admission::admit_pool_resources(reader)
             .await

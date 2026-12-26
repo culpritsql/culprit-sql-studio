@@ -384,3 +384,50 @@ fn group_rows_bind_the_native_observer_source_and_clock() {
     assert!(row.validate_for(group, remote).is_err());
     assert!(row.validate_for(remote, observer).is_err());
 }
+
+/// Without an order the server picks which rows a limit keeps, and the next capture can have other ones. Counters start
+/// with the most expensive ones.
+#[test]
+fn a_list_with_a_limit_has_the_same_first_rows_each_time() {
+    use crate::reads::native::operational;
+    use catalog::Kind::*;
+    for (flavor, version) in [(Flavor::Mysql, "8.4.0"), (Flavor::Mariadb, "11.8.0-MariaDB")] {
+        for kind in [
+            Tables,
+            Indexes,
+            Columns,
+            ForeignKeys,
+            Checks,
+            Objects,
+            Triggers,
+            Partitions,
+            Statistics,
+            Histograms,
+            Sequences,
+        ] {
+            let sql = kind.query(flavor, version, 7);
+            assert!(sql.ends_with(" LIMIT 7") && sql.matches("ORDER BY ").count() == 1, "{sql}");
+        }
+        for kind in [operational::Kind::Waits, operational::Kind::Files, operational::Kind::Tables] {
+            let sql = kind.query(flavor, version, 7);
+            assert!(sql.contains("SUM_TIMER_WAIT DESC") && sql.ends_with("_NAME LIMIT 7"), "{sql}");
+        }
+        let transactions = operational::Kind::Transactions.query(flavor, version, 7);
+        assert!(transactions.ends_with("ORDER BY trx_started, trx_id LIMIT 7"), "the oldest ones: {transactions}");
+    }
+}
+
+/// The second of two captures left out counters or digests. Without all rows it's no end of an interval: a digest that it
+/// doesn't have can still be there, and hasn't started again when the next capture has it.
+#[test]
+fn a_capture_that_was_cut_is_not_compared_with_the_one_before() {
+    use crate::digest_history::{MYSQL_DIGEST_SOURCE, complete_digest_capture};
+    let whole = |source: &str| StateSourceCoverage::collected(source.into(), 5);
+    let cut = |source: &str| whole(source).with_part(Some(culprit_model::coverage::SourcePart::FirstRows));
+    for source in [operations::GLOBAL_STATUS, operations::INNODB_METRICS] {
+        assert!(operations::complete_counter_source(&[whole(source)], source));
+        assert!(!operations::complete_counter_source(&[cut(source)], source));
+    }
+    assert!(complete_digest_capture(&[whole(MYSQL_DIGEST_SOURCE)]));
+    assert!(!complete_digest_capture(&[cut(MYSQL_DIGEST_SOURCE)]));
+}

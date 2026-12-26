@@ -54,13 +54,10 @@ where
         let header = self.reader.describe().await?;
         self.reader.check_lifetime()?;
         let description = self.binding.description(&header)?;
-        D::declaration(&description).ok_or_else(invalid_source)?;
+        let declared = D::declaration(&description).ok_or_else(invalid_source)?;
+        let pages = SnapshotPages::new(D::budget(&self.request), &declared.sources)?;
         validate_description::<D>(&self.request, &description)?;
-        self.active = Some(ActiveSnapshot {
-            header,
-            description: description.clone(),
-            pages: SnapshotPages::new(D::budget(&self.request))?,
-        });
+        self.active = Some(ActiveSnapshot { header, description: description.clone(), pages });
         pending.accept();
         Ok(description)
     }
@@ -89,7 +86,7 @@ where
             self.reader.begin().await?;
             self.reader.check_lifetime()?;
         }
-        if pages.needs_batch() {
+        while pages.needs_batch() {
             let batch = self.reader.next_batch().await?;
             self.reader.check_lifetime()?;
             pages.admit(batch, |raw| {

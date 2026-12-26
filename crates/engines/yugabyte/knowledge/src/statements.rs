@@ -297,7 +297,15 @@ impl StatementLayout {
             (self.function.clone(), None, limit)
         };
         // This capture retains cumulative native counters from one node.
-        Ok(family::point_sql(&function, database_oid, user_oid, definitions, &fields, listed, limit))
+        Ok(family::point_sql(
+            &function,
+            database_oid,
+            user_oid,
+            definitions.then_some(self.total),
+            &fields,
+            listed,
+            limit,
+        ))
     }
 }
 

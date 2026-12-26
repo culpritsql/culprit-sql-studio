@@ -48,9 +48,7 @@ impl From<tokio_postgres::Error> for NativeReadFailure {
     }
 }
 
-pub use culprit_protocol::text_query::{
-    ArrayParameter, QueryRead, check_declaration_limit, query, query_bounded, query_one,
-};
+pub use culprit_protocol::text_query::{ArrayParameter, QueryRead, query, query_bounded, query_one};
 
 pub(crate) fn array_value(values: &ArrayParameter) -> &(dyn tokio_postgres::types::ToSql + Sync) {
     match values {

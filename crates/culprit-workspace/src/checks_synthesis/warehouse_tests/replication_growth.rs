@@ -235,6 +235,20 @@ fn replication_readings_retain_original_positions_and_refuse_duplicate_gauges() 
     assert!(ReplicationReadings::from_records(&source, [&rows[0], &rows[0]]).is_err());
 }
 
+/// The second of two captures left out rows. A channel or a slot that it doesn't have can still be there.
+#[test]
+fn a_replication_capture_that_was_cut_is_not_compared_with_the_one_before() {
+    use crate::capture_fixtures::galera::GaleraCase::Queued;
+    use culprit_model::coverage::SourcePart;
+    use culprit_protocol::replication_pressure::qualified_context;
+    let (mut source, _) = galera_sample(Queued, 2, 110);
+    assert!(qualified_context(&source).is_some());
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!("a snapshot") };
+    snapshot.sources[0] = snapshot.sources[0].clone().with_part(Some(SourcePart::FirstRows));
+    assert!(snapshot.is_valid());
+    assert!(!replication_scope_complete(&source) && qualified_context(&source).is_none());
+}
+
 #[test]
 fn sustained_pressure_requires_two_material_observations_of_the_same_queue() {
     use crate::capture_fixtures::galera::GaleraCase::Queued;

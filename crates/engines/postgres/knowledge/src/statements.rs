@@ -546,7 +546,15 @@ impl PointRead<'_> {
             }
         }
         let function = QuotedRelation::qualified(profile, &catalog.schema, "pg_stat_statements")?;
-        Ok(family::point_sql(&function, database_oid, None, definitions, &columns, listed, limit))
+        Ok(family::point_sql(
+            &function,
+            database_oid,
+            None,
+            definitions.then_some(layout.total),
+            &columns,
+            listed,
+            limit,
+        ))
     }
 }
 

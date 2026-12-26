@@ -1801,7 +1801,14 @@ async fn a_matching_catalog_total_does_not_establish_the_declared_source_populat
     let original = capture.verified_original().unwrap();
     let mut input = original.clone();
     assert!(complete_catalog(&input));
-    let mut source = input.source.clone();
+    // Settings, tables and SQL texts are only compared with, or taken from, a capture that has all of them.
+    let mut cut = input.source.clone();
+    let SourceObservation::Snapshot { snapshot, .. } = &mut cut.observation else { panic!("snapshot") };
+    snapshot.sources[0] = snapshot.sources[0].clone().with_part(Some(culprit_model::coverage::SourcePart::FirstRows));
+    assert!(snapshot.is_valid());
+    input.source = &cut;
+    assert!(!complete_catalog(&input));
+    let mut source = original.source.clone();
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!("snapshot") };
     let [owner] = snapshot.sources.as_mut_slice() else { panic!("one declared settings source") };
     assert_eq!(owner.records, 1);

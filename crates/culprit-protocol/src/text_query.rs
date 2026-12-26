@@ -105,13 +105,11 @@ pub trait MeteredQuery: QueryRead {
     fn queries(&self) -> u32;
 }
 
-/// A declaration's hard SQL cap can hide the lookahead row at the largest budget.
-pub fn check_declaration_limit(rows: usize, requested: usize) -> Result<()> {
+/// Whether a statement that asks for one row more than `requested` left out rows. At the largest budget a declaration's
+/// hard SQL cap hides that one row.
+pub fn left_out_rows(rows: usize, requested: usize) -> bool {
     let maximum = CollectionBudget::upper_limits().max_snapshot_rows as usize;
-    if requested >= maximum && rows >= maximum {
-        return Err(CollectionStop::RowLimit.error());
-    }
-    Ok(())
+    rows > requested || requested >= maximum && rows >= maximum
 }
 
 pub async fn query(reader: &mut (impl QueryRead + ?Sized), sql: &str) -> Result<Vec<Row>> {

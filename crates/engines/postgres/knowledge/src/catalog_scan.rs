@@ -96,7 +96,7 @@ pub fn table_query(version_num: u32, sizes: SizeRead, limit: Option<usize>) -> S
         )
     };
     match limit {
-        Some(limit) => format!("{sql} LIMIT {limit}"),
+        Some(limit) => format!("{sql} ORDER BY c.oid LIMIT {limit}"),
         None => sql,
     }
 }
@@ -215,7 +215,7 @@ pub fn index_query(version_num: u32, timescale: bool, deparse: bool, limit: Opti
         null_place = crate::family::catalog::NULL_PLACE,
     );
     match limit {
-        Some(limit) => format!("{sql} LIMIT {limit}"),
+        Some(limit) => format!("{sql} ORDER BY i.oid LIMIT {limit}"),
         None => sql,
     }
 }
@@ -604,7 +604,7 @@ pub fn sequence_query(limit: Option<usize>) -> String {
  ) own ON true
  WHERE s.schemaname NOT IN ('pg_catalog', 'information_schema')";
     match limit {
-        Some(limit) => format!("{sql} LIMIT {limit}"),
+        Some(limit) => format!("{sql} ORDER BY sc.oid LIMIT {limit}"),
         None => sql.into(),
     }
 }

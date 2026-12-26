@@ -5,15 +5,16 @@ use std::time::Duration;
 
 #[tokio::test]
 #[ignore = "requires nonce-owned MySQL/MariaDB replication channels; run through the smoke supervisor"]
-async fn actual_channel_stream_stops_at_the_callers_row_cap_without_certifying_complete_membership() {
+async fn a_channel_capture_at_the_callers_row_cap_keeps_the_first_channel_and_says_that_there_are_more() {
     let fixture = Fixture::open().await;
     let mut budget = budget();
     budget.max_snapshot_rows = 1;
     let captured = capture::collect(&fixture, Login::Monitor, budget).await;
-    assert_eq!(captured.manifest.status, CollectionStatus::Incomplete(CollectionStop::RowLimit));
-    assert!(captured.records.len() <= 1);
-    let source = captured.manifest.description.as_ref().unwrap();
-    assert!(source.observation.snapshot().is_none(), "a capped roster cannot install a completed header");
+    assert_eq!(captured.manifest.status, CollectionStatus::Complete);
+    assert_eq!(captured.records.len(), 1);
+    let snapshot = captured.manifest.description.as_ref().unwrap().observation.snapshot().unwrap();
+    assert!(snapshot.sources.iter().all(|source| !source.fully_observed()), "a capped roster isn't the whole roster");
+    assert_eq!(snapshot.sources[0].stopped, Some(CollectionStop::RowLimit));
     capture::show_work(
         captured.manifest.read_metrics.as_ref().unwrap(),
         fixture.native.flavor,

@@ -733,6 +733,8 @@ impl CostliestPart {
 pub enum SourcePart {
     Catalog(CatalogPart),
     Costliest(CostliestPart),
+    /// The first rows up to a row limit. The source has more, and the server didn't say how many.
+    FirstRows,
 }
 
 /// What a read left out of a log that is too long for it. It takes the newest entries first.
@@ -963,6 +965,10 @@ impl StateSourceCoverage {
         (self.part, self.costliest) = match part {
             Some(SourcePart::Catalog(part)) => (Some(part), None),
             Some(SourcePart::Costliest(part)) => (None, Some(part)),
+            Some(SourcePart::FirstRows) => {
+                self.stopped = Some(CollectionStop::RowLimit);
+                (None, None)
+            }
             None => (None, None),
         };
         self
@@ -997,6 +1003,24 @@ impl StateSourceCoverage {
         let known = [part, costliest, log, self.unread_counts_message(), refused, right, waits, unplaced];
         let messages = known.into_iter().flatten().collect::<Vec<_>>();
         (!messages.is_empty()).then(|| crate::i18n::Message::paragraph(messages))
+    }
+
+    /// What a source that ended at a row limit says about the rows that it lacks, unless it knows more about them.
+    fn first_rows_message(&self) -> Option<crate::i18n::Message> {
+        if self.part.is_some()
+            || self.costliest.is_some()
+            || self.unread_log.is_some()
+            || !self.unread_counts.is_empty()
+        {
+            return None;
+        }
+        let stop =
+            self.stopped.filter(|stop| self.state == SourceState::Partial && *stop == CollectionStop::RowLimit)?;
+        Some(if self.records == 0 {
+            stop.message()
+        } else {
+            crate::message!("collection.more_rows", rows = self.records as usize, source = self.source.as_str())
+        })
     }
 
     /// The refused answer says the most, then the right that somebody can grant. A recorded stop is more specific than the
@@ -1158,7 +1182,10 @@ pub fn read_outcome(coverage: &StateSourceCoverage, rows: usize, read_complete: 
     let mut outcome =
         coverage.state.recorded_outcome(coverage.source_id()?, read_complete && rows == coverage.records as usize);
     if outcome.reason.is_none() {
-        outcome.reason = coverage.missing_rows_message().map(crate::LocalizedText::new);
+        let known = [coverage.first_rows_message(), coverage.missing_rows_message()];
+        let messages = known.into_iter().flatten().collect::<Vec<_>>();
+        outcome.reason =
+            (!messages.is_empty()).then(|| crate::LocalizedText::new(crate::i18n::Message::paragraph(messages)));
     }
     Ok(outcome)
 }
@@ -1215,6 +1242,28 @@ mod tests {
         assert!(source.clone().with_unread_counts(vec![count(1, false), count(4, true)]).is_valid());
         let saved = serde_json::to_value(&source).unwrap();
         assert!(saved.get("unread_counts").is_none());
+    }
+
+    #[test]
+    fn a_source_with_only_its_first_rows_says_so_and_proves_no_absence() {
+        for (rows, words) in [
+            (500, "Only the first 500 rows of tables were read. There are more."),
+            (0, "The telemetry source stopped before the read completed."),
+        ] {
+            let first =
+                StateSourceCoverage::observed("tables".into(), rows, true).with_part(Some(SourcePart::FirstRows));
+            assert!(first.is_valid() && !first.fully_observed());
+            assert_eq!((first.state, first.stopped), (SourceState::Partial, Some(CollectionStop::RowLimit)));
+            let outcome = read_outcome(&first, rows as usize, true).unwrap();
+            assert_eq!(outcome.state, SourceState::Partial);
+            assert_eq!(outcome.reason_text().unwrap(), words);
+            // A right that the login lacks is another reason, and doesn't take the place of this one.
+            let failure = SourceFailure::missing(&["SEE STATE"]);
+            let hidden = SourceRefusal::MissingRight { rights: vec!["SEE STATE".into()] }.message().render();
+            let outcome = read_outcome(&first.with_failure(Some(failure)), rows as usize, true).unwrap();
+            let said = outcome.reason_text().unwrap();
+            assert!(said.contains(words) && said.contains(&*hidden), "{said}");
+        }
     }
 
     #[test]

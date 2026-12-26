@@ -7,7 +7,7 @@ use culprit_model::Counter;
 use culprit_model::{
     Capability, MeasurementScope,
     catalog::{NativeCatalogCounters, NativeCatalogDefinition},
-    coverage::StateSourceCoverage,
+    coverage::{SourcePart, StateSourceCoverage},
     derived_diagnosis::{
         DerivedCatalogTime, DerivedContextIssue, DerivedGuidance, DerivedInputRole, DerivedOutputCoverage,
     },
@@ -458,9 +458,17 @@ async fn null_denied_partial_ambiguous_or_changed_scope_settings_do_not_mean_no_
     let primary = query.verified_original().unwrap();
     let before = settings(&primary, "2020-01-01T10:00:00Z", 50, Some("0"), false).await;
     let before = before.verified_original().unwrap();
-    for case in
-        ["null", "denied", "partial", "ambiguous", "scope", "unknown-nature", "clock-regression", "not-applicable"]
-    {
+    for case in [
+        "null",
+        "denied",
+        "partial",
+        "cut",
+        "ambiguous",
+        "scope",
+        "unknown-nature",
+        "clock-regression",
+        "not-applicable",
+    ] {
         let value = (case != "null").then_some("8");
         let (mut source, mut rows) = settings_rows(&primary, "2020-01-01T11:00:00Z", value, false);
         match case {
@@ -497,6 +505,14 @@ async fn null_denied_partial_ambiguous_or_changed_scope_settings_do_not_mean_no_
                 };
                 header.sources[0] =
                     StateSourceCoverage::observed(culprit_core::source_id::SCOPED_SETTINGS.into(), 1, false);
+            }
+            "cut" => {
+                let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =
+                    &mut source.observation
+                else {
+                    panic!()
+                };
+                header.sources[0] = header.sources[0].clone().with_part(Some(SourcePart::FirstRows));
             }
             "ambiguous" => {
                 let TelemetryRecord::Setting(setting) = &rows[0] else { panic!() };

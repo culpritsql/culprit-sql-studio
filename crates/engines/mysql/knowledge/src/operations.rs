@@ -229,15 +229,18 @@ pub fn connection_outcome_profile(source: &str, counters: &NativeCounterSet) -> 
     })
 }
 
+/// The counters of waits, files and tables start with the most expensive ones, so a limit leaves out the cheapest.
 pub const WAITS_QUERY: &str =
     "SELECT w.EVENT_NAME AS event, w.COUNT_STAR AS tasks, w.SUM_TIMER_WAIT AS wait_ps, i.TIMED AS timed
     FROM performance_schema.events_waits_summary_global_by_event_name w
     LEFT JOIN performance_schema.setup_instruments i ON i.NAME=w.EVENT_NAME
-    WHERE w.COUNT_STAR>0 AND w.EVENT_NAME NOT IN ('idle','wait/io/table/sql/handler')";
+    WHERE w.COUNT_STAR>0 AND w.EVENT_NAME NOT IN ('idle','wait/io/table/sql/handler')
+    ORDER BY w.SUM_TIMER_WAIT DESC, w.COUNT_STAR DESC, w.EVENT_NAME";
 pub const FILES_QUERY: &str = "SELECT FILE_NAME AS file_name, EVENT_NAME AS event_name,
     COUNT_READ AS read_count, SUM_TIMER_READ AS read_ps, SUM_NUMBER_OF_BYTES_READ AS read_bytes,
     COUNT_WRITE AS write_count, SUM_TIMER_WRITE AS write_ps, SUM_NUMBER_OF_BYTES_WRITE AS write_bytes
-    FROM performance_schema.file_summary_by_instance WHERE COUNT_READ+COUNT_WRITE>0";
+    FROM performance_schema.file_summary_by_instance WHERE COUNT_READ+COUNT_WRITE>0
+    ORDER BY SUM_TIMER_WAIT DESC, COUNT_STAR DESC, FILE_NAME";
 pub fn innodb_query(flavor: Flavor, version: &str, limit: usize) -> String {
     let enabled = match flavor {
         Flavor::Mysql => "STATUS='enabled'",
@@ -307,14 +310,15 @@ pub fn global_status_query() -> String {
 
 pub const TABLE_IO_QUERY: &str = "/* culprit */ SELECT OBJECT_NAME AS name, COUNT_FETCH AS fetches,
     COUNT_INSERT AS inserts, COUNT_UPDATE AS updates, COUNT_DELETE AS deletes
-    FROM performance_schema.table_io_waits_summary_by_table WHERE OBJECT_SCHEMA=? LIMIT ?";
+    FROM performance_schema.table_io_waits_summary_by_table WHERE OBJECT_SCHEMA=?
+    ORDER BY SUM_TIMER_WAIT DESC, COUNT_STAR DESC, OBJECT_NAME LIMIT ?";
 pub fn transactions_query(limit: usize) -> String {
     format!(
         "/* culprit */ SELECT trx_id AS id, CAST(trx_mysql_thread_id AS CHAR) AS session_id,
             trx_state AS state, trx_isolation_level AS isolation_level,
             DATE_FORMAT(trx_started,'%Y-%m-%dT%H:%i:%s') AS started_without_offset, {age} DIV 1000 AS age_ms,
             trx_rows_locked AS rows_locked, trx_rows_modified AS rows_modified
-         FROM information_schema.INNODB_TRX LIMIT {limit}",
+         FROM information_schema.INNODB_TRX ORDER BY trx_started, trx_id LIMIT {limit}",
         age = crate::server_clock::age("MICROSECOND", "trx_started")
     )
 }

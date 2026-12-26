@@ -341,7 +341,7 @@ impl OriginalRelation {
                         JOIN pg_catalog.pg_namespace pn ON pn.oid=p.relnamespace WHERE inh.inhrelid=c.oid LIMIT 1) AS partition_of,
                 c.relpersistence::text AS persistence,c.relowner::text AS owner_oid,
                 c.reltuples::text AS row_estimate FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-                WHERE c.relkind IN ('r','p','m') AND {USER_SCHEMA} LIMIT {limit}"),
+                WHERE c.relkind IN ('r','p','m') AND {USER_SCHEMA} ORDER BY c.oid LIMIT {limit}"),
             Self::Index=>format!("SELECT i.oid::text AS native_id,
                 n.nspname AS schema_name,i.relname AS name,t.relname AS table_name,x.indrelid::text AS relation_oid,
                 am.amname AS access_method,x.indisprimary AS \"primary\",x.indisunique AS \"unique\",
@@ -364,7 +364,7 @@ impl OriginalRelation {
                 md5(x.indexprs::text) AS expression_md5,md5(x.indpred::text) AS predicate_md5
                 FROM pg_catalog.pg_index x JOIN pg_catalog.pg_class i ON i.oid=x.indexrelid
                 JOIN pg_catalog.pg_class t ON t.oid=x.indrelid JOIN pg_catalog.pg_namespace n ON n.oid=t.relnamespace
-                JOIN pg_catalog.pg_am am ON am.oid=i.relam WHERE {USER_SCHEMA} LIMIT {limit}"),
+                JOIN pg_catalog.pg_am am ON am.oid=i.relam WHERE {USER_SCHEMA} ORDER BY i.oid LIMIT {limit}"),
         }
     }
 
