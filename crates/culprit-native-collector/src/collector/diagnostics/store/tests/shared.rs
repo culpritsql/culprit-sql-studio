@@ -319,6 +319,12 @@ fn one_investigation_pin_owner_protects_both_authenticated_parents_and_rejects_s
     fixture.files.pin_investigation_parent(&fixture.intent).unwrap();
     fixture.files.pin_investigation_parent(&fixture.intent).unwrap();
     let key = fixture.intent.key().unwrap();
+    // The name of a question leaves digests out, so with an exchanged receipt it has the name of the pinned one.
+    let mut exchanged = fixture.intent.clone();
+    exchanged.shared_owner.as_mut().unwrap().manifest_sha256 = digest(b"another manifest").into();
+    assert!(exchanged.is_valid());
+    assert_eq!(exchanged.key().unwrap(), key);
+    assert!(fixture.files.pin_investigation_parent(&exchanged).is_err());
     assert_eq!(fixture.files.investigation_parent_keys().unwrap().as_slice(), std::slice::from_ref(&key));
     let count: u32 = fixture
         .files
