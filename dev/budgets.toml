@@ -93,7 +93,7 @@ one-engine-settings = 174
 [limits.engine-packages]
 "crates/culprit-core" = 2
 "crates/culprit-native-collector" = 1
-"crates/culprit-workspace" = 10
+"crates/culprit-workspace" = 9
 
 # Texts in shared packages and in the app that name an engine or a part that only one engine has, such as Query Store
 # (`named`), and texts that choose their words by the engine (`chosen`): a seventh engine would get the words of `other`
