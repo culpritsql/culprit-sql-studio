@@ -52,8 +52,11 @@ use culprit_check_kit::{
 use culprit_model::{
     BaselineReference, DatabaseIdentity, Result, ServerInfo,
     catalog::{ForeignKey, IndexStat},
+    catalog_key,
     engine_access::EngineAccess,
+    i18n::CatalogKey,
     reports::advice::IndexCandidate,
+    workload::Workload,
 };
 use culprit_mssql_portable::plan::MssqlPlanFacts;
 use culprit_protocol::source_observation::CollectionSource;
@@ -100,7 +103,10 @@ impl<Row: OwnRow<Source: StatementSource> + 'static> OwnChecks for FactIn<Row> {
             declaration: &plan_regression::DECLARATION,
             place: CheckPlace::Before(SharedCheck::Regression),
             observed: None,
-            bind: |evidence| Ok(Box::new(PlanRegression::bind(evidence.scan().base()))),
+            bind: |evidence| {
+                let correcting = corrects_plans(&evidence.facts());
+                Ok(Box::new(PlanRegression::bind(evidence.scan().base(), correcting)))
+            },
         },
         OwnCheck {
             declaration: &heap_table::DECLARATION,
@@ -259,6 +265,14 @@ impl<Row: OwnRow<Source: StatementSource> + 'static> OwnChecks for FactIn<Row> {
         }
     }
 
+    fn pinning_note(facts: &OwnFacts<'_, Self>) -> Option<CatalogKey<'static>> {
+        corrects_plans(facts).then_some(catalog_key!("check.tuning_advice.hand_forcing_note"))
+    }
+
+    fn advice_covers<P, C, V, W>(facts: &OwnFacts<'_, Self>, workload: &Workload<P, C, V, W>) -> bool {
+        facts.recorded.and_then(|recorded| recorded.tuning.as_ref()).is_some_and(|tuning| tuning.covers(workload))
+    }
+
     fn settings_check<'s>(_: &dyn OwnEvidence<'s, Self>) -> Result<Option<Box<dyn Check + 's>>> {
         Ok(Some(Box::new(crate::config_check::MssqlConfigDiagnosis)))
     }
@@ -294,6 +308,12 @@ impl<Row: OwnRow<Source: StatementSource> + 'static> OwnDashboard for FactIn<Row
     fn tiles(_: &DashboardFacts<'_, Self>) -> OwnTiles {
         OwnTiles::default()
     }
+}
+
+/// Whether SQL Server itself goes back to the last good plan of a query. Without a clear answer it doesn't.
+fn corrects_plans<Row: OwnRow<Source: StatementSource> + 'static>(facts: &OwnFacts<'_, FactIn<Row>>) -> bool {
+    let tuning = facts.recorded.and_then(|recorded| recorded.tuning.as_ref());
+    tuning.and_then(|tuning| tuning.automatic_plan_correction()) == Some(true)
 }
 
 /// Both optimizer checks and the advisor read the same requests, plans and catalog.

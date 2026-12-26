@@ -1,12 +1,17 @@
-use super::{WorkloadKind, plan_workload};
 use crate::SnapshotDraft as Snapshot;
+use crate::engines::place::engine_of;
 use culprit_model::{
+    WorkloadKind,
     i18n::Message,
     identity::NativeIdentity,
     workload::{RuntimePopulation, RuntimePopulationCatalog},
 };
 use culprit_mssql::workload_advice::{ForcedPlan, QueryHint, TuningAdvice, TuningRecommendation};
 use culprit_mssql_portable::reports::tuning::QueryStoreScope;
+
+fn covers_workload(snapshot: &Snapshot) -> bool {
+    engine_of(&snapshot.server.engine).unwrap().advice_covers_workload(snapshot)
+}
 
 fn snapshot() -> Snapshot {
     let mut snapshot: Snapshot =
@@ -78,34 +83,34 @@ fn force_snapshot() -> Snapshot {
 #[test]
 fn only_positive_matching_native_population_authorizes_plan_runtime_joins() {
     let base = snapshot();
-    assert!(plan_workload(&base).is_some());
+    assert!(covers_workload(&base));
     for scope in [QueryStoreScope::Unknown, QueryStoreScope::ReplicaGroup { id: "7".into() }] {
         let mut snapshot = base.clone();
         snapshot.mssql_mut().unwrap().tuning.as_mut().unwrap().plan_scope = scope;
-        assert!(plan_workload(&snapshot).is_none());
+        assert!(!covers_workload(&snapshot));
     }
     let mut absent = base.clone();
     absent.workload.as_mut().unwrap().population_catalog = None;
-    assert!(plan_workload(&absent).is_none(), "primary mode and None population are not unpartitioned proof");
+    assert!(!covers_workload(&absent), "primary mode and None population are not unpartitioned proof");
     let mut foreign = base.clone();
     foreign.workload.as_mut().unwrap().population_catalog.as_mut().unwrap().source = "other-native-source".into();
-    assert!(plan_workload(&foreign).is_none(), "display source names cannot qualify another native catalog");
+    assert!(!covers_workload(&foreign), "display source names cannot qualify another native catalog");
     foreign.workload.as_mut().unwrap().population_catalog = base.workload.as_ref().unwrap().population_catalog.clone();
     foreign.workload.as_mut().unwrap().kind = Some(WorkloadKind::PlanCache);
-    assert!(plan_workload(&foreign).is_none(), "a retained Query Store catalog is not cache-population proof");
+    assert!(!covers_workload(&foreign), "a retained Query Store catalog is not cache-population proof");
     let mut selected = base;
     select(&mut selected, "7");
-    assert!(plan_workload(&selected).is_none(), "Local forcing never describes a selected replica group");
+    assert!(!covers_workload(&selected), "Local forcing never describes a selected replica group");
     selected.mssql_mut().unwrap().tuning.as_mut().unwrap().plan_scope =
         QueryStoreScope::ReplicaGroup { id: "7".into() };
-    assert!(plan_workload(&selected).is_some());
+    assert!(covers_workload(&selected));
     selected.mssql_mut().unwrap().tuning.as_mut().unwrap().plan_scope =
         QueryStoreScope::ReplicaGroup { id: "8".into() };
-    assert!(plan_workload(&selected).is_none());
+    assert!(!covers_workload(&selected));
     selected.mssql_mut().unwrap().tuning.as_mut().unwrap().plan_scope =
         QueryStoreScope::ReplicaGroup { id: "7".into() };
     selected.workload.as_mut().unwrap().population = Some(NativeIdentity::new("7").qualified("other", "context"));
-    assert!(plan_workload(&selected).is_none(), "matching text cannot remove native identity qualifiers");
+    assert!(!covers_workload(&selected), "matching text cannot remove native identity qualifiers");
 }
 
 #[test]
@@ -188,7 +193,7 @@ fn readable_secondary_keeps_same_group_measurements_but_never_supplies_local_man
             .find(|setting| setting.name == "query_store_options.actual_state_desc")
             .unwrap()
             .value = mode.into();
-        assert!(plan_workload(&snapshot).is_some());
+        assert!(covers_workload(&snapshot));
         for finding in findings(&snapshot) {
             assert!(finding.fix.as_ref().unwrap().sql.is_none());
             assert!(!finding.verify.iter().any(|line| line.contains("EXEC ")));
@@ -364,7 +369,7 @@ fn observed_window_group_keeps_positive_runtime_but_cannot_supply_plan_managemen
             from: culprit_model::UtcInstant::parse(&workload.window_start.clone().unwrap()).unwrap(),
             until: culprit_model::UtcInstant::parse(&workload.window_end.clone().unwrap()).unwrap(),
         };
-    assert!(plan_workload(&snapshot).is_some(), "same-group positive runtime is retained");
+    assert!(covers_workload(&snapshot), "same-group positive runtime is retained");
     let scan = findings(&snapshot).into_iter().find(|finding| finding.id == "tuning-advice:forced-scan:9").unwrap();
     assert!(scan.impact.db_time_share.is_some());
     assert!(scan.fix.as_ref().unwrap().sql.is_none());

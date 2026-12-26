@@ -18,8 +18,8 @@ use culprit_check_kit::{
 };
 use culprit_clickhouse_portable::plan::ClickHousePlanFacts;
 use culprit_model::{
-    BaselineReference, DatabaseIdentity, Result, ServerInfo, finding::DashboardSignalSlot,
-    reports::advice::IndexCandidate,
+    BaselineReference, DatabaseIdentity, Result, ServerInfo, finding::DashboardSignalSlot, i18n::CatalogKey,
+    reports::advice::IndexCandidate, workload::Workload,
 };
 use std::convert::Infallible;
 
@@ -63,6 +63,14 @@ impl OwnChecks for ClickhouseFact {
     /// The scan itself reads all of them.
     fn is_about(&self, _: &ServerInfo, _: Option<&DatabaseIdentity>) -> bool {
         true
+    }
+
+    fn pinning_note(_: &OwnFacts<'_, Self>) -> Option<CatalogKey<'static>> {
+        None
+    }
+
+    fn advice_covers<P, C, V, W>(_: &OwnFacts<'_, Self>, _: &Workload<P, C, V, W>) -> bool {
+        false
     }
 
     fn settings_check<'s>(_: &dyn OwnEvidence<'s, Self>) -> Result<Option<Box<dyn Check + 's>>> {

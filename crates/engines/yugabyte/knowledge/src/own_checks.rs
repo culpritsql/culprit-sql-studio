@@ -19,7 +19,10 @@ use culprit_check_kit::{
     own_dashboard::{DashboardFacts, OwnDashboard, OwnTiles},
     own_history::{Comparison, OwnHistory},
 };
-use culprit_model::{BaselineReference, DatabaseIdentity, Result, ServerInfo, reports::advice::IndexCandidate};
+use culprit_model::{
+    BaselineReference, DatabaseIdentity, Result, ServerInfo, i18n::CatalogKey, reports::advice::IndexCandidate,
+    workload::Workload,
+};
 use culprit_yugabyte_portable::plan::YugabytePlanFacts;
 use std::convert::Infallible;
 
@@ -62,6 +65,14 @@ impl<Read: 'static> OwnChecks for YugabyteFact<Read> {
     }
 
     /// No check judges YugabyteDB's settings yet.
+    fn pinning_note(_: &OwnFacts<'_, Self>) -> Option<CatalogKey<'static>> {
+        None
+    }
+
+    fn advice_covers<P, C, V, W>(_: &OwnFacts<'_, Self>, _: &Workload<P, C, V, W>) -> bool {
+        false
+    }
+
     fn settings_check<'s>(_: &dyn OwnEvidence<'s, Self>) -> Result<Option<Box<dyn Check + 's>>> {
         Ok(None)
     }

@@ -351,7 +351,7 @@ fn replaced_plan(slower: f64, total_ms: f64) -> Vec<Finding> {
         })
         .workload(|workload| workload.total_time_ms = total_ms)
         .admit();
-    findings_prepared(&fixture, |fixture| run(fixture, &PlanRegression::bind(fixture.base())))
+    findings_prepared(&fixture, |fixture| run(fixture, &PlanRegression::bind(fixture.base(), false)))
 }
 
 /// For most of the day, the same statement ran with a faster plan. The scan is about an hour in which it ran this often
@@ -374,7 +374,7 @@ fn replaced_before(runs: f64, share: f64) -> Vec<Finding> {
         .workload(|workload| workload.total_time_ms = runs.max(100.0) * 10_000.0 / share)
         .admit()
         .with_plans_of_day("orders", vec![numbered(fast, "8"), numbered(slow(runs + 100.0), "47")]);
-    findings_prepared(&fixture, |fixture| run(fixture, &PlanRegression::bind(fixture.base())))
+    findings_prepared(&fixture, |fixture| run(fixture, &PlanRegression::bind(fixture.base(), false)))
 }
 
 fn setting_off(queries: bool) -> Vec<Finding> {

@@ -6,6 +6,7 @@ mod index_waits;
 mod memory_grant;
 mod memory_queue;
 mod storage_capacity;
+mod tuning_scope;
 
 use super::bound;
 use crate::{
@@ -136,16 +137,18 @@ fn a_scan_says_whether_the_server_itself_corrects_plans() {
         let source = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
         let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
         let contributions = inputs.contributions(Default::default()).unwrap();
-        inputs.scan(&contributions).unwrap().automatic_plan_correction()
+        inputs.scan(&contributions).unwrap().pinning_note()
     };
-    let on = AutomaticTuningOption {
+    let option = |actual: &str| AutomaticTuningOption {
         name: "FORCE_LAST_GOOD_PLAN".into(),
         desired: "ON".into(),
-        actual: "ON".into(),
+        actual: actual.into(),
         reason: None,
     };
-    assert_eq!(observed(None), None);
-    assert_eq!(observed(Some(TuningAdvice { automatic_tuning: vec![on], ..Default::default() })), Some(true));
+    let tuned = |actual| Some(TuningAdvice { automatic_tuning: vec![option(actual)], ..Default::default() });
+    let note = Some(culprit_model::catalog_key!("check.tuning_advice.hand_forcing_note"));
+    assert_eq!((observed(None), observed(tuned("OFF"))), (None, None));
+    assert_eq!(observed(tuned("ON")), note);
 }
 
 #[test]

@@ -20,7 +20,11 @@ pub use culprit_model::format::{short_when, when_phrase};
 use culprit_model::workload::{
     PER_DAY_MIN_HOURS, PlanVariant, QueryStat, QueryTrend, Timeline, TimelineSource, VariantIdentity, Workload,
 };
-use culprit_model::{Fix, MetricKey, Result, Severity, Unit, WorkloadKind, format, key, t};
+use culprit_model::{
+    Fix, MetricKey, Result, Severity, Unit, WorkloadKind, format,
+    i18n::{CatalogKey, Message},
+    key, t,
+};
 
 /// A bucket counts as slow at 1.5× the old average; most buckets after the change must be slow, few before it.
 const SLOW_BUCKET: f64 = 1.5;
@@ -134,7 +138,8 @@ pub struct Regression<
     pub plan: Option<PlanChange<'s, V>>,
     pub db_time_share: f64,
     pub workload_kind: Option<WorkloadKind>,
-    pub automatic_plan_correction: Option<bool>,
+    /// What the engine adds to the advice to keep the faster plan.
+    pub pinning_note: Option<CatalogKey<'static>>,
     pub score: f64,
     pub severity: Severity,
     pub confidence: Confidence,
@@ -212,7 +217,7 @@ fn regression_of<'s, P, C, V: PlanVariantTiming, W>(
         plan,
         db_time_share: workload.statement_share(q).min(1.0),
         workload_kind: workload.kind(),
-        automatic_plan_correction: None,
+        pinning_note: None,
         score: score_for_share(share_after),
         severity,
         confidence,
@@ -271,7 +276,7 @@ impl Diagnosis for RegressionDiagnosis {
         Ok(regression_cases(workload, scan.server().started_at.as_deref(), queries)
             .into_iter()
             .map(|mut case| {
-                case.automatic_plan_correction = scan.automatic_plan_correction();
+                case.pinning_note = scan.pinning_note();
                 decision(case)
             })
             .collect())
@@ -282,7 +287,7 @@ impl Diagnosis for RegressionDiagnosis {
     }
 
     fn word(&self, wording: &Wording<'_>, case: &Regression<'_>) -> Words {
-        words(case, wording, time_basis(case.workload_kind), case.automatic_plan_correction)
+        words(case, wording, time_basis(case.workload_kind))
     }
 }
 
@@ -343,12 +348,7 @@ fn decision<'s>(case: Regression<'s>) -> Decision<Regression<'s>> {
     }
 }
 
-fn words(
-    regression: &Regression<'_>,
-    wording: &Wording<'_>,
-    time: String,
-    automatic_correction: Option<bool>,
-) -> Words {
+fn words(regression: &Regression<'_>, wording: &Wording<'_>, time: String) -> Words {
     let server = wording.server();
     let profile = wording.profile();
     let Regression { query: q, shift: s, since, .. } = regression;
@@ -404,9 +404,7 @@ fn words(
     words.fix = Some(match (&regression.plan, force_sql) {
         (Some(change), Some(sql)) => {
             let mut fix = vec![t!("check.regression.fix.force", plan = &change.old.id)];
-            if automatic_correction == Some(true) {
-                fix.push(t!("check.tuning_advice.hand_forcing_note"));
-            }
+            fix.extend(regression.pinning_note.map(|note| Message::catalog(note, &[]).render()));
             Fix { summary: fix.join(" "), sql: Some(culprit_model::SuggestedSql::advice(sql)), cost: None }
         }
         (Some(_), None) => Fix { summary: t!("check.regression.fix.compare_plans"), sql: None, cost: None },
@@ -422,10 +420,10 @@ fn words(
 /// The step in a regression's runs, as its own finding says it ("Until Oct 11, 10:44 UTC it averaged …"). A finding that
 /// takes it in was read from elsewhere, so there the sentence begins with the `source` of the timeline.
 fn step_sentence_message<P, C, V, W>(
-    time: culprit_model::i18n::Message,
+    time: Message,
     regression: &Regression<'_, P, C, V, W>,
-    source: Option<culprit_model::i18n::Message>,
-) -> culprit_model::i18n::Message {
+    source: Option<Message>,
+) -> Message {
     use culprit_model::i18n::MessageValue;
     let Regression { shift: s, since, after_hours, .. } = regression;
     let until = short_when(since);
@@ -485,8 +483,8 @@ pub fn regression_timeline_message_with<'s, P, C, V: PlanVariantTiming, W>(
     started_at: Option<&str>,
     query: &str,
     queries: impl Iterator<Item = &'s QueryStat<P, C, V, W>>,
-    time_noun: culprit_model::i18n::Message,
-) -> Option<culprit_model::i18n::Message> {
+    time_noun: Message,
+) -> Option<Message> {
     let selected = workload.query(query)?;
     let regression =
         regression_cases(workload, started_at, queries).into_iter().find(|r| std::ptr::eq(r.query, selected))?;
@@ -532,7 +530,7 @@ fn times(factor: f64) -> String {
     t!("common.factor", n = format::digits(n))
 }
 
-fn hours_phrase_message(hours: f64) -> culprit_model::i18n::Message {
+fn hours_phrase_message(hours: f64) -> Message {
     if hours >= 1.5 {
         culprit_model::message!("check.regression.span.hours", n = hours.round())
     } else {

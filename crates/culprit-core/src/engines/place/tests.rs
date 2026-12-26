@@ -70,3 +70,20 @@ fn a_fact_about_another_database_never_reaches_a_check() {
     snapshot.server.database = "warehouse".into();
     assert_eq!(shop.facts(&snapshot).observed.len(), 0);
 }
+
+#[test]
+fn an_engine_s_own_advice_is_asked_only_with_the_facts_about_the_scanned_database() {
+    use super::EnginePlace;
+    let shop = shop::place();
+    let mut snapshot = snapshot_with(YUGABYTE);
+    let age = FreezeAge { subject: "orders".into(), age: 1.0, freeze_max_age: None };
+    set_multixacts(&mut snapshot, vec![age]);
+    for (database, is_the_shop) in [("shop", true), ("office", false)] {
+        snapshot.server.database = database.into();
+        assert_eq!(shop.pinning_note(&snapshot).is_some(), is_the_shop, "{database}");
+        assert_eq!(shop.advice_covers_workload(&snapshot), is_the_shop, "{database}");
+    }
+    snapshot.server.database = "shop".into();
+    snapshot.workload = None;
+    assert!(!shop.advice_covers_workload(&snapshot), "nothing was measured that it could be about");
+}

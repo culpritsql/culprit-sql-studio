@@ -20,7 +20,10 @@ use culprit_check_kit::{
     own_dashboard::{DashboardFacts, OwnDashboard, OwnTiles},
     own_history::{Comparison, OwnHistory},
 };
-use culprit_model::{BaselineReference, DatabaseIdentity, Result, ServerInfo, reports::advice::IndexCandidate};
+use culprit_model::{
+    BaselineReference, DatabaseIdentity, Result, ServerInfo, i18n::CatalogKey, reports::advice::IndexCandidate,
+    workload::Workload,
+};
 use std::convert::Infallible;
 
 pub type MysqlPrepared<'s> = NothingShared<'s>;
@@ -70,6 +73,14 @@ impl<Row: 'static, Read: 'static, Focus: 'static> OwnChecks for MysqlFact<Row, R
     /// can be about another server.
     fn is_about(&self, _: &ServerInfo, _: Option<&DatabaseIdentity>) -> bool {
         matches!(self, Self::ClusterHealth(_))
+    }
+
+    fn pinning_note(_: &OwnFacts<'_, Self>) -> Option<CatalogKey<'static>> {
+        None
+    }
+
+    fn advice_covers<P, C, V, W>(_: &OwnFacts<'_, Self>, _: &Workload<P, C, V, W>) -> bool {
+        false
     }
 
     fn settings_check<'s>(_: &dyn OwnEvidence<'s, Self>) -> Result<Option<Box<dyn Check + 's>>> {

@@ -5,6 +5,7 @@ use crate::{
     outlook::{EarlierLevels, SoonFull},
 };
 use culprit_model::finding::DashboardSignalSlot;
+use culprit_model::i18n::CatalogKey;
 use culprit_model::outlook::LimitReading;
 use culprit_model::plan::deadlock::RepeatedDeadlock;
 use culprit_model::wait_resources::RepeatedWait;
@@ -23,65 +24,6 @@ pub type PlansOfDay = BTreeMap<String, Vec<PlanVariant>>;
 
 /// For so many days after its last run, a replaced plan is in [`PlansOfDay`].
 pub const DAYS_WITH_A_REPLACED_PLAN: u16 = 10;
-
-/// Positive configuration cases selected by the owner from a qualified settings read.
-#[derive(Clone, Debug, PartialEq, EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub enum ConfigCase {
-    WorkloadCaptureOff,
-    WorkloadCaptureReadOnly { reason: u64, remedy: CaptureModeRemedy, maximum_mib: Option<f64> },
-    WorkloadCaptureNearlyFull { used_mib: f64, maximum_mib: f64 },
-    WorkloadCaptureAll { statements: Option<f64>, busy: bool },
-    WorkloadWaitCaptureOff,
-}
-
-impl ConfigCase {
-    /// Both operation-mode cases occupy the same finding slot.
-    fn order(&self) -> u8 {
-        match self {
-            Self::WorkloadCaptureOff | Self::WorkloadCaptureReadOnly { .. } => 0,
-            Self::WorkloadCaptureNearlyFull { .. } => 1,
-            Self::WorkloadCaptureAll { .. } => 2,
-            Self::WorkloadWaitCaptureOff => 3,
-        }
-    }
-
-    fn cases_are_ordered_and_consistent(cases: &[Self]) -> bool {
-        cases.iter().zip(cases.iter().skip(1)).all(|(before, after)| {
-            before.order() < after.order()
-                && !matches!(before, Self::WorkloadCaptureOff)
-                && !matches!(
-                    (before, after),
-                    (Self::WorkloadCaptureReadOnly { .. }, Self::WorkloadCaptureNearlyFull { .. })
-                )
-        })
-    }
-
-    fn is_valid(&self) -> bool {
-        let measured = |value: f64| value.is_finite() && value >= 0.0;
-        match *self {
-            Self::WorkloadCaptureOff | Self::WorkloadWaitCaptureOff => true,
-            Self::WorkloadCaptureReadOnly { maximum_mib, .. } => maximum_mib.is_none_or(measured),
-            Self::WorkloadCaptureNearlyFull { used_mib, maximum_mib } => {
-                measured(used_mib) && measured(maximum_mib) && maximum_mib > 0.0
-            }
-            Self::WorkloadCaptureAll { statements, busy } => {
-                statements.is_none_or(measured) && (!busy || statements.is_some_and(|count| count > 0.0))
-            }
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub enum CaptureModeRemedy {
-    Room,
-    AutomaticCapture,
-    Disk,
-    Wait,
-    /// Somebody set it, perhaps on purpose.
-    Resume,
-}
 
 #[derive(Clone, Debug, PartialEq, EngineOwners)]
 #[engine_owners(api = culprit_model)]
@@ -104,29 +46,12 @@ impl<T> Contributed<T> {
     }
 }
 
-impl<T: PartialEq> Contributed<T> {
-    /// Keep a supplied case when the independently projected evidence agrees.
-    /// The caller checks both origins against the same acquisition.
-    pub fn reconcile(supplied: &mut Option<Self>, projected: Option<Self>) -> Result<()> {
-        match (supplied.as_ref(), projected) {
-            (Some(current), Some(projected)) if current.value != projected.value => {
-                Err(EngineRefusal::InvalidSource.into())
-            }
-            (None, projected) => {
-                *supplied = projected;
-                Ok(())
-            }
-            _ => Ok(()),
-        }
-    }
-}
-
 /// The composition root supplies only contributions actually established for this acquisition.
 #[derive(Clone, Debug, Default, PartialEq, EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct Contributions {
-    pub config_cases: Option<Contributed<Vec<ConfigCase>>>,
-    pub automatic_plan_correction: Option<Contributed<bool>>,
+    /// What the engine of the scan has to add to the advice to keep a query on one plan. Only its host fills this in.
+    pub pinning_note: Option<CatalogKey<'static>>,
     pub dashboard: Option<Contributed<Vec<DashboardSignal>>>,
     pub jobs: Option<JobsSection<JobEntryRow>>,
     pub sections: Vec<GenericSection>,
@@ -149,9 +74,7 @@ pub struct Contributions {
 
 impl Contributions {
     fn measurements_are_valid(&self) -> bool {
-        self.config_cases.as_ref().is_none_or(|slot| {
-            slot.value.iter().all(ConfigCase::is_valid) && ConfigCase::cases_are_ordered_and_consistent(&slot.value)
-        }) && self.dashboard.as_ref().is_none_or(|slot| {
+        self.dashboard.as_ref().is_none_or(|slot| {
             slot.value.iter().flat_map(|signal| &signal.metrics).all(|metric| metric.value.is_finite())
         }) && self.sampled_hours.iter().flatten().all(SampledHour::is_valid)
     }
@@ -278,18 +201,11 @@ impl<'s> Scan<'s> {
 
     /// Bind source identities and clocks before a composition resolves the scan's owner.
     pub fn check_origins(base: &SnapshotBase, slots: &Contributions) -> Result<()> {
-        let config = slots.config_cases.iter().map(|slot| &slot.provenance);
-        let corrections = slots.automatic_plan_correction.iter().map(|slot| &slot.provenance);
         let dashboard = slots.dashboard.iter().map(|slot| &slot.provenance);
         let jobs = slots.jobs.iter().map(|section| &section.header.provenance);
         let sections = slots.sections.iter().map(|section| &section.header.provenance);
         if slots.measurements_are_valid()
-            && config
-                .chain(corrections)
-                .chain(dashboard)
-                .chain(jobs)
-                .chain(sections)
-                .all(|origin| Self::matches_origin(base, origin))
+            && dashboard.chain(jobs).chain(sections).all(|origin| Self::matches_origin(base, origin))
         {
             Ok(())
         } else {
@@ -391,12 +307,9 @@ impl<'s> Scan<'s> {
         Ok(&contribution.value)
     }
 
-    pub fn config_cases(&self) -> Option<&'s [ConfigCase]> {
-        self.contributions.config_cases.as_ref().map(|slot| slot.value.as_slice())
-    }
-
-    pub fn automatic_plan_correction(&self) -> Option<bool> {
-        self.contributions.automatic_plan_correction.as_ref().map(|slot| slot.value)
+    /// What to add to the advice to keep a query on one plan. `None` if this server never does that by itself.
+    pub fn pinning_note(&self) -> Option<CatalogKey<'static>> {
+        self.contributions.pinning_note
     }
 
     pub fn dashboard_signals(&self) -> Option<&'s [DashboardSignal]> {

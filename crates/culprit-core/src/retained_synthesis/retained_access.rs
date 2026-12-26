@@ -64,33 +64,37 @@ mod tests {
     use crate::Finding;
 
     #[test]
-    fn retained_report_builder_consumes_bound_injected_query_store_cases() {
+    fn a_retained_report_judges_the_saved_settings_and_refuses_a_section_of_another_scan() {
         let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
         let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
-        snapshot
-            .settings
-            .retain(|setting| !setting.name.eq_ignore_ascii_case(culprit_mssql::query_store::settings::ACTUAL_STATE));
-        let origin = culprit_model::SectionProvenance {
+        let state = culprit_mssql::query_store::settings::ACTUAL_STATE;
+        snapshot.settings.retain(|setting| !setting.name.eq_ignore_ascii_case(state));
+        let access = RetainedAccess::resolve(&roster, snapshot.server.engine.clone()).unwrap();
+        let pipeline = crate::analysis::Pipeline::builtin();
+        let stores_off = |snapshot: &Snapshot| {
+            let supplied = Contributions::default();
+            let report = access.run_with_contributions(&pipeline, snapshot.clone(), &supplied).unwrap();
+            assert_eq!(report.evidence.unwrap().input.id, snapshot.id);
+            report.findings.iter().filter(|finding| finding.id == "config:query-store").count()
+        };
+        assert_eq!(stores_off(&snapshot), 0, "nobody knows the state");
+        snapshot.settings.push(culprit_model::catalog::Setting {
+            name: state.into(),
+            value: "OFF".into(),
+            default_value: None,
+            scope: "database".into(),
+        });
+        assert_eq!(stores_off(&snapshot), 1);
+
+        let elsewhere = culprit_model::SectionProvenance {
             engine: snapshot.server.engine.clone(),
-            scan_id: Some(snapshot.id.clone()),
+            scan_id: Some("different-scan".into()),
             database: snapshot.identity.clone(),
             taken_at: culprit_model::UtcInstant::parse(&snapshot.taken_at).unwrap(),
         };
-        let contribution = |origin| Contributions {
-            config_cases: Some(culprit_check_kit::Contributed::new(
-                origin,
-                vec![culprit_check_kit::ConfigCase::WorkloadCaptureOff],
-            )),
-            ..Default::default()
-        };
-        let access = RetainedAccess::resolve(&roster, snapshot.server.engine.clone()).unwrap();
-        let pipeline = crate::analysis::Pipeline::builtin();
-        let report = access.run_with_contributions(&pipeline, snapshot.clone(), &contribution(origin.clone())).unwrap();
-        assert_eq!(report.findings.iter().filter(|finding| finding.id == "config:query-store").count(), 1);
-        assert_eq!(report.evidence.unwrap().input.id, snapshot.id);
-
-        let stale = culprit_model::SectionProvenance { scan_id: Some("different-scan".into()), ..origin };
-        let error = access.run_with_contributions(&pipeline, snapshot, &contribution(stale)).unwrap_err();
+        let signals = culprit_check_kit::Contributed::new(elsewhere, Vec::new());
+        let stale = Contributions { dashboard: Some(signals), ..Default::default() };
+        let error = access.run_with_contributions(&pipeline, snapshot, &stale).unwrap_err();
         assert_eq!(
             error.message,
             culprit_model::error::Error::from(culprit_model::EngineRefusal::InvalidSource).message

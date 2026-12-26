@@ -1,7 +1,7 @@
 //! Scan inputs, checks and evidence for the native analysis pipeline.
 
 use super::Mssql;
-use crate::engines::{NativeCheckEvidence, NativeChecks, NativeCommitPipeline, NativePressure, NativeScan};
+use crate::engines::{NativeChecks, NativeCommitPipeline, NativePressure, NativeScan};
 use culprit_mssql::facts::scan;
 use culprit_mssql_portable::capture::LabelledSection;
 
@@ -15,28 +15,6 @@ impl NativeScan for Mssql {
                     && crate::analysis::labelled::captured_coverage(LabelledSection::MemoryClerks, read)
                         .is_ok_and(|coverage| answers(&coverage.source))
             })
-    }
-}
-
-impl NativeCheckEvidence for Mssql {
-    fn check_contributions(
-        &self,
-        source: crate::ResolvedSnapshot<'_>,
-        origin: culprit_model::SectionProvenance,
-    ) -> culprit_model::error::Result<Option<culprit_check_kit::Contributions>> {
-        let snapshot = source.wire();
-        let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
-        let config_cases = crate::analysis::checks::mssql::query_store::query_store_contribution(snapshot, access)?;
-        let automatic_plan_correction = snapshot
-            .mssql()
-            .and_then(|facts| facts.tuning.as_ref())
-            .and_then(|advice| advice.automatic_plan_correction())
-            .map(|enabled| culprit_check_kit::Contributed::new(origin, enabled));
-        Ok(Some(culprit_check_kit::Contributions { config_cases, automatic_plan_correction, ..Default::default() }))
-    }
-
-    fn advice_covers_workload(&self, snapshot: &crate::SnapshotDraft) -> bool {
-        crate::analysis::tuning::plan_workload(snapshot).is_some()
     }
 }
 

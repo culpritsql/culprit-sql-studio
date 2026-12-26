@@ -55,7 +55,6 @@ impl NativeEngineSpec for Seventh {
         commit_pipeline: NativeCommitPipeline,
         diagnostic_inputs: NativeDiagnosticInputs,
         digest: NativeDigest,
-        evidence: NativeCheckEvidence,
         history: NativeHistory,
         incidents: NativeIncidentReports,
         pressure: NativePressure,

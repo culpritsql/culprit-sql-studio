@@ -16,7 +16,9 @@ use culprit_check_kit::{
     own_history::OwnHistory,
 };
 use culprit_checks::views::dashboard::family_in;
-use culprit_model::{BaselineReference, CheckPlans, EngineId, Result, ScanReference, reports::advice::IndexCandidate};
+use culprit_model::{
+    BaselineReference, CheckPlans, EngineId, Result, ScanReference, i18n::CatalogKey, reports::advice::IndexCandidate,
+};
 use culprit_portable_roster::AnyNativePlan;
 use std::sync::LazyLock;
 
@@ -61,6 +63,10 @@ pub(crate) trait EnginePlace: Send + Sync {
     fn compare(&self, previous: &SnapshotDraft, current: &mut SnapshotDraft, scan: &ScanReference);
     /// The earlier scans that the engine's own facts were compared with.
     fn baselines(&self, snapshot: &SnapshotDraft) -> Vec<BaselineReference>;
+    /// What the engine adds to the advice to keep a query on one plan.
+    fn pinning_note(&self, snapshot: &SnapshotDraft) -> Option<CatalogKey<'static>>;
+    /// Whether the engine's tuning advice is about the statements that the scan measured.
+    fn advice_covers_workload(&self, snapshot: &SnapshotDraft) -> bool;
     /// The dashboard tiles that the engine fills from its own facts.
     fn tiles(&self, dashboard: &OperationalDashboard<'_>) -> OwnTiles;
     /// The name of every check in the engine's list.
@@ -154,6 +160,14 @@ where
 
     fn baselines(&self, snapshot: &SnapshotDraft) -> Vec<BaselineReference> {
         Own::baselines(&self.facts(snapshot))
+    }
+
+    fn pinning_note(&self, snapshot: &SnapshotDraft) -> Option<CatalogKey<'static>> {
+        Own::pinning_note(&self.facts(snapshot))
+    }
+
+    fn advice_covers_workload(&self, snapshot: &SnapshotDraft) -> bool {
+        snapshot.workload.as_ref().is_some_and(|workload| Own::advice_covers(&self.facts(snapshot), workload))
     }
 
     fn tiles(&self, dashboard: &OperationalDashboard<'_>) -> OwnTiles {

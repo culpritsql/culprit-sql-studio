@@ -602,12 +602,8 @@ impl Diagnosis for MssqlConfigDiagnosis {
         let base = scan.base();
         let fields = base.fields();
         let workload = fields.workload.as_ref();
-        let state =
-            culprit_model::catalog::Setting::named(&fields.settings, crate::query_store::settings::ACTUAL_STATE)
-                .map(|setting| setting.value.as_str());
-        let capture_cases = scan.config_cases().unwrap_or_default().to_vec();
-        let (leading, trailing): (Vec<_>, Vec<_>) = query_store::selected(capture_cases.into_iter(), workload, state)
-            .partition(|case| case.is_operation_mode());
+        let (leading, trailing): (Vec<_>, Vec<_>) =
+            query_store::cases(&fields.settings, workload).into_iter().partition(|case| case.is_operation_mode());
         let capture = |case| map_case(query_store::evidence(case), MssqlConfigCase::QueryStore);
         let profile = scan.engine().spec();
         let setting = |case| map_case(evidence(case), |case| MssqlConfigCase::Setting { case, workload, profile });

@@ -8,8 +8,12 @@ use crate::{
     index_findings::links::CatalogLinks, index_remedy::IndexCatalog, statement_handle::AppStatement,
 };
 use culprit_model::{
-    DatabaseIdentity, ResolvedServer, Result, SectionProvenance, ServerInfo, SourceOutcome, plan::PortablePlan,
-    reports::advice::IndexCandidate, resources::SpaceUsage, workload::LoggedFailure,
+    DatabaseIdentity, ResolvedServer, Result, SectionProvenance, ServerInfo, SourceOutcome,
+    i18n::CatalogKey,
+    plan::PortablePlan,
+    reports::advice::IndexCandidate,
+    resources::SpaceUsage,
+    workload::{LoggedFailure, Workload},
 };
 use std::{marker::PhantomData, sync::LazyLock};
 
@@ -135,6 +139,12 @@ pub trait OwnChecks: Sized + 'static {
     /// Whether this fact is about the scanned database. A capture that was attached to a scan names its own target, and
     /// [`culprit_protocol::CollectionTarget`] compares the two. What the scan read itself is always about it.
     fn is_about(&self, server: &ServerInfo, scanned: Option<&DatabaseIdentity>) -> bool;
+    /// What to add to the advice to keep a query on one plan. `None` if this server never does that by itself, or if nobody
+    /// knows.
+    fn pinning_note(facts: &OwnFacts<'_, Self>) -> Option<CatalogKey<'static>>;
+    /// Whether the engine's tuning advice and this workload are about the same work. Only then may a finding of the one
+    /// explain a finding of the other.
+    fn advice_covers<P, C, V, W>(facts: &OwnFacts<'_, Self>, workload: &Workload<P, C, V, W>) -> bool;
     /// Judges the settings of this scan, for the check about settings that every engine shares. `None` is an engine
     /// that has nothing to say about its settings.
     fn settings_check<'s>(evidence: &dyn OwnEvidence<'s, Self>) -> Result<Option<Box<dyn Check + 's>>>;

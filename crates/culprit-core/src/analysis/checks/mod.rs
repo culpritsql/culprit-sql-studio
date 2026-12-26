@@ -46,7 +46,6 @@ pub(crate) mod indexes;
 pub(crate) mod maintenance;
 #[cfg(test)]
 mod missing_evidence;
-pub(crate) mod mssql;
 pub(crate) mod own;
 pub(crate) mod posture;
 pub(crate) mod pressure;

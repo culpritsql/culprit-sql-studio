@@ -61,11 +61,13 @@ pub struct Regression<'a> {
 
 pub struct PlanRegression<'a> {
     base: &'a SnapshotBase,
+    correcting: bool,
 }
 
 impl<'a> PlanRegression<'a> {
-    pub fn bind(base: &'a SnapshotBase) -> Self {
-        Self { base }
+    /// `correcting` says whether the server itself goes back to the last good plan.
+    pub fn bind(base: &'a SnapshotBase, correcting: bool) -> Self {
+        Self { base, correcting }
     }
 }
 
@@ -91,7 +93,7 @@ impl Diagnosis for PlanRegression<'_> {
         let mut queries = BTreeSet::new();
         Ok(scan
             .application_queries()
-            .filter_map(|(_, query)| evaluate(scan, workload, query, complete, manage.as_ref()))
+            .filter_map(|(_, query)| evaluate(scan, workload, query, complete, self.correcting, manage.as_ref()))
             .filter(|case| queries.insert(case.query))
             .map(finding)
             .collect())
@@ -116,6 +118,7 @@ fn evaluate<'a>(
     workload: &Workload,
     query: &'a QueryStat,
     complete: bool,
+    correcting: bool,
     manage: Option<&QueryStoreScope>,
 ) -> Option<Regression<'a>> {
     let (best, latest) = replaced_plan(scan.plans_to_compare(query))?;
@@ -169,7 +172,7 @@ fn evaluate<'a>(
         severity,
         stopped,
         gone: missing_table(scan, query),
-        correcting: scan.automatic_plan_correction() == Some(true),
+        correcting,
         manage: manage.cloned(),
         is_of_a_saved_hour: scan.is_of_a_saved_hour(),
     })

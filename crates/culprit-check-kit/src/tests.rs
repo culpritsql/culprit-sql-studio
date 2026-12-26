@@ -9,7 +9,7 @@ use culprit_model::{
 };
 
 use crate::{
-    Check, CheckDecl, ConfigCase, Contributed, Contributions, Judges, Scan,
+    Check, CheckDecl, Contributed, Contributions, DashboardSignal, Judges, Scan,
     engine_policy::AnalysisPolicies,
     evidence::{self, RateBasis, requirements::Requirement},
     sections::{SectionDecl, generic, jobs},
@@ -46,25 +46,24 @@ fn slots_require_the_selected_acquisition_and_preserve_missing_evidence() {
     let engine = profile::engine();
     let empty = Contributions::default();
     let scan = Scan::open(base, engine, &empty, &AnalysisPolicies::default()).unwrap();
-    assert!(scan.config_cases().is_none());
+    assert!(scan.pinning_note().is_none());
     assert!(scan.dashboard_signals().is_none());
     assert!(scan.jobs().is_none());
     assert!(scan.sections().is_empty());
 
     let mut origin = provenance();
     origin.taken_at = UtcInstant::parse("2026-10-11T13:00:00+01:00").unwrap();
-    let slot = Some(Contributed::new(origin.clone(), vec![ConfigCase::WorkloadCaptureOff]));
-    let slots = Contributions { config_cases: slot, ..Default::default() };
-    let scan = Scan::open(base, engine, &slots, &AnalysisPolicies::default()).unwrap();
-    assert_eq!(scan.config_cases(), Some([ConfigCase::WorkloadCaptureOff].as_slice()));
-
-    let malformed = Contributions {
-        config_cases: Some(Contributed::new(
-            origin.clone(),
-            vec![ConfigCase::WorkloadCaptureNearlyFull { used_mib: f64::NAN, maximum_mib: 1.0 }],
-        )),
-        ..Default::default()
+    let signals = |value: f64| {
+        let metrics = vec![Metric::said(catalog_key!("common.metric.extra_time"), value, Unit::Ms)];
+        vec![DashboardSignal { slot: DashboardSignalSlot::OperationalHealth, metrics }]
     };
+    let slot = Some(Contributed::new(origin.clone(), signals(1.0)));
+    let slots = Contributions { dashboard: slot, ..Default::default() };
+    let scan = Scan::open(base, engine, &slots, &AnalysisPolicies::default()).unwrap();
+    assert_eq!(scan.dashboard_signals(), Some(signals(1.0).as_slice()));
+
+    let unmeasured = Some(Contributed::new(origin.clone(), signals(f64::NAN)));
+    let malformed = Contributions { dashboard: unmeasured, ..Default::default() };
     assert!(Scan::open(base, engine, &malformed, &AnalysisPolicies::default()).is_err());
 
     for wrong in [
@@ -76,7 +75,7 @@ fn slots_require_the_selected_acquisition_and_preserve_missing_evidence() {
         SectionProvenance { taken_at: UtcInstant::parse("2026-10-11T12:01:00Z").unwrap(), ..origin.clone() },
         SectionProvenance { engine: EngineId::from_static("other-owner"), ..origin },
     ] {
-        let slots = Contributions { config_cases: Some(Contributed::new(wrong, Vec::new())), ..Default::default() };
+        let slots = Contributions { dashboard: Some(Contributed::new(wrong, Vec::new())), ..Default::default() };
         assert!(Scan::open(base, engine, &slots, &AnalysisPolicies::default()).is_err());
     }
 }
@@ -95,31 +94,12 @@ fn a_scan_that_names_its_database_refuses_evidence_that_names_none() {
 }
 
 #[test]
-fn automatic_correction_requires_matching_provenance_and_keeps_off_distinct_from_unknown() {
+fn a_contribution_needs_the_provenance_of_the_scan() {
     let fixture = ScanFixture::healthy().admit();
-    let base = fixture.base();
-    let owner = profile::engine();
-    let empty = Contributions::default();
-    let scan = Scan::open(base, owner, &empty, &AnalysisPolicies::default()).unwrap();
-    assert_eq!(scan.automatic_plan_correction(), None);
+    let scan = fixture.scan();
     assert!(!*scan.contribution(&Contributed::new(provenance(), false)).unwrap());
     let stale = SectionProvenance { scan_id: Some("previous".into()), ..provenance() };
-    assert!(scan.contribution(&Contributed::new(stale.clone(), false)).is_err());
-
-    for enabled in [false, true] {
-        let contributions = Contributions {
-            automatic_plan_correction: Some(Contributed::new(provenance(), enabled)),
-            ..Default::default()
-        };
-        assert_eq!(
-            Scan::open(base, owner, &contributions, &AnalysisPolicies::default()).unwrap().automatic_plan_correction(),
-            Some(enabled)
-        );
-    }
-    let contributions =
-        Contributions { automatic_plan_correction: Some(Contributed::new(stale, false)), ..Default::default() };
-    assert!(Scan::check_origins(base, &contributions).is_err());
-    assert!(Scan::open(base, owner, &contributions, &AnalysisPolicies::default()).is_err());
+    assert!(scan.contribution(&Contributed::new(stale, false)).is_err());
 }
 
 #[test]

@@ -10,7 +10,10 @@ use culprit_check_kit::{
     },
     workload_family,
 };
-use culprit_model::{DatabaseIdentity, EngineId, Result, ServerInfo, reports::advice::IndexCandidate};
+use culprit_model::{
+    DatabaseIdentity, EngineId, Result, ServerInfo, i18n::CatalogKey, reports::advice::IndexCandidate,
+    workload::Workload,
+};
 use culprit_portable_roster::AnyNativePlan;
 use culprit_yugabyte_knowledge::{catalog_scan::DocdbIndex, statement_metrics::DocdbStatementMetrics};
 use culprit_yugabyte_portable::plan::YugabytePlanFacts;
@@ -45,6 +48,14 @@ impl OwnChecks for Shop {
 
     fn is_about(&self, server: &ServerInfo, _: Option<&DatabaseIdentity>) -> bool {
         server.database == self.database
+    }
+
+    fn pinning_note(facts: &OwnFacts<'_, Self>) -> Option<CatalogKey<'static>> {
+        (!facts.observed.is_empty()).then_some(culprit_model::catalog_key!("check.regression.info.title"))
+    }
+
+    fn advice_covers<P, C, V, W>(facts: &OwnFacts<'_, Self>, _: &Workload<P, C, V, W>) -> bool {
+        !facts.observed.is_empty()
     }
 
     fn settings_check<'s>(_: &dyn OwnEvidence<'s, Self>) -> Result<Option<Box<dyn Check + 's>>> {

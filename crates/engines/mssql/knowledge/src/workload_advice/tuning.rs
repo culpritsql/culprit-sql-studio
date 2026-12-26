@@ -18,9 +18,7 @@ use culprit_model::finding::{
 use culprit_model::plan::{NodeKind, PlanNode, PortablePlan};
 use culprit_model::workload::{QueryMatch, QueryPositions, QueryStat, Workload};
 use culprit_model::{AdviceIdentifierQuote, AdviceSql, SuggestedSql};
-use culprit_model::{
-    Fix, MetricKey, ResolvedServer, Result, Severity, SnapshotBaseFields, Unit, WorkloadKind, format, key, t,
-};
+use culprit_model::{Fix, MetricKey, ResolvedServer, Result, Severity, SnapshotBaseFields, Unit, format, key, t};
 use culprit_mssql_portable::{PROFILE, advice_fragments as sql};
 
 use super::{
@@ -137,13 +135,7 @@ impl<'a> Diagnosis for TuningCheck<'a> {
         let recorded = self.0.recorded(scan)?;
         let Some(tuning) = recorded.tuning else { return Ok(Vec::new()) };
         let fields = self.0.catalog.base().fields();
-        let workload = fields.workload.as_ref().filter(|work| {
-            work.kind() == Some(WorkloadKind::IntervalHistory)
-                && work
-                    .population_catalog
-                    .as_ref()
-                    .is_some_and(|catalog| tuning.plan_scope.qualifies(catalog, work.population.as_ref()))
-        });
+        let workload = fields.workload.as_ref().filter(|work| tuning.covers(work));
         let read_write = super::native::read_write(fields);
         let manage = tuning.plan_scope.can_manage(fields, workload).then_some(&tuning.plan_scope);
         let input = ScanInput {
@@ -155,7 +147,7 @@ impl<'a> Diagnosis for TuningCheck<'a> {
             workload,
             read_write,
             manage,
-            correcting: scan.automatic_plan_correction(),
+            correcting: tuning.automatic_plan_correction(),
         };
         let mut keys = BTreeSet::new();
         Ok(tuning_cases(&input)

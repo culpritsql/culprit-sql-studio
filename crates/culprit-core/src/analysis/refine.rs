@@ -131,9 +131,8 @@ fn with_profile<R>(
     let owner = engine.map_or_else(|| profile.id.clone(), |access| access.resolved().id());
     let inputs = RefinementInputs {
         retention_slots: lone_slots(snapshot, &owner),
-        matched_tuning_population: crate::engines::native_spec_for_id(&owner)
-            .evidence()
-            .advice_covers_workload(snapshot),
+        matched_tuning_population: crate::engines::place::engine_of(&owner)
+            .is_some_and(|engine| engine.advice_covers_workload(snapshot)),
     };
     let own = crate::own_policies(&owner);
     let cx = RefineContext::new(

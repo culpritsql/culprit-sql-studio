@@ -27,8 +27,8 @@ use culprit_check_kit::{
     own_history::{Comparison, OwnHistory},
 };
 use culprit_model::{
-    BaselineReference, DatabaseIdentity, Result, ServerInfo, reports::advice::IndexCandidate,
-    resources::OpenTransaction,
+    BaselineReference, DatabaseIdentity, Result, ServerInfo, i18n::CatalogKey, reports::advice::IndexCandidate,
+    resources::OpenTransaction, workload::Workload,
 };
 use std::convert::Infallible;
 
@@ -111,6 +111,14 @@ where
     /// that is another database.
     fn is_about(&self, _: &ServerInfo, _: Option<&DatabaseIdentity>) -> bool {
         true
+    }
+
+    fn pinning_note(_: &OwnFacts<'_, Self>) -> Option<CatalogKey<'static>> {
+        None
+    }
+
+    fn advice_covers<P, C, V, W>(_: &OwnFacts<'_, Self>, _: &Workload<P, C, V, W>) -> bool {
+        false
     }
 
     fn settings_check<'s>(evidence: &dyn OwnEvidence<'s, Self>) -> Result<Option<Box<dyn Check + 's>>> {

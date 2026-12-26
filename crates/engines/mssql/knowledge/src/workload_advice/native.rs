@@ -1,5 +1,6 @@
 //! SQL Server Query Store and automatic tuning presentation models.
 
+use culprit_model::{WorkloadKind, workload::Workload};
 use culprit_mssql_portable::query_store_advice::{Command, canonical_id};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -27,6 +28,11 @@ impl TuningAdvice {
             self.automatic_tuning.iter().filter(|row| row.name.eq_ignore_ascii_case(Self::PLAN_CORRECTION));
         let option = options.next()?;
         options.next().is_none().then_some(option)
+    }
+
+    /// Whether the recommendations and the forced plans are about the statements of this workload.
+    pub fn covers<P, C, V, W>(&self, workload: &Workload<P, C, V, W>) -> bool {
+        self.plan_scope.covers(workload)
     }
 
     /// The desired state is not evidence that SQL Server is correcting plans.
@@ -300,6 +306,10 @@ pub trait QueryStorePolicy {
         population: Option<&culprit_model::NativeIdentity>,
     ) -> bool;
 
+    /// Whether this workload is what the scope recorded. A tuning fact may join runtime statistics only within the same
+    /// positively identified native population.
+    fn covers<P, C, V, W>(&self, workload: &Workload<P, C, V, W>) -> bool;
+
     fn force_command(&self, action: PlanCommand, query: &str, plan: &str) -> Option<culprit_model::AdviceSql>;
 }
 
@@ -326,6 +336,13 @@ impl QueryStorePolicy for QueryStoreScope {
             }
             Self::Unknown => false,
         }
+    }
+    fn covers<P, C, V, W>(&self, workload: &Workload<P, C, V, W>) -> bool {
+        workload.kind() == Some(WorkloadKind::IntervalHistory)
+            && workload
+                .population_catalog
+                .as_ref()
+                .is_some_and(|catalog| self.qualifies(catalog, workload.population.as_ref()))
     }
     fn force_command(&self, action: PlanCommand, query: &str, plan: &str) -> Option<culprit_model::AdviceSql> {
         let command = match action {

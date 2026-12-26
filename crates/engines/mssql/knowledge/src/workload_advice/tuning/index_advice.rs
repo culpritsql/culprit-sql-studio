@@ -723,11 +723,7 @@ pub(super) fn drop_index_words(d: &DropIndex<'_>, taken_at: &str) -> Words {
 }
 
 fn unpartitioned_workload(fields: &SnapshotBaseFields) -> Option<&Workload> {
-    let workload = fields.workload.as_ref()?;
-    let catalog = workload.population_catalog.as_ref()?;
-    (workload.kind() == Some(WorkloadKind::IntervalHistory)
-        && QueryStoreScope::Local.qualifies(catalog, workload.population.as_ref()))
-    .then_some(workload)
+    fields.workload.as_ref().filter(|workload| QueryStoreScope::Local.covers(workload))
 }
 
 impl CreateIndex<'_> {

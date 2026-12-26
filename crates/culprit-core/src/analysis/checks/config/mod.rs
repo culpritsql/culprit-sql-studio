@@ -8,8 +8,6 @@ use culprit_model::Result;
 #[cfg(test)]
 use culprit_model::t;
 
-pub(crate) mod kit;
-
 #[cfg(test)]
 mod tests;
 
