@@ -2,7 +2,7 @@
   "mssql.activity": {"not_measured": "not measured yet"},
   "mssql.agent-jobs": {"not_measured": "not measured yet"},
   "mssql.backup-history": {"not_measured": "not measured yet"},
-  "mssql.blocking": {"statements": "15509e6d471a4ba8ff347148dbd5876be09412ca4bc5c674c7daa22ea82db160", "sizes": {"small": {"statements": 10, "cpu_ms": 457, "duration_ms": 553, "logical_reads": 5456, "physical_reads": 46, "cold_physical_reads": 54, "log_bytes": 0, "cold_log_bytes": 242, "tempdb_log_bytes": 51288, "bytes": 46378, "grant_kb": 3776, "asked_grant_kb": 3776, "price": 133.064, "spills": 32, "tempdb_kb": 832, "workers": 1, "locks_application_tables": false, "answered": true}}},
+  "mssql.blocking": {"statements": "69f4e6d6cf4c99ed793240fdb57a39da552a36c0763ac976884ee26fd35ca58f", "sizes": {"small": {"statements": 12, "cpu_ms": 1519, "duration_ms": 2908, "logical_reads": 31432, "physical_reads": 16, "cold_physical_reads": 48, "log_bytes": 0, "cold_log_bytes": 1888, "tempdb_log_bytes": 54108, "server_log_bytes": 2038, "bytes": 48008, "grant_kb": 1456, "asked_grant_kb": 1456, "price": 0.152, "spills": 0, "tempdb_kb": 64, "workers": 1, "locks_application_tables": false, "answered": true}}},
   "mssql.cache-entry-memory": {"not_measured": "only Azure SQL Database answers it"},
   "mssql.cached-definitions": {"not_measured": "not measured yet"},
   "mssql.cached-runtime": {"not_measured": "not measured yet"},
@@ -22,7 +22,7 @@
   "mssql.focused-page-task-holders": {"not_measured": "not measured yet"},
   "mssql.focused-page-wait": {"not_measured": "not measured yet"},
   "mssql.focused-page-wait-writers": {"not_measured": "not measured yet"},
-  "mssql.focused-request-memory": {"statements": "b70df81986fdd4337a88054e90ac595a1818effe334c973ab2627ab542e0c0cb", "sizes": {"small": {"statements": 10, "cpu_ms": 495, "duration_ms": 719, "logical_reads": 35294, "physical_reads": 0, "cold_physical_reads": 56, "log_bytes": 0, "cold_log_bytes": 0, "tempdb_log_bytes": 20676, "bytes": 16969, "grant_kb": 0, "asked_grant_kb": 0, "price": 0, "spills": 0, "tempdb_kb": 64, "workers": 1, "locks_application_tables": false, "answered": true}}},
+  "mssql.focused-request-memory": {"statements": "68a199774c2a57734c98594d7fa3f3f0db57a9f51aaa6dabbf4bff76106db8b4", "sizes": {"small": {"statements": 10, "cpu_ms": 1219, "duration_ms": 3298, "logical_reads": 21869, "physical_reads": 0, "cold_physical_reads": 64, "log_bytes": 0, "cold_log_bytes": 0, "tempdb_log_bytes": 20304, "server_log_bytes": 0, "bytes": 16721, "grant_kb": 0, "asked_grant_kb": 0, "price": 0, "spills": 0, "tempdb_kb": 64, "workers": 1, "locks_application_tables": false, "answered": true}}},
   "mssql.focused-shared-compiler-admission": {"not_measured": "not measured yet"},
   "mssql.focused-shared-tempdb-page-wait": {"not_measured": "not measured yet"},
   "mssql.foreign-keys": {"not_measured": "not measured yet"},
@@ -68,5 +68,5 @@
   "mssql.triggers": {"not_measured": "not measured yet"},
   "mssql.tuning": {"not_measured": "not measured yet"},
   "mssql.wait-counters": {"not_measured": "not measured yet"},
-  "mssql.worker-starvation": {"statements": "6828cc56babaac40f1e78b76aa6b48c1f672b387968d9fdbd716356154212433", "sizes": {"small": {"statements": 14, "cpu_ms": 192, "duration_ms": 383, "logical_reads": 6875, "physical_reads": 0, "cold_physical_reads": 56, "log_bytes": 0, "cold_log_bytes": 1646, "tempdb_log_bytes": 53792, "bytes": 97322, "grant_kb": 1584, "asked_grant_kb": 1584, "price": 2.387, "spills": 0, "tempdb_kb": 704, "workers": 1, "locks_application_tables": false, "answered": true}}}
+  "mssql.worker-starvation": {"statements": "30a33c08ab10de7b969da493afeb5ccac5a3d77facb9148eba1e898f53e11e8b", "sizes": {"small": {"statements": 14, "cpu_ms": 1564, "duration_ms": 3513, "logical_reads": 35765, "physical_reads": 16, "cold_physical_reads": 96, "log_bytes": 0, "cold_log_bytes": 1646, "tempdb_log_bytes": 61408, "server_log_bytes": 0, "bytes": 95147, "grant_kb": 1584, "asked_grant_kb": 1584, "price": 2.387, "spills": 0, "tempdb_kb": 640, "workers": 1, "locks_application_tables": false, "answered": true}}}
 }}

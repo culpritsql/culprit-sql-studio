@@ -566,7 +566,8 @@ pub const DECLARED: &[CaptureRead] = &[
         limit: CaptureLimit::Source(resources::worker_budget),
         uses: Uses {
             workers: AtMost(1),
-            data_reads: AtMost(0),
+            // One of 16 runs without free query memory. All the others found their pages in memory.
+            data_reads: AtMost(16),
             // A full log can cost it the texts: their plan needs statistics that are due and can't be written.
             log_writes: AtMost(0),
             memory_grants: AtMost(1_584),
@@ -1218,10 +1219,11 @@ pub const DECLARED: &[CaptureRead] = &[
         limit: CaptureLimit::Source(participants::blocking_budget),
         uses: Uses {
             workers: AtMost(1),
-            data_reads: AtMost(46),
+            // The sixth of 16 runs without free workers read them, and the ninth with a full log read 12.
+            data_reads: AtMost(16),
             // A full log can cost it the tables' names: their plan needs statistics that are due and can't be written.
             log_writes: AtMost(0),
-            memory_grants: AtMost(3_776),
+            memory_grants: AtMost(1_456),
             at_high_cpu: None,
         },
         builtin_safety: true,
