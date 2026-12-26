@@ -75,7 +75,7 @@ mod tests {
             let fixture = current_execution_profile_fixture(case);
             let execution = SourceReadExecutionScope::from_context(
                 fixture.focus.question,
-                &fixture.focus.original_context(&fixture.basis_source).unwrap(),
+                &fixture.basis_source.source_read_context().unwrap(),
             )
             .unwrap();
             let (source, rows) = current_execution_profile_result_with_input_context(&fixture.focus, &execution, case);

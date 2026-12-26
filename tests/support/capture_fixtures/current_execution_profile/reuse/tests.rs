@@ -105,7 +105,7 @@ fn a_genuinely_different_current_cache_incarnation_is_complementary_instead_of_r
     let fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
     let execution = SourceReadExecutionScope::from_context(
         fixture.focus.question,
-        &fixture.focus.original_context(&fixture.basis_source).unwrap(),
+        &fixture.basis_source.source_read_context().unwrap(),
     )
     .unwrap();
     let (source, mut rows) = super::super::relational_inputs::current_execution_profile_result_with_input_context(

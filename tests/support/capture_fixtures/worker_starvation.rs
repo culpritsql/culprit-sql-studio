@@ -283,7 +283,7 @@ pub fn worker_starvation_evidence(shared: bool) -> (CollectionDescription, Vec<T
         question: SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation),
         prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedWorkerQueue),
     };
-    let context = focus.original_context(&source).unwrap();
+    let context = source.source_read_context().unwrap();
     let execution = SourceReadExecutionScope::from_context(focus.question, &context).unwrap();
     worker_starvation_result(&focus, &execution)
 }

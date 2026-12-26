@@ -248,7 +248,7 @@ fn original_in_role(
         .unwrap()
         .unwrap();
     let execution =
-        SourceReadExecutionScope::from_context(focus.question, &focus.original_context(&source).unwrap()).unwrap();
+        SourceReadExecutionScope::from_context(focus.question, &source.source_read_context().unwrap()).unwrap();
     TransactionMetadataOriginal { source, original, episode, focus, execution }
 }
 fn slrus() -> Vec<PostgresSlruCounters> {

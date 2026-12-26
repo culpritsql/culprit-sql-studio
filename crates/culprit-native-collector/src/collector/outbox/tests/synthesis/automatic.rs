@@ -632,7 +632,7 @@ async fn captured_fixture(
             until: source.query_history().unwrap().interval.until.clone(),
         },
         TelemetryCollection::DeadlockHistory => {
-            let read = source.events().unwrap();
+            let read = source.observation.events().unwrap();
             CollectionSelection::DeadlockHistory { from: read.from.clone(), until: read.until.clone(), after: None }
         }
         TelemetryCollection::Activity => CollectionSelection::plain_activity(),

@@ -101,7 +101,7 @@ pub fn output_grant_original() -> OutputGrantOriginal {
     .unwrap()
     .unwrap();
     let execution =
-        SourceReadExecutionScope::from_context(focus.question, &focus.original_context(&source).unwrap()).unwrap();
+        SourceReadExecutionScope::from_context(focus.question, &source.source_read_context().unwrap()).unwrap();
     OutputGrantOriginal { source, original, episode, focus, execution }
 }
 pub fn output_grant_result(

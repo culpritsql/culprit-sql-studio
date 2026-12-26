@@ -191,7 +191,7 @@ pub fn query_compilation_followup_original() -> QueryCompilationOriginal {
     let focus =
         episode.source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory)).unwrap().unwrap();
     let execution =
-        SourceReadExecutionScope::from_context(focus.question, &focus.original_context(&source).unwrap()).unwrap();
+        SourceReadExecutionScope::from_context(focus.question, &source.source_read_context().unwrap()).unwrap();
 
     QueryCompilationOriginal { source, records, original, episode, focus, execution }
 }

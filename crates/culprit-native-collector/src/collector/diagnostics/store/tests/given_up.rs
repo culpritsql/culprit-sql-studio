@@ -141,7 +141,7 @@ async fn one_that_incomplete_polls_miss_for_an_hour_ends_and_the_next_one_names_
     polls.poll(&["41", "42"], false).await;
     let next = polls.only("41", DiagnosticLifecycle::Active).await;
     let earlier = next.earlier.clone().unwrap();
-    assert_eq!((earlier.id, earlier.lifecycle), (ended.id, DiagnosticLifecycle::NoLongerObserved));
+    assert_eq!((earlier.id, earlier.lifecycle), (ended.id.clone(), DiagnosticLifecycle::NoLongerObserved));
     assert_eq!(Some(earlier.ended_at), unseen.until);
 }
 

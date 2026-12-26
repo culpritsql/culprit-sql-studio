@@ -440,8 +440,7 @@ fn fixture_from_basis(
     .unwrap()
     .unwrap();
     let execution =
-        SourceReadExecutionScope::from_context(focus.question, &focus.original_context(&basis_source).unwrap())
-            .unwrap();
+        SourceReadExecutionScope::from_context(focus.question, &basis_source.source_read_context().unwrap()).unwrap();
     let (source, mut rows) = result(&focus, &execution);
     let row = ExportedRecord::new_in(
         &source,
@@ -494,7 +493,7 @@ pub fn current_execution_profile_evidence_cases() -> Vec<(CollectionDescription,
         let fixture = current_execution_profile_fixture(case);
         let execution = SourceReadExecutionScope::from_context(
             fixture.focus.question,
-            &fixture.focus.original_context(&fixture.basis_source).unwrap(),
+            &fixture.basis_source.source_read_context().unwrap(),
         )
         .unwrap();
         cases.push(current_execution_profile_result_with_input_context(&fixture.focus, &execution, case));

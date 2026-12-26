@@ -81,8 +81,8 @@ fn the_later_incident_goes_on_whether_the_queue_or_the_archive_names_it() {
             .unwrap();
         assert_eq!(changed, 1);
         let archived = BTreeMap::from([(later.key.clone(), Some(in_archive.row.reference.clone()))]);
-        let DiagnosticInput { source, parent, rows, .. } = &later.input;
-        let known = files.original_history_episodes(source, parent, rows, Some(&archived)).unwrap();
+        let input = DiagnosticInput { original_history: Some(archived), ..later.input.clone() };
+        let known = files.original_history_episodes(&input).unwrap();
         assert_eq!(known, [later.episode().clone()]);
     }
 }
