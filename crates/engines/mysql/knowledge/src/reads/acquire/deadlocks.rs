@@ -11,7 +11,7 @@ use crate::lock_capture::{
 };
 use crate::reads::session::Value;
 use culprit_model::{
-    Coverage, ErrorCode, GrammarProfile, MeasurementScope, Result, UtcInstant,
+    Coverage, Error, ErrorCode, GrammarProfile, MeasurementScope, Result, UtcInstant,
     i18n::ReportText,
     message,
     plan::{PayloadUnavailable, deadlock::DeadlockReport},
@@ -41,6 +41,8 @@ pub struct BlockingEvidence {
     pub notes: Vec<ReportText>,
     /// If not, a note says so. Then nobody can name who has a whole table.
     pub lists_table_locks: bool,
+    /// Why one of the two lists of locks is missing here. A note says it too.
+    pub unread: Option<Error>,
 }
 
 pub async fn blocking_evidence(conn: &mut impl crate::reads::session::QueryRead) -> BlockingEvidence {
@@ -55,9 +57,11 @@ async fn blocking_for_version(
     let version =
         version.and_then(|row| crate::reads::native::text(&row.ok_or_else(crate::reads::native::invalid)?, "version"));
     let flavor = version.as_deref().map(Flavor::of_version).ok();
-    let mut rows =
-        coverage.read(&crate::reads::sources::LIVE_LOCKS, wait_pairs(conn, &version).await).unwrap_or_default();
-    let metadata = coverage.read(&crate::reads::sources::METADATA_LOCKS, metadata_waits(conn, &version).await);
+    let rows = wait_pairs(conn, &version).await;
+    let metadata = metadata_waits(conn, &version).await;
+    let unread = rows.as_ref().err().or(metadata.as_ref().err()).cloned();
+    let mut rows = coverage.read(&crate::reads::sources::LIVE_LOCKS, rows).unwrap_or_default();
+    let metadata = coverage.read(&crate::reads::sources::METADATA_LOCKS, metadata);
     let locks::MetadataWaits { pairs, likely, unclear } = metadata.unwrap_or_default();
     rows.extend(pairs);
     if unclear {
@@ -94,6 +98,7 @@ async fn blocking_for_version(
         resources,
         notes: notes(coverage, flavor),
         lists_table_locks,
+        unread,
     }
 }
 
@@ -180,7 +185,12 @@ async fn metadata_waits(
 
 pub async fn lock_waits(conn: &mut impl crate::reads::session::QueryRead) -> Result<Vec<locks::LiveLockWait>> {
     let version = query_one(conn, VERSION_SQL).await?;
-    Ok(blocking_for_version(conn, Ok(version)).await.locks)
+    let seen = blocking_for_version(conn, Ok(version)).await;
+    match seen.unread {
+        // Only an answer of the server can say that nobody waits.
+        Some(error) if seen.locks.is_empty() => Err(error),
+        _ => Ok(seen.locks),
+    }
 }
 
 /// What each connection ran last, by its ID.
@@ -399,6 +409,33 @@ mod tests {
             assert_eq!(notes, expected);
             assert!(notes.iter().all(|note| note.ends_with(", which this login lacks.")), "{notes:?}");
         }
+    }
+
+    /// Live asks for the locks only if somebody is blocked. An empty list would leave out their details and not say why.
+    #[test]
+    fn a_list_of_locks_that_was_not_read_is_no_empty_list() {
+        use crate::reads::testing::{Read, complete};
+        use culprit_protocol::CollectionStop;
+        let version = || Ok(vec![Rec::from_values(vec![("version", "8.4.6".into())])]);
+        let late = || Err(CollectionStop::TimedOut.error());
+        let read = |rows, metadata| {
+            complete(lock_waits(&mut Read::with(vec![version(), rows, metadata, Ok(vec![])])))
+                .map(|locks| locks.len())
+                .map_err(|error| CollectionStop::from_error(&error))
+        };
+        let waits = || {
+            let text = |name, value: &str| (name, Value::from(value));
+            let null = |name| (name, Value::Null);
+            let blocker = [("session", 8u64.into()), ("blocking", 7u64.into()), null("blocking_transaction_id")];
+            let lock = [null("blocking_transaction_state"), text("mode", "X"), text("resource", "RECORD")];
+            let place = [text("object", "shop.items"), text("index_name", "PRIMARY"), null("native_lock_id")];
+            let values = blocker.into_iter().chain(lock).chain(place).chain([null("native_engine")]);
+            Ok(vec![Rec::from_values(values.collect())])
+        };
+        assert_eq!(read(Ok(vec![]), Ok(vec![])), Ok(0), "nobody waits");
+        assert_eq!(read(late(), Ok(vec![])), Err(CollectionStop::TimedOut));
+        assert_eq!(read(Ok(vec![]), late()), Err(CollectionStop::TimedOut));
+        assert_eq!(read(waits(), late()), Ok(1), "what one list says stays");
     }
 
     #[test]

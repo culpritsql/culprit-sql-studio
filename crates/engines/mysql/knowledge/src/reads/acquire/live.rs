@@ -366,6 +366,7 @@ mod tests {
                 resources: HashMap::new(),
                 notes: vec![],
                 lists_table_locks,
+                unread: None,
             };
             let latest = LastStatements::found(HashMap::from([("8".to_owned(), "SELECT 42".to_owned())]));
             live.project("2026-01-01T00:00:00Z".into(), blocking, latest, culprit_mysql_portable::PROFILE.grammar())
@@ -398,6 +399,7 @@ mod tests {
                 resources: HashMap::new(),
                 notes: vec![],
                 lists_table_locks: true,
+                unread: None,
             };
             let latest = LastStatements::found(HashMap::from([("8".to_owned(), "SELECT 42".to_owned())]));
             let grammar = culprit_mysql_portable::PROFILE.grammar();
@@ -433,6 +435,7 @@ mod tests {
                 resources: HashMap::new(),
                 notes: vec![],
                 lists_table_locks: true,
+                unread: None,
             };
             let grammar = culprit_mysql_portable::PROFILE.grammar();
             let latest = LastStatements::found(HashMap::new());
@@ -465,6 +468,7 @@ mod tests {
                 resources: HashMap::new(),
                 notes: vec![],
                 lists_table_locks,
+                unread: None,
             };
             let grammar = culprit_mysql_portable::PROFILE.grammar();
             let seen =
