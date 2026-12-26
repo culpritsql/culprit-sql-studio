@@ -56,7 +56,7 @@ impl ProviderReads for YugabyteBinding {
         self.0.probe().await
     }
     async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
-        SnapshotAcquisition::from_yugabyte(self.0.acquire(connection, options).await?, options)
+        snapshot::bind(self.0.acquire(connection, options).await?, options)
     }
     async fn stored_plan(&self, query_id: &str, plan_id: &str) -> Result<Option<Plan>> {
         self.0.stored_plan(query_id, plan_id).await?.map(bind_plan).transpose()
@@ -106,6 +106,7 @@ impl Provider for YugabyteBinding {
 
 mod captures;
 mod recipes;
+mod snapshot;
 
 #[async_trait::async_trait]
 impl TelemetryProvider for YugabyteBinding {

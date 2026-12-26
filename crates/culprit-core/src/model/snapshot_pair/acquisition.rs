@@ -5,7 +5,6 @@ use super::Snapshot;
 
 mod mssql;
 mod postgres;
-mod yugabyte;
 
 /// Settled provider input. Only the host opens it against the engine and roster chosen for the operation.
 pub struct SnapshotAcquisition(Acquisition);
@@ -13,7 +12,6 @@ pub struct SnapshotAcquisition(Acquisition);
 enum Acquisition {
     Checked(Box<Snapshot>),
     Postgres(Box<postgres::PostgresPending>),
-    Yugabyte(Box<yugabyte::YugabytePending>),
 }
 
 /// An engine's adapter hands over a snapshot that is finished. It already holds facts of its own engine only.
@@ -34,14 +32,12 @@ impl SnapshotAcquisition {
         let base = match &self.0 {
             Acquisition::Checked(snapshot) => snapshot.base(),
             Acquisition::Postgres(input) => input.base(),
-            Acquisition::Yugabyte(input) => input.base(),
         };
         let server = &base.fields().server;
         ResolvedServer::open(server, owner).map_err(|refused| refused.with_hint(server.engine.to_string()))?;
         let snapshot = match self.0 {
             Acquisition::Checked(snapshot) => *snapshot,
             Acquisition::Postgres(input) => input.compose()?,
-            Acquisition::Yugabyte(input) => input.compose()?,
         };
         let draft = snapshot.into_draft()?;
         ResolvedSnapshot::open(&draft, roster, owner)?;

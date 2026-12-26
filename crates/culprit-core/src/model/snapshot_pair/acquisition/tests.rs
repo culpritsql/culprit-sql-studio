@@ -35,60 +35,6 @@ fn sql_server_pair_preserves_snapshot_and_disclosure_and_refuses_a_foreign_sourc
 }
 
 #[test]
-fn yugabyte_scan_binds_docdb_storage_to_the_original_catalog_slot() {
-    use culprit_model::catalog::TableStorage;
-    use culprit_protocol::NativeRow;
-    use culprit_yugabyte_knowledge::{
-        catalog_scan::apply_storage,
-        scan::{ScanFacts, YugabyteAcquisition},
-    };
-
-    #[derive(Clone, Copy)]
-    struct Row<'a>(&'a [(&'a str, &'a str)]);
-    impl NativeRow for Row<'_> {
-        fn value(&self, name: &str) -> Option<Option<&str>> {
-            self.0.iter().find(|(key, _)| *key == name).map(|(_, value)| Some(*value))
-        }
-    }
-
-    let draft: SnapshotDraft =
-        serde_json::from_str(include_str!("../../../../../../fixtures/yugabyte-demo.json")).unwrap();
-    let mut fields = draft.checked_pair().unwrap().base().fields().clone();
-    fields.workload = None;
-    fields.tables.truncate(1);
-    fields.indexes.clear();
-    let schema = fields.tables[0].schema.clone();
-    let name = fields.tables[0].name.clone();
-    let props = Row(&[("schema", &schema), ("name", &name), ("is_colocated", "t"), ("num_tablets", "3")]);
-    let input = |changed| {
-        let mut fields = fields.clone();
-        let storage = apply_storage(&mut fields.tables, &mut fields.indexes, &[props], &[Row(&[])]);
-        fields.tables[0].storage = Some(TableStorage::default());
-        if changed {
-            fields.tables[0].name = "unrelated_relation".into();
-        }
-        let base = SnapshotBase::assemble(fields, Default::default()).unwrap();
-        YugabyteAcquisition::new(base, ScanFacts { storage, ..Default::default() }).unwrap()
-    };
-    let options = draft.options.as_ref().unwrap();
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
-    let reopened = SnapshotAcquisition::from_yugabyte(input(false), options)
-        .unwrap()
-        .compose(roster.require(&engine_ids::YUGABYTE).unwrap(), &roster)
-        .unwrap();
-    let storage = reopened.tables[0].docdb().unwrap();
-    assert!(storage.colocated);
-    assert_eq!(storage.tablets, Some(3));
-    assert_eq!(storage.hash_key_columns, None);
-    assert!(
-        SnapshotAcquisition::from_yugabyte(input(true), options)
-            .unwrap()
-            .compose(roster.require(&engine_ids::YUGABYTE).unwrap(), &roster)
-            .is_err()
-    );
-}
-
-#[test]
 fn postgres_acquisition_keeps_native_scan_order_and_checks_the_owner() {
     use culprit_postgres_knowledge::{
         maintenance::FreezeAge,

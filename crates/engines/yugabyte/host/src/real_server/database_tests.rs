@@ -28,7 +28,7 @@ impl AcquireSnapshot for YugabyteProvider {
         connection: &str,
         options: &SnapshotOptions,
     ) -> Result<culprit_core::SnapshotAcquisition> {
-        culprit_core::SnapshotAcquisition::from_yugabyte(self.acquire(connection, options).await?, options)
+        crate::snapshot::bind(self.acquire(connection, options).await?, options)
     }
 }
 
