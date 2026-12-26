@@ -26,6 +26,11 @@ impl WindowMinutes {
         Self::bounded(i128::from(days) * i128::from(MINUTES_PER_DAY), &format!("{days}d"))
     }
 
+    /// For what a person typed, which the errors show.
+    pub fn typed(text: &str) -> Result<Self, String> {
+        parse_window(text).map(Self)
+    }
+
     /// For an agent's argument, which can hold anything: its errors don't repeat the text.
     pub fn parse(text: &str) -> Result<Self, String> {
         parse_labeled(text, crate::REDACTED_PLACEHOLDER).map(Self)

@@ -7,7 +7,7 @@ use clap::{
     error::{ContextKind, ContextValue, ErrorKind},
 };
 use culprit_model::REDACTED_PLACEHOLDER;
-use culprit_model::window::{self, WindowMinutes};
+use culprit_model::window::WindowMinutes;
 use culprit_model::{Environment, Severity, t};
 use culprit_protocol::PublishedResourceCursor;
 use std::error::Error;
@@ -125,7 +125,7 @@ pub(crate) fn public_error(mut error: clap::Error) -> clap::Error {
 }
 
 pub(crate) fn parse_window_arg(text: &str) -> Result<u32, TimeSpanMessage> {
-    window::parse_window(text).map_err(TimeSpanMessage)
+    WindowMinutes::typed(text).map(WindowMinutes::minutes).map_err(TimeSpanMessage)
 }
 
 pub(crate) fn parse_window_days_arg(text: &str) -> Result<u32, TimeSpanMessage> {
