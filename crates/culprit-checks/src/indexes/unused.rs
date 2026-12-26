@@ -39,7 +39,8 @@ pub struct UnreadIndexes<'s> {
     schema: &'s str,
     table: &'s str,
     indexes: Vec<&'s IndexStat>,
-    size: f64,
+    /// Of all of them together. None if nobody knows it.
+    size: Option<f64>,
     /// The writes that maintained them since the counters started.
     writes: Option<f64>,
     /// SQL Server counts the writes that maintained each index (`user_updates`), not the table's: the number is the
@@ -83,7 +84,7 @@ fn unread_decision(u: &UnreadIndexes<'_>) -> IndexDecision {
     decision.severity = u.severity;
     decision.confidence = u.confidence;
     decision.evidence.impact.score = ScoreBasis::Explicit(u.score);
-    decision.metrics.push(IndexMetric::said(key!("common.metric.size"), u.size, Unit::Bytes));
+    decision.metrics.extend(IndexMetric::size(u.size));
     if let Some(w) = u.writes {
         let label = if u.index_counted {
             message!("check.unused_index.metric.index_writes")
@@ -133,11 +134,11 @@ pub(super) fn word_unread(u: &UnreadIndexes<'_>, profile: &culprit_model::Profil
         ),
     };
     let indexes = format::list(&u.indexes.iter().map(|i| i.name.clone()).collect::<Vec<_>>());
-    let size = format::bytes(u.size);
+    let size = u.size.map(format::bytes);
     words.summary = match u.writes {
         // Nothing written either: the cost is the space, not the upkeep.
         Some(0.0) => [
-            if u.index_counted {
+            Some(if u.index_counted {
                 t!("check.unused_index.summary.unwritten_index", indexes = &indexes, since = &since, n = n)
             } else {
                 t!(
@@ -146,11 +147,11 @@ pub(super) fn word_unread(u: &UnreadIndexes<'_>, profile: &culprit_model::Profil
                     since = &since,
                     table = &table_name
                 )
-            },
-            t!("check.unused_index.summary.space", size = &size, n = n),
+            }),
+            size.as_ref().map(|size| t!("check.unused_index.summary.space", size = size, n = n)),
         ],
         writes => [
-            match writes {
+            Some(match writes {
                 Some(w) if u.index_counted => t!(
                     "check.unused_index.summary.unread_index_written",
                     indexes = &indexes,
@@ -166,19 +167,27 @@ pub(super) fn word_unread(u: &UnreadIndexes<'_>, profile: &culprit_model::Profil
                     writes = format::count(w)
                 ),
                 None => t!("check.unused_index.summary.unread", indexes = &indexes, since = &since),
-            },
-            t!("check.unused_index.summary.upkeep", size = &size, n = n),
+            }),
+            Some(match &size {
+                Some(size) => t!("check.unused_index.summary.upkeep", size = size, n = n),
+                None => t!("check.unused_index.summary.upkeep_unsized", n = n),
+            }),
         ],
     }
     .into_iter()
+    .flatten()
     .chain(u.usage.elsewhere(n))
     .collect::<Vec<_>>()
     .join(" ");
-    set_label(&mut words, t!("check.unused_index.impact", size = &size));
+    let label = size.as_ref().map(|size| t!("check.unused_index.impact", size = size));
+    set_label(&mut words, label.unwrap_or_else(|| t!("check.unused_index.impact.unsized", n = n)));
     words.fix = Some(Fix {
         summary: advise(&u.cleanup, u.profile.unused_index_advice(u.server, u.table_kind)),
         sql: cleanup_script(&u.cleanup, profile),
-        cost: Some(t!("check.unused_index.fix_cost", size = &size, table = &table_name)),
+        cost: Some(match &size {
+            Some(size) => t!("check.unused_index.fix_cost", size = size, table = &table_name),
+            None => cheaper_writes(&table_name),
+        }),
     });
     words.verify = vec![t!("check.unused_index.verify.unread")];
     words.caveats.push(t!("check.unused_index.caveat.restarts"));
@@ -232,13 +241,15 @@ pub(super) fn cases<'a>(
             None => groups.push((&row.schema, &row.table, vec![i])),
         }
     }
-    let sized = |(_, _, group): &(&str, &str, Vec<usize>)| group.iter().map(|&i| fields.indexes[i].size_bytes).sum();
+    let size_of = |group: &[usize]| group.iter().map(|&i| fields.indexes[i].size_bytes).sum::<Option<f64>>();
+    let sized = |(_, _, group): &(&str, &str, Vec<usize>)| size_of(group);
     largest_first(groups, sized)
         .into_iter()
         .map(|(schema, table, group)| {
             let row = base.table(schema, table);
             let indexes: Vec<_> = group.iter().map(|i| &fields.indexes[*i]).collect();
-            let size: f64 = indexes.iter().filter_map(|row| row.size_bytes).sum();
+            let size = size_of(&group);
+            let known_size = size.unwrap_or(0.0);
             let added_up = indexes.iter().filter_map(|row| row.unread_days).reduce(f64::min);
             let writes = indexes
                 .iter()
@@ -262,7 +273,8 @@ pub(super) fn cases<'a>(
             let writes_a_day =
                 writes.zip(reading.of_table(row, since).days).map(|(count, rate_days)| count / rate_days);
             let everywhere = catalog.usage.counts_every_reader();
-            let costly = size >= 1024.0 * 1024.0 * 1024.0 || writes_a_day.is_some_and(|count| count >= UPKEEP_A_DAY);
+            let costly =
+                known_size >= 1024.0 * 1024.0 * 1024.0 || writes_a_day.is_some_and(|count| count >= UPKEEP_A_DAY);
             // Another server may need them, whatever they cost.
             let severity = if everywhere && costly { Severity::Medium } else { Severity::Low };
             let foreign_keys =
@@ -287,7 +299,7 @@ pub(super) fn cases<'a>(
                 foreign_keys,
                 keys_missing,
                 severity,
-                score: severity_score(severity) + (size / (1024.0 * 1024.0 * 1024.0)).min(10.0),
+                score: severity_score(severity) + (known_size / (1024.0 * 1024.0 * 1024.0)).min(10.0),
                 // A week of counting is what makes them unread; a month also covers a monthly job.
                 confidence: match days {
                     _ if !everywhere => Confidence::Low,

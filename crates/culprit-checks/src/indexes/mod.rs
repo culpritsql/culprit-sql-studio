@@ -394,6 +394,11 @@ fn subject(kind: SubjectKind, name: &str) -> Subject {
     Subject { kind, name: name.to_owned() }
 }
 
+/// What dropping an index brings if nobody knows its size.
+fn cheaper_writes(table: &str) -> String {
+    t!("check.unused_index.fix_cost_unsized", table = table)
+}
+
 fn set_label(words: &mut Words, label: String) {
     words.impact_label = label;
     words.impact_label_key.clear();

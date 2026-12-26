@@ -136,6 +136,11 @@ impl IndexMetric {
         }
     }
 
+    /// None if nobody knows the size.
+    pub fn size(bytes: Option<f64>) -> Option<Self> {
+        bytes.map(|bytes| Self::said(culprit_model::key!("common.metric.size"), bytes, Unit::Bytes))
+    }
+
     pub fn unkeyed(label: Message, value: f64, unit: Unit) -> Self {
         Self { evidence: MetricEvidence { key: None, value: MetricValue::Number { value, unit } }, label }
     }

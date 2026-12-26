@@ -26,7 +26,8 @@ pub struct DuplicateIndex<'s> {
     keeper: &'s IndexStat,
     /// The same keys as the keeper's, rather than a leading part of them.
     exact: bool,
-    size: f64,
+    /// None if nobody knows it.
+    size: Option<f64>,
     /// Its reads, once the usage counters have counted a week, with the days they counted.
     reads: Option<(f64, Option<f64>)>,
     severity: Severity,
@@ -49,7 +50,7 @@ impl<'s> DuplicateIndex<'s> {
             index,
             keeper,
             exact,
-            size,
+            size: index.size_bytes,
             reads: index.reads.filter(|_| usage.covers_week()).map(|r| (r, usage.watched_days)),
             severity,
             score: severity_score(severity) + (size / (1024.0 * 1024.0 * 1024.0)).min(8.0),
@@ -66,7 +67,7 @@ pub(super) fn decide<'s>(d: DuplicateIndex<'s>) -> Decision<IndexCase<DuplicateI
     decision.severity = d.severity;
     decision.confidence = d.confidence;
     decision.evidence.impact.score = ScoreBasis::Explicit(d.score);
-    decision.metrics.push(IndexMetric::said(key!("common.metric.size"), d.size, Unit::Bytes));
+    decision.metrics.extend(IndexMetric::size(d.size));
     if let Some((reads, days)) = d.reads {
         decision.metrics.push(IndexMetric::unkeyed(
             message!("common.metric.reads_of", index = &a.name),
@@ -115,11 +116,15 @@ pub(super) fn word_duplicate(d: &DuplicateIndex<'_>) -> Words {
         t!("check.duplicate_index.summary.upkeep", table = &table_name),
     ]
     .join(" ");
-    set_label(&mut words, t!("check.duplicate_index.impact", size = format::bytes(d.size)));
+    let size = d.size.map(format::bytes);
+    let label = size.as_ref().map(|size| t!("check.duplicate_index.impact", size = size));
+    set_label(&mut words, label.unwrap_or_else(|| t!("check.duplicate_index.impact.unsized")));
     words.fix = Some(Fix {
         summary: d.removal.advise(t!("check.duplicate_index.fix", index = &a.name, keeper = &b.name)),
         sql: d.removal.sql.clone().map(Into::into),
-        cost: Some(t!("check.duplicate_index.fix_cost", size = format::bytes(d.size))),
+        cost: Some(
+            size.map_or_else(|| cheaper_writes(&table_name), |size| t!("check.duplicate_index.fix_cost", size = size)),
+        ),
     });
     words.verify = vec![
         t!("check.duplicate_index.verify.gone", index = &a.name, keeper = &b.name),
