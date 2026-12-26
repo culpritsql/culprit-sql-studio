@@ -80,55 +80,52 @@ pub(super) fn sized(
     Ok((request, parts))
 }
 
+/// What the polls remember goes with the first ones, and each incident is whole in one part.
 pub(super) fn checkpoint_parts(
     checkpoint: &DiagnosticCheckpoint,
     budget: &CollectionBudget,
 ) -> Result<Vec<DiagnosticCheckpointPart>> {
-    let mut output = Vec::new();
-    let mut part = DiagnosticCheckpointPart {
+    let too_large = || locate_error!(problem(OutboxProblem::Capacity), "diagnostic.commit.part_size");
+    let limit = (budget.page_bytes as usize).checked_sub(ENVELOPE_ALLOWANCE_BYTES).ok_or_else(too_large)?;
+    let empty = |part: usize| DiagnosticCheckpointPart {
         id: String::new(),
         controller_version: checkpoint.controller_version,
         target: checkpoint.target.clone(),
         input: checkpoint.input.clone(),
-        part: 0,
+        part: part as u32,
         parts: MAX_DIAGNOSTIC_EPISODES as u32,
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
+        episodes: vec![],
+    };
+    let mut parts = Vec::new();
+    let mut part = DiagnosticCheckpointPart {
         watch: checkpoint.watch.clone(),
         ended: checkpoint.ended.clone(),
         recorded: checkpoint.recorded.clone(),
-        episodes: vec![],
+        ..empty(0)
     };
-    let limit =
-        (budget.page_bytes as usize).checked_sub(ENVELOPE_ALLOWANCE_BYTES).ok_or_else(|| locate_error!(integrity()))?;
+    let mut bytes = json_size(&part, limit).map_err(|_| too_large())?;
     for episode in &checkpoint.episodes {
-        part.episodes.push(episode.clone());
-        if serde_json::to_vec(&part).map_err(|_| locate_error!(integrity()))?.len() > limit {
-            let last = part.episodes.pop().ok_or_else(|| locate_error!(integrity()))?;
-            if part.episodes.is_empty() {
-                return Err(locate_error!(problem(OutboxProblem::Capacity)));
-            }
-            output.push(part);
-            part = DiagnosticCheckpointPart {
-                id: String::new(),
-                controller_version: checkpoint.controller_version,
-                target: checkpoint.target.clone(),
-                input: checkpoint.input.clone(),
-                part: output.len() as u32,
-                parts: MAX_DIAGNOSTIC_EPISODES as u32,
-                watch: checkpoint.watch.clone(),
-                ended: checkpoint.ended.clone(),
-                recorded: checkpoint.recorded.clone(),
-                episodes: vec![last],
-            };
-            if serde_json::to_vec(&part).map_err(|_| locate_error!(integrity()))?.len() > limit {
-                return Err(locate_error!(problem(OutboxProblem::Capacity)));
-            }
+        // With the comma before it.
+        let own = json_size(episode, limit).map_err(|_| too_large())? + 1;
+        if bytes + own > limit {
+            let next = empty(parts.len() + 1);
+            bytes = json_size(&next, limit).map_err(|_| too_large())?;
+            parts.push(std::mem::replace(&mut part, next));
         }
+        if bytes + own > limit {
+            return Err(too_large());
+        }
+        bytes += own;
+        part.episodes.push(episode.clone());
     }
-    output.push(part);
-    let count = output.len() as u32;
-    for part in &mut output {
+    parts.push(part);
+    let count = parts.len() as u32;
+    for part in &mut parts {
         part.parts = count;
         part.id = part.expected_id()?;
     }
-    Ok(output)
+    Ok(parts)
 }

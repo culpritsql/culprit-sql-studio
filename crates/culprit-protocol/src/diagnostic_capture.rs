@@ -602,7 +602,8 @@ pub struct DiagnosticCheckpointPart<Episode> {
     pub input: DiagnosticCaptureRef,
     pub part: u32,
     pub parts: u32,
-    /// This, `ended` and `recorded` are the same in every part.
+    /// Only the first part has this, `ended` and `recorded`. So how much they take changes nothing about how large an
+    /// incident can be.
     pub watch: Option<PollWatch>,
     pub ended: Vec<EndedStatement>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -616,11 +617,14 @@ impl<Episode: CheckpointEpisode> DiagnosticCheckpointPart<Episode> {
             && self.parts > 0
             && self.parts <= MAX_DIAGNOSTIC_EPISODES as u32
             && self.part < self.parts
-            && (self.parts == 1 || !self.episodes.is_empty())
+            && (self.part == 0 || !self.episodes.is_empty() && !self.remembers_something())
             && self.watch.as_ref().is_none_or(PollWatch::is_valid)
             && are_valid(&self.ended)
             && RecordedCrowd::are_valid(&self.recorded)
             && valid_checkpoint(self.controller_version, &self.target, &self.input, &self.episodes)
+    }
+    fn remembers_something(&self) -> bool {
+        self.watch.is_some() || !self.ended.is_empty() || !self.recorded.is_empty()
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
@@ -659,9 +663,6 @@ impl<Episode: CheckpointEpisode> DiagnosticCheckpointPart<Episode> {
                 || part.controller_version != checkpoint.controller_version
                 || part.target != checkpoint.target
                 || part.input != checkpoint.input
-                || part.watch != checkpoint.watch
-                || part.ended != checkpoint.ended
-                || part.recorded != checkpoint.recorded
             {
                 return Err(culprit_model::locate_error!(invalid_page()));
             }

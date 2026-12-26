@@ -13,6 +13,7 @@ use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, ActivityPopulation, ActivitySnapshotDescription, CollectionBudget,
     CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle,
     NativeRecordIdentity, OutboxLimits, SourceWorkState,
+    blocking::{RecordedCrowd, WaitCrowd},
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
 mod beside;
@@ -729,9 +730,17 @@ fn a_large_checkpoint_is_packed_as_bounded_complete_parts_instead_of_one_oversiz
         episode.id = episode.expected_id().unwrap();
         checkpoint.episodes.push(episode);
     }
+    // What the polls remember nearly fills the first part, so every incident is in another one.
+    let at = checkpoint.episodes[0].last_seen_at.clone();
+    let crowds = (0..11).map(|number| RecordedCrowd {
+        scope: digest(b"scope"),
+        source: "statement-history".into(),
+        crowd: WaitCrowd { trouble: format!("{number:x<900}"), at: at.clone() },
+    });
+    checkpoint.recorded = crowds.collect();
     let budget = CollectionBudget { page_bytes: 16 * 1024, ..Default::default() };
     let parts = super::room::checkpoint_parts(&checkpoint, &budget).unwrap();
-    assert!(parts.len() > 1);
+    assert!(parts.len() > 2 && parts[0].episodes.is_empty());
     assert!(parts.iter().all(|part| serde_json::to_vec(part).unwrap().len() < budget.page_bytes as usize));
     assert_eq!(DiagnosticCheckpointPart::assemble(parts).unwrap(), checkpoint);
 }

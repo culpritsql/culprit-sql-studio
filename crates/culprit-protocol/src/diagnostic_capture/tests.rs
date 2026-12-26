@@ -1,5 +1,6 @@
 use super::*;
-use culprit_model::{CaptureIdentity, CaptureRevision, DatabaseIdentity, EngineId, plan::digest};
+use crate::blocking::WaitCrowd;
+use culprit_model::{CaptureIdentity, CaptureRevision, DatabaseIdentity, EngineId, UtcInstant, plan::digest};
 
 fn parent() -> DiagnosticCaptureRef {
     DiagnosticCaptureRef {
@@ -159,13 +160,20 @@ fn part(index: u32) -> DiagnosticCheckpointPart<Episode> {
 
 #[test]
 fn checkpoint_assembly_requires_each_part_and_rechecks_episode_ownership_and_uniqueness() {
-    let first = part(0);
+    let recorded = RecordedCrowd {
+        scope: digest(b"scope"),
+        source: "statement-history".into(),
+        crowd: WaitCrowd { trouble: "page-7".into(), at: UtcInstant::parse("2026-12-26T14:00:00Z").unwrap() },
+    };
+    let mut first = part(0);
+    first.recorded = vec![recorded.clone()];
     let second = part(1);
     let wire = serde_json::to_vec(&[&second, &first]).unwrap();
     let decoded: Vec<DiagnosticCheckpointPart<Episode>> = serde_json::from_slice(&wire).unwrap();
     let checkpoint = DiagnosticCheckpointPart::assemble(decoded).unwrap();
     assert_eq!(checkpoint.episodes[0].id, "0");
     assert_eq!(checkpoint.episodes[1].id, "1");
+    assert_eq!(checkpoint.recorded, [recorded.clone()]);
     assert!(checkpoint.key().is_ok());
     assert!(DiagnosticCheckpointPart::assemble(vec![first.clone()]).is_err());
     let mut other = second.clone();
@@ -175,6 +183,12 @@ fn checkpoint_assembly_requires_each_part_and_rechecks_episode_ownership_and_uni
     let mut other = second.clone();
     other.episodes[0].target = database("another");
     assert!(DiagnosticCheckpointPart::assemble(vec![first.clone(), other]).is_err());
+    let mut other = second.clone();
+    other.recorded = vec![recorded];
+    assert!(DiagnosticCheckpointPart::assemble(vec![first.clone(), other]).is_err(), "only the first part has it");
+    let mut other = first.clone();
+    other.episodes.clear();
+    assert!(other.is_valid(), "it can take a whole part");
     let mut other = second;
     other.episodes[0].retained = false;
     assert!(DiagnosticCheckpointPart::assemble(vec![first, other]).is_err());
