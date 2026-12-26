@@ -2,12 +2,13 @@
 
 use crate::evidence::SqliteFact;
 use culprit_model::Result;
-use culprit_protocol::own_rows::{FactOwner, OwnRows, RowFits, RowView, RowsOf};
+use culprit_protocol::own_rows::{FactOwner, MemberReads, OwnRows, RowFits, RowView, RowsOf};
 use std::convert::Infallible;
 
 impl FactOwner for SqliteFact {
     type Dataset = Infallible;
     type Question = Infallible;
+    const MEMBER_READS: Option<MemberReads<Infallible>> = None;
 }
 
 impl<Source, Row> OwnRows<Source, Row> for SqliteFact {

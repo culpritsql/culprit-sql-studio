@@ -6,7 +6,7 @@
 
 use crate::{
     CollectionDescriptionFields, CollectionStop, CollectionTarget, DatasetFields, NativeReadContext, ObservedSample,
-    captured_snapshot::OperationalSource, source_observation::CollectionSource,
+    SourcePartition, captured_snapshot::OperationalSource, source_observation::CollectionSource,
 };
 use culprit_model::{
     Result, SourceId, SourceState, locate_error, native_counters::NativeCounterSet,
@@ -20,6 +20,23 @@ pub mod test_support;
 pub trait FactOwner: Sized {
     type Dataset: Copy;
     type Question: Copy + 'static;
+
+    /// `None` for an engine whose reads never depend on the member of a server that answered.
+    const MEMBER_READS: Option<MemberReads<Self::Dataset>>;
+}
+
+/// What an engine says about reads that reach one member of a server, or a resource that several databases share.
+pub struct MemberReads<Dataset> {
+    /// Whether a plain capture of the dataset can be about the one member that answered.
+    pub of_one_member: fn(DatasetFields<Dataset>) -> bool,
+    /// Whether the recorded place names that member well enough for the dataset.
+    pub names_member: fn(DatasetFields<Dataset>, &CollectionTarget, &SourcePartition) -> bool,
+    /// Whether a capture of this target's counters has to prove that its login may see them.
+    pub needs_authority: fn(&CollectionTarget) -> bool,
+    /// Whether a history from this source has to say which resource it is about.
+    pub needs_history_scope: fn(source: &str) -> bool,
+    /// Whether a failure is kept although the read couldn't name the member it happened on.
+    pub keeps_failures_without_member: fn(&CollectionTarget, &SourcePartition, source: &str) -> bool,
 }
 
 /// The host's capture, as an engine sees it when it judges a row.

@@ -8,12 +8,13 @@ use culprit_model::Result;
 use culprit_protocol::{
     DatasetFields, TelemetryCollection,
     captured_snapshot::OperationalSource,
-    own_rows::{FactOwner, OwnRows, RowFits, RowSource, RowView, RowsOf, SharedBody, StoredRow},
+    own_rows::{FactOwner, MemberReads, OwnRows, RowFits, RowSource, RowView, RowsOf, SharedBody, StoredRow},
 };
 
 impl<Observed, Read, Focus> FactOwner for MysqlFact<Observed, Read, Focus> {
     type Dataset = MysqlCaptureDataset;
     type Question = MysqlQuestion;
+    const MEMBER_READS: Option<MemberReads<MysqlCaptureDataset>> = None;
 }
 
 impl<Observed, Read, Focus, Source, Row> OwnRows<Source, Row> for MysqlFact<Observed, Read, Focus>

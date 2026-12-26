@@ -106,7 +106,7 @@ mod native_read_context;
 pub(crate) use native_read_context::tests::read_context;
 mod observation;
 mod own_rows;
-pub(crate) use own_rows::RowRules;
+pub(crate) use own_rows::{MemberRules, RowRules};
 #[cfg(test)]
 pub(crate) use own_rows::{archive_admits, capture_holds, capture_holds_body};
 mod parallel_workers;
@@ -266,7 +266,6 @@ pub use settings::{
     CapturedPoolSettingsRead, NativeSettingsContext, NativeSettingsFormat, RecordedPoolSettingsRead,
     mssql_pool_settings_membership, validate_mssql_pool_settings_read,
 };
-pub(crate) use state::mssql_local_resource_accepts_partition;
 pub use state::{NativeDataset, PagedSnapshotDescription, SnapshotDataset, StateSnapshotDescription};
 pub use statement_counters::StatementCounterSnapshot;
 pub type CollectionResource = culprit_protocol::CollectionResource<TelemetryCollection>;

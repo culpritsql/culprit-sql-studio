@@ -7,8 +7,8 @@ use crate::{
     evidence::NativeProjection,
     facts::EngineFact,
     telemetry::{
-        CollectionDescription, NativeDataset, ReplicationFact, RowRules, SnapshotDataset, SourceObservation,
-        SourceReadQuestion, TelemetryRecord, checked_wait_counters,
+        CollectionDescription, MemberRules, NativeDataset, ReplicationFact, RowRules, SnapshotDataset,
+        SourceObservation, SourceReadQuestion, TelemetryRecord, checked_wait_counters,
     },
     waits::PressureNative,
 };
@@ -124,7 +124,7 @@ impl<'a> Beside<'a> {
 }
 
 /// An engine's saved captures, without the type of its facts.
-pub trait SavedCaptures: RowRules {
+pub trait SavedCaptures: RowRules + MemberRules {
     /// What the checks do with this kind of capture.
     fn use_in_scan(&self, source: SavedSource<NativeDataset>, subject: CaptureSubject) -> ScanUse<()>;
     /// Whether this kind of capture names statements whose texts are in another one.
@@ -163,9 +163,15 @@ culprit_knowledge_roster::engine_captures! {
     fn engine_captures of EngineFact on NativeDataset asking SourceReadQuestion, placed by Host as SavedCaptures
 }
 
+static ENGINES: LazyLock<Vec<(EngineId, Box<dyn SavedCaptures>)>> = LazyLock::new(engine_captures);
+
+/// For a question about a capture whose engine isn't known yet.
+pub fn every_engine() -> impl Iterator<Item = &'static dyn SavedCaptures> {
+    ENGINES.iter().map(|(_, captures)| &**captures)
+}
+
 /// The answers of one engine about its saved captures. An engine that Culprit has no code for has shared captures only.
 pub fn captures_of(engine: &EngineId) -> &'static dyn SavedCaptures {
-    static ENGINES: LazyLock<Vec<(EngineId, Box<dyn SavedCaptures>)>> = LazyLock::new(engine_captures);
     ENGINES.iter().find(|(id, _)| id == engine).map_or(&SharedCaptures, |(_, captures)| &**captures)
 }
 

@@ -4,6 +4,7 @@ use culprit_protocol::{
     CollectionStop, CollectionSubject, CollectionTarget, DatasetFields, DiagnosticInputIneligibility,
     RetainedPointFamily, SourcePartition, TelemetryStream,
     own_datasets::{OwnDatasets, ReadHeader},
+    own_rows::MemberReads,
     saved_scan::ScanUse,
     source_observation::CollectionSource,
 };
@@ -141,6 +142,19 @@ impl LocalResourceRead {
             && (self == Self::Measurement || crate::read_sources::owns_local_catalog_partition(target, partition))
     }
 }
+
+pub(crate) const MEMBER_READS: MemberReads<MssqlDataset> = MemberReads {
+    of_one_member: |dataset| LocalResourceRead::for_dataset(dataset).is_some(),
+    names_member: |dataset, target, partition| {
+        LocalResourceRead::for_dataset(dataset).is_some_and(|read| read.accepts_partition(target, partition))
+    },
+    needs_authority: crate::resources::pool::is_mssql_pool_shared_target,
+    needs_history_scope: |source| {
+        source == crate::resources::readable_history::MSSQL_READABLE_RESOURCE_HISTORY_SOURCE
+            || source == crate::read_sources::resources::MANAGED_INSTANCE_RESOURCES.id
+    },
+    keeps_failures_without_member: crate::native_failures::extended_events::permits_unidentified_member,
+};
 
 /// What the checks read from a capture of a dataset that only SQL Server has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

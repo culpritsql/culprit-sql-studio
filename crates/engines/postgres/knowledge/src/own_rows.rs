@@ -6,13 +6,14 @@ use crate::{
 };
 use culprit_model::Result;
 use culprit_postgres_portable::capture::PostgresDataset;
-use culprit_protocol::own_rows::{FactOwner, OwnRows, RowFits, RowSource, RowView, RowsOf, StoredRow};
+use culprit_protocol::own_rows::{FactOwner, MemberReads, OwnRows, RowFits, RowSource, RowView, RowsOf, StoredRow};
 
 impl<Observed, Focus, Actor, Original, Conflicts, Replay> FactOwner
     for PostgresFact<Observed, Focus, Actor, Original, Conflicts, Replay>
 {
     type Dataset = PostgresDataset;
     type Question = PostgresQuestion;
+    const MEMBER_READS: Option<MemberReads<PostgresDataset>> = None;
 }
 
 impl<Observed, Focus, Actor, Original, Conflicts, Replay, Source, Row> OwnRows<Source, Row>

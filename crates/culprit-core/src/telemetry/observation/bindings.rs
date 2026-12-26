@@ -1,4 +1,5 @@
 //! Bind the protocol's native admission rules to the installed capture types.
+use crate::retained_synthesis::collected_evidence::{captures_of, every_engine};
 use crate::telemetry::{
     ActivityRequestFocus, CurrentRequestWorkProfile, FocusedRequestResult, NativeDataset, NativeSettingsContext,
     SnapshotDataset, StateSnapshotDescription,
@@ -11,14 +12,11 @@ use culprit_protocol::{
 
 impl AcquisitionPolicy<NativeSettingsContext> for NativeDataset {
     fn accepts_local_resource(snapshot: &StateSnapshotDescription) -> bool {
-        super::super::state::local_resource_read(snapshot).is_some()
+        // The place of the capture is judged with its target, once both are known.
+        snapshot.is_valid() && every_engine().any(|engine| engine.reads_one_member(snapshot.dataset))
     }
     fn accepts_local_read(dataset: SnapshotDataset, execution: &NativeReadContext) -> bool {
-        use culprit_mssql::dataset::LocalResourceRead;
-        dataset
-            .try_map_native(NativeDataset::mssql)
-            .and_then(LocalResourceRead::for_dataset)
-            .is_some_and(|read| read.accepts_partition(&execution.target, &execution.partition))
+        captures_of(&execution.target.engine()).names_member(dataset, &execution.target, &execution.partition)
     }
     fn owns_database_replication(engine: &EngineId) -> bool {
         <dyn crate::NativeReplication>::for_engine(engine).known_property().is_some()

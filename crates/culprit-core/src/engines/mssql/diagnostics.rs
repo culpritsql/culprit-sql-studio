@@ -70,19 +70,6 @@ impl NativeDiagnosticInputs for Mssql {
 }
 
 impl NativeSourceScope for Mssql {
-    fn requires_operational_scope(&self, target: &culprit_protocol::CollectionTarget) -> bool {
-        culprit_mssql::resources::pool::is_mssql_pool_shared_target(target)
-    }
-
-    fn local_resource_accepts_partition(
-        &self,
-        snapshot: &crate::telemetry::StateSnapshotDescription,
-        target: &culprit_protocol::CollectionTarget,
-        partition: &culprit_protocol::SourcePartition,
-    ) -> bool {
-        crate::telemetry::mssql_local_resource_accepts_partition(snapshot, target, partition)
-    }
-
     fn permits_failure_history_target(&self, target: &culprit_protocol::CollectionTarget, source: &str) -> bool {
         match target {
             culprit_protocol::CollectionTarget::Shared(_) => true,
@@ -91,20 +78,6 @@ impl NativeSourceScope for Mssql {
             }
             culprit_protocol::CollectionTarget::ConfiguredConnection(_) => false,
         }
-    }
-
-    fn claims_scoped_sample_history_source(&self, source: &str) -> bool {
-        source == culprit_mssql::resources::readable_history::MSSQL_READABLE_RESOURCE_HISTORY_SOURCE
-            || source == crate::telemetry::MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE
-    }
-
-    fn permits_unidentified_failure_member(
-        &self,
-        target: &culprit_protocol::CollectionTarget,
-        partition: &culprit_protocol::SourcePartition,
-        source: &str,
-    ) -> bool {
-        culprit_mssql::native_failures::extended_events::permits_unidentified_member(target, partition, source)
     }
 
     fn focused_references_complete(

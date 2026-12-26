@@ -3,7 +3,6 @@
 use super::{Deserialize, Serialize, TS};
 #[cfg(test)]
 use culprit_model::{coverage::SourceState, error::ErrorCode};
-pub(super) use culprit_mssql::dataset::LocalResourceRead;
 use culprit_mssql_portable::capture::MssqlDataset;
 #[cfg(test)]
 use {
@@ -26,21 +25,6 @@ culprit_knowledge_roster::engine_datasets! {
 }
 
 pub type SnapshotDataset = culprit_protocol::DatasetFields<NativeDataset>;
-
-pub(super) fn local_resource_read(snapshot: &StateSnapshotDescription) -> Option<LocalResourceRead> {
-    if !snapshot.is_valid() {
-        return None;
-    }
-    LocalResourceRead::for_dataset(snapshot.dataset.try_map_native(NativeDataset::mssql)?)
-}
-
-pub(crate) fn mssql_local_resource_accepts_partition(
-    snapshot: &StateSnapshotDescription,
-    target: &culprit_protocol::CollectionTarget,
-    partition: &culprit_protocol::SourcePartition,
-) -> bool {
-    local_resource_read(snapshot).is_some_and(|read| read.accepts_partition(target, partition))
-}
 
 impl NativeDataset {
     pub fn mssql(self) -> Option<MssqlDataset> {

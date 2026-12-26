@@ -22,7 +22,7 @@ use culprit_mssql_portable::capture::{MssqlChangeCaptureFamily, MssqlQuestion};
 use culprit_protocol::{
     DatasetFields, ObservedSample,
     activity::{ActivityFocusSource, ActivityLock, RequestPoint, RequestSession},
-    own_rows::{Answered, FactOwner, OwnRows, RowFits, RowSource, RowView, RowsOf},
+    own_rows::{Answered, FactOwner, MemberReads, OwnRows, RowFits, RowSource, RowView, RowsOf},
 };
 use serde::Serialize;
 
@@ -31,6 +31,7 @@ type Fact<Session, Lock, Source, Row> = MssqlFact<RequestPoint<Session, Lock>, S
 impl<Request, Source, Row> FactOwner for MssqlFact<Request, Source, Row> {
     type Dataset = MssqlDataset;
     type Question = MssqlQuestion;
+    const MEMBER_READS: Option<MemberReads<MssqlDataset>> = Some(crate::dataset::MEMBER_READS);
 }
 
 impl<Session, Lock, Source, Row> OwnRows<Source, Row> for Fact<Session, Lock, Source, Row>

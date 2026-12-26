@@ -2,7 +2,7 @@
 //! Engines validate the pair of native endpoints before exposing the verified window.
 use crate::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
 use crate::own_datasets::OwnQuestions;
-use crate::own_rows::FactOwner;
+use crate::own_rows::{FactOwner, MemberReads};
 use crate::request_work::NativeRequestOrigin;
 use crate::source_read::{QuestionDefinition, ReadAuthority, ReadPolicy, ReadSource, SnapshotQuestion, SnapshotRows};
 use crate::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, TelemetryStream};
@@ -21,6 +21,7 @@ pub struct SecondaryRecovery;
 impl FactOwner for SecondaryRecovery {
     type Dataset = Infallible;
     type Question = ();
+    const MEMBER_READS: Option<MemberReads<Infallible>> = None;
 }
 
 impl OwnQuestions for SecondaryRecovery {

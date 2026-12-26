@@ -2,12 +2,13 @@
 
 use crate::evidence::YugabyteFact;
 use culprit_model::Result;
-use culprit_protocol::own_rows::{FactOwner, OwnRows, RowFits, RowSource, RowView, RowsOf};
+use culprit_protocol::own_rows::{FactOwner, MemberReads, OwnRows, RowFits, RowSource, RowView, RowsOf};
 use std::convert::Infallible;
 
 impl<Read> FactOwner for YugabyteFact<Read> {
     type Dataset = Infallible;
     type Question = Infallible;
+    const MEMBER_READS: Option<MemberReads<Infallible>> = None;
 }
 
 impl<Read, Source: RowSource<Row>, Row> OwnRows<Source, Row> for YugabyteFact<Read> {

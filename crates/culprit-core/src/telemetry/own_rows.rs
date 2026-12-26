@@ -9,7 +9,7 @@ use crate::{
 };
 use culprit_model::{Result, error_detail::CollectionStop, locate_error};
 use culprit_protocol::{
-    NativeReadContext, ObservedSample,
+    CollectionTarget, NativeReadContext, ObservedSample, SourcePartition,
     own_rows::{Answered, FactOwner, OwnRows, RowFits, RowSource, RowView, RowsOf, SharedBody, StoredRow},
     saved_scan::SavedScans,
 };
@@ -96,6 +96,73 @@ where
         let single = SourceObservation::bound_read_point(source, question).map(|(_, state)| state);
         let answer = Answered { execution: &header.execution, single };
         Ok(Own::row_fits(source, RowsOf::Question(asked, answer), self.view(row))? == RowFits::Yes)
+    }
+}
+
+/// Which reads of an engine reach one member of a server or a shared resource. An engine without such reads accepts none
+/// and asks for no proof.
+pub trait MemberRules {
+    fn reads_one_member(&self, dataset: SnapshotDataset) -> bool;
+    fn names_member(&self, dataset: SnapshotDataset, target: &CollectionTarget, partition: &SourcePartition) -> bool;
+    fn needs_authority(&self, target: &CollectionTarget) -> bool;
+    fn needs_history_scope(&self, source: &str) -> bool;
+    fn keeps_failures_without_member(
+        &self,
+        target: &CollectionTarget,
+        partition: &SourcePartition,
+        source: &str,
+    ) -> bool;
+}
+
+impl<Own: SavedScans<CollectionDescription, Observation>> MemberRules for Host<Own> {
+    fn reads_one_member(&self, dataset: SnapshotDataset) -> bool {
+        Own::MEMBER_READS.is_some_and(|reads| dataset.try_map_native(self.dataset).is_some_and(reads.of_one_member))
+    }
+
+    fn names_member(&self, dataset: SnapshotDataset, target: &CollectionTarget, partition: &SourcePartition) -> bool {
+        Own::MEMBER_READS.is_some_and(|reads| {
+            let own = dataset.try_map_native(self.dataset);
+            own.is_some_and(|dataset| (reads.names_member)(dataset, target, partition))
+        })
+    }
+
+    fn needs_authority(&self, target: &CollectionTarget) -> bool {
+        Own::MEMBER_READS.is_some_and(|reads| (reads.needs_authority)(target))
+    }
+
+    fn needs_history_scope(&self, source: &str) -> bool {
+        Own::MEMBER_READS.is_some_and(|reads| (reads.needs_history_scope)(source))
+    }
+
+    fn keeps_failures_without_member(
+        &self,
+        target: &CollectionTarget,
+        partition: &SourcePartition,
+        source: &str,
+    ) -> bool {
+        Own::MEMBER_READS.is_some_and(|reads| (reads.keeps_failures_without_member)(target, partition, source))
+    }
+}
+
+impl MemberRules for SharedCaptures {
+    fn reads_one_member(&self, _: SnapshotDataset) -> bool {
+        false
+    }
+
+    fn names_member(&self, _: SnapshotDataset, _: &CollectionTarget, _: &SourcePartition) -> bool {
+        false
+    }
+
+    fn needs_authority(&self, _: &CollectionTarget) -> bool {
+        false
+    }
+
+    fn needs_history_scope(&self, _: &str) -> bool {
+        false
+    }
+
+    fn keeps_failures_without_member(&self, _: &CollectionTarget, _: &SourcePartition, _: &str) -> bool {
+        false
     }
 }
 

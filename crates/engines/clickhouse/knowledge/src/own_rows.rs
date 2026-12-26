@@ -7,13 +7,14 @@ use crate::{
 use culprit_model::Result;
 use culprit_protocol::{
     DatasetFields,
-    own_rows::{FactOwner, OwnRows, RowFits, RowSource, RowView, RowsOf, describe},
+    own_rows::{FactOwner, MemberReads, OwnRows, RowFits, RowSource, RowView, RowsOf, describe},
 };
 use std::convert::Infallible;
 
 impl FactOwner for ClickhouseFact {
     type Dataset = Infallible;
     type Question = Infallible;
+    const MEMBER_READS: Option<MemberReads<Infallible>> = None;
 }
 
 impl<Source: RowSource<Row>, Row> OwnRows<Source, Row> for ClickhouseFact {
