@@ -41,10 +41,11 @@ This version is about one question: something is wrong with a database, so who i
 ### Archive
 
 - **The worst first.** `culprit window` begins with the worst case of the time you ask for and says how many it leaves out. If it reaches a limit, you get what was read until then. How long it takes no longer depends on the size of the archive.
+- **What is gone.** A check that found more cases than it lists no longer counts as proof that a case it doesn't list is gone. In the answers of `window`, also for agents, `conclusive_checks` leaves such a check out.
 - **One query for the warehouse.** `PilotAnswers` returns the incidents and findings of a database and a time, the worst first, with the SQL and who is responsible. An alert can print `SeenFrom`, the time since when an incident goes on.
 - **Each cause once.** The findings list has one row for a cause, not one for every hour in which it was found again.
 - **The time at which it happened.** An answer about an hour is found under that hour, even if the collector read it much later. Until now, it was found only under the time of the read. If the server's time isn't known, the answer says so.
-- **Alerts after an outage.** The alerts of the warehouse go by when something arrived, and no longer by when it happened. What an outage held back is told when it arrives, with the time it is about, and an incident that is over by then says so. The ten worst come one by one, with the number of the others. Analyzing a read again raises nothing.
+- **Alerts after an outage.** The alerts of the warehouse go by when something arrived, and no longer by when it happened. What an outage held back is told when it arrives, with the time it is about, and an incident that is over by then says so. The ten worst come one by one, with the number of the others. Each incident is told once, also when only a later analysis could see it. A serious finding is told again only if it got worse or was gone for a day. Deadlocks go by their arrival too, up to a day after they happened. The alarms name the database, and an incident that can't be told because its first record is missing has an alarm of its own.
 - **Late reads.** The status, the fleet view and the alarm know how often each source is read. An alarm now means that a read is late by its own rhythm, and it names the source. Until now, a database with an hourly read looked late most of the time.
 - **Large archives.** The status and the fleet view of the warehouse take a fraction of the time that they took.
 

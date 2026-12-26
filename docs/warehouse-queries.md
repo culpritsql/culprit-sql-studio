@@ -320,13 +320,21 @@ The window of an alert means "arrived within" and not "happened within". What an
 the collector held back is therefore told when it arrives, however late that is, and `SeenFrom`, `SeenUntil`,
 `OriginalObservedFrom` and `OriginalObservedUntil` say which time it is about.
 
-Only the first analysis of a read counts. After an update, Culprit analyzes the stored reads again, and the same read can
-be delivered twice. Both stay silent, also when the older analysis has other rules or came before a change of the tables.
+What counts is the first arrival of the incident, the finding or the deadlock itself, in an analysis by any rules. After an
+update, Culprit analyzes the stored reads again, and the same read can be delivered twice. Both stay silent if the case
+was already there. If the first analysis of a read couldn't see it, the later analysis that can is news.
 Rows whose time of arrival isn't known, such as those from before the upgrade to 0.7.4, count as having arrived long ago.
 
-`NewIncidents` takes the analysis of an incident's first record and shows the latest one. It leaves out incomplete
-selected inputs, unavailable incident evaluation and incomplete published output membership. The returned cause/action
-may therefore be enriched without creating a new alert:
+- **An incident** is told once, however late it arrives.
+- **A serious finding** is told again only if its severity rises, or if nobody found it for 24 hours. The analysis has to
+  have all inputs that it chose. A read that is older than 24 hours when its analysis arrives raises nothing.
+- **A deadlock** (`NewDeadlocks`) is told once, unless it's older than 24 hours when it arrives.
+
+The answers and the views for a time window have what is too old for an alert.
+
+`NewIncidents` finds the first record of an incident and shows the latest one. If the analysis had only a part of its
+inputs, it's told all the same, and `InputReadComplete` and `ContextIssues` say so. The returned cause and action may
+change later without creating a new alert:
 
 ```kusto
 PilotNewIncidents("Orders production", ago(5m), now(), now())
@@ -336,6 +344,10 @@ PilotNewIncidents("Orders production", ago(5m), now(), now())
 SELECT * FROM PilotNewIncidents(resource='Orders production', from=now64(9)-INTERVAL 5 MINUTE,
                                until=now64(9), asof=now64(9));
 ```
+
+If the first record of an incident is missing, or its copies contradict each other, the incident can't be told.
+`HeldBackIncidents` lists those with their database, the title of the earliest record and the reason. The pack has the query
+`held-back-incidents` for it.
 
 `NewIncidents`, `NewHighFindings` and `NewRegressions` return at most ten rows, the worst first by `Rank`. `Cases` says
 how many there are in all, so a message can say "and 37 more". `IsOpen` is false if an incident is over: then print
