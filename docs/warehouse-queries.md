@@ -13,8 +13,9 @@ culprit collect queries --config archive.json --name Pilot \
 
 Use the actual collector rules/package/build identity; `--analyzer-revision` selects a recorded build revision when
 present. There is no lexical “latest rules” policy. An incident that these rules have not analyzed yet is shown with
-the newest analysis by other rules, so an open incident stays visible after an upgrade. Findings and changes come
-from the configured rules only. `--history-from` is a retained-publication lower bound, not a complete-history assertion.
+the newest analysis by other rules, so an open incident stays visible after an upgrade. So does a finding, as long as
+these rules couldn't judge its check for the same read. Changes come from the configured rules only. `--history-from`
+is a retained-publication lower bound, not a complete-history assertion.
 
 Generation opens the configured original-evidence root through the existing bounded evidence session and validates
 the actual namespace. Contract, schema and store IDs are embedded in the functions/views; operators do not enter
@@ -63,7 +64,9 @@ the number of rows. An incident that began before the window belongs to it as lo
 saved about it for 7 days, it is no longer found.
 
 After an update, an incident keeps the answer of the earlier rules until the new ones have read it, and
-`ConfiguredRules` is false for it. Findings are listed only by the rules of this installation.
+`ConfiguredRules` is false for it. A finding keeps its earlier answer until an analysis of the same read by the new rules
+could judge its check. If that one finds nothing, the finding is gone. If it lacked something that the check needs, the
+earlier answer stays. An analysis of another read changes nothing about it.
 
 A text that isn't known, such as `Sql`, is empty in ADX and `NULL` in ClickHouse.
 
@@ -267,9 +270,10 @@ older active row. Resolved heads remain readable, and IncidentHistory retains or
 
 Findings lists each cause once, with what the newest analysis in the window says about it. A cause that an hourly
 analysis finds again is therefore one row a day and not 24. FindingHistory has every row, so filter it by `CaseId` to
-see how a cause developed. NewHighFindings and NewRegressions go by [arrival](#alerts-over-recorded-answers). They first
-apply their conditions and then take the newest row, so a finding that was high for an hour doesn't disappear when the
-next analysis grades it lower. FleetSummary counts causes.
+see how a cause developed. If several analyses judged the same read, only one of them counts in both. An answer about a
+window shows the worst reading of a cause instead, and so do NewHighFindings and NewRegressions, which go by
+[arrival](#alerts-over-recorded-answers). They first apply their conditions, so a finding that was high for an hour
+doesn't disappear when the next analysis grades it lower. FleetSummary counts causes.
 
 Warnings lists the findings about something that isn't an incident and may become one, such as a file that will be full
 in three weeks. Each has one row for the whole window. `Outlook` says why it's a warning, with its numbers. `FoundSince`
