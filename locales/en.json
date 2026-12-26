@@ -3066,6 +3066,7 @@
   "check.xid_age.metric.oldest_table": "Oldest table",
   "check.xid_age.metric.remaining": "Remaining before wraparound",
   "check.xid_age.summary.age": "The oldest unfrozen transaction ID in this database is {age} transactions old.",
+  "check.xid_age.summary.age_of_table": "The oldest unfrozen transaction ID in the tables of this database is in {table}. It was {age} transactions old when Culprit read them ({at}).",
   "check.xid_age.summary.freeze_max": "Autovacuum starts freezing a table at autovacuum_freeze_max_age ({freeze_max}), and this is {times} times that: freezing isn't keeping up.",
   "check.xid_age.summary.holder": "Cleanup retainers were observed in this scan ({holder}). Inspect their native horizons alongside VACUUM progress.",
   "check.xid_age.summary.wraparound": "At about 2 billion PostgreSQL stops accepting writes until a full vacuum completes. {remaining} transactions remain.",

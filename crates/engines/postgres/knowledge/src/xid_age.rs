@@ -17,7 +17,9 @@ use culprit_model::coverage::sources;
 use culprit_model::finding::{Category, Confidence, FindingFacts, Subject, SubjectKind};
 use culprit_model::outlook::{Goes, LimitReading};
 use culprit_model::resources::OpenTransaction;
-use culprit_model::{Capability, Fix, MetricKey, Result, Severity, SnapshotBase, Unit, format, key, t};
+use culprit_model::{
+    Capability, Fix, MetricKey, Result, Severity, SnapshotBase, Unit, UtcInstant, changes::short_time, format, key, t,
+};
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
@@ -133,6 +135,8 @@ impl<'s> Ages<'s> {
 pub struct XidAge<'s> {
     /// Its age: the database's, else its oldest table's.
     age: f64,
+    /// When the oldest table had this age, if nobody read the database's.
+    of_table_at: Option<&'s UtcInstant>,
     /// autovacuum_freeze_max_age, when the age is past it: autovacuum should be freezing and isn't keeping up.
     past_freeze_max: Option<f64>,
     /// The cleanup holder this scan observed: VACUUM can't freeze row versions newer than its horizon.
@@ -161,6 +165,7 @@ fn decide<'a>(
     let severity = risk.as_ref().map(|risk| risk.severity).max(soon.as_ref().map(|soon| soon.severity))?;
     Some(XidAge {
         age,
+        of_table_at: ages.database.is_none().then_some(&base.fields().taken_at),
         past_freeze_max: risk.and_then(|risk| risk.observed_threshold),
         holders: holders.to_vec(),
         oldest: ages.oldest,
@@ -222,7 +227,15 @@ fn words(xid: &XidAge<'_>) -> Words {
         None => t!("check.xid_age.title", share = format::percent(age / WRAPAROUND)),
     };
     let mut words = Words { title, ..Default::default() };
-    let mut summary = vec![t!("check.xid_age.summary.age", age = format::count(age))];
+    let mut summary = vec![match (xid.of_table_at, xid.oldest) {
+        (Some(at), Some(table)) => t!(
+            "check.xid_age.summary.age_of_table",
+            at = short_time(at.as_str()),
+            table = table.qualified(),
+            age = format::count(age)
+        ),
+        _ => t!("check.xid_age.summary.age", age = format::count(age)),
+    }];
     if let Some(m) = xid.past_freeze_max {
         summary.push(t!(
             "check.xid_age.summary.freeze_max",

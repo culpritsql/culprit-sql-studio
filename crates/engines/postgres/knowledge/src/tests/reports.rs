@@ -118,7 +118,10 @@ fn transaction_ids_that_vacuum_leaves_to_age_report() {
             .table("orders", |table| table.xid_age = Some(500.0 * MILLION))
             .setting("autovacuum_freeze_max_age", "200000000")
     };
-    assert_eq!(severity(judged(oldest_table())), Some(Severity::Medium));
+    let [of_the_table] = judged(oldest_table()).try_into().unwrap();
+    assert_eq!(of_the_table.severity, Severity::Medium);
+    let said = "The oldest unfrozen transaction ID in the tables of this database is in app.orders. It was 500.0M transactions old when Culprit read them (Sun 12:00 UTC).";
+    assert!(of_the_table.summary.starts_with(said), "{}", of_the_table.summary);
     // The oldest can be a table that the list doesn't have, like one of the server's own.
     let older_than_the_list = oldest_table().setting(DATABASE_FROZEN_XID_AGE, &(1_200.0 * MILLION).to_string());
     assert_eq!(severity(judged(older_than_the_list)), Some(Severity::High));
