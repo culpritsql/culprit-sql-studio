@@ -123,7 +123,7 @@ impl<P: RecoveryPolicy> RecoveryStore<P::Domain> for ObjectRecoveryStore<P> {
             .ok_or_else(|| locate_error!(DeliveryProblem::NotReady.error()))?;
         let manifest = self.manifest(&index).await?;
         P::validate_pending_input(&manifest, input, controller_version)?;
-        root.pending.diagnostic_input_pending(input)
+        root.pending.diagnostic_input_pending(self.reader.contract(), input)
     }
     async fn retire(
         &self,

@@ -1,6 +1,10 @@
 //! What the archive still owes: ranges that the warehouse doesn't have, and captures without their first diagnosis.
 //! Historical native commits remain retained after analytical publication.
-use super::{contract::valid_digest, recovery::RecoveryOrder};
+use super::{
+    contract::{Contract, valid_digest},
+    evidence::range_id_for,
+    recovery::RecoveryOrder,
+};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
@@ -18,13 +22,8 @@ const MAX_UNDIAGNOSED: usize = 20_000;
 pub struct PendingRanges {
     /// The first and the last commit of each row without a gap. `commits/…` says which range a commit was.
     unpublished: BTreeMap<u64, u64>,
-    undiagnosed: BTreeMap<u64, Undiagnosed>,
-}
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Undiagnosed {
-    range_id: String,
-    input: DiagnosticCaptureRef,
+    /// The range of each capture that waits for its first diagnosis, by its commit. The range names the capture.
+    undiagnosed: BTreeMap<u64, String>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -53,9 +52,10 @@ impl PendingRanges {
             is_row
         });
         let mut ids = BTreeSet::new();
-        let undiagnosed = self.undiagnosed.iter().all(|(order, entry)| {
-            *order != 0 && valid_digest(&entry.range_id) && ids.insert(&entry.range_id) && entry.input.is_valid()
-        });
+        let undiagnosed = self
+            .undiagnosed
+            .iter()
+            .all(|(order, range_id)| *order != 0 && valid_digest(range_id) && ids.insert(range_id));
         if !rows || !undiagnosed || self.undiagnosed.len() > MAX_UNDIAGNOSED {
             return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.pending_ranges.entries"));
         }
@@ -68,12 +68,13 @@ impl PendingRanges {
     pub fn unpublished(&self) -> u64 {
         self.unpublished.iter().map(|(first, last)| last - first + 1).sum()
     }
-    pub fn diagnostic_input_pending(&self, input: &DiagnosticCaptureRef) -> Result<bool> {
+    pub fn diagnostic_input_pending(&self, contract: &Contract, input: &DiagnosticCaptureRef) -> Result<bool> {
         self.validate()?;
         if !input.is_valid() {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
-        Ok(self.undiagnosed.values().any(|entry| &entry.input == input))
+        let input = range_id_for(contract, &input.capture)?;
+        Ok(self.undiagnosed.values().any(|range_id| *range_id == input))
     }
     pub fn latest_order(&self) -> u64 {
         let unpublished = self.unpublished.last_key_value().map_or(0, |(_, last)| *last);
@@ -118,15 +119,11 @@ impl PendingRanges {
             if self.undiagnosed.len() >= MAX_UNDIAGNOSED {
                 return Err(locate_error!(DeliveryProblem::Capacity.error()));
             }
-            let input = DiagnosticCaptureRef {
-                capture: manifest.capture.clone(),
-                manifest_sha256: manifest.capture_manifest_sha256.clone().into(),
-                source_scope_id: D::captured_range(&manifest.source)?.scope_id,
-            };
-            self.undiagnosed.insert(order, Undiagnosed { range_id: manifest.range_id.clone(), input });
+            self.undiagnosed.insert(order, manifest.range_id.clone());
         }
         if let Some(parent) = completed_parent {
-            self.undiagnosed.retain(|_, entry| &entry.input != parent);
+            let parent = range_id_for(&manifest.contract, &parent.capture)?;
+            self.undiagnosed.retain(|_, range_id| *range_id != parent);
         }
         self.validate()
     }
@@ -163,7 +160,7 @@ impl PendingRanges {
         let (order, phase) = (RecoveryOrder::OldestFirst, PendingPhase::Diagnostics);
         let cursor = self.cursor(cursor, limit, store_id, committed_order, order, phase)?;
         let waiting = self.undiagnosed.range((Excluded(cursor.after), Included(cursor.upper))).map(|(order, _)| *order);
-        cut(cursor, limit, waiting, |order| self.undiagnosed[&order].range_id.clone())
+        cut(cursor, limit, waiting, |order| self.undiagnosed[&order].clone())
     }
     fn cursor(
         &self,
@@ -280,6 +277,21 @@ mod tests {
         pending.retire(next);
         let detail = pending.insert(next + 1).unwrap_err().detail;
         assert_eq!(detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
+    }
+
+    #[test]
+    fn as_many_captures_as_may_wait_leave_most_of_the_root_free() {
+        use crate::delivery::object_store::state::MAX_ROOT_BYTES;
+        let most = MAX_UNDIAGNOSED.max(MAX_UNPUBLISHED_ROWS) as u64;
+        // Each wait is a row of its own, and the numbers are as long as those of an archive with a billion commits.
+        let orders = (1..=most).map(|order| 1_000_000_000 + 2 * order);
+        let pending = PendingRanges {
+            unpublished: orders.clone().map(|order| (order, order)).collect(),
+            undiagnosed: orders.map(|order| (order, digest(&order.to_le_bytes()))).collect(),
+        };
+        pending.validate().unwrap();
+        let bytes = serde_json::to_vec(&pending).unwrap().len();
+        assert!(bytes < MAX_ROOT_BYTES / 3, "each commit writes these {bytes} bytes");
     }
 
     #[test]
