@@ -3,7 +3,7 @@ use super::*;
 use crate::tests::{COUNTS_ROWS_EXAMINED, prepared_scans};
 use culprit_check_kit::test_support::{ScanFixture, findings_prepared, plan_of, profile::PROFILE, run, step};
 use culprit_model::{
-    Profile,
+    Profile, SourceState,
     finding::Finding,
     plan::{NodeKind, PlanNode},
 };
@@ -161,6 +161,25 @@ fn the_summary_says_how_the_reads_were_shown() {
     assert!(summary(0, &[20_000.0]).contains("without a captured plan; explain it"));
     assert!(summary(0, &[1.0]).contains("reach it through an index"));
     assert!(summary(0, &[]).contains("None of the captured statements names it"));
+}
+
+/// A statement whose text the server hides from this login can be behind the full reads.
+#[test]
+fn statements_that_the_scan_could_not_read_are_not_ruled_out() {
+    let summary = |state: SourceState, statement: Option<(&str, f64)>| {
+        let mut scan = read_in_full(&COUNTS_ROWS_EXAMINED).source("workload", state);
+        if let Some((text, rows)) = statement {
+            scan = scan.query("q1", text, |query| {
+                (query.executions, query.logical_reads) = (10.0, Some(rows * 10.0));
+            });
+        }
+        finding(scan).summary
+    };
+    for (statement, all) in [(None, "names it"), (Some((FILTERED, 1.0)), "through an index")] {
+        assert!(summary(SourceState::Collected, statement).contains(all));
+        let partly = summary(SourceState::Partial, statement);
+        assert!(partly.ends_with("but this scan couldn't read every statement."), "{partly}");
+    }
 }
 
 #[test]

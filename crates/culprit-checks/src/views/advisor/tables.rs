@@ -94,7 +94,12 @@ fn advice_for(
     }
 }
 
-fn scan_reason(reading: CounterWindow, scans: f64, rows: f64, days: f64, queries: &[AdviceQuery]) -> String {
+fn scan_reason(
+    reading: CounterWindow,
+    (scans, rows, days): (f64, f64, f64),
+    queries: &[AdviceQuery],
+    saw_all: bool,
+) -> String {
     [
         t!(
             "view.advisor.table.scan_heavy",
@@ -102,6 +107,7 @@ fn scan_reason(reading: CounterWindow, scans: f64, rows: f64, days: f64, queries
             rows = format::count(rows)
         ),
         match queries.len() {
+            0 if !saw_all => t!("view.advisor.table.scan_heavy_unread"),
             0 => t!("view.advisor.table.scan_heavy_unexplained"),
             1 => t!("view.advisor.table.scan_heavy_explain_one"),
             _ => t!("view.advisor.table.scan_heavy_explain_many"),
@@ -147,7 +153,7 @@ pub(super) fn table_advice<'a, F: RefinableFinding, P, C, V, W, T: RefineTable +
                 .filter_map(|r| statements.query(&r.id))
                 .map(|q| culprit_check_kit::index_findings::advice_query(statements.workload, q))
                 .collect();
-            let reason = scan_reason(reading, scans, rows, days, &queries);
+            let reason = scan_reason(reading, (scans, rows, days), &queries, statements.complete);
             let mut row =
                 advice_for(table, TableAdviceKind::ScanHeavy, f.id.as_str(), reason, indexes.count, daily_writes);
             row.queries = queries;

@@ -169,6 +169,8 @@ pub struct ScanHeavy<'s> {
     whole: Vec<&'s QueryStat>,
     /// Some captured statement names it (and reaches it through an index).
     named: bool,
+    /// The scan could read every statement. Otherwise one that it didn't see can be behind the full reads.
+    saw_all: bool,
     /// The share of database time of the statements behind the full reads, where it comes to something.
     impact: Option<QueryImpact>,
     severity: Severity,
@@ -296,6 +298,7 @@ fn scan_heavy_tables<'s>(selected: &PreparedScans<'s>, profile: &culprit_model::
             unplanned,
             whole: whole.into_iter().map(|touch| touch.query).collect(),
             named,
+            saw_all: catalog.complete,
             impact,
             severity,
             score: severity_score(severity) + (rows_read.log10() - 6.0).max(0.0) * 3.0,
@@ -418,7 +421,13 @@ fn word_scan_heavy(s: &ScanHeavy<'_>, wording: &Wording<'_>) -> Words {
         summary.extend(on_purpose);
     } else if let Some(on_purpose) = on_purpose {
         summary.push(on_purpose);
-        summary.push(t!("check.scan_heavy.summary.rest_elsewhere"));
+        summary.push(if s.saw_all {
+            t!("check.scan_heavy.summary.rest_elsewhere")
+        } else {
+            t!("check.scan_heavy.summary.rest_unread")
+        });
+    } else if !s.saw_all {
+        summary.push(t!("check.scan_heavy.summary.unread"));
     } else if s.named {
         summary.push(t!("check.scan_heavy.summary.through_index"));
     } else {

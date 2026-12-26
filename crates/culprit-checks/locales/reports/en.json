@@ -257,6 +257,7 @@
   "view.advisor.table.scan_heavy_explain_many": "Explain the statements listed with it to check their access paths, then measure rows kept in representative runs.",
   "view.advisor.table.scan_heavy_explain_one": "Explain the statement listed with it to check its access path, then measure rows kept in representative runs.",
   "view.advisor.table.scan_heavy_unexplained": "None of the captured statements explains these full reads: they come from statements outside the top of the workload.",
+  "view.advisor.table.scan_heavy_unread": "None of the captured statements explains these full reads, but this scan couldn't read every statement.",
   "view.advisor.unjudged.definitions": "The index and schema definitions weren't read in full.",
   "view.advisor.unjudged.no_plans": "New indexes can't be judged without captured plans.",
   "view.advisor.unjudged.no_query_history": "New indexes can't be judged without query history.",
