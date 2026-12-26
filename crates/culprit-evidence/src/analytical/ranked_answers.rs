@@ -98,6 +98,34 @@ impl Case {
     }
 }
 
+/// What all analyses of a window saw of one case. The warehouse counts that, so that nobody has to read them all.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CountedCase {
+    pub kind: DerivedAnswerKind,
+    pub case_id: String,
+    pub seen_from: UtcInstant,
+    pub seen_until: UtcInstant,
+    pub readings: u32,
+}
+
+/// The answers of a few analyses as answers about the whole window with `cases` in all. The analyses were chosen because
+/// they have the newest answer about a case in `counted`. What they say about any other case is old: the analysis with the
+/// newest answer about it is on another page.
+pub fn of_the_window(read: RankedAnswers, cases: u32, counted: &[CountedCase]) -> RankedAnswers {
+    let listed = read.worst.into_iter().filter_map(|answer| {
+        let case = counted.iter().find(|case| case.kind == answer.kind && case.case_id == answer.case_id)?;
+        Some(RankedAnswer {
+            seen_from: answer.seen_from.clone().min(case.seen_from.clone()),
+            seen_until: answer.seen_until.clone().max(case.seen_until.clone()),
+            readings: answer.readings.max(case.readings),
+            ..answer
+        })
+    });
+    let mut worst: Vec<_> = listed.collect();
+    worst.sort_by(RankedAnswer::compare);
+    RankedAnswers { cases, worst }
+}
+
 /// The next answer about an incident corrects the one before. Of a finding the worst reading counts.
 fn is_newer(next: &Reading, known: &Reading) -> bool {
     let score = next.answer.score.total_cmp(&known.answer.score);

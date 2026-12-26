@@ -1,11 +1,15 @@
 //! Engine-free transport and analytical projection doubles.
 mod capture;
 pub mod delivered;
+mod fleet_candidates;
 mod projection;
 pub mod read_only;
 pub mod retained;
+mod window_analyses;
 pub use capture::{FixtureDomain, FixtureRecovery, FixtureRow, FixtureSource};
+pub use fleet_candidates::fleet_candidates;
 pub use projection::JsonProjection;
+pub use window_analyses::window_analyses;
 
 use crate::delivery::object_store::transport::{
     ObjectRead, ObjectReadTransport, ObjectTransport, ObjectWrite, WriteCondition,

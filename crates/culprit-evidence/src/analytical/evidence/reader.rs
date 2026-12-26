@@ -150,6 +150,28 @@ impl EvidenceReader {
         super::resources::page(contract, &request, candidates, metrics)
     }
 
+    /// Which analyses answer the window of the request, the worst case first. The request asks for the analyses of one
+    /// database, and its cursor names the last one that was read.
+    pub async fn window_analyses(
+        &self,
+        contract: &Contract,
+        request: &PublishedResourceQuery,
+        budget: EvidenceReadBudget,
+    ) -> Result<super::window_analyses::WindowAnalyses> {
+        let request = request.within_budget(contract, budget)?;
+        let page_rows = request.selection.page_rows;
+        let (rows, metrics) = self
+            .read_candidates(
+                contract,
+                page_rows,
+                budget,
+                |byte_limit| self.store.window_analyses(contract, &request, byte_limit),
+                |_, row| super::window_analyses::decode(row),
+            )
+            .await?;
+        super::window_analyses::page(rows, page_rows, metrics)
+    }
+
     /// Count collected query-history intervals that no published analysis covers. The number comes from the warehouse
     /// and isn't authenticated, so it only says that an answer can be incomplete.
     pub async fn unanalyzed_intervals(

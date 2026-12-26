@@ -15,6 +15,7 @@ mod resource_hint;
 mod resources;
 mod response_bytes;
 mod types;
+mod window_analyses;
 
 pub use fleet::{FleetDiscoveryPage, FleetResourceQuery};
 pub use incidents::{
@@ -28,6 +29,7 @@ pub use resources::{
     ResourceDiscoveryPage, resource_namespace_id,
 };
 pub use types::*;
+pub use window_analyses::{CountedWindow, ListedAnalysis, WindowAnalyses};
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]

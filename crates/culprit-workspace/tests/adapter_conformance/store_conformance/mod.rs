@@ -3,7 +3,10 @@
 use culprit_core::evidence::CommittedRange;
 use culprit_model::UtcInstant;
 use culprit_native_collector::collector::analytical::encoding::BatchEncoder;
-use culprit_protocol::{TelemetryStream, derived_diagnosis::RankedAnswer};
+use culprit_protocol::{
+    IncidentDatabaseSelector, PublishedResourceCursor, PublishedResourcePosition, PublishedResourceRequest,
+    PublishedResourceWindow, TelemetryStream, WarehouseFleetRequest, derived_diagnosis::RankedAnswer,
+};
 
 use crate::capture_fixtures::Recovery;
 use culprit_core::telemetry::*;
@@ -28,6 +31,59 @@ pub fn worst_first(output: &culprit_core::DerivedDiagnosis) -> Vec<Value> {
     answers.sort_by(RankedAnswer::compare);
     let cases = answers.len();
     answers.iter().map(|answer| json!([answer.kind, answer.case_id, "complete", cases, true, true])).collect()
+}
+
+/// Which analyses a window's read opens first, asked on a server that has one published analysis. They hold the cases of
+/// its answer view in the same order, and the database is found by the name that a person sees.
+pub async fn assert_the_read_begins_with_the_worst(
+    reader: &EvidenceReader,
+    range: &CommittedRange,
+    output: &culprit_core::DerivedDiagnosis,
+) {
+    let (contract, budget) = (&range.manifest().contract, EvidenceReadBudget::default());
+    let as_of = String::from("2030-01-01T00:00:00Z");
+    let database = range.manifest().source.target.database().unwrap();
+    let mut asked = PublishedResourceQuery {
+        selection: PublishedResourceRequest {
+            as_of: as_of.clone(),
+            window: Some(PublishedResourceWindow { from: "2019-01-01T00:00:00Z".into(), until: as_of.clone() }),
+            after: None,
+            page_rows: 8,
+        },
+        recovery_store_id: range.store_id().into(),
+        database: Some(IncidentDatabaseSelector::from_route(database).unwrap()),
+        clock: PublishedResourceClock::NativeWindowCandidates,
+        content: PublishedResourceContent::DerivedDiagnosis,
+    };
+    let page = reader.window_analyses(contract, &asked, budget).await.unwrap();
+    let told: Vec<_> = worst_first(output).iter().map(|row| json!([row[0], row[1]])).collect();
+    let cases = u32::try_from(told.len()).unwrap();
+    assert_eq!(page.counted, CountedWindow { cases, analyses: 1, unread: 0 });
+    let [listed] = page.listed.as_slice() else { panic!("one analysis: {:?}", page.listed) };
+    assert_eq!((listed.range_id.as_str(), listed.cases_until, page.has_more), (range.range_id(), cases, false));
+    let held: Vec<_> = listed.cases.iter().map(|case| json!([case.kind, case.case_id])).collect();
+    assert_eq!(held, told);
+    asked.selection.after = Some(PublishedResourceCursor {
+        selection_key: asked.key(contract).unwrap(),
+        position: PublishedResourcePosition {
+            resource_id: range.range_id().into(),
+            source_id: range.range_id().into(),
+            range_id: range.range_id().into(),
+        },
+    });
+    let next = reader.window_analyses(contract, &asked, budget).await.unwrap();
+    assert!(next.listed.is_empty() && !next.has_more, "nothing follows the last one");
+
+    let alias = &output.description.display.connection_alias;
+    for (name, found) in [(None, 1), (Some(alias.clone()), 1), (Some(format!("{alias}?")), 0)] {
+        let asked = FleetResourceQuery {
+            selection: WarehouseFleetRequest { as_of: as_of.clone(), ..Default::default() },
+            recovery_store_id: range.store_id().into(),
+            name: name.clone(),
+        };
+        let page = reader.fleet_candidates(contract, &asked, budget).await.unwrap();
+        assert_eq!(page.candidates.len(), found, "{name:?}");
+    }
 }
 
 pub trait StoreMockReplies: Send + Sync {

@@ -191,6 +191,7 @@ async fn fleet_ranking_decodes_the_physical_json_string_without_changing_the_ver
             .unwrap();
     let reader = EvidenceReader::new(store, Arc::new(ProjectionIndexes::new(Arc::new(Blobs::default()))));
     let mut request = FleetResourceQuery {
+        name: None,
         selection: culprit_protocol::WarehouseFleetRequest::default(),
         recovery_store_id: request().recovery_store_id,
     };
@@ -202,7 +203,7 @@ async fn fleet_ranking_decodes_the_physical_json_string_without_changing_the_ver
     let page = reader.fleet_candidates(&contract, &request, budget()).await.unwrap();
     assert_eq!(page.metrics.queries, 1);
     let calls = query.requests.lock().unwrap();
-    assert!(calls[0].text.contains("tostring(parse_json(SourceDescription).observation.kind) == 'derived-diagnosis'"));
+    assert!(calls[0].text.contains("SourceDescription has '\"kind\":\"derived-diagnosis\"'"));
     assert!(calls[0].text.contains("strcmp(ResourceId, pAfterResource) > 0"));
     let source = calls[0].columns.iter().find(|column| column.column_name == "SourceDescription").unwrap();
     assert_eq!(source.column_type, "string");
@@ -252,4 +253,74 @@ async fn the_count_of_unanalyzed_history_is_one_query_over_the_publications_sinc
         assert_eq!(sent.text.matches(bound).count(), 2, "history and analyses are both bounded: {bound}");
     }
     assert!(!sent.text.contains(&request.recovery_store_id) && !sent.text.contains("2026-11-22"));
+}
+
+#[tokio::test]
+async fn a_window_asks_once_for_its_analyses_with_every_value_as_a_parameter() {
+    let query = Arc::new(Queries::default());
+    let store = Arc::new(AdxReadStore::new(query.clone()).unwrap());
+    let contract =
+        Contract::new("pipeline".into(), "shard".into(), store.destination().into(), store.catalog().digest().into())
+            .unwrap();
+    let reader = EvidenceReader::new(store, Arc::new(ProjectionIndexes::new(Arc::new(Blobs::default()))));
+    let mut request = request();
+    request.content = culprit_evidence::analytical::evidence::PublishedResourceContent::DerivedDiagnosis;
+    assert!(reader.window_analyses(&contract, &request, budget()).await.is_err(), "one database only");
+    request.database = Some(culprit_protocol::IncidentDatabaseSelector::from_key(&digest(b"database")).unwrap());
+    request.selection.page_rows = 1;
+    let last = digest(b"last range");
+    request.selection.after = Some(PublishedResourceCursor {
+        selection_key: request.key(&contract).unwrap(),
+        position: PublishedResourcePosition {
+            resource_id: last.clone(),
+            source_id: last.clone(),
+            range_id: last.clone(),
+        },
+    });
+    let held = json!([json!(["incident", "a case", "2026-11-21T10:00:00Z", "2026-11-21T10:05:00Z", "3"]).to_string()]);
+    let row = |range: &[u8], until: u32, held: String| {
+        vec![json!(digest(range)), json!(2), json!(9), json!(1), json!(until), json!(held)]
+    };
+    let rows = vec![row(b"worst", 1, held.to_string()), row(b"next", 2, "[]".into())];
+    query.replies.lock().unwrap().push_back(Reply::Rows(rows));
+    let page = reader.window_analyses(&contract, &request, budget()).await.unwrap();
+    assert_eq!((page.metrics.queries, page.charged_candidate_rows, page.has_more), (1, 2, true));
+    assert_eq!((page.counted.cases, page.counted.analyses, page.counted.unread), (2, 9, 1));
+    let [listed] = page.listed.as_slice() else { panic!("one page") };
+    assert_eq!((listed.range_id.clone(), listed.cases_until), (digest(b"worst"), 1));
+    assert_eq!((listed.cases[0].case_id.as_str(), listed.cases[0].readings), ("a case", 3));
+    let requests = query.requests.lock().unwrap();
+    let [sent] = requests.as_slice() else { panic!("one query") };
+    assert_eq!(sent.row_limit, 2);
+    assert_eq!(sent.parameters["pAfterRange"], json!(last));
+    assert!(!sent.text.contains('$'), "every part of the text is filled in");
+    for value in [&last, &request.recovery_store_id, "2026-11-22"] {
+        assert!(!sent.text.contains(value));
+    }
+}
+
+#[tokio::test]
+async fn a_database_is_looked_up_by_the_name_in_its_newest_analysis() {
+    let query = Arc::new(Queries::default());
+    let store = Arc::new(AdxReadStore::new(query.clone()).unwrap());
+    let contract =
+        Contract::new("pipeline".into(), "shard".into(), store.destination().into(), store.catalog().digest().into())
+            .unwrap();
+    let reader = EvidenceReader::new(store, Arc::new(ProjectionIndexes::new(Arc::new(Blobs::default()))));
+    let name = String::from("the name's own quotes \" stay a value");
+    let request = culprit_evidence::analytical::evidence::FleetResourceQuery {
+        selection: culprit_protocol::WarehouseFleetRequest::default(),
+        recovery_store_id: request().recovery_store_id,
+        name: Some(name.clone()),
+    };
+    query.replies.lock().unwrap().push_back(Reply::Rows(vec![]));
+    let page = reader.fleet_candidates(&contract, &request, budget()).await.unwrap();
+    assert!(page.candidates.is_empty() && page.next.is_none());
+    let requests = query.requests.lock().unwrap();
+    let [sent] = requests.as_slice() else { panic!("one query, however many publications there are") };
+    assert_eq!(sent.parameters["pName"], json!(name));
+    assert!(!sent.text.contains(&name));
+    for label in ["connection_alias", "database_name", "derived-diagnosis"] {
+        assert!(sent.text.contains(label), "{label}");
+    }
 }

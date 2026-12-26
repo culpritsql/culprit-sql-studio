@@ -1,0 +1,44 @@
+let asof=pAsOf;
+let window_from=pFrom;
+let window_until=pUntil;
+let Published=$PUBLISHED
+    | where ContractId == pContract and SchemaDigest == pSchema and RecoveryStoreId == pRecovery and ResourceKind == 'database' and DatabaseSelector == pDatabase
+    | where CollectedUntil >= pFrom-$OPEN_FOR and CollectedUntil <= pAsOf;
+let Reads=materialize(Published | distinct RangeId);
+$RANKED_CASES
+let Histories=materialize(Published
+    | where IntervalFrom < pUntil and IntervalUntil > pFrom and SourceDescription has pHistory
+    | distinct ObservationId);
+let Looked=materialize(Published
+    | where CollectedUntil >= pFrom and SourceDescription has pAnalysis
+    | where isnull(ObservedFrom) or isnull(ObservedUntil) or (ObservedFrom < pUntil and ObservedUntil >= pFrom) or SourceDescription has_any (Histories)
+    | extend Observation=parse_json(SourceDescription).observation
+    | where tostring(Observation.kind) == pAnalysis
+    | extend Counts=Observation.data.counts
+    | project RangeId,ObservedUntil,Announced=tolong(Counts.incidents)+tolong(Counts.findings)+tolong(Counts.changes)
+    | distinct RangeId,ObservedUntil,Announced);
+let Arrived=union
+    ($INCIDENTS | where ContractId == pContract and RangeId in ((Looked | project RangeId)) | distinct RangeId,BatchId,RowOrdinal),
+    ($FINDINGS | where ContractId == pContract and RangeId in ((Looked | project RangeId)) | distinct RangeId,BatchId,RowOrdinal),
+    ($CHANGES | where ContractId == pContract and RangeId in ((Looked | project RangeId)) | distinct RangeId,BatchId,RowOrdinal)
+    | summarize Stored=count() by RangeId;
+let Analyses=materialize(Looked
+    | join kind=leftouter Arrived on RangeId
+    | project RangeId,ObservedUntil,Announced,Stored=coalesce(Stored,0));
+let CasesHere=materialize(Ranked
+    | summarize FirstRank=min(Rank),Here=make_list(tostring(pack_array(Kind,CaseId,tostring(SeenFrom),tostring(SeenUntil),tostring(Readings)))) by RangeId);
+let Listed=materialize(union
+    (CasesHere | project RangeId,Part=0,FirstRank,Seen=datetime(null),Here),
+    (Analyses | join kind=leftanti CasesHere on RangeId | project RangeId,Part=iff(Announced > 0 or Stored > 0,1,2),FirstRank=0,Seen=ObservedUntil,Here=dynamic([]))
+    | order by Part asc,FirstRank asc,Seen desc,RangeId asc
+    | extend Place=row_number(),CasesUntil=row_cumsum(array_length(Here))
+    | where Part < 2 or Place == 1);
+let AllCases=toscalar(Ranked | count);
+let AllAnalyses=toscalar(Analyses | count);
+let AllUnread=toscalar(Analyses | where Stored < Announced or isnull(ObservedUntil) | count);
+let Before=coalesce(toscalar(Listed | where RangeId == pAfterRange | project Place),0);
+Listed
+| where Place > Before
+| order by Place asc
+| take $PAGE
+| project RangeId,Cases=AllCases,Analyses=AllAnalyses,Unread=AllUnread,CasesUntil,CasesHere=tostring(Here)

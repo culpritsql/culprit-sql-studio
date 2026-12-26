@@ -1,4 +1,4 @@
-use super::{MOST_ANSWERS, NEWEST_FIRST, Reading, WORST_FIRST, is_newer, worst_first};
+use super::{CountedCase, MOST_ANSWERS, NEWEST_FIRST, Reading, WORST_FIRST, is_newer, of_the_window, worst_first};
 use culprit_model::{Counter, UtcInstant, derived_diagnosis::DerivedAttributionStatus, finding::Confidence};
 use culprit_protocol::{
     EpisodeRevision, PublishedResourceWindow,
@@ -182,4 +182,30 @@ fn a_long_list_ends_and_says_how_many_there_are() {
     let cut = many(MOST_ANSWERS + 1);
     assert_eq!((cut.cases as usize, cut.worst.len()), (MOST_ANSWERS + 1, MOST_ANSWERS));
     assert_eq!(cut.worst[0].case_id, MOST_ANSWERS.to_string());
+}
+
+#[test]
+fn a_page_of_a_window_has_the_cases_that_nobody_answers_newer_and_the_times_of_all_analyses() {
+    let read = || {
+        listed([
+            reading(Kind::Finding, "answered-here", 40.0, [20, 21]),
+            reading(Kind::Finding, "answered-later", 90.0, [20, 21]),
+            reading(Kind::Incident, "answered-here", 10.0, [20, 21]),
+        ])
+    };
+    let counted = |kind| CountedCase {
+        kind,
+        case_id: "answered-here".into(),
+        seen_from: at(11),
+        seen_until: at(29),
+        readings: 7,
+    };
+    let page = of_the_window(read(), 9, &[counted(Kind::Finding)]);
+    assert_eq!((page.cases, ids(&page)), (9, vec!["answered-here"]), "the total counts the other pages too");
+    let [case] = &page.worst[..] else { panic!("one case") };
+    assert_eq!((case.kind, case.readings), (Kind::Finding, 7));
+    assert_eq!((case.seen_from.clone(), case.seen_until.clone()), (at(11), at(29)));
+
+    let both = of_the_window(read(), 9, &[counted(Kind::Incident), counted(Kind::Finding)]);
+    assert_eq!(both.worst.iter().map(|case| case.score).collect::<Vec<_>>(), [40.0, 10.0], "the worst first");
 }

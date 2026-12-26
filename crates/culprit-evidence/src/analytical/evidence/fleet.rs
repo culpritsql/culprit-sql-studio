@@ -16,13 +16,16 @@ use serde_json::{Map, Value};
 pub struct FleetResourceQuery {
     pub selection: WarehouseFleetRequest,
     pub recovery_store_id: String,
+    /// Only the databases whose newest analysis calls them like this. The warehouse knows the name of the connection, and
+    /// the database's own name only if the collector may publish it.
+    pub name: Option<String>,
 }
 
 impl FleetResourceQuery {
     pub fn key(&self, contract: &Contract) -> Result<String> {
         Ok(digest(
             &serde_json::to_vec(&(
-                "warehouse-fleet-selection-v1",
+                "warehouse-fleet-selection-v2",
                 contract.id()?,
                 &self.recovery_store_id,
                 &self.selection.as_of,
@@ -30,6 +33,7 @@ impl FleetResourceQuery {
                 self.selection.max_age_seconds,
                 &self.selection.filter,
                 self.selection.sort,
+                &self.name,
             ))
             .map_err(|_| locate_error!(invalid()))?,
         ))

@@ -342,6 +342,23 @@ impl AnalyticalReadStore for ReadOnlyStore {
         let response_bytes = serde_json::to_vec(&rows).unwrap().len();
         Ok(AnalyticalReadPage { rows, response_bytes })
     }
+    async fn window_analyses(
+        &self,
+        contract: &Contract,
+        request: &crate::analytical::evidence::PublishedResourceQuery,
+        _: usize,
+    ) -> Result<AnalyticalReadPage> {
+        request.validate(contract)?;
+        let database = request.database.as_ref().map(|database| database.key());
+        let publications =
+            self.publications.values().map(|row| self.catalog.publication().logical_values(row).unwrap());
+        let published: Vec<_> = publications.filter(|values| values["DatabaseSelector"].as_str() == database).collect();
+        let rows = |batch: &str, stream: TelemetryStream| {
+            let schema = self.catalog.get(stream).unwrap();
+            self.rows.get(batch).into_iter().flatten().map(|row| schema.logical_values(row).unwrap()).collect()
+        };
+        Ok(super::window_analyses(&published, rows, request))
+    }
     async fn fleet_candidates(
         &self,
         contract: &Contract,

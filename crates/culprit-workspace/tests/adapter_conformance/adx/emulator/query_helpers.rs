@@ -11,7 +11,7 @@ mod query_store;
 mod status;
 use super::*;
 
-use crate::adapter_conformance::store_conformance::worst_first;
+use crate::adapter_conformance::store_conformance::{assert_the_read_begins_with_the_worst, worst_first};
 use culprit_evidence::analytical::query_helpers::{QueryHelperBinding, QueryHelperPolicy};
 fn binding(range: &CommittedRange, analyzer: culprit_model::ComponentVersion, rules: String) -> QueryHelperBinding {
     QueryHelperBinding::new(
@@ -155,6 +155,9 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
     first.publish(emulator).await;
     assert_eq!((output.incidents.len(), output.findings.len()), (1, 1));
     assert_eq!(json!(answers(emulator, &label, &after).await), json!(worst_first(&output)));
+    let indexes = Arc::new(ProjectionIndexes::new(first.blobs.clone()));
+    let reader = culprit_store_adx::evidence::new(emulator.clone(), indexes).unwrap();
+    assert_the_read_begins_with_the_worst(&reader, &first.range, &output).await;
     let window = format!("{label},datetime({from}),datetime({until})");
     // Nonempty data is the failing boundary. Collect every stage and equivalent wrapper before the
     // production assertion; empty-only planning success cannot establish that the published path works.

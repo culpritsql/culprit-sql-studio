@@ -1,7 +1,7 @@
 use super::*;
 use culprit_protocol::DiagnosticLifecycle;
 
-use crate::adapter_conformance::store_conformance::worst_first;
+use crate::adapter_conformance::store_conformance::{assert_the_read_begins_with_the_worst, worst_first};
 use culprit_evidence::analytical::query_helpers::{QueryHelperBinding, QueryHelperPolicy};
 async fn count(server: &Server, call: &str) -> u64 {
     server.values(format!("SELECT count() AS n FROM {call}"), BTreeMap::new(), &[("n", "UInt64")]).await[0][0]
@@ -82,6 +82,9 @@ pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
     first.publish().await;
     assert_eq!((output.incidents.len(), output.findings.len()), (1, 1));
     assert_eq!(json!(answers(server, &label, after).await), json!(worst_first(&output)));
+    let indexes = Arc::new(culprit_evidence::analytical::indexes::ProjectionIndexes::new(first.indexes.clone()));
+    let reader = culprit_store_clickhouse::evidence::new(server.client.clone(), indexes).unwrap();
+    assert_the_read_begins_with_the_worst(&reader, &first.range, &output).await;
     let window = format!(
         "resource='{label}',window_from=fromUnixTimestamp64Nano({from}),window_until=fromUnixTimestamp64Nano({until})"
     );

@@ -6,8 +6,8 @@ use crate::analytical::{
     catalog::PhysicalCatalog,
     envelope::Envelope,
     evidence::{
-        EvidenceDomain, EvidenceReader, IncidentCandidateSelection, IncidentDiscoveryRequest, PublishedResourceClock,
-        PublishedResourceContent, PublishedResourceQuery,
+        EvidenceDomain, EvidenceReader, FleetResourceQuery, IncidentCandidateSelection, IncidentDiscoveryRequest,
+        PublishedResourceClock, PublishedResourceContent, PublishedResourceQuery,
     },
     indexes::{ExpectedRow, IndexKey, ProjectionIndexWriter},
     projection, publication,
@@ -162,6 +162,34 @@ impl AnalyticalReadStore for DeliveredRows {
         });
         found.sort_by_key(|(_, values)| position(values));
         Ok(page(found.into_iter().take(request.selection.page_rows as usize + 1).map(|(row, _)| row.clone()).collect()))
+    }
+
+    async fn window_analyses(
+        &self,
+        contract: &Contract,
+        request: &PublishedResourceQuery,
+        _: usize,
+    ) -> Result<AnalyticalReadPage> {
+        let published: Vec<_> = self.published(contract, request).into_iter().map(|(_, values)| values).collect();
+        let rows = |batch: &str, stream: TelemetryStream| {
+            let schema = self.catalog.schema(stream).unwrap();
+            let rows = self.rows.get(batch).into_iter().flatten();
+            rows.map(|row| schema.logical_values(row).unwrap()).collect()
+        };
+        Ok(super::window_analyses(&published, rows, request))
+    }
+
+    async fn fleet_candidates(
+        &self,
+        contract: &Contract,
+        request: &FleetResourceQuery,
+        _: usize,
+    ) -> Result<AnalyticalReadPage> {
+        request.validate(contract)?;
+        let contract = contract.id()?;
+        let publications = self.publications.values().map(|row| (row, self.published_values(row)));
+        let of_the_contract = publications.filter(|(_, values)| values["ContractId"] == json!(contract));
+        Ok(super::fleet_candidates(of_the_contract, request))
     }
 
     async fn unanalyzed_intervals(
