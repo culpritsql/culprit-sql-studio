@@ -1,6 +1,6 @@
 use super::*;
 use crate::{REPRESENTATION_VERSION, TelemetryStream, batch_id, custody::EvidenceOrigin};
-use culprit_model::{CaptureIdentity, Digest, NativeIdentity};
+use culprit_model::{CaptureIdentity, CaptureRevision, Digest, NativeIdentity};
 
 struct NoAnswer;
 
@@ -29,7 +29,10 @@ fn row(capture: &str, ordinal: u32) -> DiagnosticEvidenceRef {
         payload_sha256: digest(format!("payload of {capture} {ordinal}")),
         representation_version: REPRESENTATION_VERSION,
         row_ordinal: ordinal,
-        capture: CaptureIdentity { observation_id: capture.into(), revision: None },
+        capture: CaptureIdentity {
+            observation_id: capture.into(),
+            revision: Some(CaptureRevision { outbox_id: "box".into(), owner_epoch: "1".into(), sequence: "1".into() }),
+        },
         origin: EvidenceOrigin::Capture,
     }
 }
