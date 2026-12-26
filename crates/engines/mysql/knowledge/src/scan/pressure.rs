@@ -167,7 +167,7 @@ pub fn oldest_saved_transaction<'a>(rows: impl Iterator<Item = &'a NativeCounter
 /// The shared category for a process-list state (`Waiting for table metadata lock`, `Sending to client`, …).
 pub fn state_category(state: &str, lock_wait: bool) -> &'static str {
     let s = state.to_ascii_lowercase();
-    if lock_wait || s.contains("lock") {
+    if crate::activity::waiting_on_lock(Some(state), lock_wait).is_some() || s.contains("lock") {
         "Lock"
     } else if s.contains("commit") || s.contains("binlog") || s.contains("semi-sync") {
         "Log"
@@ -672,6 +672,7 @@ mod tests {
     #[test]
     fn process_list_states_fold_into_categories() {
         assert_eq!(state_category("Waiting for table metadata lock", false), "Lock");
+        assert_eq!(state_category("Waiting for table flush", false), "Lock");
         assert_eq!(state_category("Updating", true), "Lock");
         assert_eq!(state_category("Sending to client", false), "Network");
         assert_eq!(state_category("waiting for handler commit", false), "Log");

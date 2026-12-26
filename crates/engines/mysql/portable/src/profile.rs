@@ -68,8 +68,9 @@ pub const MARIADB_PRODUCT: ProductDescriptor = ProductDescriptor {
 
 pub static PRODUCTS: &[ProductDescriptor] = &[PRIMARY_PRODUCT, MARIADB_PRODUCT];
 
-/// What the process list calls a statement that waits for a lock. A wait for a row has no such name there. A session that
-/// waits for a lock which the application itself made up ("User lock") isn't in here.
+/// What the process list calls a statement that waits for a lock, or for a table that everybody has to close first. A wait
+/// for a row has no such name there. A session that waits for a lock which the application itself made up ("User lock") isn't
+/// in here.
 pub const LOCK_WAIT_STATES: &[&str] = &[
     "Waiting for backup lock",
     "Waiting for check constraint metadata lock",
@@ -82,6 +83,7 @@ pub const LOCK_WAIT_STATES: &[&str] = &[
     "Waiting for stored function metadata lock",
     "Waiting for stored package body metadata lock",
     "Waiting for stored procedure metadata lock",
+    "Waiting for table flush",
     "Waiting for table level lock",
     "Waiting for table metadata lock",
     "Waiting for tablespace metadata lock",
@@ -559,8 +561,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
     is_reader_lock_wait: culprit_model::profile::no_wait_match,
     // InnoDB gives the start of a transaction in whole seconds.
     start_times_round_to_ms: 1_000,
-    // GET_LOCK takes this one.
-    lock_can_belong_to_session: |wait_type, _| wait_type == Some("User lock"),
+    lock_can_belong_to_session: is_kept_by_the_session,
     wait_log_category_meaning: TextSpec { key: catalog_key!("core.waits.category.log.meaning.mysql"), args: &[] },
     wait_log_category_gist: TextSpec { key: catalog_key!("core.waits.category.log.gist.mysql"), args: &[] },
     explain_aggregate_run_variation: false,
@@ -885,11 +886,39 @@ fn classify_mysql_session(state: &str, has_transaction_ms: bool) -> culprit_mode
     }
 }
 
+/// How a person calls the locks that aren't on a table, a schema or a routine. MariaDB has one for all of a backup.
+fn server_wide_lock(resource: &str) -> Option<&'static str> {
+    match resource {
+        "GLOBAL" => Some("global read lock"),
+        "COMMIT" => Some("commit lock"),
+        "BACKUP" | "BACKUP LOCK" => Some("backup lock"),
+        "USER LEVEL LOCK" => Some("user-level lock"),
+        "TABLE FLUSH" => Some("table flush"),
+        _ => None,
+    }
+}
+
+/// The locks of GET_LOCK, FLUSH TABLES WITH READ LOCK and LOCK INSTANCE FOR BACKUP stay when a transaction ends. It isn't a
+/// transaction either that keeps a table open.
+fn is_kept_by_the_session(wait_type: Option<&str>, resource: Option<&str>) -> bool {
+    const STATES: [&str; 5] = [
+        "User lock",
+        "Waiting for backup lock",
+        "Waiting for commit lock",
+        "Waiting for global read lock",
+        "Waiting for table flush",
+    ];
+    wait_type.is_some_and(|state| STATES.contains(&state)) || resource.and_then(server_wide_lock).is_some()
+}
+
 fn classify_mysql_lock(
     _wait_type: Option<&str>,
     mode: Option<&str>,
     resource: Option<&str>,
 ) -> Option<ClassifiedLockKind> {
+    if let Some(name) = resource.and_then(server_wide_lock) {
+        return Some(ClassifiedLockKind::Named(name.into()));
+    }
     let mode = mode?;
     let parts: Vec<&str> = mode.split(',').map(str::trim).collect();
     let base = parts.first().copied().unwrap_or("");
@@ -1266,10 +1295,29 @@ mod tests {
     }
 
     #[test]
-    fn only_a_named_user_lock_can_belong_to_the_session() {
+    fn a_lock_of_the_application_or_of_a_backup_can_belong_to_the_session() {
         let can = |state| PROFILE.lock_can_belong_to_session(state, None);
-        assert!(can(Some("User lock")));
-        assert!(!can(Some("Waiting for table metadata lock")) && !can(None));
+        for state in LOCK_WAIT_STATES.iter().chain(&["User lock"]) {
+            let kept = ["User lock", "backup lock", "commit lock", "global read lock", "table flush"];
+            assert_eq!(can(Some(state)), kept.iter().any(|kind| state.ends_with(kind)), "{state}");
+        }
+        assert!(!can(None));
+        for (resource, name) in [
+            ("GLOBAL", Some("global read lock")),
+            ("COMMIT", Some("commit lock")),
+            ("BACKUP LOCK", Some("backup lock")),
+            ("BACKUP", Some("backup lock")),
+            ("USER LEVEL LOCK", Some("user-level lock")),
+            ("TABLE FLUSH", Some("table flush")),
+            ("METADATA", None),
+            ("SCHEMA", None),
+        ] {
+            assert_eq!(PROFILE.lock_can_belong_to_session(None, Some(resource)), name.is_some(), "{resource}");
+            let mode = "INTENTION_EXCLUSIVE";
+            let kind =
+                name.map_or(ClassifiedLockKind::NamedMode(mode.into()), |name| ClassifiedLockKind::Named(name.into()));
+            assert_eq!(classify_mysql_lock(None, Some(mode), Some(resource)), Some(kind), "{resource}");
+        }
     }
 
     #[test]

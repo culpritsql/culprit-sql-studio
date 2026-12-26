@@ -14,8 +14,8 @@ pub type MysqlActivityPoint = culprit_protocol::activity::ActivityPoint<
 
 pub const SOURCE: &str = "mysql-current-activity";
 
-/// "The thread is going to request or is waiting for an advisory lock requested with a `GET_LOCK()` call." No read says who
-/// has that lock.
+/// "The thread is going to request or is waiting for an advisory lock requested with a `GET_LOCK()` call." An application
+/// can queue with it on purpose, so a poll doesn't call it blocked.
 /// <https://dev.mysql.com/doc/refman/8.4/en/general-thread-states.html>
 pub(crate) const APPLICATION_LOCK_STATE: &str = "User lock";
 

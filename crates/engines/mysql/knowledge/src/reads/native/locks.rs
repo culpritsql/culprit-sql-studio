@@ -1,7 +1,7 @@
 //! Native lock-view layouts shared by interactive activity and persistent collection.
 pub use crate::lock_capture::LiveLockWait;
 pub use crate::lock_capture::{
-    LockPair, RowLockList, TableWaits, contested_tables_sql, decode_lock_rows, decode_table_waits,
+    LockPair, MetadataWaits, RowLockList, contested_locks_sql, decode_lock_rows, decode_metadata_waits,
 };
 use crate::reads::session::Rec;
 use culprit_model::Result;

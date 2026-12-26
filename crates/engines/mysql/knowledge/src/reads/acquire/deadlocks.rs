@@ -44,8 +44,8 @@ async fn blocking_for_version(
         version.and_then(|row| crate::reads::native::text(&row.ok_or_else(crate::reads::native::invalid)?, "version"));
     let mut rows =
         coverage.read(&crate::reads::sources::LIVE_LOCKS, wait_pairs(conn, &version).await).unwrap_or_default();
-    let tables = coverage.read(&crate::reads::sources::METADATA_LOCKS, table_waits(conn, &version).await);
-    let locks::TableWaits { pairs, likely, unclear } = tables.unwrap_or_default();
+    let metadata = coverage.read(&crate::reads::sources::METADATA_LOCKS, metadata_waits(conn, &version).await);
+    let locks::MetadataWaits { pairs, likely, unclear } = metadata.unwrap_or_default();
     rows.extend(pairs);
     if unclear {
         coverage.note("metadata_locks", unclear_lock());
@@ -95,13 +95,13 @@ async fn wait_pairs(
     locks::decode(query(conn, locks::RowLockList::of(Flavor::of_version(version), version).sql()).await?)
 }
 
-async fn table_waits(
+async fn metadata_waits(
     conn: &mut impl crate::reads::session::QueryRead,
     version: &Result<String>,
-) -> Result<locks::TableWaits> {
+) -> Result<locks::MetadataWaits> {
     let version = version.as_ref().map_err(Clone::clone)?;
     let flavor = Flavor::of_version(version);
-    locks::decode_table_waits(&query(conn, &locks::contested_tables_sql(flavor, version)).await?, flavor, version)
+    locks::decode_metadata_waits(&query(conn, &locks::contested_locks_sql(flavor, version)).await?, flavor, version)
 }
 
 pub async fn lock_waits(conn: &mut impl crate::reads::session::QueryRead) -> Result<Vec<locks::LiveLockWait>> {
@@ -237,7 +237,7 @@ mod tests {
                 ]);
                 assert!(lock_waits(&mut reader).await.unwrap().is_empty());
                 let issued = reader.queries.iter().map(|(sql, _, _)| sql.as_str()).collect::<Vec<_>>();
-                let tables = locks::contested_tables_sql(Flavor::of_version(version), version);
+                let tables = locks::contested_locks_sql(Flavor::of_version(version), version);
                 assert_eq!(issued, [VERSION_SQL, sql, &tables, METADATA_INSTRUMENT_SQL]);
             }
         });

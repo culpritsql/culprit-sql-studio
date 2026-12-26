@@ -3,7 +3,7 @@
 use super::*;
 use crate::lock_capture::LiveLockWait;
 use crate::metadata_locks::MysqlMetadataLockPoint;
-use crate::reads::native::locks::selected::{self, Edge, InFront, Proof};
+use crate::reads::native::locks::selected::{self, Edge, Proof};
 use culprit_model::{NativeActivityIdentity, wait_resources::ObservedWaitResource};
 use culprit_protocol::activity::{ActivityBlockingStatus, ActivityWaitOwner};
 use culprit_protocol::activity::{ActivityWait, LockWait, bounded_context_for};
@@ -35,9 +35,9 @@ impl Roster {
     }
     fn add(&mut self, answer: selected::Edges, asked: &[u64]) -> Result<()> {
         self.limited |= answer.limited;
-        let sessions = |edge: &Edge| (edge.pair.session, edge.pair.blocking, edge.proof == Proof::Listed);
-        let sessions: Vec<_> = answer.edges.iter().map(sessions).collect();
-        for (mut edge, proof) in answer.edges.into_iter().zip(selected::proofs(&sessions)) {
+        let fronts: Vec<_> = answer.edges.iter().map(|edge| edge.pair.in_front(edge.proof == Proof::Listed)).collect();
+        let proofs = selected::proofs(&fronts);
+        for (mut edge, proof) in answer.edges.into_iter().zip(proofs) {
             if !asked.contains(&edge.waiter_thread) || edge.pair.session == edge.pair.blocking {
                 return Err(native::invalid());
             }
@@ -78,13 +78,13 @@ pub(super) async fn read<R: QueryRead>(
     if !metadata_locks {
         return Ok(roster);
     }
-    roster.add(selected::tables(reader, meta, &[thread], limit).await?, &[thread])?;
-    // Whoever waits in front of this request says who is at the head of the queue.
-    let in_front = roster.edges.iter().filter(|edge| edge.in_front == InFront::ComesFirst);
-    let in_front: BTreeSet<_> = in_front.map(|edge| edge.owner_thread).collect();
+    roster.add(selected::metadata(reader, meta, &[thread], limit).await?, &[thread])?;
+    // Whoever is in front of this request and waits as well says who is at the head.
+    let in_front: BTreeSet<_> =
+        roster.edges.iter().filter(|edge| edge.owner_waits).map(|edge| edge.owner_thread).collect();
     if !in_front.is_empty() {
         let threads: Vec<_> = in_front.into_iter().collect();
-        roster.add(selected::tables(reader, meta, &threads, limit).await?, &threads)?;
+        roster.add(selected::metadata(reader, meta, &threads, limit).await?, &threads)?;
     }
     Ok(roster)
 }
@@ -208,7 +208,7 @@ pub(super) fn correlate(
             status = BlockingClosureStatus::DepthLimit;
         }
         // Unlike a poll, this read always has InnoDB's transactions beside the state of the thread. Whoever waits for a
-        // row or a table is seen waiting. Only a lock of the application can have an owner that nobody names.
+        // row or a table is seen waiting. Only for a lock of the application, a poll doesn't say so.
         if row.wait.is_none() && !row.state.eq_ignore_ascii_case(crate::activity::APPLICATION_LOCK_STATE) {
             row.blocking_status = ActivityBlockingStatus::Known;
         }

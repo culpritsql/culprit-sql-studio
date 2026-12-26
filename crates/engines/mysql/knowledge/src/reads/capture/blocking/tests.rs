@@ -29,7 +29,7 @@ pub(in crate::reads::capture) fn edge() -> Rec {
         ("session", 1u64.into()),
         ("blocking", 2u64.into()),
         ("mode", "EXCLUSIVE".into()),
-        ("resource", "METADATA".into()),
+        ("resource", "TABLE".into()),
         ("object", "shop.items".into()),
         ("index_name", Value::Null),
         ("native_lock_id", Value::Null),
@@ -38,6 +38,7 @@ pub(in crate::reads::capture) fn edge() -> Rec {
         ("blocking_native_thread", 102u64.into()),
         ("blocker_mode", "SHARED_WRITE".into()),
         ("blocker_status", "GRANTED".into()),
+        ("blocker_state", Value::Null),
     ])
 }
 

@@ -31,8 +31,8 @@ pub async fn rows<R: QueryRead>(
     read(reader, meta, Family::Data, &[list.waiter(waiter, thread)], limit).await
 }
 
-/// Who is in front of these threads that wait for a table.
-pub async fn tables<R: QueryRead>(reader: &mut R, meta: &Metadata, threads: &[u64], limit: usize) -> Result<Edges> {
+/// Who is in front of these threads that wait for a metadata lock.
+pub async fn metadata<R: QueryRead>(reader: &mut R, meta: &Metadata, threads: &[u64], limit: usize) -> Result<Edges> {
     read(reader, meta, Family::Metadata { waiters: threads.len() }, threads, limit).await
 }
 

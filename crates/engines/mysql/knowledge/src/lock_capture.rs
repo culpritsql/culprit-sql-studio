@@ -14,8 +14,9 @@ use culprit_model::{
 use culprit_protocol::MAX_BLOCKING_PARTICIPANTS;
 
 use crate::{
+    activity::{APPLICATION_LOCK_STATE, waiting_on_lock},
     invalid,
-    metadata_locks::conflicts::{Effect, Listed, QUEUED},
+    metadata_locks::conflicts::{Effect, FLUSH, Listed, MAYBE_FLUSH, OPEN, OPENED, QUEUED, waits_for_flushed_tables},
     reads::{Flavor, NativeEvidenceRow, row_enabled, row_integer, row_text},
 };
 
@@ -49,11 +50,79 @@ pub const INNODB_LOCK_WAITS_SQL: &str = "SELECT r.trx_mysql_thread_id AS session
     ON b.trx_id = w.blocking_trx_id AND w.blocking_trx_id <> 0
   LEFT JOIN information_schema.INNODB_LOCKS l ON l.lock_id = w.requested_lock_id";
 
-/// Every session with its number.
-const SESSIONS: &str = "(SELECT THREAD_ID,PROCESSLIST_ID,PROCESSLIST_COMMAND FROM performance_schema.threads WHERE PROCESSLIST_ID>0 LIMIT 100000)";
+/// Every session with its number and with what the process list says that it does.
+const SESSIONS: &str = "(SELECT THREAD_ID,PROCESSLIST_ID,PROCESSLIST_COMMAND,PROCESSLIST_STATE FROM performance_schema.threads WHERE PROCESSLIST_ID>0 LIMIT 100000)";
 
-/// Every lock on a table and every request for one.
-const TABLE_LOCKS: &str = "(SELECT OBJECT_SCHEMA,OBJECT_NAME,OWNER_THREAD_ID,LOCK_TYPE,LOCK_STATUS FROM performance_schema.metadata_locks WHERE OBJECT_TYPE='TABLE' LIMIT 1000000)";
+/// What the lock `b` is on. Nothing if it's the only one of its kind, like the one of `FLUSH TABLES WITH READ LOCK`.
+const OBJECT: &str = "CONCAT_WS('.',NULLIF(b.db,''),NULLIF(b.name,''))";
+
+/// Which tables each session has open, and since which of its events.
+const OPEN_TABLES: &str = "(SELECT OWNER_THREAD_ID AS thread,OBJECT_SCHEMA AS db,OBJECT_NAME AS name,MIN(OWNER_EVENT_ID) AS opened FROM performance_schema.table_handles WHERE OWNER_THREAD_ID>0 GROUP BY OWNER_THREAD_ID,OBJECT_SCHEMA,OBJECT_NAME LIMIT 1000000)";
+
+/// On which tables each session has a lock without having them open. With 400 sessions that wait for a flushed table, a join
+/// of the two lists took MySQL 5.7 0.3 s, and this one 16 ms.
+const LOCKED_AND_NOT_OPEN: &str = "(SELECT thread,db,name FROM (SELECT OWNER_THREAD_ID AS thread,OBJECT_SCHEMA AS db,OBJECT_NAME AS name,0 AS is_open FROM performance_schema.metadata_locks WHERE OBJECT_TYPE='TABLE' AND LOCK_STATUS='GRANTED'
+ UNION ALL SELECT OWNER_THREAD_ID,OBJECT_SCHEMA,OBJECT_NAME,1 FROM performance_schema.table_handles WHERE OWNER_THREAD_ID>0) known GROUP BY thread,db,name HAVING MAX(is_open)=0 LIMIT 1000000)";
+
+/// What Culprit calls the wait for a table that somebody flushed.
+const TABLE_FLUSH: &str = "TABLE FLUSH";
+
+/// Every metadata lock and every request for one. In the same columns also who waits for a table that somebody flushed, and
+/// who has it open.
+struct Locks {
+    requests: String,
+    all: String,
+}
+
+impl Locks {
+    fn of(flavor: Flavor, listed: Listed) -> Self {
+        let mut requests = metadata_locks(listed, " WHERE LOCK_STATUS='PENDING'");
+        let mut all = metadata_locks(listed, "");
+        if waits_for_flushed_tables(flavor) {
+            let waiting = waiting_for_flushed_tables();
+            requests += &waiting;
+            all += &format!(
+                "{waiting}
+ UNION ALL SELECT '{TABLE_FLUSH}',db,name,thread,'{OPENED}','GRANTED' FROM {OPEN_TABLES} o"
+            );
+        }
+        Self { requests: format!("({requests} LIMIT 1000000)"), all: format!("({all} LIMIT 1000000)") }
+    }
+}
+
+/// After `FLUSH TABLES`, and on MySQL 5.7 after `ANALYZE TABLE`, nobody opens a table again before everybody has closed it
+/// who had it open. The server has no list of that. A session that wants to open the table has its lock already, and hasn't
+/// opened it. The `FLUSH` itself waits for whoever had a table open when it began, for all of them unless it names some.
+fn waiting_for_flushed_tables() -> String {
+    let every = ["", "LOCAL ", "NO_WRITE_TO_BINLOG "]
+        .map(|log| ["", " WITH READ LOCK"].map(|lock| format!("'FLUSH {log}TABLES{lock}'")).join(","))
+        .join(",");
+    let statements = format!(
+        "(SELECT THREAD_ID,EVENT_ID,TIMER_START,EVENT_NAME IN ('statement/sql/flush','statement/sql/set_option') AS flushes,COALESCE(DIGEST_TEXT IN ({every}),0) AS every_table FROM performance_schema.events_statements_current WHERE NESTING_EVENT_LEVEL=0 LIMIT 100000)"
+    );
+    let waiting = format!(
+        "(SELECT s.THREAD_ID AS thread,s.TIMER_START AS began,s.flushes,s.every_table FROM {SESSIONS} t JOIN {statements} s ON s.THREAD_ID=t.THREAD_ID WHERE t.PROCESSLIST_STATE='Waiting for table flush' LIMIT 100000)"
+    );
+    format!(
+        "
+ UNION ALL SELECT '{TABLE_FLUSH}',l.db,l.name,l.thread,'{OPEN}','PENDING' FROM {waiting} w
+ JOIN {LOCKED_AND_NOT_OPEN} l ON l.thread=w.thread WHERE NOT w.flushes
+ UNION ALL SELECT DISTINCT '{TABLE_FLUSH}',o.db,o.name,w.thread,IF(w.every_table AND s.TIMER_START<w.began,'{FLUSH}','{MAYBE_FLUSH}'),'PENDING' FROM {waiting} w
+ JOIN {OPEN_TABLES} o ON o.thread<>w.thread JOIN {statements} s ON s.THREAD_ID=o.thread WHERE w.flushes AND (s.TIMER_START<w.began OR o.opened<s.EVENT_ID)"
+    )
+}
+
+/// Metadata locks and the requests for them.
+fn metadata_locks(listed: Listed, selected: &str) -> String {
+    let column = match listed {
+        // The statistics of each column have a lock of their own.
+        Listed::Now => ",COLUMN_NAME",
+        Listed::AtFirst => "",
+    };
+    format!(
+        "SELECT OBJECT_TYPE AS kind,COALESCE(OBJECT_SCHEMA,'') AS db,CONCAT_WS('.',OBJECT_NAME{column}) AS name,OWNER_THREAD_ID,LOCK_TYPE,LOCK_STATUS FROM performance_schema.metadata_locks{selected}"
+    )
+}
 
 /// The type of the lock or request `b` of the session `bt`, and what has to be joined for it.
 ///
@@ -66,46 +135,64 @@ fn listed_type(listed: Listed) -> (&'static str, &'static str) {
         Listed::AtFirst => (
             "CASE WHEN b.LOCK_TYPE='' THEN 'SHARED_READ_ONLY' WHEN b.LOCK_TYPE<>'SHARED_READ' OR r.thread IS NULL THEN b.LOCK_TYPE WHEN bt.PROCESSLIST_COMMAND='Sleep' OR s.END_EVENT_ID IS NOT NULL OR r.opened<=s.EVENT_ID THEN 'SHARED_READ_ONLY' WHEN s.THREAD_ID IS NULL THEN 'UNKNOWN' ELSE b.LOCK_TYPE END",
             "
- LEFT JOIN (SELECT OWNER_THREAD_ID AS thread,OBJECT_SCHEMA AS db,OBJECT_NAME AS name,MIN(OWNER_EVENT_ID) AS opened FROM performance_schema.table_handles WHERE EXTERNAL_LOCK='READ EXTERNAL' GROUP BY OWNER_THREAD_ID,OBJECT_SCHEMA,OBJECT_NAME LIMIT 100000) r ON r.thread=b.OWNER_THREAD_ID AND r.db=b.OBJECT_SCHEMA AND r.name=b.OBJECT_NAME
+ LEFT JOIN (SELECT OWNER_THREAD_ID AS thread,OBJECT_SCHEMA AS db,OBJECT_NAME AS name,MIN(OWNER_EVENT_ID) AS opened FROM performance_schema.table_handles WHERE EXTERNAL_LOCK='READ EXTERNAL' GROUP BY OWNER_THREAD_ID,OBJECT_SCHEMA,OBJECT_NAME LIMIT 100000) r ON r.thread=b.OWNER_THREAD_ID AND r.db=b.db AND r.name=b.name
  LEFT JOIN (SELECT THREAD_ID,EVENT_ID,END_EVENT_ID FROM performance_schema.events_statements_current WHERE NESTING_EVENT_LEVEL=0 LIMIT 100000) s ON s.THREAD_ID=b.OWNER_THREAD_ID",
         ),
     }
 }
 
-/// Who is or may be in front of some threads that wait for a table: everybody with a lock on it that stops the request,
+/// Who is or may be in front of some threads that wait for a metadata lock: everybody with a lock that stops the request,
 /// and everybody who waits as well and comes first. Bind the threads.
 ///
-/// Every list is read once, so don't join the tables themselves. MariaDB has no index on them, and reads each again for
-/// every row of another one. With 800 sessions, half of them in the queue of one table, a plain join took 0.5 to 1 s
+/// Every list is read as a whole, so don't join the tables themselves. MariaDB has no index on them, and reads each again
+/// for every row of another one. With 800 sessions, half of them in the queue of one table, a plain join took 0.5 to 1 s
 /// there, where a question has 1 s for each statement. This one took 6 ms.
-fn in_front_of(listed: Listed, waiters: usize) -> String {
+fn in_front_of(flavor: Flavor, listed: Listed, waiters: usize) -> String {
     let request = match listed {
-        Listed::Now => "LOCK_TYPE",
-        Listed::AtFirst => "IF(LOCK_TYPE='','SHARED_READ_ONLY',LOCK_TYPE)",
+        Listed::Now => "p.LOCK_TYPE",
+        Listed::AtFirst => "IF(p.LOCK_TYPE='','SHARED_READ_ONLY',p.LOCK_TYPE)",
     };
     let (lock, joins) = listed_type(listed);
     let waiters = vec!["?"; waiters].join(",");
+    let Locks { requests, all } = Locks::of(flavor, listed);
     let held = listed.held().may_stop("blocker_mode", "mode");
     let queued = QUEUED.may_stop("blocker_mode", "mode");
     format!(
-        "SELECT wt.PROCESSLIST_ID AS session,bt.PROCESSLIST_ID AS blocking,p.mode AS mode,'METADATA' AS resource,CONCAT(p.OBJECT_SCHEMA,'.',p.OBJECT_NAME) AS object,NULL AS index_name,NULL AS native_lock_id,NULL AS native_engine,p.OWNER_THREAD_ID AS requesting_native_thread,b.OWNER_THREAD_ID AS blocking_native_thread,{lock} AS blocker_mode,b.LOCK_STATUS AS blocker_status
- FROM (SELECT OBJECT_SCHEMA,OBJECT_NAME,OWNER_THREAD_ID,{request} AS mode FROM performance_schema.metadata_locks WHERE OBJECT_TYPE='TABLE' AND LOCK_STATUS='PENDING' AND OWNER_THREAD_ID IN ({waiters}) LIMIT 1000) p
- JOIN {TABLE_LOCKS} b ON b.OBJECT_SCHEMA=p.OBJECT_SCHEMA AND b.OBJECT_NAME=p.OBJECT_NAME AND b.OWNER_THREAD_ID<>p.OWNER_THREAD_ID
+        "SELECT DISTINCT wt.PROCESSLIST_ID AS session,bt.PROCESSLIST_ID AS blocking,{request} AS mode,b.kind AS resource,IF(p.LOCK_TYPE IN ('{FLUSH}','{MAYBE_FLUSH}'),NULL,{OBJECT}) AS object,NULL AS index_name,NULL AS native_lock_id,NULL AS native_engine,p.OWNER_THREAD_ID AS requesting_native_thread,b.OWNER_THREAD_ID AS blocking_native_thread,{lock} AS blocker_mode,b.LOCK_STATUS AS blocker_status,bt.PROCESSLIST_STATE AS blocker_state
+ FROM (SELECT * FROM {requests} r WHERE OWNER_THREAD_ID IN ({waiters}) LIMIT 100000) p
+ JOIN {all} b ON b.kind=p.kind AND b.db=p.db AND b.name=p.name AND b.OWNER_THREAD_ID<>p.OWNER_THREAD_ID
  JOIN {SESSIONS} wt ON wt.THREAD_ID=p.OWNER_THREAD_ID JOIN {SESSIONS} bt ON bt.THREAD_ID=b.OWNER_THREAD_ID{joins}
  HAVING blocker_status='GRANTED' AND {held} OR blocker_status='PENDING' AND {queued}"
     )
 }
 
-/// Every lock on the tables that somebody waits for, and every request for them. [`decode_table_waits`] says who is in
-/// front of whom. As pairs, 400 sessions in one queue were minutes of work for the server. This took 5 ms.
-pub fn contested_tables_sql(flavor: Flavor, version: &str) -> String {
-    let (lock, joins) = listed_type(Listed::of(flavor, version));
+/// Every metadata lock that somebody waits for, and every request for it. [`decode_metadata_waits`] says who is in front
+/// of whom. As pairs, 400 sessions in one queue were minutes of work for the server. This took 5 ms.
+pub fn contested_locks_sql(flavor: Flavor, version: &str) -> String {
+    let listed = Listed::of(flavor, version);
+    let (lock, joins) = listed_type(listed);
+    let Locks { requests, all } = Locks::of(flavor, listed);
     format!(
-        "SELECT bt.PROCESSLIST_ID AS session,CONCAT(b.OBJECT_SCHEMA,'.',b.OBJECT_NAME) AS object,{lock} AS mode,b.LOCK_STATUS AS status
- FROM (SELECT DISTINCT OBJECT_SCHEMA,OBJECT_NAME FROM performance_schema.metadata_locks WHERE OBJECT_TYPE='TABLE' AND LOCK_STATUS='PENDING' LIMIT 100000) p
- JOIN {TABLE_LOCKS} b ON b.OBJECT_SCHEMA=p.OBJECT_SCHEMA AND b.OBJECT_NAME=p.OBJECT_NAME
+        "SELECT bt.PROCESSLIST_ID AS session,b.kind AS resource,{OBJECT} AS object,{lock} AS mode,b.LOCK_STATUS AS status
+ FROM (SELECT DISTINCT kind,db,name FROM {requests} r LIMIT 1000000) p
+ JOIN {all} b ON b.kind=p.kind AND b.db=p.db AND b.name=p.name
  JOIN {SESSIONS} bt ON bt.THREAD_ID=b.OWNER_THREAD_ID{joins}"
     )
+}
+
+/// What a session waits for: the resource, the object and the lock that it wants, in the words of the server, except that a
+/// lock on a table is called METADATA. The name of a user-level lock is left out: an application makes it up, and can put
+/// the number of a customer into it.
+fn awaited(kind: String, object: Option<String>, request: &str) -> [Option<String>; 3] {
+    let object = object.filter(|object| !object.is_empty());
+    let mode = Some(request.to_owned());
+    match kind.as_str() {
+        "TABLE" => [Some("METADATA".into()), object, mode],
+        "USER LEVEL LOCK" => [Some(kind), None, mode],
+        // A FLUSH waits for all of them at once.
+        TABLE_FLUSH => [Some(kind), object.filter(|_| request == OPEN), None],
+        _ => [Some(kind), object, mode],
+    }
 }
 
 pub const LAST_STATEMENTS_SQLS: [&str; 2] = [
@@ -164,6 +251,14 @@ pub struct LiveLockWait {
 }
 
 impl LockPair {
+    fn between(session: u64, blocking: u64) -> Self {
+        Self { session, blocking, mode: None, resource: None, object: None, index: None, identified_resource: None }
+    }
+
+    pub fn in_front(&self, listed: bool) -> Front<'_> {
+        Front { waiting: self.session, front: self.blocking, object: self.object.as_deref(), listed }
+    }
+
     pub fn lock_wait(&self) -> LiveLockWait {
         LiveLockWait {
             session: self.session.to_string(),
@@ -209,12 +304,12 @@ impl RowLockList {
     fn selected_sql(self, lookahead: usize) -> Result<String> {
         let (columns, joins, selector) = match self {
             Self::PerformanceSchema => (
-                "w.REQUESTING_THREAD_ID AS requesting_native_thread,w.BLOCKING_THREAD_ID AS blocking_native_thread,w.REQUESTING_ENGINE_TRANSACTION_ID AS requesting_transaction_id,w.BLOCKING_ENGINE_TRANSACTION_ID AS blocking_transaction_id,",
+                "b.PROCESSLIST_STATE AS blocker_state,w.REQUESTING_THREAD_ID AS requesting_native_thread,w.BLOCKING_THREAD_ID AS blocking_native_thread,w.REQUESTING_ENGINE_TRANSACTION_ID AS requesting_transaction_id,w.BLOCKING_ENGINE_TRANSACTION_ID AS blocking_transaction_id,",
                 "",
                 "w.REQUESTING_THREAD_ID",
             ),
             Self::InnoDb => (
-                "wt.THREAD_ID AS requesting_native_thread,bt.THREAD_ID AS blocking_native_thread,r.trx_id AS requesting_transaction_id,b.trx_id AS blocking_transaction_id,",
+                "bt.PROCESSLIST_STATE AS blocker_state,wt.THREAD_ID AS requesting_native_thread,bt.THREAD_ID AS blocking_native_thread,r.trx_id AS requesting_transaction_id,b.trx_id AS blocking_transaction_id,",
                 " JOIN performance_schema.threads wt ON wt.PROCESSLIST_ID=r.trx_mysql_thread_id JOIN performance_schema.threads bt ON bt.PROCESSLIST_ID=b.trx_mysql_thread_id",
                 "r.trx_mysql_thread_id",
             ),
@@ -275,7 +370,7 @@ pub fn direct_blockers(pairs: &[(String, String)]) -> HashMap<String, String> {
 pub enum SelectedLockFamily {
     /// Who has the row that one session waits for.
     Data,
-    /// Who is in front of so many sessions that wait for a table.
+    /// Who is in front of so many sessions that wait for a metadata lock.
     Metadata { waiters: usize },
 }
 
@@ -305,6 +400,8 @@ pub struct SelectedLockEdge {
     pub pair: LockPair,
     pub in_front: InFront,
     pub proof: Proof,
+    /// Whether it waits for such a lock itself, so that somebody else is in front of both.
+    pub owner_waits: bool,
     pub waiter_thread: u64,
     pub owner_thread: u64,
     pub waiter_transaction: Option<String>,
@@ -354,7 +451,7 @@ pub fn selected_lock_query(
             if waiters == 0 || waiters > MAX_BLOCKING_PARTICIPANTS as usize {
                 return Err(invalid());
             }
-            Ok(format!("{} LIMIT {lookahead}", in_front_of(Listed::of(flavor, version), waiters)))
+            Ok(format!("{} LIMIT {lookahead}", in_front_of(flavor, Listed::of(flavor, version), waiters)))
         }
         SelectedLockFamily::Data => RowLockList::of(flavor, version).selected_sql(lookahead),
     }
@@ -366,7 +463,7 @@ pub fn decode_selected_edge(
     version: &str,
     family: SelectedLockFamily,
 ) -> Result<SelectedLockEdge> {
-    let pair = decode_lock_row(row)?;
+    let mut pair = decode_lock_row(row)?;
     let waiter_thread = row_integer(row, "requesting_native_thread")?;
     let owner_thread = row_integer(row, "blocking_native_thread")?;
     if pair.session == 0
@@ -393,8 +490,24 @@ pub fn decode_selected_edge(
     {
         return Err(invalid());
     }
+    if matches!(family, SelectedLockFamily::Metadata { .. }) {
+        let (kind, request) = (pair.resource.take().ok_or_else(invalid)?, pair.mode.take().ok_or_else(invalid)?);
+        [pair.resource, pair.object, pair.mode] = awaited(kind, pair.object.take(), &request);
+    }
+    let state = row.native_text("blocker_state")?;
+    let owner_waits = in_front == InFront::ComesFirst
+        || state.is_some_and(|state| state == APPLICATION_LOCK_STATE || waiting_on_lock(Some(&state), false).is_some());
     let proof = if listed { Proof::Listed } else { Proof::Unclear };
-    Ok(SelectedLockEdge { pair, in_front, proof, waiter_thread, owner_thread, waiter_transaction, owner_transaction })
+    Ok(SelectedLockEdge {
+        pair,
+        in_front,
+        proof,
+        owner_waits,
+        waiter_thread,
+        owner_thread,
+        waiter_transaction,
+        owner_transaction,
+    })
 }
 
 fn decode_in_front(row: &impl NativeEvidenceRow, listed: Listed) -> Result<(InFront, bool)> {
@@ -418,24 +531,35 @@ fn in_front(listed: Listed, status: &str, lock: &str, request: &str) -> Result<O
     })
 }
 
-/// For each (waiting session, session in front, whether the two locks say so) how that is known. Somebody has to be in the
-/// way of a request that waits, so the only one that can be is likely to be the one.
-pub fn proofs(waits: &[(u64, u64, bool)]) -> Vec<Proof> {
-    let mut alone = HashMap::<u64, Option<u64>>::new();
-    for &(waiting, front, _) in waits {
-        alone.entry(waiting).and_modify(|only| *only = only.filter(|other| *other == front)).or_insert(Some(front));
-    }
-    let proof = |&(waiting, front, listed): &(u64, u64, bool)| match (listed, alone[&waiting] == Some(front)) {
-        (true, _) => Proof::Listed,
-        (false, true) => Proof::OnlyCandidate,
-        (false, false) => Proof::Unclear,
-    };
-    waits.iter().map(proof).collect()
+/// Somebody who is or may be in front of a session, and on what.
+pub struct Front<'a> {
+    pub waiting: u64,
+    pub front: u64,
+    pub object: Option<&'a str>,
+    /// Whether the two locks say so.
+    pub listed: bool,
 }
 
-/// Who waits for whom on every table that somebody waits for.
+/// How it is known of each of them. Somebody has to be in the way of a request that waits, so the only one that can be is
+/// likely to be the one. A request waits for one object. If others are in the way on several, nobody knows on which.
+pub fn proofs(fronts: &[Front<'_>]) -> Vec<Proof> {
+    let mut alone = HashMap::<u64, (Option<u64>, Option<Option<&str>>)>::new();
+    for Front { waiting, front, object, .. } in fronts {
+        let (only, on) = alone.entry(*waiting).or_insert((Some(*front), Some(*object)));
+        *only = only.filter(|other| other == front);
+        *on = on.filter(|other| other == object);
+    }
+    let proof = |front: &Front<'_>| match (front.listed, alone[&front.waiting]) {
+        (true, (Some(_), _) | (_, Some(_))) => Proof::Listed,
+        (false, (Some(_), _)) => Proof::OnlyCandidate,
+        (true, (None, None)) | (false, (None, _)) => Proof::Unclear,
+    };
+    fronts.iter().map(proof).collect()
+}
+
+/// Who waits for whom on everything that somebody waits for.
 #[derive(Default)]
-pub struct TableWaits {
+pub struct MetadataWaits {
     pub pairs: Vec<LockPair>,
     /// The sessions among them that wait for the [only candidate](Proof::OnlyCandidate).
     pub likely: BTreeSet<u64>,
@@ -443,18 +567,18 @@ pub struct TableWaits {
     pub unclear: bool,
 }
 
-/// The answer of [`contested_tables_sql`].
-pub fn decode_table_waits(rows: &[impl NativeEvidenceRow], flavor: Flavor, version: &str) -> Result<TableWaits> {
+/// The answer of [`contested_locks_sql`].
+pub fn decode_metadata_waits(rows: &[impl NativeEvidenceRow], flavor: Flavor, version: &str) -> Result<MetadataWaits> {
     let listed = Listed::of(flavor, version);
-    // Everybody with the same lock, or the same request, on the same table.
-    let mut tables = BTreeMap::<String, BTreeMap<(String, String), Vec<u64>>>::new();
+    // Everybody with the same lock, or the same request, on the same object.
+    let mut objects = BTreeMap::<(String, Option<String>), BTreeMap<(String, String), Vec<u64>>>::new();
     for row in rows {
         let text = |name| row.native_text(name)?.ok_or_else(invalid);
-        let same = tables.entry(text("object")?).or_default().entry((text("status")?, text("mode")?)).or_default();
-        same.push(row_integer(row, "session")?);
+        let locks = objects.entry((text("resource")?, row.native_text("object")?)).or_default();
+        locks.entry((text("status")?, text("mode")?)).or_default().push(row_integer(row, "session")?);
     }
     let mut waits = Vec::new();
-    for (table, locks) in &tables {
+    for ((kind, object), locks) in &objects {
         for ((_, request), waiting) in locks.iter().filter(|((status, _), _)| status == "PENDING") {
             let mut fronts = BTreeMap::<u64, bool>::new();
             for ((status, lock), others) in locks {
@@ -464,44 +588,39 @@ pub fn decode_table_waits(rows: &[impl NativeEvidenceRow], flavor: Flavor, versi
             }
             for &session in waiting {
                 let others = fronts.iter().filter(|(front, _)| **front != session);
-                waits.extend(others.map(|(front, certain)| (session, *front, *certain, table, request)));
+                waits.extend(others.map(|(&blocking, &certain)| {
+                    let [resource, object, mode] = awaited(kind.clone(), object.clone(), request);
+                    let on = LockPair { resource, object, mode, ..LockPair::between(session, blocking) };
+                    (on, certain)
+                }));
             }
         }
     }
-    let sessions: Vec<_> = waits.iter().map(|(session, front, certain, ..)| (*session, *front, *certain)).collect();
+    let proofs = proofs(&Vec::from_iter(waits.iter().map(|(pair, listed)| pair.in_front(*listed))));
     let (mut named, mut likely, mut unclear) = (Vec::new(), BTreeSet::new(), HashSet::new());
-    for ((session, blocking, _, table, request), proof) in waits.into_iter().zip(proofs(&sessions)) {
+    for ((pair, _), proof) in waits.into_iter().zip(proofs) {
         match proof {
-            Proof::Listed => {}
+            Proof::Listed => named.push(pair),
             Proof::OnlyCandidate => {
-                likely.insert(session);
+                likely.insert(pair.session);
+                named.push(pair);
             }
             Proof::Unclear => {
-                unclear.insert(blocking);
-                continue;
+                unclear.insert(pair.blocking);
             }
         }
-        named.push(LockPair {
-            session,
-            blocking,
-            mode: Some(request.clone()),
-            resource: Some("METADATA".into()),
-            object: Some(table.clone()),
-            index: None,
-            identified_resource: None,
-        });
     }
     for pair in &named {
         unclear.remove(&pair.blocking);
     }
-    Ok(TableWaits { pairs: named, likely, unclear: !unclear.is_empty() })
+    Ok(MetadataWaits { pairs: named, likely, unclear: !unclear.is_empty() })
 }
 
 pub fn metadata_instrument_off() -> String {
     t!("provider.mysql.locks.metadata_instrument_off")
 }
 
-/// Somebody else has a lock on the table, and the server's list doesn't say whether it's in the way.
+/// Somebody else has a lock on the same object, and the server's list doesn't say whether it's in the way.
 pub fn unclear_lock() -> String {
     t!("provider.mysql.locks.unclear")
 }
@@ -655,6 +774,7 @@ mod tests {
     fn listed(session: u64, mode: &str, status: &str) -> Rec {
         Rec::from_values(vec![
             ("session", session.into()),
+            ("resource", "TABLE".into()),
             ("object", "shop.items".into()),
             ("mode", mode.into()),
             ("status", status.into()),
@@ -662,7 +782,8 @@ mod tests {
     }
 
     fn table_waits(rows: &[Rec], version: &str) -> (Vec<(u64, u64)>, bool) {
-        let TableWaits { pairs, unclear, .. } = decode_table_waits(rows, Flavor::of_version(version), version).unwrap();
+        let MetadataWaits { pairs, unclear, .. } =
+            decode_metadata_waits(rows, Flavor::of_version(version), version).unwrap();
         (pairs.iter().map(|pair| (pair.session, pair.blocking)).collect(), unclear)
     }
 
@@ -697,12 +818,12 @@ mod tests {
             ("8.4.6", "SHARED_NO_WRITE", false),
         ] {
             let rows = [listed(6, holder, "GRANTED"), listed(5, "SHARED_WRITE", "PENDING")];
-            let TableWaits { pairs, likely: found, .. } =
-                decode_table_waits(&rows, Flavor::of_version(version), version).unwrap();
+            let MetadataWaits { pairs, likely: found, .. } =
+                decode_metadata_waits(&rows, Flavor::of_version(version), version).unwrap();
             assert_eq!(pairs.iter().map(|pair| pair.blocking).collect::<Vec<_>>(), [6], "{version} {holder}");
             assert_eq!(found, BTreeSet::from_iter(likely.then_some(5)), "{version} {holder}");
         }
-        let nobody = decode_table_waits(&[update], Flavor::Mariadb, "11.8.9-MariaDB").unwrap();
+        let nobody = decode_metadata_waits(&[update], Flavor::Mariadb, "11.8.9-MariaDB").unwrap();
         assert!(nobody.pairs.is_empty() && nobody.likely.is_empty() && !nobody.unclear);
     }
 
@@ -727,6 +848,79 @@ mod tests {
         assert_eq!(table_waits(&new, "8.4.6"), (vec![(3, 2)], true), "nobody knows this kind of lock");
     }
 
+    /// A backup stops every write on the server. An application can wait for a name that it made up.
+    #[test]
+    fn a_lock_that_is_on_no_table_is_named_by_what_it_is_on() {
+        let on = |kind: &str, object: &str, session, mode, status| {
+            listed(session, mode, status).with_fields(&[("resource", kind.into()), ("object", object.into())])
+        };
+        let rows = [
+            on("GLOBAL", "", 1, "SHARED", "GRANTED"),
+            on("COMMIT", "", 1, "SHARED", "GRANTED"),
+            on("GLOBAL", "", 2, "INTENTION_EXCLUSIVE", "PENDING"),
+            on("COMMIT", "", 3, "INTENTION_EXCLUSIVE", "PENDING"),
+            on("SCHEMA", "shop", 4, "INTENTION_EXCLUSIVE", "GRANTED"),
+            on("SCHEMA", "shop", 5, "EXCLUSIVE", "PENDING"),
+            on("USER LEVEL LOCK", "order 4711", 6, "EXCLUSIVE", "GRANTED"),
+            on("USER LEVEL LOCK", "order 4712", 7, "EXCLUSIVE", "GRANTED"),
+            on("USER LEVEL LOCK", "order 4711", 8, "EXCLUSIVE", "PENDING"),
+        ];
+        for version in ["8.4.6", "5.7.44"] {
+            let MetadataWaits { pairs, unclear, .. } =
+                decode_metadata_waits(&rows, Flavor::of_version(version), version).unwrap();
+            let named = pairs
+                .iter()
+                .map(|pair| (pair.session, pair.blocking, pair.resource.as_deref().unwrap(), pair.object.as_deref()));
+            assert_eq!(
+                BTreeSet::from_iter(named),
+                BTreeSet::from([
+                    (2, 1, "GLOBAL", None),
+                    (3, 1, "COMMIT", None),
+                    (5, 4, "SCHEMA", Some("shop")),
+                    (8, 6, "USER LEVEL LOCK", None),
+                ]),
+                "{version}"
+            );
+            assert!(!unclear, "{version}");
+        }
+    }
+
+    /// The `FLUSH` waits for a long `SELECT`, and so does everybody who comes later. Ending the `FLUSH` helps nobody.
+    #[test]
+    fn whoever_waits_for_a_flushed_table_is_told_who_has_it_open_and_not_who_flushed_it() {
+        let on = |object: &str, session, mode, status| {
+            listed(session, mode, status).with_fields(&[("resource", TABLE_FLUSH.into()), ("object", object.into())])
+        };
+        let waits = |rows: &[Rec]| {
+            let MetadataWaits { pairs, unclear, .. } = decode_metadata_waits(rows, Flavor::Mysql, "8.4.6").unwrap();
+            assert!(pairs.iter().all(|pair| pair.mode.is_none() && pair.resource.as_deref() == Some(TABLE_FLUSH)));
+            let named = pairs.into_iter().map(|pair| (pair.session, pair.blocking, pair.object));
+            (BTreeSet::from_iter(named), unclear)
+        };
+        let items = Some("shop.items".to_owned());
+        let mut rows = vec![
+            on("shop.items", 1, OPENED, "GRANTED"),
+            on("shop.orders", 1, OPENED, "GRANTED"),
+            on("shop.items", 2, FLUSH, "PENDING"),
+            on("shop.orders", 2, FLUSH, "PENDING"),
+            on("shop.items", 3, OPEN, "PENDING"),
+        ];
+        assert_eq!(waits(&rows), (BTreeSet::from([(2, 1, None), (3, 1, items)]), false));
+
+        // Another long SELECT: the FLUSH waits for both. This session has locks on both tables, and only one can be next.
+        rows.push(on("shop.orders", 4, OPENED, "GRANTED"));
+        rows.push(on("shop.orders", 3, OPEN, "PENDING"));
+        assert_eq!(waits(&rows), (BTreeSet::from([(2, 1, None), (2, 4, None)]), false));
+        rows.retain(|row| row.unsigned("session").unwrap() != Some(2));
+        assert_eq!(waits(&rows), (BTreeSet::new(), true));
+
+        // A FLUSH of some tables doesn't say of which.
+        let some = [on("shop.orders", 5, MAYBE_FLUSH, "PENDING"), on("shop.orders", 1, OPENED, "GRANTED")];
+        assert_eq!(waits(&some), (BTreeSet::from([(5, 1, None)]), false));
+        let [first, second] = some;
+        assert_eq!(waits(&[first, second, on("shop.orders", 4, OPENED, "GRANTED")]), (BTreeSet::new(), true));
+    }
+
     #[test]
     fn only_a_release_that_lists_old_locks_is_asked_who_locked_a_table_for_reading() {
         for (version, asked) in [("8.0.46", false), ("8.4.6", false), ("5.7.44-log", true), ("10.6.24-MariaDB", true)] {
@@ -734,9 +928,15 @@ mod tests {
             let selected =
                 selected_lock_query(flavor, version, SelectedLockFamily::Metadata { waiters: 2 }, 3).unwrap();
             assert!(selected.contains("OWNER_THREAD_ID IN (?,?)") && selected.ends_with(" LIMIT 3"), "{selected}");
-            assert_eq!(selected.contains("IF(LOCK_TYPE='','SHARED_READ_ONLY',LOCK_TYPE) AS mode"), asked, "{version}");
-            for sql in [selected, contested_tables_sql(flavor, version)] {
-                assert_eq!(sql.contains("performance_schema.table_handles"), asked, "{version}");
+            assert_eq!(
+                selected.contains("IF(p.LOCK_TYPE='','SHARED_READ_ONLY',p.LOCK_TYPE) AS mode"),
+                asked,
+                "{version}"
+            );
+            for sql in [selected, contested_locks_sql(flavor, version)] {
+                assert_eq!(sql.contains("EXTERNAL_LOCK='READ EXTERNAL'"), asked, "{version}");
+                assert_eq!(sql.contains(TABLE_FLUSH), !version.contains("MariaDB"), "{version}");
+                assert_eq!(sql.contains("OBJECT_NAME,COLUMN_NAME"), !asked, "{version}");
             }
         }
     }
@@ -767,8 +967,8 @@ mod tests {
         );
         assert_eq!(
             unclear_lock(),
-            "Another session has a lock on one of these tables, and the server's list doesn't show whether it is in the \
-             way too. performance_schema.metadata_locks lists every lock on them."
+            "Another session has a lock on the same object, and the server's list doesn't show whether it is in the way \
+             too. performance_schema.metadata_locks lists every lock."
         );
         assert_eq!(
             metadata_instrument_off(),

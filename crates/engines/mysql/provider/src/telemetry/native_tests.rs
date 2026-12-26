@@ -490,15 +490,17 @@ async fn a_session_that_builds_an_index_is_in_every_poll_once() {
     assert!(in_a_transaction > 0, "no poll met the build");
 }
 
-/// Who has a table, who else reads it, who waits first, and the request that Culprit is asked about.
-struct TableWait {
+/// Who has a table or the whole server, who else reads the table, who waits first, and the request that Culprit is asked
+/// about. `before` is what the first one in the queue did when nobody stopped it.
+struct LockScene {
     holder: &'static [&'static str],
     bystander: bool,
+    before: &'static [&'static str],
     first: Option<&'static str>,
     request: &'static str,
 }
 
-impl TableWait {
+impl LockScene {
     async fn connect(provider: &crate::MysqlProvider) -> mysql_async::Conn {
         use mysql_async::prelude::Queryable;
         let mut session = provider.connector.connect_unconfigured().await.unwrap();
@@ -527,14 +529,22 @@ impl TableWait {
             bystander.query_drop("BEGIN").await.unwrap();
             bystander.query_drop(READ).await.unwrap();
         }
+        let mut waiting = Vec::new();
+        if let Some(sql) = self.first {
+            let mut first = Self::connect(provider).await;
+            for sql in self.before {
+                first.query_drop(*sql).await.unwrap();
+            }
+            waiting.push((first, sql));
+        }
+        waiting.push((Self::connect(provider).await, self.request));
         let mut holder = Self::connect(provider).await;
         for sql in self.holder {
             holder.query_drop(*sql).await.unwrap();
         }
         let mut in_front = holder.id().to_string();
         let (mut queue, mut running) = (Vec::new(), Vec::new());
-        for sql in self.first.into_iter().chain([self.request]) {
-            let mut session = Self::connect(provider).await;
+        for (mut session, sql) in waiting {
             let id = session.id().to_string();
             queue.push((id.clone(), std::mem::replace(&mut in_front, id.clone())));
             let waiting = tokio::spawn(async move {
@@ -542,7 +552,7 @@ impl TableWait {
                 session.disconnect().await.unwrap();
             });
             let answer = Self::asked(provider, &id).await;
-            let scene = format!("{:?}, then {:?}, then {}", self.holder, self.first, self.request);
+            let scene = format!("{:?}, then {:?} {:?}, then {}", self.holder, self.before, self.first, self.request);
             let status = (answer.closure.status, answer.missing.as_slice());
             assert_eq!(status, (BlockingClosureStatus::Observed, [].as_slice()), "{scene}");
             assert_eq!(answer.frame.rows.len(), queue.len() + 1, "{scene}: nobody else is in the way");
@@ -568,10 +578,11 @@ impl TableWait {
     }
 }
 
-/// Only an exclusive lock was ever named, so a table that a backup or an open transaction kept had no culprit.
+/// Only an exclusive lock was ever named, so a table that a backup or an open transaction kept had no culprit. Neither had
+/// anybody who waited for a lock on the whole server.
 #[tokio::test]
 #[ignore = "requires the owned MySQL/MariaDB fixture"]
-async fn whoever_keeps_others_from_a_table_is_named_with_the_queue_behind_it() {
+async fn whoever_keeps_others_from_a_table_or_from_all_of_them_is_named_with_the_queue_behind_it() {
     use mysql_async::prelude::Queryable;
     const UPDATE: &str = "UPDATE culprit_table_locks SET value=value+1 WHERE id=1";
     const SELECT: &str = "SELECT value FROM culprit_table_locks WHERE id=1";
@@ -579,7 +590,7 @@ async fn whoever_keeps_others_from_a_table_is_named_with_the_queue_behind_it() {
     const LOCK_READ: &str = "LOCK TABLES culprit_table_locks READ";
     const LOCK_WRITE: &str = "LOCK TABLES culprit_table_locks WRITE";
     let provider = fixture();
-    let mut admin = TableWait::connect(&provider).await;
+    let mut admin = LockScene::connect(&provider).await;
     for sql in [
         "DROP TABLE IF EXISTS culprit_table_locks",
         "CREATE TABLE culprit_table_locks(id INT PRIMARY KEY, value INT)",
@@ -602,7 +613,26 @@ async fn whoever_keeps_others_from_a_table_is_named_with_the_queue_behind_it() {
         (&["BEGIN", UPDATE], false, Some(ALTER), UPDATE),
         (&[LOCK_READ], false, Some(UPDATE), LOCK_READ),
     ] {
-        TableWait { holder, bystander, first, request }.check(&provider).await;
+        LockScene { holder, bystander, before: &[], first, request }.check(&provider).await;
+    }
+    let version: String = admin.query_first("SELECT VERSION()").await.unwrap().unwrap();
+    let backup: &[&str] = if version.contains("MariaDB") {
+        &["BACKUP STAGE START", "BACKUP STAGE FLUSH", "BACKUP STAGE BLOCK_DDL"]
+    } else {
+        &["LOCK INSTANCE FOR BACKUP"]
+    };
+    const STOP_WRITES: &[&str] = &["FLUSH TABLES WITH READ LOCK"];
+    let mut server = vec![
+        (STOP_WRITES, &[] as &[_], None, UPDATE),
+        (STOP_WRITES, &[], None, ALTER),
+        // Whoever waits for the table of a transaction waits for the backup that stops its COMMIT.
+        (STOP_WRITES, &["BEGIN", UPDATE], Some("COMMIT"), LOCK_READ),
+    ];
+    if !version.starts_with("5.7") {
+        server.push((backup, &[], None, ALTER));
+    }
+    for (holder, before, first, request) in server {
+        LockScene { holder, bystander: true, before, first, request }.check(&provider).await;
     }
     admin.query_drop("DROP TABLE culprit_table_locks").await.unwrap();
     admin.disconnect().await.unwrap();
@@ -615,9 +645,9 @@ async fn whoever_keeps_others_from_a_table_is_named_with_the_queue_behind_it() {
 async fn a_lock_from_before_the_server_listed_them_is_said_to_be_missing_and_nobody_is_blamed_for_it() {
     use mysql_async::prelude::Queryable;
     let provider = fixture();
-    let mut admin = TableWait::connect(&provider).await;
-    let mut holder = TableWait::connect(&provider).await;
-    let mut waiter = TableWait::connect(&provider).await;
+    let mut admin = LockScene::connect(&provider).await;
+    let mut holder = LockScene::connect(&provider).await;
+    let mut waiter = LockScene::connect(&provider).await;
     let list_locks = |enabled: &str| {
         format!(
             "UPDATE performance_schema.setup_instruments SET ENABLED='{enabled}' WHERE NAME='wait/lock/metadata/sql/mdl'"
@@ -632,7 +662,7 @@ async fn a_lock_from_before_the_server_listed_them_is_said_to_be_missing_and_nob
         waiter.query_drop("DELETE FROM culprit_early_lock").await.unwrap();
         waiter.disconnect().await.unwrap();
     });
-    let answer = TableWait::asked(&provider, &id).await;
+    let answer = LockScene::asked(&provider, &id).await;
     let live = provider.live().await.unwrap();
     holder.disconnect().await.unwrap();
     waiting.await.unwrap();
@@ -642,6 +672,63 @@ async fn a_lock_from_before_the_server_listed_them_is_said_to_be_missing_and_nob
     assert_eq!(answer.frame.rows.len(), 1, "nobody else is named");
     let live_waiter = live.sessions.iter().find(|row| row.id == id).expect("the request that waits");
     assert_eq!((live_waiter.waiting_on_lock, live_waiter.blocked_by.as_ref()), (Some(true), None));
+}
+
+/// The `FLUSH` waits for whoever has the table open, and so does everybody who comes later. MariaDB lets them all go on.
+#[tokio::test]
+#[ignore = "requires the owned MySQL/MariaDB fixture"]
+async fn whoever_has_a_flushed_table_open_is_named_and_not_the_flush() {
+    use mysql_async::prelude::Queryable;
+    const READ: &str = "SELECT COUNT(*) FROM culprit_flushed";
+    let provider = fixture();
+    let mut admin = LockScene::connect(&provider).await;
+    let version: String = admin.query_first("SELECT VERSION()").await.unwrap().unwrap();
+    if version.contains("MariaDB") {
+        return;
+    }
+    for sql in
+        ["CREATE TABLE IF NOT EXISTS culprit_flushed(id INT PRIMARY KEY)", "REPLACE INTO culprit_flushed VALUES (1)"]
+    {
+        admin.query_drop(sql).await.unwrap();
+    }
+    for flush in ["FLUSH TABLES", "FLUSH TABLES WITH READ LOCK", "FLUSH TABLES culprit_flushed"] {
+        let mut holder = LockScene::connect(&provider).await;
+        holder.query_drop("LOCK TABLES culprit_flushed READ").await.unwrap();
+        // It read the table and has closed it again.
+        let mut bystander = LockScene::connect(&provider).await;
+        bystander.query_drop("BEGIN").await.unwrap();
+        bystander.query_drop(READ).await.unwrap();
+        let expected = holder.id().to_string();
+        let mut running = Vec::new();
+        for sql in [flush, READ] {
+            let mut session = LockScene::connect(&provider).await;
+            let id = session.id().to_string();
+            running.push(tokio::spawn(async move {
+                session.query_drop(sql).await.unwrap();
+                session.disconnect().await.unwrap();
+            }));
+            let answer = LockScene::asked(&provider, &id).await;
+            let status = (answer.closure.status, answer.missing.as_slice());
+            assert_eq!(status, (BlockingClosureStatus::Observed, [].as_slice()), "{flush}: {sql}");
+            let row = answer.frame.rows.iter().find(|row| row.key.session.id == id).expect("whoever waits");
+            let owners: Vec<_> = row.wait.iter().flat_map(|wait| &wait.owners).collect();
+            let [ActivityWaitOwner::Session { id: owner, .. }] = owners.as_slice() else {
+                panic!("{flush}: {sql}: {owners:?}")
+            };
+            assert_eq!(*owner, expected, "{flush}: {sql}");
+            assert_eq!(answer.frame.rows.len(), 2, "{flush}: {sql}: nobody else is in the way");
+            let live = provider.live().await.unwrap();
+            let row = live.sessions.iter().find(|row| row.id == id).expect("whoever waits");
+            assert_eq!(row.blocked_by.as_ref(), Some(&expected), "{flush}: {sql}: live");
+        }
+        holder.disconnect().await.unwrap();
+        bystander.disconnect().await.unwrap();
+        for waiting in running {
+            waiting.await.unwrap();
+        }
+    }
+    admin.query_drop("DROP TABLE culprit_flushed").await.unwrap();
+    admin.disconnect().await.unwrap();
 }
 
 #[tokio::test]
