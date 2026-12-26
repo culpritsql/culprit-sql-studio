@@ -265,7 +265,7 @@ pub const DECLARED_READS: DeclaredReads = DeclaredReads {
     rights: |_| &[],
     questions: Questions {
         unasked: &[(
-            "The collector doesn't watch files, so no case is ever opened for one.",
+            "No case is ever opened about a file. A scan reads its schema, and so does a schedule that names the read.",
             &[
                 Tables::READ.id,
                 Indexes::READ.id,

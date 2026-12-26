@@ -48,7 +48,7 @@ Actual availability always depends on server version, enabled telemetry sources 
 | Offline SQL migration linting (SARIF) | ✓ | ✓ | ✓ hypertable-aware | ✓ DocDB-aware | ✓ | ✓ | ✓ | — |
 | Offline log / `.xel` diagnostics | ✓ `.xel` & XML | ✓ JSON & CSV | ✓ JSON & CSV | — | — | — | ✓ framework / JSONL | — |
 | Cloud auth & managed posture | ✓ Entra / Azure / RDS | ✓ AWS IAM / Entra | ◐ PostgreSQL auth | — | ✓ AWS IAM / Entra | ✓ AWS IAM / RDS | — | — |
-| Background fleet collector (ADX / CH) | ✓ | ✓ (24 datasets) | ◐ PostgreSQL base | ✓ (16 datasets) | ✓ | ✓ + `mariadb.galera` | ✓ (10 datasets) | ✓ operational + focus |
+| Background fleet collector (ADX / CH) | ✓ | ✓ (24 datasets) | ◐ PostgreSQL base | ✓ (16 datasets) | ✓ | ✓ + `mariadb.galera` | ◐ 10 datasets on a schedule of your own, no incidents | ✓ operational + focus |
 | SSH jump hosts (`--ssh`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | — |
 
 Saved scans, offline replay, plan comparison, schema drift, SARIF migration linting (`culprit lint-sql`), Markdown/JSON exports and [MCP agent guardrails](agents.md) work identically across providers.
