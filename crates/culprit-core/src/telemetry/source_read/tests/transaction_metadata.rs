@@ -426,7 +426,7 @@ fn recovery_stops_unstarted_continuation_without_erasing_first_or_clearing_infli
             )
             .unwrap(),
     ] {
-        let recovered = recover(original, "2020-01-01T12:02:00Z");
+        let recovered = recover_after_quiet_minutes(&trial, original, "2020-01-01T12:17:00Z");
         assert_eq!(recovered.lifecycle, DiagnosticLifecycle::Resolved);
         assert!(recovered.recovery.is_some());
         assert_eq!(recovered.source_reads.get(focus.question), Some(&first));
@@ -438,7 +438,7 @@ fn recovery_stops_unstarted_continuation_without_erasing_first_or_clearing_infli
         ));
     }
     let collecting = enrolled.transition_source_read(&focus, SourceReadStageState::Collecting).unwrap();
-    let recovered = recover(collecting, "2020-01-01T12:02:00Z");
+    let recovered = recover_after_quiet_minutes(&trial, collecting, "2020-01-01T12:17:00Z");
     assert_eq!(recovered.source_reads.get(focus.question), Some(&first));
     assert_eq!(recovered.source_reads.get_focus(&focus).unwrap().state, SourceReadStageState::Collecting);
     assert!(recovered.has_owed_question(), "recovery is not an acknowledgement of native cancellation");

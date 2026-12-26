@@ -12,7 +12,8 @@ use crate::telemetry::{
 use crate::telemetry::{EngineSignal, PostgresDiagnosticSignal};
 use culprit_model::MeasurementScope;
 use culprit_model::{
-    CaptureIdentity, CaptureRevision, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
+    CaptureIdentity, CaptureRevision, Counter, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
+    StateSourceCoverage,
 };
 use culprit_postgres_knowledge::{
     retention::{RetentionCoverage, RetentionSnapshot, RetentionSourceCoverage},
@@ -343,7 +344,11 @@ pub(super) fn continuation(
     .unwrap()
     .unwrap()
 }
-pub(super) fn recover(episode: DiagnosticEpisode, at: &str) -> DiagnosticEpisode {
+/// One poll without the wait says nothing, so the polls before it saw nobody wait for a quarter of an hour either.
+pub(super) fn recover_after_quiet_minutes(trial: &Trial, episode: DiagnosticEpisode, at: &str) -> DiagnosticEpisode {
+    let mut watch = trial.checkpoint.watch.clone().unwrap();
+    watch.reached.polls += 16;
+    watch.reached.covered_ms = Counter::new(watch.reached.covered_ms.get() + 16 * 60_000);
     let (mut source, _) = parent(at);
     let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut source.observation else {
         panic!()
@@ -355,7 +360,7 @@ pub(super) fn recover(episode: DiagnosticEpisode, at: &str) -> DiagnosticEpisode
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: episode.scope.target.clone(),
         input: episode.latest.capture_ref(),
-        watch: None,
+        watch: Some(watch),
         ended: vec![],
         recorded: vec![],
         episodes: vec![episode.clone()],
