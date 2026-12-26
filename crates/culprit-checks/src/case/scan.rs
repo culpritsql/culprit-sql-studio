@@ -54,7 +54,9 @@ impl<P, C, V, W> ScanRows<'_, P, C, V, W> {
         Ok(ScanEvidence { text: Some(text), measured: Some(self.look.row(measured, place)?) })
     }
 
-    /// The query with most work, if the finding is about one statement. Queries of several statements are examples.
+    /// The query with most work, and its place in the workload, if the finding is about one statement. Queries of several
+    /// statements are examples.
+    #[allow(clippy::type_complexity)] // It's a query with its place. A name for that would hide more than it says.
     fn statement<Facts>(
         &self,
         finding: &Finding<Facts>,

@@ -51,7 +51,7 @@ pub(super) async fn read(
         let remaining = match rows.remaining(family.source().name) {
             Ok(remaining) => remaining,
             Err(unread) => {
-                sources.push(unread);
+                sources.push(*unread);
                 continue;
             }
         };
