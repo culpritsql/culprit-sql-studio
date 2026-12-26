@@ -229,8 +229,7 @@ def run_tests(tree, package, seconds, only=(), variables=None):
                               errors="replace", timeout=seconds)
     except subprocess.TimeoutExpired:
         return "noticed", "the tests never finished"  # A flipped loop condition.
-    # Whoever shows only the end of this has to see which test failed, and Cargo names it on the standard output.
-    output = done.stderr + done.stdout
+    output = done.stderr + done.stdout  # The end counts: Cargo names a failed test on the standard output.
     if done.returncode == 0:
         return "passed", output
     return ("didn't compile" if "could not compile" in output else "noticed"), output
