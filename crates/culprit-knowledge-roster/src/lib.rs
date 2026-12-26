@@ -427,14 +427,6 @@ macro_rules! engine_signals {
             fn general_question(&self) -> ::culprit_check_kit::own_signals::GeneralQuestion {
                 match self { Self::Mssql(own) => ::culprit_check_kit::own_signals::OwnSignal::general_question(own), Self::Postgres(own) => ::culprit_check_kit::own_signals::OwnSignal::general_question(own), }
             }
-            #[allow(unreachable_patterns, reason = "One engine alone may have such signals")]
-            fn continues(&self, ongoing: &Self) -> bool {
-                match (self, ongoing) {
-                    (Self::Mssql(own), Self::Mssql(ongoing)) => ::culprit_check_kit::own_signals::OwnSignal::continues(own, ongoing),
-                    (Self::Postgres(own), Self::Postgres(ongoing)) => ::culprit_check_kit::own_signals::OwnSignal::continues(own, ongoing),
-                    _ => false,
-                }
-            }
         }
 
         impl ::culprit_check_kit::incident_limit::Trouble for $union {

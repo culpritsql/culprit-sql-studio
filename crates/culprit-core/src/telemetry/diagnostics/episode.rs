@@ -57,10 +57,6 @@ impl RevisionSignal for DiagnosticSignal {
         Self::key(self)
     }
 
-    fn continues(&self, ongoing: &Self) -> bool {
-        matches!((self, ongoing), (Self::Engine(signal), Self::Engine(ongoing)) if signal.continues(ongoing))
-    }
-
     fn statement(&self) -> Option<&StatementId> {
         self.heavy_statement().map(|opened| &opened.statement)
     }

@@ -30,8 +30,6 @@ pub trait OwnSignal: Trouble {
     fn is_valid(&self) -> bool;
     /// The request that showed it.
     fn activity_key(&self) -> &ActivityKey;
-    /// It is the trouble that this case is already about, although the request is described differently by now.
-    fn continues(&self, ongoing: &Self) -> bool;
     fn name(&self) -> SignalName;
     fn general_question(&self) -> GeneralQuestion;
 }

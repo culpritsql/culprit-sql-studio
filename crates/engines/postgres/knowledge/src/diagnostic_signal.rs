@@ -58,11 +58,6 @@ impl OwnSignal for PostgresDiagnosticSignal {
         key
     }
 
-    /// Only the same signal carries a case on.
-    fn continues(&self, _: &Self) -> bool {
-        false
-    }
-
     fn general_question(&self) -> GeneralQuestion {
         let Self::TransactionMetadataWait { .. } = self;
         GeneralQuestion::Nothing

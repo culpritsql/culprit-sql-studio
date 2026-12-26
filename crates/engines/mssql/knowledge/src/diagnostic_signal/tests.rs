@@ -319,45 +319,24 @@ fn a_waiting_task_is_known_by_the_page_that_was_read_with_it() {
 
 /// The poll can find a request before SQL Server names its first statement, and the next one while that statement runs.
 #[test]
-fn an_incident_goes_on_when_the_request_reaches_a_statement_of_its_code() {
-    use crate::request_work::{mssql_request_code, mssql_request_statement_identity};
-    let request = |class, statement: Option<(&str, u32)>| {
+fn a_request_shares_the_same_trouble_before_and_after_it_reaches_a_statement() {
+    let page = |id: &str| vec![resource(WaitResourceKind::MemoryPage, id)];
+    let request = |class, on: &str, statement: Option<&str>| {
         let mut request = waiting(Some(class), RequestDatabase);
-        request.wait.as_mut().unwrap().identified_resources = vec![resource(WaitResourceKind::MemoryPage, "5:1:42")];
-        let code = mssql_request_code("AB12", 7).unwrap();
-        request.statement_identity =
-            statement.map(|(handle, start)| mssql_request_statement_identity(handle, start, -1, 7).unwrap());
+        request.wait.as_mut().unwrap().identified_resources = page(on);
+        request.statement_identity = statement.map(NativeIdentity::new);
+        let code = crate::request_work::mssql_request_code("AB12", 7).unwrap();
         request.code = request.statement_identity.is_none().then_some(code);
-        request.statement = culprit_model::plan::DefinitionPayload::Unavailable {
-            reason: culprit_model::plan::PayloadUnavailable::NotCollected,
-        };
-        request
+        Signal::request(&request).into_iter().chain(Signal::pages(&request)).collect::<Vec<_>>()
     };
-    let signals = |request: &MssqlActivityPoint| {
-        Signal::request(request).into_iter().chain(Signal::pages(request)).collect::<Vec<_>>()
-    };
-    for class in [Class::ExecutionGrant, Class::CompilationAdmission, Class::WorkerQueue, Class::LogRateGovernance] {
-        let before = signals(&request(class, None));
-        assert!(before.iter().all(Signal::is_valid));
-        for start in [0, 4] {
-            let now = signals(&request(class, Some(("AB12", start))));
-            for (now, before) in now.iter().zip(&before) {
-                assert!(now.continues(before) && !before.continues(now), "{class:?}");
-                assert!(!now.continues(now), "the key finds an incident of the same statement");
-            }
-            assert!(!now[0].continues(&before[1]) && !now[1].continues(&before[0]), "another trouble");
-        }
-        for foreign in signals(&request(class, Some(("CD12", 0)))).iter().zip(&before) {
-            assert!(!foreign.0.continues(foreign.1), "another text");
-        }
-        let mut later = request(class, Some(("AB12", 0)));
-        later.key.request.as_mut().unwrap().generation = "request-2".into();
-        for later in signals(&later).iter().zip(&before) {
-            assert!(!later.0.continues(later.1), "another request of the session");
-        }
-        let mut page = request(class, Some(("AB12", 0)));
-        page.wait.as_mut().unwrap().identified_resources = vec![resource(WaitResourceKind::MemoryPage, "5:1:43")];
-        assert!(!signals(&page)[1].continues(&before[1]), "another page");
+    let shared = |signals: &[Signal]| signals.iter().map(Trouble::contended).collect::<Vec<_>>();
+    let classes = [Class::ExecutionGrant, Class::CompilationAdmission, Class::WorkerQueue, Class::LogRateGovernance];
+    for (class, next) in classes.into_iter().zip(classes.into_iter().cycle().skip(1)) {
+        let (before, now) = (request(class, "5:1:42", None), request(class, "5:1:42", Some("AB12")));
+        assert_ne!(before, now);
+        assert_eq!(shared(&before), shared(&now), "{class:?}");
+        let other = shared(&request(next, "5:1:43", None));
+        assert!(shared(&before).iter().all(|one| one.is_some() && !other.contains(one)), "{class:?}, another trouble");
     }
 }
 
