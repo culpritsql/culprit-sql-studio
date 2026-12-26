@@ -6,7 +6,7 @@ use super::{
 };
 use crate::collector::{
     delivery::{diagnostic_recovery::load_diagnostic_checkpoint, recovery::stage_and_commit},
-    diagnostics::{DiagnosticPolicies, Planted, analyze_pending, compare_later_read},
+    diagnostics::{DiagnosticPolicies, analyze_pending, compare_later_read},
     outbox::{pass, tests::eviction},
 };
 use culprit_collector::{delivery::recovery::RecoveryStore as _, failing::Stage};
@@ -235,7 +235,7 @@ async fn an_answer_that_the_history_refuses_leaves_the_incident_as_it_was() {
     let refused = before.last().unwrap().entry.episode_id.clone();
     let refuse = || {
         |files: &mut crate::collector::outbox::Files| {
-            files.planted = Some(Box::new(move |change| (change.episode.id == refused).then_some(Planted::BrokenRule)));
+            files.planted = Some(Box::new(move |change| change.episode.id == refused));
             Ok(())
         }
     };

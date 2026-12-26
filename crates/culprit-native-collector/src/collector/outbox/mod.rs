@@ -56,6 +56,7 @@ pub use qualification_types::{
     IssuedQualification, NativeQualificationDecision, NativeQualificationEvidence, NativeQualificationOutcome,
     NativeQualificationRequest, NativeQualificationSource, QualificationBindingsRead,
 };
+mod refused_in_a_row;
 mod returning;
 mod room;
 mod runtime;
@@ -128,6 +129,7 @@ pub(crate) struct CaptureStore {
     recovery_quarantines: Option<OutboxQuarantines>,
     pub(crate) losses: Losses,
     pub(crate) kept: Kept,
+    pub(crate) refused_in_a_row: refused_in_a_row::RefusedInARow,
     /// What a test lets go wrong when an incident changes.
     #[cfg(test)]
     pub(crate) planted: Option<crate::collector::diagnostics::Plant>,
@@ -300,6 +302,7 @@ impl Files {
                 recovery_quarantines: None,
                 losses: Losses::default(),
                 kept: Kept::default(),
+                refused_in_a_row: Default::default(),
                 #[cfg(test)]
                 planted: None,
                 #[cfg(test)]
@@ -334,6 +337,7 @@ impl Files {
                 recovery_quarantines: None,
                 losses: Losses::default(),
                 kept: Kept::default(),
+                refused_in_a_row: Default::default(),
                 #[cfg(test)]
                 planted: None,
                 #[cfg(test)]

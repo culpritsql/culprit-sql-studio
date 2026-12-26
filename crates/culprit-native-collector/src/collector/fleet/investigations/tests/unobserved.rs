@@ -4,10 +4,7 @@ use super::{
     source_reads::{self, archive::Archive, archive::open_incidents},
     support::Harness,
 };
-use crate::collector::{
-    diagnostics::Planted,
-    fleet::{FleetJournal, FleetRunner, test_support},
-};
+use crate::collector::fleet::{FleetJournal, FleetRunner, test_support};
 use culprit_core::telemetry::*;
 use culprit_model::DatabaseIdentity;
 use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticLifecycle, FleetCollectionEvent};
@@ -95,15 +92,13 @@ async fn its_last_sample_comes_back_from_the_archive_for_the_end() {
 #[tokio::test(start_paused = true)]
 async fn an_end_that_the_history_refuses_costs_no_read() {
     let mut runtime = Runtime::new().await;
-    let refuses = |change: &DiagnosticRevision| {
-        (change.episode.lifecycle == DiagnosticLifecycle::NoLongerObserved).then_some(Planted::BrokenRule)
-    };
+    let refuses = |change: &DiagnosticRevision| change.episode.lifecycle == DiagnosticLifecycle::NoLongerObserved;
     runtime.fixture.plant(refuses).await;
     let reads = fleet_reads(&mut runtime.fixture, another_database(), 120, None).await;
     assert!(reads >= 24, "{reads} reads in two hours");
     assert_eq!(open_incidents(&runtime.fixture.outbox).await.len(), 1);
 
-    runtime.fixture.plant(|_| None).await;
+    runtime.fixture.plant(|_| false).await;
     fleet_reads(&mut runtime.fixture, another_database(), 75, None).await;
     assert!(open_incidents(&runtime.fixture.outbox).await.is_empty());
 }

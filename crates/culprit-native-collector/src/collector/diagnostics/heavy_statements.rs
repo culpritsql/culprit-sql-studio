@@ -3,7 +3,6 @@
 use super::*;
 use super::{
     one_at_a_time::{Waiting, do_next},
-    store::Rejected,
     transition::Refused,
 };
 use crate::collector::{
@@ -98,10 +97,7 @@ fn change_incidents(
         Err(error) => return Ok(vec![refused(broken_rule(&error))]),
     };
     // An incident that breaks one costs only itself.
-    let mut refusals = observed.refusals.into_iter().map(refused).collect::<Vec<_>>();
-    if observed.revisions.is_empty() {
-        return Ok(refusals);
-    }
+    let mut refusals = observed.refusals.into_iter().collect::<BTreeSet<_>>();
     let mut update = DiagnosticUpdate {
         step_id: step_id.clone(),
         analyzed_at: analyzed,
@@ -112,12 +108,9 @@ fn change_incidents(
     if let Some(assignment) = assignment {
         // A question that can't be planned costs only itself.
         let questions = planning::source_read::qualify(&input, assignment, &mut update)?;
-        refusals.extend(questions.into_iter().map(refused));
+        refusals.extend(questions);
         update.step_id = step_id;
     }
-    match files.commit_change(&input, update) {
-        Err(Rejected::Rule(error)) => refusals.push(refused(broken_rule(&error))),
-        saved => saved?,
-    }
-    Ok(refusals)
+    let refusals = files.commit_hour(&input, Diagnosis { refusals, ..update.into() })?;
+    Ok(refusals.into_iter().map(refused).collect())
 }

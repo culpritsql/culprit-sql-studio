@@ -13,11 +13,12 @@ pub(crate) use planning::continuation_due;
 mod pages;
 mod source_reads;
 pub(crate) mod store;
-use store::HistoryStep;
-pub(crate) use store::{Judged, Rejected, rule_broken};
 #[cfg(test)]
-pub(crate) use store::{Plant, Planted};
+pub(crate) use store::Plant;
+use store::{HistoryStep, Unfit};
+pub(crate) use store::{Judged, Rejected, rule_broken};
 mod transition;
+mod unfollowed;
 mod unobserved;
 mod whole_input;
 #[cfg(test)]
@@ -548,18 +549,28 @@ fn end_question(
     finish_input(input, refusals, ended, at)
 }
 
-/// What is left of a diagnosis that the history refused with this error: the end of the question, or else only the end
-/// of the input. None if there was nothing more to leave out.
-fn with_less(input: &DiagnosticInput, tried: Diagnosis, error: &Error) -> Result<Option<Diagnosis>> {
+/// What is left of a diagnosis that the history didn't take: the steps of the other incidents, or else the end of the
+/// question, or else only the end of the input. None if there was nothing more to leave out.
+fn with_less(input: &DiagnosticInput, mut tried: Diagnosis, unfit: &Unfit) -> Result<Option<Diagnosis>> {
+    let is_lost = tried.refusals.iter().any(DiagnosisRefusal::loses_sample);
+    let left = match unfit {
+        Unfit::Incidents(refused) if !is_lost => unfollowed::leave_out(input, &mut tried, refused),
+        Unfit::Incidents(refused) => refused.values().next().map_or(Ok(()), |error| Err(error.clone())),
+        Unfit::Diagnosis(error) => Err(error.clone()),
+    };
+    let Err(error) = left else { return Ok(Some(tried)) };
     let Diagnosis { update, mut refusals, .. } = tried;
     let at = update.analyzed_at.as_str();
-    if !refusals.iter().any(DiagnosisRefusal::loses_sample) {
-        return refuse(input, broken_rule(error), at).map(Some);
+    if !is_lost {
+        let mut less = refuse(input, broken_rule(&error), at)?;
+        // Those broke a rule of their own.
+        less.refusals.extend(refusals.into_iter().filter(|refusal| refusal.opened_by().is_some()));
+        return Ok(Some(less));
     }
     if update.revisions.is_empty() {
         return Ok(None);
     }
-    refusals.extend(question_stays(input, error)?);
+    refusals.extend(question_stays(input, &error)?);
     finish_input(input, refusals, None, at).map(Some)
 }
 

@@ -6,14 +6,11 @@ use super::{
     support::{Harness, SPOILED, Spoiled},
     three_servers::{self, is_in_time, polls_of},
 };
-use crate::collector::{
-    diagnostics::Planted,
-    fleet::{
-        FleetJournal,
-        investigations::FOCUSED_COOLDOWN_SECONDS,
-        schedule::{Scheduler, Work, focused_job},
-        scheduler::{FocusEnrollment, Outcome},
-    },
+use crate::collector::fleet::{
+    FleetJournal,
+    investigations::FOCUSED_COOLDOWN_SECONDS,
+    schedule::{Scheduler, Work, focused_job},
+    scheduler::{FocusEnrollment, Outcome},
 };
 use culprit_core::telemetry::*;
 use culprit_model::{Counter, error_detail::CollectionStop};
@@ -130,7 +127,7 @@ fn whatever_is_wrong_about_one_incident_costs_only_this_step() {
 
 async fn costs_only_this_step(place: Place, rule: &str) {
     let mut harness = Harness::new(1).await;
-    harness.plant(move |change| breaks(place, change).then_some(Planted::BrokenRule)).await;
+    harness.plant(move |change| breaks(place, change)).await;
     let backend = &mut harness.backend;
     match place {
         WhyNobodyAsks => backend.accept = false,
@@ -175,7 +172,7 @@ async fn costs_only_this_step(place: Place, rule: &str) {
     assert!(refusals.keys().all(|(connection, _)| connection == "saved-source"), "{place:?}: {refusals:?}");
     let named = refusals.iter().filter(|((_, refusal), _)| refusal.rule() == Some(rule)).collect::<Vec<_>>();
     let [((_, refusal), samples)] = named[..] else { panic!("{place:?}: {refusals:?}") };
-    let loses_sample = matches!(place, Diagnosis | AnswerAboutAnotherRecord | DamagedPoll | DamagedAnswer);
+    let loses_sample = matches!(place, AnswerAboutAnotherRecord | DamagedPoll | DamagedAnswer);
     assert_eq!(refusal.loses_sample(), loses_sample, "{place:?}");
     let is_planned = rule != PLANTED;
     assert!(!is_planned || *samples <= own.len() as u64, "{place:?} isn't tried again in each round: {refusals:?}");

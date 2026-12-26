@@ -5,16 +5,42 @@ use crate::capture_fixtures::current_execution_profile::ExecutionProfileCase;
 use crate::capture_fixtures::current_execution_profile::current_execution_profile_basis;
 use crate::capture_fixtures::current_execution_profile::current_execution_profile_result;
 use crate::capture_fixtures::current_execution_profile::current_execution_profile_work;
+use crate::capture_fixtures::current_execution_profile::same_plan::poll_of;
+use crate::collector::fleet::admission_state::FocusedJob;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
-    ActivityCondition, CollectionStatus, DiagnosticLifecycle, OutboxCaptureState,
+    ActivityCondition, CollectionStatus, DiagnosisRefusal, DiagnosticLifecycle, OutboxCaptureState,
     collector_fleet::DiagnosticAnalysisIssue,
 };
 async fn prepared(qualified: bool) -> Runtime {
-    let (source, records) = current_execution_profile_basis();
+    let mut runtime = asks_for_profiles(current_execution_profile_basis(), qualified).await;
+    assert!(runtime.enroll().await);
+    let intent = selected_intent(&runtime).await;
+    let job = runtime.take_focus().await;
+    look_at_its_work(&mut runtime, &intent, &job).await;
+    runtime
+}
+/// What the request does comes before the question about its plan.
+async fn look_at_its_work(runtime: &mut Runtime, intent: &DiagnosticInvestigationIntent, job: &FocusedJob) {
+    let participant = intent.focus.activity_participant().unwrap();
+    let (source, records) = current_execution_profile_work(participant);
+    runtime.fixture.backend.current_work = Some(Frame { source, records });
+    let result = runtime.execute(job).await;
+    runtime.finish(result.outcome).await;
+    let policies = runtime.policies();
+    analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap();
+    // The real runner settles the completed CurrentWork scheduler owner before admitting another question.
+    let calls = runtime.native_calls();
+    runtime.reconcile().await;
+    assert_eq!(runtime.native_calls(), calls);
+}
+async fn asks_for_profiles(
+    (source, records): (CollectionDescription, Vec<TelemetryRecord>),
+    qualified: bool,
+) -> Runtime {
     let mut harness = fixture_for(Frame { source, records }).await;
     let mut profile = harness.backend.recipe.clone();
     profile.id = "controlled.current-execution-profile".into();
@@ -33,22 +59,16 @@ async fn prepared(qualified: bool) -> Runtime {
         profile.admission = RecipeAdmission::Unqualified;
     }
     harness.backend.additional_recipes.push(profile);
-    let mut runtime = Runtime::from_fixture(harness).await;
-    assert!(runtime.enroll().await);
-    let intent = selected_intent(&runtime).await;
-    let participant = intent.focus.activity_participant().unwrap();
-    let (source, records) = current_execution_profile_work(participant);
-    runtime.fixture.backend.current_work = Some(Frame { source, records });
-    let job = runtime.take_focus().await;
-    let result = runtime.execute(&job).await;
-    runtime.finish(result.outcome).await;
-    let policies = runtime.policies();
-    analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap();
-    // The real runner settles the completed CurrentWork scheduler owner before admitting another question.
-    let calls = runtime.native_calls();
-    runtime.reconcile().await;
-    assert_eq!(runtime.native_calls(), calls);
-    runtime
+    Runtime::from_fixture(harness).await
+}
+/// The question of a job that waits or runs.
+async fn intent_of(runtime: &Runtime, job: &FocusedJob) -> DiagnosticInvestigationIntent {
+    let intents = runtime.fixture.journal.focused_intents().await.unwrap();
+    intents.into_iter().find(|intent| intent.key().ok().as_deref() == Some(job.key.as_str())).unwrap()
+}
+async fn open_episodes(runtime: &Runtime) -> Vec<DiagnosticEpisode> {
+    let page = runtime.fixture.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 8).await.unwrap();
+    page.checkpoints.into_iter().flat_map(|checkpoint| checkpoint.episodes).collect()
 }
 async fn episode(runtime: &Runtime) -> DiagnosticEpisode {
     runtime
@@ -73,15 +93,7 @@ async fn adverse_completed_current_work_runs_one_bounded_shared_profile_and_pres
     assert!(before.source_reads.get(q).unwrap().needs_work());
     assert!(runtime.enroll().await);
     let job = runtime.take_focus().await;
-    let intent = runtime
-        .fixture
-        .journal
-        .focused_intents()
-        .await
-        .unwrap()
-        .into_iter()
-        .find(|intent| intent.key().ok().as_deref() == Some(job.key.as_str()))
-        .unwrap();
+    let intent = intent_of(&runtime, &job).await;
     let DiagnosticFocus::SourceRead { focus } = &intent.focus else { panic!() };
     assert_eq!(focus.question, q);
     let execution = intent.native_execution().unwrap();
@@ -128,6 +140,63 @@ async fn adverse_completed_current_work_runs_one_bounded_shared_profile_and_pres
     assert_eq!(recovered.first, answered.first);
     assert_eq!(recovered.source_reads.get(q), answered.source_reads.get(q));
     assert!(!runtime.enroll().await);
+}
+/// Two requests run the same statement with the same plan, so one profile answers both. One of their incidents can't
+/// take it, because this breaks a rule. The other one has it nevertheless.
+#[tokio::test]
+async fn an_incident_that_refuses_a_shared_answer_does_not_take_it_from_the_other_one() {
+    let q = SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile);
+    let has_answer = |incident: &DiagnosticEpisode| {
+        let stage = incident.source_reads.get(q);
+        stage.is_some_and(|stage| matches!(stage.state, SourceReadStageState::Answered { .. }))
+    };
+    for refuses_asker in [true, false] {
+        let mut runtime = asks_for_profiles(poll_of(&["42", "43"], "00000000000000AB"), true).await;
+        let (job, intent) = loop {
+            assert!(runtime.enroll().await);
+            let job = runtime.take_focus().await;
+            let intent = intent_of(&runtime, &job).await;
+            if matches!(intent.focus, DiagnosticFocus::SourceRead { .. }) {
+                break (job, intent);
+            }
+            look_at_its_work(&mut runtime, &intent, &job).await;
+        };
+        let before = open_episodes(&runtime).await;
+        assert!(before.len() == 2 && before.iter().all(|incident| incident.source_reads.get(q).is_some()));
+        let asker = intent.episode_id.clone();
+        let refused = before.iter().find(|incident| (incident.id == asker) == refuses_asker).unwrap().clone();
+        let id = refused.id.clone();
+        runtime.fixture.plant(move |change| change.episode.id == id && has_answer(&change.episode)).await;
+
+        let DiagnosticFocus::SourceRead { focus } = &intent.focus else { panic!() };
+        let execution = intent.native_execution().unwrap();
+        let (source, records) = current_execution_profile_result(focus, execution, ExecutionProfileCase::Observed);
+        runtime.fixture.backend.source_read_result = Some(Frame { source, records });
+        let result = runtime.execute(&job).await;
+        runtime.finish(result.outcome).await;
+        let policies = runtime.policies();
+        let analyzed =
+            analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await;
+        assert_eq!(analyzed.unwrap(), 1);
+
+        for incident in open_episodes(&runtime).await {
+            let stage = incident.source_reads.get(q).unwrap();
+            if incident.id != refused.id {
+                assert!(has_answer(&incident), "{refuses_asker}: {:?}", stage.state);
+                assert_eq!(stage.asked_as.is_some(), refuses_asker, "it says who asked");
+            } else if refuses_asker {
+                let lost = DiagnosticAnalysisIssue::EvidenceUnavailable;
+                assert_eq!(stage.state, SourceReadStageState::Stopped { issue: lost }, "its question is over");
+            } else {
+                assert_eq!(incident, refused, "it can still ask itself");
+            }
+        }
+        let refusals = runtime.fixture.outbox.delivery().newest_refusals();
+        let [((_, DiagnosisRefusal::Unfollowed { incident, .. }), 1)] = &Vec::from_iter(refusals)[..] else {
+            panic!("{refuses_asker}")
+        };
+        assert_eq!(incident, &refused.id);
+    }
 }
 #[tokio::test]
 async fn unqualified_profile_remains_visible_without_native_dispatch() {

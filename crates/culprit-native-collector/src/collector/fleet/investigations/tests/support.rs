@@ -17,8 +17,8 @@ use super::super::{
 };
 use crate::capture_fixtures::investigations::{investigation_cost_record, investigation_fixture};
 use crate::collector::capture::{ReadAdmission, SourceFactory, collect_diagnosed};
+use crate::collector::diagnostics::DiagnosticPolicies;
 use crate::collector::diagnostics::drain_pending;
-use crate::collector::diagnostics::{DiagnosticPolicies, Planted};
 use crate::collector::fleet::FleetBackend;
 use crate::collector::fleet::FleetCaptureOutcome;
 use crate::collector::fleet::FleetJournal;
@@ -691,7 +691,7 @@ impl Harness {
     /// From now on, the history refuses the changes that this picks.
     pub(in crate::collector::fleet::investigations) async fn plant(
         &mut self,
-        refuses: impl Fn(&DiagnosticRevision) -> Option<Planted> + Clone + Send + Sync + 'static,
+        refuses: impl Fn(&DiagnosticRevision) -> bool + Clone + Send + Sync + 'static,
     ) {
         let plant = || {
             let refuses = refuses.clone();

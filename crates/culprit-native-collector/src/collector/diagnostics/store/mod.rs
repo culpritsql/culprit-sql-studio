@@ -78,20 +78,32 @@ pub(crate) enum Rejected {
 }
 pub(crate) type Judged<T> = std::result::Result<T, Rejected>;
 
-/// Why the history refuses a change in a test.
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Planted {
-    BrokenRule,
-    TooLarge,
+/// What the history doesn't take of a diagnosis, because it breaks a rule or is over a fixed limit. What is saved is
+/// whole.
+#[derive(Debug)]
+pub(crate) enum Unfit {
+    /// Nothing of it can be saved.
+    Diagnosis(Error),
+    /// Only the steps of these incidents can't. Each of them has one in the diagnosis.
+    Incidents(BTreeMap<String, Error>),
 }
+
+/// Whether the history refuses this step in a test.
 #[cfg(test)]
-pub(crate) type Plant = Box<dyn Fn(&DiagnosticRevision) -> Option<Planted> + Send>;
+pub(crate) type Plant = Box<dyn Fn(&DiagnosticRevision) -> bool + Send>;
 
 /// Whoever doesn't say that a rule is broken means a failure, so damage is never taken for a refused change.
 impl From<Error> for Rejected {
     fn from(error: Error) -> Self {
         Self::Failed(error)
+    }
+}
+impl From<Unfit> for Error {
+    fn from(unfit: Unfit) -> Self {
+        match unfit {
+            Unfit::Diagnosis(error) => error,
+            Unfit::Incidents(refused) => refused.into_values().next().unwrap_or_else(|| locate_error!(integrity())),
+        }
     }
 }
 impl From<Rejected> for Error {

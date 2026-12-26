@@ -1,0 +1,99 @@
+//! What it costs an incident that its step breaks a rule of Culprit: only that step. The other incidents of the
+//! diagnosis have theirs. After a few such samples in a row nobody follows this incident any more, so none stays open
+//! for ever with nothing new in it.
+use super::transition::{commit_revision, lose_only_the_change};
+use super::*;
+use crate::collector::outbox::Files;
+use culprit_checks::following;
+use culprit_protocol::diagnostic_revision::RevisionSignal;
+use std::collections::BTreeMap;
+
+/// Takes the steps of these incidents out of the diagnosis and names the incidents. An error is about the content of
+/// the diagnosis, which nobody can save then.
+pub(super) fn leave_out(
+    input: &DiagnosticInput,
+    diagnosis: &mut Diagnosis,
+    refused: &BTreeMap<String, Error>,
+) -> Result<()> {
+    let steps = &diagnosis.update.revisions;
+    for (incident, error) in refused {
+        let signal = steps.iter().find(|step| step.episode.id == *incident).map(|step| &step.episode.signal);
+        let refusal = match signal {
+            // It couldn't even take that its question is over.
+            _ if is_unfollowed(&diagnosis.refusals, incident) => stays_as_it_was(incident, error),
+            Some(signal) => DiagnosisRefusal::unfollowed(incident.clone(), signal.opened_by(), error),
+            None => return Err(locate_error!(DeliveryProblem::Integrity.error())),
+        };
+        diagnosis.refusals.insert(refusal);
+    }
+    let incidents = refused.keys().cloned().collect();
+    diagnosis.update = diagnosis.update.clone().without(input.checkpoint.as_ref(), &incidents)?;
+    Ok(())
+}
+
+/// The question that this input answers ends, also if its incident doesn't take the answer. Another read would bring
+/// the same.
+pub(super) fn end_question(input: &DiagnosticInput, diagnosis: &mut Diagnosis) -> Result<()> {
+    let Some(intent) = input.investigation_intent()? else { return Ok(()) };
+    let Diagnosis { update, refusals, .. } = diagnosis;
+    let asker = &intent.episode_id;
+    let has_a_step = update.revisions.iter().any(|revision| revision.episode.id == *asker);
+    let couldnt_end = refusals
+        .iter()
+        .any(|refusal| matches!(refusal, DiagnosisRefusal::Incident { incident, .. } if incident == asker));
+    if has_a_step || couldnt_end || !is_unfollowed(refusals, asker) {
+        return Ok(());
+    }
+    let open = input.checkpoint.iter().flat_map(|checkpoint| &checkpoint.episodes);
+    let Some(episode) = open.into_iter().find(|episode| episode.id == *asker) else { return Ok(()) };
+    match episode.leave_unanswered(intent, &input.parent, update.analyzed_at.as_str()) {
+        Ok(Some(ended)) => *update = update.clone().with(ended)?,
+        Ok(None) => {}
+        Err(error) => _ = refusals.insert(stays_as_it_was(asker, &error)),
+    }
+    Ok(())
+}
+
+fn is_unfollowed(refusals: &BTreeSet<DiagnosisRefusal>, id: &str) -> bool {
+    refusals.iter().any(|refusal| matches!(refusal, DiagnosisRefusal::Unfollowed { incident, .. } if incident == id))
+}
+
+fn stays_as_it_was(incident: &str, error: &Error) -> DiagnosisRefusal {
+    DiagnosisRefusal::Incident { incident: incident.to_owned(), rule: DiagnosisRefusal::rule_of(error) }
+}
+
+/// Counts whom this diagnosis couldn't change, now that it is saved, and ends those that nobody can follow. Returns
+/// everything that the diagnosis misses.
+pub(super) fn give_up(
+    files: &mut Files,
+    input: &DiagnosticInput,
+    diagnosis: Diagnosis,
+) -> Result<BTreeSet<DiagnosisRefusal>> {
+    let Diagnosis { update, mut refusals, .. } = diagnosis;
+    let refused = refusals.iter().filter_map(|refusal| match refusal {
+        DiagnosisRefusal::Unfollowed { incident, rule, .. } => Some((incident.clone(), rule.clone())),
+        _ => None,
+    });
+    let refused = refused.collect::<BTreeMap<_, _>>();
+    // An answer to a question isn't a sample that the incident goes on with.
+    let went_on = update.revisions.iter().map(|revision| &revision.episode).filter(|episode| {
+        let before = input.previous_episode(&episode.id);
+        !refused.contains_key(&episode.id) && before.is_none_or(|before| !episode.only_changed_questions(before))
+    });
+    let went_on = went_on.map(|episode| episode.id.as_str()).collect();
+    let open = update.checkpoint.episodes.iter().filter(|episode| !episode.lifecycle.has_ended());
+    let open = open.map(|episode| (episode.id.as_str(), episode)).collect::<BTreeMap<_, _>>();
+    let database = update.checkpoint.target.telemetry_id()?;
+    let counted = files.refused_in_a_row.count(database, &open.keys().copied().collect(), &went_on, refused.keys());
+    for (incident, times) in counted {
+        let (Some(episode), Some(rule)) = (open.get(incident.as_str()), refused.get(&incident)) else { continue };
+        if !following::stops(times, episode.earlier.as_ref(), &update.analyzed_at) {
+            continue;
+        }
+        let input = files.diagnostic_input(&input.parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
+        let end = |episode: &DiagnosticEpisode| episode.stop_following(rule.clone(), &update.analyzed_at);
+        let ended = commit_revision(files, &input, &incident, end);
+        refusals.extend(lose_only_the_change(&input, &incident, ended)?.map(|(_, _, refusal)| refusal));
+    }
+    Ok(refusals)
+}

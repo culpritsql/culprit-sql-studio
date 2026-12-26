@@ -8,10 +8,7 @@ use super::{
 };
 use crate::{
     capture_fixtures::investigations::investigation_fixture,
-    collector::{
-        diagnostics::{Planted, drain_pending},
-        outbox::pass,
-    },
+    collector::{diagnostics::drain_pending, outbox::pass},
 };
 use culprit_collector::failing::Stage;
 use culprit_core::telemetry::*;
@@ -352,7 +349,7 @@ async fn a_question_for_a_server_that_does_not_answer_any_more_says_so_and_asks_
 impl Runtime {
     /// From now on, every change of these incidents breaks a rule.
     async fn refuse_changes(&mut self, incidents: BTreeSet<String>) {
-        self.fixture.plant(move |change| incidents.contains(&change.episode.id).then_some(Planted::BrokenRule)).await;
+        self.fixture.plant(move |change| incidents.contains(&change.episode.id)).await;
     }
 
     async fn queue_only_questions_of(&mut self, incident: &str) {

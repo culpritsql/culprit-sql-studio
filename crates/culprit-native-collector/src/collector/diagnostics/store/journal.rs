@@ -6,7 +6,7 @@ use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_protocol::{
     DiagnosisRefusal, DiagnosticCaptureRef,
-    collector_diagnostics::{CheckedTransition, UpdateViolation},
+    collector_diagnostics::{CheckedTransition, IncidentViolation, UpdateViolation},
     diagnostic_revision::{OriginalSpan, RevisionSignal, TransitionViolation},
 };
 #[cfg(test)]
@@ -77,7 +77,8 @@ fn complete_step(tx: &CaptureTx<'_>, capture: &capture_journal::Capture, validat
     if current.as_ref().map(|(receipt, _)| &receipt.capture.observation_id) != expected.as_ref() {
         return Err(locate_error!(DeliveryProblem::Conflict.error()));
     }
-    let transition = validate_transition(current.as_ref().map(|(_, checkpoint)| checkpoint), &update)?;
+    let current = current.as_ref().map(|(_, checkpoint)| checkpoint);
+    let transition = validate_transition(current, &update).map_err(culprit_model::Error::from)?;
     let head_owner = stored::head_owner(&scope);
     capture_journal::unpin_owner(tx, &head_owner)?;
     checkpoint.visit_episode_captures(|observation| pin(tx, &head_owner, observation))?;
@@ -143,14 +144,20 @@ fn follow_cases(tx: &CaptureTx<'_>, scope: &str, update: &DiagnosticUpdate) -> R
 pub(super) fn validate_transition<'a>(
     previous_checkpoint: Option<&'a DiagnosticCheckpoint>,
     update: &'a DiagnosticUpdate,
-) -> Result<CheckedTransition<'a, DiagnosticEpisode>> {
+) -> std::result::Result<CheckedTransition<'a, DiagnosticEpisode>, Unfit> {
     if culprit_model::serialization::json_size(&update.checkpoint, MAX_CHECKPOINT_BYTES).is_err() {
-        return Err(locate_error!(integrity()));
+        return Err(Unfit::Diagnosis(locate_error!(integrity())));
     }
-    update.checked_transition(previous_checkpoint).map_err(|error| match error {
-        UpdateViolation::Transition(TransitionViolation::PreviousRevision) => {
+    let broken = |violation| match violation {
+        IncidentViolation::Transition(TransitionViolation::PreviousRevision) => {
             locate_error!(DeliveryProblem::Conflict.error())
         }
-        _ => locate_error!(integrity()),
+        IncidentViolation::Transition(_) | IncidentViolation::Revision => locate_error!(integrity()),
+    };
+    update.checked_transition(previous_checkpoint).map_err(|violation| match violation {
+        UpdateViolation::Checkpoint | UpdateViolation::History => Unfit::Diagnosis(locate_error!(integrity())),
+        UpdateViolation::Incidents(refused) => {
+            Unfit::Incidents(refused.into_iter().map(|(incident, violation)| (incident, broken(violation))).collect())
+        }
     })
 }

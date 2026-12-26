@@ -310,7 +310,7 @@ fn apply(
 }
 
 /// Nothing is saved when the incident is over, or says the same already.
-fn commit_revision(
+pub(super) fn commit_revision(
     files: &mut Files,
     input: &DiagnosticInput,
     episode_id: &str,
