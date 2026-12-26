@@ -91,7 +91,7 @@ fn only_a_page_that_was_found_in_time_leads_on_to_its_writers() {
             blocking_contexts: vec![],
         },
         MssqlDiagnosticReport::PageTaskHolders { observation: row(), page: boxed(), parent: boxed() },
-        MssqlDiagnosticReport::RequestMemory { observation: row(), peers: vec![] },
+        MssqlDiagnosticReport::RequestMemory { observation: row(), peers: vec![], statements: vec![] },
         MssqlDiagnosticReport::CompilationAdmission { report: Box::new(admission) },
     ] {
         assert_eq!(last.leads_on_from(), None, "{last:?}");

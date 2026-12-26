@@ -1,6 +1,6 @@
 //! The texts and plans of the statements that an incident names, as the plan cache still has them after the poll. A
 //! statement that isn't there any more is an answer too: nobody has to ask for it again.
-use super::prerequisite::MssqlPrerequisite;
+use super::{named_statement::NamedStatement, prerequisite::MssqlPrerequisite};
 use crate::plan_cache::{definitions::MssqlStatementPlan, runtime::CachedStatementLocator};
 use culprit_model::{Result, SourceState, locate_error};
 use culprit_protocol::{
@@ -11,15 +11,16 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub const STATEMENT_DEFINITIONS_SOURCE: &str = "statement-definitions";
-/// One statement of the server reads this many, so a read of more would hold the connection for longer.
-pub const MAX_SELECTED_STATEMENTS: usize = 16;
+/// The server builds the text of a plan for each of them, and that takes a tenth of a second for a very large one.
+pub const MAX_SELECTED_STATEMENTS: usize = 5;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct SelectedStatement {
-    pub locator: CachedStatementLocator,
+    /// With what its requests had, so that the answer says it without the capture that named the statement.
+    pub named: NamedStatement,
     /// The record with its text and plan. After a complete read, none means that the server has removed the plan.
     pub plan: Option<DiagnosticEvidenceRef>,
 }
@@ -38,25 +39,30 @@ pub struct StatementDefinitionsAnswer {
     pub statements: Vec<SelectedStatement>,
 }
 
-/// Between one and sixteen different statements.
-pub fn admits_selection(statements: &[CachedStatementLocator]) -> bool {
+mod report;
+
+/// At least one, and no statement twice.
+pub fn admits_selection<'a>(mut statements: impl ExactSizeIterator<Item = &'a CachedStatementLocator>) -> bool {
+    let mut earlier: Vec<&CachedStatementLocator> = Vec::new();
     (1..=MAX_SELECTED_STATEMENTS).contains(&statements.len())
-        && statements.iter().enumerate().all(|(at, statement)| {
-            statement.is_valid() && !statements[..at].iter().any(|earlier| earlier.is_same(statement))
+        && statements.all(|statement| {
+            let is_new = statement.is_valid() && !earlier.iter().any(|earlier| earlier.is_same(statement));
+            earlier.push(statement);
+            is_new
         })
 }
 
 fn select<'a>(
     result: &DiagnosticCaptureRef,
-    asked: impl IntoIterator<Item = &'a CachedStatementLocator>,
+    asked: impl IntoIterator<Item = &'a NamedStatement>,
     plans: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a MssqlStatementPlan)>,
 ) -> Result<Vec<SelectedStatement>> {
     let invalid = || locate_error!(CollectionStop::InvalidPage.error());
     let mut statements =
-        asked.into_iter().map(|locator| SelectedStatement { locator: locator.clone(), plan: None }).collect::<Vec<_>>();
+        asked.into_iter().map(|named| SelectedStatement { named: named.clone(), plan: None }).collect::<Vec<_>>();
     for (receipt, found) in plans {
         let statement = statements.get_mut(found.place as usize).ok_or_else(invalid)?;
-        let is_its_own = statement.locator.is_same(&found.locator)
+        let is_its_own = statement.named.locator.is_same(&found.locator)
             && matches_receipt(receipt, result)
             && definition_key(receipt) == Some(found.key()?.as_str());
         if !is_its_own || statement.plan.replace(receipt.clone()).is_some() {
@@ -96,10 +102,10 @@ impl StatementDefinitionsAnswer {
     }
 
     pub fn is_valid(&self) -> bool {
-        let asked = self.statements.iter().map(|statement| statement.locator.clone()).collect::<Vec<_>>();
+        let asked = self.statements.iter().map(|statement| statement.named.clone()).collect::<Vec<_>>();
         let has_plans = self.plans().next().is_some();
         self.result.follows_local_read(crate::ID, &self.basis, &self.basis_context, &self.result_context)
-            && admits_selection(&asked)
+            && NamedStatement::are_askable(&asked)
             && self.plans().all(|receipt| matches_receipt(receipt, &self.result))
             && match self.source_state {
                 SourceState::Collected => has_plans,
@@ -111,7 +117,7 @@ impl StatementDefinitionsAnswer {
     pub fn matches_prerequisite<Row>(&self, prerequisite: &MssqlPrerequisite<Row>) -> bool {
         prerequisite
             .statements()
-            .is_some_and(|asked| asked.iter().eq(self.statements.iter().map(|statement| &statement.locator)))
+            .is_some_and(|asked| asked.iter().eq(self.statements.iter().map(|statement| &statement.named)))
     }
 
     /// A plan that is missing from an incomplete archive doesn't take the saved answer back. One that the answer
@@ -121,7 +127,7 @@ impl StatementDefinitionsAnswer {
         read_complete: bool,
         plans: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a MssqlStatementPlan)>,
     ) -> Result<()> {
-        let found = select(&self.result, self.statements.iter().map(|statement| &statement.locator), plans)?;
+        let found = select(&self.result, self.statements.iter().map(|statement| &statement.named), plans)?;
         let agrees = match read_complete {
             true => found == self.statements,
             false => found.iter().zip(&self.statements).all(|(found, saved)| found.plan.is_none() || found == saved),

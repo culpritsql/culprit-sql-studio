@@ -23,10 +23,14 @@ pub struct CachedStatementLocator {
 impl CachedStatementLocator {
     /// What a poll says about one request. Both identities have to come from the same row.
     pub fn observed(statement: &NativeIdentity, plan: &NativeIdentity) -> Option<Self> {
+        Self::of(statement, request_plan(plan)?)
+    }
+
+    pub(crate) fn of(statement: &NativeIdentity, plan: Handle) -> Option<Self> {
         let statement = decode_statement_identity(statement)?;
         let found = Self {
             database_id: statement.database,
-            plan_handle: request_plan(plan)?.canonical(),
+            plan_handle: plan.canonical(),
             sql_handle: statement.handle.canonical(),
             statement_start_bytes: statement.start,
             statement_end_bytes: statement.end,
@@ -39,10 +43,6 @@ impl CachedStatementLocator {
         self.database_id > 0
             && [&self.plan_handle, &self.sql_handle].iter().all(|handle| handle.is_literal() && handle.names_an_entry())
             && valid_statement_range(self.statement_start_bytes, self.statement_end_bytes)
-    }
-
-    pub fn finds(&self, statement: &CachedStatementContext) -> bool {
-        self.is_same(&Self::from(statement))
     }
 
     pub fn is_same(&self, other: &Self) -> bool {

@@ -2,17 +2,21 @@
 use super::{
     ExecutionGrantObservation,
     focus::{GrantPoint, GrantRole, GrantRoster},
+    receipts::RecordedGrant,
 };
-use crate::request_work::{
-    asked_texts::{self, AskedTexts},
-    participant::{MssqlRequestFocus, RequestObservation},
+use crate::{
+    request_work::{
+        asked_texts::{self, AskedTexts},
+        participant::{MssqlRequestFocus, RequestObservation},
+    },
+    source_read::named_statement::NamedStatement,
 };
 use culprit_model::{NativeIdentity, ObservationBounds};
 use culprit_mssql_portable::reports::focus::{FocusSourceState, RequestMemoryMembership};
 use culprit_protocol::activity::{
     ActivityLock, ActivityRequestFocus, AskedChain, ChainAnswers, ChainRead, RequestPoint, RequestSession,
 };
-use culprit_protocol::{DiagnosticCaptureRef, StateSnapshotDescription};
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, StateSnapshotDescription};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -91,6 +95,17 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestMemoryFocusResult<Reques
 
     pub fn accepts_observation<Request: RequestObservation>(&self, row: &ExecutionGrantObservation<Request>) -> bool {
         self.role(row).is_some()
+    }
+
+    /// Whether the rows of this answer still name these statements, with this one about the request of the question.
+    pub(crate) fn names<Request: RequestObservation>(
+        &self,
+        observation: &DiagnosticEvidenceRef,
+        statements: &[NamedStatement],
+        rows: &[RecordedGrant<'_, Request>],
+    ) -> bool {
+        let found = self.point().and_then(|point| point.receipts(rows).ok().flatten());
+        found.is_some_and(|found| found.subject() == observation && found.statements() == statements)
     }
 
     /// Full native input closure; partial archive reads remain partial and cannot settle incident analysis.

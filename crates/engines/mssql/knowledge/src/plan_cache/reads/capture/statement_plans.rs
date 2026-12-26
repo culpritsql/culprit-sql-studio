@@ -54,7 +54,7 @@ impl CacheRecipe for StatementPlans {
         selected: Option<&CacheSelection>,
     ) -> Result<Option<Self::Layout>> {
         let Some(CacheSelection::Statements(asked)) = selected else { return Err(invalid_data()) };
-        if !admits_selection(asked) {
+        if !admits_selection(asked.iter()) {
             return Err(invalid_data());
         }
         Ok(Some(Layout {

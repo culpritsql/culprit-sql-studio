@@ -39,7 +39,7 @@ culprit_protocol::own_answers! {
                 Self::LogRate(value) => value.incident_history_words().collect(),
                 Self::RelationalInputs(value) => value.incident_history_words(),
                 Self::OutputGrantRetention(_) => vec![output_retention()],
-                Self::StatementDefinitions(_) => Vec::new(),
+                Self::StatementDefinitions(value) => value.incident_history_words().collect(),
                 Self::WorkerStarvation(value) => value.incident_history_words().collect(),
                 Self::CurrentExecutionProfile(value) => value.incident_history_words().collect(),
             }

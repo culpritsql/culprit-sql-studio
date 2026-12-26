@@ -198,6 +198,7 @@ prefixes = [
   "view.sql_lint.create_index.mssql.",
   "view.statement_definitions_question.",
   "view.statement_grants.",
+  "view.statement_plans.",
   "view.storage.basis.",
   "view.storage.file_summary.",
   "view.storage.limit.",

@@ -545,8 +545,13 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                                     execution.local().expect("the server that the log is from"),
                                 )
                             }
+                            SourceReadQuestion::Mssql(MssqlQuestion::StatementDefinitions) => {
+                                super::source_reads::statement_plans::frame(
+                                    focus,
+                                    execution.local().expect("the server that has the plans"),
+                                )
+                            }
                             SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext)
-                            | SourceReadQuestion::Mssql(MssqlQuestion::StatementDefinitions)
                             | SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile)
                             | SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata)
                             | SourceReadQuestion::ReadableSecondaryRecovery

@@ -58,6 +58,7 @@ pub(super) fn focused_frame(selected: &SnapshotSelectionFocus) -> Frame {
     grant.native_null_columns.retain(|name| name != "wait_time_ms");
     grant.native_null_columns.extend(["grant_time".into(), "granted_memory_kb".into()]);
     grant.request = Some(focus.original.clone());
+    grant.native_properties.insert("plan_handle".into(), format!("0x{}", "01".repeat(32)).into());
     grant.statement_relationship = if focus.original.statement.is_available() {
         GrantStatementRelationship::ObservedCurrentStatement
     } else {
@@ -96,7 +97,7 @@ pub(super) fn focused_frame(selected: &SnapshotSelectionFocus) -> Frame {
     }
 }
 
-async fn fixture() -> Harness {
+pub(super) async fn fixture() -> Harness {
     let mut fixture = Harness::new(1).await;
     let (memory_source, _) =
         request_memory_evidence(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }, true);

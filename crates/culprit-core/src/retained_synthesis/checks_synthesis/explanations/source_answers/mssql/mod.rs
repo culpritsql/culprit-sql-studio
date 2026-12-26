@@ -2,12 +2,12 @@ mod output_grant;
 mod query_compilation;
 
 use super::{
-    AnswerCapture, Explanation, IncidentJournal, Result, Roster, TelemetryRecord, invalid, row_of, while_readable,
+    AnswerCapture, Explanation, IncidentJournal, Result, Roster, TelemetryRecord, invalid, locate_error, own_fact_of,
+    row_of, while_readable,
 };
 use crate::facts::{MssqlFact, native_fact};
 use crate::retained_synthesis::{RetainedAccess, operational_reports::task_space};
 use crate::telemetry::MssqlPrerequisite;
-use culprit_model::locate_error;
 use culprit_mssql::source_read::MssqlAnswer;
 use culprit_mssql::source_read::relational_input::RelationalInputSelection;
 use culprit_mssql::source_read::temporary::TemporaryResourceAnswer;
@@ -66,7 +66,7 @@ impl ExplainsAnswers<IncidentJournal> for MssqlFact {
             })?
             .map_or_else(|| Ok(Explanation::default()), |point| answer.retained_explanation(point)),
             MssqlAnswer::OutputGrantRetention(answer) => output_grant::explain(reopened.proof, result, answer, roster),
-            MssqlAnswer::StatementDefinitions(_) => Ok(Explanation::default()),
+            MssqlAnswer::StatementDefinitions(answer) => answer.explained_from(|row| own_fact_of(result, row)),
         }
     }
 }

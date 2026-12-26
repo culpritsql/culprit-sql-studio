@@ -7,6 +7,7 @@ use crate::{
     diagnostic_signal::MssqlDiagnosticSignal as Signal,
     operations::compiler_receipts::CompilationAdmissionReport,
     request_work::{memory::receipts::GrantReceipts, page_waits::writers::MAX_PAGE_WAIT_WRITER_CANDIDATES},
+    source_read::named_statement::NamedStatement,
 };
 use culprit_protocol::{
     DiagnosticEvidenceRef, DiagnosticInputs, MAX_DIAGNOSTIC_INPUTS, NativeRecordIdentity, TelemetryStream,
@@ -41,6 +42,8 @@ pub enum MssqlDiagnosticReport {
     RequestMemory {
         observation: DiagnosticEvidenceRef,
         peers: Vec<DiagnosticEvidenceRef>,
+        /// Whose plans can say what needs the memory: the statement that waits, and those with the largest reservations.
+        statements: Vec<NamedStatement>,
     },
     CompilationAdmission {
         report: Box<CompilationAdmissionReport>,
@@ -95,7 +98,7 @@ impl NativeAnswer for MssqlDiagnosticReport {
                 participants: std::slice::from_ref(parent.as_ref()),
                 context: &[],
             },
-            Self::RequestMemory { observation, peers } => DiagnosticInputs::from_observation(observation, peers),
+            Self::RequestMemory { observation, peers, .. } => DiagnosticInputs::from_observation(observation, peers),
             Self::CompilationAdmission { report } => {
                 DiagnosticInputs::from_observation(&report.observation, &report.gateways)
             }
@@ -141,8 +144,8 @@ impl NativeAnswer for MssqlDiagnosticReport {
                     && parent.as_ref() != observation
             }
             Self::CompilationAdmission { report } => report.is_valid(),
-            Self::RequestMemory { observation, peers } => {
-                peers.len() < MAX_DIAGNOSTIC_INPUTS && GrantReceipts::valid_report(observation, peers)
+            Self::RequestMemory { observation, peers, statements } => {
+                peers.len() < MAX_DIAGNOSTIC_INPUTS && GrantReceipts::valid_report(observation, peers, statements)
             }
         }
     }

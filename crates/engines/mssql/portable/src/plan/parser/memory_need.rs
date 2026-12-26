@@ -1,6 +1,6 @@
 //! Which steps of a plan asked for query memory. SQL Server gives a share of it only to these, and writes the share down.
 use super::names::relation;
-use super::{children, query_plan_of, select_native_statement};
+use super::{LocalName, children, query_plan_of, select_native_statement};
 use roxmltree::Node;
 
 /// What the server computed for one run when it made the plan. Nothing here was measured.
@@ -10,6 +10,9 @@ pub struct MemoryNeed {
     pub desired_kibibytes: Option<u64>,
     /// Those with the most bytes to keep come first.
     pub steps: Vec<MemoryStep>,
+    /// A table stored by columns that the statement inserts into. The server reserves memory to compress the new rows, but
+    /// writes neither an amount nor a share of it into the plan.
+    pub compresses_into: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -40,7 +43,11 @@ pub fn memory_need(xml: &str) -> Option<MemoryNeed> {
         let desired = children(plan, "MemoryGrantInfo").next().and_then(|grant| grant.attribute("SerialDesiredMemory"));
         let mut steps = plan.descendants().filter_map(step).collect::<Vec<_>>();
         steps.sort_by(|one, other| other.bytes().total_cmp(&one.bytes()).then(one.node.cmp(&other.node)));
-        Some(MemoryNeed { desired_kibibytes: desired.and_then(|value| value.parse().ok()), steps })
+        Some(MemoryNeed {
+            desired_kibibytes: desired.and_then(|value| value.parse().ok()),
+            steps,
+            compresses_into: plan.descendants().find_map(compressed),
+        })
     })
 }
 
@@ -64,19 +71,29 @@ fn step(node: Node<'_, '_>) -> Option<MemoryStep> {
     })
 }
 
+/// An update, a delete and a merge count their memory in the plan like every other statement.
+fn compressed(node: Node<'_, '_>) -> Option<String> {
+    let is_insert = node.has_tag_name_local("RelOp") && node.attribute("LogicalOp") == Some("Insert");
+    let written = node.children().filter(|_| is_insert).flat_map(|write| children(write, "Object"));
+    written.filter(|object| object.attribute("Storage") == Some("ColumnStore")).find_map(table)
+}
+
 /// The first operator below this one. The elements in between belong to the operator itself.
 fn first_input<'a, 'i>(node: Node<'a, 'i>) -> Option<Node<'a, 'i>> {
     node.descendants().find(|below| *below != node && below.has_tag_name_local("RelOp"))
 }
 
+fn table(object: Node<'_, '_>) -> Option<String> {
+    let table = relation(object)?;
+    Some(match &table.schema {
+        Some(schema) => format!("{}.{}", schema.as_str(), table.relation.as_str()),
+        None => table.relation.as_str().to_owned(),
+    })
+}
+
 fn tables(node: Node<'_, '_>) -> Vec<String> {
     let mut tables = Vec::new();
-    for object in node.descendants().filter(|below| below.has_tag_name_local("Object")) {
-        let Some(table) = relation(object) else { continue };
-        let name = match &table.schema {
-            Some(schema) => format!("{}.{}", schema.as_str(), table.relation.as_str()),
-            None => table.relation.as_str().to_owned(),
-        };
+    for name in node.descendants().filter(|below| below.has_tag_name_local("Object")).filter_map(table) {
         if !tables.contains(&name) {
             tables.push(name);
         }

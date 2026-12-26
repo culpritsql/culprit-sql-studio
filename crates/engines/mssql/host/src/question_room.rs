@@ -11,7 +11,7 @@ use culprit_core::telemetry::{
     SourceReadPrerequisite, SourceReadQuestion,
 };
 use culprit_model::{
-    CaptureIdentity, CaptureRevision, ClientName, Digest,
+    CaptureIdentity, CaptureRevision, ClientName, Counter, Digest,
     plan::{ActivityClient, DefinitionPayload, REDACTION_VERSION},
 };
 use culprit_mssql::{
@@ -24,7 +24,10 @@ use culprit_mssql::{
             writers::MAX_PAGE_WAIT_WRITER_CANDIDATES,
         },
     },
-    source_read::statement_definitions::MAX_SELECTED_STATEMENTS,
+    source_read::{
+        named_statement::{MemoryRequests, NamedStatement, StatementShare, fixture::asked_after_answer},
+        statement_definitions::MAX_SELECTED_STATEMENTS,
+    },
 };
 use culprit_mssql_portable::{
     capture::MssqlQuestion,
@@ -106,13 +109,21 @@ fn largest_answer(focus: &DiagnosticFocus) -> usize {
             MssqlDiagnosticFocus::PageWait { .. } | MssqlDiagnosticFocus::CompilationAdmission { .. } => {
                 MAX_ANSWER_BYTES
             }
-            MssqlDiagnosticFocus::RequestMemory { .. } => MAX_ANSWER_BYTES + identities(2),
+            // With the statements that it names. Each has the handles of its text and its plan, and two requests.
+            MssqlDiagnosticFocus::RequestMemory { .. } => {
+                MAX_ANSWER_BYTES + identities(2 + 2 * MAX_SELECTED_STATEMENTS)
+            }
             MssqlDiagnosticFocus::PageWaitWriters { .. }
             | MssqlDiagnosticFocus::PageTaskHolders { .. }
             | MssqlDiagnosticFocus::PageWaitTasks { .. } => identities(4),
         },
-        // What it found is in the rows of the capture.
-        DiagnosticFocus::SourceRead { .. } => identities(4),
+        // What it found is in the rows of the capture. Only the statements stand in the answer again, each with its row.
+        DiagnosticFocus::SourceRead { focus } => match &focus.prerequisite {
+            SourceReadPrerequisite::Mssql(MssqlPrerequisite::AnsweredStatements { statements, .. }) => {
+                written(statements) + identities(5 + 2 * statements.len())
+            }
+            _ => identities(4),
+        },
     }
 }
 
@@ -127,7 +138,7 @@ fn requests_taken_along(earlier: &MssqlPrerequisite) -> usize {
         | MssqlPrerequisite::ObservedCleanupBoundary { .. }
         | MssqlPrerequisite::ObservedQueryHistoryFailure { .. }
         | MssqlPrerequisite::ObservedWorkerQueue
-        | MssqlPrerequisite::ObservedStatements { .. }
+        | MssqlPrerequisite::AnsweredStatements { .. }
         | MssqlPrerequisite::ObservedCurrentRequestPlan { .. } => 0,
     }
 }
@@ -297,7 +308,14 @@ async fn the_largest_question_of_every_kind_fits_into_the_file_of_its_capture() 
         statement_start_bytes: u32::MAX,
         statement_end_bytes: i32::MAX,
     };
-    let statements = MssqlPrerequisite::ObservedStatements { statements: vec![statement; MAX_SELECTED_STATEMENTS] };
+    let share = MemoryRequests {
+        requests: u32::MAX,
+        kibibytes: Counter::new(u64::MAX),
+        largest: Some(longest_selector(&participant).key),
+    };
+    let had = StatementShare::QueryMemory { holding: share.clone(), waiting: share };
+    let statement = NamedStatement { locator: statement, had };
+    let statements = asked_after_answer(vec![statement; MAX_SELECTED_STATEMENTS]);
     let questions = [
         DiagnosticFocus::Blocking { focus: of_any_engine(), chain: everybody.clone() },
         DiagnosticFocus::CurrentRequestWork { focus: of_any_engine() },

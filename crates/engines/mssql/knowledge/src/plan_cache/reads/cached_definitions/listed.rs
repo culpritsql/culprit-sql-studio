@@ -11,12 +11,11 @@ use crate::plan_cache::reads::{
 };
 use crate::plan_cache::runtime::CachedStatementLocator;
 use crate::row::{NativeRow, code, invalid_data, text};
-use crate::source_read::statement_definitions::MAX_SELECTED_STATEMENTS;
 use crate::sql_parameter::SqlParameter;
 use culprit_model::Result;
 use culprit_mssql_portable::Handle;
 
-pub const STATEMENTS_PER_LIST: usize = MAX_SELECTED_STATEMENTS;
+pub const STATEMENTS_PER_LIST: usize = 16;
 
 /// The statements of this database, the ones with the most CPU first, and how many there are.
 pub struct Ranking {

@@ -4,6 +4,7 @@ use super::{
     Answer, DiagnosticEpisode, Explanation, IncidentReferences, Result, Roster, TelemetryRecord, invalid, locate_error,
 };
 use crate::evidence::NativeProjection;
+use crate::facts::EngineFact;
 use crate::retained_synthesis::{activity, remap_integrity};
 use crate::telemetry::{ActivityFrameEvidence, IncidentJournal, SourceReadAnswer, SourceReadFocus, shared_answer};
 use culprit_checks::case::CasePart;
@@ -11,6 +12,8 @@ use culprit_evidence::original_projection::reopened::ReopenedOriginal;
 use culprit_protocol::{
     DiagnosticEvidenceRef,
     own_explanations::{Reopened, ReportHost, ReportsSessions},
+    own_followups::FollowupRecord,
+    own_rows::Lends,
     source_read::{ObservationOrdinal, ReadFocus},
 };
 mod mssql;
@@ -112,6 +115,16 @@ fn row_of<'a, T>(
 ) -> Result<Option<&'a T>> {
     let Some(row) = result.record(reference)? else { return Ok(None) };
     row.operational().and_then(|point| select(&point.body)).map(Some).ok_or_else(|| locate_error!(invalid()))
+}
+
+/// As [`row_of`], in whichever kind of record the engine keeps its fact.
+fn own_fact_of<'a, Own>(result: AnswerCapture<'a>, reference: &DiagnosticEvidenceRef) -> Result<Option<&'a Own>>
+where
+    EngineFact: Lends<Own>,
+{
+    let Some(row) = result.record(reference)? else { return Ok(None) };
+    let fact = FollowupRecord::<IncidentJournal>::own_fact(row).and_then(Lends::lend);
+    fact.map(Some).ok_or_else(|| locate_error!(invalid()))
 }
 
 /// An answer that carries its rows itself is explained only while each of them can still be read.

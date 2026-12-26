@@ -1,6 +1,7 @@
 //! A focused grant read binds one subject and each resource peer to its own native receipt.
-use super::{ExecutionGrantObservation, MAX_REQUEST_MEMORY_OBSERVATIONS, focus::GrantPoint};
+use super::{ExecutionGrantObservation, MAX_REQUEST_MEMORY_OBSERVATIONS, focus::GrantPoint, statements};
 use crate::request_work::participant::RequestObservation;
+use crate::{source_read::named_statement::NamedStatement, sources::CURRENT_REQUEST_MEMORY};
 use culprit_model::Result;
 use culprit_protocol::{CollectionStop, DiagnosticEvidenceRef, NativeRecordIdentity};
 use std::collections::BTreeSet;
@@ -14,12 +15,26 @@ impl<Request: RequestObservation> ExecutionGrantObservation<Request> {
     }
 }
 
+/// Whether this can be a row of an answer about query memory.
+pub(crate) fn is_grant_receipt(reference: &DiagnosticEvidenceRef) -> bool {
+    reference.is_valid()
+        && (reference.row_ordinal as usize) < MAX_REQUEST_MEMORY_OBSERVATIONS
+        && matches!(&reference.native_key, NativeRecordIdentity::Operational { source, .. }
+            if source == CURRENT_REQUEST_MEMORY.name)
+}
+
 pub struct GrantReceipts<'a> {
     subject: &'a DiagnosticEvidenceRef,
     peers: Vec<&'a DiagnosticEvidenceRef>,
+    statements: Vec<NamedStatement>,
 }
 
 impl<'a> GrantReceipts<'a> {
+    /// What the subject and the largest of its peers ran.
+    pub fn statements(&self) -> &[NamedStatement] {
+        &self.statements
+    }
+
     pub fn subject(&self) -> &'a DiagnosticEvidenceRef {
         self.subject
     }
@@ -33,12 +48,24 @@ impl<'a> GrantReceipts<'a> {
     }
 
     /// A replay may supply rows in a different order. Receipt positions and roles do not change.
-    pub fn matches(&self, subject: &DiagnosticEvidenceRef, peers: &[DiagnosticEvidenceRef]) -> bool {
-        self.subject == subject && self.peers.len() == peers.len() && self.peers.iter().all(|peer| peers.contains(peer))
+    pub fn matches(
+        &self,
+        subject: &DiagnosticEvidenceRef,
+        peers: &[DiagnosticEvidenceRef],
+        named: &[NamedStatement],
+    ) -> bool {
+        self.subject == subject
+            && self.peers.len() == peers.len()
+            && self.peers.iter().all(|peer| peers.contains(peer))
+            && self.statements == named
     }
 
-    pub fn valid_report(subject: &DiagnosticEvidenceRef, peers: &[DiagnosticEvidenceRef]) -> bool {
-        valid_roster(subject, peers.iter())
+    pub fn valid_report(
+        subject: &DiagnosticEvidenceRef,
+        peers: &[DiagnosticEvidenceRef],
+        named: &[NamedStatement],
+    ) -> bool {
+        valid_roster(subject, peers.iter()) && (named.is_empty() || NamedStatement::are_askable(named))
     }
 }
 
@@ -97,6 +124,7 @@ impl GrantPoint<'_> {
         if !valid_roster(subject, peers.iter().copied()) {
             return Err(invalid());
         }
-        Ok(Some(GrantReceipts { subject, peers }))
+        let statements = statements::named(rows[index].1, rows.iter().map(|(_, grant)| *grant));
+        Ok(Some(GrantReceipts { subject, peers, statements }))
     }
 }

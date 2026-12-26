@@ -1,7 +1,10 @@
 use super::*;
 use crate::saved;
 use culprit_model::error_detail::CollectionStop;
-use culprit_mssql::plan_cache::runtime::{CachedStatementContext, CachedStatementLocator};
+use culprit_mssql::{
+    plan_cache::runtime::CachedStatementContext,
+    source_read::named_statement::fixture::{asked_after_answer, held_by},
+};
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 fn authority(at: &str, writable: bool) -> NativeRow {
@@ -167,9 +170,9 @@ pub(crate) async fn statements_question() -> (CollectionRequest, StreamScript) {
         panic!()
     };
     let row = replace(&native::frame(CacheRead::StatementDefinitions, Some(true)), &[("database_id", Val::Int(7))]);
-    let statements = vec![CachedStatementLocator::from(context.as_ref())];
+    let statements = vec![held_by("56", context.as_ref().into())];
     focus.question = SourceReadQuestion::Mssql(MssqlQuestion::StatementDefinitions);
-    focus.prerequisite = SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedStatements { statements });
+    focus.prerequisite = SourceReadPrerequisite::Mssql(asked_after_answer(statements));
     let execution = Box::new(SourceReadExecutionScope::from_context(focus.question, &owner).unwrap());
     let request = CollectionRequest {
         subject: CollectionSubject::Database,

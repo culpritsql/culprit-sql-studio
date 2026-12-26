@@ -1,7 +1,9 @@
 use super::*;
 use crate::activity::MssqlActivityPoint;
 use crate::plan_cache::{definitions::MssqlStatementPlan, reads::statement_plans::fixture};
+use crate::source_read::named_statement::{MemoryRequests, StatementShare, fixture::asked_after_answer};
 use crate::test_support::{page_waits::reference, request_memory::context, workers::request};
+use culprit_model::Counter;
 use culprit_mssql_portable::capture::MssqlQuestion;
 
 type Prerequisite = MssqlPrerequisite<MssqlActivityPoint>;
@@ -19,12 +21,25 @@ fn statement(start: u32) -> CachedStatementLocator {
     }
 }
 
+/// `kibibytes` that session 56 had reserved, and what session 60 with the same statement waited for.
+pub(super) fn named(start: u32, held: u64, waited: u64) -> NamedStatement {
+    let share = |session: &str, kibibytes: u64| {
+        let mut requests = MemoryRequests::NONE;
+        if kibibytes > 0 {
+            requests.add(&request::<MssqlActivityPoint>(session).key, Some(Counter::new(kibibytes)));
+        }
+        requests
+    };
+    let had = StatementShare::QueryMemory { holding: share("56", held), waiting: share("60", waited) };
+    NamedStatement { locator: statement(start), had }
+}
+
 fn asked(starts: &[u32]) -> Prerequisite {
-    MssqlPrerequisite::ObservedStatements { statements: starts.iter().copied().map(statement).collect() }
+    asked_after_answer(starts.iter().map(|start| named(*start, 1024, 0)).collect())
 }
 
 /// What the server answers about the statement in this place of the question.
-fn plan(place: u32, start: u32) -> MssqlStatementPlan {
+pub(super) fn plan(place: u32, start: u32) -> MssqlStatementPlan {
     MssqlStatementPlan { place, locator: statement(start), ..fixture::plan() }
 }
 
@@ -68,12 +83,23 @@ fn answered(asked: &Prerequisite, rows: &Rows, state: SourceState) -> Result<Sta
     StatementDefinitionsAnswer::from_plans(receipts(state), asked, borrowed(rows))
 }
 
+/// The answer about these statements, with its rows.
+pub(super) fn answer_with(
+    statements: Vec<NamedStatement>,
+    plans: Vec<MssqlStatementPlan>,
+    state: SourceState,
+) -> (StatementDefinitionsAnswer, Rows) {
+    let rows = rows(&plans);
+    let answer = answered(&asked_after_answer(statements), &rows, state).unwrap();
+    (answer, rows)
+}
+
 #[test]
 fn every_statement_of_the_question_is_in_the_answer_with_its_plan_or_without() {
     let question = asked(&[0, 40, 80]);
     let answer = answered(&question, &rows(&[plan(2, 80), plan(0, 0)]), SourceState::Collected).unwrap();
     let found = answer.statements.iter().map(|statement| {
-        (statement.locator.statement_start_bytes, statement.plan.as_ref().map(|plan| plan.row_ordinal))
+        (statement.named.locator.statement_start_bytes, statement.plan.as_ref().map(|plan| plan.row_ordinal))
     });
     // The server has removed the plan of the one in the middle.
     assert_eq!(found.collect::<Vec<_>>(), [(0, Some(1)), (40, None), (80, Some(0))]);
@@ -118,19 +144,28 @@ fn a_saved_answer_agrees_with_every_plan_that_can_still_be_read() {
 }
 
 #[test]
-fn a_question_names_one_to_sixteen_different_statements() {
+fn a_question_names_one_to_five_different_statements() {
+    let admits = |statements: &[CachedStatementLocator]| admits_selection(statements.iter());
     let named = |count: u32| -> Vec<CachedStatementLocator> { (0..count).map(|at| statement(at * 2)).collect() };
-    assert!(!admits_selection(&named(0)) && admits_selection(&named(1)));
-    assert!(admits_selection(&named(16)) && !admits_selection(&named(17)));
+    assert!(!admits(&named(0)) && admits(&named(1)));
+    assert!(admits(&named(5)) && !admits(&named(6)));
     let mut twice = named(2);
     twice[1] = CachedStatementLocator {
         sql_handle: twice[0].sql_handle.for_the_server().unwrap().to_uppercase().replace("0X", "0x").into(),
         ..twice[0].clone()
     };
-    assert!(!admits_selection(&twice));
+    assert!(!admits(&twice));
     let mut unknown = named(1);
     unknown[0].plan_handle = "0x00".into();
-    assert!(!admits_selection(&unknown));
+    assert!(!admits(&unknown));
+}
+
+#[test]
+fn a_question_about_a_statement_says_who_had_what() {
+    let askable = |statements: &[NamedStatement]| NamedStatement::are_askable(statements);
+    assert!(askable(&[named(0, 1024, 0)]) && askable(&[named(0, 0, 1024)]) && askable(&[named(0, 1024, 1024)]));
+    assert!(!askable(&[named(0, 0, 0)]), "nobody had any of it");
+    assert!(!askable(&[named(0, 1024, 0), named(0, 0, 1024)]), "one statement twice");
 }
 
 /// The incident can begin with a poll or with the runtime counters, never with a plan.

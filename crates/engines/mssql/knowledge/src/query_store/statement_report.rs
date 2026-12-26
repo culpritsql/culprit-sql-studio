@@ -54,7 +54,12 @@ impl StatementEvidence<'_> {
 }
 
 fn payload_unavailable(reason: PayloadUnavailable) -> Message {
-    let reason = match reason {
+    message!("view.query_store_statement.unavailable", reason = why_unavailable(reason))
+}
+
+/// The end of a sentence that says that a text or a plan isn't there.
+pub(crate) fn why_unavailable(reason: PayloadUnavailable) -> Message {
+    match reason {
         PayloadUnavailable::Missing => message!("engine.cached_plans.reason.missing"),
         PayloadUnavailable::Restricted => message!("engine.cached_plans.reason.restricted"),
         PayloadUnavailable::Encrypted => message!("engine.cached_plans.reason.encrypted"),
@@ -67,8 +72,7 @@ fn payload_unavailable(reason: PayloadUnavailable) -> Message {
         PayloadUnavailable::BeingChanged => message!("engine.cached_plans.reason.being_changed"),
         PayloadUnavailable::SeveralStatements => message!("engine.cached_plans.reason.several_statements"),
         PayloadUnavailable::SessionMovedOn => message!("engine.cached_plans.reason.session_moved_on"),
-    };
-    message!("view.query_store_statement.unavailable", reason = reason)
+    }
 }
 
 #[cfg(test)]

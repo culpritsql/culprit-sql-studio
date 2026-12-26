@@ -1,7 +1,8 @@
 //! An episode can nominate only the native question justified by its signal and report.
 //! The same borrowed evidence constrains a restored stage, before its rows are reopened.
-use super::{CurrentExecutionPrerequisite, MssqlPrerequisite, MssqlQuestion};
+use super::{CurrentExecutionPrerequisite, MssqlPrerequisite, MssqlQuestion, NamedStatement};
 use crate::{
+    diagnostic_report::MssqlDiagnosticReport,
     diagnostic_signal::{MssqlDiagnosticSignal, original::MssqlOriginalCondition},
     operations::{compiler_receipts::CompilationAdmissionReport, transactions::MssqlCleanupTransaction},
     query_store::{failure::QueryHistoryFailure, identity::same_query_incarnation},
@@ -33,15 +34,31 @@ pub(crate) enum ReadTrigger<'a> {
         statement: &'a NativeIdentity,
     },
     CurrentWork(&'a DiagnosticEvidenceRef),
+    /// Those that used up what others waited for, as this row of the answer and the others beside it say.
+    Statements {
+        observation: &'a DiagnosticEvidenceRef,
+        statements: &'a [NamedStatement],
+    },
 }
 
 impl<'a> ReadTrigger<'a> {
-    pub fn from_wait(wait: &MssqlDiagnosticSignal, admission: Option<&'a CompilationAdmissionReport>) -> Option<Self> {
-        match (wait, admission) {
-            (MssqlDiagnosticSignal::CompilationAdmission { .. }, Some(report)) => Some(Self::Admission(report)),
-            (MssqlDiagnosticSignal::WorkerStarvation { .. }, None) => Some(Self::WorkerQueue),
-            (MssqlDiagnosticSignal::LogRateGovernance { .. }, None) => Some(Self::LogRate),
+    pub fn from_wait(wait: &MssqlDiagnosticSignal) -> Option<Self> {
+        match wait {
+            MssqlDiagnosticSignal::WorkerStarvation { .. } => Some(Self::WorkerQueue),
+            MssqlDiagnosticSignal::LogRateGovernance { .. } => Some(Self::LogRate),
             _ => None,
+        }
+    }
+
+    pub fn from_answer(answer: &'a MssqlDiagnosticReport) -> Option<Self> {
+        match answer {
+            MssqlDiagnosticReport::CompilationAdmission { report } => Some(Self::Admission(report)),
+            MssqlDiagnosticReport::RequestMemory { observation, statements, .. } => {
+                (!statements.is_empty()).then_some(Self::Statements { observation, statements })
+            }
+            MssqlDiagnosticReport::PageWait { .. }
+            | MssqlDiagnosticReport::PageWaitWriters { .. }
+            | MssqlDiagnosticReport::PageTaskHolders { .. } => None,
         }
     }
 
@@ -87,6 +104,12 @@ impl<'a> ReadTrigger<'a> {
             }
             (Self::WorkerQueue, MssqlQuestion::WorkerStarvation) => MssqlPrerequisite::ObservedWorkerQueue,
             (Self::LogRate, MssqlQuestion::HyperscaleLogComponents) => MssqlPrerequisite::ObservedLogRateWait,
+            (Self::Statements { observation, statements }, MssqlQuestion::StatementDefinitions) => {
+                MssqlPrerequisite::AnsweredStatements {
+                    observation: Box::new(observation.clone()),
+                    statements: statements.to_vec(),
+                }
+            }
             (Self::Cleanup { session, transaction }, MssqlQuestion::TemporarySpaceContributors) => {
                 MssqlPrerequisite::ObservedCleanupBoundary {
                     session: session.clone(),
@@ -112,6 +135,10 @@ impl<'a> ReadTrigger<'a> {
             ) => original_session == session && original_transaction == transaction,
             (Self::WorkerQueue, MssqlPrerequisite::ObservedWorkerQueue)
             | (Self::LogRate, MssqlPrerequisite::ObservedLogRateWait) => true,
+            (
+                Self::Statements { observation: named_by, statements: original },
+                MssqlPrerequisite::AnsweredStatements { observation, statements },
+            ) => named_by == observation.as_ref() && original == statements,
             (Self::ClientOutput { key, statement }, MssqlPrerequisite::ObservedClientOutputWait { request }) => {
                 request.original.key == *key && request.statement_identity.as_ref() == Some(statement)
             }

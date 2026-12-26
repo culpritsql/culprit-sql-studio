@@ -2,7 +2,7 @@
 use super::{CompilerGatewayFacts, CompilerLookup, CompilerParticipants, CompilerRead};
 use crate::request_work::{
     asked_texts::{self, AskedTexts},
-    participant::{MssqlRequestFocus, RequestObservation},
+    participant::{MssqlRequestFocus, RequestObservation, is_about_original},
 };
 use crate::{
     facts::{
@@ -196,15 +196,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityCompilationAdmissionFocusResult
         context: &NativeReadContext,
         actor: &RequestPoint<N, L>,
     ) -> bool {
-        let request = &self.focus;
-        request.source == source
-            && request.partition == context.partition
-            && request.database_writable == context.database_writable
-            && request.original.key == actor.key
-            && request.original.work().goes_on_as(actor.work())
-            && context.has_qualified_local_owner()
-            && request.target.same_resource(&context.target)
-            && request.is_compilation_admission_focus()
+        is_about_original(&self.focus, source, context, actor) && self.focus.is_compilation_admission_focus()
     }
 
     pub fn matches_participants(&self, participants: &CompilerParticipants) -> bool {

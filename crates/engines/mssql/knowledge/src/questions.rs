@@ -15,7 +15,7 @@ asks!(MssqlDiagnosticSignal {
         "mssql.focused-page-wait-writers",
     ]),
     PageTaskWait => Asks::Reads(&["mssql.focused-page-task-holders"]),
-    RequestMemory => Asks::Reads(&["mssql.focused-request-memory"]),
+    RequestMemory => Asks::Reads(&["mssql.focused-request-memory", "mssql.statement-definitions"]),
     LogRateGovernance => Asks::Reads(&["mssql.blocking", "mssql.hyperscale-log-components"]),
     CompilationAdmission => Asks::Reads(&[
         "mssql.focused-compiler-admission",
@@ -94,10 +94,6 @@ pub const QUESTIONS: Questions = Questions {
                 "mssql.columnstore-rowgroups",
                 "mssql.full-text-populations",
             ],
-        ),
-        (
-            "No case knows yet when a statement needs its text and plan from the plan cache.",
-            &["mssql.statement-definitions"],
         ),
     ],
 };

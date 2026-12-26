@@ -135,6 +135,16 @@ impl From<Handle> for NativeValue {
     }
 }
 
+/// From such a column.
+impl From<&NativeValue> for Handle {
+    fn from(value: &NativeValue) -> Self {
+        match value {
+            NativeValue::Shown(shown) => Self::new(shown.clone()),
+            NativeValue::Withheld { original } => Self(original.clone()),
+        }
+    }
+}
+
 impl Serialize for Handle {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self.shown() {

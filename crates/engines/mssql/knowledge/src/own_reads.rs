@@ -67,10 +67,9 @@ where
             ) => gateway_rows(result, read).is_ok_and(|found| found.is_some_and(|found| found.same_inputs(report))),
             (
                 MssqlFact::FocusedRequestMemoryScope { result },
-                MssqlDiagnosticReport::RequestMemory { observation, peers },
-            ) => {
-                grant_rows(result, read).is_ok_and(|found| found.is_some_and(|found| found.matches(observation, peers)))
-            }
+                MssqlDiagnosticReport::RequestMemory { observation, peers, statements },
+            ) => grant_rows(result, read)
+                .is_ok_and(|found| found.is_some_and(|found| found.matches(observation, peers, statements))),
             (
                 _,
                 MssqlDiagnosticReport::PageWait { .. }

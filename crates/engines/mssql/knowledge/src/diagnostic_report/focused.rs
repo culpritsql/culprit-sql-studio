@@ -57,6 +57,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestMemoryFocusResult<Reques
         FocusResult::analyzed(MssqlDiagnosticReport::RequestMemory {
             observation: receipts.subject().clone(),
             peers: receipts.peers().cloned().collect(),
+            statements: receipts.statements().to_vec(),
         })
     }
 }

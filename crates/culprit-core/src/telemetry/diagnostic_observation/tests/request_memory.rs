@@ -15,14 +15,17 @@ use crate::telemetry::{
     DiagnosticOriginalRow, DiagnosticReport, ExecutionGrantObservation, MAX_DIAGNOSTIC_INPUTS, MssqlDiagnosticFocus,
     SessionNativeContext, activity::tests::native_session_context, analyze_diagnostic_own_answer,
 };
-use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal};
+use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal, SourceReadQuestion};
 use culprit_model::Counter;
 use culprit_model::coverage::{CostliestPart, SourcePart};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql::activity::session_context::MssqlRequestExecution;
 use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
-use culprit_mssql::request_work::memory::{ExecutionGrantQueue, ExecutionGrantState, RequestGrantAssociation};
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::request_work::{
+    memory::{ExecutionGrantQueue, ExecutionGrantState, RequestGrantAssociation},
+    mssql_request_statement_identity,
+};
+use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_mssql_portable::reports::focus::{FocusSourceState, RequestMemoryMembership};
 use culprit_protocol::ActivityWaitClass;
@@ -195,6 +198,49 @@ pub(super) fn answered() -> DiagnosticEpisode {
         analyze_diagnostic_own_answer(&source, &input, &rows, &observed.checkpoint, "2020-01-01T01:00:00Z", None, None)
             .unwrap();
     update.checkpoint.episodes[0].clone()
+}
+
+/// The rows of the answer name whose plans are asked for. So the question starts from the one about the request, and holds
+/// only as long as they say the same.
+#[test]
+fn the_question_about_plans_starts_from_the_answer_that_names_their_statements() {
+    let handle = |byte: &str| format!("0x{}", byte.repeat(32));
+    let mut waiting = memory_actor();
+    waiting.statement_identity = mssql_request_statement_identity(&handle("02"), 0, -1, 7);
+    let poll = memory_frame(1, vec![waiting], true);
+    let observed = observe(&poll, None);
+    let (source, input, rows) = captured(focus(&observed), RequestMemoryMembership::Observed);
+    let with_plan = |byte| {
+        let mut grant = rows[0].1.clone();
+        grant.native_properties.insert("plan_handle".into(), handle(byte).into());
+        grant
+    };
+    let rows = references(&source, &input, vec![with_plan("01")]);
+    let records = grant_records(&rows);
+    let answer = super::original_rows(&rows, &records);
+    let at = "2020-01-01T01:00:00Z";
+    let update = analyze_diagnostic_own_answer(&source, &input, &answer, &observed.checkpoint, at, None, None).unwrap();
+    let question = SourceReadQuestion::Mssql(MssqlQuestion::StatementDefinitions);
+    let asked = update.checkpoint.episodes[0].source_read_focus(question).unwrap().unwrap();
+    assert_eq!(asked.prerequisite.observation(), Some(&rows[0].0));
+
+    let original = TelemetryRecord::from(poll.2[0].1.clone());
+    let is_confirmed = |source: &CollectionDescription, record: &TelemetryRecord| {
+        let row = DiagnosticOriginalRow { reference: &rows[0].0, record };
+        asked.prerequisite.matches_input((&asked.basis, &poll.0, &original), source, &[row])
+    };
+    assert!(is_confirmed(&source, &records[0]));
+    assert!(!is_confirmed(&source, &grant_record(&with_plan("03"))), "it runs another plan than the question says");
+    let mut about_another = source.clone();
+    let SourceObservation::Snapshot {
+        scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedRequestMemoryScope { result })),
+        ..
+    } = &mut about_another.observation
+    else {
+        panic!("an answer about query memory")
+    };
+    result.focus.original.key.session.id = "another-session".into();
+    assert!(!is_confirmed(&about_another, &records[0]));
 }
 
 fn grant_records(rows: &[(DiagnosticEvidenceRef, ExecutionGrantObservation)]) -> Vec<TelemetryRecord> {
@@ -400,8 +446,11 @@ fn the_original_subject_is_found_by_native_identity_and_every_peer_receipt_enter
     )
     .unwrap();
     let revision = &update.revisions[0];
-    let DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::RequestMemory { observation, peers })) =
-        revision.episode.report.as_ref().unwrap()
+    let DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::RequestMemory {
+        observation,
+        peers,
+        ..
+    })) = revision.episode.report.as_ref().unwrap()
     else {
         panic!()
     };
@@ -483,6 +532,7 @@ fn restored_grant_peers_keep_their_own_receipt_and_original_metrics_in_any_order
     let report = DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::RequestMemory {
         observation: rows[2].0.clone(),
         peers: vec![rows[0].0.clone(), rows[1].0.clone()],
+        statements: Vec::new(),
     }));
     let records = grant_records(&rows);
     let mut reversed = super::original_rows(&rows, &records);
@@ -507,6 +557,7 @@ fn focused_grant_receipts_cannot_claim_a_position_outside_their_read() {
     let detached = DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::RequestMemory {
         observation: rows[1].0.clone(),
         peers: vec![rows[0].0.clone()],
+        statements: Vec::new(),
     }));
     assert!(!detached.is_valid());
     let records = grant_records(&rows);

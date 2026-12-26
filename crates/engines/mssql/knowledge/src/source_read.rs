@@ -17,6 +17,7 @@ pub mod execution_profile;
 mod followups;
 pub mod log_rate;
 pub mod logical;
+pub mod named_statement;
 mod operational;
 pub mod output_grant;
 pub mod prerequisite;

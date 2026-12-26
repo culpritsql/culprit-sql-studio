@@ -10,8 +10,10 @@ use crate::{
     operations::transactions::MssqlCleanupHorizon,
     plan_cache::definitions::scope::OriginalDefinitions,
     query_store::{RuntimeMeasurement, compilation::MssqlQueryCompilation, failure},
-    read_sources::query_store::QUERY_COMPILATION,
-    request_work::participant::MssqlRequestFocus,
+    request_work::{
+        memory::ExecutionGrantObservation,
+        participant::{MssqlRequestFocus, is_about_original},
+    },
 };
 use culprit_model::{Result, locate_error};
 use culprit_protocol::{
@@ -67,6 +69,10 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
         if let Self::MssqlQueryCompilation(point) = self { Some(point) } else { None }
     }
 
+    fn grant(&self) -> Option<&ExecutionGrantObservation<Request>> {
+        if let Self::ExecutionGrant(grant) = self { Some(grant) } else { None }
+    }
+
     fn cleanup(&self) -> Option<&MssqlCleanupHorizon> {
         if let Self::MssqlCleanupHorizon(horizon) = self { Some(horizon) } else { None }
     }
@@ -91,8 +97,9 @@ where
         }
         let wait = incident.own_signal()?;
         match incident.own_answer() {
-            Some(MssqlDiagnosticReport::CompilationAdmission { report }) => ReadTrigger::from_wait(wait, Some(report)),
-            None if incident.is_unanswered() => ReadTrigger::from_wait(wait, None),
+            // The incident's answer is always one about its own signal.
+            Some(answer) => ReadTrigger::from_answer(answer),
+            None if incident.is_unanswered() => ReadTrigger::from_wait(wait),
             _ => None,
         }
     }
@@ -129,6 +136,40 @@ where
             target: incident.scope().target.clone(),
             proof: MssqlPrerequisite::from_selected_work(reference, request, selection),
         }))
+    }
+
+    /// Whether the earlier answer is about this request, and its rows still say what called for the question. `None` if
+    /// the question starts from something else than an answer to the incident.
+    fn confirmed_by_answer<Host: LendsFollowups<Self, N, L>>(
+        proof: &Proof<N, L>,
+        (original_source, actor): (&Host::Capture, &RequestPoint<N, L>),
+        source: &Host::Capture,
+        rows: &[DiagnosticOriginalRow<'_, Host::Record>],
+    ) -> Option<bool> {
+        let context = original_source.read_context().ok();
+        let context = context.filter(|context| LocalResourceReadScope::from_context(context).is_ok());
+        let asked: Option<&Self> = source.lend();
+        Some(match (proof, asked.zip(context.as_ref())) {
+            (
+                MssqlPrerequisite::CompilationAdmission { observation },
+                Some((Self::FocusedCompilationAdmissionScope { result }, context)),
+            ) => {
+                result.matches_original_request(original_source.source_name(), context, actor)
+                    && source.answers_about(observation, rows)
+            }
+            (
+                MssqlPrerequisite::AnsweredStatements { observation, statements },
+                Some((Self::FocusedRequestMemoryScope { result }, context)),
+            ) => {
+                let grant = |record| Self::of_record::<Host>(record).and_then(Self::grant);
+                let grants =
+                    rows.iter().map(|row| Some((row.reference, grant(row.record)?))).collect::<Option<Vec<_>>>();
+                is_about_original(&result.focus, original_source.source_name(), context, actor)
+                    && grants.is_some_and(|grants| result.names(observation, statements, &grants))
+            }
+            (MssqlPrerequisite::CompilationAdmission { .. } | MssqlPrerequisite::AnsweredStatements { .. }, _) => false,
+            _ => return None,
+        })
     }
 
     /// The row in which a poll saw a request wait for its client, if that request can still be named.
@@ -215,16 +256,8 @@ where
         rows: &[DiagnosticOriginalRow<'_, Host::Record>],
     ) -> bool {
         let Some(actor) = original.activity() else { return false };
-        if let MssqlPrerequisite::CompilationAdmission { observation } = proof {
-            let asked: Option<&Self> = source.lend();
-            let (Some(Self::FocusedCompilationAdmissionScope { result }), Ok(context)) =
-                (asked, original_source.read_context())
-            else {
-                return false;
-            };
-            return LocalResourceReadScope::from_context(&context).is_ok()
-                && result.matches_original_request(original_source.source_name(), &context, actor)
-                && source.answers_about(observation, rows);
+        if let Some(confirmed) = Self::confirmed_by_answer::<Host>(proof, (original_source, actor), source, rows) {
+            return confirmed;
         }
         let [row] = rows else { return false };
         let Ok(Some(found)) = source.found_request(row.record) else { return false };

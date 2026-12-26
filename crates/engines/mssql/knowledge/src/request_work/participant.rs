@@ -80,6 +80,23 @@ impl<N: NativeSessionDetails, L: ActivityLock> RequestObservation for RequestPoi
 }
 
 /// Native work must qualify the original request before issuing a bounded follow-up.
+/// Whether a question that was asked later is about the request in the row that opened the incident: the same request at
+/// the same statement, seen by the same source on a server that hasn't restarted or changed its role.
+pub(crate) fn is_about_original<N: RequestSession, L: ActivityLock>(
+    asked: &ActivityRequestFocus<RequestPoint<N, L>>,
+    source: &str,
+    context: &NativeReadContext,
+    actor: &RequestPoint<N, L>,
+) -> bool {
+    asked.source == source
+        && asked.partition == context.partition
+        && asked.database_writable == context.database_writable
+        && asked.original.key == actor.key
+        && asked.original.work().goes_on_as(actor.work())
+        && context.has_qualified_local_owner()
+        && asked.target.same_resource(&context.target)
+}
+
 pub trait MssqlRequestFocus {
     fn is_page_wait_tasks_focus(&self, context: &NativeReadContext) -> bool;
     fn is_compilation_admission_focus(&self) -> bool;

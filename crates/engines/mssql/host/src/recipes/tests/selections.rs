@@ -19,7 +19,10 @@ use culprit_core::Observation;
 use culprit_core::facts::mssql as binding;
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeActivityIdentity, plan::digest, time::SourceContinuity};
 use culprit_mssql::focused_recipe::MssqlFocusedRecipeKind as Focused;
-use culprit_mssql::source_read::MssqlQuestion;
+use culprit_mssql::source_read::{
+    MssqlQuestion,
+    named_statement::fixture::{asked_after_answer, held_by},
+};
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, SourcePartition,
 };
@@ -208,8 +211,8 @@ pub(super) fn source_read(question: SourceReadQuestion, subject: &CollectionSubj
             else {
                 panic!("the plan of a request")
             };
-            let statements = vec![plan.as_ref().into()];
-            let prerequisite = SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedStatements { statements });
+            let statements = vec![held_by("56", plan.as_ref().into())];
+            let prerequisite = SourceReadPrerequisite::Mssql(asked_after_answer(statements));
             let focus = SourceReadFocus { question, prerequisite, ..original };
             let execution = execution(&focus, &context);
             (focus, execution)

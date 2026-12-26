@@ -48,6 +48,20 @@ fn only_a_step_with_a_share_of_the_memory_asked_for_it() {
     );
 }
 
+/// As SQL Server 2022 writes the plan of an insert that got 112 MB: the amount in the plan is 0.
+#[test]
+fn an_insert_into_a_table_stored_by_columns_needs_memory_that_the_plan_leaves_out() {
+    let write = |logical, storage| {
+        let object = format!(r#"<Object Database="[app]" Schema="[dbo]" Table="[facts]" Storage="{storage}"/>"#);
+        let body = object + &scan(1, "staged", "120000");
+        memory_need(&plan(&relop(0, ("Clustered Index Insert", logical), "120000", false, &body))).unwrap()
+    };
+    let need = write("Insert", "ColumnStore");
+    assert_eq!((need.compresses_into.as_deref(), need.steps.len()), (Some("dbo.facts"), 0));
+    assert_eq!(write("Insert", "RowStore").compresses_into, None);
+    assert_eq!(write("Update", "ColumnStore").compresses_into, None, "the plan counts the memory of an update");
+}
+
 #[test]
 fn a_plan_that_needs_no_memory_has_no_step_and_what_is_no_plan_has_no_answer() {
     let need = memory_need(&plan(&scan(0, "items", "10"))).unwrap();

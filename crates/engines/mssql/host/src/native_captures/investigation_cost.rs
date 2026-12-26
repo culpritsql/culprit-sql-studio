@@ -17,7 +17,15 @@ use culprit_mssql::{
     focused_recipe::MssqlFocusedRecipeKind as Focused,
     plan_cache::runtime::CachedStatementLocator,
     request_work::{original::MssqlCurrentRequestPlan, participant::MssqlRequestFocus},
-    source_read::{MssqlQuestion, current_work::CurrentWorkSelection, statement_definitions::MAX_SELECTED_STATEMENTS},
+    source_read::{
+        MssqlQuestion,
+        current_work::CurrentWorkSelection,
+        named_statement::{
+            NamedStatement,
+            fixture::{asked_after_answer, held_by},
+        },
+        statement_definitions::MAX_SELECTED_STATEMENTS,
+    },
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_provider::{capture_recipes::DECLARED, native_test_support::read};
@@ -448,14 +456,16 @@ async fn statement_question(captures: &mut OwnedCaptures, activity: &Captured) -
     let runtime = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime));
     let cancellation = CancellationToken::new();
     let page = Box::pin(captures.capture(CollectionSelection::plain_snapshot(runtime), &cancellation)).await?;
-    let mut statements: Vec<CachedStatementLocator> = Vec::new();
+    let mut statements: Vec<NamedStatement> = Vec::new();
     for record in &page.records {
         let TelemetryRecord::Operational(row) = &record.record else { continue };
         let Some(EngineFact::Mssql(MssqlFact::MssqlCachedRuntime(found))) = row.body.engine_fact() else { continue };
-        // A statement that was compiled again has a second row under the same handles.
+        // A statement that was compiled again has a second row under the same handles. Whose it is changes nothing for
+        // the server.
         let locator = CachedStatementLocator::from(&found.context);
-        if statements.len() < MAX_SELECTED_STATEMENTS && !statements.iter().any(|other| other.is_same(&locator)) {
-            statements.push(locator);
+        if statements.len() < MAX_SELECTED_STATEMENTS && !statements.iter().any(|other| other.locator.is_same(&locator))
+        {
+            statements.push(held_by("1", locator));
         }
     }
     // A capture of the plan cache doesn't say whether the database is writable, and a question has to know that. The poll does.
@@ -465,7 +475,7 @@ async fn statement_question(captures: &mut OwnedCaptures, activity: &Captured) -
         basis: Box::new(activity.reference(0)?),
         target: context.target.clone(),
         question,
-        prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedStatements { statements }),
+        prerequisite: SourceReadPrerequisite::Mssql(asked_after_answer(statements)),
     };
     let execution = SourceReadExecutionScope::from_context(question, &context)?;
     Ok(CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) })
