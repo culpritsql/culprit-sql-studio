@@ -488,7 +488,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
         planning: PlanningStep::Planning,
         planning_label: key!("core.engines.planning.planning"),
         planning_setting: None,
-        compilation_history: false,
+        statement_history: None,
         reads: PLAN_POLICY.read_unit,
         reads_label: PLAN_POLICY.read_per_run_key,
         write_rows: None,

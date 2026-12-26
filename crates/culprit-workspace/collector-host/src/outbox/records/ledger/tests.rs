@@ -5,7 +5,7 @@ use crate::outbox::{
 };
 use culprit_model::{
     Digest, UtcInstant, WaitClass,
-    ledger::{BusiestHours, Covered, HoursOfDay, LedgerKey, LedgerMeasure, LedgerValue},
+    ledger::{BusiestHours, Combined, Covered, HoursOfDay, LedgerKey, LedgerMeasure, LedgerValue},
     workload::{
         family::{StatementId, WorkExtent},
         share::WorkMeasure,
@@ -26,7 +26,10 @@ fn elapsed(subject: CauseSubject) -> LedgerKey {
 }
 
 fn page(scope: &str, hour: i64, entries: Vec<(LedgerKey, f64)>) -> HourPage {
-    let sum = |amount| LedgerValue::Sum { amount, extent: WorkExtent::Exact };
+    let value = |measure: LedgerMeasure, amount| match measure.combined() {
+        Combined::Highest => LedgerValue::Highest { value: amount },
+        _ => LedgerValue::Sum { amount, extent: WorkExtent::Exact },
+    };
     HourPage {
         scope: scope.into(),
         source: "history".into(),
@@ -38,7 +41,7 @@ fn page(scope: &str, hour: i64, entries: Vec<(LedgerKey, f64)>) -> HourPage {
         covered: Covered::whole(),
         skipped: false,
         measured: entries.iter().map(|(key, _)| key.measure).collect(),
-        entries: entries.into_iter().map(|(key, amount)| (key, sum(amount))).collect(),
+        entries: entries.into_iter().map(|(key, amount)| (key.clone(), value(key.measure, amount))).collect(),
         left_out: BTreeMap::new(),
         matching_calls: BTreeMap::new(),
         followed: BTreeMap::new(),
@@ -58,7 +61,12 @@ fn day_of(page: &HourPage) -> DayPage {
         text_rules: page.text_rules,
         measured: page.measured.iter().map(|&measure| (measure, read)).collect(),
         entries: page.entries.clone(),
-        busiest: page.entries.iter().map(|(key, value)| (key.clone(), busiest(value.size()))).collect(),
+        busiest: page
+            .entries
+            .iter()
+            .filter(|(key, _)| key.has_busiest_hours())
+            .map(|(key, value)| (key.clone(), busiest(value.size())))
+            .collect(),
         left_out: BTreeMap::new(),
         followed: page.followed.clone(),
     }
@@ -223,22 +231,27 @@ fn the_counted_size_is_that_of_everything_that_is_saved() {
     assert_eq!(change(&|tx| forget_before(tx, "database-1", UtcDay(9))), Less);
 }
 
-/// Eleven days of hours and 24 more days, each with 32 statements that did every kind of work, and another statement
-/// in the list every hour.
+/// Eleven days of hours and 24 more days, each with 32 statements that did every kind of work and also failed, and
+/// another statement in the list every hour.
 #[test]
 fn a_full_ledger_of_one_database_fits_its_room() {
     let root = tempfile::tempdir().unwrap();
     let mut journal = journal(root.path(), 1 << 30);
     let waits = [WaitClass::Io, WaitClass::Log, WaitClass::Lock, WaitClass::Latch, WaitClass::Cpu, WaitClass::Memory];
-    let measures: Vec<_> =
-        WorkMeasure::WITHOUT_WAITS.into_iter().chain(waits.map(|class| WorkMeasure::Wait { class })).collect();
+    let work = WorkMeasure::WITHOUT_WAITS.into_iter().chain(waits.map(|class| WorkMeasure::Wait { class }));
+    let ends = [LedgerMeasure::Failures, LedgerMeasure::LongestRun];
+    let measures: Vec<_> = work.map(LedgerMeasure::Work).chain(ends).collect();
     let full = |hour: i64| {
         let first = usize::try_from(hour).unwrap();
         let of = |at: usize| {
             measures.iter().enumerate().map(move |(nth, &measure)| {
                 let amount = (at * 7_919 + first * 104_729 + nth * 611_953) as f64;
-                let amount = if measure.unit() == culprit_model::Unit::Ms { amount + 0.123 } else { amount * 10.0 };
-                (LedgerKey { measure: LedgerMeasure::Work(measure), ..elapsed(statement(at)) }, amount)
+                let is_time = match measure {
+                    LedgerMeasure::Work(work) => work.unit() == culprit_model::Unit::Ms,
+                    other => other == LedgerMeasure::LongestRun,
+                };
+                let amount = if is_time { amount + 0.123 } else { amount * 10.0 };
+                (LedgerKey { measure, ..elapsed(statement(at)) }, amount)
             })
         };
         page("database-1", hour, (0..31).chain([1_000 + first]).flat_map(of).collect())

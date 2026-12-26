@@ -55,6 +55,10 @@ pub struct RecordedWork {
     pub elapsed_ms: Option<f64>,
     /// The longest single run, to tell a statement that is always slow from one that sometimes is.
     pub longest_ms: Option<f64>,
+    /// The same of those that ended normally. The time limit of a client doesn't say how long a statement needs.
+    pub longest_normal_ms: Option<f64>,
+    /// How many of the calls were cancelled or ended with an error.
+    pub failed_calls: Option<f64>,
     pub cpu_ms: Option<f64>,
     pub totals: RecordedTotals,
 }
@@ -77,6 +81,8 @@ impl RecordedWork {
             calls: 0.0,
             elapsed_ms: Some(0.0),
             longest_ms: Some(0.0),
+            longest_normal_ms: Some(0.0),
+            failed_calls: Some(0.0),
             cpu_ms: Some(0.0),
             totals: RecordedTotals::nothing(),
         }
@@ -88,7 +94,9 @@ impl RecordedWork {
         self.extent = self.extent.max(other.extent);
         self.calls += other.calls;
         self.elapsed_ms = sum(self.elapsed_ms, other.elapsed_ms);
-        self.longest_ms = self.longest_ms.zip(other.longest_ms).map(|(first, second)| first.max(second));
+        self.longest_ms = longer(self.longest_ms, other.longest_ms);
+        self.longest_normal_ms = longer(self.longest_normal_ms, other.longest_normal_ms);
+        self.failed_calls = sum(self.failed_calls, other.failed_calls);
         self.cpu_ms = sum(self.cpu_ms, other.cpu_ms);
         self.totals.add(&other.totals);
     }
@@ -96,11 +104,17 @@ impl RecordedWork {
     pub fn is_valid(&self) -> bool {
         self.calls.fract() == 0.0
             && (0.0..=MAX_EXACT_COUNT as f64).contains(&self.calls)
-            && [self.elapsed_ms, self.longest_ms, self.cpu_ms]
+            && self.failed_calls.is_none_or(|failed| failed.fract() == 0.0 && (0.0..=self.calls).contains(&failed))
+            && [self.elapsed_ms, self.longest_ms, self.longest_normal_ms, self.cpu_ms]
                 .into_iter()
                 .flatten()
                 .all(|ms| ms.is_finite() && ms >= 0.0)
     }
+}
+
+/// `None` if one of them isn't known, because it can be the longer one.
+pub(crate) fn longer(one: Option<f64>, other: Option<f64>) -> Option<f64> {
+    one.zip(other).map(|(one, other)| one.max(other))
 }
 
 /// Why these queries are one statement.

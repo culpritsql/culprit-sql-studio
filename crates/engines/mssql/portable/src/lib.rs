@@ -14,6 +14,7 @@ pub mod plan;
 mod profile;
 pub mod query_store_advice;
 pub mod redirect;
+pub mod run_end;
 mod server_address;
 #[cfg(feature = "native-profile")]
 mod signal_rules;

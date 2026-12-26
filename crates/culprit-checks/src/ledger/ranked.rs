@@ -57,7 +57,8 @@ pub fn page_of(read: ReadInterval, ranked: &RankedStatements) -> Result<Option<H
     let [period] = ranked.whole.as_slice() else { return Ok(None) };
     let Some((hour, covered)) = part_of_hour(&period.interval) else { return Ok(None) };
     // What isn't known of the whole isn't known of each statement either.
-    let measured: BTreeSet<_> = WorkMeasure::all().filter(|&measure| period.work.amount(measure).is_some()).collect();
+    let known = |measure: &LedgerMeasure| value_of(&period.work, *measure).is_some();
+    let measured: BTreeSet<_> = recorded_measures().filter(known).collect();
     let mut page = HourPage {
         scope: read.scope,
         source: read.source,
@@ -68,7 +69,7 @@ pub fn page_of(read: ReadInterval, ranked: &RankedStatements) -> Result<Option<H
         input: read.input,
         covered,
         skipped: read.recording != IntervalRecording::Throughout,
-        measured: measured.iter().map(|&measure| LedgerMeasure::Work(measure)).collect(),
+        measured: measured.clone(),
         entries: BTreeMap::new(),
         left_out: BTreeMap::new(),
         matching_calls: BTreeMap::new(),
@@ -76,16 +77,14 @@ pub fn page_of(read: ReadInterval, ranked: &RankedStatements) -> Result<Option<H
     };
     if let Some(rest) = &ranked.omitted {
         for &measure in &measured {
-            let Some(value) = amount_of(&rest.work, measure).filter(|value| value.size() > 0.0) else { continue };
-            let unidentified = rest.unidentified.amount(measure).unwrap_or(value.size()).min(value.size());
-            let left = LeftOut { subjects: rest.statements, value, unidentified };
-            page.left_out.insert(LedgerMeasure::Work(measure), left);
+            let Some(value) = value_of(&rest.work, measure).filter(|value| value.size() > 0.0) else { continue };
+            let unidentified = value_of(&rest.unidentified, measure).unwrap_or(value).size().min(value.size());
+            page.left_out.insert(measure, LeftOut { subjects: rest.statements, value, unidentified });
         }
     }
     let mut add = |subject: CauseSubject, work: &RecordedWork| {
         for &measure in &measured {
-            let Some(value) = amount_of(work, measure) else { continue };
-            let measure = LedgerMeasure::Work(measure);
+            let Some(value) = value_of(work, measure) else { continue };
             // Without an entry it reads as zero, unless something was left out.
             if value.size() > 0.0 || page.left_out.contains_key(&measure) {
                 page.entries.insert(LedgerKey { subject: subject.clone(), by: None, measure }, value);
@@ -118,8 +117,24 @@ fn part_of_hour(interval: &TelemetryInterval) -> Option<(UtcHour, Covered)> {
     Some((hour, Covered::part(second(&from)?, second(&until)?).ok()?))
 }
 
-fn amount_of(work: &RecordedWork, measure: WorkMeasure) -> Option<LedgerValue> {
-    Some(LedgerValue::Sum { amount: work.amount(measure)?, extent: work.extent })
+/// What the history of a statement says about an hour.
+fn recorded_measures() -> impl Iterator<Item = LedgerMeasure> {
+    WorkMeasure::all().map(LedgerMeasure::Work).chain([LedgerMeasure::Failures, LedgerMeasure::LongestRun])
+}
+
+/// `None` if the source doesn't know it.
+fn value_of(work: &RecordedWork, measure: LedgerMeasure) -> Option<LedgerValue> {
+    let sum = |amount| LedgerValue::Sum { amount, extent: work.extent };
+    match measure {
+        LedgerMeasure::Work(measure) => work.amount(measure).map(sum),
+        LedgerMeasure::Failures => work.failed_calls.map(sum),
+        LedgerMeasure::LongestRun => work.longest_normal_ms.map(|value| LedgerValue::Highest { value }),
+        LedgerMeasure::WaitingAtOnce
+        | LedgerMeasure::Used
+        | LedgerMeasure::SecondsRead
+        | LedgerMeasure::SecondsNearLimit
+        | LedgerMeasure::SecondsAtLimit => None,
+    }
 }
 
 #[cfg(test)]

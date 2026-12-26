@@ -1,5 +1,6 @@
 use culprit_check_kit::incident_limit::Extent;
-use culprit_model::{EngineId, NativeIdentity, NativeQueryIdentity, time::canonical_time};
+use culprit_model::{EngineId, NativeIdentity, NativeQueryIdentity, statement_metrics::RunEnd, time::canonical_time};
+use culprit_mssql_portable::run_end::run_end;
 
 use std::collections::BTreeMap;
 
@@ -14,7 +15,7 @@ pub struct QueryHistoryFailure<'a> {
 
 impl QueryHistoryFailure<'_> {
     pub fn is_valid(&self) -> bool {
-        matches!(self.execution_type, 3 | 4)
+        run_end(self.execution_type) == Some(RunEnd::Failed)
             && query_store_query_identity_is_complete(&NativeQueryIdentity {
                 query_id: self.query.id.clone(),
                 qualifiers: self.query.qualifiers.clone(),

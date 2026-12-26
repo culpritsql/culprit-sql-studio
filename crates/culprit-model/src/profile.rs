@@ -12,7 +12,7 @@ use crate::{EngineId, Platform};
 use crate::{
     CleanupEvidence, Connect, ConstraintValidation, CounterResetBasis, EvidencePresentation, IndexWriteAccounting,
     LockHistory, OnlineIndexDdlKind, PartitionTail, PlanningStep, ProductDescriptor, QueryFamilyGrouping, ReadUnit,
-    Refusal, ReplicaLagKind, SequenceAllocationAdvice, SessionIdFormat, SettingChange, StatementMetrics,
+    Refusal, ReplicaLagKind, RunEnd, SequenceAllocationAdvice, SessionIdFormat, SettingChange, StatementMetrics,
     StatisticsFreshness, StorageFileGrouping, TextSpec, UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog,
     WriteRows,
 };
@@ -883,7 +883,9 @@ pub struct StatementMetricValues {
     pub planning: PlanningStep,
     pub planning_label: &'static str,
     pub planning_setting: Option<&'static str>,
-    pub compilation_history: bool,
+    /// Reads from the name and the value of a measurement's qualifier how its runs ended. Only an engine whose server keeps
+    /// a history of every statement, with its compilations and with failed runs apart from the others, has it.
+    pub statement_history: Option<fn(&str, &str) -> Option<RunEnd>>,
     pub reads: ReadUnit,
     pub reads_label: &'static str,
     pub write_rows: Option<WriteRows>,
@@ -905,7 +907,7 @@ impl StatementMetricValues {
             planning: self.planning,
             planning_label: Cow::Borrowed(self.planning_label),
             planning_setting: self.planning_setting.map(Cow::Borrowed),
-            compilation_history: self.compilation_history,
+            compilation_history: self.statement_history.is_some(),
             reads: self.reads,
             reads_label: Cow::Borrowed(self.reads_label),
             write_rows: self.write_rows,

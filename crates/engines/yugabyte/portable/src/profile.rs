@@ -433,7 +433,7 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
         planning: PlanningStep::Planning,
         planning_label: key!("core.engines.planning.planning"),
         planning_setting: Some("pg_stat_statements.track_planning"),
-        compilation_history: false,
+        statement_history: None,
         reads: READ_UNIT,
         reads_label: READ_PER_RUN_KEY,
         write_rows: Some(WriteRows::Changed),

@@ -186,3 +186,41 @@ fn a_page_says_which_query_ran_as_often_as_the_others() {
     assert!(page.is_valid());
     assert_eq!(page.matching_calls[&id].values().collect::<Vec<_>>(), [&10.0, &10.0]);
 }
+
+#[test]
+fn a_page_says_how_often_a_statement_failed_and_how_long_its_longest_normal_run_took() {
+    let with = |failed_calls, longest_normal_ms| move |work| RecordedWork { failed_calls, longest_normal_ms, ..work };
+    let ended = |of_whole: &dyn Fn(RecordedWork) -> RecordedWork| {
+        let mut ranked = ranked(FROM, UNTIL, None);
+        let whole = &mut ranked.whole[0].work;
+        *whole = of_whole(whole.clone());
+        let ends = [with(Some(3.0), Some(40.0)), with(Some(1.0), Some(90.0))];
+        for (member, ends) in ranked.statements[0].members.iter_mut().zip(ends) {
+            let work = &mut member.periods[0].work;
+            *work = ends(work.clone());
+        }
+        page(&ranked).unwrap()
+    };
+    let key = |measure| LedgerKey { subject: CauseSubject::Statement { id: id() }, by: None, measure };
+    let (failures, longest) = (key(LedgerMeasure::Failures), key(LedgerMeasure::LongestRun));
+    let known = ended(&with(Some(9.0), Some(800.0)));
+    assert!(known.is_valid());
+    assert_eq!(known.entries[&failures], sum(4.0), "of both queries");
+    assert_eq!(known.entries[&longest], LedgerValue::Highest { value: 90.0 }, "the longer one of both");
+    let unknown = ended(&with(None, None));
+    assert!(unknown.is_valid());
+    for key in [failures, longest] {
+        assert!(!unknown.measured.contains(&key.measure) && !unknown.entries.contains_key(&key), "{:?}", key.measure);
+    }
+}
+
+#[test]
+fn a_statement_that_was_left_out_can_have_had_the_longest_run() {
+    let rest = |ms| RecordedWork { longest_normal_ms: Some(ms), failed_calls: Some(2.0), ..work(9.0, 0.0) };
+    let rest = OmittedStatements { statements: 7, work: rest(700.0), unidentified: rest(60.0), same_hash: vec![] };
+    let page = page(&ranked(FROM, UNTIL, Some(rest))).unwrap();
+    assert!(page.is_valid());
+    let left = page.left_out[&LedgerMeasure::LongestRun];
+    assert_eq!((left.value, left.unidentified), (LedgerValue::Highest { value: 700.0 }, 60.0));
+    assert_eq!(page.left_out[&LedgerMeasure::Failures].value, sum(2.0));
+}

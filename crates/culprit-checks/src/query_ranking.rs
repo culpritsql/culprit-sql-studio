@@ -131,7 +131,8 @@ fn main_statements(intervals: &[RankedStatements]) -> BTreeSet<StatementId> {
     let orders: Vec<_> = measures(&candidates)
         .into_iter()
         .map(|measure| descending(&candidates, |work| work.amount(measure)))
-        .chain([descending(&candidates, slowest_run_above_average)])
+        // One that only fails can need so little that no kind of work brings it.
+        .chain([descending(&candidates, slowest_run_above_average), descending(&candidates, |work| work.failed_calls)])
         .collect();
     let mut listed = BTreeSet::new();
     for at in (0..PER_MEASURE).flat_map(|place| orders.iter().filter_map(move |order| order.get(place))) {

@@ -1969,7 +1969,7 @@ pub(crate) mod tests {
                 planning: PlanningStep::Planning,
                 planning_label: "",
                 planning_setting: None,
-                compilation_history: false,
+                statement_history: None,
                 reads: ReadUnit::Pages,
                 reads_label: "",
                 write_rows: None,

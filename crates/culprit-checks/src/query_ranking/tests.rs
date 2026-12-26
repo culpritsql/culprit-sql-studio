@@ -111,6 +111,14 @@ fn the_statement_with_most_lock_waits_is_ranked_even_if_it_needs_little_time() {
 }
 
 #[test]
+fn the_statement_that_fails_most_is_ranked_even_if_it_does_nothing_else() {
+    let failed = |times| RecordedWork { failed_calls: Some(times), ..work(9.0, 1.0) };
+    let mut queries = busy(20);
+    queries.extend([query("fails", failed(9.0)), query("never fails", failed(0.0))]);
+    assert_eq!(ids(&ranked(&queries)), ["busy 1", "busy 2", "busy 3", "busy 4", "busy 5", "fails"]);
+}
+
+#[test]
 fn every_kind_of_work_brings_its_largest_statements() {
     let base = || work(1.0, 1.0);
     let cpu = RecordedWork { cpu_ms: Some(5.0), ..base() };

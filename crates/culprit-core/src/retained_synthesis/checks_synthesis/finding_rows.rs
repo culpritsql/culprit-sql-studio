@@ -132,6 +132,8 @@ mod tests {
         let work = RecordedWork {
             calls: 9_007_199_254_740.0,
             longest_ms: Some(123_456_789.125),
+            longest_normal_ms: Some(123_456_789.125),
+            failed_calls: Some(9_007_199_254_740.0),
             totals: RecordedTotals {
                 waits: Some(RecordedWaits { known_ms: waits, unassigned_ms: 123_456_789.125 }),
                 ..RecordedTotals::nothing()

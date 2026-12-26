@@ -228,7 +228,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
         planning: PlanningStep::Planning,
         planning_label: KEY_TEXT,
         planning_setting: None,
-        compilation_history: false,
+        statement_history: None,
         reads: ReadUnit::Pages,
         reads_label: KEY_TEXT,
         write_rows: None,

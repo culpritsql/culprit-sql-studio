@@ -6,11 +6,20 @@ use super::{
 use crate::{
     NativeIdentity, WaitClass,
     runtime_measurement::{NativeDefinitionReference, NativeMeasurementKey},
+    statement_metrics::RunEnd,
     workload::{RecordedTotals, RecordedWaits, family::WorkExtent},
 };
 use std::convert::Infallible;
 
-const RULES: MeasurementRules = MeasurementRules { page_bytes: Some(8192) };
+/// The fragments of this source say how their runs ended.
+const RULES: MeasurementRules = MeasurementRules {
+    page_bytes: Some(8192),
+    run_end: Some(|name, value| match (name, value) {
+        ("ended", "normal") => Some(RunEnd::Normal),
+        ("ended", "failed") => Some(RunEnd::Failed),
+        _ => None,
+    }),
+};
 
 fn interval() -> TelemetryInterval {
     TelemetryInterval {
@@ -25,7 +34,7 @@ fn fragment(native: &str, executions: u64, mean_ms: f64) -> RuntimeMeasurement<I
     duration.maximum = Some(MeasurementValue::Real(mean_ms + 2.0));
     let row = RuntimeMeasurement {
         key: NativeMeasurementKey {
-            native: NativeIdentity::new(native),
+            native: NativeIdentity::new(native).qualified("ended", native.split(' ').next().unwrap()),
             references: StatementReferences {
                 query: Some(NativeDefinitionReference {
                     native: NativeIdentity::new("query"),
@@ -326,4 +335,42 @@ fn the_longest_run_of_two_periods_is_the_longer_one() {
     let unmeasured = CapturedTotals::from_measurements(&interval(), [&unknown], RULES, |_| Ok(None));
     both.merge_disjoint(unmeasured.unwrap().unwrap()).unwrap();
     assert_eq!(both.work().unwrap().longest_ms, None);
+}
+
+#[test]
+fn a_run_that_was_cancelled_isnt_how_long_the_statement_needs() {
+    let work = |rows: &[RuntimeMeasurement<Infallible>]| {
+        CapturedTotals::from_measurements(&interval(), rows, RULES, |_| Ok(None)).unwrap().unwrap().work().unwrap()
+    };
+    let ends = |rows: &[_]| {
+        let work = work(rows);
+        assert!(work.is_valid());
+        (work.longest_ms, work.longest_normal_ms, work.failed_calls)
+    };
+    let normal = fragment("normal", 90, 40.0);
+    let (cancelled, broken) = (fragment("failed at the time limit", 3, 30_000.0), fragment("failed", 2, 5.0));
+    let all = [normal.clone(), cancelled.clone(), broken];
+    assert_eq!(ends(&all), (Some(30_002.0), Some(42.0), Some(5.0)));
+    assert_eq!(ends(&[normal.clone()]), (Some(42.0), Some(42.0), Some(0.0)));
+    assert_eq!(ends(&[cancelled]), (Some(30_002.0), Some(0.0), Some(3.0)), "no run ended normally");
+    let unknown = [normal, fragment("somehow", 1, 7.0)];
+    assert_eq!(ends(&unknown), (Some(42.0), None, None), "nobody knows how one of them ended");
+    let idle = [all[0].clone(), fragment("somehow", 0, 7.0)];
+    assert_eq!(ends(&idle), (Some(42.0), Some(42.0), Some(0.0)), "nothing ran in that one");
+}
+
+#[test]
+fn two_periods_know_how_their_runs_ended_only_if_each_of_them_does() {
+    let period = |native: &str, runs, mean_ms| {
+        let rows = [fragment(native, runs, mean_ms)];
+        CapturedTotals::from_measurements(&interval(), &rows, RULES, |_| Ok(None)).unwrap().unwrap()
+    };
+    let mut both = period("normal", 9, 4.0);
+    both.merge_disjoint(period("normal", 9, 8.0)).unwrap();
+    both.merge_disjoint(period("failed", 2, 90.0)).unwrap();
+    let work = both.work().unwrap();
+    assert_eq!((work.longest_normal_ms, work.failed_calls), (Some(10.0), Some(2.0)));
+    both.merge_disjoint(period("somehow", 1, 1.0)).unwrap();
+    let work = both.work().unwrap();
+    assert_eq!((work.calls, work.longest_normal_ms, work.failed_calls), (21.0, None, None));
 }

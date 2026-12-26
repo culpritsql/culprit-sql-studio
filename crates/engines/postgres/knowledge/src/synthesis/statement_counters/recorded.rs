@@ -93,6 +93,9 @@ fn work(calls: f64, totals: &[StatementCounter], longest_ms: Option<f64>, extent
         calls,
         elapsed_ms: ms(RuntimeMetricKey::Duration),
         longest_ms,
+        // The view counts only runs that ended normally, and never the others.
+        longest_normal_ms: longest_ms,
+        failed_calls: None,
         cpu_ms: None,
         totals: RecordedTotals {
             rows: counter(RuntimeMetricKey::Rows).and_then(|counter| counter.total.exact_real()),

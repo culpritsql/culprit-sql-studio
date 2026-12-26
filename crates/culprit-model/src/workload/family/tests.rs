@@ -81,6 +81,11 @@ fn only_a_possible_amount_of_work_is_valid() {
     assert!(!with(|work| work.elapsed_ms = Some(-1.0)));
     assert!(!with(|work| work.longest_ms = Some(f64::NAN)));
     assert!(!with(|work| work.cpu_ms = Some(f64::INFINITY)));
+    assert!(!with(|work| work.longest_normal_ms = Some(-1.0)));
+    assert!(with(|work| (work.longest_normal_ms, work.failed_calls) = (None, None)));
+    assert!(with(|work| work.failed_calls = Some(work.calls)));
+    assert!(!with(|work| work.failed_calls = Some(work.calls + 1.0)));
+    assert!(!with(|work| work.failed_calls = Some(0.5)));
 }
 
 #[test]
@@ -94,17 +99,22 @@ fn work_adds_up_and_stays_unknown_or_a_lower_bound_when_one_part_is() {
         calls: 3.0,
         elapsed_ms: Some(ms),
         longest_ms: Some(ms),
+        longest_normal_ms: Some(ms - 1.0),
+        failed_calls: Some(1.0),
         cpu_ms: Some(1.0),
         totals: locks(ms),
     };
     let mut sum = RecordedWork::nothing();
     sum.add(&part(4.0));
     sum.add(&part(5.0));
-    assert_eq!(sum, RecordedWork { calls: 6.0, longest_ms: Some(5.0), cpu_ms: Some(2.0), ..part(9.0) });
+    let ends = RecordedWork { longest_normal_ms: Some(4.0), failed_calls: Some(2.0), ..part(9.0) };
+    assert_eq!(sum, RecordedWork { calls: 6.0, longest_ms: Some(5.0), cpu_ms: Some(2.0), ..ends });
 
-    sum.add(&RecordedWork { extent: WorkExtent::AtLeast, longest_ms: None, cpu_ms: None, ..part(1.0) });
+    let nothing_known =
+        |ms| RecordedWork { longest_ms: None, longest_normal_ms: None, failed_calls: None, cpu_ms: None, ..part(ms) };
+    sum.add(&RecordedWork { extent: WorkExtent::AtLeast, ..nothing_known(1.0) });
     sum.add(&part(1.0));
-    let unknown = RecordedWork { longest_ms: None, cpu_ms: None, ..part(11.0) };
+    let unknown = nothing_known(11.0);
     let expected = RecordedWork { extent: WorkExtent::AtLeast, calls: 12.0, ..unknown };
     assert_eq!(sum, expected);
 }

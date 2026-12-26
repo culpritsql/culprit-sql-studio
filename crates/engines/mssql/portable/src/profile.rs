@@ -509,7 +509,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
         planning: PlanningStep::Compiling,
         planning_label: key!("core.engines.planning.compiling"),
         planning_setting: None,
-        compilation_history: true,
+        statement_history: Some(crate::run_end::of_measurement),
         reads: PLAN_POLICY.read_unit,
         reads_label: PLAN_POLICY.read_per_run_key,
         write_rows: Some(WriteRows::Rows),

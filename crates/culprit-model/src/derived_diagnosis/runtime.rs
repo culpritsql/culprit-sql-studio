@@ -4,7 +4,7 @@ use super::{
     CollectedAnalysisLimit, CollectedAnalysisLimitation, CollectedQueryRuntimeTotals, CollectedRuntimeTimeTotal,
 };
 use crate::{
-    Result, TelemetryInterval,
+    NativeIdentity, Result, TelemetryInterval,
     error_detail::DeliveryProblem,
     locate_error,
     native_counters::MAX_EXACT_COUNT,
@@ -13,9 +13,10 @@ use crate::{
         MeasurementValue, RuntimeMeasurement, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit,
         RuntimePageStatistics, StatementReferences,
     },
+    statement_metrics::RunEnd,
     workload::{
         RecordedTotals, RecordedWaits, StatementOrigin, StatementTemporaryWork,
-        family::{RecordedWork, WorkExtent},
+        family::{RecordedWork, WorkExtent, longer},
     },
 };
 use std::collections::BTreeSet;
@@ -27,6 +28,8 @@ pub struct CapturedTotals {
     time_ms: Option<f64>,
     cpu_ms: Option<f64>,
     longest_ms: Option<f64>,
+    longest_normal_ms: Option<f64>,
+    failed: Option<u64>,
     /// Waits are recorded on their own, so [`Self::with_waits`] supplies them.
     recorded: RecordedTotals,
     queries: BTreeSet<String>,
@@ -59,6 +62,8 @@ impl CapturedTotals {
             time_ms: Some(0.0),
             cpu_ms: Some(0.0),
             longest_ms: Some(0.0),
+            longest_normal_ms: Some(0.0),
+            failed: Some(0),
             recorded,
             queries: BTreeSet::new(),
         };
@@ -79,7 +84,13 @@ impl CapturedTotals {
             }
             totals.time_ms = optional_total(totals.time_ms, row.metric(&RuntimeMetricKey::Duration), n, milliseconds);
             totals.cpu_ms = optional_total(totals.cpu_ms, row.metric(&RuntimeMetricKey::CpuTime), n, milliseconds);
-            totals.longest_ms = longest(totals.longest_ms, row.metric(&RuntimeMetricKey::Duration));
+            let longest_run = longest(row.metric(&RuntimeMetricKey::Duration));
+            totals.longest_ms = longer(totals.longest_ms, longest_run);
+            match rules.run_end(&row.key.native) {
+                Some(RunEnd::Normal) => totals.longest_normal_ms = longer(totals.longest_normal_ms, longest_run),
+                Some(RunEnd::Failed) => totals.failed = totals.failed.and_then(|failed| failed.checked_add(n)),
+                None => (totals.longest_normal_ms, totals.failed) = (None, None),
+            }
             let recorded = &mut totals.recorded;
             let pages = |value, unit| rules.count(value, unit);
             let (logical, physical) =
@@ -131,6 +142,8 @@ impl CapturedTotals {
             calls: self.executions as f64,
             elapsed_ms: self.time_ms,
             longest_ms: self.longest_ms,
+            longest_normal_ms: self.longest_normal_ms,
+            failed_calls: self.failed.map(|failed| failed as f64),
             cpu_ms: self.cpu_ms,
             totals: self.recorded.clone(),
         })
@@ -144,7 +157,9 @@ impl CapturedTotals {
             .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
         self.time_ms = finite_sum(self.time_ms, other.time_ms);
         self.cpu_ms = finite_sum(self.cpu_ms, other.cpu_ms);
-        self.longest_ms = self.longest_ms.zip(other.longest_ms).map(|(own, other)| own.max(other));
+        self.longest_ms = longer(self.longest_ms, other.longest_ms);
+        self.longest_normal_ms = longer(self.longest_normal_ms, other.longest_normal_ms);
+        self.failed = self.failed.zip(other.failed).and_then(|(own, other)| own.checked_add(other));
         self.recorded.add(&other.recorded);
         self.queries.extend(other.queries);
         Ok(())
@@ -197,11 +212,20 @@ impl PeriodAccumulator {
     }
 }
 
+/// What the engine says about its measurements.
+///
 /// Native read counts keep the engine's unit. A byte total is not a read count,
 /// and explicit pages must agree with the database owner's page size. By default only plain counts are read.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub struct MeasurementRules {
     page_bytes: Option<u32>,
+    run_end: Option<fn(&str, &str) -> Option<RunEnd>>,
+}
+
+impl Default for MeasurementRules {
+    fn default() -> Self {
+        Self { page_bytes: None, run_end: None }
+    }
 }
 
 impl MeasurementRules {
@@ -211,7 +235,12 @@ impl MeasurementRules {
             crate::statement_metrics::ReadUnit::Pages => profile.page_size_kb().and_then(|kb| kb.checked_mul(1024)),
             _ => None,
         };
-        Self { page_bytes }
+        Self { page_bytes, run_end: profile.reporting.statement_metrics.statement_history }
+    }
+
+    fn run_end(self, measurement: &NativeIdentity) -> Option<RunEnd> {
+        let run_end = self.run_end?;
+        measurement.qualifiers.iter().find_map(|(name, value)| run_end(name, value))
     }
 
     fn count(self, value: f64, unit: RuntimeMetricUnit) -> Option<f64> {
@@ -384,10 +413,9 @@ fn optional_total(
     value.is_finite().then_some(value)
 }
 
-fn longest(so_far: Option<f64>, duration: Option<&RuntimeMetric>) -> Option<f64> {
+fn longest(duration: Option<&RuntimeMetric>) -> Option<f64> {
     let duration = duration?;
-    let run = duration.unit.milliseconds(duration.maximum.as_ref()?.exact_real()?)?;
-    Some(so_far?.max(run))
+    duration.unit.milliseconds(duration.maximum.as_ref()?.exact_real()?)
 }
 
 fn valid_bounds<P>(row: &RuntimeMeasurement<P>, interval: &TelemetryInterval) -> Result<bool> {
