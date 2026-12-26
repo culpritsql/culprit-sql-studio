@@ -134,6 +134,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
             budget: CollectionBudget::default(),
             admission: RecipeAdmission::Unqualified,
             keeps_seconds,
+            late_by_seconds: 0,
         });
         Ok(samples.into_iter().collect())
     }
