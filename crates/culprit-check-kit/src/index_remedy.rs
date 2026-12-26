@@ -90,9 +90,6 @@ impl<'a> ExistingIndexChange<'a> {
         if self.index.is_clustered {
             return Some(t!("common.widen_index.clustered", index = &self.index.name));
         }
-        if self.index.is_primary_key {
-            return Some(t!("common.widen_index.primary_key", index = &self.index.name));
-        }
         None
     }
 
@@ -364,6 +361,25 @@ mod tests {
         assert!(!shape.matches_prefix(&["status", "tenant", "due"]));
         assert!(!shape.matches_prefix(&["tenant", "tenant", "due", "id"]));
         assert!(!shape.matches_prefix(&["tenant", "due", "status", "id"]));
+    }
+
+    #[test]
+    fn only_the_engine_says_why_the_index_of_a_primary_key_stays_as_it_is() {
+        let scan = crate::test_support::ScanFixture::healthy().admit();
+        let server = ResolvedServer::open(&scan.base().fields().server, scan.engine()).unwrap();
+        let answer = |change: fn(&mut IndexStat), requested: &str| {
+            let mut index = test_index("pk_invoice", &["id"], None);
+            index.is_primary_key = true;
+            change(&mut index);
+            let requested = [requested.to_owned()];
+            let change = ExistingIndexChange::new(server, &index, &requested);
+            change.separate_index(|| "the engine's own reason".into()).into_fix().summary
+        };
+        assert_eq!(answer(|_| (), "amount"), "the engine's own reason");
+        // On every engine, there is nothing to add to an index that holds the column already.
+        assert_eq!(answer(|_| (), "id"), t!("common.widen_index.held", index = "pk_invoice", columns = "id"));
+        let clustered = answer(|index| index.is_clustered = true, "amount");
+        assert_eq!(clustered, t!("common.widen_index.clustered", index = "pk_invoice"));
     }
 
     #[test]
