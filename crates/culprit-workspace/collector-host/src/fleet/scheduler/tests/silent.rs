@@ -44,22 +44,31 @@ fn longest_gap(starts: &[Duration]) -> Duration {
     starts.windows(2).map(|pair| pair[1] - pair[0]).max().unwrap()
 }
 
+/// Once it gives no answer at all, and once its server says that it isn't available now.
 #[test]
 fn a_database_that_never_answers_rests_alone_and_the_polls_of_its_pool_keep_their_pace() {
+    let refused = || {
+        let ended = Some(SourceWorkState::Quiescent);
+        Outcome::after_stop(CollectionStop::DatabaseUnavailable, Some(ErrorCode::ConnectionFailed), ended)
+    };
     let hours = seconds(3 * 3_600);
-    let mut scheduler = Scheduler::new(&pool_of(5), "one").unwrap();
-    let (all, polls) = run(&mut scheduler, hours + seconds(1_200), |job, now| {
-        (job.target == "0" && now < hours).then(|| (ATTEMPT, timed_out()))
-    });
-    for (poll, starts) in polls.iter().filter(|(poll, _)| !poll.starts_with('0')) {
-        assert!(longest_gap(starts) <= seconds(90), "{poll}: {:?}", longest_gap(starts));
+    for (case, takes, outcome) in
+        [("no answer", ATTEMPT, timed_out as fn() -> Outcome), ("not available", seconds(1), refused)]
+    {
+        let mut scheduler = Scheduler::new(&pool_of(5), "one").unwrap();
+        let (all, polls) = run(&mut scheduler, hours + seconds(1_200), |job, now| {
+            (job.target == "0" && now < hours).then(|| (takes, outcome()))
+        });
+        for (poll, starts) in polls.iter().filter(|(poll, _)| !poll.starts_with('0')) {
+            assert!(longest_gap(starts) <= seconds(90), "{case}, {poll}: {:?}", longest_gap(starts));
+        }
+        // Six tries until the rest is as long as it gets, and then four an hour. Without it there would be hundreds.
+        let tries = all["0"].iter().filter(|start| **start < hours).count();
+        assert!((12..=20).contains(&tries), "{case}: {tries}");
+        // The first answer ends its rest, so all its other reads follow at their usual pace.
+        let after = all["0"].iter().filter(|start| **start >= hours).collect::<Vec<_>>();
+        assert!(*after[0] <= hours + seconds(900 + 75) && after.len() >= 5, "{case}: {after:?}");
     }
-    // Six tries until the rest is as long as it gets, and then four an hour. Without the rest there would be hundreds.
-    let tries = all["0"].iter().filter(|start| **start < hours).count();
-    assert!((12..=20).contains(&tries), "{tries}");
-    // The first answer ends its rest, so all its other reads follow at their usual pace.
-    let after = all["0"].iter().filter(|start| **start >= hours).collect::<Vec<_>>();
-    assert!(*after[0] <= hours + seconds(900 + 75) && after.len() >= 5, "{after:?}");
 }
 
 /// While its polls are answered, a database has only slow reads. They rest one by one.

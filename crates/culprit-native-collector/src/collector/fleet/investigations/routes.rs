@@ -133,12 +133,12 @@ impl RouteBinding {
     }
 
     /// Whether a poll failed without a sign that another server may answer now. Such a sign is a server that can't be
-    /// reached, that refuses the login, that runs another release or that differs from the one that this route found.
-    /// A follow-up still compares the server itself before it asks.
+    /// reached, whose database isn't available, that refuses the login, that runs another release or that differs from
+    /// the one that this route found. A follow-up still compares the server itself before it asks.
     pub fn outlasts(&self, poll: &WorkResult) -> bool {
         let CollectionStatus::Incomplete(stopped) = poll.event.status else { return false };
         let failed_by_itself = match stopped {
-            CollectionStop::SourceChanged => false,
+            CollectionStop::SourceChanged | CollectionStop::DatabaseUnavailable => false,
             CollectionStop::SourceUnavailable => matches!(
                 poll.event.error_code,
                 Some(ErrorCode::PermissionDenied | ErrorCode::QueryFailed | ErrorCode::Timeout)

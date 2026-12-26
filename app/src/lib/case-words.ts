@@ -427,6 +427,8 @@ function stopWords(stop: Extract<DerivedUnproven, { kind: "read-stopped" }>["sto
       return t("collection.source_not_ready");
     case "clock-moved-back":
       return t("collection.clock_moved_back");
+    case "database-unavailable":
+      return t("collection.database_unavailable");
     case "admission-expired":
       return t("collection.admission_expired");
     default:

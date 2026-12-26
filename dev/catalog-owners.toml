@@ -3473,4 +3473,5 @@ keys = [
   "view.dashboard.now.at_least",
   "view.dashboard.storage.none",
   "view.dashboard.unavailable",
+  "collection.database_unavailable",
 ]

@@ -139,6 +139,8 @@ pub enum CollectionStop {
     PressureUnavailable,
     SourceChanged,
     SourceUnavailable,
+    /// The server answered that this one database can't be used now, for example during a failover.
+    DatabaseUnavailable,
     /// The requested retained window has not closed at the native source yet; retry its exact bounds.
     SourceNotReady,
     /// This machine's clock was set back. Nothing was asked, and the same window is read once the clock has passed it.
@@ -166,6 +168,7 @@ impl CollectionStop {
             Self::CancellationUnconfirmed => crate::message!("collection.cancellation_unconfirmed"),
             Self::SourceNotReady => crate::message!("collection.source_not_ready"),
             Self::ClockMovedBack => crate::message!("collection.clock_moved_back"),
+            Self::DatabaseUnavailable => crate::message!("collection.database_unavailable"),
             Self::AdmissionExpired => crate::message!("collection.admission_expired"),
             _ => crate::message!("collection.source_stopped"),
         }

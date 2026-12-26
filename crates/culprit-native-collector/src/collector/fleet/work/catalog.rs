@@ -37,6 +37,7 @@ impl CatalogPosition {
                 | CollectionStop::SourceNotReady
                 | CollectionStop::ClockMovedBack
                 | CollectionStop::SourceUnavailable
+                | CollectionStop::DatabaseUnavailable
         ) {
             self.failures += 1;
         }

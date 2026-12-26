@@ -1838,6 +1838,7 @@ mod tests {
             CollectionStop::CancellationUnconfirmed,
             CollectionStop::SourceNotReady,
             CollectionStop::ClockMovedBack,
+            CollectionStop::DatabaseUnavailable,
             CollectionStop::AdmissionExpired,
             CollectionStop::RowLimit,
         ] {

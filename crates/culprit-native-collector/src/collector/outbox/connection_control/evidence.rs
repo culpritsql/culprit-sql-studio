@@ -79,8 +79,12 @@ fn inspect<'a>(directory: &Path, manifest: &'a CollectionManifest, source_work: 
 }
 
 fn probe(manifest: &CollectionManifest, work: SourceWorkState) -> Option<Contents<'_>> {
+    let refused = matches!(
+        manifest.status,
+        CollectionStatus::Incomplete(CollectionStop::SourceUnavailable | CollectionStop::DatabaseUnavailable)
+    );
     if work != SourceWorkState::Quiescent
-        || manifest.status != CollectionStatus::Incomplete(CollectionStop::SourceUnavailable)
+        || !refused
         || manifest.source_queries == 0
         || manifest.files.is_empty()
         || manifest.files.iter().any(|file| file.status != manifest.status)

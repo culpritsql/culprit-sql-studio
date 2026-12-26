@@ -799,8 +799,10 @@ fn is_authentication_denial(code: u32) -> bool {
     matches!(code, 18456 | 18452 | 18470 | 18486 | 18487 | 18488)
 }
 
-/// The database or its elastic pool has no room for more work, and says so. 40613 isn't one of them: it is about
-/// one database, for example during a failover, and says nothing about the others in the pool.
+/// Only this one database can't be used now, for example during a failover. The others of its pool can.
+const DATABASE_UNAVAILABLE: u32 = 40613;
+
+/// The database or its elastic pool has no room for more work, and says so.
 fn is_at_capacity(code: u32) -> bool {
     matches!(code, 10928 | 10929 | 40501 | 49918 | 49919 | 49920)
 }
@@ -837,7 +839,7 @@ pub(crate) fn server_error(code: u32, text: String) -> Error {
             (ErrorCode::ConnectionFailed, Class::Permission, Some(t!("provider.mssql.error.firewall.hint")))
         }
         40197 => (ErrorCode::ConnectionFailed, Class::Other, Some(t!("provider.mssql.error.unavailable.hint"))),
-        code if code == 40613 || is_at_capacity(code) => {
+        code if code == DATABASE_UNAVAILABLE || is_at_capacity(code) => {
             (ErrorCode::ConnectionFailed, Class::Unavailable, Some(t!("provider.mssql.error.unavailable.hint")))
         }
         1222 => (ErrorCode::Timeout, Class::Timeout, Some(t!("provider.mssql.error.lock_timeout.hint"))),
@@ -851,9 +853,12 @@ pub(crate) fn server_error(code: u32, text: String) -> Error {
     };
     let native_code = Some(culprit_model::error::DatabaseCode::Number(code));
     let mut error = Error::database(business_code, class, native_code).attach_native_detail(text);
-    if is_at_capacity(code) {
-        error = error
-            .with_detail(culprit_model::ErrorDetail::CollectionStopped(culprit_protocol::CollectionStop::Pressure));
+    let stopped = match code {
+        DATABASE_UNAVAILABLE => Some(culprit_protocol::CollectionStop::DatabaseUnavailable),
+        code => is_at_capacity(code).then_some(culprit_protocol::CollectionStop::Pressure),
+    };
+    if let Some(stopped) = stopped {
+        error = error.with_detail(culprit_model::ErrorDetail::CollectionStopped(stopped));
     }
     if code == DATABASE_ACCESS_DENIED {
         // The login may have every right that a read declares, and still no user in this database.

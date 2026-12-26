@@ -109,6 +109,7 @@ async fn a_login_the_server_refuses_for_any_reason_admits_the_next_read() {
         // Only a limit makes the whole pool wait, and then no other statement of the same read may follow.
         let stop = CollectionStop::from_error(&error);
         assert_eq!(stop == CollectionStop::Pressure, full.contains(&code), "{code}");
+        assert_eq!(stop == CollectionStop::DatabaseUnavailable, code == 40613, "{code}: the others of its pool go on");
         if full.contains(&code) {
             assert!(culprit_mssql_knowledge::session::stops_remaining_reads(&error), "{code}");
             assert_eq!(error.summary_message(), unavailable.summary_message());

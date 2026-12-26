@@ -18,6 +18,7 @@
   "collection.clock_moved_back": "The clock of the collector's machine was set back. This read goes on when the clock has passed the end of the last one again.",
   "collection.costliest_part": "Culprit read {read} of the {of} entries of {source}, beginning with those that cost the most.",
   "collection.costliest_part.at_least": "Culprit read {read} of at least {of} entries of {source}, beginning with those that cost the most.",
+  "collection.database_unavailable": "The server says that this database isn't available right now.",
   "collection.invalid_source": "The telemetry source returned missing, invalid or unsupported fields.",
   "collection.more_rows": "Only the first {rows} rows of {source} were read. There are more.",
   "collection.read_refused.read_only": "Culprit doesn't make this read by itself on a read-only server. It is approved for writable ones.",

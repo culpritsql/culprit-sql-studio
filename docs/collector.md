@@ -1653,11 +1653,19 @@ unsupported feature, a page that can't be used and a read that reaches its own l
 gap. Once the source confirms that such a read stopped, the collector backs off that read alone, longer
 after each failure. The polls of the other databases in the pool go on two seconds later, as after a good
 read, and every other read waits for the measured cooldown. The same two seconds apply when the server hasn't
-written its newest load samples yet, which is no failure. A timeout, a failed statement, a refused or lost
-connection or a table that changed during the read can also come from a server in trouble. After a poll that
-ended this way, or that the collector couldn't write to its own disk, the whole pool waits a minute. After any
-other read only the reads beside the polls wait that long: a poll is short, and the first poll that ends this
-way too lets the whole pool wait. Any read that may still run holds up the polls of the pool too.
+written its newest load samples yet, which is no failure. A failed statement or a table that changed during the
+read can also come from a server in trouble. After a poll that ended this way, or that the collector couldn't
+write to its own disk, the whole pool waits a minute. After any other read only the reads beside the polls wait
+that long: a poll is short, and the first poll that ends this way too lets the whole pool wait. Any read that
+may still run holds up the polls of the pool too.
+
+A timeout or a refused or lost connection means that the database gave no answer. After two such reads in a row,
+of which the first is a poll, the whole database rests for a minute, and after each further one twice as long, up
+to 15 minutes. Then one of its reads tries, and the first answer ends the rest. A refusal is an answer too. The
+other databases of its pool go on meanwhile. Only when a second one of them gives no answer either, or when the
+pool has only this one, the pool waits a minute, because then its server is probably the reason. A database that
+SQL Server reports as unavailable (error 40613, for example during a failover) rests in the same way, and its pool
+never waits for it. While a database's polls are answered, reads that run out of time back off one by one.
 When the collector can prove a timeout or cancellation happened before dispatch, or when only the archive failed
 and the database wasn't asked, it backs off the affected schedule and leaves existing pool timers unchanged. The same
 holds for a read that it knows it can't make there, for example because the saved connection's engine has no such read. A
@@ -3472,7 +3480,7 @@ collector unready. These are its reasons, and the last column says what does:
 | `load-unknown` | Nobody can tell how busy the server is, so the collector waits as well. | `every-read-failing`, if no database can be read |
 | `room` | The outbox is full. | Never |
 | `refused` | The login lacks a right, or the server has another release or setting than the read needs. The text names it. | `every-read-failing`, if no database can be read |
-| `denied`, `unreachable`, `late`, `failed` | The last read met this. | `every-read-failing`, if no database can be read |
+| `denied`, `unreachable`, `unavailable`, `late`, `failed` | The last read met this. With `unavailable` the server answers, but says that this database can't be used now. | `every-read-failing`, if no database can be read |
 | `held` | An earlier read may still run on the server. | `group-needs-operator` or `every-group-held` |
 | `changed` | The connection leads to another database than before. | `database-changed` |
 | `unusable` | The saved connection has to be corrected. | Never |

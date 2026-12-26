@@ -105,6 +105,7 @@ fn word(cause: Option<&UnreadCause>) -> &'static str {
             (CollectionStop::CancellationUnconfirmed, _) => "held",
             (CollectionStop::Pressure, _) => "busy",
             (CollectionStop::PressureUnavailable, _) => "load-unknown",
+            (CollectionStop::DatabaseUnavailable, _) => "unavailable",
             (CollectionStop::TimedOut, _) | (_, Some(DatabaseFailure::Timeout)) => "late",
             (_, Some(DatabaseFailure::Permission)) => "denied",
             (_, Some(DatabaseFailure::Unavailable)) => "unreachable",

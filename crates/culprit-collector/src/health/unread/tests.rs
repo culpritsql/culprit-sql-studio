@@ -77,6 +77,7 @@ fn each_reason_has_a_word_of_its_own_and_none_of_them_makes_the_collector_unread
         (CollectionStop::PressureUnavailable, None, "load-unknown"),
         (CollectionStop::TimedOut, None, "late"),
         (CollectionStop::SourceUnavailable, Some(DatabaseFailure::Unavailable), "unreachable"),
+        (CollectionStop::DatabaseUnavailable, Some(DatabaseFailure::Unavailable), "unavailable"),
         (CollectionStop::SourceUnavailable, Some(DatabaseFailure::Permission), "denied"),
         (CollectionStop::SourceUnavailable, Some(DatabaseFailure::Other), "failed"),
         (CollectionStop::SourceUnavailable, None, "failed"),
