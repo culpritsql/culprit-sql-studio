@@ -510,6 +510,30 @@ fn history_incident_keeps_exact_failed_population_and_never_treats_zero_as_posit
 }
 
 #[test]
+fn failed_runs_were_last_seen_in_their_hour_and_not_when_it_was_read() {
+    let mut values = originals();
+    let input = values.focus.basis.capture_ref();
+    let mut seen = |read_at: &str| {
+        let SourceObservation::QueryHistory(history) = &mut values.original_source.observation else { panic!() };
+        let owner = history.acquisition_owner.as_mut().unwrap();
+        (owner.observed_from, owner.observed_until) = (read_at.into(), read_at.into());
+        let row = DiagnosticOriginalRow { reference: &values.focus.basis, record: &values.original.record };
+        let analyzed_at = "2020-01-01T13:00:00Z";
+        let update =
+            observe_diagnostic_original(&values.original_source, &input, &[row], None, &[], analyzed_at).unwrap();
+        let [revision] = update.revisions.as_slice() else { panic!("one incident") };
+        (revision.episode.first_seen_at.clone(), revision.episode.last_seen_at.clone())
+    };
+    let at = |time: &str| culprit_model::UtcInstant::parse(time).unwrap();
+    let ended = (at("2020-01-01T12:00:00Z"), at("2020-01-01T12:00:00Z"));
+    for read_at in ["2020-01-01T12:00:00Z", "2020-01-01T12:02:00Z", "2020-01-01T12:18:00Z"] {
+        assert_eq!(seen(read_at), ended, "{read_at}");
+    }
+    let during = "2020-01-01T11:30:00Z";
+    assert_eq!(seen(during), (at(during), at(during)), "nobody knows the rest of the hour yet");
+}
+
+#[test]
 fn sealed_question_selects_changed_incarnation_candidates_but_cannot_change_the_original_query_context() {
     let values = originals();
     let mut changed = point();

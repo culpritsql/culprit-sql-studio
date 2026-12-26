@@ -12,6 +12,7 @@ use culprit_model::{
     i18n::{Message, MessageValue},
     ledger::UtcHour,
     message,
+    time::ObservationBounds,
     workload::heavy::HeavyStatement,
 };
 use culprit_mssql::dataset::DatasetRules;
@@ -413,11 +414,13 @@ pub fn diagnostic_original_observed_until(source: &CollectionDescription) -> Opt
 }
 
 fn point_observed_at(source: &CollectionDescription) -> Option<&str> {
-    source
-        .observation
-        .events()
-        .map(|events| events.observed_at.as_str())
-        .or_else(|| source.query_history()?.acquisition_owner.as_deref().map(|owner| owner.observed_until.as_str()))
+    if let Some(events) = source.observation.events() {
+        return Some(&events.observed_at);
+    }
+    let history = source.query_history()?;
+    let (ended_at, read_at) = (&history.interval.until, &history.acquisition_owner.as_deref()?.observed_until);
+    // What ran in an interval was last seen in it, however late somebody reads it.
+    Some(if ObservationBounds::new(ended_at, read_at).is_some() { ended_at } else { read_at })
 }
 
 impl DiagnosticSourceKind {
