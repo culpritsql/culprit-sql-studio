@@ -5,6 +5,7 @@ use super::{
     EvidenceGapReason, EvidenceRelationship, IncidentEvidenceAvailability, IncidentReadGap,
     MAX_DIAGNOSTIC_ANCESTRY_LINKS, Result, digest, invalid, range_id_for, references,
 };
+use culprit_model::OriginalDigest;
 
 #[derive(Default)]
 pub(super) struct Ancestry {
@@ -95,9 +96,10 @@ impl<D: ArchiveDomain> Assembly<'_, D> {
         if ancestry.is_cut {
             self.note_capture_limit();
         }
-        let mut groups: BTreeMap<String, Vec<EvidenceRelationship>> = BTreeMap::new();
+        // Each reference is checked on its own terms. One with another digest names the same capture and isn't proven by it.
+        let mut groups: BTreeMap<OriginalDigest, Vec<EvidenceRelationship>> = BTreeMap::new();
         for link in ancestry.links.into_values() {
-            groups.entry(link.capture.key()?).or_default().push(link);
+            groups.entry(link.capture.proof()?).or_default().push(link);
         }
         let mut relationships = Vec::new();
         for mut links in groups.into_values() {

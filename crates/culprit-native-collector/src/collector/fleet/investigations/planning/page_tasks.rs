@@ -13,7 +13,7 @@ impl EvidencePlanner<'_> {
         reference: &DiagnosticEvidenceRef,
     ) -> Planned<Box<DiagnosticFocus>> {
         let capture = reference.capture_ref();
-        let key = capture.key().map_err(Rejected::Rule)?;
+        let key = capture.proof().map_err(Rejected::Rule)?;
         if !self.population_frames.contains_key(&key) {
             if self.population_frames.len() == MAX_QUESTIONS_PER_PASS {
                 return Err(locate_error!(DeliveryProblem::Capacity.error()).into());

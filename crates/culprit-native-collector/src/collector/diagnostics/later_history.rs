@@ -100,7 +100,7 @@ fn with_read(
         **open = revision.episode.clone();
     }
     checkpoint.input = input.parent.clone();
-    let step_id = capture_digest(&("later-history-v1", DIAGNOSTIC_CONTROLLER_VERSION, &revision.id, &input.parent))?;
+    let step_id = capture_id(&("later-history-v1", DIAGNOSTIC_CONTROLLER_VERSION, &revision.id, &input.parent))?;
     Ok(Some(DiagnosticUpdate {
         step_id,
         analyzed_at: at.clone(),

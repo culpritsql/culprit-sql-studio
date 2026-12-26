@@ -1,6 +1,6 @@
 //! Immutable diagnostic history. The episode owns native eligibility while this module
 //! owns sequence, event installation, original receipts and the stable revision digest.
-use crate::{DiagnosticAncestryReference, DiagnosticEvidenceRef, capture_digest, invalid_page};
+use crate::{DiagnosticAncestryReference, DiagnosticEvidenceRef, capture_id, invalid_page};
 use culprit_model::{Result, UtcInstant, error_detail::DeliveryProblem};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -192,7 +192,7 @@ impl<Episode: RevisionEpisode<Intent = Intent>, Intent: FocusIntent<Episode = Ep
     }
 
     pub fn expected_id(&self) -> Result<String> {
-        capture_digest(&(
+        capture_id(&(
             "diagnostic-revision-v1",
             self.controller_version,
             &self.episode,

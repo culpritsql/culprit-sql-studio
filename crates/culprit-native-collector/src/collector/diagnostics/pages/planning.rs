@@ -2,7 +2,7 @@ use super::*;
 use crate::collector::diagnostics::planning::{declared_issue, reason_after_poll, rebuild_revisions};
 use culprit_core::telemetry::PageWaitWriterFocus;
 use culprit_model::locate_error;
-use culprit_model::{error_detail::CollectionStop, plan::digest};
+
 use culprit_protocol::DiagnosticAnalysisStatus;
 use culprit_protocol::PageInvestigation;
 use culprit_protocol::RecipePurpose;
@@ -51,10 +51,7 @@ fn qualify_writer_question(
             episode.issue = Some(declared_issue(recipe));
         }
     }
-    update.step_id = digest(
-        &serde_json::to_vec(&("diagnostic-writer-recipe-policy-v1", &update.step_id, recipes))
-            .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?,
-    );
+    update.step_id = capture_id(&("diagnostic-writer-recipe-policy-v1", &update.step_id, recipes))?;
     rebuild_revisions(input, update)
 }
 
@@ -78,9 +75,6 @@ fn qualify_task_questions(
             (episode.analysis, episode.issue) = (DiagnosticAnalysisStatus::Deferred, Some(issue));
         }
     }
-    update.step_id = digest(
-        &serde_json::to_vec(&("diagnostic-task-recipe-policy-v1", &update.step_id, recipes))
-            .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?,
-    );
+    update.step_id = capture_id(&("diagnostic-task-recipe-policy-v1", &update.step_id, recipes))?;
     rebuild_revisions(input, update)
 }

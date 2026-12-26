@@ -58,7 +58,7 @@ use culprit_protocol::{
     own_focus::BuildsOn,
 };
 use culprit_protocol::{
-    DiagnosisRefusal, DiagnosticCheckpoint, DiagnosticEvidenceRef, TelemetryStream, capture_digest,
+    DiagnosisRefusal, DiagnosticCheckpoint, DiagnosticEvidenceRef, TelemetryStream, capture_id,
 };
 use std::{collections::BTreeSet, time::Duration};
 use tokio_util::sync::CancellationToken;
@@ -605,7 +605,7 @@ fn finish_input(
     }
     checkpoint.episodes.retain(DiagnosticEpisode::retained_in_checkpoint);
     let update = DiagnosticUpdate {
-        step_id: capture_digest(&("diagnosis-refused-v1", &input.parent, &refusals, &input.checkpoint))?,
+        step_id: capture_id(&("diagnosis-refused-v1", &input.parent, &refusals, &input.checkpoint))?,
         analyzed_at: culprit_model::UtcInstant::parse(at)
             .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?,
         revisions: ended.into_iter().collect(),

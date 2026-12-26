@@ -452,7 +452,7 @@ impl<Actor: TransactionActor> PostgresTransactionMetadata<Actor> {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        culprit_model::Digest::json(&("postgres-transaction-metadata-point-v1", &self.focus, &self.observed_at))
+        culprit_model::Digest::id(&("postgres-transaction-metadata-point-v1", &self.focus, &self.observed_at))
             .map(culprit_model::Digest::into_string)
             .map_err(|_| culprit_model::locate_error!(invalid()))
     }

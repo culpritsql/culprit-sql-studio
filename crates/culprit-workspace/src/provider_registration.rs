@@ -284,7 +284,7 @@ impl ProviderRegistration {
             return Ok(false);
         };
         if !receipt.matches_recipe(recipe)
-            || receipt.key()? != selected.key()?
+            || receipt.proof()? != selected.proof()?
             || !source.target.is_valid()
             || source.target.telemetry_id()? != receipt.scope.target().telemetry_id()?
         {

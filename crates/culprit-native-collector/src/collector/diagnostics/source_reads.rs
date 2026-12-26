@@ -2,7 +2,7 @@
 
 use super::*;
 use culprit_model::locate_error;
-use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::{SourceWorkState, collector_fleet::DiagnosticAttemptReceipt};
 use tokio_util::sync::CancellationToken;
 
@@ -123,10 +123,7 @@ pub(super) fn analyze(input: &DiagnosticInput, original: &OriginalBasis, at: &st
     checkpoint.episodes.retain(DiagnosticEpisode::retained_in_checkpoint);
     Ok(Some(DiagnosticUpdate {
         historical_episodes: vec![],
-        step_id: digest(
-            &serde_json::to_vec(&("diagnostic-source-read-control-v1", &input.parent, &revisions))
-                .map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?,
-        ),
+        step_id: capture_id(&("diagnostic-source-read-control-v1", &input.parent, &revisions))?,
         analyzed_at: culprit_model::UtcInstant::parse(at)
             .map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?,
         revisions,

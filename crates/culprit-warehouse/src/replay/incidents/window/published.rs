@@ -15,7 +15,7 @@ use culprit_evidence::{
         AnalysisContext, ArchivedChange, ArchivedFinding, ArchivedIncident, ArchivedRow, PublishedAnswers,
     },
 };
-use culprit_model::{UtcInstant, derived_diagnosis::DerivedInputRole, plan::digest};
+use culprit_model::{OriginalDigest, UtcInstant, derived_diagnosis::DerivedInputRole, plan::digest};
 use culprit_protocol::{
     DiagnosticEvidenceRef, EvidenceGap, IncidentDatabaseSelector, IncidentEvidenceAvailability, IncidentReadGap,
     MAX_DIAGNOSTIC_ANCESTRY_LINKS, PublishedResourceGap, WindowNativeClock, WindowRowPlacement, WindowRowTime,
@@ -113,7 +113,7 @@ pub(super) async fn read_all<D: ArchiveDomain>(
             culprit_protocol::source_observation::SourceObservationEnvelope::QueryHistory(_)
         ) {
             let original = reference(capture)?;
-            if !published.covered.contains(&original.key()?) {
+            if !published.covered.contains(&original.proof()?) {
                 gaps.push(WarehouseWindowGap::RawWithoutPublishedAnalysis { original });
             }
         }
@@ -159,7 +159,7 @@ struct Published<D: ArchiveDomain> {
     /// Two captures of one analysis have the same rows. By its scope and ID: its place in the output, and its rows.
     bodies: BTreeMap<(String, String), (usize, String)>,
     /// The inputs of all analyses.
-    covered: BTreeSet<String>,
+    covered: BTreeSet<OriginalDigest>,
 }
 
 impl<D: ArchiveDomain> Default for Published<D> {
@@ -211,7 +211,7 @@ impl<D: ArchiveDomain> Published<D> {
                 }
                 IncidentEvidenceAvailability::LimitReached => (complete, only_waits) = (false, false),
             }
-            self.covered.insert(input.capture.key()?);
+            self.covered.insert(input.capture.proof()?);
             if input.role == DerivedInputRole::Observation && !observation_ids.insert(input.capture.key()?) {
                 return Err(invalid());
             }

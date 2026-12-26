@@ -68,9 +68,7 @@ pub const MSSQL_SHARED_TEMPDB_DATABASE_KIND: &str = "sql-server-shared-tempdb";
 const PAGE_WAIT_TASK_POPULATION_KEY_DOMAIN: &str = "page-wait-task-population-v1";
 
 pub fn task_population_focus_key(activity: &impl serde::Serialize) -> Result<String> {
-    serde_json::to_vec(&(PAGE_WAIT_TASK_POPULATION_KEY_DOMAIN, activity))
-        .map(|bytes| digest(&bytes))
-        .map_err(|_| CollectionStop::InvalidPage.error())
+    culprit_protocol::capture_id(&(PAGE_WAIT_TASK_POPULATION_KEY_DOMAIN, activity))
 }
 
 /// Page-wait target captures are transient point samples and never claim complete scope.

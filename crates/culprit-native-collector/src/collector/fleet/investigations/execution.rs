@@ -399,7 +399,7 @@ fn belongs(
         .ok_or_else(|| locate_error!(broken(), "investigation.answer.other_attempt"))?
         .clone();
     let lineage = manifest.investigation.as_ref();
-    if !lineage.is_some_and(|lineage| intent.key().is_ok_and(|key| lineage.intent_key == key)) {
+    if !lineage.is_some_and(|lineage| lineage.is_of(intent)) {
         return Err(other_question());
     }
     if manifest.status != CollectionStatus::Complete {

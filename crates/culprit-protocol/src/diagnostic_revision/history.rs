@@ -9,7 +9,7 @@ use crate::{
     activity::ActivityRequestFocus, blocking::CaseLink, diagnostic_scope::DiagnosticScope,
 };
 use crate::{
-    NativeRecordIdentity, capture_digest,
+    NativeRecordIdentity, capture_id,
     diagnostic_scope::DiagnosticSource,
     replication_pressure::{ReplicationMeasurement, ReplicationPressureTrigger},
 };
@@ -287,7 +287,7 @@ pub fn episode_id<Source: DiagnosticSource>(
     signal: &impl Serialize,
     evidence: &DiagnosticEvidenceRef,
 ) -> culprit_model::Result<String> {
-    capture_digest(&("diagnostic-episode-v1", scope.key()?, signal, evidence.key()?))
+    capture_id(&("diagnostic-episode-v1", scope.key()?, signal, evidence.key()?))
 }
 
 impl<Source: DiagnosticSource, Signal: Serialize, Report, Stages> EpisodeHistory<Source, Signal, Report, Stages> {
@@ -550,10 +550,21 @@ impl<Episode: RevisionEpisode<Intent = Intent>, Intent: FocusIntent<Episode = Ep
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ActivityPopulation, CollectionTarget, SourcePartition, diagnostic_scope::DiagnosticPopulation};
+    use crate::{
+        ActivityPopulation, CollectionTarget, SourcePartition,
+        diagnostic_scope::{DiagnosticPeriod, DiagnosticPopulation},
+    };
     use culprit_model::{EngineId, identity::ConfiguredConnectionIdentity};
 
-    fn point() -> EpisodeHistory<(), (), (), ()> {
+    #[derive(Clone, Debug, PartialEq, Serialize)]
+    struct Polled;
+    impl DiagnosticSource for Polled {
+        fn period(&self) -> DiagnosticPeriod {
+            DiagnosticPeriod::Current
+        }
+    }
+
+    fn point() -> EpisodeHistory<Polled, (), (), ()> {
         let evidence: DiagnosticEvidenceRef = serde_json::from_value(serde_json::json!({
             "capture": { "observation_id": "source" }, "manifest_sha256": "", "source_scope_id": "",
             "stream": "operational-samples", "native_key": { "kind": "query-definition", "data": "task" },
@@ -609,6 +620,33 @@ mod tests {
         let evidence = history.first.clone();
         assert!(history.is_single_point(&evidence, "2026-10-01T10:00:00.120000000Z"));
         assert!(!history.is_single_point(&evidence, "2026-10-01T10:00:00.121Z"));
+    }
+
+    #[test]
+    fn an_incident_has_the_same_name_whatever_its_first_row_hides_and_another_one_for_every_other_row() {
+        let kept = |observation: &str, number: u32, original: &[u8]| {
+            let mut history = point();
+            history.first = serde_json::from_value(serde_json::json!({
+                "capture": {
+                    "observation_id": observation,
+                    "revision": { "outbox_id": "box", "owner_epoch": "1", "sequence": "1" },
+                },
+                "manifest_sha256": culprit_model::Digest::sha256(original),
+                "source_scope_id": culprit_model::Digest::sha256(b"scope"),
+                "stream": "query-definitions",
+                "native_key": { "kind": "query-definition", "data": culprit_model::Digest::sha256(b"query") },
+                "batch_id": crate::batch_id(observation, crate::TelemetryStream::QueryDefinitions).unwrap(),
+                "record_id": culprit_model::Digest::sha256(original),
+                "payload_sha256": culprit_model::Digest::sha256(original),
+                "representation_version": crate::REPRESENTATION_VERSION, "row_ordinal": number,
+            }))
+            .unwrap();
+            history.expected_id().unwrap()
+        };
+        let first = kept("poll-1", 0, b"WHERE id = 41");
+        assert_eq!(first, kept("poll-1", 0, b"WHERE id = 42"));
+        assert_ne!(first, kept("poll-1", 1, b"WHERE id = 41"));
+        assert_ne!(first, kept("poll-2", 0, b"WHERE id = 41"));
     }
 
     #[test]

@@ -84,22 +84,27 @@ impl SavedInvestigation<CollectionRequest> for DiagnosticInvestigationLineage {
 
 impl DiagnosticInvestigationLineage {
     pub fn from_intent(intent: &DiagnosticInvestigationIntent) -> Result<Self> {
-        Ok(Self { intent_key: intent.digest()?, intent: intent.clone() })
+        Ok(Self { intent_key: intent.id()?, intent: intent.clone() })
     }
 
     /// Check the exact native accounting encoding before lending an intent to any reader.
     /// The caller still authenticates the parent and cost artifacts independently.
     pub fn checked_intent(&self) -> Result<&DiagnosticInvestigationIntent> {
-        if self.intent.digest()? != self.intent_key {
+        if self.intent.id()? != self.intent_key {
             return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(&self.intent)
     }
 
+    /// It is this question, with the same rows behind it and measured by the same receipt. The key alone would only say
+    /// that both have the same name.
+    pub fn is_of(&self, intent: &DiagnosticInvestigationIntent) -> bool {
+        let proofs = self.checked_intent().and_then(|own| Ok((own.proof()?, intent.proof()?)));
+        proofs.is_ok_and(|(own, asked)| own == asked)
+    }
+
     pub fn matches_intent(&self, focus: &DiagnosticFocus, intent: &DiagnosticInvestigationIntent) -> bool {
-        &intent.focus == focus
-            && intent.digest().is_ok_and(|digest| digest == self.intent_key)
-            && self.checked_intent().is_ok()
+        &intent.focus == focus && self.is_of(intent)
     }
 
     /// The source authenticates its actual result scope separately. A capture-level native header cannot

@@ -46,7 +46,7 @@ pub struct DerivedDiagnosisDescription {
 }
 impl DerivedDiagnosisDescription {
     pub fn expected_analysis_id(&self) -> Result<String> {
-        culprit_model::Digest::json(&(
+        culprit_model::Digest::id(&(
             "culprit-derived-analysis-v2",
             &self.analyzer,
             &self.rules_version,

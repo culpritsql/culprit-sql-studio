@@ -287,6 +287,11 @@ async fn exact_original_reference_binding_keeps_native_position_and_rejects_chan
             changed.source_scope_id = culprit_model::plan::digest(b"another original scope");
         } else {
             changed.manifest_sha256 = culprit_model::plan::digest(b"another original manifest").into();
+            assert_eq!(
+                changed.key().unwrap(),
+                reference.capture_ref().key().unwrap(),
+                "only the content was exchanged"
+            );
         }
         let mut session = fixture.service.session(fixture.request.budget, &cancellation).unwrap();
         let error = session.read_reference(&changed, &fixture.request.families).await.unwrap_err();

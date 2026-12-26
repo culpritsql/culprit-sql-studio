@@ -238,7 +238,7 @@ fn cross_target_references_require_every_owner() {
     let mut other = episode.clone();
     other.id = digest(b"unrelated episode");
 
-    let reference = intent.focus.parent().key().unwrap();
+    let reference = intent.focus.parent().proof().unwrap();
     let episodes = BTreeSet::from([episode.id.as_str(), other.id.as_str()]);
     let mut authorized = BTreeMap::from([(episode.id.clone(), BTreeSet::from([reference.clone()]))]);
     let remote = &fixture.owner_source.target;
@@ -250,6 +250,28 @@ fn cross_target_references_require_every_owner() {
     );
     authorized.insert(other.id.clone(), BTreeSet::from([reference.clone()]));
     assert!(validate_reference_target(remote, target, &episodes, &authorized, &reference).is_ok());
+    let mut exchanged = intent.focus.parent().clone();
+    exchanged.payload_sha256 = digest(b"another hidden value").into();
+    assert_eq!(exchanged.key().unwrap(), intent.focus.parent().key().unwrap());
+    let exchanged = exchanged.proof().unwrap();
+    assert!(validate_reference_target(remote, target, &episodes, &authorized, &exchanged).is_err());
+}
+
+#[test]
+fn a_row_that_the_last_diagnosis_was_checked_with_counts_only_with_the_same_content() {
+    let fixture = crate::capture_fixtures::investigations::investigation_fixture();
+    let episode = fixture.episode;
+    let known = RevisionEvidence::episode_links(&episode).unwrap();
+    let known = known.into_iter().filter_map(|link| link.record().cloned()).collect::<Vec<_>>();
+    let accepted = AcceptedIncidents::of([episode.clone()]).unwrap();
+    assert!(!known.is_empty());
+    for row in known {
+        assert!(accepted.knows(&episode.id, &row.proof().unwrap()));
+        let mut exchanged = row.clone();
+        exchanged.payload_sha256 = digest(b"another hidden value").into();
+        assert_eq!(exchanged.key().unwrap(), row.key().unwrap());
+        assert!(!accepted.knows(&episode.id, &exchanged.proof().unwrap()));
+    }
 }
 
 #[tokio::test]

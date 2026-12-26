@@ -8,7 +8,7 @@ use culprit_core::telemetry::diagnostic_custody::{takes_back, takes_back_inciden
 use culprit_core::telemetry::*;
 use culprit_evidence::delivery::evidence::range_id_for;
 use culprit_evidence::delivery::recovery::RecoveryRead;
-use culprit_model::Result;
+use culprit_model::{OriginalDigest, Result};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_protocol::DiagnosticCapturePolicy;
@@ -394,7 +394,7 @@ async fn authenticate_owned_report<'a>(
     store: &dyn RecoveryRead<NativeRange>,
     manifest: &'a RangeManifest,
     episode: &DiagnosticEpisode,
-    authenticated: &mut BTreeSet<String>,
+    authenticated: &mut BTreeSet<OriginalDigest>,
 ) -> Result<&'a DiagnosticInvestigationIntent> {
     let report = episode
         .report
@@ -413,12 +413,15 @@ async fn authenticate_owned_report<'a>(
     Ok(intent)
 }
 
+/// What an incident may refer to although it's in another target: by its proof, so nothing else passes under the same name.
+type SharedReferences = BTreeMap<String, BTreeSet<OriginalDigest>>;
+
 fn authorize_shared_owner(
-    authorized: &mut BTreeMap<String, BTreeSet<String>>,
+    authorized: &mut SharedReferences,
     intent: &DiagnosticInvestigationIntent,
 ) -> Result<()> {
     if let Some(owner) = &intent.shared_owner {
-        authorized.entry(intent.episode_id.clone()).or_default().insert(owner.key()?);
+        authorized.entry(intent.episode_id.clone()).or_default().insert(owner.proof()?);
     }
     Ok(())
 }
@@ -427,7 +430,7 @@ async fn authenticate_investigation_intent(
     store: &dyn RecoveryRead<NativeRange>,
     contract: &culprit_evidence::delivery::contract::Contract,
     intent: &DiagnosticInvestigationIntent,
-    authenticated: &mut BTreeSet<String>,
+    authenticated: &mut BTreeSet<OriginalDigest>,
 ) -> Result<()> {
     let native = intent.focus.built_from();
     let shared = intent.shared_owner.as_deref();
@@ -436,8 +439,8 @@ async fn authenticate_investigation_intent(
     if native.is_none() && shared.is_none() && !source_read && !recorded {
         return Ok(());
     }
-    let key = intent.key()?;
-    if authenticated.contains(&key) {
+    let question = intent.proof()?;
+    if authenticated.contains(&question) {
         return Ok(());
     }
     if authenticated.len() >= MAX_DIAGNOSTIC_EPISODES {
@@ -465,7 +468,7 @@ async fn authenticate_investigation_intent(
             return Err(locate_error!(invalid(), "delivery.diagnostic_recovery.intent.shared_owner_matches"));
         }
     }
-    authenticated.insert(key);
+    authenticated.insert(question);
     Ok(())
 }
 

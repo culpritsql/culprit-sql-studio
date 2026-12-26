@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     CollectionSubject, CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity,
-    SourcePartition, StatementPayload, TelemetryStream, capture_digest,
+    SourcePartition, StatementPayload, TelemetryStream, capture_id,
     collector_fleet::MissingIdentity,
     invalid_page,
     request_work::RequestOrigin,
@@ -441,7 +441,7 @@ fn focus_key(focus: &impl Serialize, valid: bool) -> Result<String> {
     if !valid {
         return Err(culprit_model::locate_error!(invalid_page()));
     }
-    capture_digest(focus)
+    capture_id(focus)
 }
 
 #[cfg(test)]

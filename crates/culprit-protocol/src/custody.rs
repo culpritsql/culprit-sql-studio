@@ -428,11 +428,19 @@ impl DiagnosticCaptureRef {
     fn has_its_names(&self) -> bool {
         self.capture.is_valid() && valid_digest(&self.source_scope_id)
     }
+    /// A name for the capture. It says nothing about what the capture holds: [`Self::proof`] does.
     pub fn key(&self) -> Result<String> {
         if !self.can_be_opened() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        capture_digest(&(&self.capture, &self.manifest_sha256, &self.source_scope_id))
+        capture_id(self)
+    }
+    /// Covers the digest of the capture too, so an exchanged one has another proof.
+    pub fn proof(&self) -> Result<OriginalDigest> {
+        if !self.can_be_opened() {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        capture_digest(self).map(Into::into)
     }
 }
 
@@ -538,11 +546,19 @@ impl DiagnosticEvidenceRef {
             && self.native_key.stream() == self.stream
             && self.native_key.is_valid()
     }
+    /// A name for the row. It says nothing about what the row holds: [`Self::proof`] does.
     pub fn key(&self) -> Result<String> {
         if !self.can_be_opened() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        capture_digest(self)
+        capture_id(self)
+    }
+    /// Covers every digest in the reference, so an exchanged row has another proof.
+    pub fn proof(&self) -> Result<OriginalDigest> {
+        if !self.can_be_opened() {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        capture_digest(self).map(Into::into)
     }
     /// How a person tells the row from the others: its batch and its number there. It covers nothing that the row holds.
     pub fn place(&self) -> String {
@@ -553,6 +569,13 @@ impl DiagnosticEvidenceRef {
 /// One compact JSON fingerprint for capture identities and authenticated payloads.
 pub fn capture_digest(value: &(impl Serialize + ?Sized)) -> Result<String> {
     culprit_model::Digest::json(value)
+        .map(culprit_model::Digest::into_string)
+        .map_err(|_| culprit_model::locate_error!(invalid()))
+}
+
+/// Names what somebody is shown, by what every reader sees of it ([`culprit_model::Digest::id`]).
+pub fn capture_id(value: &(impl Serialize + ?Sized)) -> Result<String> {
+    culprit_model::Digest::id(value)
         .map(culprit_model::Digest::into_string)
         .map_err(|_| culprit_model::locate_error!(invalid()))
 }

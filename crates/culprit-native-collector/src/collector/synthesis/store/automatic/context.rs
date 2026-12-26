@@ -456,13 +456,13 @@ fn validate_row_links(
     let mut authenticated = BTreeSet::new();
     for capture in std::iter::once(primary).chain(context) {
         for reference in capture.row_references() {
-            authenticated.insert(reference?.key()?);
+            authenticated.insert(reference?.proof()?);
         }
     }
     for target in required {
         let RequiredTarget::Row(row) = target else { continue };
         if std::iter::once(primary).chain(context).any(|capture| capture.original() == &row.capture_ref())
-            && !authenticated.contains(&row.key()?)
+            && !authenticated.contains(&row.proof()?)
         {
             return Err(locate_error!(integrity()));
         }

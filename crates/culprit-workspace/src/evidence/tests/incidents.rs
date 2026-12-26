@@ -348,6 +348,23 @@ async fn changed_original_archive_manifest_cannot_become_a_successful_incident()
     assert!(scenario.fixture.service.incident(&scenario.request, &cancellation).await.is_err());
     assert_eq!(scenario.fixture.objects.active.load(Ordering::SeqCst), 0);
 }
+/// The names of captures cover no digest. So an analysis can name a capture and give another digest for it, while the
+/// incident itself names the same capture with the right one. The right one proves only itself.
+#[tokio::test]
+async fn a_capture_with_the_right_name_and_another_digest_is_refused_beside_the_right_one() {
+    let recorded = recorded().await;
+    let mut description = recorded.description.clone();
+    let observed = &mut description.inputs[2].capture;
+    assert_eq!(*observed, recorded.original.capture_ref());
+    observed.manifest_sha256 = digest(b"another original").into();
+    assert_eq!(observed.key().unwrap(), recorded.original.capture_ref().key().unwrap());
+    let gold = recorded.analyze(description, &recorded.entries, 100004).await;
+    let rows = recorded.fixture.rows_for(&gold, TelemetryStream::DerivedIncidents);
+    recorded.fixture.candidate_pages(vec![rows.clone(), rows]);
+
+    let error = recorded.fixture.service.incident(&recorded.request(), &CancellationToken::new()).await.unwrap_err();
+    assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+}
 #[tokio::test]
 async fn cancelled_incident_action_does_not_open_discovery_or_native_work() {
     let scenario = scenario().await;

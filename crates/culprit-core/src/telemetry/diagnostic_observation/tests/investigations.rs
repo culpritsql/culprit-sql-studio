@@ -243,7 +243,7 @@ fn exact_receipt_digest_prevents_float_equality_from_substituting_different_acco
     let RecipeAdmission::Measured(receipt) = &mut changed.admission else { panic!() };
     receipt.read_metrics.templates[0].client_elapsed_ms = -0.0;
     assert_eq!(receipt.as_ref(), intent.qualification.measured().unwrap(), "numeric equality is not receipt identity");
-    assert_ne!(receipt.key().unwrap(), intent.qualification.key().unwrap());
+    assert_ne!(receipt.proof().unwrap(), intent.qualification.measured().unwrap().proof().unwrap());
     assert!(!intent.matches_admission(&scenario.episode, &changed, &scenario.component, &CollectionBudget::default(),));
 }
 
@@ -394,6 +394,12 @@ fn full_intent_identity_binds_receipt_revision_and_budget_while_stage_identity_d
         assert_ne!(other.key().unwrap(), original, "{changed}");
         assert_eq!(other.episode_stage_key().unwrap(), stage, "{changed}");
     }
+    let mut exchanged = first.clone();
+    exchanged.focus.activity_participant_mut().unwrap().parent.payload_sha256 = digest(b"another hidden value").into();
+    assert_eq!(exchanged.key().unwrap(), original, "the name says nothing about what the row hides");
+    assert_ne!(exchanged.proof().unwrap(), first.proof().unwrap());
+    assert!(DiagnosticInvestigationLineage::from_intent(&first).unwrap().is_of(&first));
+    assert!(!DiagnosticInvestigationLineage::from_intent(&exchanged).unwrap().is_of(&first));
 }
 
 #[test]

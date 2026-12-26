@@ -36,7 +36,7 @@ pub(in crate::collector::delivery) async fn validate_staged(
 
 /// The incidents of the last diagnosis that this archive accepted for the same database.
 #[derive(Default)]
-struct AcceptedIncidents(BTreeMap<String, (DiagnosticEpisode, BTreeSet<String>)>);
+struct AcceptedIncidents(BTreeMap<String, (DiagnosticEpisode, BTreeSet<OriginalDigest>)>);
 
 impl AcceptedIncidents {
     async fn load(store: &dyn RecoveryStore<NativeRange>, controller_key: &str) -> Result<Self> {
@@ -45,7 +45,7 @@ impl AcceptedIncidents {
             let page = store.diagnostic_heads(cursor.as_deref(), MAX_HEADS_PAGE).await?;
             if let Some(head) = page.heads.iter().find(|head| head.controller_key == controller_key) {
                 return match load_diagnostic_checkpoint(store, head).await {
-                    Ok(accepted) => Self::new(accepted.checkpoint),
+                    Ok(accepted) => Self::of(accepted.checkpoint.episodes),
                     Err(error) if is_lost(&error) => Ok(Self::default()),
                     Err(error) => Err(error),
                 };
@@ -57,21 +57,21 @@ impl AcceptedIncidents {
         }
     }
 
-    fn new(checkpoint: DiagnosticCheckpoint) -> Result<Self> {
+    fn of(episodes: impl IntoIterator<Item = DiagnosticEpisode>) -> Result<Self> {
         let known = |episode: DiagnosticEpisode| {
             let links = RevisionEvidence::episode_links(&episode)?;
-            let references = links.into_iter().filter_map(|link| link.record()).map(DiagnosticEvidenceRef::key);
+            let references = links.into_iter().filter_map(|link| link.record()).map(DiagnosticEvidenceRef::proof);
             let references = references.collect::<Result<_>>()?;
             Ok((episode.id.clone(), (episode, references)))
         };
-        checkpoint.episodes.into_iter().map(known).collect::<Result<_>>().map(Self)
+        episodes.into_iter().map(known).collect::<Result<_>>().map(Self)
     }
 
     fn incident(&self, next: &DiagnosticEpisode) -> Option<&DiagnosticEpisode> {
         self.0.get(&next.id).map(|(episode, _)| episode).filter(|episode| episode.check_origin(next).is_ok())
     }
 
-    fn knows(&self, episode: &str, reference: &str) -> bool {
+    fn knows(&self, episode: &str, reference: &OriginalDigest) -> bool {
         self.0.get(episode).is_some_and(|(_, references)| references.contains(reference))
     }
 }
@@ -107,10 +107,10 @@ struct StagedDiagnostics<'a> {
     manifest: &'a RangeManifest,
     manifests: BTreeMap<String, RangeManifest>,
     parent: Option<RangeManifest>,
-    authenticated_intents: BTreeSet<String>,
+    authenticated_intents: BTreeSet<OriginalDigest>,
     authenticated_reports: BTreeSet<String>,
     original_sources: BTreeMap<String, DiagnosticOriginalEvidence>,
-    shared_references: BTreeMap<String, BTreeSet<String>>,
+    shared_references: SharedReferences,
     accepted: Option<AcceptedIncidents>,
 }
 
@@ -281,7 +281,7 @@ impl<'a> StagedDiagnostics<'a> {
             {
                 let intent = authenticate_owned_report(store, native, episode, authenticated).await?;
                 authorize_shared_owner(shared_references, intent)?;
-                shared_references.entry(episode.id.clone()).or_default().insert(report.evidence().key()?);
+                shared_references.entry(episode.id.clone()).or_default().insert(report.evidence().proof()?);
             }
         }
         Ok(())
@@ -370,20 +370,20 @@ impl<'a> StagedDiagnostics<'a> {
         let manifest = self.manifest;
         let mut rows = exact_references(references, checkpoint)?;
         if let Some(accepted) = &self.accepted {
-            rows.retain(|key, row| !row.episodes.iter().all(|episode| accepted.knows(episode, key)));
+            rows.retain(|proof, row| !row.episodes.iter().all(|episode| accepted.knows(episode, proof)));
         }
         let range_id = |capture| range_id_for(&manifest.contract, capture);
         let ranges = rows.values().map(|row| range_id(&row.reference.capture)).collect::<Result<BTreeSet<_>>>()?;
         self.load_side_by_side(ranges, range_id(&description.parent.capture)?).await?;
         let (manifests, shared_references) = (&self.manifests, &self.shared_references);
-        for (reference_key, ReferencedRow { reference, episodes, links }) in rows {
+        for (proof, ReferencedRow { reference, episodes, links }) in rows {
             let referenced = ManifestUse::Reference.cached(manifests, &range_id(&reference.capture)?)?;
             validate_reference_target(
                 &referenced.source.target,
                 &manifest.source.target,
                 &episodes,
                 shared_references,
-                &reference_key,
+                &proof,
             )?;
             verify_reference(referenced, reference)?;
             if !links.iter().all(|(episode, link)| episode.accepts_link(link, &referenced.source)) {
@@ -551,12 +551,12 @@ struct ReferencedRow<'a> {
 fn exact_references<'a>(
     references: &'a ObservationReferences,
     checkpoint: &'a DiagnosticCheckpoint,
-) -> Result<BTreeMap<String, ReferencedRow<'a>>> {
+) -> Result<BTreeMap<OriginalDigest, ReferencedRow<'a>>> {
     let mut rows = BTreeMap::new();
     let mut include = |episode: &'a DiagnosticEpisode, links: Vec<DiagnosticAncestryReference<'a>>| -> Result<()> {
         for link in links {
             let Some(reference) = link.record() else { continue };
-            let row = rows.entry(reference.key()?).or_insert_with(|| ReferencedRow {
+            let row = rows.entry(reference.proof()?).or_insert_with(|| ReferencedRow {
                 reference,
                 episodes: BTreeSet::new(),
                 links: Vec::new(),
@@ -579,13 +579,13 @@ fn validate_reference_target(
     referenced: &CollectionTarget,
     target: &CollectionTarget,
     episodes: &BTreeSet<&str>,
-    shared_references: &BTreeMap<String, BTreeSet<String>>,
-    reference_key: &str,
+    shared_references: &SharedReferences,
+    proof: &OriginalDigest,
 ) -> Result<()> {
     if referenced.telemetry_id()? != target.telemetry_id()?
         && !episodes
             .iter()
-            .all(|episode| shared_references.get(*episode).is_some_and(|allowed| allowed.contains(reference_key)))
+            .all(|episode| shared_references.get(*episode).is_some_and(|allowed| allowed.contains(proof)))
     {
         return Err(locate_error!(invalid(), "delivery.staged_diagnostics.reference_target_authorized"));
     }

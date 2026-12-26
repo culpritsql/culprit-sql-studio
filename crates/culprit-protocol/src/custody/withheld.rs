@@ -56,4 +56,6 @@ impl DiagnosticEvidenceRef {
 }
 
 #[cfg(test)]
+mod guess_tests;
+#[cfg(test)]
 mod tests;

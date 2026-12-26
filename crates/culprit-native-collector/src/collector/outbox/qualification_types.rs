@@ -87,7 +87,7 @@ impl QualificationBinding {
             "local-native-qualification-v2",
             &self.connection,
             &self.route_revision,
-            self.receipt.key()?,
+            self.receipt.proof()?,
             self.collection,
             self.revision,
         ))

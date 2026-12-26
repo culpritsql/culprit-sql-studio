@@ -10,7 +10,7 @@ use culprit_model::{
 };
 use culprit_protocol::blocking::ShortWait;
 use culprit_protocol::collector_diagnostics::RetainedRoute;
-use culprit_protocol::{DiagnosisRefusal, DiagnosticCaptureRef, DiagnosticEvidenceRef, capture_digest};
+use culprit_protocol::{DiagnosisRefusal, DiagnosticCaptureRef, DiagnosticEvidenceRef, capture_id};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub type DiagnosticUpdate =
@@ -65,7 +65,7 @@ impl DiagnosticAnalysisInput<'_> {
         if let DiagnosticRoute::Focused(analysis, _) = route
             && let Some(RetainedRoute::PairedActivity(activity)) = analysis.retained_route()
         {
-            return capture_digest(&(
+            return capture_id(&(
                 "paired-page-task-intake-v1",
                 self.controller_version,
                 self.parent,
@@ -73,7 +73,7 @@ impl DiagnosticAnalysisInput<'_> {
                 self.checkpoint,
             ));
         }
-        capture_digest(&(
+        capture_id(&(
             "diagnostic-analysis-v1",
             self.controller_version,
             self.parent,

@@ -213,7 +213,7 @@ impl<N: RequestSession, L: ActivityLock> PageWaitWriterFocus<RequestPoint<N, L>>
     where
         Self: Serialize,
     {
-        hash(&("page-wait-writer-focus-v1", self))
+        culprit_protocol::capture_id(&("page-wait-writer-focus-v1", self))
     }
 
     /// The frame authenticates request generations and statements for the entire candidate roster.

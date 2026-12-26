@@ -754,7 +754,7 @@ pub(crate) fn read_of(original: &NativeProjection<'_>) -> Result<ReadInterval> {
         // Each readable copy of a database has a history of its own.
         source: source.partition.logical_source_id(&source.target, &source.source)?,
         read_at: UtcInstant::parse(original.collected_until()).map_err(|_| locate_error!(invalid()))?,
-        input: Digest::json(original.original()).map_err(|_| locate_error!(invalid()))?,
+        input: Digest::id(original.original()).map_err(|_| locate_error!(invalid()))?,
     })
 }
 

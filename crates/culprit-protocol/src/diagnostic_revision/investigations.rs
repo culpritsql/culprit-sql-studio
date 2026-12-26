@@ -1,7 +1,7 @@
 //! Immutable owner events describe admission and attempt history; they never approve native source work.
 use super::FocusIntent;
 use crate::{
-    CollectionTarget, DiagnosticAnalysisStatus, DiagnosticCaptureRef, SourceWorkState, capture_digest,
+    CollectionTarget, DiagnosticAnalysisStatus, DiagnosticCaptureRef, SourceWorkState, capture_digest, capture_id,
     collector_fleet::{DiagnosticAnalysisIssue, DiagnosticAttemptReceipt},
     invalid_page,
     source_read::ObservationOrdinal,
@@ -83,12 +83,12 @@ impl<Intent: FocusIntent> DiagnosticInvestigationEvent<Intent> {
         }
     }
 
-    /// Exact immutable identity, including native accounting, outcome, attempt and the complete admitted intent.
+    /// Names the event by its accounting, outcome, attempt and the complete admitted intent.
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
-        crate::capture_digest(&("diagnostic-investigation-event-v1", self))
+        crate::capture_id(&("diagnostic-investigation-event-v1", self))
     }
 
     /// The preceding episode owns the question. The successor must retain the outcome of that exact attempt.
@@ -144,7 +144,7 @@ pub fn population_stage_key<Selector: Serialize>(
     if !requires_original_population || !original.is_valid() {
         return Err(culprit_model::locate_error!(invalid_page()));
     }
-    capture_digest(&("diagnostic-activity-population-stage-v1", original, selector, execution_target.telemetry_id()?))
+    capture_id(&("diagnostic-activity-population-stage-v1", original, selector, execution_target.telemetry_id()?))
 }
 
 /// A recorded execution that has aged out cannot be collected again by retrying the same question.

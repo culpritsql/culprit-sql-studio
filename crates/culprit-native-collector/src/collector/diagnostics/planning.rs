@@ -3,7 +3,7 @@
 use super::*;
 use crate::collector::outbox::DiagnosticInputRow;
 use culprit_model::locate_error;
-use culprit_model::{ActivityKey, error_detail::CollectionStop, plan::digest};
+use culprit_model::{ActivityKey, error_detail::CollectionStop};
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, DiagnosticAnalysisStatus, NativeRecordIdentity,
@@ -100,10 +100,7 @@ pub(super) fn qualify_questions(
             Err(error) => _ = refused.insert(leave_unplanned(episode, &error)),
         }
     }
-    update.step_id = digest(
-        &serde_json::to_vec(&("diagnostic-recipe-policy-v1", &update.step_id, recipes, assignment.crowded))
-            .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?,
-    );
+    update.step_id = capture_id(&("diagnostic-recipe-policy-v1", &update.step_id, recipes, assignment.crowded))?;
     refused.extend(source_read::qualify(input, assignment, update)?);
     Ok(refused)
 }

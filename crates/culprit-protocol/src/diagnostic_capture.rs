@@ -9,7 +9,7 @@ use crate::{
     CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_DIAGNOSTIC_EPISODES, NativeReadContext,
     SourcePartition,
     blocking::{PollWatch, RecordedCrowd},
-    capture_digest,
+    capture_digest, capture_id,
     diagnostic_revision::{EndedStatement, RevisionEvidence, are_valid},
     diagnostic_scope::DiagnosticScope,
     invalid_page,
@@ -428,7 +428,7 @@ impl<Scope: DiagnosticScopeKey> DiagnosticCaptureDescription<Scope> {
             && self.scope_bindings.iter().all(|(key, scope)| scope.scope_key().is_ok_and(|expected| &expected == key))
     }
     pub fn work_key(&self) -> Result<String> {
-        capture_digest(&(&self.parent, self.controller_version, &self.step_id))
+        capture_id(&(&self.parent, self.controller_version, &self.step_id))
     }
 }
 

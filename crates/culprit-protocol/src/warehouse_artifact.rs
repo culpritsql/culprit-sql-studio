@@ -202,13 +202,14 @@ impl<Plan: Clone> WarehouseArtifactReport<Plan> {
         not_found_message: impl FnOnce() -> String,
     ) -> culprit_model::error::Result<(Plan, String, Vec<String>)> {
         use culprit_model::{error::Error, error_detail::DeliveryProblem};
-        let verified_key =
-            |reference: &crate::DiagnosticEvidenceRef| reference.key().map_err(|_| DeliveryProblem::Integrity.error());
-        let target_key = verified_key(target_ref)?;
+        let is_the_target = |reference: &crate::DiagnosticEvidenceRef| {
+            let can_be_opened = reference.can_be_opened() && target_ref.can_be_opened();
+            can_be_opened.then(|| target_ref.means(reference)).ok_or_else(|| DeliveryProblem::Integrity.error())
+        };
         for record in &self.records {
             let mut matches_record = false;
             for reference in std::iter::once(&record.reference).chain(&record.linked_from) {
-                if verified_key(reference)? == target_key {
+                if is_the_target(reference)? {
                     matches_record = true;
                     break;
                 }

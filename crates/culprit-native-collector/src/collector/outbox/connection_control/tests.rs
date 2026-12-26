@@ -736,7 +736,6 @@ async fn check_probe_receipt(statements: &[&str], code: culprit_model::ErrorCode
     let mut recorded = attempts::RecordedManifest {
         manifest: serde_json::from_slice(&bytes).unwrap(),
         sha256: digest(&bytes),
-        intent_key: None,
         sealed: true,
     };
     let proof = |recorded: &attempts::RecordedManifest| {

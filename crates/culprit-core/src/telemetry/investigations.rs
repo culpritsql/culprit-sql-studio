@@ -7,7 +7,7 @@ use super::{
     RecipeExecutionAdmission, RecipeSelector, Result, Serialize, SourceReadExecutionScope, SourceReadFocus,
     SourceReadQuestion, TS,
 };
-use culprit_model::{ComponentVersion, Digest};
+use culprit_model::{ComponentVersion, Digest, OriginalDigest};
 use culprit_model::{error_detail::CollectionStop, valid_digest};
 use culprit_protocol::{CollectionBudget, CollectionTarget, DiagnosticCaptureRef};
 use culprit_protocol::{RecipePurpose, collector_diagnostics::WholePoll};
@@ -57,14 +57,23 @@ impl DiagnosticInvestigationIntent {
     }
 
     pub fn key(&self) -> Result<String> {
-        self.digest().map(Digest::into_string)
+        self.id().map(Digest::into_string)
     }
 
-    fn digest(&self) -> Result<Digest> {
+    fn id(&self) -> Result<Digest> {
+        Digest::id(&self.versioned()?).map_err(|_| culprit_model::locate_error!(invalid()))
+    }
+
+    /// Covers every digest that the question holds, so one whose rows were exchanged has another proof.
+    pub fn proof(&self) -> Result<OriginalDigest> {
+        culprit_protocol::capture_digest(&self.versioned()?).map(Into::into)
+    }
+
+    fn versioned(&self) -> Result<(&'static str, &Self)> {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        Digest::json(&("diagnostic-investigation-intent-v2", self)).map_err(|_| culprit_model::locate_error!(invalid()))
+        Ok(("diagnostic-investigation-intent-v2", self))
     }
 
     /// New baselines, recipe versions and revisions cannot create competing outstanding work for this same stage.

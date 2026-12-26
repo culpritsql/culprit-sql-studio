@@ -223,7 +223,7 @@ impl SourceReadFocus {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        culprit_protocol::capture_digest(&(
+        culprit_protocol::capture_id(&(
             "source-read-focus-v1",
             &self.basis,
             self.target.telemetry_id()?,

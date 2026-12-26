@@ -3,7 +3,7 @@
 use super::*;
 use crate::collector::outbox::DiagnosticInputRow;
 use culprit_model::locate_error;
-use culprit_model::{error_detail::CollectionStop, plan::digest};
+use culprit_model::error_detail::CollectionStop;
 use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
@@ -20,10 +20,7 @@ pub(in crate::collector::diagnostics) fn qualify(
         with_question(input, &rows, assignment, episode, question)
     });
     share_answers(&mut update.checkpoint.episodes)?;
-    update.step_id = digest(
-        &serde_json::to_vec(&("diagnostic-source-read-policy-v2", &update.step_id, &assignment.recipes))
-            .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?,
-    );
+    update.step_id = capture_id(&("diagnostic-source-read-policy-v2", &update.step_id, &assignment.recipes))?;
     let mut refused = rebuild_revisions(input, update)?;
     let refusal = |(question, error): &(SourceReadQuestion, Error)| DiagnosisRefusal::Question {
         question: match (recipe_of(assignment, *question), question.policy().source.selector()) {
@@ -215,7 +212,7 @@ mod tests {
         let rows = InputRows::index(&parent, std::slice::from_ref(&selected)).unwrap();
         assert_eq!(rows.original(reference), Some(&selected.row));
         let mut wrong = reference.clone();
-        wrong.payload_sha256 = digest(b"another-work-point").into();
+        wrong.payload_sha256 = culprit_model::plan::digest(b"another-work-point").into();
         assert!(rows.original(&wrong).is_none());
         assert!(rows.original(&fixture.episode.first).is_none());
         assert!(InputRows::index(&fixture.capture, std::slice::from_ref(&selected)).is_err());

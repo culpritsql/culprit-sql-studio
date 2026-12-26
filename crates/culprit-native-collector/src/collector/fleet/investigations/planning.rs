@@ -23,12 +23,12 @@ use culprit_core::telemetry::*;
 use culprit_model::ComponentVersion;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_model::locate_error;
-use culprit_model::{Error, ErrorCode, ErrorDetail, Result};
+use culprit_model::{Error, ErrorCode, ErrorDetail, OriginalDigest, Result};
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::recipes::{Asks, recipe_catalog_is_valid};
 use culprit_protocol::{
     CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle, SourceWorkState,
-    capture_digest,
+    capture_digest, capture_id,
     collector_fleet::{DiagnosticAnalysisIssue, MAX_FLEET_TARGETS},
 };
 use std::cmp::Reverse;
@@ -101,7 +101,7 @@ struct EvidencePlanner<'a> {
     journal: &'a FleetJournal,
     recovery: Option<&'a dyn RecoveryStore<NativeRange>>,
     round: &'a Round,
-    population_frames: BTreeMap<String, DiagnosticInput>,
+    population_frames: BTreeMap<OriginalDigest, DiagnosticInput>,
     execution_owners: BTreeMap<String, SourceReadExecutionScope>,
 }
 
@@ -134,7 +134,7 @@ impl<'a> ReasonFor<'a> {
     }
 
     fn key(self, episode: &DiagnosticEpisode) -> Result<String> {
-        capture_digest(&(&episode.id, self.followup()))
+        capture_id(&(&episode.id, self.followup()))
     }
 }
 

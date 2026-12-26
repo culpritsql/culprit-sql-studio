@@ -308,7 +308,7 @@ async fn cold_paired_question_authenticates_the_full_original_frame_and_rejects_
     super::super::authenticate_investigation_intent(&fixture.store, &fixture.contract, &intent, &mut authenticated)
         .await
         .unwrap();
-    assert!(authenticated.contains(&intent.key().unwrap()));
+    assert!(authenticated.contains(&intent.proof().unwrap()));
     let expected_requests = MssqlDiagnosticFocus::page_wait_task_requests(&frame).unwrap().longest_waits();
     let selection_bytes = serde_json::to_vec(&intent.selection().unwrap()).unwrap();
     let lineage: DiagnosticInvestigationLineage = serde_json::from_slice(

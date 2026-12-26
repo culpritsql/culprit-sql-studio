@@ -563,6 +563,22 @@ impl DerivedRows for EvidenceCapture {
 mod first_observation_tests {
     use crate::capture_fixtures::derived_diagnoses::{FirstObservationCase, first_observation_evidence};
     use culprit_protocol::DiagnosticLifecycle;
+
+    #[test]
+    fn an_analysis_has_the_same_name_whatever_its_captures_hide_and_another_one_for_other_captures() {
+        let (_, output) = first_observation_evidence(false, FirstObservationCase::Original);
+        let description = output.description;
+        let mut hides_another = description.clone();
+        for input in &mut hides_another.inputs {
+            input.capture.manifest_sha256 = culprit_model::plan::digest(b"another hidden value").into();
+        }
+        assert_ne!(hides_another.inputs, description.inputs);
+        assert_eq!(hides_another.expected_analysis_id().unwrap(), description.analysis_id);
+        let mut of_another = description.clone();
+        of_another.inputs[0].capture.capture.observation_id.push('b');
+        assert_ne!(of_another.expected_analysis_id().unwrap(), description.analysis_id);
+    }
+
     #[test]
     fn later_active_head_uses_the_existing_original_episode_and_real_revision_transition() {
         for shared in [false, true] {

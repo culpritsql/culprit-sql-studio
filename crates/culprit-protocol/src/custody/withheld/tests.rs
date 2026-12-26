@@ -70,7 +70,7 @@ fn a_reader_opens_a_row_without_its_digests_and_never_with_only_some_of_them() {
     let sent: DiagnosticEvidenceRef = serde_json::from_value(shown_with(AdviceDisclosure::Redacted, &row)).unwrap();
     assert!(sent.are_digests_withheld() && sent.can_be_opened() && sent.means(&row));
     assert!(!sent.is_valid(), "nothing is stored with it");
-    assert!(sent.key().is_ok() && sent.key().unwrap() != row.key().unwrap());
+    assert_eq!(sent.key().unwrap(), row.key().unwrap(), "both name the same row");
     assert!(row.can_be_opened() && row.means(&row));
 
     type Digest = fn(&mut DiagnosticEvidenceRef) -> &mut OriginalDigest;

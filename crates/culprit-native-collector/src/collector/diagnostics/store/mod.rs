@@ -114,7 +114,7 @@ impl From<Rejected> for Error {
     }
 }
 
-/// The committed revision ids already authenticate their complete evidence lists.
+/// It covers the revisions with every digest in them. Their IDs only name them.
 fn replay_digest(update: &DiagnosticUpdate) -> Result<String> {
     if !culprit_model::valid_digest(&update.step_id)
         || !update.checkpoint.is_valid()
@@ -122,8 +122,8 @@ fn replay_digest(update: &DiagnosticUpdate) -> Result<String> {
     {
         return Err(locate_error!(integrity()));
     }
-    let revision_ids = update.revisions.iter().map(|revision| &revision.id).collect::<Vec<_>>();
-    culprit_protocol::capture_digest(&(&update.step_id, &update.checkpoint, &update.historical_episodes, revision_ids))
+    let DiagnosticUpdate { step_id, checkpoint, historical_episodes, revisions, analyzed_at: _ } = update;
+    culprit_protocol::capture_digest(&(step_id, checkpoint, historical_episodes, revisions))
         .map_err(|_| locate_error!(integrity()))
 }
 

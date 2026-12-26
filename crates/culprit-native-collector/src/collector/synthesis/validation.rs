@@ -3,11 +3,12 @@
 use super::*;
 use culprit_model::EngineRefusal;
 use culprit_model::{ComponentVersion, error_detail::DeliveryProblem};
-use culprit_model::{EngineId, Roster, locate_error};
+use culprit_model::{EngineId, OriginalDigest, Roster, locate_error};
 use culprit_protocol::DiagnosticEvidenceRef;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) struct AuthenticatedRows(BTreeMap<String, EngineId>);
+/// The rows by their proof, so a reference to an exchanged row isn't one of them.
+pub(crate) struct AuthenticatedRows(BTreeMap<OriginalDigest, EngineId>);
 
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, owner = Self::enclosing_owner)]
@@ -24,13 +25,13 @@ impl IncidentWithOwner<'_> {
 
 impl AuthenticatedRows {
     fn owner(&self, reference: &DiagnosticEvidenceRef) -> Result<EngineId> {
-        self.0.get(&reference.key()?).cloned().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))
+        self.0.get(&reference.proof()?).cloned().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))
     }
 
     /// The analysis read the row itself, or the collector had kept it for the analysis.
-    fn require(&self, reference: &DiagnosticEvidenceRef, kept: &BTreeSet<String>) -> Result<()> {
-        let key = reference.key()?;
-        if self.0.contains_key(&key) || kept.contains(&key) {
+    fn require(&self, reference: &DiagnosticEvidenceRef, kept: &BTreeSet<OriginalDigest>) -> Result<()> {
+        let row = reference.proof()?;
+        if self.0.contains_key(&row) || kept.contains(&row) {
             return Ok(());
         }
         Err(locate_error!(DeliveryProblem::Integrity.error(), "synthesis.evidence.never_kept"))
@@ -81,7 +82,7 @@ impl SynthesisInput {
         let mut authenticated_rows = BTreeMap::new();
         for capture in self.captures() {
             for reference in capture.row_references() {
-                authenticated_rows.insert(reference?.key()?, capture.source().target.engine());
+                authenticated_rows.insert(reference?.proof()?, capture.source().target.engine());
             }
         }
         let rows = AuthenticatedRows(authenticated_rows);
@@ -107,11 +108,11 @@ impl SynthesisInput {
 
     /// Rows that the collector saw earlier and kept something of. Of the short waits, that is what a poll said about
     /// everybody who took part, and of another incident everything that its last answer rests on.
-    fn kept_rows(&self) -> Result<BTreeSet<String>> {
+    fn kept_rows(&self) -> Result<BTreeSet<OriginalDigest>> {
         let waits = self.seen_waits.iter().flat_map(|page| &page.kept);
         let of_waits = waits.flat_map(|wait| wait.taken.evidence());
         let of_others = self.earlier_answers.others.iter().flat_map(|other| other.case.participants.evidence());
-        of_waits.chain(of_others).map(DiagnosticEvidenceRef::key).collect()
+        of_waits.chain(of_others).map(DiagnosticEvidenceRef::proof).collect()
     }
 
     /// The answer that this one took something over from. Its rows were authenticated before it was saved, so it has to be

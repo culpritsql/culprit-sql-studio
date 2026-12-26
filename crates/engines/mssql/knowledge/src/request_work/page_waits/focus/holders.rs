@@ -184,7 +184,7 @@ impl<N: RequestSession, L: ActivityLock> PageTaskHolderFocus<RequestPoint<N, L>>
     where
         Self: Serialize,
     {
-        hash(&("page-task-holder-focus-v1", self))
+        culprit_protocol::capture_id(&("page-task-holder-focus-v1", self))
     }
 
     /// Storage authentication is the caller's responsibility. This comparison never replaces the original

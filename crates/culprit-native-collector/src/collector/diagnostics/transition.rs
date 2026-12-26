@@ -8,7 +8,7 @@ use culprit_model::locate_error;
 #[cfg(any(test, feature = "test-support"))]
 use culprit_protocol::DiagnosticAnalysisStatus;
 use culprit_protocol::{
-    CollectionTarget, DiagnosisRefusal, DiagnosticCaptureRef, DiagnosticEvidenceRef, capture_digest,
+    CollectionTarget, DiagnosisRefusal, DiagnosticCaptureRef, DiagnosticEvidenceRef, capture_id,
     collector_fleet::DiagnosticAnalysisIssue,
 };
 
@@ -336,7 +336,7 @@ pub(super) fn commit_revisions(
     checkpoint.input = input.parent.clone();
     checkpoint.episodes.retain(DiagnosticEpisode::retained_in_checkpoint);
     let changed = revisions.iter().map(|revision| revision.id.as_str()).collect::<Vec<_>>();
-    let step_id = capture_digest(&("diagnostic-admission-analysis-v2", changed, &input.parent))?;
+    let step_id = capture_id(&("diagnostic-admission-analysis-v2", changed, &input.parent))?;
     let analyzed_at = first.analyzed_at.clone();
     let update = DiagnosticUpdate { historical_episodes: vec![], step_id, analyzed_at, revisions, checkpoint };
     files.commit_change(input, update)

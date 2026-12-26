@@ -805,6 +805,12 @@ fn with_optional_presentation_map<R>(
     f()
 }
 
+/// Runs `f` for a reader whose rights are known, without any SQL to write.
+#[cfg(test)]
+pub(crate) fn with_disclosure<R>(disclosure: AdviceDisclosure, f: impl FnOnce() -> R) -> R {
+    with_optional_presentation_map(disclosure, None, Vec::new(), f)
+}
+
 /// Runs `f`, which writes an answer that somebody reads. If no caller said who that is, it's written for somebody without
 /// the originals. Every surface writes its answers through here, so a forgotten scope shows too little and never too much.
 pub fn for_any_reader<R>(f: impl FnOnce() -> R) -> R {

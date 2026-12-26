@@ -76,7 +76,7 @@ fn change_incidents(
     // What may be asked is a part of the change.
     let recipes = assignment.and_then(|assignment| assignment.recipes.as_ref());
     let step_id =
-        capture_digest(&("statement-hour-v2", DIAGNOSTIC_CONTROLLER_VERSION, &input.parent, recorded, recipes))?;
+        capture_id(&("statement-hour-v2", DIAGNOSTIC_CONTROLLER_VERSION, &input.parent, recorded, recipes))?;
     if files
         .journal
         .with_conn(|conn| stored::existing_step(conn, observation_id, &step_id))?

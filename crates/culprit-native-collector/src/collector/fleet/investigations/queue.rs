@@ -875,5 +875,5 @@ pub(super) fn result_matches_intent(
         return Ok(false);
     };
     let actual = lineage.checked_intent().map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
-    Ok(lineage.intent_key == intent.key()? && actual.matches_result_source(source))
+    Ok(lineage.is_of(intent) && actual.matches_result_source(source))
 }
