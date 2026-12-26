@@ -809,6 +809,10 @@ fn local_resource_headers_match_only_their_exact_bounded_snapshot_request() {
         panic!()
     };
     snapshot.dataset = SnapshotDataset::Operational;
+    assert!(foreign.matches_request(&request).is_ok(), "the counters of a database say whether it is writable");
+    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Settings);
+    let SourceObservation::Snapshot { snapshot, .. } = &mut foreign.observation else { panic!() };
+    snapshot.dataset = SnapshotDataset::Settings;
     assert!(
         foreign.matches_request(&request).is_err(),
         "a local role header cannot qualify an unrelated source family"

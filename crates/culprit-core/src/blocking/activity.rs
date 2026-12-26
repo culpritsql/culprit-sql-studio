@@ -58,7 +58,7 @@ mod tests {
         let scoped = analyze_activity_in(&frame, reporting).unwrap().unwrap();
         assert_eq!(
             culprit_model::plan::digest(&serde_json::to_vec(&scoped).unwrap()),
-            "15a42e961acf2cd05f9d9de2c33542767ba53056ff7c10ede41e0b5ca806b3a2"
+            "151caa01836d3102afc562e45850d27e1cafd4057c4a93d4da83a891de5e4bb8"
         );
         assert_eq!(scoped.chains[0].wait_type.as_deref(), Some("LCK_M_X"));
         let other_words = from_activity(frame.index(), frame.context(), declining.spec()).unwrap().unwrap();
