@@ -100,7 +100,7 @@ fn hour() -> DerivedWhen {
 }
 
 fn judged(finding: &Finding, text: Option<DefinedQuery>) -> DerivedCase {
-    of_finding(finding, &finding.facts, text, Some(measured()), &hour(), ANYBODY).unwrap()
+    of_finding(finding, &finding.facts, text, Some(measured()), &hour(), ANYBODY, &[]).unwrap()
 }
 
 fn only(case: &DerivedCase) -> (Vec<Role>, &Statement) {
@@ -332,7 +332,7 @@ fn a_statement_that_a_finding_about_something_else_names_is_shown_and_not_blamed
     for kind in [SubjectKind::Table, SubjectKind::Index, SubjectKind::Database, SubjectKind::Setting] {
         let finding = Finding { confidence: Confidence::High, ..about(kind, "app.orders") };
         let case =
-            of_finding(&finding, &finding.facts, Some(counted("41")), Some(measured()), &hour(), ANYBODY).unwrap();
+            of_finding(&finding, &finding.facts, Some(counted("41")), Some(measured()), &hour(), ANYBODY, &[]).unwrap();
         let (roles, known) = only(&case);
         assert_eq!((case.status, roles), (Status::Unestablished, vec![Role::Affected]), "{kind:?}");
         let Statement::Suffered { statement } = known else { panic!("{known:?}") };
@@ -346,7 +346,7 @@ fn a_statement_that_a_finding_about_something_else_names_is_shown_and_not_blamed
 fn a_setting_is_responsible_only_by_its_own_row_and_with_high_confidence() {
     let setting = |confidence, read: DiagnosticEvidenceRef| {
         let finding = Finding { confidence, ..about(SubjectKind::Setting, "work_memory") };
-        of_finding(&finding, &finding.facts, None, Some(read), &hour(), ANYBODY).unwrap()
+        of_finding(&finding, &finding.facts, None, Some(read), &hour(), ANYBODY, &[]).unwrap()
     };
     let own = || {
         let key = NativeRecordIdentity::Setting {
@@ -363,7 +363,7 @@ fn a_setting_is_responsible_only_by_its_own_row_and_with_high_confidence() {
     assert!(setting(Confidence::Medium, own()).participants.is_empty());
     assert!(setting(Confidence::High, measured()).participants.is_empty());
     let finding = Finding { confidence: Confidence::High, ..about(SubjectKind::Setting, "work_memory") };
-    let slowed = of_finding(&finding, &finding.facts, Some(counted("41")), Some(own()), &hour(), ANYBODY).unwrap();
+    let slowed = of_finding(&finding, &finding.facts, Some(counted("41")), Some(own()), &hour(), ANYBODY, &[]).unwrap();
     assert_eq!(slowed.status, Status::PartConfirmed, "also if it says which statement had the trouble");
     assert!(matches!(only(&slowed), (_, Statement::Suffered { .. })));
 }
@@ -378,7 +378,7 @@ fn a_statement_without_its_text_is_still_named_by_its_hash_and_its_queries() {
         if family.members.len() == 2 && family.id.label() == "0A"));
     // Without any row that measured it, nothing can be shown as evidence.
     let finding = insert(|_| {});
-    let unlinked = of_finding(&finding, &finding.facts, Some(definition("41")), None, &hour(), ANYBODY).unwrap();
+    let unlinked = of_finding(&finding, &finding.facts, Some(definition("41")), None, &hour(), ANYBODY, &[]).unwrap();
     assert!(unlinked.participants.is_empty() && unlinked.impact.shares.len() == 1);
 }
 
@@ -413,7 +413,9 @@ fn incident_of(finding: &Finding) -> JudgedExplanation {
     let recorded = finding.facts.recorded_statement.as_deref().unwrap().clone();
     let said = IncidentExplanation::default();
     let mut incident = CaseExplanation::default();
-    incident.add(of_recorded_work(said, recorded, Some(definition("41")), measured(), &hour()).unwrap()).unwrap();
+    incident
+        .add(of_recorded_work(said, recorded, Some(definition("41")), measured(), &hour(), ANYBODY, &[]).unwrap())
+        .unwrap();
     incident.judge(ANYBODY)
 }
 

@@ -8,8 +8,9 @@ use super::{
 use crate::telemetry::DiagnosticRevision;
 use culprit_check_kit::incident_limit::Trouble;
 use culprit_checks::blocking::{
-    LockCase, RunLimits, earlier_texts, is_long_at_work, is_over, known_limit_ms, long_requests, longest_of_each,
-    running_limit_ms, runs_are_over, speak_for, waits_for_lock, watch_pauses, watched, worth_a_case,
+    LockCase, RunLimits, Sorted, earlier_texts, is_long_at_work, is_over, known_limit_ms, long_requests,
+    longest_of_each, running_limit_ms, runs_are_over, short_waits, speak_for, waits_for_lock, watch_pauses, watched,
+    worth_a_case,
 };
 use culprit_model::{ActivityKey, ActivityScopeBasis, error_detail::CollectionStop, waits::WaitMechanism};
 use culprit_protocol::diagnostic_revision::RevisionSignal;
@@ -99,6 +100,7 @@ pub fn observe_diagnostic_activity<'l>(
     let long = long_requests(requests(), sees_every_request, before, limits, &mut watch);
     let mut batch = Baseline::admit(previous, &[], &scope, input, &at, analyzed_at)?;
     let mut focuses = Vec::new();
+    let mut too_short = Vec::new();
     let classified = ActivityEvidence::select_frame(&frame, policy, |row| known_limit_ms(&row.key, &long))?;
     let uncertain_blocking = ActivityEvidence::context_for_frame(&frame, &classified.uncertain);
     let waits = lock_waits(&frame);
@@ -138,7 +140,11 @@ pub fn observe_diagnostic_activity<'l>(
             of_requests.extend(signals.into_iter().map(|signal| (signal, row)));
         }
         cases.extend(waits::of_requests(of_requests, &long, &batch.ongoing().collect::<Vec<_>>()));
-        let cases = worth_a_case(cases, |signal| batch.is_ongoing(signal), sees_all_waits, before, &mut watch);
+        let Sorted { cases, others } =
+            worth_a_case(cases, |signal| batch.is_ongoing(signal), sees_all_waits, before, &mut watch);
+        let owner = culprit_portable_roster::profile_for_id(&source.target.engine());
+        let owner = owner.ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+        too_short = short_waits(&(&frame).into(), &others, input, &at, owner)?;
         let mut lock_cases = Vec::new();
         for waits::Seen { wait: signal, shown_by: row, waiting, counted } in cases {
             let reference = frame.references().get(&row.key).copied();
@@ -205,7 +211,7 @@ pub fn observe_diagnostic_activity<'l>(
             issue,
         })
     })?;
-    Ok(batch.finish()?.with_focuses(focuses))
+    Ok(DiagnosticObservationUpdate { short_waits: too_short, ..batch.finish()?.with_focuses(focuses) })
 }
 
 /// Who blocked whom is in the poll. The question about it also brings the statements, and a server that remembers them

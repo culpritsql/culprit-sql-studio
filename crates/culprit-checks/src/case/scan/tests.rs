@@ -51,7 +51,7 @@ fn evidence(scan: &FixtureScan, finding: &Finding) -> ScanEvidence {
 fn judged(scan: &FixtureScan, finding: &Finding) -> DerivedCase {
     let ScanEvidence { text, measured } = evidence(scan, finding);
     let looked_at = with_rows(scan, |rows| rows.looked_at());
-    of_finding(finding, &finding.facts, text, measured, &looked_at, ANYBODY).unwrap()
+    of_finding(finding, &finding.facts, text, measured, &looked_at, ANYBODY, &[]).unwrap()
 }
 
 #[test]

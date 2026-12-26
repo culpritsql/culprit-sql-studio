@@ -1,7 +1,11 @@
 //! What a finding says about who or what is responsible, in the same form as an incident. Its check decided that there is
 //! a problem and how sure that is. Here it is only decided what the recorded work shows about the statement, the setting
 //! or the query that the check names.
-use super::{Case, DerivedParticipant, Role, Statement, verdict};
+use super::{
+    Case, DerivedParticipant, Role, Statement,
+    held_up::{HeldUp, waited_for_locks},
+    verdict,
+};
 use crate::work_share::room::shorten_until;
 use culprit_model::{
     NativeQueryIdentity, Result, WaitClass,
@@ -18,6 +22,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DiagnosticEvidenceRef, NativeRecordIdentity,
+    blocking::SeenWait,
     derived_diagnosis::{
         CaseVerdict, DefinedQuery, DerivedCase, DerivedClaim, DerivedConfidence, DerivedImpact, MAX_DERIVED_SQL_BYTES,
         explanation::IncidentExplanation,
@@ -42,7 +47,8 @@ pub fn has_room_for(recorded: &FindingStatement) -> bool {
 }
 
 /// `text` is the statement's own, and `measured` is the row that says most about it. `looked_at` is the time from
-/// which the check had its evidence, and `rule` is what the check declared.
+/// which the check had its evidence, and `rule` is what the check declared. `seen` has the waits that polls saw in the time
+/// of the finding, each with the recorded query that every participant was running.
 pub fn of_finding<Facts>(
     finding: &Finding<Facts>,
     facts: &FindingFacts,
@@ -50,11 +56,15 @@ pub fn of_finding<Facts>(
     measured: Option<DiagnosticEvidenceRef>,
     looked_at: &DerivedWhen,
     rule: Responsibility,
+    seen: &[SeenWait],
 ) -> Result<DerivedCase> {
     let mut case = Case::default();
     let mut claims = Vec::new();
     let (mut shares, mut over_day) = (Vec::new(), Vec::new());
     let subject = finding.subject.kind;
+    let recorded = facts.recorded_statement.as_deref();
+    let is_about_locks = facts.lock_wait.is_some() || recorded.is_some_and(waited_for_locks);
+    let held_up = who_held_up(recorded, is_about_locks, text.as_ref(), seen);
     match (&facts.recorded_statement, text) {
         (Some(recorded), text) => {
             shares.clone_from(&recorded.shares);
@@ -84,6 +94,8 @@ pub fn of_finding<Facts>(
         let (kind, proof) = (DerivedPartKind::Setting, DerivedPartProof::FoundByCheck);
         case.blame(ResponsiblePart::new(kind, &finding.subject.name, proof, vec![value])?)?;
     }
+    let (case, who_held_it_up) = held_up.add_to(case, rule)?;
+    claims.extend(who_held_it_up.map(|text| DerivedClaim { kind: DerivedClaimKind::Observed, text: text.into() }));
     let judged = case.judge(rule);
     let verdict = CaseVerdict {
         status: judged.verdict.status,
@@ -96,17 +108,42 @@ pub fn of_finding<Facts>(
 }
 
 /// Adds the statement whose work opened an incident. It gets the role and the proof that it has in the finding of its hour.
+/// `rule` is what the incident declared.
 pub fn of_recorded_work(
     mut said: IncidentExplanation,
     mut recorded: FindingStatement,
     text: Option<DefinedQuery>,
     measured: DiagnosticEvidenceRef,
     looked_at: &DerivedWhen,
+    rule: Responsibility,
+    seen: &[SeenWait],
 ) -> Result<IncidentExplanation> {
     shorten_until(&mut recorded, &has_room_for).into_iter().for_each(|sentence| said.add_limitation(sentence));
-    said.participants.add(measured_statement(&recorded, !did_the_work(&recorded), text, measured, looked_at)?)?;
+    let held_up = who_held_up(Some(&recorded), waited_for_locks(&recorded), text.as_ref(), seen);
+    let mut case = Case::default();
+    case.merge(std::mem::take(&mut said.participants))?;
+    case.add(measured_statement(&recorded, !did_the_work(&recorded), text, measured, looked_at)?)?;
+    let (case, who_held_it_up) = held_up.add_to(case, rule)?;
+    if let Some(sentence) = who_held_it_up {
+        said.claim(DerivedClaimKind::Observed, sentence);
+    }
+    said.participants = case.participants;
     (said.shares, said.over_day) = (recorded.shares, recorded.over_day);
     Ok(said)
+}
+
+/// Who held up a statement in the waits that polls saw. Nobody, unless its waits for locks are what it's about.
+fn who_held_up<'a>(
+    recorded: Option<&FindingStatement>,
+    is_about_locks: bool,
+    text: Option<&DefinedQuery>,
+    seen: &'a [SeenWait],
+) -> HeldUp<'a> {
+    if !is_about_locks {
+        return HeldUp::default();
+    }
+    let members = recorded.iter().flat_map(|recorded| &recorded.statement.members).map(|member| &member.query);
+    HeldUp::of(&members.chain(text.map(|text| &text.identity)).collect::<Vec<_>>(), seen)
 }
 
 /// Whether it did the work that it is named for. If it stands out only by the time in which it waited for others, somebody

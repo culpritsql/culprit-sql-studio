@@ -1,7 +1,62 @@
 //! Which of the short waits of an hour are kept with everybody who took part.
-use culprit_model::{ledger::UtcHour, wait_resources::ObservedWaitResource};
-use culprit_protocol::blocking::{MAX_SEEN_WAITS, SeenWait, SeenWaits};
+use super::{
+    SeenAt, SharedWait, taking_part,
+    waits::{waited_ms, waits_for_lock},
+};
+use culprit_model::{Result, UtcInstant, ledger::UtcHour, wait_resources::ObservedWaitResource};
+use culprit_protocol::{
+    DiagnosticCaptureRef,
+    activity::{ActivityLock, NativeSessionDetails, RequestPoint},
+    blocking::{BlockingClassifier, MAX_SEEN_WAITS, SeenWait, SeenWaits, ShortWait},
+};
 use std::cmp::Reverse;
+
+/// So many of the waits of one poll are kept.
+const MAX_OF_A_POLL: usize = 4;
+
+/// An hour is explained with the longest waits for so many things.
+pub const MAX_THINGS_OF_AN_HOUR: u32 = 64;
+
+/// The longest of the lock waits for which a poll opens no incident, each with everybody who took part. A wait of which
+/// nobody knows who caused it is left out, because it says nothing more than the hour itself.
+pub fn short_waits<'a, Wait, N, L>(
+    seen: &SeenAt<'_, 'a, RequestPoint<N, L>>,
+    waits: &[SharedWait<'a, Wait, RequestPoint<N, L>>],
+    capture: &DiagnosticCaptureRef,
+    at: &UtcInstant,
+    classifier: &(impl BlockingClassifier + ?Sized),
+) -> Result<Vec<ShortWait>>
+where
+    N: NativeSessionDetails + Clone,
+    L: ActivityLock + Clone,
+{
+    let longest = |wait: &SharedWait<'a, Wait, _>| {
+        let named = wait.waiting.iter().filter_map(|row| waited_ms(row)).max();
+        named.max(wait.counted.and_then(|counted| counted.longest_ms))
+    };
+    let mut locks: Vec<_> = waits.iter().filter(|wait| waits_for_lock(wait.shown_by)).collect();
+    locks.sort_by_key(|wait| Reverse(longest(wait)));
+    let mut kept = Vec::new();
+    for wait in locks.into_iter().take(MAX_OF_A_POLL) {
+        let taken = taking_part(seen, &wait.shown_by.key, None, classifier)?;
+        if taken.edges.is_empty() {
+            continue;
+        }
+        let named = u32::try_from(wait.waiting.len()).unwrap_or(u32::MAX);
+        let resources = wait.shown_by.wait.iter().flat_map(|wait| &wait.identified_resources);
+        kept.push(ShortWait {
+            waited_for: resources.into_iter().next().cloned(),
+            wait: SeenWait {
+                at: at.clone(),
+                capture: capture.clone(),
+                waiting: wait.counted.map_or(named, |counted| counted.at_least.max(named)),
+                longest: longest(wait),
+                taken,
+            },
+        });
+    }
+    Ok(kept)
+}
 
 /// Adds what one poll saw. `earlier` is what the hour already has for the same thing.
 ///

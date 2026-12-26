@@ -36,6 +36,13 @@ pub struct SeenWait {
     pub taken: DerivedParticipants,
 }
 
+/// A wait that a poll saw and that opened no incident.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShortWait {
+    pub waited_for: Option<ObservedWaitResource>,
+    pub wait: SeenWait,
+}
+
 impl SeenWaits {
     pub fn is_valid(&self) -> bool {
         let fits = |wait: &SeenWait| {

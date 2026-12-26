@@ -5,28 +5,32 @@ use culprit_model::{
     message,
 };
 use culprit_protocol::derived_diagnosis::responsibility::{PartEvidence, Responsibility, StatementEvidence, Suspect};
-/// Somebody waited for a lock.
-pub const LOCK_HOLDER: Responsibility = Responsibility::OneOf {
-    who: &[
-        Suspect::Statement(StatementEvidence::StatementTransaction),
-        Suspect::Statement(StatementEvidence::QueuedRequest),
-        Suspect::Session(Role::HeadBlocker),
-        Suspect::Session(Role::LastKnownBlocker),
-        Suspect::Session(Role::Holder),
-        Suspect::Part(DerivedPartKind::Job, PartEvidence::RanAsParticipant),
-        Suspect::Part(DerivedPartKind::Maintenance, PartEvidence::RanAsParticipant),
-    ],
-    unknown: || message!("view.case.who.lock"),
-};
+/// Whoever can hold a lock for which others wait.
+const HAD_THE_LOCK: [Suspect; 7] = [
+    Suspect::Statement(StatementEvidence::StatementTransaction),
+    Suspect::Statement(StatementEvidence::QueuedRequest),
+    Suspect::Session(Role::HeadBlocker),
+    Suspect::Session(Role::LastKnownBlocker),
+    Suspect::Session(Role::Holder),
+    Suspect::Part(DerivedPartKind::Job, PartEvidence::RanAsParticipant),
+    Suspect::Part(DerivedPartKind::Maintenance, PartEvidence::RanAsParticipant),
+];
 
-/// The time that a statement waited for locks was added up. Nothing says who held them.
-pub const LOCK_TIME: Responsibility = Responsibility::OneOf {
-    who: &[
-        Suspect::Statement(StatementEvidence::StatementTransaction),
-        Suspect::Session(Role::HeadBlocker),
-        Suspect::Session(Role::Holder),
-    ],
-    unknown: || message!("view.case.who.lock_time"),
+/// Somebody waited for a lock.
+pub const LOCK_HOLDER: Responsibility =
+    Responsibility::OneOf { who: &HAD_THE_LOCK, unknown: || message!("view.case.who.lock") };
+
+/// The time that a statement waited for locks was added up. Only a poll that saw one of these waits says who held them.
+pub const LOCK_TIME: Responsibility =
+    Responsibility::OneOf { who: &HAD_THE_LOCK, unknown: || message!("view.case.who.lock_time") };
+
+/// A statement needed a large part of the recorded time. It did that work itself, or it waited for somebody else's lock.
+pub const HEAVY_STATEMENT: Responsibility = Responsibility::OneOf {
+    who: &{
+        let [one, two, three, four, five, six, seven] = HAD_THE_LOCK;
+        [Suspect::Statement(StatementEvidence::MeasuredWork), one, two, three, four, five, six, seven]
+    },
+    unknown: || message!("view.case.who.heavy_statement"),
 };
 
 /// The waits of a whole day were added up. Nothing says who had what the others waited for.

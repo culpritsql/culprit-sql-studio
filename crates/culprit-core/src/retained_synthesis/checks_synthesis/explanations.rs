@@ -148,7 +148,8 @@ impl<'a> IncidentExplanations<'a> {
         roster: &Roster,
         rankings: &dyn ReportPartsBuilder,
     ) -> Result<JudgedExplanation> {
-        self.explain(episode, self.select_report(episode)?, roster, Some(rankings))
+        let hour = queries::HourSources { rankings, polls: &[] };
+        self.explain(episode, self.select_report(episode)?, roster, Some(hour))
     }
 
     /// The batch has already checked engine ownership for this selection before running any checks.
@@ -157,7 +158,8 @@ impl<'a> IncidentExplanations<'a> {
         replay: &super::NativeReplay<'_>,
         episode: &DiagnosticEpisode,
     ) -> Result<JudgedExplanation> {
-        self.explain(episode, self.select_report(episode)?, replay.engine.roster(), Some(replay.builder))
+        let hour = queries::HourSources { rankings: replay.builder, polls: replay.polls };
+        self.explain(episode, self.select_report(episode)?, replay.engine.roster(), Some(hour))
     }
 
     /// What is left of an incident if a part of its evidence belongs to something else: the poll that found it, and the
@@ -261,7 +263,7 @@ impl<'a> IncidentExplanations<'a> {
         episode: &DiagnosticEpisode,
         report: Option<SelectedReport<'a, '_>>,
         roster: &Roster,
-        rankings: Option<&dyn ReportPartsBuilder>,
+        hour: Option<queries::HourSources<'_>>,
     ) -> Result<JudgedExplanation> {
         #[cfg(test)]
         self.explanation_started.get_or_init(|| ());
@@ -280,7 +282,7 @@ impl<'a> IncidentExplanations<'a> {
         let (opening, hit_most_often) = self.opening(episode, roster, texts)?;
         case.add(opening)?;
         if let Some(selected) = report {
-            case.add(from_report(selected, episode, &self.jobs, roster, rankings)?)?;
+            case.add(from_report(selected, episode, &self.jobs, roster, hour)?)?;
         }
         if unexplained && let Some(task) = episode.signal.task_point() {
             case.add(task.unanswered(episode.issue.as_ref()))?;
@@ -438,7 +440,7 @@ fn from_report<'a>(
     episode: &DiagnosticEpisode,
     jobs: &job_history::JobHistory<'a>,
     roster: &Roster,
-    rankings: Option<&dyn ReportPartsBuilder>,
+    hour: Option<queries::HourSources<'_>>,
 ) -> Result<Explanation> {
     let SelectedReport { original, position, definitions, .. } = selected;
     let engine = RetainedAccess::resolve(roster, original.source().target.engine())?;
@@ -450,7 +452,7 @@ fn from_report<'a>(
         ReportInput::Statement(opened) => match &episode.scope.population {
             DiagnosticPopulation::QueryHistory { history } => {
                 let recorded = queries::Recorded { original, definitions, history };
-                queries::of_hour(&recorded, opened, engine, rankings)
+                queries::of_hour(&recorded, opened, engine, episode.signal.responsible(), hour)
             }
             _ => Err(locate_error!(invalid())),
         },

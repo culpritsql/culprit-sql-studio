@@ -7,8 +7,9 @@ use crate::{Finding, ResolvedSnapshot, telemetry::*};
 use culprit_model::derived_diagnosis::DerivedContextIssue;
 use culprit_model::{ComponentVersion, Engine, error::Error, finding::SubjectKind, locate_error};
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem, ledger::EarlierPages};
-use culprit_protocol::derived_diagnosis::{
-    DerivedChangeEvaluation, DerivedDiagnosisDescription, participants::DerivedWhen,
+use culprit_protocol::{
+    blocking::SeenWaits,
+    derived_diagnosis::{DerivedChangeEvaluation, DerivedDiagnosisDescription, participants::DerivedWhen},
 };
 
 use crate::retained_synthesis::collected_evidence::settings::SettingsProjection;
@@ -56,6 +57,8 @@ pub struct EarlierAnalyses<'a> {
     /// What was read of the hours before the primary, or `None` where nobody keeps it.
     pub hours: Option<&'a EarlierPages>,
     pub answers: Option<&'a EarlierAnswers>,
+    /// The short waits that the polls of the primary's hours saw.
+    pub polls: &'a [SeenWaits],
 }
 
 /// The last answers about the incidents of the primary. Somebody who repeats an analysis elsewhere gets the same result with
@@ -148,6 +151,7 @@ impl ChecksSynthesizer {
             changes,
             change_issues: settings.issues,
             earlier_hours: earlier.hours,
+            polls: earlier.polls,
         })
     }
 }
@@ -177,6 +181,7 @@ pub struct NativeReplay<'a> {
     changes: ChangePlan<'a, TelemetryRecord, crate::JobExecutionIdentity>,
     change_issues: Vec<DerivedContextIssue>,
     earlier_hours: Option<&'a EarlierPages>,
+    polls: &'a [SeenWaits],
 }
 
 impl SynthesisProjection for NativeReplay<'_> {
@@ -217,6 +222,7 @@ impl SynthesisProjection for NativeReplay<'_> {
             changes,
             change_issues: _,
             earlier_hours,
+            polls,
         } = self;
         let primary = selection.primary();
         let originals = selection.all();
@@ -234,10 +240,11 @@ impl SynthesisProjection for NativeReplay<'_> {
             hours: Vec::new(),
             read: collected_evidence::own::read_of(primary)?,
             server: collected_evidence::own::server_of(primary.source())?,
+            seen: Vec::new(),
         };
         let meaning = declared_meaning(primary.source())?;
         if primary.source().query_history().is_some() {
-            queries::findings(&selection, &catalogs, &mut context)?;
+            queries::findings(&selection, &catalogs, polls, &mut context)?;
         } else if statement_counters::supports(primary) {
             statement_counters::project(primary, originals, &catalogs, &mut context)?;
         } else if operational::supports(primary) || (meaning.is_some() && primary.source().target.database().is_some())

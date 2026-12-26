@@ -3,7 +3,7 @@ use super::{
     explanations::Explanation, invalid,
 };
 use crate::evidence::{NativeProjection, NativeRange};
-use crate::retained_synthesis::collected_evidence::ranking;
+use crate::retained_synthesis::{LaterHistory, collected_evidence::ranking};
 use crate::telemetry::SourceObservation;
 use crate::{RetainedStatements, Workload, engines::RankStatements};
 use culprit_checks::{case, work_share};
@@ -14,7 +14,7 @@ use culprit_evidence::original_projection::{
     window::{PreparedPopulation, history::index::HistoryInput},
 };
 use culprit_model::{
-    NativeQueryIdentity,
+    Engine, NativeQueryIdentity,
     derived_diagnosis::CollectedQueryPopulation,
     finding::{FindingStatement, QueryRef},
     locate_error,
@@ -23,19 +23,30 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CountedHistory,
+    blocking::{SeenWait, SeenWaits},
     derived_diagnosis::{
         DerivedFindingScope,
         participants::{DerivedParticipant, DerivedStatement, DerivedStatementIdentity, DerivedWhen},
+        responsibility::Responsibility,
     },
 };
+
+/// What an incident needs so that its hour can be read again.
+#[derive(Clone, Copy)]
+pub(super) struct HourSources<'a> {
+    pub rankings: &'a dyn ReportPartsBuilder,
+    pub polls: &'a [SeenWaits],
+}
 
 pub(super) fn findings(
     selection: &super::SelectedOriginals<'_, TelemetryRecord>,
     catalogs: &crate::retained_synthesis::collected_evidence::catalogs::CatalogContext,
+    polls: &[SeenWaits],
     context: &mut FindingContext<'_>,
 ) -> Result<()> {
     let original = selection.primary();
     let key = original.original().key()?;
+    context.seen = recognized(original, context.engine.owner(), polls)?;
     let history = HistoryInput::<NativeRange>::require(original)?.index(None)?;
     let analyses = crate::retained_synthesis::collected_evidence::analyze_history(
         &history,
@@ -107,17 +118,20 @@ pub(super) fn of_hour(
     recorded: &Recorded<'_>,
     opened: &HeavyStatement,
     engine: RetainedAccess<'_>,
-    rankings: Option<&dyn ReportPartsBuilder>,
+    rule: Responsibility,
+    sources: Option<HourSources<'_>>,
 ) -> Result<Explanation> {
     let said = work_share::incident::explanation(opened);
-    let Some(rankings) = rankings else { return Ok(said) };
+    let Some(HourSources { rankings, polls }) = sources else { return Ok(said) };
     let rank = ranking(rankings, engine);
     let found = match recorded.original.source().query_history() {
         Some(_) => recorded.in_history(opened, engine, rank)?,
         None => recorded.in_counters(opened, engine, &rank)?,
     };
     let Some((statement, FindingEvidence { text, measured: Some(measured), .. })) = found else { return Ok(said) };
-    case::of_recorded_work(said, statement, text, measured, &DerivedWhen::look(opened.hour.canonical()))
+    let seen = recognized(recorded.original, engine.owner(), polls)?;
+    let looked_at = DerivedWhen::look(opened.hour.canonical());
+    case::of_recorded_work(said, statement, text, measured, &looked_at, rule, &seen)
 }
 
 impl Recorded<'_> {
@@ -171,6 +185,14 @@ fn ranked(workload: &Workload, opened: &HeavyStatement) -> Option<(FindingStatem
     let mut own = ranked.filter(|one| one.members.iter().any(|member| opened.queries.contains(&member.query)));
     let statement = own.next()?;
     Some((*work_share::facts(workload, statement)?, work_share::queries_of(workload, &statement.id)))
+}
+
+/// The waits in which the history of this hour knows a statement.
+fn recognized(original: &NativeProjection<'_>, engine: Engine, polls: &[SeenWaits]) -> Result<Vec<SeenWait>> {
+    if polls.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(LaterHistory::of(engine, original)?.map(|history| history.recognize(polls)).unwrap_or_default())
 }
 
 /// `None` for a row that names no statement. A row of the activity names a request, which the first reading shows. A row
@@ -324,11 +346,12 @@ mod tests {
         let engine = RetainedAccess::resolve(&roster, original.source().target.engine()).unwrap();
 
         let recorded = Recorded { original: &original, definitions: None, history: &population };
-        let unranked = of_hour(&recorded, &opened, engine, None).unwrap();
+        let unranked = of_hour(&recorded, &opened, engine, case::who::HEAVY_STATEMENT, None).unwrap();
         assert!(unranked.participants.is_empty() && !unranked.claims.is_empty());
         let mut answer = case::CaseExplanation::default();
-        answer.add(of_hour(&recorded, &opened, engine, Some(&pipeline)).unwrap()).unwrap();
-        let case::JudgedExplanation { explanation, verdict } = answer.judge(case::who::MEASURED_STATEMENT);
+        let sources = HourSources { rankings: &pipeline, polls: &[] };
+        answer.add(of_hour(&recorded, &opened, engine, case::who::HEAVY_STATEMENT, Some(sources)).unwrap()).unwrap();
+        let case::JudgedExplanation { explanation, verdict } = answer.judge(case::who::HEAVY_STATEMENT);
         assert_eq!(verdict.status, DerivedAttributionStatus::StatementConfirmed, "{:#?}", explanation.participants);
         assert!(!verdict.impact.shares.is_empty() && verdict.impact.score > 0.0, "{:?}", verdict.impact);
         let [statement] = explanation.participants.entries[0].statements.as_slice() else { panic!("one statement") };

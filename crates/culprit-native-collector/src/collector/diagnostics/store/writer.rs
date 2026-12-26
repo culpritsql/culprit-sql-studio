@@ -1,4 +1,5 @@
 use super::*;
+use crate::collector::seen_waits;
 use culprit_model::locate_error;
 use culprit_model::{
     CaptureIdentity,
@@ -9,6 +10,7 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticCaptureRef, DiagnosticLifecycle,
     MAX_DIAGNOSTIC_EPISODES, OutboxCaptureState, RecordedHour,
+    blocking::ShortWait,
     collector_diagnostics::{CheckedTransition, forget_oldest},
     diagnostic_revision::RevisionEvidence,
 };
@@ -139,7 +141,10 @@ impl Files {
         let mut tried = self.commit_with_room(input, &mut diagnosis)?;
         loop {
             let error = match tried {
-                Commit::Step(HistoryStep::Saved(_)) => return Ok(HistoryStep::Saved(diagnosis.refusals)),
+                Commit::Step(HistoryStep::Saved(_)) => {
+                    self.keep_short_waits(input, &diagnosis.short_waits)?;
+                    return Ok(HistoryStep::Saved(diagnosis.refusals));
+                }
                 Commit::Step(HistoryStep::Stale(moved)) => return Ok(HistoryStep::Stale(moved)),
                 Commit::Refused(error) | Commit::Broken(error) => error,
             };
@@ -147,6 +152,15 @@ impl Files {
             diagnosis = less;
             tried = self.commit(input, &diagnosis)?;
         }
+    }
+
+    /// They explain the hour when it's over. If the collector stops right before this, they are only missing in there.
+    fn keep_short_waits(&mut self, input: &DiagnosticInput, short: &[ShortWait]) -> Result<()> {
+        if short.is_empty() {
+            return Ok(());
+        }
+        let target = input.controller_target()?;
+        self.journal.with_accounted_tx(|tx| seen_waits::keep(tx, target, input.controller_version, short))
     }
 
     /// What a question changes in one incident. If the change breaks a rule or a fixed limit, nothing is saved and the

@@ -64,7 +64,8 @@ impl Polls {
         let seen = groups.iter().flat_map(|(pool, rows)| rows.iter().map(|row| SharedWait::of_one(*pool, row)));
         let opened = worth_a_case(seen.collect(), |_| open, complete, self.last.as_ref(), &mut watch);
         assert!(watch.is_valid());
-        let opened = opened.iter().map(|one| one.shown_by.key.session.id.clone()).collect();
+        assert_eq!(opened.cases.len() + opened.others.len(), groups.iter().map(|(_, rows)| rows.len()).sum::<usize>());
+        let opened = opened.cases.iter().map(|one| one.shown_by.key.session.id.clone()).collect();
         self.last = Some(watch);
         opened
     }
@@ -77,7 +78,7 @@ fn counted(polls: &mut Polls, minute: u32, at_least: u32, longest_ms: u64, named
     let head = request("51");
     let counted = Some(CountedWaiters { at_least, longest_ms: Some(Counter::new(longest_ms)) });
     let seen = SharedWait { waiting: named.iter().collect(), counted, ..SharedWait::of_one(SMALL, &head) };
-    let opened = worth_a_case(vec![seen], |_| false, true, polls.last.as_ref(), &mut watch).len();
+    let opened = worth_a_case(vec![seen], |_| false, true, polls.last.as_ref(), &mut watch).cases.len();
     polls.last = Some(watch);
     opened
 }

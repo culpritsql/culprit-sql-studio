@@ -24,7 +24,7 @@ pub(crate) struct NewAnswer {
     pub is_open: bool,
 }
 
-fn episodes(rows: &[ExportedRecord]) -> impl Iterator<Item = &DiagnosticEpisode> {
+pub(crate) fn episodes(rows: &[ExportedRecord]) -> impl Iterator<Item = &DiagnosticEpisode> {
     rows.iter().filter_map(|row| match &row.record {
         TelemetryRecord::Operational(sample) => match &sample.body {
             ObservationBody::DiagnosticRevision(revision) => Some(&revision.episode),

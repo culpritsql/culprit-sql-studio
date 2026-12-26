@@ -12,19 +12,22 @@ use culprit_checks::{
 use culprit_model::Result;
 use culprit_protocol::{
     DiagnosticEvidenceRef, Look,
+    blocking::SeenWait,
     derived_diagnosis::{DefinedQuery, DerivedCase, participants::DerivedWhen, responsibility::Responsibility},
 };
 
-/// The case has the statement with its queries and shares, so the finding doesn't have them a second time.
+/// The case has the statement with its queries and shares, so the finding doesn't have them a second time. `seen` has the
+/// waits that polls saw in the time of the finding.
 pub(crate) fn with_its_case(
     mut finding: Finding,
     text: Option<DefinedQuery>,
     measured: Option<DiagnosticEvidenceRef>,
     looked_at: &DerivedWhen,
     rule: Responsibility,
+    seen: &[SeenWait],
 ) -> Result<(Finding, DerivedCase)> {
     make_room(&mut finding, &case::has_room_for);
-    let case = case::of_finding(&finding, &finding.facts.base, text, measured, looked_at, rule)?;
+    let case = case::of_finding(&finding, &finding.facts.base, text, measured, looked_at, rule, seen)?;
     finding.facts.base.recorded_statement = None;
     finding.facts.base.query_had_the_trouble = false;
     Ok((finding, case))
@@ -61,7 +64,8 @@ fn answered(
         grammar,
     };
     let ScanEvidence { text, measured } = rows.evidence(finding, &finding.facts.base)?;
-    let (mut answered, case) = with_its_case(finding.clone(), text, measured, &rows.looked_at(), rule)?;
+    // A scan looks once, so no poll saw anything for it.
+    let (mut answered, case) = with_its_case(finding.clone(), text, measured, &rows.looked_at(), rule, &[])?;
     answered.facts.case = Some(Box::new(case));
     Ok(answered)
 }

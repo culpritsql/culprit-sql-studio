@@ -45,7 +45,7 @@ pub use recurring::{
     shared_waits, watched,
 };
 pub use rounds::{is_long_at_work, watch_pauses};
-pub use seen::seen_in_hour;
+pub use seen::{MAX_THINGS_OF_AN_HOUR, seen_in_hour, short_waits};
 pub use spoken_for::{LockCase, case_of, goes_on_in, speak_for};
 pub(crate) use status::blocking_status;
 pub(crate) use taking_part::largest_that_fits;
@@ -53,4 +53,4 @@ pub use taking_part::{SeenAt, rest_of_the_chain, taking_part};
 pub use waits::{Waits, longest_of_each, stopped_waiting, waits_for_lock};
 pub(crate) use wording::transaction_name;
 pub use wording::{code_note, statement_label};
-pub use worth::{Candidate, Waiting, Worth, was_recorded_before, worth_a_case, worth_opening};
+pub use worth::{Candidate, Sorted, Waiting, Worth, was_recorded_before, worth_a_case, worth_opening};

@@ -2433,6 +2433,11 @@ sessions there are of each kind:
 If the poll has as many sessions of a kind as the server counted, nobody of that kind is missing. If one is missing, the
 incident stays open.
 
+A statement can spend most of an hour in such waits. So the collector keeps the longest lock waits that the polls of an
+hour saw, each with everybody who took part, for a day. When a statement stands out in the query history of that hour
+because it waited for locks, its finding and its incident also say who held it up in the waits that were seen, and in
+how many polls. They count only if the history knows the waiting statement as one of its own queries.
+
 Everybody who waits behind the same session is one incident, for as long as that session's transaction goes on. Everybody
 who waits for the same page is one incident too. Such waits come and go within milliseconds, so one poll without them
 says little: the incident ends when the polls have covered 15 minutes without a wait for the page. If the wait returns

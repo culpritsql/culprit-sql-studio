@@ -101,6 +101,7 @@ mod tests {
                 None,
                 &looked_at(),
                 culprit_check_kit::who::MEASURED_STATEMENT,
+                &[],
             )
             .unwrap();
             let mut rows = FindingRows::new(&description, row.database.clone(), owner.spec());
@@ -191,7 +192,7 @@ mod tests {
 
         let mut rows = FindingRows::new(&description, row.database.clone(), owner.spec());
         let (finding, case) =
-            with_its_case(row.finding.clone(), text, measured, &looked_at(), who::MEASURED_STATEMENT).unwrap();
+            with_its_case(row.finding.clone(), text, measured, &looked_at(), who::MEASURED_STATEMENT, &[]).unwrap();
         rows.admit(&row.finding, row.identity.clone(), finding, case, links(&row.inputs)).unwrap();
         let saved = rows.finish().remove(0);
         assert!(saved.is_valid());

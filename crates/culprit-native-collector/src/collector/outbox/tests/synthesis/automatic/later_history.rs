@@ -148,10 +148,7 @@ async fn an_incident_gets_its_query_from_the_hour_that_is_read_after_it() {
         }
         let database = source().target.telemetry_id().unwrap();
         outbox.returning().owes_diagnosis(&database);
-        assert!(
-            !compare(&mut outbox).await.unwrap(),
-            "{case}: only the archive knows its earlier incidents"
-        );
+        assert!(!compare(&mut outbox).await.unwrap(), "{case}: only the archive knows its earlier incidents");
         outbox.returning().settled_diagnosis(&database);
         assert!(compare(&mut outbox).await.unwrap(), "{case}");
         analyze_all(&outbox, &analysis).await;

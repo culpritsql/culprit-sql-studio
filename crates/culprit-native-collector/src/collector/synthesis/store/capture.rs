@@ -7,6 +7,7 @@ use crate::collector::{
         artifacts::VerificationObserver,
         completed_capture::{CaptureWork, CompletedCapture, CompletedCaptureRead},
     },
+    seen_waits,
     synthesis::{Kept, Synthesis, SynthesisInput, SynthesisRequest, Synthesized, Synthesizer},
 };
 use culprit_core::telemetry::*;
@@ -145,11 +146,15 @@ impl Files {
         }
         // The queue analyzes the originals in their order, and what it keeps of them is saved only with their results. So a
         // second attempt starts from the same hours and answers and gives the same result.
-        let (hours, answers) = self.journal.with_conn(|conn| {
+        let (hours, answers, seen_waits) = self.journal.with_conn(|conn| {
             let (source, rows) = (input.primary().source(), input.primary().records());
-            Ok((ledger::to_compare(conn, source, rows)?, answers::about(conn, rows)?))
+            Ok((
+                ledger::to_compare(conn, source, rows)?,
+                answers::about(conn, rows)?,
+                seen_waits::during(conn, source, rows)?,
+            ))
         })?;
-        let input = input.with_earlier_hours(hours).with_earlier_answers(answers);
+        let input = input.with_earlier_hours(hours).with_earlier_answers(answers).with_seen_waits(seen_waits);
         let analyzer = synthesizer.analyzer();
         let rules_version = synthesizer.rules_version().to_owned();
         let Synthesis { diagnosis, hours, refused } =

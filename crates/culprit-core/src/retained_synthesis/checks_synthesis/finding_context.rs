@@ -13,6 +13,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     AnalyzedHour, AssessedChecks, EvaluationSink,
+    blocking::SeenWait,
     derived_diagnosis::{DerivedFindingScope, participants::DerivedWhen},
 };
 
@@ -31,6 +32,8 @@ pub(super) struct FindingContext<'a> {
     pub read: ReadInterval,
     /// The server that the database runs on, if the original names it.
     pub server: Option<String>,
+    /// The waits that polls saw in the time of the primary, with the recorded queries of everybody who took part.
+    pub seen: Vec<SeenWait>,
 }
 
 impl FindingContext<'_> {
@@ -67,7 +70,7 @@ impl FindingContext<'_> {
                 queries.iter().find(|query| query.id == id).map(Into::into)
             })?;
             let rule = self.pipeline.responsible(&finding.check)?;
-            let (projected, case) = with_its_case(public, text, measured, &self.looked_at, rule)?;
+            let (projected, case) = with_its_case(public, text, measured, &self.looked_at, rule, &self.seen)?;
             self.rows.admit(finding, identity, projected, case, links)?;
         }
         Ok(())

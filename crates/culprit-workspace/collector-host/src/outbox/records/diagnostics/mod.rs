@@ -14,9 +14,11 @@ pub use checkpoint::{CheckpointPage, checkpoint_keys, checkpoint_page, replace_c
 mod history;
 mod hours;
 mod retirement;
+mod seen_waits;
 pub use history::*;
 pub use hours::*;
 pub use retirement::*;
+pub use seen_waits::{save_seen_waits, seen_waits_for, seen_waits_in};
 mod inputs;
 mod steps;
 pub use inputs::*;
@@ -40,7 +42,8 @@ pub fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
           +(SELECT coalesce(sum(coalesce(octet_length(update_json),0)+coalesce(octet_length(result_json),0)),0)
             FROM diagnostic_steps)
           +(SELECT coalesce(sum(octet_length(history)+octet_length(recorded)),0) FROM diagnostic_hours)
-          +(SELECT coalesce(sum(octet_length(episode)),0) FROM diagnostic_cases)",
+          +(SELECT coalesce(sum(octet_length(episode)),0) FROM diagnostic_cases)
+          +(SELECT coalesce(sum(octet_length(page)+octet_length(waited_for)),0) FROM diagnostic_seen_waits)",
             [],
             |row| row.get(0),
         )
@@ -84,5 +87,6 @@ CREATE TABLE diagnostic_hours(number INTEGER PRIMARY KEY AUTOINCREMENT,observati
 CREATE TABLE diagnostic_cases(incident TEXT PRIMARY KEY,controller_key TEXT NOT NULL,changed_at INTEGER NOT NULL,revision INTEGER NOT NULL,episode TEXT,compared INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX diagnostic_cases_of ON diagnostic_cases(controller_key);
 CREATE TABLE diagnostic_later_reads(number INTEGER PRIMARY KEY AUTOINCREMENT,observation_id TEXT NOT NULL UNIQUE,controller_key TEXT NOT NULL,added_at INTEGER NOT NULL);
+CREATE TABLE diagnostic_seen_waits(controller_key TEXT NOT NULL,hour INTEGER NOT NULL,waited_for TEXT NOT NULL,longest INTEGER NOT NULL,page TEXT NOT NULL,PRIMARY KEY(controller_key,hour,waited_for));
 CREATE INDEX diagnostic_later_reads_of ON diagnostic_later_reads(controller_key,number);
 ";

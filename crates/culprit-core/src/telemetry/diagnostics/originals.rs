@@ -199,7 +199,7 @@ impl DiagnosticOriginalCondition {
             ),
             Self::HeavyStatement { .. } => (
                 IncidentLimit::Decided("it needed far more of an hour than in the hours before"),
-                who::MEASURED_STATEMENT,
+                who::HEAVY_STATEMENT,
                 Trigger::Shared(SharedTrigger::HeavyStatement),
             ),
         };

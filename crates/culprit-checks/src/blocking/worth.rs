@@ -133,8 +133,15 @@ pub fn worth_opening<Wait: Trouble>(seen: &[Candidate<'_, Wait>], crowds: &BTree
     worth
 }
 
-/// The waits of one poll that have an open case or are worth one, in the same order. `watch` keeps what the next poll
-/// needs to recognize the others.
+/// The waits of one poll, each list in the order in which the poll has them.
+pub struct Sorted<Wait> {
+    /// They have an open case or are worth one.
+    pub cases: Vec<Wait>,
+    pub others: Vec<Wait>,
+}
+
+/// Which waits of one poll have an open case or are worth one. `watch` keeps what the next poll needs to recognize the
+/// others.
 ///
 /// An incomplete poll neither confirms that many still wait nor shows that they don't.
 pub fn worth_a_case<'a, Wait: Trouble, S, L>(
@@ -143,7 +150,7 @@ pub fn worth_a_case<'a, Wait: Trouble, S, L>(
     sees_every_waiter: bool,
     before: Option<&PollWatch>,
     watch: &mut PollWatch,
-) -> Vec<SharedWait<'a, Wait, ActivityPoint<S, L>>> {
+) -> Sorted<SharedWait<'a, Wait, ActivityPoint<S, L>>> {
     let before = before.filter(|last| last.scope_id == watch.scope_id && last.at < watch.at);
     let crowds = before.filter(|_| sees_every_waiter).map(|last| last.short.crowds.iter()).into_iter().flatten();
     let crowds = crowds.filter(|crowd| is_recent(crowd, &watch.at)).map(|crowd| crowd.trouble.as_str()).collect();
@@ -158,11 +165,14 @@ pub fn worth_a_case<'a, Wait: Trouble, S, L>(
             watch.short.remember_crowd(WaitCrowd { trouble, at: watch.at.clone() });
         }
     }
-    let (kept, others): (Vec<_>, Vec<_>) = seen.into_iter().enumerate().partition(|(at, _)| worth.cases.contains(at));
-    for wait in others.iter().flat_map(|(_, one)| &one.waiting).filter_map(|row| unmeasured(row)) {
+    let mut sorted = Sorted { cases: Vec::new(), others: Vec::new() };
+    for (at, one) in seen.into_iter().enumerate() {
+        if worth.cases.contains(&at) { sorted.cases.push(one) } else { sorted.others.push(one) }
+    }
+    for wait in sorted.others.iter().flat_map(|one| &one.waiting).filter_map(|row| unmeasured(row)) {
         watch.short.remember_unmeasured(wait);
     }
-    kept.into_iter().map(|(_, one)| one).collect()
+    sorted
 }
 
 fn is_recent(crowd: &WaitCrowd, at: &UtcInstant) -> bool {

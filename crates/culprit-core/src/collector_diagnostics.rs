@@ -8,6 +8,7 @@ use culprit_model::{
     error_detail::{CollectionStop, DeliveryProblem},
     locate_error,
 };
+use culprit_protocol::blocking::ShortWait;
 use culprit_protocol::collector_diagnostics::RetainedRoute;
 use culprit_protocol::{DiagnosisRefusal, DiagnosticCaptureRef, DiagnosticEvidenceRef, capture_digest};
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,11 +20,13 @@ pub type DiagnosticUpdate =
 pub struct Diagnosis {
     pub update: DiagnosticUpdate,
     pub refusals: BTreeSet<DiagnosisRefusal>,
+    /// What the poll saw below the limits of an incident.
+    pub short_waits: Vec<ShortWait>,
 }
 
 impl From<DiagnosticUpdate> for Diagnosis {
     fn from(update: DiagnosticUpdate) -> Self {
-        Self { update, refusals: BTreeSet::new() }
+        Self { update, refusals: BTreeSet::new(), short_waits: Vec::new() }
     }
 }
 
@@ -138,6 +141,7 @@ impl DiagnosticAnalysisInput<'_> {
         let continued =
             |episode: &&DiagnosticEpisode| update.revisions.iter().any(|revision| revision.episode.id == episode.id);
         Ok(Diagnosis {
+            short_waits: update.short_waits,
             refusals: update
                 .refusal
                 .into_iter()

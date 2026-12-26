@@ -11,6 +11,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     AnalyzedHour, DiagnosticCaptureRef, MAX_SYNTHESIS_CAPTURES as MAX_DERIVED_CAPTURES, RefusedEvidence,
+    blocking::SeenWaits,
 };
 mod automatic;
 mod context;
@@ -51,6 +52,7 @@ pub struct SynthesisInput {
     context_issues: Vec<SynthesisContextIssue>,
     earlier_hours: EarlierPages,
     earlier_answers: EarlierAnswers,
+    seen_waits: Vec<SeenWaits>,
 }
 
 /// What later analyses can need of this one after its originals are gone.
@@ -104,6 +106,7 @@ impl SynthesisInput {
             context_issues,
             earlier_hours: EarlierPages::default(),
             earlier_answers: EarlierAnswers::default(),
+            seen_waits: Vec::new(),
         };
         validate_capture_references(&input.captures().map(SynthesisCapture::original).collect::<Vec<_>>())?;
         Ok(input)
@@ -121,6 +124,13 @@ impl SynthesisInput {
     /// The last answers that the collector saved about the incidents of the primary.
     pub fn earlier_answers(&self) -> &EarlierAnswers {
         &self.earlier_answers
+    }
+    pub(crate) fn with_seen_waits(self, seen_waits: Vec<SeenWaits>) -> Self {
+        Self { seen_waits, ..self }
+    }
+    /// The short waits that the polls of the primary's hours saw.
+    pub fn seen_waits(&self) -> &[SeenWaits] {
+        &self.seen_waits
     }
     pub fn context_issues(&self) -> &[SynthesisContextIssue] {
         &self.context_issues

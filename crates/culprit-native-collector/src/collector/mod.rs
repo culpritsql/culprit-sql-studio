@@ -11,6 +11,7 @@ pub mod native_capture;
 pub mod outbox;
 pub mod qualifications;
 mod record_verification;
+mod seen_waits;
 pub mod service;
 mod store_wiring;
 pub mod synthesis;

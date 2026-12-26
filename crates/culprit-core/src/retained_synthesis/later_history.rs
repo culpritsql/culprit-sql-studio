@@ -6,6 +6,7 @@ use culprit_checks::case::{find_in_history, with_later_history};
 use culprit_model::{Engine, Result};
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef,
+    blocking::{SeenWait, SeenWaits},
     derived_diagnosis::DerivedParticipants,
     query_definitions::{PlanDefinition, QueryDefinition, RecordedDefinitions},
 };
@@ -45,6 +46,13 @@ impl<'a> LaterHistory<'a> {
             }
         }
         Some(Self { engine, database, capture, queries, plans })
+    }
+
+    /// The short waits in which this read knows the statement of somebody who took part, with what it says about them.
+    pub fn recognize(&self, polls: &[SeenWaits]) -> Vec<SeenWait> {
+        let kept = polls.iter().flat_map(|page| &page.kept);
+        let known = kept.filter_map(|wait| Some(SeenWait { taken: self.improve(&wait.taken)?, ..wait.clone() }));
+        known.collect()
     }
 
     /// The case with what this read adds to it. `None` if that is nothing new.

@@ -552,7 +552,7 @@ fn end_question(
 /// What is left of a diagnosis that the history refused with this error: the end of the question, or else only the end
 /// of the input. None if there was nothing more to leave out.
 fn with_less(input: &DiagnosticInput, tried: Diagnosis, error: &Error) -> Result<Option<Diagnosis>> {
-    let Diagnosis { update, mut refusals } = tried;
+    let Diagnosis { update, mut refusals, .. } = tried;
     let at = update.analyzed_at.as_str();
     if !refusals.iter().any(DiagnosisRefusal::loses_sample) {
         return refuse(input, broken_rule(error), at).map(Some);
@@ -601,7 +601,7 @@ fn finish_input(
         historical_episodes: Vec::new(),
         checkpoint,
     };
-    Ok(Diagnosis { update, refusals })
+    Ok(Diagnosis { refusals, ..update.into() })
 }
 
 enum FollowUp {
