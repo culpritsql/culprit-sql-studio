@@ -417,9 +417,9 @@ async fn a_server_that_never_answers_a_login_holds_nothing_and_gets_its_socket_c
         let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = silent.local_addr().unwrap();
         let connector = crate::connect::loopback_of(engine, address.port());
-        let journal = Arc::new(culprit_read::QuestionSessions::default());
-        connector.sessions.keep_in(journal.clone());
         for person in [false, true, false] {
+            let journal = Arc::new(culprit_read::QuestionSessions::default());
+            connector.sessions.keep_in(journal.clone());
             if person {
                 assert_eq!(left(&connector).await, SourceShutdown::Quiescent, "the next one may try");
             } else {
