@@ -366,9 +366,9 @@ async fn only_explicit_recovery_restores_a_selected_native_body_and_still_authen
 /// whole window that has such an answer ends in an error.
 #[tokio::test]
 async fn a_deadlock_is_read_by_its_reference_like_every_other_row() {
-    for (statement, is_whole) in
-        [("UPDATE dbo.Orders SET total = ?".to_owned(), true), ("x".repeat(20_000), true), ("x".repeat(200_000), false)]
-    {
+    // As a source gives it, without values. What isn't a statement at all would be hidden whole.
+    let statement = |columns| format!("SELECT {}id FROM dbo.orders", "total_of_the_year, ".repeat(columns));
+    for (statement, is_whole) in [(statement(1), true), (statement(1_000), true), (statement(10_000), false)] {
         let (source, row) = crate::capture_fixtures::deadlocks::deadlock(statement);
         let fixture = Fixture::new(source, vec![row.clone()]).await;
         let asked = [fixture.reference(TelemetryStream::DeadlockEvents, 1)];
