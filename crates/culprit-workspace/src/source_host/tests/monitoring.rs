@@ -1266,7 +1266,9 @@ fn standard_builtin_pg_profile_selectors_enroll_activity_settings_and_text_disab
 
 #[cfg(feature = "mysql-native-tests")]
 mod mysql_native_tests;
-#[cfg(any(feature = "postgres-native-tests", feature = "mysql-native-tests"))]
+#[cfg(any(feature = "postgres-native-tests", feature = "mysql-native-tests", feature = "yugabyte-native-tests"))]
 mod native_support;
 #[cfg(feature = "postgres-native-tests")]
 mod native_tests;
+#[cfg(feature = "yugabyte-native-tests")]
+mod yugabyte_native_tests;

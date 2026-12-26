@@ -103,6 +103,8 @@ POSTGRES_HOST = "culprit-postgres-host"
 YUGABYTE_HOST = "culprit-yugabyte-host"
 YUGABYTE_SINGLE_MODULES = ("real_server::native_tests::", "real_server::database_tests::")
 YUGABYTE_CLUSTER_MODULE = "real_server::cluster_tests::"
+YUGABYTE_MONITORING_TESTS = "source_host::tests::monitoring::yugabyte_native_tests::"
+YUGABYTE_COLLECTOR_FEATURES = ("yugabyte-native-tests", "store-adx", "recovery-azure", "auth-azure")
 # Restarts the server. It runs last, because Docker gives the restarted container another port.
 RESTART_TEST = "restarted_server_has_ended_a_cut_read"
 OPTIONAL_NATIVE_MODULES = {
@@ -731,6 +733,8 @@ SELECT 1;"""
                 if crate == "culprit-workspace" and self.fixture.engine == "mssql" and (
                         selection.startswith(("checks_synthesis::", "unsettled::"))):
                     self.test(crate, selection, test_features=("mssql-native-tests",))
+                elif crate == "culprit-workspace" and selection.startswith(YUGABYTE_MONITORING_TESTS):
+                    self.test(crate, selection, test_features=YUGABYTE_COLLECTOR_FEATURES)
                 else:
                     library = crate != "culprit-workspace"
                     self.test(crate, selection, library=library, skip=None)
@@ -800,6 +804,7 @@ SELECT 1;"""
             self.test("culprit-yugabyte-provider", "wire_tests::live_ysql_")
             self.test("culprit-yugabyte-provider", "interactive_tests::wire::live::")
             self.test("culprit-workspace", "services::live_native_", library=False)
+            self.test("culprit-workspace", YUGABYTE_MONITORING_TESTS, test_features=YUGABYTE_COLLECTOR_FEATURES)
         if fixture.engine != "mssql" and not self.files_in_memory:
             self.test(f"culprit-{fixture.engine}-provider", RESTART_TEST)
 

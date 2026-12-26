@@ -38,6 +38,7 @@ evidence-s3 = ["evidence", "dep:culprit-blob-s3", "culprit-store-registry/eviden
 postgres-native-tests = ["collector", "postgres"]
 mysql-native-tests = ["collector", "mysql"]
 mssql-native-tests = ["collector", "mssql"]
+yugabyte-native-tests = ["collector", "yugabyte"]
 connection-tls-tests = [
     "postgres",
     "mysql",

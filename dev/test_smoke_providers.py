@@ -1635,8 +1635,8 @@ class YugabyteSelections(unittest.TestCase):
     def selections(self, fixture, selected=None):
         with patch.object(smoke, "run_tests") as run:
             fixture.verify(selected)
-        return [(call.args[1], call.args[2], call.kwargs["library"], tuple(call.kwargs.get("skip", ())))
-                for call in run.call_args_list]
+        return [(call.args[1], call.args[2], call.kwargs["library"], tuple(call.kwargs.get("skip", ())),
+                 tuple(call.kwargs.get("test_features", ()))) for call in run.call_args_list]
 
     def test_single_node_defaults_and_explicit_filters_use_the_same_disjoint_targets(self):
         expected = [
@@ -1648,6 +1648,7 @@ class YugabyteSelections(unittest.TestCase):
             ("culprit-yugabyte-provider", "wire_tests::live_ysql_", True),
             ("culprit-yugabyte-provider", "interactive_tests::wire::live::", True),
             ("culprit-workspace", "services::live_native_", False),
+            ("culprit-workspace", smoke.YUGABYTE_MONITORING_TESTS, True),
         ]
         defaults = self.selections(self.database)
         self.assertEqual([case[:3] for case in defaults], expected)

@@ -739,7 +739,8 @@ mod monitoring;
 #[cfg(any(
     all(feature = "mssql", debug_assertions),
     feature = "postgres-native-tests",
-    feature = "mysql-native-tests"
+    feature = "mysql-native-tests",
+    feature = "yugabyte-native-tests"
 ))]
 mod product_read;
 mod profile_resolution;
