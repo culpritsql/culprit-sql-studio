@@ -9,13 +9,20 @@ use culprit_model::{
     workload::{RuntimeDuration, RuntimeQuantile},
 };
 use culprit_mysql_knowledge::{
-    ID, activity::MysqlActivityPoint, catalog::Kind, frozen_capture::FrozenCapture, read_request::CaptureSelection,
+    ID,
+    activity::MysqlActivityPoint,
+    blocking_capture::BlockingCapture,
+    catalog::Kind,
+    frozen_capture::FrozenCapture,
+    read_request::{BlockingRequest, CaptureSelection},
+    reads::capture::blocking::bounded_budget,
     resource_discovery::InstanceRead,
 };
 use culprit_protocol::{
     CollectionReadFields,
-    activity::{ActivityBlockingStatus, ActivityFrame, ActivityPopulation},
+    activity::{ActivityBlockingStatus, ActivityFrame, ActivityPopulation, BlockingClosureStatus, PreviousRequest},
     connection::ConnectionSpec,
+    request_work::RequestOrigin,
 };
 use culprit_read::FrozenStream;
 
@@ -381,6 +388,45 @@ async fn activity(provider: &crate::MysqlProvider) -> (Box<ActivityFrame<MysqlAc
     (frame, reader.read_metrics().unwrap())
 }
 
+/// The question that an incident asks about a request of the poll.
+async fn follow_up(
+    provider: &crate::MysqlProvider,
+    frame: &ActivityFrame<MysqlActivityPoint>,
+    asked: &MysqlActivityPoint,
+) -> Box<BlockingCapture> {
+    let origin = RequestOrigin {
+        target: &frame.context.target,
+        partition: &frame.context.partition,
+        database_writable: frame.context.database_writable,
+        observed_at: &frame.snapshot.at,
+        actor: &asked.key,
+        statement_identity: asked.statement_identity.as_ref(),
+        code: None,
+    };
+    let request = BlockingRequest::from_origin(culprit_mysql_knowledge::activity::SOURCE, origin, None).unwrap();
+    let selection = CaptureSelection::Blocking(Box::new(request));
+    let mut reader = frozen_reader(provider, selection, &bounded_budget(&CollectionBudget::default()));
+    let FrozenCapture::Blocking(answer) = read_frozen(&mut reader).await else { panic!("native blocking capture") };
+    answer
+}
+
+/// The follow-up has everybody's text, and of the idle one that holds the row also when its last statement ran.
+fn assert_names_the_idle_owner(answer: &BlockingCapture, waiter: &MysqlActivityPoint, owner: &str) {
+    assert_eq!((answer.closure.status, answer.missing.as_slice()), (BlockingClosureStatus::Observed, [].as_slice()));
+    let of = |id: &str| answer.frame.rows.iter().find(|row| row.key.session.id == id).expect("both sessions");
+    let text = |text: &DefinitionPayload| match text {
+        DefinitionPayload::Available { text, .. } => text.to_uppercase(),
+        DefinitionPayload::Unavailable { reason } => panic!("{reason:?}"),
+    };
+    let waiting = of(&waiter.key.session.id);
+    assert!(text(&waiting.statement).starts_with("CALL CULPRIT_OUTER"), "{:?}", waiting.statement);
+    let owner = of(owner);
+    let Some(PreviousRequest::Statement { text: last }) = &owner.previous else { panic!("its last statement") };
+    assert!(text(last).starts_with("UPDATE SMOKE_ROWS SET VALUE"), "{last:?}");
+    let (began, took) = (owner.last_request_age_ms.unwrap(), owner.session_context.last_statement_ms.unwrap());
+    assert!((1_000..60_000).contains(&began.get()) && took.get() <= began.get(), "{began:?} {took:?}");
+}
+
 #[tokio::test]
 #[ignore = "requires the owned MySQL/MariaDB fixture"]
 async fn healthy_activity_skips_lock_detail_and_sql_and_process_epoch_survives_second_boundaries() {
@@ -432,6 +478,8 @@ async fn the_poll_sees_who_waits_for_a_row_and_who_has_a_transaction_open_withou
     tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
     let (frame, _) = activity(&provider).await;
     let live = provider.live().await.unwrap();
+    let asked = frame.rows.iter().find(|row| row.key.session.id == waiter_id).expect("the blocked request");
+    let answer = follow_up(&provider, &frame, asked).await;
     owner.query_drop("ROLLBACK").await.unwrap();
     let _ = owner.disconnect().await;
     blocked.await.unwrap().unwrap();
@@ -440,6 +488,7 @@ async fn the_poll_sees_who_waits_for_a_row_and_who_has_a_transaction_open_withou
     assert_eq!(frame.snapshot.waiting_rows, Some(waiting as u32), "the server counts the same waits");
     let waiters: Vec<_> = frame.rows.iter().filter(|row| row.key.session.id == waiter_id).collect();
     let [waiter] = waiters.as_slice() else { panic!("the blocked request once, not {} times", waiters.len()) };
+    assert_names_the_idle_owner(&answer, waiter, &owner_id);
     assert!(waiter.key.request.is_some());
     assert!(waiter.statement_identity.is_some());
     assert_eq!(waiter.blocking_status, ActivityBlockingStatus::Unknown);

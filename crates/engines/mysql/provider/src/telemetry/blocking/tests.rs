@@ -62,21 +62,14 @@ pub(super) fn waiter(at: &str, payload: bool) -> Rec {
         row
     }
 }
-/// It sleeps in a transaction, and the server keeps the last statement of its thread.
+/// It sleeps in a transaction.
 pub(super) fn holder(at: &str, thread: u64) -> Rec {
-    let sql = "UPDATE shop.items SET note='private' WHERE id=42";
-    let row = actor::row_with(
-        2,
-        "Sleep",
-        false,
-        &[
-            ("thread_id", thread.into()),
-            ("observed_at", at.into()),
-            ("previous_text", sql.into()),
-            ("previous_text_bytes", (sql.len() as u64).into()),
-        ],
-    );
+    let row = actor::row_with(2, "Sleep", false, &[("thread_id", thread.into()), ("observed_at", at.into())]);
     actor::in_transaction(row, 420, 90_000, None)
+}
+/// The server keeps the last statement of its thread.
+fn last_text_of_the_holder() -> Rec {
+    actor::text(2, 3, "UPDATE shop.items SET note='private' WHERE id=42")
 }
 #[cfg(test)]
 async fn request() -> Fixture {
@@ -124,9 +117,10 @@ pub(super) fn reader(request: &Fixture) -> Reader<Read> {
             context("2020-01-01T06:00:01.400000Z", 1),
             epoch(),
             visibility(),
+            Ok(vec![last_text_of_the_holder()]),
         ])
         .with_native_phases()
-        .with_query_budget(33, 7),
+        .with_query_budget(MAX_QUERIES, 7),
         connector: connector(),
         focus: request.selection(),
         budget: request.budget.clone(),
@@ -140,7 +134,7 @@ pub(super) async fn observe_blocking(reader: &mut Reader<Read>) -> Result<Box<Bl
 }
 #[cfg(test)]
 #[tokio::test]
-async fn selected_native_metadata_owner_survives_both_points_eof_and_all_thirty_three_owned_phases() {
+async fn selected_native_metadata_owner_survives_both_points_eof_and_all_thirty_five_owned_phases() {
     for version in ["8.4.6", "11.8.9-MariaDB-ubu2404"] {
         let request = request_on(version).await;
         let mut reader = reader(&request);
@@ -153,7 +147,8 @@ async fn selected_native_metadata_owner_survives_both_points_eof_and_all_thirty_
             reader.io.replies[index] = Ok(vec![row.with_fields(&[("native_member", member(version).into())])]);
         }
         let capture = observe_blocking(&mut reader).await.unwrap();
-        assert_eq!(reader.query_count(), 33);
+        assert_eq!(reader.query_count(), 35);
+        assert!(capture.missing.is_empty());
         assert!(request.selection().origin().matches_scope(&capture.frame.context));
         assert_eq!(capture.outcome.binding, FocusedRequestBinding::Matched);
         assert_eq!(capture.outcome.membership, FocusedRequestMembership::Observed);
@@ -173,7 +168,7 @@ async fn selected_native_metadata_owner_survives_both_points_eof_and_all_thirty_
             CollectionReadFields::Page { records, next_cursor: None } if records.len() == 2
         ));
         assert!(reader.verify().await.unwrap());
-        assert_eq!(reader.query_count(), 33, "paging and verification cannot dispatch another native phase");
+        assert_eq!(reader.query_count(), 35, "paging and verification cannot dispatch another native phase");
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -242,7 +237,7 @@ async fn an_update_that_waits_for_a_row_names_the_idle_session_with_its_transact
     let capture = observe_blocking(&mut reader).await.unwrap();
     assert_eq!(capture.closure.status, BlockingClosureStatus::Observed);
     assert_eq!(capture.request_end, BlockingRequestState::SameStatement);
-    assert_eq!(reader.query_count(), 33, "the transaction and the last statement come with the sessions");
+    assert_eq!(reader.query_count(), 35, "one more query for the last statement");
     let [waiter, holder] = capture.frame.rows.as_slice() else { panic!("both sessions") };
     assert!(waiter.statement.is_available() && waiter.waiting_on_lock == Some(true));
     let wait = waiter.wait.as_ref().unwrap();
@@ -397,18 +392,7 @@ async fn a_wait_that_ends_at_any_moment_of_the_question_is_an_answer_and_no_fail
 #[tokio::test]
 async fn an_owner_that_works_keeps_its_statement_only_while_it_runs_the_same_one() {
     let working = |at: &str, event: u64| {
-        let sql = "UPDATE shop.items SET price=price+1";
-        let row = actor::row_with(
-            2,
-            "Query",
-            true,
-            &[
-                ("observed_at", at.into()),
-                ("event_id", event.into()),
-                ("sql_text", sql.into()),
-                ("sql_text_bytes", (sql.len() as u64).into()),
-            ],
-        );
+        let row = actor::row_with(2, "Query", true, &[("observed_at", at.into()), ("event_id", event.into())]);
         actor::in_transaction(row, 420, 90_000, None)
     };
     for (last, kept) in [(3, true), (5, false)] {
@@ -417,6 +401,7 @@ async fn an_owner_that_works_keeps_its_statement_only_while_it_runs_the_same_one
         for (index, at, event) in [(8, "2020-01-01T06:00:01.200000Z", 3), (11, "2020-01-01T06:00:01.300000Z", last)] {
             reader.io.replies[index] = Ok(vec![waiter(at, false), working(at, event)]);
         }
+        reader.io.replies[15] = Ok(vec![actor::text(2, last, "UPDATE shop.items SET price=price+1")]);
         let capture = observe_blocking(&mut reader).await.unwrap();
         let owner = capture.frame.rows.iter().find(|row| row.key.session.id == "2").unwrap();
         assert_eq!(owner.statement.is_available(), kept, "event {last}");
@@ -426,15 +411,15 @@ async fn an_owner_that_works_keeps_its_statement_only_while_it_runs_the_same_one
 }
 #[cfg(test)]
 #[tokio::test]
-async fn caller_thirty_two_cannot_publish_a_frame_without_the_mandatory_final_native_guard() {
+async fn a_caller_with_less_than_the_declared_queries_gets_no_answer_with_a_gap() {
     let mut request = request().await;
-    request.budget.max_queries = 32;
+    request.budget.max_queries = 34;
     let mut reader = reader(&request);
-    reader.io = reader.io.with_query_budget(32, 7);
+    reader.io = reader.io.with_query_budget(34, 7);
     let error = reader.observe().await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
     assert!(reader.verified.is_none());
-    assert_eq!(reader.query_count(), 32);
+    assert_eq!(reader.query_count(), 34);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 #[cfg(test)]
@@ -469,7 +454,7 @@ async fn ended_reused_or_changed_requests_cannot_donate_later_lock_edges_or_sql_
         let observed = observe_blocking(&mut reader).await.unwrap();
         assert!(observed.closure.status.is_limited(), "{defect}");
         assert_eq!(observed.frame.rows.len(), 1, "{defect} must not name a different current holder or query");
-        assert_eq!(reader.query_count(), 33);
+        assert_eq!(reader.query_count(), 33, "nobody is left whose text is unknown");
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -526,6 +511,32 @@ async fn native_errors_at_every_selected_phase_stop_once_preserve_first_cause_an
         }
     }
 }
+/// The server has confirmed that it stopped the query, so the chain that it already told stays.
+#[cfg(test)]
+#[tokio::test]
+async fn texts_that_come_too_late_leave_the_whole_chain() {
+    use culprit_protocol::activity::{AnswerPart, MissingPart, MissingReason};
+    let request = request().await;
+    let mut native = reader(&request);
+    native.io.replies[15] = Err(CollectionStop::TimedOut.error());
+    let capture = observe_blocking(&mut native).await.unwrap();
+    let late = MissingPart { part: AnswerPart::Statements, reason: MissingReason::NotInTime };
+    assert_eq!(
+        (capture.missing.as_slice(), capture.closure.status),
+        ([late].as_slice(), BlockingClosureStatus::Observed)
+    );
+    assert_eq!(capture.frame.rows.len(), 2);
+    assert!(native.verify().await.unwrap());
+    assert_eq!(native.close().await, SourceShutdown::Quiescent);
+
+    for stop in [CollectionStop::Cancelled, CollectionStop::CancellationUnconfirmed] {
+        let mut native = reader(&request);
+        native.io.replies[15] = Err(stop.error());
+        assert_eq!(CollectionStop::from_error(&native.observe().await.err().unwrap()), stop);
+        assert!(native.verified.is_none());
+        assert_eq!(native.close().await, SourceShutdown::Quiescent);
+    }
+}
 #[cfg(test)]
 #[tokio::test]
 async fn construction_and_close_do_no_native_work_and_stricter_declared_caps_stay_stricter() {
@@ -577,7 +588,7 @@ async fn source_owned_admission_binds_compiled_profile_and_refuses_a_foreign_epo
             let capture = observe_blocking(&mut native).await.unwrap();
             assert_eq!(capture.frame.rows.len(), 2);
             assert!(native.verify().await.unwrap());
-            assert_eq!(native.query_count(), 33);
+            assert_eq!(native.query_count(), 35);
         } else {
             assert_eq!(
                 CollectionStop::from_error(&native.observe().await.err().unwrap()),
@@ -618,7 +629,7 @@ async fn actual_selected_reader_binds_native_index_keys_and_bounds_the_text_of_e
         }
         let result = observe_blocking(&mut native).await.unwrap();
         assert_eq!(result.frame.rows.len(), 2);
-        assert_eq!(native.io.queries.len(), 15);
+        assert_eq!(native.io.queries.len(), 16);
         let selected = if version.contains("MariaDB") { Value::UInt(1) } else { Value::UInt(101) };
         for index in [6, 9] {
             assert_eq!(native.io.queries[index].1.as_slice(), std::slice::from_ref(&selected));
@@ -627,13 +638,14 @@ async fn actual_selected_reader_binds_native_index_keys_and_bounds_the_text_of_e
             assert_eq!(native.io.queries[index].1, [Value::UInt(101)]);
         }
         for index in [8, 11] {
-            let [current, previous, ids @ ..] = native.io.queries[index].1.as_slice() else { panic!("two limits") };
-            assert_eq!(ids, [Value::UInt(1), Value::UInt(2)]);
-            assert_eq!(current, previous);
-            assert!(
-                matches!(current, Value::UInt(bytes) if (1..=u64::from(request.budget.max_sql_bytes)).contains(bytes))
-            );
+            assert_eq!(native.io.queries[index].1, [Value::UInt(1), Value::UInt(2)]);
+            assert!(!native.io.queries[index].0.contains("e.SQL_TEXT"), "the texts are the last query");
         }
+        let [Value::UInt(bytes), thread] = native.io.queries[15].1.as_slice() else {
+            panic!("a limit and one session")
+        };
+        assert!((1..=u64::from(request.budget.max_sql_bytes)).contains(bytes));
+        assert_eq!(thread, &Value::UInt(102), "the one that waits already has its text");
         if !version.contains("MariaDB") {
             assert!(native.io.queries[6].0.contains("WHERE w.REQUESTING_THREAD_ID=?"));
         }
@@ -641,7 +653,7 @@ async fn actual_selected_reader_binds_native_index_keys_and_bounds_the_text_of_e
             !native.io.queries.iter().any(|(sql, _, _)| sql.contains("sys.schema_table_lock_waits")),
             "selected work cannot materialize an unrelated global TEMPTABLE view"
         );
-        assert_eq!(native.query_count(), 33);
+        assert_eq!(native.query_count(), 35);
         assert_eq!(native.close().await, SourceShutdown::Quiescent);
     }
 }

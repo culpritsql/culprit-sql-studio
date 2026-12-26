@@ -370,7 +370,7 @@ fn the_poll_reads_each_list_of_the_server_once_and_not_again_for_every_session()
 fn a_session_inside_a_procedure_is_listed_once() {
     let poll = crate::activity::instrumented_query(Flavor::Mysql, "8.4.0", 501, true);
     let request = selected_request_query("NULL AS info", 2);
-    let chain = selected_participants_query("NULL AS info", 2, 3).unwrap();
+    let chain = selected_participants_query(2, 3).unwrap();
     let live = crate::activity::live_query(Flavor::Mysql, true);
     for sql in [poll, request, chain, live] {
         assert!(sql.contains("NESTING_EVENT_LEVEL=0"), "{sql}");

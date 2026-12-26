@@ -189,15 +189,14 @@ pub fn activity_statement_identity(
 pub fn selected_request_query(projection: &str, limit: usize) -> String {
     selected_query(projection, SelectedRows::Request, limit)
 }
-pub fn selected_participants_query(
-    projection: &str,
-    participants: usize,
-    limit: usize,
-) -> culprit_model::Result<String> {
-    if participants == 0 || participants > culprit_protocol::MAX_BLOCKING_PARTICIPANTS as usize {
-        return Err(crate::invalid());
-    }
-    Ok(selected_query(projection, SelectedRows::Participants(participants), limit))
+/// The sessions of a chain without their texts. `payload::texts_query` asks for those.
+pub fn selected_participants_query(participants: usize, limit: usize) -> culprit_model::Result<String> {
+    Ok(selected_query("NULL AS info", SelectedRows::Participants(chain_size(participants)?), limit))
+}
+/// A chain has at least one session, and never more than an answer has room for.
+pub fn chain_size(participants: usize) -> culprit_model::Result<usize> {
+    let has_room = (1..=culprit_protocol::MAX_BLOCKING_PARTICIPANTS as usize).contains(&participants);
+    has_room.then_some(participants).ok_or_else(crate::invalid)
 }
 enum SelectedRows {
     Request,

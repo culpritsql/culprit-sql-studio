@@ -39,6 +39,17 @@ pub fn consumers(enabled: bool) -> Vec<Rec> {
         })
         .into()
 }
+/// The answer about the text of one session. `event` counts the statements of its thread.
+pub fn text(id: u64, event: u64, sql: &str) -> Rec {
+    Rec::from_values(vec![
+        ("thread_id", Value::from(id + 100)),
+        ("event_id", Value::from(event)),
+        ("timer_start", Value::from(4u64)),
+        ("info", Value::Null),
+        ("sql_text", Value::from(sql)),
+        ("sql_text_bytes", Value::from(sql.len() as u64)),
+    ])
+}
 pub fn row(id: u64, command: &str, current: bool) -> Rec {
     row_with(id, command, current, &[])
 }
@@ -78,8 +89,6 @@ pub fn row_with(id: u64, command: &str, current: bool, changes: &[(&str, Value)]
         ("info", Value::Null),
         ("sql_text", Value::Null),
         ("sql_text_bytes", Value::Null),
-        ("previous_text", Value::Null),
-        ("previous_text_bytes", Value::Null),
     ];
     for (name, value) in changes {
         values.iter_mut().find(|(column, _)| column == name).expect("known native activity field").1 = value.clone();

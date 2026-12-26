@@ -3,7 +3,6 @@
 use super::*;
 use crate::metadata_locks::MysqlMetadataLockPoint;
 use crate::reads::native::locks::selected::{self, Edge, Family};
-use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_protocol::activity::{ActivityBlockingStatus, ActivityWaitOwner};
 use culprit_protocol::activity::{ActivityWait, LockWait, bounded_context_for};
 use std::collections::BTreeSet;
@@ -130,13 +129,8 @@ pub(super) fn correlate(
             row.key.session.id == edge.pair.blocking.to_string()
                 && row.key.session.generation == edge.owner_thread.to_string()
         };
-        if let (Some(row), Some(last)) = (first.rows.iter().find(matches), end.rows.iter().find(matches)) {
+        if let (Some(row), Some(_)) = (first.rows.iter().find(matches), end.rows.iter().find(matches)) {
             let mut row = row.clone();
-            // What it ran at first is over. The key names the request, so nothing else can differ.
-            if row.key != last.key {
-                row.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
-                row.statement_maintenance = None;
-            }
             if row.waiting_on_lock == Some(true) && status == BlockingClosureStatus::Observed {
                 status = BlockingClosureStatus::DepthLimit;
             }

@@ -26,7 +26,7 @@ mod metadata_context;
 #[cfg(any(test, feature = "native-test-support"))]
 use culprit_mysql_knowledge::reads::capture::blocking::metadata_budget;
 #[cfg(any(test, feature = "native-test-support"))]
-use culprit_mysql_knowledge::reads::capture::blocking::{METADATA_MAX_QUERIES, bounded_budget};
+use culprit_mysql_knowledge::reads::capture::blocking::{MAX_QUERIES, METADATA_MAX_QUERIES, bounded_budget};
 #[cfg(feature = "native-test-support")]
 pub use metadata_context::acquire_blocking_fixture;
 #[cfg(feature = "native-test-support")]

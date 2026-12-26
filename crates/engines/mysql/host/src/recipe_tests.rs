@@ -216,12 +216,12 @@ fn profiles_reuse_native_caps_and_preserve_every_stricter_caller_dimension() {
     assert_eq!((activity.budget.statement_timeout_ms, activity.budget.total_timeout_ms), (1000, 5000));
     let blocking = declarations().into_iter().find(|recipe| recipe.id == "mysql.blocking").unwrap();
     assert_eq!(blocking.selector, RecipeSelector::Focused(FocusedRecipeKind::Blocking));
-    assert_eq!((blocking.budget.max_queries, blocking.budget.max_snapshot_rows), (33, MAX_BLOCKING_PARTICIPANTS));
+    assert_eq!((blocking.budget.max_queries, blocking.budget.max_snapshot_rows), (35, MAX_BLOCKING_PARTICIPANTS));
     assert_eq!((blocking.budget.statement_timeout_ms, blocking.budget.total_timeout_ms), (1000, 5000));
     let metadata = declarations().into_iter().find(|recipe| recipe.id == "mysql.metadata-lock-context").unwrap();
     assert_eq!(metadata.selector, SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext).selector());
     assert!(matches!(metadata.admission, RecipeAdmission::BuiltinSafety(_)));
-    assert_eq!((metadata.budget.max_queries, metadata.budget.max_snapshot_rows), (37, MAX_BLOCKING_PARTICIPANTS));
+    assert_eq!((metadata.budget.max_queries, metadata.budget.max_snapshot_rows), (39, MAX_BLOCKING_PARTICIPANTS));
     assert_eq!((metadata.budget.statement_timeout_ms, metadata.budget.total_timeout_ms), (1000, 5000));
     let distribution = declarations().into_iter().find(|recipe| recipe.id == "mysql.runtime-distributions").unwrap();
     assert_eq!((distribution.budget.max_queries, distribution.budget.total_timeout_ms), (24, 10_000));

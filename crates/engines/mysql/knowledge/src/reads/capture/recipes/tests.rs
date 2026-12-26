@@ -195,6 +195,7 @@ impl Session {
                 .into_iter()
                 .filter(|row| row.unsigned("id").is_ok_and(|id| parameters.contains(&Value::UInt(id.unwrap()))))
                 .collect(),
+            _ if sql.contains("e.THREAD_ID IN (") => vec![actor::text(2, 3, "UPDATE shop.items SET price = 2")],
             _ if sql.contains("FROM performance_schema.threads") => vec![waiter()],
             _ if sql.contains("FROM performance_schema.events_statements_histogram_by_digest")
                 || sql == crate::thread_pool::groups_query()
@@ -261,8 +262,7 @@ fn enabled(name: &str) -> Rec {
 }
 
 fn sessions() -> [Rec; 3] {
-    let silent = [("info", Value::Null), ("sql_text", Value::Null), ("sql_text_bytes", Value::Null)];
-    [waiter(), actor::row(2, "Sleep", false).with_fields(&silent), actor::row(3, "Query", true).with_fields(&silent)]
+    [waiter(), actor::row(2, "Sleep", false), actor::row(3, "Query", true)]
 }
 
 /// The request was seen while the server still had its instruments, whatever the read meets now.
@@ -404,9 +404,8 @@ fn guarded_lock_templates_budget_the_root_separately_and_use_the_correct_project
         let expected =
             lock_capture::selected_lock_query(Flavor::Mysql, "8.4.0", SelectedLockFamily::Data, cap).unwrap();
         assert!(templates.contains(&expected));
-        let participants =
-            crate::activity::selected_participants_query(&payload::participant_columns(), cap, cap + 1).unwrap();
-        assert!(templates.contains(&participants));
+        assert!(templates.contains(&crate::activity::selected_participants_query(cap, cap + 1).unwrap()));
+        assert!(templates.contains(&payload::texts_query(cap).unwrap()));
     }
 }
 

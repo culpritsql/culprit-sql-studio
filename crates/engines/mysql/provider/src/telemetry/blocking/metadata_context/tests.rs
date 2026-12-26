@@ -1,4 +1,5 @@
 use super::*;
+use crate::native::activity::test_support as actor;
 use crate::native::locks::metadata_context::tests::{endpoint, ticket};
 use crate::read::test_support::Read;
 use crate::telemetry::blocking::tests::{
@@ -9,27 +10,16 @@ use culprit_mysql_knowledge::{activity::MysqlActivityPoint, blocking_capture::Bl
 #[cfg(feature = "native-test-support")]
 use culprit_protocol::activity::ActivityFrame;
 
-fn payload(row: Rec, sql: Option<&str>) -> Rec {
-    row.with_fields(&[
-        ("info", Value::Null),
-        ("sql_text", sql.map(Value::from).unwrap_or(Value::Null)),
-        ("sql_text_bytes", sql.map(|text| Value::UInt(text.len() as u64)).unwrap_or(Value::Null)),
-    ])
-}
 fn gate(at: &str) -> Rec {
-    let row = crate::native::activity::test_support::row_with(
+    actor::row_with(
         3,
         "Query",
         true,
         &[("state", "Waiting for table metadata lock".into()), ("seconds", 40u64.into()), ("observed_at", at.into())],
-    );
-    payload(row, Some("ALTER TABLE shop.items ADD COLUMN owned_value INT NULL"))
-}
-fn context_holder(at: &str) -> Rec {
-    payload(holder(at, 102), None)
+    )
 }
 fn current_rows(at: &str) -> Vec<Rec> {
-    vec![crate::telemetry::blocking::tests::waiter(at, true), context_holder(at), gate(at)]
+    vec![crate::telemetry::blocking::tests::waiter(at, true), holder(at, 102), gate(at)]
 }
 fn reader(request: &Fixture, version: &str) -> Reader<Read> {
     let mut reader = blocking_reader(request);
@@ -37,6 +27,8 @@ fn reader(request: &Fixture, version: &str) -> Reader<Read> {
     reader.io.replies.insert(12, Ok(endpoint("2020-01-01T06:00:01.250000Z")));
     reader.io.replies[9] = Ok(current_rows("2020-01-01T06:00:01.200000Z"));
     reader.io.replies[13] = Ok(current_rows("2020-01-01T06:00:01.300000Z"));
+    let alter = actor::text(3, 3, "ALTER TABLE shop.items ADD COLUMN owned_value INT NULL");
+    reader.io.replies[17].as_mut().unwrap().push(alter);
     for index in [0, 14] {
         let row = reader.io.replies[index].as_mut().unwrap().remove(0);
         reader.io.replies[index] = Ok(vec![row.with_fields(&[("version", version.into())])]);
@@ -50,13 +42,13 @@ fn reader(request: &Fixture, version: &str) -> Reader<Read> {
 }
 #[cfg(test)]
 #[tokio::test]
-async fn deep_both_flavor_frame_pays_thirty_seven_phases_and_never_invents_a_pending_edge() {
+async fn deep_both_flavor_frame_pays_thirty_nine_phases_and_never_invents_a_pending_edge() {
     for version in ["8.4.6", "11.8.9-MariaDB-ubu2404"] {
         let request = request(version).await;
         let mut reader = reader(&request, version);
         let observed = observe_blocking(&mut reader).await.unwrap();
-        assert_eq!(reader.query_count(), 37);
-        assert_eq!(reader.io.queries.len(), 17);
+        assert_eq!(reader.query_count(), 39);
+        assert_eq!(reader.io.queries.len(), 18);
         assert_eq!(observed.frame.rows.len(), 3);
         assert_eq!(observed.closure.max_participants, request.budget.max_snapshot_rows);
         assert_eq!(
@@ -74,13 +66,13 @@ async fn deep_both_flavor_frame_pays_thirty_seven_phases_and_never_invents_a_pen
             assert_eq!(reader.io.queries[index].1, vec![Value::UInt(101), Value::from("shop")]);
             assert_eq!(reader.io.queries[index].2, 65);
         }
-        assert_eq!(reader.io.queries[9].1[2..], vec![Value::UInt(1), Value::UInt(2), Value::UInt(3)]);
-        for index in [9, 13] {
-            assert!(reader.io.queries[index].0.contains("e.END_EVENT_ID IS NULL AND t.PROCESSLIST_COMMAND<>'Sleep'"));
-        }
+        assert_eq!(reader.io.queries[9].1, vec![Value::UInt(1), Value::UInt(2), Value::UInt(3)]);
+        assert_eq!(reader.io.queries[17].1[1..], vec![Value::UInt(102), Value::UInt(103)]);
+        let next = observed.frame.rows.iter().find(|actor| actor.key.session.id == "3").unwrap();
+        assert!(next.statement.is_available(), "it waits for the same table");
 
         assert!(reader.verify().await.unwrap());
-        assert_eq!(reader.query_count(), 37);
+        assert_eq!(reader.query_count(), 39);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -94,7 +86,7 @@ async fn unknown_event_changed_ticket_ended_request_prefix_and_conversion_preser
         let observed = observe_blocking(&mut reader).await.unwrap();
         assert!(observed.frame.context.has_qualified_local_owner(), "{defect}");
         assert!(!observed.frame.rows.is_empty(), "{defect} still carries the admitted context");
-        assert_eq!(reader.query_count(), 37);
+        assert_eq!(reader.query_count(), 39);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -103,12 +95,12 @@ async fn unknown_event_changed_ticket_ended_request_prefix_and_conversion_preser
 async fn stricter_query_rows_and_final_native_owner_cannot_be_repaired_by_the_deep_profile() {
     {
         let mut request = request("8.4.6").await;
-        request.budget.max_queries = 36;
+        request.budget.max_queries = 38;
         let mut reader = reader(&request, "8.4.6");
-        reader.io = reader.io.with_query_budget(36, 7);
+        reader.io = reader.io.with_query_budget(38, 7);
         assert_eq!(CollectionStop::from_error(&reader.observe().await.err().unwrap()), CollectionStop::QueryLimit);
         assert!(reader.verified.is_none());
-        assert_eq!(reader.query_count(), 36);
+        assert_eq!(reader.query_count(), 38);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
     for defect in ["member", "role", "process", "transport", "permission", "rows"] {
@@ -158,21 +150,14 @@ async fn every_deep_phase_stops_on_the_original_failure_and_never_dispatches_aft
 
 #[cfg(test)]
 #[tokio::test]
-async fn a_completed_or_idle_native_event_cannot_donate_previous_sql_even_if_a_transport_supplies_it() {
+async fn the_last_statement_of_an_idle_session_is_never_what_it_runs() {
     let request = request("8.4.6").await;
     let mut reader = reader(&request, "8.4.6");
-    for index in [9, 13] {
-        let rows = reader.io.replies[index].as_mut().unwrap();
-        rows[1] = payload(
-            holder(if index == 9 { "2020-01-01T06:00:01.200000Z" } else { "2020-01-01T06:00:01.300000Z" }, 102),
-            Some("SELECT secret FROM completed_private_query"),
-        );
-    }
     let result = observe_blocking(&mut reader).await.unwrap();
     let holder = result.frame.rows.iter().find(|actor| actor.key.session.id == "2").unwrap();
     assert!(holder.idle && holder.key.request.is_none() && holder.statement_identity.is_none());
-    assert!(!holder.statement.is_available());
-    assert_eq!(reader.query_count(), 37);
+    assert!(!holder.statement.is_available() && holder.previous.is_some());
+    assert_eq!(reader.query_count(), 39);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
@@ -190,14 +175,17 @@ async fn a_wait_for_a_table_that_ends_at_any_moment_of_the_question_is_an_answer
             if victim != Victim::Waits {
                 reader.io.replies[edges] = Ok(vec![]);
             }
-            reader.io.replies[sessions] =
-                Ok(victim.row(at).into_iter().chain([context_holder(at), gate(at)]).collect());
+            reader.io.replies[sessions] = Ok(victim.row(at).into_iter().chain([holder(at, 102), gate(at)]).collect());
         }
         if root.state() != BlockingRequestState::SameStatement {
             reader.io.replies.drain(6..14);
         }
         let answer = observe_blocking(&mut reader).await.unwrap_or_else(|error| panic!("{course:?}: {error:?}"));
         Victim::assert_answer(course, &answer);
+        for other in answer.frame.rows.iter().skip(1) {
+            let last = other.previous.as_ref().and_then(|previous| previous.text());
+            assert!(last.unwrap_or(&other.statement).is_available(), "{course:?} {:?}", other.key);
+        }
         assert!(reader.verify().await.unwrap());
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
@@ -230,7 +218,7 @@ fn damage_custody_fixture(reader: &mut Reader<Read>, defect: &str) {
         }
         "ended" => {
             reader.io.replies[13] =
-                Ok(vec![context_holder("2020-01-01T06:00:01.300000Z"), gate("2020-01-01T06:00:01.300000Z")])
+                Ok(vec![holder("2020-01-01T06:00:01.300000Z", 102), gate("2020-01-01T06:00:01.300000Z")])
         }
         "prefix" => {
             for index in [8, 12] {

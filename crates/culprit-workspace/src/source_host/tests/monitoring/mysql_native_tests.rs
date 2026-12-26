@@ -46,16 +46,18 @@ fn query_limit(schedule: &str) -> u32 {
         "mysql.activity" => 20,
         "mysql.deadlock-history" => 25,
         "mysql.settings" => 18,
-        "mysql.blocking" => 33,
+        "mysql.blocking" => 35,
         _ => panic!("unselected native schedule"),
     }
 }
-/// Every read uses its whole limit, except that a server without a deadlock is not asked for its time zone.
+/// Every read uses its whole limit, except that a server without a deadlock is not asked for its time zone, and a chain that
+/// has ended by the time of the question has nobody else whose text is unknown.
 fn assert_queries(schedule: &str, manifest: &culprit_core::telemetry::CollectionManifest) {
     let limit = query_limit(schedule);
     assert_eq!(manifest.request.budget.max_queries, limit, "{schedule}");
     let sent = manifest.source_queries;
-    assert!(if schedule == "mysql.deadlock-history" { sent <= limit } else { sent == limit }, "{schedule}: {sent}");
+    let can_be_less = matches!(schedule, "mysql.deadlock-history" | "mysql.blocking");
+    assert!(if can_be_less { sent <= limit } else { sent == limit }, "{schedule}: {sent}");
 }
 #[tokio::test]
 #[ignore = "requires explicit nonce-owned MySQL8.4 or MariaDB11.8 supervisor and private safety receipt directory"]

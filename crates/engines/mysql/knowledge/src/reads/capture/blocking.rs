@@ -1,10 +1,10 @@
 use culprit_protocol::CollectionBudget;
 use culprit_protocol::MAX_BLOCKING_PARTICIPANTS;
 // Seven owned setup phases, both metadata5 bounds, consumers+MDL2, exact root2,
-// paired data/metadata edges8 and paired selected participants4. PREPARE is always charged.
-const MAX_QUERIES: u32 = 33;
-// Explicit deep ticket endpoints each pay PREPARE + execute. The builtin path remains 33.
-pub const METADATA_MAX_QUERIES: u32 = 37;
+// paired data/metadata edges8, paired selected participants4 and their texts2. PREPARE is always charged.
+pub const MAX_QUERIES: u32 = 35;
+// Explicit deep ticket endpoints each pay PREPARE + execute.
+pub const METADATA_MAX_QUERIES: u32 = MAX_QUERIES + 4;
 const MAX_BYTES: u32 = 1024 * 1024;
 const MAX_SQL_BYTES: u32 = 64 * 1024;
 const STATEMENT_TIMEOUT_MS: u32 = 1000;
@@ -55,7 +55,11 @@ use culprit_model::{
     error::SourceRefusal,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
 };
-use culprit_protocol::{CollectionStop, activity::BlockingClosureStatus, request_work::RequestOrigin};
+use culprit_protocol::{
+    CollectionStop,
+    activity::{AnswerPart, BlockingClosureStatus, MissingPart},
+    request_work::RequestOrigin,
+};
 
 mod edges;
 mod metadata_context;
@@ -115,7 +119,7 @@ pub async fn capture<R: QueryRead>(
     }
     let owner = host.owner();
     let grammar = owner.grammar();
-    let observed = match detail {
+    let mut observed = match detail {
         Detail::Blocking => Box::pin(observe(&mut held, &before, focus, budget, grammar, metadata_locks)).await?,
         Detail::MetadataLocks => {
             Box::pin(metadata_context::observe(&mut held, &before, focus, budget, grammar)).await?
@@ -135,7 +139,10 @@ pub async fn capture<R: QueryRead>(
     if selection.execution.as_ref().is_some_and(|execution| !execution.matches_context(&context)) {
         return Err(CollectionStop::SourceChanged.error());
     }
-    observed.finish(detail, context, budget)
+    // Who waits for whom is complete and checked from here on. The texts only add to it.
+    let failed = participants::add_texts(&mut held, &mut observed.frame, focus, budget, grammar).await?;
+    let missing = failed.map(|reason| MissingPart { part: AnswerPart::Statements, reason });
+    observed.finish(detail, context, budget, missing.into_iter().collect())
 }
 
 impl Observation {
@@ -146,6 +153,7 @@ impl Observation {
         detail: Detail,
         context: culprit_protocol::NativeReadContext,
         budget: &CollectionBudget,
+        missing: Vec<MissingPart>,
     ) -> Result<BlockingCapture> {
         use culprit_model::{MeasurementScope, StateSourceCoverage};
         use culprit_protocol::{
@@ -189,7 +197,7 @@ impl Observation {
         }
         Ok(BlockingCapture {
             answers: Vec::new(),
-            missing: Vec::new(),
+            missing,
             detail,
             frame: ActivityFrame { context, snapshot, rows: self.frame.rows },
             outcome: culprit_protocol::request_work::FocusedRequestOutcome {
@@ -221,7 +229,7 @@ async fn observe<R: QueryRead>(
     let state = participants::request_state(&root, focus);
     if state != BlockingRequestState::SameStatement {
         return Ok(Observation {
-            frame: participants::Frame { rows: vec![], at: root.at, limited: root.limited },
+            frame: participants::Frame { rows: vec![], ..root },
             binding: if state == BlockingRequestState::Missing {
                 FocusedRequestBinding::ParticipantMissing
             } else {
@@ -239,10 +247,9 @@ async fn observe<R: QueryRead>(
     }
     let before = edges::read(reader, meta, focus, budget.max_snapshot_rows, metadata_locks).await?;
     let selection = before.participants(focus, budget.max_snapshot_rows)?;
-    let context_sql = participants::statement_bytes(budget, selection.ids.len());
-    let first = participants::selected(reader, meta, &selection.ids, &root.at, context_sql, grammar).await?;
+    let first = participants::selected(reader, meta, &selection.ids, &root.at).await?;
     let after = edges::read(reader, meta, focus, budget.max_snapshot_rows, metadata_locks).await?;
-    let end = participants::selected(reader, meta, &selection.ids, &first.at, context_sql, grammar).await?;
+    let end = participants::selected(reader, meta, &selection.ids, &first.at).await?;
     ordered(&root.at, &first.at)?;
     ordered(&first.at, &end.at)?;
     let request_end = participants::request_state(&end, focus);

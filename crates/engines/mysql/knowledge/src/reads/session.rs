@@ -18,6 +18,20 @@ pub fn read_version(rows: &[Rec]) -> Result<String> {
 mod same_connection;
 pub use same_connection::SameConnection;
 
+/// What an error of one query costs the question that it belongs to.
+pub fn missing_reason(error: culprit_model::Error) -> Result<culprit_protocol::activity::MissingReason> {
+    use culprit_model::error::{DatabaseFailure as Kind, ErrorCode, FailureClass::Database};
+    let failure = error.diagnostic().and_then(|diagnostic| diagnostic.class);
+    // The server numbers its answers. Without a number it's the connection that failed, also if that ran out of time.
+    if matches!(failure, Some(Database { code: None, .. })) {
+        return Err(error);
+    }
+    culprit_protocol::activity::MissingReason::of(error, |error| {
+        let only_this_query = |kind| !matches!(kind, Kind::Timeout | Kind::Cancelled | Kind::Unavailable);
+        matches!(failure, Some(Database { kind, .. }) if only_this_query(kind)) && error.code != ErrorCode::AuthFailed
+    })
+}
+
 /// Only the endpoint identity is required for catalog and workload scope. No driver handles or credentials.
 #[derive(Clone, Copy)]
 pub struct Target<'a> {
@@ -381,6 +395,38 @@ impl crate::replication::StatusColumns for Rec {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_numbered_answer_or_a_confirmed_time_limit_is_about_one_query_alone() {
+        use culprit_model::{
+            Error, ErrorCode,
+            error::{DatabaseCode, DatabaseFailure as Kind},
+        };
+        use culprit_protocol::{CollectionStop, activity::MissingReason};
+        let reason = |code, kind, number: Option<u32>| {
+            missing_reason(Error::database(code, kind, number.map(DatabaseCode::Number))).ok()
+        };
+        let refused = |code| Some(MissingReason::Refused { code });
+        let failed = ErrorCode::QueryFailed;
+        assert_eq!(
+            reason(ErrorCode::PermissionDenied, Kind::Permission, Some(1142)),
+            refused(ErrorCode::PermissionDenied)
+        );
+        assert_eq!(reason(failed, Kind::MissingObject, Some(1146)), refused(failed));
+        assert_eq!(reason(failed, Kind::Other, Some(1366)), refused(failed));
+        assert_eq!(reason(ErrorCode::Timeout, Kind::Timeout, Some(3024)), Some(MissingReason::NotInTime));
+        assert_eq!(missing_reason(CollectionStop::TimedOut.error()).unwrap(), MissingReason::NotInTime);
+
+        assert_eq!(reason(ErrorCode::Timeout, Kind::Timeout, None), None, "the connection ran out of time");
+        assert_eq!(reason(ErrorCode::ConnectionFailed, Kind::Unavailable, None), None);
+        assert_eq!(reason(failed, Kind::Cancelled, Some(1317)), None, "somebody wants the read to stop");
+        assert_eq!(reason(failed, Kind::Unavailable, Some(1053)), None, "the server shuts down");
+        assert_eq!(reason(ErrorCode::AuthFailed, Kind::Permission, Some(1045)), None);
+        for stop in [CollectionStop::CancellationUnconfirmed, CollectionStop::QueryLimit, CollectionStop::SourceChanged]
+        {
+            assert_eq!(CollectionStop::from_error(&missing_reason(stop.error()).unwrap_err()), stop);
+        }
+    }
 
     #[test]
     fn version_requires_one_nonempty_native_text_value() {

@@ -77,8 +77,9 @@ fn lock_statements(read: &ReadDeclaration, server: Server<'_>) -> Statements {
     for family in [SelectedLockFamily::Data, SelectedLockFamily::Metadata] {
         statements.push(lock_capture::selected_lock_query(server.flavor, server.version, family, edges)?);
     }
-    let (columns, participants) = (native::activity::payload::participant_columns(), participants as usize);
-    statements.push(sessions::selected_participants_query(&columns, participants, participants + 1)?);
+    let participants = participants as usize;
+    statements.push(sessions::selected_participants_query(participants, participants + 1)?);
+    statements.push(native::activity::payload::texts_query(participants)?);
     Ok(statements)
 }
 

@@ -1,11 +1,18 @@
 //! Session 1 waits for session 2. Both are read twice, before and after their locks.
-use super::*;
+use super::{participants::Frame, *};
 use crate::reads::{
-    native::activity::test_support::{metadata, row, row_with},
+    native::activity::test_support::{metadata, row, row_with, text},
     testing::{Read, complete},
 };
-use culprit_model::plan::DefinitionPayload;
-use culprit_protocol::{SourcePartition, activity::PreviousRequest};
+use culprit_model::{
+    Error, ErrorCode,
+    error::{DatabaseCode, DatabaseFailure as Kind},
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_protocol::{
+    SourcePartition,
+    activity::{MissingReason, PreviousRequest},
+};
 
 pub(in crate::reads::capture) fn waiter() -> Rec {
     let sql = "SELECT id FROM shop.items WHERE id=42";
@@ -32,12 +39,12 @@ pub(in crate::reads::capture) fn edge() -> Rec {
     ])
 }
 
-fn running(event: u64, sql: &str) -> Rec {
+fn running(event: u64) -> Rec {
     row_with(2, "Query", true, &[("event_id", event.into())])
-        .with_fields(&[("sql_text", sql.into()), ("sql_text_bytes", (sql.len() as u64).into())])
 }
 
-fn read(root: Rec, metadata_locks: bool, replies: Vec<Vec<Rec>>) -> Result<Vec<MysqlActivityPoint>> {
+/// Every session of the answer, and why the texts are missing if they are.
+fn answer(root: Rec, metadata_locks: bool, replies: Vec<Result<Vec<Rec>>>) -> Result<(Frame, Option<MissingReason>)> {
     let meta = metadata();
     let waiting = native::activity::decode(&root, "shop", true).unwrap().unwrap();
     let origin = RequestOrigin {
@@ -49,13 +56,33 @@ fn read(root: Rec, metadata_locks: bool, replies: Vec<Vec<Rec>>) -> Result<Vec<M
         statement_identity: waiting.statement_identity.as_ref(),
         code: None,
     };
-    let mut reader = Read::with([vec![root]].into_iter().chain(replies).map(Ok).collect());
+    let mut reader = Read::with([Ok(vec![root])].into_iter().chain(replies).collect());
     let grammar = culprit_mysql_portable::PROFILE.grammar();
     let budget = bounded_budget(&CollectionBudget::default());
-    let seen = complete(observe(&mut reader, &meta, origin, &budget, grammar, metadata_locks))?;
+    let answer = complete(async {
+        let mut seen = observe(&mut reader, &meta, origin, &budget, grammar, metadata_locks).await?;
+        let failed = participants::add_texts(&mut reader, &mut seen.frame, origin, &budget, grammar).await?;
+        Ok((seen.frame, failed))
+    });
     assert!(reader.replies.is_empty());
-    Ok(seen.frame.rows)
+    answer
 }
+
+/// The locks and the sessions are read twice, and the texts once at the end.
+fn chain(first: Rec, last: Rec, texts: Result<Vec<Rec>>) -> Vec<Result<Vec<Rec>>> {
+    let look = |blocker| [Ok(vec![]), Ok(vec![edge()]), Ok(vec![waiter(), blocker])];
+    look(first).into_iter().chain(look(last)).chain([texts]).collect()
+}
+
+fn blocker(first: Rec, last: Rec, text: Vec<Rec>) -> MysqlActivityPoint {
+    let (frame, failed) = answer(waiter(), true, chain(first, last, Ok(text))).unwrap();
+    let [waiting, blocker] = <[MysqlActivityPoint; 2]>::try_from(frame.rows).unwrap();
+    assert!(sql(&waiting.statement).unwrap().starts_with("SELECT id FROM shop.items"));
+    assert_eq!((blocker.key.session.id.as_str(), failed), ("2", None));
+    blocker
+}
+
+const GONE: DefinitionPayload = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
 
 fn sql(text: &DefinitionPayload) -> Option<&str> {
     match text {
@@ -67,47 +94,68 @@ fn sql(text: &DefinitionPayload) -> Option<&str> {
 /// A statement that began after the locks were read can't have taken them.
 #[test]
 fn a_blocker_shows_what_it_ran_only_if_it_still_runs_it() {
-    let blocker = |first: Rec, last: Rec| {
-        let participants = |blocker| vec![waiter(), blocker];
-        let edges = || [vec![], vec![edge()]];
-        let mut replies = Vec::from(edges());
-        replies.push(participants(first));
-        replies.extend(edges());
-        replies.push(participants(last));
-        let rows = read(waiter(), true, replies).unwrap();
-        let [waiting, blocker] = <[MysqlActivityPoint; 2]>::try_from(rows).unwrap();
-        assert!(sql(&waiting.statement).unwrap().starts_with("SELECT id FROM shop.items"));
-        assert_eq!(blocker.key.session.id, "2");
-        blocker
-    };
-    let delete = || running(3, "DELETE FROM shop.items");
-    let still = blocker(delete(), delete());
-    assert_eq!(sql(&still.statement), Some("DELETE FROM shop.items"));
-    assert!(still.previous.is_none());
-    let next = blocker(delete(), running(4, "DELETE FROM shop.orders"));
-    assert_eq!(sql(&next.statement), None);
+    let delete = "DELETE FROM shop.items";
+    let still = blocker(running(3), running(3), vec![text(2, 3, delete)]);
+    assert_eq!(sql(&still.statement), Some(delete));
+    assert!(still.statement_maintenance.is_some() && still.previous.is_none());
 
-    // Its last statement is a trace of the transaction that still holds the lock.
-    let last = "UPDATE shop.items SET price = 2";
-    let idle = || {
-        row(2, "Sleep", false)
-            .with_fields(&[("previous_text", last.into()), ("previous_text_bytes", (last.len() as u64).into())])
+    let next = || vec![text(2, 4, "DELETE FROM shop.orders")];
+    assert_eq!(blocker(running(3), running(4), next()).statement, GONE);
+    assert_eq!(blocker(running(3), running(3), next()).statement, GONE, "it went on before its text was read");
+    assert_eq!(blocker(running(3), running(3), vec![]).statement, GONE, "the session has ended");
+    let restarted = text(2, 3, delete).with_fields(&[("timer_start", 5u64.into())]);
+    assert_eq!(blocker(running(3), running(3), vec![restarted]).statement, GONE);
+}
+
+/// It's a trace of the transaction that still holds the lock.
+#[test]
+fn an_idle_blocker_shows_its_last_statement() {
+    let idle = || row(2, "Sleep", false);
+    let last = |texts| {
+        let blocker = blocker(idle(), idle(), texts);
+        assert!(!blocker.statement.is_available(), "it runs nothing");
+        let Some(PreviousRequest::Statement { text }) = blocker.previous else { panic!("the server names it") };
+        text
     };
-    let idle = blocker(idle(), idle());
-    assert!(sql(&idle.statement).is_none());
-    let Some(PreviousRequest::Statement { text }) = &idle.previous else { panic!("the server names it") };
-    assert!(sql(text).unwrap().starts_with("UPDATE shop.items SET price"));
+    let update = last(vec![text(2, 3, "UPDATE shop.items SET price = 2")]);
+    assert!(sql(&update).unwrap().starts_with("UPDATE shop.items SET price"));
+    assert_eq!(last(vec![text(2, 4, "COMMIT")]), GONE);
+
+    // Without an instrument the server knows no statement of the session, and there is nothing to ask for.
+    let unknown = || idle().with_fields(&[("event_id", Value::Null), ("end_event_id", Value::Null)]);
+    let mut without_texts = chain(unknown(), unknown(), Ok(vec![]));
+    without_texts.pop();
+    let (frame, failed) = answer(waiter(), true, without_texts).unwrap();
+    assert_eq!(frame.rows[1].previous, Some(PreviousRequest::Statement { text: GONE }));
+    assert!(failed.is_none());
+}
+
+#[test]
+fn texts_that_are_late_or_refused_cost_nothing_else() {
+    let denied = || Error::database(ErrorCode::PermissionDenied, Kind::Permission, Some(DatabaseCode::Number(1142)));
+    let refused = MissingReason::Refused { code: ErrorCode::PermissionDenied };
+    for (error, reason) in [(CollectionStop::TimedOut.error(), MissingReason::NotInTime), (denied(), refused)] {
+        let (frame, failed) = answer(waiter(), true, chain(running(3), running(3), Err(error))).unwrap();
+        assert_eq!(failed, Some(reason));
+        let [waiting, blocker] = frame.rows.as_slice() else { panic!("both sessions") };
+        assert_eq!(waiting.wait.as_ref().unwrap().owners.len(), 1);
+        assert!(sql(&waiting.statement).is_some() && blocker.query_hash.is_some());
+        let unread = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+        assert_eq!(blocker.statement, unread);
+    }
+    let lost = Error::database(ErrorCode::ConnectionFailed, Kind::Unavailable, None);
+    assert!(answer(waiter(), true, chain(running(3), running(3), Err(lost))).is_err());
 }
 
 /// MariaDB doesn't record these locks by default, and InnoDB says without that record who holds a row.
 #[test]
 fn only_a_wait_for_a_metadata_lock_needs_the_servers_record_of_them() {
     let without_record = |root: Rec| {
-        let participants = || vec![root.with_fields(&[])];
-        read(root.with_fields(&[]), false, vec![vec![], participants(), vec![], participants()])
+        let participants = || Ok(vec![root.with_fields(&[])]);
+        answer(root.with_fields(&[]), false, vec![Ok(vec![]), participants(), Ok(vec![]), participants()])
     };
     let updating = waiter().with_fields(&[("state", "updating".into())]);
-    assert_eq!(without_record(updating).unwrap().len(), 1);
-    let refused = read(waiter(), false, vec![]).unwrap_err();
+    assert_eq!(without_record(updating).unwrap().0.rows.len(), 1);
+    let refused = answer(waiter(), false, vec![]).err().unwrap();
     assert_eq!(refused.to_string(), without_metadata_locks().to_string());
 }

@@ -19,7 +19,7 @@ pub(super) async fn observe<R: QueryRead>(
     let state = participants::request_state(&root, focus);
     if state != BlockingRequestState::SameStatement {
         return Ok(Observation {
-            frame: participants::Frame { rows: vec![], at: root.at, limited: root.limited },
+            frame: participants::Frame { rows: vec![], ..root },
             binding: if state == BlockingRequestState::Missing {
                 FocusedRequestBinding::ParticipantMissing
             } else {
@@ -50,11 +50,10 @@ pub(super) async fn observe<R: QueryRead>(
         ids.insert(id);
     }
     let ids = ids.into_iter().collect::<Vec<_>>();
-    let context_sql = participants::statement_bytes(budget, ids.len());
-    let first = participants::selected(reader, meta, &ids, &first_tickets.at, context_sql, grammar).await?;
+    let first = participants::selected(reader, meta, &ids, &first_tickets.at).await?;
     let after = edges::read(reader, meta, focus, budget.max_snapshot_rows, true).await?;
     let last_tickets = tickets::read(reader, &meta.connection.database_name, native_thread(focus)?, limit).await?;
-    let end = participants::selected(reader, meta, &ids, &last_tickets.at, context_sql, grammar).await?;
+    let end = participants::selected(reader, meta, &ids, &last_tickets.at).await?;
     ordered(&root.at, &first_tickets.at)?;
     ordered(&first_tickets.at, &first.at)?;
     ordered(&first.at, &last_tickets.at)?;
@@ -70,6 +69,8 @@ pub(super) async fn observe<R: QueryRead>(
         focus,
         budget.max_snapshot_rows,
     )?;
+    // Whoever stays in the answer is asked for a text, also if the one that waited has gone on.
+    frame.statements.clone_from(&first.statements);
     for actor in &first.rows {
         if actor.key.session == focus.actor.session && actor.key != *focus.actor {
             continue;

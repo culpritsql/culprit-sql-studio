@@ -1,28 +1,16 @@
 //! One bounded current-statement payload owner; native event/generation checks remain with its caller.
 use super::*;
 pub const COLUMNS: &str = "NULL AS info,CASE WHEN OCTET_LENGTH(e.SQL_TEXT)<=? THEN e.SQL_TEXT ELSE NULL END AS sql_text,OCTET_LENGTH(e.SQL_TEXT) AS sql_text_bytes";
-/// What a session runs now. A sleeping or completed one still has its last statement in the same place.
-const CURRENT_SQL: &str =
-    "CASE WHEN e.END_EVENT_ID IS NULL AND t.PROCESSLIST_COMMAND<>'Sleep' THEN e.SQL_TEXT ELSE NULL END";
-const PREVIOUS_SQL: &str = "CASE WHEN t.PROCESSLIST_COMMAND='Sleep' THEN e.SQL_TEXT ELSE NULL END";
-
-/// The current text of each participant, or the last one of an idle session. Bind the greatest length twice.
-pub fn participant_columns() -> String {
-    format!(
-        "NULL AS info,{},{}",
-        bounded_columns(CURRENT_SQL, "sql_text"),
-        bounded_columns(PREVIOUS_SQL, "previous_text")
-    )
-}
-fn bounded_columns(sql: &str, name: &str) -> String {
-    format!("CASE WHEN OCTET_LENGTH({sql})<=? THEN {sql} ELSE NULL END AS {name},OCTET_LENGTH({sql}) AS {name}_bytes")
-}
-pub fn decode(
-    row: &Rec,
-    max_bytes: usize,
-    grammar: &culprit_model::GrammarProfile,
-) -> Result<(DefinitionPayload, Option<String>)> {
-    decode_text(row, "sql_text", max_bytes, grammar)
+/// What the client of each thread sent last, whether that still runs or not. Which statement it is stands beside the text, so
+/// nobody takes it for another one. Bind the greatest length, then the threads.
+pub fn texts_query(threads: usize) -> Result<String> {
+    let binds = vec!["?"; crate::activity::chain_size(threads)?].join(",");
+    Ok(format!(
+        "SELECT e.THREAD_ID AS thread_id,e.EVENT_ID AS event_id,e.TIMER_START AS timer_start,{COLUMNS}
+        FROM performance_schema.events_statements_current e
+        WHERE e.NESTING_EVENT_LEVEL=0 AND e.THREAD_ID IN ({binds}) LIMIT {}",
+        threads + 1
+    ))
 }
 /// The last statement of a session that runs nothing.
 pub fn decode_previous(
@@ -30,7 +18,7 @@ pub fn decode_previous(
     max_bytes: usize,
     grammar: &culprit_model::GrammarProfile,
 ) -> Result<PreviousRequest> {
-    let (text, _) = decode_text(row, "previous_text", max_bytes, grammar)?;
+    let (text, _) = decode(row, max_bytes, grammar)?;
     let text = match text {
         // It was read, and the server keeps none.
         DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected } => {
@@ -40,14 +28,13 @@ pub fn decode_previous(
     };
     Ok(PreviousRequest::Statement { text })
 }
-fn decode_text(
+pub fn decode(
     row: &Rec,
-    name: &str,
     max_bytes: usize,
     grammar: &culprit_model::GrammarProfile,
 ) -> Result<(DefinitionPayload, Option<String>)> {
-    let sql = row.native_text(name)?;
-    let source_bytes = row.unsigned(&format!("{name}_bytes"))?;
+    let sql = row.native_text("sql_text")?;
+    let source_bytes = row.unsigned("sql_text_bytes")?;
     if sql.as_ref().is_some_and(|text| text.len() > max_bytes)
         || sql.as_ref().zip(source_bytes).is_some_and(|(text, bytes)| text.len() as u64 != bytes)
     {
@@ -72,21 +59,22 @@ mod tests {
     use crate::reads::native::activity::test_support::row;
 
     #[test]
-    fn a_running_and_an_idle_session_never_lend_each_other_their_text() {
-        assert_eq!(format!("NULL AS info,{}", bounded_columns("e.SQL_TEXT", "sql_text")), COLUMNS);
-        let columns = participant_columns();
-        assert_eq!(columns.matches(CURRENT_SQL).count(), 3);
-        assert_eq!(columns.matches(PREVIOUS_SQL).count(), 3);
-        assert_eq!(columns.matches('?').count(), 2);
-        assert!(CURRENT_SQL.contains("e.END_EVENT_ID IS NULL AND t.PROCESSLIST_COMMAND<>'Sleep'"));
-        assert!(PREVIOUS_SQL.contains("t.PROCESSLIST_COMMAND='Sleep'"));
+    fn a_text_comes_with_the_statement_it_belongs_to_and_from_no_more_threads_than_a_chain_has() {
+        let sql = texts_query(3).unwrap();
+        for column in ["e.THREAD_ID AS thread_id", "e.EVENT_ID AS event_id", "e.TIMER_START AS timer_start"] {
+            assert!(sql.contains(column), "{column} in {sql}");
+        }
+        assert!(sql.contains("e.THREAD_ID IN (?,?,?) LIMIT 4") && sql.matches('?').count() == 4, "{sql}");
+        let most = culprit_protocol::MAX_BLOCKING_PARTICIPANTS as usize;
+        assert!(texts_query(most).is_ok());
+        assert!(texts_query(0).is_err() && texts_query(most + 1).is_err());
     }
 
     #[test]
     fn the_last_statement_is_masked_and_a_missing_one_says_why() {
         let grammar = culprit_mysql_portable::PROFILE.grammar();
         let read = |text: Value, bytes: Value, limit| {
-            let row = row(2, "Sleep", false).with_fields(&[("previous_text", text), ("previous_text_bytes", bytes)]);
+            let row = row(2, "Sleep", false).with_fields(&[("sql_text", text), ("sql_text_bytes", bytes)]);
             let PreviousRequest::Statement { text } = decode_previous(&row, limit, grammar).unwrap() else {
                 panic!("the server names one statement")
             };
