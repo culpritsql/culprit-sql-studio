@@ -325,6 +325,18 @@ impl<Request> MssqlWorkerStarvationPoint<Request> {
     }
 }
 
+/// The answer to a question about workers, with the numbers that it lacks.
+pub struct WorkerStarvationRead {
+    pub point: NativeWorkerStarvationPoint,
+    pub unread_counts: Vec<culprit_model::coverage::UnreadCount>,
+}
+
+impl WorkerStarvationRead {
+    pub fn coverage(&self) -> culprit_model::StateSourceCoverage {
+        self.point.coverage().with_unread_counts(self.unread_counts.clone())
+    }
+}
+
 impl<Request: WorkerRequestObservation> MssqlWorkerStarvationPoint<Request> {
     pub fn coverage(&self) -> culprit_model::StateSourceCoverage {
         culprit_model::StateSourceCoverage::observed(

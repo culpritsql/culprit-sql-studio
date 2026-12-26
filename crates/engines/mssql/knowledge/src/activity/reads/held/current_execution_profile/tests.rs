@@ -2,19 +2,21 @@
 use super::super::current_execution_profile_fixture::{native_focus, replies};
 use super::super::current_request_work_fixture::{Io, io, without_finished_run};
 use super::super::{ActivityReader, IdentityDetail, ReadOptions};
+use crate::activity::reads::held::telemetry::HeldRequest;
 use crate::request_work::execution_profile::{
     CurrentExecutionProfileEvidence, ExecutionTaskContext, MssqlExecutionOperators, MssqlExecutionProfiles,
     MssqlExecutionProfilesUnavailable, MssqlSelectedWorkers, NativeExecutionPoint, ParallelOperatorContext,
     ParallelOperatorContextGap,
 };
 use crate::request_work::{MssqlCurrentPlanUnavailable, original::MssqlCurrentRequestPlan};
-use crate::row::NativeRow;
+use crate::row::{NativeRow, Val, lacks, replace};
 use crate::session::ReadResult;
 use crate::session::scripted::refusal;
 use culprit_model::{Counter, Error, ErrorCode, Result, t};
 use culprit_protocol::CollectionBudget;
 use std::sync::atomic::Ordering;
 
+const REQUEST: usize = 3;
 const WORKERS_BEFORE: usize = 4;
 const CACHE_BEFORE: usize = 6;
 const PROFILE: usize = 7;
@@ -194,4 +196,21 @@ async fn a_first_run_gets_its_operators_and_says_that_nothing_can_be_compared() 
     };
     *said = Some(context);
     assert!(!claimed.is_valid(), "its operators can't name a run that the plan doesn't have");
+}
+
+#[tokio::test]
+async fn a_number_that_the_request_or_a_worker_lacks_does_not_end_the_question() {
+    let bad = |native: &mut Vec<ReadResult<Vec<NativeRow>>>, answer: usize, column| {
+        let rows = native[answer].as_ref().unwrap();
+        native[answer] = Ok(rows.iter().map(|row| replace(row, &[(column, Val::Int(-1))])).collect());
+    };
+    let mut native = replies();
+    bad(&mut native, REQUEST, "work_reads");
+    bad(&mut native, WORKERS_BEFORE, "worker_scheduler_queue_count");
+    bad(&mut native, WORKERS_AFTER, "worker_scheduler_queue_count");
+    let (read, ()) = native_focus().await.observe(&mut reader(io(native))).await.unwrap();
+    assert_eq!(requests_own_reads(&read.point), None);
+    let coverage = read.coverage();
+    assert_eq!(coverage.unread_counts, [lacks("work_reads", 1), lacks("worker_scheduler_queue_count", 1)]);
+    assert!(coverage.is_valid());
 }

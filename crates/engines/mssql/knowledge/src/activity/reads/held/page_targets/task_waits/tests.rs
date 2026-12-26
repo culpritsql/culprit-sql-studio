@@ -4,7 +4,7 @@ use crate::activity::reads::held::ActivityReader;
 use crate::activity::reads::held::fixture::details;
 use crate::activity::reads::held::page_targets::fixture::{CHECK_AFTER, FINAL_CONTEXT, HEADER_BEFORE, SQL_TEXT};
 use crate::request_work::page_waits::{PageWaitAddress, PageWaitRelation, PageWaitRequestState, PageWaitResolution};
-use crate::row::replace;
+use crate::row::{lacks, names, replace};
 use crate::session::ReadError;
 use crate::session::scripted::FakeRead;
 use culprit_model::i18n::Message;
@@ -378,4 +378,27 @@ async fn one_population_cannot_choose_between_duplicate_task_slots_with_differen
         assert_eq!(native.close().await, SourceShutdown::Quiescent);
         assert_eq!(native.session().closed, 1);
     }
+}
+
+/// The read looks at every waiting request of the database, so one bad number of any of them must not end it.
+#[tokio::test]
+async fn a_number_that_can_not_be_right_costs_only_itself() {
+    let bad = [("request_cpu_ms", Val::Int(-1)), ("task_wait_duration_ms", Val::Int(-1))];
+    let rows = vec![replace(&task_row("0000000000000101", 1), &bad), task_row("0000000000000102", 2)];
+    let mut native = crate::activity::reads::held::page_targets::fixture::reader(replies(rows));
+    let capture = native.capture_page_wait_targets().await.unwrap();
+    let (read, _) = capture.into_population(None).unwrap();
+    let [first, second] = read.snapshot.observations.as_slice() else { panic!() };
+    assert_eq!(first.request.request_counters.as_ref().unwrap().cpu_ms, None);
+    assert_eq!(first.task_wait.as_ref().unwrap().wait_duration_ms, None);
+    assert!(second.request.request_counters.as_ref().unwrap().cpu_ms.is_some());
+    assert!(second.task_wait.as_ref().unwrap().wait_duration_ms.is_some());
+    let coverage = read.coverage().unwrap();
+    assert_eq!(coverage.unread_counts, [lacks("request_cpu_ms", 1), lacks("task_wait_duration_ms", 1)]);
+    assert!(coverage.is_valid());
+
+    let other_task = replace(&task_row("0000000000000101", 1), &[("task_blocking_session_id", Val::Int(1 << 40))]);
+    let mut native = crate::activity::reads::held::page_targets::fixture::reader(replies(vec![other_task]));
+    let refused = native.capture_page_wait_targets().await.err().unwrap();
+    assert!(names(&refused, "task_blocking_session_id"), "{refused:?}");
 }

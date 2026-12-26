@@ -51,6 +51,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             observed_until: captured.snapshot.observed_until.clone(),
             database_writable: captured.context.writable,
         };
+        let mut unread: Vec<_> = captured.unread_counts.into_iter().map(|count| count.column).collect();
         let mut observation = NativeWriterObservation {
             observed_from: context.observed_from.clone(),
             observed_until: context.observed_until.clone(),
@@ -60,11 +61,12 @@ impl<R: SqlServerSession> ActivityReader<R> {
             candidates: focus.candidates.iter().map(unverified).collect(),
         };
         if observation.target_state != PageWriterTargetState::CurrentMapped {
-            return finish(context, observation, captured.guard);
+            return finish(context, observation, unread, captured.guard);
         }
 
         let before = self.writer_requests(focus, true).await?;
         populate_requests(focus, &before, &mut observation)?;
+        unread.extend(before.values().filter_map(|point| point.record.as_ref()).flat_map(|row| row.unread.clone()));
         let waiter = before.get(&focus.candidates.len()).ok_or_else(invalid_data)?;
         let checked = waiter.check.recheck_wait_lookup(&focus.waiter);
         if checked.request != PageWaitRequestState::SameStatement || checked.wait != PageWaitRelation::OriginalObserved
@@ -80,7 +82,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 return Err(CollectionStop::SourceChanged.error());
             }
             observation.observed_until = context.observed_until.clone();
-            return finish(context, observation, captured.guard);
+            return finish(context, observation, unread, captured.guard);
         }
         // Size metadata once, then share the remaining SQL/XML allowance across the complete roster.
         // A native plan which does not fit is unavailable, never truncated into a binding verdict.
@@ -155,7 +157,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 candidate.binding = None;
             }
         }
-        finish(context, observation, captured.guard)
+        finish(context, observation, unread, captured.guard)
     }
 
     async fn writer_requests(
@@ -188,7 +190,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
                     &focus.candidates[check.ordinal].statement_identity,
                 ) == RequestState::SameStatement
             {
-                crate::activity::reads::held::rows::record_in(row, self.io.engine())?
+                crate::activity::reads::held::rows::request(row, self.io.engine())?
             } else {
                 None
             };
@@ -422,12 +424,14 @@ fn qualify_candidates(
 fn finish(
     context: NativeReadContext,
     observation: NativeWriterObservation,
+    unread: Vec<String>,
     guard: PageWaitGuard,
 ) -> Result<PageWaitWriterCapture> {
     if !observation.is_valid() {
         return Err(invalid_data());
     }
-    Ok(PageWaitWriterCapture { read: WriterRead { context, observation }, guard })
+    let unread_counts = crate::row::unread_counts([&unread]);
+    Ok(PageWaitWriterCapture { read: WriterRead { context, observation, unread_counts }, guard })
 }
 
 #[cfg(test)]

@@ -1,9 +1,9 @@
 //! Read-only database-local CDC statistics. Native errors are retained without their private message text.
 use crate::local_source::Context;
 use crate::operations::cdc::*;
-use crate::operations::reads::change_capture::{local_time, native_id, native_lsn};
+use crate::operations::reads::change_capture::{Changes, changes, local_time, native_id, native_lsn};
 use crate::row::NativeRow;
-use crate::row::{invalid_data, optional_boolean, optional_count, optional_text, text};
+use crate::row::{RowError, invalid_data, optional_boolean, optional_count, optional_number_id, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::Result;
@@ -32,7 +32,7 @@ pub async fn status(reader: &mut impl SqlServerSession, context: &Context) -> Re
         .await
         .map_err(ReadError::into_error)?;
     let [row] = rows.as_slice() else { return Err(invalid_data()) };
-    point(
+    Ok(point(
         row,
         context.database_id,
         MssqlCdcData::Status(MssqlCdcStatus {
@@ -44,72 +44,62 @@ pub async fn status(reader: &mut impl SqlServerSession, context: &Context) -> Re
             scan_layout_available: crate::row::boolean(row, "scan_layout")?,
             error_layout_available: crate::row::boolean(row, "error_layout")?,
         }),
-    )
+    )?)
 }
-pub async fn scans(reader: &mut impl SqlServerSession, database_id: u32, limit: usize) -> Result<Vec<Point>> {
-    let rows = reader
-        .query(sql::SCANS, vec![SqlParameter::Integer(limit as i64 + 1)], limit + 1)
-        .await
-        .map_err(ReadError::into_error)?;
-    rows.iter()
-        .map(|row| {
-            point(
-                row,
-                database_id,
-                MssqlCdcData::ScanSession(Box::new(MssqlCdcScanSession {
-                    session_id: native_id(row, "session_id")?,
-                    started_without_offset: local_time(row, "started")?,
-                    ended_without_offset: local_time(row, "ended")?,
-                    native_phase: optional_text(row, "scan_phase")?,
-                    duration_seconds: optional_count(row, "duration")?,
-                    error_count: optional_count(row, "error_count")?,
-                    transactions: optional_count(row, "tran_count")?,
-                    log_records: optional_count(row, "log_record_count")?,
-                    commands: optional_count(row, "command_count")?,
-                    failed_sessions: optional_count(row, "failed_sessions_count")?,
-                    latency_seconds: optional_count(row, "latency")?,
-                    last_commit_without_offset: local_time(row, "last_commit")?,
-                    last_cdc_commit_without_offset: local_time(row, "last_cdc_commit")?,
-                    start_lsn: native_lsn(row, "start_lsn")?,
-                    current_lsn: native_lsn(row, "current_lsn")?,
-                    end_lsn: native_lsn(row, "end_lsn")?,
-                })),
-            )
-        })
-        .collect()
+pub async fn scans(reader: &mut impl SqlServerSession, database_id: u32, limit: usize) -> Result<Changes<Point>> {
+    changes(reader, sql::SCANS, limit, |row| {
+        point(
+            row,
+            database_id,
+            MssqlCdcData::ScanSession(Box::new(MssqlCdcScanSession {
+                session_id: native_id(row, "session_id")?,
+                started_without_offset: local_time(row, "started")?,
+                ended_without_offset: local_time(row, "ended")?,
+                native_phase: optional_text(row, "scan_phase")?,
+                duration_seconds: optional_count(row, "duration")?,
+                error_count: optional_count(row, "error_count")?,
+                transactions: optional_count(row, "tran_count")?,
+                log_records: optional_count(row, "log_record_count")?,
+                commands: optional_count(row, "command_count")?,
+                failed_sessions: optional_count(row, "failed_sessions_count")?,
+                latency_seconds: optional_count(row, "latency")?,
+                last_commit_without_offset: local_time(row, "last_commit")?,
+                last_cdc_commit_without_offset: local_time(row, "last_cdc_commit")?,
+                start_lsn: native_lsn(row, "start_lsn")?,
+                current_lsn: native_lsn(row, "current_lsn")?,
+                end_lsn: native_lsn(row, "end_lsn")?,
+            })),
+        )
+    })
+    .await
 }
-pub async fn errors(reader: &mut impl SqlServerSession, database_id: u32, limit: usize) -> Result<Vec<Point>> {
-    let rows = reader
-        .query(sql::ERRORS, vec![SqlParameter::Integer(limit as i64 + 1)], limit + 1)
-        .await
-        .map_err(ReadError::into_error)?;
-    rows.iter()
-        .map(|row| {
-            point(
-                row,
-                database_id,
-                MssqlCdcData::Error(MssqlCdcError {
-                    session_id: native_id(row, "session_id")?,
-                    phase_number: crate::row::optional_code(row, "phase_number")?,
-                    entered_without_offset: local_time(row, "entered")?,
-                    error_number: native_id(row, "error_number")?,
-                    severity: crate::row::code(row, "error_severity")?,
-                    state: crate::row::code(row, "error_state")?,
-                    start_lsn: native_lsn(row, "start_lsn")?,
-                    begin_lsn: native_lsn(row, "begin_lsn")?,
-                    sequence_value: native_lsn(row, "sequence_value")?,
-                }),
-            )
-        })
-        .collect()
+pub async fn errors(reader: &mut impl SqlServerSession, database_id: u32, limit: usize) -> Result<Changes<Point>> {
+    changes(reader, sql::ERRORS, limit, |row| {
+        point(
+            row,
+            database_id,
+            MssqlCdcData::Error(MssqlCdcError {
+                session_id: native_id(row, "session_id")?,
+                phase_number: optional_number_id(row, "phase_number")?,
+                entered_without_offset: local_time(row, "entered")?,
+                error_number: native_id(row, "error_number")?,
+                severity: crate::row::code(row, "error_severity")?,
+                state: crate::row::code(row, "error_state")?,
+                start_lsn: native_lsn(row, "start_lsn")?,
+                begin_lsn: native_lsn(row, "begin_lsn")?,
+                sequence_value: native_lsn(row, "sequence_value")?,
+            }),
+        )
+    })
+    .await
 }
-fn point(row: &NativeRow, database_id: u32, data: MssqlCdcData) -> Result<Point> {
+fn point(row: &NativeRow, database_id: u32, data: MssqlCdcData) -> Result<Point, RowError> {
     let native_database_id = native_id(row, "database_id")?;
     if !data.is_valid() {
-        return Err(invalid_data());
+        return Err(invalid_data().into());
     }
     if native_database_id != database_id {
-        return Err(CollectionStop::SourceChanged.error());
+        return Err(CollectionStop::SourceChanged.error().into());
     }
     Ok(Point { database_id, observed_at: canonical_time(&text(row, "observed_at")?)?, data })
 }

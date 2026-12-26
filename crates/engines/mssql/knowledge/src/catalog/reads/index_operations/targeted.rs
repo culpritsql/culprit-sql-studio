@@ -2,7 +2,7 @@
 //! This reuses the streamed source's native projection and decoder, without visiting every database index.
 use super::{Layout, decode, layout};
 use crate::catalog::index_operations::{MssqlIndexIdentity, MssqlIndexOperations};
-use crate::row::{NativeRow, invalid_data, optional_counter, optional_integer, optional_text, text};
+use crate::row::{NativeRow, decode_row, invalid_data, optional_counter, optional_integer, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::time::canonical_time;
@@ -57,6 +57,8 @@ pub struct Point {
     pub counters: MssqlIndexOperations,
     pub partition_id: Option<String>,
     pub object: Option<NativeIdentity>,
+    /// The counters whose value can't be right.
+    pub unread: Vec<String>,
 }
 
 pub async fn read<R: SqlServerSession>(
@@ -92,7 +94,7 @@ pub async fn read<R: SqlServerSession>(
 }
 
 pub fn decode_point(row: &NativeRow, layout: &Layout) -> Result<Point> {
-    let counters = decode(row, layout)?;
+    let (counters, unread) = decode_row(row, |row| decode(row, layout))?;
     let created = optional_text(row, "object_created_without_offset")?
         .map(|time| crate::sql_time::native_time(&time))
         .transpose()?;
@@ -111,7 +113,7 @@ pub fn decode_point(row: &NativeRow, layout: &Layout) -> Result<Point> {
     if partition_id.as_deref().is_some_and(|id| id == "0") {
         return Err(invalid_data());
     }
-    Ok(Point { observed_at: canonical_time(&text(row, "observed_at")?)?, counters, partition_id, object })
+    Ok(Point { observed_at: canonical_time(&text(row, "observed_at")?)?, counters, partition_id, object, unread })
 }
 
 /// Catalog identity used by the page and the counter point; native names are display context only.

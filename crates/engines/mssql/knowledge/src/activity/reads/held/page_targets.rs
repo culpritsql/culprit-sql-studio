@@ -44,6 +44,7 @@ use crate::request_work::page_waits::{
     PageWaitRelation, PageWaitRequestState, PageWaitResolution, PageWaitTargetKind, classify_sql_server_page_header,
 };
 use crate::request_work::page_waits::{NativePageWait, NativePageWaitSnapshot};
+use culprit_model::coverage::UnreadCount;
 use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 use culprit_protocol::activity::ActivityDetailStatus;
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
@@ -57,6 +58,8 @@ pub struct PageWaitCapture {
     pub context: ActivityContext,
     pub snapshot: NativePageWaitSnapshot,
     pub limited: bool,
+    /// Numbers that the requests of these observations lack.
+    pub unread_counts: Vec<UnreadCount>,
     pub guard: PageWaitGuard,
 }
 pub struct PageWaitGuard(context::LookupContext);
@@ -84,6 +87,7 @@ impl PageWaitCapture {
             context,
             snapshot: self.snapshot,
             limited: self.limited,
+            unread_counts: self.unread_counts,
             task_visibility_unavailable,
             focus,
         };
@@ -126,6 +130,7 @@ struct Candidate {
     statement_identity: Option<NativeIdentity>,
     plan_identity: Option<NativeIdentity>,
     index_operations: Option<PageIndexOperations>,
+    unread_counters: Vec<String>,
     task_wait: Option<MssqlPageTaskWait>,
 }
 enum LookupState {
@@ -306,7 +311,9 @@ impl<R: SqlServerSession> ActivityReader<R> {
         self.admit_page_headers(&initial).await?;
         let index_points = index_read.acquire(&mut self.io).await?;
         for candidate in &mut candidates {
-            candidate.index_operations = candidate.address.and_then(|address| index_points.get(&address).cloned());
+            if let Some(point) = candidate.address.and_then(|address| index_points.get(&address).cloned()) {
+                (candidate.index_operations, candidate.unread_counters) = (Some(point.operations), point.unread);
+            }
             if candidate.address.is_some_and(|address| initial.shared_for(address).is_some()) && candidate.is_pending()
             {
                 candidate.index_operations = Some(PageIndexOperations::Unavailable);
@@ -563,6 +570,7 @@ fn select(
                 statement_identity: None,
                 plan_identity: None,
                 index_operations: None,
+                unread_counters: Vec::new(),
                 task_wait: task.cloned(),
             });
         }
@@ -615,6 +623,12 @@ fn finish(
     until: String,
 ) -> Result<PageWaitCapture> {
     let context = guard.capture_context()?;
+    let mut unread = BTreeMap::<usize, Vec<&String>>::new();
+    for candidate in &candidates {
+        let of_request = frame.records.get(candidate.record).into_iter().flat_map(|row| &row.unread);
+        unread.entry(candidate.record).or_default().extend(of_request.chain(&candidate.unread_counters));
+    }
+    let unread_counts = crate::row::unread_counts(unread.into_values());
     let records: BTreeMap<_, _> =
         frame.records.into_iter().enumerate().map(|(index, row)| (index, row.into_redacted_point())).collect();
     if let Some(shared) = &mut guard.shared {
@@ -673,7 +687,7 @@ fn finish(
     if !snapshot.is_valid() {
         return Err(invalid_data());
     }
-    Ok(PageWaitCapture { context, snapshot, limited, guard: PageWaitGuard(guard) })
+    Ok(PageWaitCapture { context, snapshot, limited, unread_counts, guard: PageWaitGuard(guard) })
 }
 
 pub fn chronological(instants: &[&str]) -> bool {

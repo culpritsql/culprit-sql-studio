@@ -2,7 +2,7 @@ use super::fixture::{columns, context, reader, row, successful};
 use super::*;
 use crate::activity::reads::held::ReadOptions;
 use crate::activity::reads::held::fixture::details;
-use crate::row::{Val, replace};
+use crate::row::{Val, lacks, replace};
 use crate::session::scripted::FakeRead;
 use culprit_model::plan::PayloadUnavailable;
 use culprit_model::{Counter, Error, ErrorCode};
@@ -111,7 +111,6 @@ async fn resource_key_mismatch_or_unbound_values_refuse_the_original_read_withou
         vec![("resource_resource_semaphore_id", Val::Int(1))],
         vec![("resource_pool_id", Val::Null)],
         vec![("resource_pool_id", Val::Null), ("resource_resource_semaphore_id", Val::Null)],
-        vec![("resource_granted_memory_kb", Val::Int(-1))],
         vec![("resource_available_memory_kb", Val::Float(64.5))],
     ] {
         let mut reader = resource_reader(columns(), vec![replace(&resource_row(), &changed)]);
@@ -527,4 +526,26 @@ async fn decoded_output_wait_and_shared_request_reference_keep_the_same_native_g
     assert!(unresourced.is_valid());
     assert!(unresourced.is_admission_participant("shop"));
     assert!(!unresourced.shares_admission_resource(grant, "shop"));
+}
+
+/// One grant with an impossible number doesn't hide the others, and what isn't kept isn't counted.
+#[tokio::test]
+async fn a_number_that_a_kept_grant_lacks_is_named_and_costs_only_itself() {
+    let bad = |id| {
+        let own = [("grant_session_id", Val::Int(id)), ("session_id", Val::Int(id))];
+        let row = replace(&resource_row(), &own);
+        replace(&row, &[("resource_granted_memory_kb", Val::Int(-1)), ("request_cpu_ms", Val::Int(-1))])
+    };
+    for (kept, expected) in [
+        (3, vec![lacks("request_cpu_ms", 2), lacks("resource_granted_memory_kb", 2)]),
+        (2, vec![lacks("request_cpu_ms", 1), lacks("resource_granted_memory_kb", 1)]),
+        (1, vec![]),
+    ] {
+        let mut reader = resource_reader(columns(), vec![resource_row(), bad(43), bad(44)]);
+        let mut frame = reader.observe_memory().await.unwrap();
+        assert_eq!(frame.grants().len(), 3);
+        assert_eq!(frame.grants[1].resource_observation.as_ref().unwrap().granted_kibibytes, None);
+        frame.grants.truncate(kept);
+        assert_eq!(frame.finish().unwrap().unread_counts, expected);
+    }
 }

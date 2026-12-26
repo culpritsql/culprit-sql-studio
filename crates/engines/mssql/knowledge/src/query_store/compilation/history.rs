@@ -44,7 +44,7 @@ pub struct Compilation {
     pub seconds_since_first: i64,
 }
 impl Compilation {
-    pub fn decode(row: &NativeRow) -> Result<Self> {
+    pub fn decode(row: &NativeRow) -> Result<Self, crate::row::RowError> {
         let identity = query_identity(row)?;
         let memory = CompilationMemory {
             average_kb: crate::row::optional_nonnegative_number(row, "avg_compile_memory_kb")?,
@@ -56,7 +56,7 @@ impl Compilation {
             identity,
             statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
             origin: StatementOrigin::Unknown,
-            count: crate::row::code(row, "count_compiles")?,
+            count: crate::row::count(row, "count_compiles")?.get(),
             avg_duration_us: crate::row::required_nonnegative_number(row, "avg_compile_duration")?,
             timings: super::decode(row)?,
             memory: memory.is_measured().then_some(memory),

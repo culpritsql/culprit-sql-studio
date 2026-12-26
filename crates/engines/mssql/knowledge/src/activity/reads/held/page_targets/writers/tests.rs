@@ -5,7 +5,7 @@ use crate::activity::reads::held::page_targets::fixture::{
 };
 use crate::activity::reads::held::page_targets::writers::plan;
 use crate::request_work::page_waits::writers::{MssqlPageWriteAccess, PageWriteOperation, PageWriterTargetState};
-use crate::row::{Val, replace};
+use crate::row::{NativeRow, Val, lacks, replace};
 use crate::session::ReadError;
 use crate::session::scripted::FakeRead;
 use crate::sql_parameter::SqlParameter;
@@ -381,4 +381,23 @@ async fn selected_native_access_binding_distinguishes_read_other_unsupported_and
         PageWriterRelation::Unsupported,
         "missing index metadata is not proof of another target"
     );
+}
+
+#[tokio::test]
+async fn a_number_that_the_waiter_or_a_writer_lacks_is_named_once_and_the_binding_stays() {
+    let focus = writer_lookup().await;
+    let mut supplied = replies();
+    let bad = |row: &NativeRow, column| replace(row, &[(column, Val::Int(-1))]);
+    let waiter = supplied[1].as_ref().unwrap()[0].clone();
+    supplied[1] = Ok(vec![bad(&waiter, "request_cpu_ms")]);
+    let points = supplied[10].as_ref().unwrap().clone();
+    supplied[10] = Ok(vec![bad(&bad(&points[0], "request_cpu_ms"), "request_writes"), points[1].clone()]);
+    let mut owner = reader(supplied);
+    let read = owner.read_page_wait_writers(&focus, native_wire_size).await.unwrap().read;
+    let writer = &read.observation.candidates[0];
+    assert_eq!(writer.relation, PageWriterRelation::TargetObjectWrite);
+    assert_eq!(writer.request.as_ref().unwrap().request_counters.as_ref().unwrap().cpu_ms, None);
+    let coverage = read.coverage();
+    assert_eq!(coverage.unread_counts, [lacks("request_cpu_ms", 1), lacks("request_writes", 1)]);
+    assert!(coverage.is_valid());
 }

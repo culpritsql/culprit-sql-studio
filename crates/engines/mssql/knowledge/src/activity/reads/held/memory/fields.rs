@@ -25,7 +25,7 @@ const FIELDS: &[Field] = &[
 struct Property {
     name: &'static str,
     /// Returns whether the server had a value.
-    read: fn(&mut NativeExecutionGrant, &NativeRow, &str) -> Result<bool>,
+    read: fn(&mut NativeExecutionGrant, &NativeRow, &str) -> Result<bool, RowError>,
 }
 const PROPERTIES: &[Property] = &[
     Property {
@@ -57,7 +57,7 @@ const PROPERTIES: &[Property] = &[
 fn names() -> impl Iterator<Item = &'static str> {
     FIELDS.iter().map(|field| field.name).chain(PROPERTIES.iter().map(|field| field.name))
 }
-pub(super) fn set<T>(slot: &mut Option<T>, value: Option<T>) -> Result<bool> {
+pub(super) fn set<T>(slot: &mut Option<T>, value: Option<T>) -> Result<bool, RowError> {
     *slot = value;
     Ok(slot.is_some())
 }
@@ -153,7 +153,7 @@ impl Layout {
     pub fn resource_join(&self) -> String {
         format!("{} {}", self.resource.join(), self.workload_group.joins())
     }
-    pub fn decode(&self, row: &NativeRow, grant: &mut NativeExecutionGrant) -> Result<()> {
+    pub fn decode(&self, row: &NativeRow, grant: &mut NativeExecutionGrant) -> Result<(), RowError> {
         for field in FIELDS {
             if !self.available.contains(field.name) {
                 continue;

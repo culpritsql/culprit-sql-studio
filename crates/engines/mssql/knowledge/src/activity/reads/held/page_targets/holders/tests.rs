@@ -5,7 +5,7 @@ use crate::activity::reads::held::page_targets::fixture::{context, header, reade
 use crate::request_work::page_waits::holders::PageTaskHolderRelation;
 use crate::request_work::page_waits::writers::PageWriterTargetState;
 use crate::request_work::page_waits::{MappedPageIdentity, PageWaitRelation, PageWaitRequestState, PageWaitResolution};
-use crate::row::{Val, replace};
+use crate::row::{NativeRow, Val, lacks, replace};
 use crate::session::ReadError;
 use crate::session::scripted::FakeRead;
 use crate::sql_parameter::SqlParameter;
@@ -466,4 +466,36 @@ async fn duplicate_native_task_rows_cannot_hide_a_changed_page_wait_or_reported_
         assert_eq!(native.close().await, SourceShutdown::Quiescent);
         assert_eq!(native.session().closed, 1);
     }
+}
+
+#[tokio::test]
+async fn a_number_that_the_waiter_or_the_holder_lacks_is_named_once_and_the_answer_stays() {
+    let focus = holder_lookup().await;
+    let bad = |row: &NativeRow, column| replace(row, &[(column, Val::Int(-1))]);
+    let waiter = bad(&task_row(), "request_cpu_ms");
+    let owner = bad(&metadata(43), "request_cpu_ms");
+    let mut supplied = replies();
+    supplied[1] = Ok(point(&waiter, &[bad(&owner, "request_writes")]));
+    supplied[13] = Ok(point(&waiter, &[owner]));
+    let mut native = reader(supplied);
+    let read = native.read_page_task_holders(&focus, native_wire_size).await.unwrap().read;
+    for point in [&read.observation.before, &read.observation.after] {
+        assert_eq!(point.holder.request.as_ref().unwrap().request_counters.as_ref().unwrap().cpu_ms, None);
+    }
+    let coverage = read.coverage();
+    assert_eq!(coverage.unread_counts, [lacks("request_cpu_ms", 1), lacks("request_writes", 1)]);
+    assert!(coverage.is_valid());
+}
+
+/// The answer has no holder here, so it can't say what the holder lacks.
+#[tokio::test]
+async fn a_holder_that_the_answer_does_not_show_lacks_nothing() {
+    let focus = holder_lookup().await;
+    let owner = replace(&metadata(43), &[("request_cpu_ms", Val::Int(-1))]);
+    let mut supplied = replies();
+    supplied[13] = Ok(point(&task_row(), &[owner.clone(), owner]));
+    let mut native = reader(supplied);
+    let read = native.read_page_task_holders(&focus, native_wire_size).await.unwrap().read;
+    assert!(read.observation.before.holder.request.is_some() && read.observation.after.holder.request.is_none());
+    assert!(read.coverage().unread_counts.is_empty());
 }

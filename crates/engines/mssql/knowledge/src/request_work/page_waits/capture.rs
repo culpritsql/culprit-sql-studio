@@ -101,6 +101,7 @@ pub struct PagePopulationRead {
     pub context: NativeReadContext,
     pub snapshot: NativePageWaitSnapshot,
     pub limited: bool,
+    pub unread_counts: Vec<culprit_model::coverage::UnreadCount>,
     pub task_visibility_unavailable: bool,
     pub focus: Option<PageWaitFocusCheck>,
 }
@@ -144,7 +145,7 @@ impl PagePopulationRead {
         }
         let count = u32::try_from(snapshot.observations.len()).map_err(|_| invalid_data())?;
         let hidden = self.task_visibility_unavailable.then(|| SourceFailure::missing(crate::rights::SERVER_STATE));
-        let mut coverage = page_coverage(count).with_failure(hidden);
+        let mut coverage = page_coverage(count).with_failure(hidden).with_unread_counts(self.unread_counts.clone());
         coverage.stopped = self.stopped();
         Ok(coverage)
     }
@@ -316,6 +317,7 @@ mod tests {
             limited,
             task_visibility_unavailable,
             focus: None,
+            unread_counts: Vec::new(),
         }
     }
 

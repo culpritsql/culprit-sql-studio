@@ -3,7 +3,10 @@ use super::{ActivityRecord, NativeStatement, PreviousBatchLocator, RequestLocato
 use crate::activity::MssqlActivityPoint;
 use crate::request_work::mssql_code_phase;
 use crate::row::{NativeRow, Val};
-use crate::row::{RowError, boolean, integer, invalid_data, optional_count, optional_counter, optional_text, text};
+use crate::row::{
+    RowError, boolean, decode_row, integer, invalid_data, optional_code, optional_count, optional_counter,
+    optional_text, text,
+};
 use crate::sql_time::native_time;
 use culprit_model::plan::{ActivityClient, DefinitionPayload, PayloadUnavailable};
 use culprit_model::{
@@ -30,9 +33,24 @@ pub fn record(row: &NativeRow) -> Result<Option<ActivityRecord>, RowError> {
     record_using(row, &culprit_mssql_portable::GRAMMAR)
 }
 
-pub fn record_in(row: &NativeRow, engine: Engine) -> Result<Option<ActivityRecord>, RowError> {
-    record_using(row, engine.grammar())
+/// The request or session of one row. A number that is out of range costs only itself, and the record names its column.
+pub fn request(row: &NativeRow, engine: Engine) -> Result<Option<ActivityRecord>> {
+    Ok(request_with(row, engine, |_| Ok(()))?.map(|(record, ())| record))
 }
+
+/// The same with what `decode_rest` takes from the other columns of the row.
+pub fn request_with<T>(
+    row: &NativeRow,
+    engine: Engine,
+    mut decode_rest: impl FnMut(&NativeRow) -> Result<T, RowError>,
+) -> Result<Option<(ActivityRecord, T)>> {
+    let (read, unread) = decode_row(row, |row| {
+        let Some(record) = record_using(row, engine.grammar())? else { return Ok(None) };
+        Ok(Some((record, decode_rest(row)?)))
+    })?;
+    Ok(read.map(|(record, rest)| (ActivityRecord { unread, ..record }, rest)))
+}
+
 fn record_using(
     row: &NativeRow,
     grammar: &'static culprit_model::dialect::GrammarProfile,
@@ -107,9 +125,7 @@ fn record_using(
             .map(|kind| StatementMaintenance::Maintenance { kind }),
         command,
         last_request_age_ms: age(row, "last_request_start")?,
-        open_transactions: optional_counter(row, "open_transaction_count")?
-            .map(|value| value.parse::<u32>().map_err(|_| invalid_data()))
-            .transpose()?,
+        open_transactions: optional_code(row, "open_transaction_count")?,
         elapsed_ms: optional_count(row, "elapsed_ms")?,
         transaction_age_ms: age(row, "transaction_start")?,
         session_counters: counters(row, "session")?,
@@ -142,6 +158,7 @@ fn record_using(
         previous_sql: NativeStatement::Unavailable(PayloadUnavailable::NotCollected),
         current_locator,
         previous_locator,
+        unread: vec![],
     }))
 }
 fn request_counters(row: &NativeRow) -> Result<ActivityCounters, RowError> {

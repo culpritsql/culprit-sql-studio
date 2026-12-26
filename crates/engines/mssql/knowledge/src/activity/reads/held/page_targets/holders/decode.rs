@@ -3,8 +3,9 @@ use super::*;
 use crate::activity::MssqlActivityPoint;
 use crate::request_work::page_waits::holders::{MssqlPageTaskHolder, MssqlPageTaskHolderPoint, PageTaskIdentity};
 type NativeHolderPoint = MssqlPageTaskHolderPoint<MssqlActivityPoint>;
+use crate::activity::reads::held::rows;
 use crate::row::{NativeRow, Val};
-use crate::row::{boolean, optional_counter, optional_text};
+use crate::row::{boolean, decode_row, optional_counter, optional_text};
 
 pub struct HolderRead {
     pub frame: ActivityFrame,
@@ -25,6 +26,7 @@ impl HolderRead {
         host: &str,
         port: u16,
         identity: crate::activity::reads::held::IdentityDetail,
+        engine: culprit_model::Engine,
     ) -> Result<Self> {
         if rows.is_empty() || rows.len() >= HOLDER_POINT_ROWS {
             return Err(invalid_data());
@@ -47,8 +49,11 @@ impl HolderRead {
             match ordinal {
                 0 => {
                     let checked = CheckedParticipant::decode(row, true)?;
-                    let record = crate::activity::reads::held::rows::record(row)?;
-                    let task = task_waits::decode(row, &context.at)?;
+                    let read = rows::request_with(row, engine, |row| task_waits::decode(row, &context.at))?;
+                    let (record, task) = match read {
+                        Some((record, task)) => (Some(record), task),
+                        None => (None, decode_row(row, |row| task_waits::decode(row, &context.at))?.0),
+                    };
                     if let Some((previous, previous_record, previous_task)) = &waiter {
                         let expected: &CheckedParticipant = previous;
                         let previous_record: &Option<ActivityRecord> = previous_record;
@@ -71,11 +76,7 @@ impl HolderRead {
                     }
                     let task = task_identity(row)?;
                     let check = Check::decode(row)?;
-                    let record = if check.selector().is_some() {
-                        crate::activity::reads::held::rows::record(row)?
-                    } else {
-                        None
-                    };
+                    let record = if check.selector().is_some() { rows::request(row, engine)? } else { None };
                     foreign_database |=
                         optional_counter(row, "request_id")?.is_some() && crate::row::integer(row, "scope_basis")? == 5;
                     let user_process = match crate::activity::reads::held::rows::value(row, "actor_user_process")? {
@@ -138,6 +139,11 @@ impl HolderRead {
             checked.wait = PageWaitRelation::Unqualified;
         }
         checked
+    }
+
+    /// The columns whose number this point's holder lacks, if it shows one.
+    pub fn unread_of_holder(&self, shown: &NativeHolderPoint) -> &[String] {
+        shown.holder.request.as_ref().and(self.owner.as_ref()).map_or(&[], |owner| &owner.unread)
     }
 
     pub fn model_for_page(&self, focus: &HolderLookup, page: Option<&NativePageWait>) -> Result<NativeHolderPoint> {

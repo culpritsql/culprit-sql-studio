@@ -200,8 +200,9 @@ impl BlockingSelection {
     }
     fn restrict(&self, pending: &mut PendingActivityFrame) {
         pending.baseline.frame.records.retain(|row| self.context.keys.contains(&row.facts.key));
-        let count = pending.baseline.frame.records.len() as u32;
-        pending.baseline.coverage = StateSourceCoverage::observed(SOURCE.into(), count, false);
+        let records = &pending.baseline.frame.records;
+        pending.baseline.coverage = StateSourceCoverage::observed(SOURCE.into(), records.len() as u32, false)
+            .with_unread_counts(crate::row::unread_counts(records.iter().map(|record| &record.unread)));
         if self.context.closure.is_limited() {
             pending.baseline.coverage.stopped = Some(CollectionStop::RowLimit);
         }

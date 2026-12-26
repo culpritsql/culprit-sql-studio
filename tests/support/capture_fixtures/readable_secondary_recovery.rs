@@ -377,6 +377,7 @@ pub fn readable_secondary_result(
                 after: Some(Box::new(postgres_endpoint(original, true, case))),
             },
             focus,
+            Vec::new(),
         )
         .unwrap()
     } else {
@@ -393,6 +394,7 @@ pub fn readable_secondary_result(
                 after: Some(Box::new(mssql_endpoint(original, true, case))),
             },
             focus,
+            Vec::new(),
         )
         .unwrap()
     };

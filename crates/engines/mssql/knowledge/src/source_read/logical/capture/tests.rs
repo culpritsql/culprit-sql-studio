@@ -6,7 +6,7 @@ use crate::{
     instance::fixture::{epoch, metadata},
     query_store::reads::fixture::compilation_row,
     resources::reads::history::fixture::{instance_pressure_row, latest_row},
-    row::{Val, replace},
+    row::{Val, lacks, replace},
     session::{StreamDeclaration, scripted::FakeRead},
 };
 use culprit_model::error::SourceRefusal;
@@ -244,4 +244,46 @@ async fn a_failed_run_from_before_a_restore_isnt_looked_up() {
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
         assert!(io.calls.iter().all(|call| !call.sql.contains("query_store_query")));
     }
+}
+
+#[tokio::test]
+async fn a_number_that_can_not_be_right_costs_at_most_its_own_query() {
+    let mut answers = vec![Ok(one("edition", Val::Int(ENTERPRISE)))];
+    answers.extend(authority(ENTERPRISE, BEFORE));
+    answers.extend([Ok(clock(BEFORE)), Ok(calm(ENTERPRISE)), Ok(calm(ENTERPRISE))]);
+    answers.push(Ok(one("actual_state_desc", Val::Text("READ_WRITE".into()))));
+    answers.push(Ok(clock(AFTER)));
+    answers.extend(authority(ENTERPRISE, AFTER));
+    let mut io = FakeRead::new(answers);
+    let (budget, focus) = (CollectionBudget::default(), Some(focus(ENTERPRISE, None).await));
+    let read = LogicalRead::QueryCompilation;
+    let mut capture = LogicalCapture::new(read, &budget, focus, HOST.into(), PORT, SnapshotPurpose::Dataset);
+    capture.describe(&mut io).await.unwrap();
+    capture.begin(&mut io).await.unwrap().unwrap();
+
+    let query =
+        |id, changes: &[(&str, Val)]| replace(&replace(&compilation_row(), &[("query_id", Val::Int(id))]), changes);
+    let sent = [
+        query(1, &[("last_bind_cpu_time", Val::Int(-1)), ("avg_compile_memory_kb", Val::Float(-1.0))]),
+        query(2, &[("avg_compile_duration", Val::Float(-1.0))]),
+        query(3, &[("count_compiles", Val::Int(-1))]),
+        query(4, &[]),
+    ];
+    let kept = capture.decode(&sent).unwrap();
+    let ids = kept.iter().map(|row| {
+        let LogicalRow::Compilation(row) = row else { panic!() };
+        (row.identity.query_id.as_str(), row.timings.binding.last_cpu_us.is_some())
+    });
+    assert_eq!(ids.collect::<Vec<_>>(), [("1", false), ("4", true)]);
+    let scopes = capture.recheck(&mut io).await.unwrap().scopes;
+    let [SnapshotScope::Available { unread_counts, .. }] = scopes.as_slice() else { panic!() };
+    let left_out = |column| culprit_model::coverage::UnreadCount { rows_left_out: true, ..lacks(column, 1) };
+    let expected = [
+        lacks("avg_compile_memory_kb", 1),
+        lacks("last_bind_cpu_time", 1),
+        left_out("avg_compile_duration"),
+        left_out("count_compiles"),
+    ];
+    assert_eq!(unread_counts.len(), expected.len());
+    assert!(expected.iter().all(|gap| unread_counts.contains(gap)), "{unread_counts:?}");
 }

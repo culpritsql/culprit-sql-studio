@@ -16,7 +16,7 @@ use crate::request_work::original::{
     redact_showplan_payload_in,
 };
 use crate::row::NativeRow;
-use crate::row::{integer, invalid_data, optional_count, text};
+use crate::row::{decode_row, integer, invalid_data, optional_code, optional_count, optional_number_id, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::dialect::GrammarProfile;
@@ -34,6 +34,8 @@ pub const SOURCE: &str = crate::read_sources::activity::MSSQL_CURRENT_REQUEST_WO
 pub struct Point {
     pub check: Check,
     pub work: Option<MssqlCurrentRequestWork>,
+    /// The columns whose number the work lacks.
+    pub unread: Vec<String>,
 }
 pub struct CachePoint {
     at: String,
@@ -144,6 +146,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
                     work.current_plan =
                         qualify_cache(left, right, work.request_plan.as_ref(), &mut statement, self.io.engine())?;
                 }
+                self.unread.extend(first.unread);
                 observations.push(MssqlCurrentRequestWorkObservation {
                     observed_at: first.check.at,
                     actor: origin.actor.clone(),
@@ -177,6 +180,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             StateSourceCoverage::unavailable(SOURCE.into(), ErrorCode::Unsupported, None)
         } else {
             StateSourceCoverage::observed(SOURCE.into(), observations.len() as u32, !observations.is_empty())
+                .with_unread_counts(self.unread_of_record())
         };
         let outcome = FocusedRequestOutcome { binding, membership };
         Ok(NativeCurrentWorkRead { context, coverage, outcome, observations })
@@ -196,26 +200,23 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if check.ordinal != 0 {
             return Err(invalid_data());
         }
-        let signed = |name| crate::row::optional_code::<i32>(row, name);
-        let native_database_id = crate::row::optional_code::<u32>(row, "work_database_id")?;
-        let work = native_database_id
-            .map(|native_database_id| -> Result<_> {
-                Ok(MssqlCurrentRequestWork {
-                    native_database_id,
-                    checked_until: check.at.clone(),
-                    elapsed_ms: signed("work_elapsed_ms")?,
-                    cpu_ms: signed("work_cpu_ms")?,
-                    reads: optional_count(row, "work_reads")?,
-                    writes: optional_count(row, "work_writes")?,
-                    logical_reads: optional_count(row, "work_logical_reads")?,
-                    rows_returned: optional_count(row, "work_rows_returned")?,
-                    request_plan: None,
-                    current_plan: MssqlCurrentRequestPlan::Unavailable {
-                        reason: MssqlCurrentPlanUnavailable::NotCollected,
-                    },
-                })
-            })
-            .transpose()?;
+        let (work, unread) = decode_row(row, |row| {
+            let Some(native_database_id) = optional_number_id(row, "work_database_id")? else { return Ok(None) };
+            Ok(Some(MssqlCurrentRequestWork {
+                native_database_id,
+                checked_until: check.at.clone(),
+                elapsed_ms: optional_code(row, "work_elapsed_ms")?,
+                cpu_ms: optional_code(row, "work_cpu_ms")?,
+                reads: optional_count(row, "work_reads")?,
+                writes: optional_count(row, "work_writes")?,
+                logical_reads: optional_count(row, "work_logical_reads")?,
+                rows_returned: optional_count(row, "work_rows_returned")?,
+                request_plan: None,
+                current_plan: MssqlCurrentRequestPlan::Unavailable {
+                    reason: MssqlCurrentPlanUnavailable::NotCollected,
+                },
+            }))
+        })?;
         if let Some(work) = &work
             && check.selector().is_some_and(|(_, statement)| {
                 statement.qualifiers.get("database_id") != Some(&work.native_database_id.to_string())
@@ -223,7 +224,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         {
             return Err(CollectionStop::SourceChanged.error());
         }
-        Ok(Point { check, work })
+        Ok(Point { check, work, unread })
     }
 
     async fn current_work_cache_pair(

@@ -24,6 +24,7 @@ pub struct HolderRead {
     pub context: culprit_protocol::NativeReadContext,
     pub observation: NativeHolderObservation,
     pub task_visibility_unavailable: bool,
+    pub unread_counts: Vec<culprit_model::coverage::UnreadCount>,
     pub optional_sql_failure: Option<culprit_model::SourceFailure>,
 }
 
@@ -34,8 +35,9 @@ impl HolderRead {
         let hidden = || {
             self.task_visibility_unavailable.then(|| culprit_model::SourceFailure::missing(crate::rights::SERVER_STATE))
         };
-        let mut coverage =
-            super::capture::page_coverage(1).with_failure(self.optional_sql_failure.clone().or_else(hidden));
+        let mut coverage = super::capture::page_coverage(1)
+            .with_failure(self.optional_sql_failure.clone().or_else(hidden))
+            .with_unread_counts(self.unread_counts.clone());
         coverage.stopped = Self::stopped(
             self.task_visibility_unavailable,
             fields.into_references().into_iter().map(|field| field.payload),

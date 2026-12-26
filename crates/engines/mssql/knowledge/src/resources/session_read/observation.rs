@@ -4,7 +4,7 @@ use crate::row::{optional_signed_integer, optional_text};
 use crate::{
     activity::reads::IdentityDetail,
     local_source,
-    row::{NativeRow, boolean, integer, invalid_data, optional_integer, text},
+    row::{NativeRow, boolean, integer, invalid_data, text},
     session::{ReadError, SqlServerSession},
     sql_parameter::SqlParameter,
 };

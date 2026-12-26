@@ -3,7 +3,7 @@ use super::*;
 use crate::activity::reads::held::page_targets::fixture::participant;
 use crate::activity::reads::held::worker_starvation::{decode, sql};
 use crate::request_work::workers::WorkerStarvationEvidence;
-use crate::row::{Val, replace};
+use crate::row::{Val, lacks, names, replace};
 use crate::session::ReadResult;
 use crate::session::scripted::{FakeRead, refusal};
 use culprit_model::{ErrorCode, SourceState};
@@ -233,4 +233,31 @@ fn task_wait_projection_bounds_multi_edge_parallel_waiting_rows_to_one_row_per_t
         "parallel exchange coordinators emit multiple sys.dm_os_waiting_tasks rows for one task_address"
     );
     assert!(!query.contains("LEFT JOIN sys.dm_os_waiting_tasks"));
+}
+
+#[tokio::test]
+async fn a_number_that_a_worker_or_its_request_lacks_does_not_end_the_question() {
+    use crate::activity::reads::held::telemetry::HeldRequest;
+    let expected = expected_from_owner().await;
+    let mut replies = replies(3);
+    replies[3] =
+        Ok(vec![replace(&row(3), &[("worker_scheduler_queue_count", Val::Int(-1)), ("request_cpu_ms", Val::Int(-1))])]);
+    let (read, _) = expected.observe(&mut activity_reader(replies)).await.unwrap();
+    assert_eq!(read.point.tasks[0].scheduler_work_queue_count, None);
+    assert_eq!(read.point.requests[0].observation.request_counters.as_ref().unwrap().cpu_ms, None);
+    let coverage = read.coverage();
+    assert_eq!(coverage.unread_counts, [lacks("request_cpu_ms", 1), lacks("worker_scheduler_queue_count", 1)]);
+    assert!(coverage.is_valid());
+}
+
+/// Without its session, a task would look like one of the server itself.
+#[tokio::test]
+async fn an_impossible_id_of_a_worker_ends_the_question_and_is_named() {
+    let expected = expected_from_owner().await;
+    for column in ["worker_session_id", "worker_request_id", "worker_scheduler_id"] {
+        let mut replies = replies(3);
+        replies[3] = Ok(vec![replace(&row(3), &[(column, Val::Int(1 << 40))])]);
+        let refused = activity_reader(replies).capture_worker_starvation(&expected).await.err().unwrap();
+        assert!(names(&refused, column), "{column}: {refused:?}");
+    }
 }

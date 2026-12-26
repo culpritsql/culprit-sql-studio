@@ -3,7 +3,7 @@ use super::*;
 use crate::activity::MssqlActivityPoint;
 use crate::activity::locks::MssqlBlockingSessionPoint;
 use crate::row::NativeRow;
-use crate::row::{integer, invalid_data, optional_count, optional_counter, optional_text};
+use crate::row::{RowError, integer, invalid_data, optional_count, optional_counter, optional_text};
 use crate::sql_time::native_time;
 use culprit_model::Counter;
 use culprit_protocol::activity::NativeBlockingOwnerContext;
@@ -57,22 +57,22 @@ pub fn cohort(focus: &BlockingLookup) -> Result<String> {
     xml.push_str("</cohort>");
     Ok(xml)
 }
-pub fn attach(row: &NativeRow, actor: &mut MssqlActivityPoint) -> Result<()> {
+pub fn attach(row: &NativeRow, actor: &mut MssqlActivityPoint) -> Result<(), RowError> {
     if super::super::rows::value(row, "output_context_collected").is_err() || actor.waiting_on_lock != Some(true) {
         return Ok(());
     }
     if integer(row, "output_context_collected")? != 1 {
-        return Err(invalid_data());
+        return Err(invalid_data().into());
     }
     let owners = actor.wait.as_ref().ok_or_else(invalid_data)?.owners.clone();
-    let contexts = owners.into_iter().map(|owner| owner_context(row, owner)).collect::<Result<Vec<_>>>()?;
+    let contexts = owners.into_iter().map(|owner| owner_context(row, owner)).collect::<Result<Vec<_>, _>>()?;
     let point = MssqlBlockingSessionPoint {
         observed_at: culprit_model::time::canonical_time(&crate::row::text(row, "observed_at")?)?,
         waiter: actor.key.clone(),
         owners: contexts,
     };
     if !point.is_valid_for(&actor.key) {
-        return Err(invalid_data());
+        return Err(invalid_data().into());
     }
     let lock = culprit_protocol::activity::LockWait {
         session: actor.key.session.id.clone(),
@@ -85,11 +85,11 @@ pub fn attach(row: &NativeRow, actor: &mut MssqlActivityPoint) -> Result<()> {
     actor.wait.as_mut().ok_or_else(invalid_data)?.resources.get_or_insert_with(Vec::new).push(lock);
     Ok(())
 }
-fn owner_context(row: &NativeRow, owner: ActivityWaitOwner) -> Result<NativeBlockingOwnerContext> {
+fn owner_context(row: &NativeRow, owner: ActivityWaitOwner) -> Result<NativeBlockingOwnerContext, RowError> {
     let visible = match super::super::rows::value(row, "output_request_population_visible")? {
         crate::row::Val::Int(1) | crate::row::Val::Bool(true) => true,
         crate::row::Val::Int(0) | crate::row::Val::Bool(false) | crate::row::Val::Null => false,
-        _ => return Err(invalid_data()),
+        _ => return Err(invalid_data().into()),
     };
     let count = optional_count(row, "output_owner_current_requests")?;
     let mut point = NativeBlockingOwnerContext {
@@ -121,7 +121,7 @@ fn owner_context(row: &NativeRow, owner: ActivityWaitOwner) -> Result<NativeBloc
         }
     }
     if !point.is_valid() {
-        return Err(invalid_data());
+        return Err(invalid_data().into());
     }
     Ok(point)
 }

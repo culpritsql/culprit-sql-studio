@@ -60,6 +60,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 &before,
                 &original.actor.session,
                 self.options.budget.max_snapshot_rows as usize,
+                &mut self.unread,
             ))
             .await?;
             let right = Box::pin(redo::read(
@@ -67,6 +68,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 &before,
                 &original.actor.session,
                 self.options.budget.max_snapshot_rows as usize,
+                &mut self.unread,
             ))
             .await?;
             let end =

@@ -90,12 +90,14 @@ impl NativeRow {
 }
 
 /// Why a row couldn't be decoded. A read whose decoder returns this through [`decode_rows`] keeps its other rows when
-/// one count is out of range. Anywhere else, `?` turns it into [`invalid_data`].
+/// one number is out of range. Anywhere else, `?` turns it into [`invalid_data`].
 #[derive(Debug)]
 pub enum RowError {
-    /// A number of the right type that can't be a count: a negative one, or one that is too big.
+    /// A number of the right type that can't be what the column counts or measures: a negative one, or one that is too
+    /// big.
     Count {
         column: String,
+        expected: ExpectedValue,
         optional: bool,
     },
     Other(Error),
@@ -104,7 +106,7 @@ impl RowError {
     /// The same refusal where a missing value would leave the rest of the row without a meaning.
     pub fn required(self) -> Self {
         match self {
-            Self::Count { column, .. } => Self::Count { column, optional: false },
+            Self::Count { column, expected, .. } => Self::Count { column, expected, optional: false },
             other => other,
         }
     }
@@ -117,7 +119,7 @@ impl From<Error> for RowError {
 impl From<RowError> for Error {
     fn from(error: RowError) -> Self {
         match error {
-            RowError::Count { column, .. } => refused(&column, ExpectedValue::WholeNumber, FoundValue::OutOfRange),
+            RowError::Count { column, expected, .. } => refused(&column, expected, FoundValue::OutOfRange),
             RowError::Other(error) => error,
         }
     }
@@ -132,28 +134,56 @@ pub fn decode_rows<'a, T>(
 ) -> Result<Vec<T>> {
     let mut decoded = Vec::new();
     for row in rows {
-        let mut row = std::borrow::Cow::Borrowed(row);
-        let mut missing = Vec::<String>::new();
-        loop {
-            match decode(&row) {
-                Ok(value) => {
-                    missing.iter().for_each(|column| UnreadCount::record(unread, column, false));
-                    decoded.push(value);
-                    break;
-                }
-                Err(RowError::Count { column, optional: false }) => {
-                    UnreadCount::record(unread, &column, true);
-                    break;
-                }
-                // Each turn removes one more value, so the row runs out of counts to refuse.
-                Err(RowError::Count { column, optional: true }) if row.to_mut().remove_value(&column) => {
-                    missing.push(column);
-                }
-                Err(error) => return Err(error.into()),
+        match decode_without_unread(row, &mut decode) {
+            Ok((value, missing)) => {
+                missing.iter().for_each(|column| UnreadCount::record(unread, column, false));
+                decoded.push(value);
             }
+            Err(RowError::Count { column, .. }) => UnreadCount::record(unread, &column, true),
+            Err(error) => return Err(error.into()),
         }
     }
     Ok(decoded)
+}
+
+/// The same for one row, with the columns whose number it lacks. This is for a read that decides later which rows it
+/// keeps: it passes the columns of those to [`unread_counts`]. Without a required count nothing is left of the read.
+pub fn decode_row<T>(
+    row: &NativeRow,
+    mut decode: impl FnMut(&NativeRow) -> Result<T, RowError>,
+) -> Result<(T, Vec<String>)> {
+    Ok(decode_without_unread(row, &mut decode)?)
+}
+
+/// How many records lack a number, for each column. A record can come from several rows, and counts once.
+pub fn unread_counts<'a, C: IntoIterator<Item = &'a String>>(records: impl IntoIterator<Item = C>) -> Vec<UnreadCount> {
+    let mut counts = Vec::new();
+    for columns in records {
+        let columns: std::collections::BTreeSet<_> = columns.into_iter().collect();
+        columns.into_iter().for_each(|column| UnreadCount::record(&mut counts, column, false));
+    }
+    counts
+}
+
+/// A count in the error is a required one.
+fn decode_without_unread<T>(
+    row: &NativeRow,
+    decode: &mut impl FnMut(&NativeRow) -> Result<T, RowError>,
+) -> Result<(T, Vec<String>), RowError> {
+    let mut row = std::borrow::Cow::Borrowed(row);
+    let mut missing = Vec::new();
+    loop {
+        match decode(&row) {
+            Ok(value) => return Ok((value, missing)),
+            // Each turn removes one more value, so the row runs out of counts to refuse.
+            Err(RowError::Count { column, optional: true, .. }) if row.to_mut().remove_value(&column) => {
+                missing.push(column);
+            }
+            // Nothing can be removed here, so asking again would give the same answer.
+            Err(error @ RowError::Count { optional: true, .. }) => return Err(Error::from(error).into()),
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 pub fn hex(bytes: &[u8]) -> String {
@@ -233,11 +263,19 @@ pub(crate) fn code<T: TryFrom<i64>>(row: &NativeRow, name: &str) -> Result<T> {
 }
 /// The same for a number that can be missing. Out of range, it is, by the same rule as a count.
 pub(crate) fn optional_code<T: TryFrom<i64>>(row: &NativeRow, name: &str) -> Result<Option<T>, RowError> {
-    let code = |value| T::try_from(value).map_err(|_| RowError::Count { column: name.into(), optional: true });
+    let code = |value| T::try_from(value).map_err(|_| out_of_range(name, ExpectedValue::WholeNumber, true));
     optional_signed_integer(row, name)?.map(code).transpose()
 }
+/// An ID that can be missing. Out of range it doesn't count as missing, because a missing one often has a meaning of its
+/// own, for example that nobody blocks a request. So it ends the read like any other ID.
+pub(crate) fn optional_number_id<T: TryFrom<i64>>(row: &NativeRow, name: &str) -> Result<Option<T>> {
+    Ok(optional_code(row, name)?)
+}
 fn in_range(value: impl TryInto<u64>, name: &str, optional: bool) -> Result<Counter, RowError> {
-    value.try_into().map(Counter::new).map_err(|_| RowError::Count { column: name.into(), optional })
+    value.try_into().map(Counter::new).map_err(|_| out_of_range(name, ExpectedValue::WholeNumber, optional))
+}
+fn out_of_range(name: &str, expected: ExpectedValue, optional: bool) -> RowError {
+    RowError::Count { column: name.into(), expected, optional }
 }
 
 /// A count that the server sends as text: a JSON member, or a sum wider than the driver's integers.
@@ -247,9 +285,7 @@ pub(crate) fn optional_text_count(row: &NativeRow, name: &str) -> Result<Option<
     if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(refused(name, ExpectedValue::WholeNumber, FoundValue::OtherValue).into());
     }
-    Counter::from_native_decimal(&value)
-        .map(Some)
-        .ok_or_else(|| RowError::Count { column: name.into(), optional: true })
+    Counter::from_native_decimal(&value).map(Some).ok_or_else(|| out_of_range(name, ExpectedValue::WholeNumber, true))
 }
 
 /// A `bigint` as SQL Server writes it: no plus sign, no leading zero.
@@ -351,16 +387,21 @@ pub fn database_writable_field(row: &NativeRow, name: &str) -> Result<Option<boo
     }
 }
 
-pub fn required_nonnegative_number(row: &NativeRow, name: &str) -> Result<f64> {
-    optional_nonnegative_number(row, name)?.ok_or_else(|| refused(name, ExpectedValue::Number, FoundValue::Null))
+pub fn required_nonnegative_number(row: &NativeRow, name: &str) -> Result<f64, RowError> {
+    match optional_nonnegative_number(row, name) {
+        Ok(value) => value.ok_or_else(|| refused(name, ExpectedValue::Number, FoundValue::Null).into()),
+        Err(RowError::Count { column, expected, .. }) => Err(RowError::Count { column, expected, optional: false }),
+        Err(error) => Err(error),
+    }
 }
-pub fn optional_nonnegative_number(row: &NativeRow, name: &str) -> Result<Option<f64>> {
+/// A measured number that can have a fraction. The same rule as for a count applies to it.
+pub fn optional_nonnegative_number(row: &NativeRow, name: &str) -> Result<Option<f64>, RowError> {
     match row.get(name) {
         Some(Val::Null) => Ok(None),
         Some(Val::Int(value)) if *value >= 0 => Ok(Some(*value as f64)),
         Some(Val::Float(value)) if value.is_finite() && *value >= 0.0 => Ok(Some(*value)),
-        Some(Val::Int(_) | Val::Float(_)) => Err(refused(name, ExpectedValue::Number, FoundValue::OutOfRange)),
-        _ => Err(mistyped(row, name, ExpectedValue::Number)),
+        Some(Val::Int(_) | Val::Float(_)) => Err(out_of_range(name, ExpectedValue::Number, true)),
+        _ => Err(mistyped(row, name, ExpectedValue::Number).into()),
     }
 }
 
@@ -373,9 +414,43 @@ pub fn replace(row: &NativeRow, values: &[(&str, Val)]) -> NativeRow {
     }))
 }
 
+/// For the tests of the reads: what a coverage says about a column whose number these records lack.
+#[cfg(test)]
+pub(crate) fn lacks(column: &str, rows: u32) -> UnreadCount {
+    UnreadCount { column: column.into(), rows, rows_left_out: false }
+}
+/// Whether a refused read says which column it was.
+#[cfg(test)]
+pub(crate) fn names(refused: &Error, column: &str) -> bool {
+    refused.refused_answer().is_some_and(|answer| {
+        *answer == RefusedAnswer::column(column, ExpectedValue::WholeNumber, FoundValue::OutOfRange)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_row_says_which_of_its_numbers_were_out_of_range_and_a_required_one_ends_the_read() {
+        let row = NativeRow::of(&[("a", Val::Int(-1)), ("b", Val::Int(2)), ("c", Val::Int(-3))]);
+        let optional =
+            |row: &NativeRow| Ok([optional_count(row, "a")?, optional_count(row, "b")?, optional_count(row, "c")?]);
+        let (read, columns) = decode_row(&row, optional).unwrap();
+        assert_eq!((read, columns), ([None, Some(Counter::new(2)), None], vec!["a".to_owned(), "c".to_owned()]));
+        assert!(names(&decode_row(&row, |row| count(row, "c")).unwrap_err(), "c"));
+        assert!(names(&decode_row(&row, |row| Ok(optional_number_id::<u32>(row, "a")?)).unwrap_err(), "a"));
+        assert_eq!(optional_number_id::<u32>(&row, "b").unwrap(), Some(2));
+    }
+
+    #[test]
+    fn a_record_counts_once_for_a_column_even_if_several_of_its_rows_lack_it() {
+        let columns = |names: &[&str]| names.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+        let records = [columns(&["a", "b", "a"]), columns(&[]), columns(&["a"])];
+        assert_eq!(unread_counts(&records), [lacks("a", 2), lacks("b", 1)]);
+        assert_eq!(unread_counts([records.iter().flatten()]), [lacks("a", 1), lacks("b", 1)]);
+        assert!(unread_counts([columns(&[]).iter()]).is_empty());
+    }
 
     #[test]
     fn native_narrowing_preserves_edges_and_missing_values_without_wrapping() {
@@ -438,7 +513,7 @@ mod tests {
     fn a_negative_number_is_refused_as_a_count_and_never_becomes_a_huge_one() {
         let row = NativeRow::of(&[("rows", Val::Int(-1)), ("most", Val::Int(i64::MAX))]);
         let refused = |result: Result<Option<Counter>, RowError>| match result {
-            Err(RowError::Count { column, optional }) => Some((column, optional)),
+            Err(RowError::Count { column, optional, .. }) => Some((column, optional)),
             _ => None,
         };
         assert_eq!(refused(count(&row, "rows").map(Some)), Some(("rows".into(), false)));
@@ -460,7 +535,7 @@ mod tests {
         assert_eq!(optional_nonnegative_number(&row, "measured").unwrap(), Some(0.0));
         assert_eq!(optional_nonnegative_number(&row, "unavailable").unwrap(), None);
         for name in ["absent", "text", "negative", "nan", "overflow"] {
-            let error = optional_nonnegative_number(&row, name).unwrap_err();
+            let error = Error::from(optional_nonnegative_number(&row, name).unwrap_err());
             assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage, "{name}");
         }
     }
@@ -490,12 +565,12 @@ mod tests {
             |row| optional_integer(row, "it").map(drop),
             |row| Ok(count(row, "it").map(drop)?),
             |row| Ok(optional_count(row, "it").map(drop)?),
-            |row| code::<u8>(row, "it").map(drop),
             |row| Ok(optional_code::<u8>(row, "it").map(drop)?),
+            |row| code::<u8>(row, "it").map(drop),
         ];
         let numbers: [Read; 2] = [
-            |row| required_nonnegative_number(row, "it").map(drop),
-            |row| optional_nonnegative_number(row, "it").map(drop),
+            |row| Ok(required_nonnegative_number(row, "it").map(drop)?),
+            |row| Ok(optional_nonnegative_number(row, "it").map(drop)?),
         ];
         let flags: [Read; 2] = [|row| boolean(row, "it").map(drop), |row| optional_boolean(row, "it").map(drop)];
         let texts: [Read; 2] = [|row| text(row, "it").map(drop), |row| optional_text(row, "it").map(drop)];
@@ -535,6 +610,7 @@ mod tests {
             (whole[3], Some(E::WholeNumber)),
             (whole[4], None),
             (whole[5], None),
+            (whole[6], Some(E::WholeNumber)),
             (numbers[0], Some(E::Number)),
             (numbers[1], None),
             (flags[0], Some(E::Flag)),
@@ -558,6 +634,7 @@ mod tests {
             (whole[4], Val::Int(-1), E::WholeNumber),
             (whole[5], Val::Int(-1), E::WholeNumber),
             (whole[5], Val::Int(256), E::WholeNumber),
+            (whole[6], Val::Int(256), E::WholeNumber),
             (digits, Val::Text("-1".into()), E::WholeNumber),
             (numbers[1], Val::Int(-1), E::Number),
             (numbers[1], Val::Float(-0.5), E::Number),

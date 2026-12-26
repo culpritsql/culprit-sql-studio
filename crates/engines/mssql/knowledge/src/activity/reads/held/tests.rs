@@ -57,6 +57,16 @@ async fn a_session_whose_cpu_time_overflowed_stays_in_the_list_without_it() {
     assert_eq!((gap.column.as_str(), gap.rows, gap.rows_left_out), ("request_cpu_ms", 1, false));
 }
 #[tokio::test]
+async fn an_impossible_number_of_open_transactions_does_not_end_the_poll() {
+    let odd = replace(&metadata(42), &[("open_transaction_count", Val::Int(-1))]);
+    let mut exporting = baseline_reader(vec![odd, healthy(99)]);
+    let frame = crate::activity::reads::held::census::capture(&mut exporting, None).await.unwrap();
+    assert_eq!(frame.rows.len(), 2);
+    let row = frame.rows.iter().find(|row| row.key.session.id == "42").unwrap();
+    assert_eq!(row.open_transactions, None);
+    assert_eq!(frame.snapshot.coverage.unread_counts, [crate::row::lacks("open_transaction_count", 1)]);
+}
+#[tokio::test]
 async fn quiet_and_short_request_baselines_never_fetch_sql_or_drop_normal_rows() {
     for (row, expected) in [(replace(&metadata(42), &[("session_id", Val::Null)]), 0), (healthy(42), 1)] {
         let mut reader = baseline_reader(vec![row]);

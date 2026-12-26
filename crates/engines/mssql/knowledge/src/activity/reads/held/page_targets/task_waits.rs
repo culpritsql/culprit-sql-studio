@@ -3,7 +3,7 @@
 use super::*;
 use crate::activity::reads::held::{ActivityRecord, NativeStatement};
 use crate::row::{NativeRow, Val};
-use crate::row::{optional_count, optional_text};
+use crate::row::{RowError, optional_count, optional_text};
 use culprit_model::ActivityKey;
 
 #[cfg(any(test, feature = "native-test-support"))]
@@ -75,10 +75,10 @@ impl Population {
     }
 }
 
-pub fn decode(row: &NativeRow, at: &str) -> Result<Option<MssqlPageTaskWait>> {
+pub fn decode(row: &NativeRow, at: &str) -> Result<Option<MssqlPageTaskWait>, RowError> {
     let Some(task_address) = optional_text(row, "task_address")? else {
         if FIELDS.iter().any(|(name, _, _)| !matches!(super::super::rows::value(row, name), Ok(Val::Null))) {
-            return Err(invalid_data());
+            return Err(invalid_data().into());
         }
         return Ok(None);
     };
@@ -86,7 +86,7 @@ pub fn decode(row: &NativeRow, at: &str) -> Result<Option<MssqlPageTaskWait>> {
     let native_resource = crate::row::text(row, "task_resource_description")?;
     let resource = resource(&wait_type, &native_resource).ok_or_else(invalid_data)?;
     let number = |name| crate::row::code::<u32>(row, name);
-    let signed = |name| crate::row::optional_code::<i32>(row, name);
+    let signed = |name| crate::row::optional_number_id::<i32>(row, name);
     let task = MssqlPageTaskWait {
         observed_at: at.into(),
         task_address,
@@ -101,7 +101,7 @@ pub fn decode(row: &NativeRow, at: &str) -> Result<Option<MssqlPageTaskWait>> {
         blocking_session_id: signed("task_blocking_session_id")?,
         blocking_execution_context_id: signed("task_blocking_execution_context_id")?,
     };
-    if task.is_valid() { Ok(Some(task)) } else { Err(invalid_data()) }
+    if task.is_valid() { Ok(Some(task)) } else { Err(invalid_data().into()) }
 }
 
 pub fn resource(wait_type: &str, description: &str) -> Option<ObservedWaitResource> {
@@ -151,17 +151,18 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let mut tasks = Vec::new();
         let mut limited = false;
         let mut identities = BTreeSet::new();
+        let engine = self.io.engine();
         for row in &rows {
             let checked = ActivityContext::decode(row, &self.host, self.port, self.options.identity)?;
             if context != checked || crate::row::boolean(row, "task_visibility")? != documented {
                 return Err(CollectionStop::SourceChanged.error());
             }
-            let Some(record) = super::super::rows::record(row)? else { continue };
+            let read = super::super::rows::request_with(row, engine, |row| decode(row, &context.at))?;
+            let Some((record, task)) = read else { continue };
             if records.len() == limit {
                 limited = true;
                 continue;
             }
-            let task = decode(row, &context.at)?;
             if task.is_some() && !shows_tasks {
                 return Err(invalid_data());
             }

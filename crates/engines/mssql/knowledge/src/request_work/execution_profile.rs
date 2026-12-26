@@ -158,8 +158,20 @@ impl MssqlParallelExchangeWait {
 
 pub const CURRENT_EXECUTION_PROFILE_SOURCE: &str = "current-execution-profile";
 
+/// The answer to a question about a running plan, with the numbers that it lacks.
+pub struct ExecutionProfileRead {
+    pub point: Box<NativeExecutionPoint>,
+    pub unread_counts: Vec<culprit_model::coverage::UnreadCount>,
+}
+
+impl ExecutionProfileRead {
+    pub fn coverage(&self) -> culprit_model::StateSourceCoverage {
+        observed_coverage().with_unread_counts(self.unread_counts.clone())
+    }
+}
+
 /// Visibility of a dynamic operator/thread point never attests a whole execution or finished siblings.
-pub fn observed_coverage() -> culprit_model::StateSourceCoverage {
+fn observed_coverage() -> culprit_model::StateSourceCoverage {
     culprit_model::StateSourceCoverage::observed(CURRENT_EXECUTION_PROFILE_SOURCE.into(), 1, false)
 }
 pub const MAX_EXECUTION_PROFILE_ROWS: usize = 512;

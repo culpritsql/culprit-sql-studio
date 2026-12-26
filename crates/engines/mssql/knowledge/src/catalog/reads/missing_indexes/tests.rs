@@ -90,13 +90,18 @@ async fn raw_advice_keeps_native_identity_exact_counters_and_unknown_association
 
 #[tokio::test]
 async fn malformed_native_rows_stop_before_any_optional_query() {
-    for change in [
-        ("user_seeks", Val::Null),
-        ("avg_total_user_cost", Val::Float(f64::NAN)),
-        ("equality_columns", Val::Text("[broken".into())),
-    ] {
+    for change in [("user_seeks", Val::Null), ("equality_columns", Val::Text("[broken".into()))] {
         let mut reader = FakeRead::new(vec![Ok(vec![replace(&row(), &[change])])]);
         assert!(application(&mut reader).await.is_err());
         assert_eq!(reader.calls.len(), 1);
     }
+}
+/// Without its cost, a recommendation can't be ranked.
+#[tokio::test]
+async fn a_recommendation_whose_cost_can_not_be_right_is_left_out_and_counted() {
+    let costly = replace(&row(), &[("avg_total_user_cost", Val::Float(f64::NAN))]);
+    let read = application(&mut FakeRead::new(vec![Ok(vec![costly, row()]), Ok(Vec::new())])).await.unwrap();
+    assert_eq!(read.indexes.len(), 1);
+    let [gap] = read.unread_counts.as_slice() else { panic!("{:?}", read.unread_counts) };
+    assert_eq!((gap.column.as_str(), gap.rows, gap.rows_left_out), ("avg_total_user_cost", 1, true));
 }

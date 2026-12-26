@@ -148,3 +148,16 @@ async fn unsupported_or_null_complete_visibility_never_promotes_a_visible_single
         assert!(owner.native_wait.is_none());
     }
 }
+
+#[tokio::test]
+async fn an_impossible_wait_time_of_a_blocker_costs_only_itself() {
+    let lookup = native_lookup().await;
+    let waiter = replace(&native_waiter(Some(1)), &[("output_owner_wait_ms", Val::Int(-1))]);
+    let mut reader = reader(replies(vec![waiter, native_owner()], true, true), CollectionBudget::default());
+    let capture = reader.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+    let [owner] = blocking_session_point(&capture.frame.rows).owners.as_slice() else { panic!() };
+    assert_eq!(owner.wait_ms, None);
+    assert_eq!(owner.native_wait.as_deref(), Some("ASYNC_NETWORK_IO"));
+    assert!(owner.actor.is_some() && owner.complete_request_population);
+    assert_eq!(capture.frame.snapshot.coverage.unread_counts, [crate::row::lacks("output_owner_wait_ms", 1)]);
+}

@@ -88,6 +88,7 @@ pub async fn collect_schema(client: &mut impl SqlServerSession, probe: &Probe) -
             .unwrap_or_default();
     if let Some(read) = sources::read(out, &sources::STATISTICS, reads::statistics::application(client).await, grant) {
         out.completed(&sources::STATISTICS, read.statistics.len());
+        out.unread_counts(&sources::STATISTICS, &read.unread_counts);
         if !read.properties_complete {
             out.partial(&sources::STATISTICS, culprit_model::message!("provider.mssql.statistics.partial_properties"));
         }

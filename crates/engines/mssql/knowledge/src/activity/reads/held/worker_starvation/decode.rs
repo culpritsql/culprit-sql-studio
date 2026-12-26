@@ -1,13 +1,16 @@
 //! Decode only documented native columns; unknown joins stay absent rather than gaining an actor by ID.
 use super::*;
-use crate::row::{boolean, optional_count, optional_counter, optional_signed_integer, optional_text, text};
+use crate::row::{
+    RowError, boolean, optional_count, optional_counter, optional_number_id, optional_signed_integer, optional_text,
+    text,
+};
 
 pub struct Decoded {
     pub task: Option<MssqlWorkerTask>,
     pub wait: Option<MssqlWorkerWait>,
     pub request: Option<ActivityRecord>,
 }
-pub fn row(row: &NativeRow, kind: i64) -> Result<Decoded> {
+pub fn row(row: &NativeRow, kind: i64) -> Result<Decoded, RowError> {
     let request = if optional_counter(row, "session_id")?.is_some()
         && optional_counter(row, "request_id")?.is_some()
         && optional_text(row, "session_generation")?.is_some()
@@ -37,12 +40,12 @@ pub fn row(row: &NativeRow, kind: i64) -> Result<Decoded> {
         Some(MssqlWorkerTask {
             address: text(row, "worker_task_address")?,
             state: text(row, "worker_task_state")?,
-            scheduler_id: unsigned(row, "worker_scheduler_id")?,
-            parent_node_id: unsigned(row, "worker_node_id")?,
+            scheduler_id: optional_number_id(row, "worker_scheduler_id")?,
+            parent_node_id: optional_number_id(row, "worker_node_id")?,
             scheduler_work_queue_count: optional_count(row, "worker_scheduler_queue_count")?,
-            session_id: small(row, "worker_session_id")?,
-            request_id: unsigned(row, "worker_request_id")?,
-            execution_context_id: unsigned(row, "worker_execution_context_id")?,
+            session_id: optional_number_id(row, "worker_session_id")?,
+            request_id: optional_number_id(row, "worker_request_id")?,
+            execution_context_id: optional_number_id(row, "worker_execution_context_id")?,
             worker,
             wait: wait.clone(),
             request: request_key,
@@ -51,35 +54,29 @@ pub fn row(row: &NativeRow, kind: i64) -> Result<Decoded> {
         None
     };
     if task.as_ref().is_some_and(|task| !task.is_valid()) || wait.as_ref().is_some_and(|wait| !wait.is_valid()) {
-        return Err(invalid_data());
+        return Err(invalid_data().into());
     }
     if kind == 2 && wait.is_none() {
-        return Err(invalid_data());
+        return Err(invalid_data().into());
     }
     Ok(Decoded { task, wait: if kind == 2 { wait } else { None }, request })
 }
-fn wait(row: &NativeRow, request: Option<ActivityKey>) -> Result<Option<MssqlWorkerWait>> {
+fn wait(row: &NativeRow, request: Option<ActivityKey>) -> Result<Option<MssqlWorkerWait>, RowError> {
     let Some(task_address) = optional_text(row, "worker_waiting_task_address")? else { return Ok(None) };
     Ok(Some(MssqlWorkerWait {
         task_address,
-        session_id: small(row, "worker_wait_session_id")?,
-        request_id: unsigned(row, "worker_wait_request_id")?,
-        scheduler_id: unsigned(row, "worker_wait_scheduler_id")?,
-        parent_node_id: unsigned(row, "worker_wait_node_id")?,
+        session_id: optional_number_id(row, "worker_wait_session_id")?,
+        request_id: optional_number_id(row, "worker_wait_request_id")?,
+        scheduler_id: optional_number_id(row, "worker_wait_scheduler_id")?,
+        parent_node_id: optional_number_id(row, "worker_wait_node_id")?,
         request,
-        execution_context_id: unsigned(row, "worker_wait_execution_context_id")?,
+        execution_context_id: optional_number_id(row, "worker_wait_execution_context_id")?,
         native_type: text(row, "worker_wait_type")?,
         elapsed_ms: optional_count(row, "worker_wait_ms")?,
         blocking_task_address: optional_text(row, "worker_blocking_task_address")?,
-        blocking_session_id: small(row, "worker_blocking_session_id")?,
-        blocking_execution_context_id: crate::row::optional_code::<i32>(row, "worker_blocking_execution_context_id")?,
+        blocking_session_id: optional_number_id(row, "worker_blocking_session_id")?,
+        blocking_execution_context_id: optional_number_id(row, "worker_blocking_execution_context_id")?,
     }))
-}
-fn small(row: &NativeRow, name: &str) -> Result<Option<i16>> {
-    Ok(crate::row::optional_code::<i16>(row, name)?)
-}
-fn unsigned(row: &NativeRow, name: &str) -> Result<Option<u32>> {
-    optional_counter(row, name)?.map(|value| value.parse().map_err(|_| invalid_data())).transpose()
 }
 fn optional_bool(row: &NativeRow, name: &str) -> Result<Option<bool>> {
     if matches!(rows::value(row, name)?, crate::row::Val::Null) { Ok(None) } else { boolean(row, name).map(Some) }

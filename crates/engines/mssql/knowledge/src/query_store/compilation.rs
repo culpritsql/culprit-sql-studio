@@ -2,7 +2,7 @@
 use crate::query_store::identity::{
     query_store_database_namespace, query_store_query_identity_is_complete, query_store_query_incarnation_key,
 };
-use crate::row::{NativeRow, optional_count, optional_nonnegative_number};
+use crate::row::{NativeRow, RowError, optional_count, optional_nonnegative_number};
 use culprit_model::{
     Counter, Result,
     identity::NativeQueryIdentity,
@@ -107,7 +107,7 @@ pub fn columns() -> String {
     )
 }
 
-pub fn decode(row: &NativeRow) -> Result<MssqlCompilationTimings> {
+pub fn decode(row: &NativeRow) -> Result<MssqlCompilationTimings, RowError> {
     Ok(MssqlCompilationTimings {
         last_duration_us: optional_count(row, "last_compile_duration")?,
         binding: MssqlCompilationStage {

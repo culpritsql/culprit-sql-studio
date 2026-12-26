@@ -71,11 +71,12 @@ pub type WriterWireSize = fn(&NativeWriterObservation, usize) -> Result<usize>;
 pub struct WriterRead {
     pub context: NativeReadContext,
     pub observation: NativeWriterObservation,
+    pub unread_counts: Vec<culprit_model::coverage::UnreadCount>,
 }
 
 impl WriterRead {
     pub fn coverage(&self) -> culprit_model::StateSourceCoverage {
-        let mut coverage = super::capture::page_coverage(1);
+        let mut coverage = super::capture::page_coverage(1).with_unread_counts(self.unread_counts.clone());
         coverage.stopped = self.observation.stopped();
         coverage
     }

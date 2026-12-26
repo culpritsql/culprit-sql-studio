@@ -103,6 +103,12 @@ impl MssqlRecoveryEndpoint {
 
 pub type RecoveryRead = SecondaryRecoveryPoint<NativeRequestOrigin, MssqlRecoveryEndpoint>;
 
+/// The answer to a question about the replay of a readable secondary, with the numbers that it lacks.
+pub struct RecoveryCapture {
+    pub read: RecoveryRead,
+    pub unread_counts: Vec<culprit_model::coverage::UnreadCount>,
+}
+
 impl RecoveryEndpoint for MssqlRecoveryEndpoint {
     fn observed_at(&self) -> &str {
         &self.observed_at

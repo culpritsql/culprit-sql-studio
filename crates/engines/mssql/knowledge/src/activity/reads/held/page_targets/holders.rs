@@ -160,8 +160,12 @@ impl<R: SqlServerSession> ActivityReader<R> {
         });
         provisional.target_state = target_state;
         provisional.before = before.model_for_page(focus, provisional.page.as_deref())?;
-        provisional.after_task = after.task;
         provisional.after = last;
+        let waiter = provisional.page.as_ref().and(before.frame.records.first()).map(|waiter| &waiter.unread);
+        let holders = [before.unread_of_holder(&provisional.before), after.unread_of_holder(&provisional.after)];
+        let unread_counts =
+            crate::row::unread_counts([waiter.into_iter().flatten().chain(holders.into_iter().flatten())]);
+        provisional.after_task = after.task;
         if !provisional.is_valid() {
             return Err(invalid_data());
         }
@@ -170,6 +174,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 context,
                 observation: provisional,
                 task_visibility_unavailable: !before.shows_holder(),
+                unread_counts,
                 optional_sql_failure,
             },
             guard: captured.guard,
@@ -193,7 +198,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             .await
             .map_err(ReadError::into_error)
             .map_err(refused)?;
-        HolderRead::decode(&rows, focus, &self.host, self.port, self.options.identity)
+        HolderRead::decode(&rows, focus, &self.host, self.port, self.options.identity, self.io.engine())
     }
 
     async fn enrich_holder(&mut self, point: &mut HolderRead, cap: u32) -> Result<Option<SourceFailure>> {

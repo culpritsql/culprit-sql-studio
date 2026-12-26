@@ -5,12 +5,12 @@ use culprit_mssql_portable::capture::MssqlQuestion;
 use super::{CaptureBinding, MssqlFact, bind_activity_point};
 use crate::{read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
-use culprit_mssql::request_work::workers::{NativeWorkerStarvationPoint, WorkerReadScope};
+use culprit_mssql::request_work::workers::{WorkerReadScope, WorkerStarvationRead};
 
 const QUESTION: SourceReadQuestion = SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation);
 
 impl CaptureBinding for WorkerReadScope {
-    type Frame = NativeWorkerStarvationPoint;
+    type Frame = WorkerStarvationRead;
     const ENVELOPE_BYTES: Option<usize> = None;
 
     fn admit(request: &CollectionRequest) -> Result<Self> {
@@ -18,10 +18,11 @@ impl CaptureBinding for WorkerReadScope {
         Self::for_target(&focus.target, execution)
     }
 
-    fn bind(point: NativeWorkerStarvationPoint, request: &CollectionRequest) -> Result<FrozenObservation> {
-        let focus = request.selection.captured_read(&point.context)?;
-        let point = point.map_requests(bind_activity_point);
-        let description = focus.snapshot_description(QUESTION, point.context.clone(), point.coverage())?;
+    fn bind(read: WorkerStarvationRead, request: &CollectionRequest) -> Result<FrozenObservation> {
+        let coverage = read.coverage();
+        let focus = request.selection.captured_read(&read.point.context)?;
+        let point = read.point.map_requests(bind_activity_point);
+        let description = focus.snapshot_description(QUESTION, point.context.clone(), coverage)?;
         let record = super::operational_capture::native_sample(
             &description.source,
             MssqlFact::MssqlWorkerStarvation(Box::new(point)),

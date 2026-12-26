@@ -1,11 +1,13 @@
 //! Database-local change-feed progress and errors. No feature configuration or private error text is read.
 use crate::local_source::Context;
 use crate::operations::change_feed::*;
-use crate::operations::reads::change_capture::{local_time, native_id, native_lsn};
+use crate::operations::reads::change_capture::{Changes, changes, local_time, native_id, native_lsn};
 use crate::row::NativeRow;
-use crate::row::{invalid_data, optional_boolean, optional_count, optional_signed_integer, optional_text, text};
+use crate::row::{
+    RowError, invalid_data, optional_boolean, optional_count, optional_number_id, optional_signed_integer,
+    optional_text, text,
+};
 use crate::session::{ReadError, SqlServerSession};
-use crate::sql_parameter::SqlParameter;
 use culprit_model::Result;
 use culprit_model::time::canonical_time;
 use culprit_protocol::{CollectionStop, NativeReadContext};
@@ -27,7 +29,7 @@ impl Point {
 pub async fn availability(reader: &mut impl SqlServerSession, context: &Context) -> Result<Point> {
     let rows = reader.query(&sql::availability(), vec![], 2).await.map_err(ReadError::into_error)?;
     let [row] = rows.as_slice() else { return Err(invalid_data()) };
-    point(
+    Ok(point(
         row,
         context.database_id,
         MssqlChangeFeedData::Availability(MssqlChangeFeedAvailability {
@@ -38,82 +40,69 @@ pub async fn availability(reader: &mut impl SqlServerSession, context: &Context)
             scan_layout_available: crate::row::boolean(row, "scan_layout")?,
             error_layout_available: crate::row::boolean(row, "error_layout")?,
         }),
-    )
+    )?)
 }
-pub async fn scans(reader: &mut impl SqlServerSession, database_id: u32, limit: usize) -> Result<Vec<Point>> {
-    let rows = reader
-        .query(sql::SCANS, vec![SqlParameter::Integer(limit as i64 + 1)], limit + 1)
-        .await
-        .map_err(ReadError::into_error)?;
-    rows.iter()
-        .map(|row| {
-            point(
-                row,
-                database_id,
-                MssqlChangeFeedData::ScanSession(Box::new(MssqlChangeFeedScanSession {
-                    session_id: native_id(row, "session_id")?,
-                    started_without_offset: local_time(row, "started")?,
-                    ended_without_offset: local_time(row, "ended")?,
-                    native_phase: optional_text(row, "batch_processing_phase")?,
-                    duration_seconds: optional_count(row, "duration")?,
-                    error_count: optional_count(row, "error_count")?,
-                    transactions: optional_count(row, "tran_count")?,
-                    log_records: optional_count(row, "log_record_count")?,
-                    commands: optional_count(row, "command_count")?,
-                    schema_changes: optional_count(row, "schema_change_count")?,
-                    empty_scans: optional_count(row, "empty_scan_count")?,
-                    failed_sessions: optional_count(row, "failed_sessions_count")?,
-                    latency_seconds: optional_count(row, "latency")?,
-                    processed_commit_without_offset: local_time(row, "processed_commit")?,
-                    batch_start_lsn: native_lsn(row, "batch_start_lsn")?,
-                    currently_processed_lsn: native_lsn(row, "currently_processed_lsn")?,
-                    batch_end_lsn: native_lsn(row, "batch_end_lsn")?,
-                    processed_commit_lsn: native_lsn(row, "currently_processed_commit_lsn")?,
-                })),
-            )
-        })
-        .collect()
+pub async fn scans(reader: &mut impl SqlServerSession, database_id: u32, limit: usize) -> Result<Changes<Point>> {
+    changes(reader, sql::SCANS, limit, |row| {
+        point(
+            row,
+            database_id,
+            MssqlChangeFeedData::ScanSession(Box::new(MssqlChangeFeedScanSession {
+                session_id: native_id(row, "session_id")?,
+                started_without_offset: local_time(row, "started")?,
+                ended_without_offset: local_time(row, "ended")?,
+                native_phase: optional_text(row, "batch_processing_phase")?,
+                duration_seconds: optional_count(row, "duration")?,
+                error_count: optional_count(row, "error_count")?,
+                transactions: optional_count(row, "tran_count")?,
+                log_records: optional_count(row, "log_record_count")?,
+                commands: optional_count(row, "command_count")?,
+                schema_changes: optional_count(row, "schema_change_count")?,
+                empty_scans: optional_count(row, "empty_scan_count")?,
+                failed_sessions: optional_count(row, "failed_sessions_count")?,
+                latency_seconds: optional_count(row, "latency")?,
+                processed_commit_without_offset: local_time(row, "processed_commit")?,
+                batch_start_lsn: native_lsn(row, "batch_start_lsn")?,
+                currently_processed_lsn: native_lsn(row, "currently_processed_lsn")?,
+                batch_end_lsn: native_lsn(row, "batch_end_lsn")?,
+                processed_commit_lsn: native_lsn(row, "currently_processed_commit_lsn")?,
+            })),
+        )
+    })
+    .await
 }
-pub async fn errors(reader: &mut impl SqlServerSession, database_id: u32, limit: usize) -> Result<Vec<Point>> {
-    let rows = reader
-        .query(sql::ERRORS, vec![SqlParameter::Integer(limit as i64 + 1)], limit + 1)
-        .await
-        .map_err(ReadError::into_error)?;
-    rows.iter()
-        .map(|row| {
-            point(
-                row,
-                database_id,
-                MssqlChangeFeedData::Error(Box::new(MssqlChangeFeedError {
-                    session_id: native_id(row, "session_id")?,
-                    source_task: crate::row::optional_code(row, "source_task")?,
-                    table_id: optional_signed_integer(row, "table_id")?,
-                    table_group_id: optional_text(row, "table_group_id")?,
-                    capture_phase_number: optional_id(row, "capture_phase_number")?,
-                    entered_without_offset: local_time(row, "entered")?,
-                    error_number: native_id(row, "error_number")?,
-                    severity: crate::row::code(row, "error_severity")?,
-                    state: crate::row::code(row, "error_state")?,
-                    command_id: optional_id(row, "command_id")?,
-                    batch_start_lsn: native_lsn(row, "batch_start_lsn")?,
-                    batch_end_lsn: native_lsn(row, "batch_end_lsn")?,
-                    transaction_begin_lsn: native_lsn(row, "tran_begin_lsn")?,
-                    transaction_commit_lsn: native_lsn(row, "tran_commit_lsn")?,
-                    sequence_value: native_lsn(row, "sequence_value")?,
-                })),
-            )
-        })
-        .collect()
+pub async fn errors(reader: &mut impl SqlServerSession, database_id: u32, limit: usize) -> Result<Changes<Point>> {
+    changes(reader, sql::ERRORS, limit, |row| {
+        point(
+            row,
+            database_id,
+            MssqlChangeFeedData::Error(Box::new(MssqlChangeFeedError {
+                session_id: native_id(row, "session_id")?,
+                source_task: optional_number_id(row, "source_task")?,
+                table_id: optional_signed_integer(row, "table_id")?,
+                table_group_id: optional_text(row, "table_group_id")?,
+                capture_phase_number: optional_number_id(row, "capture_phase_number")?,
+                entered_without_offset: local_time(row, "entered")?,
+                error_number: native_id(row, "error_number")?,
+                severity: crate::row::code(row, "error_severity")?,
+                state: crate::row::code(row, "error_state")?,
+                command_id: optional_number_id(row, "command_id")?,
+                batch_start_lsn: native_lsn(row, "batch_start_lsn")?,
+                batch_end_lsn: native_lsn(row, "batch_end_lsn")?,
+                transaction_begin_lsn: native_lsn(row, "tran_begin_lsn")?,
+                transaction_commit_lsn: native_lsn(row, "tran_commit_lsn")?,
+                sequence_value: native_lsn(row, "sequence_value")?,
+            })),
+        )
+    })
+    .await
 }
-fn optional_id(row: &NativeRow, name: &str) -> Result<Option<u32>> {
-    Ok(crate::row::optional_code(row, name)?)
-}
-fn point(row: &NativeRow, database_id: u32, data: MssqlChangeFeedData) -> Result<Point> {
+fn point(row: &NativeRow, database_id: u32, data: MssqlChangeFeedData) -> Result<Point, RowError> {
     if !data.is_valid() {
-        return Err(invalid_data());
+        return Err(invalid_data().into());
     }
     if native_id(row, "database_id")? != database_id {
-        return Err(CollectionStop::SourceChanged.error());
+        return Err(CollectionStop::SourceChanged.error().into());
     }
     Ok(Point { database_id, observed_at: canonical_time(&text(row, "observed_at")?)?, data })
 }

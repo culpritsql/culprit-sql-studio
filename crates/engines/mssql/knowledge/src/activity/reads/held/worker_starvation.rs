@@ -11,7 +11,7 @@ use crate::request_work::workers::{
     NativeWorkerStarvationPoint, WorkerReadScope,
 };
 use crate::row::NativeRow;
-use crate::row::{boolean, integer, invalid_data};
+use crate::row::{boolean, decode_row, integer, invalid_data};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::plan::PayloadUnavailable;
@@ -176,7 +176,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
             if !retain {
                 continue;
             }
-            let row = decode::row(row, kind)?;
+            let (row, unread) = decode_row(row, |row| decode::row(row, kind))?;
+            self.unread.extend(unread);
             if let Some(request) = row.request {
                 if let Some(previous) = requests.get(&request.facts.key) {
                     if previous.facts.work() != request.facts.work() {

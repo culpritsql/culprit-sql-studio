@@ -7,12 +7,12 @@ use crate::local_source::Context;
 use crate::query_store::identity::query_id_generation;
 use crate::query_store::reads::compilation::{CompilationLayout, Recording, recording};
 use crate::resources::hyperscale_log_components::{Layout, read_layout};
-use crate::row::{NativeRow, invalid_data};
+use crate::row::{NativeRow, decode_rows, invalid_data};
 use crate::session::{
     Opening, ReadError, SqlServerSession, StreamHolder, StreamQuery, StreamRequest, clock as native_clock,
 };
 use crate::sql_parameter::limit_parameter;
-use culprit_model::{DatabaseIdentity, Error, ErrorCode, Result, SourceFailure, t};
+use culprit_model::{DatabaseIdentity, Error, ErrorCode, Result, SourceFailure, coverage::UnreadCount, t};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, LocalResourceReadScope, SnapshotRecheck, SnapshotScope, SourcePartition,
 };
@@ -55,6 +55,7 @@ pub enum SnapshotPurpose {
 struct ObservedLayout {
     authority: Authority,
     layout: NativeLayout,
+    unread_counts: Vec<UnreadCount>,
 }
 impl ObservedLayout {
     fn most_kept(&self, limit: usize) -> Option<usize> {
@@ -168,7 +169,7 @@ impl crate::session::StreamDeclaration for LogicalCapture {
             LogicalRead::QueryCompilation => NativeLayout::Compilation(CompilationLayout::of(self.focus.as_ref())?),
             LogicalRead::HyperscaleLogComponents => NativeLayout::LogComponents(read_layout(io).await?),
         };
-        self.observed = Some(ObservedLayout { authority, layout });
+        self.observed = Some(ObservedLayout { authority, layout, unread_counts: Vec::new() });
         Ok(header)
     }
     async fn begin<S: SqlServerSession>(&self, io: &mut S) -> Result<Option<StreamQuery>> {
@@ -182,20 +183,16 @@ impl crate::session::StreamDeclaration for LogicalCapture {
         }))
     }
     fn decode(&mut self, rows: &[NativeRow]) -> Result<Vec<LogicalRow>> {
-        let original = self.original()?;
+        let original = self.observed.as_mut().ok_or_else(invalid_data)?;
         let database = original.authority.database();
         let layout = &original.layout;
         let kept = original.most_kept(self.limit).map_or(rows.len(), |most| most.saturating_sub(self.rows));
-        let decoded = rows
-            .iter()
-            .take(kept)
-            .map(|row| match layout {
-                NativeLayout::Compilation(layout) => Ok(LogicalRow::Compilation(Box::new(layout.decode(row)?))),
-                NativeLayout::LogComponents(layout) => {
-                    Ok(LogicalRow::LogComponent(Box::new(layout.component(row, database)?)))
-                }
-            })
-            .collect();
+        let decoded = decode_rows(rows.iter().take(kept), &mut original.unread_counts, |row| match layout {
+            NativeLayout::Compilation(layout) => Ok(LogicalRow::Compilation(Box::new(layout.decode(row)?))),
+            NativeLayout::LogComponents(layout) => {
+                Ok(LogicalRow::LogComponent(Box::new(layout.component(row, database)?)))
+            }
+        });
         self.rows += rows.len();
         decoded
     }
@@ -255,7 +252,7 @@ impl crate::session::StreamDeclaration for LogicalCapture {
                 source,
                 complete: complete && recorded && all_kept,
                 failure: (!visible).then(|| SourceFailure::missing(crate::rights::DEFINITION)),
-                unread_counts: Vec::new(),
+                unread_counts: original.unread_counts.clone(),
                 part: None,
             }
         };

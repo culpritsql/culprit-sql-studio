@@ -29,6 +29,7 @@ pub struct GrantRead {
     pub complete_scope: bool,
     pub participants: Option<GrantParticipants>,
     pub grants: Vec<NativeExecutionGrant>,
+    pub unread_counts: Vec<culprit_model::coverage::UnreadCount>,
 }
 
 impl GrantRead {
@@ -38,7 +39,8 @@ impl GrantRead {
             culprit_model::Source::CURRENT_REQUEST_MEMORY.name.into(),
             records,
             self.complete_scope,
-        ))
+        )
+        .with_unread_counts(self.unread_counts.clone()))
     }
 }
 

@@ -2,7 +2,7 @@ use crate::query_store::RecordedMode;
 use crate::query_store::compilation::MssqlQueryCompilation;
 use crate::query_store::reads::costs;
 use crate::query_store::reads::reader::ids_parameter;
-use crate::row::{NativeRow, optional_text};
+use crate::row::{NativeRow, RowError, optional_text};
 use crate::session::{ReadError, SqlServerSession, StreamQuery};
 use crate::source_read::logical::{LogicalFocus, RecordedQuery};
 use culprit_model::{Result, error::SourceRefusal};
@@ -55,10 +55,10 @@ impl CompilationLayout {
             Self::Heaviest => Some(costs::HEAVIEST_COMPILATIONS),
         }
     }
-    pub fn decode(&self, row: &NativeRow) -> Result<MssqlQueryCompilation> {
+    pub fn decode(&self, row: &NativeRow) -> Result<MssqlQueryCompilation, RowError> {
         let compilation = crate::query_store::compilation::Compilation::decode(row)?;
         if matches!(self, Self::Query(id) if id != &compilation.identity.query_id) {
-            return Err(CollectionStop::SourceChanged.error());
+            return Err(CollectionStop::SourceChanged.error().into());
         }
         Ok(compilation.observation())
     }

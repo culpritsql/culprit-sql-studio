@@ -8,7 +8,7 @@ const KEYS: &[&str] = &["pool_id", "resource_semaphore_id"];
 struct Field {
     name: &'static str,
     /// Returns whether the server had a value.
-    read: fn(&mut ExecutionGrantResourceObservation, &NativeRow, &str) -> Result<bool>,
+    read: fn(&mut ExecutionGrantResourceObservation, &NativeRow, &str) -> Result<bool, RowError>,
 }
 
 const FIELDS: &[Field] = &[
@@ -93,7 +93,7 @@ impl Layout {
             .join(",")
     }
 
-    pub fn decode(&self, row: &NativeRow, grant: &mut NativeExecutionGrant) -> Result<()> {
+    pub fn decode(&self, row: &NativeRow, grant: &mut NativeExecutionGrant) -> Result<(), RowError> {
         if !self.available {
             return Ok(());
         }
@@ -124,7 +124,7 @@ impl Layout {
                 grant.resource_observation = Some(observed);
                 Ok(())
             }
-            _ => Err(invalid_data()),
+            _ => Err(invalid_data().into()),
         }
     }
 }

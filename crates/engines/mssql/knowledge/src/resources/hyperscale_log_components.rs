@@ -1,7 +1,7 @@
 //! Native SQL Server Hyperscale log-rate acquisition, validation and interpretation.
 use crate::labelled::{LabelledRead, LabelledRow};
 use crate::row::{
-    NativeRow, count, fits_bigint, integer, invalid_data, optional_count, optional_counter, optional_text,
+    NativeRow, RowError, count, fits_bigint, integer, invalid_data, optional_count, optional_counter, optional_text,
     require_primary, text,
 };
 use culprit_check_kit::sections::{GenericDecl, SectionTitle, read_between};
@@ -136,10 +136,10 @@ impl Layout {
         self.database_id
     }
 
-    pub fn component(&self, row: &NativeRow, database: &DatabaseIdentity) -> Result<HyperscaleLogComponent> {
+    pub fn component(&self, row: &NativeRow, database: &DatabaseIdentity) -> Result<HyperscaleLogComponent, RowError> {
         let database_id = integer(row, "database_id")?;
         if database_id != i64::from(self.database_id) {
-            return Err(invalid_data());
+            return Err(invalid_data().into());
         }
         let point = HyperscaleLogComponent {
             database_id: database_id.to_string(),
@@ -155,7 +155,7 @@ impl Layout {
             last_reported_time_without_offset: optional_text(row, "last_reported_time_without_offset")?,
             configured_max_log_rate_bps: optional_count(row, "configured_max_log_rate_bps")?,
         };
-        point.fits_database(database).then_some(point).ok_or_else(invalid_data)
+        point.fits_database(database).then_some(point).ok_or_else(|| invalid_data().into())
     }
 }
 

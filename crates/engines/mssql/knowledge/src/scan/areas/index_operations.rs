@@ -41,10 +41,11 @@ pub async fn collect(
                 coverage.source_failed(source, &error);
             }
         }
-        Ok(summary) => {
-            summary.record(&mut Acquired { tables, indexes });
-            for CounterSource { source, rows, gap } in summary.sources() {
+        Ok(read) => {
+            read.summary.record(&mut Acquired { tables, indexes });
+            for CounterSource { source, rows, gap } in read.summary.sources() {
                 coverage.completed(source, rows);
+                coverage.unread_counts(source, &read.unread_counts(source));
                 if let Some(gap) = gap {
                     coverage.partial(source, gap);
                 }

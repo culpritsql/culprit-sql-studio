@@ -65,14 +65,18 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 detail.original_inputs,
                 detail.request_query_hash,
             ),
-            None => (
-                None,
-                DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-                MssqlSelectedWorkers::NotCollected,
-                MssqlExecutionProfiles::Unavailable { reason: selected.unavailable },
-                None,
-                None,
-            ),
+            None => {
+                // The workers were read before the request changed, and the answer has none of them.
+                self.unread.clear();
+                (
+                    None,
+                    DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+                    MssqlSelectedWorkers::NotCollected,
+                    MssqlExecutionProfiles::Unavailable { reason: selected.unavailable },
+                    None,
+                    None,
+                )
+            }
         };
         let mut point = Box::new(NativeExecutionPoint {
             context,
@@ -116,6 +120,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 return Ok(unavailable(&after.check, after.check.selector_state(origin.actor, recorded)));
             }
             let mut work = first.work.take().ok_or_else(invalid_data)?;
+            self.unread.append(&mut first.unread);
             work.checked_until = after.check.at.clone();
             return Ok(SelectedDetail {
                 checked_until: after.check.at,
@@ -182,6 +187,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             return Err(CollectionStop::SourceChanged.error());
         }
         let mut work = first.work.take().ok_or_else(invalid_data)?;
+        self.unread.append(&mut first.unread);
         work.checked_until = after.check.at.clone();
         work.request_plan = first.check.identities(&after.check).and_then(|(_, plan)| plan);
         let mut statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };

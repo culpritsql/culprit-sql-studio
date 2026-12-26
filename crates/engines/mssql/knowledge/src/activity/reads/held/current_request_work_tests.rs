@@ -8,7 +8,7 @@ use crate::request_work::MssqlCurrentPlanUnavailable;
 use crate::request_work::original::{
     MssqlCurrentRequestPlan, MssqlCurrentRequestWork, MssqlCurrentRequestWorkObservation, NativeCurrentWorkRead,
 };
-use crate::row::{NativeRow, Val, replace};
+use crate::row::{NativeRow, Val, lacks, replace};
 use crate::session::ReadResult;
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
 use culprit_model::{Counter, SourceState, workload::StatementOrigin};
@@ -405,4 +405,23 @@ async fn a_plan_without_a_finished_run_belongs_to_a_request_that_names_it() {
     assert!(!point.is_valid(), "the second look came after the first");
     at(&mut point.work, "2020-01-01T06:00:00Z", "2020-01-01T06:00:00.300Z");
     assert!(!point.is_valid(), "the cache was asked after the request");
+}
+
+#[tokio::test]
+async fn a_count_that_can_not_be_right_costs_only_itself_and_only_in_an_answer_that_shows_the_work() {
+    let origin = native_origin().await;
+    let bad = replace(&point("2020-01-01T06:00:00.1Z"), &[("work_reads", Val::Int(-1))]);
+    let mut rows = replies();
+    rows[3] = Ok(vec![bad.clone()]);
+    let read = read_native(rows, &origin).await.0.unwrap();
+    assert_eq!(work(&read).reads, None);
+    assert!(matches!(work(&read).current_plan, MssqlCurrentRequestPlan::Observed { .. }));
+    assert_eq!(read.coverage.unread_counts, [lacks("work_reads", 1)]);
+    assert!(read.coverage.is_valid());
+
+    let mut rows = replies();
+    rows[3] = Ok(vec![replace(&bad, &[("checked_sql_handle", Val::Text("EEFF".into()))])]);
+    rows.drain(4..7);
+    let read = read_native(rows, &origin).await.0.unwrap();
+    assert!(read.observations.is_empty() && read.coverage.unread_counts.is_empty());
 }

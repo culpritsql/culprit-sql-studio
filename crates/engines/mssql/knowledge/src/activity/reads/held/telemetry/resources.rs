@@ -4,7 +4,7 @@ use crate::request_work::{
     compiler::{CompilerLookup, CompilerRead, MAX_FOCUSED_COMPILER_GATEWAYS},
     memory::capture::{GrantLookup, GrantRead},
     task_space::TaskSpaceRead,
-    workers::{MAX_WORKER_TASKS, MAX_WORKER_WAITERS, NativeWorkerStarvationPoint, WorkerReadScope},
+    workers::{MAX_WORKER_TASKS, MAX_WORKER_WAITERS, WorkerReadScope, WorkerStarvationRead},
 };
 use crate::{local_source::Context, row::invalid_data};
 use culprit_model::{ObservationBounds, Result};
@@ -66,12 +66,12 @@ pub struct WorkerProof {
 
 #[async_trait::async_trait]
 impl HeldRequest for WorkerReadScope {
-    type Frame = NativeWorkerStarvationPoint;
+    type Frame = WorkerStarvationRead;
     type Proof = WorkerProof;
     async fn observe<S: SqlServerSession>(&self, reader: &mut ActivityReader<S>) -> Result<(Self::Frame, Self::Proof)> {
         let captured = reader.capture_worker_starvation(self).await?;
         let proof = WorkerProof { owner: captured.owner, until: captured.point.context.observed_until.clone() };
-        Ok((captured.point, proof))
+        Ok((WorkerStarvationRead { point: captured.point, unread_counts: reader.unread_of_record() }, proof))
     }
 }
 
@@ -159,7 +159,13 @@ impl HeldRequest for GrantRequest {
         let output_context = self.0.as_ref().is_some_and(|lookup| lookup.execution.is_some()).then(|| context.clone());
         let proof = GrantProof { owner: captured.owner, output_context };
         Ok((
-            GrantRead { context, complete_scope: captured.complete_scope, participants, grants: captured.observations },
+            GrantRead {
+                context,
+                complete_scope: captured.complete_scope,
+                participants,
+                grants: captured.observations,
+                unread_counts: captured.unread_counts,
+            },
             proof,
         ))
     }

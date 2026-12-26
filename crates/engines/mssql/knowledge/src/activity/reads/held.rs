@@ -35,6 +35,7 @@ use crate::sql_parameter::SqlParameter;
 
 use crate::activity::MssqlActivityPoint;
 use crate::statement_texts::{StatementText, WantedText, statement_texts};
+use culprit_model::coverage::UnreadCount;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{ActivityKey, Error, ErrorCode, Result, SourceFailure, StateSourceCoverage};
 use culprit_protocol::activity::{ActivityDetailStatus, ActivityWaitOwner, CodeContent, MissingReason, RequestCode};
@@ -82,6 +83,8 @@ pub struct ActivityRecord {
     pub previous_sql: NativeStatement,
     current_locator: Option<RequestLocator>,
     previous_locator: Option<PreviousBatchLocator>,
+    /// The columns whose number was out of range, so the record lacks it.
+    pub unread: Vec<String>,
     grammar: &'static culprit_model::dialect::GrammarProfile,
 }
 impl ActivityRecord {
@@ -218,6 +221,8 @@ pub struct ActivityReader<R> {
     host: String,
     port: u16,
     observed: bool,
+    /// The columns whose number was out of range, for a read that keeps all its rows in one record.
+    unread: Vec<String>,
     request_page_server_read_capability: page_server_reads::Availability,
     /// Unknown before the source is read, and then the poll doesn't ask for them.
     statement_names: bool,
@@ -240,6 +245,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             host,
             port,
             observed: false,
+            unread: Vec::new(),
             request_page_server_read_capability: page_server_reads::Availability::Unknown,
             statement_names: false,
             census_scope: census_scope::CensusScope::Database,
@@ -247,6 +253,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
     }
     pub fn select_census_scope(&mut self, scope: census_scope::CensusScope) {
         self.census_scope = scope;
+    }
+    /// The numbers that the one record of this read lacks. A reader serves one read, so there is no other's among them.
+    fn unread_of_record(&self) -> Vec<UnreadCount> {
+        crate::row::unread_counts([&self.unread])
     }
     pub fn session(&self) -> &R {
         &self.io
@@ -374,12 +384,11 @@ impl<R: SqlServerSession> ActivityReader<R> {
             represented_rows.push(row);
         }
         let engine = self.io.engine();
-        let mut unread_counts = Vec::new();
-        let records: Vec<_> =
-            crate::row::decode_rows(represented_rows, &mut unread_counts, |row| rows::record_in(row, engine))?
-                .into_iter()
-                .flatten()
-                .collect();
+        let records = represented_rows
+            .into_iter()
+            .filter_map(|row| rows::request(row, engine).transpose())
+            .collect::<Result<Vec<_>>>()?;
+        let unread_counts = crate::row::unread_counts(records.iter().map(|record| &record.unread));
         self.census_scope.validate_rows(records.iter().map(|record| &record.facts.scope))?;
         let frame = ActivityFrame { context, records };
         frame.validate()?;

@@ -1,7 +1,7 @@
 //! The documented DB STARTUP/parallel-redo request row links only a native blocker session, not acquiring SQL.
 use super::*;
 use crate::replication::recovery::{MssqlRecoveryEndpoint, MssqlRedoRequest};
-use crate::row::{integer, optional_counter, optional_text, text};
+use crate::row::{decode_row, integer, optional_count, optional_counter, optional_text, text};
 use crate::session::ReadError;
 use crate::sql_parameter::SqlParameter;
 use culprit_model::NativeActivityIdentity;
@@ -12,6 +12,7 @@ pub async fn read<R: SqlServerSession>(
     owner: &Context,
     original: &NativeActivityIdentity,
     limit: usize,
+    unread: &mut Vec<String>,
 ) -> Result<Box<MssqlRecoveryEndpoint>> {
     let (replica, replica_at) = Box::pin(crate::replication::reads::local_secondary(reader, owner)).await?;
     let limit = limit.min(MAX_BLOCKING_PARTICIPANTS as usize);
@@ -60,6 +61,10 @@ pub async fn read<R: SqlServerSession>(
                 (None, None) => None,
                 _ => return Err(invalid_data()),
             };
+        let (wait_ms, missing) = decode_row(&row, |row| optional_count(row, "redo_wait_ms"))?;
+        if requests.len() < limit {
+            unread.extend(missing);
+        }
         requests.push(MssqlRedoRequest {
             session_id: session_id.parse().map_err(|_| invalid_data())?,
             request_id: number("redo_request_id")?,
@@ -69,7 +74,7 @@ pub async fn read<R: SqlServerSession>(
                 .transpose()?,
             command: text(&row, "redo_command")?,
             wait_type: optional_text(&row, "redo_wait_type")?,
-            wait_ms: optional_counter(&row, "redo_wait_ms")?,
+            wait_ms: wait_ms.map(|value| value.get().to_string()),
             wait_resource: optional_text(&row, "redo_wait_resource")?,
             blocking_session_id: crate::row::optional_code(&row, "redo_blocker")?,
             reader_session,

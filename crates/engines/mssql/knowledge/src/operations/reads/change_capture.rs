@@ -8,15 +8,45 @@ use crate::operations::change_capture::{
 };
 use crate::operations::change_feed::{MssqlChangeFeedAvailability, MssqlChangeFeedData};
 use crate::rights;
-use crate::row::invalid_data;
+use crate::row::{NativeRow, RowError, decode_rows, invalid_data};
 use crate::session::FrozenRequest;
 use crate::session::Opening;
 use crate::session::{ReadError, SqlServerSession, clock as native_clock};
+use crate::sql_parameter::SqlParameter;
+use culprit_model::coverage::UnreadCount;
 use culprit_model::time::ObservationBounds;
 use culprit_model::{ErrorCode, Result, SourceFailure, StateSourceCoverage};
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext};
 pub use fields::TimedChange;
 pub(super) use fields::{layout, local_time, native_id, native_lsn};
+/// The newest rows of one of these views, at most as many as the read may keep.
+pub struct Changes<T> {
+    pub points: Vec<T>,
+    /// The server has more of them.
+    pub limited: bool,
+    pub unread_counts: Vec<UnreadCount>,
+}
+impl<T> Changes<T> {
+    fn map<U>(self, bind: impl FnMut(T) -> U) -> Changes<U> {
+        let Self { points, limited, unread_counts } = self;
+        Changes { points: points.into_iter().map(bind).collect(), limited, unread_counts }
+    }
+}
+pub(super) async fn changes<T>(
+    reader: &mut impl SqlServerSession,
+    sql: &str,
+    limit: usize,
+    decode: impl FnMut(&NativeRow) -> Result<T, RowError>,
+) -> Result<Changes<T>> {
+    let rows = reader
+        .query(sql, vec![SqlParameter::Integer(limit as i64 + 1)], limit + 1)
+        .await
+        .map_err(ReadError::into_error)?;
+    let mut unread_counts = Vec::new();
+    let points = decode_rows(rows.iter().take(limit), &mut unread_counts, decode)?;
+    Ok(Changes { points, limited: rows.len() > limit, unread_counts })
+}
+
 #[derive(Clone, Copy)]
 enum Population {
     Scans,
@@ -41,19 +71,19 @@ impl Population {
         reader: &mut impl SqlServerSession,
         database_id: u32,
         limit: usize,
-    ) -> Result<Vec<Point>> {
+    ) -> Result<Changes<Point>> {
         match (family, self) {
             (MssqlChangeCaptureFamily::Cdc, Self::Scans) => {
-                Ok(cdc::scans(reader, database_id, limit).await?.into_iter().map(Point::Cdc).collect())
+                Ok(cdc::scans(reader, database_id, limit).await?.map(Point::Cdc))
             }
             (MssqlChangeCaptureFamily::Cdc, Self::Errors) => {
-                Ok(cdc::errors(reader, database_id, limit).await?.into_iter().map(Point::Cdc).collect())
+                Ok(cdc::errors(reader, database_id, limit).await?.map(Point::Cdc))
             }
             (MssqlChangeCaptureFamily::ChangeFeed, Self::Scans) => {
-                Ok(change_feed::scans(reader, database_id, limit).await?.into_iter().map(Point::ChangeFeed).collect())
+                Ok(change_feed::scans(reader, database_id, limit).await?.map(Point::ChangeFeed))
             }
             (MssqlChangeCaptureFamily::ChangeFeed, Self::Errors) => {
-                Ok(change_feed::errors(reader, database_id, limit).await?.into_iter().map(Point::ChangeFeed).collect())
+                Ok(change_feed::errors(reader, database_id, limit).await?.map(Point::ChangeFeed))
             }
         }
     }
@@ -204,11 +234,10 @@ impl crate::session::FrozenDeclaration for Capture {
             let limit = remaining.min(maximum);
             let result = population.read(self.family, io, context.database_id, limit).await;
             match result {
-                Ok(mut rows) => {
-                    let complete = rows.len() <= limit;
-                    rows.truncate(limit);
-                    let mut coverage = StateSourceCoverage::observed(name.into(), rows.len() as u32, complete);
-                    if !complete {
+                Ok(Changes { points: rows, limited, unread_counts }) => {
+                    let mut coverage = StateSourceCoverage::observed(name.into(), rows.len() as u32, !limited)
+                        .with_unread_counts(unread_counts);
+                    if limited {
                         coverage.stopped = Some(CollectionStop::RowLimit);
                     }
                     sources.push(coverage);
