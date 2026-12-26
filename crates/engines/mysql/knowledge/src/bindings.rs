@@ -37,6 +37,7 @@ fn export_engine_declarations() {
     crate::metadata_locks::MysqlMetadataLockTicket::export(&config).unwrap();
     crate::metadata_locks::MysqlMetadataTransactionEvent::export(&config).unwrap();
     crate::session_context::MysqlSessionContext::export(&config).unwrap();
+    crate::settings::MysqlSettingsFormat::export(&config).unwrap();
     crate::admission_history::MysqlStatusReading::export(&config).unwrap();
     crate::admission_history::MysqlConnectionRefusalInterval::export(&config).unwrap();
     crate::digest_history::MysqlDigestReading::export(&config).unwrap();

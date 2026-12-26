@@ -42,7 +42,7 @@ impl NativeEngineSpec for Mysql {
     }
 
     fn settings(&self) -> Option<&dyn super::NativeSettings> {
-        Some(self)
+        None
     }
 }
 
@@ -88,37 +88,6 @@ impl super::NativeScan for Mysql {
             SessionMemory => mysql::session_memory(snapshot).is_some(),
             NativeFailures => mysql::error_log(snapshot).is_some() || mysql::scheduled_events(snapshot).is_some(),
             RequestMemory | PageWaitTargets | TaskSpace | MemoryFailures | SharedResources => false,
-        }
-    }
-}
-
-impl super::NativeSettings for Mysql {
-    fn project(
-        &self,
-        format: crate::telemetry::NativeSettingsFormat,
-        observation: &culprit_protocol::settings::SettingObservation,
-    ) -> Option<culprit_model::catalog::Setting> {
-        culprit_mysql_knowledge::settings::project(format.mysql_flavor()?, observation)
-    }
-
-    fn product_version(
-        &self,
-        format: crate::telemetry::NativeSettingsFormat,
-        version: &str,
-    ) -> Option<(&'static str, String)> {
-        culprit_mysql_knowledge::settings::product_version(format.mysql_flavor()?, version)
-    }
-
-    fn product_label(
-        &self,
-        format: crate::telemetry::NativeSettingsFormat,
-        product: &culprit_model::products::ProductDescriptor,
-        version: &str,
-    ) -> String {
-        if format.mysql_flavor().is_some() {
-            culprit_mysql_portable::version::product_label(product, version)
-        } else {
-            format!("{} {version}", product.label)
         }
     }
 }

@@ -1,14 +1,18 @@
 //! SQL Server's configured, effective and secondary values retain their own origin.
 use crate::{query_store::options::OptionNature, read_sources, resources::pool::settings};
+use culprit_check_kit::own_settings::OwnSettings;
 use culprit_model::{
-    MeasurementScope,
+    MeasurementScope, Platform,
     catalog::{MAX_NATIVE_SETTING_VALUE_BYTES, Setting},
     ids::valid_evidence_key,
+    products::ProductDescriptor,
 };
 use culprit_protocol::{
     NativeReadContext, SourcePartition,
     settings::{SettingDefaultSource, SettingNature, SettingObservation},
 };
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 pub(crate) const QUERY_STORE_PREFIX: &str = "query_store_options.";
 
@@ -200,19 +204,21 @@ pub(crate) fn read_committed_snapshot(settings: &[Setting]) -> Option<bool> {
 
 pub const SETTINGS_CAPTURE_SOURCE: &str = "settings-state";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LocalSettingsFormat {
+#[derive(Serialize, Deserialize, TS, Debug, Clone, Copy, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum MssqlSettingsFormat {
+    #[serde(rename = "mssql-settings")]
     Server,
+    #[serde(rename = "azure-sql-managed-instance-settings")]
     ManagedInstance,
+    #[serde(rename = "azure-sql-database-settings")]
     AzureSqlDatabase,
 }
 
-impl LocalSettingsFormat {
-    pub const ALL: [Self; 3] = [Self::Server, Self::ManagedInstance, Self::AzureSqlDatabase];
-
+impl MssqlSettingsFormat {
     /// The saved major is a canonical integer. SQL Server supports 2016 through
     /// 2025 in this format. Azure's own products also report major version 12.
-    pub fn normalize_version(self, raw: &str) -> Option<String> {
+    fn normalize_version(self, raw: &str) -> Option<String> {
         const SERVER: std::ops::RangeInclusive<u32> = 13..=17;
         const AZURE: std::ops::RangeInclusive<u32> = 12..=17;
         let supported = match self {
@@ -223,16 +229,36 @@ impl LocalSettingsFormat {
         (supported.contains(&major) && major.to_string() == raw).then(|| format!("{major}.0"))
     }
 
-    pub fn deployment(self) -> Option<crate::platform::Deployment> {
+    fn deployment(self) -> Option<crate::platform::Deployment> {
         match self {
             Self::ManagedInstance => Some(crate::platform::Deployment::ManagedInstance),
             Self::AzureSqlDatabase => Some(crate::platform::Deployment::AzureSqlDatabase),
             Self::Server => None,
         }
     }
+}
 
-    /// Where settings of this product belong. Azure SQL Database hides its instances, so its database speaks for itself.
-    pub fn partition_of(self, read: &NativeReadContext) -> Option<&SourcePartition> {
+impl OwnSettings for MssqlSettingsFormat {
+    fn project(self, row: &SettingObservation) -> Option<Setting> {
+        project_observation(row)
+    }
+
+    fn product_version(self, version: &str) -> Option<(&'static str, String)> {
+        Some((culprit_mssql_portable::PRIMARY_PRODUCT.id, self.normalize_version(version)?))
+    }
+
+    fn product_label(self, product: &ProductDescriptor, version: &str) -> String {
+        self.deployment()
+            .and_then(|deployment| deployment.hosted_product())
+            .map_or_else(|| format!("{} {version}", product.label), str::to_owned)
+    }
+
+    fn platform(self) -> Option<Platform> {
+        self.deployment()?.display_platform()
+    }
+
+    /// Azure SQL Database hides its instances, so its database speaks for itself.
+    fn partition(self, read: &NativeReadContext) -> Option<&SourcePartition> {
         let is_owned = match self {
             Self::Server | Self::ManagedInstance => read.names_its_instance(),
             Self::AzureSqlDatabase => read.names_only_its_database(),
@@ -243,7 +269,7 @@ impl LocalSettingsFormat {
 
 /// Which product the settings came from. For a local server only an approved reader establishes it.
 pub struct LocalSettingsVersion {
-    pub format: LocalSettingsFormat,
+    pub format: MssqlSettingsFormat,
     pub major: u32,
 }
 
@@ -287,8 +313,8 @@ mod tests {
 
     #[test]
     fn retained_settings_use_canonical_server_majors_and_only_proven_deployments() {
-        let server = LocalSettingsFormat::Server;
-        let managed = LocalSettingsFormat::ManagedInstance;
+        let server = MssqlSettingsFormat::Server;
+        let managed = MssqlSettingsFormat::ManagedInstance;
         assert_eq!(managed.normalize_version("12").as_deref(), Some("12.0"));
         assert!(server.normalize_version("12").is_none());
         for format in [server, managed] {
@@ -307,10 +333,10 @@ mod tests {
 
     #[test]
     fn settings_say_their_major_version_and_their_product() {
-        let server = LocalSettingsVersion { format: LocalSettingsFormat::Server, major: 16 };
+        let server = LocalSettingsVersion { format: MssqlSettingsFormat::Server, major: 16 };
         assert_eq!(server.version_string(), "16");
 
-        let database = LocalSettingsVersion { format: LocalSettingsFormat::AzureSqlDatabase, major: 12 };
+        let database = LocalSettingsVersion { format: MssqlSettingsFormat::AzureSqlDatabase, major: 12 };
         assert_eq!(database.version_string(), "12");
         assert_eq!(database.format.normalize_version("12").as_deref(), Some("12.0"));
         let deployment = database.format.deployment().unwrap();
@@ -341,11 +367,13 @@ mod tests {
         let epoch = Some(culprit_model::plan::digest(b"recovery"));
         let on_an_instance = read(None, SourcePartition::InstanceLocal { member: Some(instance), epoch });
         let on_its_own = read(Some("logical-guid"), SourcePartition::Target);
-        for format in LocalSettingsFormat::ALL {
-            let hides_them = format == LocalSettingsFormat::AzureSqlDatabase;
-            assert_eq!(format.partition_of(&on_an_instance).is_some(), !hides_them, "{format:?}");
-            assert_eq!(format.partition_of(&on_its_own).is_some(), hides_them, "{format:?}");
-            assert!(format.partition_of(&read(None, SourcePartition::Target)).is_none(), "nobody knows which database");
+        let formats =
+            [MssqlSettingsFormat::Server, MssqlSettingsFormat::ManagedInstance, MssqlSettingsFormat::AzureSqlDatabase];
+        for format in formats {
+            let hides_them = format == MssqlSettingsFormat::AzureSqlDatabase;
+            assert_eq!(format.partition(&on_an_instance).is_some(), !hides_them, "{format:?}");
+            assert_eq!(format.partition(&on_its_own).is_some(), hides_them, "{format:?}");
+            assert!(format.partition(&read(None, SourcePartition::Target)).is_none(), "nobody knows which database");
         }
     }
 }

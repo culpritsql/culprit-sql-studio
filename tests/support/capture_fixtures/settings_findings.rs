@@ -1,7 +1,7 @@
 //! Controlled native Settings originals, shared across pure/Gold and physical canonical reader controls.
 use super::{
-    CollectionDescription, NativeSettingsContext, NativeSettingsFormat, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, TelemetryRecord,
+    CollectionDescription, NativeSettingsContext, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    TelemetryRecord,
 };
 use culprit_model::{DatabaseIdentity, MeasurementScope};
 use culprit_model::{
@@ -9,7 +9,9 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     time::SourceContinuity,
 };
-use culprit_postgres_knowledge::secondary_recovery::postgres_activity_epoch;
+use culprit_postgres_knowledge::{
+    secondary_recovery::postgres_activity_epoch, settings::cohort::PostgresSettingsFormat,
+};
 use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
@@ -117,7 +119,10 @@ pub fn settings_finding_evidence(case: SettingsFindingCase) -> (CollectionDescri
                 observed_until: until.into(),
                 database_writable: Some(case != SettingsFindingCase::ReadOnly),
             }),
-            Some(NativeSettingsContext { format: NativeSettingsFormat::PostgresSettings, version: "180000".into() }),
+            Some(NativeSettingsContext {
+                format: PostgresSettingsFormat::PostgresSettings.into(),
+                version: "180000".into(),
+            }),
         ),
     };
     (source, records)

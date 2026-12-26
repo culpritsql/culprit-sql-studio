@@ -440,6 +440,16 @@ class EngineRosterTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "session_of must name an engine with a session of its own"):
             roster.parse_manifest(nobody)
 
+    def test_an_engine_that_saves_its_settings_answers_for_its_own_formats(self):
+        text = roster.render_knowledge_union(self.manifest)
+        union = text.split("macro_rules! engine_settings")[1].split("macro_rules!")[0]
+        for owner in self.manifest.owners:
+            path, saves = f"$crate::{owner.tag}::{owner.knowledge.settings}", 1 if owner.knowledge.settings else 0
+            self.assertEqual(union.count(f"            {owner.variant}({path}),"), saves, owner.tag)
+            self.assertEqual(union.count(f"Self::{owner.variant}(_) => $crate::{owner.tag}::ID,"), saves, owner.tag)
+            self.assertEqual(union.count(f"Self::{owner.variant}(own) => ::culprit_check_kit::own_settings::OwnSettings::"), 5 * saves, owner.tag)
+            self.assertEqual(union.count(f"impl From<{path}> for $union "), saves, owner.tag)
+
     def test_each_engine_has_a_place_only_where_it_knows_something_alone(self):
         unions = roster.render_knowledge_union(self.manifest).split("macro_rules! engine_kept")[1]
         for place in roster.KEPT:
@@ -476,6 +486,7 @@ class EngineRosterTests(unittest.TestCase):
             ({"session": "session"}, "session must be the path of a Rust type"),
             ({"session": "sessions::Session", "session_of": "mysql"}, "session_of must stand alone"),
             ({"session": None, "session_of": "sqlite"}, "session must be the path of a Rust type"),
+            ({"settings": ["Format"]}, "settings must be the path of a Rust type"),
             ({"kept": {"column": "Column"}}, "kept must name types for scan, table, index, query"),
             ({"conditions": {"family": "conditions::Family"}}, "conditions must be the path of a Rust type"),
             ({"conditions": {"condition": "own()"}}, "conditions must be the path of a Rust type"),

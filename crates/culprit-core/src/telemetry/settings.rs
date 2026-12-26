@@ -2,7 +2,6 @@
 use super::{Deserialize, Serialize, TS};
 mod context;
 mod mssql;
-mod mysql;
 mod postgres;
 pub use context::{NativeSettingsContext, NativeSettingsFormat};
 pub use mssql::{CapturedPoolSettingsRead, RecordedPoolSettingsRead};

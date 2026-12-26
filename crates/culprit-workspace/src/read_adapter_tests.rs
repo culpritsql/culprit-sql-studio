@@ -206,8 +206,8 @@ mod snapshot_tests {
         read_adapter::{SnapshotRecheck, SnapshotRecord},
         telemetry::{
             BuiltinCaptureFiles, CaptureSource, CollectionDescription, CollectionRead, CollectionRequest,
-            CollectionSelection, NativeSettingsContext, NativeSettingsFormat, PagedSnapshotDescription,
-            ReadWorkMetrics, SnapshotDataset, SourceCompletion, SourceObservation, TelemetryRecord,
+            CollectionSelection, NativeSettingsContext, PagedSnapshotDescription, ReadWorkMetrics, SnapshotDataset,
+            SourceCompletion, SourceObservation, TelemetryRecord,
         },
     };
     use culprit_model::{
@@ -219,6 +219,7 @@ mod snapshot_tests {
         time::SourceContinuity,
     };
     use culprit_portable_roster::engine_ids;
+    use culprit_postgres_knowledge::settings::cohort::PostgresSettingsFormat;
     use culprit_protocol::{
         CollectionBudget, CollectionSubject, NativeReadContext, SnapshotScope, SourcePartition, SourceShutdown,
         TelemetryStream, invalid_source,
@@ -733,7 +734,7 @@ mod snapshot_tests {
                 },
                 Box::new(self.execution.clone()),
                 Some(NativeSettingsContext {
-                    format: NativeSettingsFormat::PostgresSettings,
+                    format: PostgresSettingsFormat::PostgresSettings.into(),
                     version: "180006".into(),
                 }),
             );
@@ -785,7 +786,7 @@ mod snapshot_tests {
                 execution: initial,
                 final_owner: (case != "missing").then_some(final_owner),
                 final_settings: (case != "missing-format").then(|| NativeSettingsContext {
-                    format: NativeSettingsFormat::PostgresSettings,
+                    format: PostgresSettingsFormat::PostgresSettings.into(),
                     version: if case == "changed-format" { "180007" } else { "180006" }.into(),
                 }),
             };

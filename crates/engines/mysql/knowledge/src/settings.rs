@@ -1,10 +1,16 @@
 //! Native SHOW GLOBAL VARIABLES metadata and projection for live and retained reads.
 
-use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
+use culprit_check_kit::own_settings::OwnSettings;
+use culprit_protocol::{
+    NativeReadContext, SourcePartition,
+    settings::{SettingDefaultSource, SettingNature, SettingObservation},
+};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use ts_rs::TS;
 
 use culprit_model::{
-    MeasurementScope, Result,
+    EngineOwners, MeasurementScope, Platform, ProductDescriptor, Result,
     catalog::{MAX_NATIVE_SETTING_VALUE_BYTES, Setting},
 };
 
@@ -154,6 +160,56 @@ impl GlobalVariableReading {
 
 fn default_source(field: &GlobalVariable) -> SettingDefaultSource {
     if field.compiled_default.is_some() { SettingDefaultSource::EngineSpec } else { SettingDefaultSource::Unknown }
+}
+
+/// MySQL and MariaDB each have variables and versions of their own, so their settings are saved in two formats.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum MysqlSettingsFormat {
+    MysqlGlobalVariables,
+    MariaDbGlobalVariables,
+}
+
+impl From<Flavor> for MysqlSettingsFormat {
+    fn from(flavor: Flavor) -> Self {
+        match flavor {
+            Flavor::Mysql => Self::MysqlGlobalVariables,
+            Flavor::Mariadb => Self::MariaDbGlobalVariables,
+        }
+    }
+}
+
+impl MysqlSettingsFormat {
+    fn flavor(self) -> Flavor {
+        match self {
+            Self::MysqlGlobalVariables => Flavor::Mysql,
+            Self::MariaDbGlobalVariables => Flavor::Mariadb,
+        }
+    }
+}
+
+impl OwnSettings for MysqlSettingsFormat {
+    fn project(self, row: &SettingObservation) -> Option<Setting> {
+        project(self.flavor(), row)
+    }
+
+    fn product_version(self, version: &str) -> Option<(&'static str, String)> {
+        product_version(self.flavor(), version)
+    }
+
+    fn product_label(self, product: &ProductDescriptor, version: &str) -> String {
+        culprit_mysql_portable::version::product_label(product, version)
+    }
+
+    /// The settings are saved in these formats on every service.
+    fn platform(self) -> Option<Platform> {
+        None
+    }
+
+    fn partition(self, read: &NativeReadContext) -> Option<&SourcePartition> {
+        read.names_its_instance().then_some(&SourcePartition::Target)
+    }
 }
 
 /// An admitted native reading has one effective value and may carry its product's declared default.

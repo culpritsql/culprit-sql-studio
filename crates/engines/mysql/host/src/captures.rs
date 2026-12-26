@@ -22,6 +22,7 @@ use culprit_mysql_knowledge::{
     reads::capture::recipes::DECLARED,
     request_work::{MysqlCurrentRequestRead, MysqlProgress, valid_current_request_read},
     resource_discovery::DiscoveredInstance,
+    settings::MysqlSettingsFormat,
     thread_pool::{MARIADB_THREAD_POOL_GROUPS, MariadbThreadGroup},
 };
 use culprit_mysql_knowledge::{
@@ -169,7 +170,7 @@ impl PageBinding<BuiltinCaptureFiles, MysqlPagedHeader, SnapshotRecord<MysqlSnap
 
 impl SettingsBinding<MysqlSettingsFrame, NativeSettingsContext> for MysqlPageBinding {
     fn settings(&self, settings: MysqlSettingsFrame) -> NativeSettingsContext {
-        NativeSettingsContext { format: settings.flavor.into(), version: settings.version }
+        NativeSettingsContext { format: MysqlSettingsFormat::from(settings.flavor).into(), version: settings.version }
     }
 }
 

@@ -16,11 +16,10 @@ pub async fn ordinary_settings_keep_exact_values_scope_acquisition_and_empty_cov
         .collect::<Vec<_>>();
     use culprit_mysql_knowledge::reads::Flavor;
     for flavor in [Flavor::Mysql, Flavor::Mariadb] {
-        let format = NativeSettingsFormat::from(flavor);
         cases.extend(
             GlobalSettingsFindingCase::ALL
                 .into_iter()
-                .map(|case| (format!("{format:?}/{case:?}"), global_settings_finding_evidence(flavor, case))),
+                .map(|case| (format!("{flavor:?}/{case:?}"), global_settings_finding_evidence(flavor, case))),
         );
     }
     for (case, (source, records)) in cases {

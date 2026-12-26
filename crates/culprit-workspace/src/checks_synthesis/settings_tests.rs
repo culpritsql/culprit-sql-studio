@@ -1,5 +1,6 @@
 //! Authenticated native Settings inputs use the same pure and canonical Gold path without a provider feature.
 
+use culprit_mssql::catalog::settings::MssqlSettingsFormat;
 use culprit_postgres_knowledge::settings::cohort::PostgresSettingsAcquisition;
 use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 
@@ -342,7 +343,7 @@ async fn scan_shaped_and_retained_settings_use_one_role_policy_and_preserve_the_
     }
 }
 
-fn mssql_settings(format: NativeSettingsFormat, version: &str) -> (CollectionDescription, Vec<TelemetryRecord>) {
+fn mssql_settings(format: MssqlSettingsFormat, version: &str) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let target: CollectionTarget =
         DatabaseIdentity::server(culprit_portable_roster::engine_ids::MSSQL, "shop", "fixture.invalid", 1433, None)
             .into();
@@ -475,7 +476,7 @@ fn mssql_settings(format: NativeSettingsFormat, version: &str) -> (CollectionDes
             },
             header: Some(SnapshotCaptureHeader::Acquisition {
                 execution: Box::new(execution),
-                settings_context: Some(NativeSettingsContext { format, version: version.into() }),
+                settings_context: Some(NativeSettingsContext { format: format.into(), version: version.into() }),
             }),
             scope: None,
         },
@@ -485,7 +486,7 @@ fn mssql_settings(format: NativeSettingsFormat, version: &str) -> (CollectionDes
 
 #[tokio::test]
 async fn retained_mssql_receipts_cannot_be_claimed_by_an_unrelated_field_named_after_a_finding() {
-    let (source, mut records) = mssql_settings(NativeSettingsFormat::MssqlSettings, "16");
+    let (source, mut records) = mssql_settings(MssqlSettingsFormat::Server, "16");
     let TelemetryRecord::Setting(unrelated) = &mut records[1] else { panic!() };
     unrelated.name = "query-store".into();
     let capture = read(source, records, EvidenceFamily::SettingObservations).await;
@@ -505,7 +506,7 @@ async fn a_query_store_that_stopped_recording_is_a_finding_of_the_collector() {
         ("8", None, "a readable secondary shows the history of its primary"),
         ("1", None, "the database itself is read-only"),
     ] {
-        let (mut source, mut records) = mssql_settings(NativeSettingsFormat::MssqlSettings, "16");
+        let (mut source, mut records) = mssql_settings(MssqlSettingsFormat::Server, "16");
         let TelemetryRecord::Setting(state) = &mut records[3] else { panic!() };
         state.value = Some("READ_ONLY".into());
         let mut why = state.clone();
@@ -526,7 +527,7 @@ async fn a_query_store_that_stopped_recording_is_a_finding_of_the_collector() {
 
 #[tokio::test]
 async fn retained_mssql_settings_do_not_relabel_a_server_option_as_a_database_option() {
-    let (source, mut records) = mssql_settings(NativeSettingsFormat::MssqlSettings, "16");
+    let (source, mut records) = mssql_settings(MssqlSettingsFormat::Server, "16");
     let TelemetryRecord::Setting(server) = &mut records[2] else { panic!() };
     server.scope = MeasurementScope::Database;
     let capture = read(source, records, EvidenceFamily::SettingObservations).await;
@@ -544,7 +545,7 @@ async fn retained_mssql_settings_do_not_relabel_a_server_option_as_a_database_op
 #[tokio::test]
 async fn retained_mssql_compatibility_levels_never_wrap_into_an_upgrade_recommendation() {
     for (level, expected) in [(140, true), (141, false), (u32::MAX, false)] {
-        let (source, mut records) = mssql_settings(NativeSettingsFormat::MssqlSettings, "16");
+        let (source, mut records) = mssql_settings(MssqlSettingsFormat::Server, "16");
         let TelemetryRecord::Setting(setting) = &mut records[0] else { panic!() };
         setting.value = Some(level.to_string());
         let capture = read(source, records, EvidenceFamily::SettingObservations).await;
@@ -560,9 +561,7 @@ async fn retained_mssql_compatibility_levels_never_wrap_into_an_upgrade_recommen
 
 #[tokio::test]
 async fn mssql_and_managed_instance_settings_reach_config_check_with_row_lineage_and_no_executable_sql() {
-    for (format, version) in
-        [(NativeSettingsFormat::MssqlSettings, "16"), (NativeSettingsFormat::AzureSqlManagedInstanceSettings, "12")]
-    {
+    for (format, version) in [(MssqlSettingsFormat::Server, "16"), (MssqlSettingsFormat::ManagedInstance, "12")] {
         let (source, records) = mssql_settings(format, version);
         assert!(source.partition_is_consistent());
         let capture = read(source, records, EvidenceFamily::SettingObservations).await;
@@ -592,8 +591,7 @@ async fn mssql_and_managed_instance_settings_reach_config_check_with_row_lineage
         )
         .unwrap()
         .report;
-        let platform = (format == NativeSettingsFormat::AzureSqlManagedInstanceSettings)
-            .then_some(Platform::AzureSqlManagedInstance);
+        let platform = (format == MssqlSettingsFormat::ManagedInstance).then_some(Platform::AzureSqlManagedInstance);
         assert_eq!(report.snapshot.server.platform(), platform);
         assert!(culprit_core::facts::postgres::settings_read(&report.snapshot).is_none());
 
@@ -637,7 +635,7 @@ async fn mssql_and_managed_instance_settings_reach_config_check_with_row_lineage
 /// Azure SQL Database shows no server settings, and its capture belongs to the database and not to an instance.
 #[tokio::test]
 async fn the_saved_settings_of_an_azure_sql_database_are_judged_as_its_own() {
-    let (mut source, mut records) = mssql_settings(NativeSettingsFormat::AzureSqlDatabaseSettings, "12");
+    let (mut source, mut records) = mssql_settings(MssqlSettingsFormat::AzureSqlDatabase, "12");
     records
         .retain(|row| matches!(row, TelemetryRecord::Setting(setting) if setting.scope == MeasurementScope::Database));
     source.partition = SourcePartition::Target;

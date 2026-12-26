@@ -85,6 +85,7 @@ class Knowledge:
     # The type of what only this engine records about a session, or the engine whose type it shares.
     session: str | None
     session_of: str | None
+    settings: str | None
     kept: dict[str, str]
 
 
@@ -166,19 +167,19 @@ TYPE_PATH = re.compile(r"(?:[a-z][a-z0-9_]*::)*[A-Z][A-Za-z0-9]*")
 
 def parse_knowledge(tag: str, row: object) -> Knowledge:
     fields = {"package", "fact", "over", "answers"}
-    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"reports", "prepared", "datasets", "histories", "signal", "gauge", "recipe", "focus", "diagnosis", "incidents", "kept", "conditions", "runs", "counted", "session", "session_of"}:
+    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"reports", "prepared", "datasets", "histories", "signal", "gauge", "recipe", "focus", "diagnosis", "incidents", "kept", "conditions", "runs", "counted", "session", "session_of", "settings"}:
         raise ValueError(f"{tag}: knowledge must declare {', '.join(sorted(fields))}")
     package, fact, reports = row["package"], row["fact"], row.get("reports")
     prepared, signal, gauge, recipe = row.get("prepared"), row.get("signal"), row.get("gauge"), row.get("recipe")
     focus, diagnosis, counted = row.get("focus"), row.get("diagnosis"), row.get("counted")
-    session, session_of = row.get("session"), row.get("session_of")
+    session, session_of, settings = row.get("session"), row.get("session_of"), row.get("settings")
     kept = row.get("kept", {})
     if not isinstance(kept, dict) or not kept.keys() <= set(KEPT):
         raise ValueError(f"{tag}: kept must name types for {', '.join(KEPT)}")
     if package not in (f"culprit-{tag}-knowledge", f"culprit-{tag}"):
         raise ValueError(f"{tag}: knowledge must name the engine's own package")
     for field, path in (("fact", fact), ("reports", reports), ("prepared", prepared), ("signal", signal), ("gauge", gauge), ("recipe", recipe), ("focus", focus),
-                        ("diagnosis", diagnosis), ("counted", counted), ("session", session),
+                        ("diagnosis", diagnosis), ("counted", counted), ("session", session), ("settings", settings),
                         *kept.items()):
         if field in {*row, *kept} and (not isinstance(path, str) or not TYPE_PATH.fullmatch(path)):
             raise ValueError(f"{tag}: {field} must be the path of a Rust type")
@@ -216,7 +217,7 @@ def parse_knowledge(tag: str, row: object) -> Knowledge:
     return Knowledge(package, fact, tuple(row["over"]), tuple(row["answers"]), reports, prepared,
                      Datasets(**datasets) if datasets else None, row.get("histories", False), signal, gauge, recipe, focus, diagnosis,
                      Incidents(**incidents) if incidents else None, Conditions(**conditions) if conditions else None,
-                     Runs(**runs) if runs else None, counted, session, session_of, kept)
+                     Runs(**runs) if runs else None, counted, session, session_of, settings, kept)
 
 
 def parse_owner(row: object) -> Owner:
@@ -1709,6 +1710,55 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "}",
         ]
 
+    def settings() -> list[str]:
+        """The formats in which the engines save their settings. The saved name alone says which engine's it is."""
+        having = [(owner.variant, f"$crate::{owner.tag.replace('-', '_')}", owner.knowledge.settings) for owner in owners if owner.knowledge.settings]
+        form = "::culprit_check_kit::own_settings::OwnSettings"
+
+        def answer(head: str, call: str) -> list[str]:
+            arms = " ".join(f"Self::{variant}(own) => {form}::{call}," for variant, _, _ in having)
+            return [f"            fn {head} {{", f"                match self {{ {arms} }}", "            }"]
+
+        return [
+            "",
+            "/// Declare the closed union of the formats in which the engines save their settings.",
+            "#[macro_export]",
+            "macro_rules! engine_settings {",
+            "    ($(#[$meta:meta])* $vis:vis enum $union:ident) => {",
+            "        $(#[$meta])*",
+            "        $vis enum $union {",
+            *(f"            {variant}({module}::{path})," for variant, module, path in having),
+            "        }",
+            "",
+            "        impl $union {",
+            "            $vis fn engine(self) -> ::culprit_model::EngineId {",
+            "                match self { " + " ".join(f"Self::{variant}(_) => {module}::ID," for variant, module, _ in having) + " }",
+            "            }",
+            "",
+            "            fn owner(&self) -> Option<::culprit_model::EngineId> {",
+            "                Some(self.engine())",
+            "            }",
+            "        }",
+            "",
+            f"        impl {form} for $union {{",
+            *answer("project(self, row: &::culprit_protocol::settings::SettingObservation) -> Option<::culprit_model::catalog::Setting>", "project(own, row)"),
+            *answer("product_version(self, version: &str) -> Option<(&'static str, String)>", "product_version(own, version)"),
+            *answer("product_label(self, product: &::culprit_model::products::ProductDescriptor, version: &str) -> String", "product_label(own, product, version)"),
+            *answer("platform(self) -> Option<::culprit_model::Platform>", "platform(own)"),
+            *answer("partition(self, read: &::culprit_protocol::NativeReadContext) -> Option<&::culprit_protocol::SourcePartition>", "partition(own, read)"),
+            "        }",
+            *(line for variant, module, path in having for line in (
+                "",
+                f"        impl From<{module}::{path}> for $union {{",
+                f"            fn from(own: {module}::{path}) -> Self {{",
+                f"                Self::{variant}(own)",
+                "            }",
+                "        }",
+            )),
+            "    };",
+            "}",
+        ]
+
     def recipes() -> list[str]:
         """The focused questions that only one engine can ask, beside the ones that every engine can ask."""
         having = [(owner.variant, f"$crate::{owner.tag.replace('-', '_')}", owner.knowledge)
@@ -1944,6 +1994,8 @@ def render_knowledge_union(manifest: Manifest) -> str:
         lines.extend(signals())
     if any(owner.knowledge.session for owner in owners):
         lines.extend(sessions())
+    if any(owner.knowledge.settings for owner in owners):
+        lines.extend(settings())
     if any(owner.knowledge.gauge for owner in owners):
         lines.extend(gauges())
     if any(owner.knowledge.recipe for owner in owners):

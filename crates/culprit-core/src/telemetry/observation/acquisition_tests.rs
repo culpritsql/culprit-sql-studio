@@ -2,14 +2,16 @@ use super::{
     CollectionDescription, NativeSettingsContext, PagedCaptureHeader, SourceObservation, StateSnapshotDescription,
 };
 use crate::telemetry::{
-    CollectionRequest, CollectionSelection, NativeSettingsFormat, PagedSnapshotDescription, SnapshotCompletionHeader,
-    SnapshotDataset, SourceCompletion, TelemetryRecord,
+    CollectionRequest, CollectionSelection, PagedSnapshotDescription, SnapshotCompletionHeader, SnapshotDataset,
+    SourceCompletion, TelemetryRecord,
 };
 use culprit_model::plan::digest;
 use culprit_model::{MeasurementScope, identity::DatabaseIdentity};
 use culprit_model::{
     NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
+use culprit_mysql_knowledge::settings::MysqlSettingsFormat;
+use culprit_postgres_knowledge::settings::cohort::PostgresSettingsFormat;
 use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, CollectionTarget, NativeReadContext, SourcePartition, TelemetryStream,
@@ -60,7 +62,10 @@ fn source(writable: bool) -> CollectionDescription {
                 sources: vec!["pg_settings".into()],
             },
             Box::new(execution),
-            Some(NativeSettingsContext { format: NativeSettingsFormat::PostgresSettings, version: "180006".into() }),
+            Some(NativeSettingsContext {
+                format: PostgresSettingsFormat::PostgresSettings.into(),
+                version: "180006".into(),
+            }),
         ),
     }
 }
@@ -76,7 +81,10 @@ fn completion(writable: bool) -> SourceCompletion {
             sources: vec![StateSourceCoverage::collected("pg_settings".into(), 0)],
         },
         Box::new(execution),
-        Some(NativeSettingsContext { format: NativeSettingsFormat::PostgresSettings, version: "180006".into() }),
+        Some(NativeSettingsContext {
+            format: PostgresSettingsFormat::PostgresSettings.into(),
+            version: "180006".into(),
+        }),
     )
 }
 #[test]
@@ -356,7 +364,7 @@ fn settings_decoder_metadata_is_required_originally_and_exact_on_the_final_nativ
             "version" => settings_context.as_mut().unwrap().version = "180007".into(),
             "format" => {
                 *settings_context = Some(NativeSettingsContext {
-                    format: NativeSettingsFormat::MysqlGlobalVariables,
+                    format: MysqlSettingsFormat::MysqlGlobalVariables.into(),
                     version: "8.4.6".into(),
                 })
             }

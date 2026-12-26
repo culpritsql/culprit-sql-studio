@@ -185,7 +185,7 @@ async fn yugabytedb_names_a_changed_setting_of_one_node() {
 /// Outside Azure, a database has no number in its captures. The server names itself, its process and the recovery fork.
 #[tokio::test]
 async fn sql_server_outside_azure_names_a_changed_setting() {
-    let usual = || mssql_settings(NativeSettingsFormat::MssqlSettings, "16");
+    let usual = || mssql_settings(MssqlSettingsFormat::Server, "16");
     let (source, mut rows) = usual();
     let TelemetryRecord::Setting(threshold) = &mut rows[2] else { panic!() };
     (threshold.value, threshold.value_in_use) = (Some("50".into()), Some("50".into()));

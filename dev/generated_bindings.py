@@ -506,6 +506,7 @@ def binding_owners():
 
             MssqlReport MssqlReportKind
             MssqlRequestExecution MssqlSessionTransaction MssqlSessionContext MssqlSessionTimeTokens MssqlIdleSessionConnection
+            MssqlSettingsFormat
             MssqlBlockingSessionPoint MssqlLockTransaction MssqlObjectLockAvailability MssqlObjectLockBlocker MssqlObjectLockMode MssqlObjectLockPoint MssqlObjectLockResource MssqlObjectLockWaitEdge
             IndexContention IndexEscalationCounts IndexLockCounts MssqlIndexExt MssqlTableExt
             DefaultGenerator MssqlCatalogObject MssqlCheckConstraint MssqlColumnDefinition MssqlColumnstoreColumn
@@ -539,7 +540,7 @@ def binding_owners():
             GaleraOrigin GaleraReport GroupReplicationOrigin GroupReplicationReport
             MysqlCurrentRequestWorkObservation MysqlCurrentRequestWork
             MysqlStageEvent MysqlStageObservation MysqlStageUnavailable
-            MysqlSessionContext MysqlStatusReading MysqlConnectionRefusalInterval
+            MysqlSessionContext MysqlSettingsFormat MysqlStatusReading MysqlConnectionRefusalInterval
             MysqlDigestReading MysqlChannelFailure MysqlDiagnosticIncident MysqlIncidentFamily MysqlVerdict MysqlOriginalCondition MysqlDigestRegression
             ReplicationMemberCondition ReplicationMemberCounters ReplicationMemberIdentity ReplicationMemberInterval ReplicationMemberReading
             MysqlQuestion MysqlPrerequisite MysqlAnswer MetadataLockContextAnswer MysqlDataset

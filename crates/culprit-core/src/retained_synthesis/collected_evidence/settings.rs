@@ -2,7 +2,7 @@
 use super::{AnalysisOrigin, Result, RetainedAccess, finish_retained_report, invalid, settings_snapshot_in};
 use crate::evidence::NativeProjection;
 use crate::{Report, telemetry::*};
-use culprit_check_kit::Contributions;
+use culprit_check_kit::{Contributions, own_settings::OwnSettings};
 use culprit_evidence::original_projection::coverage::RetainedCoverage;
 use culprit_evidence::original_projection::{analysis::report_limitations, settings::recorded::RecordedSettings};
 use culprit_model::{
@@ -74,7 +74,7 @@ impl<'a> SettingsProjection<'a> {
         if !self.metadata.apply_server_metadata_in(&mut snapshot.server, owner) {
             return Err(locate_error!(invalid()));
         }
-        if let Some(platform) = self.metadata.format.recorded_platform() {
+        if let Some(platform) = self.metadata.format.platform() {
             snapshot.server.set_platform_in(Some(platform), owner)?;
         }
         snapshot.observations.extend(self.native);

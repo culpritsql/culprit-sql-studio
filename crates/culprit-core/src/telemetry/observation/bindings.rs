@@ -4,6 +4,7 @@ use crate::telemetry::{
     ActivityRequestFocus, CurrentRequestWorkProfile, FocusedRequestResult, NativeDataset, NativeSettingsContext,
     SnapshotDataset, StateSnapshotDescription,
 };
+use culprit_check_kit::own_settings::OwnSettings;
 use culprit_model::{EngineId, Result};
 use culprit_protocol::{
     CollectionTarget, NativeReadContext, SourcePartition,
@@ -28,9 +29,7 @@ impl AcquisitionPolicy<NativeSettingsContext> for NativeDataset {
         execution: &'a NativeReadContext,
         settings: &NativeSettingsContext,
     ) -> Option<&'a SourcePartition> {
-        let engine = execution.target.engine();
-        let owner = crate::engines::native_spec_for_id(&engine).settings()?;
-        settings.is_valid_for(engine).then(|| owner.partition(settings.format, execution))?
+        settings.is_valid_for(execution.target.engine()).then(|| settings.format.partition(execution))?
     }
 }
 

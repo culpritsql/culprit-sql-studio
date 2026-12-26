@@ -4,7 +4,10 @@ use culprit_core::telemetry::NativeDataset;
 use culprit_model::Counter;
 use culprit_model::error::{ErrorCode, SourceRefusal};
 use culprit_model::{coverage::SourceState, error_detail::CollectionStop, time::ResetMarker};
-use culprit_mssql::{catalog::settings::bounded_budget as settings_budget, resources::counter_capture::wait_budget};
+use culprit_mssql::{
+    catalog::settings::{MssqlSettingsFormat, bounded_budget as settings_budget},
+    resources::counter_capture::wait_budget,
+};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::settings::SettingNature;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
@@ -269,7 +272,7 @@ async fn boxed_mi_azure_and_profiled_settings_compose_export_and_safety_acquisit
     assert!(description.partition_is_consistent());
     assert_eq!(
         description.observation.snapshot_settings_context(),
-        Some(&NativeSettingsContext { format: NativeSettingsFormat::MssqlSettings, version: "16".into() })
+        Some(&NativeSettingsContext { format: MssqlSettingsFormat::Server.into(), version: "16".into() })
     );
     assert_eq!(description.observation.snapshot_acquisition_context().unwrap().database_writable, Some(true));
     assert!(!drain_stream(profiled.as_mut(), TelemetryStream::SettingObservations).await.is_empty());

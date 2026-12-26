@@ -1,46 +1,16 @@
-//! The formats of its settings, for live scans and retained reads.
+//! The settings of an elastic pool, which come from a source of their own.
 
 use super::Mssql;
 use crate::engines::NativeSettings;
-use crate::telemetry::NativeSettingsFormat;
 use culprit_mssql::resources::pool::settings;
-use culprit_protocol::{NativeReadContext, SourcePartition};
 
 impl NativeSettings for Mssql {
-    fn project(
-        &self,
-        format: NativeSettingsFormat,
-        observation: &culprit_protocol::settings::SettingObservation,
-    ) -> Option<culprit_model::catalog::Setting> {
-        format.mssql_format().and_then(|_| culprit_mssql::catalog::settings::project_observation(observation))
-    }
-
-    fn product_version(&self, format: NativeSettingsFormat, version: &str) -> Option<(&'static str, String)> {
-        Some((culprit_mssql_portable::PRIMARY_PRODUCT.id, format.mssql_format()?.normalize_version(version)?))
-    }
-
-    fn product_label(
-        &self,
-        format: NativeSettingsFormat,
-        product: &culprit_model::products::ProductDescriptor,
-        version: &str,
-    ) -> String {
-        format
-            .mssql_format()
-            .and_then(|local| local.deployment()?.hosted_product())
-            .map_or_else(|| format!("{} {version}", product.label), str::to_owned)
-    }
-
-    fn partition<'a>(&self, format: NativeSettingsFormat, read: &'a NativeReadContext) -> Option<&'a SourcePartition> {
-        format.mssql_format()?.partition_of(read)
-    }
-
     fn claims_source(&self, source: &str) -> bool {
-        source == culprit_mssql::resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE
+        source == settings::MSSQL_POOL_SETTINGS_SOURCE
     }
 
     fn permits_source(&self, source: &str, subject: &culprit_protocol::CollectionSubject) -> bool {
-        culprit_mssql::resources::pool::settings::permits_pool_source(source, subject)
+        settings::permits_pool_source(source, subject)
     }
 
     fn accepts(

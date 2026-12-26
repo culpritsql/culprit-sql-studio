@@ -1820,6 +1820,65 @@ macro_rules! engine_sessions {
     };
 }
 
+/// Declare the closed union of the formats in which the engines save their settings.
+#[macro_export]
+macro_rules! engine_settings {
+    ($(#[$meta:meta])* $vis:vis enum $union:ident) => {
+        $(#[$meta])*
+        $vis enum $union {
+            Mssql($crate::mssql::catalog::settings::MssqlSettingsFormat),
+            Postgres($crate::postgres::settings::cohort::PostgresSettingsFormat),
+            Mysql($crate::mysql::settings::MysqlSettingsFormat),
+        }
+
+        impl $union {
+            $vis fn engine(self) -> ::culprit_model::EngineId {
+                match self { Self::Mssql(_) => $crate::mssql::ID, Self::Postgres(_) => $crate::postgres::ID, Self::Mysql(_) => $crate::mysql::ID, }
+            }
+
+            fn owner(&self) -> Option<::culprit_model::EngineId> {
+                Some(self.engine())
+            }
+        }
+
+        impl ::culprit_check_kit::own_settings::OwnSettings for $union {
+            fn project(self, row: &::culprit_protocol::settings::SettingObservation) -> Option<::culprit_model::catalog::Setting> {
+                match self { Self::Mssql(own) => ::culprit_check_kit::own_settings::OwnSettings::project(own, row), Self::Postgres(own) => ::culprit_check_kit::own_settings::OwnSettings::project(own, row), Self::Mysql(own) => ::culprit_check_kit::own_settings::OwnSettings::project(own, row), }
+            }
+            fn product_version(self, version: &str) -> Option<(&'static str, String)> {
+                match self { Self::Mssql(own) => ::culprit_check_kit::own_settings::OwnSettings::product_version(own, version), Self::Postgres(own) => ::culprit_check_kit::own_settings::OwnSettings::product_version(own, version), Self::Mysql(own) => ::culprit_check_kit::own_settings::OwnSettings::product_version(own, version), }
+            }
+            fn product_label(self, product: &::culprit_model::products::ProductDescriptor, version: &str) -> String {
+                match self { Self::Mssql(own) => ::culprit_check_kit::own_settings::OwnSettings::product_label(own, product, version), Self::Postgres(own) => ::culprit_check_kit::own_settings::OwnSettings::product_label(own, product, version), Self::Mysql(own) => ::culprit_check_kit::own_settings::OwnSettings::product_label(own, product, version), }
+            }
+            fn platform(self) -> Option<::culprit_model::Platform> {
+                match self { Self::Mssql(own) => ::culprit_check_kit::own_settings::OwnSettings::platform(own), Self::Postgres(own) => ::culprit_check_kit::own_settings::OwnSettings::platform(own), Self::Mysql(own) => ::culprit_check_kit::own_settings::OwnSettings::platform(own), }
+            }
+            fn partition(self, read: &::culprit_protocol::NativeReadContext) -> Option<&::culprit_protocol::SourcePartition> {
+                match self { Self::Mssql(own) => ::culprit_check_kit::own_settings::OwnSettings::partition(own, read), Self::Postgres(own) => ::culprit_check_kit::own_settings::OwnSettings::partition(own, read), Self::Mysql(own) => ::culprit_check_kit::own_settings::OwnSettings::partition(own, read), }
+            }
+        }
+
+        impl From<$crate::mssql::catalog::settings::MssqlSettingsFormat> for $union {
+            fn from(own: $crate::mssql::catalog::settings::MssqlSettingsFormat) -> Self {
+                Self::Mssql(own)
+            }
+        }
+
+        impl From<$crate::postgres::settings::cohort::PostgresSettingsFormat> for $union {
+            fn from(own: $crate::postgres::settings::cohort::PostgresSettingsFormat) -> Self {
+                Self::Postgres(own)
+            }
+        }
+
+        impl From<$crate::mysql::settings::MysqlSettingsFormat> for $union {
+            fn from(own: $crate::mysql::settings::MysqlSettingsFormat) -> Self {
+                Self::Mysql(own)
+            }
+        }
+    };
+}
+
 /// Declare the closed union of the numbers with which an engine shows that a replica falls behind.
 #[macro_export]
 macro_rules! engine_gauges {

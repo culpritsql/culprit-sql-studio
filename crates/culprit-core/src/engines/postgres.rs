@@ -39,7 +39,7 @@ impl NativeEngineSpec for Postgres {
     }
 
     fn settings(&self) -> Option<&dyn super::NativeSettings> {
-        Some(self)
+        None
     }
 }
 
@@ -187,7 +187,7 @@ impl super::NativeRetainedSettings for Postgres {
         >,
         database: Option<&culprit_model::DatabaseIdentity>,
     ) -> culprit_model::Result<crate::PreparedSettings> {
-        if metadata.format != crate::telemetry::NativeSettingsFormat::PostgresSettings {
+        if !matches!(metadata.format, crate::telemetry::NativeSettingsFormat::Postgres(_)) {
             return Ok(crate::PreparedSettings::plain(captured));
         }
         let (recorded, read) = culprit_postgres_knowledge::settings::cohort::PostgresSettingsRead::prepare_retained(
@@ -207,7 +207,7 @@ impl super::NativeRetainedSettings for Postgres {
         value: &culprit_protocol::settings::SettingObservation,
         database_writable: Option<bool>,
     ) -> Result<Option<culprit_model::catalog::Setting>, culprit_model::derived_diagnosis::DerivedContextIssue> {
-        if context.format != crate::telemetry::NativeSettingsFormat::PostgresSettings {
+        if !matches!(context.format, crate::telemetry::NativeSettingsFormat::Postgres(_)) {
             return Err(culprit_model::derived_diagnosis::DerivedContextIssue::PartialCatalog);
         }
         culprit_postgres_knowledge::settings::cohort::catalog_advice_setting(value, database_writable)
@@ -224,31 +224,6 @@ impl super::NativeScan for Postgres {
             }
             RequestMemory | SessionMemory | PageWaitTargets | TaskSpace | MemoryFailures | SharedResources => false,
         }
-    }
-}
-
-impl super::NativeSettings for Postgres {
-    fn project(
-        &self,
-        format: crate::telemetry::NativeSettingsFormat,
-        observation: &culprit_protocol::settings::SettingObservation,
-    ) -> Option<culprit_model::catalog::Setting> {
-        (format == crate::telemetry::NativeSettingsFormat::PostgresSettings)
-            .then(|| culprit_postgres_knowledge::settings::cohort::project(observation))
-            .flatten()
-    }
-
-    fn product_version(
-        &self,
-        format: crate::telemetry::NativeSettingsFormat,
-        version: &str,
-    ) -> Option<(&'static str, String)> {
-        (format == crate::telemetry::NativeSettingsFormat::PostgresSettings).then(|| {
-            Some((
-                culprit_postgres_portable::PRIMARY_PRODUCT.id,
-                culprit_postgres_knowledge::settings::normalize_version(version)?,
-            ))
-        })?
     }
 }
 

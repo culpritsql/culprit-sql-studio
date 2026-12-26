@@ -1,7 +1,7 @@
 use super::{
-    CollectionDescription, ExportedRecord, NativeSettingsContext, NativeSettingsFormat, ObjectDefinitionFact,
-    ObjectDefinitionRecord, ResourceMeasurement, RuntimeMeasurement, SnapshotCaptureHeader, SnapshotDataset,
-    SourceObservation, StateSnapshotDescription, TelemetryRecord,
+    CollectionDescription, ExportedRecord, NativeSettingsContext, ObjectDefinitionFact, ObjectDefinitionRecord,
+    ResourceMeasurement, RuntimeMeasurement, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord,
 };
 use crate::telemetry::NativeDataset;
 use culprit_model::{
@@ -22,6 +22,7 @@ use culprit_model::{
 use culprit_mssql::catalog::check_constraints::MssqlCheckConstraint;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_postgres_knowledge::settings::cohort::PostgresSettingsFormat;
 use culprit_protocol::query_definitions::{NativeDefinitionIdentity, PlanDefinition, QueryDefinition};
 use culprit_protocol::{
     CollectionTarget, DeadlockEvent, EventHistoryDescription, NativeReadContext, QueryHistoryDescription,
@@ -727,7 +728,7 @@ fn export_checks_conflicting_observation_carriers_before_admitting_owners() {
                     database_writable: Some(true),
                 }),
                 settings_context: Some(NativeSettingsContext {
-                    format: NativeSettingsFormat::PostgresSettings,
+                    format: PostgresSettingsFormat::PostgresSettings.into(),
                     version: "180006".into(),
                 }),
             }),

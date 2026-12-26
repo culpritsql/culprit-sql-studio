@@ -1,7 +1,7 @@
 //! Controlled original SHOW/global settings facts; canonical readers still supply all original proof.
 use super::{
-    CollectionDescription, NativeSettingsContext, NativeSettingsFormat, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, TelemetryRecord,
+    CollectionDescription, NativeSettingsContext, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    TelemetryRecord,
 };
 use culprit_model::{DatabaseIdentity, MeasurementScope};
 use culprit_model::{
@@ -11,7 +11,10 @@ use culprit_model::{
     time::SourceContinuity,
 };
 use culprit_mysql_knowledge::galera::MARIADB_SERVER_UID_NAMESPACE;
-use culprit_mysql_knowledge::{reads::Flavor, settings::GlobalVariableReading};
+use culprit_mysql_knowledge::{
+    reads::Flavor,
+    settings::{GlobalVariableReading, MysqlSettingsFormat},
+};
 use culprit_protocol::settings::SettingNature;
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,7 +50,6 @@ pub fn global_settings_finding_evidence(
     flavor: Flavor,
     case: GlobalSettingsFindingCase,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let format = NativeSettingsFormat::from(flavor);
     let observed_setting =
         |name, value| GlobalVariableReading::new(flavor, name, value).unwrap().into_observation().unwrap();
     let target: CollectionTarget = DatabaseIdentity::server(
@@ -94,24 +96,20 @@ pub fn global_settings_finding_evidence(
             records.push(TelemetryRecord::Setting(observed_setting(name, Some(value.into()))));
         }
     }
-    let member = match format {
-        NativeSettingsFormat::MysqlGlobalVariables => SharedResourceIdentity {
+    let member = match flavor {
+        Flavor::Mysql => SharedResourceIdentity {
             engine: culprit_portable_roster::engine_ids::MYSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("mysql-server")
                 .qualified("server_uuid", "f54a461c-0001-4000-8000-000000000001"),
             native: NativeIdentity::new("f54a461c-0001-4000-8000-000000000001"),
         },
-        NativeSettingsFormat::MariaDbGlobalVariables => SharedResourceIdentity {
+        Flavor::Mariadb => SharedResourceIdentity {
             engine: culprit_portable_roster::engine_ids::MYSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new(MARIADB_SERVER_UID_NAMESPACE),
             native: NativeIdentity::new("q83hHHfky00d9QAi5bwmy+JVlfE="),
         },
-        NativeSettingsFormat::PostgresSettings
-        | NativeSettingsFormat::MssqlSettings
-        | NativeSettingsFormat::AzureSqlManagedInstanceSettings
-        | NativeSettingsFormat::AzureSqlDatabaseSettings => unreachable!(),
     };
     let source = CollectionDescription {
         target: target.clone(),
@@ -141,9 +139,8 @@ pub fn global_settings_finding_evidence(
                 observed_until: "2020-01-01T12:00:01Z".into(),
             }),
             Some(NativeSettingsContext {
-                format,
-                version: if format == NativeSettingsFormat::MysqlGlobalVariables { "8.4.6" } else { "11.8.9-MariaDB" }
-                    .into(),
+                format: MysqlSettingsFormat::from(flavor).into(),
+                version: if flavor == Flavor::Mysql { "8.4.6" } else { "11.8.9-MariaDB" }.into(),
             }),
         ),
     };

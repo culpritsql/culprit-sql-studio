@@ -31,6 +31,8 @@ use culprit_mssql::{
     resources::instance::INSTANCE_RESOURCES_SOURCE,
 };
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_mysql_knowledge::settings::MysqlSettingsFormat;
+use culprit_postgres_knowledge::settings::cohort::PostgresSettingsFormat;
 use culprit_protocol::EvidenceGap;
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition, TelemetryStream};
 use std::sync::Arc;
@@ -473,8 +475,8 @@ fn catalogs_of_one_address_belong_together_unless_they_name_two_server_processes
     use culprit_portable_roster::engine_ids::{MYSQL, POSTGRES};
     let roster = culprit_portable_roster::builtin_roster();
     for (engine, format, version) in [
-        (POSTGRES, NativeSettingsFormat::PostgresSettings, "180000"),
-        (MYSQL, NativeSettingsFormat::MysqlGlobalVariables, "8.4.6"),
+        (POSTGRES, NativeSettingsFormat::Postgres(PostgresSettingsFormat::PostgresSettings), "180000"),
+        (MYSQL, NativeSettingsFormat::Mysql(MysqlSettingsFormat::MysqlGlobalVariables), "8.4.6"),
     ] {
         let policy = crate::native_spec(roster.require(&engine).unwrap()).retained_catalog().scope();
         let of = |host: &str| -> CollectionTarget {

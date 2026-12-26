@@ -2,7 +2,7 @@
 use super::{Kind, read, read_current};
 use crate::{
     activity::profile::ActivityBinding,
-    catalog::settings::{LocalSettingsFormat, LocalSettingsVersion, SettingRow, SettingsFrame},
+    catalog::settings::{LocalSettingsVersion, MssqlSettingsFormat, SettingRow, SettingsFrame},
     database_identity::GovernanceProjection,
     platform::{ENGINE_EDITION_AZURE_SQL_DATABASE, ENGINE_EDITION_MANAGED_INSTANCE},
     row::invalid_data,
@@ -134,14 +134,14 @@ impl crate::session::FrozenDeclaration for Capture {
         let version = match local {
             Some(local) => self.profile.as_ref().map(|_| LocalSettingsVersion {
                 format: match local.activity.edition {
-                    ENGINE_EDITION_MANAGED_INSTANCE => LocalSettingsFormat::ManagedInstance,
-                    _ => LocalSettingsFormat::Server,
+                    ENGINE_EDITION_MANAGED_INSTANCE => MssqlSettingsFormat::ManagedInstance,
+                    _ => MssqlSettingsFormat::Server,
                 },
                 major: local.activity.major,
             }),
             // `admit_owner` let only Azure SQL Database through here, and that names its own product.
             None => Some(LocalSettingsVersion {
-                format: LocalSettingsFormat::AzureSqlDatabase,
+                format: MssqlSettingsFormat::AzureSqlDatabase,
                 major: AZURE_SQL_DATABASE_MAJOR,
             }),
         };

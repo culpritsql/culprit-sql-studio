@@ -19,9 +19,10 @@ use culprit_model::{
     native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
     time::{SourceContinuity, canonical_time},
 };
+use culprit_mysql_knowledge::settings::MysqlSettingsFormat;
 #[cfg(test)]
 use culprit_portable_roster::engine_ids;
-use culprit_postgres_knowledge::family::catalog::DefinitionIdentity as _;
+use culprit_postgres_knowledge::{family::catalog::DefinitionIdentity as _, settings::cohort::PostgresSettingsFormat};
 use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 #[cfg(feature = "collector")]
 use culprit_protocol::{CollectionStatus, DiagnosticCaptureRef, TelemetryStream};
@@ -1570,7 +1571,7 @@ async fn postgres_setting(
             header: Some(SnapshotCaptureHeader::Acquisition {
                 execution: Box::new(exec),
                 settings_context: Some(NativeSettingsContext {
-                    format: NativeSettingsFormat::PostgresSettings,
+                    format: PostgresSettingsFormat::PostgresSettings.into(),
                     version: "160004".into(),
                 }),
             }),
@@ -1714,7 +1715,7 @@ async fn postgres_and_mysql_settings_history_and_companion_catalogs_project_thro
                 header: Some(SnapshotCaptureHeader::Acquisition {
                     execution: Box::new(exec),
                     settings_context: Some(NativeSettingsContext {
-                        format: NativeSettingsFormat::MysqlGlobalVariables,
+                        format: MysqlSettingsFormat::MysqlGlobalVariables.into(),
                         version: "8.0.36".into(),
                     }),
                 }),

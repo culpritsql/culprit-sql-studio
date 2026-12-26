@@ -4,11 +4,13 @@ use culprit_protocol::settings::{
 };
 use std::collections::BTreeSet;
 
+use culprit_check_kit::own_settings::OwnSettings;
 use culprit_model::{
-    DatabaseIdentity, LocalizedText, MeasurementScope, SharedResourceKind,
+    DatabaseIdentity, LocalizedText, MeasurementScope, Platform, SharedResourceKind,
     catalog::Setting,
     coverage::{SourceOutcome, source_gap},
     message,
+    products::ProductDescriptor,
 };
 use culprit_postgres_portable::ID;
 use culprit_protocol::{NativeReadContext, SourcePartition};
@@ -22,6 +24,29 @@ use super::applies_to_role;
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub enum PostgresSettingsFormat {
     PostgresSettings,
+}
+
+impl OwnSettings for PostgresSettingsFormat {
+    fn project(self, row: &SettingObservation) -> Option<Setting> {
+        project(row)
+    }
+
+    fn product_version(self, version: &str) -> Option<(&'static str, String)> {
+        Some((culprit_postgres_portable::PRIMARY_PRODUCT.id, super::normalize_version(version)?))
+    }
+
+    fn product_label(self, product: &ProductDescriptor, version: &str) -> String {
+        format!("{} {version}", product.label)
+    }
+
+    /// The settings are saved in this format on every service.
+    fn platform(self) -> Option<Platform> {
+        None
+    }
+
+    fn partition(self, read: &NativeReadContext) -> Option<&SourcePartition> {
+        read.names_its_instance().then_some(&SourcePartition::Target)
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]

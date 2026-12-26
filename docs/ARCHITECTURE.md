@@ -75,9 +75,10 @@ data arguments on selectors and dependencies on the entire registration in featu
 An engine lists its own implementations in `provide_policies!`. Use an explicit method for a
 shared policy or for state constructed per request. A portable-only engine keeps the defaults.
 
-Owners implement [NativeSettings](../crates/culprit-core/src/engines/native/settings.rs) for typed
-settings. What only one engine records about a session is a type of its Knowledge, which `session` in
-`engines.toml` names. That type answers [OwnSession](../crates/culprit-check-kit/src/own_session.rs) for
+An engine that saves its settings names the type of their formats with `settings` in `engines.toml`. That type answers
+[OwnSettings](../crates/culprit-check-kit/src/own_settings.rs): how a saved row is read, which product and
+version the server is, and whose settings they are. What only one engine records about a session is a type
+of its Knowledge, which `session` in `engines.toml` names. That type answers [OwnSession](../crates/culprit-check-kit/src/own_session.rs) for
 the census: the databases, the fields of its own and the client that a session belongs to. PostgreSQL and
 YugabyteDB record the same, so their family answers once. The census of an engine without such a type
 still counts its sessions.

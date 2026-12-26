@@ -41,7 +41,7 @@ impl PageBinding<BuiltinCaptureFiles, PageHeader, PageRow> for PostgresPageBindi
 
 impl SettingsBinding<PostgresSettingsContext, NativeSettingsContext> for PostgresPageBinding {
     fn settings(&self, context: PostgresSettingsContext) -> NativeSettingsContext {
-        NativeSettingsContext { format: NativeSettingsFormat::PostgresSettings, version: context.version }
+        NativeSettingsContext { format: context.format.into(), version: context.version }
     }
 }
 
