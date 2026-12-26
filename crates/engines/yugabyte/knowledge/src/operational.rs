@@ -40,7 +40,7 @@ pub enum OperationalRead {
 }
 impl OperationalRead {
     pub const ALL: &[Self] = &[Self::Database, Self::Resources, Self::Activity, Self::Terminations];
-    pub fn source(self) -> &'static str {
+    pub const fn source(self) -> &'static str {
         match self {
             Self::Database => "pg_stat_database",
             Self::Resources => "yb_servers_metrics",

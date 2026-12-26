@@ -50,13 +50,15 @@ use culprit_protocol::{
     captured_snapshot::{OperationalSource, history::HistorySource},
     query_definitions::{DefinitionSource, QueryDefinition},
     saved_scan::{
-        CopyFact, DatabaseWaits, OwnParts, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanParts,
-        ScanRead, ScanSources, ScanUse,
+        CaptureSubject, CopyFact, DatabaseWaits, OwnParts, RowsBySource, SavedCapture, SavedRow, SavedScans,
+        SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse,
     },
     source_observation::CollectionSource,
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
 };
 use std::{collections::BTreeMap, marker::PhantomData};
+
+mod rows;
 
 /// A live scan reads the advice beside the history that it comes from, and needs the history for it. The saved advice
 /// stands on its own.
@@ -185,6 +187,10 @@ where
             ScanUse::Read(DatabaseAnalysis::Tuning) => &[SAVED_TUNING],
             _ => &[],
         }
+    }
+
+    fn rows(source: SavedSource<MssqlDataset>, subject: CaptureSubject) -> RowsBySource {
+        rows::of(source, subject)
     }
 }
 

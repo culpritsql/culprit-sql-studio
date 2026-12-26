@@ -52,6 +52,11 @@ impl MysqlSnapshotKind {
             Self::Operational => native::operational::ALL.iter().copied().map(Recipe::Operational).collect(),
         }
     }
+
+    /// Every source that the read asks, whether or not a server has it.
+    pub(crate) fn sources(self) -> Vec<&'static str> {
+        self.recipes().iter().map(|recipe| recipe.source()).collect()
+    }
 }
 
 impl MysqlPagedHeader {

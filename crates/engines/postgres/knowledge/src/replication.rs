@@ -14,9 +14,13 @@ pub fn slot_source() -> &'static str {
     crate::retention::read::Kind::Slot.source()
 }
 
+/// Every source of the read, on a primary or a standby.
+pub(crate) const DECLARED: [&str; 3] = [PRIMARY, STANDBY, SLOT];
+const SLOT: &str = crate::retention::read::Kind::Slot.source();
+
 pub fn sources(standby: bool) -> Vec<String> {
-    let source = if standby { STANDBY } else { PRIMARY };
-    vec![source.into(), slot_source().into()]
+    let elsewhere = if standby { PRIMARY } else { STANDBY };
+    DECLARED.into_iter().filter(|source| *source != elsewhere).map(str::to_owned).collect()
 }
 
 /// Coverage names the measured native view, independently of the capture route.

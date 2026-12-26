@@ -66,27 +66,35 @@ pub fn decode_session_outcomes(row: &impl NativeRow, database: &str) -> Result<C
     Ok(ConnectionOutcomeObservation { source: SESSIONS_SOURCE.into(), counters })
 }
 
+/// The view comes with an extension, which can be missing on any version.
+pub(crate) const STATEMENTS_INFO_SOURCE: &str = "pg_stat_statements_info";
+
+/// Every source of the two operational reads, in the order of the query, with the first version that has it.
+const SOURCES: &[(&str, u32)] = &[
+    (SESSIONS_SOURCE, 0),
+    (ARCHIVER_SOURCE, 0),
+    ("pg_stat_bgwriter", 0),
+    ("pg_database", 0),
+    (CONFLICTS_SOURCE, 0),
+    (STATEMENTS_INFO_SOURCE, 0),
+    ("pg_stat_wal", 140_000),
+    (memory::SOURCE_NAME, memory::MIN_VERSION),
+    (SUBSCRIPTIONS_SOURCE, 150_000),
+    ("pg_stat_io", 160_000),
+    ("pg_stat_checkpointer", 170_000),
+];
+
 pub fn sources(meta: &Metadata) -> Vec<&'static str> {
-    let mut sources = vec![SESSIONS_SOURCE, ARCHIVER_SOURCE, "pg_stat_bgwriter", "pg_database", CONFLICTS_SOURCE];
-    if meta.statements.as_ref().is_some_and(|catalog| catalog.info) {
-        sources.push("pg_stat_statements_info");
-    }
-    if meta.version >= 140_000 {
-        sources.push("pg_stat_wal");
-    }
-    if memory::supported(meta.version) {
-        sources.push(memory::SOURCE_NAME);
-    }
-    if meta.version >= 150_000 {
-        sources.push(SUBSCRIPTIONS_SOURCE);
-    }
-    if meta.version >= 160_000 {
-        sources.push("pg_stat_io");
-    }
-    if meta.version >= 170_000 {
-        sources.push("pg_stat_checkpointer");
-    }
-    sources
+    let has_info = meta.statements.as_ref().is_some_and(|catalog| catalog.info);
+    let here = SOURCES
+        .iter()
+        .filter(|(source, since)| meta.version >= *since && (*source != STATEMENTS_INFO_SOURCE || has_info));
+    here.map(|(source, _)| *source).collect()
+}
+
+/// What this read brings from some version of PostgreSQL.
+pub fn sources_of_any_version(selection: Selection) -> impl Iterator<Item = &'static str> {
+    SOURCES.iter().map(|(source, _)| *source).filter(move |source| selection.includes(source))
 }
 
 #[derive(Clone, Copy)]

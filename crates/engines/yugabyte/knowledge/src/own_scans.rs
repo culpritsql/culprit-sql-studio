@@ -1,15 +1,17 @@
 //! What the checks do with each saved capture of YugabyteDB, for a scan that runs without a server.
 
 use crate::{
+    YugabyteCheck,
     evidence::{
         TerminationSample, YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE, YugabyteFact, ysql_operational_node,
     },
-    operational::{Unsampled, active_samples, saved_node},
+    operational::{OperationalRead, Unsampled, active_samples, saved_node},
     reads::terminations,
     scan_sources::{ACTIVITY_HISTORY, NODE_RESOURCES, TERMINATIONS},
     storage_wait::YSQL_ASH_SOURCE,
     terminated_queries::subject_key,
 };
+use culprit_check_kit::SharedCheck;
 use culprit_model::{
     Error, ErrorCode, LocalizedText, Result, Source as DeclaredSource, SourceOutcome, SourceState, StateSourceCoverage,
     coverage::read_outcome, derived_diagnosis::EvidenceUse, error_detail::DeliveryProblem, locate_error, message,
@@ -18,7 +20,8 @@ use culprit_protocol::{
     DatasetFields::*,
     own_rows::RowSource,
     saved_scan::{
-        SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse,
+        CaptureSubject, RowUse, RowsBySource, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanParts,
+        ScanRead, ScanSources, ScanUse, rows_by_source,
     },
 };
 use culprit_yugabyte_portable::reports::{NodeResources, TerminationReason};
@@ -63,7 +66,24 @@ where
     fn supplies(_: SavedSource<Infallible>) -> &'static [DeclaredSource] {
         &[]
     }
+
+    fn rows(source: SavedSource<Infallible>, _: CaptureSubject) -> RowsBySource {
+        match source {
+            SavedSource::Snapshot(Operational) => {
+                rows_by_source(OperationalRead::ALL.iter().map(|read| read.source()), DECIDED)
+            }
+            _ => RowsBySource::new(),
+        }
+    }
 }
+
+const DECIDED: &[(&str, RowUse)] = &[
+    // The counters of one node. Its count of deadlocks is no proof that there was one.
+    (OperationalRead::Database.source(), RowUse::AwaitsCheck(&[])),
+    (YB_SERVERS_METRICS_SOURCE, RowUse::Judged(&[YugabyteCheck::TerminatedQueries.name()])),
+    (YB_TERMINATED_QUERIES_SOURCE, RowUse::Judged(&[YugabyteCheck::TerminatedQueries.name()])),
+    (YSQL_ASH_SOURCE, RowUse::Judged(&[SharedCheck::SampledShare.name()])),
+];
 
 /// What this node saw in the minutes before the capture.
 fn operational<Read, Source: RowSource<Row>, Row: TerminationSample + SavedRow>(

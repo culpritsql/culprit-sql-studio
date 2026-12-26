@@ -7,6 +7,7 @@ use crate::{
     CollectionTarget, DatasetFields, ObservedSample, TelemetryCollection,
     captured_snapshot::history::definitions::QueryDefinitionEvidence,
     own_rows::FactOwner,
+    recipes::RecipeSubject,
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
 };
 use culprit_model::{
@@ -79,6 +80,14 @@ impl CaptureSubject {
             CollectionTarget::ConfiguredConnection(_) => None,
         }
     }
+
+    /// What a recipe for this subject captures.
+    pub fn of_recipe(subject: &RecipeSubject) -> Self {
+        match subject {
+            RecipeSubject::Database => Self::OneDatabase,
+            RecipeSubject::Shared(_) => Self::WholeServer,
+        }
+    }
 }
 
 /// How the checks use one kind of capture. Every engine answers for every kind.
@@ -113,6 +122,30 @@ impl<Read> ScanUse<Read> {
             Self::NotCollected => ScanUse::NotCollected,
         }
     }
+}
+
+/// What the checks do with the rows of one source, in a capture that a scan reads. A capture can have many sources, and
+/// a check that reads one of them says nothing about the others.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowUse {
+    /// These checks look at the rows, for a finding or beside one.
+    Judged(&'static [&'static str]),
+    /// No check looks for findings in them, and none has to.
+    EvidenceOnly(EvidenceUse),
+    /// They could give findings, but these checks don't read them yet. Empty until a check is chosen.
+    AwaitsCheck(&'static [&'static str]),
+}
+
+/// The sources of one capture. `None` for one that nobody decided about.
+pub type RowsBySource = Vec<(&'static str, Option<RowUse>)>;
+
+/// Look up what an engine decided about each source that its read declares.
+pub fn rows_by_source(
+    declared: impl IntoIterator<Item = &'static str>,
+    decided: &[(&'static str, RowUse)],
+) -> RowsBySource {
+    let of = |source| decided.iter().find(|(name, _)| *name == source).map(|(_, used)| *used);
+    declared.into_iter().map(|source| (source, of(source))).collect()
 }
 
 /// A host's row, as an engine reads what every engine's rows can hold.
@@ -341,6 +374,9 @@ pub trait SavedScans<Source, Row>: FactOwner + 'static {
     /// it by. A check that needs another capability is locked for it. The host knows what the captures supply that it
     /// reads the same way for every engine.
     fn supplies(source: SavedSource<Self::Dataset>) -> &'static [DeclaredSource];
+    /// Each source that this capture reads, by the declaration of the read itself, and what the checks do with its rows.
+    /// Asked only for a capture that the engine reads for a scan. The others have one answer for all of their rows.
+    fn rows(source: SavedSource<Self::Dataset>, subject: CaptureSubject) -> RowsBySource;
 }
 
 #[cfg(test)]

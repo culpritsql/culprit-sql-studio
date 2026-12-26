@@ -4,7 +4,7 @@ use crate::facts::SeventhFact;
 use culprit_model::Source as DeclaredSource;
 use culprit_protocol::{
     DatasetFields,
-    saved_scan::{SavedScans, SavedSource, ScanAnswer, ScanUse},
+    saved_scan::{CaptureSubject, RowsBySource, SavedScans, SavedSource, ScanAnswer, ScanUse},
 };
 use std::convert::Infallible;
 
@@ -24,5 +24,9 @@ impl<Source: 'static, Row: 'static> SavedScans<Source, Row> for SeventhFact {
 
     fn supplies(_: SavedSource<Infallible>) -> &'static [DeclaredSource] {
         &[]
+    }
+
+    fn rows(_: SavedSource<Infallible>, _: CaptureSubject) -> RowsBySource {
+        RowsBySource::new()
     }
 }

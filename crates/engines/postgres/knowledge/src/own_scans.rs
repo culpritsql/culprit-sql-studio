@@ -1,16 +1,22 @@
 //! What a saved capture of PostgreSQL says about a database, for a scan that runs without a server.
 
 use crate::{
+    PostgresCheck,
     facts::PostgresFact,
     lock_capture::saved_deadlocks,
     maintenance::{Checkpoints, FreezeAge},
-    operational::SESSIONS_SOURCE,
+    memory,
+    operational::{
+        ARCHIVER_SOURCE, CONFLICTS_SOURCE, SESSIONS_SOURCE, STATEMENTS_INFO_SOURCE, SUBSCRIPTIONS_SOURCE, Selection,
+        sources_of_any_version,
+    },
     reads::native::replication::project,
-    replication::concerns_database,
-    retention::{RetentionSnapshot, cleanup::RetentionRow},
+    replication::{self, concerns_database},
+    retention::{self, RetentionCoverage, RetentionSnapshot, cleanup::RetentionRow},
     scan::pressure::{ScanPressure, project_cleanup, push_checkpoint_signals},
     scan_sources::{CHECKPOINTS, MULTIXACTS},
 };
+use culprit_check_kit::SharedCheck;
 use culprit_model::{
     Error, Result, Source as DeclaredSource, SourceOutcome, StateSourceCoverage,
     catalog::Setting,
@@ -26,8 +32,8 @@ use culprit_protocol::{
     DatasetFields::*,
     captured_snapshot::OperationalSource,
     saved_scan::{
-        CopyFact, CountedDeadlocks, OwnParts, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanParts,
-        ScanRead, ScanSources, ScanUse,
+        CaptureSubject, CopyFact, CountedDeadlocks, OwnParts, RowUse, RowsBySource, SavedCapture, SavedRow, SavedScans,
+        SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse, rows_by_source,
     },
 };
 use std::convert::Infallible;
@@ -36,6 +42,37 @@ const DATABASE_AGE: &str = "pg_database";
 const LOG_LOCK_WAITS: &str = "log_lock_waits";
 const MULTIXACT_AGE: &str = "mxid_age";
 const MULTIXACT_FREEZE_MAX_AGE: &str = "autovacuum_multixact_freeze_max_age";
+
+const CLEANUP: RowUse = RowUse::Judged(&[SharedCheck::HeldCleanup.name()]);
+const COPIES: RowUse = RowUse::Judged(&[SharedCheck::ReplicaLag.name()]);
+const CHECKPOINT: RowUse = RowUse::Judged(&[PostgresCheck::CheckpointPressure.name()]);
+const ERRORS: RowUse = RowUse::AwaitsCheck(&[SharedCheck::OperationalErrors.name()]);
+
+/// Only the captures with more than one source are here. One source has the answer of its dataset.
+const DECIDED: &[(&str, RowUse)] = &[
+    (SESSIONS_SOURCE, RowUse::Judged(&[SharedCheck::ConnectionChurn.name(), SharedCheck::Deadlocks.name()])),
+    (DATABASE_AGE, RowUse::Judged(&[PostgresCheck::MultixactAge.name()])),
+    (CONFLICTS_SOURCE, ERRORS),
+    (SUBSCRIPTIONS_SOURCE, ERRORS),
+    (ARCHIVER_SOURCE, ERRORS),
+    (CHECKPOINT_COUNTS[0].source, CHECKPOINT),
+    (CHECKPOINT_COUNTS[1].source, CHECKPOINT),
+    ("pg_stat_io", RowUse::AwaitsCheck(&[SharedCheck::SlowStorage.name()])),
+    // The report about commits shows it.
+    ("pg_stat_wal", RowUse::EvidenceOnly(EvidenceUse::Report)),
+    (STATEMENTS_INFO_SOURCE, RowUse::AwaitsCheck(&[])),
+    (memory::SOURCE_NAME, RowUse::AwaitsCheck(&[])),
+    (retention::read::Kind::Session.source(), CLEANUP),
+    (retention::read::Kind::Prepared.source(), CLEANUP),
+    (RetentionCoverage::SOURCE, CLEANUP),
+    // A slot holds back the cleanup, and it is a copy that can be late.
+    (
+        retention::read::Kind::Slot.source(),
+        RowUse::Judged(&[SharedCheck::HeldCleanup.name(), SharedCheck::ReplicaLag.name()]),
+    ),
+    (replication::PRIMARY, COPIES),
+    (replication::STANDBY, COPIES),
+];
 
 /// Where a version counts its checkpoints. PostgreSQL 17 moved the counts out of the background writer's view, so the
 /// newer view comes first.
@@ -99,6 +136,21 @@ where
 
     fn supplies(_: SavedSource<PostgresDataset>) -> &'static [DeclaredSource] {
         &[]
+    }
+
+    fn rows(source: SavedSource<PostgresDataset>, subject: CaptureSubject) -> RowsBySource {
+        let SavedSource::Snapshot(dataset) = source else { return RowsBySource::new() };
+        match (dataset, subject) {
+            (Operational, CaptureSubject::OneDatabase) => {
+                rows_by_source(sources_of_any_version(Selection::Database), DECIDED)
+            }
+            (Operational, CaptureSubject::WholeServer) => {
+                rows_by_source(sources_of_any_version(Selection::Instance), DECIDED)
+            }
+            (Cleanup, _) => rows_by_source(retention::read::declared(), DECIDED),
+            (Replication, _) => rows_by_source(replication::DECLARED, DECIDED),
+            _ => RowsBySource::new(),
+        }
     }
 }
 

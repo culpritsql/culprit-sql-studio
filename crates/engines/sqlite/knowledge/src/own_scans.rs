@@ -3,11 +3,11 @@
 use culprit_model::{Source as DeclaredSource, derived_diagnosis::EvidenceUse};
 use culprit_protocol::{
     DatasetFields::*,
-    saved_scan::{SavedScans, SavedSource, ScanAnswer, ScanUse},
+    saved_scan::{CaptureSubject, RowsBySource, SavedScans, SavedSource, ScanAnswer, ScanUse, rows_by_source},
 };
 use std::convert::Infallible;
 
-use crate::evidence::SqliteFact;
+use crate::{evidence::SqliteFact, reads::FileDataset};
 
 impl<Source: 'static, Row: 'static> SavedScans<Source, Row> for SqliteFact {
     type Recorded = Infallible;
@@ -47,5 +47,12 @@ impl<Source: 'static, Row: 'static> SavedScans<Source, Row> for SqliteFact {
 
     fn supplies(_: SavedSource<Infallible>) -> &'static [DeclaredSource] {
         &[]
+    }
+
+    fn rows(source: SavedSource<Infallible>, _: CaptureSubject) -> RowsBySource {
+        match source {
+            SavedSource::Snapshot(Operational) => rows_by_source([FileDataset::Operational.read().source], &[]),
+            _ => RowsBySource::new(),
+        }
     }
 }

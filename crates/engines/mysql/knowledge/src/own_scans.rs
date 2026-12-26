@@ -1,12 +1,16 @@
 //! What a saved capture of MySQL or MariaDB says about a database, for a scan that runs without a server.
 
 use crate::{
+    MysqlCheck,
     capture_dataset::MysqlCaptureDataset,
     facts::MysqlFact,
     galera::{ClusterHealth, MARIADB_GALERA_SOURCE, MariadbGaleraPoint},
-    group_replication::{MYSQL_GROUP_MEMBERS_SOURCE, MysqlGroupMember, MysqlGroupReplicationPoint},
+    group_replication::{
+        MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE, MysqlGroupMember, MysqlGroupReplicationPoint,
+    },
     incidents::group_recovered,
-    operations::{GLOBAL_STATUS, INNODB_METRICS, TRANSACTIONS},
+    operations::{FILES, GLOBAL_STATUS, INNODB_METRICS, TABLE_IO, TRANSACTIONS, WAITS},
+    paged_capture::MysqlSnapshotKind,
     reads::sources::CLUSTER_HEALTH,
     saved_cluster::{self, Lasting},
     scan::{
@@ -14,6 +18,7 @@ use crate::{
         project_channel,
     },
 };
+use culprit_check_kit::SharedCheck;
 use culprit_model::{
     Result, Source as DeclaredSource, SourceState, StateSourceCoverage,
     coverage::read_outcome,
@@ -26,8 +31,8 @@ use culprit_protocol::{
     DatasetFields::*,
     captured_snapshot::OperationalSource,
     saved_scan::{
-        CopyFact, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources,
-        ScanUse,
+        CaptureSubject, CopyFact, RowUse, RowsBySource, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer,
+        ScanParts, ScanRead, ScanSources, ScanUse, rows_by_source,
     },
 };
 use std::convert::Infallible;
@@ -81,7 +86,40 @@ where
     fn supplies(_: SavedSource<MysqlCaptureDataset>) -> &'static [DeclaredSource] {
         &[]
     }
+
+    fn rows(source: SavedSource<MysqlCaptureDataset>, _: CaptureSubject) -> RowsBySource {
+        let SavedSource::Snapshot(dataset) = source else { return RowsBySource::new() };
+        let declared = match dataset {
+            Operational => MysqlSnapshotKind::Operational.sources(),
+            Cleanup => MysqlSnapshotKind::Cleanup.sources(),
+            Replication => MysqlSnapshotKind::Replication.sources(),
+            Native(MysqlCaptureDataset::Galera) => vec![MARIADB_GALERA_SOURCE],
+            Native(MysqlCaptureDataset::GroupReplication) => {
+                vec![MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE]
+            }
+            _ => Vec::new(),
+        };
+        rows_by_source(declared, DECIDED)
+    }
 }
+
+/// Only the captures with more than one source are here. One source has the answer of its dataset.
+const DECIDED: &[(&str, RowUse)] = &[
+    (
+        GLOBAL_STATUS,
+        RowUse::Judged(&[
+            SharedCheck::Config.name(),
+            SharedCheck::WorkerPressure.name(),
+            MysqlCheck::RowLockWaits.name(),
+        ]),
+    ),
+    (INNODB_METRICS, RowUse::Judged(&[SharedCheck::HeldCleanup.name()])),
+    (FILES, RowUse::AwaitsCheck(&[SharedCheck::SlowStorage.name()])),
+    (WAITS, RowUse::AwaitsCheck(&[])),
+    (TABLE_IO, RowUse::AwaitsCheck(&[])),
+    (MYSQL_GROUP_MEMBERS_SOURCE, RowUse::Judged(&[MysqlCheck::ClusterHealth.name()])),
+    (MYSQL_GROUP_STATISTICS_SOURCE, RowUse::Judged(&[MysqlCheck::ClusterHealth.name()])),
+];
 
 type Fact<Observed, Read, Focus> = MysqlFact<Observed, Read, Focus>;
 type OwnRows<'a, Observed, Read, Focus, Source> =

@@ -41,8 +41,8 @@ use culprit_protocol::{
     CollectionTarget, IntervalRecording, ObservedSample, ProjectedFindings, QueryIdGeneration, SourcePartition,
     saved_scan::{
         ActiveSamples, CaptureSubject, CopyFact, DatabaseWaits, EarlierCapture, MeasuredRow, NameShared, OwnParts,
-        ReadLimits, SampledUse, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanCatalog, ScanParts,
-        ScanRead, ScanSources, ScanUse,
+        ReadLimits, RowsBySource, SampledUse, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanCatalog,
+        ScanParts, ScanRead, ScanSources, ScanUse,
     },
     synthesis_catalog::coverage::{canonical_sources, delivers as catalog_delivers},
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
@@ -136,6 +136,8 @@ pub trait SavedCaptures: RowRules {
     fn needs_statements(&self, source: SavedSource<NativeDataset>, subject: CaptureSubject) -> bool;
     /// What only this engine can read out of such a capture, if a check needs it as a capability.
     fn supplies(&self, source: SavedSource<NativeDataset>) -> &'static [Source];
+    /// Each source of a capture that the engine reads for a scan, and what the checks do with its rows.
+    fn rows(&self, source: SavedSource<NativeDataset>, subject: CaptureSubject) -> RowsBySource;
     /// How a resource history is read. `None` if no check judges this one.
     fn limits(&self, subject: CaptureSubject) -> Option<ReadLimits>;
     /// How a poll names what several sessions can wait for. `None` if no check judges this one.
@@ -214,6 +216,10 @@ impl SavedCaptures for SharedCaptures {
 
     fn supplies(&self, _: SavedSource<NativeDataset>) -> &'static [Source] {
         &[]
+    }
+
+    fn rows(&self, _: SavedSource<NativeDataset>, _: CaptureSubject) -> RowsBySource {
+        RowsBySource::new()
     }
 
     fn limits(&self, _: CaptureSubject) -> Option<ReadLimits> {
@@ -317,6 +323,10 @@ where
 
     fn supplies(&self, source: SavedSource<NativeDataset>) -> &'static [Source] {
         source.try_map_native(self.dataset).map_or(&[], Own::supplies)
+    }
+
+    fn rows(&self, source: SavedSource<NativeDataset>, subject: CaptureSubject) -> RowsBySource {
+        source.try_map_native(self.dataset).map_or_else(RowsBySource::new, |source| Own::rows(source, subject))
     }
 
     fn limits(&self, subject: CaptureSubject) -> Option<ReadLimits> {

@@ -23,8 +23,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
     AnalyzedHour, CollectionTarget, SampleHistoryDescription, SourcePartition,
-    recipes::RecipeSubject,
-    saved_scan::{CaptureSubject, SavedSource, ScanUse},
+    saved_scan::{CaptureSubject, RowUse, RowsBySource, SavedSource, ScanUse},
 };
 use culprit_yugabyte_knowledge::evidence::{
     YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE, YsqlTerminationObservation, YugabyteFact,
@@ -72,6 +71,7 @@ struct Answer {
     source: SavedSource<NativeDataset>,
     subject: CaptureSubject,
     of_the_engine: ScanUse<()>,
+    rows: RowsBySource,
 }
 
 fn answers(engine: Engine) -> Vec<Answer> {
@@ -81,13 +81,11 @@ fn answers(engine: Engine) -> Vec<Answer> {
     let mut answers = Vec::new();
     for recipe in recipes {
         let Some(source) = SavedSource::of(collection(&recipe.selector)) else { continue };
-        for (subject, takes) in [
-            (CaptureSubject::OneDatabase, recipe.subjects.contains(&RecipeSubject::Database)),
-            (CaptureSubject::WholeServer, recipe.subjects.iter().any(|kind| matches!(kind, RecipeSubject::Shared(_)))),
-        ] {
-            if takes {
+        for subject in [CaptureSubject::OneDatabase, CaptureSubject::WholeServer] {
+            if recipe.subjects.iter().any(|taken| CaptureSubject::of_recipe(taken) == subject) {
                 let of_the_engine = captures.use_in_scan(source, subject);
-                answers.push(Answer { recipe: recipe.id.to_string(), source, subject, of_the_engine });
+                let rows = captures.rows(source, subject);
+                answers.push(Answer { recipe: recipe.id.to_string(), source, subject, of_the_engine, rows });
             }
         }
     }
@@ -123,7 +121,7 @@ fn every_recipe_of_every_engine_reaches_a_check_or_says_why_not() {
     let (mut wrong, mut awaits, mut registered) = (Vec::new(), Vec::new(), Vec::new());
     let (mut no_check_of_a_server, mut read_of_a_server) = (Vec::new(), Vec::new());
     for engine in roster.engines() {
-        for Answer { recipe, source, subject, of_the_engine } in answers(engine) {
+        for Answer { recipe, source, subject, of_the_engine, .. } in answers(engine) {
             let whole_server = subject == CaptureSubject::WholeServer;
             match of_the_engine {
                 ScanUse::NotCollected => wrong.push(format!("{recipe} is collected, but its engine says it never is")),
@@ -158,6 +156,77 @@ fn every_recipe_of_every_engine_reaches_a_check_or_says_why_not() {
         awaits.iter().map(|(recipe, checks)| (&**recipe, checks.iter().map(|check| &**check).collect())).collect();
     let expected: Vec<_> = AWAITS_CHECK.iter().map(|(recipe, checks)| (*recipe, checks.to_vec())).collect();
     assert_eq!(awaits, expected);
+}
+
+/// A capture can have many sources, and a check that reads one of them says nothing about the others. So each source of
+/// a capture that a check reads has an answer of its own, by the declaration of the read.
+#[test]
+fn every_source_of_a_capture_that_the_checks_read_reaches_one_or_says_why_not() {
+    // Rows that are saved and that could give findings. No name can be added: a new source comes with its check, or with
+    // the reason why it needs none. A line without a check is a source that no check exists for.
+    const AWAITS_CHECK: &[(&str, &str, &[&str])] = &[
+        ("clickhouse", "system.disks", &["clickhouse-health"]),
+        ("mssql", "azure-local-database-replica-state", &["replica-lag"]),
+        ("mssql", "compilation queue", &["compile-queue"]),
+        ("mssql", "file latency", &["slow-storage"]),
+        ("mssql", "hyperscale-replica-topology", &["replica-lag"]),
+        ("mssql", "memory grants", &["memory-queue"]),
+        ("mssql", "suspect_pages", &["operational-errors"]),
+        ("mssql", "worker queue", &["worker-pressure"]),
+        ("mysql", "performance_schema.events_waits_summary_global_by_event_name", &[]),
+        ("mysql", "performance_schema.file_summary_by_instance", &["slow-storage"]),
+        ("mysql", "performance_schema.table_io_waits_summary_by_table", &[]),
+        ("postgres", "pg_stat_archiver", &["operational-errors"]),
+        ("postgres", "pg_stat_database_conflicts", &["operational-errors"]),
+        ("postgres", "pg_stat_io", &["slow-storage"]),
+        ("postgres", "pg_stat_statements_info", &[]),
+        ("postgres", "pg_stat_subscription_stats", &["operational-errors"]),
+        ("postgres", "shared memory allocations", &[]),
+        ("yugabyte", "pg_stat_database", &[]),
+    ];
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let pipeline = Pipeline::builtin();
+    let (mut wrong, mut awaits) = (Vec::new(), BTreeMap::new());
+    for engine in roster.engines() {
+        let id = engine.id();
+        let read = answers(engine)
+            .into_iter()
+            .filter(|one| matches!(one.of_the_engine, ScanUse::Read(()) | ScanUse::Registered));
+        for Answer { recipe, source, rows, .. } in read {
+            if rows.is_empty() {
+                wrong.push(format!("{recipe} is read, and its engine names no source of it"));
+            }
+            // One source has the answer of its capture.
+            if rows.len() < 2 {
+                continue;
+            }
+            let (brings, _) = supplied(engine, source);
+            let reads = |name: &str| {
+                pipeline.checks().iter().any(|check| {
+                    let info = check.info_in(CheckEngines::Admitted(&roster));
+                    *info.id == *name && info.engines.contains(&id) && check.reads(&brings)
+                })
+            };
+            for (name, used) in rows {
+                match used {
+                    None => wrong.push(format!("nobody decided about {name} in {recipe}")),
+                    Some(RowUse::Judged([])) => wrong.push(format!("no check is named for {name} in {recipe}")),
+                    Some(RowUse::Judged(checks)) => {
+                        let never = checks.iter().filter(|check| !reads(check));
+                        wrong.extend(never.map(|check| format!("{check} doesn't read {recipe}, which has {name}")));
+                    }
+                    Some(RowUse::EvidenceOnly(_)) => {}
+                    Some(RowUse::AwaitsCheck(checks)) => {
+                        awaits.insert((id.to_string(), name), checks.to_vec());
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    let awaits: Vec<_> = awaits.iter().map(|((engine, name), checks)| (&**engine, *name, checks.as_slice())).collect();
+    assert_eq!(awaits, AWAITS_CHECK);
 }
 
 /// A check runs only where the capture with its evidence also supplies what it needs. Otherwise each capture says that

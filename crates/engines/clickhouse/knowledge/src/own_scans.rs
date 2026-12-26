@@ -3,14 +3,39 @@
 use culprit_model::{Source as DeclaredSource, derived_diagnosis::EvidenceUse};
 use culprit_protocol::{
     DatasetFields::*,
-    saved_scan::{SavedScans, SavedSource, ScanAnswer, ScanUse},
+    saved_scan::{CaptureSubject, RowUse, RowsBySource, SavedScans, SavedSource, ScanAnswer, ScanUse, rows_by_source},
 };
 use std::convert::Infallible;
 
 use crate::{
+    ClickhouseCheck,
     evidence::ClickhouseFact,
-    reads::{DeclaredRead, WorkloadLog},
+    reads::{DeclaredRead, RecipeKind, WorkloadLog, recipes, source_id::*},
 };
+
+/// A condition starts from these rows, or they stand beside one.
+const HEALTH: RowUse = RowUse::Judged(&[ClickhouseCheck::ClickhouseHealth.name()]);
+
+const DECIDED: &[(&str, RowUse)] = &[
+    (CLICKHOUSE_ACTIVITY_MINUTES, HEALTH),
+    (CLICKHOUSE_ASYNC_INSERTS, HEALTH),
+    (CLICKHOUSE_DISK_SPACE, RowUse::AwaitsCheck(&[ClickhouseCheck::ClickhouseHealth.name()])),
+    (CLICKHOUSE_DISTRIBUTED_REGRESSIONS, HEALTH),
+    (CLICKHOUSE_DISTRIBUTION_QUEUE, HEALTH),
+    (CLICKHOUSE_EXECUTION_PRESSURE, HEALTH),
+    (CLICKHOUSE_FAILURES, HEALTH),
+    (CLICKHOUSE_MERGES, HEALTH),
+    (CLICKHOUSE_MUTATIONS, HEALTH),
+    (CLICKHOUSE_NODE_MINUTES, HEALTH),
+    (CLICKHOUSE_PARTS, HEALTH),
+    (CLICKHOUSE_PART_MINUTES, HEALTH),
+    (CLICKHOUSE_QUERY_FAMILIES, HEALTH),
+    (CLICKHOUSE_REPLICAS, HEALTH),
+    (CLICKHOUSE_REPLICATION_QUEUE, HEALTH),
+    (CLICKHOUSE_VIEW_EVENTS, HEALTH),
+    (CLICKHOUSE_WORKER_EXECUTIONS, HEALTH),
+    (CLICKHOUSE_WORKER_POOL_WINDOW, HEALTH),
+];
 
 impl<Source: 'static, Row: 'static> SavedScans<Source, Row> for ClickhouseFact {
     type Recorded = Infallible;
@@ -58,5 +83,13 @@ impl<Source: 'static, Row: 'static> SavedScans<Source, Row> for ClickhouseFact {
             SavedSource::Snapshot(Operational) => &[WorkloadLog::READ.source],
             _ => &[],
         }
+    }
+
+    fn rows(source: SavedSource<Infallible>, _: CaptureSubject) -> RowsBySource {
+        let SavedSource::Snapshot(Operational) = source else { return RowsBySource::new() };
+        let reads = recipes()
+            .filter(|recipe| matches!(recipe.kind, RecipeKind::Operational | RecipeKind::NodeHealth))
+            .flat_map(|recipe| recipe.reads());
+        rows_by_source(reads.map(|read| read.source.name), DECIDED)
     }
 }
