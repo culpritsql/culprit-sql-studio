@@ -12,7 +12,7 @@ use crate::{
     },
     waits::PressureNative,
 };
-use culprit_check_kit::{evidence::limit_is_reached, outlook::EarlierLevels};
+use culprit_check_kit::{captured::Captured, evidence::limit_is_reached, outlook::EarlierLevels};
 use culprit_checks::{
     ledger::{ReadInterval, SeenLimits, SeenSamples, levels_before, see_limits, see_samples},
     replica_lag::{Lasting, missing_confirmation},
@@ -27,7 +27,7 @@ use culprit_evidence::original_projection::{
     state::{CapturedRows, record_sources},
 };
 use culprit_model::{
-    Digest, EngineId, SourceId, SourceOutcome, SourceState, UtcInstant,
+    Capability, Digest, Engine, EngineId, Source, SourceId, SourceOutcome, SourceState, UtcInstant,
     catalog::{IndexStat, TableStat},
     cause::CauseSubject,
     coverage::{source_gap, sources},
@@ -44,9 +44,14 @@ use culprit_protocol::{
         ReadLimits, SampledUse, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanCatalog, ScanParts,
         ScanRead, ScanSources, ScanUse,
     },
+    synthesis_catalog::coverage::{canonical_sources, delivers as catalog_delivers},
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
 };
-use std::{collections::BTreeMap, convert::Infallible, sync::LazyLock};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    convert::Infallible,
+    sync::LazyLock,
+};
 
 /// An engine without such a part never makes one.
 macro_rules! none_of_its_own {
@@ -129,6 +134,8 @@ pub trait SavedCaptures: RowRules {
     fn use_in_scan(&self, source: SavedSource<NativeDataset>, subject: CaptureSubject) -> ScanUse<()>;
     /// Whether this kind of capture names statements whose texts are in another one.
     fn needs_statements(&self, source: SavedSource<NativeDataset>, subject: CaptureSubject) -> bool;
+    /// What only this engine can read out of such a capture, if a check needs it as a capability.
+    fn supplies(&self, source: SavedSource<NativeDataset>) -> &'static [Source];
     /// How a resource history is read. `None` if no check judges this one.
     fn limits(&self, subject: CaptureSubject) -> Option<ReadLimits>;
     /// How a poll names what several sessions can wait for. `None` if no check judges this one.
@@ -205,6 +212,10 @@ impl SavedCaptures for SharedCaptures {
         false
     }
 
+    fn supplies(&self, _: SavedSource<NativeDataset>) -> &'static [Source] {
+        &[]
+    }
+
     fn limits(&self, _: CaptureSubject) -> Option<ReadLimits> {
         None
     }
@@ -235,6 +246,32 @@ pub fn is_shared(source: SavedSource<NativeDataset>) -> bool {
                 || dataset.supports_standalone_catalog()
         }
     }
+}
+
+/// What this kind of capture can supply to the checks of its engine. Its rows can lack some of it.
+pub fn supplied(engine: Engine, source: SavedSource<NativeDataset>) -> (Captured, BTreeSet<Capability>) {
+    let own = captures_of(&engine.id()).supplies(source);
+    let mut kind: &[&'static str] = &[];
+    let mut names: Vec<_> = own.iter().map(|source| source.name).collect();
+    let mut delivered: BTreeSet<_> = own.iter().flat_map(|source| source.delivers).copied().collect();
+    let sources = crate::native_spec(engine).scan().sources();
+    match source {
+        SavedSource::QueryHistory => {
+            names.push(sources::WORKLOAD);
+            delivered.extend(sources.history_delivers(sources.retained_plans.is_some()));
+        }
+        SavedSource::Snapshot(SnapshotDataset::StatementCounters) => {
+            names.push(sources::WORKLOAD);
+            delivered.extend(sources.history_delivers(false));
+        }
+        SavedSource::Snapshot(dataset) => {
+            kind = canonical_sources(&dataset);
+            delivered.extend(catalog_delivers(&dataset, engine.tables_dataset_proves_statistics_coverage()));
+        }
+        SavedSource::DeadlockHistory => names.push(sources::DEADLOCKS),
+        SavedSource::ResourceHistory | SavedSource::Activity => {}
+    }
+    (Captured::new(kind, names.into_iter().map(SourceId::from_static)), delivered)
 }
 
 /// What the checks do with this capture. `None` for what Culprit writes about itself.
@@ -278,6 +315,10 @@ where
         matches!(self.answer(source, subject), ScanUse::Read(ScanRead::WithStatements(_)))
     }
 
+    fn supplies(&self, source: SavedSource<NativeDataset>) -> &'static [Source] {
+        source.try_map_native(self.dataset).map_or(&[], Own::supplies)
+    }
+
     fn limits(&self, subject: CaptureSubject) -> Option<ReadLimits> {
         match self.answer(SavedSource::ResourceHistory, subject) {
             ScanUse::Read(ScanRead::Limits(read)) => Some(read),
@@ -304,6 +345,9 @@ where
         let ScanUse::Read(read) = self.answer(SavedSource::Snapshot(dataset), subject) else {
             return Err(locate_error!(invalid()));
         };
+        for &capability in self.supplies(SavedSource::Snapshot(dataset)).iter().flat_map(|source| source.delivers) {
+            snapshot.server.deliver(capability);
+        }
         match read {
             ScanRead::Rows(explain) | ScanRead::WithStatements(explain) => {
                 let source = original.source();
@@ -429,7 +473,6 @@ where
 {
     let ScanParts {
         sources,
-        delivers,
         pressure,
         counts_connections,
         spaces,
@@ -458,9 +501,6 @@ where
             let names = rows.iter().map(|(_, row)| row.source.as_str());
             record_sources(&mut snapshot.sources, &header.sources, names, complete)?;
         }
-    }
-    for &capability in delivers {
-        snapshot.server.deliver(capability);
     }
     if let Some(base) = pressure {
         snapshot.pressure.get_or_insert_with(Pressure::default).base = base;

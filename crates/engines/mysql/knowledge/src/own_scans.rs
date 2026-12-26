@@ -15,7 +15,7 @@ use crate::{
     },
 };
 use culprit_model::{
-    Result, SourceState, StateSourceCoverage,
+    Result, Source as DeclaredSource, SourceState, StateSourceCoverage,
     coverage::read_outcome,
     derived_diagnosis::EvidenceUse,
     error_detail::DeliveryProblem,
@@ -76,6 +76,10 @@ where
             Operational => Some(ScanUse::EvidenceOnly(EvidenceUse::Incidents)),
             _ => None,
         }
+    }
+
+    fn supplies(_: SavedSource<MysqlCaptureDataset>) -> &'static [DeclaredSource] {
+        &[]
     }
 }
 

@@ -4,11 +4,11 @@ use culprit_core::{
     Observation, ObservationBody,
     analysis::Pipeline,
     facts::{EngineFact, MssqlFact},
-    retained_synthesis::collected_evidence::{captures_of, is_shared},
+    retained_synthesis::collected_evidence::{captures_of, is_shared, supplied},
     telemetry::*,
 };
 use culprit_model::{
-    CheckEngines, Counter, DatabaseIdentity, Engine, EngineId, MeasurementScope, NativeIdentity,
+    Capability, CheckEngines, Counter, DatabaseIdentity, Engine, EngineId, MeasurementScope, NativeIdentity,
     SharedResourceIdentity, SharedResourceKind, StateSourceCoverage,
     check_evidence::CheckStatus,
     derived_diagnosis::{DerivedOutputCoverage, EvidenceUse},
@@ -31,6 +31,7 @@ use culprit_yugabyte_knowledge::evidence::{
     ysql_operational_source,
 };
 use culprit_yugabyte_portable::reports::{QueryTermination, TerminationReason};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::operational_tests::{
     RECORDED_AT, after, display, mssql_database_base, policy, seal_between, seal_operational,
@@ -157,6 +158,50 @@ fn every_recipe_of_every_engine_reaches_a_check_or_says_why_not() {
         awaits.iter().map(|(recipe, checks)| (&**recipe, checks.iter().map(|check| &**check).collect())).collect();
     let expected: Vec<_> = AWAITS_CHECK.iter().map(|(recipe, checks)| (*recipe, checks.to_vec())).collect();
     assert_eq!(awaits, expected);
+}
+
+/// A check runs only where the capture with its evidence also supplies what it needs. Otherwise each capture says that
+/// the check is unavailable, and nobody notices that it always is.
+#[test]
+fn what_a_check_needs_comes_with_a_capture_of_its_engine() {
+    // Only a live scan has these. A new line needs a reason beside it.
+    const ONLY_LIVE: &[(Capability, &str, &[&str])] = &[
+        // An index counts as unused after a week of its counters, and one capture of the indexes is a moment.
+        (Capability::IndexUsage, "overlapping-index", &["mssql", "mysql", "postgres", "yugabyte"]),
+        (Capability::IndexUsage, "unused-index", &["mssql", "mysql", "postgres", "yugabyte"]),
+        // The statements come from a log of the application that a person opens beside the scan.
+        (Capability::QueryLog, "logged-errors", &["sqlite"]),
+        (Capability::QueryLog, "repeated-request", &["mssql", "mysql", "postgres", "sqlite", "yugabyte"]),
+        // Only SQL Server's saved history has plans beside its statements.
+        (Capability::QueryPlans, "filtered-scan", &["mysql", "postgres", "yugabyte"]),
+        (Capability::QueryPlans, "plan-insights", &["mysql", "postgres", "sqlite", "yugabyte"]),
+        (Capability::QueryPlans, "plan-warnings", &["mysql", "postgres", "yugabyte"]),
+    ];
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let pipeline = Pipeline::builtin();
+    let mut only_live = BTreeMap::<(Capability, String), BTreeSet<String>>::new();
+    for engine in roster.engines() {
+        let judged = answers(engine)
+            .into_iter()
+            .filter(|one| matches!(one.of_the_engine, ScanUse::Read(()) | ScanUse::Shared | ScanUse::Registered));
+        let captures: Vec<_> = judged.map(|one| supplied(engine, one.source)).collect();
+        for check in pipeline.checks() {
+            let info = check.info_in(CheckEngines::Admitted(&roster));
+            let needs = info.requires.iter().filter(|_| info.engines.contains(&engine.id()));
+            for &capability in needs {
+                if !captures.iter().any(|(brings, delivers)| check.reads(brings) && delivers.contains(&capability)) {
+                    only_live.entry((capability, info.id.to_string())).or_default().insert(engine.id().to_string());
+                }
+            }
+        }
+    }
+    let only_live: Vec<_> =
+        only_live.iter().map(|((needs, check), on)| (*needs, &**check, on.iter().map(|id| &**id).collect())).collect();
+    let mut expected: Vec<(_, _, Vec<_>)> =
+        ONLY_LIVE.iter().map(|(needs, check, on)| (*needs, *check, on.to_vec())).collect();
+    expected.sort();
+    assert_eq!(only_live, expected);
 }
 
 type Capture = (CollectionDescription, Vec<TelemetryRecord>);

@@ -88,7 +88,8 @@ impl RetainedCoverage {
         let mut capabilities = Vec::new();
         if let Some(workload) = workload {
             // The rows of the history came with the capture, whatever else it lacks.
-            capabilities.extend(declared.query_history.iter().flat_map(|source| source.delivers));
+            let has_plans = workload.queries.iter().any(|query| query.plan.is_some());
+            capabilities.extend(declared.history_delivers(has_plans));
             record_measurement(&mut sources, WORKLOAD, partial)?;
             if workload.queries.iter().any(|query| query.waits_coverage.is_some()) {
                 let complete = workload.queries.iter().all(|query| {
@@ -96,11 +97,8 @@ impl RetainedCoverage {
                 });
                 record_measurement(&mut sources, QUERY_WAITS, !complete)?;
             }
-            if workload.queries.iter().any(|query| query.plan.is_some()) {
-                capabilities.push(Capability::QueryPlans);
-                if let Some(source) = &declared.retained_plans {
-                    record_measurement(&mut sources, source.name, true)?;
-                }
+            if let Some(source) = declared.retained_plans.as_ref().filter(|_| has_plans) {
+                record_measurement(&mut sources, source.name, true)?;
             }
         }
         let server = ServerInfo {

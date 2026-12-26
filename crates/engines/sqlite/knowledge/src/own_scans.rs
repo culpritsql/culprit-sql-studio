@@ -1,6 +1,6 @@
 //! What the checks do with each saved capture of SQLite, for a scan that runs without a server.
 
-use culprit_model::derived_diagnosis::EvidenceUse;
+use culprit_model::{Source as DeclaredSource, derived_diagnosis::EvidenceUse};
 use culprit_protocol::{
     DatasetFields::*,
     saved_scan::{SavedScans, SavedSource, ScanAnswer, ScanUse},
@@ -43,5 +43,9 @@ impl<Source: 'static, Row: 'static> SavedScans<Source, Row> for SqliteFact {
 
     fn use_for_a_server(_: SavedSource<Infallible>) -> Option<ScanAnswer<Self, Source, Row>> {
         None
+    }
+
+    fn supplies(_: SavedSource<Infallible>) -> &'static [DeclaredSource] {
+        &[]
     }
 }

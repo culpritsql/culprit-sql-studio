@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::checks::context::CheckContext;
-use culprit_check_kit::{Contributions, PlansOfDay, engine_policy::AnalysisPolicies};
+use culprit_check_kit::{Contributions, PlansOfDay, captured::Captured, engine_policy::AnalysisPolicies};
 
 use super::{checks::BuiltinCheck, portable::ScanInputs};
 use crate::SnapshotDraft as Snapshot;
@@ -78,6 +78,14 @@ impl RegisteredCheck {
         match &self.0 {
             Registration::Builtin(check) => check.declaration().judges.covers(whole_server),
             Registration::Extension { .. } => whole_server.is_none(),
+        }
+    }
+
+    /// Whether a capture that brings this has the check's own evidence. One from outside doesn't declare any.
+    pub fn reads(&self, captured: &Captured) -> bool {
+        match &self.0 {
+            Registration::Builtin(check) => captured.is_for(check.declaration().requires),
+            Registration::Extension { .. } => true,
         }
     }
 

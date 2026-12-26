@@ -149,14 +149,20 @@ impl<D: PartialEq> CatalogCoverage<DatasetFields<D>> {
     /// an index snapshot cannot establish a full interval of index usage.
     pub fn standalone_capabilities(&self, tables_prove_statistics: bool) -> Coverage {
         let mut granted = Coverage::default();
-        let tables = self.complete.contains(&DatasetFields::Tables);
-        if tables || self.complete.contains(&DatasetFields::Indexes) {
-            granted.delivered(Capability::TableStats);
-        }
-        if self.complete.contains(&DatasetFields::Statistics) || (tables && tables_prove_statistics) {
-            granted.delivered(Capability::Statistics);
+        for capability in self.complete.iter().flat_map(|dataset| delivers(dataset, tables_prove_statistics)) {
+            granted.delivered(*capability);
         }
         granted
+    }
+}
+
+/// What a complete catalog supplies to the checks. Empty for a dataset that isn't a catalog.
+pub fn delivers<D>(dataset: &DatasetFields<D>, tables_prove_statistics: bool) -> &'static [Capability] {
+    match dataset {
+        DatasetFields::Tables if tables_prove_statistics => &[Capability::TableStats, Capability::Statistics],
+        DatasetFields::Tables | DatasetFields::Indexes => &[Capability::TableStats],
+        DatasetFields::Statistics => &[Capability::Statistics],
+        _ => &[],
     }
 }
 

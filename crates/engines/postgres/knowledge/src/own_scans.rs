@@ -12,7 +12,7 @@ use crate::{
     scan_sources::{CHECKPOINTS, MULTIXACTS},
 };
 use culprit_model::{
-    Error, Result, SourceOutcome, StateSourceCoverage,
+    Error, Result, Source as DeclaredSource, SourceOutcome, StateSourceCoverage,
     catalog::Setting,
     coverage::{read_outcome, sources::DEADLOCKS},
     derived_diagnosis::EvidenceUse,
@@ -95,6 +95,10 @@ where
 
     fn use_for_a_server(source: SavedSource<PostgresDataset>) -> Option<ScanAnswer<Self, Source, Row>> {
         matches!(source, SavedSource::Snapshot(Operational)).then_some(ScanUse::Read(ScanRead::Rows(instance)))
+    }
+
+    fn supplies(_: SavedSource<PostgresDataset>) -> &'static [DeclaredSource] {
+        &[]
     }
 }
 

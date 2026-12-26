@@ -35,7 +35,7 @@ use crate::{
     workload_advice::TuningAdvice,
 };
 use culprit_model::{
-    Error, LocalizedText, Result, SourceId, SourceState, StateSourceCoverage,
+    Error, LocalizedText, Result, Source as DeclaredSource, SourceId, SourceState, StateSourceCoverage,
     catalog::{MissingIndex, Setting},
     coverage::read_outcome,
     derived_diagnosis::EvidenceUse,
@@ -57,6 +57,11 @@ use culprit_protocol::{
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
 };
 use std::{collections::BTreeMap, marker::PhantomData};
+
+/// A live scan reads the advice beside the history that it comes from, and needs the history for it. The saved advice
+/// stands on its own.
+const SAVED_TUNING: DeclaredSource =
+    DeclaredSource { delivers: crate::sources::QUERY_STORE.delivers, ..crate::sources::TUNING };
 
 type Fact<Session, Lock, Source, Row> = MssqlFact<RequestPoint<Session, Lock>, Source, Row>;
 type Parts<Session, Lock, Source, Row> = Result<ScanParts<Fact<Session, Lock, Source, Row>, MssqlParts<Source>>>;
@@ -170,6 +175,15 @@ where
             SavedSource::ResourceHistory => Some(ScanUse::Read(ScanRead::Limits(limits_in_use))),
             SavedSource::Activity => Some(ScanUse::EvidenceOnly(EvidenceUse::Incidents)),
             SavedSource::QueryHistory | SavedSource::Snapshot(_) => None,
+        }
+    }
+
+    fn supplies(source: SavedSource<MssqlDataset>) -> &'static [DeclaredSource] {
+        let SavedSource::Snapshot(DatasetFields::Native(dataset)) = source else { return &[] };
+        match dataset.scan_use() {
+            ScanUse::Read(DatabaseAnalysis::SuggestedIndexes) => &[crate::sources::MISSING_INDEXES],
+            ScanUse::Read(DatabaseAnalysis::Tuning) => &[SAVED_TUNING],
+            _ => &[],
         }
     }
 }
@@ -309,7 +323,6 @@ where
         _ => Err(locate_error!(invalid())),
     });
     let mut parts = ScanParts::new(ScanSources::AsRead);
-    parts.delivers = crate::sources::MISSING_INDEXES.delivers;
     parts.suggested_indexes = Some(requests.collect::<Result<_>>()?);
     Ok(parts)
 }
@@ -365,7 +378,6 @@ where
     let sources = &header::<Row, Source>(capture.source)?.sources;
     let (tuning, outcomes) = TuningAdvice::from_saved(sources, &rows, capture.complete, readable)?;
     let mut parts = ScanParts::new(ScanSources::Explained(outcomes));
-    parts.delivers = crate::sources::QUERY_STORE.delivers;
     parts.recorded = tuning.map(|tuning| MssqlSnapshotFacts { tuning: Some(tuning), ..Default::default() });
     Ok(parts)
 }

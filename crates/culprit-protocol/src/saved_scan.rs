@@ -10,7 +10,7 @@ use crate::{
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
 };
 use culprit_model::{
-    Capability, CaptureIdentity, CheckId, Result, SourceOutcome, UtcInstant,
+    CaptureIdentity, CheckId, Result, Source as DeclaredSource, SourceOutcome, UtcInstant,
     catalog::{IndexStat, MissingIndex, Setting, TableStat},
     derived_diagnosis::EvidenceUse,
     finding::FindingCause,
@@ -201,8 +201,6 @@ pub type EditCatalog<Index> = Box<dyn FnOnce(&mut dyn ScanCatalog<Index>)>;
 /// What one capture adds to a scan. Each field is one place there.
 pub struct ScanParts<Own, Recorded: OwnParts> {
     pub sources: ScanSources,
-    /// What the capture supplies even if it has no rows. A check that needs one of these doesn't run without it.
-    pub delivers: &'static [Capability],
     pub pressure: Option<Pressure>,
     /// The rows count the connections of the database. The host keeps them with their clock and their last reset.
     pub counts_connections: bool,
@@ -262,7 +260,6 @@ impl<Own, Recorded: OwnParts> ScanParts<Own, Recorded> {
     pub fn new(sources: ScanSources) -> Self {
         Self {
             sources,
-            delivers: &[],
             pressure: None,
             counts_connections: false,
             spaces: None,
@@ -340,6 +337,10 @@ pub trait SavedScans<Source, Row>: FactOwner + 'static {
     /// The answer for a capture of a whole server. Only checks that say they judge one see what is read from it. `None`
     /// if no check does and nothing else uses the capture.
     fn use_for_a_server(source: SavedSource<Self::Dataset>) -> Option<ScanAnswer<Self, Source, Row>>;
+    /// What a capture that only this engine can read supplies, even if it has no rows, by the names that the checks know
+    /// it by. A check that needs another capability is locked for it. The host knows what the captures supply that it
+    /// reads the same way for every engine.
+    fn supplies(source: SavedSource<Self::Dataset>) -> &'static [DeclaredSource];
 }
 
 #[cfg(test)]

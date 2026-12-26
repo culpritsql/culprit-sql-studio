@@ -1,13 +1,16 @@
 //! What the checks do with each saved capture of ClickHouse, for a scan that runs without a server.
 
-use culprit_model::derived_diagnosis::EvidenceUse;
+use culprit_model::{Source as DeclaredSource, derived_diagnosis::EvidenceUse};
 use culprit_protocol::{
     DatasetFields::*,
     saved_scan::{SavedScans, SavedSource, ScanAnswer, ScanUse},
 };
 use std::convert::Infallible;
 
-use crate::evidence::ClickhouseFact;
+use crate::{
+    evidence::ClickhouseFact,
+    reads::{DeclaredRead, WorkloadLog},
+};
 
 impl<Source: 'static, Row: 'static> SavedScans<Source, Row> for ClickhouseFact {
     type Recorded = Infallible;
@@ -48,5 +51,12 @@ impl<Source: 'static, Row: 'static> SavedScans<Source, Row> for ClickhouseFact {
 
     fn use_for_a_server(_: SavedSource<Infallible>) -> Option<ScanAnswer<Self, Source, Row>> {
         None
+    }
+
+    fn supplies(source: SavedSource<Infallible>) -> &'static [DeclaredSource] {
+        match source {
+            SavedSource::Snapshot(Operational) => &[WorkloadLog::READ.source],
+            _ => &[],
+        }
     }
 }

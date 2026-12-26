@@ -11,8 +11,8 @@ use crate::{
     terminated_queries::subject_key,
 };
 use culprit_model::{
-    Error, ErrorCode, LocalizedText, Result, SourceOutcome, SourceState, StateSourceCoverage, coverage::read_outcome,
-    derived_diagnosis::EvidenceUse, error_detail::DeliveryProblem, locate_error, message,
+    Error, ErrorCode, LocalizedText, Result, Source as DeclaredSource, SourceOutcome, SourceState, StateSourceCoverage,
+    coverage::read_outcome, derived_diagnosis::EvidenceUse, error_detail::DeliveryProblem, locate_error, message,
 };
 use culprit_protocol::{
     DatasetFields::*,
@@ -58,6 +58,10 @@ where
 
     fn use_for_a_server(_: SavedSource<Infallible>) -> Option<ScanAnswer<Self, Source, Row>> {
         None
+    }
+
+    fn supplies(_: SavedSource<Infallible>) -> &'static [DeclaredSource] {
+        &[]
     }
 }
 
