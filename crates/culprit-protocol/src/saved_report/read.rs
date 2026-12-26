@@ -116,8 +116,7 @@ impl<'a, Fact, Dataset: Copy + 'a> SavedRead<'a, Fact, Dataset> {
     /// an engine can read refuses the capture.
     ///
     /// A report about `only` some sources doesn't depend on what the others delivered, and is refused by none of their
-    /// rows. A capture that asked none of them holds nothing for the report. One that asked in vain says how the read
-    /// ended.
+    /// rows. One that asked in vain says how the read ended.
     pub fn lend<Source>(
         source: &'a Source,
         capture: &'a DiagnosticCaptureRef,
@@ -132,9 +131,6 @@ impl<'a, Fact, Dataset: Copy + 'a> SavedRead<'a, Fact, Dataset> {
         let header = source.operational_header().ok_or_else(|| locate_error!(broken()))?;
         let wanted = |source: &str| only.is_none_or(|only| only.contains(&source));
         let sources: Vec<_> = header.sources.iter().filter(|coverage| wanted(&coverage.source)).collect();
-        if only.is_some() && sources.is_empty() {
-            return Err(DeliveryProblem::UnsupportedSchema.error());
-        }
         let declared = |source: &str| header.sources.iter().any(|coverage| coverage.source == source);
         let rows = rows
             .into_iter()

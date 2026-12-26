@@ -158,7 +158,7 @@ fn explain<'a>(
 ) -> Result<EngineReport> {
     let saved = kind.saved().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
     let header = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
-    saved.accepts(&source.target, &header.dataset)?;
+    saved.accepts(&source.target, header)?;
     access.require_owner(&saved.engine)?;
     read(saved.only_sources()).and_then(|read| saved.explain(&read)).map_err(broken)
 }

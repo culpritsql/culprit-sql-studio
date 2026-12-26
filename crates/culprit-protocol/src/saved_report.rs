@@ -11,7 +11,10 @@ pub use history::{
 };
 pub use read::{IncompleteSource, Kept, LendsRead, LentRow, ReadBody, ReadRow, SavedRead};
 
-use crate::{CollectionTarget, DatasetFields, WindowMemoryGrantKind, own_rows::FactOwner, own_scan::ScanFacts};
+use crate::{
+    CollectionTarget, DatasetFields, StateSnapshotDescription, WindowMemoryGrantKind, own_rows::FactOwner,
+    own_scan::ScanFacts,
+};
 use culprit_model::{
     EngineId, Result, SharedResourceKind, disclosure::SqlDisclosure, error_detail::DeliveryProblem, locate_error,
     reports::memory_participants::MemoryParticipantsReport,
@@ -208,8 +211,21 @@ impl<Fact, Kind, Dataset: PartialEq, Report> SavedReport<Fact, Kind, Dataset, Re
     }
 
     /// Whether the report can be about such a capture. The caller asks before it opens a row: a capture of something
-    /// else may be perfectly valid.
-    pub fn accepts(&self, target: &CollectionTarget, dataset: &DatasetFields<Dataset>) -> Result<()> {
+    /// else may be perfectly valid, and so may one that asked none of the report's sources.
+    pub fn accepts(
+        &self,
+        target: &CollectionTarget,
+        header: &StateSnapshotDescription<DatasetFields<Dataset>>,
+    ) -> Result<()> {
+        let asked = |only: &[&str]| header.sources.iter().any(|coverage| only.contains(&coverage.source.as_str()));
+        self.is_about(target, &header.dataset)?;
+        if self.only_sources().is_some_and(|only| !asked(only)) {
+            return Err(DeliveryProblem::UnsupportedSchema.error());
+        }
+        Ok(())
+    }
+
+    fn is_about(&self, target: &CollectionTarget, dataset: &DatasetFields<Dataset>) -> Result<()> {
         if !self.datasets.contains(dataset) || !self.place.holds(target) {
             return Err(DeliveryProblem::UnsupportedSchema.error());
         }
@@ -217,7 +233,7 @@ impl<Fact, Kind, Dataset: PartialEq, Report> SavedReport<Fact, Kind, Dataset, Re
     }
 
     pub fn explain(&self, read: &SavedRead<'_, Fact, Dataset>) -> Result<Report> {
-        self.accepts(&read.context.target, &read.dataset)?;
+        self.is_about(&read.context.target, &read.dataset)?;
         let about = match self.sources {
             ReadSources::One => read.sources.len() == 1,
             ReadSources::All => !read.sources.is_empty(),

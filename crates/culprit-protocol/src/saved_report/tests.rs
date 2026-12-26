@@ -299,6 +299,7 @@ impl Capture {
 
     fn explain(&self, kind: RiverReport, complete: bool) -> Result<Made> {
         let report = report(kind);
+        report.accepts(&self.source.target, &self.source.snapshot)?;
         report.explain(&self.lend_sources(report.only_sources(), complete)?)
     }
 }
@@ -403,7 +404,6 @@ fn a_report_about_some_sources_takes_as_many_of_them_as_the_capture_asked() {
     // In the order of the read. A source that it never asked is no gap.
     assert_eq!(named(&["lower", "delta", "upper"]), ["upper", "lower"]);
     assert_eq!(named(&["delta", "lower"]), ["lower"]);
-    assert_refused(capture.lend_sources(Some(&["delta"]), true), DeliveryProblem::UnsupportedSchema);
 
     // Such a report never gets a source that it isn't about.
     let read = capture.lend_sources(Some(&["upper", "lower"]), true).unwrap();

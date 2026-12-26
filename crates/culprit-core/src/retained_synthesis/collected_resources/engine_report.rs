@@ -25,9 +25,9 @@ pub fn engine_report_in(
         let report = explain_original_history(kind, &capture.verified_original()?, access)?;
         return Ok(capture.with_report(report));
     }
-    let dataset = source.observation.snapshot().ok_or_else(unsupported)?.dataset;
-    kind.saved().ok_or_else(unsupported)?.accepts(&source.target, &dataset)?;
-    require_dataset(capture, dataset)?;
+    let header = source.observation.snapshot().ok_or_else(unsupported)?;
+    kind.saved().ok_or_else(unsupported)?.accepts(&source.target, header)?;
+    require_dataset(capture, header.dataset)?;
     let report = explain_original(kind, &capture.verified_original()?, access)?;
     Ok(capture.with_report(report))
 }
