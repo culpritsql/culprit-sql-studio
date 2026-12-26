@@ -133,7 +133,8 @@ async fn a_session_that_sets_its_own_value_changes_nothing_for_the_server() {
     run(&mut admin, NEXT_SECOND).await;
     run(&mut admin, "SET GLOBAL net_read_timeout=31").await;
     // The driver of an application does this when it connects.
-    run(&mut application, "SET SESSION net_read_timeout=32, sort_buffer_size=400000, net_write_timeout=77").await;
+    run(&mut application, "SET SESSION net_read_timeout=32, sort_buffer_size=400000, read_rnd_buffer_size=400000")
+        .await;
     let recent = told(&own, &since).await;
     // The server started after this, so its statistics don't reach back.
     let all = told(&own, "2020-01-01T00:00:00Z").await;
@@ -168,8 +169,9 @@ async fn a_session_that_sets_its_own_value_changes_nothing_for_the_server() {
         assert!(reason.contains(end), "{reason}");
         dated
     };
-    // Culprit sets the last one in each of its own sessions.
-    let moved = ["sort_buffer_size", "net_write_timeout", "lock_wait_timeout"];
+    // Culprit sets the last one in each of its own sessions. No other test may set one of these for the server, because its
+    // statement would date the setting.
+    let moved = ["sort_buffer_size", "read_rnd_buffer_size", "lock_wait_timeout"];
     let dated = unknown(all, &moved, "the server restarted");
     assert!(dated.iter().any(|name| name == "net_read_timeout"), "its statement is known: {dated:?}");
     assert!(unknown(refused, &["net_read_timeout"], "denied").is_empty());
