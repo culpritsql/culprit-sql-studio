@@ -24,7 +24,7 @@ use culprit_mysql_knowledge::{
 use culprit_mysql_knowledge::{
     capture_dataset::MysqlCaptureDataset as MysqlDataset, jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE,
 };
-use culprit_protocol::{PageBinding, SettingsBinding, SnapshotRecord, SourcePartition};
+use culprit_protocol::{PageBinding, SettingsBinding, SnapshotRecord, SourcePartition, StatementPopulation};
 
 pub fn prepare_mysql_capture(request: &CollectionRequest) -> Result<(CaptureSelection, CollectionRequest)> {
     request.validate()?;
@@ -185,12 +185,16 @@ fn bind_mysql_snapshot_row(
             row.key()?,
             ObservationBody::CounterSet(Box::new(row)),
         ))),
-        MysqlSnapshotRow::StatementCounters(block) => {
-            Observation::statements(source, block).map(TelemetryRecord::Operational)
-        }
-        MysqlSnapshotRow::StatementPopulation(all) => {
-            Ok(TelemetryRecord::Operational(Observation::all_statements(source, all)))
-        }
+        MysqlSnapshotRow::StatementCounters(block) => Ok(TelemetryRecord::Operational(Observation::sample(
+            source,
+            block.key()?,
+            ObservationBody::StatementCounterBlock(block),
+        ))),
+        MysqlSnapshotRow::StatementPopulation(all) => Ok(TelemetryRecord::Operational(Observation::sample(
+            source,
+            StatementPopulation::KEY,
+            ObservationBody::StatementPopulation(all),
+        ))),
         MysqlSnapshotRow::StatementDefinition(row) => {
             Ok(TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
                 source.into(),

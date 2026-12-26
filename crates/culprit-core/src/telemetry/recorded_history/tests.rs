@@ -1,6 +1,6 @@
 use super::{
-    CollectedQueryPopulation, CollectionDescription, Observation, SnapshotDataset, SourcePartition, TelemetryRecord,
-    UtcInstant,
+    CollectedQueryPopulation, CollectionDescription, Observation, ObservationBody, SnapshotDataset, SourcePartition,
+    TelemetryRecord, UtcInstant,
 };
 use crate::telemetry::{SourceObservation, StateSnapshotDescription};
 use culprit_model::{DatabaseIdentity, NativeIdentity, SourceContinuity};
@@ -102,7 +102,8 @@ fn the_read_before_says_since_when_the_statements_are_counted() {
             unlisted: culprit_protocol::UnlistedStatements::none(),
             nested: culprit_protocol::UnlistedStatements::none(),
         });
-        TelemetryRecord::Operational(Observation::all_statements("pg_stat_statements", Box::new(all)))
+        let body = ObservationBody::StatementPopulation(Box::new(all));
+        TelemetryRecord::Operational(Observation::sample("pg_stat_statements", StatementPopulation::KEY, body))
     };
     assert_eq!(read().recorded_from(&[since(Some("09:57:00"))]), Some(time("09:57:00")));
     assert_eq!(read().recorded_from(&[since(None)]), None);

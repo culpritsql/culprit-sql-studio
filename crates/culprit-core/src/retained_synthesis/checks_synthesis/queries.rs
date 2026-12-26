@@ -426,7 +426,9 @@ mod tests {
         let samples = samples.collect::<Vec<_>>();
         let [first, second] = [0, 1].map(|at| samples[at].identity.clone());
         let block = culprit_protocol::StatementCounterBlock { samples, earlier: None };
-        let record = Observation::statements(rows[0].source.as_str(), Box::new(block)).unwrap();
+        let key = block.key().unwrap();
+        let body = ObservationBody::StatementCounterBlock(Box::new(block));
+        let record = Observation::sample(rows[0].source.as_str(), key, body);
         let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!("one read") };
         (snapshot.records, snapshot.sources[0].records) = (1, 1);
 
