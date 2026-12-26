@@ -1,5 +1,5 @@
 use super::*;
-use crate::{PARTITIONED_TABLE_KIND, PROFILE};
+use crate::{PARTITIONED_TABLE_KIND, PROFILE, advice_fragments::family};
 use culprit_model::{
     AdviceDisclosure, AdviceIndexKeys, AdviceRelation, AdviceSql, NewIndexPart, NewIndexSpec, OnlineIndexDdlKind,
     dialect::{NewIndex, Online},

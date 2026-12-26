@@ -14,7 +14,7 @@ use culprit_evidence::{
         AnalysisContext, ArchivedChange, ArchivedFinding, ArchivedIncident, ArchivedRow, PublishedAnswers,
     },
 };
-use culprit_model::{OriginalDigest, UtcInstant, derived_diagnosis::DerivedInputRole};
+use culprit_model::{UtcInstant, derived_diagnosis::DerivedInputRole};
 use culprit_protocol::{
     DiagnosticEvidenceRef, EvidenceGap, IncidentDatabaseSelector, IncidentEvidenceAvailability, IncidentReadGap,
     MAX_DIAGNOSTIC_ANCESTRY_LINKS, PublishedResourceGap, WindowNativeClock, WindowRowPlacement, WindowRowTime,

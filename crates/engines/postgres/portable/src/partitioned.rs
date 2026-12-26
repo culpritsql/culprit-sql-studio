@@ -1,8 +1,5 @@
 //! How PostgreSQL creates and drops an index of a partitioned table.
-use crate::{
-    advice_fragments::{self as sql, family},
-    dialect::Postgres,
-};
+use crate::{advice_fragments as sql, dialect::Postgres};
 use culprit_postgres_family_portable::partitioned::Partitioned;
 
 pub static PARTITIONED: Partitioned = Partitioned {
