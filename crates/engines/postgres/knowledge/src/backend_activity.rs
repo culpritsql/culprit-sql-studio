@@ -8,8 +8,8 @@ use culprit_postgres_portable::PROFILE;
 use culprit_protocol::{
     CollectionStop, NativeRow, Session, SessionStatementContext,
     activity::{
-        ActivityDetailStatus, ActivityFrameParticipant, ActivityLock, ActivityPoint, ActivitySessionContext,
-        ActivityWaitOwner, LockWait, NativeSessionDetails,
+        ActivityDetailStatus, ActivityLock, ActivityPoint, ActivitySession, ActivitySessionContext, ActivityWaitOwner,
+        LockWait, NativeSessionDetails,
     },
 };
 use family_knowledge::{
@@ -26,7 +26,6 @@ pub trait CapturedBackend: NativeSessionDetails {
 
 impl TransactionActor for BackendPoint {
     fn transaction_witness(&self) -> Option<ActorWitness<'_>> {
-        (self.is_valid() && self.has_session_generation_authority()).then_some(())?;
         transaction_witness(self, &self.session_context)
     }
 
@@ -39,9 +38,6 @@ impl<N: CapturedBackend, L: ActivityLock> TransactionActor
     for ActivityPoint<Option<Box<ActivitySessionContext<N>>>, L>
 {
     fn transaction_witness(&self) -> Option<ActorWitness<'_>> {
-        if !self.is_valid() || !self.has_session_generation_authority_for_profile(&PROFILE) {
-            return None;
-        }
         transaction_witness(self, self.session_context.as_deref()?.native.as_deref()?.as_backend()?)
     }
 
@@ -50,19 +46,20 @@ impl<N: CapturedBackend, L: ActivityLock> TransactionActor
     }
 }
 
-fn transaction_witness<'a, S, L>(
+/// A valid row of a backend says when the backend started, so its session can't be another one with the same PID.
+fn transaction_witness<'a, S: ActivitySession, L: ActivityLock>(
     point: &'a ActivityPoint<S, L>,
     backend: &'a BackendSample,
 ) -> Option<ActorWitness<'a>> {
-    matches!(point.scope, ActivityScopeBasis::SessionDatabase | ActivityScopeBasis::RequestDatabase).then_some(
-        ActorWitness {
-            key: &point.key,
-            database_oid: backend.database_oid.as_deref(),
-            backend_type: backend.backend_type.as_deref(),
-            idle: point.idle,
-            statement_available: point.statement.is_available(),
-        },
-    )
+    let in_a_database =
+        matches!(point.scope, ActivityScopeBasis::SessionDatabase | ActivityScopeBasis::RequestDatabase);
+    (point.is_valid() && in_a_database).then_some(ActorWitness {
+        key: &point.key,
+        database_oid: backend.database_oid.as_deref(),
+        backend_type: backend.backend_type.as_deref(),
+        idle: point.idle,
+        statement_available: point.statement.is_available(),
+    })
 }
 fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()
@@ -336,6 +333,20 @@ pub fn blocking_lock_resources_sql() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fixtures::blocking_rows::metadata;
+
+    #[test]
+    fn a_session_is_a_witness_only_if_its_row_holds_together_and_says_when_it_started() {
+        let witness = |change: fn(&mut BackendPoint)| {
+            let mut point = decode_row(metadata(7, "42", false), "42").unwrap().facts.unwrap();
+            change(&mut point);
+            point.transaction_witness().map(|witness| witness.key.session.id.clone())
+        };
+        assert_eq!(witness(|_| {}).as_deref(), Some("7"));
+        assert_eq!(witness(|point| point.request_counters = None), None, "a request without counters");
+        assert_eq!(witness(|point| point.key.session.generation = "unknown".into()), None);
+        assert_eq!(witness(|point| point.scope = ActivityScopeBasis::OtherDatabase), None);
+    }
 
     fn session(state: &str, wait: Option<&str>) -> Session {
         Session {

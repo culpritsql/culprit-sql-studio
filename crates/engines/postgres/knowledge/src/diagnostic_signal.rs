@@ -95,3 +95,27 @@ impl Trouble for PostgresDiagnosticSignal {
         None
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::NativeActivityIdentity;
+
+    #[test]
+    fn a_wait_for_transaction_metadata_belongs_to_a_request_that_the_server_named() {
+        let named = |id: &str| NativeActivityIdentity { id: id.into(), generation: "2020-01-01T05:00:00Z".into() };
+        let valid = |session: &str, request: Option<&str>, statement: Option<&str>| {
+            PostgresDiagnosticSignal::TransactionMetadataWait {
+                key: ActivityKey { session: named(session), request: request.map(named), transaction: None },
+                statement_identity: statement.map(NativeIdentity::new),
+                mechanism: TransactionMetadataWait::Subtransaction,
+            }
+            .is_valid()
+        };
+        assert!(valid("7", Some("statement"), Some("native statement")));
+        assert!(valid("7", Some("statement"), None), "the server can name a request without its statement");
+        assert!(!valid("", Some("statement"), None), "a session without a name");
+        assert!(!valid("7", None, None), "only a request waits for it");
+        assert!(!valid("7", Some("statement"), Some("")), "a statement without a name");
+    }
+}

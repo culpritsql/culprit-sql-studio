@@ -6,6 +6,7 @@ use crate::{
         statement_rows::{fields, metadata, row, row_with_stats_since},
     },
     instance::StatementCatalog,
+    statements::shipped_catalog,
 };
 use culprit_model::{Counter, ResetMarker};
 use culprit_protocol::{CatalogDefinitionKind, EarlierTotals, StatementCounterBlock, StatementPopulation};
@@ -247,6 +248,29 @@ fn a_server_that_doesnt_tell_since_when_it_counts_leaves_its_start_open() {
     assert_eq!(compared.since.unwrap().observed_at, first.samples[0].observed_at);
     let counted = EarlierTotals::Counted { reset: ResetMarker::Unknown, totals: first.samples[0].totals.clone() };
     assert_eq!(second.earlier, Some(vec![counted]));
+}
+
+#[test]
+fn the_sums_of_all_statements_belong_to_the_database_that_was_read() {
+    let page = header(Recipe::Statements, &metadata(180_000));
+    let [(_, all), _] = two_reads(false);
+    let held = |scope| {
+        let all = StatementPopulation { scope, ..all.clone() };
+        page.qualify(PageRow::StatementPopulation(Box::new(all))).is_ok()
+    };
+    assert!(held(MeasurementScope::Database));
+    assert!(!held(MeasurementScope::Server));
+}
+
+/// The server goes through every entry for each read of them.
+#[test]
+fn the_server_is_checked_before_and_after_a_read_of_up_to_100_000_entries() {
+    let checked = |entries| {
+        let extension = StatementCatalog { max_entries: Some(entries), ..shipped_catalog(180_000) };
+        request(Recipe::Statements).brackets_owner(&Metadata { statements: Some(extension), ..metadata(180_000) })
+    };
+    assert!(checked(100_000));
+    assert!(!checked(100_001));
 }
 
 /// Without a start to compare with, two hours would be a long time to wait for the statements that don't run.

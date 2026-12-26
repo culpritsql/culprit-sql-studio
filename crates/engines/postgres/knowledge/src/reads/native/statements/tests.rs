@@ -292,6 +292,20 @@ fn guarded_entries_preserve_saved_native_stats_since_and_independent_extrema_ins
     }
 }
 
+/// The counters of an entry say themselves when it began. A text has only its identity.
+#[test]
+fn a_text_belongs_to_an_entry_that_began_before_it_was_read() {
+    let meta = metadata(180_000);
+    let accepted = |since: &str| {
+        let mut identity = counters(&row(), &meta).unwrap().identity;
+        identity.qualifiers.insert("stats_since".into(), since.into());
+        validate_guarded_definition(&identity, &meta.at, &meta, None).is_ok()
+    };
+    assert!(accepted("2020-01-01T12:00:00.000000000Z"));
+    assert!(!accepted("2020-01-03T00:00:00.000000000Z"), "it began after the read");
+    assert!(!accepted("2020-01-01T13:00:00+01:00"), "the same time in other words would be another entry");
+}
+
 fn identity_scan_row(row: &Row, started_at: &str) -> Row {
     let fields = ["queryid", "userid", "dbid", "toplevel", "stats_since"]
         .into_iter()
