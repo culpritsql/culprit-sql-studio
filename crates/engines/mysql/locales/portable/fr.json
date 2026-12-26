@@ -3,6 +3,7 @@
     "source_hashes": {
       "check.chatty_query.sequence.mariadb": "cface9844f62f78af361fefc89d0aefef4c5098913d7a4ad1d6249d0b3400e72",
       "check.chatty_query.sequence.mysql": "af8d75091c40ec197e3914b04d7eec612bc856f18ff8f41fa6fdc846f46b4b44",
+      "check.unindexed_fk.summary.uuid_text_cost.mysql": "788e38a1e5f41c48b1ba35bb39aff470b8891edff09172fa9cd733318f105c16",
       "check.unstable_query.verify.slow_query_log": "0aa43bfeb2994a6a11e6496b34e838cec01e8dced47fb27ab567c98efe99d691",
       "core.blocking.advice.prepared.mysql": "9dafcf5cd28e194f545821d1e342f874d191e86c1a6484f17601e19962548bba",
       "core.blocking.advice.prevent.mysql": "57c1eeed0af3f0237e1364ae9b9e2b538511c27a45b1980cc122879e06aadec8",
@@ -111,6 +112,7 @@
   },
   "check.chatty_query.sequence.mariadb": "une SEQUENCE (`NEXT VALUE FOR`) ou une colonne AUTO_INCREMENT",
   "check.chatty_query.sequence.mysql": "une colonne AUTO_INCREMENT",
+  "check.unindexed_fk.summary.uuid_text_cost.mysql": "Stocker des UUID sous forme de chaînes de 36 caractères (hexadécimal et tirets) occupe plus de deux fois l’espace de clé du type `binary(16)` de 16 octets de MySQL (avec `UUID_TO_BIN` / `BIN_TO_UUID`), ce qui agrandit chaque index B-tree et chaque référence de clé étrangère qui la concerne, et réduit la densité du buffer pool.",
   "check.unstable_query.verify.slow_query_log": "journal des requêtes lentes",
   "core.blocking.advice.prepared.mysql": "Il n’y a aucune session à arrêter : cette transaction a été préparée pour une validation en deux phases (XA). Elle garde ses verrous jusqu’à ce que quelqu’un la termine, même après un redémarrage. XA RECOVER la liste. Vérifiez auprès de l’application qui l’a préparée comment elle devait se terminer, puis exécutez XA COMMIT ou XA ROLLBACK avec son XID.",
   "core.blocking.advice.prevent.mysql": "Gardez les transactions courtes ; les sessions en attente abandonnent après innodb_lock_wait_timeout (50 s par défaut).",

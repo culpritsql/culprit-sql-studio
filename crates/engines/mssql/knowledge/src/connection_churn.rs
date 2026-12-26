@@ -2,16 +2,22 @@
 
 use culprit_check_kit::{
     Wording,
-    connection_churn::{ConnectionChurnRule, ConnectionEvidence},
+    connection_churn::{AcceptedConnections, ConnectionChurnRule, ConnectionEvidence},
 };
 use culprit_model::{Fix, Platform, format, resources::signal_id, t};
 
 pub static RULE: ConnectionChurnRule = ConnectionChurnRule {
     reported_from: |server| (!server.on(Platform::AzureSqlDatabase)).then_some(10.0),
     kept_open: |evidence| evidence.signal(signal_id::POOLED_REUSE).is_some_and(|percent| percent >= 90.0),
+    accepted,
     explain,
     fix,
 };
+
+fn accepted(connections: &AcceptedConnections<'_>) -> String {
+    let AcceptedConnections { product, ago, rate } = *connections;
+    t!("check.connection_churn.accepted.mssql", engine = product, ago = ago, rate = rate)
+}
 
 fn explain(evidence: &ConnectionEvidence<'_>) -> String {
     match evidence.signal(signal_id::POOLED_REUSE) {

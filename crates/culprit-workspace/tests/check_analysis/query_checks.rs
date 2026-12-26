@@ -691,7 +691,7 @@ fn sql_servers_recommendation_carries_the_regression_of_its_query() {
     assert_eq!(about_8, vec!["tuning-advice:force:8"]);
     let f = find(&report.findings, "tuning-advice:force:8").unwrap();
     assert!(f.title.contains("(estimated 70% less CPU per run)"), "{}", f.title);
-    assert!(f.summary.contains("Query Store's timeline: until Oct 11, 10:45 UTC it averaged"), "{}", f.summary);
+    assert!(f.summary.contains("Timeline from Query Store: until Oct 11, 10:45 UTC it averaged"), "{}", f.summary);
     assert!(f.metrics.iter().any(|m| m.label == "Plan change"), "{:?}", f.metrics);
     assert!(super::granted_fix(&report.snapshot.server.engine, f).unwrap().contains("@plan_id = 8"));
     let alone = {

@@ -49,6 +49,8 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     statements: crate::failure_advice::STATEMENT_POLICY,
     recorded_statements: Some(&crate::recorded_statements::DigestStatements),
     large_value_advice: None,
+    large_value_storage: None,
+    audit_log: Some(culprit_model::catalog_key!("check.audit_log.mysql")),
     assess_statistics: |_| Default::default(),
     foreign_key_words: ForeignKeyWords::NONE,
     new_index_cost: |_| None,

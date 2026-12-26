@@ -6,6 +6,7 @@ use crate::table_advice::NativeTableAdvice;
 use std::collections::BTreeMap;
 
 use culprit_model::finding::BriefRules;
+use culprit_model::i18n::CatalogKey;
 use culprit_model::plan::{PlanRuleId, PortablePlan};
 use culprit_model::{Engine, EngineId, GrammarProfile, PlanPolicy, RosterBuildError};
 use culprit_protocol::CountedSource;
@@ -121,10 +122,14 @@ pub struct EngineAnalysisPolicy {
     /// the engine that says so.
     pub recorded_statements: Option<&'static dyn RecordedStatements>,
     pub large_value_advice: Option<&'static NativeTableAdvice>,
+    /// How to keep values that must stay in less room, for the checks of large rows and of what statements write to the log.
+    pub large_value_storage: Option<CatalogKey<'static>>,
+    /// How to turn on security auditing with what this engine has for it.
+    pub audit_log: Option<CatalogKey<'static>>,
     pub assess_statistics: fn(StatisticsCatalog<'_>) -> StatisticsAssessment,
     pub foreign_key_words: ForeignKeyWords,
     /// What an index of such a kind of table costs beside its writes, and how its statements run.
-    pub new_index_cost: fn(Option<&str>) -> Option<culprit_model::i18n::CatalogKey<'static>>,
+    pub new_index_cost: fn(Option<&str>) -> Option<CatalogKey<'static>>,
     pub modify_existing_index: fn(&ExistingIndexChange<'_>) -> ExistingIndexAdvice,
     pub plan: &'static PlanAnalysisPolicy,
     pub brief_rules: &'static BriefRules,
@@ -144,6 +149,8 @@ impl EngineAnalysisPolicy {
             statements: StatementPolicy::EMPTY,
             recorded_statements: None,
             large_value_advice: None,
+            large_value_storage: None,
+            audit_log: None,
             assess_statistics: |_| StatisticsAssessment::default(),
             foreign_key_words: ForeignKeyWords::NONE,
             new_index_cost: |_| None,

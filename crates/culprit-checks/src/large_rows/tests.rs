@@ -1,5 +1,6 @@
 use culprit_check_kit::{
     Check,
+    engine_policy::EngineAnalysisPolicy,
     test_support::{ScanFixture, profile::PROFILE},
 };
 use culprit_model::{
@@ -173,6 +174,24 @@ fn rows_of_sixteen_kilobytes_that_are_half_large_values_are_large_rows() {
         }),
         1
     );
+}
+
+/// An engine that has no own way to store them gets the shared advice alone.
+#[test]
+fn the_engine_says_how_to_keep_large_values_in_less_room() {
+    static STORES: EngineAnalysisPolicy = EngineAnalysisPolicy {
+        large_value_storage: Some(culprit_model::catalog_key!("check.large_rows.verify.smaller_values")),
+        ..EngineAnalysisPolicy::default_for(PROFILE.id)
+    };
+    static SILENT: EngineAnalysisPolicy = EngineAnalysisPolicy::default_for(PROFILE.id);
+    let fix = |owner| {
+        let fixture = documents().admit().with_policies(AnalysisPolicies::new([owner]).unwrap());
+        let check = LargeRowsDiagnosis::bind(fixture.origin(), fixture.plans(), fixture.policies());
+        check.run(&fixture.scan()).unwrap().listed.remove(0).fix.unwrap().summary
+    };
+    let shared = t!("check.large_rows.fix.read_columns");
+    assert_eq!(fix(&SILENT), shared);
+    assert_eq!(fix(&STORES), format!("{shared} {}", t!("check.large_rows.verify.smaller_values")));
 }
 
 #[test]

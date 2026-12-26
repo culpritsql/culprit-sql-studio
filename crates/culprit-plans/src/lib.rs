@@ -165,7 +165,7 @@ pub fn detect_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
 ) -> std::result::Result<Option<DetectedFormat>, PlanReadError> {
     check_input_size(text)?;
     let cleaned = clean(text);
-    let probe = prepare(text, &cleaned, original_input)?;
+    let probe = prepare(text, &cleaned, original_input, scope)?;
     if probe.is_saved_plan() {
         // Detection identifies the format. The saved reader checks its fields before admission.
         let Some(owner) = probe.saved_owner() else { return Ok(None) };
@@ -213,7 +213,7 @@ pub fn read_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
 ) -> std::result::Result<PlanWire<F>, PlanReadError> {
     check_input_size(text)?;
     let cleaned = clean(text);
-    let probe = prepare(text, &cleaned, original_input).or_else(|error| {
+    let probe = prepare(text, &cleaned, original_input, scope).or_else(|error| {
         // The general JSON probe can hit its recursion limit before it recognizes a saved envelope.
         // Confirm its current wire shape with the bounded reader before reporting its import limit.
         let document = cleaned.trim();
@@ -257,7 +257,7 @@ pub fn read_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
         None => {
             let unsupported_format =
                 scope.registrations.iter().find_map(|owner| owner.policy.unsupported_format(probe.text));
-            return Err(unrecognized(probe.text, unsupported_format).into());
+            return Err(with_formats(unrecognized(probe.text, unsupported_format), scope).into());
         }
     };
     finalize(&mut plan, scope, &mut observe)?;
@@ -391,7 +391,12 @@ fn check_input_size(text: &str) -> Result<()> {
     Ok(())
 }
 
-fn prepare<'a>(input: &'a str, cleaned: &'a str, original_input: bool) -> Result<Probe<'a>> {
+fn prepare<'a, F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
+    input: &'a str,
+    cleaned: &'a str,
+    original_input: bool,
+    scope: PlanScope<'_, F, E>,
+) -> Result<Probe<'a>> {
     let block = cleaned.trim_end().trim_start_matches(['\n', '\r']);
     let block = match block.find(|character: char| !character.is_whitespace()) {
         Some(first) => &block[block[..first].rfind('\n').map_or(0, |position| position + 1)..],
@@ -401,15 +406,20 @@ fn prepare<'a>(input: &'a str, cleaned: &'a str, original_input: bool) -> Result
     let preserves_document = input.trim_matches([' ', '\t', '\r', '\n']) == text;
     let document = if preserves_document { input } else { text };
     Probe::new(input, document, block, text, original_input && preserves_document)
+        .map_err(|error| with_formats(error, scope))
 }
 
 fn too_large(bytes: usize) -> Error {
     Error::invalid(t!("engine.plans.too_large", size = format::digits((bytes / (1024 * 1024)).to_string())))
 }
 
+fn format_label<F: NativePlanFacts>(codec: &CodecRegistration<F>) -> String {
+    culprit_model::i18n::t(codec.label, &[])
+}
+
 fn unreadable<F: NativePlanFacts>(codec: &CodecRegistration<F>, cause: Error) -> Error {
-    let label = culprit_model::i18n::t(codec.label, &[]);
-    let error = Error::invalid(message!("engine.plans.unreadable", format = label, why = cause.message_source()));
+    let format = format_label(codec);
+    let error = Error::invalid(message!("engine.plans.unreadable", format = format, why = cause.message_source()));
     match cause.hint_source() {
         Some(hint) => error.with_hint(hint),
         None => error,
@@ -422,14 +432,30 @@ fn unrecognized(text: &str, unsupported_format: Option<culprit_model::i18n::Cata
         insights::plan_key_message(key).render()
     } else if prefix.starts_with('<') {
         t!("engine.plans.unrecognized.xml")
-    } else if prefix.contains("|--") {
-        t!("engine.plans.unrecognized.showplan_text")
     } else if prefix.starts_with(['{', '[']) {
         t!("engine.plans.unrecognized.json")
     } else {
         t!("engine.plans.unrecognized.other")
     };
-    Error::invalid(message).with_hint(t!("engine.plans.unrecognized.hint"))
+    Error::invalid(message)
+}
+
+/// Text that no reader took: say which formats the installed readers know.
+fn with_formats<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
+    error: Error,
+    scope: PlanScope<'_, F, E>,
+) -> Error {
+    let formats: Vec<_> = scope
+        .registrations
+        .iter()
+        .flat_map(|owner| owner.codecs)
+        .filter(|codec| codec.codec.is_some())
+        .map(format_label)
+        .collect();
+    if formats.is_empty() {
+        return error;
+    }
+    error.with_hint(t!("engine.plans.unrecognized.hint", formats = format::list(&formats)))
 }
 
 fn clean(text: &str) -> String {
@@ -526,6 +552,20 @@ mod tests {
             panic!("malformed input reached {step:?}");
         });
         assert!(matches!(failure, Err(PlanReadError::Invalid(_))));
+    }
+
+    /// Without a reader there is no format to name, so the hint is left out.
+    #[test]
+    fn a_refusal_names_no_format_when_no_reader_is_installed() {
+        for (input, message) in [
+            ("an unrelated document", t!("engine.plans.unrecognized.other")),
+            ("<html/>", t!("engine.plans.unrecognized.xml")),
+            ("{\"rows\": []}", t!("engine.plans.unrecognized.json")),
+        ] {
+            let refused = read_plan_in(input, PlanSource::Detect, true, empty_scope(), |_, _| {});
+            let error = refused.map(|_| ()).unwrap_err().into_error();
+            assert_eq!((error.message, error.hint), (message, None), "{input}");
+        }
     }
 
     #[test]

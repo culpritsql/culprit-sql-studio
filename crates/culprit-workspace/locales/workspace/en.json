@@ -27,7 +27,7 @@
   "engine.changes.untracked.not_tracked": "Culprit's earlier scans didn't track it (it wasn't among the heaviest queries then)",
   "engine.collected_analysis.partial_settings": "Some settings were unavailable or applied only to the observed session. Their absence does not establish that the server configuration is healthy.",
   "engine.collected_analysis.recovery_settings": "Some maintenance settings cannot establish a current maintenance problem while this database is in its observed recovery role. The original values remain available.",
-  "engine.connection.choose_engine_hint": "Choose the engine explicitly: PostgreSQL, SQL Server, MySQL or SQLite (--engine in the CLI)",
+  "engine.connection.choose_engine_hint": "Choose the engine explicitly: {engines} (--engine in the CLI)",
   "engine.connection.empty_password": "The password is empty",
   "engine.connection.name_taken": "A connection named '{name}' already exists",
   "engine.connection.name_taken_hint": "Pick another alias for it",

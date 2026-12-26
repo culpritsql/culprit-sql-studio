@@ -374,7 +374,7 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     statistics_advice: Some(statistics_advice),
     spill_advice: Some(culprit_model::PlanSpillAdvice::StatementMemoryGrant),
     query_work: &QUERY_WORK,
-    unsupported_format: None,
+    unsupported_format: Some(crate::plan::unsupported_format),
     deadlock_retry_detail: Some(TextSpec {
         key: catalog_key!("core.deadlock.fix.retry.detail_error"),
         args: &[("code", "1205")],
@@ -450,7 +450,10 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     capability_labels: &[(Capability::IntervalHistory, catalog_key!("core.model.capability.query_store"))],
     query_log_status: None,
     index_write_accounting: IndexWriteAccounting::Statements,
-    uuid_storage: Some(UuidStorage { data_type: "uniqueidentifier", cost_context: "mssql" }),
+    uuid_storage: Some(UuidStorage {
+        data_type: "uniqueidentifier",
+        cost: catalog_key!("check.unindexed_fk.summary.uuid_text_cost.mssql"),
+    }),
     evidence_presentation: EvidenceValues {
         storage_about: key!("ui.beyond_time.storage.about"),
         health_empty: key!("ui.health.empty_hint"),

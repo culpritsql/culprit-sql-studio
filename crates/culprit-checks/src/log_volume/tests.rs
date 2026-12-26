@@ -54,6 +54,7 @@ fn wrote_on(profile: &'static Profile, text: &str, pages: f64) -> ScanFixture {
 fn found(scan: ScanFixture, compression: Compression) -> Vec<Finding> {
     let owner = EngineAnalysisPolicy {
         statements: StatementPolicy { image_compression: compression, ..StatementPolicy::EMPTY },
+        large_value_storage: Some(culprit_model::catalog_key!("check.large_rows.verify.smaller_values")),
         ..EngineAnalysisPolicy::default_for(PROFILE.id)
     };
     let policies = AnalysisPolicies::new([&*Box::leak(Box::new(owner))]).unwrap();
@@ -136,7 +137,9 @@ fn a_table_of_large_values_is_named_before_its_log() {
         share = share_words(0.9),
         log = "wal"
     );
-    assert!(fix.starts_with(&large), "{fix}");
+    // Then how this engine keeps them in less room.
+    let storage = t!("check.large_rows.verify.smaller_values");
+    assert!(fix.starts_with(&format!("{large} {storage}")), "{fix}");
 }
 
 #[test]

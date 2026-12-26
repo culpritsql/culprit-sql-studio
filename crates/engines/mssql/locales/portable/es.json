@@ -2,6 +2,7 @@
   "_meta": {
     "source_hashes": {
       "check.chatty_query.sequence.mssql": "d9fe384c5ffbf799793a892e933bb414075356289c0c52a0a11ce2c221782c24",
+      "check.unindexed_fk.summary.uuid_text_cost.mssql": "0a54da67cffe0e15ac693f83e8985dce5cddcd4f4499f6a82b5833006768fe45",
       "check.untrusted_constraint.fix.check": "159a700dd75f07820b98182b812c3fae958e9a755daf9dcfb23601e8a6ef1245",
       "check.untrusted_constraint.summary.nocheck": "14fb0ce9c2b62761ad4a180c31aa2b55f796e0539d9dc44dd17d088e788d0b1c",
       "check.untrusted_constraint.title.untrusted": "b8a3ee04e38e0314f8113cd67f37f46a3de293ebacccb7254794d1b7ed7990af",
@@ -43,7 +44,6 @@
       "engine.events.unsupported_version": "c37e98d80d4a4f52c4f1b97b36ac09610064745fed2b700862d9bc15df2bb9a6",
       "engine.plans.format.showplan_xml": "433c67138d9001c4aff041abd9d675fe2ba8f46b5fc86c37147536765cee24f4",
       "engine.plans.unrecognized.showplan_text": "1935140fa3e7da5d21d5f1e70ee7b2970ac7d0e55fbb88dccb945d9aeceedf49",
-      "engine.plans.unrecognized.xml": "51c1aa89f12ad84541fc64d99b350dd3afdc4db363ba8c70c28c6ad2640d7006",
       "insight.eager_spool.detail": "07fb2782d1d618019984bfd26a6af85ac0daf5fe280f27ffd79df641a1171d1e",
       "insight.eager_spool.detail_keys": "ead975ea2a876e45cac479fe5fb67321573033b8bd5f22b413900c1e24340d47",
       "insight.eager_spool.fix": "371319677802f4e0a609d1be0fe55aa89d3d5eaef1f0c5a35a0d85c242602ad0",
@@ -250,6 +250,7 @@
     }
   },
   "check.chatty_query.sequence.mssql": "una SEQUENCE (`NEXT VALUE FOR`)",
+  "check.unindexed_fk.summary.uuid_text_cost.mssql": "Guardar UUID como cadenas hexadecimales de 36 caracteres con guiones ocupa más del doble de espacio de clave que el tipo `uniqueidentifier` nativo de 16 bytes de SQL Server, lo que agranda cada índice B-tree y cada referencia de clave foránea sobre ella y reduce la densidad del grupo de búferes.",
   "check.untrusted_constraint.fix.check": "Comprueba las filas existentes para que SQL Server vuelva a confiar en {n, plural, one {ella} other {ellas}}. Lee la tabla entera y la bloquea mientras se ejecuta: prográmalo fuera de las horas de mayor carga. Falla si una fila incumple la restricción; corrige antes esas filas.",
   "check.untrusted_constraint.summary.nocheck": "{names} {n, plural, one {se creó o se reactivó} other {se crearon o se reactivaron}} WITH NOCHECK, así que las filas existentes nunca se comprobaron contra {n, plural, one {ella} other {ellas}}. El optimizador solo se basa en restricciones de confianza: no puede quitar una combinación con la tabla referenciada cuando no se usa ninguna de sus columnas, ni descartar valores que excluye una restricción CHECK, así que planifica trabajo que podría ahorrarse.",
   "check.untrusted_constraint.title.untrusted": "SQL Server no confía en la {kind, select, foreign_key {clave foránea} other {restricción CHECK}} {name} de {table}",
@@ -291,7 +292,6 @@
   "engine.events.unsupported_version": "Este archivo de Extended Events (.xel) utiliza una versión de formato no compatible.",
   "engine.plans.format.showplan_xml": "XML de showplan de SQL Server",
   "engine.plans.unrecognized.showplan_text": "Este es un plan de texto de SQL Server (SHOWPLAN_TEXT); Culprit lee el plan XML (SET SHOWPLAN_XML ON o Save Execution Plan As en SSMS)",
-  "engine.plans.unrecognized.xml": "Este XML no es un plan de ejecución de SQL Server",
   "insight.eager_spool.detail": "{n, plural, one {El Index Spool copia {rows} fila de {named, select, true {{table}} other {la tabla}} a un índice temporal en tempdb en cada ejecución y luego lo elimina, porque ningún índice sirve para la búsqueda.} other {El Index Spool copia {rows} filas de {named, select, true {{table}} other {la tabla}} a un índice temporal en tempdb en cada ejecución y luego lo elimina, porque ningún índice sirve para la búsqueda.}}",
   "insight.eager_spool.detail_keys": "{n, plural, one {El Index Spool copia {rows} fila de {named, select, true {{table}} other {la tabla}} a un índice temporal en tempdb en cada ejecución y luego lo elimina, porque ningún índice sirve para la búsqueda por {keys}.} other {El Index Spool copia {rows} filas de {named, select, true {{table}} other {la tabla}} a un índice temporal en tempdb en cada ejecución y luego lo elimina, porque ningún índice sirve para la búsqueda por {keys}.}}",
   "insight.eager_spool.fix": "Crea ese índice de forma permanente, para que el trabajo se haga una sola vez y no en cada ejecución.",

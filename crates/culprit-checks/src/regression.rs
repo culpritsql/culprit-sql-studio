@@ -370,7 +370,7 @@ fn words(
         None => t!("check.regression.title", query = query, factor = factor, when = when.clone()),
     };
     let before = format::duration(s.before_ms);
-    let mut summary = vec![step_sentence(time, regression, false)];
+    let mut summary = vec![step_sentence_message(time.into(), regression, None).render()];
     summary.push(match &regression.plan {
         Some(change) => t!(
             "check.regression.summary.plan_change",
@@ -419,21 +419,12 @@ fn words(
     words
 }
 
-/// The step in a regression's runs, as its own finding says it ("Until Oct 11, 10:44 UTC it averaged …"), or
-/// (`told_elsewhere`) as a finding that takes it in says it (prefixed with the timeline source's name).
-pub fn step_sentence<P, C, V, W>(
-    time: String,
-    regression: &Regression<'_, P, C, V, W>,
-    told_elsewhere: bool,
-) -> String {
-    step_sentence_message(culprit_model::i18n::Message::from(time), regression, told_elsewhere).render()
-}
-
-/// Typed catalog-message form of [`step_sentence`] so post-record refinement preserves argument kinds.
-pub fn step_sentence_message<P, C, V, W>(
+/// The step in a regression's runs, as its own finding says it ("Until Oct 11, 10:44 UTC it averaged …"). A finding that
+/// takes it in was read from elsewhere, so there the sentence begins with the `source` of the timeline.
+fn step_sentence_message<P, C, V, W>(
     time: culprit_model::i18n::Message,
     regression: &Regression<'_, P, C, V, W>,
-    told_elsewhere: bool,
+    source: Option<culprit_model::i18n::Message>,
 ) -> culprit_model::i18n::Message {
     use culprit_model::i18n::MessageValue;
     let Regression { shift: s, since, after_hours, .. } = regression;
@@ -444,8 +435,8 @@ pub fn step_sentence_message<P, C, V, W>(
     let per_day = MessageValue::Duration(s.extra_ms() * 24.0 / after_hours);
     let total = MessageValue::Duration(s.extra_ms());
     let span = hours_phrase_message(*after_hours);
-    match (*after_hours >= PER_DAY_MIN_HOURS, told_elsewhere) {
-        (true, false) => culprit_model::message!(
+    match (*after_hours >= PER_DAY_MIN_HOURS, source) {
+        (true, None) => culprit_model::message!(
             "check.regression.summary.per_day",
             until = until,
             before = before,
@@ -454,8 +445,9 @@ pub fn step_sentence_message<P, C, V, W>(
             extra = per_day,
             time = time
         ),
-        (true, true) => culprit_model::message!(
+        (true, Some(source)) => culprit_model::message!(
             "check.regression.timeline.per_day",
+            source = source,
             until = until,
             before = before,
             after = after,
@@ -463,7 +455,7 @@ pub fn step_sentence_message<P, C, V, W>(
             extra = per_day,
             time = time
         ),
-        (false, false) => culprit_model::message!(
+        (false, None) => culprit_model::message!(
             "check.regression.summary.total",
             until = until,
             before = before,
@@ -473,8 +465,9 @@ pub fn step_sentence_message<P, C, V, W>(
             time = time,
             span = span
         ),
-        (false, true) => culprit_model::message!(
+        (false, Some(source)) => culprit_model::message!(
             "check.regression.timeline.total",
+            source = source,
             until = until,
             before = before,
             after = after,
@@ -497,7 +490,12 @@ pub fn regression_timeline_message_with<'s, P, C, V: PlanVariantTiming, W>(
     let selected = workload.query(query)?;
     let regression =
         regression_cases(workload, started_at, queries).into_iter().find(|r| std::ptr::eq(r.query, selected))?;
-    Some(step_sentence_message(time_noun, &regression, true))
+    // A plan cache keeps no history of its own: there Culprit compared what it read each time.
+    let source = match regression.timeline.source {
+        TimelineSource::Scans => culprit_model::message!("check.regression.timeline.own_scans"),
+        _ => workload.source_message(),
+    };
+    Some(step_sentence_message(time_noun, &regression, Some(source)))
 }
 
 /// A plan that first ran around the start of the slow period and is slower than an earlier one.

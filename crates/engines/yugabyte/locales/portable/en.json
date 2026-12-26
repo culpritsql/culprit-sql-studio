@@ -1,5 +1,6 @@
 {
   "_meta": {},
+  "check.unindexed_fk.summary.uuid_text_cost.yugabyte": "Storing 36-character hex-plus-hyphen UUID strings uses more than twice the key space of YSQL's native 16-byte `uuid` type, enlarging every B-tree index and foreign-key reference on it and reducing buffer-pool density.",
   "check.untrusted_constraint.fix.cost_ysql": "Distributed table scans and validation locks",
   "check.untrusted_constraint.fix.validate_ysql": "Validate existing rows in a planned maintenance window after checking this YugabyteDB version's validation support. Validation can issue distributed scans and acquire locks. It fails if a row breaks a constraint; fix those rows first. Do not assume PostgreSQL lock or concurrent-write guarantees.",
   "check.untrusted_constraint.summary.deferred": "{names} {n, plural, one {was} other {were}} added NOT VALID. YugabyteDB checks new and changed rows but has not checked the rows that existed when these constraints were added. Some old rows may violate them. Deferred validation can be deliberate during a migration; this catalog state does not establish a query-plan regression.",

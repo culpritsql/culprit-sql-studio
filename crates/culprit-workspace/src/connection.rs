@@ -703,7 +703,9 @@ impl Connections<'_> {
     fn establish_draft_target(&self, new: &NewConnection) -> Result<(ConnectionSpec, EstablishedTarget)> {
         let (spec, _) = parse_draft_identity(new, self.roster)?;
         let engine_id = spec.engine.clone().ok_or_else(|| {
-            Error::invalid(t!("engine.connection.unknown_engine")).with_hint(t!("engine.connection.choose_engine_hint"))
+            let engines: Vec<_> = self.roster.engines().map(|engine| engine.spec().label().to_owned()).collect();
+            Error::invalid(t!("engine.connection.unknown_engine"))
+                .with_hint(t!("engine.connection.choose_engine_hint", engines = format::list_or(&engines)))
         })?;
         let target = self.establish_target(&engine_id, &spec.auth)?;
         Ok((spec, target))
@@ -1898,6 +1900,24 @@ mod tests {
 
     use super::*;
     use crate::{Workspace, fixture_admission::fixture_roster};
+
+    #[test]
+    fn a_draft_of_an_unknown_engine_lists_the_engines_of_this_workspace() {
+        let hint = |engines: &[EngineId]| {
+            let home = tempfile::tempdir().unwrap();
+            let roster = culprit_portable_roster::builtin_subset(engines).unwrap();
+            let workspace = Workspace::open_in(home.path(), std::sync::Arc::new(roster));
+            let draft =
+                NewConnection { name: "shop".into(), input: "db.internal:6000/shop".into(), ..Default::default() };
+            let error = workspace.connections().validate_draft(&draft).unwrap_err();
+            assert_eq!(error.message, t!("engine.connection.unknown_engine"));
+            error.hint.unwrap()
+        };
+        let two = hint(&[engine_ids::CLICKHOUSE, engine_ids::YUGABYTE]);
+        assert!(two.contains("ClickHouse") && two.contains("YugabyteDB") && !two.contains("MySQL"), "{two}");
+        let three = hint(&[engine_ids::POSTGRES, engine_ids::MYSQL, engine_ids::SQLITE]);
+        assert!(three.contains("SQLite") && !three.contains("ClickHouse"), "{three}");
+    }
 
     #[test]
     fn scoped_paste_preserves_tls_and_admits_after_structural_validation() {

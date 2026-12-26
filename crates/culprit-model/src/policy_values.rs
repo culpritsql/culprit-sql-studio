@@ -232,7 +232,8 @@ pub enum LockCapture {
 #[derive(Clone, Copy)]
 pub struct UuidStorage {
     pub data_type: &'static str,
-    pub cost_context: &'static str,
+    /// What the text form costs compared with this type.
+    pub cost: crate::i18n::CatalogKey<'static>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

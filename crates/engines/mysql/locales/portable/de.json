@@ -3,6 +3,7 @@
     "source_hashes": {
       "check.chatty_query.sequence.mariadb": "cface9844f62f78af361fefc89d0aefef4c5098913d7a4ad1d6249d0b3400e72",
       "check.chatty_query.sequence.mysql": "af8d75091c40ec197e3914b04d7eec612bc856f18ff8f41fa6fdc846f46b4b44",
+      "check.unindexed_fk.summary.uuid_text_cost.mysql": "788e38a1e5f41c48b1ba35bb39aff470b8891edff09172fa9cd733318f105c16",
       "check.unstable_query.verify.slow_query_log": "0aa43bfeb2994a6a11e6496b34e838cec01e8dced47fb27ab567c98efe99d691",
       "core.blocking.advice.prepared.mysql": "9dafcf5cd28e194f545821d1e342f874d191e86c1a6484f17601e19962548bba",
       "core.blocking.advice.prevent.mysql": "57c1eeed0af3f0237e1364ae9b9e2b538511c27a45b1980cc122879e06aadec8",
@@ -111,6 +112,7 @@
   },
   "check.chatty_query.sequence.mariadb": "eine SEQUENCE (`NEXT VALUE FOR`) oder eine AUTO_INCREMENT-Spalte",
   "check.chatty_query.sequence.mysql": "eine AUTO_INCREMENT-Spalte",
+  "check.unindexed_fk.summary.uuid_text_cost.mysql": "UUIDs als 36-stellige Zeichenfolgen aus Hexziffern und Bindestrichen zu speichern, braucht mehr als doppelt so viel Schlüsselplatz wie der 16-Byte-Typ `binary(16)` von MySQL (mit `UUID_TO_BIN` / `BIN_TO_UUID`), vergrößert jeden B-Tree-Index und jeden Fremdschlüsselverweis darauf und verringert die Dichte im Pufferpool.",
   "check.unstable_query.verify.slow_query_log": "Slow Query Log",
   "core.blocking.advice.prepared.mysql": "Es gibt keine Sitzung, die man beenden könnte: Diese Transaktion wurde für ein Zwei-Phasen-Commit (XA) vorbereitet. Sie behält ihre Sperren, bis jemand sie beendet, auch nach einem Neustart. XA RECOVER führt sie auf. Klären Sie mit der Anwendung, die sie vorbereitet hat, wie sie enden sollte, und führen Sie dann XA COMMIT oder XA ROLLBACK mit ihrer XID aus.",
   "core.blocking.advice.prevent.mysql": "Halten Sie Transaktionen kurz; Wartende geben nach innodb_lock_wait_timeout auf (standardmäßig 50 s).",

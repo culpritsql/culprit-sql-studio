@@ -445,7 +445,10 @@ pub(crate) static CATALOG: CatalogProfile = CatalogProfile {
 pub(crate) static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     query_log_status: None,
     index_write_accounting: IndexWriteAccounting::NonHotRows,
-    uuid_storage: Some(UuidStorage { data_type: "uuid", cost_context: "postgres" }),
+    uuid_storage: Some(UuidStorage {
+        data_type: "uuid",
+        cost: catalog_key!("check.unindexed_fk.summary.uuid_text_cost.postgres"),
+    }),
     evidence_presentation: EvidenceValues {
         storage_about: key!("ui.beyond_time.storage.about_postgres"),
         health_empty: key!("ui.health.empty_hint"),

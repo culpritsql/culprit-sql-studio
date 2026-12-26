@@ -147,7 +147,6 @@ fn decode_probe_json(input: &str, positioned: bool) -> Result<Value> {
     serde_json::from_str(input).map_err(|error| {
         let reason = super::json_parse_message(&error, positioned.then_some(input.as_bytes()));
         Error::invalid(message!("plans.parse.invalid_json", reason = reason))
-            .with_hint(t!("engine.plans.unrecognized.hint"))
     })
 }
 

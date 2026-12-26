@@ -14,9 +14,18 @@ pub struct ConnectionChurnRule {
     pub reported_from: fn(ServerPolicyInput<'_>) -> Option<f64>,
     /// Whether the server's own numbers show that its connections are kept open or reused.
     pub kept_open: fn(&ConnectionEvidence<'_>) -> bool,
+    /// How many the server accepted on average, and which databases and applications its count covers.
+    pub accepted: fn(&AcceptedConnections<'_>) -> String,
     /// What a new connection costs, with what this server recorded about its own.
     pub explain: fn(&ConnectionEvidence<'_>) -> String,
     pub fix: fn(&ConnectionEvidence<'_>, &Wording<'_>) -> Fix,
+}
+
+/// The average since the server started or its statistics were reset, as a sentence shows it.
+pub struct AcceptedConnections<'a> {
+    pub product: &'a str,
+    pub ago: &'a str,
+    pub rate: &'a str,
 }
 
 pub struct ConnectionEvidence<'a> {

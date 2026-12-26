@@ -165,6 +165,11 @@ fn detect_showplan(probe: &Probe<'_>) -> Result<Claim> {
     Ok(if candidate.starts_with('<') && candidate.contains("ShowPlanXML") { Claim::Match } else { Claim::NoMatch })
 }
 
+/// SHOWPLAN_TEXT marks each operator with `|--`. It has no costs and no row counts to read.
+pub(crate) fn unsupported_format(text: &str) -> Option<culprit_model::i18n::CatalogKey<'static>> {
+    text.contains("|--").then_some(culprit_model::catalog_key!("engine.plans.unrecognized.showplan_text"))
+}
+
 fn detect_deadlock(text: &str) -> Claim {
     let text = text.trim();
     if text.starts_with('<') || text.contains("<deadlock") { Claim::Match } else { Claim::NoMatch }
@@ -185,6 +190,12 @@ mod test_support;
 #[cfg(test)]
 mod registration_tests {
     use super::*;
+
+    #[test]
+    fn a_text_plan_is_told_from_other_text() {
+        assert!(unsupported_format("  |--Clustered Index Scan(OBJECT:([db].[dbo].[t].[pk]))").is_some());
+        assert!(unsupported_format("->  Seq Scan on orders").is_none());
+    }
 
     #[test]
     fn detectors_and_priorities_are_present_in_both_feature_states() {

@@ -37,6 +37,7 @@ const GB: f64 = 1024.0 * 1024.0 * 1024.0;
 static CHURN: ConnectionChurnRule = ConnectionChurnRule {
     reported_from: |_| Some(10.0),
     kept_open: |evidence| evidence.session_length().is_some_and(|seconds| seconds >= 60.0),
+    accepted: |connections| format!("{} accepted {} connections", connections.product, connections.rate),
     explain: |_| t!("check.connection_churn.detail.postgres"),
     fix: |_, _| Fix { summary: t!("check.connection_churn.fix.postgres"), sql: None, cost: None },
 };

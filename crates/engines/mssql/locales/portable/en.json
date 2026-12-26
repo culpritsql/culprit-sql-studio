@@ -22,6 +22,7 @@
     }
   },
   "check.chatty_query.sequence.mssql": "a SEQUENCE (`NEXT VALUE FOR`)",
+  "check.unindexed_fk.summary.uuid_text_cost.mssql": "Storing 36-character hex-plus-hyphen UUID strings uses more than twice the key space of SQL Server's native 16-byte `uniqueidentifier` type, enlarging every B-tree index and foreign-key reference on it and reducing buffer-pool density.",
   "check.untrusted_constraint.fix.check": "Check the existing rows so SQL Server trusts {n, plural, one {it} other {them}} again. It reads the whole table and locks it while it runs: schedule it off-peak. It fails if a row breaks the constraint; fix those rows first.",
   "check.untrusted_constraint.summary.nocheck": "{names} {n, plural, one {was} other {were}} created or re-enabled WITH NOCHECK, so existing rows were never checked against {n, plural, one {it} other {them}}. The optimizer only relies on trusted constraints: it can't remove a join to the referenced table when no columns from it are used, or rule out values a check constraint excludes, so it plans work it could skip.",
   "check.untrusted_constraint.title.untrusted": "SQL Server doesn't trust the {kind, select, foreign_key {foreign key} other {check constraint}} {name} on {table}",
@@ -63,7 +64,6 @@
   "engine.events.unsupported_version": "This Extended Events (.xel) file uses an unsupported framing version.",
   "engine.plans.format.showplan_xml": "SQL Server showplan XML",
   "engine.plans.unrecognized.showplan_text": "This is a SQL Server text plan (SHOWPLAN_TEXT); Culprit reads the XML plan (SET SHOWPLAN_XML ON or Save Execution Plan As in SSMS)",
-  "engine.plans.unrecognized.xml": "This XML isn't a SQL Server execution plan",
   "insight.eager_spool.detail": "{n, plural, other {The Index Spool copies {rows} rows of {named, select, true {{table}} other {the table}} into a temporary index in tempdb on each run and drops it afterwards, because no index fits the lookup.}}",
   "insight.eager_spool.detail_keys": "{n, plural, other {The Index Spool copies {rows} rows of {named, select, true {{table}} other {the table}} into a temporary index in tempdb on each run and drops it afterwards, because no index fits the lookup on {keys}.}}",
   "insight.eager_spool.fix": "Create that index permanently, so the work happens once instead of on every run.",

@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence as CheckEvidence, MetricEvidence, MetricValue,
     Scan, SharedCheck, Verdict, Wording, Words,
-    connection_churn::{ConnectionChurnRule, ConnectionEvidence},
+    connection_churn::{AcceptedConnections, ConnectionChurnRule, ConnectionEvidence},
     evidence::requirements::Requirement,
 };
 use culprit_model::finding::{Actionability, Category, Confidence, DashboardSignalSlot, Subject, SubjectKind};
@@ -73,7 +73,6 @@ culprit_check_kit::diagnose!(ConnectionChurnDiagnosis);
 
 /// New connections a second since the server started, above the engine's bar, and what the engine says about them.
 pub struct ConnectionChurn<'s> {
-    engine: Engine,
     database: String,
     product_label: &'static str,
     rule: &'static ConnectionChurnRule,
@@ -117,7 +116,6 @@ fn churn_case<'s>(
         Severity::Low
     };
     Some(ConnectionChurn {
-        engine,
         database: server.database.clone(),
         product_label: profile.product(&server.product).map_or_else(|| profile.label(), |product| product.label),
         rule,
@@ -160,8 +158,7 @@ fn decision(case: ConnectionChurn<'_>) -> Decision<ConnectionChurn<'_>> {
 fn words(churn: &ConnectionChurn<'_>, wording: &Wording<'_>) -> Words {
     let mut words = Words::default();
     let rate = format::count(churn.rate);
-    // PostgreSQL counts sessions to this database; SQL Server's logins and MySQL's connections count the whole server,
-    // every database and application on it.
+    // Some engines count the sessions to this database, others those of the whole server with everything on it.
     words.title = if !churn.shared {
         t!("check.connection_churn.title.database", n = churn.rate, rate = &rate)
     } else {
@@ -175,13 +172,11 @@ fn words(churn: &ConnectionChurn<'_>, wording: &Wording<'_>) -> Words {
             at = format::moment(&period.observed_at)
         )
     } else {
-        t!(
-            "check.connection_churn.summary.accepted",
-            engine = churn.product_label,
-            ago = format::duration(churn.uptime_hours * 3_600_000.0),
-            rate = &rate,
-            scope = churn.engine.id().as_str()
-        )
+        (churn.rule.accepted)(&AcceptedConnections {
+            product: churn.product_label,
+            ago: &format::duration(churn.uptime_hours * 3_600_000.0),
+            rate: &rate,
+        })
     }];
     summary.push((churn.rule.explain)(&churn.evidence));
     summary.push(t!("check.connection_churn.summary.not_proof"));

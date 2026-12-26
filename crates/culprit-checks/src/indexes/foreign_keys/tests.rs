@@ -17,7 +17,10 @@ use culprit_model::{
 };
 
 const NATIVE_UUIDS: CapabilityProfile = CapabilityProfile {
-    uuid_storage: Some(UuidStorage { data_type: "uuid", cost_context: "postgres" }),
+    uuid_storage: Some(UuidStorage {
+        data_type: "uuid",
+        cost: culprit_model::catalog_key!("check.unindexed_fk.summary.uuid_text"),
+    }),
     tracks_heap_hot_updates: true,
     ..capabilities(false)
 };

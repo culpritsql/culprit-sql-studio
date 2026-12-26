@@ -8,11 +8,13 @@ use culprit_check_kit::{
     workload_family::FamilyPolicy,
 };
 use culprit_model::{
-    Counter, Severity,
+    Counter, Profile, Severity,
     finding::Finding,
     key,
     plan::{NodeKind, PortablePlan},
+    profile::{ConnectValues, ConnectionDisplay, ConnectionProfile},
     statement_metrics::ReadUnit,
+    t,
     waits::{WaitClass, WaitStat},
     workload::{
         PlanVariant, QueryFamily, QueryTrend, RequestEvidence, RuntimeDistribution, RuntimeDuration,
@@ -177,7 +179,11 @@ fn copies(copies: f64) -> Vec<Finding> {
 
 /// A statement that `requests` requests each sent `calls` times.
 fn repeated(requests: u32, calls: u32) -> Vec<Finding> {
-    let fixture = ScanFixture::healthy()
+    repeated_on(&profile::PROFILE, requests, calls)
+}
+
+fn repeated_on(engine: &'static Profile, requests: u32, calls: u32) -> Vec<Finding> {
+    let fixture = ScanFixture::of(engine)
         .query("item", "SELECT name FROM app.items WHERE id = 7", |query| {
             query.requests = Some(RequestEvidence {
                 requests: 10,
@@ -188,6 +194,22 @@ fn repeated(requests: u32, calls: u32) -> Vec<Finding> {
         })
         .admit();
     findings(&fixture, &RepeatedRequestDiagnosis)
+}
+
+/// An application that opens the file itself pays for no network, so fewer calls save less there.
+#[test]
+fn only_a_database_in_a_file_is_said_to_need_no_network() {
+    static SERVED: ConnectionProfile = ConnectionProfile {
+        connect: ConnectValues { file: None, ..profile::PROFILE.connection.connect },
+        display: ConnectionDisplay::STANDARD,
+        connection_security: None,
+        ..*profile::PROFILE.connection
+    };
+    static SERVER: Profile = Profile { connection: &SERVED, ..profile::PROFILE };
+    let fix = |engine| repeated_on(engine, 5, 20).remove(0).fix.unwrap().summary;
+    let shared = t!("check.repeated_request.fix");
+    assert_eq!(fix(&SERVER), shared);
+    assert_eq!(fix(&profile::PROFILE), format!("{shared} {}", t!("check.repeated_request.fix.file")));
 }
 
 /// 100,000 runs of 1 ms, of which `slow` took two seconds.

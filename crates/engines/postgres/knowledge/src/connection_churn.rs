@@ -2,16 +2,22 @@
 
 use culprit_check_kit::{
     Wording,
-    connection_churn::{ConnectionChurnRule, ConnectionEvidence},
+    connection_churn::{AcceptedConnections, ConnectionChurnRule, ConnectionEvidence},
 };
 use culprit_model::{Fix, format, t};
 
 pub static RULE: ConnectionChurnRule = ConnectionChurnRule {
     reported_from: |_| Some(2.0),
     kept_open: |evidence| evidence.session_length().is_some_and(|seconds| seconds >= 60.0),
+    accepted,
     explain,
     fix,
 };
+
+fn accepted(connections: &AcceptedConnections<'_>) -> String {
+    let AcceptedConnections { product, ago, rate } = *connections;
+    t!("check.connection_churn.accepted.postgres", engine = product, ago = ago, rate = rate)
+}
 
 fn explain(evidence: &ConnectionEvidence<'_>) -> String {
     let cost = t!("check.connection_churn.detail.postgres");

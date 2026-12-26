@@ -32,6 +32,8 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     statements: StatementPolicy { family: crate::family::statement_family::POLICY, ..StatementPolicy::EMPTY },
     recorded_statements: Some(&crate::recorded_statement::QueryIds),
     large_value_advice: None,
+    large_value_storage: Some(culprit_model::catalog_key!("check.large_rows.storage.yugabyte")),
+    audit_log: None,
     assess_statistics: |_| Default::default(),
     foreign_key_words: ForeignKeyWords::NONE,
     new_index_cost: |table_kind| Some(crate::index_advice::new_index_cost(table_kind)),

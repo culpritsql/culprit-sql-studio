@@ -549,7 +549,7 @@ fn word_uuid_text(u: &UuidText<'_>) -> Words {
             rows = format::count(rows),
             column_type = &col.data_type
         ),
-        t!("check.unindexed_fk.summary.uuid_text_cost", engine = u.native.cost_context),
+        culprit_model::i18n::t(u.native.cost, &[]),
     ]
     .join(" ");
     words.fix = Some(Fix {

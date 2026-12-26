@@ -64,6 +64,8 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     statements: crate::error_capture::STATEMENT_POLICY,
     recorded_statements: Some(&crate::statement_family::QueryStoreStatements),
     large_value_advice: None,
+    large_value_storage: Some(culprit_model::catalog_key!("check.large_rows.storage.mssql")),
+    audit_log: Some(culprit_model::catalog_key!("check.audit_log.mssql")),
     assess_statistics: crate::stale_statistics::assess,
     foreign_key_words: ForeignKeyWords::NONE,
     new_index_cost: |_| None,

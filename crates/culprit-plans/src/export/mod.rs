@@ -260,7 +260,7 @@ pub fn export_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
             let raw = plan.wire().raw.as_deref().ok_or_else(missing_native)?;
             let contents = if options.redacts() {
                 let cleaned = crate::clean(raw);
-                let probe = crate::prepare(raw, &cleaned, false)?;
+                let probe = crate::prepare(raw, &cleaned, false, scope)?;
                 let selected = crate::selected(&probe, PlanSource::Retained(wire.engine_id()), scope)
                     .map_err(crate::PlanReadError::into_error)?;
                 let Some(Selected::Native(owner, registration)) = selected else { return Err(missing_native()) };

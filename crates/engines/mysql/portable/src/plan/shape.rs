@@ -89,7 +89,6 @@ pub(super) fn ordered_json(document: &str, positioned: bool) -> Result<Value> {
                 "plans.parse.invalid_json",
                 reason = json_parse_message(&error, located.then_some(raw.as_bytes()))
             ))
-            .with_hint(t!("engine.plans.unrecognized.hint"))
         })
     };
     let mut value = decode(document, positioned)?;

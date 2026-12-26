@@ -1,6 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
+      "check.unindexed_fk.summary.uuid_text_cost.yugabyte": "0e135d4a7bc7d1b86332a98b34778e45b9623f0a76550dff939799cb317e0619",
       "check.untrusted_constraint.fix.cost_ysql": "c368407db572680fffa71152c9a58a93ff3ebbcb3cc50e587b4b29566d7e468d",
       "check.untrusted_constraint.fix.validate_ysql": "6dcd5c99525ef848908962926516ebf5b7209014024d05492a2f4f3efd5f14e0",
       "check.untrusted_constraint.summary.deferred": "4ed1c7845131d9a150caf17ef88260fee38a1fb2b1d538773ffcdbeecd2e213f",
@@ -49,6 +50,7 @@
       "ui.waits_panel.no_history.yugabyte": "c6359789f999ed57c671d728c07ddf9ae288e3aa04c454477b648a63cec1d92a"
     }
   },
+  "check.unindexed_fk.summary.uuid_text_cost.yugabyte": "Stocker des UUID sous forme de chaînes de 36 caractères (hexadécimal et tirets) occupe plus de deux fois l’espace de clé du type natif `uuid` de 16 octets de YSQL, ce qui agrandit chaque index B-tree et chaque référence de clé étrangère qui la concerne, et réduit la densité du buffer pool.",
   "check.untrusted_constraint.fix.cost_ysql": "Parcours de table distribués et verrous de validation",
   "check.untrusted_constraint.fix.validate_ysql": "Validez les lignes existantes pendant une fenêtre de maintenance planifiée, après avoir vérifié la prise en charge de la validation par cette version de YugabyteDB. La validation peut lancer des parcours distribués et prendre des verrous. Elle échoue si une ligne enfreint une contrainte ; corrigez d’abord ces lignes. Ne présumez pas des garanties de PostgreSQL en matière de verrous ou d’écritures concurrentes.",
   "check.untrusted_constraint.summary.deferred": "{names} {n, plural, one {a été ajoutée} other {ont été ajoutées}} NOT VALID. YugabyteDB vérifie les lignes nouvelles et modifiées, mais n’a pas vérifié les lignes qui existaient lors de l’ajout de ces contraintes. Certaines anciennes lignes les enfreignent peut-être. Une validation différée peut être voulue pendant une migration ; cet état du catalogue n’établit pas de régression de plan de requête.",

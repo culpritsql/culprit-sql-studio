@@ -1,6 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
+      "check.unindexed_fk.summary.uuid_text_cost.postgres": "3a77b0697f0a8402c2d84798c2227b5c010dcd825e8956afaf91946b4836b64a",
       "check.unstable_query.wait.storage_checkpoint": "26ee7a28342f85229b14547195e1d44cc08e7f98b6e082e5ac919ea05bb6c9aa",
       "check.untrusted_constraint.fix.validate": "7bf03652f83c094aba0ffa3ec79d479c4569fae0b4c335ec9698a38e9aa0718a",
       "check.untrusted_constraint.summary.data_only": "1a40bf4b1ef55c815acf8d3c4efd4cace583394745a58771f16b29b8048ed63c",
@@ -54,7 +55,7 @@
       "insight.jit.title": "b69206bcf9a37ff0c66d19e1ca4c3da23f37b3a0f7929b202c41d70ba0a38b3d",
       "insight.jit.title_of": "765f7da299247089e61f7e7af3f70c426e3c66a6bba08918b70a2221a83b80e7",
       "insight.jit.verify": "bfd378974ecef7d966703045566fca90fe44b09e169378ade5e583a82c2e8337",
-      "insight.leading_wildcard.fix.postgres": "dac1cd36b5a7bd2e172360c63611a113a48f551932bbb16cd4fc477d59dd11d2",
+      "insight.leading_wildcard.fix.postgres": "0d0879353772f341cdae43180642bb5062dccfdeeaec461c912da7b896b1debf",
       "insight.lossy_bitmap.detail": "f341e4332b4abdaf8b1197407d00079db2a60f6923102242ae687a520932e84d",
       "insight.lossy_bitmap.detail_brin": "e77da787dbef61332d4dc24c55ea257a7965a2f4b298652cb8ce710544226661",
       "insight.lossy_bitmap.detail_rechecked": "d4f3fe067c92ec2cdb9b9d7e4fb089b7fa53645056562563bd273e29a648ca67",
@@ -94,6 +95,7 @@
       "view.dashboard.storage.postgres_untimed": "7484496ebd145032304ad2e35c639d25a9ab5ff945e199230b8a845095fc2045"
     }
   },
+  "check.unindexed_fk.summary.uuid_text_cost.postgres": "Stocker des UUID sous forme de chaînes de 36 caractères (hexadécimal et tirets) occupe plus de deux fois l’espace de clé du type natif `uuid` de 16 octets de PostgreSQL, ce qui agrandit chaque index B-tree et chaque référence de clé étrangère qui la concerne, et réduit la densité du buffer pool.",
   "check.unstable_query.wait.storage_checkpoint": "le stockage (l’écriture du WAL ou de pages de données pendant un point de contrôle)",
   "check.untrusted_constraint.fix.validate": "Validez-la : PostgreSQL parcourt la table mais ne prend qu’un verrou SHARE UPDATE EXCLUSIVE, si bien que les lectures et les écritures continuent. L’opération échoue si une ligne enfreint la contrainte ; corrigez d’abord ces lignes.",
   "check.untrusted_constraint.summary.data_only": "{names} {n, plural, one {a été ajoutée} other {ont été ajoutées}} NOT VALID : PostgreSQL vérifie que les lignes nouvelles et modifiées {n, plural, one {la} other {les}} respectent, mais n’a jamais vérifié les lignes qui existaient alors, donc certaines {n, plural, one {l’enfreignent} other {les enfreignent}} peut-être. C’est souvent voulu : NOT VALID ajoute une contrainte sans long parcours sous verrou. De toute façon, le planificateur ne la lit pas ici (l’exclusion de contraintes ne regarde les contraintes CHECK que sur les tables enfants d’héritage, sauf si constraint_exclusion vaut on). La validation prouve que les anciennes lignes la respectent et permet aux étapes suivantes d’éviter leur propre parcours complet : SET NOT NULL (12+) et ATTACH PARTITION quand la contrainte les implique.",
@@ -147,7 +149,7 @@
   "insight.jit.title": "La compilation JIT a pris {time}",
   "insight.jit.title_of": "La compilation JIT a pris {time} sur les {ran} d’exécution de cette requête",
   "insight.jit.verify": "Relancez EXPLAIN ANALYZE : plus de section JIT, et un temps d’exécution plus court.",
-  "insight.leading_wildcard.fix.postgres": "Un index trigramme répond aux recherches '%…%' : activez pg_trgm et indexez {named, select, true {{column}} other {la colonne}} avec gin_trgm_ops. Si vous n’avez besoin que de préfixes, supprimez le % initial.",
+  "insight.leading_wildcard.fix.postgres": "Un index trigramme répond aux recherches '%…%' : activez pg_trgm et indexez {named, select, true {{column}} other {la colonne}} avec gin_trgm_ops. Le plan le lit alors avec un Bitmap Index Scan. Si vous n’avez besoin que de préfixes, supprimez le % initial.",
   "insight.lossy_bitmap.detail": "{n, plural, one {Pour {pages} page, il n’a retenu que la page, pas les lignes : chaque ligne qu’elle contient a donc été revérifiée.} other {Pour {pages} pages, il n’a retenu que la page, pas les lignes : chaque ligne qu’elles contiennent a donc été revérifiée.}}",
   "insight.lossy_bitmap.detail_brin": "C’est ce qui arrive quand un bitmap dépasse work_mem, mais aussi quand un index BRIN y est combiné, car il ne fournit jamais que des pages : vérifiez les index qu’il combine avant d’augmenter work_mem.",
   "insight.lossy_bitmap.detail_rechecked": "{n, plural, one {Pour {pages} page, il n’a retenu que la page, pas les lignes : chaque ligne qu’elle contient a donc été revérifiée ({rechecked} lignes écartées).} other {Pour {pages} pages, il n’a retenu que la page, pas les lignes : chaque ligne qu’elles contiennent a donc été revérifiée ({rechecked} lignes écartées).}}",

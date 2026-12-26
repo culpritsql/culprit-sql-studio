@@ -1,6 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
+      "check.audit_log.mssql": "7167d5693bfc210c73b343e143adaa747277c755c9ceeabd3dfe7190623af496",
       "check.compilation_policy.impact": "dc679d801fabd2bab20f912ba22dd47f03e1e3e01b35b8706fdb6cd38b09026e",
       "check.compilation_policy.info.description": "a6cfe2482243d1d5a6536f0b8c256d16564d0becbc6dbffacc63ea3defe2bc7e",
       "check.compilation_policy.info.title": "83fed8aedf9b29a242aa85f33958ef55bf281a30122993833680b73526f633fc",
@@ -95,6 +96,7 @@
       "check.config.read_committed_snapshot.title.candidate": "bc25b99eec95382edb5eb447bd15ce14151265dddb041419cdaf3af25f9c238b",
       "check.config.read_committed_snapshot.verify.investigate": "162eedc995b695225d7353c99636f1e4406be023d7a5584aa694578f2b3a5029",
       "check.config.read_committed_snapshot.window.this_scan": "f5cd20e620697cb075a5a4e96af19b6fc106de2cb795cb83005853d2aaa4d5dd",
+      "check.connection_churn.accepted.mssql": "42ed8723956fdddf9fefdb8745fd1f38b21eaae509ede487b9fe2f885d4f176f",
       "check.connection_churn.detail.mssql": "3625c28b97674c73c11f93f0ea182335a76cd5557caa1d8c5e7b3a0eef14bac9",
       "check.connection_churn.detail.pooled_reuse": "d9e30d0f1dd9a29360ae6a2f76c932d34c796fdf0acfa14feed0c7e2f5a39324",
       "check.connection_churn.fix.mssql": "2dc9277d0f565888c1e24ade41c7d4d60410355db7bdd1fb60add76fb967a3b8",
@@ -158,6 +160,7 @@
       "check.hot_rows.title.unchanged": "3dc77f6c3ea4935a614555d9c89147cc2b692d96cb224e47aaef37ec6def1acd",
       "check.hot_rows.title.waits": "1fd0f9c74432738a3c07fe7aedaad28864292fa9d27661b8feb0075735057890",
       "check.hot_rows.verify": "0821614587a0a1c40dad1ec7984316f45927273a9d76f476dcbb3eaf5b9dc3a0",
+      "check.large_rows.storage.mssql": "a72af9a6c0ddb104cfd8583b4d44a118747ceb3c7eadebc13ce00f804a93027e",
       "check.last_actual_plans.impact": "268f14bbfe119c1e92150583af960a086d7db9619a097f8aa72ff6779842f610",
       "check.last_actual_plans.info.description": "02e91199c40e74466586b8fcb4e0b903b52728d3671253c5696c55782cc8da69",
       "check.last_actual_plans.info.title": "d0fd318d5ecf5feddeb0df85cd4ce5843454003cc40250fc8a689bcd5fd6f6b9",
@@ -2869,6 +2872,7 @@
       "view.worker_starvation.worker_unverified": "4945727eb32a7a083ab746fda8c49a99f78391eaab6018dd26506ffb1281ad6f"
     }
   },
+  "check.audit_log.mssql": "Schalten Sie SQL Server Audit ein, in Azure das Azure SQL Auditing, und schreiben Sie die Einträge in dauerhaften Speicher.",
   "check.compilation_policy.impact": "Erfasster Kompilierungsaufwand",
   "check.compilation_policy.info.description": "Eine explizite Neukompilierungsanweisung geht mit aufwendigen wiederholten Kompilierungen während der Lebensdauer dieses gespeicherten Abfrageeintrags einher.",
   "check.compilation_policy.info.title": "Richtlinie für wiederholte Kompilierung",
@@ -2963,6 +2967,7 @@
   "check.config.read_committed_snapshot.title.candidate": "Erfasste Leseabfragen haben Sperrwartezeiten; untersuchen Sie die blockierte Ressource",
   "check.config.read_committed_snapshot.verify.investigate": "Prüfen Sie, ob eine gewöhnliche Leseabfrage unter READ COMMITTED auf eine gemeinsame Datensperre wartet und nicht auf eine Schemasperre oder eine explizite Sperranforderung.",
   "check.config.read_committed_snapshot.window.this_scan": "den Zeitraum dieses Scans",
+  "check.connection_churn.accepted.mssql": "Seit dem Start von {engine} oder dem letzten Zurücksetzen der Statistiken vor {ago} hat der Server im Schnitt {rate} neue Verbindungen pro Sekunde angenommen, gezählt über alle Datenbanken der Instanz.",
   "check.connection_churn.detail.mssql": "Jede Anmeldung kostet TLS, Authentifizierung und Sitzungsaufbau.",
   "check.connection_churn.detail.pooled_reuse": "SQL Server hat {percent} % Resets im Verhältnis zu Resets plus neuen Anmeldungen aufgezeichnet; Pools können Verbindungen auch ohne Reset wiederverwenden, daher erfasst dies nicht jede Pool-Nutzung.",
   "check.connection_churn.fix.mssql": "Lassen Sie Connection Pooling eingeschaltet (in ADO.NET und Microsoft.Data.SqlClient ist es standardmäßig aktiv; JDBC braucht einen Pool wie HikariCP), und schließen oder verwerfen Sie Verbindungen zügig, damit sie in den Pool zurückgehen. Jede unterschiedliche Verbindungszeichenfolge bekommt einen eigenen Pool.",
@@ -3026,6 +3031,7 @@
   "check.hot_rows.title.unchanged": "Keine neuen Sperrwartevorgänge auf {table} seit {since}",
   "check.hot_rows.title.waits": "{n, plural, one {{waits} Sperrwartevorgang auf {table} dauerte im Mittel {average} seit {since}} other {{waits} Sperrwartevorgänge auf {table} dauerten im Mittel {average} seit {since}}}",
   "check.hot_rows.verify": "Vergleichen Sie neue Sperrwartevorgänge und ihre Dauer zwischen Scans bei vergleichbarer Last auf {table}. Ein unveränderter Zähler meldet keine neuen Wartevorgänge; ein ruhiges Intervall allein bestätigt keine Behebung.",
+  "check.large_rows.storage.mssql": "Für Werte, die bleiben müssen, komprimieren Sie sie beim Schreiben mit COMPRESS() (GZip; DECOMPRESS() liest sie zurück), oder bewahren Sie sie in einem Objektspeicher auf und speichern Sie einen Verweis.",
   "check.last_actual_plans.impact": "Diagnose",
   "check.last_actual_plans.info.description": "SQL Server 2019+ kann den letzten tatsächlichen Plan jeder Abfrage behalten (LAST_QUERY_PLAN_STATS) und den Live-Fortschritt pro Operator melden (LIGHTWEIGHT_QUERY_PROFILING).",
   "check.last_actual_plans.info.title": "Tatsächliche Pläne, ohne Abfragen erneut auszuführen",

@@ -51,6 +51,8 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     statements: crate::settings::STATEMENT_POLICY,
     recorded_statements: Some(&crate::recorded_statement::QueryIds),
     large_value_advice: Some(&crate::json_columns::ADVICE),
+    large_value_storage: Some(culprit_model::catalog_key!("check.large_rows.storage.postgres")),
+    audit_log: Some(culprit_model::catalog_key!("check.audit_log.postgres")),
     assess_statistics: crate::stale_statistics::assess,
     foreign_key_words: crate::index_advice::FOREIGN_KEYS,
     new_index_cost: |table_kind| {

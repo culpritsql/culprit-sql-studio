@@ -423,7 +423,10 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     capability_labels: &[(Capability::PerformanceSchema, catalog_key!("core.model.capability.performance_schema"))],
     query_log_status: None,
     index_write_accounting: IndexWriteAccounting::Changes,
-    uuid_storage: Some(UuidStorage { data_type: "binary(16)", cost_context: "mysql" }),
+    uuid_storage: Some(UuidStorage {
+        data_type: "binary(16)",
+        cost: catalog_key!("check.unindexed_fk.summary.uuid_text_cost.mysql"),
+    }),
     evidence_presentation: EvidenceValues {
         storage_about: key!("ui.beyond_time.storage.about"),
         health_empty: key!("ui.health.empty_hint"),

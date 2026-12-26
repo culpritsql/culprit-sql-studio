@@ -182,7 +182,7 @@ fn trigram_advice_respects_managed_storage_and_native_engine_support() {
         let advice = advice_for(&p);
         assert_eq!(
             advice.fix,
-            "A trigram index answers '%…%' searches: enable pg_trgm and index message with gin_trgm_ops. If you only need prefixes, drop the leading %."
+            "A trigram index answers '%…%' searches: enable pg_trgm and index message with gin_trgm_ops. The plan then reads it with a Bitmap Index Scan. If you only need prefixes, drop the leading %."
         );
         assert_eq!(granted_advice(p.engine_id(),advice.fix_sql.as_ref()), index_clause.map(|clause| format!(
             "CREATE EXTENSION IF NOT EXISTS pg_trgm;\n{clause} ix_events_message_trgm\n    ON public.events USING gin (message gin_trgm_ops);"
@@ -2972,17 +2972,17 @@ const RARELY_SAID: &str = r##"== automatic index, no columns
 [leading-wildcard] LIKE '%…' on email reads all of users
   detail: A pattern that starts with a wildcard can't use an index, so Table scan checks every row's email (100K rows) to keep <1% of them.
   fix: Use a FULLTEXT index with MATCH … AGAINST for word searches, or drop the leading % if a prefix search is enough.
-  verify: Explain again: users is read through an index (a Bitmap Index Scan on PostgreSQL).
+  verify: Explain again: users is read through an index.
 == leading wildcard, sqlite
 [leading-wildcard] LIKE '%…' on email reads all of users
   detail: A pattern that starts with a wildcard can't use an index, so SCAN checks every row's email (100K rows) to keep <1% of them.
   fix: Use an FTS5 virtual table with MATCH for word searches, or drop the leading % if a prefix search is enough.
-  verify: Explain again: users is read through an index (a Bitmap Index Scan on PostgreSQL).
+  verify: Explain again: users is read through an index.
 == leading wildcard, no column
 [leading-wildcard] LIKE '%…' on the column reads all of users
   detail: A pattern that starts with a wildcard can't use an index, so Clustered Index Scan checks every row's the column (100K rows) to keep <1% of them.
   fix: Use full-text search for word searches, or drop the leading % if a prefix search is enough. For suffix searches, store the reversed value of the column and index it.
-  verify: Explain again: users is read through an index (a Bitmap Index Scan on PostgreSQL).
+  verify: Explain again: users is read through an index.
 == legacy estimator, memory limit, desired grant, compile
 [memory-grant] Estimated desired memory: 1.9 GB
   detail: The estimated plan records desired execution memory; it does not show an actual grant, grant wait or pressure on other requests.

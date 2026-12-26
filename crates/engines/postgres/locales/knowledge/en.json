@@ -1,5 +1,6 @@
 {
   "_meta": {},
+  "check.audit_log.postgres": "Turn on auditing with the pgaudit extension, and send its log to durable storage.",
   "check.checkpoint_pressure.fix": "Inspect the checkpoint log (log_checkpoints) during normal load before changing anything. If it confirms frequent checkpoints caused by WAL filling max_wal_size, check free disk space and consider giving WAL more room: {how} Backups and manual checkpoints need no WAL-size fix.",
   "check.checkpoint_pressure.fix_cost": "WAL takes more disk, and crash recovery can take a little longer.",
   "check.checkpoint_pressure.impact": "{percent}% requested",
@@ -64,6 +65,7 @@
   "check.config.wal_buffers.metric.full_writes": "WAL buffer full writes",
   "check.config.wal_buffers.summary": "wal_buffers is {current}, and backends had to flush WAL buffer pages themselves {n, plural, one {once} other {{count} times}} {since} (pg_stat_wal.wal_buffers_full) because the buffers filled before walwriter wrote them out. Each full-buffer write makes the backend wait on WAL I/O during bursts of writes.",
   "check.config.wal_buffers.title": "WAL buffers filled {n, plural, one {once} other {{count} times}} {since}",
+  "check.connection_churn.accepted.postgres": "Since {engine} started or its statistics were reset, {ago} ago the server accepted {rate} new connections a second on average to this database.",
   "check.connection_churn.detail.postgres": "Each new PostgreSQL connection starts a server process and pays for TLS and authentication: milliseconds of CPU and a few MB of memory before the first query.",
   "check.connection_churn.detail.session_length": "Sessions here last {length} on average.",
   "check.connection_churn.fix.postgres": "Pool connections in the application (every mainstream driver has a pool), or put PgBouncer in front in transaction mode so thousands of clients share a few dozen server connections.",
@@ -154,6 +156,7 @@
   "check.large_rows.json.summary": "{table} ({rows} rows) declares `{columns}` as `json` rather than `jsonb`. PostgreSQL's `json` type stores raw unparsed text, re-parses the document on every field access, preserves duplicate keys and whitespace, and supports neither GIN indexing nor direct equality/containment operators (`@>`, `=`).",
   "check.large_rows.json.title": "{table}.{columns} uses legacy json instead of jsonb ({rows} rows)",
   "check.large_rows.json.verify": "Re-scan after converting {table}.{column} to `jsonb`: the column type is `jsonb` and this finding is gone.",
+  "check.large_rows.storage.postgres": "For values that must stay, LZ4 compresses them faster than the default (ALTER TABLE … ALTER COLUMN … SET COMPRESSION lz4, PostgreSQL 14+), or keep them in object storage and store a reference.",
   "check.large_rows.summary.compressed": "PostgreSQL has already compressed them: these are the sizes on disk.",
   "check.log_volume.fix.compress_images": "Full-page images dominate and wal_compression is off: turning it on shrinks them (lz4 or zstd on PostgreSQL 15+). {how}",
   "check.multixact_age.fix": "Inspect aggressive vacuum progress and transactions holding row locks, then vacuum the oldest affected tables under an operational plan. MultiXact cleanup differs from XID cleanup: replication slots do not directly retain MultiXacts, so removing slots is not a fix for this age.",

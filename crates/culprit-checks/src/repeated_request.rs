@@ -81,8 +81,8 @@ impl Diagnosis for RepeatedRequestDiagnosis {
         verdict()
     }
 
-    fn word(&self, _: &Wording<'_>, case: &Self::Case<'_>) -> Words {
-        words(case)
+    fn word(&self, wording: &Wording<'_>, case: &Self::Case<'_>) -> Words {
+        words(case, wording.profile())
     }
 }
 
@@ -130,7 +130,7 @@ fn verdict() -> Verdict {
     }
 }
 
-fn words(case: &RepeatedRequest<'_>) -> Words {
+fn words(case: &RepeatedRequest<'_>, profile: &culprit_model::Profile) -> Words {
     // Counts as the log reader gives them, every digit.
     let repeated = format::digits(case.repeated_requests.to_string());
     let mut summary = vec![
@@ -145,12 +145,16 @@ fn words(case: &RepeatedRequest<'_>) -> Words {
         summary.push(t!("check.repeated_request.summary.truncated"));
     }
     summary.push(t!("check.repeated_request.summary.hashed"));
+    let mut fix = vec![t!("check.repeated_request.fix")];
+    if profile.is_file_engine() {
+        fix.push(t!("check.repeated_request.fix.file"));
+    }
     Words {
         title: t!("check.repeated_request.title", requests = repeated.clone()),
         summary: summary.join(" "),
         impact_label: t!("check.repeated_request.impact", requests = repeated),
         metric_labels: case.metrics().into_iter().map(|(key, _)| culprit_model::i18n::t(key, &[])).collect(),
-        fix: Some(Fix { summary: t!("check.repeated_request.fix"), sql: None, cost: None }),
+        fix: Some(Fix { summary: fix.join(" "), sql: None, cost: None }),
         verify: vec![t!("check.repeated_request.verify")],
         ..Default::default()
     }

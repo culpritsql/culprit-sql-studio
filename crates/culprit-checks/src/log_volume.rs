@@ -28,6 +28,7 @@ use culprit_model::finding::{
     Actionability, Category, Confidence, ElapsedTimeExplanation, FindingFacts, FindingLogWrite, FindingRole, Subject,
     SubjectKind,
 };
+use culprit_model::i18n::CatalogKey;
 use culprit_model::workload::{QueryStat, Workload};
 use culprit_model::{
     CheckPlans, Engine, Fix, Result, ServerInfo, SettingChange, Severity, Unit, WriteLog, format, key, t,
@@ -99,7 +100,8 @@ impl Diagnosis for LogVolumeDiagnosis<'_> {
         let policy = self.policies.statements_for(scan.engine());
         let compression = (policy.image_compression)(&fields.settings);
         let complete = complete_workload(workload, &fields.sources);
-        Ok(cases(workload, scan.server(), scan.engine(), observed, compression, target, |q| {
+        let storage = scan.policy().and_then(|policy| policy.large_value_storage);
+        Ok(cases(workload, scan.server(), scan.engine(), observed, compression, storage, target, |q| {
             query_stopped(workload, q, complete).is_some()
         })
         .into_iter()
@@ -129,6 +131,8 @@ pub struct LogWrites<'s> {
     contribution: Contribution,
     /// An estimated share for uncompressed images or the recorded count.
     images: Images,
+    /// How this engine keeps large values in less room.
+    storage: Option<CatalogKey<'static>>,
     /// The table it changes, when it keeps an index nobody reads.
     unread_on: Option<&'s TableStat>,
     fix: LogFix<'s>,
@@ -293,6 +297,7 @@ fn cases<'s>(
     engine: Engine,
     queries: impl Iterator<Item = &'s QueryStat>,
     compression: Option<ImageCompression>,
+    storage: Option<CatalogKey<'static>>,
     target: impl Fn(&QueryStat) -> Option<(&'s TableStat, bool)>,
     stopped: impl Fn(&QueryStat) -> bool,
 ) -> Vec<LogWrites<'s>> {
@@ -367,6 +372,7 @@ fn cases<'s>(
                 bytes,
                 contribution,
                 images,
+                storage,
                 unread_on: target.filter(|_| unread),
                 fix,
                 severity,
@@ -475,7 +481,7 @@ fn advice(
                 share = share_words(share),
                 log = log
             ));
-            fix.push(t!("check.large_rows.fix.compress", engine = engine.id().as_str()));
+            fix.extend(w.storage.map(|key| culprit_model::i18n::t(key, &[])));
             fix.extend(drop_unread);
         }
         LogFix::Wal(images) => {

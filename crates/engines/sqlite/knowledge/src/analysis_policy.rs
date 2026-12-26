@@ -22,6 +22,8 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     statements: StatementPolicy::EMPTY,
     recorded_statements: None,
     large_value_advice: None,
+    large_value_storage: None,
+    audit_log: None,
     assess_statistics: |_| Default::default(),
     foreign_key_words: crate::foreign_key_words::FOREIGN_KEYS,
     new_index_cost: |_| None,

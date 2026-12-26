@@ -1,6 +1,7 @@
 //! Tests for Core native engine spec dispatch and recorded capability labels.
 
 use crate::test_support::granted_advice;
+use culprit_check_kit::SharedCheck;
 use culprit_model::identity::{NativeQueryIdentity, SharedResourceIdentity};
 use culprit_model::{Capability, EngineId, PartitionTail};
 use culprit_mysql_knowledge::activity::wait_category as mysql_wait_category;
@@ -28,6 +29,27 @@ fn recorded_capability_labels_match_english_defaults() {
     ] {
         assert_eq!(super::recorded_capability_label(capability), label);
     }
+}
+
+/// A check that an engine runs must not leave out what only this engine can say.
+#[test]
+fn every_engine_has_its_own_words_for_the_checks_that_it_runs() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut seen = 0;
+    for engine in roster.engines() {
+        let policy = super::builtin_analysis_policies().get(engine).unwrap();
+        for (check, words) in [
+            (SharedCheck::AuditDisabled, policy.audit_log),
+            (SharedCheck::LargeRows, policy.large_value_storage),
+            (SharedCheck::LogVolume, policy.large_value_storage),
+        ] {
+            if policy.opt_in_checks.contains(&check) {
+                assert!(words.is_some(), "{}: {check:?}", engine.id().as_str());
+                seen += 1;
+            }
+        }
+    }
+    assert!(seen > 0, "no engine runs any of them");
 }
 
 #[test]

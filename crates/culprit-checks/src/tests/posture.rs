@@ -1,4 +1,7 @@
-use culprit_check_kit::test_support::{ScanFixture, assert_reports, findings_prepared, run, severity};
+use culprit_check_kit::{
+    engine_policy::{AnalysisPolicies, EngineAnalysisPolicy},
+    test_support::{ScanFixture, assert_reports, findings, findings_prepared, profile::PROFILE, run, severity},
+};
 use culprit_model::{Environment, PostureSnapshot, Severity};
 
 use crate::posture::{self, PostureInput};
@@ -46,6 +49,25 @@ fn posture_checks_report() {
         Severity::High,
         posture!(unencrypted_connections, Production, tls_enforced: false),
     );
+}
+
+/// How to turn an audit log on differs by engine. One that names no way gets no advice, not another engine's.
+#[test]
+fn each_engine_says_how_it_audits() {
+    static AUDITED: EngineAnalysisPolicy = EngineAnalysisPolicy {
+        audit_log: Some(culprit_model::catalog_key!("check.audit_disabled.verify")),
+        ..EngineAnalysisPolicy::default_for(PROFILE.id)
+    };
+    let fix = |owner| {
+        let fixture = ScanFixture::healthy().admit().with_policies(AnalysisPolicies::new([owner]).unwrap());
+        let seen = PostureSnapshot { auditing_enabled: Some(false), ..Default::default() };
+        let input = PostureInput::bind(fixture.base(), Some(&seen));
+        let [finding] = <[_; 1]>::try_from(findings(&fixture, &posture::audit_disabled::bind(input))).unwrap();
+        finding.fix.map(|fix| fix.summary)
+    };
+    static SILENT: EngineAnalysisPolicy = EngineAnalysisPolicy::default_for(PROFILE.id);
+    assert_eq!(fix(&AUDITED), Some(culprit_model::t!("check.audit_disabled.verify")));
+    assert_eq!(fix(&SILENT), None);
 }
 
 /// The database's age must not read as the time since a check.

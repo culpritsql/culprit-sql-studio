@@ -219,6 +219,7 @@
       "view.task_space.invalid_capture": "cbd3b8d2439579103d2d9d55bb9d5a0aa885abc8f305eed61ddd4bf123f17305"
     }
   },
+  "check.audit_log.mssql": "Turn on SQL Server Audit, or Azure SQL Auditing in Azure, and write its records to durable storage.",
   "check.compilation_policy.impact": "Recorded compilation work",
   "check.compilation_policy.info.description": "An explicit statement recompile directive accompanies expensive repeated compilation over this retained query entry's lifetime.",
   "check.compilation_policy.info.title": "Repeated compilation policy",
@@ -313,6 +314,7 @@
   "check.config.read_committed_snapshot.title.candidate": "Captured reads have lock waits; investigate the blocking resource",
   "check.config.read_committed_snapshot.verify.investigate": "Confirm whether an ordinary READ COMMITTED read is waiting on a shared data lock rather than a schema lock or an explicit locking requirement.",
   "check.config.read_committed_snapshot.window.this_scan": "this scan",
+  "check.connection_churn.accepted.mssql": "Since {engine} started or its statistics were reset, {ago} ago the server accepted {rate} new connections a second on average, counting every database on the instance.",
   "check.connection_churn.detail.mssql": "Every login pays for TLS, authentication and session setup.",
   "check.connection_churn.detail.pooled_reuse": "SQL Server recorded {percent}% resets compared with resets plus new logins; pools can also reuse connections without a reset, so this does not identify all pool use.",
   "check.connection_churn.fix.mssql": "Keep connection pooling on (it is by default in ADO.NET and Microsoft.Data.SqlClient; JDBC needs a pool such as HikariCP) and close or dispose connections promptly so they go back to the pool. Every distinct connection string gets its own pool.",
@@ -376,6 +378,7 @@
   "check.hot_rows.title.unchanged": "No new lock waits on {table} since {since}",
   "check.hot_rows.title.waits": "{n, plural, one {{waits} lock wait on {table} averaged {average} since {since}} other {{waits} lock waits on {table} averaged {average} since {since}}}",
   "check.hot_rows.verify": "Compare new lock waits and their time between scans under comparable load on {table}. An unchanged counter reports no new waits; an idle interval alone does not verify a fix.",
+  "check.large_rows.storage.mssql": "For values that must stay, COMPRESS() them as they're written (GZip; DECOMPRESS() reads them back), or keep them in object storage and store a reference.",
   "check.last_actual_plans.impact": "Diagnostics",
   "check.last_actual_plans.info.description": "SQL Server 2019+ can keep each query's last actual plan (LAST_QUERY_PLAN_STATS) and report live per-operator progress (LIGHTWEIGHT_QUERY_PROFILING).",
   "check.last_actual_plans.info.title": "Actual plans without re-running queries",

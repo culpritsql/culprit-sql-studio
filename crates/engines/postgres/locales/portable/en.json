@@ -1,5 +1,6 @@
 {
   "_meta": {},
+  "check.unindexed_fk.summary.uuid_text_cost.postgres": "Storing 36-character hex-plus-hyphen UUID strings uses more than twice the key space of PostgreSQL's native 16-byte `uuid` type, enlarging every B-tree index and foreign-key reference on it and reducing buffer-pool density.",
   "check.unstable_query.wait.storage_checkpoint": "on storage (writing WAL or data pages while a checkpoint runs)",
   "check.untrusted_constraint.fix.validate": "Validate it: PostgreSQL scans the table but takes only a SHARE UPDATE EXCLUSIVE lock, so reads and writes continue. It fails if a row breaks the constraint; fix those rows first.",
   "check.untrusted_constraint.summary.data_only": "{names} {n, plural, one {was} other {were}} added NOT VALID: PostgreSQL checks new and changed rows against {n, plural, one {it} other {them}} but never checked the rows that existed then, so some may break {n, plural, one {it} other {them}}. That is often deliberate: NOT VALID adds a constraint without a long scan under lock. The planner doesn't read it here either way (constraint exclusion looks at CHECK constraints only on inheritance children unless constraint_exclusion is on). Validating proves the old rows, and lets later steps skip their own full scan: SET NOT NULL (12+) and ATTACH PARTITION when the constraint implies them.",
@@ -53,7 +54,7 @@
   "insight.jit.title": "JIT compilation took {time}",
   "insight.jit.title_of": "JIT compilation took {time} of the {ran} this query ran",
   "insight.jit.verify": "Explain analyze again: no JIT section, and a shorter execution time.",
-  "insight.leading_wildcard.fix.postgres": "A trigram index answers '%…%' searches: enable pg_trgm and index {named, select, true {{column}} other {the column}} with gin_trgm_ops. If you only need prefixes, drop the leading %.",
+  "insight.leading_wildcard.fix.postgres": "A trigram index answers '%…%' searches: enable pg_trgm and index {named, select, true {{column}} other {the column}} with gin_trgm_ops. The plan then reads it with a Bitmap Index Scan. If you only need prefixes, drop the leading %.",
   "insight.lossy_bitmap.detail": "{n, plural, other {For {pages} pages it only remembered the page, not the rows, so every row on them was re-checked.}}",
   "insight.lossy_bitmap.detail_brin": "A bitmap outgrowing work_mem does that, and so does a BRIN index combined into it, which only ever gives pages: check the indexes it combines before raising work_mem.",
   "insight.lossy_bitmap.detail_rechecked": "{n, plural, other {For {pages} pages it only remembered the page, not the rows, so every row on them was re-checked ({rechecked} rows thrown away).}}",

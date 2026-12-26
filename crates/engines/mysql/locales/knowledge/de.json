@@ -1,6 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
+      "check.audit_log.mysql": "b95aaefa27494ae3fc8dd0989d49270140967fd3ee7132e06e52fdd3fa9397b4",
       "check.cluster_health.fix": "909c0ae4d02ea3de37410d3aaedaeaf1f2f767bd17a8d8b7c8143557284419f0",
       "check.cluster_health.fix_absent": "d0b9d53992c5e4d70b83580c9cbef546b487b3fb6e0a77e407b77bcfbc3184b0",
       "check.cluster_health.impact.absent": "62ef13373a5214910ddbf10797655ede23adfb167b181bc8daa66538f22f95ad",
@@ -70,6 +71,7 @@
       "check.config.statements_digest.fix": "2f1f89df09e637d80013dbb269c8b1112e0d9dc12d168005d4f12e5f49b2c55c",
       "check.config.statements_digest.summary": "7b29b6362be8f4d89c49c7873a40dd448788ce2b72d7c26ed3326fe965e6e95d",
       "check.config.statements_digest.title": "b45fc8d686dc3afd1a1aaa9d8488ceb42e4a958db0d7e9a4e26624d28356a51e",
+      "check.connection_churn.accepted.mysql": "2fb2516761f537816c2c251f5c98742cab34a6f1d8be2db187b58568e8dd4238",
       "check.connection_churn.detail.mysql": "6e613d7f5bf6a54fc89e0c7c3979e8b2b583bcc29e5cbcbf5ffc54f06d382ecc",
       "check.connection_churn.detail.thread_cache_misses": "b462be655d1c6635941f71bf48e292a1c26f9f6541088c465d16d534811899dc",
       "check.connection_churn.fix.mysql_cache_kept": "59ccbe5d474c8efee349570c584dcf76b5f43201098a45185823b1620a266e86",
@@ -402,6 +404,7 @@
       "view.waits.source.slow_log_last": "018cfc4428ddb024a35b2e0a1fd90a624f323921e7bd040fbe768363a94ea324"
     }
   },
+  "check.audit_log.mysql": "Schalten Sie das Audit-Plugin des Servers ein und leiten Sie das Log in dauerhaften Speicher. Auf Amazon RDS exportieren Sie das Audit-Log nach CloudWatch.",
   "check.cluster_health.fix": "Prüfen Sie Clustermitgliedschaft, Knotenlogs und State Transfer mit den Zuständigen für den Cluster. Prüfen Sie Netzwerk und Kapazität, und leiten Sie Traffic nur an geeignete Knoten. Bootstrappen Sie keine Komponente, deaktivieren Sie keine Flow Control und erzwingen Sie kein Quorum allein aufgrund dieser Beobachtung.",
   "check.cluster_health.fix_absent": "Lesen Sie das Fehlerlog dieses Mitglieds und beheben Sie die genannte Ursache, etwa das Netzwerk oder eine Transaktion, die nur dieses Mitglied hat. Führen Sie dort dann START GROUP_REPLICATION aus. Erzwingen Sie die Mitgliedschaft nicht, solange andere Mitglieder online sind.",
   "check.cluster_health.impact.absent": "{n, plural, one {ein Mitglied fehlt} other {{count} Mitglieder fehlen}}",
@@ -471,6 +474,7 @@
   "check.config.statements_digest.fix": "Aktivieren Sie den Consumer (und speichern Sie ihn dauerhaft in my.cnf).",
   "check.config.statements_digest.summary": "Der Consumer statements_digest ist deaktiviert, daher aggregiert performance_schema keine Anweisungen: Die Workload-Ansicht bleibt leer.",
   "check.config.statements_digest.title": "Anweisungs-Digests werden nicht erfasst",
+  "check.connection_churn.accepted.mysql": "Seit dem Start von {engine} oder dem letzten Zurücksetzen der Statistiken vor {ago} hat der Server im Schnitt {rate} neue Verbindungen pro Sekunde angenommen, gezählt über alle Schemas und Anwendungen darauf (ohne fehlgeschlagene Versuche).",
   "check.connection_churn.detail.mysql": "Jede Verbindung kostet TLS, Authentifizierung und einen Thread.",
   "check.connection_churn.detail.thread_cache_misses": "{percent} % davon brauchten einen neuen Thread, weil der Thread-Cache leer war.",
   "check.connection_churn.fix.mysql_cache_kept": "Verwenden Sie in der Anwendung einen Verbindungspool: Der Thread-Cache hält bereits {threads} Threads vor, daher kostet jede Verbindung trotzdem TLS und Authentifizierung.",

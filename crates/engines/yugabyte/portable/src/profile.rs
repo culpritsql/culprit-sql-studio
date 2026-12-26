@@ -349,7 +349,7 @@ pub(crate) static CATALOG: CatalogProfile = CatalogProfile {
 pub(crate) static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     query_log_status: None,
     index_write_accounting: IndexWriteAccounting::Changes,
-    uuid_storage: Some(UuidStorage { data_type: "uuid", cost_context: "yugabyte" }),
+    uuid_storage: Some(UuidStorage { data_type: "uuid", cost: catalog_key!("check.unindexed_fk.summary.uuid_text_cost.yugabyte") }),
     evidence_presentation: EvidenceValues {
         storage_about: key!("ui.beyond_time.storage.about"),
         health_empty: key!("ui.health.empty_hint"),

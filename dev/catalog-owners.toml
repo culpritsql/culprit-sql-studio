@@ -223,9 +223,12 @@ prefixes = [
   "who.mssql.",
 ]
 keys = [
+  "check.audit_log.mssql",
+  "check.connection_churn.accepted.mssql",
   "check.connection_churn.detail.mssql",
   "check.connection_churn.detail.pooled_reuse",
   "check.connection_churn.fix.mssql",
+  "check.large_rows.storage.mssql",
   "check.missing_index.condition",
   "check.missing_index.fix.literal_include",
   "check.missing_index.fix.literal_index",
@@ -382,6 +385,7 @@ prefixes = [
 ]
 keys = [
   "check.chatty_query.sequence.mssql",
+  "check.unindexed_fk.summary.uuid_text_cost.mssql",
   "check.untrusted_constraint.fix.check",
   "check.untrusted_constraint.summary.nocheck",
   "check.untrusted_constraint.title.untrusted",
@@ -390,18 +394,18 @@ keys = [
   "core.blocking.advice.readers_rcsi",
   "core.engines.mssql.accepts",
   "core.engines.mssql.change_setting",
-  "core.engines.mssql.look_for_a_build",
-  "core.engines.mssql.unfinished_index_operation",
   "core.engines.mssql.errors_note",
   "core.engines.mssql.index_advice_sources",
   "core.engines.mssql.integrity_history",
   "core.engines.mssql.limitation.estimated_plan",
   "core.engines.mssql.limitation.host",
   "core.engines.mssql.limitation.query_store",
+  "core.engines.mssql.look_for_a_build",
   "core.engines.mssql.plan_format",
   "core.engines.mssql.runtime_cache_note",
   "core.engines.mssql.runtime_note",
   "core.engines.mssql.session_advice",
+  "core.engines.mssql.unfinished_index_operation",
   "core.engines.mssql.unused_index",
   "core.engines.mssql.wait_not_per_statement",
   "core.model.capability.query_store",
@@ -421,7 +425,6 @@ keys = [
   "engine.events.unsupported_version",
   "engine.plans.format.showplan_xml",
   "engine.plans.unrecognized.showplan_text",
-  "engine.plans.unrecognized.xml",
   "insight.leading_wildcard.fix.mssql",
   "insight.misestimate.detail.relational_input",
   "insight.misestimate.fix.mssql",
@@ -636,8 +639,10 @@ prefixes = [
   "who.mysql.",
 ]
 keys = [
+  "check.audit_log.mysql",
   "check.config.my_cnf_and_restart",
   "check.config.reboot_needed",
+  "check.connection_churn.accepted.mysql",
   "check.connection_churn.detail.mysql",
   "check.connection_churn.detail.thread_cache_misses",
   "check.connection_churn.fix.mysql_cache_kept",
@@ -698,6 +703,7 @@ prefixes = [
 keys = [
   "check.chatty_query.sequence.mariadb",
   "check.chatty_query.sequence.mysql",
+  "check.unindexed_fk.summary.uuid_text_cost.mysql",
   "check.unstable_query.verify.slow_query_log",
   "core.blocking.advice.prepared.mysql",
   "core.blocking.advice.prevent.mysql",
@@ -872,12 +878,15 @@ prefixes = [
   "who.postgres.",
 ]
 keys = [
+  "check.audit_log.postgres",
   "check.config.restart_needed",
+  "check.connection_churn.accepted.postgres",
   "check.connection_churn.detail.postgres",
   "check.connection_churn.detail.session_length",
   "check.connection_churn.fix.postgres",
   "check.deadlocks.counter.title",
   "check.deadlocks.counter.title_no_reset",
+  "check.large_rows.storage.postgres",
   "check.large_rows.summary.compressed",
   "check.log_volume.fix.compress_images",
   "check.replica_lag.summary.lost_slot",
@@ -989,6 +998,7 @@ prefixes = [
   "insight.workers_short.",
 ]
 keys = [
+  "check.unindexed_fk.summary.uuid_text_cost.postgres",
   "check.unstable_query.wait.storage_checkpoint",
   "check.untrusted_constraint.fix.validate",
   "check.untrusted_constraint.summary.data_only",
@@ -1002,11 +1012,11 @@ keys = [
   "core.engines.postgres.change_setting",
   "core.engines.postgres.database_setting",
   "core.engines.postgres.index_advice_sources",
-  "core.engines.postgres.look_for_a_build",
-  "core.engines.postgres.look_before_a_create",
   "core.engines.postgres.limitation.generic_plan",
   "core.engines.postgres.limitation.logs",
   "core.engines.postgres.limitation.pg_stat_statements",
+  "core.engines.postgres.look_before_a_create",
+  "core.engines.postgres.look_for_a_build",
   "core.engines.postgres.plan_format",
   "core.engines.postgres.timescale_plan_format",
   "core.waits.category.log.gist.postgres",
@@ -1187,9 +1197,10 @@ prefixes = [
   "who.yugabyte.",
 ]
 keys = [
+  "check.large_rows.storage.yugabyte",
   "common.bring_back.yugabyte",
-  "common.new_index.yugabyte_partitioned",
   "common.new_index.ysql_cost",
+  "common.new_index.yugabyte_partitioned",
   "common.widen_index.yugabyte",
   "engine.connection.iam_not_yugabyte",
   "engine.connection.yugabyte_not_azure",
@@ -1231,6 +1242,7 @@ prefixes = [
   "core.engines.yugabyte.refusal.",
 ]
 keys = [
+  "check.unindexed_fk.summary.uuid_text_cost.yugabyte",
   "check.untrusted_constraint.fix.cost_ysql",
   "check.untrusted_constraint.fix.validate_ysql",
   "check.untrusted_constraint.summary.deferred",
@@ -1724,7 +1736,6 @@ keys = [
   "check.unindexed_fk.summary.type_mismatch",
   "check.unindexed_fk.summary.type_mismatch_cost",
   "check.unindexed_fk.summary.uuid_text",
-  "check.unindexed_fk.summary.uuid_text_cost",
   "check.unindexed_fk.title",
   "check.unindexed_fk.title.pattern",
   "check.unindexed_fk.title.pattern_all",
@@ -2219,6 +2230,7 @@ keys = [
   "engine.plans.unrecognized.hint",
   "engine.plans.unrecognized.json",
   "engine.plans.unrecognized.other",
+  "engine.plans.unrecognized.xml",
   "engine.share.no_native",
   "engine.share.no_native_hint",
   "insight.correlated_subquery.fix",
