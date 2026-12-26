@@ -3,6 +3,7 @@
 
 use crate::collector::{answers::NewAnswer, outbox::CompletedCaptureBudget};
 use culprit_core::{retained_synthesis::EarlierAnswers, telemetry::*};
+use culprit_evidence::original_projection::references::RefusedOriginal;
 use culprit_model::ComponentVersion;
 use culprit_model::Result;
 use culprit_model::locate_error;
@@ -50,6 +51,7 @@ pub struct SynthesisInput {
     recorded_at: String,
     display: DerivedDisplayContext,
     context_issues: Vec<SynthesisContextIssue>,
+    refused: Vec<RefusedOriginal>,
     earlier_hours: EarlierPages,
     earlier_answers: EarlierAnswers,
     seen_waits: Vec<SeenWaits>,
@@ -67,6 +69,7 @@ pub(crate) struct Synthesized {
     pub output: DiagnosticCaptureRef,
     pub kept: Kept,
     pub refused: Vec<RefusedEvidence>,
+    pub refused_captures: Vec<RefusedCapture>,
 }
 
 impl Kept {
@@ -104,12 +107,20 @@ impl SynthesisInput {
             recorded_at: canonical_time(&recorded_at)?,
             display,
             context_issues,
+            refused: Vec::new(),
             earlier_hours: EarlierPages::default(),
             earlier_answers: EarlierAnswers::default(),
             seen_waits: Vec::new(),
         };
         validate_capture_references(&input.captures().map(SynthesisCapture::original).collect::<Vec<_>>())?;
         Ok(input)
+    }
+    pub(crate) fn with_refused(self, refused: Vec<RefusedOriginal>) -> Self {
+        Self { refused, ..self }
+    }
+    /// What the primary refers to, or what would have explained it, and that can't be used. None of it is in the context.
+    pub fn refused(&self) -> &[RefusedOriginal] {
+        &self.refused
     }
     pub(crate) fn with_earlier_hours(self, earlier_hours: EarlierPages) -> Self {
         Self { earlier_hours, ..self }

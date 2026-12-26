@@ -141,10 +141,20 @@ pub struct ReferenceIndex<'a, Row: RetainedRecord> {
     originals: &'a [Original<'a, Row>],
     captures: HashMap<&'a CaptureIdentity, Option<IndexedCapture<'a, Row>>>,
     refused: RefusedCaptures,
+    not_here: &'a [RefusedOriginal],
 }
 
 /// The captures that can't be used for what is explained now, each with the reason.
 pub type RefusedCaptures = HashMap<CaptureIdentity, culprit_model::Error>;
+
+/// A capture that belongs to an analysis and that its reader refused, so that it isn't among the originals.
+#[derive(Clone, Debug)]
+pub struct RefusedOriginal {
+    pub capture: DiagnosticCaptureRef,
+    pub why: culprit_model::Error,
+    /// What was read is what `capture` names, so what it says is wrong. Otherwise nobody can read it any more.
+    pub is_intact: bool,
+}
 
 /// A capture selected by its manifest, with the positions of its rows.
 pub struct IndexedCapture<'a, Row: RetainedRecord> {
@@ -196,12 +206,17 @@ impl<'a, Row: RetainedRecord + 'a> ReferenceIndex<'a, Row> {
                 .and_modify(|entry| *entry = None)
                 .or_insert(Some(IndexedCapture { original, streams }));
         }
-        Self { originals, captures, refused: RefusedCaptures::new() }
+        Self { originals, captures, refused: RefusedCaptures::new(), not_here: &[] }
+    }
+
+    /// Whoever asks for one of these gets the reason too, and not that nobody has it.
+    pub fn with_refused(self, not_here: &'a [RefusedOriginal]) -> Self {
+        Self { not_here, ..self }
     }
 
     /// The same originals for a reader that can't use some of them. Whoever asks for one of those gets the reason.
     pub fn refusing(&self, refused: RefusedCaptures) -> Self {
-        Self { refused, ..Self::new(self.originals) }
+        Self { refused, not_here: self.not_here, ..Self::new(self.originals) }
     }
 
     /// Every original that isn't refused, in the caller's order.
@@ -214,10 +229,17 @@ impl<'a, Row: RetainedRecord + 'a> ReferenceIndex<'a, Row> {
         &self.refused
     }
 
-    /// Whether this very content is here, usable or not. A capture with the same name and another digest is another one.
+    /// Whether somebody has read this very content now, usable or not. A capture with the same name and another digest is
+    /// another one.
     pub fn holds(&self, reference: &DiagnosticCaptureRef) -> bool {
         let here = self.captures.get(&reference.capture).and_then(Option::as_ref);
         here.is_some_and(|here| here.original.original() == reference)
+            || self.not_here.iter().any(|refused| refused.is_intact && refused.capture == *reference)
+    }
+
+    /// Why nobody can have it, if its reader has refused it.
+    fn refusal(&self, is_it: impl Fn(&DiagnosticCaptureRef) -> bool) -> Option<culprit_model::Error> {
+        self.not_here.iter().find(|refused| is_it(&refused.capture)).map(|refused| refused.why.clone())
     }
 
     fn selected(&self, capture: &CaptureIdentity) -> Result<Option<&IndexedCapture<'a, Row>>> {
@@ -237,7 +259,9 @@ impl<'a, Row: RetainedRecord + 'a> ReferenceIndex<'a, Row> {
         if !reference.is_valid() {
             return Err(locate_error!(invalid()));
         }
-        let Some(selected) = self.selected(&reference.capture)? else { return Ok(None) };
+        let Some(selected) = self.selected(&reference.capture)? else {
+            return self.refusal(|refused| refused == reference).map_or(Ok(None), Err);
+        };
         if selected.original.original() != reference {
             return Err(locate_error!(invalid()));
         }
@@ -290,7 +314,10 @@ impl<'a, Row: RetainedRecord + 'a> ReferenceIndex<'a, Row> {
     /// Once selected, the receipt must match both its ordinal and its canonical payload.
     pub fn resolve(&self, reference: &DiagnosticEvidenceRef) -> Result<Option<ResolvedPosition<'a, Row>>> {
         let Some(selected) = self.selected(&reference.capture)? else {
-            return if reference.is_valid() { Ok(None) } else { Err(locate_error!(invalid())) };
+            if !reference.is_valid() {
+                return Err(locate_error!(invalid()));
+            }
+            return self.refusal(|refused| reference.belongs_to(refused)).map_or(Ok(None), Err);
         };
         Ok(selected.position(reference)?.map(|position| (selected.original, position)))
     }

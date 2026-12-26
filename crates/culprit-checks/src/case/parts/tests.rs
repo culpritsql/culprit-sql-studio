@@ -1,7 +1,7 @@
 use super::{CasePart, Refusal};
 use culprit_model::{
     Error, ErrorCode,
-    error_detail::{CollectionStop, DeliveryProblem},
+    error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
     message,
 };
 use std::collections::BTreeSet;
@@ -29,6 +29,8 @@ fn every_part_says_what_is_missing_and_why() {
         (DeliveryProblem::Integrity.error(), Refusal::Contradicts, "contradicts itself or belongs to something else"),
         (CollectionStop::InvalidPage.error(), Refusal::Contradicts, "contradicts itself or belongs to something else"),
         (Error::invalid("minus one row"), Refusal::Contradicts, "contradicts itself or belongs to something else"),
+        (OutboxProblem::Integrity.error(), Refusal::Unreadable, "damaged or no longer there"),
+        (OutboxProblem::MissingCapture.error(), Refusal::Unreadable, "damaged or no longer there"),
         (DeliveryProblem::UnsupportedSchema.error(), Refusal::OtherForm, "This version of Culprit can't read"),
         (DeliveryProblem::Capacity.error(), Refusal::TooLarge, "too large"),
         (Error::new(ErrorCode::Internal, "nobody knows"), Refusal::Unknown, "Culprit failed"),
@@ -45,8 +47,8 @@ fn every_part_says_what_is_missing_and_why() {
 
 /// Only what was read and found wrong takes back what an answer once said.
 #[test]
-fn a_form_that_this_version_does_not_know_says_nothing_against_the_content() {
-    let in_doubt = [Refusal::Contradicts, Refusal::Unknown, Refusal::OtherForm, Refusal::TooLarge]
+fn what_nobody_could_read_says_nothing_against_the_content() {
+    let in_doubt = [Refusal::Contradicts, Refusal::Unknown, Refusal::Unreadable, Refusal::OtherForm, Refusal::TooLarge]
         .map(Refusal::doubts_the_content);
-    assert_eq!(in_doubt, [true, true, false, false]);
+    assert_eq!(in_doubt, [true, true, false, false, false]);
 }

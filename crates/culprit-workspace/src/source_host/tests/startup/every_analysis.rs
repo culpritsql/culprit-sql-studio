@@ -79,8 +79,9 @@ impl ServiceReporter for EveryAnalysis<'_> {
     fn synthesis(&self, turn: &SynthesisTurn) -> Result<()> {
         match turn {
             SynthesisTurn::Failed { rule, .. } => panic!("the analysis of a sample failed at {rule}"),
-            SynthesisTurn::Committed { refused, .. } => {
+            SynthesisTurn::Committed { refused, refused_captures, .. } => {
                 assert!(refused.is_empty(), "incidents go without their evidence: {refused:?}");
+                assert!(refused_captures.is_empty(), "captures can't be used: {refused_captures:?}");
             }
             SynthesisTurn::Deferred { .. } | SynthesisTurn::Idle => {}
         }

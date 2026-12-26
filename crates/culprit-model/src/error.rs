@@ -39,7 +39,7 @@ pub enum ErrorCode {
 }
 
 /// Facts a caller can act on independently of a localized error message or hint.
-#[derive(Serialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
 #[derive(crate::EngineOwners)]

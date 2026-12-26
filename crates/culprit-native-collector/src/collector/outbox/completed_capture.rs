@@ -439,10 +439,9 @@ impl artifacts::VerificationObserver for CompletedCaptureRead {
             }
             _ => return Err(locate_error!(unsupported())),
         };
-        self.selected_rows = self.selected_rows.checked_add(rows).ok_or_else(|| locate_error!(capacity()))?;
-        if self.selected_rows > self.budget.max_rows {
-            return Err(locate_error!(capacity()));
-        }
+        // One that is too large takes no room from the next one.
+        let selected = self.selected_rows.checked_add(rows).filter(|selected| *selected <= self.budget.max_rows);
+        self.selected_rows = selected.ok_or_else(|| locate_error!(capacity()))?;
         Ok(())
     }
     fn row(&mut self, row: &ExportedRecord, ordinal: u32) -> Result<()> {
@@ -654,9 +653,11 @@ impl super::CaptureStore {
         read.check_worker_authority()?;
         let precharged = authenticated.as_ref().map_or(0, |manifest| manifest.bytes.len() as u64);
         let started_bytes = read.bytes_read;
-        let validated = self.validated_capture_observed(capture, authenticated, read)?;
-        read.check()?;
+        let validated = self.validated_capture_observed(capture, authenticated, read);
+        // Nothing of a capture that fails may stay for the next one.
         let rows = read.rows.drain();
+        let validated = validated?;
+        read.check()?;
         let retains = |stream| read.request.retains(stream);
         let mut completed = CompletedCapture::of(&capture.connection, validated, rows, retains)?;
         let bytes_read = read.bytes_read.checked_sub(started_bytes).and_then(|bytes| bytes.checked_add(precharged));

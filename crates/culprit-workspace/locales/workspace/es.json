@@ -293,6 +293,7 @@
       "service.monitoring.summary": "897ddcfc720fc4074751681023c306a6f921f9f17278f46a285d4eaecec49f02",
       "service.monitoring.undeclared": "5b10b6e0ebe05ce60bb15fd89a43fa59d7fb3db09d617ba6eb989ec71b9c9627",
       "service.monitoring.unqualified": "7a8fc462163ebb1c89581cedc78f7eda73ca88079f5bfef566a00692e6d02a46",
+      "service.synthesis.capture_refused": "fdb74cc6c98805f29ff97c70b85c13ae38238134d0b0f62dfd2adb19ce959fa6",
       "service.synthesis.evidence_refused": "187b4967b20c69801bcfb58e8726d458fd7cf9c41c623f9069948711a17657a1",
       "service.synthesis.failed": "096e61302b0470af67e5d5c3552cd59f4d18d16ed19a6f283bad8ddd1cffd2bb"
     }
@@ -589,6 +590,7 @@
   "service.monitoring.summary": "Supervisión estándar: {automatic, plural, one {# fuente programada} other {# fuentes programadas}}, {explicit, plural, one {# programación explícita} other {# programaciones explícitas}}, {gaps, plural, one {# carencia de cobertura} other {# carencias de cobertura}}.",
   "service.monitoring.undeclared": "{target}: este proveedor no declara ninguna fuente básica aplicable.",
   "service.monitoring.unqualified": "{target} / {recipe}: el coste de la fuente nativa no está validado; se retiene la recopilación automática.",
+  "service.synthesis.capture_refused": "Un análisis prescinde de la captura guardada {capture}, porque no se puede usar. La comprobación que lo detectó: {rule}.",
   "service.synthesis.evidence_refused": "El incidente {incident} se explica sin una parte de su evidencia, porque una de sus capturas no se puede usar. La respuesta nombra la parte que falta. La comprobación que lo encontró: {rule}.",
   "service.synthesis.failed": "No se pudo analizar la evidencia recopilada. Comprueba el estado de diagnóstico del recopilador."
 }

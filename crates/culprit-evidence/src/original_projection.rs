@@ -30,6 +30,8 @@ pub mod waits;
 pub mod window;
 pub use proof::{OriginalOwners, OriginalProjectionRecord, validate_native_records_in};
 
+use references::RefusedOriginal;
+
 pub use domain::{CaptureDomain, RecordBinding};
 pub(crate) use domain::{ExportCapture, authenticate_row};
 
@@ -38,6 +40,7 @@ pub(crate) use domain::{ExportCapture, authenticate_row};
 pub struct SelectedOriginals<'a, D: RetainedRecord> {
     originals: &'a [&'a OriginalProjection<'a, D>],
     primary: &'a OriginalProjection<'a, D>,
+    refused: &'a [RefusedOriginal],
 }
 
 impl<'a, D: RetainedRecord> SelectedOriginals<'a, D> {
@@ -57,7 +60,20 @@ impl<'a, D: RetainedRecord> SelectedOriginals<'a, D> {
                 return Err(locate_error!(invalid()));
             }
         }
-        Ok(Self { originals, primary })
+        Ok(Self { originals, primary, refused: &[] })
+    }
+
+    /// The same with those that their reader refused, so that whatever rests on one can say why it's missing.
+    pub fn with_refused(self, refused: &'a [RefusedOriginal]) -> Result<Self> {
+        let is_here = |one: &RefusedOriginal| self.originals.iter().any(|original| *original.original() == one.capture);
+        if refused.iter().any(|one| !one.capture.is_valid() || is_here(one)) {
+            return Err(locate_error!(invalid()));
+        }
+        Ok(Self { refused, ..self })
+    }
+
+    pub fn refused(&self) -> &'a [RefusedOriginal] {
+        self.refused
     }
 
     pub fn primary(&self) -> &'a OriginalProjection<'a, D> {
@@ -338,6 +354,29 @@ mod tests {
         let error = owners.inspect(&EngineId::from_static("extra-owner")).unwrap_err();
         let expected = culprit_model::Error::from(EngineRefusal::InvalidSource);
         assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(expected).unwrap());
+    }
+
+    #[test]
+    fn a_reader_says_why_it_refused_a_capture_and_whether_that_was_the_content_that_was_asked_for() {
+        let (first, second) = (fixture(1), fixture(2));
+        let (here, refused) = (captured(&first, 0), captured(&second, 0));
+        let (originals, asked) = ([&here], refused.original().clone());
+        let why = DeliveryProblem::UnsupportedSchema.error();
+        let selected = || SelectedOriginals { originals: &originals, primary: &here, refused: &[] };
+        for is_intact in [true, false] {
+            let by_reader = [RefusedOriginal { capture: asked.clone(), why: why.clone(), is_intact }];
+            let selection = selected().with_refused(&by_reader).unwrap();
+            let index = references::ReferenceIndex::new(selection.all()).with_refused(selection.refused());
+            assert_eq!(index.capture(&asked).err().unwrap().detail, why.detail);
+            assert_eq!(index.resolve(&refused.reference(0).unwrap()).err().unwrap().detail, why.detail);
+            assert_eq!(index.holds(&asked), is_intact);
+            assert!(index.capture(here.original()).unwrap().is_some());
+            // Another content under the same name is another capture, and nobody has said anything about that one.
+            let other = DiagnosticCaptureRef { manifest_sha256: "c".repeat(64).into(), ..asked.clone() };
+            assert!(index.capture(&other).unwrap().is_none() && !index.holds(&other));
+        }
+        let twice = [RefusedOriginal { capture: here.original().clone(), why, is_intact: true }];
+        assert!(selected().with_refused(&twice).is_err(), "it can't be used and be refused");
     }
 
     struct NestedRow(u16);

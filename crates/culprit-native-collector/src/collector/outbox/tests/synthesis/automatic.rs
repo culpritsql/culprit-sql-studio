@@ -32,6 +32,8 @@ struct Seen {
     primary: DiagnosticCaptureRef,
     context: Vec<DiagnosticCaptureRef>,
     issues: Vec<SynthesisContextIssue>,
+    /// Each with what is wrong and whether its content is the one that was asked for.
+    refused: Vec<(DiagnosticCaptureRef, Option<culprit_model::ErrorDetail>, bool)>,
     primary_rows: usize,
 }
 struct QueueAnalysis {
@@ -50,6 +52,11 @@ impl Synthesizer for QueueAnalysis {
             primary: input.primary().original().clone(),
             context: input.context().iter().map(|capture| capture.original().clone()).collect(),
             issues: input.context_issues().to_vec(),
+            refused: input
+                .refused()
+                .iter()
+                .map(|refused| (refused.capture.clone(), refused.why.detail, refused.is_intact))
+                .collect(),
             primary_rows: input.primary().records().len(),
         });
         let mut description = DerivedDiagnosisDescription {
@@ -1163,6 +1170,7 @@ mod machines;
 mod out_of_time;
 
 mod points;
+mod refused_context;
 mod replication_series;
 mod rules_versions;
 mod statement_incidents;

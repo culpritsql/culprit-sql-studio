@@ -3348,6 +3348,11 @@ The log names the incident and each broken rule in `refused`, and
 `culprit_collector_synthesis_incidents_without_a_part_total` counts the incidents. If the analysis of a whole sample
 fails, the event `synthesis-error` names its rule.
 
+An analysis judges one sample and reads other captures beside it: those that its incidents link to, the catalog and the
+points to compare with. The same rule applies to each of them, also if no incident refers to it. The log names each one
+in `refused_captures` with its rule, and `culprit_collector_synthesis_refused_captures_total` counts them. If the analysis
+is interrupted, the next try goes without the same ones. If the sample itself can't be used, its analysis fails.
+
 An active investigation keeps its original connection receipt in the local journal until its last
 dependent input retires. The receipt counts against the outbox byte limit. A restart can use it to
 verify the connection and the exact archived capture before a follow-up. If the journal is lost,

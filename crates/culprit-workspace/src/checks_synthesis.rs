@@ -3,6 +3,7 @@ use culprit_core::DerivedDiagnosis;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 use culprit_core::retained_synthesis::{EarlierAnalyses, checks_synthesis::NativeReplay};
+use culprit_core::telemetry::TelemetryRecord;
 #[cfg(test)]
 use culprit_core::{telemetry::*, *};
 use culprit_model::{
@@ -64,18 +65,34 @@ impl ChecksSynthesizer {
         context_issues: Vec<DerivedContextIssue>,
         earlier: EarlierAnalyses<'a>,
     ) -> Result<synthesis::Replayed<NativeReplay<'a>>> {
-        synthesis::analyze_originals_in(
-            synthesis::SynthesisRequest {
-                originals,
-                recorded_at,
-                display,
-                context_issues,
-                roster: &self.roster,
-                analyzer: self.analyzer(),
-                rules_version: self.rules_version(),
-            },
-            |selection, roster| self.inner.prepare(selection, roster, earlier),
-        )
+        self.replay_request(self.request(originals, recorded_at, display, context_issues), earlier)
+    }
+
+    fn request<'a>(
+        &'a self,
+        originals: &'a [&'a NativeProjection<'a>],
+        recorded_at: &'a str,
+        display: &'a DerivedDisplayContext,
+        context_issues: Vec<DerivedContextIssue>,
+    ) -> synthesis::SynthesisRequest<'a, TelemetryRecord> {
+        synthesis::SynthesisRequest {
+            originals,
+            refused: &[],
+            recorded_at,
+            display,
+            context_issues,
+            roster: &self.roster,
+            analyzer: self.analyzer(),
+            rules_version: self.rules_version(),
+        }
+    }
+
+    fn replay_request<'a>(
+        &'a self,
+        request: synthesis::SynthesisRequest<'a, TelemetryRecord>,
+        earlier: EarlierAnalyses<'a>,
+    ) -> Result<synthesis::Replayed<NativeReplay<'a>>> {
+        synthesis::analyze_originals_in(request, |selection, roster| self.inner.prepare(selection, roster, earlier))
     }
 
     pub fn analyzer(&self) -> ComponentVersion {
@@ -109,8 +126,9 @@ impl Synthesizer for ChecksSynthesizer {
                 answers: Some(input.earlier_answers()),
                 polls: input.seen_waits(),
             };
-            let synthesis::Replayed { diagnosis, hours, refused } =
-                self.replay(originals, input.recorded_at(), input.display(), issues, earlier)?;
+            let request = self.request(originals, input.recorded_at(), input.display(), issues);
+            let request = synthesis::SynthesisRequest { refused: input.refused(), ..request };
+            let synthesis::Replayed { diagnosis, hours, refused } = self.replay_request(request, earlier)?;
             Ok(Synthesis { diagnosis, hours, refused })
         })
     }

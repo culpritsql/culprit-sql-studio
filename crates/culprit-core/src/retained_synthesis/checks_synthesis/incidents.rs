@@ -4,10 +4,10 @@ use super::{
     explanations::{self, Answered, or_nothing},
     invalid,
 };
-use crate::evidence::NativeProjection;
-use crate::telemetry::{DiagnosticOriginalRow, DiagnosticRevision};
+use crate::telemetry::{DiagnosticOriginalRow, DiagnosticRevision, TelemetryRecord};
 use culprit_checks::case::{CasePart, JudgedExplanation};
 use culprit_evidence::original_projection::{
+    SelectedOriginals,
     references::{ReferencedRows, RefusedCaptures},
     usable,
 };
@@ -28,10 +28,11 @@ pub(super) struct Batch<'a> {
 impl<'a> Batch<'a> {
     pub(super) fn prepare(
         revisions: ReferencedRows<'a, DiagnosticRevision>,
-        originals: &'a [&'a NativeProjection<'a>],
+        selection: &SelectedOriginals<'a, TelemetryRecord>,
         earlier: EarlierAnalyses<'a>,
     ) -> Result<Self> {
-        let explanations = explanations::IncidentExplanations::new(originals).after(earlier);
+        let explanations = explanations::IncidentExplanations::new(selection.all()).with_refused(selection.refused());
+        let explanations = explanations.after(earlier);
         let refused = refused_originals(&revisions, &explanations)?;
         Ok(Self { revisions, explanations, refused })
     }

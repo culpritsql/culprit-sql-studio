@@ -22,6 +22,7 @@ mod context;
 mod heads;
 mod journal;
 mod points;
+mod refused;
 use context::{ContextPlan, decode_plan, encode_plan};
 pub(crate) use journal::{before_remove, committed, pending};
 pub(crate) use points::pin_diagnostic_history;
@@ -162,7 +163,7 @@ impl OutboxDelivery {
                 files.synthesize_input(&mut read, input, analyzer.as_ref(), Some(&registration), roster.as_deref())
             })();
             match attempted {
-                Ok(Synthesized { output, kept, refused }) => {
+                Ok(Synthesized { output, kept, refused, refused_captures }) => {
                     // Once output commit is known, cancellation or an acknowledgement failure cannot erase it.
                     let limits = files.journal.limits().clone();
                     let lost = kept.lost();
@@ -182,7 +183,8 @@ impl OutboxDelivery {
                     let lost = lost.filter(|_| !is_kept && queue_retired);
                     let primary = job.primary;
                     let refused = refused.into_iter().map(Into::into).collect();
-                    let turn = SynthesisTurn::Committed { primary, output, queue_retired, lost, refused };
+                    let turn =
+                        SynthesisTurn::Committed { primary, output, queue_retired, lost, refused, refused_captures };
                     Ok(CaptureWork::Committed(Attempt::Ended(turn)))
                 }
                 Err(error) => {
@@ -201,8 +203,14 @@ impl OutboxDelivery {
                     if let Some(output) = written {
                         files.journal.with_accounted_tx(|tx| journal::complete(tx, &job, &output))?;
                         let (primary, lost) = (job.primary, Some(LostMemory::IncidentAnswers));
-                        let turn =
-                            SynthesisTurn::Committed { primary, output, queue_retired: true, lost, refused: vec![] };
+                        let turn = SynthesisTurn::Committed {
+                            primary,
+                            output,
+                            queue_retired: true,
+                            lost,
+                            refused: vec![],
+                            refused_captures: vec![],
+                        };
                         return Ok(CaptureWork::Committed(Attempt::Ended(turn)));
                     }
                     if stopped.is_none() && OutboxProblem::refused_for_room(&error) {

@@ -63,6 +63,8 @@ impl CasePart {
 pub enum Refusal {
     /// It contradicts itself or belongs to something else.
     Contradicts,
+    /// Nobody can say what was in it: its file is damaged or gone.
+    Unreadable,
     /// Nobody has shown that anything in it is wrong: this version doesn't know the form.
     OtherForm,
     /// Nor here: there is too much of it.
@@ -79,7 +81,9 @@ impl Refusal {
             | (None, ErrorCode::Unsupported) => Self::OtherForm,
             (Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)), _)
             | (Some(ErrorDetail::Outbox(OutboxProblem::Capacity)), _) => Self::TooLarge,
-            (Some(ErrorDetail::Delivery(_) | ErrorDetail::Outbox(_) | ErrorDetail::CollectionStopped(_)), _)
+            // The queue knows only the files. What a capture says is checked by whoever reads it.
+            (Some(ErrorDetail::Outbox(_)), _) => Self::Unreadable,
+            (Some(ErrorDetail::Delivery(_) | ErrorDetail::CollectionStopped(_)), _)
             | (None, ErrorCode::InvalidInput) => Self::Contradicts,
             _ => Self::Unknown,
         }
@@ -89,13 +93,14 @@ impl Refusal {
     pub fn doubts_the_content(self) -> bool {
         match self {
             Self::Contradicts | Self::Unknown => true,
-            Self::OtherForm | Self::TooLarge => false,
+            Self::Unreadable | Self::OtherForm | Self::TooLarge => false,
         }
     }
 
     fn because(self) -> Message {
         match self {
             Self::Contradicts => message!("view.case.without.because.contradicts"),
+            Self::Unreadable => message!("view.case.without.because.unreadable"),
             Self::OtherForm => message!("view.case.without.because.other_form"),
             Self::TooLarge => message!("view.case.without.because.too_large"),
             Self::Unknown => message!("view.case.without.because.unknown"),

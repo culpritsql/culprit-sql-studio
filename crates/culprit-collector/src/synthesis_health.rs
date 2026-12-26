@@ -1,5 +1,6 @@
 //! Status of the durable synthesis queue, independent of evidence payloads.
 use crate::failing::rule_of;
+use culprit_evidence::original_projection::references::RefusedOriginal;
 use culprit_model::time::canonical_time;
 use culprit_protocol::{DiagnosticCaptureRef, RefusedEvidence};
 use serde::{Deserialize, Serialize};
@@ -18,6 +19,8 @@ pub enum SynthesisTurn {
         lost: Option<LostMemory>,
         /// The incidents that had to go without their evidence. The analysis itself went well.
         refused: Vec<RefusedIncident>,
+        /// The captures that it would have read and that nobody can use, also those that no incident refers to.
+        refused_captures: Vec<RefusedCapture>,
     },
     Failed {
         primary: DiagnosticCaptureRef,
@@ -34,6 +37,17 @@ pub struct RefusedIncident {
 impl From<RefusedEvidence> for RefusedIncident {
     fn from(refused: RefusedEvidence) -> Self {
         Self { incident: refused.incident, rule: rule_of(&refused.error) }
+    }
+}
+/// A capture that an analysis goes without, and the rule that found it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RefusedCapture {
+    pub capture: DiagnosticCaptureRef,
+    pub rule: String,
+}
+impl From<&RefusedOriginal> for RefusedCapture {
+    fn from(refused: &RefusedOriginal) -> Self {
+        Self { capture: refused.capture.clone(), rule: rule_of(&refused.why) }
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

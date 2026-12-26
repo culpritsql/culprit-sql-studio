@@ -118,7 +118,7 @@ impl ChecksSynthesizer {
         let originals = selection.all();
         let revisions = if matches!(primary.source().observation, SourceObservation::Diagnostics(_)) {
             let revisions = super::incident_history::retained(primary)?;
-            Some(incidents::Batch::prepare(revisions, originals, earlier)?)
+            Some(incidents::Batch::prepare(revisions, &selection, earlier)?)
         } else {
             None
         };

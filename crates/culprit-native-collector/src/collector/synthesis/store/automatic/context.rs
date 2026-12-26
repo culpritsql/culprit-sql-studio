@@ -1,19 +1,22 @@
 //! Exact native ancestry and bounded catalog hints share the original EOF verifier and cumulative read allowance.
 
+use super::refused::{KeptRefusal, unreadable};
 use super::*;
 use crate::collector::outbox::repository::JournalRead;
 use culprit_core::retained_synthesis::collected_evidence::catalog_policy;
+use culprit_evidence::original_projection::{
+    admit_records_in, references::RefusedOriginal, usable, validate_native_records,
+};
 use culprit_model::locate_error;
 use culprit_model::time::canonical_time;
 use culprit_model::{Engine, Roster};
-use culprit_protocol::DiagnosticAncestryTarget;
-use culprit_protocol::{
-    CapturedRange, DiagnosticCaptureRef, DiagnosticEvidenceRef, OutboxCaptureState, SourceWorkState,
-};
-use std::collections::{BTreeMap, BTreeSet};
+use culprit_protocol::{CapturedRange, DiagnosticCaptureRef, OutboxCaptureState, SourceWorkState};
+use std::collections::BTreeSet;
 
 /// How many entries are looked at, for all captures of one analysis together.
 const MAX_CANDIDATES: usize = 64;
+/// Beside the judged one. Some can be missing, so more can be named than read.
+const MAX_NAMED_CAPTURES: usize = MAX_SYNTHESIS_CONTEXT_CAPTURES * 2;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -22,6 +25,7 @@ pub(super) struct ContextPlan {
     pub catalogs: Vec<String>,
     pub points: Vec<points::FrozenPoint>,
     pub issues: Vec<SynthesisContextIssue>,
+    refused: Vec<KeptRefusal>,
     pub recorded_at: String,
 }
 impl ContextPlan {
@@ -30,6 +34,8 @@ impl ContextPlan {
         let mut selected_keys = BTreeSet::new();
         if self.context.len() > MAX_SYNTHESIS_CONTEXT_CAPTURES
             || self.issues.len() > MAX_SYNTHESIS_CONTEXT_ISSUES
+            || self.refused.len() > MAX_NAMED_CAPTURES
+            || self.refused.iter().any(|one| !one.capture.is_valid() || self.context.contains(&one.capture))
             || canonical_time(&self.recorded_at)? != self.recorded_at
             || self
                 .context
@@ -90,25 +96,25 @@ fn availability(conn: &JournalRead<'_>, original: &DiagnosticCaptureRef) -> Resu
     Ok(Availability::Ready)
 }
 
-/// Structural enumeration is Core-owned. Every retained row link is independently checked against the
-/// canonical body at its original stream ordinal; an unavailable original is an explicit context gap.
-struct ReferencedTargets<'a> {
-    values: Vec<DiagnosticAncestryTarget<'a>>,
+/// What the incidents of a capture refer to. Core checks each link when it explains the incident, so a wrong one costs only
+/// that incident.
+struct Linked {
+    captures: Vec<DiagnosticCaptureRef>,
     limited: bool,
 }
-fn references(capture: &SynthesisCapture) -> Result<ReferencedTargets<'_>> {
-    let mut references = Vec::new();
+fn linked(capture: &SynthesisCapture) -> Result<Linked> {
+    let mut captures = Vec::new();
     for row in capture.records() {
         let TelemetryRecord::Operational(sample) = &row.record else { continue };
         let culprit_core::ObservationBody::DiagnosticRevision(revision) = &sample.body else { continue };
-        for reference in revision.referenced_evidence()? {
-            if references.len() >= culprit_protocol::MAX_DIAGNOSTIC_ANCESTRY_LINKS {
-                return Ok(ReferencedTargets { values: references, limited: true });
+        for link in revision.referenced_evidence()? {
+            if captures.len() >= culprit_protocol::MAX_DIAGNOSTIC_ANCESTRY_LINKS {
+                return Ok(Linked { captures, limited: true });
             }
-            references.push(reference.target);
+            captures.push(link.target.capture_ref());
         }
     }
-    Ok(ReferencedTargets { values: references, limited: false })
+    Ok(Linked { captures, limited: false })
 }
 
 enum RetainedContextKind {
@@ -121,7 +127,8 @@ enum RetainedContextKind {
 struct Selection {
     context: Vec<SynthesisCapture>,
     issues: Vec<SynthesisContextIssue>,
-    known: BTreeMap<String, DiagnosticCaptureRef>,
+    refused: Vec<RefusedOriginal>,
+    known: Vec<DiagnosticCaptureRef>,
     catalogs: Vec<String>,
     points: Vec<points::FrozenPoint>,
 }
@@ -136,21 +143,22 @@ impl Selection {
             self.issues.push(SynthesisContextIssue::ContextLimit);
         }
     }
-    fn register_reference(&mut self, reference: &DiagnosticCaptureRef) -> Result<bool> {
-        let id = &reference.capture.observation_id;
-        if let Some(previous) = self.known.get(id) {
-            if previous != reference {
-                return Err(locate_error!(integrity()));
-            }
-            return Ok(false);
+    fn refuse(&mut self, refused: RefusedOriginal) {
+        self.issue(SynthesisContextIssue::UnavailableOriginal { capture: refused.capture.clone() });
+        self.refused.push(refused);
+    }
+    /// Whether nobody has asked for it yet. Two links can name one capture with two digests. Only reading it shows which of
+    /// them is its own, and the wrong one must not cost the right one.
+    fn is_new(&mut self, reference: &DiagnosticCaptureRef) -> bool {
+        if self.known.contains(reference) {
+            return false;
         }
-        if self.context.len() >= MAX_SYNTHESIS_CONTEXT_CAPTURES || self.known.len() > MAX_SYNTHESIS_CONTEXT_CAPTURES * 2
-        {
+        if self.context.len() >= MAX_SYNTHESIS_CONTEXT_CAPTURES || self.known.len() > MAX_NAMED_CAPTURES {
             self.issue(SynthesisContextIssue::ContextLimit);
-            return Ok(false);
+            return false;
         }
-        self.known.insert(id.clone(), reference.clone());
-        Ok(true)
+        self.known.push(reference.clone());
+        true
     }
 }
 
@@ -164,61 +172,50 @@ impl Files {
         let mut selection = Selection {
             context: vec![],
             issues: vec![],
-            known: [(primary.original().capture.observation_id.clone(), primary.original().clone())].into(),
+            refused: vec![],
+            known: vec![primary.original().clone()],
             catalogs: vec![],
             points: vec![],
         };
-        let primary_references = references(&primary)?;
-        if primary_references.limited {
+        self.check_content(&primary, read, roster)?;
+        let Linked { captures: mut pending, limited } = linked(&primary)?;
+        if limited {
             selection.issue(SynthesisContextIssue::ContextLimit);
         }
-        let mut pending = primary_references.values.into_iter().map(owned_target).collect::<Vec<_>>();
         let mut scanned = 0;
         // Each capture is decoded once. Its direct closed ancestry may add at most the named context allowance.
         while scanned < pending.len() {
             read.check()?;
-            let reference = pending[scanned].capture();
+            let reference = pending[scanned].clone();
             scanned += 1;
-            if !selection.register_reference(&reference)? {
+            if !selection.is_new(&reference) || !self.is_there(&reference, &mut selection)? {
                 continue;
             }
-            match self.journal.with_conn(|conn| availability(conn, &reference))? {
-                Availability::Missing => {
-                    selection.issue(SynthesisContextIssue::MissingLocalOriginal { capture: reference });
+            let capture = match self.usable_beside(&reference, read, roster)? {
+                Ok(capture) => capture,
+                Err(refused) => {
+                    selection.refuse(refused);
                     continue;
                 }
-                Availability::Unavailable => {
-                    selection.issue(SynthesisContextIssue::UnavailableOriginal { capture: reference });
-                    continue;
-                }
-                Availability::Ready => (),
-            }
-            read.select_synthesis_reference(reference)?;
-            let capture = self.synthesis_capture(read)?;
-            if capture.source().observation.collection() == TelemetryCollection::DerivedDiagnosis {
-                return Err(locate_error!(integrity()));
-            }
-            let found = references(&capture)?;
+            };
+            let found = linked(&capture)?;
             if found.limited {
                 selection.issue(SynthesisContextIssue::ContextLimit);
             }
-            for reference in found.values {
+            for reference in found.captures {
                 if pending.len() >= culprit_protocol::MAX_DIAGNOSTIC_ANCESTRY_LINKS {
                     selection.issue(SynthesisContextIssue::ContextLimit);
                     break;
                 }
-                pending.push(owned_target(reference));
+                pending.push(reference);
             }
             selection.context.push(capture);
         }
-        validate_row_links(&primary, &selection.context, &pending)?;
-        admit_originals(std::iter::once(&primary).chain(&selection.context), read, roster)?;
         // Catalogs accompany native originals, never the local diagnostic capture's later synthesis clock.
         let anchors = std::iter::once(&primary)
             .chain(&selection.context)
             .filter(|capture| !matches!(capture.source().observation, SourceObservation::Diagnostics(_)))
             .collect::<Vec<_>>();
-        let exact_ancestry = selection.context.len();
         let mut hints = Vec::new();
         let (mut unqualified, mut dropped) = (false, false);
         let mut point_hints = Vec::new();
@@ -277,11 +274,7 @@ impl Files {
         let mut has_catalog = false;
         for (kind, hint) in retained {
             read.check()?;
-            if !selection.register_reference(&hint.capture)? {
-                continue;
-            }
-            if !matches!(self.journal.with_conn(|conn| availability(conn, &hint.capture))?, Availability::Ready) {
-                selection.issue(SynthesisContextIssue::UnavailableOriginal { capture: hint.capture });
+            if !selection.is_new(&hint.capture) || !self.is_there(&hint.capture, &mut selection)? {
                 continue;
             }
             // The newest version comes first. An older one that fits must not pass for the one that didn't.
@@ -297,10 +290,18 @@ impl Files {
                 selection.issue(SynthesisContextIssue::ContextLimit);
                 continue;
             }
-            read.select_synthesis_reference(hint.capture.clone())?;
-            let capture = self.synthesis_capture(read)?;
+            let capture = match self.usable_beside(&hint.capture, read, roster)? {
+                Ok(capture) => capture,
+                Err(refused) => {
+                    selection.refuse(refused);
+                    continue;
+                }
+            };
             if !hint.matches(&capture) {
-                return Err(locate_error!(integrity()));
+                // It was chosen for what the queue remembers of it, and it says something else.
+                let why = locate_error!(integrity());
+                selection.refuse(RefusedOriginal { capture: hint.capture, why, is_intact: true });
+                continue;
             }
             match kind {
                 RetainedContextKind::Catalog => {
@@ -323,6 +324,7 @@ impl Files {
             catalogs: selection.catalogs,
             points: selection.points,
             issues: selection.issues,
+            refused: selection.refused.iter().map(KeptRefusal::from).collect(),
             recorded_at: canonical_time(&culprit_collector::clock::now().to_rfc3339())?,
         };
         plan.validate()?;
@@ -332,8 +334,7 @@ impl Files {
             plan.recorded_at.clone(),
             plan.issues.clone(),
         )?;
-        admit_originals(input.context()[exact_ancestry..].iter(), read, roster)?;
-        Ok((input, plan))
+        Ok((input.with_refused(selection.refused), plan))
     }
 
     pub(super) fn replay_synthesis_plan(
@@ -344,54 +345,159 @@ impl Files {
         roster: Option<&Roster>,
     ) -> Result<SynthesisInput> {
         plan.validate()?;
-        let mut context = Vec::with_capacity(plan.context.len());
+        let mut selection = Selection {
+            context: Vec::with_capacity(plan.context.len()),
+            issues: plan.issues.clone(),
+            refused: plan.refused.iter().map(RefusedOriginal::from).collect(),
+            known: vec![],
+            catalogs: vec![],
+            points: vec![],
+        };
         for reference in &plan.context {
-            read.select_synthesis_reference(reference.clone())?;
-            context.push(self.synthesis_capture(read)?);
-        }
-        let references = std::iter::once(&primary)
-            .chain(&context)
-            .map(references)
-            .collect::<Result<Vec<_>>>()?
-            .into_iter()
-            .flat_map(|found| found.values)
-            .map(owned_target)
-            .collect::<Vec<_>>();
-        validate_row_links(&primary, &context, &references)?;
-        for capture in &context {
-            let key = capture.original().key()?;
-            let point = plan.points.iter().find(|point| point.point == key);
-            let linked = references.iter().any(|reference| reference.capture() == *capture.original());
-            if !linked && !plan.catalogs.contains(&key) && point.is_none() {
-                return Err(locate_error!(integrity()));
-            }
-            if plan.catalogs.contains(&key) {
-                let policy = catalog_policy(self.admit_original(capture, roster)?);
-                if !std::iter::once(&primary).chain(&context).any(|anchor| {
-                    anchor.original() != capture.original()
-                        && !matches!(anchor.source().observation, SourceObservation::Diagnostics(_))
-                        && catalog::matches_anchor(capture, anchor, &policy)
-                }) {
-                    return Err(locate_error!(integrity()));
-                }
-            }
-            if let Some(point) = point {
-                let anchor = frozen_anchor(point, &primary, &context)?;
-                if !point.matches_structure(capture, anchor)? {
-                    return Err(locate_error!(integrity()));
-                }
+            match self.original_beside(reference, read)? {
+                Ok(capture) => selection.context.push(capture),
+                Err(refused) => selection.refuse(refused),
             }
         }
-        let input =
-            SynthesisInput::new_with_context_issues(primary, context, plan.recorded_at.clone(), plan.issues.clone())?;
-        admit_originals(input.captures(), read, roster)?;
+        // A plan that is wrong is found before anybody says whose captures these are.
+        self.keep_chosen(plan, &primary, &mut selection, roster)?;
+        self.check_content(&primary, read, roster)?;
+        for capture in std::mem::take(&mut selection.context) {
+            match self.with_checked_content(capture, read, roster)? {
+                Ok(capture) => selection.context.push(capture),
+                Err(refused) => selection.refuse(refused),
+            }
+        }
+        self.keep_chosen(plan, &primary, &mut selection, roster)?;
+        let Selection { context, issues, refused, .. } = selection;
+        let input = SynthesisInput::new_with_context_issues(primary, context, plan.recorded_at.clone(), issues)?;
         for point in &plan.points {
-            let anchor = frozen_anchor(point, input.primary(), input.context())?;
+            let Some(anchor) = input.captures().find(|capture| capture.original() == &point.anchor) else { continue };
             if !point.matches_native_purpose(anchor, self.admit_original(anchor, roster)?)? {
                 return Err(locate_error!(integrity()));
             }
         }
-        Ok(input)
+        Ok(input.with_refused(refused))
+    }
+
+    /// Whatever was chosen only for a capture that is refused goes with it. Without such a capture, one that nothing asks for
+    /// means that the plan is wrong.
+    fn keep_chosen(
+        &self,
+        plan: &ContextPlan,
+        primary: &SynthesisCapture,
+        selection: &mut Selection,
+        roster: Option<&Roster>,
+    ) -> Result<()> {
+        loop {
+            let chosen = self.chosen(plan, primary, &selection.context, roster)?;
+            if chosen.iter().all(|is_chosen| *is_chosen) {
+                return Ok(());
+            }
+            if selection.context.len() == plan.context.len() {
+                return Err(locate_error!(integrity()));
+            }
+            let mut chosen = chosen.into_iter();
+            selection.context.retain(|_| chosen.next().unwrap_or_default());
+        }
+    }
+
+    /// For each of these captures, whether the plan has a reason for it that still holds.
+    fn chosen(
+        &self,
+        plan: &ContextPlan,
+        primary: &SynthesisCapture,
+        context: &[SynthesisCapture],
+        roster: Option<&Roster>,
+    ) -> Result<Vec<bool>> {
+        let captures = || std::iter::once(primary).chain(context);
+        let links = captures().map(linked).collect::<Result<Vec<_>>>()?;
+        let is_chosen = |capture: &SynthesisCapture| -> Result<bool> {
+            let is_linked = links.iter().any(|linked| linked.captures.contains(capture.original()));
+            let key = capture.original().key()?;
+            if plan.catalogs.contains(&key) {
+                let policy = catalog_policy(self.admit_original(capture, roster)?);
+                return Ok(captures().any(|anchor| {
+                    anchor.original() != capture.original()
+                        && !matches!(anchor.source().observation, SourceObservation::Diagnostics(_))
+                        && catalog::matches_anchor(capture, anchor, &policy)
+                }));
+            }
+            let Some(point) = plan.points.iter().find(|point| point.point == key) else { return Ok(is_linked) };
+            match captures().find(|anchor| anchor.original() == &point.anchor) {
+                Some(anchor) if point.matches_structure(capture, anchor)? => Ok(true),
+                None if plan.context.contains(&point.anchor) => Ok(false),
+                _ => Err(locate_error!(integrity())),
+            }
+        };
+        context.iter().map(is_chosen).collect()
+    }
+
+    /// Whether the queue has the capture that this names, so that it can be read. If not, the analysis says so.
+    fn is_there(&mut self, reference: &DiagnosticCaptureRef, selection: &mut Selection) -> Result<bool> {
+        let capture = reference.clone();
+        match usable(self.journal.with_conn(|conn| availability(conn, reference)))? {
+            Ok(Availability::Ready) => return Ok(true),
+            Ok(Availability::Missing) => selection.issue(SynthesisContextIssue::MissingLocalOriginal { capture }),
+            Ok(Availability::Unavailable) => selection.issue(SynthesisContextIssue::UnavailableOriginal { capture }),
+            Err(why) => selection.refuse(unreadable(capture, why)),
+        }
+        Ok(false)
+    }
+
+    /// Reads a capture beside the judged one. If nobody can read what the reference names, that costs only this capture. An
+    /// error of the store or a stop says nothing about it, so that ends the analysis, and it's tried again.
+    fn original_beside(
+        &mut self,
+        reference: &DiagnosticCaptureRef,
+        read: &mut CompletedCaptureRead,
+    ) -> Result<Result<SynthesisCapture, RefusedOriginal>> {
+        let capture = read.select_synthesis_reference(reference.clone()).and_then(|()| self.synthesis_capture(read));
+        Ok(usable(capture)?.map_err(|why| unreadable(reference.clone(), why)))
+    }
+
+    /// The same rule for what it says. It is what the reference names, so only its content can be wrong.
+    fn with_checked_content(
+        &self,
+        capture: SynthesisCapture,
+        read: &CompletedCaptureRead,
+        roster: Option<&Roster>,
+    ) -> Result<Result<SynthesisCapture, RefusedOriginal>> {
+        Ok(match usable(self.check_content(&capture, read, roster))? {
+            Ok(()) => Ok(capture),
+            Err(why) => Err(RefusedOriginal { capture: capture.original().clone(), why, is_intact: true }),
+        })
+    }
+
+    fn usable_beside(
+        &mut self,
+        reference: &DiagnosticCaptureRef,
+        read: &mut CompletedCaptureRead,
+        roster: Option<&Roster>,
+    ) -> Result<Result<SynthesisCapture, RefusedOriginal>> {
+        match self.original_beside(reference, read)? {
+            Ok(capture) => self.with_checked_content(capture, read, roster),
+            Err(refused) => Ok(Err(refused)),
+        }
+    }
+
+    fn check_content(
+        &self,
+        capture: &SynthesisCapture,
+        read: &CompletedCaptureRead,
+        roster: Option<&Roster>,
+    ) -> Result<()> {
+        read.check()?;
+        // An answer is no evidence for another one.
+        if capture.source().observation.collection() == TelemetryCollection::DerivedDiagnosis {
+            return Err(locate_error!(integrity()));
+        }
+        if let Some(roster) = roster {
+            validate_native_records(capture.source(), capture.records())?;
+            admit_records_in(capture.source(), capture.records(), roster)?;
+        }
+        self.admit_original(capture, roster)?;
+        linked(capture).map(|_| ())
     }
 
     fn has_room_for(&self, read: &CompletedCaptureRead, catalog: &heads::Hint) -> Result<bool> {
@@ -412,75 +518,4 @@ impl Files {
         }
         Ok(owner)
     }
-}
-
-fn admit_originals<'a>(
-    originals: impl Iterator<Item = &'a SynthesisCapture> + Clone,
-    read: &CompletedCaptureRead,
-    roster: Option<&Roster>,
-) -> Result<()> {
-    read.check()?;
-    if let Some(roster) = roster {
-        use culprit_evidence::original_projection::{admit_records_in, validate_native_records};
-        for original in originals.clone() {
-            read.check()?;
-            validate_native_records(original.source(), original.records())?;
-        }
-        for original in originals {
-            read.check()?;
-            admit_records_in(original.source(), original.records(), roster)?;
-        }
-    }
-    Ok(())
-}
-
-fn frozen_anchor<'a>(
-    point: &points::FrozenPoint,
-    primary: &'a SynthesisCapture,
-    context: &'a [SynthesisCapture],
-) -> Result<&'a SynthesisCapture> {
-    std::iter::once(primary)
-        .chain(context)
-        .find(|capture| capture.original() == &point.anchor)
-        .ok_or_else(|| locate_error!(integrity()))
-}
-
-enum RequiredTarget {
-    Capture(DiagnosticCaptureRef),
-    Row(Box<DiagnosticEvidenceRef>),
-}
-impl RequiredTarget {
-    fn capture(&self) -> DiagnosticCaptureRef {
-        match self {
-            Self::Capture(capture) => capture.clone(),
-            Self::Row(row) => row.capture_ref(),
-        }
-    }
-}
-fn owned_target(reference: DiagnosticAncestryTarget<'_>) -> RequiredTarget {
-    match reference {
-        DiagnosticAncestryTarget::Capture(capture) => RequiredTarget::Capture(capture.clone()),
-        DiagnosticAncestryTarget::Record(row) => RequiredTarget::Row(Box::new(row.clone())),
-    }
-}
-fn validate_row_links(
-    primary: &SynthesisCapture,
-    context: &[SynthesisCapture],
-    required: &[RequiredTarget],
-) -> Result<()> {
-    let mut authenticated = BTreeSet::new();
-    for capture in std::iter::once(primary).chain(context) {
-        for reference in capture.row_references() {
-            authenticated.insert(reference?.proof()?);
-        }
-    }
-    for target in required {
-        let RequiredTarget::Row(row) = target else { continue };
-        if std::iter::once(primary).chain(context).any(|capture| capture.original() == &row.capture_ref())
-            && !authenticated.contains(&row.proof()?)
-        {
-            return Err(locate_error!(integrity()));
-        }
-    }
-    Ok(())
 }

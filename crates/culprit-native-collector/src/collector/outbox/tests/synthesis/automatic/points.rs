@@ -620,7 +620,7 @@ async fn frozen_points_check_role_and_owner_binding_before_disclosing_membership
             let reference = original(&root, &point);
             let row = anchor_row(&outbox, &primary).await;
             let plan = serde_json::json!({
-                "context": [reference], "catalogs": [], "points": [point_binding(&primary, &reference, &row)], "issues": [],
+                "context": [reference], "catalogs": [], "points": [point_binding(&primary, &reference, &row)], "issues": [], "refused": [],
                 "recorded_at": canonical_time("2020-01-01T12:00:00Z").unwrap(),
             });
             let primary_id = primary.capture.observation_id.clone();
@@ -754,7 +754,7 @@ async fn ordinary_waiter_has_no_frozen_commit_witness() {
         seen.lock().unwrap().clear();
         let plan = serde_json::json!({
             "context": [point], "catalogs": [], "points": [{ "point": point.key().unwrap(), "anchor": anchor }],
-            "issues": [], "recorded_at": canonical_time("2020-01-01T12:00:00Z").unwrap(),
+            "issues": [], "refused": [], "recorded_at": canonical_time("2020-01-01T12:00:00Z").unwrap(),
         });
         outbox
             .files
@@ -823,7 +823,7 @@ async fn corrupt_frozen_plan(roster: Option<Arc<culprit_model::Roster>>) -> culp
     let plan = serde_json::json!({
         "context": references, "catalogs": [],
         "points": [point_binding(&primary_ref, &references[0], &row), point_binding(&primary_ref, &references[1], &row)],
-        "issues": [],
+        "issues": [], "refused": [],
         "recorded_at": canonical_time("2020-01-01T12:00:00Z").unwrap(),
     });
     let primary_id = primary_ref.capture.observation_id.clone();
@@ -870,17 +870,12 @@ async fn corrupt_frozen_plan(roster: Option<Arc<culprit_model::Roster>>) -> culp
 }
 
 #[tokio::test]
-async fn fresh_context_checks_verified_row_links_before_disclosing_the_primary_owner() {
+async fn a_link_to_a_row_that_its_original_never_had_is_left_to_the_incident_that_names_it() {
     let temporary = tempfile::tempdir().unwrap();
     let (root, mut outbox) = box_at(&temporary);
     let seen = Arc::new(Mutex::new(vec![]));
     let budget = CompletedCaptureBudget::default();
-    let observer = AutomaticSynthesis::new_in(
-        Arc::new(QueueAnalysis { seen: seen.clone(), cancel: None }),
-        budget,
-        Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()),
-    )
-    .unwrap();
+    let observer = automatic(seen.clone(), None);
     install(&mut outbox, &observer).await;
     let (source, rows) = crate::capture_fixtures::activity::activity_evidence_cases().remove(0);
     let original_capture = captured_fixture(&mut outbox, source.clone(), rows).await;
@@ -912,10 +907,7 @@ async fn fresh_context_checks_verified_row_links_before_disclosing_the_primary_o
     .unwrap();
     let at = "2020-01-01T12:01:00Z";
     let revision = DiagnosticRevision::between(None, episode, at).unwrap().unwrap();
-    assert!(matches!(
-        turn(&outbox, &observer).await,
-        SynthesisTurn::Failed { code: culprit_model::ErrorCode::InvalidInput, .. }
-    ));
+    settle(&outbox, &observer, 1).await;
 
     let step = digest(b"synthetic missing original row");
     let request = CollectionRequest {
@@ -992,7 +984,7 @@ async fn fresh_context_checks_verified_row_links_before_disclosing_the_primary_o
                 let reservation = files.reserve("fixture", &request)?;
                 let identity = reservation.entry.identity.clone();
                 // Simulate a retained diagnostic whose producer claimed an ordinal the original never had.
-            // Keep the journal and canonical body consistent so the synthesis reader owns the refusal.
+            // Keep the journal and canonical body consistent, so that only the check of an incident's links can notice.
             files.journal.test_conn().execute(
                 "INSERT INTO diagnostic_steps(observation_id,input_id,controller_key,expected_head,step_id,update_json,update_digest,result_json,archived) VALUES(?1,?2,?3,NULL,?4,?5,?6,NULL,0)",
                 rusqlite::params![identity.observation_id,input_id,controller,step,serde_json::to_string(&update).unwrap(),update_digest],
@@ -1010,12 +1002,13 @@ async fn fresh_context_checks_verified_row_links_before_disclosing_the_primary_o
         .await
         .unwrap();
     assert_eq!(outbox.verify(&capture.observation_id).await.unwrap().status, CollectionStatus::Complete);
-    let SynthesisTurn::Failed { primary, code, .. } = turn(&outbox, &observer).await else {
-        panic!("missing row must fail synthesis");
+    let SynthesisTurn::Committed { primary, refused_captures, .. } = turn(&outbox, &observer).await else {
+        panic!("both captures are intact")
     };
     assert_eq!(primary.capture, capture);
-    assert_eq!(code, DeliveryProblem::Integrity.error().code);
-    assert!(seen.lock().unwrap().is_empty());
+    assert_eq!(refused_captures, []);
+    let seen = seen.lock().unwrap();
+    assert!(seen.last().unwrap().context.contains(&parent));
 }
 
 #[tokio::test]

@@ -1,5 +1,5 @@
 //! Select eligible originals and publish one bounded replay over the registered native projection.
-use culprit_evidence::original_projection::{OriginalProjection, SelectedOriginals};
+use culprit_evidence::original_projection::{OriginalProjection, SelectedOriginals, references::RefusedOriginal};
 use culprit_model::{
     AnalysisOrigin, ComponentVersion, Result, Roster, UtcInstant,
     derived_diagnosis::{
@@ -32,6 +32,8 @@ pub struct Replayed<P: SynthesisProjection> {
 
 pub struct SynthesisRequest<'a, D: culprit_protocol::RetainedRecord> {
     pub originals: &'a [&'a OriginalProjection<'a, D>],
+    /// Those that an incident refers to and that can't be among the originals.
+    pub refused: &'a [RefusedOriginal],
     pub recorded_at: &'a str,
     pub display: &'a DerivedDisplayContext,
     pub context_issues: Vec<DerivedContextIssue>,
@@ -55,7 +57,7 @@ where
         if !request.display.is_valid() || !valid_derived_label(request.rules_version) {
             return Err(locate_error!(invalid()));
         }
-        let selection = SelectedOriginals::check(request.originals)?;
+        let selection = SelectedOriginals::check(request.originals)?.with_refused(request.refused)?;
         let (judged, roster) = (selection.primary(), request.roster);
         let mut description = description(request, judged)?;
         let projection = prepare(selection, roster)?;

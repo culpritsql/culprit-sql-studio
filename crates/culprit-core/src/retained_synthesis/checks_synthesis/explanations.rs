@@ -22,7 +22,10 @@ use super::{
 };
 use crate::analysis::commit_pipeline;
 use crate::retained_synthesis::collected_evidence::deadlocks;
-use culprit_evidence::original_projection::{references::RefusedCaptures, usable};
+use culprit_evidence::original_projection::{
+    references::{RefusedCaptures, RefusedOriginal},
+    usable,
+};
 use culprit_model::{
     TelemetryInterval, derived_diagnosis::DerivedClaimKind, i18n::Message, ledger::EarlierPages, locate_error, message,
     workload::heavy::HeavyStatement,
@@ -119,6 +122,11 @@ impl<'a> IncidentExplanations<'a> {
 
     pub(super) fn after(self, earlier: EarlierAnalyses<'a>) -> Self {
         Self { earlier: earlier.answers, hours: earlier.hours, ..self }
+    }
+
+    /// The same with those that their reader refused. An incident that refers to one says why it goes without it.
+    pub fn with_refused(self, refused: &'a [RefusedOriginal]) -> Self {
+        Self { originals: self.originals.with_refused(refused), ..self }
     }
 
     /// The same for an incident that can't use some of these captures.

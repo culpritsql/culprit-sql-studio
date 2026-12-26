@@ -10,10 +10,10 @@ use crate::test_support::{
     failing_hour, unpartitioned,
 };
 use culprit_checks::case::{CasePart, JudgedExplanation};
-use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_evidence::{analytical::evidence::EvidenceFamily, original_projection::references::RefusedOriginal};
 use culprit_model::{
     Counter, NativeIdentity, NativePlanIdentity, NativeQueryIdentity, SourceContinuity, TelemetryInterval,
-    error_detail::DeliveryProblem,
+    error_detail::{DeliveryProblem, OutboxProblem},
     plan::{
         DefinitionPayload,
         PayloadUnavailable::{self, NotCollected, NotInTime},
@@ -27,6 +27,7 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionTarget, QueryHistoryDescription, QueryHistoryPopulationBinding, SourcePartition,
     derived_diagnosis::{DerivedCase, DerivedClaim},
+    diagnostic_revision::RevisionEvidence,
     query_definitions::{NativeDefinitionIdentity, PlanDefinition, QueryDefinition, StatementReferencesExt},
 };
 
@@ -266,32 +267,44 @@ async fn an_earlier_answer_outlives_the_loss_of_its_capture_and_not_what_was_wro
     assert!(then.capture == now.capture && then.manifest_sha256 != now.manifest_sha256, "a damaged file");
 
     let (roster, checks) = (culprit_portable_roster::builtin_roster(), crate::analysis::Pipeline::builtin());
-    let explained = |local: &[&NativeProjection<'_>], refused: Option<DeliveryProblem>| {
-        let explanations = IncidentExplanations::new(local)
-            .after(EarlierAnalyses { answers: Some(&read), ..EarlierAnalyses::default() });
-        let refused = refused.map(|problem| [(then.capture.clone(), problem.error())].into());
-        let explanations = explanations.refusing(refused.unwrap_or_default());
-        explanations.for_hour_in(&next, &roster, &checks).unwrap().explained
-    };
+    let explained =
+        |local: &[&NativeProjection<'_>], by_reader: &[RefusedOriginal], refused: Option<DeliveryProblem>| {
+            let explanations = IncidentExplanations::new(local)
+                .with_refused(by_reader)
+                .after(EarlierAnalyses { answers: Some(&read), ..EarlierAnalyses::default() });
+            let refused = refused.map(|problem| [(then.capture.clone(), problem.error())].into());
+            let explanations = explanations.refusing(refused.unwrap_or_default());
+            explanations.for_hour_in(&next, &roster, &checks).unwrap().explained
+        };
     let gone = culprit_model::message!("view.synthesis.limit.earlier_answer");
     let not_taken_over = CasePart::EarlierAnswer.missing(&DeliveryProblem::Integrity.error());
     let limits = |answer: &JudgedExplanation| {
         [&gone, &not_taken_over].map(|limit| answer.explanation.limitations.contains(limit))
     };
 
+    // Whoever read it for the analysis can have refused it already. Then it isn't among the originals.
+    let by_reader = |why, is_intact| [RefusedOriginal { capture: then.clone(), why, is_intact }];
+    let damaged = by_reader(OutboxProblem::Integrity.error(), false);
+    let contradicts = by_reader(DeliveryProblem::Integrity.error(), true);
+
     // Nobody can read it any more, or not in this version.
-    let lost: [(&[&NativeProjection<'_>], _); 3] = [
-        (&[&first], None),
-        (&[&first, &replaced], None),
-        (&[&first, &second], Some(DeliveryProblem::UnsupportedSchema)),
+    let lost: [(&[&NativeProjection<'_>], &[RefusedOriginal], _); 4] = [
+        (&[&first], &[], None),
+        (&[&first, &replaced], &[], None),
+        (&[&first], &damaged, None),
+        (&[&first, &second], &[], Some(DeliveryProblem::UnsupportedSchema)),
     ];
-    for (local, refused) in lost {
-        let answer = explained(local, refused);
-        assert_eq!((texts(&answer), limits(&answer)), (vec![text()], [true, false]), "{refused:?}");
+    for (local, by_reader, refused) in lost {
+        let answer = explained(local, by_reader, refused);
+        assert_eq!((texts(&answer), limits(&answer)), (vec![text()], [true, false]), "{by_reader:?} {refused:?}");
     }
     // It is the one that was read then, and what it says can't be right.
-    let answer = explained(&[&first, &second], Some(DeliveryProblem::Integrity));
-    assert_eq!((texts(&answer), limits(&answer)), (vec![], [false, true]));
+    let wrong: [(&[&NativeProjection<'_>], &[RefusedOriginal], _); 2] =
+        [(&[&first], &contradicts, None), (&[&first, &second], &[], Some(DeliveryProblem::Integrity))];
+    for (local, by_reader, refused) in wrong {
+        let answer = explained(local, by_reader, refused);
+        assert_eq!((texts(&answer), limits(&answer)), (vec![], [false, true]), "{by_reader:?} {refused:?}");
+    }
 }
 
 /// The next version of an incident that didn't change.
@@ -315,6 +328,24 @@ async fn an_answer_that_was_not_kept_is_missed_in_the_next_ones() {
     assert!(missed.explanation.limitations.contains(&limit));
     let next = answered(&[&second], &later(&versions[1]), &saved(missed, &versions[1]));
     assert!(next.explanation.limitations.contains(&limit));
+}
+
+/// An incident can name a row that its capture never had. Nobody but the check of its links would notice.
+#[tokio::test]
+async fn a_link_to_a_row_that_its_capture_never_had_is_refused() {
+    let first = hour(1, text()).await;
+    let first = first.verified_original().unwrap();
+    let local = [&first];
+    let explanations = IncidentExplanations::new(&local);
+    let mut episode = versions(&local).remove(0);
+    let checked = |episode: &DiagnosticEpisode| {
+        let links = RevisionEvidence::episode_links(episode).unwrap();
+        links.into_iter().try_for_each(|link| explanations.validate_link(episode, link))
+    };
+    checked(&episode).unwrap();
+    episode.latest.row_ordinal = 100;
+    assert!(episode.latest.is_valid());
+    assert_eq!(checked(&episode).unwrap_err().detail, DeliveryProblem::Integrity.error().detail);
 }
 
 /// Query Store can give the same query ID to another query. The key of the runtime row looks the same then.

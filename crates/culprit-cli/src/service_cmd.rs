@@ -421,17 +421,24 @@ impl ServiceReporter for Reporter<'_> {
         }
     }
     fn synthesis(&self, turn: &culprit_native_collector::collector::synthesis::SynthesisTurn) -> Result<()> {
-        use culprit_native_collector::collector::synthesis::{RefusedIncident, SynthesisTurn};
+        use culprit_native_collector::collector::synthesis::{RefusedCapture, RefusedIncident, SynthesisTurn};
         match turn {
-            SynthesisTurn::Committed { primary, output, queue_retired, lost, refused }
+            SynthesisTurn::Committed { primary, output, queue_retired, lost, refused, refused_captures }
                 if self.out.format() == Format::Json =>
             {
                 self.out.event(serde_json::json!({
                     "kind": "synthesis", "primary": primary, "output": output, "queue_retired": queue_retired,
-                    "lost": lost, "refused": refused,
+                    "lost": lost, "refused": refused, "refused_captures": refused_captures,
                 }))
             }
-            SynthesisTurn::Committed { refused, .. } => {
+            SynthesisTurn::Committed { refused, refused_captures, .. } => {
+                for RefusedCapture { capture, rule } in refused_captures {
+                    self.out.warning(&culprit_model::t!(
+                        "service.synthesis.capture_refused",
+                        capture = capture.capture.observation_id.as_str(),
+                        rule = rule.as_str()
+                    ));
+                }
                 for RefusedIncident { incident, rule } in refused {
                     self.out.warning(&culprit_model::t!(
                         "service.synthesis.evidence_refused",
