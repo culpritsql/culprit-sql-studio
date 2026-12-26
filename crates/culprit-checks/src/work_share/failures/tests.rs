@@ -44,9 +44,9 @@ fn english(said: impl IntoIterator<Item = Message>) -> Vec<String> {
 #[test]
 fn it_counts_the_failed_runs_and_says_what_was_normal() {
     let of = opened(failed(40, 1_000, 3));
-    assert_eq!(english(incident::title(&of)), ["One statement failed in 40 of its 1,000 runs in an hour"]);
+    assert_eq!(english(incident::title(&of)), ["One statement failed in 40 of its 1.0K runs in an hour"]);
     let [hour, before] = &english(incident::details(&of))[..] else { panic!("two sentences") };
-    assert!(hour.contains("2030-05-06") && hour.ends_with("40 of its 1,000 runs failed (4%)."), "{hour}");
+    assert!(hour.contains("2030-05-06") && hour.ends_with("40 of its 1.0K runs failed (4%)."), "{hour}");
     let expected = "In the hours before, at most 3 of its runs failed in one hour. Culprit read 20 of these hours.";
     assert_eq!(before, expected);
     let new = english(incident::details(&opened(failed(40, 1_000, 0))));
@@ -56,13 +56,13 @@ fn it_counts_the_failed_runs_and_says_what_was_normal() {
 #[test]
 fn a_running_or_partly_lost_hour_says_so() {
     let part = ReadPart { from: at("2030-05-06T04:00:00Z"), until: at("2030-05-06T04:20:00Z"), seconds: 1_200 };
-    let running = HeavyStatement { so_far: Some(part), ..opened(failed(5, 200, 0)) };
+    let running = HeavyStatement { so_far: Some(part), ..opened(failed(6, 200, 0)) };
     let title = english(incident::title(&running));
-    assert_eq!(title, ["One statement failed in 5 of its 200 runs within 20 minutes"]);
+    assert_eq!(title, ["One statement failed in 6 of its 200 runs within 20 minutes"]);
     let [hour, _, so_far] = &english(incident::details(&running))[..] else { panic!("three sentences") };
-    assert!(hour.ends_with("5 of its 200 runs had failed so far (3%)."), "{hour}");
+    assert!(hour.ends_with("6 of its 200 runs had failed so far (3%)."), "{hour}");
     assert!(so_far.starts_with("The hour wasn't over yet."), "{so_far}");
-    let lost = opened(HeavyWork { extent: WorkExtent::AtLeast, ..failed(5, 200, 0) });
+    let lost = opened(HeavyWork { extent: WorkExtent::AtLeast, ..failed(6, 200, 0) });
     let said = english(incident::details(&lost));
     assert!(said[2].starts_with("A part of this hour wasn't recorded. At least this many runs failed"), "{}", said[2]);
 }
@@ -71,7 +71,7 @@ fn a_running_or_partly_lost_hour_says_so() {
 fn the_final_number_is_said_also_if_it_is_too_small_for_an_incident() {
     let large = english(incident::whole_hour(&[failed(10, 1_000, 0)]));
     let [whole] = &large[..] else { panic!("{large:?}") };
-    assert_eq!(whole, "When this hour was over, 10 of its 1,000 runs had failed (1%).");
+    assert_eq!(whole, "When this hour was over, 10 of its 1.0K runs had failed (1%).");
     let small = english(incident::whole_hour(&[failed(9, 1_000, 0)]));
     assert!(small[1].starts_with("That's less than 1%") && small[1].contains("still an incident"), "{}", small[1]);
 }

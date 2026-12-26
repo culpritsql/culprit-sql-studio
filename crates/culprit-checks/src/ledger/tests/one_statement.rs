@@ -377,10 +377,9 @@ fn a_query_number_that_another_statement_has_by_now_brings_nothing_from_the_form
 
         assert_eq!(collector.incidents[0].statement, with_text(UPDATE));
         assert_eq!(collector.after[0], AfterHour::Undecided, "the other statement doesn't carry it on");
+        // It's new, also if one of the hours before it wasn't read.
         let others: Vec<_> = collector.incidents[1..].iter().map(|opened| &opened.statement).collect();
-        // With a gap, nobody knows whether the other one is new.
-        let expected = if nobody_read_the_hour_between { vec![] } else { vec![with_text(OTHER)] };
-        assert_eq!(others, expected.iter().collect::<Vec<_>>());
+        assert_eq!(others, [&with_text(OTHER)]);
 
         let ledger = open(collector.pages.clone(), HoursBefore { before: UtcHour(FIRST + 3), hours: 3 });
         let hours =
@@ -417,11 +416,14 @@ fn an_hour_that_may_have_begun_late_is_no_quiet_hour_and_says_nothing_about_what
     let (late, mut collector) = after(Some(2));
     assert_eq!(late.map(ends), [None, None, None, Some((1, 5))], "it takes another quiet hour");
 
-    // A statement that is in none of the hours before can have run in the one that began late.
-    collector.recording = IntervalRecording::Throughout;
-    collector.read(5, 1, &[seen(Some(OTHER), "43")]);
-    assert_eq!(collector.incidents.len(), 1, "nobody knows whether it's new");
+    // A job that runs once a day can have run in the hour that began late, a day before.
     let (_, mut whole) = after(None);
-    whole.read(5, 1, &[seen(Some(OTHER), "43")]);
-    assert_eq!(whole.incidents.len(), 2);
+    collector.recording = IntervalRecording::Throughout;
+    for (collector, incidents) in [(&mut collector, 1), (&mut whole, 2)] {
+        for hour in 5..25 {
+            collector.read(hour, 1, &[]);
+        }
+        collector.read(25, 1, &[seen(Some(OTHER), "43")]);
+        assert_eq!(collector.incidents.len(), incidents);
+    }
 }

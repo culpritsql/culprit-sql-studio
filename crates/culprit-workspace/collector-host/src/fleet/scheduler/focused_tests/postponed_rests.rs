@@ -186,9 +186,9 @@ fn a_question_waits_for_unconfirmed_work_in_its_pool() {
 /// during the question.
 #[test]
 fn a_restart_keeps_the_rest_that_was_put_off() {
-    let fleet = databases(1, &[ACTIVITY, DEADLOCKS]);
+    let fleet = databases(1, &[ACTIVITY]);
     let mut run = Run::new(&fleet);
-    let Work::Scheduled(_) = run.start() else { panic!("a poll is due") };
+    assert!(matches!(run.start(), Work::Scheduled(_)));
     run.end(Outcome::Complete, ReadCost { cpu_ms: Some(1_200), ..COLD }, &LoadCheck::default());
     let found = run.now;
     let question = lock_wait(&fleet, 0, "blocking", found);
@@ -207,7 +207,7 @@ fn a_restart_keeps_the_rest_that_was_put_off() {
     let resumed = restored(&run);
     let pool = &resumed.resources[POOL];
     assert_eq!([pool.batch_due, pool.question_rests_until, pool.due], [3 + 58, 3 + 58, 60 + 58].map(seconds));
-    assert!(matches!(run.start(), Work::Scheduled(_)), "the deadlock poll");
-    assert_eq!(run.now - ended, 2);
+    assert!(matches!(run.start(), Work::Scheduled(_)), "the next poll");
+    assert!(run.now == 60 && run.rests_until()[0] == seconds(ended + 3 + 58));
     restored(&run);
 }

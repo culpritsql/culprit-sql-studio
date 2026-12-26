@@ -38,7 +38,7 @@ fn it_says_that_the_time_is_an_estimate_and_what_the_hours_before_had() {
     assert_reports("sampled-share:42", Severity::Medium, findings.clone());
     let [finding] = findings.as_slice() else { panic!("{findings:#?}") };
     assert_eq!(finding.title, "Query 42 was active for about 20 min in one hour, much longer than before");
-    for said in ["50%", "Culprit watched 23 of the 24 hours before", "2 min", "an estimate from 1,180 samples"] {
+    for said in ["50%", "Culprit watched 23 of the 24 hours before", "2 min", "an estimate from 1.2K samples"] {
         assert!(finding.summary.contains(said), "{said}: {}", finding.summary);
     }
     assert!(!finding.summary.contains("of this hour"), "all of it was watched: {}", finding.summary);
