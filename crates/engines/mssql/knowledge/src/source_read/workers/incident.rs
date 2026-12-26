@@ -1,6 +1,6 @@
 //! Affected requests and worker assignments are distinct. Neither identifies the SQL owning a blocking lock.
 use super::{MssqlWorkerStarvationPoint, WorkerStarvationAnswer};
-use crate::request_work::workers::{WorkerContributionKind, report::MAX_PRESENTED_WORKER_ACTORS};
+use crate::request_work::workers::{WorkerContributionKind, WorkerHolder, report::MAX_PRESENTED_WORKER_ACTORS};
 use culprit_model::{
     ActivityKey, Result,
     derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole as Role, DerivedWaitBasis},
@@ -117,7 +117,12 @@ impl<N: NativeSessionDetails, L: ActivityLock> Pool<'_, N, L> {
     fn list_lock_owners(&self, taken: &mut DerivedParticipants) -> Result<()> {
         let blocking = &self.answer.evidence.blocking;
         let mut owners = BTreeMap::new();
-        for owner in blocking.iter().map(|edge| &edge.owner) {
+        // Whoever the answer names is listed, however many others have locks too.
+        let named = match self.answer.evidence.holder() {
+            Some(WorkerHolder::Blocker { owner, .. }) => Some(owner),
+            _ => None,
+        };
+        for owner in named.into_iter().chain(blocking.iter().map(|edge| &edge.owner)) {
             if owners.len() < MAX_PRESENTED_WORKER_ACTORS && !owners.contains_key(owner) {
                 owners.insert(owner, taken.add(self.lock_owner(owner)?)?);
             }

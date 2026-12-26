@@ -21,7 +21,10 @@ use ts_rs::TS;
 
 mod evidence;
 pub mod report;
-pub use evidence::{WorkerBlockingContribution, WorkerContribution, WorkerContributionKind, WorkerStarvationEvidence};
+pub use evidence::{
+    RequestWorkers, WorkerBlockingContribution, WorkerContribution, WorkerContributionKind, WorkerHolder,
+    WorkerStarvationEvidence,
+};
 
 pub(crate) fn worker_point_key(context: &NativeReadContext, observed_at: &str) -> Result<String> {
     serde_json::to_vec(&("mssql-worker-starvation-point-v1", context, observed_at))

@@ -2522,8 +2522,10 @@ These observations feed the same incident history and the derived warehouse diag
   A retained plan can identify a bound TVP or table-variable candidate without proving that it executed for the
   affected request, had particular input values or caused harmful plan reuse.
 - **SQL Server worker queues:** the selected task/worker census retains assigned workers, native scheduler queues,
-  blocking edges and unassigned or unknown workers. A task count is not live DOP. An observed contribution does not
-  establish an exclusive cause or identify the SQL that acquired a blocking lock.
+  blocking edges and unassigned or unknown workers. The answer names the session whose locks keep more than half of the
+  workers waiting on the schedulers with a queue, even if that session runs nothing now. Otherwise it names the request
+  with the most workers there, or says that each request has only one. A task count is not live DOP. An observed
+  contribution does not establish an exclusive cause or identify the SQL that acquired a blocking lock.
 - **PostgreSQL 16+ transaction metadata:** the public backend-subtransaction API supplies its own cache count and
   overflow flag. SLRU counters and observed xmin retainers keep independent clocks and scope. Transaction-ID lock
   counts, current SQL and an old snapshot cannot establish a SAVEPOINT loop or an exclusive SLRU cause.

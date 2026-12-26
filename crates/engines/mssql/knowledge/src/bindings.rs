@@ -77,6 +77,7 @@ fn export_engine_declarations() {
     crate::request_work::workers::MssqlWorkerBinding::export(&config).unwrap();
     crate::request_work::workers::MssqlWorkerTask::export(&config).unwrap();
     crate::request_work::workers::MssqlWorkerWait::export(&config).unwrap();
+    crate::request_work::workers::RequestWorkers::export(&config).unwrap();
     crate::request_work::workers::WorkerContribution::export(&config).unwrap();
     crate::request_work::workers::WorkerContributionKind::export(&config).unwrap();
     crate::request_work::workers::WorkerBlockingContribution::<()>::export(&config).unwrap();

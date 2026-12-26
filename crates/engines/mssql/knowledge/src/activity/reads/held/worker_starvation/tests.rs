@@ -261,3 +261,19 @@ async fn an_impossible_id_of_a_worker_ends_the_question_and_is_named() {
         assert!(names(&refused, column), "{column}: {refused:?}");
     }
 }
+
+/// A busy server has more tasks than the read returns, and a new connection has a task without a session.
+#[test]
+fn a_limited_read_returns_the_largest_requests_and_the_longest_waits() {
+    use crate::activity::reads::held::{IdentityDetail, page_server_reads::Availability};
+    let of = |selection| sql::observation_for(IdentityDetail::Endpoint, Availability::NotApplicable, selection);
+    let shared = of(sql::WorkerSelection::Shared);
+    let (tasks, waits) = shared.split_once("UNION ALL").unwrap();
+    let place = |text: &str| tasks.find(text).unwrap_or_else(|| panic!("{text} in {tasks}"));
+    let most_tasks = place("COUNT(*) OVER(PARTITION BY session_id,request_id) DESC");
+    assert!(place("ORDER BY CASE WHEN session_id IS NULL THEN 1 ELSE 0 END") < most_tasks);
+    assert!(most_tasks < place(") task\n"), "the order decides which tasks are returned");
+    assert!(waits.contains("ORDER BY wait_duration_ms DESC) waiter"));
+    assert!(waits.contains("OR task.exec_context_id IS NULL AND waiter.exec_context_id IS NULL)"));
+    assert!(!of(sql::WorkerSelection::Request).contains("COUNT(*) OVER"), "one request needs no order");
+}

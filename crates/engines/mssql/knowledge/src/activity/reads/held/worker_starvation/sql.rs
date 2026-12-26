@@ -35,11 +35,19 @@ pub fn observation(identity: IdentityDetail, availability: Availability) -> Stri
     observation_for(identity, availability, WorkerSelection::Shared)
 }
 pub fn observation_for(identity: IdentityDetail, availability: Availability, selection: WorkerSelection) -> String {
-    let (task_filter, wait_filter) = match selection {
-        WorkerSelection::Shared => ("", ""),
+    let (task_filter, task_order, wait_filter) = match selection {
+        // A server that runs out of workers has more tasks than one read may return. The requests with the most tasks
+        // come first, and tasks without a session last. The ones of them that wait are in the second list.
+        WorkerSelection::Shared => (
+            "",
+            "
+       ORDER BY CASE WHEN session_id IS NULL THEN 1 ELSE 0 END,COUNT(*) OVER(PARTITION BY session_id,request_id) DESC,
+        session_id DESC,request_id,exec_context_id",
+            "",
+        ),
         // A selected point reuses the same task/worker/wait joins. The separate sessionless THREADPOOL
         // roster belongs to the shared question only; it cannot be rebound to a selected request.
-        WorkerSelection::Request => (" AND session_id=@P4 AND request_id=@P5", " AND 1=0"),
+        WorkerSelection::Request => (" AND session_id=@P4 AND request_id=@P5", "", " AND 1=0"),
     };
     let requests = format!(
         r#"{},CASE WHEN r.request_id IS NULL THEN 1 ELSE 0 END AS no_current_request,
@@ -50,24 +58,25 @@ pub fn observation_for(identity: IdentityDetail, availability: Availability, sel
     let rows = format!(
         r#"SELECT 1 AS worker_row_kind,{TASK_COLUMNS},{WAIT_COLUMNS},{requests}
  FROM (SELECT TOP(@P2) task_address,task_state,scheduler_id,session_id,request_id,exec_context_id,worker_address
-       FROM sys.dm_os_tasks WHERE (session_id IS NULL OR session_id<>@@SPID){task_filter}) task
+       FROM sys.dm_os_tasks WHERE (session_id IS NULL OR session_id<>@@SPID){task_filter}{task_order}) task
  LEFT JOIN sys.dm_os_workers worker ON worker.worker_address=task.worker_address
  LEFT JOIN sys.dm_os_schedulers node ON node.scheduler_id=task.scheduler_id
  OUTER APPLY (SELECT TOP(1) w.waiting_task_address,w.session_id,w.exec_context_id,w.wait_type,w.wait_duration_ms,
        w.blocking_task_address,w.blocking_session_id,w.blocking_exec_context_id
        FROM sys.dm_os_waiting_tasks w WHERE w.waiting_task_address=task.task_address
        AND (w.session_id=task.session_id OR w.session_id IS NULL AND task.session_id IS NULL)
-       AND w.exec_context_id=task.exec_context_id) waiter
+       AND (w.exec_context_id=task.exec_context_id OR w.exec_context_id IS NULL AND task.exec_context_id IS NULL)) waiter
  {REQUEST_JOIN}
  UNION ALL
  SELECT 2 AS worker_row_kind,{EMPTY_TASK_COLUMNS},{WAIT_COLUMNS},{requests}
  FROM (SELECT TOP(@P3) waiting_task_address,session_id,exec_context_id,wait_type,wait_duration_ms,
        blocking_task_address,blocking_session_id,blocking_exec_context_id
        FROM sys.dm_os_waiting_tasks WHERE wait_type=N'THREADPOOL'
-          AND (session_id IS NULL OR session_id<>@@SPID){wait_filter}) waiter
+          AND (session_id IS NULL OR session_id<>@@SPID){wait_filter}
+       ORDER BY wait_duration_ms DESC) waiter
  LEFT JOIN sys.dm_os_tasks task ON task.task_address=waiter.waiting_task_address
    AND (task.session_id=waiter.session_id OR task.session_id IS NULL AND waiter.session_id IS NULL)
-   AND task.exec_context_id=waiter.exec_context_id
+   AND (task.exec_context_id=waiter.exec_context_id OR task.exec_context_id IS NULL AND waiter.exec_context_id IS NULL)
  LEFT JOIN sys.dm_os_schedulers node ON node.scheduler_id=task.scheduler_id
  {REQUEST_JOIN}"#
     );
