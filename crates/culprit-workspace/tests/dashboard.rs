@@ -285,6 +285,8 @@ async fn a_production_blocking_subtree_preserves_context_and_clears_its_action_t
     let f = fixture("production-blocking", Ok(live.clone()));
     f.ws.connections().set_environment("replayed", culprit_model::Environment::Production).unwrap();
     nested_session(&mut live).action_target = None;
+    live.finish_read(crate::fixture_admission::fixture_engine(engine_ids::POSTGRES).spec());
+    assert!(live.blocking.as_ref().unwrap().chains.iter().all(|chain| chain.case.is_some()));
     let reply = f.ws.execution().live(&f.ws.connections().select("replayed").unwrap()).await.unwrap().into_live();
     assert_eq!(reply.blocking, live.blocking);
 }
