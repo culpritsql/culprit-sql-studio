@@ -21,7 +21,7 @@ use crate::collector::{
 };
 use culprit_checks::blocking::ended_runs;
 use culprit_core::collector_diagnostics::Diagnosis;
-use culprit_protocol::{DiagnosisRefusal, DiagnosticEvidenceRef};
+use culprit_protocol::{DiagnosisRefusal, DiagnosticEvidenceRef, named_refusals};
 use originals::CommitOriginals;
 use std::{cell::OnceCell, collections::HashSet};
 
@@ -260,7 +260,7 @@ impl Files {
                     .chain(update.revisions.iter().map(|revision| &revision.episode.scope))
                     .map(|scope| Ok((scope.key()?, scope.clone())))
                     .collect::<Result<_>>()?,
-                refusals: diagnosis.refusals.clone(),
+                refusals: named_refusals(&diagnosis.refusals),
             }),
         );
         let encoded_update = encode(update)?;

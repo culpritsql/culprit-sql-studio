@@ -430,6 +430,20 @@ impl RefusalCause {
     }
 }
 
+const NAMED_FOR_A_CAUSE: usize = 32;
+
+/// What the header of a diagnosis says of all that it is missing. The header has a fixed size, and a storm can leave
+/// out more incidents than fit there. So it names the first ones for each cause.
+pub fn named_refusals(refusals: &BTreeSet<DiagnosisRefusal>) -> BTreeSet<DiagnosisRefusal> {
+    let mut named = BTreeMap::<_, usize>::new();
+    let is_named = |refusal: &&DiagnosisRefusal| {
+        let of_its_cause = named.entry(refusal.cause()).or_default();
+        *of_its_cause += 1;
+        *of_its_cause <= NAMED_FOR_A_CAUSE
+    };
+    refusals.iter().filter(is_named).cloned().collect()
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
@@ -445,7 +459,7 @@ pub struct DiagnosticCaptureDescription<Scope> {
     /// Private recovery bindings for every native scope referenced by this update, including older epochs.
     /// Warehouse projections expose only these keys; exact native identities remain authenticated here.
     pub scope_bindings: BTreeMap<String, Scope>,
-    /// What this diagnosis is missing.
+    /// What this diagnosis is missing, as [`named_refusals`] shortens it.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     #[ts(as = "Option<BTreeSet<DiagnosisRefusal>>", optional)]
     pub refusals: BTreeSet<DiagnosisRefusal>,

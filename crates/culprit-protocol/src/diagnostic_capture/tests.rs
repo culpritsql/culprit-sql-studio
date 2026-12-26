@@ -213,3 +213,18 @@ fn a_refusal_says_whether_it_loses_the_whole_sample_and_whether_its_question_can
         assert_eq!(refusal.leaves_question_unproven(), leaves_question_unproven, "{refusal:?}");
     }
 }
+
+#[test]
+fn a_header_names_only_some_incidents_for_each_cause() {
+    let no_room = |incident: usize, kind: &str| DiagnosisRefusal::NoRoom {
+        incident: format!("{incident:064}"),
+        opened_by: kind.to_owned(),
+    };
+    let others = [no_room(9_999, "PageWait"), DiagnosisRefusal::HistoryMissing];
+    let mut refusals =
+        (0..MAX_DIAGNOSTIC_EPISODES).map(|incident| no_room(incident, "LockWait")).collect::<BTreeSet<_>>();
+    refusals.extend(others.clone());
+    let named = named_refusals(&refusals);
+    assert_eq!(named.len(), NAMED_FOR_A_CAUSE + others.len());
+    assert!(named.is_subset(&refusals) && others.iter().all(|other| named.contains(other)));
+}

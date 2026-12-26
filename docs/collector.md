@@ -3767,7 +3767,7 @@ collector says so with the reason `incident-forgotten`, because nobody uses the 
 An open incident never leaves the saved state for another one. If the open incidents take all the room, a sample saves
 what it can: first every end of an incident and every state that got smaller, then what the open incidents grew by, then
 the new incidents, the worst first. Whatever doesn't fit is named with the reason `incident-without-room`, and the next
-sample tries again. `samples` and
+sample tries again. The archive names up to 32 such incidents of a sample for each kind. `samples` and
 `culprit_collector_diagnosis_refused_total` count the sample once for each kind.
 
 An incident whose steps break a rule of Culprit can't take new samples. After three samples in a row that would have
