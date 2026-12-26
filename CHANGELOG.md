@@ -12,6 +12,7 @@ This version is about one question: something is wrong with a database, so who i
 - **What it cost.** Each answer has the statement's part of the recorded work, with both numbers behind the percentage, for the hour and for the last day.
 - **No incident without a reason.** Short waits, single errors and jobs that run at their usual time no longer open one. A wait has to last a second, or five sessions have to wait for the same thing twice in a row. A long request is compared with how long the same work took before. [All limits](https://github.com/culpritsql/culprit-sql-studio/blob/main/docs/collector.md#when-a-trouble-opens-an-incident)
 - **One incident for one cause.** Everybody who waits for the same lock, the same page, or for memory, compiling, a worker or the log rate is in one incident. A lock chain is followed to the session where it begins, also if that session is idle.
+- **Table locks of MySQL and MariaDB.** If a session waits for a whole table, Culprit names who has it, for example a `LOCK TABLES` or an open transaction, and an `ALTER TABLE` that waits in front. Until now, it often named nobody.
 - **Statements that need much more than usual.** A statement that takes a large part of an hour and at least twice as much as before opens an incident, on SQL Server, PostgreSQL, YugabyteDB, MySQL and MariaDB. The same goes for queries of SQL Server that begin to fail. No poll has to see them.
 - **New troubles.** The collector also opens incidents when an elastic pool runs out of memory or workers, when new connections can't get a worker, and when a ClickHouse replica stays read-only for five minutes.
 - **Answers get better.** If a later read names the query behind an incident, the incident says it. If one part of an answer is missing, the rest stays, and the incident names the part and the reason.
@@ -20,7 +21,7 @@ This version is about one question: something is wrong with a database, so who i
 ### Early warnings
 
 - **Before it hurts.** Culprit warns when a sequence of SQL Server will be full within 90 days, or one of its files or a disk of ClickHouse within a month. It also warns when a statement needs more time from week to week, when statements wait for each other for a quarter of a day, and when many sessions keep waiting for the same page.
-- **More findings from the collector.** It reports slower plans together with the plan that was faster, statements that spill to disk again and again, damaged pages, readable copies that stay behind, and deadlocks that PostgreSQL keeps counting. Catalogs, settings and indexes that it had only saved until now are judged as well, so expect findings that you haven't seen before.
+- **More findings from the collector.** It reports slower plans together with the plan that was faster, statements that spill to disk again and again, damaged pages, readable copies that stay behind, deadlocks that PostgreSQL keeps counting, and deadlocks that a SQL Server instance recorded itself. Catalogs, settings and indexes that it had only saved until now are judged as well, so expect findings that you haven't seen before.
 - **One list.** `culprit window --warnings`, the archive page and the tool for agents list the early warnings of several days. A warning never opens an incident and sends no notification.
 
 ### Collector
@@ -31,6 +32,8 @@ This version is about one question: something is wrong with a database, so who i
 - **SQL of PostgreSQL's and YugabyteDB's statements.** The collector learns it from the sessions that run them. It doesn't read the text file of `pg_stat_statements` for that.
 - **PostgreSQL 14 to 17.** Their statement counters are read as well.
 - **Unattended databases.** `/ready`, `/metrics` and `culprit collect outbox status` name each database that nobody has read for 15 minutes, with the reason. `culprit_collector_starts_within_an_hour` and `culprit_collector_last_end` show a collector that keeps restarting, and why.
+- **Refused credentials.** If Azure Data Explorer, ClickHouse, Azure Blob Storage or S3 refuses the collector's credentials, `/ready` and the log say so. Until now, it looked as if the store didn't answer.
+- **A dropped column.** If the warehouse loses a column while the collector runs, sending pauses and `/ready` names the column. Once it's back, sending goes on by itself.
 - **Less load.** Several reads of SQL Server need far less memory or none at all, so they no longer wait behind the problem that they should explain.
 
 ### Archive
