@@ -5728,6 +5728,7 @@ class SemanticBoundaryTests(unittest.TestCase):
                 'found.locator().is_some_and(|name| name.starts_with(OTHER))',
                 'rule.as_str() == "demo.refusal"',
                 'error.message.contains("gone")',
+                'error.message_source() != other.message_source()',
             ):
                 with self.subTest(decision=decision):
                     source.write_text(f"{valid}fn decide() {{ {decision} }}\n")

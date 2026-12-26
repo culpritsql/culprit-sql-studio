@@ -4312,7 +4312,7 @@ def explicit_error_locators(rel, body, syntax):
 
 LOCATOR_DECISION = re.compile(
     r"\bmatch\b[^;{]*\.\s*(?:locator|code_rule)\s*\(\s*\)|"
-    r"\.\s*(?:locator|code_rule)\s*\(\s*\)[^;{,]*?(?:[!=]=|\.\s*(?:starts_with|ends_with|contains|eq)\b)|"
+    r"\.\s*(?:locator|code_rule|message_source)\s*\(\s*\)[^;{,]*?(?:[!=]=|\.\s*(?:starts_with|ends_with|contains|eq)\b)|"
     r"\b(?:error|err|failure|cause|problem)\s*\.\s*message\s*\.\s*(?:starts_with|ends_with|contains)\b"
 )
 # The saved rule is all that is left of the reason why a capture was quarantined. The other one reads a cloud's answer.
