@@ -91,16 +91,16 @@ def verify_pressure(db, sql, params, count):
 
 
 def reader_settings(db, catalogs):
-    bounds = db.run("SELECT toString(now64(6)-INTERVAL 15 MINUTE), toString(now64(6))").stdout.strip().split("\t")
+    bounds = db.run("SELECT toString(now64(6)-INTERVAL 15 MINUTE), toString(now64(6)), toString(now64(6)-INTERVAL 30 MINUTE)").stdout.strip().split("\t")
     params = ["--database=orders","--readonly=1","--max_threads=1","--max_memory_usage=134217728",
-              "--max_bytes_to_read=134217728","--max_rows_to_read=2000000","--max_execution_time=8",
+              "--max_bytes_to_read=805306368","--max_rows_to_read=30000000","--max_execution_time=8",
               "--param_endpoint_labels=", "--param_row_limit=129","--param_text_bytes=4096",
               "--param_culprit_id_pattern=^culprit-[0-9a-f]{32}$", "--param_window_minutes=15",
               "--param_slow_ms=1000", "--param_min_runs=5", "--param_factor=2", "--param_delta_ms=1000",
               "--param_least_failures=5", "--param_per_thousand=10",
               "--param_min_duration_ms=1000", "--param_pressure_events=" + ",".join(PRESSURE_MINIMA),
               "--param_pressure_minima=" + ",".join(map(str, PRESSURE_MINIMA.values())),
-              f"--param_since={bounds[0]}", f"--param_until={bounds[1]}"]
+              f"--param_since={bounds[0]}", f"--param_until={bounds[1]}", f"--param_compared_since={bounds[2]}"]
     return {
         label: params + ["--param_profile_events=" + (EVENTS + "," + ",".join(PRESSURE_MINIMA)
                           if "execution_pressure" in dict(readers) else EVENTS)]

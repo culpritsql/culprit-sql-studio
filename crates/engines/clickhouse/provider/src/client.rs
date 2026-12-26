@@ -2,7 +2,7 @@
 //! proof the source starts no more. Statements may overlap, except in one HTTP session.
 use culprit_clickhouse_knowledge::{
     lost_read,
-    reads::{Parameters, Session, can_give_up_a_lock, invalid_response},
+    reads::{Parameters, Reach, Session, can_give_up_a_lock, invalid_response},
 };
 use culprit_model::{
     Engine, Error, ErrorCode, Result, Secret,
@@ -41,13 +41,12 @@ const SETTING_CONSTRAINT_VIOLATION: u32 = 452;
 /// The result passed a limit, Culprit's own or one of the login's profile.
 const RESULT_TOO_LARGE: u32 = 396;
 type Settings = &'static [(&'static str, &'static str)];
-/// Applied to every read of Culprit's own and bound into scheduled read grants.
+/// Applied to every read of Culprit's own and bound into scheduled read grants, together with how much of a table each
+/// one goes over.
 pub(crate) const READ_SETTINGS: Settings = &[
     ("wait_end_of_query", "1"),
     ("timeout_overflow_mode", "throw"),
     ("max_threads", "1"),
-    ("max_rows_to_read", "2000000"),
-    ("max_bytes_to_read", "134217728"),
     ("max_memory_usage", "134217728"),
     ("max_result_bytes", "7340032"),
     ("result_overflow_mode", "throw"),
@@ -79,6 +78,8 @@ pub struct Client {
     endpoint: Arc<Endpoint>,
     timeout: Duration,
     settings: Settings,
+    /// None for a statement of a person, where the login's profile decides.
+    reach: Option<Reach>,
     time: Option<ReadTime>,
     session: Option<Arc<HttpSession>>,
     sessions: SessionRecord,
@@ -225,6 +226,7 @@ impl Client {
             }),
             timeout: STATEMENT_TIMEOUT,
             settings: READ_SETTINGS,
+            reach: Some(Reach::STATE),
             time: None,
             session: None,
             sessions: SessionRecord::default(),
@@ -242,7 +244,7 @@ impl Client {
 
     /// For a statement that a person started, which may take `limit`.
     pub(crate) fn for_person(&self, limit: Duration) -> Self {
-        Self { timeout: limit, settings: PERSON_SETTINGS, ..self.clone() }
+        Self { timeout: limit, settings: PERSON_SETTINGS, reach: None, ..self.clone() }
     }
 
     pub(crate) fn cached_version(&self) -> Option<&str> {
@@ -429,7 +431,8 @@ impl Client {
     fn ask_to_stop(&self, id: &str) {
         let Ok(own) = request_id() else { return };
         let statement = format!("/* culprit */ KILL QUERY WHERE query_id = '{id}'");
-        let _ = self.post(&own, READ_SETTINGS, limits::STOP_CONFIRMATION_TIMEOUT).send(statement);
+        let own_read = Self { settings: READ_SETTINGS, reach: Some(Reach::STATE), ..self.clone() };
+        let _ = own_read.post(&own, limits::STOP_CONFIRMATION_TIMEOUT).send(statement);
     }
 
     fn send(&self, statement: &Statement, connecting: &Connecting) -> Reply {
@@ -467,8 +470,9 @@ impl Session for Client {
         }
     }
 
-    async fn query(&self, sql: &'static str, parameters: Parameters) -> Result<Vec<u8>> {
-        self.dispatch(format!("{sql}\nFORMAT JSON"), parameters, QueryOutput::Native).await
+    async fn query(&self, sql: &'static str, parameters: Parameters, reach: Reach) -> Result<Vec<u8>> {
+        let client = Self { reach: Some(reach), ..self.clone() };
+        client.dispatch(format!("{sql}\nFORMAT JSON"), parameters, QueryOutput::Native).await
     }
 }
 
@@ -613,7 +617,7 @@ fn seconds(limit: Duration) -> String {
 }
 
 impl Client {
-    fn post(&self, id: &str, settings: Settings, limit: Duration) -> RequestBuilder<WithBody> {
+    fn post(&self, id: &str, limit: Duration) -> RequestBuilder<WithBody> {
         let mut request = self
             .endpoint
             .agent
@@ -623,8 +627,11 @@ impl Client {
             .query("database", &self.endpoint.database)
             .query("query_id", id)
             .query("max_execution_time", seconds(limit));
-        for &(name, value) in settings {
+        for &(name, value) in self.settings {
             request = request.query(name, value);
+        }
+        if let Some(Reach { rows, bytes, .. }) = self.reach {
+            request = request.query("max_rows_to_read", rows.to_string()).query("max_bytes_to_read", bytes.to_string());
         }
         // A server that answers no connection doesn't get the additional time, which is for the end of a statement.
         let connect = Some(limit.min(culprit_http::DEFAULT_CONNECT_TIMEOUT));
@@ -668,7 +675,7 @@ impl Client {
         if !connecting.reached(ConnectionStep::Connecting) {
             return (true, Err(CollectionStop::Cancelled.error()));
         }
-        let mut request = self.post(id, self.settings, limit);
+        let mut request = self.post(id, limit);
         // Half of the time leaves the other half for the work, and lets ClickHouse say what the statement waited for
         // before Culprit gives up.
         if gives_up_locks {

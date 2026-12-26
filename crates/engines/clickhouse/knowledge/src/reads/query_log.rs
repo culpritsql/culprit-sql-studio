@@ -10,8 +10,8 @@ use culprit_model::{
 };
 
 use super::{
-    CapturedRows, DeclaredRead, FamilyRow, Identity, LogTimeline, QueryFamilies, Session, TimelineRow, Window,
-    WorkloadLog, instant, invalid_response, profile_events, query_rows,
+    CapturedRows, DeclaredRead, Effort, FamilyRow, Identity, LogTimeline, Parameters, QueryFamilies, Session,
+    TimelineRow, Window, WorkloadLog, decode_response, instant, invalid_response, profile_events, query_rows,
 };
 use crate::evidence::{CapturedWorkload, ClickHouseObservation};
 
@@ -23,20 +23,18 @@ pub const HISTORY_WORDING: HistoryWording = HistoryWording {
     plan_switch: None,
 };
 
-async fn families<D: DeclaredRead<DriverRow = FamilyRow>>(
-    session: &impl Session,
-    owner: &Identity,
-    window: &Window,
-    limit: u32,
-    endpoint_labels: &str,
-) -> Result<Vec<FamilyRow>> {
+fn family_parameters(window: &Window, limit: u32, endpoint_labels: &str) -> Parameters {
     let mut parameters = window.parameters(limit);
     parameters.extend([
         profile_events(),
         ("endpoint_labels", endpoint_labels.to_owned()),
         ("text_bytes", SAMPLE_BYTES.to_string()),
     ]);
-    let rows = query_rows::<D>(session, D::READ.statements[0], parameters).await?;
+    parameters
+}
+
+fn families(answer: &[u8], owner: &Identity) -> Result<Vec<FamilyRow>> {
+    let rows = decode_response::<FamilyRow>(answer)?;
     if rows.iter().any(|row| row.node != owner.node) {
         return Err(invalid_response());
     }
@@ -47,34 +45,29 @@ impl WorkloadLog {
     pub async fn capture(
         session: &impl Session,
         owner: &Identity,
-        window: &Window,
+        wanted: &Window,
         top_queries: u32,
-        requested_minutes: u32,
-        endpoint_labels: &str,
-    ) -> Result<CapturedWorkload> {
+        effort: &mut Effort,
+    ) -> Result<(CapturedWorkload, Window)> {
         let limit = top_queries.clamp(1, Self::READ.row_limit);
-        let rows = families::<Self>(session, owner, window, limit, endpoint_labels).await?;
+        let parameters = |window: &Window| family_parameters(window, limit, session.endpoint_labels());
+        let (answer, window) = effort.read(session, &Self::READ, wanted, parameters).await?;
+        let rows = families(&answer, owner)?;
         let population = rows.first().map(FamilyRow::population).unwrap_or_default();
         let mut queries = Vec::new();
         let mut resources = BTreeMap::new();
         for row in rows.into_iter().take(top_queries as usize) {
             let mut family =
-                row.fact(owner, window, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected })?;
+                row.fact(owner, &window, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected })?;
             let statement = family.statement(row.sample_sql);
             if let Some(distribution) = family.resources.take() {
                 resources.insert(family.family, *distribution);
             }
             queries.push(statement);
         }
-        Ok(CapturedWorkload {
-            workload: population.workload(
-                instant(window.start),
-                instant(window.end),
-                f64::from(requested_minutes) / 60.0,
-                queries,
-            ),
-            resources,
-        })
+        let hours = window.length().num_seconds() as f64 / 3600.0;
+        let workload = population.workload(instant(window.start), instant(window.end), hours, queries);
+        Ok((CapturedWorkload { workload, resources }, window))
     }
 
     /// Missing families have unknown coverage. The log can be sampled, flushed or expired independently
@@ -107,7 +100,9 @@ impl WorkloadLog {
         let mut totals = [PeriodStats::default(), PeriodStats::default()];
         for (index, period) in [baseline, recent].into_iter().enumerate() {
             let window = period_window(period)?;
-            let rows = families::<Self>(session, owner, &window, Self::READ.row_limit, endpoint_labels).await?;
+            // Two periods of different length can't be compared, so this one isn't shortened.
+            let parameters = family_parameters(&window, Self::READ.row_limit, endpoint_labels);
+            let rows = families(&session.query(Self::READ.statements[0], parameters, Self::READ.reach).await?, owner)?;
             totals[index] = rows
                 .first()
                 .map(|r| PeriodStats::measured(r.population_executions as f64, r.population_elapsed_ms as f64))
@@ -173,19 +168,21 @@ impl QueryFamilies {
     pub async fn capture(
         session: &impl Session,
         owner: &Identity,
-        window: &Window,
+        wanted: &Window,
         limit: u32,
-        endpoint_labels: &str,
+        effort: &mut Effort,
     ) -> Result<CapturedRows> {
         let limit = limit.min(Self::READ.row_limit);
-        let mut rows = families::<Self>(session, owner, window, limit + 1, endpoint_labels).await?;
+        let parameters = |window: &Window| family_parameters(window, limit + 1, session.endpoint_labels());
+        let (answer, window) = effort.read(session, &Self::READ, wanted, parameters).await?;
+        let mut rows = families(&answer, owner)?;
         let complete = rows.len() <= limit as usize;
         rows.truncate(limit as usize);
         let rows = rows
             .iter()
-            .map(|row| row.archive(owner, window).map(ClickHouseObservation::QueryFamily))
+            .map(|row| row.archive(owner, &window).map(ClickHouseObservation::QueryFamily))
             .collect::<Result<_>>()?;
-        Ok(CapturedRows::new(rows, complete))
+        Ok(CapturedRows { unread_log: window.unread_of(wanted), ..CapturedRows::new(rows, complete) })
     }
 }
 

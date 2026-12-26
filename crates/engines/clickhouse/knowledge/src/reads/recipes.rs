@@ -3,7 +3,7 @@ use culprit_protocol::recipes::{DeclaredReads, rights_among};
 use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSources};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 
-use super::{Activity, DeclaredRead, READS, Read, Use};
+use super::{Activity, DeclaredRead, READS, Read, Use, reach::passed_limit};
 
 pub(super) mod rights;
 
@@ -130,6 +130,7 @@ pub enum Availability {
         records: u32,
         complete: bool,
     },
+    /// A limit kept it from being asked, or from answering.
     Skipped(CollectionStop),
     /// The transport has already confirmed that no native operation is still running.
     Refused(SourceFailure),
@@ -137,10 +138,14 @@ pub enum Availability {
 
 impl Availability {
     pub fn settled_failure(shutdown: SourceShutdown, error: &Error, read: &Read) -> Option<Self> {
-        (shutdown == SourceShutdown::Quiescent
-            && error.detail.is_none()
-            && matches!(error.code, ErrorCode::PermissionDenied | ErrorCode::QueryFailed | ErrorCode::Unsupported))
-        .then(|| Self::Refused(SourceFailure::of(error, read.source.needs)))
+        if shutdown != SourceShutdown::Quiescent || error.detail.is_some() {
+            return None;
+        }
+        if let Some(limit) = passed_limit(error) {
+            return Some(Self::Skipped(limit));
+        }
+        matches!(error.code, ErrorCode::PermissionDenied | ErrorCode::QueryFailed | ErrorCode::Unsupported)
+            .then(|| Self::Refused(SourceFailure::of(error, read.source.needs)))
     }
 
     pub fn coverage(&self, read: &Read) -> StateSourceCoverage {

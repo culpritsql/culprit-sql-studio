@@ -2,14 +2,14 @@
 use std::collections::BTreeSet;
 
 use culprit_model::{
-    Result,
-    coverage::{FailureKindsPart, SourcePart},
+    Result, StateSourceCoverage,
+    coverage::{FailureKindsPart, SourcePart, UnreadLog},
 };
 use serde::de::DeserializeOwned;
 
 use super::{
-    DeclaredRead, FailureRow, Identity, NodeMinutes, Read, Session, Window, WorkerPool, decode_response,
-    invalid_response, query_rows,
+    Availability, DeclaredRead, Effort, FailureRow, Identity, NodeMinutes, Read, Session, Window, WorkerPool,
+    decode_response, invalid_response, query_rows,
 };
 use crate::evidence::{ClickHouseNodePressure, ClickHouseObservation, ClickHouseWorkerPoolWindow};
 
@@ -18,11 +18,18 @@ pub struct CapturedRows {
     pub complete: bool,
     /// What the server itself says about the rows that aren't here.
     pub part: Option<SourcePart>,
+    /// Set when the log had too much for the whole time. The rows are all that there are since then.
+    pub unread_log: Option<UnreadLog>,
 }
 
 impl CapturedRows {
     pub fn new(rows: Vec<ClickHouseObservation>, complete: bool) -> Self {
-        Self { rows, complete, part: None }
+        Self { rows, complete, part: None, unread_log: None }
+    }
+
+    pub(super) fn coverage(&self, read: &Read) -> StateSourceCoverage {
+        let observed = Availability::Observed { records: self.rows.len() as u32, complete: self.complete };
+        observed.coverage(read).with_part(self.part.clone()).with_unread_log(self.unread_log.clone())
     }
 }
 
@@ -68,11 +75,12 @@ impl Read {
         owner: &Identity,
         window: &Window,
         limit: u32,
+        effort: &mut Effort,
     ) -> Result<CapturedRows> {
         let decode = self.decode_health.ok_or_else(invalid_response)?;
-        let parameters = self.health_parameters(window, limit).ok_or_else(invalid_response)?;
-        let body = session.query(self.statements[0], parameters).await?;
-        decode(self, &body, owner, limit)
+        let wanted = self.health_window(window);
+        let (body, read) = effort.read(session, self, &wanted, |window| self.health_parameters(window, limit)).await?;
+        Ok(CapturedRows { unread_log: read.unread_of(&wanted), ..decode(self, &body, owner, limit)? })
     }
 }
 
@@ -98,7 +106,7 @@ pub(super) fn decode_health<R: HealthRow>(
     }
     let complete = rows.len() <= limit;
     rows.truncate(limit);
-    Ok(CapturedRows { rows, complete, part })
+    Ok(CapturedRows { part, ..CapturedRows::new(rows, complete) })
 }
 
 impl NodeMinutes {
@@ -107,8 +115,9 @@ impl NodeMinutes {
         owner: &Identity,
         window: &Window,
         limit: u32,
+        effort: &mut Effort,
     ) -> Result<CapturedRows> {
-        let capture = Self::READ.capture_health(session, owner, window, limit).await?;
+        let capture = Self::READ.capture_health(session, owner, window, limit, effort).await?;
         let mut rows = ClickHouseNodePressure::latest(&capture.rows, window.end.timestamp(), owner.uptime_s);
         rows.extend(capture.rows);
         let complete = capture.complete && rows.len() <= limit as usize;

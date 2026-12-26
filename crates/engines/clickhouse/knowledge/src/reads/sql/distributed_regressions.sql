@@ -1,6 +1,5 @@
 /* culprit */
-WITH {until:DateTime64(6, 'UTC')} AS upper,
-    upper - INTERVAL 15 MINUTE AS boundary, boundary - INTERVAL 15 MINUTE AS lower,
+WITH {until:DateTime64(6, 'UTC')} AS upper, {since:DateTime64(6, 'UTC')} AS boundary, {compared_since:DateTime64(6, 'UTC')} AS lower,
     tuple(query_duration_ms, toUnixTimestamp64Micro(event_time_microseconds), query_id,
         toUnixTimestamp64Micro(query_start_time_microseconds)) AS candidate,
     maxIf(candidate, event_time_microseconds < boundary) AS earlier_witness,

@@ -385,7 +385,7 @@ impl NativeRow for ClickHouseObservation {
             (ReadScope::Database, Self::ExecutionPressure(row)) => {
                 culprit_model::parse_utc_instant(from).is_ok_and(|clock| {
                     let upper = clock.timestamp_micros();
-                    let lower = upper.saturating_sub(CLICKHOUSE_PRESSURE_WINDOW_MINUTES * 60_000_000);
+                    let lower = upper.saturating_sub(CLICKHOUSE_RECENT_WINDOW.num_microseconds().unwrap_or_default());
                     (lower..upper).contains(&row.request.ended_us)
                 })
             }

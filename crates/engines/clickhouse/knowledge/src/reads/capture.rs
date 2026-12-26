@@ -8,8 +8,8 @@ use crate::evidence::{
     ClickHouseInvestigation, ClickHouseObservation, ClickHouseRequestIdentity, ClickhouseFact,
 };
 use crate::reads::{
-    self, Availability, CapturedRows, DeclaredRead, HISTORY_MINUTES, IDENTITY_READS, Identity, QueryFamilies, Read,
-    Session, Window, instant, scan_health_reads,
+    self, Availability, CapturedRows, DeclaredRead, Effort, HISTORY_MINUTES, IDENTITY_READS, Identity, QueryFamilies,
+    Read, Session, Window, instant, scan_health_reads,
 };
 use culprit_model::{DatabaseIdentity, Error, Result, SharedResourceIdentity, StateSourceCoverage};
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionTarget, SourcePartition, SourceShutdown};
@@ -48,7 +48,7 @@ pub struct CaptureReader<S> {
     host: String,
     port: u16,
     phase: CapturePhase,
-    queries: u32,
+    effort: Effort,
     budget: CollectionBudget,
 }
 
@@ -76,21 +76,13 @@ impl<S: Session> CaptureReader<S> {
             host,
             port,
             phase: CapturePhase::Ready(selection),
-            queries: 0,
+            effort: Effort::of(budget.max_queries),
             budget: budget.clone(),
         })
     }
 
-    fn charge_query(&mut self) -> Result<()> {
-        if self.queries >= self.budget.max_queries {
-            return Err(CollectionStop::QueryLimit.error());
-        }
-        self.queries += 1;
-        Ok(())
-    }
-
     async fn owner(&mut self) -> Result<Identity> {
-        self.charge_query()?;
+        self.effort.charge()?;
         Identity::read(&self.client).await
     }
 }
@@ -101,10 +93,8 @@ struct CapturedSamples {
 }
 impl CapturedSamples {
     fn add(&mut self, read: &Read, capture: CapturedRows) -> Result<()> {
-        let CapturedRows { rows, complete, part } = capture;
-        let coverage = Availability::Observed { records: rows.len() as u32, complete }.coverage(read);
-        self.sources.push(coverage.with_part(part));
-        for point in rows {
+        self.sources.push(capture.coverage(read));
+        for point in capture.rows {
             self.records.push(CapturedFact::new(read.source.name, ClickhouseFact::Observation(Box::new(point)))?);
         }
         Ok(())
@@ -138,16 +128,17 @@ impl<S: Session> CaptureReader<S> {
             }
             let remaining = row_limit.saturating_sub(out.records.len() as u32);
             let limit = read.row_limit.min(remaining / (available_reads + 1 - index) as u32);
-            self.charge_query()?;
-            match read.capture_health(&self.client, owner, window, limit).await {
+            // The other health reads, the statements, and the two last looks at the server's identity.
+            self.effort.kept = (available_reads - index) as u32 + IDENTITY_READS - 1;
+            match read.capture_health(&self.client, owner, window, limit, &mut self.effort).await {
                 Ok(capture) => out.add(read, capture)?,
                 Err(error) => out.unavailable(&self.client, read, error)?,
             }
         }
         let families = QueryFamilies::READ;
         let remaining = families.row_limit.min(row_limit.saturating_sub(out.records.len() as u32));
-        self.charge_query()?;
-        match QueryFamilies::capture(&self.client, owner, window, remaining, self.client.endpoint_labels()).await {
+        self.effort.kept = IDENTITY_READS - 1;
+        match QueryFamilies::capture(&self.client, owner, window, remaining, &mut self.effort).await {
             Ok(capture) => out.add(&families, capture)?,
             Err(error) => out.unavailable(&self.client, &families, error)?,
         }
@@ -230,7 +221,7 @@ impl<S: Session> CaptureReader<S> {
     }
 
     pub fn query_count(&self) -> u32 {
-        self.queries
+        self.effort.sent()
     }
 
     pub async fn close(&mut self) -> SourceShutdown

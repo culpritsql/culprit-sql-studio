@@ -1,6 +1,6 @@
 /* culprit */
 WITH {until:DateTime64(6, 'UTC')} AS upper_bound,
-     greatest({since:DateTime64(6, 'UTC')}, upper_bound - toIntervalMinute({window_minutes:UInt32})) AS lower_bound,
+     {since:DateTime64(6, 'UTC')} AS lower_bound,
      splitByChar(',', {pressure_events:String}) AS events,
      arrayMap(value -> toUInt64(value), splitByChar(',', {pressure_minima:String})) AS minima
 SELECT CAST((hostName(), currentDatabase(), query_id, toUnixTimestamp64Micro(query_start_time_microseconds),

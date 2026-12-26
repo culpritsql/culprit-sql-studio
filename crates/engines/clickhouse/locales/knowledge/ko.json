@@ -9,7 +9,8 @@
       "provider.clickhouse.execution_only": "c4ff4881c32ce99ef879a1d94491003c094250957a5b599bf68a6d9f4edc2a9a",
       "provider.clickhouse.health_scope": "348c23f92b3dccce67f1d1d3274c39d38e2c32f778364b98e3406d8628b9f900",
       "provider.clickhouse.health_title": "b10f5a55ae836d8c316239dcaddad4b0062392cfa49fcb76b29a926c1f2836d1",
-      "provider.clickhouse.part_context": "f4168d7f986eb99fa3af1b5a621aadb86ec317e185a878deb3da9d0359de5293"
+      "provider.clickhouse.part_context": "f4168d7f986eb99fa3af1b5a621aadb86ec317e185a878deb3da9d0359de5293",
+      "provider.clickhouse.regression_summary": "7e92365a7ea4ef4b7e7e0a055e59222f4c76808992e3ef0b5d26823e6c853146"
     }
   },
   "incident.unanswered.clickhouse.long_request": "system.query_log에 이전 실행이 있습니다. 읽은 행 수와 사용한 메모리를 비교하세요.",
@@ -20,5 +21,6 @@
   "provider.clickhouse.execution_only": "실행 전용",
   "provider.clickhouse.health_scope": "이 노드에 기록된 행과 각 시스템 테이블의 수집 범위를 확인합니다.",
   "provider.clickhouse.health_title": "ClickHouse 작업",
-  "provider.clickhouse.part_context": "파트 이력 포함"
+  "provider.clickhouse.part_context": "파트 이력 포함",
+  "provider.clickhouse.regression_summary": "분산 쿼리 패밀리 {family}은(는) 최근 {window} 동안 성공한 요청 {runs}건에서 평균 {recent} 걸렸습니다. 그 전 {window} 동안의 평균은 {earlier}이었습니다."
 }

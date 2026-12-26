@@ -1,10 +1,8 @@
 //! One database-scoped observation bounded by the identity of the held session.
-use super::{DeclaredRead, Identity, LogTimeline, Session, Window, WorkloadLog, instant, scan_health_reads};
+use super::{DeclaredRead, Effort, Identity, LogTimeline, Session, Window, WorkloadLog, instant, scan_health_reads};
 use crate::evidence::{ClickHouseAcquisition, ClickHouseNodePressure};
 use culprit_model::{
-    Coverage, Result, UtcInstant,
-    coverage::SourcePart,
-    message,
+    Coverage, Result, UtcInstant, message,
     snapshot::{SnapshotBase, SnapshotBaseFields},
     snapshot_options::SnapshotOptions,
 };
@@ -24,24 +22,19 @@ pub async fn acquire(
     let taken = owner.clock()?;
     let window = Window::ending(taken, options.window_in_minutes())?;
     let mut coverage = Coverage::default();
+    let mut effort = Effort::of(u32::MAX);
     let (tables, columns) = super::catalog::read(client, &owner, &mut coverage).await;
     culprit_protocol::confirm_shutdown(client.shutdown(), Ok(()))?;
     let workload_read = WorkloadLog::READ;
     let mut workload = coverage.read(
         &workload_read.source,
-        WorkloadLog::capture(
-            client,
-            &owner,
-            &window,
-            options.top_queries,
-            options.window_in_minutes(),
-            client.endpoint_labels(),
-        )
-        .await,
+        WorkloadLog::capture(client, &owner, &window, options.top_queries, &mut effort).await,
     );
-    if let Some(data) = &mut workload {
-        coverage
-            .read(&LogTimeline::READ.source, LogTimeline::attach(client, &owner, &window, &mut data.workload).await);
+    if let Some((data, read)) = &mut workload {
+        coverage.read(&LogTimeline::READ.source, LogTimeline::attach(client, &owner, read, &mut data.workload).await);
+        if let Some(unread) = read.unread_of(&window) {
+            coverage.partial(&workload_read.source, unread.message(workload_read.source.name));
+        }
         for &capability in workload_read.source.delivers {
             coverage.delivered(capability);
         }
@@ -50,13 +43,13 @@ pub async fn acquire(
     let mut points = Vec::new();
     for read in scan_health_reads() {
         let source = &read.source;
-        if let Some(capture) = coverage.read(source, read.capture_health(client, &owner, &window, read.row_limit).await)
-        {
+        let captured = read.capture_health(client, &owner, &window, read.row_limit, &mut effort).await;
+        if let Some(capture) = coverage.read(source, captured) {
             coverage.completed(source, capture.rows.len());
-            match capture.part {
-                Some(SourcePart::FailureKinds(part)) => coverage.partial(source, part.message(source.name)),
-                _ if !capture.complete => coverage.partial(source, message!("provider.clickhouse.truncated")),
-                _ => {}
+            if let Some(missing) = capture.coverage(read).missing_rows_message() {
+                coverage.partial(source, missing);
+            } else if !capture.complete {
+                coverage.partial(source, message!("provider.clickhouse.truncated"));
             }
             points.extend(capture.rows);
         }
@@ -103,5 +96,5 @@ pub async fn acquire(
         },
         coverage,
     )?;
-    ClickHouseAcquisition::new(base, workload, points)
+    ClickHouseAcquisition::new(base, workload.map(|(workload, _)| workload), points)
 }

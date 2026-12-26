@@ -83,7 +83,7 @@ impl<S: Session> CaptureReader<S> {
             return Err(CollectionStop::SourceChanged.error());
         }
         let limit = if focus.is_some() { 1 } else { reads::Activity::READ.row_limit.min(budget.max_snapshot_rows) };
-        self.charge_query()?;
+        self.effort.charge()?;
         let mut rows: Vec<ProcessRow> = self
             .client
             .rows(

@@ -3,7 +3,8 @@ use crate::{ClickHouseProvider, client::QueryOutput};
 use culprit_clickhouse_knowledge::{
     evidence::ClickHouseObservation,
     reads::{
-        Columns, DeclaredRead, Failures, HISTORY_MINUTES, Identity, Session, Window, can_give_up_a_lock, server_version,
+        Columns, DeclaredRead, Effort, Failures, HISTORY_MINUTES, Identity, Session, Window, can_give_up_a_lock,
+        server_version,
     },
 };
 use culprit_model::{
@@ -91,7 +92,7 @@ async fn list_of_columns_never_lets_a_change_in_while_a_table_is_locked() {
     let client = provider.client.with_budget(&budget, None).unwrap();
     let parameters = vec![("row_limit", "100".into())];
     let started = Instant::now();
-    let columns = client.query(Columns::READ.statements[0], parameters).await;
+    let columns = client.query(Columns::READ.statements[0], parameters, Columns::READ.reach).await;
     let error = columns.map(|answer| answer.len()).expect_err("the table is locked");
     let took = started.elapsed();
     if can_give_up_a_lock(&version) {
@@ -115,7 +116,7 @@ async fn login_whose_profile_fixes_the_lock_limit_still_reads() {
     let client = provider.client.with_budget(&CollectionBudget::default(), None).unwrap();
     for _ in 0..2 {
         let parameters = vec![("row_limit", "100".into())];
-        client.query(Columns::READ.statements[0], parameters).await.unwrap();
+        client.query(Columns::READ.statements[0], parameters, Columns::READ.reach).await.unwrap();
     }
     assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
 }
@@ -162,7 +163,8 @@ async fn failures_open_an_incident_however_many_there_are() {
         let owner = Identity::read(&client).await.unwrap();
         let window = Window::ending(owner.clock().unwrap(), HISTORY_MINUTES).unwrap();
         let failures = Failures::READ;
-        let read = failures.capture_health(&client, &owner, &window, failures.row_limit).await.unwrap();
+        let mut effort = Effort::of(1);
+        let read = failures.capture_health(&client, &owner, &window, failures.row_limit, &mut effort).await.unwrap();
         let mut found = BTreeMap::<String, Vec<&ClickHouseObservation>>::new();
         for row in &read.rows {
             found.entry(row.incident_subject().unwrap()).or_default().push(row);

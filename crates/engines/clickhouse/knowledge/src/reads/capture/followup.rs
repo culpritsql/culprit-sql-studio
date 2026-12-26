@@ -18,7 +18,7 @@ impl<S: Session> CaptureReader<S> {
             return Err(CollectionStop::SourceChanged.error());
         }
         let request = &focus.request;
-        self.charge_query()?;
+        self.effort.charge()?;
         let rows: Vec<reads::ExecutionRow> = self
             .client
             .rows(
@@ -110,7 +110,7 @@ impl<S: Session> CaptureReader<S> {
             out.skipped(&declaration, stop);
             return Ok(());
         }
-        self.charge_query()?;
+        self.effort.charge()?;
         match reads::recorded_plans::comparison(
             &self.client,
             owner,
@@ -183,7 +183,7 @@ impl<S: Session> CaptureReader<S> {
             out.skipped(&read.declaration, CollectionStop::RowLimit);
             return Ok(());
         }
-        self.charge_query()?;
+        self.effort.charge()?;
         match self.client.rows::<T>(read.declaration.statements[0], read.params).await {
             Ok(mut rows) => {
                 let complete = rows.len() <= read.rows as usize && read.full_window;

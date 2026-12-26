@@ -28,6 +28,15 @@ impl ExpectedQuery {
         let response = Ok(serde_json::to_vec(&serde_json::json!({ "data": rows })).unwrap());
         Self { statement, parameters, response }
     }
+
+    fn refused(self, code: u32) -> Self {
+        Self { response: Err(refusal(code)), ..self }
+    }
+}
+
+fn refusal(code: u32) -> Error {
+    let kept = culprit_model::error::DatabaseCode::Number(code);
+    Error::database(ErrorCode::QueryFailed, culprit_model::error::DatabaseFailure::Other, Some(kept))
 }
 
 struct Script {
@@ -64,8 +73,10 @@ impl Session for Script {
         self.shutdown
     }
 
-    async fn query(&self, statement: &'static str, parameters: Parameters) -> Result<Vec<u8>> {
+    async fn query(&self, statement: &'static str, parameters: Parameters, reach: Reach) -> Result<Vec<u8>> {
         let expected = self.queries.lock().unwrap().pop_front().expect("unexpected native dispatch");
+        let declared = READS.iter().find(|read| read.statements.contains(&statement));
+        assert_eq!(reach, declared.map_or(Reach::STATE, |read| read.reach));
         assert_eq!(statement, expected.statement);
         assert_eq!(parameters, expected.parameters);
         expected.response
@@ -113,7 +124,7 @@ impl Session for Sent {
         culprit_protocol::SourceShutdown::Quiescent
     }
 
-    async fn query(&self, statement: &'static str, _: Parameters) -> Result<Vec<u8>> {
+    async fn query(&self, statement: &'static str, _: Parameters, _: Reach) -> Result<Vec<u8>> {
         self.0.lock().unwrap().insert(statement);
         let rows = if statement == IDENTITY_SQL {
             serde_json::json!([fixture()])
@@ -395,11 +406,12 @@ fn scan_checks_every_row_before_dropping_the_truncation_sentinel() {
         )
     };
     let rejected = Script::new([reply(foreign)]);
-    assert!(complete(Replicas::READ.capture_health(&rejected, &owner, &window, 1)).is_err());
+    let effort = &mut Effort::of(2);
+    assert!(complete(Replicas::READ.capture_health(&rejected, &owner, &window, 1, effort)).is_err());
     rejected.assert_drained();
 
     let accepted = Script::new([reply(replica(1))]);
-    let captured = complete(Replicas::READ.capture_health(&accepted, &owner, &window, 1)).unwrap();
+    let captured = complete(Replicas::READ.capture_health(&accepted, &owner, &window, 1, effort)).unwrap();
     assert_eq!(captured.rows, vec![ClickHouseObservation::Replica(baseline)]);
     assert!(!captured.complete);
     accepted.assert_drained();
@@ -505,7 +517,8 @@ fn declared_failure_read_binds_its_window_and_interprets_the_native_exception() 
         reply(&[row("42", 1, 1), row("42", 1, 1)]),
         reply(&[row("42", 9, 4), row("43", 9, 4)]),
     ]);
-    let read = || complete(Failures::READ.capture_health(&script, &owner, &window, 1)).unwrap();
+    let mut effort = Effort::of(3);
+    let mut read = || complete(Failures::READ.capture_health(&script, &owner, &window, 1, &mut effort)).unwrap();
     let captured = read();
     assert!(captured.complete && captured.part.is_none());
     assert_eq!(captured.rows, [ClickHouseObservation::Failure(failure)]);
@@ -589,7 +602,9 @@ fn scan_and_retained_workload_share_the_read_with_distinct_sql_custody() {
         family_reply(SINCE, CLOCK, "2", vec![family(), FamilyRow { family: "43".into(), ..family() }]),
     ]);
 
-    let mut scan = complete(WorkloadLog::capture(&script, &owner, &window, 1, 1, "frontend")).unwrap();
+    let effort = &mut Effort::of(2);
+    let (mut scan, read) = complete(WorkloadLog::capture(&script, &owner, &window, 1, effort)).unwrap();
+    assert_eq!((read.start, read.end, scan.workload.window_hours), (window.start, window.end, Some(1.0 / 60.0)));
     assert_eq!(scan.workload.queries[0].text, SQL);
     assert_eq!(scan.resources["42"].bytes_read, 8192);
     complete(LogTimeline::attach(&script, &owner, &window, &mut scan.workload)).unwrap();
@@ -598,7 +613,7 @@ fn scan_and_retained_workload_share_the_read_with_distinct_sql_custody() {
     assert_eq!(timeline.time_ms, vec![Some(60.0)]);
     assert_eq!(scan.workload.queries[0].trend.as_ref().unwrap().executions, vec![Some(2.0)]);
 
-    let retained = complete(QueryFamilies::capture(&script, &owner, &window, 1, "frontend")).unwrap();
+    let retained = complete(QueryFamilies::capture(&script, &owner, &window, 1, effort)).unwrap();
     assert!(!retained.complete);
     let [ClickHouseObservation::QueryFamily(row)] = retained.rows.as_slice() else {
         panic!("one admitted retained family");
@@ -688,4 +703,119 @@ fn worker_pool_read_keeps_empty_windows_partial_and_admits_measured_zeroes() {
         }
     }
     script.assert_drained();
+}
+
+/// What the read for the list of statements sends when it asks for the time since then.
+fn families_since(since: &str) -> ExpectedQuery {
+    family_reply(since, CLOCK, "129", vec![family()])
+}
+
+const FIFTEEN_MINUTES: &str = "2026-01-02 02:49:00.000000";
+const FIVE_MINUTES: &str = "2026-01-02 02:59:00.000000";
+
+fn list_of_statements(script: &Script, effort: &mut Effort) -> Result<CapturedRows> {
+    let window = Window::ending(fixture().clock().unwrap(), HISTORY_MINUTES).unwrap();
+    complete(QueryFamilies::capture(script, &fixture(), &window, 128, effort))
+}
+
+#[test]
+fn a_busy_log_is_read_from_later_on_and_the_coverage_says_from_when() {
+    let script = Script::new([
+        families_since(FIFTEEN_MINUTES).refused(158),
+        families_since(FIVE_MINUTES).refused(307),
+        families_since(SINCE),
+        families_since(FIFTEEN_MINUTES),
+    ]);
+    let mut effort = Effort::of(10);
+    let captured = list_of_statements(&script, &mut effort).unwrap();
+    assert_eq!(effort.sent(), 3);
+    let [ClickHouseObservation::QueryFamily(row)] = &captured.rows[..] else { panic!("one statement") };
+    assert_eq!((row.from.as_str(), row.until.as_str()), ("2026-01-02T03:03:00.000000Z", FROM));
+    let coverage = captured.coverage(&QueryFamilies::READ);
+    assert!(coverage.is_valid() && coverage.state == SourceState::Partial && !coverage.fully_observed());
+    let words = coverage.missing_rows_message().unwrap().render();
+    assert!(words.contains("was read back to") && words.contains("rarely"), "{words}");
+    // Every read has a limit of its own, so the next one asks for the whole time again.
+    let whole = list_of_statements(&script, &mut effort).unwrap();
+    assert!(whole.unread_log.is_none() && whole.coverage(&QueryFamilies::READ).fully_observed());
+    script.assert_drained();
+}
+
+/// A slow server would let every further read wait for its whole time limit.
+#[test]
+fn after_a_read_that_took_too_long_the_next_ones_ask_for_the_shorter_time_at_once() {
+    let script = Script::new([
+        families_since(FIFTEEN_MINUTES).refused(159),
+        families_since(FIVE_MINUTES),
+        families_since(FIVE_MINUTES),
+    ]);
+    let mut effort = Effort::of(10);
+    let read = [(); 2].map(|()| list_of_statements(&script, &mut effort).unwrap());
+    assert_eq!(read[0].unread_log, read[1].unread_log);
+    assert!(read[1].unread_log.is_some(), "the second one also says that it isn't the whole time");
+    script.assert_drained();
+}
+
+#[test]
+fn a_read_that_not_even_one_minute_fits_is_named_with_its_limit() {
+    let every_window = || [FIFTEEN_MINUTES, FIVE_MINUTES, SINCE].map(families_since);
+    for (code, limit) in [
+        (158, CollectionStop::RowLimit),
+        (307, CollectionStop::ByteLimit),
+        (241, CollectionStop::ByteLimit),
+        (159, CollectionStop::TimedOut),
+    ] {
+        let script = Script::new(every_window().map(|query| query.refused(code)));
+        let error = list_of_statements(&script, &mut Effort::of(10)).err().unwrap();
+        script.assert_drained();
+        let named = Availability::settled_failure(script.shutdown, &error, &QueryFamilies::READ).unwrap();
+        let coverage = named.coverage(&QueryFamilies::READ);
+        assert_eq!((coverage.state, coverage.stopped), (SourceState::Unavailable, Some(limit)), "{code}");
+        assert!(coverage.is_valid());
+    }
+    // Nothing else is a reason to ask for less.
+    let script = Script::new([families_since(FIFTEEN_MINUTES).refused(60)]);
+    assert!(list_of_statements(&script, &mut Effort::of(10)).is_err());
+    script.assert_drained();
+}
+
+#[test]
+fn a_second_try_never_takes_the_statement_of_another_read() {
+    let script = Script::new([families_since(FIFTEEN_MINUTES).refused(158)]);
+    let mut effort = Effort::of(3);
+    effort.kept = 2;
+    assert!(list_of_statements(&script, &mut effort).is_err());
+    assert_eq!(effort.sent(), 1);
+    // What the server has at this moment has no shorter time.
+    let parameters = vec![("since", FIFTEEN_MINUTES.into()), ("until", CLOCK.into()), ("row_limit", "129".into())];
+    let no_rows: [ClickHouseReplica; 0] = [];
+    let state = ExpectedQuery::new(Replicas::READ.statements[0], parameters, no_rows).refused(158);
+    let script = Script::new([state]);
+    let window = Window::ending(fixture().clock().unwrap(), HISTORY_MINUTES).unwrap();
+    let mut effort = Effort::of(10);
+    assert!(complete(Replicas::READ.capture_health(&script, &fixture(), &window, 128, &mut effort)).is_err());
+    script.assert_drained();
+}
+
+/// Slower and slow executions are judged over the last quarter of an hour, however much a scan asks for.
+#[test]
+fn the_reads_for_slow_executions_look_back_a_quarter_of_an_hour_at_most() {
+    let owner = fixture();
+    let day = Window::ending(owner.clock().unwrap(), 24 * 60).unwrap();
+    for read in [&DistributedRegressions::READ, &ExecutionPressure::READ] {
+        let since = |window: &Window| {
+            let window = read.health_window(window);
+            read.health_parameters(&window, 1)
+                .into_iter()
+                .filter(|(name, _)| name.contains("since"))
+                .collect::<Vec<_>>()
+        };
+        let mut expected = vec![("since", FIFTEEN_MINUTES.to_owned())];
+        if read.source.name == source_id::CLICKHOUSE_DISTRIBUTED_REGRESSIONS {
+            expected.push(("compared_since", "2026-01-02 02:34:00.000000".into()));
+        }
+        assert_eq!(since(&day), expected);
+        assert_eq!(since(&day.at_most(chrono::TimeDelta::minutes(5)))[0].1, FIVE_MINUTES);
+    }
+    assert_eq!(Failures::READ.health_window(&day).start, day.start);
 }

@@ -4,7 +4,6 @@ use culprit_check_kit::evidence::SPILL_MATTERS_BYTES;
 use culprit_model::i18n::{Message, MessageValue};
 
 pub use crate::reads::source_id::CLICKHOUSE_EXECUTION_PRESSURE as CLICKHOUSE_PRESSURE_SOURCE;
-pub const CLICKHOUSE_PRESSURE_WINDOW_MINUTES: i64 = 15;
 pub const MIN_PRESSURE_EXECUTION_MS: u64 = 1000;
 const MIN_WAIT_MS: u64 = 1000;
 

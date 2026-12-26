@@ -2042,8 +2042,18 @@ mod tests {
         let before = UnreadLog::Before { time: "2026-10-11T12:00:00Z".into() };
         let file = UnreadLog::NewestFile { file: "/logs/errors_7.log".into(), bytes: 100 << 20 };
         for (unread, records, words) in [
-            (&before, 0, "errors was read back to 2026-10-11T12:00:00Z. Older entries were left out."),
-            (&before, 3, "errors was read back to 2026-10-11T12:00:00Z. Older entries were left out."),
+            (
+                &before,
+                0,
+                "errors was read back to 2026-10-11T12:00:00Z. Older entries were left out, so something that happens \
+                 rarely can be missing.",
+            ),
+            (
+                &before,
+                3,
+                "errors was read back to 2026-10-11T12:00:00Z. Older entries were left out, so something that happens \
+                 rarely can be missing.",
+            ),
             (
                 &file,
                 0,

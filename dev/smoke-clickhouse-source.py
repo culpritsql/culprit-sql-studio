@@ -58,7 +58,7 @@ class Server:
 
     def pressure_rows(self, since, minima):
         self.run("SYSTEM FLUSH LOGS")
-        return self.observe("execution_pressure", since=since, until=self.utc_now(), window_minutes=15,
+        return self.observe("execution_pressure", since=since, until=self.utc_now(),
                             min_duration_ms=1000, pressure_events=",".join(minima),
                             pressure_minima=",".join(map(str, minima.values())))
 
@@ -541,10 +541,12 @@ def verify_distributed_regression(db):
         for _ in range(5):
             db.run(f"SELECT sleep({delay}), max(n) FROM orders.distributed_events", "--database=orders", "--prefer_localhost_replica=0")
     batch(0.01)
-    upper = db.run("SELECT toString(now64(6, 'UTC') + INTERVAL 15 MINUTE)").stdout.strip()
+    # The boundary between the two windows is now.
+    compared_since, since, upper = (db.run(f"SELECT toString(now64(6, 'UTC') + INTERVAL {minutes} MINUTE)").stdout.strip()
+                                    for minutes in (-15, 0, 15))
     batch(1.2)
     db.run("SYSTEM FLUSH LOGS")
-    rows = db.observe("distributed_regressions", until=upper, min_runs=5, factor=2, delta_ms=1000)
+    rows = db.observe("distributed_regressions", compared_since=compared_since, since=since, until=upper, min_runs=5, factor=2, delta_ms=1000)
     assert any(int(row["earlier_runs"]) == 5 and int(row["recent_runs"]) == 5 and row["earlier_example"][0] != row["example"][0]
                and int(row["earlier_example"][2]) < int(row["boundary_us"]) <= int(row["example"][2]) for row in rows), rows
 

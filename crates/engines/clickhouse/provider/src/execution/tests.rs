@@ -1,5 +1,5 @@
 use super::*;
-use culprit_clickhouse_knowledge::reads::{DeclaredRead, IDENTITY_SQL, Parameters};
+use culprit_clickhouse_knowledge::reads::{DeclaredRead, IDENTITY_SQL, Parameters, Reach};
 use culprit_protocol::{CollectionStop, SourceShutdown};
 use std::sync::Mutex;
 
@@ -22,7 +22,7 @@ impl Session for HeldSession {
     fn shutdown(&self) -> SourceShutdown {
         SourceShutdown::Quiescent
     }
-    async fn query(&self, statement: &'static str, parameters: Parameters) -> Result<Vec<u8>> {
+    async fn query(&self, statement: &'static str, parameters: Parameters, _: Reach) -> Result<Vec<u8>> {
         self.requests.lock().unwrap().push((statement, parameters));
         if statement == IDENTITY_SQL {
             if self.cancel_identity {

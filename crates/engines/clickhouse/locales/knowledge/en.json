@@ -140,7 +140,7 @@
   "provider.clickhouse.pressure.worker_queue.summary": "On {node}, jobs accumulated at least {wait} of queue time in each of {minutes} observed minutes before a global worker picked them up. The server records this time across foreground and background jobs.",
   "provider.clickhouse.pressure.worker_queue.title": "Jobs waited in the node’s global worker queue",
   "provider.clickhouse.query_summary": "Node {node} recorded {error} for query {request} in {database}. The execution took {duration} and read {rows} rows.",
-  "provider.clickhouse.regression_summary": "Distributed query family {family} averaged {recent} over {runs} successful requests in the latest 15 minutes. It averaged {earlier} in the preceding 15 minutes.",
+  "provider.clickhouse.regression_summary": "Distributed query family {family} averaged {recent} over {runs} successful requests in the latest {window}. It averaged {earlier} in the {window} before that.",
   "provider.clickhouse.repeated": "{observations} observations of this fault were captured. Latest example: {example}",
   "provider.clickhouse.replica_summary": "Replica {replica} for {table} on {node} reported {tasks} queued tasks and {lag} of delay.",
   "provider.clickhouse.replication.empty": "No replicated tables were visible in this database on the observed node.",

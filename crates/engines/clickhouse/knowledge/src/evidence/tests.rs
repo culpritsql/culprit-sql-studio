@@ -491,3 +491,37 @@ fn a_mutation_that_the_server_tries_again_counts_only_if_it_still_fails_later() 
         assert_eq!(worth_an_incident(&row, 1), expected, "{failed_after} s");
     }
 }
+
+/// A slower statement that ran 5 times a minute before and since, in two windows of so many minutes.
+fn slower(minutes: i64, more_ms: u64) -> ClickHouseDistributedRegression {
+    let (until_us, window_us) = (1_799_880_000_000_000, minutes * 60_000_000);
+    let runs = 5 * minutes as u64;
+    ClickHouseDistributedRegression {
+        node: "node".into(),
+        database: "demo".into(),
+        family: "42".into(),
+        from_us: until_us - 2 * window_us,
+        boundary_us: until_us - window_us,
+        until_us,
+        earlier_runs: runs,
+        recent_runs: runs,
+        earlier_ms: runs * 1_000,
+        recent_ms: runs * (1_000 + more_ms),
+        example: ("slow".into(), until_us - 10_000_000, until_us - 5_000_000),
+        earlier_example: None,
+    }
+}
+
+#[test]
+fn a_shorter_comparison_is_valid_and_needs_as_much_more_time_as_the_usual_one() {
+    let [usual, short] = [15, 1].map(|minutes| slower(minutes, 2_000));
+    assert!(usual.is_valid() && short.is_valid());
+    assert!(!slower(16, 2_000).is_valid(), "no read looks back that far");
+    let uneven = ClickHouseDistributedRegression { from_us: short.from_us - 1, ..slower(1, 2_000) };
+    assert!(!uneven.is_valid(), "the two windows have to be equal");
+    // Each run needs two seconds more in both. That is 150 seconds in a quarter of an hour, and 10 in one minute.
+    let lasts = |row: &ClickHouseDistributedRegression| row.more_time().lasts.unwrap().as_secs();
+    assert_eq!((lasts(&usual), lasts(&short)), (600, 40));
+    let words = ClickHouseObservation::DistributedRegression(short).summary();
+    assert!(words.contains(&culprit_model::format::duration(60_000.0)), "{words}");
+}

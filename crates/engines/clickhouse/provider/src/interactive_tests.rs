@@ -318,6 +318,7 @@ async fn a_person_s_statement_has_settings_of_its_own_and_culprit_s_reads_keep_t
             for (name, value) in READ_SETTINGS {
                 assert_eq!(own.get(name), Some(value), "{name}");
             }
+            assert_eq!((own["max_rows_to_read"], own["max_bytes_to_read"]), ("2000000", "134217728"));
             assert_eq!(own["max_memory_usage"], "134217728");
         }
     }
