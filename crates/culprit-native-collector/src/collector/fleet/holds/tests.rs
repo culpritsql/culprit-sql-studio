@@ -3,6 +3,11 @@ use crate::collector::fleet::{FleetJournal, FleetRunner, test_support::*};
 use culprit_core::telemetry::{ScheduledCollection, SnapshotDataset};
 use culprit_model::error_detail::CollectionStop;
 use culprit_protocol::{CollectionStatus, FleetCollectionEvent};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 /// "first" and "second" share a pool, and "other" is a server of its own.
@@ -453,6 +458,81 @@ async fn a_hold_ends_by_time_only_if_the_server_confirmed_a_limit() {
         assert_eq!(reads.len(), 1);
         assert!(lost.backend.ended.lock().unwrap().is_empty());
     }
+}
+
+/// Until the test's `changes` have ended, the server that lost the read gives no answer.
+fn silent(lost: &Lost) -> Arc<Notify> {
+    lost.backend.silent.lock().unwrap().insert(Arc::default()).clone()
+}
+
+async fn until(is_so: impl Fn() -> bool) {
+    while !is_so() {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_question_without_an_answer_holds_up_no_other_server() {
+    let lost = Lost::new(RecordedSessions::unnamed());
+    lost.backend.answers.lock().unwrap().push_back(ReadEnd::Ended);
+    let answer = silent(&lost);
+    let of = |name: &str| lost.backend.reads.lock().unwrap().iter().filter(|read| *read == name).count();
+    let changes = async {
+        until(|| !lost.backend.questions.lock().unwrap().is_empty()).await;
+        let before = of("other");
+        until(|| of("other") >= before + 3).await;
+        assert_eq!((of("first"), lost.backend.questions.lock().unwrap().len()), (1, 1));
+        answer.notify_one();
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert_eq!(of("first"), 2, "its pool goes on with the answer and not with the next check");
+    };
+    let hour = Duration::from_secs(3_600);
+    let run = async { tokio::join!(lost.run(30, |_| ()), changes) };
+    let ((said, _), ()) = tokio::time::timeout(hour, run).await.expect("the other server is read");
+    assert_eq!(said.iter().filter(|(_, said)| *said == Said::EndedByAnswer).count(), 1, "{said:?}");
+}
+
+/// While a question is open, the record names its connections too, and nobody knows a limit for them.
+#[tokio::test(start_paused = true)]
+async fn an_open_question_moves_the_end_by_time_only_as_long_as_it_is_open() {
+    // It is asked for the second time after three minutes.
+    for (open_until, end) in [(4, 5), (7, 7)] {
+        let lost = Lost::new(limited(20));
+        let changes = async {
+            until(|| lost.backend.questions.lock().unwrap().len() == 1).await;
+            let answer = silent(&lost);
+            until(|| lost.backend.questions.lock().unwrap().len() == 2).await;
+            lost.backend.unsettled.lock().unwrap()[0].sessions.opening = 2;
+            tokio::time::sleep(Duration::from_secs((open_until - 3) * 60 + 20)).await;
+            assert!(lost.backend.ended.lock().unwrap().is_empty());
+            lost.backend.unsettled.lock().unwrap()[0].sessions = limited(20);
+            *lost.backend.silent.lock().unwrap() = None;
+            answer.notify_one();
+        };
+        let ((said, _), ()) = tokio::join!(lost.run(20, |_| ()), changes);
+        assert_eq!(ends(&said), [said[0].0 + end], "{said:?}");
+        assert_eq!(*lost.backend.ended.lock().unwrap(), [limited(20)]);
+    }
+}
+
+/// Cut off, it would leave connections behind of which nobody knows whether they have ended.
+#[tokio::test(start_paused = true)]
+async fn a_run_that_ends_waits_for_its_open_question() {
+    let lost = Lost::new(RecordedSessions::unnamed());
+    let answer = silent(&lost);
+    let answered = AtomicBool::new(false);
+    let changes = async {
+        until(|| !lost.backend.questions.lock().unwrap().is_empty()).await;
+        // The run is over with the first read after its second minute.
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        answered.store(true, Ordering::Relaxed);
+        answer.notify_one();
+    };
+    let run = async {
+        lost.run(2, |_| ()).await;
+        assert!(answered.load(Ordering::Relaxed));
+    };
+    tokio::join!(run, changes);
 }
 
 /// The wait counts from the start of this run, however long ago the read was lost.

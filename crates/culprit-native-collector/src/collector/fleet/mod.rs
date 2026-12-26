@@ -171,8 +171,9 @@ pub trait FleetBackend<D: CaptureFileDomain<Request: Send>>: Send + Sync {
     /// Every read that may still run on its server, from the records written before each one started. The queue
     /// keeps `captures` for the same answer. What this leaves out has ended, and its server may be read again.
     async fn unsettled_reads(&self, captures: &[UnsettledCapture]) -> Result<UnsettledReads>;
-    /// Ask the server whether one of these reads has ended, over connections of its own. `Ended` also clears its record.
-    /// There is no error: whatever goes wrong is a reason not to know, and no reason to stop the other servers.
+    /// Ask the server whether one of these reads has ended, over connections of its own and while other servers are read.
+    /// `Ended` also clears its record. There is no error: whatever goes wrong is a reason not to know, and no reason to
+    /// stop the other servers.
     async fn check_lost_read(&self, observation_id: &str) -> ReadEnd;
     /// The server has ended this read by its own time limit, so its record needn't name it any more. `false` if the
     /// record says something else about these sessions by now, or can't be written.
@@ -281,7 +282,8 @@ impl<'a> FleetRunner<'a> {
         if max_work == Some(0) || self.stopped {
             return Err(Ended::at_start(locate_error!(admission_state::state_failed())));
         }
-        let result = self.run_ready(cancellation, max_work, planned, notice, report).await;
+        let asker = self.holds.begin(self.backend);
+        let result = asker.beside(self.run_ready(cancellation, max_work, planned, notice, report)).await;
         if result.is_err() {
             self.stopped = true;
         }
@@ -383,7 +385,7 @@ impl<'a> FleetRunner<'a> {
                 if !delay.is_zero() {
                     told(planned(PlannedWait::Turn(delay)))?;
                 }
-                wait(cancellation, delay, waits.then_some(&mut freed)).await;
+                wait(cancellation, delay, waits.then_some(&mut freed), self.holds.answered()).await;
                 self.look_again();
                 continue;
             };
@@ -490,7 +492,7 @@ impl<'a> FleetRunner<'a> {
                 // Another writer took the room between the look and the read, so the next look will tell. Without
                 // an archive nothing makes room, and trying again at once would not help.
                 let pause = if self.storage.recovery.is_some() { room::RETRY } else { room::WITHOUT_ARCHIVE };
-                wait(cancellation, pause, Some(&mut freed)).await;
+                wait(cancellation, pause, Some(&mut freed), std::future::pending()).await;
             }
         }
         if max_work.is_some() {
@@ -519,7 +521,8 @@ impl<'a> FleetRunner<'a> {
     ) -> Result<(), Ended> {
         let told = |result: Result<()>| Ended::unless_service(max_work.is_none(), &result);
         let now = self.started.elapsed();
-        self.holds.ask(self.backend, now).await;
+        self.holds.hear(now);
+        self.holds.ask(now);
         self.holds.end_by_time(self.backend, now).await;
         let (journal, outbox) = (self.journal, &mut *self.storage.outbox);
         let checked = self.holds.check(self.backend, journal, outbox, &mut self.scheduler, lost, now).await;
@@ -659,14 +662,19 @@ impl<'a> FleetRunner<'a> {
     }
 }
 /// Work that a full queue refused resumes as soon as there is room again.
-async fn wait(cancellation: &CancellationToken, delay: Duration, freed: Option<&mut watch::Receiver<()>>) {
+async fn wait(
+    cancellation: &CancellationToken,
+    delay: Duration,
+    freed: Option<&mut watch::Receiver<()>>,
+    answered: impl Future<Output = ()>,
+) {
     let room = async {
         match freed {
             Some(freed) => _ = freed.changed().await,
             None => std::future::pending().await,
         }
     };
-    tokio::select! {biased; _=cancellation.cancelled()=>{}, _=room=>{}, _=tokio::time::sleep(delay)=>{}}
+    tokio::select! {biased; _=cancellation.cancelled()=>{}, _=room=>{}, _=answered=>{}, _=tokio::time::sleep(delay)=>{}}
 }
 
 #[cfg(test)]

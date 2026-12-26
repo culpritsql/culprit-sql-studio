@@ -12,6 +12,7 @@ use std::{
 };
 mod changed;
 mod left;
+mod questions;
 mod trials;
 mod wait;
 
@@ -75,6 +76,7 @@ pub(super) struct Holds {
     changed: BTreeMap<String, DatabaseChange>,
     /// By connection, the group of each that has left the inventory and whose last read may still run.
     left: BTreeMap<String, String>,
+    questions: questions::Questions,
     trials: trials::Trials,
 }
 #[derive(Clone)]
@@ -108,26 +110,51 @@ impl Holds {
         self.next_check.map(|at| at.saturating_sub(now))
     }
     pub fn is_due(&self, now: Duration) -> bool {
-        self.next_check.is_some_and(|at| at <= now)
+        self.questions.has_answer() || self.next_check.is_some_and(|at| at <= now)
+    }
+    /// Ends as soon as a server has answered, so that its group doesn't wait for the next check.
+    pub async fn answered(&mut self) {
+        self.questions.answered().await;
     }
 
-    /// Ask the servers whose turn it is, one after the other. The record of a read that has ended is gone afterwards.
-    /// Without a record nobody knows what to ask for.
-    pub async fn ask(&mut self, backend: &dyn FleetBackend<BuiltinCaptureFiles>, now: Duration) {
-        let due = |hold: &Hold| hold.ask_at <= now && hold.unreadable.is_none();
-        for (id, hold) in self.reads.iter_mut().filter(|(_, hold)| due(hold)) {
-            hold.answer = Some(backend.check_lost_read(id).await);
+    /// The servers are asked while the reads of this run go on.
+    pub fn begin<'a>(&mut self, backend: &'a dyn FleetBackend<BuiltinCaptureFiles>) -> questions::Asker<'a> {
+        let (questions, asker) = questions::Questions::begin(backend);
+        self.questions = questions;
+        asker
+    }
+
+    /// What the servers have answered since the last check. The record of a read that has ended is gone by then.
+    pub fn hear(&mut self, now: Duration) {
+        while let Some(answer) = self.questions.next_answer() {
+            // Somebody may have acknowledged the read in the meantime.
+            let Some(hold) = self.reads.get_mut(&answer.observation_id) else { continue };
+            hold.answer = Some(answer.end);
             hold.questions = hold.questions.saturating_add(1);
             hold.gap = (hold.gap * 2).min(LONGEST_GAP);
             hold.ask_at = now.saturating_add(hold.gap);
-            hold.overran |= hold.answer == Some(ReadEnd::Running) && hold.ends_at.is_some_and(|at| at <= now);
+            hold.overran |= answer.end == ReadEnd::Running && hold.ends_at.is_some_and(|at| at <= answer.asked_at);
         }
     }
 
-    /// Let the reads go that their server has ended by its own time limit, although nobody could ask it.
+    /// Ask the servers whose turn it is, and first about the read that has waited longest for it. Without a record nobody
+    /// knows what to ask for.
+    pub fn ask(&mut self, now: Duration) {
+        let is_due = |(_, hold): &(&String, &Hold)| hold.ask_at <= now && hold.unreadable.is_none();
+        let mut due = self.reads.iter().filter(is_due).collect::<Vec<_>>();
+        due.sort_by_key(|(_, hold)| hold.ask_at);
+        for (id, hold) in due {
+            self.questions.ask(id, &hold.group, now);
+        }
+    }
+
+    /// Let the reads go that their server has ended by its own time limit, although nobody could ask it. While a question
+    /// is open, its answer decides.
     pub async fn end_by_time(&mut self, backend: &dyn FleetBackend<BuiltinCaptureFiles>, now: Duration) {
-        let due = |hold: &Hold| hold.resumes(now).is_some_and(|wait| wait.is_zero());
-        for (id, hold) in self.reads.iter_mut().filter(|(_, hold)| due(hold)) {
+        let questions = &self.questions;
+        let due =
+            |id: &String, hold: &Hold| !questions.is_open(id) && hold.resumes(now).is_some_and(|wait| wait.is_zero());
+        for (id, hold) in self.reads.iter_mut().filter(|(id, hold)| due(id, hold)) {
             hold.by_time = backend.end_lost_read(id, &hold.sessions).await;
         }
     }
@@ -159,6 +186,9 @@ impl Holds {
             let UnsettledRead { observation_id, connection, unreadable, started_unix_seconds, sessions, .. } = read;
             // Without a record, the wait counts from the first time that this run saw it.
             let known = self.reads.get(&observation_id);
+            // While a question is open, the record names its connections as well. Its answer tells which of them are lost.
+            let asked = known.filter(|_| self.questions.is_open(&observation_id));
+            let sessions = asked.map_or(sessions, |known| known.sessions.clone());
             let since = match (started_unix_seconds, known) {
                 (Some(seconds), _) => std::time::UNIX_EPOCH + Duration::from_secs(seconds),
                 (None, Some(known)) => known.since,

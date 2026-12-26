@@ -22,7 +22,7 @@ use culprit_protocol::{
     collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},
     query_definitions::seen::SeenStatement,
 };
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 pub(super) struct Backend {
     pub(super) requests: Mutex<Vec<CollectionRequest>>,
@@ -52,6 +52,8 @@ pub(super) struct Backend {
     /// What the server says about the lost read, one answer for each question. Nothing more to say means no answer.
     pub(super) answers: Mutex<std::collections::VecDeque<ReadEnd>>,
     pub(super) questions: Mutex<Vec<tokio::time::Instant>>,
+    /// While this is set, a server answers a question only when it is told to.
+    pub(super) silent: Mutex<Option<Arc<tokio::sync::Notify>>>,
     /// What the record of the next lost read says about its sessions.
     pub(super) sessions: Mutex<RecordedSessions>,
     /// The sessions with which a hold ended by time.
@@ -112,6 +114,7 @@ impl Backend {
             refused: Mutex::default(),
             answers: Mutex::default(),
             questions: Mutex::default(),
+            silent: Mutex::default(),
             sessions: Mutex::default(),
             ended: Mutex::default(),
             keeps_seconds: Mutex::default(),
@@ -152,6 +155,10 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
     }
     async fn check_lost_read(&self, observation_id: &str) -> ReadEnd {
         self.questions.lock().unwrap().push(tokio::time::Instant::now());
+        let silent = self.silent.lock().unwrap().clone();
+        if let Some(until) = silent {
+            until.notified().await;
+        }
         let next = self.answers.lock().unwrap().pop_front();
         if next == Some(ReadEnd::Ended) {
             self.unsettled.lock().unwrap().retain(|read| read.observation_id != observation_id);

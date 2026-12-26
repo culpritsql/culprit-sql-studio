@@ -1600,6 +1600,7 @@ dependencies = [
  "culprit-store-registry",
  "culprit-synthesis",
  "culprit-yugabyte-knowledge",
+ "futures-util",
  "rusqlite",
  "serde",
  "serde_json",

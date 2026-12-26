@@ -2895,7 +2895,9 @@ as their label. The first one also has the label `ends`: `by-itself` or `when-co
 A hold ends in one of three ways: the server says that the read has ended, the server's own time limit has ended it by
 now, or somebody acknowledges it.
 
-The server is asked about the lost read: one minute later, then after twice the time, up to every 15 minutes. The
+The server is asked about the lost read: one minute later, then after twice the time, up to every 15 minutes. A question
+runs beside the reads of the other groups, which don't wait for its answer. Each group gets one question at a time, and
+at most four are on their way at once. A collector that is stopped waits for the ones that it has already asked. The
 workspace's record names every session before its first read, so this also works after the collector was killed. The
 question goes to the same database over one or two short connections of its own, with the same login:
 
