@@ -154,6 +154,19 @@ fn write_catalog(out: &mut String, code: &str, catalog: &Value) {
     writeln!(out, "    ({code:?}, {json:?}),").expect("write catalog payload");
 }
 
+/// The browser has one language, so it gets the rule of that language alone.
+fn write_cardinals(manifest: &Path, target: &Path, only: Option<&str>) {
+    let mut cardinals = read_object(&manifest.join("../../locales/.cldr/cardinals.json"));
+    if let Some(language) = only {
+        let rule = cardinals["languages"][language].as_u64().expect("a cardinal rule for the browser's language");
+        let rule = cardinals["rules"][rule as usize].take();
+        cardinals["languages"] = serde_json::json!({ language: 0 });
+        cardinals["rules"] = serde_json::json!([rule]);
+    }
+    let text = serde_json::to_string(&cardinals).expect("serialize cardinal rules");
+    std::fs::write(target.join("cardinals.json"), text).expect("write cardinals.json");
+}
+
 fn write_storage_wire(manifest: &Path, target: &Path) {
     let path = manifest.join("schema/storage-code.json");
     println!("cargo:rerun-if-changed={}", path.display());
@@ -220,6 +233,8 @@ fn main() {
     let target = PathBuf::from(std::env::var("OUT_DIR").expect("cargo sets OUT_DIR"));
     std::fs::write(target.join("catalogs.rs"), out).expect("write catalogs.rs");
     write_storage_wire(&manifest, &target);
+    let plural = english["_meta"]["plural"].as_str().expect("English plural rule");
+    write_cardinals(&manifest, &target, browser.then_some(plural));
     if browser {
         println!("cargo:rustc-cfg=culprit_browser_catalog");
         std::fs::write(target.join("catalog_policy.rs"), browser_policy(english.as_object().expect("catalog object")))

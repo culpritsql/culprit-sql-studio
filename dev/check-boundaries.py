@@ -1039,16 +1039,20 @@ def verify_wasm_catalog(root, wasm, sources):
     expected = {"_meta": english["_meta"]}
     contents = wasm.decode("utf-8", errors="replace")
     decoder = json.JSONDecoder()
-    catalogs = []
+    catalogs, plurals = [], []
     for candidate in re.finditer(r'\{\s*"', contents):
         try:
-            catalog, _ = decoder.raw_decode(contents, candidate.start())
+            found, _ = decoder.raw_decode(contents, candidate.start())
         except ValueError:
             continue
-        if "_meta" in catalog:
-            catalogs.append(catalog)
+        if "_meta" in found:
+            catalogs.append(found)
+        elif "cldrVersion" in found:
+            plurals.append(list(found["languages"]))
     if catalogs != [expected]:
         raise RuntimeError("packaged Wasm must hold the facts about English and no catalog of messages")
+    if plurals != [[english["_meta"]["plural"]]]:
+        raise RuntimeError("packaged Wasm must hold the plural rule of English and of no other language")
 
 
 def verify_wasm_artifacts(root=ROOT):

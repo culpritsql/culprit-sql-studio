@@ -228,11 +228,12 @@ class BrowserCatalogTests(unittest.TestCase):
             sources = {"model": hashlib.sha256((root / "model.json").read_bytes()).hexdigest()}
             build = root / "crates/culprit-model/build.rs"
             build.write_text(f"const UNASKED: &str = {json.dumps(BOUNDARIES.WASM_UNASKED_MESSAGE)};")
-            meta = {"name": "English"}
+            meta = {"name": "English", "plural": "en"}
+            english = json.dumps({"cldrVersion": "49", "languages": {"en": 0}})
             (root / "en.json").write_text(json.dumps({"_meta": {**meta, "source_hashes": {}}, "browser.used": "Used café"}))
 
-            def module(*texts):
-                return b"\x00asm" + b"\xff".join(text.encode() for text in texts) + b"\xff"
+            def module(*texts, plural=english):
+                return b"\x00asm" + b"\xff".join(text.encode() for text in (*texts, plural)) + b"\xff"
 
             facts = json.dumps({"_meta": meta})
             BOUNDARIES.verify_wasm_catalog(root, module(facts, "browser.used", "Used café"), sources)
@@ -246,6 +247,9 @@ class BrowserCatalogTests(unittest.TestCase):
                 with self.subTest(changed=changed):
                     with self.assertRaisesRegex(RuntimeError, "no catalog of messages"):
                         BOUNDARIES.verify_wasm_catalog(root, module(*changed), sources)
+            for plural in ("", json.dumps({"cldrVersion": "49", "languages": {"en": 0, "ro": 1}})):
+                with self.assertRaisesRegex(RuntimeError, "the plural rule of English and of no other"):
+                    BOUNDARIES.verify_wasm_catalog(root, module(facts, plural=plural), sources)
             build.write_text("")
             with self.assertRaisesRegex(RuntimeError, "without it this check finds nothing"):
                 BOUNDARIES.verify_wasm_catalog(root, module(facts), sources)
