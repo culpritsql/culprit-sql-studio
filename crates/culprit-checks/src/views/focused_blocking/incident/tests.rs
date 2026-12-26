@@ -205,7 +205,8 @@ fn an_incident_behind_a_prepared_transaction_says_which_one_it_is_and_how_to_end
     };
     let rows = [waiting(running("7"), vec![prepared])];
     let source = activity_fixture::source(rows.len());
-    let frame = activity_fixture::frame(&source, &rows, true);
+    let receipts = receipts(&source, &rows);
+    let frame = recorded(&source, &rows, &receipts, true);
     let result = Look::default().read(&source, &rows);
     let graph = from_activity(frame.index(), frame.context(), &ENGINE).unwrap().map(Box::new);
     let maintenance = crate::views::maintenance::explain(&frame, &rows).unwrap();
