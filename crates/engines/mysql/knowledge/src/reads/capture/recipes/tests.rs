@@ -8,6 +8,7 @@ use crate::{
     read_request::BlockingRequest,
     reads::{
         capture::{
+            blocking::tests::{edge, waiter},
             events::tests::STATUS,
             paged::PagedRead,
             profile::{CaptureHost, CaptureProfile},
@@ -258,34 +259,9 @@ fn enabled(name: &str) -> Rec {
     named("name", name).with_fields(&[("enabled", "YES".into())])
 }
 
-fn waiter() -> Rec {
-    let sql = "SELECT id FROM shop.items WHERE id=42";
-    let blocked = [("state", "Waiting for table metadata lock".into()), ("seconds", 40u64.into())];
-    actor::row_with(1, "Query", true, &blocked).with_fields(&[
-        ("info", Value::Null),
-        ("sql_text", sql.into()),
-        ("sql_text_bytes", (sql.len() as u64).into()),
-    ])
-}
-
 fn sessions() -> [Rec; 3] {
     let silent = [("info", Value::Null), ("sql_text", Value::Null), ("sql_text_bytes", Value::Null)];
     [waiter(), actor::row(2, "Sleep", false).with_fields(&silent), actor::row(3, "Query", true).with_fields(&silent)]
-}
-
-fn edge() -> Rec {
-    Rec::from_values(vec![
-        ("session", 1u64.into()),
-        ("blocking", 2u64.into()),
-        ("mode", "EXCLUSIVE".into()),
-        ("resource", "METADATA".into()),
-        ("object", "shop.items".into()),
-        ("index_name", Value::Null),
-        ("native_lock_id", Value::Null),
-        ("native_engine", Value::Null),
-        ("requesting_native_thread", 101u64.into()),
-        ("blocking_native_thread", 102u64.into()),
-    ])
 }
 
 /// The request was seen while the server still had its instruments, whatever the read meets now.

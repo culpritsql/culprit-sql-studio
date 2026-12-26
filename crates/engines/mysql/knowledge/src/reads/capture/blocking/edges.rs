@@ -59,9 +59,6 @@ pub(super) async fn read<R: QueryRead>(
     }
     Ok(roster)
 }
-fn same_actor(first: &MysqlActivityPoint, last: &MysqlActivityPoint) -> bool {
-    first.key == last.key && first.statement_identity == last.statement_identity && first.idle == last.idle
-}
 pub(super) fn correlate(
     root: participants::Frame,
     mut first: participants::Frame,
@@ -123,7 +120,8 @@ pub(super) fn correlate(
         };
         if let (Some(row), Some(last)) = (first.rows.iter().find(matches), end.rows.iter().find(matches)) {
             let mut row = row.clone();
-            if !same_actor(&row, last) {
+            // What it ran at first is over. The key names the request, so nothing else can differ.
+            if row.key != last.key {
                 row.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
                 row.statement_maintenance = None;
             }

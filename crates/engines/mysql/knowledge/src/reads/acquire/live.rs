@@ -347,6 +347,28 @@ mod tests {
     }
 
     #[test]
+    fn a_session_waits_for_a_lock_if_innodb_says_so_or_if_its_blocker_is_known() {
+        let waits = |transaction: &str, blocker: Option<&str>| {
+            let row = vec![
+                ("id", "8".into()),
+                ("command", "Query".into()),
+                ("state", "updating".into()),
+                ("trx_state", transaction.into()),
+            ];
+            let live = LiveRows { rows: vec![Rec::from_values(row)], context: None, instrumented: false };
+            let blockers = blocker.map(|id| ("8".to_owned(), id.to_owned())).into_iter().collect();
+            let blocking = BlockingEvidence { blockers, locks: vec![], resources: HashMap::new(), notes: vec![] };
+            let grammar = culprit_mysql_portable::PROFILE.grammar();
+            let seen = live.project("2026-01-01T00:00:00Z".into(), blocking, HashMap::new(), grammar);
+            (seen.sessions[0].waiting_on_lock, seen.wait_counts)
+        };
+        let lock = || (Some(true), vec![("Lock".to_owned(), 1)]);
+        assert_eq!(waits("LOCK WAIT", None), lock(), "who blocks it couldn't be read");
+        assert_eq!(waits("RUNNING", Some("7")), lock());
+        assert_eq!(waits("RUNNING", None), (None, vec![("Running".to_owned(), 1)]));
+    }
+
+    #[test]
     fn native_progress_and_unresolved_metadata_are_rendered_in_english() {
         assert_eq!(progress_label("altering table".into(), None, None, None), "altering table");
         assert_eq!(progress_label("altering table".into(), Some(0.0), Some(1.0), Some(2.0)), "altering table");

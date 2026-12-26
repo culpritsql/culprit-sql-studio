@@ -60,6 +60,8 @@ use culprit_protocol::{CollectionStop, activity::BlockingClosureStatus, request_
 mod edges;
 mod metadata_context;
 mod participants;
+#[cfg(test)]
+pub(super) mod tests;
 
 struct Observation {
     frame: participants::Frame,
