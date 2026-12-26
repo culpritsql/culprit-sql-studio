@@ -1,16 +1,22 @@
 //! The failures of a statement are an incident of their own, and only they ask how its query was compiled.
-use super::{Captured, ORDERS, captured, heavy, query};
-use crate::telemetry::{
-    DiagnosticEpisode, DiagnosticReport, ExportedRecord, MssqlPrerequisite, SourceReadPrerequisite, SourceReadQuestion,
-    TelemetryRecord,
+use super::{super::rows_of_each, Captured, ORDERS, captured, heavy, query};
+use crate::{
+    ObservationBody,
+    telemetry::{
+        DiagnosticEpisode, DiagnosticOriginalRow, DiagnosticReport, ExportedRecord, MssqlPrerequisite,
+        SourceReadPrerequisite, SourceReadQuestion, TelemetryRecord,
+    },
+    test_support::captures,
 };
 use culprit_model::{
     Counter, NativeIdentity, NativePlanIdentity,
-    runtime_measurement::NativeDefinitionReference,
+    runtime_measurement::{
+        MeasurementValue, NativeDefinitionReference, RuntimeMetricKey, RuntimeMetricUnit, StatementCounter,
+    },
     workload::heavy::{HeavyMeasure, HeavyStatement},
 };
 use culprit_mssql_portable::capture::MssqlQuestion;
-use culprit_protocol::{DiagnosticEvidenceRef, query_definitions::NativeDefinitionIdentity};
+use culprit_protocol::{DiagnosticEvidenceRef, RecordedHour, query_definitions::NativeDefinitionIdentity};
 
 const COMPILATION: SourceReadQuestion = SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory);
 
@@ -63,6 +69,40 @@ fn the_query_that_failed_most_often_comes_first_and_its_other_runs_are_left_out(
         assert_eq!((observation, peers.as_slice()), (first, std::slice::from_ref(second)), "{failed:?}");
         assert_eq!(&incident.first, first);
     }
+}
+
+/// Such a server has one row for each entry of its list, with the failures among its other counters.
+#[test]
+fn the_failures_of_a_counted_statement_have_the_rows_of_its_entries() {
+    let hour = failing_hour([2, 5], vec![failures()]);
+    let counted = |id: &str, failed: u64| {
+        let (_, mut rows) = captures::statement_work();
+        let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!("counters") };
+        let ObservationBody::StatementCounters(sample) = &mut row.body else { panic!("one statement") };
+        sample.identity = query(id, ORDERS);
+        let (key, unit) = (RuntimeMetricKey::Errors, RuntimeMetricUnit::Count);
+        sample.totals = vec![StatementCounter { key, unit, total: MeasurementValue::count(failed) }];
+        let key = sample.key().unwrap();
+        row.key = key;
+        rows.remove(0)
+    };
+    // Since the server began to count, the first one failed most often and the last one never.
+    let records = [counted("3", 9), counted("4", 5), counted("5", 0)];
+    let rows = hour.rows.iter().zip(&records);
+    let rows: Vec<_> = rows.map(|((reference, _), record)| DiagnosticOriginalRow { reference, record }).collect();
+    let found = |queries: &[&str]| {
+        let mut heavy = failures();
+        heavy.queries = queries.iter().map(|id| query(id, ORDERS)).collect();
+        let recorded = RecordedHour { heavy: vec![heavy], ..hour.recorded.clone() };
+        rows_of_each(None, &rows, &recorded, Default::default()).unwrap().swap_remove(0).measured
+    };
+    assert_eq!(found(&["4"]), [hour.rows[1].0.clone()]);
+    assert_eq!(
+        found(&["4", "3"]),
+        [hour.rows[1].0.clone(), hour.rows[0].0.clone()],
+        "most failures in this hour first"
+    );
+    assert!(found(&["5"]).is_empty(), "no run of it failed");
 }
 
 #[test]

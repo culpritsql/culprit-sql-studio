@@ -28,10 +28,8 @@ pub const QUESTIONS: Questions = Questions {
         SharedTrigger::ClientWait => {
             Asks::Nothing { reason: "MySQL shows no memory or rows of a request that waits for its client." }
         }
-        SharedTrigger::Deadlock | SharedTrigger::HeavyStatement => Asks::OwnReport,
-        SharedTrigger::FailingStatement => {
-            Asks::Nothing { reason: "MySQL's failures are judged in the window that was read, and not by the hour." }
-        }
+        // The server counts the failed runs of a statement, and doesn't keep their errors with it.
+        SharedTrigger::Deadlock | SharedTrigger::HeavyStatement | SharedTrigger::FailingStatement => Asks::OwnReport,
     },
     own: &[MysqlDiagnosticIncident::ASKS],
     unasked: &[

@@ -331,8 +331,9 @@ fn rows_of_each<'a>(
             (record, None) => {
                 for sample in counted(record).iter().map(StatementPoint::sample) {
                     let query = &sample.identity;
-                    let (row, amount) = (row.reference, counted_time(sample));
-                    let measured = MeasuredRow { place: 0, amount, failed: None, row, counted: Some(query) };
+                    let (row, amount) = (row.reference, total(sample, &RuntimeMetricKey::Duration).unwrap_or(0.0));
+                    let failed = total(sample, &RuntimeMetricKey::Errors).filter(|runs| *runs > 0.0);
+                    let measured = MeasuredRow { place: 0, amount, failed, row, counted: Some(query) };
                     add(&query.query_id, &query.qualifiers, measured);
                 }
             }
@@ -400,10 +401,10 @@ fn time<Pages>(row: &RuntimeMeasurement<Pages>) -> f64 {
     average.unwrap_or(0.0) * row.executions.get() as f64
 }
 
-/// Since the server began to count. It only decides which entry of the same statement comes first.
-fn counted_time(sample: &StatementCounterSample) -> f64 {
-    let duration = sample.totals.iter().find(|counter| counter.key == RuntimeMetricKey::Duration);
-    duration.and_then(|duration| duration.total.exact_real()).unwrap_or(0.0)
+/// Since the server began to count. It only decides which entry of the same statement comes first, and whether any run of
+/// it failed.
+fn total(sample: &StatementCounterSample, key: &RuntimeMetricKey) -> Option<f64> {
+    sample.totals.iter().find(|counter| counter.key == *key)?.total.exact_real()
 }
 
 #[cfg(test)]
