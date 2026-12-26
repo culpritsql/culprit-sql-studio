@@ -69,7 +69,7 @@ test("a session without SQL still shows its client and what it waited for", () =
   waiter.statements = [];
   waiter.client = { application: "nightly-import", user: "orders_job", host: "worker-7" };
   waiter.sightings = [{ observed_at: "2026-11-22T10:00:00Z", waited: true, state: "waiting", native_state: null, command: null, database: "shop <script>", elapsed_ms: null, last_request_started_ms: null, last_request_ended_ms: null, logged_in_ms: null, reserved_memory_bytes: null,
-    wait: { wait_type: "PAGELATCH_EX", resources: [{ kind: "memory-page", native: { id: "2:1:128", qualifiers: {} } }], elapsed_ms: "4200" }, transaction: null, evidence: waiter.evidence[0]! }];
+    wait: { wait_type: "PAGELATCH_EX", resources: [{ kind: "memory-page", native: { id: "2:1:128", qualifiers: {} } }], elapsed_ms: "4200" }, waiters: null, transaction: null, evidence: waiter.evidence[0]! }];
   incident.case.participants = { ...incident.case.participants, entries: [waiter], edges: [] };
   const html = renderToStaticMarkup(<ArchiveIncident value={value} onArtifacts={() => {}} />);
   for (const shown of ["Session presentation-waiter", "nightly-import", "orders_job", "worker-7", "shop &lt;script&gt;", "PAGELATCH_EX", "2:1:128", "4.2"]) expect(html).toContain(shown);

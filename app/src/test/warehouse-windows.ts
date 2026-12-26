@@ -68,7 +68,7 @@ export function warehouseWindowCase(request: WarehouseWindowQuery, marker = "win
       limitations: ["Original schema context unavailable"], copies: [gold], native_clock: { kind: "unknown" }, native_window_qualified: false, conclusive_checks: ["presentation"],
       rules: { kind: "other-rules", expected: "current rules" }, read_complete: false,
       findings: [{ finding: { analysis_id: "d".repeat(64), database: request.resource.database,
-        display: { connection_alias: "window archive", environment: null, database_name: null }, finding,
+        display: { connection_alias: "window archive", environment: null, database_name: null }, identity: { subject: "a".repeat(64), id: "b".repeat(64) }, finding,
         inputs: [], case: foundByCheck(activity, { state: "available", text: "SELECT '<script>measured</script>'", sha256: "c".repeat(64), redaction_version: 1 }), guidance: "historical-requires-fresh-verification" }, placement }],
       changes: [{ change: { analysis_id: "d".repeat(64), database: request.resource.database,
         display: { connection_alias: "window archive", environment: null, database_name: null }, inputs: [],

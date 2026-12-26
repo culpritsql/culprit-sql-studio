@@ -56,7 +56,7 @@ test("a participant offers every row that it rests on: what saw it, who named it
   if (known.kind !== "suffered") throw new Error("Expected the statement that waited");
   const { statement } = known, at = "2026-11-22T10:00:00Z";
   const relations = [{ when: { kind: "look" as const, at }, request: null, transaction: null, held: null }];
-  participant.sightings = [{ observed_at: at, waited: null, state: null, native_state: null, command: null, database: null, elapsed_ms: null, last_request_started_ms: null, last_request_ended_ms: null, logged_in_ms: null, reserved_memory_bytes: null, wait: null, transaction: null, evidence: row(1) }];
+  participant.sightings = [{ observed_at: at, waited: null, state: null, native_state: null, command: null, database: null, elapsed_ms: null, last_request_started_ms: null, last_request_ended_ms: null, logged_in_ms: null, reserved_memory_bytes: null, wait: null, waiters: null, transaction: null, evidence: row(1) }];
   participant.evidence = [row(2)];
   participant.statements = [
     { kind: "supported", statement, support: [{ why: { kind: "own-transaction" }, relations }, { why: { kind: "seen-on-object", observed_at: at, evidence: [row(3)] }, relations }] },
