@@ -1,5 +1,6 @@
 //! Work and gaps of a bounded archive read, distinct from native source coverage.
 use crate::TelemetryStream;
+use culprit_model::{i18n::MessageValue, message};
 use serde::Serialize;
 use ts_rs::TS;
 
@@ -16,6 +17,8 @@ pub enum EvidenceGapReason {
     MissingRows,
     DetailInRecovery,
     NativeRepresentationRequired,
+    /// What the archive holds isn't what was published, so nothing of it is shown.
+    Damaged,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS, culprit_model::EngineOwners)]
@@ -47,6 +50,37 @@ pub struct CollectedEvidenceMetrics {
     pub proof_bytes: u64,
     pub recovery_objects: u32,
     pub recovery_bytes: u64,
+}
+
+/// Rows of the archive that aren't what was published. A list shows all others and says how many these are.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct DamagedRows {
+    pub rows: u32,
+    /// When the first and the last of them were recorded, as far as the archive still tells.
+    pub from: Option<String>,
+    pub until: Option<String>,
+}
+
+impl DamagedRows {
+    pub fn explanation(&self) -> String {
+        let when = match (&self.from, &self.until) {
+            (Some(from), Some(until)) if from != until => "between",
+            (Some(_), _) => "at",
+            (None, _) => "unknown",
+        };
+        let count = culprit_model::format::count(f64::from(self.rows));
+        let time = |at: &Option<String>| MessageValue::Timestamp(at.clone().unwrap_or_default());
+        message!(
+            "window.reader.damaged_rows",
+            n = self.rows,
+            count = count,
+            when = MessageValue::keyword(when),
+            from = time(&self.from),
+            until = time(&self.until)
+        )
+        .render()
+    }
 }
 
 /// Available native content, or a gap left by a bounded analytical projection.

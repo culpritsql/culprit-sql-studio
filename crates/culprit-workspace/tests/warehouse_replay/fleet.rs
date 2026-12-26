@@ -7,8 +7,8 @@ use culprit_evidence::analytical::evidence::EvidenceReader;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
 use culprit_model::{Roster, error::ErrorDetail, error_detail::DeliveryProblem, identity::DatabaseIdentity};
 use culprit_protocol::{
-    CollectionTarget, TelemetryStream, WarehouseFleetFilter, WarehouseFleetFreshness, WarehouseFleetRequest,
-    WarehouseFleetRowFacts,
+    CollectionTarget, DamagedRows, TelemetryStream, WarehouseFleetFilter, WarehouseFleetFreshness, WarehouseFleetGap,
+    WarehouseFleetRequest, WarehouseFleetRowFacts,
 };
 use std::sync::Arc;
 
@@ -23,7 +23,7 @@ fn service(fixture: &ReadOnlyFixture, roster: Roster) -> EvidenceService {
 }
 
 #[tokio::test]
-async fn damaged_later_derived_receipt_precedes_admission_of_an_earlier_raw_resource() {
+async fn a_damaged_analysis_is_named_and_the_other_database_is_still_listed_and_admitted() {
     let (source, records) = derived_diagnosis_evidence_cases().remove(0);
     let later_id = source.target.telemetry_id().unwrap();
     let mut earlier = waits("boundary:warehouse", &"a".repeat(64), 880_011, true, true).manifest.source;
@@ -69,13 +69,19 @@ async fn damaged_later_derived_receipt_precedes_admission_of_an_earlier_raw_reso
         let (_, proof) = blobs.iter_mut().find(|(path, _)| path.starts_with(&proof_path)).unwrap();
         proof[0] ^= 1;
     }
-    let full = service(&both, culprit_portable_roster::builtin_roster())
-        .fleet(&request, budget, &cancellation)
-        .await
-        .unwrap_err();
+    let full =
+        service(&both, culprit_portable_roster::builtin_roster()).fleet(&request, budget, &cancellation).await.unwrap();
+    assert_eq!(full.rows.len(), 1);
+    assert!(!full.discovery_complete);
+    let damaged = full.gaps.iter().filter_map(|gap| match gap {
+        WarehouseFleetGap::DamagedRows { damaged } => Some(damaged),
+        _ => None,
+    });
+    let until = both.manifest.collected_until.clone();
+    let expected = DamagedRows { rows: 1, from: Some(until.clone()), until: Some(until) };
+    assert_eq!(damaged.collect::<Vec<_>>(), [&expected]);
     let narrow = service(&both, narrow).fleet(&request, budget, &cancellation).await.unwrap_err();
-    assert_eq!(full.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
-    assert_eq!(serde_json::to_vec(&narrow).unwrap(), serde_json::to_vec(&full).unwrap());
+    assert_eq!(serde_json::to_vec(&narrow).unwrap(), owner_error);
 }
 
 #[tokio::test]

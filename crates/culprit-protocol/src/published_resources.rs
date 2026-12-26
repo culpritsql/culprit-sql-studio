@@ -1,5 +1,5 @@
 //! Published archive metadata with a typed collection discriminator.
-use crate::{CollectedEvidenceMetrics, IncidentDatabaseSelector};
+use crate::{CollectedEvidenceMetrics, DamagedRows, IncidentDatabaseSelector};
 use culprit_model::{
     EngineId, Error, Result, SourceContinuity, StateSourceCoverage, error::ErrorDetail, error_detail::DeliveryProblem,
     message, valid_digest,
@@ -172,6 +172,10 @@ pub enum PublishedResourceGap {
     NotPublished,
     AcquisitionClockBoundary,
     MoreCandidates,
+    /// The answer leaves out so many damaged rows of the archive.
+    DamagedRows {
+        damaged: DamagedRows,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]

@@ -55,7 +55,8 @@ async fn read_parts<D: ArchiveDomain>(
     page: &mut ReadPage<D>,
     gaps: &mut Vec<WarehouseWindowGap>,
 ) -> Result<()> {
-    let parts = assembly.session.window_parts(request, catalogs_as_of).await?;
+    let mut parts = assembly.session.window_parts(request, catalogs_as_of).await?;
+    assembly.damaged.append(&mut parts.damaged);
     for range in &parts.range_ids {
         if assembly.session.is_nearly_spent() || assembly.captures.len() >= assembly.capture_limit {
             page.is_cut = true;
@@ -66,6 +67,7 @@ async fn read_parts<D: ArchiveDomain>(
         match assembly.named(range, request, choose).await? {
             Named::NotWanted => {}
             Named::NotCommitted => page.note_missing(gaps),
+            Named::Damaged => assembly.damaged.insert_capture(range, None),
             Named::NoRoom => {
                 page.is_cut = true;
                 return Ok(());

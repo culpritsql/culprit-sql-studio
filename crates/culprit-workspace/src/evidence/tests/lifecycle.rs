@@ -238,11 +238,13 @@ async fn missing_remote_history_is_never_initialized_by_investigation() {
 }
 
 #[tokio::test]
-async fn unproven_native_rows_and_changed_recovery_manifests_fail_integrity() {
+async fn an_unproven_native_row_is_a_gap_and_a_changed_recovery_manifest_fails_integrity() {
     let fixture = Fixture::new().await;
+    let whole = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap();
     fixture.store.corrupt_row();
-    let error = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap_err();
-    assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    let capture = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap();
+    assert_eq!(capture.records().len(), whole.records().len() - 1);
+    assert_eq!(capture.gaps().iter().map(|gap| gap.reason).collect::<Vec<_>>(), [EvidenceGapReason::Damaged]);
     fixture.objects.corrupt_manifest();
     fixture.store.requests.store(0, Ordering::SeqCst);
     let error = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap_err();

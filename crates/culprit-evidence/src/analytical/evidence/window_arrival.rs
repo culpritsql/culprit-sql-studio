@@ -1,7 +1,7 @@
 //! How much of a window has arrived in the warehouse. A publication follows its data by some minutes, so whoever asks in
 //! the middle of an incident can be earlier than the answer. The read then says until when there is data and when to look
 //! again. What the warehouse says here isn't proven, so it only ever makes an answer less complete.
-use super::CountedWindow;
+use super::{CountedWindow, DamagedRowSet};
 use chrono::{DateTime, DurationRound, TimeDelta, Utc};
 use culprit_model::{Result, UtcInstant, error_detail::DeliveryProblem, locate_error};
 use culprit_protocol::{WarehouseWindowGap, WarehouseWindowQuery};
@@ -26,6 +26,8 @@ pub struct WindowArrival {
     pub collected_until: Option<UtcInstant>,
     /// The newest intervals of query history that were over when they were read, the newest first.
     pub history: Vec<ArrivedInterval>,
+    /// The ones among them whose times can't be read. The others still say what is usual.
+    pub damaged: DamagedRowSet,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,17 +109,21 @@ pub(super) fn decode(row: &[Value]) -> Result<WindowArrival> {
     let instant = |text: &str| UtcInstant::parse(text).map_err(|_| invalid());
     let newest = newest.as_str().ok_or_else(invalid)?;
     let held: Vec<String> = history.as_str().and_then(|text| serde_json::from_str(text).ok()).ok_or_else(invalid)?;
-    let mut history = held
-        .iter()
-        .map(|interval| {
-            let [from, until, arrived]: [String; 3] = serde_json::from_str(interval).map_err(|_| invalid())?;
-            let interval =
-                ArrivedInterval { from: instant(&from)?, until: instant(&until)?, arrived: instant(&arrived)? };
-            if interval.from < interval.until { Ok(interval) } else { Err(invalid()) }
-        })
-        .collect::<Result<Vec<_>>>()?;
-    if history.len() > RECENT_INTERVALS {
+    if held.len() > RECENT_INTERVALS {
         return Err(invalid());
+    }
+    let (mut history, mut damaged) = (Vec::with_capacity(held.len()), DamagedRowSet::default());
+    for text in &held {
+        // A row without one of its times has nothing in its place.
+        let times: [Option<String>; 3] = serde_json::from_str(text).unwrap_or_default();
+        let [from, until, arrived] = &times;
+        let read = |time: &Option<String>| instant(time.as_deref()?).ok();
+        match (read(from), read(until), read(arrived)) {
+            (Some(from), Some(until), Some(arrived)) if from < until => {
+                history.push(ArrivedInterval { from, until, arrived });
+            }
+            _ => damaged.insert_lost(text, arrived.as_deref()),
+        }
     }
     history.sort_by_key(|interval| std::cmp::Reverse((interval.until.clone(), interval.from.clone())));
     Ok(WindowArrival {
@@ -125,6 +131,7 @@ pub(super) fn decode(row: &[Value]) -> Result<WindowArrival> {
         captures: number(captures)?,
         collected_until: (!newest.is_empty()).then(|| instant(newest)).transpose()?,
         history,
+        damaged,
     })
 }
 

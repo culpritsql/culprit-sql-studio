@@ -9,7 +9,7 @@ use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::FleetResourceQuery;
 use culprit_evidence::analytical::evidence::PublishedResourceHint;
-use culprit_evidence::analytical::evidence::resource_namespace_id;
+use culprit_evidence::analytical::evidence::{intact, resource_namespace_id};
 use culprit_evidence::analytical::publication::PublishedSource;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_evidence::delivery::recovery::reopen;
@@ -159,10 +159,16 @@ async fn evaluate_fleet<D: ArchiveDomain>(
     let mut originals = Vec::new();
     let mut gaps = Vec::new();
 
+    let mut damaged = page.damaged;
+
     for hint in &page.candidates {
         fence.check()?;
-        let range = match reopen(&recovery, &hint.position.range_id).await {
-            Ok(range) => range,
+        let range = match intact(reopen(&recovery, &hint.position.range_id).await) {
+            Ok(Some(range)) => range,
+            Ok(None) => {
+                damaged.insert_capture(&hint.position.range_id, Some(&hint.collected_until));
+                continue;
+            }
             Err(error) if error.detail == Some(ErrorDetail::Delivery(DeliveryProblem::NotReady)) => {
                 gaps.push(WarehouseFleetGap::OriginalUnavailable);
                 continue;
@@ -170,7 +176,8 @@ async fn evaluate_fleet<D: ArchiveDomain>(
             Err(error) => return Err(error.into()),
         };
         if !culprit_evidence::analytical::evidence::matches_resource_hint(hint, &range)? {
-            return Err(DeliveryProblem::Integrity.error().into());
+            damaged.insert_capture(&hint.position.range_id, Some(&hint.collected_until));
+            continue;
         }
         if !selection.accepts_acquisition(&range.manifest().collected_from, &range.manifest().collected_until) {
             gaps.push(WarehouseFleetGap::AcquisitionClockBoundary);
@@ -187,6 +194,7 @@ async fn evaluate_fleet<D: ArchiveDomain>(
                 gaps.push(WarehouseFleetGap::NotPublished);
                 continue;
             }
+            damaged.insert_gaps(capture.range_id(), capture.collected_until(), capture.gaps());
             if !capture.is_read_complete() {
                 gaps.push(WarehouseFleetGap::IncompleteDerivedAnalysis);
             }
@@ -197,10 +205,11 @@ async fn evaluate_fleet<D: ArchiveDomain>(
         } else {
             let metadata = service.reader.read_metadata(&range, step_budget).await?;
             usage.record(metadata.metrics())?;
-            if !metadata.is_read_complete() {
+            if !metadata.is_published() {
                 gaps.push(WarehouseFleetGap::NotPublished);
                 continue;
             }
+            damaged.insert_gaps(metadata.range_id(), metadata.collected_until(), metadata.gaps());
             FleetOriginal::Raw(metadata)
         };
         let source = original.source();
@@ -218,6 +227,7 @@ async fn evaluate_fleet<D: ArchiveDomain>(
     if page.next.is_some() {
         gaps.push(WarehouseFleetGap::MoreCandidates);
     }
+    let damaged = damaged.told();
     usage.include_metadata(accounting.work()?.bytes)?;
 
     let mut owners = OriginalOwners::default();
@@ -244,6 +254,7 @@ async fn evaluate_fleet<D: ArchiveDomain>(
     if !gaps.is_empty() {
         qualifications.push(t!("fleet.reader.partial"));
     }
+    gaps.extend(damaged.map(|damaged| WarehouseFleetGap::DamagedRows { damaged }));
     let report = WarehouseFleetReport {
         request: selection.clone(),
         summary,

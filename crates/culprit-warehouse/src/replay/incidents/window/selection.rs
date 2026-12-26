@@ -1,16 +1,18 @@
 //! Candidate times only bound discovery. Exact immutable native clocks select the query history of a window.
 use super::{
-    ArchiveDomain, Assembly, DeliveryProblem, EvidenceCapture, EvidenceCaptureMetadata,
+    ArchiveDomain, Assembly, Captured, DeliveryProblem, EvidenceCapture, EvidenceCaptureMetadata,
     MAX_PUBLISHED_RESOURCE_PAGE_ROWS, PublishedResourceClock, PublishedResourceCursor, PublishedResourceRequest,
     Result, SelectedPublications, WarehouseWindowGap, WarehouseWindowQuery, WindowOriginal, capacity, families,
-    invalid, metadata_reference,
+    invalid, metadata_reference, whole_capture,
 };
 use crate::replay::resources::selection_of;
 use culprit_evidence::analytical::evidence::{CountedWindow, PublishedResourceContent};
 use culprit_evidence::analytical::publication::PublishedSource;
 use culprit_evidence::analytical::ranked_answers::CountedCase;
 use culprit_evidence::reader_contract::archive::ArchiveSource;
-use culprit_protocol::{DiagnosticCaptureRef, EvidenceGap, PublishedResourceGap, PublishedResourcePosition};
+use culprit_protocol::{
+    DiagnosticCaptureRef, EvidenceGap, EvidenceGapReason, PublishedResourceGap, PublishedResourcePosition,
+};
 
 /// One page of analyses in the order in which they are read, and what the warehouse says about the whole window.
 pub(super) struct Listing {
@@ -45,7 +47,8 @@ pub(super) async fn answers<D: ArchiveDomain>(
     request: &WarehouseWindowQuery,
     gaps: &mut Vec<WarehouseWindowGap>,
 ) -> Result<Listing> {
-    let (page, selection_key) = assembly.session.window_analyses(request).await?;
+    let (mut page, selection_key) = assembly.session.window_analyses(request).await?;
+    assembly.damaged.append(&mut page.damaged);
     let is_first = request.after.is_none();
     let counted = (is_first || !page.listed.is_empty()).then_some(page.counted);
     if is_first {
@@ -72,7 +75,7 @@ pub(super) async fn warnings<D: ArchiveDomain>(
     request: &WarehouseWindowQuery,
     gaps: &mut Vec<WarehouseWindowGap>,
 ) -> Result<Listing> {
-    let SelectedPublications { selection_key, report, metadata } = assembly
+    let SelectedPublications { selection_key, report, metadata, mut damaged } = assembly
         .session
         .selected_resources(
             &selection_of(request),
@@ -81,6 +84,7 @@ pub(super) async fn warnings<D: ArchiveDomain>(
             PublishedResourceContent::EarlyWarnings,
         )
         .await?;
+    assembly.damaged.append(&mut damaged);
     let complete = note_unavailable(&report.gaps, gaps);
     let analyses = report.resources.iter().map(|resource| Listed {
         range_id: resource.position.range_id.clone(),
@@ -108,14 +112,20 @@ pub(super) async fn note_arrival<D: ArchiveDomain>(
     counted: Option<CountedWindow>,
     gaps: &mut Vec<WarehouseWindowGap>,
 ) -> Result<()> {
-    gaps.extend(assembly.session.window_arrival(request).await?.gaps(request, counted)?);
+    let mut arrival = assembly.session.window_arrival(request).await?;
+    gaps.extend(arrival.gaps(request, counted)?);
+    // The other views read the query history itself, and that list has already named the damaged ones among its rows.
+    if request.view.is_paged() {
+        assembly.damaged.append(&mut arrival.damaged);
+    }
     Ok(())
 }
 
-/// False if a publication that the warehouse named isn't there.
+/// False if a publication that the warehouse named isn't there. The window tells of all its damaged rows at once.
 fn note_unavailable(found: &[PublishedResourceGap], gaps: &mut Vec<WarehouseWindowGap>) -> bool {
-    let unavailable: Vec<_> =
-        found.iter().filter(|gap| **gap != PublishedResourceGap::MoreCandidates).cloned().collect();
+    use PublishedResourceGap::{DamagedRows, MoreCandidates};
+    let is_told_elsewhere = |gap: &PublishedResourceGap| matches!(gap, MoreCandidates | DamagedRows { .. });
+    let unavailable: Vec<_> = found.iter().filter(|gap| !is_told_elsewhere(gap)).cloned().collect();
     let complete = unavailable.is_empty();
     if !complete {
         gaps.push(WarehouseWindowGap::PublicationDiscovery { gaps: unavailable });
@@ -177,7 +187,7 @@ async fn discover_histories<D: ArchiveDomain>(
         PublishedResourceRequest { page_rows: MAX_PUBLISHED_RESOURCE_PAGE_ROWS, ..selection_of(request) };
     let mut complete = true;
     loop {
-        let SelectedPublications { report, metadata, .. } = assembly
+        let SelectedPublications { report, metadata, mut damaged, .. } = assembly
             .session
             .selected_resources(
                 &selection,
@@ -186,6 +196,7 @@ async fn discover_histories<D: ArchiveDomain>(
                 PublishedResourceContent::QueryHistory,
             )
             .await?;
+        assembly.damaged.append(&mut damaged);
         complete &= note_unavailable(&report.gaps, gaps);
         for metadata in metadata {
             // Publication timestamps may be rounded. Only the authenticated
@@ -247,9 +258,20 @@ async fn read_originals<D: ArchiveDomain>(
             gaps.push(WarehouseWindowGap::UnsupportedOriginal { original: original_reference });
             continue;
         }
-        let Some(capture) = assembly.capture(&range, &families).await? else {
-            gaps.push(WarehouseWindowGap::OriginalLimit);
-            break;
+        let capture = match assembly.capture(&range, &families).await? {
+            Captured::Read(capture) => capture,
+            Captured::NoRoom => {
+                gaps.push(WarehouseWindowGap::OriginalLimit);
+                break;
+            }
+            Captured::Unavailable(reason) => {
+                if reason == EvidenceGapReason::Damaged {
+                    assembly.damaged.insert_capture(&range, None);
+                }
+                let missing = vec![whole_capture(reason)];
+                gaps.push(WarehouseWindowGap::OriginalUnavailable { original: original_reference, gaps: missing });
+                continue;
+            }
         };
         originals.push(original(&capture, original_reference, request, gaps)?);
     }

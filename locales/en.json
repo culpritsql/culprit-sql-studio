@@ -15797,6 +15797,7 @@
   "window.comparison.unobserved_query": "A query was not observed in both periods; missing work is not counted as zero.",
   "window.reader.boundary": "A requested edge falls inside a native interval; the whole original interval is retained without prorating.",
   "window.reader.coverage": "A native section does not cover the entire requested UTC window.",
+  "window.reader.damaged_rows": "{n, plural, one {{count} row of the archive is damaged and isn't shown here.} other {{count} rows of the archive are damaged and aren't shown here.}}{when, select, between { They were recorded between {from} and {until}.} at { Recorded at {from}.} other {}}",
   "window.reader.data_ends_earlier": "The newest data of this database in the warehouse was collected at {until}, so nothing is known about this window yet. Look again in a few minutes. If that time hasn't moved then, check the collector.",
   "window.reader.data_without_analysis": "Data about this window has arrived, but no diagnosis of it. A diagnosis usually arrives together with its data, so look again in a few minutes. If there's still none then, check the collector.",
   "window.reader.definition": "Conflicting original query or plan definitions cannot be combined.",

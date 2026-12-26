@@ -1,13 +1,14 @@
 //! Database/time is candidate discovery only. Every relationship comes from an authenticated immutable receipt.
-use super::{ArchiveDomain, EvidenceService, EvidenceSession, capacity, integrity as invalid};
+use super::{ArchiveDomain, EvidenceService, EvidenceSession, capacity, integrity as invalid, session::NamedCapture};
 use culprit_evidence::analytical::publication::PublishedSource;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::evidence::range_id_for;
 use culprit_evidence::{
     analytical::evidence::{
-        EvidenceCapture, EvidenceCaptureMetadata, EvidenceFamily, EvidenceReadBudget, IncidentCandidateCursor,
-        IncidentCandidateHint, IncidentCandidateSelection, IncidentDiscoveryPage, IncidentDiscoveryRequest,
-        MAX_INCIDENT_CANDIDATE_PAGE_ROWS, RecoveryPayloadBudget, SelectedEvidenceRecords, VerifiedEvidenceRecord,
+        DamagedRowSet, EvidenceCapture, EvidenceCaptureMetadata, EvidenceFamily, EvidenceReadBudget,
+        IncidentCandidateCursor, IncidentCandidateHint, IncidentCandidateSelection, IncidentDiscoveryPage,
+        IncidentDiscoveryRequest, MAX_INCIDENT_CANDIDATE_PAGE_ROWS, RecoveryPayloadBudget, SelectedEvidenceRecords,
+        VerifiedEvidenceRecord, intact,
     },
     original_projection::references,
     reader_contract::{
@@ -20,7 +21,7 @@ use culprit_model::{
     DatabaseIdentity, Error, ErrorDetail, Result, derived_diagnosis::DerivedInputRole, error_detail::DeliveryProblem, t,
 };
 use culprit_protocol::{
-    DiagnosticAncestryReference, DiagnosticAncestryRole, DiagnosticAncestryTarget, DiagnosticCaptureRef,
+    DamagedRows, DiagnosticAncestryReference, DiagnosticAncestryRole, DiagnosticAncestryTarget, DiagnosticCaptureRef,
     DiagnosticEvidenceRef, EvidenceGap, EvidenceGapReason, IncidentDatabaseSelector, IncidentEvidenceAvailability,
     IncidentReadGap, MAX_COLLECTED_WINDOW_INPUTS, MAX_DERIVED_OUTPUT_BYTES, MAX_DIAGNOSTIC_ANCESTRY_LINKS,
     MAX_PUBLISHED_RESOURCE_PAGE_ROWS, PublishedResourceCursor, PublishedResourceRequest, PublishedResourceSelector,
@@ -153,6 +154,10 @@ struct Assembly<'a, D: ArchiveDomain> {
     captures: BTreeMap<String, Arc<EvidenceCapture<D>>>,
     metadata: BTreeMap<String, EvidenceCaptureMetadata<D>>,
     missing_originals: BTreeSet<String>,
+    /// The ranges that the archive named and the recovery store can't show, and why.
+    unreadable: BTreeMap<String, EvidenceGapReason>,
+    /// The damaged rows that no capture above has among its gaps.
+    damaged: DamagedRowSet,
     selected_records: records::RecordSelections<D>,
     revisions: BTreeMap<(u32, String, culprit_protocol::EpisodeRevision), SelectedRevision<D::Revision>>,
     incidents: BTreeMap<(String, String), D::Incident>,
@@ -165,6 +170,11 @@ struct Assembly<'a, D: ArchiveDomain> {
     /// Something had no room any more. What was read before stays, and whoever asked is told that it isn't everything.
     is_limited: bool,
 }
+enum Captured<D: ArchiveDomain> {
+    Read(Arc<EvidenceCapture<D>>),
+    NoRoom,
+    Unavailable(EvidenceGapReason),
+}
 impl<'a, D: ArchiveDomain> Assembly<'a, D> {
     fn new(session: EvidenceSession<'a, D>, contract: &'a Contract) -> Self {
         Self {
@@ -173,6 +183,8 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
             captures: BTreeMap::new(),
             metadata: BTreeMap::new(),
             missing_originals: BTreeSet::new(),
+            unreadable: BTreeMap::new(),
+            damaged: DamagedRowSet::default(),
             selected_records: records::RecordSelections::new(),
             revisions: BTreeMap::new(),
             incidents: BTreeMap::new(),
@@ -325,6 +337,9 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
         request: &IncidentRequest,
         relationships: Vec<EvidenceRelationship>,
     ) -> Result<IncidentReport<D>> {
+        if let Some(damaged) = self.damaged_rows() {
+            self.gaps.push(IncidentReadGap::DamagedRows { damaged });
+        }
         let revisions = self.revisions.values().map(|row| (&row.row, &row.reference));
         let history = D::history(revisions, self.gaps.is_empty())?;
         Ok(culprit_protocol::IncidentReadReport {
@@ -344,35 +359,61 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
         })
     }
     async fn discover(&mut self, request: IncidentDiscoveryRequest) -> Result<IncidentDiscoveryPage> {
-        let page = self.session.incident_candidates(&request).await?;
+        let mut page = self.session.incident_candidates(&request).await?;
+        self.damaged.append(&mut page.damaged);
         self.candidate_rows = self.candidate_rows.checked_add(page.charged_candidate_rows).ok_or_else(capacity)?;
         if self.candidate_rows as usize > MAX_INCIDENT_CANDIDATES {
             return Err(capacity());
         }
         Ok(page)
     }
-    async fn capture(&mut self, range: &str, families: &[EvidenceFamily]) -> Result<Option<Arc<EvidenceCapture<D>>>> {
+    /// Every damaged row that this answer met and couldn't replace by its original.
+    fn damaged_rows(&self) -> Option<DamagedRows> {
+        let mut damaged = self.damaged.clone();
+        for capture in self.captures.values() {
+            damaged.insert_gaps(capture.range_id(), capture.collected_until(), capture.gaps());
+        }
+        for metadata in self.metadata.values() {
+            damaged.insert_gaps(metadata.range_id(), metadata.collected_until(), metadata.gaps());
+        }
+        for selected in self.selected_records.all() {
+            let metadata = selected.metadata();
+            damaged.insert_gaps(metadata.range_id(), metadata.collected_until(), selected.gaps());
+        }
+        damaged.told()
+    }
+    fn has_room(&self) -> bool {
+        let known = [self.captures.len(), self.metadata.len(), self.missing_originals.len(), self.unreadable.len()];
+        known.iter().sum::<usize>() < self.capture_limit
+    }
+    async fn capture(&mut self, range: &str, families: &[EvidenceFamily]) -> Result<Captured<D>> {
+        if let Some(reason) = self.unreadable.get(range) {
+            return Ok(Captured::Unavailable(*reason));
+        }
         let mut families = families.to_vec();
         if let Some(cached) = self.captures.get(range) {
             if families.iter().all(|family| cached.families().contains(family)) {
-                return Ok(Some(cached.clone()));
+                return Ok(Captured::Read(cached.clone()));
             }
             for family in cached.families() {
                 if !families.contains(family) {
                     families.push(*family);
                 }
             }
-        } else if !self.metadata.contains_key(range)
-            && self.captures.len() + self.metadata.len() + self.missing_originals.len() >= self.capture_limit
-        {
+        } else if !self.metadata.contains_key(range) && !self.has_room() {
             self.note_capture_limit();
-            return Ok(None);
+            return Ok(Captured::NoRoom);
         }
-        let capture = match self.session.read(range, &families).await {
-            Ok(capture) => capture,
+        let capture = match self.session.read_named(range, |_| Ok(families)).await {
+            Ok(NamedCapture::Read(capture)) => *capture,
+            Ok(NamedCapture::Missing(reason)) => {
+                self.unreadable.insert(range.into(), reason);
+                return Ok(Captured::Unavailable(reason));
+            }
+            Ok(NamedCapture::NotWanted) => return Err(invalid()),
             Err(error) if self.stops_at(&error) => {
                 self.note_capture_limit();
-                return Ok(None);
+                return Ok(Captured::NoRoom);
             }
             Err(error) => return Err(error),
         };
@@ -394,49 +435,62 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
         }
         let capture = Arc::new(capture);
         self.captures.insert(range.into(), capture.clone());
-        Ok(Some(capture))
+        Ok(Captured::Read(capture))
     }
+    /// The archive only points to a row. What the row says comes from its proven copy.
     async fn candidate(
         &mut self,
         hint: &IncidentCandidateHint,
         selection: &IncidentDiscoveryRequest,
     ) -> Result<Option<D::Incident>> {
-        let Some(capture) = self.capture(&hint.position.range_id, &[EvidenceFamily::DerivedIncidents]).await? else {
-            return Ok(None);
+        let unavailable = |gaps| IncidentReadGap::CandidateUnavailable {
+            range_id: hint.position.range_id.clone(),
+            batch_id: hint.position.batch_id.clone(),
+            row_ordinal: hint.position.row_ordinal,
+            gaps,
+        };
+        let capture = match self.capture(&hint.position.range_id, &[EvidenceFamily::DerivedIncidents]).await? {
+            Captured::Read(capture) => capture,
+            Captured::NoRoom => return Ok(None),
+            Captured::Unavailable(reason) => {
+                if reason == EvidenceGapReason::Damaged {
+                    self.leave_out(hint);
+                }
+                self.gaps.push(unavailable(vec![ancestry::whole_capture(reason)]));
+                return Ok(None);
+            }
         };
         if capture
             .captured_rows(TelemetryStream::DerivedIncidents)
             .is_none_or(|count| hint.position.row_ordinal > count)
             || hint.position.batch_id != batch_id(&capture.capture().observation_id, TelemetryStream::DerivedIncidents)?
         {
-            return Err(invalid());
+            self.leave_out(hint);
+            return Ok(None);
         }
         let Some(record) = capture
             .records()
             .iter()
             .find(|row| row.batch_id() == hint.position.batch_id && row.row_ordinal() == hint.position.row_ordinal)
         else {
-            self.gaps.push(IncidentReadGap::CandidateUnavailable {
-                range_id: hint.position.range_id.clone(),
-                batch_id: hint.position.batch_id.clone(),
-                row_ordinal: hint.position.row_ordinal,
-                gaps: capture.gaps().to_vec(),
-            });
+            self.gaps.push(unavailable(capture.gaps().to_vec()));
             return Ok(None);
         };
         let Some(ArchivedRow::Incident(incident)) = D::published(&record.row().record) else {
             return Err(invalid());
         };
         let description = capture.source().observation_envelope().diagnosis().ok_or_else(invalid)?;
-        if incident.database() != Some(&hint.database)
-            || incident.revision_reference() != &hint.original
-            || incident.entry().revision_id != hint.revision_id
-            || incident.entry().episode_id != hint.position.episode_id
-            || incident.entry().controller_version != hint.position.controller_version
-            || incident.entry().revision != hint.position.revision
-            || !description.contains_capture_for(incident.revision_reference())
-        {
-            return Err(invalid());
+        let entry = incident.entry();
+        let is_asked_for = incident.database() == Some(selection.selection.database())
+            && match &selection.selection {
+                IncidentCandidateSelection::Around { .. } => true,
+                IncidentCandidateSelection::Episode { episode_id, controller_version, .. } => {
+                    entry.episode_id == *episode_id && entry.controller_version == *controller_version
+                }
+            };
+        if !is_asked_for || !description.contains_capture_for(incident.revision_reference()) {
+            self.leave_out(hint);
+            return Ok(None);
         }
         if !selection.accepts_original_clocks(
             incident.entry().first_seen_at.as_str(),
@@ -453,9 +507,32 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
         }
         self.observe_incident(incident, description, &capture).await
     }
+    fn leave_out(&mut self, hint: &IncidentCandidateHint) {
+        let position = &hint.position;
+        self.damaged.insert_row(&position.range_id, &position.batch_id, position.row_ordinal, Some(&hint.recorded_at));
+    }
+    /// An incident whose saved rows contradict each other costs only itself.
+    async fn observe_incident(
+        &mut self,
+        incident: &D::Incident,
+        description: &DerivedDiagnosisDescription,
+        analysis: &EvidenceCapture<D>,
+    ) -> Result<Option<D::Incident>> {
+        match intact(self.prove_incident(incident, description, analysis).await)? {
+            Some(proven) => Ok(proven),
+            None if !self.session.can_go_on() => Err(invalid()),
+            None => {
+                let original = incident.revision_reference();
+                let range = range_id_for(self.contract, &original.capture)?;
+                let ordinal = original.row_ordinal.saturating_add(1);
+                self.damaged.insert_row(&range, &original.batch_id, ordinal, Some(&description.recorded_at));
+                Ok(None)
+            }
+        }
+    }
     /// Both row discovery and whole-window publication reads arrive here after the same canonical decoder/proof.
     /// The original revision and all its ancestry are still independently reopened through this one session.
-    async fn observe_incident(
+    async fn prove_incident(
         &mut self,
         incident: &D::Incident,
         description: &DerivedDiagnosisDescription,

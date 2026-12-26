@@ -1,4 +1,4 @@
-//! Recover only rows whose warehouse projection was authenticated but cannot carry the full native representation.
+//! Rows that the archive can't show in full, or that are damaged there, come from their original in the recovery store.
 use super::*;
 use crate::delivery::{
     evidence::BatchManifest,
@@ -27,17 +27,26 @@ pub async fn restore<D: EvidenceDomain>(
     if recovery.id() != range.store_id() {
         return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
     }
-    let selected = selected_batches(range, gaps)?;
-    preflight(&selected, budget)?;
+    let mut selected = selected_batches(range, gaps, is_in_original)?;
+    if preflight(&selected, budget).is_err() {
+        // A damaged row costs only itself. Without room for its original, it stays a gap.
+        selected =
+            selected_batches(range, gaps, |gap| is_in_original(gap) && gap.reason != EvidenceGapReason::Damaged)?;
+        preflight(&selected, budget)?;
+    }
     let mut recovered = Vec::new();
     let mut repaired = BTreeSet::new();
+    let mut damaged = BTreeSet::new();
     for selected in selected {
         metrics.recovery_objects = metrics.recovery_objects.checked_add(1).ok_or_else(|| locate_error!(capacity()))?;
-        let rows = read_batch(range, recovery, &selected).await?;
-        // Only a verified EOF permits any row from this object to leave read_batch. Keep all objects staged until
-        // the complete request succeeds, so a corrupt later object cannot install a partial repair either.
+        // Only a verified EOF permits any row from this object to leave read_batch.
+        let rows = intact(read_batch(range, recovery, &selected).await)?;
         metrics.recovery_bytes =
             metrics.recovery_bytes.checked_add(selected.batch.bytes).ok_or_else(|| locate_error!(capacity()))?;
+        let Some(rows) = rows else {
+            damaged.insert(selected.batch.batch_id.as_str());
+            continue;
+        };
         for row in rows {
             repaired.insert((row.batch_id.clone(), row.row_ordinal));
             recovered.push(row);
@@ -48,8 +57,13 @@ pub async fn restore<D: EvidenceDomain>(
     }
     tokio::task::yield_now().await;
     records.extend(recovered);
+    for gap in gaps.iter_mut().filter(|gap| is_in_original(gap)) {
+        if gap.batch_id.as_deref().is_some_and(|batch| damaged.contains(batch)) {
+            gap.reason = EvidenceGapReason::Damaged;
+        }
+    }
     gaps.retain(|gap| {
-        !eligible(gap.reason)
+        !is_in_original(gap)
             || !gap
                 .batch_id
                 .as_ref()
@@ -62,9 +76,10 @@ pub async fn restore<D: EvidenceDomain>(
 fn selected_batches<'a, D: EvidenceDomain>(
     range: &'a CommittedRange<D>,
     gaps: &[EvidenceGap],
+    is_wanted: impl Fn(&EvidenceGap) -> bool,
 ) -> Result<Vec<SelectedBatch<'a>>> {
     let mut selected = BTreeMap::<&str, SelectedBatch<'_>>::new();
-    for gap in gaps.iter().filter(|gap| eligible(gap.reason)) {
+    for gap in gaps.iter().filter(|gap| is_wanted(gap)) {
         let id = gap.batch_id.as_deref().ok_or_else(|| locate_error!(invalid()))?;
         let batch = range
             .manifest()
@@ -134,8 +149,17 @@ async fn read_batch<D: EvidenceDomain>(
     Ok(wanted)
 }
 
-fn eligible(reason: EvidenceGapReason) -> bool {
-    matches!(reason, EvidenceGapReason::DetailInRecovery | EvidenceGapReason::NativeRepresentationRequired)
+/// Whether the recovery store has this row. It has none for a damaged proof or for what describes a capture.
+fn is_in_original(gap: &EvidenceGap) -> bool {
+    match gap.reason {
+        EvidenceGapReason::DetailInRecovery | EvidenceGapReason::NativeRepresentationRequired => true,
+        EvidenceGapReason::Damaged => gap.row_ordinal.is_some(),
+        EvidenceGapReason::OriginalNotCommitted
+        | EvidenceGapReason::NotPublished
+        | EvidenceGapReason::FamilyNotCaptured
+        | EvidenceGapReason::ProjectionProofUnavailable
+        | EvidenceGapReason::MissingRows => false,
+    }
 }
 fn capacity() -> culprit_model::Error {
     DeliveryProblem::Capacity.error()

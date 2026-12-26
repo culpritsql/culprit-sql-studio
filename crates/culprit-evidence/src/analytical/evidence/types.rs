@@ -229,6 +229,10 @@ impl<D: EvidenceDomain> EvidenceCaptureMetadata<D> {
     pub fn metrics(&self) -> &CollectedEvidenceMetrics {
         &self.metrics
     }
+    /// Whether the capture has arrived in the archive. It may still have damaged rows.
+    pub fn is_published(&self) -> bool {
+        !self.gaps.iter().any(|gap| gap.reason == EvidenceGapReason::NotPublished)
+    }
     pub fn is_read_complete(&self) -> bool {
         self.gaps.is_empty()
     }

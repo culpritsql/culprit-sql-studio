@@ -113,6 +113,23 @@ fn only_a_read_that_answers_from_analyses_speaks_about_them() {
     ));
 }
 
+/// One damaged publication must not take away what the others say about the next one.
+#[test]
+fn an_interval_that_cannot_be_read_is_counted_and_the_others_still_say_what_is_usual() {
+    let hour = |from: &str, until: &str| json!([from, until, "2026-12-26T11:05:20Z"]).to_string();
+    let good = hour("2026-12-26T09:00:00Z", "2026-12-26T10:00:00Z");
+    let backwards = hour("2026-12-26T11:00:00Z", "2026-12-26T10:00:00Z");
+    let without_start = json!([null, "2026-12-26T11:00:00Z", "2026-12-26T11:06:20Z"]).to_string();
+    let held = json!([good, backwards, without_start, backwards, "no list"]).to_string();
+    let arrival = decode(&[json!(0), json!(3), json!(""), json!(held)]).unwrap();
+    assert_eq!(arrival.history.len(), 1);
+    let told = arrival.damaged.told().unwrap();
+    let at = |time: Option<&str>| time.map(|time| UtcInstant::parse(time).unwrap());
+    assert_eq!(told.rows, 3, "the same one twice counts once");
+    assert_eq!(at(told.from.as_deref()), at(Some("2026-12-26T11:05:20Z")));
+    assert_eq!(at(told.until.as_deref()), at(Some("2026-12-26T11:06:20Z")));
+}
+
 /// As both warehouses send it: the intervals are a list of texts, and each text is a list of three.
 #[test]
 fn the_row_of_a_warehouse_is_read_strictly() {
@@ -125,8 +142,6 @@ fn the_row_of_a_warehouse_is_read_strictly() {
     assert_eq!(arrival.history[0].until, at("11:00:00"), "the newest first, however they were sent");
     assert_eq!(decode(&row("", &[])).unwrap().collected_until, None);
     assert!(decode(&row("yesterday", &[])).is_err());
-    let backwards = hour("2026-12-26T11:00:00Z", "2026-12-26T10:00:00Z");
-    assert!(decode(&row("", &[backwards])).is_err());
     assert!(decode(&row("", &vec![hour("2026-12-26T09:00:00Z", "2026-12-26T10:00:00Z"); 25])).is_err());
     assert!(decode(&row("", &[])[..3]).is_err());
 }

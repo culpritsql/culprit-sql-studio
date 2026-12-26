@@ -5,7 +5,7 @@ use crate::disclosure_probe;
 use culprit_core::evidence::CommittedRange;
 use culprit_model::plan::digest;
 use culprit_model::{
-    ComponentVersion,
+    ComponentVersion, UtcInstant,
     analysis_provenance::AnalysisOrigin,
     coverage::StateSourceCoverage,
     derived_diagnosis::{
@@ -17,9 +17,9 @@ use culprit_model::{
     time::SourceContinuity,
 };
 use culprit_protocol::{
-    ActivityCondition, CollectionTarget, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef,
-    DiagnosticLifecycle, IncidentDatabaseSelector, IncidentEvidenceAvailability, IncidentReadGap, NativeRecordIdentity,
-    PublishedResourceSelector, SourcePartition, TelemetryStream,
+    ActivityCondition, CollectionTarget, DamagedRows, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
+    DiagnosticEvidenceRef, DiagnosticLifecycle, IncidentDatabaseSelector, IncidentEvidenceAvailability,
+    IncidentReadGap, NativeRecordIdentity, PublishedResourceSelector, SourcePartition, TelemetryStream,
     blocking::Contended,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
     derived_diagnosis::{
@@ -32,7 +32,7 @@ use culprit_protocol::{
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::*;
 use serde_json::json;
-use std::sync::atomic::Ordering;
+use std::{collections::BTreeSet, sync::atomic::Ordering};
 use tokio_util::sync::CancellationToken;
 
 pub(super) struct Scenario {
@@ -209,7 +209,7 @@ async fn recorded() -> Recorded {
             environment: None,
             database_name: Some(source.target.database().unwrap().database.clone()),
         },
-        recorded_at: "2020-01-01T12:01:00Z".into(),
+        recorded_at: ANALYZED_AT.into(),
         observed_from: "2020-01-01T12:00:00Z".into(),
         observed_until: "2020-01-01T12:00:01Z".into(),
         judged_read_from: "2020-01-01T12:00:00Z".into(),
@@ -351,19 +351,75 @@ async fn only_the_store_has_the_hash_of_the_row_that_an_incident_waits_for() {
     assert_eq!(disclosure_probe::violation(&read), None);
     assert!(read.contains(disclosure_probe::LOCKED_ROW), "{read}");
 }
+/// How many rows the report calls damaged, and the one moment at which all of them were recorded.
+fn damaged_rows(gaps: &[IncidentReadGap]) -> Option<(u32, UtcInstant)> {
+    let mut damaged = gaps.iter().filter_map(|gap| match gap {
+        IncidentReadGap::DamagedRows { damaged } => Some(damaged),
+        _ => None,
+    });
+    let DamagedRows { rows, from: Some(from), until: Some(until) } = damaged.next()? else { panic!("{gaps:?}") };
+    assert!(damaged.next().is_none(), "one sentence tells of all");
+    assert_eq!(from, until);
+    Some((*rows, UtcInstant::parse(from).unwrap()))
+}
+fn revisions(report: &culprit_core::IncidentReadReport) -> BTreeSet<u64> {
+    report.incidents.iter().map(|incident| u64::from(incident.entry.revision.get())).collect()
+}
+const ANALYZED_AT: &str = "2020-01-01T12:01:00Z";
 #[tokio::test]
-async fn changed_original_archive_manifest_cannot_become_a_successful_incident() {
+async fn a_changed_original_archive_manifest_shows_no_incident_and_counts_what_is_missing() {
     let scenario = scenario().await;
     // Corrupt the immutable manifest after synthesis, rather than inventing a public row or native authority.
-    scenario.fixture.objects.corrupt_manifest();
-    let cancellation = CancellationToken::new();
-    assert!(scenario.fixture.service.incident(&scenario.request, &cancellation).await.is_err());
+    scenario.fixture.objects.corrupt_manifest_of(&scenario.gold);
+    let report = scenario.fixture.service.incident(&scenario.request, &CancellationToken::new()).await.unwrap();
+    assert!(report.incidents.is_empty() && report.history.entries.is_empty());
+    assert!(!report.discovery_complete);
+    assert_eq!(damaged_rows(&report.gaps), Some((2, UtcInstant::parse(ANALYZED_AT).unwrap())));
+    let text = crate::presentation::native::incidents(&report);
+    assert!(text.contains("2 rows of the archive are damaged and aren't shown here."), "{text}");
     assert_eq!(scenario.fixture.objects.active.load(Ordering::SeqCst), 0);
+}
+/// The first of two incidents is damaged in the archive. Its original replaces it, and only without that it's missing.
+#[tokio::test]
+async fn a_damaged_incident_costs_only_itself_and_only_if_its_original_is_damaged_too() {
+    for has_original in [true, false] {
+        let scenario = scenario().await;
+        let fixture = &scenario.fixture;
+        fixture.objects.allow_payloads.store(true, Ordering::SeqCst);
+        fixture.corrupt_row(&scenario.gold, TelemetryStream::DerivedIncidents, 0, "EpisodeId");
+        if !has_original {
+            fixture.objects.corrupt_originals_of(&scenario.gold, TelemetryStream::DerivedIncidents);
+        }
+        let report = fixture.service.incident(&scenario.request, &CancellationToken::new()).await.unwrap();
+        assert_eq!(report.discovery_complete, has_original, "{:?}", report.gaps);
+        if has_original {
+            assert_eq!(revisions(&report), [1, 2].into());
+            assert_eq!(damaged_rows(&report.gaps), None);
+        } else {
+            assert_eq!(revisions(&report), [2].into());
+            let collected = UtcInstant::parse(&scenario.gold.manifest().collected_until).unwrap();
+            assert_eq!(damaged_rows(&report.gaps), Some((1, collected)));
+        }
+    }
+}
+#[tokio::test]
+async fn a_damaged_row_of_the_list_hides_no_other_incident() {
+    let recorded = recorded().await;
+    let gold = recorded.analyze(recorded.description.clone(), &recorded.entries, 100004).await;
+    let whole = recorded.fixture.rows_for(&gold, TelemetryStream::DerivedIncidents);
+    recorded.fixture.corrupt_row(&gold, TelemetryStream::DerivedIncidents, 0, "RevisionId");
+    let damaged = recorded.fixture.rows_for(&gold, TelemetryStream::DerivedIncidents);
+    recorded.fixture.candidate_pages(vec![damaged.clone(), damaged]);
+    recorded.fixture.restore_rows(&gold, TelemetryStream::DerivedIncidents, whole);
+
+    let report = recorded.fixture.service.incident(&recorded.request(), &CancellationToken::new()).await.unwrap();
+    assert_eq!(revisions(&report), [2].into());
+    assert_eq!(damaged_rows(&report.gaps), Some((1, UtcInstant::parse(ANALYZED_AT).unwrap())));
 }
 /// The names of captures cover no digest. So an analysis can name a capture and give another digest for it, while the
 /// incident itself names the same capture with the right one. The right one proves only itself.
 #[tokio::test]
-async fn a_capture_with_the_right_name_and_another_digest_is_refused_beside_the_right_one() {
+async fn a_capture_with_the_right_name_and_another_digest_is_not_proven_by_the_right_one() {
     let recorded = recorded().await;
     let mut description = recorded.description.clone();
     let that_ended_it = &mut description.inputs[3].capture;
@@ -374,8 +430,16 @@ async fn a_capture_with_the_right_name_and_another_digest_is_refused_beside_the_
     let rows = recorded.fixture.rows_for(&gold, TelemetryStream::DerivedIncidents);
     recorded.fixture.candidate_pages(vec![rows.clone(), rows]);
 
-    let error = recorded.fixture.service.incident(&recorded.request(), &CancellationToken::new()).await.unwrap_err();
-    assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    let report = recorded.fixture.service.incident(&recorded.request(), &CancellationToken::new()).await.unwrap();
+    assert_eq!(report.incidents.len(), 2);
+    assert!(!report.discovery_complete);
+    let mut met = [false; 2];
+    for link in report.relationships.iter().filter(|link| link.capture.capture == recorded.empty.capture) {
+        let is_right = link.capture.manifest_sha256 == recorded.empty.manifest_sha256;
+        assert_eq!(link.availability == IncidentEvidenceAvailability::Authenticated, is_right);
+        met[usize::from(is_right)] = true;
+    }
+    assert_eq!(met, [true; 2]);
 }
 #[tokio::test]
 async fn cancelled_incident_action_does_not_open_discovery_or_native_work() {

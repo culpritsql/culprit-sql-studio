@@ -10,7 +10,7 @@ use crate::replay::{
 };
 use culprit_evidence::{
     analytical::evidence::{
-        CollectedEvidenceMetrics, FleetResourceQuery, matches_resource_hint, resource_namespace_id,
+        CollectedEvidenceMetrics, FleetResourceQuery, intact, matches_resource_hint, resource_namespace_id,
     },
     delivery::{
         object_store::TypedRecoveryReader,
@@ -58,11 +58,16 @@ pub(super) async fn resolve<D: ArchiveDomain>(
         }
         _ => error,
     };
-    let mut called = databases_called(session, name, true, as_of).await.map_err(limit)?;
+    let (mut called, mut is_complete) = databases_called(session, name, true, as_of).await.map_err(limit)?;
     if called.is_empty() {
-        called = databases_called(session, name, false, as_of).await.map_err(limit)?;
+        (called, is_complete) = databases_called(session, name, false, as_of).await.map_err(limit)?;
     }
-    let Some(first) = called.pop() else { return Err(Error::invalid(t!("incident.cli.resource_missing"))) };
+    let Some(first) = called.pop() else {
+        return Err(Error::invalid(match is_complete {
+            true => t!("incident.cli.resource_missing"),
+            false => t!("incident.cli.resource_incomplete"),
+        }));
+    };
     match called.iter().all(|other| *other == first) {
         true => Ok(first),
         false => Err(Error::invalid(t!("incident.cli.resource_ambiguous"))),
@@ -70,13 +75,13 @@ pub(super) async fn resolve<D: ArchiveDomain>(
 }
 
 /// The databases whose capture has this name. The warehouse only says which captures to look at: all of them have the name
-/// if it `knows` the name, and otherwise there is one of each database.
+/// if it `knows` the name, and otherwise there is one of each database. False if a damaged one couldn't say its name.
 async fn databases_called<D: ArchiveDomain>(
     session: &mut EvidenceSession<'_, D>,
     name: &str,
     knows: bool,
     as_of: &str,
-) -> Result<Vec<PublishedResourceSelector>> {
+) -> Result<(Vec<PublishedResourceSelector>, bool)> {
     session
         .perform(
             |budget| budget.validate(),
@@ -96,23 +101,29 @@ async fn databases_called<D: ArchiveDomain>(
                     rules: D::current_rules(),
                 };
                 let mut usage = SessionUsage { metrics: CollectedEvidenceMetrics::default(), candidate_rows: 0 };
-                let mut called = Vec::new();
+                let (mut called, mut is_complete) = (Vec::new(), true);
                 loop {
                     fence.check()?;
                     let budget = usage.next_read(budget, &accounting)?;
                     let page = service.reader.fleet_candidates(&service.contract, &query, budget).await?;
                     usage.record(&page.metrics)?;
                     usage.candidate_rows = usage.candidate_rows.saturating_add(page.charged_candidate_rows);
+                    is_complete &= page.damaged.told().is_none();
                     for hint in &page.candidates {
-                        let range = match reopen(&recovery, &hint.position.range_id).await {
-                            Ok(range) => range,
+                        let range = match intact(reopen(&recovery, &hint.position.range_id).await) {
+                            Ok(Some(range)) => range,
+                            Ok(None) => {
+                                is_complete = false;
+                                continue;
+                            }
                             Err(error) if error.detail == Some(ErrorDetail::Delivery(DeliveryProblem::NotReady)) => {
                                 return Err(Error::invalid(t!("incident.cli.resource_incomplete")));
                             }
                             Err(error) => return Err(error),
                         };
                         if !matches_resource_hint(hint, &range)? {
-                            return Err(invalid());
+                            is_complete = false;
+                            continue;
                         }
                         let source = &range.manifest().source;
                         let database = target::<D>(source)?.database().ok_or_else(invalid)?;
@@ -130,7 +141,7 @@ async fn databases_called<D: ArchiveDomain>(
                     query.selection.after = Some(next);
                 }
                 usage.include_metadata(accounting.work()?.bytes)?;
-                Ok((called, usage))
+                Ok(((called, is_complete), usage))
             },
         )
         .await

@@ -1,8 +1,8 @@
 //! Bounded warehouse windows and their admitted report slots.
 use crate::{
-    CollectedComparisonGap, CollectedEvidenceMetrics, DiagnosticCaptureRef, EvidenceGap, PublishedResourceCursor,
-    PublishedResourceGap, PublishedResourceRequest, PublishedResourceSelector, PublishedResourceWindow,
-    derived_diagnosis::RankedAnswers, published_resources::field,
+    CollectedComparisonGap, CollectedEvidenceMetrics, DamagedRows, DiagnosticCaptureRef, EvidenceGap,
+    PublishedResourceCursor, PublishedResourceGap, PublishedResourceRequest, PublishedResourceSelector,
+    PublishedResourceWindow, derived_diagnosis::RankedAnswers, published_resources::field,
 };
 use culprit_model::{
     Result, UtcInstant, changes::QueryChange, derived_diagnosis::CollectedQueryPopulation,
@@ -202,6 +202,10 @@ pub enum WarehouseWindowGap {
     NotVisibleYet {
         capture: DiagnosticCaptureRef,
     },
+    /// The answer leaves out so many damaged rows of the archive.
+    DamagedRows {
+        damaged: DamagedRows,
+    },
 }
 #[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
@@ -364,6 +368,7 @@ impl WarehouseWindowGap {
             Self::UnavailableAnalysisInputs { .. } => culprit_model::t!("window.reader.unavailable_inputs"),
             Self::IncompletePublishedAnalysis { .. } => culprit_model::t!("window.reader.incomplete"),
             Self::NotVisibleYet { .. } => culprit_model::t!("window.reader.not_visible_yet"),
+            Self::DamagedRows { damaged } => damaged.explanation(),
         }
     }
 }

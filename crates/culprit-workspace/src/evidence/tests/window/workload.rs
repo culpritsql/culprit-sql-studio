@@ -64,6 +64,25 @@ async fn a_workload_that_cannot_read_everything_has_the_history_the_worst_case_a
     assert!(looks.iter().all(|look| has(&whole, look)));
 }
 
+/// Somebody looks at an hour in the middle of an incident. One damaged capture must not hide the workload.
+#[tokio::test]
+async fn a_damaged_part_of_a_window_costs_only_itself_and_is_counted() {
+    let (fixture, request) = fixture().await;
+    let (source, rows) = look(database(), STATEMENTS, "2020-01-01T06:10:00Z", true);
+    let damaged = fixture.append_capture(source, rows, 100_100).await;
+    let intact = append_look(&fixture, STATEMENTS, "2020-01-01T06:11:00Z", true, 100_101).await;
+    fixture.objects.corrupt_manifest_of(&damaged);
+    let report = workload(&fixture, &request, 128).await;
+    assert!(has(&report, &intact) && !has(&report, &damaged.manifest().capture.observation_id));
+    assert_eq!(report.workload.analysis().unwrap().sections.len(), 1, "the whole query history");
+    assert!(!report.discovery_complete);
+    let told = report.gaps.iter().filter_map(|gap| match gap {
+        WarehouseWindowGap::DamagedRows { damaged } => Some(damaged.rows),
+        _ => None,
+    });
+    assert_eq!(told.collect::<Vec<_>>(), [1]);
+}
+
 #[tokio::test]
 async fn what_an_archive_has_of_other_hours_costs_the_workload_of_a_window_nothing() {
     let read = async |other_hours: u32| {

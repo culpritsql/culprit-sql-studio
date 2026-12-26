@@ -52,13 +52,11 @@ impl EvidenceReader {
             metrics,
             definition_links: vec![],
         };
-        if !selected.metadata.is_read_complete() {
+        if !selected.metadata.is_published() {
             return Ok(selected);
         }
         let mut state = ReadState::new(budget, &mut selected.metrics);
-        state.query()?;
-        let audit_bytes = self.store.audit_membership(range, state.byte_limit()?).await?;
-        state.wire_response(audit_bytes)?;
+        self.audit(range, &mut state, &mut selected.gaps).await?;
         let mut batches = BTreeMap::<&str, BTreeSet<usize>>::new();
         for reference in selected.requested.values() {
             batches.entry(&reference.batch_id).or_default().insert(reference.row_ordinal as usize + 1);

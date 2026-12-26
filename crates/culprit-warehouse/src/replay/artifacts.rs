@@ -227,6 +227,7 @@ async fn select_group<D: ArchiveDomain>(
             gaps.push(WarehouseArtifactGap::OriginalNotCommitted { capture: original });
             return Ok(None);
         }
+        EvidenceMetadataLookup::Damaged => return Err(DeliveryProblem::Integrity.error()),
         EvidenceMetadataLookup::Available(metadata) => metadata,
     };
     let scope = original_scope(target::<D>(metadata.source())?, &query.resource)?;

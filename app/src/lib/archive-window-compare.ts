@@ -24,6 +24,7 @@ const HIDES_FINDINGS: Readonly<Record<WindowGap, boolean>> = {
   "unavailable-analysis-inputs": true,
   "incomplete-published-analysis": true,
   "not-visible-yet": true,
+  "damaged-rows": true, // any of them can hold the finding
 };
 
 /** Both windows are read again up to the newer report's cutoff, so neither one knows more than the other. */

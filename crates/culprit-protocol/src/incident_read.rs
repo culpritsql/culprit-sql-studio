@@ -1,6 +1,7 @@
 //! Bounded incident reads over exact original locators and caller-owned native reports.
 use crate::{
-    CollectedEvidenceMetrics, DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceGap, IncidentDatabaseSelector,
+    CollectedEvidenceMetrics, DamagedRows, DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceGap,
+    IncidentDatabaseSelector,
 };
 use serde::Serialize;
 use ts_rs::TS;
@@ -37,13 +38,36 @@ pub struct IncidentEvidenceRelationship<Role, Catalog> {
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub enum IncidentReadGap {
     CandidateLimit,
-    CandidateClockBoundary { range_id: String, batch_id: String, row_ordinal: u32 },
+    CandidateClockBoundary {
+        range_id: String,
+        batch_id: String,
+        row_ordinal: u32,
+    },
     EpisodeLimit,
     CaptureLimit,
-    CandidateUnavailable { range_id: String, batch_id: String, row_ordinal: u32, gaps: Vec<EvidenceGap> },
-    CaptureUnavailable { capture: DiagnosticCaptureRef, gaps: Vec<EvidenceGap> },
-    OriginalUnavailable { reference: Box<DiagnosticEvidenceRef>, gaps: Vec<EvidenceGap> },
-    PredecessorNotSelected { episode_id: String, controller_version: u32, revision: crate::EpisodeRevision },
+    CandidateUnavailable {
+        range_id: String,
+        batch_id: String,
+        row_ordinal: u32,
+        gaps: Vec<EvidenceGap>,
+    },
+    CaptureUnavailable {
+        capture: DiagnosticCaptureRef,
+        gaps: Vec<EvidenceGap>,
+    },
+    OriginalUnavailable {
+        reference: Box<DiagnosticEvidenceRef>,
+        gaps: Vec<EvidenceGap>,
+    },
+    PredecessorNotSelected {
+        episode_id: String,
+        controller_version: u32,
+        revision: crate::EpisodeRevision,
+    },
+    /// The answer leaves out so many damaged rows of the archive.
+    DamagedRows {
+        damaged: DamagedRows,
+    },
 }
 #[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]

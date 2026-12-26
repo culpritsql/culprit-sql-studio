@@ -16,8 +16,9 @@ use culprit_evidence::{
 };
 use culprit_model::{UtcInstant, derived_diagnosis::DerivedInputRole};
 use culprit_protocol::{
-    DiagnosticEvidenceRef, EvidenceGap, IncidentDatabaseSelector, IncidentEvidenceAvailability, IncidentReadGap,
-    MAX_DIAGNOSTIC_ANCESTRY_LINKS, PublishedResourceGap, WindowNativeClock, WindowRowPlacement, WindowRowTime,
+    DiagnosticEvidenceRef, EvidenceGap, EvidenceGapReason, IncidentDatabaseSelector, IncidentEvidenceAvailability,
+    IncidentReadGap, MAX_DIAGNOSTIC_ANCESTRY_LINKS, PublishedResourceGap, WindowNativeClock, WindowRowPlacement,
+    WindowRowTime,
 };
 use std::collections::{BTreeMap, BTreeSet};
 mod placement;
@@ -73,7 +74,11 @@ impl<D: ArchiveDomain> ReadPage<D> {
             let mark = (gaps.len(), assembly.gaps.len());
             match assembly.named_analysis(&listed.range_id, request).await? {
                 Named::NotCommitted => self.note_missing(gaps),
-                Named::NotWanted => return Err(invalid()),
+                // The list calls something an analysis that is none.
+                Named::Damaged | Named::NotWanted => {
+                    let seen_until = listed.cases.iter().map(|case| case.seen_until.canonical()).max();
+                    assembly.damaged.insert_capture(&listed.range_id, seen_until.as_deref());
+                }
                 // Nothing was read, so there is no answer that the error would hide.
                 Named::NoRoom if self.included == 0 && self.originals.is_empty() => return Err(capacity()),
                 Named::NoRoom => {
@@ -116,6 +121,8 @@ pub(super) enum Named<D: ArchiveDomain> {
     Read(Arc<EvidenceCapture<D>>),
     NotCommitted,
     NotWanted,
+    /// The recovery store can't say what it was, or it isn't what the warehouse says of it.
+    Damaged,
     NoRoom,
 }
 
@@ -137,7 +144,8 @@ impl<D: ArchiveDomain> Assembly<'_, D> {
     ) -> Result<Named<D>> {
         let capture = match self.session.read_named(range, choose).await {
             Ok(NamedCapture::Read(capture)) => capture,
-            Ok(NamedCapture::NotCommitted) => return Ok(Named::NotCommitted),
+            Ok(NamedCapture::Missing(EvidenceGapReason::Damaged)) => return Ok(Named::Damaged),
+            Ok(NamedCapture::Missing(_)) => return Ok(Named::NotCommitted),
             Ok(NamedCapture::NotWanted) => return Ok(Named::NotWanted),
             Err(error) if self.stops_at(&error) => return Ok(Named::NoRoom),
             Err(error) => return Err(error),
@@ -147,7 +155,7 @@ impl<D: ArchiveDomain> Assembly<'_, D> {
             && PublishedResourceRequest { window: None, after: None, ..selection_of(request) }
                 .accepts_acquisition(capture.collected_from(), capture.collected_until());
         if !is_asked_for {
-            return Err(invalid());
+            return Ok(Named::Damaged);
         }
         let capture = Arc::new(*capture);
         self.metadata.remove(range);

@@ -4,7 +4,6 @@ use super::{
     session::{MetadataAccounting, ReadFence, SessionUsage},
     target,
 };
-use culprit_evidence::analytical::evidence::CollectedEvidenceMetrics;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::PublishedResourceClock;
 use culprit_evidence::analytical::evidence::PublishedResourceContent;
@@ -13,6 +12,7 @@ use culprit_evidence::analytical::evidence::PublishedResourceQuery;
 use culprit_evidence::analytical::evidence::WindowAnalyses;
 use culprit_evidence::analytical::evidence::WindowArrival;
 use culprit_evidence::analytical::evidence::resource_namespace_id;
+use culprit_evidence::analytical::evidence::{CollectedEvidenceMetrics, DamagedRowSet, intact};
 use culprit_evidence::analytical::evidence::{WindowParts, WindowPartsQuery};
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_evidence::delivery::recovery::reopen;
@@ -179,6 +179,8 @@ pub(super) struct SelectedPublications<D: ArchiveDomain> {
     pub(super) selection_key: String,
     pub(super) report: PublishedResources<D::Collection>,
     pub(super) metadata: Vec<EvidenceCaptureMetadata<D>>,
+    /// The report names them too. Whoever reads on adds its own.
+    pub(super) damaged: DamagedRowSet,
 }
 async fn discover<D: ArchiveDomain>(
     service: &EvidenceService<D>,
@@ -207,10 +209,15 @@ async fn discover<D: ArchiveDomain>(
     let mut resources = Vec::new();
     let mut selected_metadata = Vec::new();
     let mut gaps = Vec::new();
+    let mut damaged = page.damaged;
     for hint in page.candidates {
         fence.check()?;
-        let range = match reopen(&recovery, &hint.position.range_id).await {
-            Ok(range) => range,
+        let range = match intact(reopen(&recovery, &hint.position.range_id).await) {
+            Ok(Some(range)) => range,
+            Ok(None) => {
+                damaged.insert_capture(&hint.position.range_id, Some(&hint.collected_until));
+                continue;
+            }
             Err(error) if error.detail == Some(ErrorDetail::Delivery(DeliveryProblem::NotReady)) => {
                 gaps.push(PublishedResourceGap::OriginalUnavailable);
                 continue;
@@ -220,7 +227,8 @@ async fn discover<D: ArchiveDomain>(
         if !culprit_evidence::analytical::evidence::matches_resource_hint(&hint, &range)?
             || !content.accepts_source(&range.manifest().source)
         {
-            return Err(DeliveryProblem::Integrity.error());
+            damaged.insert_capture(&hint.position.range_id, Some(&hint.collected_until));
+            continue;
         }
         let mut acquisition = request.selection.clone();
         if clock == PublishedResourceClock::NativeWindowCandidates {
@@ -234,16 +242,18 @@ async fn discover<D: ArchiveDomain>(
         fence.check()?;
         let metadata = service.reader.read_metadata(&range, metadata_budget).await?;
         usage.record(metadata.metrics())?;
-        if !metadata.is_read_complete() {
+        if !metadata.is_published() {
             gaps.push(PublishedResourceGap::NotPublished);
             continue;
         }
+        damaged.insert_gaps(metadata.range_id(), metadata.collected_until(), metadata.gaps());
         resources.push(project(&hint, &metadata, &resource_namespace_id(&service.contract, recovery.id())?)?);
         selected_metadata.push(metadata);
     }
     if page.next.is_some() {
         gaps.push(PublishedResourceGap::MoreCandidates);
     }
+    gaps.extend(damaged.told().map(|damaged| PublishedResourceGap::DamagedRows { damaged }));
     let metadata_work = accounting.work()?;
     usage.include_metadata(metadata_work.bytes)?;
     let report = PublishedResources {
@@ -258,7 +268,7 @@ async fn discover<D: ArchiveDomain>(
         recovery_metadata_reads: metadata_work.reads,
     };
     let selection_key = request.key(&service.contract)?;
-    Ok((SelectedPublications { selection_key, report, metadata: selected_metadata }, usage))
+    Ok((SelectedPublications { selection_key, report, metadata: selected_metadata, damaged }, usage))
 }
 fn project<D: ArchiveDomain>(
     hint: &PublishedResourceHint,

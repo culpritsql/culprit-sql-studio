@@ -1,5 +1,5 @@
 //! Publication search yields opaque hints. Only the existing committed-manifest/publication verifier grants labels.
-use super::{CollectedEvidenceMetrics, EvidenceReadBudget};
+use super::{CollectedEvidenceMetrics, DamagedRowSet, EvidenceReadBudget, damaged::Listed};
 use crate::{analytical::ranked_answers::AnalysisRules, delivery::contract::Contract};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
@@ -203,19 +203,18 @@ pub struct ResourceDiscoveryPage {
     pub candidates: Vec<PublishedResourceHint>,
     pub next: Option<PublishedResourceCursor>,
     pub charged_candidate_rows: u32,
+    pub damaged: DamagedRowSet,
     pub metrics: CollectedEvidenceMetrics,
 }
 pub(super) fn page(
     contract: &Contract,
     request: &PublishedResourceQuery,
-    mut candidates: Vec<PublishedResourceHint>,
-    metrics: CollectedEvidenceMetrics,
+    page: Listed<PublishedResourceHint>,
 ) -> Result<ResourceDiscoveryPage> {
+    let Listed { rows: mut candidates, has_more, charged_rows: charged_candidate_rows, damaged, metrics } = page;
     request.validate(contract)?;
-    if candidates.len() > request.selection.page_rows as usize + 1 {
-        return Err(locate_error!(invalid()));
-    }
-    let charged_candidate_rows = candidates.len() as u32;
+    // Two copies of one row that differ are next to each other. They name the same original, which tells what is right.
+    candidates.dedup_by(|later, earlier| later.position == earlier.position);
     let mut previous = request.selection.after.as_ref().map(|cursor| &cursor.position);
     for candidate in &candidates {
         if previous.is_some_and(|position| position >= &candidate.position) {
@@ -223,16 +222,14 @@ pub(super) fn page(
         }
         previous = Some(&candidate.position);
     }
-    let next = if candidates.len() > request.selection.page_rows as usize {
-        candidates.pop();
-        Some(PublishedResourceCursor {
-            selection_key: request.key(contract)?,
-            position: candidates.last().ok_or_else(|| locate_error!(invalid()))?.position.clone(),
-        })
-    } else {
-        None
+    // Without a row that can be read there is no place to go on from.
+    let next = match candidates.last().filter(|_| has_more) {
+        Some(last) => {
+            Some(PublishedResourceCursor { selection_key: request.key(contract)?, position: last.position.clone() })
+        }
+        None => None,
     };
-    Ok(ResourceDiscoveryPage { candidates, next, charged_candidate_rows, metrics })
+    Ok(ResourceDiscoveryPage { candidates, next, charged_candidate_rows, damaged, metrics })
 }
 
 fn overlaps(a: &culprit_protocol::PublishedResourceWindow, b: &culprit_protocol::PublishedResourceWindow) -> bool {

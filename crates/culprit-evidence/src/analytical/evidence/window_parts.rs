@@ -2,7 +2,7 @@
 //! allowance takes it. First the catalogs that each query history is explained with. Then every kind of read takes its turn:
 //! the newest capture of each, then the one before it, and so on. One that has rows comes before an empty one, and a small
 //! one before a large one. The warehouse only names the captures. Each is proven from its own original.
-use super::{CollectedEvidenceMetrics, PublishedResourceQuery};
+use super::{CollectedEvidenceMetrics, DamagedRowSet, PublishedResourceQuery, damaged::Listed};
 use crate::delivery::contract::Contract;
 use culprit_model::{Error, Result, UtcInstant, error_detail::DeliveryProblem, locate_error, valid_digest};
 use culprit_protocol::{DatasetFields, MAX_COLLECTED_WINDOW_INPUTS};
@@ -43,6 +43,7 @@ pub struct WindowParts {
     pub range_ids: Vec<String>,
     pub has_more: bool,
     pub charged_candidate_rows: u32,
+    pub damaged: DamagedRowSet,
     pub metrics: CollectedEvidenceMetrics,
 }
 
@@ -51,16 +52,14 @@ pub(super) fn decode(row: &[Value]) -> Result<String> {
     valid_digest(range_id).then(|| range_id.clone()).ok_or_else(|| locate_error!(invalid()))
 }
 
-pub(super) fn page(mut range_ids: Vec<String>, metrics: CollectedEvidenceMetrics) -> Result<WindowParts> {
+pub(super) fn page(page: Listed<String>) -> Result<WindowParts> {
+    let Listed { rows: range_ids, has_more, charged_rows, damaged, metrics } = page;
     let mut named: Vec<_> = range_ids.iter().collect();
     named.sort();
     if named.windows(2).any(|pair| pair[0] == pair[1]) {
         return Err(locate_error!(invalid()));
     }
-    let charged_candidate_rows = u32::try_from(range_ids.len()).map_err(|_| locate_error!(invalid()))?;
-    let has_more = charged_candidate_rows > MAX_WINDOW_PARTS;
-    range_ids.truncate(MAX_COLLECTED_WINDOW_INPUTS);
-    Ok(WindowParts { range_ids, has_more, charged_candidate_rows, metrics })
+    Ok(WindowParts { range_ids, has_more, charged_candidate_rows: charged_rows, damaged, metrics })
 }
 
 fn invalid() -> Error {
@@ -77,7 +76,7 @@ mod tests {
         let ids = ["a".repeat(64), "b".repeat(64)];
         let read = |rows: &[Vec<Value>]| {
             let ids = rows.iter().map(|row| decode(row)).collect::<Result<Vec<_>>>()?;
-            page(ids, CollectedEvidenceMetrics::default())
+            page(Listed::of(ids, MAX_WINDOW_PARTS))
         };
         let parts = read(&[vec![json!(ids[1])], vec![json!(ids[0])]]).unwrap();
         assert_eq!(parts.range_ids, [ids[1].clone(), ids[0].clone()], "the warehouse decides the order");
@@ -90,7 +89,7 @@ mod tests {
     #[test]
     fn a_list_that_is_longer_than_an_answer_says_so() {
         let ids = (0..=MAX_WINDOW_PARTS).map(|number| format!("{number:064x}")).collect();
-        let parts = page(ids, CollectedEvidenceMetrics::default()).unwrap();
+        let parts = page(Listed::of(ids, MAX_WINDOW_PARTS)).unwrap();
         assert!(parts.has_more);
         assert_eq!(parts.range_ids.len(), MAX_COLLECTED_WINDOW_INPUTS);
     }

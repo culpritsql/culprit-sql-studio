@@ -839,6 +839,12 @@ selection live in the plan dispatcher, including plain PostgreSQL-shaped Yugabyt
 archive analysis share strict native statement selection and original module binding. Derived plans retain insights
 without duplicate SQL/XML or executable changes that require current schema, indexes and settings.
 
+A row that differs from its proof costs only itself. [`damaged.rs`](../crates/culprit-evidence/src/analytical/evidence/damaged.rs)
+tells a damaged row from a fault that ends the read, such as a store that can't be reached. A list leaves the row out and
+names the gap as `DamagedRows`: how many rows, and from when until when. Each kind of list has this gap, and the CLI, the
+app and the tools for agents word it with one sentence. A read that asks for one saved thing by its ID still fails if
+that thing is damaged.
+
 `culprit_workspace::evidence::EvidenceRuntime::evidence` composes a query-only `EvidenceService` from independent warehouse and recovery
 credentials. Its configuration has no source connection, fleet inventory, staging target or writer policy. Reading
 a committed range neither acquires collector ownership nor changes remote history. Cancellation and the read

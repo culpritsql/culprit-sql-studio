@@ -1,3 +1,4 @@
+use super::damaged::Listed;
 use super::decode;
 use super::*;
 use crate::{
@@ -9,7 +10,7 @@ use crate::{
     },
     delivery::{
         contract::Contract,
-        evidence::BatchManifest,
+        evidence::{BatchManifest, RowReceipt},
         recovery::{CommittedRange, RecoveryRead},
     },
 };
@@ -18,8 +19,8 @@ use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_model::locate_error;
 use culprit_protocol::DecodedProjection as Decoded;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
-use culprit_protocol::{RetainedRecord, TelemetryStream, require_capture_owner};
-use serde_json::Value;
+use culprit_protocol::{ExportedRecord, RetainedRecord, TelemetryStream, require_capture_owner};
+use serde_json::{Map, Value};
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
 mod selected;
@@ -65,8 +66,6 @@ impl<D: EvidenceDomain> EvidenceCapture<D> {
         expected: crate::analytical::test_support::retained::OriginalRefusal,
         payload: impl Fn(&str) -> Vec<u8>,
     ) -> Self {
-        use crate::delivery::evidence::RowReceipt;
-        use culprit_protocol::ExportedRecord;
         expected.check(refusal);
         let mut capture = Self::selection(range, families).unwrap();
         for batch in &range.manifest().batches {
@@ -112,19 +111,18 @@ impl EvidenceReader {
     ) -> Result<IncidentDiscoveryPage> {
         let request = request.within_budget(budget)?;
         contract.validate()?;
-        let (candidates, metrics) = self
+        let listed = self
             .read_candidates(
                 contract,
                 request.page_rows,
                 budget,
+                "RecordedAt",
                 |byte_limit| self.store.incident_candidates(contract, &request, byte_limit),
-                |_, row| {
-                    let values = self.store.logical_values(TelemetryStream::DerivedIncidents, row)?;
-                    super::incidents::IncidentCandidateHint::from_values(&values)
-                },
+                |_, row| self.store.logical_values(TelemetryStream::DerivedIncidents, row),
+                |_, values| super::incidents::IncidentCandidateHint::from_values(values),
             )
             .await?;
-        super::incidents::page(&request, candidates, metrics)
+        super::incidents::page(&request, listed)
     }
 
     /// Existing publication projection is the only discovery source. No identity from these rows is authoritative.
@@ -135,19 +133,18 @@ impl EvidenceReader {
         budget: EvidenceReadBudget,
     ) -> Result<ResourceDiscoveryPage> {
         let request = request.within_budget(contract, budget)?;
-        let (candidates, metrics) = self
+        let listed = self
             .read_candidates(
                 contract,
                 request.selection.page_rows,
                 budget,
+                "CollectedUntil",
                 |byte_limit| self.store.resource_candidates(contract, &request, byte_limit),
-                |catalog, row| {
-                    let values = catalog.publication().logical_values(row)?;
-                    super::resources::PublishedResourceHint::from_values(contract, &request, &values)
-                },
+                |catalog, row| catalog.publication().logical_values(row),
+                |_, values| super::resources::PublishedResourceHint::from_values(contract, &request, values),
             )
             .await?;
-        super::resources::page(contract, &request, candidates, metrics)
+        super::resources::page(contract, &request, listed)
     }
 
     /// Which analyses answer the window of the request, the worst case first. The request asks for the analyses of one
@@ -159,17 +156,18 @@ impl EvidenceReader {
         budget: EvidenceReadBudget,
     ) -> Result<super::window_analyses::WindowAnalyses> {
         let request = request.within_budget(contract, budget)?;
-        let page_rows = request.selection.page_rows;
-        let (rows, metrics) = self
+        let listed = self
             .read_candidates(
                 contract,
-                page_rows,
+                request.selection.page_rows,
                 budget,
+                "",
                 |byte_limit| self.store.window_analyses(contract, &request, byte_limit),
-                |_, row| super::window_analyses::decode(row),
+                |_, row| Ok(super::damaged::named(row)),
+                |row, _| super::window_analyses::decode(row),
             )
             .await?;
-        super::window_analyses::page(rows, page_rows, metrics)
+        super::window_analyses::page(listed)
     }
 
     /// How much of the window of the request has arrived. The answer comes from the warehouse and isn't authenticated, so it
@@ -181,17 +179,20 @@ impl EvidenceReader {
         budget: EvidenceReadBudget,
     ) -> Result<(super::WindowArrival, CollectedEvidenceMetrics)> {
         let request = request.within_budget(contract, budget)?;
-        let (answers, metrics) = self
+        let listed = self
             .read_candidates(
                 contract,
-                0,
+                1,
                 budget,
+                "",
                 |byte_limit| self.store.window_arrival(contract, &request, byte_limit),
-                |_, row| super::window_arrival::decode(row),
+                |_, _| Ok(Map::new()),
+                |row, _| super::window_arrival::decode(row),
             )
             .await?;
-        let [arrival]: [_; 1] = answers.try_into().map_err(|_| locate_error!(invalid()))?;
-        Ok((arrival, metrics))
+        // The warehouse counts everything in one row. If that can't be read, nothing says which part of it is damaged.
+        let [arrival]: [_; 1] = listed.rows.try_into().map_err(|_| locate_error!(invalid()))?;
+        Ok((arrival, listed.metrics))
     }
 
     /// Which captures an answer about the window takes besides the query histories, the most useful ones first.
@@ -203,16 +204,18 @@ impl EvidenceReader {
     ) -> Result<super::WindowParts> {
         request.validate(contract)?;
         budget.validate()?;
-        let (range_ids, metrics) = self
+        let listed = self
             .read_candidates(
                 contract,
                 super::MAX_WINDOW_PARTS,
                 budget,
+                "",
                 |byte_limit| self.store.window_parts(contract, request, byte_limit),
-                |_, row| super::window_parts::decode(row),
+                |_, row| Ok(super::damaged::named(row)),
+                |row, _| super::window_parts::decode(row),
             )
             .await?;
-        super::window_parts::page(range_ids, metrics)
+        super::window_parts::page(listed)
     }
 
     /// Bounded one-row-per-resource publication search; every returned candidate is authenticated via recovery proofs.
@@ -223,29 +226,33 @@ impl EvidenceReader {
         budget: EvidenceReadBudget,
     ) -> Result<FleetDiscoveryPage> {
         let request = request.within_budget(contract, budget)?;
-        let (candidates, metrics) = self
+        let listed = self
             .read_candidates(
                 contract,
                 request.selection.page_rows,
                 budget,
+                "CollectedUntil",
                 |byte_limit| self.store.fleet_candidates(contract, &request, byte_limit),
-                |catalog, row| {
-                    let values = catalog.publication().logical_values(row)?;
-                    request.hint_from_values(contract, &values)
-                },
+                |catalog, row| catalog.publication().logical_values(row),
+                |_, values| request.hint_from_values(contract, values),
             )
             .await?;
-        super::fleet::page(contract, &request, candidates, metrics)
+        super::fleet::page(contract, &request, listed)
     }
 
+    /// One damaged row of a list never ends the list. `values` says what the table holds in a row, and `clock` in which of
+    /// its columns the time is. `values` and `decode` see nothing but the row, so what they can't read is the row's fault.
+    #[expect(clippy::too_many_arguments, reason = "one question of a list, asked in one place for all of them")]
     async fn read_candidates<T, Fut>(
         &self,
         contract: &Contract,
         page_rows: u32,
         budget: EvidenceReadBudget,
+        clock: &str,
         query: impl FnOnce(usize) -> Fut,
-        mut decode: impl FnMut(&dyn ProjectionCatalog, &[Value]) -> Result<T>,
-    ) -> Result<(Vec<T>, CollectedEvidenceMetrics)>
+        values: impl Fn(&dyn ProjectionCatalog, &[Value]) -> Result<Map<String, Value>>,
+        decode: impl Fn(&[Value], &Map<String, Value>) -> Result<T>,
+    ) -> Result<Listed<T>>
     where
         Fut: std::future::Future<Output = Result<AnalyticalReadPage>>,
     {
@@ -261,20 +268,42 @@ impl EvidenceReader {
         let mut state = ReadState::new(budget, &mut metrics);
         state.query()?;
         let reading = query(state.byte_limit()?);
-        let rows = tokio::time::timeout_at(deadline, reading)
+        let mut page = tokio::time::timeout_at(deadline, reading)
             .await
             .map_err(|_| locate_error!(CollectionStop::TimedOut.error()))??;
-        state.response(&rows)?;
-        if rows.rows.len() > page_rows as usize + 1 {
+        state.response(&page)?;
+        let has_more = page.rows.len() > page_rows as usize;
+        if page.rows.len() > page_rows as usize + 1 {
             return Err(locate_error!(invalid()));
         }
         state.metrics.pages = 1;
-        state.metrics.returned_rows = u32::try_from(rows.rows.len()).map_err(|_| locate_error!(capacity()))?;
-        let candidates = rows.rows.iter().map(|row| decode(catalog.as_ref(), row)).collect::<Result<Vec<_>>>()?;
+        state.metrics.returned_rows = u32::try_from(page.rows.len()).map_err(|_| locate_error!(capacity()))?;
+        page.rows.truncate(page_rows as usize);
+        let mut listed = Listed {
+            rows: Vec::with_capacity(page.rows.len()),
+            has_more,
+            charged_rows: state.metrics.returned_rows,
+            damaged: DamagedRowSet::default(),
+            metrics: CollectedEvidenceMetrics::default(),
+        };
+        let mut behind_the_last = DamagedRowSet::default();
+        for row in &page.rows {
+            let values = values(catalog.as_ref(), row).ok();
+            if let Some(decoded) = values.as_ref().and_then(|values| decode(row, values).ok()) {
+                listed.rows.push(decoded);
+                listed.damaged.append(&mut behind_the_last);
+            } else {
+                behind_the_last.insert_listed(row, values.as_ref(), clock);
+            }
+        }
+        if !has_more || listed.rows.is_empty() {
+            listed.damaged.append(&mut behind_the_last);
+        }
         if tokio::time::Instant::now() >= deadline {
             return Err(locate_error!(CollectionStop::TimedOut.error()));
         }
-        Ok((candidates, metrics))
+        listed.metrics = metrics;
+        Ok(listed)
     }
 
     pub async fn read_capture<D: EvidenceDomain>(
@@ -330,13 +359,15 @@ impl EvidenceReader {
         let manifest = range.manifest();
         let mut capture = EvidenceCapture::selection(range, families)?;
         let mut state = ReadState::new(budget, &mut capture.metrics);
-        if !self.publication_matches(range, catalog.as_ref(), &mut state).await? {
-            capture.gaps.push(unpublished());
-            return Ok(capture);
+        match self.publication(range, catalog.as_ref(), &mut state).await? {
+            Publication::Missing => {
+                capture.gaps.push(unpublished());
+                return Ok(capture);
+            }
+            Publication::Damaged => capture.gaps.push(damaged_capture()),
+            Publication::Intact => {}
         }
-        state.query()?;
-        let audit_bytes = self.store.audit_membership(range, state.byte_limit()?).await?;
-        state.wire_response(audit_bytes)?;
+        self.audit(range, &mut state, &mut capture.gaps).await?;
         for family in families {
             let batches = manifest
                 .batches
@@ -435,24 +466,49 @@ impl EvidenceReader {
             metrics: CollectedEvidenceMetrics::default(),
         };
         let mut state = ReadState::new(budget, &mut metadata.metrics);
-        if !self.publication_matches(range, catalog.as_ref(), &mut state).await? {
-            metadata.gaps.push(unpublished());
+        match self.publication(range, catalog.as_ref(), &mut state).await? {
+            Publication::Missing => metadata.gaps.push(unpublished()),
+            Publication::Damaged => metadata.gaps.push(damaged_capture()),
+            Publication::Intact => {}
         }
         Ok(metadata)
     }
 
-    async fn publication_matches<D: EvidenceDomain>(
+    /// Whether rows are in the archive that no manifest names. They prove nothing against the others, because each row is
+    /// compared with the manifest by itself.
+    async fn audit<D: EvidenceDomain>(
+        &self,
+        range: &CommittedRange<D>,
+        state: &mut ReadState<'_>,
+        gaps: &mut Vec<EvidenceGap>,
+    ) -> Result<()> {
+        state.query()?;
+        match intact(self.store.audit_membership(range, state.byte_limit()?).await)? {
+            Some(response_bytes) => state.wire_response(response_bytes)?,
+            None if gaps.contains(&damaged_capture()) => {}
+            None => gaps.push(damaged_capture()),
+        }
+        Ok(())
+    }
+
+    /// The row that says that the capture has arrived. It's written last, so the other rows are there even if this one is
+    /// damaged. What it says of the capture comes from the manifest then.
+    async fn publication<D: EvidenceDomain>(
         &self,
         range: &CommittedRange<D>,
         catalog: &dyn ProjectionCatalog,
         state: &mut ReadState<'_>,
-    ) -> Result<bool> {
+    ) -> Result<Publication> {
         let expected =
             publication::ExpectedPublication::new(catalog.publication(), &publication::input(catalog, range)?)?;
         state.query()?;
         let publications = self.store.publication_rows(range, state.byte_limit()?).await?;
         state.response(&publications)?;
-        expected.is_visible(&publications.rows)
+        Ok(match intact(expected.is_visible(&publications.rows))? {
+            Some(true) => Publication::Intact,
+            Some(false) => Publication::Missing,
+            None => Publication::Damaged,
+        })
     }
 
     async fn batch<D: EvidenceDomain>(
@@ -470,8 +526,12 @@ impl EvidenceReader {
         let schema = catalog.schema(batch.stream)?;
         let key = IndexKey::for_batch(range, &batch.batch_id, schema.digest())?;
         state.proof(key.encoded_bytes())?;
-        let expected = match self.indexes.read(&key).await {
-            Ok(expected) => expected,
+        let expected = match intact(self.indexes.read(&key).await) {
+            Ok(Some(expected)) => expected,
+            Ok(None) => {
+                rows.gaps.push(gap(batch, None, EvidenceGapReason::Damaged));
+                return Ok(());
+            }
             Err(error) if error.detail == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::NotReady)) => {
                 rows.gaps.push(gap(batch, None, EvidenceGapReason::ProjectionProofUnavailable));
                 return Ok(());
@@ -499,46 +559,74 @@ impl EvidenceReader {
                 .returned_rows
                 .checked_add(page.rows.len() as u32)
                 .ok_or_else(|| locate_error!(capacity()))?;
-            let mut seen = BTreeSet::new();
+            // The archive can hold a row twice. One good copy of it is enough.
+            let (mut seen, mut damaged) = (BTreeSet::new(), BTreeSet::new());
             for row in page.rows {
-                let ordinal = row
-                    .get(ordinal_column)
-                    .and_then(Value::as_u64)
-                    .and_then(|value| usize::try_from(value).ok())
-                    .filter(|ordinal| *ordinal > after && *ordinal <= until)
-                    .ok_or_else(|| locate_error!(invalid()))?;
-                if schema.returned_digest(&row)? != expected[ordinal - 1].digest {
-                    return Err(locate_error!(invalid()));
-                }
-                if !seen.insert(ordinal) {
+                let position = row.get(ordinal_column).and_then(Value::as_u64);
+                let position = position.and_then(|value| usize::try_from(value).ok());
+                let Some(ordinal) = position.filter(|ordinal| *ordinal > after && *ordinal <= until) else {
+                    // It can be any of those that nothing else shows.
+                    damaged.extend(after + 1..=until);
+                    continue;
+                };
+                if seen.contains(&ordinal) {
                     continue;
                 }
-                let values = self.store.logical_values(batch.stream, &row)?;
-                let expansion = crate::analytical::payloads::expanded_bytes(batch.stream, &values)?;
-                if expansion > 0 {
-                    state.reserve_expansion(expansion)?;
-                    // A small page can expand into many large plans. Recheck cancellation between bodies.
-                    tokio::task::yield_now().await;
+                if schema.returned_digest(&row).ok() != Some(expected[ordinal - 1].digest) {
+                    damaged.insert(ordinal);
+                    continue;
                 }
-                match decode::record::<D>(range, batch.stream, &values, &batch.rows[ordinal - 1])? {
-                    Decoded::Record(row) => rows.records.push(VerifiedEvidenceRecord {
+                let receipt = &batch.rows[ordinal - 1];
+                match intact(self.decoded(range, batch, receipt, &row, state).await)? {
+                    None => {
+                        damaged.insert(ordinal);
+                        continue;
+                    }
+                    Some(Decoded::Record(row)) => rows.records.push(VerifiedEvidenceRecord {
                         batch_id: batch.batch_id.clone(),
                         row_ordinal: ordinal as u32,
-                        native_payload_sha256: batch.rows[ordinal - 1].payload_digest.clone().into(),
+                        native_payload_sha256: receipt.payload_digest.clone().into(),
                         row: *row,
                     }),
-                    Decoded::Unavailable(reason) => rows.gaps.push(gap(batch, Some(ordinal), reason)),
+                    Some(Decoded::Unavailable(reason)) => rows.gaps.push(gap(batch, Some(ordinal), reason)),
                 }
+                seen.insert(ordinal);
             }
-            for ordinal in after + 1..=until {
-                if !seen.contains(&ordinal) {
-                    rows.gaps.push(gap(batch, Some(ordinal), EvidenceGapReason::MissingRows));
-                }
+            for ordinal in (after + 1..=until).filter(|ordinal| !seen.contains(ordinal)) {
+                let reason = match damaged.contains(&ordinal) {
+                    true => EvidenceGapReason::Damaged,
+                    false => EvidenceGapReason::MissingRows,
+                };
+                rows.gaps.push(gap(batch, Some(ordinal), reason));
             }
             after = until;
         }
         Ok(())
     }
+
+    async fn decoded<D: EvidenceDomain>(
+        &self,
+        range: &CommittedRange<D>,
+        batch: &BatchManifest,
+        receipt: &RowReceipt,
+        row: &[Value],
+        state: &mut ReadState<'_>,
+    ) -> Result<Decoded<ExportedRecord<D::Row>>> {
+        let values = self.store.logical_values(batch.stream, row)?;
+        let expansion = crate::analytical::payloads::expanded_bytes(batch.stream, &values)?;
+        if expansion > 0 {
+            state.reserve_expansion(expansion)?;
+            // A small page can expand into many large plans. Recheck cancellation between bodies.
+            tokio::task::yield_now().await;
+        }
+        decode::record::<D>(range, batch.stream, &values, receipt)
+    }
+}
+
+enum Publication {
+    Intact,
+    Damaged,
+    Missing,
 }
 
 struct ReadRows<'a, Row: culprit_protocol::RetainedRecord> {
@@ -671,5 +759,11 @@ fn invalid() -> culprit_model::Error {
 }
 
 fn unpublished() -> EvidenceGap {
-    EvidenceGap { stream: None, batch_id: None, row_ordinal: None, reason: EvidenceGapReason::NotPublished }
+    whole_capture(EvidenceGapReason::NotPublished)
+}
+fn damaged_capture() -> EvidenceGap {
+    whole_capture(EvidenceGapReason::Damaged)
+}
+fn whole_capture(reason: EvidenceGapReason) -> EvidenceGap {
+    EvidenceGap { stream: None, batch_id: None, row_ordinal: None, reason }
 }

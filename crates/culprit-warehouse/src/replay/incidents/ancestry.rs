@@ -3,7 +3,7 @@ use super::{
     ArchiveDomain, Assembly, BTreeMap, DerivedInputReference, DerivedInputRole, DiagnosticAncestryReference,
     DiagnosticAncestryRole, DiagnosticAncestryTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceGap,
     EvidenceGapReason, EvidenceRelationship, IncidentEvidenceAvailability, IncidentReadGap,
-    MAX_DIAGNOSTIC_ANCESTRY_LINKS, Result, invalid, range_id_for, references,
+    MAX_DIAGNOSTIC_ANCESTRY_LINKS, Result, intact, invalid, range_id_for, references,
 };
 use culprit_model::OriginalDigest;
 
@@ -153,7 +153,9 @@ impl<D: ArchiveDomain> Assembly<'_, D> {
             return Ok(not_committed());
         }
         if let Some(capture) = self.captures.get(range) {
-            references::validate_capture_reference(capture, expected)?;
+            if intact(references::validate_capture_reference(capture, expected))?.is_none() {
+                return Ok(unavailable(EvidenceGapReason::Damaged));
+            }
             // Native/source coverage is independent; this state authenticates the header only.
             return Ok(if capture.gaps().iter().any(|gap| gap.reason == EvidenceGapReason::NotPublished) {
                 IncidentEvidenceAvailability::Unavailable { gaps: capture.gaps().to_vec() }
@@ -162,7 +164,7 @@ impl<D: ArchiveDomain> Assembly<'_, D> {
             });
         }
         if !self.metadata.contains_key(range) {
-            if self.captures.len() + self.metadata.len() + self.missing_originals.len() >= self.capture_limit {
+            if !self.has_room() {
                 self.note_capture_limit();
                 return Ok(IncidentEvidenceAvailability::LimitReached);
             }
@@ -182,6 +184,10 @@ impl<D: ArchiveDomain> Assembly<'_, D> {
                     self.missing_originals.insert(key);
                     return Ok(not_committed());
                 }
+                crate::replay::EvidenceMetadataLookup::Damaged => {
+                    self.damaged.insert_capture(range, None);
+                    return Ok(unavailable(EvidenceGapReason::Damaged));
+                }
             }
         }
         let metadata = &self.metadata[range];
@@ -189,9 +195,9 @@ impl<D: ArchiveDomain> Assembly<'_, D> {
             || metadata.capture_manifest_sha256() != expected.manifest_sha256
             || D::captured_range(metadata.source())?.scope_id != expected.source_scope_id
         {
-            return Err(invalid());
+            return Ok(unavailable(EvidenceGapReason::Damaged));
         }
-        Ok(if metadata.is_read_complete() {
+        Ok(if metadata.is_published() {
             IncidentEvidenceAvailability::Authenticated
         } else {
             IncidentEvidenceAvailability::Unavailable { gaps: metadata.gaps().to_vec() }
@@ -210,12 +216,11 @@ pub(super) fn row_gaps(gaps: &[EvidenceGap], reference: &DiagnosticEvidenceRef) 
 }
 
 fn not_committed() -> IncidentEvidenceAvailability {
-    IncidentEvidenceAvailability::Unavailable {
-        gaps: vec![EvidenceGap {
-            stream: None,
-            batch_id: None,
-            row_ordinal: None,
-            reason: EvidenceGapReason::OriginalNotCommitted,
-        }],
-    }
+    unavailable(EvidenceGapReason::OriginalNotCommitted)
+}
+fn unavailable(reason: EvidenceGapReason) -> IncidentEvidenceAvailability {
+    IncidentEvidenceAvailability::Unavailable { gaps: vec![whole_capture(reason)] }
+}
+pub(super) fn whole_capture(reason: EvidenceGapReason) -> EvidenceGap {
+    EvidenceGap { stream: None, batch_id: None, row_ordinal: None, reason }
 }

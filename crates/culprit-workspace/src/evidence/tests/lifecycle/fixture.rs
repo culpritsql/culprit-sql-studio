@@ -69,6 +69,16 @@ impl Objects {
         let (_, (bytes, _)) = entries.iter_mut().find(|(key, _)| key.starts_with("manifests/")).unwrap();
         bytes.push(b' ');
     }
+    pub(in crate::evidence::tests) fn corrupt_manifest_of(&self, range: &CommittedRange) {
+        let key = format!("manifests/{}.json", range.manifest_digest());
+        self.entries.lock().unwrap().get_mut(&key).unwrap().0.push(b' ');
+    }
+    /// Damages the original rows of one table, so that nothing can replace them in the archive.
+    pub(in crate::evidence::tests) fn corrupt_originals_of(&self, range: &CommittedRange, stream: TelemetryStream) {
+        let batch = range.manifest().batches.iter().find(|batch| batch.stream == stream).unwrap();
+        let mut entries = self.entries.lock().unwrap();
+        entries.get_mut(&batch.object).unwrap().0[0] ^= 1;
+    }
 }
 struct PendingRead<'a>(&'a AtomicUsize);
 impl Drop for PendingRead<'_> {
@@ -592,6 +602,29 @@ impl Fixture {
     ) {
         let batch = range.manifest().batches.iter().find(|batch| batch.stream == stream).unwrap();
         self.store.rows.lock().unwrap().get_mut(&batch.batch_id).unwrap().remove(position);
+    }
+    /// Changes what the table holds in one row, as a fault of the store or a wrong write would.
+    pub(in crate::evidence::tests) fn corrupt_row(
+        &self,
+        range: &CommittedRange,
+        stream: TelemetryStream,
+        position: usize,
+        column: &str,
+    ) {
+        let columns = self.store.catalog.get(stream).unwrap().columns();
+        let column = columns.iter().position(|known| known.name == column).unwrap();
+        let batch = range.manifest().batches.iter().find(|batch| batch.stream == stream).unwrap();
+        let mut rows = self.store.rows.lock().unwrap();
+        rows.get_mut(&batch.batch_id).unwrap()[position][column] = serde_json::json!("damaged");
+    }
+    pub(in crate::evidence::tests) fn restore_rows(
+        &self,
+        range: &CommittedRange,
+        stream: TelemetryStream,
+        rows: Vec<Vec<Value>>,
+    ) {
+        let batch = range.manifest().batches.iter().find(|batch| batch.stream == stream).unwrap();
+        self.store.rows.lock().unwrap().insert(batch.batch_id.clone(), rows);
     }
     pub(in crate::evidence::tests) fn candidate_pages(&self, pages: Vec<Vec<Vec<Value>>>) {
         self.store.candidate_pages.lock().unwrap().extend(pages);

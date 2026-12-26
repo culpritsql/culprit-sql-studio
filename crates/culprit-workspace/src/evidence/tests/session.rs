@@ -417,7 +417,7 @@ async fn an_original_not_committed_in_a_valid_root_is_a_paid_lookup_value_and_do
 }
 
 #[tokio::test]
-async fn missing_unvalidated_root_corrupt_manifest_and_denied_publication_never_become_soft_original_absence() {
+async fn missing_unvalidated_root_corrupt_manifest_and_denied_publication_never_become_original_absence() {
     for failure in ["root", "manifest", "permission"] {
         let fixture = Fixture::new().await;
         let token = CancellationToken::new();
@@ -434,14 +434,18 @@ async fn missing_unvalidated_root_corrupt_manifest_and_denied_publication_never_
             _ => unreachable!(),
         }
         let mut session = fixture.service.session(fixture.request.budget, &token).unwrap();
-        let error = session.lookup_metadata_reference(&reference).await.unwrap_err();
+        let found = session.lookup_metadata_reference(&reference).await;
+        if failure == "manifest" {
+            // Something is there, and it isn't what the reference means. Whoever asked can go on with the others.
+            assert!(matches!(found, Ok(crate::evidence::EvidenceMetadataLookup::Damaged)));
+            assert!(session.completed_metrics().proof_bytes > 0);
+            continue;
+        }
+        let error = found.unwrap_err();
         if failure == "permission" {
             assert_eq!(error.code, culprit_model::error::ErrorCode::PermissionDenied);
         } else {
-            assert!(matches!(
-                error.detail,
-                Some(ErrorDetail::Delivery(DeliveryProblem::NotReady | DeliveryProblem::Integrity))
-            ));
+            assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::NotReady)));
         }
         assert_poisoned(&mut session, &fixture).await;
     }

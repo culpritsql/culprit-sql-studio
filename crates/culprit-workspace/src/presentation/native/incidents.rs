@@ -42,6 +42,11 @@ pub fn incidents(report: &IncidentReadReport) -> String {
         append(&mut output, t!("incident.cli.action", action = preview(&incident.developer_action)));
         append(&mut output, t!("incident.cli.verification", verification = preview(&incident.verification)));
     }
+    for gap in &report.gaps {
+        if let culprit_protocol::IncidentReadGap::DamagedRows { damaged } = gap {
+            append(&mut output, damaged.explanation());
+        }
+    }
     if !report.discovery_complete {
         append(&mut output, t!("evidence.cli.read_incomplete"));
     }

@@ -1,10 +1,11 @@
 //! One namespace-bound database/window action shares publication, original, ancestry and CPU ownership.
 use super::{
-    Arc, ArchiveDomain, Assembly, CancellationToken, DeliveryProblem, EvidenceCapture, EvidenceCaptureMetadata,
-    EvidenceFamily, EvidenceReadBudget, EvidenceRelationship, EvidenceService, EvidenceSession, IncidentRequest,
-    MAX_COLLECTED_WINDOW_INPUTS, MAX_DERIVED_OUTPUT_BYTES, MAX_PUBLISHED_RESOURCE_PAGE_ROWS, PublishedResourceCursor,
-    PublishedResourceRequest, PublishedResourceWindow, Result, WarehouseWindowGap, WarehouseWindowQuery,
-    WarehouseWindowView, WindowOriginal, WindowReport, WindowWorkload, capacity, invalid, named,
+    Arc, ArchiveDomain, Assembly, CancellationToken, Captured, DeliveryProblem, EvidenceCapture,
+    EvidenceCaptureMetadata, EvidenceFamily, EvidenceReadBudget, EvidenceRelationship, EvidenceService,
+    EvidenceSession, IncidentRequest, MAX_COLLECTED_WINDOW_INPUTS, MAX_DERIVED_OUTPUT_BYTES,
+    MAX_PUBLISHED_RESOURCE_PAGE_ROWS, PublishedResourceCursor, PublishedResourceRequest, PublishedResourceWindow,
+    Result, WarehouseWindowGap, WarehouseWindowQuery, WarehouseWindowView, WindowOriginal, WindowReport,
+    WindowWorkload, ancestry::whole_capture, capacity, invalid, named,
 };
 use crate::replay::{resources::SelectedPublications, session::metadata_reference};
 use culprit_evidence::analytical::evidence::{CountedWindow, PublishedResourceClock};
@@ -262,6 +263,9 @@ impl<'a, D: ArchiveDomain> SelectedWindow<'a, D> {
             }
         };
         published::place(&self.assembly, &mut self.published, &mut self.gaps, &self.request.window)?;
+        let damaged = self.assembly.damaged_rows();
+        let discovery_complete = self.discovery_complete && damaged.is_none();
+        self.gaps.extend(damaged.map(|damaged| WarehouseWindowGap::DamagedRows { damaged }));
         let incidents = self.assembly.report(&self.incident_request, self.relationships)?;
         let window = &self.request.window;
         let page = self.counted.map(|counted| CountedPage { cases: counted.cases, answered: &self.answered });
@@ -278,7 +282,7 @@ impl<'a, D: ArchiveDomain> SelectedWindow<'a, D> {
         }
         let mut report = WarehouseWindowReport {
             request: self.request,
-            discovery_complete: self.discovery_complete,
+            discovery_complete,
             next: self.next,
             originals: self.originals,
             workload,

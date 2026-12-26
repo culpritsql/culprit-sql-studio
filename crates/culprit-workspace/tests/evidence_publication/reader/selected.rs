@@ -286,31 +286,30 @@ async fn a_row_asked_for_without_its_digests_is_checked_like_every_other() {
     refused(DiagnosticEvidenceRef { record_id: other.record_id, ..asked.clone() }).await;
     refused(DiagnosticEvidenceRef { native_key: other.native_key, ..asked.clone() }).await;
     *fixture.store.fault.lock().unwrap() = Fault::Tampered;
-    refused(asked).await;
+    let found = fixture.read(std::slice::from_ref(&asked), budget).await.unwrap();
+    assert!(found.selected(&asked).unwrap().is_none() && !found.is_selection_complete());
 }
 
 #[tokio::test]
-async fn a_missing_selected_row_is_unavailable_and_an_outside_or_tampered_row_is_not_position_healed() {
+async fn a_missing_or_tampered_selected_row_is_unavailable_and_is_not_position_healed() {
     for tampered in [false, true] {
         let (source, rows) = many_queries(2);
         let fixture = Fixture::new(source, rows).await;
         let reference = fixture.reference(TelemetryStream::QueryDefinitions, 2);
         *fixture.store.fault.lock().unwrap() = if tampered { Fault::Tampered } else { Fault::Missing };
-        let result = fixture.read(std::slice::from_ref(&reference), EvidenceReadBudget::default()).await;
-        if tampered {
-            assert_eq!(result.unwrap_err().detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
-        } else {
-            let result = result.unwrap();
-            assert!(!result.is_selection_complete());
-            assert!(result.selected(&reference).unwrap().is_none());
-            assert_eq!(result.gaps()[0].reason, EvidenceGapReason::MissingRows);
-            assert_eq!(result.metrics().selected_rows, 1);
-        }
+        let result = fixture.read(std::slice::from_ref(&reference), EvidenceReadBudget::default()).await.unwrap();
+        assert!(!result.is_selection_complete());
+        assert!(result.selected(&reference).unwrap().is_none());
+        assert_eq!(
+            result.gaps().iter().map(|gap| gap.reason).collect::<Vec<_>>(),
+            [if tampered { EvidenceGapReason::Damaged } else { EvidenceGapReason::MissingRows }]
+        );
+        assert_eq!(result.metrics().selected_rows, 1);
     }
 }
 
 #[tokio::test]
-async fn a_late_whole_index_checksum_tamper_is_refused_even_for_one_selected_position() {
+async fn a_late_whole_index_checksum_tamper_proves_nothing_even_for_one_selected_position() {
     let (source, rows) = many_queries(1000);
     let fixture = Fixture::new(source, rows).await;
     let reference = fixture.reference(TelemetryStream::QueryDefinitions, 1);
@@ -319,10 +318,9 @@ async fn a_late_whole_index_checksum_tamper_is_refused_even_for_one_selected_pos
         let (_, bytes) = objects.iter_mut().find(|(key, _)| key.starts_with("validation/")).unwrap();
         *bytes.last_mut().unwrap() ^= 1;
     }
-    assert_eq!(
-        fixture.read(&[reference], EvidenceReadBudget::default()).await.unwrap_err().detail,
-        Some(ErrorDetail::Delivery(DeliveryProblem::Integrity))
-    );
+    let result = fixture.read(std::slice::from_ref(&reference), EvidenceReadBudget::default()).await.unwrap();
+    assert!(result.selected(&reference).unwrap().is_none());
+    assert_eq!(result.gaps().iter().map(|gap| gap.reason).collect::<Vec<_>>(), [EvidenceGapReason::Damaged]);
     assert!(fixture.store.rows.lock().unwrap().is_empty());
 }
 

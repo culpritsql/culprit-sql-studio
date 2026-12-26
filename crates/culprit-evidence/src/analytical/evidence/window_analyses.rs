@@ -1,7 +1,7 @@
 //! Which analyses answer a window of one database, and in which order they are read: the one with the worst case first.
 //! The warehouse chooses them with the ranking of its answer views. What it says here is a hint: every analysis is proven
 //! from its own capture before a reader sees anything of it.
-use super::CollectedEvidenceMetrics;
+use super::{CollectedEvidenceMetrics, DamagedRowSet, damaged::Listed};
 use crate::analytical::ranked_answers::CountedCase;
 use culprit_model::{Result, UtcInstant, error_detail::DeliveryProblem, locate_error, valid_digest};
 use culprit_protocol::derived_diagnosis::DerivedAnswerKind;
@@ -14,6 +14,7 @@ pub struct WindowAnalyses {
     pub has_more: bool,
     pub counted: CountedWindow,
     pub charged_candidate_rows: u32,
+    pub damaged: DamagedRowSet,
     pub metrics: CollectedEvidenceMetrics,
 }
 
@@ -80,20 +81,14 @@ fn decode_case(text: &str) -> Result<CountedCase> {
     })
 }
 
-pub(super) fn page(
-    rows: Vec<(CountedWindow, ListedAnalysis)>,
-    page_rows: u32,
-    metrics: CollectedEvidenceMetrics,
-) -> Result<WindowAnalyses> {
+pub(super) fn page(page: Listed<(CountedWindow, ListedAnalysis)>) -> Result<WindowAnalyses> {
+    let Listed { rows, has_more, charged_rows, damaged, metrics } = page;
     let counted = rows.first().map(|(counted, _)| *counted).unwrap_or_default();
-    if rows.iter().any(|(other, _)| *other != counted) || rows.len() > page_rows as usize + 1 {
+    if rows.iter().any(|(other, _)| *other != counted) {
         return Err(locate_error!(invalid()));
     }
-    let charged_candidate_rows = count(rows.len());
-    let has_more = rows.len() > page_rows as usize;
-    let mut listed: Vec<_> = rows.into_iter().map(|(_, listed)| listed).collect();
-    listed.truncate(page_rows as usize);
-    Ok(WindowAnalyses { listed, has_more, counted, charged_candidate_rows, metrics })
+    let listed = rows.into_iter().map(|(_, listed)| listed).collect();
+    Ok(WindowAnalyses { listed, has_more, counted, charged_candidate_rows: charged_rows, damaged, metrics })
 }
 
 fn count(length: usize) -> u32 {

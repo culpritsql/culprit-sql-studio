@@ -1,5 +1,5 @@
 use super::{CountedWindow, decode, page};
-use crate::analytical::evidence::CollectedEvidenceMetrics;
+use crate::analytical::evidence::damaged::Listed;
 use culprit_model::plan::digest;
 use culprit_protocol::derived_diagnosis::DerivedAnswerKind;
 use serde_json::{Value, json};
@@ -29,12 +29,12 @@ fn a_page_says_which_cases_it_has_and_how_many_the_whole_window_has() {
 
     let second = decode(&row("b", [5, 200, 1], 3, &[SPILL])).unwrap();
     assert_eq!(second.1.cases_before(), 2);
-    let both = page(vec![first.clone(), second.clone()], 1, CollectedEvidenceMetrics::default()).unwrap();
+    let both = page(Listed::of(vec![first.clone(), second.clone()], 1)).unwrap();
     assert!(both.has_more && both.listed == [first.1.clone()]);
     assert_eq!((both.counted, both.charged_candidate_rows), (first.0, 2));
-    assert!(!page(vec![first, second], 2, CollectedEvidenceMetrics::default()).unwrap().has_more);
+    assert!(!page(Listed::of(vec![first, second], 2)).unwrap().has_more);
 
-    let nobody = page(vec![], 1, CollectedEvidenceMetrics::default()).unwrap();
+    let nobody = page(Listed::of(vec![], 1)).unwrap();
     assert_eq!(nobody.counted.analyses, 0, "no row means that nobody looked");
 }
 
@@ -55,5 +55,5 @@ fn a_list_that_contradicts_itself_is_refused() {
     unknown[0] = json!("not a range");
     assert!(decode(&unknown).is_err());
     let rows = [[5, 200, 1], [6, 200, 1]].map(|whole| decode(&row("a", whole, 1, &[SPILL])).unwrap());
-    assert!(page(rows.into(), 2, CollectedEvidenceMetrics::default()).is_err(), "two totals for one window");
+    assert!(page(Listed::of(rows.into(), 2)).is_err(), "two totals for one window");
 }

@@ -267,6 +267,11 @@ impl Archive {
     async fn single() -> Self {
         Self::new(vec![crate::capture_fixtures::informational::informational_query_evidence()]).await
     }
+    async fn two_databases() -> Self {
+        let mut cases = crate::capture_fixtures::source_partitions::replica_activity_evidence_cases();
+        cases.truncate(2);
+        Self::new(cases).await
+    }
     /// The recovery store no longer holds what the warehouse names.
     fn lose_the_originals(&self) {
         let mut stored = self.objects.objects.lock().unwrap();
@@ -367,19 +372,40 @@ async fn absent_publication_or_committed_original_does_not_expose_identity_or_me
     assert_eq!(archive.store.requests.load(Ordering::SeqCst), 0, "an unavailable namespace is not an empty inventory");
 }
 #[tokio::test]
-async fn foreign_namespace_modified_pointer_and_original_manifest_tampering_refuse_instead_of_returning_labels() {
+async fn foreign_namespace_modified_pointer_and_original_manifest_tampering_never_return_labels() {
+    fn assert_only_damaged(result: &PublishedResources) {
+        assert!(result.resources.is_empty() && !result.discovery_complete);
+        let [PublishedResourceGap::DamagedRows { damaged }] = &result.gaps[..] else { panic!("{:?}", result.gaps) };
+        assert_eq!(damaged.rows, 1);
+        assert!(damaged.from.is_some());
+    }
     for fault in [Fault::ForeignNamespace, Fault::TamperedHint] {
         let archive = Archive::single().await;
         *archive.store.fault.lock().unwrap() = fault;
-        let error = archive.read().await.unwrap_err();
-        assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_only_damaged(&archive.read().await.unwrap());
         assert_eq!(archive.store.requests.load(Ordering::SeqCst), 1, "no publication proof follows a forged candidate");
     }
     let archive = Archive::single().await;
     let manifest = &archive.manifests[0];
     let key = format!("manifests/{}.json", manifest.digest().unwrap());
     archive.objects.objects.lock().unwrap().get_mut(&key).unwrap().push(b' ');
-    assert_eq!(archive.read().await.unwrap_err().detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_only_damaged(&archive.read().await.unwrap());
+}
+/// A single damaged publication among several hides none of the others.
+#[tokio::test]
+async fn a_damaged_database_costs_the_list_only_itself() {
+    let archive = Archive::two_databases().await;
+    let all = archive.read().await.unwrap();
+    assert!(all.discovery_complete);
+    assert_eq!(all.resources.len(), 2);
+    let key = format!("manifests/{}.json", archive.manifests[0].digest().unwrap());
+    archive.objects.objects.lock().unwrap().get_mut(&key).unwrap().push(b' ');
+    let rest = archive.read().await.unwrap();
+    assert_eq!(rest.resources.len(), 1);
+    let [PublishedResourceGap::DamagedRows { damaged }] = &rest.gaps[..] else { panic!("{:?}", rest.gaps) };
+    let recorded = |at: &str| culprit_model::UtcInstant::parse(at).unwrap();
+    assert_eq!(damaged.rows, 1);
+    assert_eq!(recorded(damaged.from.as_ref().unwrap()), recorded(&archive.manifests[0].collected_until));
 }
 #[tokio::test]
 async fn native_unavailable_partial_and_unknown_clock_are_independent_from_complete_archive_read() {

@@ -477,12 +477,21 @@ async fn a_canonically_published_finding_cannot_substitute_another_original_row_
 }
 
 #[tokio::test]
-async fn a_changed_immutable_manifest_is_refused_before_any_derived_or_native_window_result() {
+async fn a_changed_immutable_manifest_shows_nothing_of_its_capture_and_is_counted() {
     let (fixture, request) = fixture().await;
     fixture.objects.corrupt_manifest();
-    let error =
-        fixture.service.window(&request, EvidenceReadBudget::default(), &CancellationToken::new()).await.unwrap_err();
-    assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    let mut report =
+        fixture.service.window(&request, EvidenceReadBudget::default(), &CancellationToken::new()).await.unwrap();
+    assert!(report.originals.is_empty() && report.published.is_empty());
+    assert!(report.workload.analysis().is_none_or(|analysis| analysis.sections.is_empty()));
+    assert!(!report.discovery_complete);
+    let damaged = report.gaps.iter().filter_map(|gap| match gap {
+        WarehouseWindowGap::DamagedRows { damaged } => Some(damaged.rows),
+        _ => None,
+    });
+    assert_eq!(damaged.collect::<Vec<_>>(), [1]);
+    let text = crate::presentation::native::window(&mut report, &culprit_portable_roster::builtin_roster()).unwrap();
+    assert!(text.contains("1 row of the archive is damaged and isn't shown here."), "{text}");
 }
 
 #[tokio::test]

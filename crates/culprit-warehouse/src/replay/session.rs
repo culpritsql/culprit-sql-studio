@@ -16,7 +16,7 @@ use culprit_model::{
     error_detail::{CollectionStop, DeliveryProblem},
     valid_digest,
 };
-use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceGapReason};
 pub(super) use metadata::MetadataAccounting;
 pub use original::EvidenceMetadataLookup;
 use original::OriginalRead;
@@ -84,6 +84,11 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
 
     pub fn completed_metrics(&self) -> &CollectedEvidenceMetrics {
         &self.metrics
+    }
+
+    /// Whether another read may follow. A failed one takes along what is left.
+    pub(super) fn can_go_on(&self) -> bool {
+        self.remaining.is_some()
     }
 
     /// Whether this error only says that the allowance or the time for reads is used up. What was read before is still
@@ -251,8 +256,9 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
             },
             |service, budget, fence| async move {
                 let original = OriginalRead::open(service, range_id, &ranges, budget, fence).await?;
-                let Some(source) = original.source() else {
-                    return Ok((NamedCapture::NotCommitted, original.usage()?));
+                let source = match original.source() {
+                    Ok(source) => source,
+                    Err(reason) => return Ok((NamedCapture::Missing(reason), original.usage()?)),
                 };
                 let families = choose(source)?;
                 if families.is_empty() {
@@ -364,8 +370,8 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
 /// What came of a range that the warehouse named.
 pub(super) enum NamedCapture<D: ArchiveDomain> {
     Read(Box<EvidenceCapture<D>>),
-    /// The recovery store has no such capture.
-    NotCommitted,
+    /// The recovery store has no such capture, or a damaged one.
+    Missing(EvidenceGapReason),
     NotWanted,
 }
 

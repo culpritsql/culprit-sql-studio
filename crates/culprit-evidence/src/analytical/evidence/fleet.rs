@@ -1,7 +1,8 @@
 //! Bounded per-resource fleet candidate discovery. Every selected candidate is authenticated against immutable
 //! recovery manifests and projection indexes before entering a fleet report.
+use super::damaged::Listed;
 use super::{
-    CollectedEvidenceMetrics, EvidenceReadBudget, PublishedResourceClock, PublishedResourceContent,
+    CollectedEvidenceMetrics, DamagedRowSet, EvidenceReadBudget, PublishedResourceClock, PublishedResourceContent,
     PublishedResourceHint, PublishedResourceQuery,
 };
 use crate::{analytical::ranked_answers::AnalysisRules, delivery::contract::Contract};
@@ -94,20 +95,17 @@ pub struct FleetDiscoveryPage {
     pub candidates: Vec<PublishedResourceHint>,
     pub next: Option<WarehouseFleetCursor>,
     pub charged_candidate_rows: u32,
+    pub damaged: DamagedRowSet,
     pub metrics: CollectedEvidenceMetrics,
 }
 
 pub(super) fn page(
     contract: &Contract,
     request: &FleetResourceQuery,
-    mut candidates: Vec<PublishedResourceHint>,
-    metrics: CollectedEvidenceMetrics,
+    page: Listed<PublishedResourceHint>,
 ) -> Result<FleetDiscoveryPage> {
+    let Listed { rows: candidates, has_more, charged_rows: charged_candidate_rows, damaged, metrics } = page;
     request.validate(contract)?;
-    if candidates.len() > request.selection.page_rows as usize + 1 {
-        return Err(locate_error!(invalid()));
-    }
-    let charged_candidate_rows = candidates.len() as u32;
     let mut previous = request.selection.after.as_ref().map(|cursor| cursor.resource_id.as_str());
     for candidate in &candidates {
         let current = candidate.position.resource_id.as_str();
@@ -116,16 +114,15 @@ pub(super) fn page(
         }
         previous = Some(current);
     }
-    let next = if candidates.len() > request.selection.page_rows as usize {
-        candidates.pop();
-        Some(WarehouseFleetCursor {
+    // Without a row that can be read there is no place to go on from.
+    let next = match candidates.last().filter(|_| has_more) {
+        Some(last) => Some(WarehouseFleetCursor {
             selection_key: request.key(contract)?,
-            resource_id: candidates.last().ok_or_else(|| locate_error!(invalid()))?.position.resource_id.clone(),
-        })
-    } else {
-        None
+            resource_id: last.position.resource_id.clone(),
+        }),
+        None => None,
     };
-    Ok(FleetDiscoveryPage { candidates, next, charged_candidate_rows, metrics })
+    Ok(FleetDiscoveryPage { candidates, next, charged_candidate_rows, damaged, metrics })
 }
 
 fn invalid() -> culprit_model::Error {

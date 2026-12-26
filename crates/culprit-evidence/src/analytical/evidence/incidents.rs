@@ -1,5 +1,5 @@
 //! Bounded database/time discovery returns hints only; original manifests and rows remain the proof owner.
-use super::{CollectedEvidenceMetrics, EvidenceReadBudget};
+use super::{CollectedEvidenceMetrics, DamagedRowSet, EvidenceReadBudget, damaged::Listed};
 use culprit_model::Result;
 use culprit_model::locate_error;
 use culprit_model::{
@@ -202,19 +202,18 @@ pub struct IncidentDiscoveryPage {
     pub next: Option<IncidentCandidateCursor>,
     /// These are unverified candidate rows, deliberately separate from authenticated selected_rows.
     pub charged_candidate_rows: u32,
+    pub damaged: DamagedRowSet,
     pub metrics: CollectedEvidenceMetrics,
 }
 
 pub(super) fn page(
     request: &IncidentDiscoveryRequest,
-    mut candidates: Vec<IncidentCandidateHint>,
-    metrics: CollectedEvidenceMetrics,
+    page: Listed<IncidentCandidateHint>,
 ) -> Result<IncidentDiscoveryPage> {
+    let Listed { rows: mut candidates, has_more, charged_rows: charged_candidate_rows, damaged, metrics } = page;
     request.validate()?;
-    if candidates.len() > request.page_rows as usize + 1 {
-        return Err(locate_error!(invalid()));
-    }
-    let charged_candidate_rows = candidates.len() as u32;
+    // Two copies of one row that differ are next to each other. They name the same original, which tells what is right.
+    candidates.dedup_by(|later, earlier| later.position == earlier.position);
     let mut previous = request.after.as_ref().map(|cursor| &cursor.position);
     for candidate in &candidates {
         if !matches_selection(request, candidate)?
@@ -227,16 +226,12 @@ pub(super) fn page(
         }
         previous = Some(&candidate.position);
     }
-    let next = if candidates.len() > request.page_rows as usize {
-        candidates.pop();
-        Some(IncidentCandidateCursor {
-            request_sha256: request.key()?,
-            position: candidates.last().ok_or_else(|| locate_error!(invalid()))?.position.clone(),
-        })
-    } else {
-        None
+    // Without a row that can be read there is no place to go on from.
+    let next = match candidates.last().filter(|_| has_more) {
+        Some(last) => Some(IncidentCandidateCursor { request_sha256: request.key()?, position: last.position.clone() }),
+        None => None,
     };
-    Ok(IncidentDiscoveryPage { candidates, next, charged_candidate_rows, metrics })
+    Ok(IncidentDiscoveryPage { candidates, next, charged_candidate_rows, damaged, metrics })
 }
 fn order(before: &IncidentCandidatePosition, after: &IncidentCandidatePosition) -> std::cmp::Ordering {
     (

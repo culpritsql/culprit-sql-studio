@@ -17,6 +17,9 @@ impl<D: ArchiveDomain> RecordSelections<D> {
     pub(super) fn new() -> Self {
         Self { rows: BTreeMap::new() }
     }
+    pub(super) fn all(&self) -> impl Iterator<Item = &SelectedEvidenceRecords<D>> {
+        self.rows.values().map(Arc::as_ref)
+    }
     fn known(&self, reference: &DiagnosticEvidenceRef) -> Result<Option<OriginalRows<D>>> {
         let Some(selected) = self.rows.get(&key(reference)?) else { return Ok(None) };
         if !selected.contains_reference(reference)? {
