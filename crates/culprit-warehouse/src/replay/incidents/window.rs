@@ -7,7 +7,7 @@ use super::{
     WarehouseWindowView, WindowOriginal, WindowReport, WindowWorkload, capacity, invalid, named,
 };
 use crate::replay::{resources::SelectedPublications, session::metadata_reference};
-use culprit_evidence::analytical::evidence::{CountedWindow, PublishedResourceClock, PublishedResourceContent};
+use culprit_evidence::analytical::evidence::{CountedWindow, PublishedResourceClock};
 use culprit_evidence::analytical::ranked_answers::{CountedCase, CountedPage};
 use culprit_evidence::{original_projection::references::from_capture as reference, reader_contract};
 use culprit_model::serialization::JsonSizeError;

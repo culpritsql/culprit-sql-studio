@@ -7,6 +7,7 @@ use culprit_evidence::analytical::ProjectionCatalog;
 use culprit_evidence::analytical::evidence::FleetResourceQuery;
 use culprit_evidence::analytical::evidence::IncidentDiscoveryRequest;
 use culprit_evidence::analytical::evidence::PublishedResourceQuery;
+use culprit_evidence::analytical::evidence::WindowPartsQuery;
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
 use culprit_evidence::analytical::test_support::read_only::ReadOnlyStore;

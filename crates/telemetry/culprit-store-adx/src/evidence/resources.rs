@@ -3,7 +3,7 @@ use super::{
     AdxReadStore,
     cursor::{self, Key},
 };
-use crate::{client::QueryRequest, response::Column};
+use crate::client::QueryRequest;
 use culprit_evidence::analytical::{
     evidence::{PublishedResourceClock, PublishedResourceContent, PublishedResourceQuery},
     read_store::AnalyticalReadPage,

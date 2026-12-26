@@ -1,12 +1,12 @@
 //! Existing publication schema and parameterized ClickHouse dialect; hints are not native authority.
 use super::{ClickHouseReadStore, nanos};
-use crate::{client::QueryRequest, response::Column, schema::quote};
+use crate::{client::QueryRequest, schema::quote};
 use culprit_evidence::analytical::{
     evidence::{PublishedResourceClock, PublishedResourceContent, PublishedResourceQuery},
     read_store::AnalyticalReadPage,
 };
 use culprit_evidence::delivery::contract::Contract;
-use culprit_model::{Result, error_detail::DeliveryProblem};
+use culprit_model::Result;
 use std::collections::BTreeMap;
 
 pub(super) async fn read(
