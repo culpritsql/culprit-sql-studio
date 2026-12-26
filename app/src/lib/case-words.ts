@@ -23,6 +23,7 @@ import type { DerivedStatementProof } from "../gen/DerivedStatementProof";
 import type { DerivedStatementSupport } from "../gen/DerivedStatementSupport";
 import type { DerivedUnproven } from "../gen/DerivedUnproven";
 import type { DerivedUnprovenAt } from "../gen/DerivedUnprovenAt";
+import type { DerivedWaitBasis } from "../gen/DerivedWaitBasis";
 import type { DerivedWaitEdge } from "../gen/DerivedWaitEdge";
 import type { DerivedWaiting } from "../gen/DerivedWaiting";
 import type { DerivedWhen } from "../gen/DerivedWhen";
@@ -68,6 +69,13 @@ const TRANSACTION: Record<TransactionWaitOwner, string> = {
   prepared: key("core.blocking.transaction.prepared"),
   orphaned: key("core.blocking.transaction.orphaned"),
   recovery: key("core.blocking.transaction.recovery"),
+};
+/** Why it is said that somebody waited for the blocker, if the server didn't say so itself. */
+const CONCLUDED: Record<DerivedWaitBasis, string | null> = {
+  "engine-reported": null,
+  "lock-pair": null,
+  concluded: key("view.case.wait.concluded"),
+  "only-candidate": key("view.case.wait.only_candidate"),
 };
 const STATEMENT: Record<DerivedParticipantStatement["kind"], string> = {
   suffered: key("view.case.statement.suffered"),
@@ -438,7 +446,8 @@ export function waitWords(edge: DerivedWaitEdge, participants: DerivedParticipan
   if (edge.blocker.kind === "participant") {
     const blocker = nameOf(edge.blocker.id, participants);
     words.push(elapsed == null ? t("view.case.wait.named", { waiter, blocker }) : t("view.case.wait.named_for", { waiter, blocker, elapsed }));
-    if (edge.basis === "concluded") words.push(t("view.case.wait.concluded", { blocker }));
+    const reason = CONCLUDED[edge.basis];
+    if (reason != null) words.push(t(reason, { blocker }));
   } else {
     words.push(elapsed == null ? t("view.case.wait.unknown", { waiter }) : t("view.case.wait.unknown_for", { waiter, elapsed }));
   }

@@ -6,7 +6,6 @@ use super::{
 use culprit_check_kit::{severity_score, share_score};
 use culprit_model::{
     Counter, Severity, Unit,
-    derived_diagnosis::DerivedWaitBasis,
     finding::Confidence,
     i18n::{Message, MessageValue},
     message,
@@ -96,8 +95,7 @@ fn reasons(case: &Case, status: Status, rule: Responsibility) -> Vec<culprit_mod
         _ => vec![contributed(&ends, status).unwrap_or_else(|| words::status(status))],
     };
     for End { entry, when, known, .. } in &ends {
-        if case.edges_to(entry, when).any(|edge| edge.basis == DerivedWaitBasis::Concluded) {
-            let reason = words::concluded(words::who(entry));
+        for reason in case.edges_to(entry, when).filter_map(|edge| words::concluded(edge.basis, words::who(entry))) {
             if !reasons.contains(&reason) {
                 reasons.push(reason);
             }
@@ -338,10 +336,14 @@ fn headline(judged: &Case, status: Status, waits: &Waits) -> Option<Message> {
             }
         }
     };
-    Some(match first.role {
-        Role::LastKnownBlocker => Message::paragraph(vec![kept_waiting, message!("view.case.headline.may_go_on")]),
-        _ => kept_waiting,
-    })
+    let mut said = vec![kept_waiting];
+    if ends.iter().filter(is_named).any(|end| end.is_only_candidate) {
+        said.push(message!("core.blocking.headline.likely"));
+    }
+    if first.role == Role::LastKnownBlocker {
+        said.push(message!("view.case.headline.may_go_on"));
+    }
+    Some(Message::paragraph(said))
 }
 
 fn names(entries: &[&DerivedParticipant]) -> Message {

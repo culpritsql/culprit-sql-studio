@@ -487,9 +487,13 @@ pub(super) fn unproven(reason: &DerivedUnproven) -> Message {
     }
 }
 
-/// How it is known whom somebody waited for, if the server didn't say so of that one.
-pub(super) fn concluded(blocker: Message) -> Message {
-    message!("view.case.wait.concluded", blocker = blocker)
+/// Why it is said that others waited for the blocker, if the server didn't say so itself.
+pub(super) fn concluded(basis: DerivedWaitBasis, blocker: Message) -> Option<Message> {
+    match basis {
+        DerivedWaitBasis::EngineReported | DerivedWaitBasis::LockPair => None,
+        DerivedWaitBasis::Concluded => Some(message!("view.case.wait.concluded", blocker = blocker)),
+        DerivedWaitBasis::OnlyCandidate => Some(message!("view.case.wait.only_candidate", blocker = blocker)),
+    }
 }
 
 /// Who waited for whom, and for what.
@@ -511,11 +515,7 @@ pub fn wait(edge: &DerivedWaitEdge, case: &DerivedParticipants) -> Vec<Message> 
         (None, Some(elapsed)) => message!("view.case.wait.unknown_for", waiter = waiter, elapsed = elapsed),
         (None, None) => message!("view.case.wait.unknown", waiter = waiter),
     }];
-    if edge.basis == DerivedWaitBasis::Concluded
-        && let Some(blocker) = named
-    {
-        words.push(concluded(blocker));
-    }
+    words.extend(named.and_then(|blocker| concluded(edge.basis, blocker)));
     if let Some(wait_type) = &edge.wait_type {
         words.push(message!("view.case.wait.type", wait_type = MessageValue::state_word(wait_type)));
     }

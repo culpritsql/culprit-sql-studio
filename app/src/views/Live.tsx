@@ -297,7 +297,10 @@ function SessionRow({
           </small>
         ))}
       </td>
-      <td className="mono">{s.blocked_by ?? ""}</td>
+      <td>
+        <span className="mono">{s.blocked_by ?? ""}</span>
+        {s.blocking_status === "only-candidate" && <small className="live-counter-detail muted">{t("ui.live.blocked_by_likely")}</small>}
+      </td>
       <td className="r">{s.cpu_ms != null ? duration(s.cpu_ms) : "—"}</td>
       <td className="r">{s.reads != null ? count(s.reads) : "—"}{s.resource_usage && <small className="live-counter-detail muted">{t("ui.live.resource_usage", {memory: bytes(Number(s.resource_usage.memory_bytes)), read: bytes(Number(s.resource_usage.read_bytes)), written: bytes(Number(s.resource_usage.written_bytes))})}</small>}</td>
       <td className="sqlcell" title={sql}>

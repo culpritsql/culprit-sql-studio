@@ -17,7 +17,9 @@ use culprit_model::{
     ClientName, Error, GrammarProfile, Result, SessionAction, format, i18n::ReportText, message,
     plan::PayloadUnavailable, session_number, t, time::canonical_time,
 };
-use culprit_protocol::{NativeReadContext, Session, SessionActionTarget, SessionStatementContext};
+use culprit_protocol::{
+    ActivityBlockingStatus, NativeReadContext, Session, SessionActionTarget, SessionStatementContext,
+};
 
 pub struct LiveReply {
     pub notes: Vec<ReportText>,
@@ -234,6 +236,7 @@ impl LiveRows {
         let session = Session {
             resource_usage: None,
             progress_eligible: None,
+            blocking_status: blocking.likely.contains(&id).then_some(ActivityBlockingStatus::OnlyCandidate),
             sql_context: sql.as_ref().map(|_| SessionStatementContext::of_statement(current.is_some())),
             code: None,
             activity_key: None,
@@ -301,7 +304,7 @@ fn unresolved_metadata_lock() -> ReportText {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
 
     #[test]
     fn native_wait_state_drives_lock_counts_before_progress_is_rendered() {
@@ -319,8 +322,13 @@ mod tests {
             context: None,
             instrumented: false,
         };
-        let blocking =
-            BlockingEvidence { blockers: HashMap::new(), locks: vec![], resources: HashMap::new(), notes: vec![] };
+        let blocking = BlockingEvidence {
+            blockers: HashMap::new(),
+            likely: HashSet::new(),
+            locks: vec![],
+            resources: HashMap::new(),
+            notes: vec![],
+        };
         let latest = LastStatements::found(HashMap::from([("8".to_owned(), "SELECT 42".to_owned())]));
         let result =
             live.project("2026-01-01T00:00:00Z".into(), blocking, latest, culprit_mysql_portable::PROFILE.grammar());
@@ -342,8 +350,13 @@ mod tests {
         let shown = |command: &str, transaction_ms: Option<f64>| {
             let row = vec![("id", "8".into()), ("command", command.into()), ("trx_ms", transaction_ms.into())];
             let live = LiveRows { rows: vec![Rec::from_values(row)], context: None, instrumented: false };
-            let blocking =
-                BlockingEvidence { blockers: HashMap::new(), locks: vec![], resources: HashMap::new(), notes: vec![] };
+            let blocking = BlockingEvidence {
+                blockers: HashMap::new(),
+                likely: HashSet::new(),
+                locks: vec![],
+                resources: HashMap::new(),
+                notes: vec![],
+            };
             let latest = LastStatements::found(HashMap::from([("8".to_owned(), "SELECT 42".to_owned())]));
             let grammar = culprit_mysql_portable::PROFILE.grammar();
             let session = live.project("2026-01-01T00:00:00Z".into(), blocking, latest, grammar).sessions.remove(0);
@@ -360,7 +373,7 @@ mod tests {
 
     #[test]
     fn a_session_waits_for_a_lock_if_innodb_says_so_or_if_its_blocker_is_known() {
-        let waits = |transaction: &str, blocker: Option<&str>| {
+        let waits = |transaction: &str, blocker: Option<&str>, likely: bool| {
             let row = vec![
                 ("id", "8".into()),
                 ("command", "Query".into()),
@@ -369,16 +382,19 @@ mod tests {
             ];
             let live = LiveRows { rows: vec![Rec::from_values(row)], context: None, instrumented: false };
             let blockers = blocker.map(|id| ("8".to_owned(), id.to_owned())).into_iter().collect();
-            let blocking = BlockingEvidence { blockers, locks: vec![], resources: HashMap::new(), notes: vec![] };
+            let likely = likely.then(|| "8".to_owned()).into_iter().collect();
+            let blocking =
+                BlockingEvidence { blockers, likely, locks: vec![], resources: HashMap::new(), notes: vec![] };
             let grammar = culprit_mysql_portable::PROFILE.grammar();
             let latest = LastStatements::found(HashMap::new());
             let seen = live.project("2026-01-01T00:00:00Z".into(), blocking, latest, grammar);
-            (seen.sessions[0].waiting_on_lock, seen.wait_counts)
+            (seen.sessions[0].waiting_on_lock, seen.sessions[0].blocking_status, seen.wait_counts)
         };
-        let lock = || (Some(true), vec![("Lock".to_owned(), 1)]);
-        assert_eq!(waits("LOCK WAIT", None), lock(), "who blocks it couldn't be read");
-        assert_eq!(waits("RUNNING", Some("7")), lock());
-        assert_eq!(waits("RUNNING", None), (None, vec![("Running".to_owned(), 1)]));
+        let lock = |status| (Some(true), status, vec![("Lock".to_owned(), 1)]);
+        assert_eq!(waits("LOCK WAIT", None, false), lock(None), "who blocks it couldn't be read");
+        assert_eq!(waits("RUNNING", Some("7"), false), lock(None));
+        assert_eq!(waits("RUNNING", Some("7"), true), lock(Some(ActivityBlockingStatus::OnlyCandidate)));
+        assert_eq!(waits("RUNNING", None, false), (None, None, vec![("Running".to_owned(), 1)]));
     }
 
     #[test]

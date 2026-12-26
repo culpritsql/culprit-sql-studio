@@ -1,7 +1,7 @@
 //! One selected projection over the existing lock layouts/decoder. No sys TEMPTABLE or formatted-query work.
 pub use crate::lock_capture::{
-    InFront, METADATA_INSTRUMENT_SQL, RowLockList, SelectedLockEdge as Edge, SelectedLockFamily as Family,
-    decode_instrument_enabled, decode_selected_edge, selected_lock_query, settled,
+    InFront, METADATA_INSTRUMENT_SQL, Proof, RowLockList, SelectedLockEdge as Edge, SelectedLockFamily as Family,
+    decode_instrument_enabled, decode_selected_edge, proofs, selected_lock_query,
 };
 use crate::reads::session::Value;
 use crate::{

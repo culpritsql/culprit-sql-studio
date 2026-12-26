@@ -408,6 +408,7 @@ mod tests {
             action_target: None,
             resource_usage: None,
             progress_eligible: None,
+            blocking_status: None,
         }
     }
 

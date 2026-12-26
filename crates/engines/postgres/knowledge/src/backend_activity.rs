@@ -184,6 +184,7 @@ pub fn project(record: &ActivityRecord<impl NativeRow>, command: fn(&str) -> Opt
     Session {
         resource_usage: None,
         progress_eligible: None,
+        blocking_status: None,
         sql_context: sql.as_ref().map(|_| SessionStatementContext::of_statement(active)),
         code: None,
         activity_key: None,
@@ -458,6 +459,7 @@ mod tests {
             action_target: None,
             resource_usage: None,
             progress_eligible: None,
+            blocking_status: None,
         }
     }
 

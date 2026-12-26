@@ -342,11 +342,16 @@ fn a_session_whose_waiters_are_only_counted_is_the_head_and_says_how_many_there_
 
 #[test]
 fn a_concluded_blocker_is_never_told_as_one_that_the_server_named() {
-    let mut rows = [behind("60", session("51"), 900), behind("61", session("51"), 800), idle_session("51")];
-    rows[1].blocking_status = ActivityBlockingStatus::Concluded;
-    let taken = read(&rows, true, &rows[0].key, None);
-    let basis = |id: &str| taken.edges.iter().find(|edge| edge.waiter == id).unwrap().basis;
-    assert_eq!((basis("60"), basis("61")), (DerivedWaitBasis::EngineReported, DerivedWaitBasis::Concluded));
+    for (status, concluded) in [
+        (ActivityBlockingStatus::Concluded, DerivedWaitBasis::Concluded),
+        (ActivityBlockingStatus::OnlyCandidate, DerivedWaitBasis::OnlyCandidate),
+    ] {
+        let mut rows = [behind("60", session("51"), 900), behind("61", session("51"), 800), idle_session("51")];
+        rows[1].blocking_status = status;
+        let taken = read(&rows, true, &rows[0].key, None);
+        let basis = |id: &str| taken.edges.iter().find(|edge| edge.waiter == id).unwrap().basis;
+        assert_eq!((basis("60"), basis("61")), (DerivedWaitBasis::EngineReported, concluded));
+    }
 }
 
 /// A lock stays with its transaction. A page doesn't, so a session that runs nothing can't have it.

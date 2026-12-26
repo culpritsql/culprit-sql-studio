@@ -180,7 +180,21 @@ pub enum ActivityBlockingStatus {
     /// It waits for a lock on the same part of an object as others, and all of those wait for the one that it is said to
     /// wait for. The server didn't name the blocker of this request itself.
     Concluded,
+    /// The server lists the lock of the one that it is said to wait for, but not whether that lock is in the way. Nobody
+    /// else in the list can be. Somebody can be missing there, for example if the server started to list locks only after
+    /// that one was taken.
+    OnlyCandidate,
 }
+impl ActivityBlockingStatus {
+    /// Whether the read says whom the request waits for although the server didn't.
+    pub const fn is_concluded(self) -> bool {
+        match self {
+            Self::Concluded | Self::OnlyCandidate => true,
+            Self::Known | Self::Unknown => false,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]

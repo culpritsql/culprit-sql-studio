@@ -1,6 +1,6 @@
 //! Describe the engine's lock recording settings and declared live/selected lock wait queries.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use culprit_check_kit::lock_advice::LockHolder;
 use culprit_model::{
@@ -287,12 +287,24 @@ pub enum InFront {
     ComesFirst,
 }
 
+/// How it is known that somebody is in front of a request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Proof {
+    /// The two locks say so.
+    Listed,
+    /// The lock may be in the way, and it's the only one in the server's list that can be. The list has only the locks that
+    /// somebody took since [`METADATA_INSTRUMENT`] was turned on, and nothing says when that was. MariaDB and MySQL 5.7
+    /// start with it off, so the lock that is really in the way can be missing.
+    OnlyCandidate,
+    /// So may others.
+    Unclear,
+}
+
 #[derive(Clone)]
 pub struct SelectedLockEdge {
     pub pair: LockPair,
     pub in_front: InFront,
-    /// Whether its lock is really in the way. The server's list doesn't always say so.
-    pub certain: bool,
+    pub proof: Proof,
     pub waiter_thread: u64,
     pub owner_thread: u64,
     pub waiter_transaction: Option<String>,
@@ -367,7 +379,7 @@ pub fn decode_selected_edge(
         return Err(invalid());
     }
     let transaction = |name| row.unsigned(name).map(|value| value.map(|value| value.to_string()));
-    let (waiter_transaction, owner_transaction, (in_front, certain)) = match family {
+    let (waiter_transaction, owner_transaction, (in_front, listed)) = match family {
         SelectedLockFamily::Metadata { .. } => (None, None, decode_in_front(row, Listed::of(flavor, version))?),
         SelectedLockFamily::Data => (
             transaction("requesting_transaction_id")?,
@@ -381,7 +393,8 @@ pub fn decode_selected_edge(
     {
         return Err(invalid());
     }
-    Ok(SelectedLockEdge { pair, in_front, certain, waiter_thread, owner_thread, waiter_transaction, owner_transaction })
+    let proof = if listed { Proof::Listed } else { Proof::Unclear };
+    Ok(SelectedLockEdge { pair, in_front, proof, waiter_thread, owner_thread, waiter_transaction, owner_transaction })
 }
 
 fn decode_in_front(row: &impl NativeEvidenceRow, listed: Listed) -> Result<(InFront, bool)> {
@@ -390,7 +403,7 @@ fn decode_in_front(row: &impl NativeEvidenceRow, listed: Listed) -> Result<(InFr
     in_front(listed, &text("blocker_status")?, &text("blocker_mode")?, &text("mode")?)?.ok_or_else(invalid)
 }
 
-/// Why the owner of a lock or of an earlier request is in front of another request, and whether that is certain. `None`
+/// Why the owner of a lock or of an earlier request is in front of another request, and whether the two say so. `None`
 /// if it isn't.
 fn in_front(listed: Listed, status: &str, lock: &str, request: &str) -> Result<Option<(InFront, bool)>> {
     let (rules, in_front) = match status {
@@ -405,23 +418,33 @@ fn in_front(listed: Listed, status: &str, lock: &str, request: &str) -> Result<O
     })
 }
 
-/// For each (waiting session, session in front, certain) whether it's certain after all: somebody has to be in the way
-/// of a request that waits, so the only one that can be is.
-pub fn settled(waits: &[(u64, u64, bool)]) -> Vec<bool> {
+/// For each (waiting session, session in front, whether the two locks say so) how that is known. Somebody has to be in the
+/// way of a request that waits, so the only one that can be is likely to be the one.
+pub fn proofs(waits: &[(u64, u64, bool)]) -> Vec<Proof> {
     let mut alone = HashMap::<u64, Option<u64>>::new();
     for &(waiting, front, _) in waits {
         alone.entry(waiting).and_modify(|only| *only = only.filter(|other| *other == front)).or_insert(Some(front));
     }
-    waits.iter().map(|(waiting, front, certain)| *certain || alone[waiting] == Some(*front)).collect()
+    let proof = |&(waiting, front, listed): &(u64, u64, bool)| match (listed, alone[&waiting] == Some(front)) {
+        (true, _) => Proof::Listed,
+        (false, true) => Proof::OnlyCandidate,
+        (false, false) => Proof::Unclear,
+    };
+    waits.iter().map(proof).collect()
 }
 
-/// Who waits for whom in the answer of [`contested_tables_sql`], and whether somebody else may be in the way whom these
-/// pairs don't name.
-pub fn decode_table_waits(
-    rows: &[impl NativeEvidenceRow],
-    flavor: Flavor,
-    version: &str,
-) -> Result<(Vec<LockPair>, bool)> {
+/// Who waits for whom on every table that somebody waits for.
+#[derive(Default)]
+pub struct TableWaits {
+    pub pairs: Vec<LockPair>,
+    /// The sessions among them that wait for the [only candidate](Proof::OnlyCandidate).
+    pub likely: BTreeSet<u64>,
+    /// Whether somebody else may be in the way whom these pairs don't name.
+    pub unclear: bool,
+}
+
+/// The answer of [`contested_tables_sql`].
+pub fn decode_table_waits(rows: &[impl NativeEvidenceRow], flavor: Flavor, version: &str) -> Result<TableWaits> {
     let listed = Listed::of(flavor, version);
     // Everybody with the same lock, or the same request, on the same table.
     let mut tables = BTreeMap::<String, BTreeMap<(String, String), Vec<u64>>>::new();
@@ -446,11 +469,17 @@ pub fn decode_table_waits(
         }
     }
     let sessions: Vec<_> = waits.iter().map(|(session, front, certain, ..)| (*session, *front, *certain)).collect();
-    let (mut named, mut unclear) = (Vec::new(), HashSet::new());
-    for ((session, blocking, _, table, request), certain) in waits.into_iter().zip(settled(&sessions)) {
-        if !certain {
-            unclear.insert(blocking);
-            continue;
+    let (mut named, mut likely, mut unclear) = (Vec::new(), BTreeSet::new(), HashSet::new());
+    for ((session, blocking, _, table, request), proof) in waits.into_iter().zip(proofs(&sessions)) {
+        match proof {
+            Proof::Listed => {}
+            Proof::OnlyCandidate => {
+                likely.insert(session);
+            }
+            Proof::Unclear => {
+                unclear.insert(blocking);
+                continue;
+            }
         }
         named.push(LockPair {
             session,
@@ -465,7 +494,7 @@ pub fn decode_table_waits(
     for pair in &named {
         unclear.remove(&pair.blocking);
     }
-    Ok((named, !unclear.is_empty()))
+    Ok(TableWaits { pairs: named, likely, unclear: !unclear.is_empty() })
 }
 
 pub fn metadata_instrument_off() -> String {
@@ -633,7 +662,7 @@ mod tests {
     }
 
     fn table_waits(rows: &[Rec], version: &str) -> (Vec<(u64, u64)>, bool) {
-        let (pairs, unclear) = decode_table_waits(rows, Flavor::of_version(version), version).unwrap();
+        let TableWaits { pairs, unclear, .. } = decode_table_waits(rows, Flavor::of_version(version), version).unwrap();
         (pairs.iter().map(|pair| (pair.session, pair.blocking)).collect(), unclear)
     }
 
@@ -654,6 +683,27 @@ mod tests {
 
         // MySQL from 8.0 on lists the lock that the ALTER has now, and this one lets the update through.
         assert_eq!(table_waits(&[alter(), update()], "8.4.6"), (vec![], false));
+    }
+
+    /// The server lists only the locks that were taken since its instrument was turned on, so exclusion proves nothing.
+    #[test]
+    fn a_holder_that_is_found_only_by_exclusion_is_likely_and_never_certain() {
+        let update = listed(5, "SHARED_WRITE", "PENDING");
+        for (version, holder, likely) in [
+            ("11.8.9-MariaDB", "SHARED_NO_WRITE", true),
+            ("5.7.44", "SHARED_UPGRADABLE", true),
+            ("8.4.6", "SHARED_NEW", true),
+            ("11.8.9-MariaDB", "SHARED_READ_ONLY", false),
+            ("8.4.6", "SHARED_NO_WRITE", false),
+        ] {
+            let rows = [listed(6, holder, "GRANTED"), listed(5, "SHARED_WRITE", "PENDING")];
+            let TableWaits { pairs, likely: found, .. } =
+                decode_table_waits(&rows, Flavor::of_version(version), version).unwrap();
+            assert_eq!(pairs.iter().map(|pair| pair.blocking).collect::<Vec<_>>(), [6], "{version} {holder}");
+            assert_eq!(found, BTreeSet::from_iter(likely.then_some(5)), "{version} {holder}");
+        }
+        let nobody = decode_table_waits(&[update], Flavor::Mariadb, "11.8.9-MariaDB").unwrap();
+        assert!(nobody.pairs.is_empty() && nobody.likely.is_empty() && !nobody.unclear);
     }
 
     /// A transaction that somebody left open, an `ALTER` that waits for it, and a crowd behind the `ALTER`.

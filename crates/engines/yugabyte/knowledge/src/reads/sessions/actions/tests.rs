@@ -152,6 +152,7 @@ async fn the_source_offers_actions_only_for_qualified_rows_and_retains_the_produ
     let mut session = culprit_protocol::Session {
         resource_usage: None,
         progress_eligible: None,
+        blocking_status: None,
         sql_context: None,
         code: None,
         sql_unavailable: None,

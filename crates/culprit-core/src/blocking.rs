@@ -41,6 +41,7 @@ mod tests {
         Session {
             resource_usage: None,
             progress_eligible: None,
+            blocking_status: None,
             sql_context: None,
             code: None,
             sql_unavailable: None,

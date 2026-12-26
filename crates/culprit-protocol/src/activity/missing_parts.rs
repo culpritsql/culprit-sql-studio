@@ -45,6 +45,8 @@ pub enum MissingReason {
     Refused { code: ErrorCode },
     /// The server's list doesn't say whether somebody else with a lock was in the way too.
     UnclearLock,
+    /// The request waits for a lock, and the server's list has nobody in front of it.
+    UnlistedHolder,
 }
 
 impl MissingReason {
@@ -67,7 +69,7 @@ impl MissingReason {
         match self {
             Self::NotInTime => ErrorCode::Timeout,
             Self::Refused { code } => code,
-            Self::UnclearLock => ErrorCode::Unsupported,
+            Self::UnclearLock | Self::UnlistedHolder => ErrorCode::Unsupported,
         }
     }
 

@@ -1500,6 +1500,7 @@
   "ui.live.action.end_explain": "Ends the whole session; its open transaction rolls back.",
   "ui.live.actions_note": "Cancelling statements and ending sessions is only offered on non-production connections.",
   "ui.live.active_sessions": "{n, plural, one {{count} active session} other {{count} active sessions}}",
+  "ui.live.blocked_by_likely": "likely, not certain",
   "ui.live.blocking": "blocking",
   "ui.live.census": "Session census",
   "ui.live.col.application": "Application",

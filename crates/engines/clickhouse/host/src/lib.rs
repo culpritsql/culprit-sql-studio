@@ -154,6 +154,7 @@ fn live_state(read: LiveProcessesRead, grammar: &culprit_model::GrammarProfile) 
                 written_bytes: r.written_bytes,
             }),
             progress_eligible: Some(false),
+            blocking_status: None,
             activity_key: None,
             action_target: None,
             application: None,

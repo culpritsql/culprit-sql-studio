@@ -21,8 +21,8 @@ use culprit_mysql_knowledge::{
 use culprit_protocol::{
     CollectionReadFields,
     activity::{
-        ActivityBlockingStatus, ActivityFrame, ActivityPopulation, ActivityWaitOwner, BlockingClosureStatus,
-        PreviousRequest,
+        ActivityBlockingStatus, ActivityFrame, ActivityPopulation, ActivityWaitOwner, AnswerPart,
+        BlockingClosureStatus, MissingPart, MissingReason, PreviousRequest,
     },
     connection::ConnectionSpec,
     request_work::RequestOrigin,
@@ -606,6 +606,42 @@ async fn whoever_keeps_others_from_a_table_is_named_with_the_queue_behind_it() {
     }
     admin.query_drop("DROP TABLE culprit_table_locks").await.unwrap();
     admin.disconnect().await.unwrap();
+}
+
+/// The server never adds a lock to its list that somebody took before it began to keep one. MariaDB and MySQL 5.7 begin
+/// only when somebody turns it on.
+#[tokio::test]
+#[ignore = "requires the owned MySQL/MariaDB fixture"]
+async fn a_lock_from_before_the_server_listed_them_is_said_to_be_missing_and_nobody_is_blamed_for_it() {
+    use mysql_async::prelude::Queryable;
+    let provider = fixture();
+    let mut admin = TableWait::connect(&provider).await;
+    let mut holder = TableWait::connect(&provider).await;
+    let mut waiter = TableWait::connect(&provider).await;
+    let list_locks = |enabled: &str| {
+        format!(
+            "UPDATE performance_schema.setup_instruments SET ENABLED='{enabled}' WHERE NAME='wait/lock/metadata/sql/mdl'"
+        )
+    };
+    admin.query_drop("CREATE TABLE IF NOT EXISTS culprit_early_lock(id INT PRIMARY KEY)").await.unwrap();
+    admin.query_drop(list_locks("NO")).await.unwrap();
+    holder.query_drop("LOCK TABLES culprit_early_lock READ").await.unwrap();
+    admin.query_drop(list_locks("YES")).await.unwrap();
+    let id = waiter.id().to_string();
+    let waiting = tokio::spawn(async move {
+        waiter.query_drop("DELETE FROM culprit_early_lock").await.unwrap();
+        waiter.disconnect().await.unwrap();
+    });
+    let answer = TableWait::asked(&provider, &id).await;
+    let live = provider.live().await.unwrap();
+    holder.disconnect().await.unwrap();
+    waiting.await.unwrap();
+    admin.query_drop("DROP TABLE culprit_early_lock").await.unwrap();
+    admin.disconnect().await.unwrap();
+    assert_eq!(answer.missing, [MissingPart { part: AnswerPart::Locks, reason: MissingReason::UnlistedHolder }]);
+    assert_eq!(answer.frame.rows.len(), 1, "nobody else is named");
+    let live_waiter = live.sessions.iter().find(|row| row.id == id).expect("the request that waits");
+    assert_eq!((live_waiter.waiting_on_lock, live_waiter.blocked_by.as_ref()), (Some(true), None));
 }
 
 #[tokio::test]

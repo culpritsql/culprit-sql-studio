@@ -584,9 +584,10 @@ fn is_same_edge(one: &DerivedWaitEdge, other: &DerivedWaitEdge) -> bool {
 
 fn strength_of(basis: DerivedWaitBasis) -> u8 {
     match basis {
-        DerivedWaitBasis::Concluded => 0,
-        DerivedWaitBasis::EngineReported => 1,
-        DerivedWaitBasis::LockPair => 2,
+        DerivedWaitBasis::OnlyCandidate => 0,
+        DerivedWaitBasis::Concluded => 1,
+        DerivedWaitBasis::EngineReported => 2,
+        DerivedWaitBasis::LockPair => 3,
     }
 }
 

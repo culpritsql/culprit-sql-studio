@@ -188,6 +188,7 @@
   "cli.list_findings": "List them with `culprit findings {connection}`",
   "cli.live.blocked": "{n, plural, one {{count} session blocked} other {{count} sessions blocked}}",
   "cli.live.blocked_by": "blocked by {session}",
+  "cli.live.blocked_by_likely": "likely blocked by {session}",
   "cli.live.limitation": "Collection limitation: {note}",
   "cli.live.no_blocker": "No blocker was identified; lock visibility is incomplete.",
   "cli.live.no_blocking": "No blocking was observed.",

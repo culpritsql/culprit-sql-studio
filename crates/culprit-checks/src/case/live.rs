@@ -255,7 +255,7 @@ impl<Native> Node<'_, Native> {
         let owners = self.waits_for.iter().filter_map(|key| nodes.get(key)).map(Self::party).collect();
         let row = Row {
             session_context: None,
-            blocking_status: ActivityBlockingStatus::Known,
+            blocking_status: session.blocking_status.unwrap_or(ActivityBlockingStatus::Known),
             waiting_on_lock: session.waiting_on_lock,
             idle: is_idle,
             scope: if runs { ActivityScopeBasis::RequestDatabase } else { ActivityScopeBasis::SessionDatabase },

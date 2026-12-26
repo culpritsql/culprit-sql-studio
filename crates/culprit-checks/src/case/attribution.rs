@@ -15,8 +15,10 @@ pub(super) struct End<'c> {
     pub when: &'c DerivedWhen,
     pub role: Role,
     pub known: Known<'c>,
-    /// Nobody read that the others waited for it. It follows from whom those next to them waited for.
+    /// The server didn't say of anybody that they waited for it. The read concluded it.
     pub is_concluded: bool,
+    /// Nobody else in the server's list can be the one, and somebody can be missing there.
+    pub is_only_candidate: bool,
 }
 
 /// Its statements that count for one time and one role.
@@ -62,13 +64,16 @@ impl Case {
                     Role::Holder | Role::Contributor => is_free,
                     Role::Affected | Role::Context => false,
                 };
-                let is_concluded = self.is_only_concluded(entry, when);
+                let is_concluded = self.follows_only_from(DerivedWaitBasis::is_concluded, entry, when);
+                let is_only_candidate =
+                    self.follows_only_from(|basis| basis == DerivedWaitBasis::OnlyCandidate, entry, when);
                 let known = |role: &Role| End {
                     entry,
                     when,
                     role: *role,
                     known: self.known_at(entry, when, *role),
                     is_concluded,
+                    is_only_candidate,
                 };
                 ends.extend(roles.iter().filter(is_end).map(known));
             }
@@ -76,13 +81,19 @@ impl Case {
         ends
     }
 
-    /// Whether the server neither named it for one of the others nor counted those who waited for it.
-    fn is_only_concluded(&self, entry: &DerivedParticipant, when: &DerivedWhen) -> bool {
+    /// Whether the server neither named it for one of the others nor counted those who waited for it, but all of that
+    /// follows from `basis`.
+    fn follows_only_from(
+        &self,
+        basis: impl Fn(DerivedWaitBasis) -> bool,
+        entry: &DerivedParticipant,
+        when: &DerivedWhen,
+    ) -> bool {
         let seen = |seen: &&DerivedSighting| when.is_look_at(&seen.observed_at);
         let counted = |seen: &DerivedSighting| seen.waiters.is_some_and(|waiters| waiters.at_least > 0);
         let mut behind = self.edges_to(entry, when).peekable();
         behind.peek().is_some()
-            && behind.all(|edge| edge.basis == DerivedWaitBasis::Concluded)
+            && behind.all(|edge| basis(edge.basis))
             && !entry.sightings.iter().filter(seen).any(counted)
     }
 
@@ -126,9 +137,11 @@ impl End<'_> {
     pub(super) fn status(&self) -> Status {
         let Known { proven, disputed, supported, narrowed } = &self.known;
         let has_candidates = !disputed.is_empty() || !supported.is_empty();
-        // Nobody saw whether the last known one waited too, so nothing about it ends the chain.
-        if self.role == Role::LastKnownBlocker {
-            return if has_candidates { Status::CandidatesOnly } else { Status::Unestablished };
+        // Nobody saw whether the last known one waited too, so nothing about it ends the chain. The only candidate may not
+        // be the one at all, however certain it is what its statement did.
+        if self.role == Role::LastKnownBlocker || self.is_only_candidate {
+            let is_candidate = has_candidates || self.is_only_candidate && !proven.is_empty();
+            return if is_candidate { Status::CandidatesOnly } else { Status::Unestablished };
         }
         if !proven.is_empty() {
             // What the statement did is certain, and that the others waited for it isn't.

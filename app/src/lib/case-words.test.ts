@@ -69,4 +69,7 @@ test("a blocker that follows from the others is told as such", () => {
   const sentence = "everybody there whose blocker it named waited for";
   expect(waitWords({ ...edge, basis: "concluded" }, participants)).toContain(sentence);
   expect(waitWords({ ...edge, basis: "engine-reported" }, participants)).not.toContain(sentence);
+  const likely = "so this is likely and not certain";
+  expect(waitWords({ ...edge, basis: "only-candidate" }, participants)).toContain(likely);
+  expect(waitWords({ ...edge, basis: "concluded" }, participants)).not.toContain(likely);
 });

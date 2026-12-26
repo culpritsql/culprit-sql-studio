@@ -42,6 +42,7 @@ const SESSION: &[&str] = &[
     "wait",
     "wait_ms",
     "blocked_by",
+    "blocking_status",
     "elapsed_ms",
     "transaction_ms",
     "sql",
@@ -846,7 +847,7 @@ mod tests {
             "taken_at": "2026-01-01T12:00:00Z", "session_actions": [], "waits": [], "notes": [],
             "sessions": [
                 { "id": "10", "state": "running", "sql": "SELECT 1" },
-                { "id": "20", "state": "running", "blocked_by": "10", "waiting_on_lock": true },
+                { "id": "20", "state": "running", "blocked_by": "10", "blocking_status": "only-candidate", "waiting_on_lock": true },
             ],
         }))
         .unwrap();
@@ -865,6 +866,7 @@ mod tests {
             only_leaves_out(waiter, &json!(live.sessions[1]), "waiter");
             only_leaves_out(head, &json!(live.sessions[0]), "head");
             assert_eq!((head.get("code"), head.get("blocked_by")), (None, Some(&Value::Null)));
+            assert_eq!(waiter["blocking_status"], "only-candidate");
             assert_eq!((&waiter["code"]["phase"], waiter["code"].get("identity")), (&json!("compiling"), None));
         }
         let query = super::keep(json!({ "id": "1", "plan": null }), &["id", "plan.kind", "text.words"]);

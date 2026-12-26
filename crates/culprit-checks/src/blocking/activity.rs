@@ -91,6 +91,7 @@ fn session<S: ActivitySession, L: ActivityLock>(row: &ActivityPoint<S, L>) -> Se
     Session {
         resource_usage: None,
         progress_eligible: None,
+        blocking_status: row.blocking_status.is_concluded().then_some(row.blocking_status),
         sql_context: current.or_else(|| previous.map(PreviousRequest::context)),
         activity_key: Some(row.key.clone()),
         id: row.key.session.id.clone(),

@@ -157,6 +157,9 @@ fn live_counts_a_session_with_two_waiting_requests_once() {
     let said = lines(|out| out.live(&live));
     assert_eq!(said.len(), 4, "{said:?}");
     assert_eq!(said[0], format!("! {}", t!("cli.live.blocked", n = 1, count = "1")));
+    assert!(said[2].contains(" blocked by 51") && !said[2].contains("likely"), "{said:?}");
+    live.sessions[1].blocking_status = Some(culprit_protocol::ActivityBlockingStatus::OnlyCandidate);
+    assert!(lines(|out| out.live(&live))[2].contains(" likely blocked by 51"));
 }
 
 #[test]

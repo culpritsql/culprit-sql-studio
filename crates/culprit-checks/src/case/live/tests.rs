@@ -15,7 +15,7 @@ use culprit_model::{
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
 };
 use culprit_protocol::{
-    ActivityWaitOwner, EvidenceOrigin, Session,
+    ActivityBlockingStatus, ActivityWaitOwner, EvidenceOrigin, Session,
     blocking::Blocking,
     derived_diagnosis::{
         DerivedCase,
@@ -48,6 +48,7 @@ fn on_screen(row: &Point) -> Session {
     Session {
         resource_usage: None,
         progress_eligible: None,
+        blocking_status: row.blocking_status.is_concluded().then_some(row.blocking_status),
         sql_context: None,
         code: None,
         activity_key: Some(row.key.clone()),
@@ -125,6 +126,20 @@ fn parts(case: &DerivedParticipants) -> Vec<Part> {
         .collect();
     parts.sort_by(|one, other| one.0.cmp(&other.0));
     parts
+}
+
+#[test]
+fn the_screen_names_the_only_candidate_as_likely() {
+    let said = |status: Option<ActivityBlockingStatus>| {
+        let mut sessions: Vec<_> = rows().iter().map(on_screen).collect();
+        sessions[1].blocking_status = status;
+        let headline = chains(&sessions).chains.remove(0).headline.to_string();
+        let case = judged(&sessions, true);
+        let in_case = case.headline.as_ref().map(|said| said.message().render()).unwrap();
+        [headline, in_case].map(|said| said.contains("That the others wait for it is likely, not certain."))
+    };
+    assert_eq!(said(Some(ActivityBlockingStatus::OnlyCandidate)), [true, true]);
+    assert_eq!(said(None), [false, false]);
 }
 
 #[test]

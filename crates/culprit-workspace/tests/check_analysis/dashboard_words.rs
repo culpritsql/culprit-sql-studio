@@ -941,6 +941,7 @@ fn session(id: &str, state: &str) -> Session {
     serde_json::from_value(json!({"id": id, "state": state})).unwrap_or_else(|_| Session {
         resource_usage: None,
         progress_eligible: None,
+        blocking_status: None,
         sql_context: None,
         code: None,
         activity_key: None,

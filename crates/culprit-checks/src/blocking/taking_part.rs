@@ -571,6 +571,7 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, 
             elapsed_ms: wait.and_then(|wait| wait.elapsed_ms),
             basis: match row.blocking_status {
                 ActivityBlockingStatus::Concluded => DerivedWaitBasis::Concluded,
+                ActivityBlockingStatus::OnlyCandidate => DerivedWaitBasis::OnlyCandidate,
                 ActivityBlockingStatus::Known | ActivityBlockingStatus::Unknown => DerivedWaitBasis::EngineReported,
             },
             evidence: vec![receipt],

@@ -209,6 +209,7 @@ fn project_session<Lock>(facts: &LiveSessionInput<'_, Lock>, context: Option<&Na
     Session {
         resource_usage: None,
         progress_eligible: None,
+        blocking_status: None,
         sql_context: sql.as_ref().map(|_| {
             if facts.key.request.is_some() {
                 SessionStatementContext::CurrentRequest

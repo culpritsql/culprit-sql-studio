@@ -84,6 +84,7 @@ fn about_missing_part(MissingPart { part, reason }: &MissingPart) -> Message {
         reason if reason.lacks_a_right() => message!("view.blocking.missing.denied", part = part),
         MissingReason::Refused { .. } => message!("view.blocking.missing.refused", part = part),
         MissingReason::UnclearLock => message!("view.blocking.missing.unclear"),
+        MissingReason::UnlistedHolder => message!("view.blocking.missing.unlisted"),
     }
 }
 

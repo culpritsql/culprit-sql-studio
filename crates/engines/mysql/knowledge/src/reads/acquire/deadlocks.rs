@@ -24,6 +24,8 @@ use crate::{reads::Flavor, reads::native::locks};
 
 pub struct BlockingEvidence {
     pub blockers: HashMap<String, String>,
+    /// Those of them whose blocker is only the [likely one](crate::lock_capture::Proof::OnlyCandidate).
+    pub likely: HashSet<String>,
     pub locks: Vec<locks::LiveLockWait>,
     pub resources: HashMap<String, Vec<ObservedWaitResource>>,
     pub notes: Vec<ReportText>,
@@ -42,13 +44,11 @@ async fn blocking_for_version(
         version.and_then(|row| crate::reads::native::text(&row.ok_or_else(crate::reads::native::invalid)?, "version"));
     let mut rows =
         coverage.read(&crate::reads::sources::LIVE_LOCKS, wait_pairs(conn, &version).await).unwrap_or_default();
-    if let Some((pairs, unclear)) =
-        coverage.read(&crate::reads::sources::METADATA_LOCKS, table_waits(conn, &version).await)
-    {
-        rows.extend(pairs);
-        if unclear {
-            coverage.note("metadata_locks", unclear_lock());
-        }
+    let tables = coverage.read(&crate::reads::sources::METADATA_LOCKS, table_waits(conn, &version).await);
+    let locks::TableWaits { pairs, likely, unclear } = tables.unwrap_or_default();
+    rows.extend(pairs);
+    if unclear {
+        coverage.note("metadata_locks", unclear_lock());
     }
     if let Some(Some(instrument)) =
         coverage.read(&crate::reads::sources::METADATA_LOCKS, query_one(conn, METADATA_INSTRUMENT_SQL).await)
@@ -71,6 +71,7 @@ async fn blocking_for_version(
     }
     BlockingEvidence {
         blockers: direct_blockers(&pairs),
+        likely: likely.iter().map(u64::to_string).collect(),
         locks,
         resources,
         notes: coverage
@@ -94,11 +95,10 @@ async fn wait_pairs(
     locks::decode(query(conn, locks::RowLockList::of(Flavor::of_version(version), version).sql()).await?)
 }
 
-/// Every wait for a table, and whether somebody else may be in the way whom the server's list doesn't settle.
 async fn table_waits(
     conn: &mut impl crate::reads::session::QueryRead,
     version: &Result<String>,
-) -> Result<(Vec<locks::LockPair>, bool)> {
+) -> Result<locks::TableWaits> {
     let version = version.as_ref().map_err(Clone::clone)?;
     let flavor = Flavor::of_version(version);
     locks::decode_table_waits(&query(conn, &locks::contested_tables_sql(flavor, version)).await?, flavor, version)

@@ -74,8 +74,8 @@ struct Observation {
     membership: FocusedRequestMembership,
     request_end: BlockingRequestState,
     status: BlockingClosureStatus,
-    /// Somebody else may have been in the way whom the answer doesn't name.
-    unclear: bool,
+    /// Why somebody whom the answer doesn't name may have been in the way.
+    unnamed: Option<MissingReason>,
 }
 pub async fn capture<R: QueryRead>(
     reader: &mut R,
@@ -152,8 +152,8 @@ impl Observation {
     /// What the answer can't say, and why.
     fn missing(&self, texts: Option<MissingReason>) -> Vec<MissingPart> {
         let texts = texts.map(|reason| MissingPart { part: AnswerPart::Statements, reason });
-        let locks = MissingPart { part: AnswerPart::Locks, reason: MissingReason::UnclearLock };
-        self.unclear.then_some(locks).into_iter().chain(texts).collect()
+        let locks = self.unnamed.map(|reason| MissingPart { part: AnswerPart::Locks, reason });
+        locks.into_iter().chain(texts).collect()
     }
 
     /// Preserve the traversal limit and original process even when no
@@ -224,6 +224,29 @@ fn without_metadata_locks() -> culprit_model::Error {
     SourceRefusal::switched_off(crate::lock_capture::METADATA_INSTRUMENT).into_error()
 }
 
+fn waits_for_metadata(row: &MysqlActivityPoint) -> bool {
+    crate::activity::waiting_on_lock(Some(&row.state), false) == Some(true)
+}
+
+/// Whether somebody may be in the way whom the edges don't name, and why. If the request waits before and after they were
+/// read and the list has nobody in front of it, somebody took a lock that the server didn't record.
+fn unnamed(
+    rosters: [&edges::Roster; 2],
+    looks: [&participants::Frame; 2],
+    focus: RequestOrigin<'_>,
+) -> Option<MissingReason> {
+    if rosters.iter().any(|roster| roster.unclear()) {
+        return Some(MissingReason::UnclearLock);
+    }
+    let waits = |look: &&participants::Frame| {
+        let same_statement = participants::request_state(look, focus) == BlockingRequestState::SameStatement;
+        let mut asked = look.rows.iter().filter(|row| participants::same_request(row, focus));
+        same_statement && asked.any(waits_for_metadata)
+    };
+    (rosters.iter().all(|roster| roster.lists_nobody()) && looks.iter().all(waits))
+        .then_some(MissingReason::UnlistedHolder)
+}
+
 /// InnoDB says who holds a row without the server's record of `metadata_locks`, which MariaDB doesn't keep by default.
 /// Only a request that waits for one of those locks can't be answered without it.
 async fn observe<R: QueryRead>(
@@ -248,11 +271,9 @@ async fn observe<R: QueryRead>(
             membership: FocusedRequestMembership::NotObserved,
             request_end: BlockingRequestState::NotRead,
             status: BlockingClosureStatus::NotRead,
-            unclear: false,
+            unnamed: None,
         });
     }
-    let waits_for_metadata =
-        |row: &MysqlActivityPoint| crate::activity::waiting_on_lock(Some(&row.state), false) == Some(true);
     if !metadata_locks && root.rows.iter().any(waits_for_metadata) {
         return Err(without_metadata_locks());
     }
@@ -264,7 +285,7 @@ async fn observe<R: QueryRead>(
     ordered(&root.at, &first.at)?;
     ordered(&first.at, &end.at)?;
     let request_end = participants::request_state(&end, focus);
-    let unclear = before.unclear() || after.unclear();
+    let unnamed = unnamed([&before, &after], [&root, &end], focus);
     let (frame, status) = edges::correlate(
         root,
         first,
@@ -277,7 +298,7 @@ async fn observe<R: QueryRead>(
     Ok(Observation {
         frame,
         status,
-        unclear,
+        unnamed,
         request_end,
         binding: FocusedRequestBinding::Matched,
         membership: FocusedRequestMembership::Observed,

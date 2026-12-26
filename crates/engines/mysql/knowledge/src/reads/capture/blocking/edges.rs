@@ -3,7 +3,7 @@
 use super::*;
 use crate::lock_capture::LiveLockWait;
 use crate::metadata_locks::MysqlMetadataLockPoint;
-use crate::reads::native::locks::selected::{self, Edge, InFront};
+use crate::reads::native::locks::selected::{self, Edge, InFront, Proof};
 use culprit_model::{NativeActivityIdentity, wait_resources::ObservedWaitResource};
 use culprit_protocol::activity::{ActivityBlockingStatus, ActivityWaitOwner};
 use culprit_protocol::activity::{ActivityWait, LockWait, bounded_context_for};
@@ -35,14 +35,15 @@ impl Roster {
     }
     fn add(&mut self, answer: selected::Edges, asked: &[u64]) -> Result<()> {
         self.limited |= answer.limited;
-        let sessions = |edge: &Edge| (edge.pair.session, edge.pair.blocking, edge.certain);
+        let sessions = |edge: &Edge| (edge.pair.session, edge.pair.blocking, edge.proof == Proof::Listed);
         let sessions: Vec<_> = answer.edges.iter().map(sessions).collect();
-        for (mut edge, settled) in answer.edges.into_iter().zip(selected::settled(&sessions)) {
+        for (mut edge, proof) in answer.edges.into_iter().zip(selected::proofs(&sessions)) {
             if !asked.contains(&edge.waiter_thread) || edge.pair.session == edge.pair.blocking {
                 return Err(native::invalid());
             }
-            edge.certain |= settled && !answer.limited;
-            let known = if edge.certain { &mut self.edges } else { &mut self.unclear };
+            // Whoever is missing in a list that was cut short can be the one as well.
+            edge.proof = if answer.limited && proof == Proof::OnlyCandidate { Proof::Unclear } else { proof };
+            let known = if edge.proof == Proof::Unclear { &mut self.unclear } else { &mut self.edges };
             if !known.iter().any(|known| known.same_point(&edge)) {
                 known.push(edge);
             }
@@ -52,6 +53,10 @@ impl Roster {
     /// Whether somebody may be in the way whom these edges don't name.
     pub fn unclear(&self) -> bool {
         self.unclear.iter().any(|edge| !self.edges.iter().any(|named| named.owner() == edge.owner()))
+    }
+    /// Whether the server listed nobody, and nothing is missing in its answer.
+    pub fn lists_nobody(&self) -> bool {
+        self.edges.is_empty() && self.unclear.is_empty() && !self.limited
     }
     fn same_edges(&self, other: &Self) -> bool {
         self.edges.len() == other.edges.len()
@@ -101,12 +106,15 @@ struct Queued {
     owners: Vec<ActivityWaitOwner>,
     resources: Vec<LockWait<MysqlMetadataLockPoint>>,
     identified: Vec<ObservedWaitResource>,
+    /// Whether the server's list shows of one of them that its lock is in the way.
+    is_listed: bool,
 }
 
 impl Queued {
     fn of<'a>(edges: impl Iterator<Item = &'a Edge>) -> Self {
         let mut queued = Self::default();
         for edge in edges {
+            queued.is_listed |= edge.proof == Proof::Listed;
             let (id, thread) = edge.owner();
             let owner = ActivityWaitOwner::Session { id: id.to_string(), generation: Some(thread.to_string()) };
             if !queued.owners.contains(&owner) {
@@ -129,6 +137,9 @@ impl Queued {
     fn show_in(self, row: &mut MysqlActivityPoint) {
         if !self.owners.is_empty() {
             row.waiting_on_lock = Some(true);
+            if !self.is_listed {
+                row.blocking_status = ActivityBlockingStatus::OnlyCandidate;
+            }
         }
         let wait = wait_of(row);
         wait.owners = self.owners;

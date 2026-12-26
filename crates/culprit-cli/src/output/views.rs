@@ -10,6 +10,7 @@ use culprit_model::{
     t,
 };
 use culprit_plans::view::{StepShare, hottest_step_in};
+use culprit_protocol::{ActivityBlockingStatus, Session};
 use culprit_workspace::presentation::{records, statement};
 use serde_json::{Value, json};
 
@@ -486,6 +487,13 @@ impl Out {
         }
         let excerpt =
             |sql: &str| sql.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect::<String>();
+        let blocked_by = |session: &Session| {
+            let blocker = session.blocked_by.as_deref()?;
+            Some(match session.blocking_status {
+                Some(ActivityBlockingStatus::OnlyCandidate) => t!("cli.live.blocked_by_likely", session = blocker),
+                _ => t!("cli.live.blocked_by", session = blocker),
+            })
+        };
         for s in &live.sessions {
             let (words, sql) = session_work(s);
             let work = words.into_iter().chain(sql.map(excerpt)).collect::<Vec<_>>().join(" · ");
@@ -495,10 +503,7 @@ impl Out {
                 s.state,
                 s.elapsed_ms.map(format::duration).unwrap_or_default(),
                 s.wait.as_deref().unwrap_or(""),
-                s.blocked_by
-                    .as_deref()
-                    .map(|b| format!(" {}", t!("cli.live.blocked_by", session = b)))
-                    .unwrap_or_default(),
+                blocked_by(s).map(|said| format!(" {said}")).unwrap_or_default(),
             ));
         }
     }

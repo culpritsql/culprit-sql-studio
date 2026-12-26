@@ -3,7 +3,7 @@ use super::status::blocking_status;
 use super::wording::{advice, lock_phrase, session_headline, transaction_name};
 use culprit_model::{format, i18n::ReportText, t};
 use culprit_protocol::{
-    ActivityWaitOwner, Session, TransactionWaitOwner,
+    ActivityBlockingStatus, ActivityWaitOwner, Session, TransactionWaitOwner,
     activity::LockWait,
     blocking::{BlockNode, Blocking, BlockingChain, BlockingClassifier, HeadKind},
 };
@@ -233,6 +233,9 @@ fn build_chain_in<Native: Clone, C: BlockingClassifier + ?Sized>(
         }
         None => t!("core.blocking.behind", n = waiters, count = format::digits(waiters.to_string())),
     };
+    let mut behind_head = tree.children.iter().filter_map(|node| node.context.as_ref()).peekable();
+    let is_only_candidate = behind_head.peek().is_some()
+        && behind_head.all(|session| session.blocking_status == Some(ActivityBlockingStatus::OnlyCandidate));
     let headline = ReportText::worded(|| match &tree.owner {
         Some(ActivityWaitOwner::Transaction { owner: TransactionWaitOwner::Prepared, .. }) => {
             t!("core.blocking.headline.prepared", n = waiters, count = format::digits(waiters.to_string()))
@@ -240,7 +243,10 @@ fn build_chain_in<Native: Clone, C: BlockingClassifier + ?Sized>(
         Some(ActivityWaitOwner::Transaction { .. }) => {
             t!("core.blocking.headline.transaction", n = waiters, count = format::digits(waiters.to_string()))
         }
-        _ => session_headline(kind, head, session, &behind()),
+        _ => {
+            let headline = session_headline(kind, head, session, &behind());
+            if is_only_candidate { [headline, t!("core.blocking.headline.likely")].join(" ") } else { headline }
+        }
     });
     let wait_type = wait_type.filter(|w| classifier.is_lock_wait_type(w));
     let advice = ReportText::worded(|| match &tree.owner {
@@ -280,6 +286,7 @@ mod tests {
         Session {
             resource_usage: None,
             progress_eligible: None,
+            blocking_status: None,
             sql_context: None,
             code: None,
             sql_unavailable: None,

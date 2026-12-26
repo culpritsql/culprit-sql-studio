@@ -379,7 +379,7 @@ fn a_wait_that_two_readings_saw_is_listed_once() {
         case.connect(other).unwrap();
         assert_eq!(case.participants.edges.len(), 2, "{at}");
     }
-    use DerivedWaitBasis::{Concluded, EngineReported, LockPair};
+    use DerivedWaitBasis::{Concluded, EngineReported, LockPair, OnlyCandidate};
     for (order, known) in [
         ([EngineReported, LockPair], LockPair),
         ([LockPair, EngineReported], LockPair),
@@ -388,6 +388,9 @@ fn a_wait_that_two_readings_saw_is_listed_once() {
         ([Concluded, LockPair], LockPair),
         ([LockPair, Concluded], LockPair),
         ([Concluded, Concluded], Concluded),
+        ([OnlyCandidate, EngineReported], EngineReported),
+        ([Concluded, OnlyCandidate], Concluded),
+        ([OnlyCandidate, OnlyCandidate], OnlyCandidate),
     ] {
         let mut case = Case { participants: full.participants.clone(), ..Case::default() };
         case.participants.edges.clear();

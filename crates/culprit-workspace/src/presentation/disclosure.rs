@@ -624,12 +624,13 @@ fn live_session(session: &mut culprit_protocol::Session, policy: SqlDisclosure) 
         code,
         sql_unavailable,
         maintenance,
+        blocking_status,
         waiting_on_lock,
     } = session;
     public((resource_usage, progress_eligible, state, command, wait, wait_ms));
     public((elapsed_ms, transaction_ms, cpu_ms, reads, sql_context, sql_unavailable));
     // These sessions were read just now, and a client's name is cleaned as it is read.
-    public((user, application, host, maintenance, waiting_on_lock));
+    public((user, application, host, maintenance, blocking_status, waiting_on_lock));
     *activity_key = None;
     *action_target = None;
     wait_resources.iter_mut().flatten().for_each(ObservedWaitResource::hide_value);

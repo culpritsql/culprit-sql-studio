@@ -563,6 +563,19 @@ pub enum DerivedWaitBasis {
     /// The server said on which part of an object it waited, and everybody there whose blocker it named waited for the
     /// same one.
     Concluded,
+    /// The blocker has a lock that may be in the way, and nobody else in the server's list has one. That makes it likely,
+    /// not certain: the list can lack a lock.
+    OnlyCandidate,
+}
+
+impl DerivedWaitBasis {
+    /// Whether the server didn't say it itself. Then the wait proves nothing about a statement.
+    pub const fn is_concluded(self) -> bool {
+        match self {
+            Self::Concluded | Self::OnlyCandidate => true,
+            Self::EngineReported | Self::LockPair => false,
+        }
+    }
 }
 
 /// Whether a plan from the query history is the one that ran.

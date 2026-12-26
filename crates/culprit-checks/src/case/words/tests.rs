@@ -449,6 +449,9 @@ fn a_wait_names_both_ends_and_says_if_the_server_does_not_know_one() {
     let concluded = with(|edge| edge.basis = DerivedWaitBasis::Concluded);
     assert!(concluded.starts_with("Session 75 waited for Session 61. The server didn't name"), "{concluded}");
     assert!(concluded.ends_with("everybody there whose blocker it named waited for Session 61."), "{concluded}");
+    let likely = with(|edge| edge.basis = DerivedWaitBasis::OnlyCandidate);
+    assert!(likely.starts_with("Session 75 waited for Session 61. The server lists a lock of Session 61"), "{likely}");
+    assert!(likely.ends_with("so this is likely and not certain."), "{likely}");
     assert_eq!(with(|edge| edge.basis = DerivedWaitBasis::LockPair), text(&known));
     let object = |edge: &mut DerivedWaitEdge| edge.object = Some("sales.orders".into());
     let details = all_differ(

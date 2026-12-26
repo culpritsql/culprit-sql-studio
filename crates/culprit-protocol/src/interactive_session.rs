@@ -1,6 +1,6 @@
 //! Source-qualified session observations and administrative action results.
 
-use crate::NativeReadContext;
+use crate::{ActivityBlockingStatus, NativeReadContext};
 use culprit_model::{
     ActivityKey, ClientName, NativeIdentity, SessionAction,
     plan::{DefinitionPayload, PayloadUnavailable},
@@ -148,6 +148,10 @@ pub struct Session {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub waiting_on_lock: Option<bool>,
+    /// How it is known whom it waits for, if the server didn't say so itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub blocking_status: Option<ActivityBlockingStatus>,
 }
 
 impl Session {

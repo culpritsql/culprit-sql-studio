@@ -228,6 +228,36 @@ fn a_kind_of_lock_that_nobody_tried_is_said_to_be_unknown() {
     assert_eq!(seen.frame.rows.len(), 2, "the one that is known to be in the way is named");
 }
 
+/// Exclusion names it, but the server can have missed the lock that is really in the way.
+#[test]
+fn the_only_session_that_can_be_in_the_way_is_never_told_as_if_the_server_had_said_so() {
+    use ActivityBlockingStatus::{OnlyCandidate, Unknown};
+    for (lock, told) in [("SHARED_NEW", OnlyCandidate), ("SHARED_WRITE", Unknown)] {
+        let look = || {
+            let held = in_front((1, "EXCLUSIVE"), (2, lock), "GRANTED");
+            [Ok(vec![]), Ok(vec![held]), Ok(vec![waiter(), running(3)])]
+        };
+        let texts = Ok(vec![text(2, 3, "DELETE FROM shop.items")]);
+        let (seen, failed) =
+            observed(waiter(), true, look().into_iter().chain(look()).chain([texts]).collect()).unwrap();
+        assert_eq!((seen.status, seen.missing(failed)), (BlockingClosureStatus::Observed, vec![]), "{lock}");
+        let [waiting, _] = seen.frame.rows.as_slice() else { panic!("both sessions") };
+        assert_eq!((waiting.wait.as_ref().unwrap().owners.len(), waiting.blocking_status), (1, told), "{lock}");
+    }
+}
+
+/// Whoever took the lock before the server began to list them isn't there.
+#[test]
+fn a_request_that_waits_for_nobody_in_the_list_is_told_that_somebody_is_missing() {
+    let updating = || waiter().with_fields(&[("state", "updating".into())]);
+    for (last, missing) in [(waiter(), Some(MissingReason::UnlistedHolder)), (updating(), None)] {
+        let look = |last: Rec| [Ok(vec![]), Ok(vec![]), Ok(vec![last])];
+        let (seen, failed) = observed(waiter(), true, look(waiter()).into_iter().chain(look(last)).collect()).unwrap();
+        let missing = missing.map(|reason| MissingPart { part: AnswerPart::Locks, reason });
+        assert_eq!((seen.frame.rows.len(), seen.missing(failed)), (1, Vec::from_iter(missing)));
+    }
+}
+
 /// MariaDB doesn't record these locks by default, and InnoDB says without that record who holds a row.
 #[test]
 fn only_a_wait_for_a_metadata_lock_needs_the_servers_record_of_them() {

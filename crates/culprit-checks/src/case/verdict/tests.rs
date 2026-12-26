@@ -349,3 +349,32 @@ fn a_blocker_that_only_follows_from_the_others_is_never_more_than_supported() {
     assert_eq!(judged(&[Concluded], Some(1)), confirmed(1), "the server counted somebody who waits for it");
     assert_eq!((judged(&[EngineReported], None), judged(&[], None)), (confirmed(0), confirmed(0)));
 }
+
+/// The server's list can lack a lock, so the only one in it that can be in the way may be innocent.
+#[test]
+fn the_only_candidate_is_named_as_likely_and_nothing_about_it_is_called_known() {
+    let judged = |statement: bool, bases: &[DerivedWaitBasis]| {
+        let end = if statement { with(head("61"), responsible(native("s"), OWN_TRANSACTION)) } else { head("61") };
+        let mut blocked = case([end, affected("75"), affected("76")]);
+        for (waiter, basis) in ["75", "76"].into_iter().zip(bases) {
+            blocked
+                .connect(culprit_protocol::derived_diagnosis::participants::DerivedWaitEdge {
+                    basis: *basis,
+                    ..edge(waiter, "61", 2_000)
+                })
+                .unwrap();
+        }
+        let found = blocked.judge(ANYBODY);
+        let said = headline(&found).unwrap();
+        assert!(said.starts_with("Session 61 kept "), "{said}");
+        let reasons = found.verdict.confidence.reasons.iter().map(|reason| reason.message().render());
+        let explained = reasons.filter(|reason| reason.contains("a lock of Session 61, but not whether")).count();
+        (found.verdict.status, found.verdict.confidence.level, said.contains("is likely, not certain"), explained)
+    };
+    use DerivedWaitBasis::{EngineReported, OnlyCandidate};
+    assert_eq!(judged(false, &[OnlyCandidate]), (Status::Unestablished, Confidence::Low, true, 1));
+    assert_eq!(judged(false, &[OnlyCandidate, OnlyCandidate]), (Status::Unestablished, Confidence::Low, true, 1));
+    assert_eq!(judged(true, &[OnlyCandidate]), (Status::CandidatesOnly, Confidence::Medium, true, 1));
+    let named_for_another = (Status::ActorOnly, Confidence::Medium, false, 1);
+    assert_eq!(judged(false, &[OnlyCandidate, EngineReported]), named_for_another);
+}
