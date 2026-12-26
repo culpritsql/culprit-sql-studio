@@ -267,8 +267,10 @@ async fn a_long_window_counts_one_read_per_interval_and_prints_its_cost() {
         assert_eq!(answer.trim(), format!("{}\t{hours}\t0\t0\t0\t0", hours * ROWS * per_row), "{name}");
         assert_planned_at_most(&server, &query_id, 1_500).await;
     }
-    // Somebody looks at these two all the time. The first one planned everything twice before.
-    for (name, limit) in [("status", 350), ("fleet-summary", 500)] {
+    // Somebody looks at these two all the time. The server counted 796 and 1,293 when these limits were set, and 2,203 and
+    // 1,919 while the status still planned everything twice. That is its own counter, which is several times higher than
+    // the number of selects in the text of the views.
+    for (name, limit) in [("status", 850), ("fleet-summary", 1_400)] {
         let query_id = format!("cost-of-{name}");
         server.send(&format!("{} FORMAT TSV", example(&assets, name)), &[("query_id", query_id.as_str())], 300);
         assert_planned_at_most(&server, &query_id, limit).await;
