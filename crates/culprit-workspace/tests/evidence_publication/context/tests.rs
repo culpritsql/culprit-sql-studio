@@ -94,6 +94,7 @@ fn focused_source() -> CollectionDescription {
         source: FocusSourceState::Matched,
         request: PageWaitRequestState::Missing,
         wait: PageWaitRelation::Unqualified,
+        waiters: None,
     };
     assert!(result.is_valid());
     CollectionDescription {

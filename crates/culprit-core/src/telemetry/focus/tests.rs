@@ -565,6 +565,7 @@ fn a_valid_foreign_request_cannot_claim_sql_server_focus_results_by_copying_wait
         source: FocusSourceState::Matched,
         request: PageWaitRequestState::SameStatement,
         wait: PageWaitRelation::OriginalObserved,
+        waiters: None,
     };
     assert!(!result.is_valid());
     assert!(!result.permits_page_lookup());
@@ -694,6 +695,7 @@ fn a_shared_followup_keeps_the_database_parent_and_verifies_a_distinct_native_re
                     source: FocusSourceState::Matched,
                     request: PageWaitRequestState::Missing,
                     wait: PageWaitRelation::Unqualified,
+                    waiters: None,
                 }),
             }),
         ),
@@ -744,6 +746,7 @@ fn source_mismatch_or_disappeared_wait_never_authorizes_page_lookup() {
         source: FocusSourceState::Matched,
         request: PageWaitRequestState::SameStatement,
         wait: PageWaitRelation::OriginalObserved,
+        waiters: None,
     };
     assert!(result.permits_page_lookup());
     for wait in [PageWaitRelation::NoLongerObserved, PageWaitRelation::Different, PageWaitRelation::Unqualified] {
@@ -771,6 +774,7 @@ fn later_lookup_bounds_cannot_move_the_original_native_observation_forward() {
         source: FocusSourceState::Matched,
         request: PageWaitRequestState::Missing,
         wait: PageWaitRelation::Unqualified,
+        waiters: None,
     };
     assert!(!result.is_valid());
     result.observed_from = "2020-01-01T00:00:00Z".into();
@@ -793,6 +797,7 @@ fn coordinator_focus_cannot_accept_a_parallel_task_with_the_same_request_and_pag
         source: FocusSourceState::Matched,
         request: PageWaitRequestState::SameStatement,
         wait: PageWaitRelation::OriginalObserved,
+        waiters: None,
     };
     let mut page = PageWaitObservation {
         source: "focused-page-fixture".into(),

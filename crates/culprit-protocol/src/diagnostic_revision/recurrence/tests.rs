@@ -74,6 +74,7 @@ fn open() -> History {
         answers: Vec::new(),
         earlier_texts: None,
         can_be_named_later: false,
+        has_every_text: false,
         investigation_event: None,
     }
 }

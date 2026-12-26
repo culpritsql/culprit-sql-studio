@@ -14,7 +14,8 @@ use culprit_model::{Result, StateSourceCoverage, i18n::Message};
 use culprit_protocol::{
     DiagnosticEvidenceRef, NativeReadContext,
     activity::{
-        ActivityFrameEvidence, ActivityLock, ActivityRequestFocus, ActivityWaitFocus, RequestPoint, RequestSession,
+        ActivityFrameEvidence, ActivityLock, ActivityRequestFocus, ActivityWaitFocus, AskedChain, RequestPoint,
+        RequestSession,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -27,6 +28,10 @@ use ts_rs::TS;
 pub enum MssqlDiagnosticFocus<Row> {
     PageWait {
         focus: Box<ActivityWaitFocus<Row>>,
+        /// The others who waited for this page. `None` if the texts of all of them are known.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        waiters: Option<AskedChain>,
     },
     PageWaitWriters {
         focus: Box<PageWaitWriterFocus<Row>>,
@@ -52,7 +57,7 @@ pub enum MssqlDiagnosticFocus<Row> {
 impl<Row> MssqlDiagnosticFocus<Row> {
     pub fn participant(&self) -> &ActivityRequestFocus<Row> {
         match self {
-            Self::PageWait { focus } => &focus.participant,
+            Self::PageWait { focus, .. } => &focus.participant,
             Self::PageWaitWriters { focus } => &focus.waiter.participant,
             Self::PageTaskHolders { focus } => &focus.participant,
             Self::RequestMemory { focus }
@@ -62,7 +67,7 @@ impl<Row> MssqlDiagnosticFocus<Row> {
     }
     pub fn participant_mut(&mut self) -> &mut ActivityRequestFocus<Row> {
         match self {
-            Self::PageWait { focus } => &mut focus.participant,
+            Self::PageWait { focus, .. } => &mut focus.participant,
             Self::PageWaitWriters { focus } => &mut focus.waiter.participant,
             Self::PageTaskHolders { focus } => &mut focus.participant,
             Self::RequestMemory { focus }
@@ -167,12 +172,21 @@ impl<N: RequestSession, L: ActivityLock> MssqlDiagnosticFocus<RequestPoint<N, L>
         Ok(RequestsOfPoll::of(requests))
     }
 
+    /// Only a question about the page itself has room for what the others ran.
+    pub fn ask_about(&mut self, others: AskedChain) {
+        if let Self::PageWait { waiters, .. } = self {
+            *waiters = Some(others);
+        }
+    }
+
     pub fn is_valid(&self) -> bool {
         if self.participant().target.engine() != crate::ID {
             return false;
         }
         match self {
-            Self::PageWait { focus } => focus.is_valid(),
+            Self::PageWait { focus, waiters } => {
+                focus.is_valid() && waiters.as_ref().is_none_or(|waiters| focus.participant.accepts_chain(waiters))
+            }
             Self::PageWaitWriters { focus } => focus.is_valid(),
             Self::PageTaskHolders { focus } => focus.is_valid(),
             Self::RequestMemory { focus } => focus.is_request_memory_focus(),
@@ -196,7 +210,9 @@ impl<Row: Clone> From<FocusedSelection<'_, Row>> for MssqlDiagnosticFocus<Row> {
             FocusedSelection::CompilationAdmission(request, _) => {
                 Self::CompilationAdmission { focus: Box::new(request.clone()) }
             }
-            FocusedSelection::PageWait(wait, _) => Self::PageWait { focus: Box::new(wait.clone()) },
+            FocusedSelection::PageWait { focus, waiters, .. } => {
+                Self::PageWait { focus: Box::new(focus.clone()), waiters: waiters.cloned() }
+            }
         }
     }
 }

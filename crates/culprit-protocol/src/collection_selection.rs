@@ -155,7 +155,7 @@ impl<D, Row, Target, Focus, Execution> CollectionSelection<D, Row, Target, Focus
     }
 
     pub fn focused_wait_snapshot(dataset: DatasetFields<D>, focus: impl Into<Box<ActivityWaitFocus<Row>>>) -> Self {
-        Self::focused_snapshot(dataset, SnapshotSelectionFocus::Wait(focus.into()), None)
+        Self::focused_snapshot(dataset, SnapshotSelectionFocus::Wait { focus: focus.into(), waiters: None }, None)
     }
 
     pub fn shared_wait_snapshot(
@@ -163,7 +163,8 @@ impl<D, Row, Target, Focus, Execution> CollectionSelection<D, Row, Target, Focus
         focus: impl Into<Box<ActivityWaitFocus<Row>>>,
         partition: SourcePartition,
     ) -> Self {
-        Self::focused_snapshot(dataset, SnapshotSelectionFocus::Wait(focus.into()), Some(partition))
+        let focus = SnapshotSelectionFocus::Wait { focus: focus.into(), waiters: None };
+        Self::focused_snapshot(dataset, focus, Some(partition))
     }
 
     pub fn shared_partition(&self) -> Option<&SourcePartition> {

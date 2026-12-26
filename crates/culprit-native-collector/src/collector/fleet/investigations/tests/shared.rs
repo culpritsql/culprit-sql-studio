@@ -76,7 +76,7 @@ async fn shared_owner_executes_exact_question_and_updates_only_its_original_data
         intent.selection().unwrap(),
         CollectionSelection::Snapshot {
             dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
-            input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Wait(_), partition: Some(_) })
+            input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Wait { .. }, partition: Some(_) })
         }
     ));
     let original = runtime.fixture.outbox.diagnostic_evidence(intent.focus.parent()).await.unwrap();

@@ -3,11 +3,13 @@ use super::{
     NativePageWaitSnapshot, PageReadOnce, PageWaitAddress, PageWaitObservation, PageWaitRecheck, PageWaitRelation,
     PageWaitRequestState, PageWaitResolution, RequestPageEvidence,
 };
+use crate::activity::reads::held::blocking::RecordedWork;
 use crate::read_sources::activity::PAGE_WAIT_TARGETS;
 use crate::row::invalid_data;
 use culprit_model::{ActivityKey, Result, SharedResourceIdentity, SourceFailure, StateSourceCoverage, locate_error};
 use culprit_protocol::activity::{
-    ACTIVITY_SESSIONS_SOURCE, ActivityLock, ActivityWaitFocus, RequestPoint, RequestSession,
+    ACTIVITY_SESSIONS_SOURCE, ActivityLock, ActivityWaitFocus, AskedChain, ChainAnswer, ChainMember, MissingPart,
+    RequestPoint, RequestSession,
 };
 use culprit_protocol::{CollectionSubject, NativeReadContext, SourcePartition, request_work::NativeRequestOrigin};
 
@@ -132,8 +134,11 @@ impl PagePopulation {
         subject: &CollectionSubject,
         partition: Option<&SourcePartition>,
         focus: &ActivityWaitFocus<RequestPoint<N, L>>,
+        waiters: Option<&AskedChain>,
     ) -> Result<Self> {
-        Self::focused_with(subject, partition, focus.is_valid_for(subject), || PageWaitLookup::for_wait(focus))
+        let lookup =
+            || Ok(PageWaitLookup { ran: waiters.map(|others| ran(focus, others)), ..PageWaitLookup::for_wait(focus)? });
+        Self::focused_with(subject, partition, focus.is_valid_for(subject), lookup)
     }
 
     fn focused_with(
@@ -229,6 +234,16 @@ pub struct PageWaitLookup {
     pub query_hash: Option<String>,
     pub wait_type: String,
     pub resource: culprit_model::wait_resources::ObservedWaitResource,
+    /// What the poll had recorded of everybody who waited. `None` if nobody asks for their texts.
+    pub ran: Option<Vec<RecordedWork>>,
+}
+
+fn ran<N: RequestSession, L: ActivityLock>(
+    focus: &ActivityWaitFocus<RequestPoint<N, L>>,
+    others: &AskedChain,
+) -> Vec<RecordedWork> {
+    let own = ChainMember::of(&focus.participant().original);
+    std::iter::once(&own).chain(&others.members).filter_map(RecordedWork::of).collect()
 }
 
 impl PageWaitLookup {
@@ -248,6 +263,7 @@ impl PageWaitLookup {
             query_hash: participant.original.query_hash.clone(),
             wait_type,
             resource: focus.resource.clone(),
+            ran: None,
         })
     }
 }
@@ -259,6 +275,14 @@ pub struct PageWaitFocusCheck {
     pub wait: PageWaitRelation,
     /// The page on its own, if the check couldn't follow the request to it.
     pub page: Option<PageAlone>,
+    /// What those who waited had run. `None` if nobody asked.
+    pub texts: Option<WaiterTexts>,
+}
+
+#[derive(Default)]
+pub struct WaiterTexts {
+    pub answers: Vec<ChainAnswer>,
+    pub missing: Vec<MissingPart>,
 }
 
 /// What a page is without the request that waited for it.
@@ -288,10 +312,13 @@ impl PageWaitFocusCheck {
     pub fn bind<N: RequestSession + Clone, L: ActivityLock + Clone>(
         self,
         focus: &ActivityWaitFocus<RequestPoint<N, L>>,
+        waiters: Option<&AskedChain>,
     ) -> Result<super::focus::ActivityWaitFocusResult<RequestPoint<N, L>>> {
         use super::focus::ActivityWaitFocusResult;
         use culprit_mssql_portable::reports::focus::FocusSourceState;
+        let said = waiters.zip(self.texts);
         let result = ActivityWaitFocusResult {
+            waiters: said.map(|(asked, texts)| focus.participant().take_answers(asked, texts.answers, texts.missing)),
             focus: focus.clone(),
             observed_from: self.observed_from,
             observed_until: self.observed_until,
@@ -299,7 +326,7 @@ impl PageWaitFocusCheck {
             request: self.request,
             wait: self.wait,
         };
-        if result.is_valid() { Ok(result) } else { Err(invalid_data()) }
+        if result.is_valid() && result.answers(waiters) { Ok(result) } else { Err(invalid_data()) }
     }
 
     /// The request as the poll saw it, with what its page belongs to.
@@ -519,6 +546,7 @@ mod tests {
             query_hash: Some("0x01".into()),
             wait_type: "PAGELATCH_EX".into(),
             resource: ObservedWaitResource { kind: WaitResourceKind::MemoryPage, native: NativeIdentity::new("2:1:1") },
+            ran: None,
         };
         let never_lookup = || -> culprit_model::Result<PageWaitLookup> {
             panic!("lookup must not run when subject/selection/partition validation rejects the request")

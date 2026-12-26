@@ -5,8 +5,8 @@ use super::{
     digest, frame, observe, result_source, scenario,
 };
 use crate::telemetry::{
-    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint, DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome,
-    DiagnosticRevision,
+    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint, DiagnosticFocus, DiagnosticInvestigationEvent,
+    DiagnosticInvestigationOutcome, DiagnosticRevision, MssqlDiagnosticFocus,
 };
 use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
 use culprit_protocol::{DiagnosticCaptureRef, SourceWorkState};
@@ -185,7 +185,11 @@ fn event_relation_requires_the_original_native_focus_scope_and_monotonic_episode
                     MeasurementScope::Server
             }
             _ => {
-                other.intent.focus.page_wait_mut().unwrap().resource.native = NativeIdentity::new("5:1:100");
+                let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWait { focus, .. }) = &mut other.intent.focus
+                else {
+                    panic!("the question is about a page")
+                };
+                focus.resource.native = NativeIdentity::new("5:1:100");
                 other
                     .intent
                     .focus

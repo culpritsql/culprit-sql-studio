@@ -47,7 +47,7 @@ pub fn analyze_diagnostic_page_wait(
     } else {
         None
     };
-    checkpoint.apply(
+    let update = checkpoint.apply(
         [&result.focus.participant().parent],
         |before| before.analysis.needs_work() && before.matches_page_wait_focus(&result.focus),
         |_| {
@@ -60,7 +60,8 @@ pub fn analyze_diagnostic_page_wait(
                 }
                 _ => Vec::new(),
             };
-            Ok(result.page_analysis(source, row, contexts))
+            Ok(result.page_analysis(source, input, row, contexts))
         },
-    )
+    )?;
+    super::blocking::with_texts_remembered(update, result.read(input).as_ref())
 }

@@ -78,8 +78,9 @@ fn largest_answer(focus: &DiagnosticFocus) -> usize {
         DiagnosticFocus::Blocking { .. } => MAX_ANSWER_BYTES,
         DiagnosticFocus::CurrentRequestWork { .. } | DiagnosticFocus::RecordedExecution { .. } => identities(2),
         DiagnosticFocus::Mssql(focus) => match focus {
-            MssqlDiagnosticFocus::PageWait { .. }
-            | MssqlDiagnosticFocus::PageWaitWriters { .. }
+            // The page stands in the rows of the capture. This is what the waiters ran.
+            MssqlDiagnosticFocus::PageWait { .. } => MAX_ANSWER_BYTES,
+            MssqlDiagnosticFocus::PageWaitWriters { .. }
             | MssqlDiagnosticFocus::PageTaskHolders { .. }
             | MssqlDiagnosticFocus::PageWaitTasks { .. }
             | MssqlDiagnosticFocus::RequestMemory { .. } => identities(4),
@@ -191,7 +192,7 @@ async fn the_largest_question_of_every_kind_fits_into_the_file_of_its_capture() 
     let mut holders = holder_focus().await;
     holders.participant = widest(holders.participant);
     let waiter = writers.waiter.clone();
-    let everybody = std::iter::repeat_n(ChainMember::of(&participant.original), 2 * MAX_CHAIN_MEMBERS);
+    let everybody = AskedChain::of(std::iter::repeat_n(ChainMember::of(&participant.original), 2 * MAX_CHAIN_MEMBERS));
     let request = || Box::new(participant.clone());
     let poll = poll_of(&participant);
     let requests = AskedRequests {
@@ -224,9 +225,9 @@ async fn the_largest_question_of_every_kind_fits_into_the_file_of_its_capture() 
     };
     let statements = MssqlPrerequisite::ObservedStatements { statements: vec![statement; MAX_SELECTED_STATEMENTS] };
     let questions = [
-        DiagnosticFocus::Blocking { focus: request(), chain: AskedChain::of(everybody) },
+        DiagnosticFocus::Blocking { focus: request(), chain: everybody.clone() },
         DiagnosticFocus::CurrentRequestWork { focus: request() },
-        DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWait { focus: Box::new(waiter) }),
+        DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWait { focus: Box::new(waiter), waiters: Some(everybody) }),
         DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitWriters { focus: Box::new(writers) }),
         DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageTaskHolders { focus: Box::new(holders) }),
         DiagnosticFocus::Mssql(MssqlDiagnosticFocus::RequestMemory { focus: request() }),

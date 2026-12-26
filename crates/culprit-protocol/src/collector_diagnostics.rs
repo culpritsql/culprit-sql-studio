@@ -25,6 +25,15 @@ pub enum RetainedRoute<'a> {
     QualifyQuestions,
 }
 
+/// A question can need every row of a poll, and not only the row that it is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WholePoll {
+    /// The one that opened the incident, because the question is about everybody in it.
+    First,
+    /// The one that saw it last, because the question also names the others who wait.
+    Latest,
+}
+
 /// Evidence pairing required to plan or verify a focused investigation without hardcoding an engine's recipe names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PairedFocusRequirement<'a> {

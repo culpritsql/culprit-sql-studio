@@ -78,8 +78,9 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
                     && &result.focus == original.as_ref()
                     && original.matches_target_partition(source)
             }
-            (Self::FocusedPageWaitScope { result }, SnapshotSelectionFocus::Wait(original)) => {
+            (Self::FocusedPageWaitScope { result }, SnapshotSelectionFocus::Wait { focus: original, waiters }) => {
                 &result.focus == original.as_ref()
+                    && result.answers(waiters.as_ref())
                     && original.is_valid_for(subject)
                     && original.participant().matches_target_partition(source)
             }

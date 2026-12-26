@@ -144,6 +144,7 @@ impl SharedInvestigation {
             source: FocusSourceState::Matched,
             request: if missing { PageWaitRequestState::Missing } else { PageWaitRequestState::SameStatement },
             wait: if missing { PageWaitRelation::Unqualified } else { PageWaitRelation::OriginalObserved },
+            waiters: None,
         };
         let rows = if missing {
             vec![]

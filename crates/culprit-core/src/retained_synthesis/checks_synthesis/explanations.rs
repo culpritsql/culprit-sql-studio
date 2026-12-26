@@ -198,7 +198,8 @@ impl<'a> IncidentExplanations<'a> {
             case.miss_the_earlier_answer();
         }
         // Whoever was there when it opened keeps its place. Every later answer adds to it.
-        case.add(self.opening(episode, roster)?)?;
+        let (opening, hit_most_often) = self.opening(episode, roster)?;
+        case.add(opening)?;
         if let Some(selected) = report {
             case.add(from_report(selected, episode, &self.jobs, roster, rankings)?)?;
         }
@@ -230,7 +231,7 @@ impl<'a> IncidentExplanations<'a> {
                 }
             }
         }
-        if matches!(episode.signal, DiagnosticSignal::LockWait { .. }) {
+        if episode.signal.asks_about_others() {
             // A report can stand on a read that added nothing, and that one says too what it missed.
             let of_report = episode.report.as_ref().map(|report| report.evidence().capture_ref());
             let of_report = of_report.filter(|own| episode.answers.iter().all(|answer| answer.capture != *own));
@@ -241,6 +242,7 @@ impl<'a> IncidentExplanations<'a> {
             let earlier = culprit_checks::blocking::about_earlier_texts(taken);
             earlier.into_iter().chain(gaps).for_each(|sentence| case.add_limitation(sentence));
         }
+        hit_most_often.into_iter().for_each(|sentence| case.claim(DerivedClaimKind::Observed, sentence));
         let how_often = match &episode.recurrence {
             Some(Recurrence::Wait(seen)) => culprit_checks::blocking::how_often(seen),
             Some(Recurrence::Statement(returned)) => culprit_checks::work_share::incident::came_back(returned),
@@ -255,21 +257,27 @@ impl<'a> IncidentExplanations<'a> {
     }
 
     /// What was there when the incident opened, also if every later question found nothing: everybody whom the poll saw,
-    /// or the statement that was measured.
-    fn opening(&self, episode: &DiagnosticEpisode, roster: &Roster) -> Result<Explanation> {
+    /// or the statement that was measured. The sentence says whom a wait for the same thing hit most often.
+    fn opening(&self, episode: &DiagnosticEpisode, roster: &Roster) -> Result<(Explanation, Option<Message>)> {
         let mut opening = Explanation::default();
-        if let Some(seen) = self.first_reading(episode, roster)? {
+        let mut hit_most_often = None;
+        if let Some((seen, most)) = self.first_reading(episode, roster)? {
             opening.participants = seen;
+            hit_most_often = most;
         } else if episode.signal.heavy_statement().is_none()
             // Its report has the whole hour, and names it with all its queries.
             && let Some(measured) = queries::of_incident(&self.originals, episode)?
         {
             opening.participants.add(measured)?;
         }
-        Ok(opening)
+        Ok((opening, hit_most_often))
     }
 
-    fn first_reading(&self, episode: &DiagnosticEpisode, roster: &Roster) -> Result<Option<DerivedParticipants>> {
+    fn first_reading(
+        &self,
+        episode: &DiagnosticEpisode,
+        roster: &Roster,
+    ) -> Result<Option<(DerivedParticipants, Option<Message>)>> {
         // An incident about one task starts at its page. The request belongs to the poll that the page was read for, and
         // no later request can stand in for it.
         let opened = episode.signal.task_point().map_or(&episode.first, |point| point.parent);
@@ -285,7 +293,8 @@ impl<'a> IncidentExplanations<'a> {
         let answers = self.answers(episode)?;
         let earlier = self.chain_read(episode.earlier_texts.as_ref())?;
         let seen = SeenAt::from(&frame).with_answers(&answers).with_earlier(earlier);
-        culprit_checks::blocking::taking_part(&seen, &actor.key, resource, owner.spec()).map(Some)
+        let most = resource.and_then(|resource| culprit_checks::blocking::hit_most_often(&seen, resource));
+        Ok(Some((culprit_checks::blocking::taking_part(&seen, &actor.key, resource, owner.spec())?, most)))
     }
 
     /// What the server said about the chain when it was asked for this incident, the earliest answer first.
@@ -301,6 +310,9 @@ impl<'a> IncidentExplanations<'a> {
         let Some(capture) = capture else { return Ok(None) };
         let Some(read) = self.originals.capture(capture)? else { return Ok(None) };
         let read = read.projection();
+        if let Some(page) = read.source().focused_page_wait() {
+            return Ok(page.read(capture));
+        }
         let rows = read.records().iter().filter_map(|record| record.row().record.activity_observation()).collect();
         let found = read.source().observation.focused_blocking_result();
         Ok(found.map(|(point, result)| result.read(rows, &point.observed_until, capture)))

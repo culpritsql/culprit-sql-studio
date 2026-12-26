@@ -624,6 +624,12 @@ reads the page once and says which table or index it belongs to, and how long af
 it can still have belonged to another table, so this makes nobody responsible, and after two minutes the page isn't read
 any more. In tempdb, pages change hands so quickly that only a system table counts. The question does the same for a
 request that waits for a page of tempdb while it works in another database.
+The question also names up to 12 more sessions that waited for the same page in that poll, one for each statement. Once
+the page is stored, one last statement reads from the plan cache what all of them ran, and the incident says which
+procedures the wait hit most often. That makes them affected, not responsible. If this statement is refused or too late,
+only the texts are missing. It is sent a second time only when somebody was changing one of the procedures at that
+moment, and leaves that one out. Texts that an incident of the same database read within the last minute aren't asked
+for again.
 Statement links require matching statement checks and trusted source context; plan links require matching native
 plans too. Unresolved context outside the database remains unowned. Equal page metadata does not establish
 continuous physical identity, a latch holder or an exact causal share. Parallel workers keep separate capture-local

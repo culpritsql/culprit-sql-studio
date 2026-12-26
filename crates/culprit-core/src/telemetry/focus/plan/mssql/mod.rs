@@ -9,6 +9,7 @@ use crate::telemetry::{
     TelemetryRecord,
 };
 use culprit_protocol::activity::RequestWork;
+use culprit_protocol::collector_diagnostics::PairedFocusRequirement;
 use culprit_protocol::collector_fleet::{DiagnosticAnalysisIssue, MissingIdentity};
 
 /// Receipt consistency over the exact canonical page row. Its caller authenticates the manifest/storage;
@@ -43,7 +44,7 @@ impl DiagnosticEpisode {
         if matches!(signal, MssqlDiagnosticSignal::PageWait { .. }) {
             return Ok(self
                 .plan_page_wait_focus(source, original, reference)?
-                .bind(|focus| DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWait { focus })));
+                .bind(|focus| DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWait { focus, waiters: None })));
         }
         let compilation = match signal {
             MssqlDiagnosticSignal::RequestMemory { .. } => false,
@@ -206,10 +207,7 @@ impl DiagnosticEpisode {
     }
 
     /// Classify any paired-evidence requirement of an incident about a page (`W9`).
-    pub fn page_focus_requirement(
-        &self,
-    ) -> Option<culprit_protocol::collector_diagnostics::PairedFocusRequirement<'_>> {
-        use culprit_protocol::collector_diagnostics::PairedFocusRequirement;
+    pub(in crate::telemetry::focus) fn page_focus_requirement(&self) -> Option<PairedFocusRequirement<'_>> {
         if let Some(point) = self.signal.task_point() {
             return Some(PairedFocusRequirement::PairedOriginal { primary: point.page, activity_parent: point.parent });
         }

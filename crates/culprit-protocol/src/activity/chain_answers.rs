@@ -43,7 +43,7 @@ impl ChainAnswers {
     }
 
     /// Without the question, only the answers themselves can be checked.
-    pub(super) fn is_valid(&self) -> bool {
+    pub fn is_valid(&self) -> bool {
         are_valid(&self.answers) && missing_parts::are_valid(&self.missing)
     }
 }

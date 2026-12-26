@@ -59,6 +59,7 @@ pub(in crate::collector::fleet::investigations) fn mapped_frame(focus: &Activity
                 source: FocusSourceState::Matched,
                 request: PageWaitRequestState::SameStatement,
                 wait: PageWaitRelation::OriginalObserved,
+                waiters: None,
             }),
         }),
     );

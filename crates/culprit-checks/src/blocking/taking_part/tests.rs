@@ -620,7 +620,7 @@ fn a_head_that_goes_on_between_the_poll_and_the_read_is_named_without_a_confirme
 fn a_question_names_the_blockers_first_and_has_room_for_twelve() {
     let mut rows = chain();
     rows.extend((70..90).map(|id| behind(&id.to_string(), session("62"), 100)));
-    let chain = seen(&rows, true, |seen| rest_of_the_chain(&seen, &rows[0].key));
+    let chain = seen(&rows, true, |seen| rest_of_the_chain(&seen, &rows[0].key, None));
     let ids: Vec<_> = chain.members.iter().map(|member| member.key.session.id.as_str()).collect();
     assert_eq!((ids.len(), &ids[..3]), (MAX_CHAIN_MEMBERS - 1, &["51", "62", "61"][..]));
     assert_eq!(chain.left_out as usize, rows.len() - MAX_CHAIN_MEMBERS, "everybody is named or counted");
@@ -639,12 +639,35 @@ fn a_question_asks_only_once_about_waiters_that_run_the_same() {
     rows.extend((70..90).map(same));
     rows.push(behind("95", session("62"), 1));
     let ids = |rows: &[Point]| {
-        let chain = seen(rows, true, |seen| rest_of_the_chain(&seen, &rows[0].key));
+        let chain = seen(rows, true, |seen| rest_of_the_chain(&seen, &rows[0].key, None));
         chain.members.into_iter().map(|member| member.key.session.id).collect::<Vec<_>>()
     };
     assert_eq!(ids(&rows), ["51", "62", "61", "70", "95"]);
     rows[0].statement_identity = Some(NativeIdentity::new("the same update"));
     assert_eq!(ids(&rows), ["51", "62", "61", "95"], "the request that the question is about runs it too");
+}
+
+#[test]
+fn a_question_about_a_page_names_everybody_who_waits_for_it() {
+    let waits = |id: &str, on: &str, statement: &str| {
+        let mut row = behind(id, session("1"), 5);
+        row.wait.as_mut().unwrap().owners.clear();
+        row.statement_identity = Some(NativeIdentity::new(statement));
+        on_page(row, on, "PAGELATCH_EX")
+    };
+    let rows = [
+        waits("60", "2:1:122", "own"),
+        waits("61", "2:1:122", "first"),
+        waits("62", "2:1:122", "first"),
+        waits("63", "2:1:122", "second"),
+        waits("64", "2:1:4145", "third"),
+    ];
+    let ids = |resource: Option<&ObservedWaitResource>| {
+        let others = seen(&rows, true, |seen| rest_of_the_chain(&seen, &rows[0].key, resource));
+        others.members.into_iter().map(|member| member.key.session.id).collect::<Vec<_>>()
+    };
+    assert_eq!(ids(Some(&page("2:1:122"))), ["61", "63"], "one of those who ran the same is enough");
+    assert!(ids(None).is_empty(), "nobody blocks anybody here");
 }
 
 #[test]

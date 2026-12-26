@@ -262,6 +262,11 @@ impl Trouble for DiagnosticSignal {
 }
 
 impl DiagnosticSignal {
+    /// Whether the question about it also names the others, so their statements belong to the incident.
+    pub fn asks_about_others(&self) -> bool {
+        matches!(self, Self::LockWait { .. }) || self.contended_resource().is_some()
+    }
+
     pub fn own(signal: impl Into<EngineSignal>) -> Self {
         Self::Engine(signal.into())
     }

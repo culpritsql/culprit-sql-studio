@@ -27,6 +27,7 @@ fn result(focus: &ActivityWaitFocus) -> ActivityWaitFocusResult {
         source: FocusSourceState::Matched,
         request: PageWaitRequestState::Missing,
         wait: PageWaitRelation::Unqualified,
+        waiters: None,
     }
 }
 /// The request of the poll, whose page was read after its wait.

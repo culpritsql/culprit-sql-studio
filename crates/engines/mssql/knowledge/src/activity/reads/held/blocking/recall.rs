@@ -132,15 +132,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
     ) -> Result<(Vec<ChainAnswer>, Option<MissingReason>)> {
         let of_rows = self.wanted_texts(frame, shown, false, self.options.budget.max_sql_bytes)?;
         let (rows, mut wanted): (Vec<_>, Vec<_>) = of_rows.into_iter().unzip();
-        let mut asked = Vec::new();
-        for work in recorded {
-            let Some(text) = work.wanted() else { continue };
-            let known = wanted[..rows.len()].iter().position(|of_row| of_row.covers(&text));
-            asked.push((work, known.unwrap_or(wanted.len())));
-            if known.is_none() {
-                wanted.push(text);
-            }
-        }
+        let asked = ask_for(recorded, &mut wanted);
         let read = statement_texts(&mut self.io, &wanted).await?;
         for (&row, text) in rows.iter().zip(&read.texts) {
             frame.records[row].take_text(text.clone());
@@ -151,6 +143,34 @@ impl<R: SqlServerSession> ActivityReader<R> {
             .map(|(work, at)| work.answered(read.texts[at].clone()));
         Ok((answers.collect(), read.failed))
     }
+
+    /// The same for a question that has no rows of its own. It is the last thing that the question asks, so whatever goes
+    /// wrong with it costs only the texts.
+    pub(in crate::activity::reads::held) async fn read_recorded_texts(
+        &mut self,
+        recorded: &[RecordedWork],
+    ) -> Result<(Vec<ChainAnswer>, Option<MissingReason>)> {
+        let mut wanted = Vec::new();
+        let asked = ask_for(recorded, &mut wanted);
+        let read = statement_texts(&mut self.io, &wanted).await?;
+        let answers = asked.into_iter().map(|(work, at)| work.answered(read.texts[at].clone()));
+        Ok((answers.collect(), read.failed))
+    }
+}
+
+/// Adds what isn't wanted yet, and says where each answer will stand.
+fn ask_for<'r>(recorded: &'r [RecordedWork], wanted: &mut Vec<WantedText>) -> Vec<(&'r RecordedWork, usize)> {
+    let of_rows = wanted.len();
+    let mut asked = Vec::new();
+    for work in recorded {
+        let Some(text) = work.wanted() else { continue };
+        let known = wanted[..of_rows].iter().position(|of_row| of_row.covers(&text));
+        asked.push((work, known.unwrap_or(wanted.len())));
+        if known.is_none() {
+            wanted.push(text);
+        }
+    }
+    asked
 }
 
 #[cfg(test)]

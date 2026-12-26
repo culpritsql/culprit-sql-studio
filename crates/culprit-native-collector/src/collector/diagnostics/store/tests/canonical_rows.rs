@@ -172,6 +172,7 @@ fn focused(files: &mut Files, request_state: PageWaitRequestState, with_row: boo
         source: FocusSourceState::Matched,
         request: request_state,
         wait: if with_row { PageWaitRelation::OriginalObserved } else { PageWaitRelation::Unqualified },
+        waiters: None,
     };
     let page = PageWaitObservation {
         task_wait: None,

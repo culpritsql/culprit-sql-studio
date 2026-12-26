@@ -2,7 +2,7 @@
 use super::super::{ActivityObservation, ActivityRequestFocus, ActivityWaitFocus, DiagnosticFocus};
 use crate::telemetry::{CollectionSelection, DiagnosticEpisode, SnapshotSelectionFocus};
 use culprit_mssql::dataset::{FocusedSelection, MssqlDataset};
-use culprit_protocol::SourcePartition;
+use culprit_protocol::{SourcePartition, activity::AskedChain};
 
 pub type MssqlDiagnosticFocus = culprit_mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<ActivityObservation>;
 
@@ -26,22 +26,22 @@ impl DiagnosticFocus {
 impl DiagnosticFocus {
     pub fn page_wait(&self) -> Option<&ActivityWaitFocus> {
         match self {
-            Self::Mssql(MssqlDiagnosticFocus::PageWait { focus }) => Some(focus),
+            Self::Mssql(MssqlDiagnosticFocus::PageWait { focus, .. }) => Some(focus),
             Self::Mssql(MssqlDiagnosticFocus::PageWaitWriters { focus }) => Some(&focus.waiter),
             _ => None,
         }
     }
-    pub fn page_wait_mut(&mut self) -> Option<&mut ActivityWaitFocus> {
+    pub(in crate::telemetry::focus) fn ask_about(&mut self, others: AskedChain) {
         match self {
-            Self::Mssql(MssqlDiagnosticFocus::PageWait { focus }) => Some(focus),
-            Self::Mssql(MssqlDiagnosticFocus::PageWaitWriters { focus }) => Some(&mut focus.waiter),
-            _ => None,
+            Self::Blocking { chain, .. } => *chain = others,
+            Self::Mssql(page) => page.ask_about(others),
+            _ => {}
         }
     }
 }
 impl From<ActivityWaitFocus> for DiagnosticFocus {
     fn from(focus: ActivityWaitFocus) -> Self {
-        Self::Mssql(MssqlDiagnosticFocus::PageWait { focus: Box::new(focus) })
+        Self::Mssql(MssqlDiagnosticFocus::PageWait { focus: Box::new(focus), waiters: None })
     }
 }
 
@@ -57,7 +57,7 @@ impl DiagnosticFocus {
 impl DiagnosticEpisode {
     pub(crate) fn matches_mssql_focus(&self, focus: &MssqlDiagnosticFocus) -> bool {
         match focus {
-            MssqlDiagnosticFocus::PageWait { focus } => self.matches_page_wait_focus(focus),
+            MssqlDiagnosticFocus::PageWait { focus, .. } => self.matches_page_wait_focus(focus),
             MssqlDiagnosticFocus::PageWaitWriters { focus } => self.matches_page_wait_writer_focus(focus),
             MssqlDiagnosticFocus::PageTaskHolders { focus } => self.matches_page_task_holder_focus(focus),
             MssqlDiagnosticFocus::RequestMemory { focus } => self.matches_request_memory_focus(focus),

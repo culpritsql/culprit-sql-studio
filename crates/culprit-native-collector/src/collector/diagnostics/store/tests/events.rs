@@ -126,6 +126,7 @@ impl Harness {
                         source: FocusSourceState::Matched,
                         request: PageWaitRequestState::Missing,
                         wait: PageWaitRelation::Unqualified,
+                        waiters: None,
                     }),
                 }),
             ),

@@ -360,6 +360,7 @@ fn focused_result_must_name_the_same_original_receipt_and_cannot_precede_it() {
                 source: FocusSourceState::Matched,
                 request: PageWaitRequestState::SameStatement,
                 wait: PageWaitRelation::OriginalObserved,
+                waiters: None,
             }),
         }),
     );

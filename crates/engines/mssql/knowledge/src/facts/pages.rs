@@ -14,7 +14,7 @@ use crate::{
 use culprit_model::{Result, serialization::json_size};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, CollectionSubject, DiagnosticCaptureRef, NativeReadContext, SourcePartition,
-    activity::{ActivityLock, ActivityWaitFocus, RequestPoint, RequestSession, SnapshotSelectionFocus},
+    activity::{ActivityLock, ActivityWaitFocus, AskedChain, RequestPoint, RequestSession, SnapshotSelectionFocus},
 };
 use serde::Serialize;
 
@@ -27,6 +27,7 @@ pub enum PageSelection<'a, Request> {
     },
     Focused {
         focus: &'a ActivityWaitFocus<Request>,
+        waiters: Option<&'a AskedChain>,
         partition: Option<&'a SourcePartition>,
     },
     Holders(&'a PageTaskHolderFocus<Request>),
@@ -43,7 +44,9 @@ impl<'a, Request> PageSelection<'a, Request> {
         }
         match input {
             None => Some(Self::Population),
-            Some((SnapshotSelectionFocus::Wait(focus), partition)) => Some(Self::Focused { focus, partition }),
+            Some((SnapshotSelectionFocus::Wait { focus, waiters }, partition)) => {
+                Some(Self::Focused { focus, waiters: waiters.as_ref(), partition })
+            }
             _ => None,
         }
     }
@@ -70,7 +73,7 @@ impl<N: RequestSession, L: ActivityLock> PageSelection<'_, RequestPoint<N, L>> {
             Self::Paired { original, requests, .. } => {
                 PagePopulation::admit(subject, None, PagePopulationSelection::Paired { original, requests })
             }
-            Self::Focused { focus, partition } => PagePopulation::focused(subject, partition, focus),
+            Self::Focused { focus, waiters, partition } => PagePopulation::focused(subject, partition, focus, waiters),
             _ => Err(invalid_data()),
         }
     }
@@ -93,9 +96,9 @@ impl<N: RequestSession, L: ActivityLock> PageSelection<'_, RequestPoint<N, L>> {
                 }
                 Some(activity.clone())
             }
-            (Self::Focused { focus, .. }, Some(mut check)) => {
+            (Self::Focused { focus, waiters, .. }, Some(mut check)) => {
                 let page = check.page_alone(focus);
-                return Ok((MssqlFact::FocusedPageWaitScope { result: Box::new(check.bind(focus)?) }, page));
+                return Ok((MssqlFact::FocusedPageWaitScope { result: Box::new(check.bind(focus, waiters)?) }, page));
             }
             _ => return Err(invalid_data()),
         };

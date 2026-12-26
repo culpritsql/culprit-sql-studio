@@ -85,6 +85,7 @@ impl CapturedInvestigation {
             source: FocusSourceState::Matched,
             request: PageWaitRequestState::SameStatement,
             wait: PageWaitRelation::OriginalObserved,
+            waiters: None,
         };
         let page = PageWaitObservation {
             task_wait: None,

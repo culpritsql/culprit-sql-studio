@@ -9,8 +9,8 @@ use super::{
 };
 use culprit_model::{ComponentVersion, Digest};
 use culprit_model::{error_detail::CollectionStop, valid_digest};
-use culprit_protocol::RecipePurpose;
 use culprit_protocol::{CollectionBudget, CollectionTarget, DiagnosticCaptureRef};
+use culprit_protocol::{RecipePurpose, collector_diagnostics::WholePoll};
 mod admission;
 mod execution;
 mod retained;
@@ -100,8 +100,18 @@ fn invalid() -> Error {
 }
 
 impl RecipeSelector {
+    /// The poll of which the question needs every row, and not only the one that it is about.
+    pub fn whole_poll(&self) -> Option<WholePoll> {
+        match self {
+            Self::Focused(FocusedRecipeKind::Blocking) => Some(WholePoll::Latest),
+            Self::Focused(FocusedRecipeKind::Mssql(kind)) => culprit_mssql::focused_recipe::rules(*kind).whole_poll,
+            _ => None,
+        }
+    }
+
+    /// Whether the question is about everybody in the first poll, so it can be asked only once.
     pub fn requires_original_population(&self) -> bool {
-        matches!(self, RecipeSelector::Focused(FocusedRecipeKind::Mssql(kind)) if culprit_mssql::focused_recipe::rules(*kind).original_population)
+        self.whole_poll() == Some(WholePoll::First)
     }
     /// The exact original capture and execution target identify the stage across revisions and restarts.
     pub fn population_stage_key(

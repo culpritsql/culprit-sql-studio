@@ -105,6 +105,7 @@ impl WriterInvestigation {
                     source: FocusSourceState::Matched,
                     request: PageWaitRequestState::SameStatement,
                     wait: PageWaitRelation::OriginalObserved,
+                    waiters: None,
                 }),
             }),
         );

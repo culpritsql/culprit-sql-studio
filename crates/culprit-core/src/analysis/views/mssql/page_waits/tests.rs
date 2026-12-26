@@ -237,6 +237,7 @@ impl OriginalFrame {
                     source: FocusSourceState::Matched,
                     request,
                     wait,
+                    waiters: None,
                 }),
             })),
         };

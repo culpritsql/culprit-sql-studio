@@ -99,6 +99,7 @@ fn focused_capture(intent: &DiagnosticInvestigationIntent) -> crate::capture_fix
         source: FocusSourceState::Matched,
         request: PageWaitRequestState::Missing,
         wait: PageWaitRelation::Unqualified,
+        waiters: None,
     };
     let source = CollectionDescription {
         partition: intent.qualification.scope().partition().clone(),

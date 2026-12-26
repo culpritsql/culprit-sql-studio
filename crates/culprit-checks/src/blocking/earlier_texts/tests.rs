@@ -121,10 +121,30 @@ fn a_new_incident_gets_the_read_that_has_most_of_its_texts() {
     remember("both", &[(&waiter, "UPDATE orders"), (&head, "DELETE orders")]);
     remember("neither", &[(&runs("9", "handle:3", Some("EF")), "SELECT 1")]);
     assert!(watch.is_valid());
-    let known = |rows: &[Point]| poll(rows, |seen| earlier_texts(&watch, &seen, &rows[0].key).unwrap());
+    let known = |rows: &[Point]| {
+        poll(rows, |seen| earlier_texts(&watch, &seen, &rows[0].key, None).unwrap()).map(|read| read.capture)
+    };
     assert_eq!(known(&chain(waiter.clone(), head)), Some(capture("both")));
     let changed = chain(runs("60", "handle:1", Some("99")), runs("51", "handle:4", Some("AB")));
     assert_eq!(known(&changed), None, "neither of them ran before");
+}
+
+#[test]
+fn nobody_asks_again_for_texts_that_were_all_read_a_moment_ago() {
+    let (waiter, head) = (runs("60", "handle:1", Some("AB")), runs("51", "handle:2", Some("CD")));
+    let has_every_text = |rows: &[Point], texts: &[(&Point, &str)], read_at: &str| {
+        let (result, capture, mut watch) = (read(texts), capture("earlier"), watch());
+        remember_texts(&result.read(Vec::new(), read_at, &capture), &mut watch).unwrap();
+        poll(rows, |seen| earlier_texts(&watch, &seen, &rows[0].key, None).unwrap()).unwrap().has_every_text
+    };
+    let both = [(&waiter, "UPDATE orders"), (&head, "DELETE orders")];
+    let rows = chain(waiter.clone(), head.clone());
+    let (a_moment_ago, too_long_ago) = ("2026-11-13T10:59:01Z", "2026-11-13T10:59:00Z");
+    assert!(has_every_text(&rows, &both, a_moment_ago));
+    assert!(!has_every_text(&rows, &both, too_long_ago), "somebody can have changed the procedure since");
+    assert!(!has_every_text(&rows, &both[..1], a_moment_ago), "one text is missing");
+    let unnamed = chain(waiter.clone(), runs("51", "handle:2", None));
+    assert!(!has_every_text(&unnamed, &both, a_moment_ago), "without a hash, it can be another statement");
 }
 
 #[test]

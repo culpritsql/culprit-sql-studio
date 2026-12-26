@@ -6,14 +6,19 @@ use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
 use culprit_protocol::{
     CollectionStop, CollectionSubject, SourcePartition,
     activity::{
-        ActivityLock, ActivityRequestFocus, ActivityWaitFocus, RequestPoint, RequestSession, SnapshotSelectionFocus,
+        ActivityLock, ActivityRequestFocus, ActivityWaitFocus, AskedChain, RequestPoint, RequestSession,
+        SnapshotSelectionFocus,
     },
 };
 
 pub enum FocusedSelection<'a, Row> {
     RequestMemory(&'a ActivityRequestFocus<Row>),
     CompilationAdmission(&'a ActivityRequestFocus<Row>, Option<&'a SourcePartition>),
-    PageWait(&'a ActivityWaitFocus<Row>, Option<&'a SourcePartition>),
+    PageWait {
+        focus: &'a ActivityWaitFocus<Row>,
+        waiters: Option<&'a AskedChain>,
+        partition: Option<&'a SourcePartition>,
+    },
 }
 
 impl<'a, Row> FocusedSelection<'a, Row> {
@@ -29,8 +34,8 @@ impl<'a, Row> FocusedSelection<'a, Row> {
             (MssqlDataset::CompilerAdmission, SnapshotSelectionFocus::Request(request), partition) => {
                 Some(Self::CompilationAdmission(request, partition))
             }
-            (MssqlDataset::PageWaitTargets, SnapshotSelectionFocus::Wait(wait), partition) => {
-                Some(Self::PageWait(wait, partition))
+            (MssqlDataset::PageWaitTargets, SnapshotSelectionFocus::Wait { focus, waiters }, partition) => {
+                Some(Self::PageWait { focus, waiters: waiters.as_ref(), partition })
             }
             _ => None,
         }
@@ -40,7 +45,7 @@ impl<'a, Row> FocusedSelection<'a, Row> {
         match self {
             Self::RequestMemory(_) => MssqlFocusedRecipeKind::RequestMemory,
             Self::CompilationAdmission(..) => MssqlFocusedRecipeKind::CompilationAdmission,
-            Self::PageWait(..) => MssqlFocusedRecipeKind::PageWait,
+            Self::PageWait { .. } => MssqlFocusedRecipeKind::PageWait,
         }
     }
 }
@@ -60,13 +65,15 @@ impl<N: RequestSession, L: ActivityLock> FocusedSelection<'_, RequestPoint<N, L>
                 }
                 request.is_compilation_admission_focus()
             }
-            Self::PageWait(wait, partition) => {
+            Self::PageWait { focus, waiters, partition } => {
                 if let Some(partition) = partition {
-                    wait.participant().validate_shared_participant(subject, partition)?;
+                    focus.participant().validate_shared_participant(subject, partition)?;
                 } else if *subject != CollectionSubject::Database {
                     return Err(locate_error!(CollectionStop::InvalidPage.error()));
                 }
-                wait.participant().target.engine() == crate::ID && wait.is_valid()
+                focus.participant().target.engine() == crate::ID
+                    && focus.is_valid()
+                    && waiters.is_none_or(|waiters| focus.participant().accepts_chain(waiters))
             }
         };
         valid.then_some(()).ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))

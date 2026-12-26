@@ -70,8 +70,8 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
         let dataset = DatasetFields::Native(focused_recipe::rules(kind).dataset.into());
         let target = |fact: Self| SnapshotInput::Target(Box::new(fact.into()));
         let input = match question {
-            MssqlDiagnosticFocus::PageWait { focus } => SnapshotInput::Focused {
-                focus: SnapshotSelectionFocus::Wait(focus.clone()),
+            MssqlDiagnosticFocus::PageWait { focus, waiters } => SnapshotInput::Focused {
+                focus: SnapshotSelectionFocus::Wait { focus: focus.clone(), waiters: waiters.clone() },
                 partition: partition.cloned(),
             },
             MssqlDiagnosticFocus::CompilationAdmission { focus } | MssqlDiagnosticFocus::RequestMemory { focus } => {
@@ -116,7 +116,7 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
                 Some(MssqlDiagnosticFocus::CompilationAdmission { focus: Box::new(result.focus.clone()) })
             }
             Self::FocusedPageWaitScope { result } => {
-                Some(MssqlDiagnosticFocus::PageWait { focus: Box::new(result.focus.clone()) })
+                Some(MssqlDiagnosticFocus::PageWait { focus: Box::new(result.focus.clone()), waiters: None })
             }
             Self::PageWaitWritersScope { focus, .. } => {
                 Some(MssqlDiagnosticFocus::PageWaitWriters { focus: focus.clone() })

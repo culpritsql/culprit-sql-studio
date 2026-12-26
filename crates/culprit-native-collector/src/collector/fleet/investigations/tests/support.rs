@@ -8,6 +8,7 @@ use culprit_mssql::request_work::page_waits::{
     PageReadOnce, PageWaitAddress, PageWaitRecheck, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
 };
 use culprit_mssql_portable::reports::focus::FocusSourceState;
+use culprit_protocol::activity::AskedChain;
 use culprit_protocol::recipes::RecipeSubject;
 
 use super::super::{
@@ -408,17 +409,22 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                 }
                 CollectionSelection::Snapshot {
                     dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
-                    input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Wait(focus), partition: None }),
+                    input:
+                        Some(SnapshotInput::Focused {
+                            focus: SnapshotSelectionFocus::Wait { focus, waiters },
+                            partition: None,
+                        }),
                 } => {
                     let intent =
                         admission.investigation.as_ref().expect("automatic focus must retain its admitted intent");
                     assert_eq!(intent.selection().unwrap(), request.selection);
                     assert_eq!(intent.qualification.budget(), &request.budget);
-                    if self.focus_resolution == Some(PageWaitResolution::ObservedAtBothBounds) {
+                    let frame = if self.focus_resolution == Some(PageWaitResolution::ObservedAtBothBounds) {
                         super::page_writers::mapped_frame(focus)
                     } else {
                         focused_frame(focus.as_ref().clone(), self.focus_request, self.focus_resolution)
-                    }
+                    };
+                    knows_no_text(frame, waiters.as_ref())
                 }
                 CollectionSelection::Snapshot {
                     dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
@@ -574,7 +580,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                     dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                     input:
                         Some(SnapshotInput::Focused {
-                            focus: SnapshotSelectionFocus::Wait(focus),
+                            focus: SnapshotSelectionFocus::Wait { focus, waiters },
                             partition: Some(partition),
                         }),
                 } => {
@@ -583,6 +589,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                     assert_eq!(intent.subject(), request.subject);
                     assert_eq!(intent.qualification.budget(), &request.budget);
                     let mut frame = focused_frame(focus.as_ref().clone(), self.focus_request, self.focus_resolution);
+                    frame = knows_no_text(frame, waiters.as_ref());
                     let CollectionSubject::Shared { resource } = &request.subject else { panic!() };
                     frame.source.target = CollectionTarget::Shared(resource.clone());
                     frame.source.partition = partition.clone();
@@ -1032,6 +1039,7 @@ fn focused_frame(
         source: FocusSourceState::Matched,
         request,
         wait: if records.is_empty() { PageWaitRelation::Unqualified } else { wait },
+        waiters: None,
     };
     assert!(result.is_valid());
     Frame {
@@ -1055,6 +1063,20 @@ fn focused_frame(
         },
         records,
     }
+}
+
+/// The server has forgotten what the others ran whom the question names.
+fn knows_no_text(mut frame: Frame, asked: Option<&AskedChain>) -> Frame {
+    let SourceObservation::Snapshot {
+        scope:
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result })),
+        ..
+    } = &mut frame.source.observation
+    else {
+        panic!("a focused page read")
+    };
+    result.waiters = asked.map(|asked| result.focus.participant().take_answers(asked, vec![], vec![]));
+    frame
 }
 
 pub(in crate::collector::fleet::investigations) async fn seal(

@@ -458,6 +458,7 @@ fn numerically_equal_cost_accounting_cannot_replace_the_original_immutable_inten
         source: FocusSourceState::Matched,
         request: PageWaitRequestState::Missing,
         wait: PageWaitRelation::Unqualified,
+        waiters: None,
     };
     let source = CollectionDescription {
         partition: culprit_protocol::SourcePartition::Target,

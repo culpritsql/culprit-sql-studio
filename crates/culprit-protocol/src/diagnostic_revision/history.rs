@@ -78,6 +78,11 @@ pub struct EpisodeHistory<Source, Signal, Report, Stages> {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub earlier_texts: Option<DiagnosticCaptureRef>,
+    /// That read was moments before, and it has the text of everybody whom a question would name. A question that would
+    /// bring only the texts doesn't ask for them again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub has_every_text: bool,
     /// The server can still say what the sessions ran after they stopped waiting. A question about it that hasn't had its
     /// turn yet goes on without them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -163,6 +168,7 @@ impl<Source: DiagnosticSource, Signal: RevisionSignal, Report, Stages: Default>
             whole_hour: Vec::new(),
             answers: Vec::new(),
             earlier_texts: None,
+            has_every_text: false,
             can_be_named_later: false,
             investigation_event: None,
         })
@@ -526,6 +532,7 @@ mod tests {
             answers: Vec::new(),
             earlier_texts: None,
             can_be_named_later: false,
+            has_every_text: false,
             investigation_event: None,
         };
         assert!(history.is_single_point(&evidence, "2026-10-01T10:00:00.120000000Z"));

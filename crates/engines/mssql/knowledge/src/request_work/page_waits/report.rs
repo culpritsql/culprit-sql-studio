@@ -138,7 +138,7 @@ impl Investigation {
             return Self::Storage;
         }
         if let Some(advice) = content.advice() {
-            return Self::Content { explained: content.explain(&[]), advice };
+            return Self::Content { explained: content.explain(), advice };
         }
         match (&observation.target, content) {
             (Some(target), _) => {
@@ -300,7 +300,7 @@ fn render<Request: PageWaitRequest>(
             details.push(explained.clone());
         }
     } else if let Some(content) = observation.content() {
-        details.push(content.explain(&[]));
+        details.push(content.explain());
         details.extend(observation.how_owner_is_known(&content));
     } else {
         details.push(Message::catalog(unresolved_message(observation.resolution), &[]));

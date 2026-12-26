@@ -231,7 +231,7 @@ async fn invalid_or_different_admitted_question_and_budget_fail_before_factory_o
             "budget" => requested.budget.max_queries += 1,
             "question" => {
                 let CollectionSelection::Snapshot {
-                    input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Wait(focus), .. }),
+                    input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Wait { focus, .. }, .. }),
                     ..
                 } = &mut requested.selection
                 else {

@@ -1,5 +1,5 @@
 use super::*;
-use culprit_model::plan::DefinitionPayload;
+use culprit_model::{NativeIdentity, plan::DefinitionPayload};
 use culprit_protocol::activity::CodeIdentity;
 
 fn page(database_id: u32, page_id: u32) -> PageWaitAddress {
@@ -28,15 +28,11 @@ fn procedure(object: &str, name: Option<&str>) -> RequestCode {
     }
 }
 
-fn waited(code: &RequestCode, waits: u32) -> WaitingCode<'_> {
-    WaitingCode { code: Some(code), waits }
-}
-
 #[test]
 fn the_number_of_a_page_is_enough_if_it_records_free_space() {
     for (number, kind) in [(1, "a PFS"), (2, "a GAM"), (3, "an SGAM"), (8_088, "a PFS")] {
         let content = PageContent::new(page(2, number), None);
-        let said = content.explain(&[]).render();
+        let said = content.explain().render();
         assert!(said.starts_with(&format!("This page belongs to no table. It is {kind} page:")), "{said}");
         assert_eq!(PageContent::by_number(&format!("2:1:{number}")), Some(content));
         assert!(content.advice().unwrap().render().contains("tempdb data files"), "{number}");
@@ -69,32 +65,8 @@ fn a_later_read_of_a_tempdb_page_counts_only_for_a_system_table() {
     assert_eq!(PageContent::new(page(2, 122), Some(&temporary)), PageContent::Table(&temporary));
     let orders = owner("7001", "dbo", "orders", Some("pk_orders"));
     let content = PageContent::read_later(page(5, 122), Some(&orders));
-    assert_eq!(content.explain(&[]).render(), "The page belongs to index pk_orders of table dbo.orders.");
-    assert_eq!(PageContent::Unknown.explain(&[]).render(), "It isn't known what the page belongs to.");
-}
-
-#[test]
-fn the_procedures_with_the_most_waits_are_named_with_their_share() {
-    let catalog = catalog();
-    let content = PageContent::new(page(2, 122), Some(&catalog));
-    let codes = [("1", "shop.a"), ("2", "shop.b"), ("3", "shop.c"), ("4", "shop.d")]
-        .map(|(object, name)| procedure(object, Some(name)));
-    let unnamed = procedure("5", None);
-    let waits = [
-        waited(&codes[0], 1),
-        waited(&codes[1], 20),
-        waited(&codes[2], 5),
-        waited(&codes[3], 2),
-        waited(&codes[1], 10),
-        waited(&unnamed, 4),
-    ];
-    let said = content.explain(&waits).render();
-    assert_eq!(
-        said,
-        "The page belongs to sys.sysschobjs. SQL Server changes this system table whenever a session creates or removes a \
-         temporary table. 37 of 42 recorded waits came from shop.b, shop.c and shop.d. Their last statement had already \
-         ended. That fits SQL Server cleaning up their temporary tables."
-    );
+    assert_eq!(content.explain().render(), "The page belongs to index pk_orders of table dbo.orders.");
+    assert_eq!(PageContent::Unknown.explain().render(), "It isn't known what the page belongs to.");
 }
 
 #[test]
@@ -106,15 +78,16 @@ fn cleaning_up_is_named_only_if_most_waits_look_like_it() {
         content: CodeContent::Batch { text: DefinitionPayload::from_redacted_text("SELECT 1".into()) },
         ..ended.clone()
     };
-    let explain = |content: PageContent<'_>, code, others| {
-        content.explain(&[waited(code, 10), WaitingCode { code: None, waits: others }]).render()
+    let is_cleanup = |content: PageContent<'_>, code, others| {
+        let waiting = std::iter::repeat_n(Some(code), 10).chain(std::iter::repeat_n(None, others));
+        content.cleanup(waiting).is_some()
     };
     let content = PageContent::new(page(2, 122), Some(&catalog));
-    let cleaning = "cleaning up their temporary tables";
-    assert!(explain(content, &ended, 9).contains(cleaning));
-    assert!(!explain(content, &ended, 10).contains(cleaning), "half of the waits isn't most of them");
-    assert!(!explain(content, &unknown, 0).contains(cleaning), "a statement could still run");
-    assert!(!explain(content, &batch, 0).contains(cleaning), "a batch isn't a procedure");
+    assert!(is_cleanup(content, &ended, 9) && is_cleanup(content, &procedure("1", None), 0));
+    assert!(!is_cleanup(content, &ended, 10), "half of the waits isn't most of them");
+    assert!(!is_cleanup(content, &unknown, 0), "a statement could still run");
+    assert!(!is_cleanup(content, &batch, 0), "a batch isn't a procedure");
+    assert!(content.cleanup(std::iter::empty()).is_none());
     let orders = owner("7001", "dbo", "orders", None);
-    assert!(!explain(PageContent::new(page(5, 122), Some(&orders)), &ended, 0).contains(cleaning));
+    assert!(!is_cleanup(PageContent::new(page(5, 122), Some(&orders)), &ended, 0));
 }

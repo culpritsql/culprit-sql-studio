@@ -4,7 +4,8 @@ use crate::activity::reads::held::RequestLocator;
 use crate::activity::reads::held::participants::Check;
 
 use crate::request_work::page_waits::RequestPageEvidence;
-use crate::request_work::page_waits::capture::{PageWaitFocusCheck, PageWaitLookup};
+use crate::request_work::page_waits::capture::{PageWaitFocusCheck, PageWaitLookup, WaiterTexts};
+use culprit_protocol::activity::{AnswerPart, MissingPart};
 
 /// What to do if the request can't be followed to its page.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -20,7 +21,14 @@ impl<R: SqlServerSession> ActivityReader<R> {
         lookup: &PageWaitLookup,
         resource: Option<(&SharedResourceIdentity, &SourcePartition)>,
     ) -> Result<(PageWaitCapture, PageWaitFocusCheck)> {
-        self.follow_page_wait(lookup, resource, Otherwise::ReadPage).await
+        let (capture, mut check) = self.follow_page_wait(lookup, resource, Otherwise::ReadPage).await?;
+        // The page has its whole answer here. What those ran who waited is only added to it.
+        if let Some(ran) = &lookup.ran {
+            let (answers, failed) = self.read_recorded_texts(ran).await?;
+            let missing = failed.map(|reason| MissingPart { part: AnswerPart::Statements, reason });
+            check.texts = Some(WaiterTexts { answers, missing: missing.into_iter().collect() });
+        }
+        Ok((capture, check))
     }
 
     pub(super) async fn follow_page_wait(
@@ -75,6 +83,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             request,
             wait,
             page: None,
+            texts: None,
         };
         let still_waits = result.permits_page_lookup(origin.observed_at);
         let address = PageAddress::parse(&lookup.resource.native.id);

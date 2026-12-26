@@ -8,6 +8,7 @@ use culprit_model::{
     ActivityKey, Result, UtcInstant,
     i18n::{Message, MessageValue},
     message,
+    wait_resources::ObservedWaitResource,
 };
 use culprit_protocol::{
     DiagnosticCaptureRef,
@@ -44,23 +45,41 @@ pub fn remember_texts<Row>(read: &ChainRead<'_, Row>, watch: &mut PollWatch) -> 
     Ok(())
 }
 
-/// The earlier read that has the most texts of this chain. One incident refers to one of them.
+/// Within this time, the same name still stands for the same text, even if somebody just changed the procedure.
+const TEXTS_ARE_CURRENT_SECONDS: i64 = 60;
+
+/// The read before an incident that it refers to.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Earlier {
+    pub capture: DiagnosticCaptureRef,
+    /// It was moments ago, and it has the text of everybody whom a question would name.
+    pub has_every_text: bool,
+}
+
+/// The earlier read that has the most texts of this chain, or of those who wait for `resource`. One incident refers to one
+/// of them.
 pub fn earlier_texts<N: NativeSessionDetails + Clone, L: ActivityLock + Clone>(
     watch: &PollWatch,
     seen: &SeenAt<'_, '_, RequestPoint<N, L>>,
     key: &ActivityKey,
-) -> Result<Option<DiagnosticCaptureRef>> {
+    resource: Option<&ObservedWaitResource>,
+) -> Result<Option<Earlier>> {
     if watch.texts.is_empty() {
         return Ok(None);
     }
-    let others = rest_of_the_chain(seen, key);
+    let others = rest_of_the_chain(seen, key, resource);
     let own = seen.index.by_key().get(key).map(|row| ChainMember::of(row));
     let asked = own.iter().chain(&others.members);
-    let names = asked.filter_map(|one| Name::of(one.work_name(), one.query_hash.as_deref()));
-    let wanted = names.map(Name::digest).collect::<Result<BTreeSet<_>>>()?;
+    let names: Vec<_> = asked.map(|one| Name::of(one.work_name(), one.query_hash.as_deref())).collect();
+    let everybody_has_a_name = names.iter().all(Option::is_some);
+    let wanted = names.into_iter().flatten().map(Name::digest).collect::<Result<BTreeSet<_>>>()?;
     let known = |read: &EarlierTexts| read.statements.intersection(&wanted).count();
     let best = watch.texts.iter().filter(|read| known(read) > 0).max_by_key(|read| known(read));
-    Ok(best.map(|read| read.capture.clone()))
+    let Some(best) = best else { return Ok(None) };
+    let age = UtcInstant::parse(seen.at)?.datetime() - best.read_at.datetime();
+    let has_every_text =
+        everybody_has_a_name && known(best) == wanted.len() && age.num_seconds() < TEXTS_ARE_CURRENT_SECONDS;
+    Ok(Some(Earlier { capture: best.capture.clone(), has_every_text }))
 }
 
 /// Says where a text comes from that nobody read for this incident.

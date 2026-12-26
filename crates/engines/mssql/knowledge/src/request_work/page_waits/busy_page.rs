@@ -1,4 +1,4 @@
-//! A page in memory that sessions wait for: what it is for, what those sessions ran, and what to change.
+//! A page in memory that sessions wait for: what it is for, and what to change.
 //!
 //! The address of the page and the code of the waiting requests are enough. No session has to be asked again, so this also
 //! answers when every wait is long over.
@@ -7,14 +7,12 @@ use super::{
     space_page,
 };
 use culprit_model::{
-    NativeIdentity,
     i18n::{Message, MessageValue},
     message,
 };
 use culprit_protocol::activity::{CodeContent, CodePhase, RequestCode};
 
 pub(super) const TEMPDB: u32 = 2;
-const MAX_NAMED_PROCEDURES: usize = 3;
 
 /// The system tables that change whenever a session creates or removes a temporary table.
 /// https://learn.microsoft.com/sql/relational-databases/databases/tempdb-database
@@ -76,30 +74,21 @@ impl<'a> PageContent<'a> {
         Self::new(page, owner.filter(lasts))
     }
 
-    /// What the page is for, and which procedures waited for it.
-    pub fn explain(&self, waits: &[WaitingCode<'_>]) -> Message {
-        let mut said = vec![self.describe()];
-        let all = waits.iter().fold(0_u32, |all, wait| all.saturating_add(wait.waits));
-        let named = most_frequent_procedures(waits);
-        let theirs = named.iter().fold(0_u32, |sum, procedure| sum.saturating_add(procedure.waits));
-        if theirs > 0 {
-            let names = named.iter().map(|procedure| procedure.name.to_owned()).collect::<Vec<_>>();
-            said.push(message!(
-                "view.page_waits.page.procedures",
-                waits = MessageValue::Digits(theirs.to_string()),
-                all = MessageValue::Digits(all.to_string()),
-                procedures = MessageValue::list(&names)
-            ));
+    /// SQL Server removes the temporary tables of a procedure after its last statement. The waits fit that if most of those
+    /// who waited had run theirs and weren't over yet.
+    pub fn cleanup<'r>(&self, waiting: impl Iterator<Item = Option<&'r RequestCode>>) -> Option<Message> {
+        let ends_procedure =
+            |code: &RequestCode| code.phase == CodePhase::Ended && matches!(code.content, CodeContent::Module { .. });
+        let (mut all, mut ended) = (0, 0);
+        for code in waiting {
+            all += 1;
+            ended += usize::from(code.is_some_and(ends_procedure));
         }
-        let ended = waits.iter().filter(|wait| wait.ends_procedure());
-        let ended = ended.fold(0_u32, |sum, wait| sum.saturating_add(wait.waits));
-        if matches!(self, Self::TemporaryTables(_)) && ended > all / 2 {
-            said.push(message!("view.page_waits.page.cleanup"));
-        }
-        Message::paragraph(said)
+        (matches!(self, Self::TemporaryTables(_)) && ended > all / 2).then(|| message!("view.page_waits.page.cleanup"))
     }
 
-    fn describe(&self) -> Message {
+    /// What the page is for.
+    pub fn explain(&self) -> Message {
         match self {
             Self::FreeSpace { kind, .. } => message!(
                 "view.page_waits.unexplained.space",
@@ -130,48 +119,6 @@ impl<'a> PageContent<'a> {
             Self::FreeSpace { .. } | Self::Table(_) | Self::Unknown => None,
         }
     }
-}
-
-/// What a waiting request ran, and how many waits were like it.
-#[derive(Clone, Copy)]
-pub struct WaitingCode<'a> {
-    pub code: Option<&'a RequestCode>,
-    pub waits: u32,
-}
-
-impl<'a> WaitingCode<'a> {
-    /// The procedure had run its last statement and wasn't over yet.
-    fn ends_procedure(&self) -> bool {
-        self.module().is_some() && self.code.is_some_and(|code| code.phase == CodePhase::Ended)
-    }
-
-    fn module(&self) -> Option<(&'a NativeIdentity, Option<&'a str>)> {
-        match &self.code?.content {
-            CodeContent::Module { object, name, .. } => Some((object, name.as_deref())),
-            CodeContent::Batch { .. } | CodeContent::Unknown => None,
-        }
-    }
-}
-
-struct Procedure<'a> {
-    object: &'a NativeIdentity,
-    name: &'a str,
-    waits: u32,
-}
-
-/// The most frequent first. A procedure without a name can't be shown, but the total still counts its waits.
-fn most_frequent_procedures<'a>(waits: &[WaitingCode<'a>]) -> Vec<Procedure<'a>> {
-    let mut procedures: Vec<Procedure<'a>> = Vec::new();
-    for wait in waits {
-        let Some((object, Some(name))) = wait.module() else { continue };
-        match procedures.iter_mut().find(|procedure| procedure.object == object) {
-            Some(procedure) => procedure.waits = procedure.waits.saturating_add(wait.waits),
-            None => procedures.push(Procedure { object, name, waits: wait.waits }),
-        }
-    }
-    procedures.sort_by(|left, right| right.waits.cmp(&left.waits).then_with(|| left.name.cmp(right.name)));
-    procedures.truncate(MAX_NAMED_PROCEDURES);
-    procedures
 }
 
 fn records_temporary_tables(owner: &PageWaitObject) -> bool {

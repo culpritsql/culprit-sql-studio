@@ -171,6 +171,7 @@ async fn complete_recovery_range_preserves_owner_without_claiming_incomplete_nat
         source: FocusSourceState::Matched,
         request: PageWaitRequestState::Missing,
         wait: PageWaitRelation::Unqualified,
+        waiters: None,
     };
     let source = CollectionDescription {
         partition: culprit_protocol::SourcePartition::Target,
@@ -533,6 +534,7 @@ fn a_valid_page_report_cannot_be_attached_to_another_native_actor_in_the_same_da
         source: FocusSourceState::Matched,
         request: PageWaitRequestState::SameStatement,
         wait: PageWaitRelation::OriginalObserved,
+        waiters: None,
     };
     assert!(result.accepts_observation(&page));
     let source = CollectionDescription {
@@ -650,6 +652,7 @@ async fn parent_pin_survives_checkpoint_eviction_race_and_transfers_until_result
         source: FocusSourceState::Matched,
         request: PageWaitRequestState::Missing,
         wait: PageWaitRelation::Unqualified,
+        waiters: None,
     };
     let source = CollectionDescription {
         partition: culprit_protocol::SourcePartition::Target,

@@ -107,7 +107,7 @@ async fn disappeared_focus_remains_a_published_typed_outcome_with_the_original_p
     assert_eq!(snapshot.sources[0].state, SourceState::Partial);
     assert_eq!(result.request, PageWaitRequestState::Missing);
     let CollectionSelection::Snapshot {
-        input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Wait(focus), .. }),
+        input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Wait { focus, .. }, .. }),
         ..
     } = &request.selection
     else {

@@ -467,6 +467,7 @@ fn a_focused_page_wait_requires_the_original_page_dataset_and_its_exact_window()
         source: FocusSourceState::Matched,
         request: PageWaitRequestState::Missing,
         wait: PageWaitRelation::Unqualified,
+        waiters: None,
     };
     let source = CollectionDescription {
         partition: culprit_protocol::SourcePartition::Target,

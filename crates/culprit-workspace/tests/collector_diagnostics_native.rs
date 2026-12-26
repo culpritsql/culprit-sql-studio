@@ -427,6 +427,7 @@ fn missing(focus: ActivityWaitFocus, second: u32) -> Frame {
                         source: FocusSourceState::Matched,
                         request: PageWaitRequestState::Missing,
                         wait: PageWaitRelation::Unqualified,
+                        waiters: None,
                     }),
                 }),
             ),

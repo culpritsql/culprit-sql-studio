@@ -458,6 +458,7 @@ fn completed_result(scenario: &Scenario) -> ActivityWaitFocusResult {
         source: FocusSourceState::Matched,
         request: PageWaitRequestState::Missing,
         wait: PageWaitRelation::Unqualified,
+        waiters: None,
     }
 }
 
@@ -613,7 +614,7 @@ fn owner_lineage_rejects_changed_intent_episode_recipe_budget_approval_and_origi
             }
             _ => {
                 let CollectionSelection::Snapshot {
-                    input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Wait(focus), .. }),
+                    input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Wait { focus, .. }, .. }),
                     ..
                 } = &mut manifest.request.selection
                 else {

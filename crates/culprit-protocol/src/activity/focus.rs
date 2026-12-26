@@ -1,5 +1,7 @@
 //! An admitted lookup binds one original participant and native identity to its source receipt.
-use super::{ActivityLock, ActivityPoint, ActivitySessionContext, ActivitySnapshotDescription, NativeSessionDetails};
+use super::{
+    ActivityLock, ActivityPoint, ActivitySessionContext, ActivitySnapshotDescription, AskedChain, NativeSessionDetails,
+};
 use crate::{
     CollectionSubject, CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity,
     SourcePartition, StatementPayload, TelemetryStream, capture_digest,
@@ -26,14 +28,21 @@ pub type RequestPoint<N, L> = ActivityPoint<Option<Box<ActivitySessionContext<N>
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 pub enum SnapshotSelectionFocus<Row> {
     Request(Box<ActivityRequestFocus<Row>>),
-    Wait(Box<ActivityWaitFocus<Row>>),
+    Wait {
+        focus: Box<ActivityWaitFocus<Row>>,
+        /// The others who waited for the same. The read also brings what they and the request itself ran. `None` if
+        /// nobody has to ask for that.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        waiters: Option<AskedChain>,
+    },
 }
 
 impl<Row> SnapshotSelectionFocus<Row> {
     pub fn participant(&self) -> &ActivityRequestFocus<Row> {
         match self {
             Self::Request(focus) => focus,
-            Self::Wait(focus) => focus.participant(),
+            Self::Wait { focus, .. } => focus.participant(),
         }
     }
 }

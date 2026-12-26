@@ -9,10 +9,10 @@ use crate::request_work::page_waits::{
 };
 use culprit_mssql_portable::reports::{focus::FocusSourceState, page_writers::PageWriterRelation};
 use culprit_protocol::{
-    DiagnosticEvidenceRef, StateSnapshotDescription,
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, StateSnapshotDescription,
     activity::{ActivityFocusSource, ActivityLock, RequestPoint, RequestSession},
     collector_fleet::{DiagnosticAnalysisIssue as Issue, MissingIdentity},
-    diagnostic_revision::FocusResult,
+    diagnostic_revision::{FocusResult, NewAnswer},
 };
 
 impl MssqlDiagnosticReport {
@@ -29,16 +29,19 @@ impl MssqlDiagnosticReport {
 }
 
 impl<N: RequestSession, L: ActivityLock> ActivityWaitFocusResult<RequestPoint<N, L>> {
+    /// What the answer of this capture says about the page, and what everybody ran who waited for it.
     pub fn page_analysis(
         &self,
         source: &impl ActivityFocusSource,
+        capture: &DiagnosticCaptureRef,
         row: Option<(&DiagnosticEvidenceRef, &PageWaitObservation<RequestPoint<N, L>>)>,
         blocking_contexts: Vec<DiagnosticEvidenceRef>,
     ) -> FocusResult<MssqlDiagnosticReport> {
-        match row {
+        let found = match row {
             Some((receipt, page)) => self.mapped_page(source, receipt, page, blocking_contexts),
             None => FocusResult::unresolved(None, self.missing_page_issue()),
-        }
+        };
+        self.read(capture).iter().fold(found, |found, read| found.with_answer(NewAnswer::of(read)))
     }
 
     fn mapped_page(

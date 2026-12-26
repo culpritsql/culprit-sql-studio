@@ -2,11 +2,14 @@
 //! Writers retain the coordinator wait. Holders retain the exact parallel task.
 use super::*;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
-use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity, request_work::RequestOrigin};
+use culprit_protocol::{
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeRecordIdentity, request_work::RequestOrigin,
+};
 use culprit_protocol::{
     StateSnapshotDescription,
     activity::{
-        ActivityFocusSource, ActivityFrameEvidence, ActivityLock, ActivityWaitFocus, RequestPoint, RequestSession,
+        ActivityFocusSource, ActivityFrameEvidence, ActivityLock, ActivityWaitFocus, AskedChain, ChainAnswers,
+        ChainRead, RequestPoint, RequestSession,
     },
 };
 
@@ -159,9 +162,34 @@ pub struct ActivityWaitFocusResult<Row> {
     pub source: FocusSourceState,
     pub request: PageWaitRequestState,
     pub wait: PageWaitRelation,
+    /// What the server said about those who waited in the poll, also if nobody waits any more. `None` if nobody asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub waiters: Option<ChainAnswers>,
 }
 
 impl<N: RequestSession, L: ActivityLock> ActivityWaitFocusResult<RequestPoint<N, L>> {
+    /// Whether it says something about exactly those whom the question named.
+    pub fn answers(&self, waiters: Option<&AskedChain>) -> bool {
+        match (waiters, &self.waiters) {
+            (Some(asked), Some(said)) => self.focus.participant().is_answered_by(asked, said),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
+    /// What it brought back of the statements, as a follow-up about a lock does.
+    pub fn read<'f>(&'f self, capture: &'f DiagnosticCaptureRef) -> Option<ChainRead<'f, RequestPoint<N, L>>> {
+        Some(ChainRead {
+            said: self.waiters.as_ref()?,
+            focus: self.focus.participant(),
+            saw_the_chain: false,
+            rows: Vec::new(),
+            read_at: &self.observed_until,
+            capture,
+        })
+    }
+
     /// A later frame keeps its own counters and SQL availability. Only exact native binding links it to the parent.
     pub fn accepts_observation(&self, page: &PageWaitObservation<RequestPoint<N, L>>) -> bool {
         let Some(bounds) = ObservationBounds::new(&self.observed_from, &self.observed_until) else {
@@ -188,6 +216,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityWaitFocusResult<RequestPoint<N,
             && (self.source == FocusSourceState::Matched
                 || self.request == PageWaitRequestState::Unverified && self.wait == PageWaitRelation::Unqualified)
             && self.request.admits_wait_relation(self.wait)
+            && self.waiters.as_ref().is_none_or(ChainAnswers::is_valid)
     }
 
     /// Eligibility for bounded header work at this observation, not proof of continuous waiting or a latch owner.

@@ -15,6 +15,7 @@ use culprit_mssql::request_work::page_waits::{
     PageWaitRelation, PageWaitRequestState, PageWaitResolution,
     writers::{MssqlPageWriteAccess, MssqlPageWritePlanProof, PageWriteOperation},
 };
+use culprit_mssql::request_work::{mssql_module, mssql_request_code};
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 
@@ -35,7 +36,7 @@ use culprit_model::{
     derived_diagnosis::DerivedAttributionStatus,
     identity::{DatabaseIdentity, NativeIdentity},
     key,
-    plan::DefinitionPayload,
+    plan::{DefinitionPayload, PayloadUnavailable},
     t,
     time::SourceContinuity,
 };
@@ -44,7 +45,10 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
     ActivityCondition, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, SourcePartition,
-    activity::ActivityCounters,
+    activity::{
+        ActivityCounters, AnswerPart, AskedChain, ChainAnswer, ChainMember, CodeContent, MissingPart, MissingReason,
+        RequestCode,
+    },
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
     derived_diagnosis::participants::DerivedParticipant,
 };
@@ -318,6 +322,17 @@ async fn synthesize_focused_page(
     incident: PageIncident,
     seq: u64,
 ) -> DerivedDiagnosis {
+    synthesize_page_with_waiters(mutate_page, &[], None, incident, seq).await
+}
+
+/// `others` stand in the poll too. `said` is what the follow-up brought back of all of them, if it was asked.
+async fn synthesize_page_with_waiters(
+    mutate_page: impl FnOnce(&mut PageWaitObservation),
+    others: &[ActivityObservation],
+    said: Option<(Vec<ChainAnswer>, Vec<MissingPart>)>,
+    incident: PageIncident,
+    seq: u64,
+) -> DerivedDiagnosis {
     let fixture = page_writer_fixture(PageWriterCase::TargetWriter);
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
@@ -335,14 +350,15 @@ async fn synthesize_focused_page(
     let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut act_source.observation else {
         panic!()
     };
-    frame.native_rows = 1;
-    frame.observations = 1;
-    frame.coverage = StateSourceCoverage::collected(act_source.source.clone(), 1);
+    let seen = 1 + others.len() as u32;
+    frame.native_rows = seen;
+    frame.observations = seen;
+    frame.coverage = StateSourceCoverage::collected(act_source.source.clone(), seen);
     let original_at = frame.at.clone();
     let epoch = frame.epoch.clone().unwrap();
     let (_, act_cap) = seal(
         act_source.clone(),
-        vec![TelemetryRecord::from(page.request.clone())],
+        std::iter::once(&page.request).chain(others).cloned().map(TelemetryRecord::from).collect(),
         seq,
         EvidenceFamily::ActivityObservations,
         "2020-01-01T12:00:00Z",
@@ -354,6 +370,9 @@ async fn synthesize_focused_page(
         PageIncident::SeenBefore => {
             let mut source = act_source.clone();
             let SourceObservation::Activity { snapshot: frame, .. } = &mut source.observation else { panic!() };
+            frame.native_rows = 1;
+            frame.observations = 1;
+            frame.coverage = StateSourceCoverage::collected(source.source.clone(), 1);
             for at in [&mut frame.at, &mut frame.observed_from, &mut frame.observed_until] {
                 *at = EARLIER.into();
             }
@@ -377,6 +396,10 @@ async fn synthesize_focused_page(
         },
         resource: page.resource.clone(),
     };
+    let waiters = said.map(|(answers, missing)| {
+        let asked = AskedChain { members: others.iter().map(ChainMember::of).collect(), left_out: 0 };
+        focus.participant.take_answers(&asked, answers, missing)
+    });
     let snapshot = StateSnapshotDescription {
         dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
         observed_from: page.observed_from.clone(),
@@ -404,6 +427,7 @@ async fn synthesize_focused_page(
                         .as_ref()
                         .map_or(PageWaitRequestState::SameStatement, |check| check.request),
                     wait: page.after_check.as_ref().map_or(PageWaitRelation::OriginalObserved, |check| check.wait),
+                    waiters,
                 }),
             })),
         },
@@ -1108,5 +1132,64 @@ async fn direct_task_holders_resolved_episodes_and_non_mssql_provider_waits_neve
         let [inc] = out.incidents.as_slice() else { panic!() };
         assert_eq!(inc.with(Role::Affected).len(), 1);
         assert!(inc.others().is_empty(), "{engine:?}");
+    }
+}
+
+/// The code of a procedure, as the poll has it from its handle.
+fn procedure(object: u8) -> RequestCode {
+    mssql_request_code(&format!("03000700{object:02X}000000{}", "0".repeat(24)), 7).unwrap()
+}
+
+#[tokio::test]
+async fn the_incident_of_a_page_says_what_everybody_ran_who_waited_for_it_and_blames_nobody() {
+    let fixture = page_writer_fixture(PageWriterCase::TargetWriter);
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::PageWait(page),
+            )),
+        ..
+    }) = &fixture.page_rows[0]
+    else {
+        panic!()
+    };
+    let runs = |session: &str, object: u8| {
+        let mut row = page.request.clone();
+        row.key.session.id = session.into();
+        row.statement_identity = Some(NativeIdentity::new(format!("handle:{object}")));
+        row.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+        row.code = Some(procedure(object));
+        row
+    };
+    let own = runs(&page.request.key.session.id, 1);
+    let others = [runs("901", 2), runs("902", 2)];
+    let answered = |row: &ActivityObservation, name: &str, sql: &str| {
+        let RequestCode { identity, content: CodeContent::Module { object, .. }, phase } = row.code.clone().unwrap()
+        else {
+            panic!("a procedure")
+        };
+        ChainAnswer {
+            statement: DefinitionPayload::from_redacted_text(sql.into()),
+            code: Some(RequestCode { identity, content: mssql_module(object, Some(name.into())), phase }),
+            ..ChainAnswer::about(&ChainMember::of(row))
+        }
+    };
+    let answers = vec![
+        answered(&own, "dbo.close_order", "UPDATE dbo.orders SET state=?"),
+        answered(&others[0], "dbo.add_line", "INSERT dbo.lines VALUES(?)"),
+        answered(&others[1], "dbo.add_line", "INSERT dbo.lines VALUES(?)"),
+    ];
+    let late = MissingPart { part: AnswerPart::Statements, reason: MissingReason::NotInTime };
+    let most_often = "the wait hit dbo.add_line and dbo.close_order most often: 3 of 3 recorded requests.";
+    for (idx, (said, is_known)) in [((answers, vec![]), true), ((vec![], vec![late]), false)].into_iter().enumerate() {
+        let row = own.clone();
+        let (new, at) = (PageIncident::New, 9_100_700 + (idx as u64) * 10);
+        let out = synthesize_page_with_waiters(|page| page.request = row, &others, Some(said), new, at).await;
+        let [incident] = out.incidents.as_slice() else { panic!("one page, one incident") };
+        assert!(incident.others().is_empty(), "a wait makes nobody responsible");
+        assert_eq!(incident.with(Role::Affected).len(), 3);
+        let with_sql = incident.with(Role::Affected).into_iter().filter(|one| one.sql().is_some()).count();
+        assert_eq!(with_sql, if is_known { 3 } else { 0 });
+        assert_eq!(incident.claimed().contains(most_often), is_known, "{}", incident.claimed());
     }
 }

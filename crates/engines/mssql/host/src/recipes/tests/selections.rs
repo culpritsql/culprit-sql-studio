@@ -247,7 +247,9 @@ pub(super) fn selection(selector: RecipeSelector) -> CollectionSelection {
                 else {
                     panic!("a page wait selects its request")
                 };
-                let SnapshotSelectionFocus::Wait(wait) = focus else { panic!("a page wait selects its request") };
+                let SnapshotSelectionFocus::Wait { focus: wait, .. } = focus else {
+                    panic!("a page wait selects its request")
+                };
                 // The recorded one is a label. The reader looks for the statement that the server named.
                 let statement = mssql_request_statement_identity("AABB", 0, -1, 5).unwrap();
                 wait.participant_mut().original.statement_identity = Some(statement.clone());

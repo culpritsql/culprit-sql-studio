@@ -10,6 +10,7 @@ mod long_runs;
 #[cfg(test)]
 pub(crate) mod made_up_engine;
 mod missing_texts;
+mod most_often;
 mod output;
 mod participants;
 mod queue;
@@ -23,7 +24,7 @@ mod wording;
 mod worth;
 pub use activity::from_activity;
 pub use cases::{OpenCase, WaitCase};
-pub use earlier_texts::{about_earlier_texts, earlier_texts, remember_texts};
+pub use earlier_texts::{Earlier, about_earlier_texts, earlier_texts, remember_texts};
 pub(crate) use focus::focused_root;
 pub use graph::analyze_graph_in;
 pub(crate) use last_request::lock_start;
@@ -32,6 +33,7 @@ pub use long_runs::{
     long_requests, running_limit_ms, runs_are_over, runs_to_look_up, same_work, too_long_again,
 };
 pub use missing_texts::about_gaps;
+pub use most_often::hit_most_often;
 pub use output::output_blocking;
 pub(crate) use participants::around_the_waiter;
 pub use queue::metadata_queue;

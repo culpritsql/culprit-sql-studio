@@ -143,10 +143,13 @@ pub fn observe_diagnostic_activity<'l>(
             let reference = reference.ok_or_else(|| culprit_model::locate_error!(invalid()))?;
             batch.observe(&signal, reference, |episode, before| {
                 episode.count_sample(&waiting, &long, &watch);
-                if matches!(episode.signal, DiagnosticSignal::LockWait { .. }) {
+                if episode.signal.asks_about_others() {
                     episode.can_be_named_later = waiting.iter().any(|row| row.can_be_named_later());
                     if before.is_none() {
-                        episode.earlier_texts = earlier_texts(&watch, &(&frame).into(), &row.key)?;
+                        let resource = signal.contended_resource();
+                        let earlier = earlier_texts(&watch, &(&frame).into(), &row.key, resource)?;
+                        episode.has_every_text = earlier.as_ref().is_some_and(|earlier| earlier.has_every_text);
+                        episode.earlier_texts = earlier.map(|earlier| earlier.capture);
                     }
                 }
                 match episode.plan_focus(source, row, reference)? {

@@ -117,8 +117,11 @@ async fn prove(fixture: &mut PageFixture<'_>) -> Result<()> {
         )
     })?;
     require_original_incident(&focus, &report)?;
+    let texts = captures.capture(question_about_everybody(&original, &focus)?, &cancellation).await?;
+    let known_texts = require_texts_of_everybody(&texts)?;
     captures.verify_retained(&original).await?;
     captures.verify_retained(&detail).await?;
+    captures.verify_retained(&texts).await?;
     save_cost_receipt(
         &directory,
         "ended-page-wait-original-after-retirement",
@@ -128,6 +131,7 @@ async fn prove(fixture: &mut PageFixture<'_>) -> Result<()> {
             "focused_manifest":detail.manifest,"report":report,
             "native_request_outcome":result.request,"current_page_rows":snapshot.records,
             "sql_enrichment_observed":enrichment_observed,"page_read_once":page.read_once,"header_lookup_eligible":result.permits_page_lookup(),
+            "statements_known_after_their_end":known_texts,"text_read_metrics":texts.manifest.read_metrics,
             "original_sealed_files_reverified":true,"actors_joined":completed.len(),
             "completed_fixture_inserts":completed.iter().map(|worker|worker.inserts).sum::<u64>(),
             "baseline_captures":baseline_captures,"baseline_capture_limit":MAX_BASELINES,
@@ -145,6 +149,28 @@ async fn prove(fixture: &mut PageFixture<'_>) -> Result<()> {
         }),
     )?;
     Ok(())
+}
+
+/// The question that an incident asks: it also names everybody else who waited for the same page.
+fn question_about_everybody(original: &Captured, focus: &ActivityWaitFocus) -> Result<CollectionSelection> {
+    let waiters = original.with_activity_frame(|frame| {
+        let (key, page) = (&focus.participant.original.key, Some(&focus.resource));
+        Ok(culprit_checks::blocking::rest_of_the_chain(&frame.into(), key, page))
+    })?;
+    let question = MssqlDiagnosticFocus::PageWait { focus: Box::new(focus.clone()), waiters: Some(waiters) };
+    let selection = DiagnosticFocus::Mssql(question).activity_selection();
+    selection.ok_or_else(|| Error::invalid("a question about a page has a selection"))
+}
+
+/// Nobody waits any more, and the plan cache still has what each of them ran. Returns how many that were.
+fn require_texts_of_everybody(answer: &Captured) -> Result<usize> {
+    let result = answer.source()?.focused_page_wait().ok_or_else(|| Error::invalid("no answer about the page"))?;
+    let said = result.waiters.as_ref().ok_or_else(|| Error::invalid("nobody asked what the waiters ran"))?;
+    let all_known = !said.answers.is_empty() && said.answers.iter().all(|answer| answer.statement.is_available());
+    if !all_known || !said.missing.is_empty() {
+        return Err(Error::invalid(format!("the text of a statement is missing: {:?}", said.missing)));
+    }
+    Ok(said.answers.len())
 }
 
 fn select_original(capture: &Captured) -> Result<Option<ActivityWaitFocus>> {

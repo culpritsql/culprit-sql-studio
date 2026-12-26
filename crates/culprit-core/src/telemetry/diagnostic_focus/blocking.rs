@@ -7,6 +7,7 @@ use crate::telemetry::{
 use culprit_checks::blocking::remember_texts;
 use culprit_model::error::Result;
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
+use culprit_protocol::activity::ChainRead;
 use culprit_protocol::diagnostic_revision::{FocusResult, NewAnswer};
 use culprit_protocol::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeRecordIdentity};
@@ -30,7 +31,7 @@ pub fn analyze_diagnostic_blocking(
     }
     let own_rows = rows.iter().map(|row| row.observation).collect();
     let answered = result.read(own_rows, &read.observed_until, input);
-    let mut update = checkpoint.apply(
+    let update = checkpoint.apply(
         [&result.focus.parent],
         |before| before.analysis.needs_work() && before.matches_blocking_focus(&result.focus),
         |_| {
@@ -69,8 +70,16 @@ pub fn analyze_diagnostic_blocking(
             })
         },
     )?;
-    if let Some(watch) = update.checkpoint.watch.as_mut() {
-        remember_texts(&answered, watch)?;
+    with_texts_remembered(update, Some(&answered))
+}
+
+/// The next incidents can show the texts that this read brought back.
+pub(super) fn with_texts_remembered(
+    mut update: DiagnosticFocusUpdate,
+    read: Option<&ChainRead<'_, ActivityObservation>>,
+) -> Result<DiagnosticFocusUpdate> {
+    if let Some((read, watch)) = read.zip(update.checkpoint.watch.as_mut()) {
+        remember_texts(read, watch)?;
     }
     Ok(update)
 }

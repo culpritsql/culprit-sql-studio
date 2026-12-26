@@ -69,7 +69,10 @@ impl<'f, N: NativeSessionDetails + Clone, L: Clone> SeenAt<'f, '_, RequestPoint<
     }
 
     /// The row with its text. One from before this case comes with its receipt, and only if there is no other.
-    fn with_text<'r>(&self, row: &'r RequestPoint<N, L>) -> (Cow<'r, RequestPoint<N, L>>, Option<DerivedEarlierText>) {
+    pub(super) fn with_text<'r>(
+        &self,
+        row: &'r RequestPoint<N, L>,
+    ) -> (Cow<'r, RequestPoint<N, L>>, Option<DerivedEarlierText>) {
         let own = self.answers.texts_of(row);
         let shown = own.fold(Cow::Borrowed(row), |shown, text| Cow::Owned(with_text(shown.into_owned(), text)));
         let earlier = self.earlier.as_ref().filter(|_| !shows_a_text(&shown));
@@ -133,16 +136,17 @@ pub fn taking_part<N: NativeSessionDetails + Clone, L: ActivityLock + Clone>(
     largest_that_fits(|most| case.listing(most))
 }
 
-/// The others of the chain that a follow-up asks about. Those who blocked come first, because one question has room for
-/// few of them. Of those who only wait and all run the same, one is enough: its text is the text of all.
+/// The others that a follow-up asks about: those of the chain, and those who wait for `resource`. Those who blocked come
+/// first, because one question has room for few of them. Of those who only wait and all run the same, one is enough: its text is the text of all.
 ///
 /// A server that forgets what has ended can't answer, so nobody is asked about there.
 pub fn rest_of_the_chain<N: NativeSessionDetails + Clone, L: ActivityLock + Clone>(
     seen: &SeenAt<'_, '_, RequestPoint<N, L>>,
     key: &ActivityKey,
+    resource: Option<&ObservedWaitResource>,
 ) -> AskedChain {
     let waits = Waits::for_anything(seen.index, seen.sees_every_waiter);
-    let (_, candidates) = candidates(seen, &waits, key, None);
+    let (_, candidates) = candidates(seen, &waits, key, resource);
     let mut known: Vec<_> = seen.index.by_key().get(key).map(|row| row.work()).into_iter().collect();
     let mut others = Vec::new();
     for one in &candidates {
@@ -576,7 +580,7 @@ fn with_lock(
     }
 }
 
-fn waits_for<N, L>(row: &RequestPoint<N, L>, resource: &ObservedWaitResource) -> bool {
+pub(super) fn waits_for<N, L>(row: &RequestPoint<N, L>, resource: &ObservedWaitResource) -> bool {
     row.request_wait().is_some_and(|wait| wait.identified_resources.contains(resource))
 }
 

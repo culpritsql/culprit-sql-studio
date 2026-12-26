@@ -1,14 +1,19 @@
 use super::fixture::{lookup, lookup_with};
 use super::*;
+use crate::activity::reads::held::blocking;
 use crate::activity::reads::held::fixture::awaiting_command;
 use crate::activity::reads::held::page_targets::fixture::{
     context, header, healthy_resources, one_look, page_wait, reader, successful_replies,
 };
 use crate::row::{NativeRow, Val, replace};
-use crate::session::scripted::refusal;
+use crate::session::{ReadError, scripted::refusal};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::{ErrorCode, NativeIdentity};
-use culprit_protocol::{CollectionStop, SourceShutdown, request_work::RequestOrigin};
+use culprit_protocol::{
+    CollectionStop, SourceShutdown,
+    activity::{AnswerPart, MissingReason},
+    request_work::RequestOrigin,
+};
 
 #[tokio::test]
 async fn focus_uses_only_the_original_native_request_and_retains_baseline_context_separately() {
@@ -182,6 +187,75 @@ fn after_the_wait(page: NativeRow) -> Vec<crate::session::ReadResult<Vec<NativeR
     replies.extend(one_look(page));
     replies.push(Ok(vec![context()]));
     replies
+}
+
+/// The question also names two others who waited: another statement, and one more session with the first statement.
+async fn with_waiters(row: &NativeRow) -> PageWaitLookup {
+    let others = [
+        replace(&page_wait(43, "PAGELATCH_EX", "7:1:4144"), &[("statement_start", Val::Int(2))]),
+        page_wait(44, "PAGELATCH_EX", "7:1:4144"),
+    ];
+    let asked = blocking::fixture::asked([vec![row.clone()], others.to_vec()].concat()).await;
+    PageWaitLookup { ran: Some(asked.iter().filter_map(RecordedWork::of).collect()), ..lookup(row) }
+}
+
+fn text_row(ordinal: i64, text: &str) -> NativeRow {
+    NativeRow::of(&[
+        ("ordinal", Val::Int(ordinal)),
+        ("missing", Val::Null),
+        ("encrypted", Val::Null),
+        ("bytes", Val::Int(text.len() as i64 * 2)),
+        ("payload", Val::Text(text.into())),
+        ("module_name", Val::Null),
+        ("last_handle", Val::Null),
+        ("last_database", Val::Null),
+    ])
+}
+
+#[tokio::test]
+async fn what_the_waiters_ran_is_the_last_question_whether_the_wait_goes_on_or_not() {
+    let row = page_wait(42, "PAGELATCH_EX", "7:1:4144");
+    let lookup = with_waiters(&row).await;
+    for (what, mut replies, found, queries) in [
+        ("it still waits", Vec::from(successful_replies(vec![row.clone()])), 1, 11),
+        ("it is gone", after_the_wait(header(0, 4144)), 0, 6),
+    ] {
+        replies.push(Ok(vec![text_row(0, "UPDATE dbo.orders SET n=1"), text_row(1, "DELETE dbo.lines")]));
+        let mut native = reader(replies);
+        let (capture, check) = native.read_page_wait_focus(&lookup, None).await.unwrap();
+        assert_eq!(capture.snapshot.observations.len(), found, "{what}");
+        assert_eq!(native.query_count(), queries, "{what}: one query more, whatever the number of waiters");
+        assert_eq!(native.session().calls.last().unwrap().sql, crate::statement_texts::query(), "{what}");
+        let texts = check.texts.unwrap();
+        assert!(texts.missing.is_empty(), "{what}");
+        let sessions: Vec<_> = texts.answers.iter().map(|answer| answer.key.session.id.as_str()).collect();
+        assert_eq!(sessions, ["42", "43", "44"], "{what}");
+        assert!(texts.answers.iter().all(|answer| answer.statement.is_available()), "{what}");
+        assert_eq!(native.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+#[tokio::test]
+async fn a_late_or_refused_text_costs_only_itself_and_never_the_page() {
+    let row = page_wait(42, "PAGELATCH_EX", "7:1:4144");
+    let lookup = with_waiters(&row).await;
+    for (failure, reason) in [
+        (ReadError::Stopped(CollectionStop::TimedOut), Some(MissingReason::NotInTime)),
+        (refusal(ErrorCode::PermissionDenied, 300), None),
+    ] {
+        let mut replies = Vec::from(successful_replies(vec![row.clone()]));
+        replies.push(Err(failure));
+        let mut native = reader(replies);
+        let (capture, check) = native.read_page_wait_focus(&lookup, None).await.unwrap();
+        assert!(capture.snapshot.observations[0].target.is_some());
+        assert_eq!(native.query_count(), 11, "nothing but a refused schema lock sends it again");
+        let texts = check.texts.unwrap();
+        let [missing] = texts.missing.as_slice() else { panic!("one part is missing") };
+        assert_eq!(missing.part, AnswerPart::Statements);
+        assert!(reason.is_none_or(|reason| missing.reason == reason));
+        assert!(texts.answers.iter().all(|answer| !answer.is_known()));
+        assert_eq!(native.close().await, SourceShutdown::Quiescent);
+    }
 }
 
 /// What the read says about the page alone, and with how many statements.

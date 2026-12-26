@@ -27,6 +27,7 @@ pub fn lookup(row: &NativeRow) -> PageWaitLookup {
         query_hash: original.query_hash.clone(),
         wait_type: wait.native_type.clone().unwrap(),
         resource,
+        ran: None,
     }
 }
 
@@ -57,5 +58,6 @@ pub fn lookup_with(
         query_hash: base.query_hash.clone(),
         wait_type: base.wait_type.clone(),
         resource: base.resource.clone(),
+        ran: base.ran.clone(),
     }
 }

@@ -36,6 +36,7 @@ mod investigations;
 mod limits;
 mod long_runs;
 mod page_read_once;
+mod page_waiters;
 mod page_writers;
 mod partitions;
 mod planning;
@@ -976,6 +977,7 @@ fn focus_frame(
                 source: FocusSourceState::Matched,
                 request,
                 wait,
+                waiters: None,
             }),
         }),
     );

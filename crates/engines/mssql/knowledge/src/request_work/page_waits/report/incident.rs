@@ -35,11 +35,13 @@ use culprit_protocol::{
 };
 use serde::Serialize;
 
-/// A retained waiting request explains the sampled page. It does not by itself establish an owner.
-pub fn waiter<N: NativeSessionDetails, L: ActivityLock>(
+/// A retained waiting request explains the sampled page. It does not by itself establish an owner. `poll` is the one that
+/// saw the wait, with everybody else who waited for the same page.
+pub fn waiter<N: NativeSessionDetails, L: ActivityLock, Source>(
     report: super::PageWaitReport,
     rows: &[&PageWaitObservation<RequestPoint<N, L>>],
     key: &str,
+    poll: Option<&ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>>,
 ) -> IncidentExplanation {
     let row = rows.iter().find(|row| row.key().is_ok_and(|own| own == key));
     let mut explanation = report
@@ -59,6 +61,14 @@ pub fn waiter<N: NativeSessionDetails, L: ActivityLock>(
         Some(task) => waited(task),
         None => request_waited(&row.request.key.session.id, row.observed_wait()),
     });
+    let cleanup = row.zip(poll).and_then(|(row, poll)| {
+        let waits = |other: &&&RequestPoint<N, L>| {
+            other.request_wait().is_some_and(|wait| wait.identified_resources.contains(&row.resource))
+        };
+        let waiting = poll.index().by_key().values().filter(waits);
+        row.content()?.cleanup(waiting.map(|other| other.code.as_ref()))
+    });
+    cleanup.into_iter().for_each(|sentence| explanation.claim(DerivedClaimKind::Observed, sentence));
     explanation.add_limits(report.limitations);
     explanation
 }
@@ -76,7 +86,7 @@ pub fn unexplained<N: NativeSessionDetails, L: ActivityLock, Source>(
     let mut details = vec![];
     super::render_blocking(&blocking, &mut details);
     let content = PageContent::by_number(&resource.native.id);
-    details.extend(content.map(|content| content.explain(&[])));
+    details.extend(content.map(|content| content.explain()));
     let mut unknown = vec![message!("view.page_waits.unexplained.cause", end = wait_end(issue, lifecycle))];
     if waiter.work() == RequestWork::Unnamed {
         unknown.push(message!("view.page_waits.no_statement"));
@@ -153,7 +163,7 @@ impl TaskPoint<'_> {
         let content = PageContent::by_number(&self.task.resource.native.id);
         IncidentExplanation {
             victim_summary: waited(self.task),
-            claims: observed(content.map(|content| content.explain(&[])).into_iter().collect()),
+            claims: observed(content.map(|content| content.explain()).into_iter().collect()),
             limitations: unknown,
             ..what_to_do(content, &self.task.resource)
         }

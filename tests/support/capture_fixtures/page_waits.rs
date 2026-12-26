@@ -279,6 +279,7 @@ pub fn shared_page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
         culprit_core::facts::MssqlFact::FocusedPageWaitScope {
             result: Box::new(ActivityWaitFocusResult {
                 focus,
+                waiters: None,
                 observed_from: snapshot.observed_from.clone(),
                 observed_until: snapshot.observed_until.clone(),
                 source: FocusSourceState::Matched,

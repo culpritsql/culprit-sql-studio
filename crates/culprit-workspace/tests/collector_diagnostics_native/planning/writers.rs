@@ -95,6 +95,7 @@ async fn mapped_input(kind: &str) -> (Harness, DiagnosticInput) {
                 source: FocusSourceState::Matched,
                 request: PageWaitRequestState::SameStatement,
                 wait: PageWaitRelation::OriginalObserved,
+                waiters: None,
             }),
         }),
     );
