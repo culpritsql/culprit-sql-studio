@@ -4,10 +4,10 @@
 use super::shard::{Reads, Samples, Shard, free_address, get, schedule};
 use super::*;
 use culprit_collector::clock;
-use culprit_native_collector::collector::delivery::{
-    diagnostic_recovery::load_diagnostic_checkpoint, recovery::RecoveryStore as _,
-};
-use std::sync::atomic::AtomicBool;
+use culprit_evidence::delivery::recovery::TypedRecoveryRecords;
+use culprit_native_collector::collector::delivery::recovery::RecoveryStore as _;
+use culprit_protocol::DiagnosticLifecycle;
+use std::{collections::BTreeMap, sync::atomic::AtomicBool};
 use tokio::time::Instant;
 
 /// Only the archive has its last diagnosis.
@@ -39,6 +39,32 @@ impl Shard<Samples> {
         self.log.taken.lock().unwrap()[database].iter().filter(|(at, _)| *at >= start).count()
     }
 
+    /// Everything that was told of each incident of a database, the first answer first.
+    async fn incidents(&self, database: &str) -> BTreeMap<String, Vec<Box<DiagnosticRevision>>> {
+        let mut incidents = BTreeMap::<_, Vec<_>>::new();
+        for range in self.archived().await {
+            let is_diagnosis = matches!(range.source.observation, SourceObservation::Diagnostics(_));
+            if !is_diagnosis || range.source.target.name() != database {
+                continue;
+            }
+            for batch in &range.batches {
+                let archive = &*self.local.recovery;
+                let mut records = TypedRecoveryRecords::<ExportedRecord>::open(archive, batch).await.unwrap();
+                while let Some(row) = records.next().await.unwrap() {
+                    if let TelemetryRecord::Operational(culprit_core::Observation {
+                        body: culprit_core::ObservationBody::DiagnosticRevision(answer),
+                        ..
+                    }) = row.record
+                    {
+                        incidents.entry(answer.episode.id.clone()).or_default().push(answer);
+                    }
+                }
+            }
+        }
+        incidents.values_mut().for_each(|told| told.sort_by_key(|answer| answer.episode.revision));
+        incidents
+    }
+
     async fn ready(&self) -> String {
         let reply = get(self.config.health_listen, "/ready").await.unwrap();
         assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
@@ -46,9 +72,18 @@ impl Shard<Samples> {
     }
 }
 
-/// The archive answers until the first diagnosis has to come back. An incident begins before it answers again.
 #[tokio::test(start_paused = true)]
 async fn every_database_is_read_while_the_last_diagnosis_of_one_is_only_in_a_silent_archive() {
+    an_incident_begins_while_the_archive_is_silent(true).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_incident_that_ends_before_the_last_diagnosis_is_back_is_told_as_well() {
+    an_incident_begins_while_the_archive_is_silent(false).await;
+}
+
+/// The archive answers until the first diagnosis has to come back.
+async fn an_incident_begins_while_the_archive_is_silent(goes_on: bool) {
     let used = Arc::new(AtomicBool::new(false));
     let answer = {
         let (busy, idle, used) = (Reads::recorded(), Reads::recorded().idle(), used.clone());
@@ -66,12 +101,17 @@ async fn every_database_is_read_while_the_last_diagnosis_of_one_is_only_in_a_sil
     let head = heads.iter().find(|head| head.target.name() == MISSING).unwrap();
     shard.loses_the_diagnosis(&head.controller_key);
     shard.archive.falls_silent_at(&format!("manifests/{}.json", head.manifest_digest));
-    let (until, answered) = shard
+    let (until, answered, over) = shard
         .during(async {
             let start = Instant::now();
             tokio::time::sleep(A_WHILE).await;
             used.store(true, Ordering::SeqCst);
             tokio::time::sleep(A_WHILE).await;
+            let over = clock::now();
+            if !goes_on {
+                used.store(false, Ordering::SeqCst);
+                tokio::time::sleep(A_WHILE).await;
+            }
             for (database, _) in DATABASES {
                 shard.log.assert_on_time(database, start..Instant::now());
             }
@@ -86,7 +126,7 @@ async fn every_database_is_read_while_the_last_diagnosis_of_one_is_only_in_a_sil
             assert!(!shard.ready().await.contains("diagnosis-returning"));
             let until = Instant::now();
             tokio::time::sleep(Duration::from_secs(60)).await;
-            (until, answered)
+            (until, answered, over)
         })
         .await;
 
@@ -96,10 +136,18 @@ async fn every_database_is_read_while_the_last_diagnosis_of_one_is_only_in_a_sil
         let diagnoses = shard.diagnoses(database, until).await;
         assert!(diagnoses.iter().all(|diagnosis| diagnosis.refusals.is_empty()), "{database}: {diagnoses:#?}");
     }
-    let heads = shard.local.recovery.diagnostic_heads(None, 10).await.unwrap().heads;
-    let head = heads.iter().find(|head| head.target.name() == MISSING).unwrap();
-    let last = load_diagnostic_checkpoint(&*shard.local.recovery, head).await.unwrap();
-    let began = last.checkpoint().episodes.iter().map(|incident| incident.first_seen_at.datetime()).min().unwrap();
-    let began_before = (answered - began).to_std().unwrap();
-    assert!(began_before > A_WHILE - Samples::LONGEST_GAP, "it began {began_before:?} before the archive answered");
+    let incidents = shard.incidents(MISSING).await;
+    assert!(!incidents.is_empty());
+    let mut any_goes_on = false;
+    for told in incidents.values() {
+        let (first, last) = (&told[0], told.last().unwrap());
+        // An alert asks for what was found in the last minutes, and the incident itself says since when it goes on.
+        assert!(first.analyzed_at.datetime() >= answered, "nobody could find it before");
+        let began_before = (answered - first.episode.first_seen_at.datetime()).to_std().unwrap();
+        assert!(began_before > A_WHILE - Samples::LONGEST_GAP, "it began {began_before:?} before the archive answered");
+        let has_ended = last.episode.lifecycle == DiagnosticLifecycle::Resolved;
+        assert!(goes_on || has_ended && last.episode.last_seen_at.datetime() <= over, "{last:#?}");
+        any_goes_on |= !has_ended;
+    }
+    assert_eq!(any_goes_on, goes_on);
 }
