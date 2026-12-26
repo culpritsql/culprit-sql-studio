@@ -34,7 +34,7 @@ PLANS = frozenset(name + ".ts" for name in """
 """.split())
 NATIVE_PLAN = {
     "mssql": frozenset(name + ".ts" for name in """
-        MssqlPageWriteAccess PageWriteOperation
+        Handle MssqlPageWriteAccess PageWriteOperation
         PageServerReadAvailability PageServerReadExplanation
         PageServerReadStatistics PageServerReadSummary
         PageServerReadReport PageServerReadEntry PageServerReadEntryIdentity
@@ -117,6 +117,8 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     NativeDefinitionReference StatementReferences NativeMeasurementKey RuntimeMeasurement RuntimeMetricKey RuntimeMetricUnit RuntimeMetric StatementCounter WaitMeasurement
     ExplainMode ResultSet SnapshotOptions StatementCheck
     ObservedWaitResource WaitResourceKind
+    NativeValue OriginalName BeforeFix UnfinishedIndexOperation
+    AttachedIndexPart MissingIndexPart MissingIndexParts PartitionKind PartOwner PresentIndexPart RelationName
     FileIoCounters FileSize FileSizeLimit
     StatementOrigin StatementTemporaryWork
     ConnectionOutcomeObservation NativeReplicationSample MeasurementValue CounterNature NativeCounterSample NativeCounterSet NativeFailureBatch CounterRatioGap CounterRatioIssue CounterRatioKind CounterRatioSupport NativeCounterRatio
@@ -188,6 +190,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
 """.split())
 
 PROTOCOL = frozenset(name + ".ts" for name in """
+    ClientWait KnownClient EarlierMoments Moment Moments MomentTime
     RecoveryReaderEvidence RecoveryReaderRole
     MaintenanceClassification MaintenanceClassificationIssue MaintenanceDirection MaintenanceParticipation
     MaintenanceReference MaintenanceRelationIssue MaintenanceReport
@@ -456,7 +459,7 @@ def binding_owners():
             ClickHouseOriginalCondition ClickhouseCondition ClickhouseConditionFamily
         """.split()}),
         "mssql-knowledge": frozenset(name + ".ts" for name in """
-            CollectedPageServerReadsAnalysis
+            CollectedPageServerReadsAnalysis MssqlTableIndexOperation
             MssqlRecoveryEndpoint MssqlRedoRequest
 
             RetainedPlanProvenance MssqlCachedDefinition MssqlCachedPayload MssqlModuleParameters MssqlParameterContextProof MssqlRelationalInputBinding MssqlRelationalInputProof MssqlRetainedPlanDefinition

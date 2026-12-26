@@ -105,7 +105,7 @@ TuningRecommendation.ts
 VerificationBasis.ts WaitClass.ts
 WaitMechanism.ts
 WindowMemoryClerkPoint.ts
-WindowPublishedAnalysis.ts WindowPublishedChange.ts WindowPublishedFinding.ts
+WindowPublishedAnalysis.ts WindowPublishedChange.ts WindowPublishedFinding.ts WindowRecordedCapture.ts
 WindowResourceCapture.ts WindowSchemaCatalog.ts
 WindowSpillPoint.ts WindowStoragePoint.ts WindowTelemetry.ts
 Workload.ts WorkloadDependency.ts

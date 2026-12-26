@@ -20,7 +20,7 @@ const MAX_HEX_DIGITS: usize = 128;
 #[derive(Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 #[serde(transparent)]
-#[ts(type = "string")]
+#[ts(export, type = "string")]
 pub struct Handle(OriginalName);
 
 impl Handle {

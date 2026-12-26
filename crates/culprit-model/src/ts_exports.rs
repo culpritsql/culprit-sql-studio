@@ -100,6 +100,15 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::coverage::UnreadCount::export(&config)?;
     crate::coverage::CatalogPart::export(&config)?;
     crate::coverage::CostliestPart::export(&config)?;
+    crate::index_parts::AttachedIndexPart::export(&config)?;
+    crate::index_parts::MissingIndexPart::export(&config)?;
+    crate::index_parts::MissingIndexParts::export(&config)?;
+    crate::index_parts::PartitionKind::export(&config)?;
+    crate::index_parts::PartOwner::export(&config)?;
+    crate::index_parts::PresentIndexPart::export(&config)?;
+    crate::index_parts::RelationName::export(&config)?;
+    crate::NativeValue::export(&config)?;
+    crate::OriginalName::export(&config)?;
     crate::coverage::FailureKindsPart::export(&config)?;
     crate::coverage::CallsWithoutEntry::export(&config)?;
     crate::coverage::UnreadLog::export(&config)?;
