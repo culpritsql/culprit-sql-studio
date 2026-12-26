@@ -132,8 +132,7 @@ fn scan(rows: &[Row]) -> Result<ScanParts<ClickhouseFact, ClickhouseParts>> {
 
 #[test]
 fn a_saved_read_of_the_system_tables_gives_its_statements_and_its_troubles_to_the_scan() {
-    let insert = "INSERT INTO events SELECT 1";
-    let rows = [failed_insert(), family("41", insert), full_disk(), family("42", "SELECT 1")].map(row);
+    let rows = [failed_insert(), family("41", "INSERT INTO events SELECT 1"), full_disk(), family("42", "SELECT 1")].map(row);
     let parts = scan(&rows).unwrap();
 
     let workload = parts.workload.unwrap();
@@ -142,7 +141,8 @@ fn a_saved_read_of_the_system_tables_gives_its_statements_and_its_troubles_to_th
     // Each statement and each trouble leads back to its own row.
     let statements: Vec<_> = parts.statements.iter().map(|one| (&*one.id, one.row)).collect();
     assert_eq!(statements, [("41", 1), ("42", 3)]);
-    assert!(matches!(&parts.statements[0].sql, DefinitionPayload::Available { text, .. } if text == insert));
+    let DefinitionPayload::Available { text, .. } = &parts.statements[0].sql else { panic!("no text") };
+    assert_eq!(text, "INSERT INTO events SELECT ?");
     let points: Vec<_> = rows.iter().map(|row| row.fact.observation().unwrap()).collect();
     let about = [(points[0].incident_subject().unwrap(), 0), (measured_disk(points[2]).unwrap(), 2)];
     assert_eq!(parts.about, about);
