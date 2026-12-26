@@ -1,47 +1,36 @@
 //! A prior transaction capture supplies counters. Only this read supplies participants.
-use super::{DiagnosticEpisode, ExplainedAnswer, Explanation, IncidentReferences, Result, VerifiedAnswer, invalid};
+use super::{AnswerCapture, Explanation, IncidentJournal, Result, invalid};
 use crate::analysis::transaction_metadata::{SlruOriginal, comparison::endpoints};
-use crate::telemetry::{
-    NativeDataset, PostgresPrerequisite, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadAnswer,
-    SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState,
-};
+use crate::facts::PostgresFact;
+use crate::telemetry::PostgresPrerequisite;
 use culprit_model::locate_error;
 use culprit_postgres_knowledge::transaction_metadata::{PostgresAnswer, incident::CounterFollowup};
-use culprit_postgres_portable::capture::{PostgresDataset, PostgresQuestion};
+use culprit_postgres_portable::capture::PostgresQuestion;
+use culprit_protocol::own_explanations::{AskedQuestion, ExplainsAnswers, Reopened};
 
-impl ExplainedAnswer for PostgresAnswer {
+impl ExplainsAnswers<IncidentJournal> for PostgresFact {
     fn explain(
-        &self,
-        &VerifiedAnswer { result, originals, episode, .. }: &VerifiedAnswer<'_, '_>,
+        PostgresAnswer::TransactionMetadata(answer): &PostgresAnswer,
+        reopened: &Reopened<'_, IncidentJournal, PostgresPrerequisite, PostgresAnswer>,
     ) -> Result<Explanation> {
-        let Self::TransactionMetadata(answer) = self;
-        let selected = answer.observation.as_ref().map(|reference| result.record(reference)).transpose()?.flatten();
+        let read = reopened.read;
+        let selected = answer.observation.as_ref().map(|reference| read.record(reference)).transpose()?.flatten();
         let point = selected
             .map(|record| {
                 record
                     .operational()
-                    .and_then(|row| row.transaction_metadata_point(result.projection().source()))
+                    .and_then(|row| row.transaction_metadata_point(read.projection().source()))
                     .ok_or_else(|| locate_error!(invalid()))
             })
             .transpose()?;
-        let followup = continuation(originals, episode)?;
-        let inputs = slru_inputs(originals)?;
-        answer.retained_explanation(point, followup, endpoints(&inputs)?)
+        let inputs = slru_inputs(reopened.captures_for(PostgresQuestion::TransactionMetadata))?;
+        answer.retained_explanation(point, continuation(&reopened.questions), endpoints(&inputs)?)
     }
 }
 
-fn slru_inputs<'a>(originals: &IncidentReferences<'a>) -> Result<Vec<SlruOriginal<'a>>> {
+fn slru_inputs<'r>(captures: impl Iterator<Item = AnswerCapture<'r>>) -> Result<Vec<SlruOriginal<'r>>> {
     let mut inputs = Vec::new();
-    for original in originals.all().iter().copied().filter(|original| {
-        matches!(
-            &original.source().observation,
-            SourceObservation::Snapshot {
-                snapshot,
-                header: Some(SnapshotCaptureHeader::SourceRead(_)),
-                scope: Some(_),
-            } if snapshot.dataset == SnapshotDataset::Native(NativeDataset::Postgres(PostgresDataset::TransactionMetadata))
-        )
-    }) {
+    for original in captures.map(AnswerCapture::projection) {
         for (position, row) in original.records().iter().enumerate() {
             inputs.push(SlruOriginal {
                 source: original.source(),
@@ -54,22 +43,13 @@ fn slru_inputs<'a>(originals: &IncidentReferences<'a>) -> Result<Vec<SlruOrigina
     Ok(inputs)
 }
 
-fn continuation<'a>(originals: &IncidentReferences<'_>, episode: &'a DiagnosticEpisode) -> Result<CounterFollowup<'a>> {
-    let question = SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata);
-    let Some(stage) = episode.source_reads.latest(question).filter(|stage| {
-        matches!(
-            stage.focus.prerequisite,
-            SourceReadPrerequisite::Postgres(PostgresPrerequisite::ObservedTransactionMetadataContinuation { .. })
-        )
-    }) else {
-        return Ok(CounterFollowup::Unplanned);
-    };
-    let SourceReadStageState::Answered { answer } = &stage.state else { return Ok(CounterFollowup::Pending) };
-    let SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(later)) = answer.as_ref() else {
-        return Err(locate_error!(invalid()));
-    };
-    if super::select_originals(originals, &stage.focus, answer)?.is_none() {
-        return Ok(CounterFollowup::Pending);
+/// Whether the question was asked a second time, and what that said.
+fn continuation<'r>(questions: &[AskedQuestion<'r, PostgresPrerequisite, PostgresAnswer>]) -> CounterFollowup<'r> {
+    match questions.last() {
+        Some((proof, later)) if proof.continuation().is_some() => match later {
+            Some(PostgresAnswer::TransactionMetadata(later)) => CounterFollowup::Recorded(later),
+            None => CounterFollowup::Pending,
+        },
+        _ => CounterFollowup::Unplanned,
     }
-    Ok(CounterFollowup::Recorded(later))
 }

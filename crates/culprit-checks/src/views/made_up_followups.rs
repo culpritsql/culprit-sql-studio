@@ -17,6 +17,8 @@ use culprit_protocol::{
 };
 use std::convert::Infallible;
 
+mod explained;
+
 /// The host fills in its own row, so the engine never knows it.
 enum OwnFact<Row> {
     Watched(Row),

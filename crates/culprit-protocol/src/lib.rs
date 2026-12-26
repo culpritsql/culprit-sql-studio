@@ -76,6 +76,7 @@ pub mod text_query;
 pub use observation::{ObservedSample, ObservedSourceId, SamplePayload};
 mod outbox;
 pub mod own_datasets;
+pub mod own_explanations;
 pub mod own_failures;
 pub mod own_focus;
 pub mod own_followups;

@@ -142,8 +142,7 @@ pub struct ReferenceIndex<'a, Row: RetainedRecord> {
     captures: HashMap<&'a CaptureIdentity, Option<IndexedCapture<'a, Row>>>,
 }
 
-/// A manifest-selected capture. A native answer may consult only receipts in
-/// this capture, even if a different original is also present in the replay.
+/// A capture selected by its manifest, with the positions of its rows.
 pub struct IndexedCapture<'a, Row: RetainedRecord> {
     original: Original<'a, Row>,
     streams: HashMap<TelemetryStream, OnceLock<Option<Positions<'a>>>>,
@@ -278,11 +277,7 @@ impl<'a, Row: RetainedRecord + 'a> IndexedCapture<'a, Row> {
         self.original
     }
 
-    pub fn record(&self, reference: &DiagnosticEvidenceRef) -> Result<Option<&'a Row>> {
-        Ok(self.position(reference)?.map(|position| &self.original.records()[position].row().record))
-    }
-
-    pub fn position(&self, reference: &DiagnosticEvidenceRef) -> Result<Option<usize>> {
+    fn position(&self, reference: &DiagnosticEvidenceRef) -> Result<Option<usize>> {
         let original = self.original;
         if !reference.is_valid() || !reference.belongs_to(original.original()) {
             return Err(locate_error!(invalid()));

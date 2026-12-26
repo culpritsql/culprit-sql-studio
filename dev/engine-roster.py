@@ -864,6 +864,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
                   for owner in owners if owner.knowledge.datasets]
         asked = "::culprit_protocol::own_datasets"
         asks = "::culprit_protocol::own_followups"
+        explains = "::culprit_protocol::own_explanations"
         words = "::culprit_model::i18n::Message"
         # A follow-up looks into the host's records, so its owner is the fact type with everything that the host fills in.
         asking = [(variant, module, f"<<$host as {asks}::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<{facts}>>::Own")
@@ -939,6 +940,11 @@ def render_knowledge_union(manifest: Manifest) -> str:
             shared_call = call.replace("(own", f"({own}", 1).replace("{variant}", "$answer")
             return (f"                match (self, proof) {{ $(({shared}, $proofs::$proof(proof)) => Some(<$owner as {asks}::OwnAnswers<$host>>::{shared_call}),)* "
                     f"{arms} _ => None }}")
+
+        def for_owner(proof: str, answer: str) -> str:
+            """What is left of the answer, with this owner's own questions only."""
+            return (f"&reopened.for_owner(proof, |one| match one {{ $proofs::{proof}(own) => Some(own), _ => None }}, "
+                    f"|one| match one {{ $answers::{answer}(own) => Some(own), _ => None }})")
 
         def owned_union(union: str) -> list[str]:
             """The proofs or the answers of all owners, and what each of them says by itself."""
@@ -1156,6 +1162,16 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "",
             f"            fn compared_with(&self, proof: &$proofs, read: {asks}::VerifiedRead<'_, $host>, complete: bool) -> Option<::culprit_model::Result<()>> {{",
             belongs("Self", "$proofs", "verify_reopened(own, proof, read, complete)"),
+            "            }",
+            "",
+            "            /// What the report of its incident says about it. `None` if the proof belongs to another owner.",
+            f"            pub(crate) fn explained(&self, reopened: &{explains}::Reopened<'_, $host, $proofs, $answers>) -> Option<::culprit_model::Result<::culprit_protocol::derived_diagnosis::explanation::IncidentExplanation>> {{",
+            "                match (self, reopened.proof) {",
+            f"                    $((Self::$answer(own), $proofs::$proof(proof)) => Some(<$owner as {explains}::ExplainsAnswers<$host>>::explain(own, {for_owner('$proof', '$answer')})),)*",
+            *(f"                    (Self::{variant}(own), $proofs::{variant}(proof)) => Some(<{owner} as {explains}::ExplainsAnswers<$host>>::explain(own, {for_owner(variant, variant)})),"
+              for variant, _, owner in asking),
+            "                    _ => None,",
+            "                }",
             "            }",
             "        }",
             "    };",

@@ -1,36 +1,32 @@
-//! Native answers select already verified context for an incident explanation.
+//! The host's half of how a report explains an answer: it opens the captures again and checks them against the answer.
+//! What the answer says is its owner's.
 use super::{
     DiagnosticEpisode, Explanation, IncidentReferences, Result, Roster, TelemetryRecord, invalid, locate_error,
 };
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::remap_integrity;
-use crate::telemetry::{SourceReadAnswer, SourceReadFocus, shared_answer};
+use crate::telemetry::{IncidentJournal, SourceReadAnswer, SourceReadFocus, shared_answer};
 use culprit_checks::case::CaseExplanation;
-use culprit_protocol::DiagnosticEvidenceRef;
-mod metadata_locks;
+use culprit_evidence::original_projection::reopened::ReopenedOriginal;
+use culprit_protocol::{
+    DiagnosticEvidenceRef,
+    own_explanations::{Reopened, ReportHost},
+    source_read::{ObservationOrdinal, ReadFocus},
+};
 mod mssql;
+mod mysql;
 mod postgres;
 mod readable_secondary_recovery;
 
-type AnswerCapture<'a> = culprit_evidence::original_projection::references::IndexedCapture<'a, TelemetryRecord>;
+type AnswerCapture<'r> = ReopenedOriginal<'r, TelemetryRecord>;
 
-/// What an answer says in the report of its incident. Only its own engine knows that.
-trait ExplainedAnswer {
-    fn explain(&self, verified: &VerifiedAnswer<'_, '_>) -> Result<Explanation>;
+impl ReportHost for IncidentJournal {
+    type Original<'r> = AnswerCapture<'r>;
 }
 
-/// The capture of an answer that was verified, and what else an engine may need to explain it.
-struct VerifiedAnswer<'index, 'a> {
-    focus: &'index SourceReadFocus,
-    result: &'index AnswerCapture<'a>,
-    originals: &'index IncidentReferences<'a>,
-    episode: &'index DiagnosticEpisode,
-    roster: &'index Roster,
-}
-
-struct AnswerOriginals<'index, 'a> {
-    result: &'index AnswerCapture<'a>,
-    basis: Option<(&'a NativeProjection<'a>, usize)>,
+struct AnswerOriginals<'r> {
+    result: AnswerCapture<'r>,
+    basis: Option<(&'r NativeProjection<'r>, usize)>,
 }
 
 pub fn append(
@@ -39,9 +35,23 @@ pub fn append(
     roster: &Roster,
     case: &mut CaseExplanation,
 ) -> Result<()> {
-    for stage in episode.source_reads.initial() {
-        let Some((focus, answer)) = stage.answered() else { continue };
-        let Some(selected) = select_originals(originals, focus, answer)? else {
+    let captures = originals.reopened();
+    let mut questions = Vec::new();
+    let mut answers = Vec::new();
+    for stage in episode.source_reads.iter() {
+        let Some((focus, answer)) = stage.answered() else {
+            questions.push((&stage.focus.prerequisite, None));
+            continue;
+        };
+        let selected = select_originals(originals, focus, answer)?;
+        questions.push((&focus.prerequisite, selected.is_some().then_some(answer)));
+        // A later answer to the same question belongs to the first one.
+        if stage.focus.observation_ordinal() == ObservationOrdinal::Initial {
+            answers.push((stage, focus, answer, selected));
+        }
+    }
+    for (stage, focus, answer, selected) in answers {
+        let Some(selected) = selected else {
             if let Some(limitation) = answer.without_capture() {
                 case.add_limitation(limitation);
             }
@@ -57,15 +67,14 @@ pub fn append(
                 return Err(locate_error!(invalid()));
             }
         }
-        let verified = VerifiedAnswer { focus, result: selected.result, originals, episode, roster };
-        let mut followup = match answer {
-            SourceReadAnswer::Mssql(value) => value.explain(&verified),
-            SourceReadAnswer::Mysql(value) => value.explain(&verified),
-            SourceReadAnswer::Postgres(value) => value.explain(&verified),
-            SourceReadAnswer::ReadableSecondaryRecovery(value) => {
-                readable_secondary_recovery::explain(verified.result, value)
-            }
-        }?;
+        let reopened = Reopened {
+            proof: &focus.prerequisite,
+            read: selected.result,
+            questions: questions.clone(),
+            captures: &captures,
+            roster,
+        };
+        let mut followup = answer.explained(&reopened).ok_or_else(|| locate_error!(invalid()))??;
         if stage.asked_as.is_some() {
             // The other session isn't part of this incident.
             followup.participants = Default::default();
@@ -77,8 +86,8 @@ pub fn append(
 }
 
 /// The row of an answer that its words quote, as the kind of fact it has to be. `None` when it can't be read anymore.
-fn reopened<'a, T>(
-    result: &AnswerCapture<'a>,
+fn row_of<'a, T>(
+    result: AnswerCapture<'a>,
     reference: &DiagnosticEvidenceRef,
     select: impl FnOnce(&'a crate::ObservationBody) -> Option<&'a T>,
 ) -> Result<Option<&'a T>> {
@@ -88,7 +97,7 @@ fn reopened<'a, T>(
 
 /// An answer that carries its rows itself is explained only while each of them can still be read.
 fn while_readable<'r>(
-    result: &AnswerCapture<'_>,
+    result: AnswerCapture<'_>,
     rows: impl IntoIterator<Item = &'r DiagnosticEvidenceRef>,
     explain: impl FnOnce() -> Explanation,
 ) -> Result<Explanation> {
@@ -143,12 +152,13 @@ pub(in crate::retained_synthesis::checks_synthesis) fn verify_answer(
     Ok(())
 }
 
-fn select_originals<'index, 'a>(
-    originals: &'index IncidentReferences<'a>,
+fn select_originals<'r>(
+    originals: &'r IncidentReferences<'_>,
     focus: &SourceReadFocus,
     answer: &SourceReadAnswer,
-) -> Result<Option<AnswerOriginals<'index, 'a>>> {
+) -> Result<Option<AnswerOriginals<'r>>> {
     let Some(result) = originals.capture(answer.result())? else { return Ok(None) };
+    let result = originals.reopen(result.projection());
     let Some(execution) =
         answer.retained_execution(focus, result.projection().source()).map_err(|_| locate_error!(invalid()))?
     else {

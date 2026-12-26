@@ -20,6 +20,7 @@ pub mod finding;
 mod proof;
 pub mod query_history;
 pub mod references;
+pub mod reopened;
 pub mod revisions;
 pub mod settings;
 pub mod state;

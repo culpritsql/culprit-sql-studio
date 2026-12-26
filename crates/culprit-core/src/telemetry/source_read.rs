@@ -73,6 +73,10 @@ where
         let read = SourceObservation::bound_read_point(self, question.into());
         read.filter(|(context, _)| context.target == self.target)
     }
+
+    fn was_asked(&self, question: Own) -> bool {
+        self.observation.source_read_question() == Some(question.into())
+    }
 }
 
 impl FollowupRecord<ActivityObservation, EngineFact> for TelemetryRecord {

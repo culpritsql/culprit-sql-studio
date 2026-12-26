@@ -42,6 +42,9 @@ pub trait AnswersQuestion<Question> {
     /// Where and when the question was answered, and how far that read got. `None` if the capture answers something else,
     /// or if it isn't about exactly one row.
     fn answered_read(&self, question: Question) -> Option<(&NativeReadContext, SourceState)>;
+
+    /// Whether it was read for this question, however far the read got.
+    fn was_asked(&self, question: Question) -> bool;
 }
 
 pub trait FollowupRecord<Activity, Fact> {

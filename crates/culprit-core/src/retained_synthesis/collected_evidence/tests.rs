@@ -1359,18 +1359,14 @@ async fn incident_resolution_requires_one_canonical_row_at_a_possible_original_p
     let selected: [&NativeProjection<'_>; 1] = [&original];
     let index = ReferenceIndex::new(&selected);
     assert_eq!(index.resolve(&reference).unwrap().unwrap().1, 0);
-    let response = index.capture(original.original()).unwrap().unwrap();
+    assert!(index.capture(original.original()).unwrap().is_some());
+    let response = index.reopen(&original);
     assert_eq!(response.position(&reference).unwrap(), Some(0));
     assert!(std::ptr::eq(response.record(&reference).unwrap().unwrap(), &row.row().record));
-    assert!(
-        ReferenceIndex::new(&[&skipped])
-            .capture(skipped.original())
-            .unwrap()
-            .unwrap()
-            .record(&reference)
-            .unwrap()
-            .is_none()
-    );
+    let without_the_row = [&skipped];
+    let without_the_row = ReferenceIndex::new(&without_the_row);
+    assert!(without_the_row.capture(skipped.original()).unwrap().is_some());
+    assert!(without_the_row.reopen(&skipped).record(&reference).unwrap().is_none());
     let mut foreign = reference.clone();
     foreign.capture.observation_id = "another-recording".into();
     foreign.batch_id = culprit_protocol::batch_id(&foreign.capture.observation_id, foreign.stream).unwrap();
