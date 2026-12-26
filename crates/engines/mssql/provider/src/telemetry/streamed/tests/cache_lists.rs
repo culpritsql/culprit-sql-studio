@@ -18,6 +18,7 @@ use culprit_mssql_knowledge::{
     plan_capture::cache::{CacheFocus, CacheRead, CacheRow, CacheSelection},
 };
 use culprit_protocol::{LocalResourceReadScope, SnapshotScope};
+use std::collections::BTreeSet;
 
 const STATEMENTS: usize = 20;
 
@@ -55,16 +56,20 @@ async fn a_list_follows_the_one_before_until_the_server_comes_under_load() {
         let mut source = capture([pressure(), load]);
         source.describe().await.unwrap();
         source.begin().await.unwrap();
-        let mut read = 0;
+        let (mut read, mut names) = (0, BTreeSet::new());
         loop {
             let batch = source.next_batch().await.unwrap();
-            assert!(batch.rows.iter().all(|row| matches!(row, CacheRow::Definition(_))));
             read += batch.rows.len();
+            names.extend(batch.rows.iter().map(|row| match row {
+                CacheRow::Definition(read) => read.definition.context.identity.key().unwrap(),
+                _ => panic!("only definitions"),
+            }));
             if batch.complete {
                 break;
             }
         }
         assert_eq!((read, source.io.starts), (rows, lists));
+        assert_eq!(names.len(), rows, "a range with two rows of one name is refused, and these look all the same");
         let recheck = source.recheck().await.unwrap();
         let [SnapshotScope::Available { part, .. }] = recheck.scopes.as_slice() else { panic!("one readable source") };
         let part = part.as_ref().map(|part| match part {

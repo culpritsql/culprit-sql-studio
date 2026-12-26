@@ -21,7 +21,7 @@ use culprit_mssql::plan_cache::{
     runtime::CachedStatementContext,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
-use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
+use culprit_mssql_portable::reports::statements::{CachedStatementIdentity, Twins};
 use culprit_protocol::query_definitions::{
     NativeDefinitionIdentity, NativeRetainedPlan, PlanDefinition, QueryDefinition,
 };
@@ -208,7 +208,10 @@ pub fn object_definition_hydration_evidence() -> (CollectionDescription, Vec<Tel
     second.statement = cached_payload_sql(&sql);
     second.context.source_text_bytes = second.statement.source_utf16_bytes;
     second.estimated_plan = cached_payload_plan(&join_xml);
-    for definition in [&first, &second] {
+    // Without their handles the two look the same, so the reader numbers them.
+    let mut twins = Twins::default();
+    for definition in [&mut first, &mut second] {
+        twins.number(&mut definition.context.identity).unwrap();
         let DefinitionPayload::Available { text, .. } = &definition.estimated_plan.payload else {
             panic!("valid native XML")
         };
