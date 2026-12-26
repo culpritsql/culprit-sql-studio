@@ -157,8 +157,7 @@ pub(super) fn bind(
                     .as_deref()
                     .is_some_and(|hash| hash.eq_ignore_ascii_case(&statement.plan_hash))
                 || original.is_some_and(|original| {
-                    original.database_id != context.database_id
-                        || !original.identity.same_statement(&context.identity)
+                    original.database_id != context.database_id || !original.identity.same_statement(&context.identity)
                 })
             {
                 continue;

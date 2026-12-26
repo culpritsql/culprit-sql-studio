@@ -19,6 +19,7 @@ fn export_engine_declarations() {
     let config = Config::from_env().with_out_dir(directory);
     crate::own_reports::MysqlReport::export(&config).unwrap();
     crate::own_reports::MysqlReportKind::export(&config).unwrap();
+    crate::catalog::IndexPart::export(&config).unwrap();
     crate::incidents::MysqlChannelFailure::export(&config).unwrap();
     crate::diagnostic_incident::MysqlDiagnosticIncident::export(&config).unwrap();
     crate::incidents::MysqlIncidentFamily::export(&config).unwrap();
