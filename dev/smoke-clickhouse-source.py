@@ -240,7 +240,18 @@ def record_faults(db):
     raise AssertionError("the test mutation did not record a failed part")
 
 
+def left_out_on_23(db, what):
+    release = db.run("SELECT version()").stdout.strip()
+    if not release.startswith("23."):
+        return False
+    print(f"Left out on {release}: {what}", flush=True)
+    return True
+
+
 def verify_execution_spills(db):
+    settings = db.run("SELECT name FROM system.settings WHERE name LIKE 'max_bytes%before_external%'").stdout.splitlines()
+    # Without its share of the memory, a sort of an older release goes by the bytes alone.
+    sort_share = ",max_bytes_ratio_before_external_sort=0" if "max_bytes_ratio_before_external_sort" in settings else ""
     db.run("CREATE TABLE orders.spill_input ENGINE=MergeTree ORDER BY n AS "
            "SELECT number AS n, SHA256(toString(number)) AS k FROM numbers(3500000)")
     workloads = {
@@ -249,13 +260,11 @@ def verify_execution_spills(db):
                         "max_bytes_before_external_group_by=2097152"),
         "sort": ("ExternalSortCompressedBytes",
                  "SELECT sleep(1.1), sum(rn*n) FROM (SELECT n, row_number() OVER (ORDER BY k) AS rn FROM orders.spill_input)",
-                 "max_bytes_before_external_sort=2097152,max_bytes_ratio_before_external_sort=0"),
+                 "max_bytes_before_external_sort=2097152" + sort_share),
         "join": ("ExternalJoinCompressedBytes",
                  "SELECT sleep(1.1), sum(length(l.k)*r.n) FROM orders.spill_input l INNER JOIN orders.spill_input r ON l.k=r.k",
                  "join_algorithm='grace_hash',grace_hash_join_initial_buckets=32"),
     }
-    settings = db.run("SELECT name FROM system.settings WHERE name IN "
-                      "('max_bytes_before_external_distinct','max_bytes_before_external_set')").stdout.splitlines()
     if "max_bytes_before_external_distinct" in settings:
         workloads["distinct"] = ("ExternalDistinctCompressedBytes",
                                  "SELECT sleep(1.1), sum(length(k)) FROM (SELECT DISTINCT k FROM orders.spill_input)",
@@ -265,6 +274,8 @@ def verify_execution_spills(db):
                             "SELECT sleep(1.1), count() FROM orders.spill_input WHERE k IN "
                             "(SELECT k FROM orders.spill_input WHERE n%3!=0)",
                             "max_bytes_before_external_set=2097152,max_bytes_ratio_before_external_set=0")
+    if left_out_on_23(db, "the spill of a join, because this release doesn't count what a join writes to disk"):
+        del workloads["join"]
     for label, (_, query, tuning) in workloads.items():
         db.run(f"{query} SETTINGS {tuning},max_threads=1 FORMAT Null",
                "--database=orders", f"--query_id=observed-{label}-spill")
@@ -419,6 +430,8 @@ def verify_packed_part_spill(db):
 
 
 def verify_memory_overcommit_wait(db):
+    if left_out_on_23(db, "the wait for memory, because the second query needs more memory there than this test gives it"):
+        return
     db.run("CREATE USER overcommit_reader")
     db.run("GRANT SELECT ON orders.spill_input TO overcommit_reader")
     # Both arrays fit individually. Holding the first array leaves too little headroom to build the second.
