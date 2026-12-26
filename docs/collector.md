@@ -1716,6 +1716,32 @@ durably before another admission. Completed schedules can credit valid elapsed w
 shortens their saved delays. Missing/corrupt scheduler rows and stale writers stop admission. This protects
 restart behavior; it does not replace the existing native shutdown fence or implement automatic signal escalation.
 
+#### How much later a slow disk makes an investigation
+
+These times come from a test with two databases in two pools and a simulated clock. The first column says how much longer
+the disk takes, either for each piece of work or only for each write that has to be safe. The second one says how long
+after its poll the first question about an incident starts. The last one is the longest time between two polls of the
+other pool, which are due every 60 seconds.
+
+| The disk takes longer by | The first question starts after | The other pool's polls come at most |
+|---|---|---|
+| nothing | 2 s | 60 s apart |
+| 100 ms for each piece | 7 s | 62 s apart |
+| 300 ms for each piece | 21 s | 66 s apart |
+| 500 ms for each piece | 42 s | 71 s apart |
+| 700 ms for each piece | 123 s | 80 s apart |
+| 1 s for each safe write | 37 s | 72 s apart |
+| 2 s for each safe write | 236 s | 100 s apart |
+| 5 s for each safe write | 885 s | 250 s apart |
+| 150 ms for each piece, with a large read | not tested | 72 s apart, once up to 90 s |
+
+Five seconds for each write is a broken disk, not a slow one. The question still starts. A wait that has ended by then
+leaves only what its polls saw.
+
+The last row comes from five databases in three pools. One of them has a read of 17 seconds. The first time after a start
+nobody knows how long a read takes, so it counts with its whole time limit. If it finds no place between the polls for
+that, it starts in the middle of them, and those behind it come late once.
+
 ### SQL Server catalogs in pages
 
 SQL Server's tables, indexes, columns and statistics are read in pages, each with a statement of its own that has one
