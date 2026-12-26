@@ -585,6 +585,16 @@ fn relational_input_history_distinguishes_unavailable_absent_and_replaced_plans(
 }
 
 #[test]
+fn a_plan_answers_for_its_statement_whatever_number_the_statement_had_among_its_look_alikes() {
+    let mut second = answer(&fixture(), Some("9007199254740993"));
+    second.current_cache.identity.twin = 1;
+    assert!(second.is_valid(), "the retained read has the statement alone");
+    let mut another = second.clone();
+    another.current_cache.identity.plan_generation = "2".into();
+    assert!(!another.is_valid());
+}
+
+#[test]
 fn completed_absence_and_changed_incarnation_are_distinct_and_neither_substitutes_originals() {
     let f = fixture();
     assert!(matches!(answer(&f, None).selection, RelationalInputSelection::NotObserved));

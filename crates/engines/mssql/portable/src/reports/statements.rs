@@ -211,6 +211,12 @@ impl CachedStatementIdentity {
             .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
     }
 
+    /// The name of its row in a read that has it first. The read that this identity comes from can have another before it
+    /// that looks the same.
+    pub fn key_as_the_first(&self) -> Result<String> {
+        Self { twin: 0, ..self.clone() }.key()
+    }
+
     /// Two statements have the same one only if they are the same statement of the same plan.
     pub fn proof(&self) -> Result<StatementProof> {
         culprit_model::Digest::json(&Self { twin: 0, ..self.canonical()? })

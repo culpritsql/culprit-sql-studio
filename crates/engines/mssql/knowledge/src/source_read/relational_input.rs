@@ -172,9 +172,10 @@ impl RelationalInputAnswer {
             && self.unresolved == RelationalInputGap::ALL
             && match &self.selection {
                 RelationalInputSelection::Observed { observation, input_proof, retained_plan_available } => {
-                    retained_plan_key(observation)
-                        .is_some_and(|key| self.current_cache.identity.key().is_ok_and(|expected| key == expected))
-                        && observation.belongs_to(&self.result)
+                    // The receipt is that of the first row of another read.
+                    retained_plan_key(observation).is_some_and(|key| {
+                        self.current_cache.identity.key_as_the_first().is_ok_and(|expected| key == expected)
+                    }) && observation.belongs_to(&self.result)
                         && input_proof.as_ref().is_none_or(|proof| proof.is_valid() && *retained_plan_available)
                         && matches!(
                             self.source_state,
