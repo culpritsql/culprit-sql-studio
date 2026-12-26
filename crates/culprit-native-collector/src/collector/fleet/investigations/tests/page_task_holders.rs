@@ -2,6 +2,7 @@
 
 use super::{
     runtime::Runtime,
+    source_reads::archive::{Archive, has_left},
     support::{Frame, Harness, capture_frame},
 };
 use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;
@@ -50,9 +51,17 @@ pub(in crate::collector::fleet::investigations) fn focused_frame(focus: &PageTas
 }
 
 pub(in crate::collector::fleet::investigations) async fn paired_harness() -> Harness {
+    paired_harness_of(None).await
+}
+
+/// The same, for a queue that has this archive beside it.
+async fn paired_harness_of(archive: Option<&Archive>) -> Harness {
     let fixture = page_task_holder_fixture(PageTaskHolderCase::QualifiedBoth);
-    let mut harness =
-        Harness::with_activity(Frame { source: fixture.activity_source, records: fixture.activity_rows }).await;
+    let activity = Frame { source: fixture.activity_source, records: fixture.activity_rows };
+    let mut harness = match archive {
+        Some(archive) => Harness::with_archived_activity(activity, &archive.owner).await,
+        None => Harness::with_activity(activity).await,
+    };
     let original = harness
         .outbox
         .status(50, None)
@@ -184,4 +193,48 @@ async fn a_login_that_may_not_see_the_holder_leaves_a_task_whose_incident_names_
     let before = runtime.native_calls();
     assert!(!runtime.enroll().await);
     assert_eq!(runtime.native_calls(), before);
+}
+
+/// A wait is over in moments, and its question can stand in the queue for longer. The server's answer still reaches the
+/// incident, also when the archive has taken over what was found before, and after a restart.
+#[tokio::test]
+async fn an_answer_that_comes_after_the_wait_is_over_still_reaches_its_incident() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Found {
+        Here,
+        InTheArchive,
+        InTheArchiveAfterARestart,
+    }
+    for found in [Found::Here, Found::InTheArchive, Found::InTheArchiveAfterARestart] {
+        let mut archive = Archive::new().await;
+        let harness = paired_harness_of(Some(&archive)).await;
+        let asked = task_episode(&harness).await;
+        let mut runtime = Runtime::from_fixture(harness).await;
+        assert!(runtime.try_enroll(Some(&archive.store)).await.unwrap(), "{found:?}");
+        runtime.next_baseline(vec![]).await;
+        runtime.fifteen_quiet_minutes().await;
+        if found != Found::Here {
+            let mut left = 0;
+            for observation in archive.take_over(&mut runtime).await.into_keys() {
+                left += usize::from(has_left(&runtime, &observation).await);
+            }
+            assert!(left > 0, "the archive has taken nothing over");
+            assert!(!has_left(&runtime, &asked.first.capture.observation_id).await, "the question holds its page");
+        }
+        if found == Found::InTheArchiveAfterARestart {
+            runtime = archive.restart(runtime).await;
+        }
+        archive.answer(&mut runtime).await;
+        let answered = task_episode(&runtime.fixture).await;
+        assert_eq!(answered.id, asked.id, "{found:?}");
+        assert!(
+            matches!(
+                answered.report,
+                Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageTaskHolders { .. })))
+            ),
+            "{found:?}: {:?}",
+            answered.report
+        );
+        assert!(runtime.fixture.outbox.delivery().refused_diagnoses().is_empty(), "{found:?}");
+    }
 }
