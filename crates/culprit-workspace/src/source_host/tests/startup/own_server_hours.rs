@@ -17,6 +17,8 @@ const SHOP: &str = "shop";
 const SLOW: i64 = 3;
 const FAILS: i64 = 4;
 const USUAL: i64 = 5;
+/// In minutes. A new collector reads the hours that ended in the last two, and the first one here ended 105 minutes ago.
+const BEGINS_BEFORE: i64 = 15;
 const QUERIES: [Query; 3] = [
     query(SLOW, "0000000000000003", "SELECT total FROM dbo.orders WHERE region=@region"),
     query(FAILS, "0000000000000004", "UPDATE dbo.basket SET items=items/@packs WHERE id=@id"),
@@ -40,9 +42,9 @@ fn hours() -> Vec<Vec<Work>> {
     let usual = || runs(USUAL, 100, 6_000);
     let quiet = || vec![runs(SLOW, 10, 1_000), usual()];
     let heavy = || vec![runs(SLOW, 100, 30_000), usual()];
-    let mut failing = quiet();
-    failing.push(Work { failed: true, ..runs(FAILS, 5, 10) });
-    vec![quiet(), quiet(), failing, heavy(), heavy(), heavy()]
+    let mut heavy_and_failing = heavy();
+    heavy_and_failing.push(Work { failed: true, ..runs(FAILS, 5, 10) });
+    vec![quiet(), quiet(), quiet(), heavy_and_failing, heavy(), heavy()]
 }
 
 #[derive(Default)]
@@ -110,9 +112,7 @@ fn last_seen(incident: &Row) -> DateTime<Utc> {
 
 #[tokio::test(start_paused = true)]
 async fn hours_of_a_server_of_its_own_open_incidents_that_outlive_a_restart_and_end_with_a_restore() {
-    let began = clock::now();
-    let hour = 3_600 - began.timestamp().rem_euclid(3_600);
-    let next_hour = DateTime::from_timestamp(began.timestamp() + hour, 0).unwrap();
+    let next_hour = shard::minutes_before_an_hour_ends(BEGINS_BEFORE).await;
     let after = |hours: i64, minutes: i64| next_hour + TimeDelta::minutes(60 * hours + minutes);
     let collector = with(recorded(after(-2, 0), true)).await;
     let log = Log::default();
@@ -127,7 +127,7 @@ async fn hours_of_a_server_of_its_own_open_incidents_that_outlive_a_restart_and_
     assert_eq!(opened.len(), 2, "one for each cause, and none for what every hour has: {opened:#?}");
     let ((slow, slow_row), (fails, fails_row)) = (about(&opened, SLOW), about(&opened, FAILS));
     assert_ne!(slow, fails);
-    assert_eq!((last_seen(slow_row), last_seen(fails_row)), (after(1, 0), after(0, 0)), "in their hours");
+    assert_eq!((last_seen(slow_row), last_seen(fails_row)), (after(1, 0), after(1, 0)), "in their hour");
     let compiles = |servers: &BTreeMap<String, Server>| {
         servers[SHOP].statements.iter().filter(|(sql, _)| RecordedHours::is_compilation(sql)).count()
     };
@@ -158,12 +158,12 @@ async fn hours_of_a_server_of_its_own_open_incidents_that_outlive_a_restart_and_
 }
 
 /// The first of the hours may have begun before Query Store did. So only two hours before the heavy one were read as a
-/// whole, and that's too little to say that so much isn't normal. With weeks of hours before them, it's an incident, as the
-/// test above says.
+/// whole, and that's too little to say that so much work or so many failures aren't normal. With weeks of hours before
+/// them, both are incidents, as the test above says.
 #[tokio::test(start_paused = true)]
 async fn the_first_hour_of_a_query_store_that_has_just_begun_doesnt_say_what_is_normal() {
-    let next_hour = clock::now().timestamp().div_euclid(3_600) * 3_600 + 3_600;
-    let after = |minutes: i64| DateTime::from_timestamp(next_hour + minutes * 60, 0).unwrap();
+    let next_hour = shard::minutes_before_an_hour_ends(BEGINS_BEFORE).await;
+    let after = |minutes: i64| next_hour + TimeDelta::minutes(minutes);
     let collector = with(recorded(after(-120), false)).await;
     let log = Log::default();
     let script = Box::pin(async { tokio::time::sleep((after(80) - clock::now()).to_std().unwrap()).await });
@@ -172,6 +172,5 @@ async fn the_first_hour_of_a_query_store_that_has_just_begun_doesnt_say_what_is_
     let read = delivered.runtime.iter().map(|row| string(row, "IntervalUntil")).collect::<BTreeSet<_>>();
     assert_eq!(read.len(), 4, "its numbers are there all the same: {read:?}");
     let opened = incidents(&delivered);
-    about(&opened, FAILS);
-    assert_eq!(opened.len(), 1, "{opened:#?}");
+    assert!(opened.is_empty(), "{opened:#?}");
 }

@@ -23,8 +23,6 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 const SHOP: &str = "shop";
-/// In seconds after the start. The first closed hour of Query Store comes long after the polls that saw the trouble.
-const HOUR_ENDS: i64 = 180;
 /// Enough for the hour to be read and for its analysis.
 const UNTIL_THE_HOUR_IS_READ: u64 = 600;
 
@@ -116,15 +114,9 @@ async fn works(collector: &Collector, seconds: u64) {
     shard::everything_is_delivered(&collector.runtime, &collector.config, &log).await;
 }
 
-/// Query Store knows no part of a second for the end of an hour. The clock of these tests counts nanoseconds, and a server
-/// that shortened such a moment wouldn't find its own hour again.
-fn in_seconds(seconds: i64) -> chrono::DateTime<chrono::Utc> {
-    use chrono::DurationRound;
-    (clock::now() + chrono::TimeDelta::seconds(seconds)).duration_trunc(chrono::TimeDelta::seconds(1)).unwrap()
-}
-
-fn history(queries: &[Query], hours: Vec<Vec<Work>>) -> RecordedHours {
-    let first_ends = in_seconds(HOUR_ENDS);
+/// The first of the hours ends so many minutes from now. With three it comes long after the polls that saw the trouble.
+async fn history(minutes: i64, queries: &[Query], hours: Vec<Vec<Work>>) -> RecordedHours {
+    let first_ends = super::shard::minutes_before_an_hour_ends(minutes).await;
     let queries = queries.to_vec();
     RecordedHours { on_own_server: false, has_older: true, queries, first_ends, hours, shows_plans: true }
 }
@@ -185,10 +177,10 @@ async fn a_chain_that_is_gone_before_anybody_asks_is_one_case_with_its_head_and_
     ];
     server.chains = vec![Chain { seen_by: 1, members, holder: Holder::Gone, object: "dbo.stock_days" }];
     let hour = vec![ran(CLOSES_DAYS.id, 1_014, 9_000, 4_849), ran(COUNTS_STOCK.id, 100, 9_000, 106)];
-    server.hours = Some(history(&[CLOSES_DAYS, COUNTS_STOCK], vec![hour]));
+    server.hours = Some(history(3, &[CLOSES_DAYS, COUNTS_STOCK], vec![hour]).await);
     let collector = collected(server, UNTIL_THE_HOUR_IS_READ).await;
 
-    let case = incident(&collector, "lock").await;
+    let case = incident(&collector, "Lock-wait").await;
     assert_eq!(with_role(&case, "head-blocker"), ["71"]);
     assert_eq!(with_role(&case, "intermediate-blocker"), ["72", "73"]);
     assert_eq!(with_role(&case, "affected").len(), 3, "{case:?}");
@@ -213,10 +205,10 @@ async fn only_the_statement_that_took_the_lock_is_called_responsible() {
         let mut server = Server::new(SHOP, vec![]);
         let members = vec![runs(71, CLOSES_DAYS), waits_for(72, 71, COUNTS_STOCK)];
         server.chains = vec![Chain { seen_by: 1, members, holder, object: "dbo.stock_days" }];
-        server.hours = Some(history(&[CLOSES_DAYS, COUNTS_STOCK], vec![]));
+        server.hours = Some(history(3, &[CLOSES_DAYS, COUNTS_STOCK], vec![]).await);
         let collector = collected(server, 300).await;
 
-        let case = incident(&collector, "lock").await;
+        let case = incident(&collector, "Lock-wait").await;
         assert_eq!(string(&case, "AttributionStatus"), status, "{holder:?}: {case:?}");
         let pages = collector.told_about(SHOP, 1).await;
         let told = answers(&pages);
@@ -249,10 +241,10 @@ async fn a_blocker_that_we_may_not_see_keeps_its_number_and_nobody_who_waits_is_
     let mut server = Server::new(SHOP, vec![]);
     let members = vec![waits_for(72, 99, CLOSES_DAYS), waits_for(73, 72, COUNTS_STOCK)];
     server.chains = vec![Chain { seen_by: 1, members, holder: Holder::OpenTransaction, object: "dbo.stock_days" }];
-    server.hours = Some(history(&[CLOSES_DAYS, COUNTS_STOCK], vec![]));
+    server.hours = Some(history(3, &[CLOSES_DAYS, COUNTS_STOCK], vec![]).await);
     let collector = collected(server, 300).await;
 
-    let case = incident(&collector, "lock").await;
+    let case = incident(&collector, "Lock-wait").await;
     assert!(blames_nothing(&case), "{case:?}");
     assert_eq!(with_role(&case, "last-known-blocker"), ["99"], "{case:?}");
     let waits = parsed(&case, "WaitEdges");
@@ -273,10 +265,10 @@ async fn a_statement_in_a_procedure_or_with_parameters_is_called_responsible_too
         let mut server = Server::new(SHOP, vec![]);
         let members = vec![Member { sent, ..runs(71, CLOSES_DAYS) }, waits_for(72, 71, COUNTS_STOCK)];
         server.chains = vec![Chain { seen_by: 1, members, holder: Holder::OneStatement, object: "dbo.stock_days" }];
-        server.hours = Some(history(&[CLOSES_DAYS, COUNTS_STOCK], vec![]));
+        server.hours = Some(history(3, &[CLOSES_DAYS, COUNTS_STOCK], vec![]).await);
         let collector = collected(server, 300).await;
 
-        let case = incident(&collector, "lock").await;
+        let case = incident(&collector, "Lock-wait").await;
         assert_eq!(string(&case, "AttributionStatus"), "statement-confirmed", "{sent:?}: {case:?}");
         assert_eq!(string(&case, "Participants").contains(PROCEDURE), sent == Sent::InProcedure, "{case:?}");
         let pages = collector.told_about(SHOP, 1).await;
@@ -293,10 +285,10 @@ async fn a_blocker_that_still_runs_shows_its_statement_and_the_procedure_around_
     let members = vec![Member { sent: Sent::InProcedure, ..runs(71, CLOSES_DAYS) }, waits_for(72, 71, COUNTS_STOCK)];
     server.chains = vec![Chain { seen_by: 1, members, holder: Holder::OpenTransaction, object: "dbo.stock_days" }];
     server.chains_last = true;
-    server.hours = Some(history(&[CLOSES_DAYS, COUNTS_STOCK], vec![]));
+    server.hours = Some(history(3, &[CLOSES_DAYS, COUNTS_STOCK], vec![]).await);
     let collector = collected(server, 300).await;
 
-    let case = incident(&collector, "lock").await;
+    let case = incident(&collector, "Lock-wait").await;
     let participants = parsed(&case, "Participants");
     let blocker = participants.as_array().unwrap().iter().find(|one| one["session"]["id"] == "71").unwrap();
     let [known] = blocker["statements"].as_array().unwrap().as_slice() else { panic!("{blocker}") };
@@ -314,10 +306,10 @@ async fn the_last_batch_of_an_idle_session_is_only_suspected_and_only_if_its_tra
         let idle = Member { state: State::Sleeps, hash: None, ..runs(71, CLOSES_DAYS) };
         let members = vec![idle, waits_for(72, 71, COUNTS_STOCK)];
         server.chains = vec![Chain { seen_by: 1, members, holder, object: "dbo.stock_days" }];
-        server.hours = Some(history(&[COUNTS_STOCK], vec![]));
+        server.hours = Some(history(3, &[COUNTS_STOCK], vec![]).await);
         let collector = collected(server, 300).await;
 
-        let case = incident(&collector, "lock").await;
+        let case = incident(&collector, "Lock-wait").await;
         assert_eq!(string(&case, "AttributionStatus"), status, "{holder:?}: {case:?}");
         assert_eq!(with_role(&case, "head-blocker"), ["71"], "{holder:?}");
         let pages = collector.told_about(SHOP, 1).await;
@@ -342,7 +334,7 @@ async fn a_statement_with_several_ids_is_the_first_answer_with_its_share_of_seve
         let others = others.map(|(query, elapsed_ms)| ran(query.id, 1_000, elapsed_ms, 0));
         of_the_three.chain(others).collect::<Vec<_>>()
     });
-    server.hours = Some(history(&[&EXPANDS_FOLDERS[..], &SMALLER_ONES].concat(), hours.into()));
+    server.hours = Some(history(3, &[&EXPANDS_FOLDERS[..], &SMALLER_ONES].concat(), hours.into()).await);
     let until = 6 * 3_600 + UNTIL_THE_HOUR_IS_READ;
     let collector = collected(server, until).await;
 
@@ -375,7 +367,7 @@ async fn an_update_with_nearly_all_waits_for_locks_is_found_with_its_share_of_se
     let hours = LOCK_HOURS.map(|(runs, own_ms, all_ms)| {
         vec![ran(CLOSES_DAYS.id, runs, own_ms + 2_000, own_ms), ran(COUNTS_STOCK.id, 100, 60_000, all_ms - own_ms)]
     });
-    server.hours = Some(history(&[CLOSES_DAYS, COUNTS_STOCK], hours.into()));
+    server.hours = Some(history(3, &[CLOSES_DAYS, COUNTS_STOCK], hours.into()).await);
     let collector = collected(server, 6 * 3_600 + UNTIL_THE_HOUR_IS_READ).await;
 
     assert!(collector.delivered().await.incidents.is_empty(), "every hour is like the one before");
@@ -438,7 +430,7 @@ async fn a_deadlock_names_both_statements_and_both_locks_and_blames_nobody_for_b
     }]);
     let collector = collected(server, UNTIL_THE_HOUR_IS_READ).await;
 
-    let case = incident(&collector, "eadlock").await;
+    let case = incident(&collector, "Deadlock").await;
     let participants = parsed(&case, "Participants");
     let participants = participants.as_array().unwrap();
     assert_eq!(participants.len(), 2, "{participants:#?}");
@@ -476,10 +468,10 @@ async fn a_session_that_waits_for_a_commit_shows_the_commit_and_what_that_waits_
     };
     let members = vec![commits, waits];
     server.chains = vec![Chain { seen_by: 1, members, holder: Holder::Gone, object: "dbo.orders" }];
-    server.hours = Some(history(&[COUNTS_STOCK], vec![]));
+    server.hours = Some(history(3, &[COUNTS_STOCK], vec![]).await);
     let collector = collected(server, 150).await;
 
-    let case = incident(&collector, "lock").await;
+    let case = incident(&collector, "Lock-wait").await;
     let participants = parsed(&case, "Participants");
     let of = |session: &str| {
         let mut all = participants.as_array().unwrap().iter();
@@ -496,7 +488,6 @@ async fn a_session_that_waits_for_a_commit_shows_the_commit_and_what_that_waits_
 /// and each change adds one revision.
 #[tokio::test(start_paused = true)]
 async fn late_numbers_a_correction_and_a_late_plan_improve_the_same_case_once_each() {
-    const CLOSES: i64 = 3_600;
     let mut server = Server::new(SHOP, vec![]);
     let members = vec![runs(71, CLOSES_DAYS), waits_for(72, 71, COUNTS_STOCK)];
     server.chains = vec![Chain { seen_by: 1, members, holder: Holder::OneStatement, object: "dbo.stock_days" }];
@@ -504,8 +495,8 @@ async fn late_numbers_a_correction_and_a_late_plan_improve_the_same_case_once_ea
         let others = ran(COUNTS_STOCK.id, 100, 9_000, 106);
         vec![ran(CLOSES_DAYS.id, 1_014, 9_000, lock_ms), others]
     };
-    let mut hours = history(&[CLOSES_DAYS, COUNTS_STOCK], vec![work(4_000)]);
-    (hours.first_ends, hours.shows_plans) = (in_seconds(CLOSES), false);
+    let mut hours = history(59, &[CLOSES_DAYS, COUNTS_STOCK], vec![work(4_000)]).await;
+    hours.shows_plans = false;
     let closes = hours.first_ends;
     server.hours = Some(hours);
     let collector = collected(server, 150).await;
@@ -519,19 +510,19 @@ async fn late_numbers_a_correction_and_a_late_plan_improve_the_same_case_once_ea
         shares.collect::<Vec<_>>()
     };
 
-    let first = incident(&collector, "lock").await;
+    let first = incident(&collector, "Lock-wait").await;
     assert_eq!(string(&first, "AttributionStatus"), "statement-confirmed");
     assert!(locks(&first).is_empty(), "the hour is still open");
     assert!(collector.local_copies().await.is_empty(), "the collector has let go of the first capture");
 
     works(&collector, left_until(600)).await;
-    let with_the_hour = incident(&collector, "lock").await;
+    let with_the_hour = incident(&collector, "Lock-wait").await;
     collector.servers.lock().unwrap().get_mut(SHOP).unwrap().hours.as_mut().unwrap().hours[0] = work(4_849);
     works(&collector, left_until(1_200)).await;
-    let corrected = incident(&collector, "lock").await;
+    let corrected = incident(&collector, "Lock-wait").await;
     collector.servers.lock().unwrap().get_mut(SHOP).unwrap().hours.as_mut().unwrap().shows_plans = true;
     works(&collector, 3_600).await;
-    let with_the_plan = incident(&collector, "lock").await;
+    let with_the_plan = incident(&collector, "Lock-wait").await;
 
     let all = [&first, &with_the_hour, &corrected, &with_the_plan];
     for next in all {

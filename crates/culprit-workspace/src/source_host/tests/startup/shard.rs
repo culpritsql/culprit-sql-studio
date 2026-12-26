@@ -622,6 +622,15 @@ pub(super) async fn metrics(address: SocketAddr) -> Option<String> {
     get(address, "/metrics").await.filter(|reply| reply.contains("culprit_collector_uptime_seconds"))
 }
 
+/// Query Store closes its hours with those of the clock, and only such an hour counts as a whole one. This waits for the
+/// moment that is so many minutes before the end of one, and returns that end.
+pub(super) async fn minutes_before_an_hour_ends(minutes: i64) -> DateTime<Utc> {
+    let soonest = clock::now().timestamp() + minutes * 60;
+    let end = DateTime::from_timestamp((soonest.div_euclid(3_600) + 1) * 3_600, 0).unwrap();
+    tokio::time::sleep((end - chrono::TimeDelta::minutes(minutes) - clock::now()).to_std().unwrap()).await;
+    end
+}
+
 /// Without new samples nothing is on its way any more after a while.
 pub(super) async fn everything_is_delivered(
     runtime: &CollectorRuntime,
