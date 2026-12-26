@@ -4,8 +4,10 @@ pub mod archive;
 use std::collections::BTreeMap;
 
 use culprit_model::{
-    Result,
+    GrammarProfile, Result,
     catalog::{IndexStat, TableStat, TableStorage},
+    own_facts::ShareOwn,
+    redact::public,
 };
 use culprit_protocol::NativeRow;
 use serde::{Deserialize, Serialize};
@@ -30,6 +32,22 @@ pub struct DocdbTable {
 pub struct DocdbIndex {
     pub hash_columns: Vec<String>,
     pub tablets: Option<u32>,
+}
+
+/// Names, settings and counts.
+impl ShareOwn for DocdbTable {
+    fn share(&mut self, _: &GrammarProfile) {
+        let Self { tablets, hash_key_columns, colocated, tablegroup } = self;
+        public((tablets, hash_key_columns, colocated, tablegroup));
+    }
+}
+
+/// Names and counts.
+impl ShareOwn for DocdbIndex {
+    fn share(&mut self, _: &GrammarProfile) {
+        let Self { hash_columns, tablets } = self;
+        public((hash_columns, tablets));
+    }
 }
 
 /// The ordered suffix is usable only after all known hash columns are bound.

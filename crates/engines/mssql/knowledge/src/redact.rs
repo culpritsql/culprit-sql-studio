@@ -3,13 +3,16 @@
 pub mod snapshot;
 
 use crate::catalog::index_operations::contention::{
-    IndexEscalationCounts, IndexLockCounts,
+    IndexContention, IndexEscalationCounts, IndexLockCounts,
     history::{ContentionBaseline, EscalationBaseline},
 };
-use crate::query_store::compilation::baseline::CompilationBaseline;
-use culprit_model::redact::{redact_native_identity, redact_resource_identity};
+use crate::catalog::projection::{MssqlIndexExt, MssqlTableExt};
+use crate::query_store::compilation::{CompileHistory, baseline::CompilationBaseline};
+use crate::snapshot_facts::MssqlSnapshotFacts;
+use culprit_model::own_facts::{ShareOwn, ShareRead};
+use culprit_model::redact::{public, redact_native_identity, redact_resource_identity};
 use culprit_model::sql::ProseSource;
-use culprit_model::{Result, hide_secrets};
+use culprit_model::{GrammarProfile, Result, hide_secrets, i18n::Message, message};
 use culprit_protocol::redact::redact_read_context;
 use culprit_protocol::{CollectionStop, ObservationReadContext};
 
@@ -18,8 +21,8 @@ use crate::native_failures::extended_events::MssqlExtendedEventsSnapshot;
 use crate::replication::hyperscale::MssqlHyperscaleReplica;
 use crate::replication::samples::{AvailabilityReplicaSample, GeoReplicationSample};
 use crate::request_work::page_waits::{MappedPageIdentity, MappedPageTarget, PageScopeAdmission, PageTargetScope};
-use crate::resources::instance::InstanceResourceRead;
-use crate::resources::log_rates::ConfiguredLogRateRead;
+use crate::resources::instance::{INSTANCE_RESOURCES_SOURCE, InstanceResourceRead};
+use crate::resources::log_rates::{CONFIGURED_LOG_RATES_SOURCE, ConfiguredLogRateRead};
 use crate::resources::performance::{
     DATABASE_PERFORMANCE_NAME_PROPERTY, MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY, PERFORMANCE_COUNTER_CLOCK_PROPERTY,
     PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY,
@@ -80,14 +83,22 @@ pub fn redact_hyperscale_replica(replica: &mut MssqlHyperscaleReplica) {
     hide_secrets(&mut replica.replica_database_name);
 }
 
-pub fn redact_instance_resources(mut read: Box<InstanceResourceRead>) -> Result<Box<InstanceResourceRead>> {
-    if !read.is_valid() {
-        return Err(CollectionStop::InvalidPage.error());
+impl ShareRead for Box<InstanceResourceRead> {
+    const SOURCE: &'static str = INSTANCE_RESOURCES_SOURCE;
+
+    fn refusal() -> Message {
+        message!("view.instance_resources.invalid")
     }
-    if let ObservationReadContext::Native { context } = &mut read.context {
-        redact_read_context(context);
+
+    fn share(mut self, _: &str) -> Result<Self> {
+        if !self.is_valid() {
+            return Err(CollectionStop::InvalidPage.error());
+        }
+        if let ObservationReadContext::Native { context } = &mut self.context {
+            redact_read_context(context);
+        }
+        self.is_valid().then_some(self).ok_or_else(|| CollectionStop::InvalidPage.error())
     }
-    read.is_valid().then_some(read).ok_or_else(|| CollectionStop::InvalidPage.error())
 }
 
 pub fn redact_page_target(target: &mut MappedPageTarget) -> bool {
@@ -121,49 +132,90 @@ pub fn redact_page_server_read_summary(summary: &mut PageServerReadSummary) -> R
 }
 
 /// Every fact is masked here or said to be public.
-pub fn redact_snapshot_facts(
-    facts: &mut crate::snapshot_facts::MssqlSnapshotFacts,
-    grammar: &culprit_model::dialect::grammar::GrammarProfile,
-) {
-    let crate::snapshot_facts::MssqlSnapshotFacts {
-        plan_cache,
-        tuning,
-        suspect_pages,
-        escalations_before,
-        compilations_before,
-        contention_before,
-    } = facts;
-    culprit_model::redact::public((plan_cache, suspect_pages));
-    if let Some(tuning) = tuning {
-        redact_tuning_advice(tuning, grammar);
-    }
-    if let Some(EscalationBaseline { taken_at, tables, reference }) = escalations_before {
-        culprit_model::redact::public(taken_at);
-        for IndexEscalationCounts { source_owner, reset, count } in
-            tables.values_mut().flat_map(|indexes| indexes.values_mut())
-        {
-            culprit_model::redact::public((reset, count));
-            redact_resource_identity(source_owner);
+impl ShareOwn for MssqlSnapshotFacts {
+    fn share(&mut self, grammar: &GrammarProfile) {
+        let Self { plan_cache, tuning, suspect_pages, escalations_before, compilations_before, contention_before } =
+            self;
+        public((plan_cache, suspect_pages));
+        if let Some(tuning) = tuning {
+            redact_tuning_advice(tuning, grammar);
         }
-        redact_scan(reference);
-    }
-    if let Some(CompilationBaseline { reference, source, context, source_state, points }) = compilations_before {
-        // The snapshot masks the source's name by its own list of sources.
-        culprit_model::redact::public((source, source_state, points));
-        if let Some(context) = context {
-            culprit_protocol::redact::redact_read_context(context);
-        }
-        redact_scan(reference);
-    }
-    if let Some(ContentionBaseline { taken_at, indexes, reference }) = contention_before {
-        culprit_model::redact::public(taken_at);
-        for IndexLockCounts { source_owner, reset, waits, wait_ms } in indexes.values_mut() {
-            culprit_model::redact::public((reset, waits, wait_ms));
-            if let Some(owner) = source_owner {
-                redact_resource_identity(owner);
+        if let Some(EscalationBaseline { taken_at, tables, reference }) = escalations_before {
+            public(taken_at);
+            for IndexEscalationCounts { source_owner, reset, count } in
+                tables.values_mut().flat_map(|indexes| indexes.values_mut())
+            {
+                public((reset, count));
+                redact_resource_identity(source_owner);
             }
+            redact_scan(reference);
         }
-        redact_scan(reference);
+        if let Some(CompilationBaseline { reference, source, context, source_state, points }) = compilations_before {
+            public((source_state, points));
+            hide_secrets([source]);
+            if let Some(context) = context {
+                redact_read_context(context);
+            }
+            redact_scan(reference);
+        }
+        if let Some(ContentionBaseline { taken_at, indexes, reference }) = contention_before {
+            public(taken_at);
+            for IndexLockCounts { source_owner, reset, waits, wait_ms } in indexes.values_mut() {
+                public((reset, waits, wait_ms));
+                if let Some(owner) = source_owner {
+                    redact_resource_identity(owner);
+                }
+            }
+            redact_scan(reference);
+        }
+    }
+}
+
+/// Names, settings and counts.
+impl ShareOwn for MssqlTableExt {
+    fn share(&mut self, _: &GrammarProfile) {
+        let Self { full_text, storage_configuration, tracked_by_cdc, temporal_configuration, heap_configuration } =
+            self;
+        public((full_text, storage_configuration, tracked_by_cdc, temporal_configuration, heap_configuration));
+    }
+}
+
+impl ShareOwn for MssqlIndexExt {
+    fn share(&mut self, _: &GrammarProfile) {
+        let Self { columnstore, configuration, contention } = self;
+        public((columnstore, configuration));
+        let Some(IndexContention {
+            source_owner,
+            reset,
+            row_lock_waits,
+            row_lock_wait_ms,
+            page_lock_waits,
+            page_lock_wait_ms,
+            page_latch_waits,
+            page_latch_wait_ms,
+            lock_escalations,
+            lock_escalation_attempts,
+            leaf_inserts,
+            sequential_key,
+            optimize_for_sequential_key,
+        }) = contention
+        else {
+            return;
+        };
+        public((reset, row_lock_waits, row_lock_wait_ms, page_lock_waits, page_lock_wait_ms, page_latch_waits));
+        public((page_latch_wait_ms, lock_escalations, lock_escalation_attempts, leaf_inserts, sequential_key));
+        public(optimize_for_sequential_key);
+        if let Some(owner) = source_owner {
+            redact_resource_identity(owner);
+        }
+    }
+}
+
+/// Counts and times.
+impl ShareOwn for CompileHistory {
+    fn share(&mut self, _: &GrammarProfile) {
+        let Self { count, total_ms, first_at, last_at, within_window, memory } = self;
+        public((count, total_ms, first_at, last_at, within_window, memory));
     }
 }
 
@@ -173,10 +225,7 @@ fn redact_scan(reference: &mut Option<culprit_model::identity::ScanReference>) {
     }
 }
 
-fn redact_tuning_advice(
-    tuning: &mut crate::workload_advice::TuningAdvice,
-    grammar: &culprit_model::dialect::grammar::GrammarProfile,
-) {
+fn redact_tuning_advice(tuning: &mut crate::workload_advice::TuningAdvice, grammar: &GrammarProfile) {
     use crate::workload_advice::{AutomaticTuningReason, FailureReason};
     // The server's own words can quote a value. Only the codes that it documents are known not to.
     let words = |text: &str| culprit_model::sql::redact_prose_for_grammar(text, grammar, ProseSource::Engine);
@@ -204,8 +253,17 @@ fn redact_tuning_advice(
     }
 }
 
-pub fn redact_configured_log_rates(read: &mut ConfiguredLogRateRead) -> Result<()> {
-    read.redact_for_sharing(redact_read_context)
+impl ShareRead for Box<ConfiguredLogRateRead> {
+    const SOURCE: &'static str = CONFIGURED_LOG_RATES_SOURCE;
+
+    fn refusal() -> Message {
+        message!("view.configured_log_rates.invalid")
+    }
+
+    fn share(mut self, _: &str) -> Result<Self> {
+        self.redact_for_sharing(redact_read_context)?;
+        Ok(self)
+    }
 }
 
 pub fn redact_memory_failures(evidence: &mut MemoryFailureSnapshot) {
@@ -233,7 +291,7 @@ mod tests {
 
     use super::*;
     use crate::replication::samples::{AvailabilityGroupContext, AvailabilityReplicaContext};
-    use crate::resources::log_rates::{CONFIGURED_LOG_RATES_SOURCE, ConfiguredLogRateLimits};
+    use crate::resources::log_rates::ConfiguredLogRateLimits;
     use culprit_mssql_portable::reports::page_reads::{PageServerReadAvailability, PageServerReadStatistics};
 
     fn configured_log_rate_read() -> Box<ConfiguredLogRateRead> {
@@ -265,8 +323,7 @@ mod tests {
     fn a_shared_log_rate_keeps_its_database_its_values_and_its_clocks() {
         let original = configured_log_rate_read();
         assert!(original.is_valid_read(true));
-        let mut shared = original.clone();
-        redact_configured_log_rates(&mut shared).unwrap();
+        let shared = original.clone().share("app").unwrap();
         assert_eq!(serde_json::to_value(&shared).unwrap(), serde_json::to_value(&original).unwrap());
     }
 
@@ -274,11 +331,11 @@ mod tests {
     fn sharing_does_not_repair_a_foreign_original_namespace_or_invalid_rate() {
         let mut foreign = configured_log_rate_read();
         foreign.observation.as_mut().unwrap().database_incarnation = "another-original-database".into();
-        assert!(redact_configured_log_rates(&mut foreign).is_err());
+        assert!(foreign.share("app").is_err());
 
         let mut invalid = configured_log_rate_read();
         invalid.observation.as_mut().unwrap().instance_bytes_per_second = Some(Counter::new(u64::MAX));
-        assert!(redact_configured_log_rates(&mut invalid).is_err());
+        assert!(invalid.share("app").is_err());
     }
 
     #[test]
@@ -360,6 +417,72 @@ mod tests {
         redact_availability_replica(&mut ag);
         redact_geo_link(&mut geo);
         assert_eq!(wire(&ag, &geo), expected);
+    }
+
+    /// A member of a server farm, whose address holds a password.
+    fn member() -> culprit_model::SharedResourceIdentity {
+        culprit_model::SharedResourceIdentity {
+            engine: crate::ID,
+            kind: culprit_model::SharedResourceKind::Node,
+            namespace: NativeIdentity::new("sales"),
+            native: NativeIdentity::new("tds://reader:pa55@node-1.invalid"),
+        }
+    }
+
+    /// Says what a shared copy of `own` shows, twice shared as once.
+    fn shared<Own: ShareOwn + serde::Serialize>(own: &mut Own) -> String {
+        own.share(culprit_mssql_portable::PROFILE.grammar());
+        let once = serde_json::to_string(own).unwrap();
+        own.share(culprit_mssql_portable::PROFILE.grammar());
+        assert_eq!(serde_json::to_string(own).unwrap(), once);
+        once
+    }
+
+    #[test]
+    fn what_a_scan_kept_from_before_loses_only_its_passwords() {
+        let lock_counts =
+            IndexLockCounts { source_owner: Some(member()), reset: Default::default(), waits: 7.0, wait_ms: 90.0 };
+        let escalations = IndexEscalationCounts { source_owner: member(), reset: Default::default(), count: 3.0 };
+        let mut facts = MssqlSnapshotFacts {
+            escalations_before: Some(EscalationBaseline {
+                tables: [("orders".to_owned(), [("pk".to_owned(), escalations)].into())].into(),
+                ..Default::default()
+            }),
+            contention_before: Some(ContentionBaseline {
+                indexes: [("pk".to_owned(), lock_counts)].into(),
+                ..Default::default()
+            }),
+            compilations_before: Some(CompilationBaseline {
+                reference: None,
+                source: "Server=db;Password=pa55;".into(),
+                context: None,
+                source_state: None,
+                points: vec![],
+            }),
+            ..Default::default()
+        };
+        let original = serde_json::to_string(&facts).unwrap();
+        assert_eq!(original.matches("pa55").count(), 3);
+        assert_eq!(shared(&mut facts), original.replace("pa55", "…"));
+    }
+
+    #[test]
+    fn an_index_keeps_its_counters_and_the_name_of_the_member_that_counted_them() {
+        let mut index = MssqlIndexExt {
+            contention: Some(IndexContention {
+                source_owner: Some(member()),
+                row_lock_waits: 12.0,
+                leaf_inserts: Some(40.0),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let original = serde_json::to_string(&index).unwrap();
+        assert_eq!(shared(&mut index), original.replace("pa55", "…"));
+        let mut table = MssqlTableExt { tracked_by_cdc: Some(true), ..Default::default() };
+        let mut compiled = CompileHistory { count: 5.0, total_ms: 80.0, ..Default::default() };
+        let originals = (serde_json::to_string(&table).unwrap(), serde_json::to_string(&compiled).unwrap());
+        assert_eq!((shared(&mut table), shared(&mut compiled)), originals);
     }
 
     #[test]

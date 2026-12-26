@@ -1,7 +1,7 @@
 use super::{Snapshot, SnapshotShare};
 use crate::redact::{connection_outcomes, pressure, redact_activity_context_for_sharing, replication, resources};
 use crate::waits::PressureNative;
-use culprit_model::{error::Result, i18n::Message};
+use culprit_model::{error::Result, i18n::Message, own_facts::ShareRead};
 
 /// An invalid original read leaves a coverage gap. No raw fields or partially redacted rows survive.
 fn project_read<T>(
@@ -24,6 +24,11 @@ fn project_read<T>(
 }
 
 impl SnapshotShare<'_> {
+    /// The engine that makes the read says what a shared copy of it shows and when there is none.
+    fn own_read<T: ShareRead>(&self, shared: &mut Snapshot, field: impl FnOnce(&mut PressureNative) -> &mut Option<T>) {
+        project_read(shared, field, T::SOURCE, T::refusal(), |read| read.share(&self.original.server.database));
+    }
+
     pub(super) fn resources_and_waits(&self, shared: &mut Snapshot) {
         let resources = std::mem::take(&mut shared.resources);
         match resources::redact(resources) {
@@ -44,13 +49,7 @@ impl SnapshotShare<'_> {
     }
 
     pub(super) fn resource_counters(&self, shared: &mut Snapshot) {
-        project_read(
-            shared,
-            |native| &mut native.instance_resources,
-            culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE,
-            culprit_model::message!("view.instance_resources.invalid"),
-            culprit_mssql::redact::redact_instance_resources,
-        );
+        self.own_read(shared, |native| &mut native.instance_resources);
         let Some(pressure) = &mut shared.pressure else { return };
         let Some(counters) = pressure.native.resource_counters.take() else { return };
         match self.redaction.resource_counters(counters) {
@@ -64,16 +63,7 @@ impl SnapshotShare<'_> {
     }
 
     pub(super) fn log_rates_and_connections(&self, shared: &mut Snapshot) {
-        project_read(
-            shared,
-            |native| &mut native.configured_log_rates,
-            culprit_mssql::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE,
-            culprit_model::message!("view.configured_log_rates.invalid"),
-            |mut read| {
-                culprit_mssql::redact::redact_configured_log_rates(&mut read)?;
-                Ok(read)
-            },
-        );
+        self.own_read(shared, |native| &mut native.configured_log_rates);
         project_read(
             shared,
             |native| &mut native.connection_outcomes,
@@ -89,13 +79,7 @@ impl SnapshotShare<'_> {
         };
         let database = &self.original.server.database;
         pressure::redact(&mut pressure.base, database, self.profile);
-        project_read(
-            shared,
-            |native| &mut native.retention,
-            culprit_postgres_knowledge::retention::RetentionCoverage::SOURCE,
-            culprit_model::message!("view.cleanup.invalid"),
-            |retention| retention.redact_for_sharing(database),
-        );
+        self.own_read(shared, |native| &mut native.retention);
     }
 
     pub(super) fn memory_grants(&self, shared: &mut Snapshot) {

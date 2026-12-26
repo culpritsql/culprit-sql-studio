@@ -20,7 +20,7 @@ pub(super) fn retrying() -> SnapshotDraft {
     );
     let mut scan = draft(fixture, &[]);
     scan.workload.as_mut().unwrap().queries[0].costs = Some(crate::QueryCosts {
-        native: Some(crate::NativeQueryCosts::Yugabyte(DocdbStatementMetrics {
+        native: Some(crate::NativeQueryCosts::from(DocdbStatementMetrics {
             retries: Some(Counter::new(1_352)),
             ..Default::default()
         })),

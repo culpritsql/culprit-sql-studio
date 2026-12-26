@@ -1,7 +1,6 @@
 //! PostgreSQL and TimescaleDB native facts (`PostgresFact`).
 
 use crate::facts::singleton::{is_maintenance, snapshot_field};
-use culprit_model::Result;
 use culprit_postgres_knowledge::settings::cohort::PostgresSettingsRead;
 use culprit_postgres_knowledge::{
     maintenance_progress::PostgresMaintenanceProgressObservation, retention::RetentionObservation,
@@ -246,4 +245,10 @@ pub fn decode_postgres_log_feed_page(
         )));
     }
     Ok((records, consumed))
+}
+
+impl crate::TableStat {
+    pub fn hypertable(&self) -> Option<&culprit_postgres_knowledge::timescale::HypertableStorage> {
+        self.own()
+    }
 }

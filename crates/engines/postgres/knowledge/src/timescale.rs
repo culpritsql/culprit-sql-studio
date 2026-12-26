@@ -4,8 +4,10 @@ use std::collections::BTreeMap;
 
 use crate::scan::{ScanCatalog, ScanOperations};
 use culprit_model::{
-    Counter, Result, SourceState,
+    Counter, GrammarProfile, Result, SourceState,
     catalog::{TableDdlSource, TableStorage},
+    own_facts::ShareOwn,
+    redact::public,
 };
 use culprit_postgres_portable::UNRESOLVED_TABLE_KIND;
 
@@ -245,6 +247,14 @@ pub struct HypertableStorage {
     pub compression_enabled: bool,
     // Managed physical objects, kept apart from application tables so row/storage totals are never double-counted.
     pub chunk_details: Option<Vec<HypertableChunk>>,
+}
+
+/// Names, settings and counts.
+impl ShareOwn for HypertableStorage {
+    fn share(&mut self, _: &GrammarProfile) {
+        let Self { chunks, compressed_chunks, dimensions, compression_enabled, chunk_details } = self;
+        public((chunks, compressed_chunks, dimensions, compression_enabled, chunk_details));
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, culprit_model::EngineOwners)]

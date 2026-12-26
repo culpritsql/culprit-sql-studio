@@ -2,7 +2,7 @@
 
 use super::Mssql;
 use crate::engines::{NativeSnapshotRedaction, SharingGap};
-use crate::{NativeSnapshotFacts, telemetry::StatementGrantSnapshot};
+use crate::telemetry::StatementGrantSnapshot;
 use culprit_model::{GrammarProfile, native_counters::NativeCounterSet};
 use culprit_mssql::redact;
 use culprit_mssql_portable::reports::page_reads::PageServerReadSummary;
@@ -37,13 +37,6 @@ impl NativeSnapshotRedaction for Mssql {
             }
             gaps
         })
-    }
-
-    fn snapshot_facts(&self, facts: &mut Option<NativeSnapshotFacts>, grammar: &GrammarProfile) {
-        match facts {
-            None => {}
-            Some(NativeSnapshotFacts::Mssql(facts)) => redact::redact_snapshot_facts(facts, grammar),
-        }
     }
 
     fn statement_grants(&self, grants: &mut Vec<StatementGrantSnapshot>, grammar: &GrammarProfile) {

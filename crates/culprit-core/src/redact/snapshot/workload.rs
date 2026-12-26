@@ -1,10 +1,12 @@
 use super::{BuiltinPlan, Snapshot, SnapshotShare};
 use crate::model::PlanVariant;
-use crate::{NativeQueryCosts, PlanHistory, QueryCosts, QueryStat, Workload};
+use crate::{PlanHistory, QueryCosts, QueryStat, Workload};
 use culprit_model::redact::{is_valid_timestamp, public, redact_baseline, redact_native_identity};
 use culprit_model::sql::redact_sql_for_grammar;
 use culprit_model::{
-    hide_secrets, without_secrets,
+    hide_secrets,
+    own_facts::ShareOwn,
+    without_secrets,
     workload::{CounterSet, RuntimePopulationCatalog},
 };
 
@@ -236,10 +238,8 @@ impl SnapshotShare<'_> {
         } = base;
         public((preceding_work, parallel_workers, failed, aborted, aborted_mean_ms, warnings));
         public((plan_ms, plans, jit_ms, jit_functions, log_bytes, log_share, log_full_pages, row_bytes));
-        match native {
-            // Counts, times and sizes. A new engine has to be judged here.
-            None | Some(NativeQueryCosts::Mssql(_) | NativeQueryCosts::Yugabyte(_)) => {}
-            Some(NativeQueryCosts::Clickhouse(resources)) => resources.redact_examples(),
+        if let Some(own) = native {
+            own.share(self.profile.grammar());
         }
         if let Some(error) = top_error
             && !error.is_empty()

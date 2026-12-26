@@ -7,6 +7,7 @@ use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot
 use culprit_model::{ActivityKey, identity::NativeIdentity};
 
 mod investigations;
+mod kept;
 #[cfg(test)]
 mod reader_work;
 mod replication;

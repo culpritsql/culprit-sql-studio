@@ -114,7 +114,7 @@ fn repeated_compilation_keeps_per_query_memory_separate_from_frequency_and_execu
     query.total_time_ms = 2000.0;
     query.costs = Some(QueryCosts {
         base: culprit_model::workload::QueryCosts { plan_ms: Some(6000.0), plans: Some(100.0), ..Default::default() },
-        native: Some(crate::NativeQueryCosts::Mssql(culprit_mssql::query_store::compilation::CompileHistory {
+        native: Some(crate::NativeQueryCosts::from(culprit_mssql::query_store::compilation::CompileHistory {
             count: 100.0,
             total_ms: 6000.0,
             within_window: true,

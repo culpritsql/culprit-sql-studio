@@ -1,7 +1,6 @@
 //! ClickHouse native facts (`ClickhouseFact`).
 
 use culprit_clickhouse_knowledge::evidence::{ClickHouseInvestigation, ClickHouseObservation};
-use culprit_model::Result;
 use culprit_protocol::collection_selection::SelectionTarget;
 
 use crate::facts::EngineFact;
@@ -108,5 +107,11 @@ impl TelemetryRecord {
             )) => Some(point),
             _ => None,
         }
+    }
+}
+
+impl crate::QueryCosts {
+    pub fn clickhouse(&self) -> Option<&culprit_clickhouse_knowledge::evidence::ClickHouseQueryResources> {
+        self.own()
     }
 }

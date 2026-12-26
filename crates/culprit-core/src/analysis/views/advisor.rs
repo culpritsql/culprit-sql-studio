@@ -629,7 +629,7 @@ mod tests {
         invalid.columns = vec!["status".into()];
         invalid.definition = None;
         invalid.native =
-            Some(crate::NativeIndexFacts::Yugabyte(culprit_yugabyte_knowledge::catalog_scan::DocdbIndex::default()));
+            Some(crate::NativeIndexFacts::from(culprit_yugabyte_knowledge::catalog_scan::DocdbIndex::default()));
         invalid.is_disabled = true;
         invalid.state = Some(culprit_model::IndexState::Invalid);
         invalid.maintained = Some(true);

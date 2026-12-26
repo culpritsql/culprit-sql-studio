@@ -36,7 +36,7 @@ mod tests {
         ] {
             query.executions = calls;
             query.costs = Some(crate::QueryCosts {
-                native: Some(crate::NativeQueryCosts::Yugabyte(DocdbStatementMetrics {
+                native: Some(crate::NativeQueryCosts::from(DocdbStatementMetrics {
                     retries: total,
                     ..Default::default()
                 })),

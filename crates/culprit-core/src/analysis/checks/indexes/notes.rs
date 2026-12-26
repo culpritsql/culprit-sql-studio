@@ -478,7 +478,7 @@ unknown ix_orders_status: No reads recorded over a period the counters don't est
             "no sharding metadata: absence isn't established"
         );
         s.indexes[0].native =
-            Some(crate::NativeIndexFacts::Yugabyte(culprit_yugabyte_knowledge::catalog_scan::DocdbIndex {
+            Some(crate::NativeIndexFacts::from(culprit_yugabyte_knowledge::catalog_scan::DocdbIndex {
                 hash_columns: vec!["status".into()],
                 tablets: Some(3),
             }));

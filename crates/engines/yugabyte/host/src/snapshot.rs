@@ -31,7 +31,7 @@ pub(crate) fn bind(input: YugabyteAcquisition, options: &SnapshotOptions) -> Res
     for (position, docdb) in tables {
         native.tables.insert(
             position,
-            TableNative { schema: docdb.schema, name: docdb.name, facts: NativeTableFacts::Yugabyte(docdb.facts) },
+            TableNative { schema: docdb.schema, name: docdb.name, facts: NativeTableFacts::from(docdb.facts) },
         );
     }
     for (position, docdb) in indexes {
@@ -41,7 +41,7 @@ pub(crate) fn bind(input: YugabyteAcquisition, options: &SnapshotOptions) -> Res
                 schema: docdb.schema,
                 table: docdb.table,
                 name: docdb.name,
-                facts: NativeIndexFacts::Yugabyte(docdb.facts),
+                facts: NativeIndexFacts::from(docdb.facts),
             },
         );
     }
@@ -64,7 +64,7 @@ pub(crate) fn bind(input: YugabyteAcquisition, options: &SnapshotOptions) -> Res
 fn split_workload(workload: Option<YugabyteWorkload>) -> Result<(Option<Workload>, WorkloadNative)> {
     adapter_capture::split_workload(workload, bind_plan, |(costs, plans, waits), native| {
         let costs = costs.map(|storage| {
-            native.costs = Some(NativeQueryCosts::Yugabyte(storage));
+            native.costs = Some(NativeQueryCosts::from(storage));
             Default::default()
         });
         (costs, plans, waits)

@@ -119,7 +119,7 @@ impl super::NativeStatementCounters for Yugabyte {
 
     fn report(&self) -> Option<&dyn super::StatementReport> {
         use culprit_yugabyte_knowledge::statement_report::NodeStatements;
-        Some(&super::native::CountedReport::<NodeStatements> { costs: crate::NativeQueryCosts::Yugabyte })
+        Some(&super::native::CountedReport::<NodeStatements> { costs: crate::NativeQueryCosts::from })
     }
 }
 

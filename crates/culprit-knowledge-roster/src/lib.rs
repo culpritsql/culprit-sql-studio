@@ -1015,6 +1015,313 @@ macro_rules! engine_incidents {
     };
 }
 
+/// Declare the closed union of what only some engines know about a scan, a table, an index or a statement.
+#[macro_export]
+macro_rules! engine_kept {
+    (scan, $(#[$meta:meta])* $vis:vis enum $union:ident) => {
+        $(#[$meta])*
+        $vis enum $union {
+            Mssql(Box<$crate::mssql::snapshot_facts::MssqlSnapshotFacts>),
+        }
+
+        impl ::culprit_model::own_facts::ShareOwn for $union {
+            fn share(&mut self, grammar: &::culprit_model::GrammarProfile) {
+                match self { Self::Mssql(own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), }
+            }
+        }
+
+        impl ::culprit_model::own_facts::DescribesScan for $union {
+            fn validate(&self, server: &::culprit_model::ServerInfo, identity: Option<&::culprit_model::DatabaseIdentity>) -> ::culprit_model::Result<()> {
+                match self { Self::Mssql(own) => ::culprit_model::own_facts::DescribesScan::validate(&**own, server, identity), }
+            }
+        }
+
+        impl From<$crate::mssql::snapshot_facts::MssqlSnapshotFacts> for $union {
+            fn from(own: $crate::mssql::snapshot_facts::MssqlSnapshotFacts) -> Self {
+                Self::Mssql(Box::new(own))
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl From<$union> for Option<$crate::mssql::snapshot_facts::MssqlSnapshotFacts> {
+            fn from(kept: $union) -> Self {
+                match kept { $union::Mssql(own) => Some(*own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl ::culprit_protocol::own_rows::Lends<$crate::mssql::snapshot_facts::MssqlSnapshotFacts> for $union {
+            fn lend(&self) -> Option<&$crate::mssql::snapshot_facts::MssqlSnapshotFacts> {
+                match self { Self::Mssql(own) => Some(own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl ::culprit_protocol::own_rows::LendsMut<$crate::mssql::snapshot_facts::MssqlSnapshotFacts> for $union {
+            fn lend_mut(&mut self) -> Option<&mut $crate::mssql::snapshot_facts::MssqlSnapshotFacts> {
+                match self { Self::Mssql(own) => Some(own), _ => None }
+            }
+        }
+    };
+    (table, $(#[$meta:meta])* $vis:vis enum $union:ident) => {
+        $(#[$meta])*
+        $vis enum $union {
+            Mssql(Box<$crate::mssql::catalog::projection::MssqlTableExt>),
+            Postgres(Box<$crate::postgres::timescale::HypertableStorage>),
+            Yugabyte(Box<$crate::yugabyte::catalog_scan::DocdbTable>),
+        }
+
+        impl ::culprit_model::own_facts::ShareOwn for $union {
+            fn share(&mut self, grammar: &::culprit_model::GrammarProfile) {
+                match self { Self::Mssql(own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), Self::Postgres(own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), Self::Yugabyte(own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), }
+            }
+        }
+
+        impl From<$crate::mssql::catalog::projection::MssqlTableExt> for $union {
+            fn from(own: $crate::mssql::catalog::projection::MssqlTableExt) -> Self {
+                Self::Mssql(Box::new(own))
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl From<$union> for Option<$crate::mssql::catalog::projection::MssqlTableExt> {
+            fn from(kept: $union) -> Self {
+                match kept { $union::Mssql(own) => Some(*own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl ::culprit_protocol::own_rows::Lends<$crate::mssql::catalog::projection::MssqlTableExt> for $union {
+            fn lend(&self) -> Option<&$crate::mssql::catalog::projection::MssqlTableExt> {
+                match self { Self::Mssql(own) => Some(own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl ::culprit_protocol::own_rows::LendsMut<$crate::mssql::catalog::projection::MssqlTableExt> for $union {
+            fn lend_mut(&mut self) -> Option<&mut $crate::mssql::catalog::projection::MssqlTableExt> {
+                match self { Self::Mssql(own) => Some(own), _ => None }
+            }
+        }
+
+        impl From<$crate::postgres::timescale::HypertableStorage> for $union {
+            fn from(own: $crate::postgres::timescale::HypertableStorage) -> Self {
+                Self::Postgres(Box::new(own))
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl From<$union> for Option<$crate::postgres::timescale::HypertableStorage> {
+            fn from(kept: $union) -> Self {
+                match kept { $union::Postgres(own) => Some(*own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl ::culprit_protocol::own_rows::Lends<$crate::postgres::timescale::HypertableStorage> for $union {
+            fn lend(&self) -> Option<&$crate::postgres::timescale::HypertableStorage> {
+                match self { Self::Postgres(own) => Some(own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl ::culprit_protocol::own_rows::LendsMut<$crate::postgres::timescale::HypertableStorage> for $union {
+            fn lend_mut(&mut self) -> Option<&mut $crate::postgres::timescale::HypertableStorage> {
+                match self { Self::Postgres(own) => Some(own), _ => None }
+            }
+        }
+
+        impl From<$crate::yugabyte::catalog_scan::DocdbTable> for $union {
+            fn from(own: $crate::yugabyte::catalog_scan::DocdbTable) -> Self {
+                Self::Yugabyte(Box::new(own))
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl From<$union> for Option<$crate::yugabyte::catalog_scan::DocdbTable> {
+            fn from(kept: $union) -> Self {
+                match kept { $union::Yugabyte(own) => Some(*own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl ::culprit_protocol::own_rows::Lends<$crate::yugabyte::catalog_scan::DocdbTable> for $union {
+            fn lend(&self) -> Option<&$crate::yugabyte::catalog_scan::DocdbTable> {
+                match self { Self::Yugabyte(own) => Some(own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl ::culprit_protocol::own_rows::LendsMut<$crate::yugabyte::catalog_scan::DocdbTable> for $union {
+            fn lend_mut(&mut self) -> Option<&mut $crate::yugabyte::catalog_scan::DocdbTable> {
+                match self { Self::Yugabyte(own) => Some(own), _ => None }
+            }
+        }
+    };
+    (index, $(#[$meta:meta])* $vis:vis enum $union:ident) => {
+        $(#[$meta])*
+        $vis enum $union {
+            Mssql(Box<$crate::mssql::catalog::projection::MssqlIndexExt>),
+            Yugabyte(Box<$crate::yugabyte::catalog_scan::DocdbIndex>),
+        }
+
+        impl ::culprit_model::own_facts::ShareOwn for $union {
+            fn share(&mut self, grammar: &::culprit_model::GrammarProfile) {
+                match self { Self::Mssql(own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), Self::Yugabyte(own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), }
+            }
+        }
+
+        impl From<$crate::mssql::catalog::projection::MssqlIndexExt> for $union {
+            fn from(own: $crate::mssql::catalog::projection::MssqlIndexExt) -> Self {
+                Self::Mssql(Box::new(own))
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl From<$union> for Option<$crate::mssql::catalog::projection::MssqlIndexExt> {
+            fn from(kept: $union) -> Self {
+                match kept { $union::Mssql(own) => Some(*own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl ::culprit_protocol::own_rows::Lends<$crate::mssql::catalog::projection::MssqlIndexExt> for $union {
+            fn lend(&self) -> Option<&$crate::mssql::catalog::projection::MssqlIndexExt> {
+                match self { Self::Mssql(own) => Some(own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl ::culprit_protocol::own_rows::LendsMut<$crate::mssql::catalog::projection::MssqlIndexExt> for $union {
+            fn lend_mut(&mut self) -> Option<&mut $crate::mssql::catalog::projection::MssqlIndexExt> {
+                match self { Self::Mssql(own) => Some(own), _ => None }
+            }
+        }
+
+        impl From<$crate::yugabyte::catalog_scan::DocdbIndex> for $union {
+            fn from(own: $crate::yugabyte::catalog_scan::DocdbIndex) -> Self {
+                Self::Yugabyte(Box::new(own))
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl From<$union> for Option<$crate::yugabyte::catalog_scan::DocdbIndex> {
+            fn from(kept: $union) -> Self {
+                match kept { $union::Yugabyte(own) => Some(*own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl ::culprit_protocol::own_rows::Lends<$crate::yugabyte::catalog_scan::DocdbIndex> for $union {
+            fn lend(&self) -> Option<&$crate::yugabyte::catalog_scan::DocdbIndex> {
+                match self { Self::Yugabyte(own) => Some(own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl ::culprit_protocol::own_rows::LendsMut<$crate::yugabyte::catalog_scan::DocdbIndex> for $union {
+            fn lend_mut(&mut self) -> Option<&mut $crate::yugabyte::catalog_scan::DocdbIndex> {
+                match self { Self::Yugabyte(own) => Some(own), _ => None }
+            }
+        }
+    };
+    (query, $(#[$meta:meta])* $vis:vis enum $union:ident) => {
+        $(#[$meta])*
+        $vis enum $union {
+            Mssql(Box<$crate::mssql::query_store::compilation::CompileHistory>),
+            Yugabyte(Box<$crate::yugabyte::statement_metrics::DocdbStatementMetrics>),
+            Clickhouse(Box<$crate::clickhouse::evidence::ClickHouseQueryResources>),
+        }
+
+        impl ::culprit_model::own_facts::ShareOwn for $union {
+            fn share(&mut self, grammar: &::culprit_model::GrammarProfile) {
+                match self { Self::Mssql(own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), Self::Yugabyte(own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), Self::Clickhouse(own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), }
+            }
+        }
+
+        impl From<$crate::mssql::query_store::compilation::CompileHistory> for $union {
+            fn from(own: $crate::mssql::query_store::compilation::CompileHistory) -> Self {
+                Self::Mssql(Box::new(own))
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl From<$union> for Option<$crate::mssql::query_store::compilation::CompileHistory> {
+            fn from(kept: $union) -> Self {
+                match kept { $union::Mssql(own) => Some(*own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl ::culprit_protocol::own_rows::Lends<$crate::mssql::query_store::compilation::CompileHistory> for $union {
+            fn lend(&self) -> Option<&$crate::mssql::query_store::compilation::CompileHistory> {
+                match self { Self::Mssql(own) => Some(own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl ::culprit_protocol::own_rows::LendsMut<$crate::mssql::query_store::compilation::CompileHistory> for $union {
+            fn lend_mut(&mut self) -> Option<&mut $crate::mssql::query_store::compilation::CompileHistory> {
+                match self { Self::Mssql(own) => Some(own), _ => None }
+            }
+        }
+
+        impl From<$crate::yugabyte::statement_metrics::DocdbStatementMetrics> for $union {
+            fn from(own: $crate::yugabyte::statement_metrics::DocdbStatementMetrics) -> Self {
+                Self::Yugabyte(Box::new(own))
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl From<$union> for Option<$crate::yugabyte::statement_metrics::DocdbStatementMetrics> {
+            fn from(kept: $union) -> Self {
+                match kept { $union::Yugabyte(own) => Some(*own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl ::culprit_protocol::own_rows::Lends<$crate::yugabyte::statement_metrics::DocdbStatementMetrics> for $union {
+            fn lend(&self) -> Option<&$crate::yugabyte::statement_metrics::DocdbStatementMetrics> {
+                match self { Self::Yugabyte(own) => Some(own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl ::culprit_protocol::own_rows::LendsMut<$crate::yugabyte::statement_metrics::DocdbStatementMetrics> for $union {
+            fn lend_mut(&mut self) -> Option<&mut $crate::yugabyte::statement_metrics::DocdbStatementMetrics> {
+                match self { Self::Yugabyte(own) => Some(own), _ => None }
+            }
+        }
+
+        impl From<$crate::clickhouse::evidence::ClickHouseQueryResources> for $union {
+            fn from(own: $crate::clickhouse::evidence::ClickHouseQueryResources) -> Self {
+                Self::Clickhouse(Box::new(own))
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl From<$union> for Option<$crate::clickhouse::evidence::ClickHouseQueryResources> {
+            fn from(kept: $union) -> Self {
+                match kept { $union::Clickhouse(own) => Some(*own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl ::culprit_protocol::own_rows::Lends<$crate::clickhouse::evidence::ClickHouseQueryResources> for $union {
+            fn lend(&self) -> Option<&$crate::clickhouse::evidence::ClickHouseQueryResources> {
+                match self { Self::Clickhouse(own) => Some(own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl ::culprit_protocol::own_rows::LendsMut<$crate::clickhouse::evidence::ClickHouseQueryResources> for $union {
+            fn lend_mut(&mut self) -> Option<&mut $crate::clickhouse::evidence::ClickHouseQueryResources> {
+                match self { Self::Clickhouse(own) => Some(own), _ => None }
+            }
+        }
+    };
+}
+
 /// Declare the closed union of the signals that only their own engine has, and what they answer.
 #[macro_export]
 macro_rules! engine_signals {

@@ -58,7 +58,7 @@ pub(crate) fn bind(read: PostgresScan, options: &SnapshotOptions) -> Result<Snap
                 TableNative {
                     schema: table.schema.clone(),
                     name: table.name.clone(),
-                    facts: NativeTableFacts::Postgres(hypertable),
+                    facts: NativeTableFacts::from(hypertable),
                 },
             );
         }

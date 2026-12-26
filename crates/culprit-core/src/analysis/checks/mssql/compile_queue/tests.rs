@@ -61,7 +61,7 @@ fn observed_queue() -> Snapshot {
     query.id = identity.query_id.clone();
     query.native_identity = Some(identity);
     query.costs = Some(QueryCosts {
-        native: Some(crate::NativeQueryCosts::Mssql(CompileHistory {
+        native: Some(crate::NativeQueryCosts::from(CompileHistory {
             count: 5.0,
             last_at: Some("2026-11-13T09:59:00Z".into()),
             memory: Some(CompilationMemory {
@@ -198,7 +198,7 @@ fn original_native_clock_and_memory_survive_client_clock_skew_and_projected_hist
         assert!(finding.queries[0].note.as_ref().unwrap().contains("32.0 MB"));
         let query = application_query(&mut snapshot);
         query.costs = Some(QueryCosts {
-            native: Some(crate::NativeQueryCosts::Mssql(CompileHistory {
+            native: Some(crate::NativeQueryCosts::from(CompileHistory {
                 count: 1000.0,
                 last_at: Some("2041-01-01T00:00:00Z".into()),
                 memory: Some(CompilationMemory { last_kb: Some(1048576.0), ..Default::default() }),

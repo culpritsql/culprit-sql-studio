@@ -323,6 +323,16 @@ class EngineRosterTests(unittest.TestCase):
             self.assertEqual(recipes.count(f"Self::{owner.variant}(own) => "), own, owner.tag)
             self.assertEqual(recipes.count(f"Self::{owner.variant}(_) => Some("), own, owner.tag)
 
+    def test_each_engine_has_a_place_only_where_it_knows_something_alone(self):
+        unions = roster.render_knowledge_union(self.manifest).split("macro_rules! engine_kept")[1]
+        for place in roster.KEPT:
+            union = unions.split(f"    ({place}, ")[1].split("\n    };")[0]
+            for owner in self.manifest.owners:
+                path = f"$crate::{owner.tag}::{owner.knowledge.kept.get(place)}"
+                known = place in owner.knowledge.kept
+                self.assertEqual(f"{owner.variant}(Box<{path}>)" in union, known, (place, owner.tag))
+                self.assertEqual(f"Self::{owner.variant}(own) => ::culprit_model::own_facts::ShareOwn::share" in union, known)
+
     def test_manifest_rejects_bad_knowledge_declarations(self):
         cases = (
             ({"package": "culprit-core"}, "must name the engine's own package"),
@@ -340,6 +350,8 @@ class EngineRosterTests(unittest.TestCase):
             ({"recipe": 7}, "must be the path of a Rust type"),
             ({"incidents": {"incident": "incidents::Own"}}, "incidents must be the paths of two Rust types"),
             ({"incidents": {"incident": "incidents::Own", "family": "own()"}}, "incidents must be the paths of two Rust types"),
+            ({"kept": {"table": "table()"}}, "table must be the path of a Rust type"),
+            ({"kept": {"column": "Column"}}, "kept must name types for scan, table, index, query"),
             ({"limit": 5}, "knowledge must declare"),
         )
         for change, message in cases:

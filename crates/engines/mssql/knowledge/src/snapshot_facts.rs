@@ -7,6 +7,7 @@ use crate::{
     suspect_pages::SuspectPagesRead,
     workload_advice::TuningAdvice,
 };
+use culprit_model::{DatabaseIdentity, Result, ServerInfo, own_facts::DescribesScan};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -41,12 +42,8 @@ pub struct MssqlSnapshotFacts {
     pub contention_before: Option<ContentionBaseline>,
 }
 
-impl MssqlSnapshotFacts {
-    pub fn validate(
-        &self,
-        server: &culprit_model::ServerInfo,
-        identity: Option<&culprit_model::DatabaseIdentity>,
-    ) -> culprit_model::Result<()> {
+impl DescribesScan for MssqlSnapshotFacts {
+    fn validate(&self, server: &ServerInfo, identity: Option<&DatabaseIdentity>) -> Result<()> {
         match &self.suspect_pages {
             Some(read) => crate::suspect_pages::validate_scan_read(server, identity, read),
             None => Ok(()),

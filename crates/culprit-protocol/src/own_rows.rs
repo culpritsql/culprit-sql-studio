@@ -45,6 +45,10 @@ pub trait Lends<Own> {
     fn lend(&self) -> Option<&Own>;
 }
 
+pub trait LendsMut<Own>: Lends<Own> {
+    fn lend_mut(&mut self) -> Option<&mut Own>;
+}
+
 /// The host's capture, as an engine sees it when it judges a row.
 pub trait RowSource<Row>: CollectionSource + OperationalSource<Row> {
     /// Whether the read recorded nothing about itself but its snapshot: no request, no question and no scope.

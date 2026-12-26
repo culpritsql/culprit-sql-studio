@@ -102,6 +102,7 @@ signal = "diagnostic_signal::MssqlDiagnosticSignal"
 recipe = "focused_recipe::MssqlFocusedRecipeKind"
 incidents = { incident = "diagnostic_incident::MssqlDiagnosticIncident", family = "diagnostic_incident::MssqlIncidentFamily" }
 reports = "own_reports::MssqlReport"
+kept = { scan = "snapshot_facts::MssqlSnapshotFacts", table = "catalog::projection::MssqlTableExt", index = "catalog::projection::MssqlIndexExt", query = "query_store::compilation::CompileHistory" }
 prepared = "own_checks::MssqlPrepared"
 
 [[engines]]
@@ -127,6 +128,7 @@ histories = true
 signal = "diagnostic_signal::PostgresDiagnosticSignal"
 gauge = "replication::PostgresReplicationGauge"
 incidents = { incident = "diagnostic_incident::PostgresDiagnosticIncident", family = "incident_history::PostgresIncidentFamily" }
+kept = { table = "timescale::HypertableStorage" }
 
 [[engines]]
 package = "culprit-yugabyte-portable"
@@ -148,6 +150,7 @@ fact = "evidence::YugabyteFact"
 over = ["MaintenanceRead"]
 answers = ["samples", "maintenance", "wording"]
 incidents = { incident = "diagnostic_incident::YugabyteDiagnosticIncident", family = "diagnostic_incident::YugabyteIncidentFamily" }
+kept = { table = "catalog_scan::DocdbTable", index = "catalog_scan::DocdbIndex", query = "statement_metrics::DocdbStatementMetrics" }
 
 [[engines]]
 package = "culprit-mysql-portable"
@@ -211,3 +214,4 @@ package = "culprit-clickhouse-knowledge"
 fact = "evidence::ClickhouseFact"
 over = []
 answers = ["samples", "request_work", "scopes", "selections"]
+kept = { query = "evidence::ClickHouseQueryResources" }

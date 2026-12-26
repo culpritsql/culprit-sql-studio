@@ -10,6 +10,10 @@ use culprit_model::waits::ActivityHistory;
 use culprit_yugabyte_portable::reports::{NodeResources, TerminationHistory};
 
 use culprit_yugabyte_knowledge::evidence::YugabyteFact;
+use culprit_yugabyte_knowledge::{
+    catalog_scan::{DocdbIndex, DocdbTable},
+    statement_metrics::DocdbStatementMetrics,
+};
 
 impl TerminationSample for crate::Observation {
     fn terminated_query(&self) -> Option<&YsqlTerminationObservation> {
@@ -61,5 +65,27 @@ pub fn cluster_waits<'a>(snapshot: &crate::ResolvedSnapshot<'a>) -> ClusterWaits
             wire.source_problem(&[culprit_yugabyte_knowledge::scan_sources::TERMINATIONS.name]),
         ),
         activity_unavailable: wire.source_problem(&[culprit_yugabyte_knowledge::scan_sources::ACTIVITY_HISTORY.name]),
+    }
+}
+
+impl crate::TableStat {
+    pub fn docdb(&self) -> Option<&DocdbTable> {
+        self.own()
+    }
+}
+
+impl crate::IndexStat {
+    pub fn docdb(&self) -> Option<&DocdbIndex> {
+        self.own()
+    }
+
+    pub fn docdb_mut(&mut self) -> Option<&mut DocdbIndex> {
+        self.own_mut()
+    }
+}
+
+impl crate::QueryCosts {
+    pub fn docdb(&self) -> Option<&DocdbStatementMetrics> {
+        self.own()
     }
 }

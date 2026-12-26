@@ -36,7 +36,7 @@ pub(crate) fn split_workload(
     adapter_capture::split_workload(workload, bind_plan, |(costs, plans, waits), native| {
         let plans = native.keep_remote_reads(plans);
         let costs = costs.map(|costs| {
-            native.costs = costs.compile_history.map(NativeQueryCosts::Mssql);
+            native.costs = costs.compile_history.map(NativeQueryCosts::from);
             costs.measurements
         });
         (costs, plans, waits)

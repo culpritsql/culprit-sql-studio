@@ -56,6 +56,7 @@ pub mod native_counters;
 pub mod native_failures;
 #[cfg(not(culprit_browser_catalog))]
 pub mod outlook;
+pub mod own_facts;
 #[cfg(not(culprit_browser_catalog))]
 pub mod period;
 pub mod plan;

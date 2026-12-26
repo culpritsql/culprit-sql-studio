@@ -2,7 +2,7 @@ use super::{Snapshot, SnapshotShare};
 use crate::ObservationBody;
 use crate::observation::PROVIDER_ACQUISITION;
 use crate::redact::statement_work;
-use culprit_model::{hide_secrets, i18n::Message, without_secrets};
+use culprit_model::{i18n::Message, without_secrets};
 use culprit_protocol::redact::{FactShareDisposition, ShareRows};
 
 /// Each pass preserves the owners' publication order, including ties.
@@ -115,9 +115,6 @@ impl SnapshotShare<'_> {
             })
         });
         shared.set_statement_work(redacted_statement_work);
-        if let Some(baseline) = shared.mssql_mut().and_then(|facts| facts.compilations_before.as_mut()) {
-            hide_secrets([&mut baseline.source]);
-        }
         shared.render_observation_messages();
     }
 

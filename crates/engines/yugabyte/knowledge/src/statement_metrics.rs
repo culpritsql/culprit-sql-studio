@@ -1,7 +1,9 @@
 //! Native statement instrumentation shared by grouped scans and node-local counter captures.
 use crate::{retries::StatementRetryCounts, row::Columns, statements};
 use culprit_model::{
-    MeasurementScope, NativeQueryIdentity, Result, SharedResourceIdentity,
+    GrammarProfile, MeasurementScope, NativeQueryIdentity, Result, SharedResourceIdentity,
+    own_facts::ShareOwn,
+    redact::public,
     runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit, StatementCounter},
 };
 use culprit_protocol::NativeRow;
@@ -177,6 +179,34 @@ pub struct DocdbStatementMetrics {
     pub seeks: Option<f64>,
     pub nexts: Option<f64>,
     pub prevs: Option<f64>,
+}
+
+/// Counts and times.
+impl ShareOwn for DocdbStatementMetrics {
+    fn share(&mut self, _: &GrammarProfile) {
+        let Self {
+            read_requests,
+            write_requests,
+            read_operations,
+            write_operations,
+            rows_scanned,
+            rows_returned,
+            read_ms,
+            write_ms,
+            wait_ms,
+            catalog_ms,
+            retries,
+            conflict_retries,
+            read_restarts,
+            obsolete_rows_scanned,
+            seeks,
+            nexts,
+            prevs,
+        } = self;
+        public((read_requests, write_requests, read_operations, write_operations, rows_scanned, rows_returned));
+        public((read_ms, write_ms, wait_ms, catalog_ms, retries, conflict_retries, read_restarts));
+        public((obsolete_rows_scanned, seeks, nexts, prevs));
+    }
 }
 
 impl DocdbStatementMetrics {

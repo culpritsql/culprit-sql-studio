@@ -103,7 +103,7 @@ fn timescale_chunk_advice_targets_the_hypertable_with_native_ddl() {
     let parent = relation(&table.schema, &table.name);
     table.kind = Some("hypertable".into());
     table.native =
-        Some(culprit_core::NativeTableFacts::Postgres(culprit_postgres_knowledge::timescale::HypertableStorage {
+        Some(culprit_core::NativeTableFacts::from(culprit_postgres_knowledge::timescale::HypertableStorage {
             chunk_details: Some(vec![culprit_postgres_knowledge::timescale::HypertableChunk {
                 schema: "_timescaledb_internal".into(),
                 name: "_hyper_1_1_chunk".into(),

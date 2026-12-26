@@ -1,5 +1,6 @@
 use super::*;
 use culprit_check_kit::incident_limit::Extent;
+use culprit_model::own_facts::ShareOwn;
 
 fn failed_insert() -> ClickHouseFailure {
     serde_json::from_str(
@@ -282,7 +283,7 @@ fn shared_execution_examples_and_views_keep_their_names_and_hide_an_unknown_exce
     assert!(view.is_valid());
     assert!(examples.examples[0].is_valid());
     for _ in 0..2 {
-        examples.redact_examples();
+        examples.share(culprit_clickhouse_portable::PROFILE.grammar());
         let example = &examples.examples[0];
         assert!(example.is_valid());
         assert_eq!(example.focus.database, "private.events_db");
