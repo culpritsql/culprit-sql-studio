@@ -1,7 +1,7 @@
 use super::{Snapshot, SnapshotShare};
 use crate::redact::{connection_outcomes, pressure, replication, resources};
 use crate::waits::PressureNative;
-use culprit_model::{error::Result, i18n::Message, own_facts::ShareRead};
+use culprit_model::{error::Result, i18n::Message};
 
 /// An invalid original read leaves a coverage gap. No raw fields or partially redacted rows survive.
 fn project_read<T>(
@@ -24,11 +24,6 @@ fn project_read<T>(
 }
 
 impl SnapshotShare<'_> {
-    /// The engine that makes the read says what a shared copy of it shows and when there is none.
-    fn own_read<T: ShareRead>(&self, shared: &mut Snapshot, field: impl FnOnce(&mut PressureNative) -> &mut Option<T>) {
-        project_read(shared, field, T::SOURCE, T::refusal(), |read| read.share(&self.original.server.database));
-    }
-
     pub(super) fn resources_and_waits(&self, shared: &mut Snapshot) {
         let resources = std::mem::take(&mut shared.resources);
         match resources::redact(resources) {
@@ -71,13 +66,10 @@ impl SnapshotShare<'_> {
         );
     }
 
-    pub(super) fn pressure_and_retention(&self, shared: &mut Snapshot) {
-        let Some(pressure) = &mut shared.pressure else {
-            return;
-        };
-        let database = &self.original.server.database;
-        pressure::redact(&mut pressure.base, database, self.profile, self.own);
-        self.own_read(shared, |native| &mut native.retention);
+    pub(super) fn measured_pressure(&self, shared: &mut Snapshot) {
+        if let Some(pressure) = &mut shared.pressure {
+            pressure::redact(&mut pressure.base, &self.original.server.database, self.profile, self.own);
+        }
     }
 
     pub(super) fn memory_grants(&self, shared: &mut Snapshot) {

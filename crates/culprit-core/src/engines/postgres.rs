@@ -63,13 +63,8 @@ impl super::NativeCleanup for Postgres {
         &self,
         source: crate::ResolvedSnapshot<'_>,
     ) -> culprit_model::error::Result<Vec<culprit_check_kit::maintenance::RetainedCleanup>> {
-        let snapshot = source.wire();
-        let Some(retention) = snapshot.pressure.as_ref().and_then(|pressure| pressure.native.retention.as_ref()) else {
-            return Ok(Vec::new());
-        };
-        culprit_model::OwnerVisitor::walk(retention, &mut |id| id == &source.engine().id())
-            .map_err(|_| culprit_model::EngineRefusal::InvalidSource)?;
-        Ok(culprit_postgres_knowledge::retention::diagnosis_holders(retention))
+        let retention = crate::facts::PostgresFact::retention_in(source.wire());
+        Ok(retention.map(culprit_postgres_knowledge::retention::diagnosis_holders).unwrap_or_default())
     }
 
     fn explain_snapshot(
@@ -129,10 +124,7 @@ impl super::NativeCheckEvidence for Postgres {
     }
 
     fn refinement_inputs(&self, snapshot: &crate::SnapshotDraft) -> culprit_checks::refine::RefinementInputs {
-        let retention_slots = snapshot
-            .pressure
-            .as_ref()
-            .and_then(|pressure| pressure.native.retention.as_ref())
+        let retention_slots = crate::facts::PostgresFact::retention_in(snapshot)
             .map(culprit_postgres_knowledge::retention::RetentionSnapshot::unique_slot_proofs)
             .unwrap_or_default();
         culprit_checks::refine::RefinementInputs { retention_slots, ..Default::default() }

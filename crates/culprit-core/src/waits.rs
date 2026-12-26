@@ -5,7 +5,6 @@
 #[cfg(test)]
 export_bindings!(Pressure,);
 
-use culprit_postgres_knowledge::retention::RetentionSnapshot;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -37,10 +36,6 @@ pub struct PressureNative {
     #[ts(optional)]
     pub connection_outcomes: Option<Box<crate::ConnectionOutcomeSnapshot>>,
     pub grants: Vec<crate::telemetry::StatementGrantSnapshot>,
-    /// Bounded native cleanup retainers and source visibility. Data and catalog horizons remain independent.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub retention: Option<RetentionSnapshot>,
     /// Original replication points and native-source visibility; the legacy summary does not replace them.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -55,12 +50,6 @@ pub struct PressureNative {
 impl From<crate::telemetry::StatementGrantSnapshot> for PressureNative {
     fn from(grants: crate::telemetry::StatementGrantSnapshot) -> Self {
         Self { grants: vec![grants], ..Default::default() }
-    }
-}
-
-impl From<RetentionSnapshot> for PressureNative {
-    fn from(retention: RetentionSnapshot) -> Self {
-        Self { retention: Some(retention), ..Default::default() }
     }
 }
 

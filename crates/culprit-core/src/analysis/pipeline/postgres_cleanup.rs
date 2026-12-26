@@ -7,7 +7,7 @@ use culprit_postgres_knowledge::{cleanup_view, retention::RetentionSnapshot};
 use std::collections::BTreeSet;
 
 pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<CleanupReport> {
-    let original = snapshot.pressure.as_ref().and_then(|pressure| pressure.native.retention.as_ref())?;
+    let original = crate::facts::PostgresFact::retention_in(snapshot)?;
     let mut sources = selected_sources(snapshot, original);
     let mut invalid = BTreeSet::new();
     let retention =

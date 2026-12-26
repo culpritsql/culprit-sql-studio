@@ -811,7 +811,7 @@ mod leak {
             culprit_mssql::facts::scan::set_task_space(snapshot, Some(tasks)).unwrap();
         } else if engine == &engine_ids::POSTGRES {
             let source = "pg_stat_activity";
-            snapshot.pressure.get_or_insert_default().native.retention = Some(RetentionSnapshot {
+            let read = RetentionSnapshot {
                 coverage: RetentionCoverage {
                     native_sources: vec![source.into()],
                     qualified_horizons: vec![CleanupHorizon::Data],
@@ -844,7 +844,8 @@ mod leak {
                     database: Some(DATABASE.into()),
                     code_ownership: PayloadUnavailable::NotCollected,
                 }],
-            });
+            };
+            PostgresFact::set_retention(snapshot, Some(read)).unwrap();
         }
     }
 

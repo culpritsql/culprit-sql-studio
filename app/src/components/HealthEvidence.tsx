@@ -1,6 +1,7 @@
 import type { ComponentProps, ReactNode } from "react";
 import type { Pressure } from "../gen/Pressure";
 import type { Report } from "../gen/Report";
+import type { RetentionSnapshot } from "../gen/RetentionSnapshot";
 import type { SessionMemorySnapshot } from "../gen/SessionMemorySnapshot";
 import { SOURCE_IDS } from "../lib/health-sources";
 import { t } from "../lib/i18n";
@@ -36,6 +37,7 @@ export type HealthPresentation = {
   requests: RequestMemoryEvidence | null;
   sessions: SessionMemorySnapshot | null;
   cleanupReads: CleanupRead[];
+  retention: RetentionSnapshot | null;
   renderCleanup: (props: Omit<ComponentProps<typeof CleanupEvidence>, "matchFact">) => ReactNode;
   operational?: OperationalHealthPanels;
   instance?: HealthSection;
@@ -51,7 +53,7 @@ export function readSharedHealth(report: Report, pressure: Pressure | null, pres
   const explicitFailureSource = sources.some((outcome) => outcome.source === (failures?.source ?? SOURCE_IDS.NATIVE_FAILURES));
   const requests = presentation.requests;
   const sessions = presentation.sessions;
-  const retention = pressure?.retention ?? null;
+  const retention = presentation.retention;
   const cleanupReads = presentation.cleanupReads;
   const cleanupSources = new Set([SOURCE_IDS.PERSISTENT_VERSION_STORE, SOURCE_IDS.OPEN_TRANSACTIONS, ...cleanupReads.map((read) => read.source), ...(retention?.sources.map((source) => source.source) ?? [])]);
   return {

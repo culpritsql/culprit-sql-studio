@@ -6,10 +6,7 @@ pub(crate) mod table_bloat;
 pub(crate) mod xid_age;
 
 pub(crate) fn data_cleanup_holders(snapshot: &crate::SnapshotDraft) -> Vec<culprit_model::resources::OpenTransaction> {
-    snapshot
-        .pressure
-        .as_ref()
-        .and_then(|pressure| pressure.native.retention.as_ref())
+    crate::facts::PostgresFact::retention_in(snapshot)
         .map(culprit_postgres_knowledge::retention::RetentionSnapshot::data_cleanup_holders)
         .unwrap_or_default()
 }

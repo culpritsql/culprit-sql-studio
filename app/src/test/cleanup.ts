@@ -3,7 +3,6 @@ import type { CleanupExplanation } from "../gen/CleanupExplanation";
 import type { CleanupReport } from "../gen/CleanupReport";
 import type { CleanupSnapshot } from "../views/mssql/facts";
 import type { Observation } from "../gen/Observation";
-import type { Pressure } from "../gen/Pressure";
 import type { RetentionObservation } from "../gen/RetentionObservation";
 import type { RetentionSnapshot } from "../gen/RetentionSnapshot";
 import type { SourceOutcome } from "../gen/SourceOutcome";
@@ -113,8 +112,11 @@ export function retentionReport(holders = Array.from({ length: 12 }, (_, index) 
   return result;
 }
 
-export function cleanupPressure(retention: RetentionSnapshot): Pressure {
-  return { uptime_hours: null, signals: [], grants: [], oldest_transaction: null, retention, files: [], replicas: [], cpus: null, numa_nodes: null };
+export function retentionObservation(retention: RetentionSnapshot): Observation {
+  return {
+    source: "cleanup-horizon-coverage", scope: "server",
+    body: { kind: "engine", data: { engine: "postgres", fact: { kind: "retention-read", data: retention } } },
+  };
 }
 
 function report(sources: SourceOutcome[], entries: CleanupExplanation[]): CleanupReport {

@@ -21,6 +21,7 @@ use culprit_model::{
 };
 use culprit_postgres_knowledge::{
     ID,
+    retention::RetentionCoverage,
     scan::{PostgresAcquisition, PostgresScan, PostgresScanParts, ScanOperations},
     timescale::jobs::evidence::TIMESCALE_JOBS_SOURCE,
 };
@@ -40,12 +41,13 @@ pub(crate) fn bind(read: PostgresScan, options: &SnapshotOptions) -> Result<Snap
     let mut native = SnapshotNative::empty(ID);
     (fields.workload, native.workload) = split_workload(workload, bind_plan, |measured, _| measured)?;
     fields.scan_request = RecordedScanRequest::from_options(Some(options)).scan_request;
+    let mut retention = None;
     native.pressure = pressure
         .map(|reads| -> Result<_> {
+            retention = reads.retention;
             Ok(PressureNative {
                 replication: reads.replication.map(bind_replication_read).transpose()?.map(Box::new),
                 connection_outcomes: reads.connection_outcomes.map(bind_database_outcomes).map(Box::new),
-                retention: reads.retention,
                 resource_counters: reads.resource_counters,
                 ..Default::default()
             })
@@ -62,6 +64,14 @@ pub(crate) fn bind(read: PostgresScan, options: &SnapshotOptions) -> Result<Snap
                 },
             );
         }
+    }
+    if let Some(read) = retention {
+        let fact = EngineFact::Postgres(PostgresFact::RetentionRead(Box::new(read)));
+        native.observations.push(Observation::new(
+            RetentionCoverage::SOURCE,
+            MeasurementScope::Server,
+            ObservationBody::Engine(fact),
+        ));
     }
     if let Some(settings) = settings {
         native.observations.push(scan_fact(sources::SETTINGS, PostgresFact::SettingsRead(settings)));

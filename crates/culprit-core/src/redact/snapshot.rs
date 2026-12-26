@@ -73,7 +73,7 @@ impl<'a> SnapshotShare<'a> {
         self.resource_counters(shared);
         self.coverage(shared);
         self.observations(shared);
-        self.pressure_and_retention(shared);
+        self.measured_pressure(shared);
         self.memory_grants(shared);
         self.replication(shared);
         self.fields(shared);

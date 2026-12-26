@@ -4,6 +4,7 @@ import type { RequestMemoryEvidence } from "../components/MemoryParticipants";
 import type { Engine } from "../gen/Engine";
 import type { ObservationBody } from "../gen/ObservationBody";
 import type { Report } from "../gen/Report";
+import type { RetentionSnapshot } from "../gen/RetentionSnapshot";
 import type { SessionMemorySnapshot } from "../gen/SessionMemorySnapshot";
 import type { Snapshot } from "../gen/Snapshot";
 import { ENGINES } from "../lib/engines";
@@ -23,6 +24,7 @@ export type HealthReader = {
   instanceHealth?: (props: InstanceHealthProps) => HealthSection;
   extractCleanupReads?: (snapshot: Pick<Snapshot, "observations">) => CleanupRead[];
   matchCleanupFact?: (body?: ObservationBody) => { detail: ReactNode } | null;
+  extractRetention?: (snapshot: Pick<Snapshot, "observations">) => RetentionSnapshot | null;
   extractRequestMemory?: (snapshot: Pick<Snapshot, "observations">) => RequestMemoryEvidence | null;
   extractSessionMemory?: (snapshot: Pick<Snapshot, "observations">) => SessionMemorySnapshot | null;
   hasTerminationHistory?: (snapshot: Pick<Snapshot, "server" | "observations" | "sources">) => boolean;
@@ -55,6 +57,10 @@ export function extractNativeCleanupReads(snapshot: Pick<Snapshot, "observations
 
 export function matchNativeCleanupFact(body?: ObservationBody): { detail: ReactNode } | null {
   return body?.kind === "engine" ? healthReader(body.data.engine)?.matchCleanupFact?.(body) ?? null : null;
+}
+
+export function extractNativeRetention(snapshot: Pick<Snapshot, "observations">): RetentionSnapshot | null {
+  return firstAvailable(readers, (reader) => reader.extractRetention?.(snapshot));
 }
 
 export function extractNativeRequestMemory(snapshot: Pick<Snapshot, "observations">): RequestMemoryEvidence | null {

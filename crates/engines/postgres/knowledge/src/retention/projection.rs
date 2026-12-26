@@ -1,6 +1,6 @@
 //! What a shared copy of a cleanup population says. It keeps the measured ages, their order and the ties.
-use super::{RetentionCoverage, RetentionObservation, RetentionSnapshot};
-use culprit_model::{Result, hide_secrets, i18n::Message, message, own_facts::ShareRead, redact::keep_state_word};
+use super::{RetentionObservation, RetentionSnapshot};
+use culprit_model::{Result, hide_secrets, redact::keep_state_word};
 use culprit_protocol::CollectionStop;
 
 fn redact_holder(holder: &mut RetentionObservation) {
@@ -25,16 +25,10 @@ fn redact_holder(holder: &mut RetentionObservation) {
     }
 }
 
-impl ShareRead for RetentionSnapshot {
-    const SOURCE: &'static str = RetentionCoverage::SOURCE;
-
-    fn refusal() -> Message {
-        message!("view.cleanup.invalid")
-    }
-
+impl RetentionSnapshot {
     /// Refuse malformed reads on both sides of the projection. Native identity equality
     /// and the selected database must still describe the admitted cleanup population.
-    fn share(mut self, database: &str) -> Result<Self> {
+    pub(crate) fn share_for_database(&mut self, database: &str) -> Result<()> {
         if !self.is_valid() || !self.holders.iter().all(|holder| holder.fits_database_capture(database)) {
             return Err(CollectionStop::InvalidPage.error());
         }
@@ -43,6 +37,6 @@ impl ShareRead for RetentionSnapshot {
         }
         hide_secrets(self.sources.iter_mut().map(|source| &mut source.source));
         hide_secrets(&mut self.coverage.native_sources);
-        self.is_valid().then_some(self).ok_or_else(|| CollectionStop::InvalidPage.error())
+        self.is_valid().then_some(()).ok_or_else(|| CollectionStop::InvalidPage.error())
     }
 }

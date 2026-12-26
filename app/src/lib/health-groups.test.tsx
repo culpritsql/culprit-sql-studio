@@ -51,7 +51,7 @@ test("a source row shows its evidence, else the failed read, else the unexplaine
 });
 
 test("shared Health sources count as evidence only when read, and as an issue only when a read failed", () => {
-  const presentation: HealthPresentation = { hasEvidence: false, hasReadIssue: false, failures: null, requests: null, sessions: null, cleanupReads: [], renderCleanup: () => null };
+  const presentation: HealthPresentation = { hasEvidence: false, hasReadIssue: false, failures: null, requests: null, sessions: null, cleanupReads: [], retention: null, renderCleanup: () => null };
   const empty = readSharedHealth(healthReportFixture({}), null, presentation);
   expect(hasSharedEvidence(empty)).toBe(false);
   expect(hasSharedReadIssue(empty)).toBe(false);

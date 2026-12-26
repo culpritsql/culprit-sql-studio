@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::facts::PostgresFact;
 use culprit_model::plan::PayloadUnavailable;
 use culprit_model::resources::TransactionActivity;
 use culprit_pgwire_host::{BorrowedQuery, NativeRead, QueryRead};
@@ -61,7 +62,7 @@ async fn live_native_cleanup_preserves_lifecycles_and_effective_permissions() {
     assert_eq!(held.query.as_ref().unwrap().relationship, RetentionQueryRelationship::PreviousStatement);
     assert_eq!(held.code_ownership, PayloadUnavailable::NotCollected);
     let scan = scan.unwrap();
-    let retention = scan.pressure.as_ref().unwrap().native.retention.as_ref().unwrap();
+    let retention = PostgresFact::retention_in(&scan).unwrap();
     assert!(retention.is_horizon_complete(CleanupHorizon::Data));
     let projected = retention.holders.iter().find(|row| row.name == pid).unwrap();
     assert_eq!(held.session, projected.session);

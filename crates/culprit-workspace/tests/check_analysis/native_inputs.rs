@@ -28,9 +28,8 @@ pub(super) fn replication_slot(snapshot: &mut SnapshotDraft, input: &str, displa
     assert_eq!(slot.activity, display.activity);
     assert_eq!(slot.holder, display.holder);
     assert!(read.is_valid());
-    let pressure = snapshot.pressure.get_or_insert_default();
-    pressure.native.retention = Some(read);
-    pressure.oldest_transaction = Some(display);
+    PostgresFact::set_retention(snapshot, Some(read)).unwrap();
+    snapshot.pressure.get_or_insert_default().oldest_transaction = Some(display);
 }
 
 pub(super) fn autovacuum_settings(snapshot: &mut SnapshotDraft) {

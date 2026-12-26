@@ -13,6 +13,7 @@ use culprit_check_kit::sections::failures::RecordedFailure;
 use culprit_model::MeasurementScope;
 use culprit_model::{Error, locate_error};
 use culprit_protocol::StateSnapshotDescription;
+use culprit_protocol::own_scan::{Place, ScanFacts};
 use culprit_protocol::reports::maintenance_progress_report::MaintenanceProgressEntry;
 use culprit_protocol::secondary_recovery::SecondaryRecoveryPoint;
 use family_knowledge::maintenance_progress::MaintenanceProgressSnapshot;
@@ -24,7 +25,7 @@ use crate::{
     maintenance_progress::PostgresMaintenanceProgressObservation,
     native_failures::log::{PostgresLogFailureObservation, PostgresLogFailuresSnapshot},
     request_work::copy::PostgresCopyWorkObservation,
-    retention::{RetentionCoverage, RetentionObservation},
+    retention::{RetentionCoverage, RetentionObservation, RetentionSnapshot},
     settings::cohort::PostgresSettingsRead,
     source_question::PostgresQuestion,
     timescale::jobs::evidence::{
@@ -43,7 +44,10 @@ pub enum PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay> {
     ReadableSecondaryRecoveryScope,
     SettingsRead(Box<PostgresSettingsRead>),
     MultixactFreezeAge(FreezeAge),
-    TimescaleJobs { snapshot: Box<TimescaleJobsSnapshot<Row>>, read_complete: bool },
+    TimescaleJobs {
+        snapshot: Box<TimescaleJobsSnapshot<Row>>,
+        read_complete: bool,
+    },
     LogFailures(Box<PostgresLogFailuresSnapshot>),
     MaintenanceProgressRead(Box<MaintenanceProgressSnapshot<Focus, Row>>),
     PostgresTransactionMetadata(Box<PostgresTransactionMetadata<Actor>>),
@@ -51,13 +55,17 @@ pub enum PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay> {
     TimescaleJobState(Box<TimescaleJobState>),
     TimescaleJobRun(Box<TimescaleJobRun>),
     TimescaleContinuousAggregate(Box<TimescaleContinuousAggregate>),
+    /// Everything that a scan saw holding its cleanup back, and how far each read could see.
+    RetentionRead(Box<RetentionSnapshot>),
     Retention(Box<RetentionObservation>),
     RetentionCoverage(RetentionCoverage),
     ReadableSecondaryRecovery(Box<SecondaryRecoveryPoint<Original, PostgresRecoveryEndpoint<Conflicts, Replay>>>),
     CurrentRequestWork(Box<PostgresCopyWorkObservation>),
     MaintenanceProgress(Box<PostgresMaintenanceProgressObservation>),
     BlockingMaintenanceProgress(Box<PostgresMaintenanceProgressObservation>),
-    TimescaleJobsScope { metadata: Box<TimescaleJobsMetadata> },
+    TimescaleJobsScope {
+        metadata: Box<TimescaleJobsMetadata>,
+    },
 }
 
 #[derive(Serialize)]
@@ -96,8 +104,36 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
             Self::TimescaleJobs { .. } => Some((TIMESCALE_JOBS_SOURCE, MeasurementScope::Database)),
             Self::LogFailures(v) => Some((v.source.as_str(), MeasurementScope::Server)),
             Self::MaintenanceProgressRead(v) => Some((v.source.as_str(), MeasurementScope::Database)),
+            // A replication slot holds back every database of the server.
+            Self::RetentionRead(_) => Some((RetentionCoverage::SOURCE, MeasurementScope::Server)),
             _ => None,
         }
+    }
+
+    /// What held cleanup back when the scan ran. Two such reads are refused, and so is one of another engine.
+    pub fn retention_in<Scan: ScanFacts<Self>>(scan: &Scan) -> Option<&RetentionSnapshot> {
+        match scan.place(Place::Own(&Self::is_retention_read)).ok()?? {
+            Self::RetentionRead(read) => Some(read),
+            _ => None,
+        }
+    }
+
+    pub fn retention_in_mut<Scan: ScanFacts<Self>>(scan: &mut Scan) -> Option<&mut RetentionSnapshot> {
+        match scan.place_mut(Place::Own(&Self::is_retention_read)).ok()?? {
+            Self::RetentionRead(read) => Some(read),
+            _ => None,
+        }
+    }
+
+    pub fn set_retention<Scan: ScanFacts<Self>>(
+        scan: &mut Scan,
+        read: Option<RetentionSnapshot>,
+    ) -> culprit_model::Result<()> {
+        scan.fill(Place::Own(&Self::is_retention_read), read.map(|read| Self::RetentionRead(Box::new(read))))
+    }
+
+    fn is_retention_read(&self) -> bool {
+        matches!(self, Self::RetentionRead(_))
     }
 
     pub fn record_definitions<'a>(&'a self, fields: &mut culprit_protocol::DefinitionFields<'a, '_>)
@@ -128,6 +164,7 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
             | Self::MultixactFreezeAge(_)
             | Self::TimescaleJobs { .. }
             | Self::LogFailures(_)
+            | Self::RetentionRead(_)
             | Self::MaintenanceProgressRead(_) => {}
             // What a read was asked.
             Self::SourceQuestion(_) | Self::ReadableSecondaryRecoveryScope | Self::TimescaleJobsScope { .. } => {}

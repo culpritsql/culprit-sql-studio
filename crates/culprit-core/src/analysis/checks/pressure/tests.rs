@@ -4,7 +4,7 @@ use super::{
     held_cleanup, memory_grant, memory_queue, network_wait, row_lock_waits, tier_limit, worker_pressure,
 };
 use crate::analysis::waits::snapshot_with;
-use crate::{ResourceSample, WaitStat};
+use crate::{ResourceSample, WaitStat, facts::PostgresFact};
 use culprit_model::Counter;
 use culprit_model::MeasurementScope;
 use culprit_model::finding::Actionability;
@@ -707,7 +707,7 @@ fn mixed_retention_horizons_produce_separate_data_and_catalog_evidence() {
             ..Default::default()
         },
     );
-    let retention = snapshot.pressure.as_mut().unwrap().native.retention.as_mut().unwrap();
+    let retention = PostgresFact::retention_in_mut(&mut snapshot).unwrap();
     retention.holders[0].horizons.push(RetentionHorizon {
         protects: vec![CleanupHorizon::Catalog, CleanupHorizon::SharedCatalog],
         native_name: "catalog_xmin".into(),
@@ -736,7 +736,7 @@ fn tied_and_partial_retainers_remain_explicit_without_pid_termination_sql() {
         &snapshot,
         &OpenTransaction { xid_age: Some(5_000_000.0), ..transaction("43", 3600.0) },
     );
-    let retention = snapshot.pressure.as_mut().unwrap().native.retention.as_mut().unwrap();
+    let retention = PostgresFact::retention_in_mut(&mut snapshot).unwrap();
     retention.holders.push(second);
     retention.sources[0].state = SourceState::Partial;
     let findings = held_cleanup(&snapshot);
@@ -746,7 +746,7 @@ fn tied_and_partial_retainers_remain_explicit_without_pid_termination_sql() {
     assert!(findings.iter().all(|finding| finding.fix.as_ref().unwrap().sql.is_none()));
     assert!(findings.iter().all(|finding| finding.summary.contains("other retainers may be missing")
         && finding.summary.contains("this horizon: 2")));
-    snapshot.pressure.as_mut().unwrap().native.retention.as_mut().unwrap().sources[0].state = SourceState::Unavailable;
+    PostgresFact::retention_in_mut(&mut snapshot).unwrap().sources[0].state = SourceState::Unavailable;
     assert!(
         held_cleanup(&snapshot).is_empty(),
         "contradictory unavailable-source rows cannot establish a native diagnosis"
@@ -760,7 +760,7 @@ fn a_partial_recovery_horizon_remains_observed_context_without_exclusive_cleanup
         &mut snapshot,
         OpenTransaction { xid_age: Some(5_000_000.0), ..transaction("42", 7200.0) },
     );
-    snapshot.pressure.as_mut().unwrap().native.retention.as_mut().unwrap().sources[0].state =
+    PostgresFact::retention_in_mut(&mut snapshot).unwrap().sources[0].state =
         culprit_model::coverage::SourceState::Partial;
     let findings = held_cleanup(&snapshot);
     assert_eq!(findings.len(), 1);
@@ -781,7 +781,7 @@ fn registered_cleanup_uses_the_same_qualified_horizon_on_scan_and_replay() {
         &mut snapshot,
         OpenTransaction { xid_age: Some(5_000_000.0), ..transaction("42", 7200.0) },
     );
-    let retention = snapshot.pressure.as_mut().unwrap().native.retention.as_mut().unwrap();
+    let retention = PostgresFact::retention_in_mut(&mut snapshot).unwrap();
     retention.sources[0].state = culprit_model::coverage::SourceState::Partial;
 
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -812,6 +812,6 @@ fn registered_cleanup_uses_the_same_qualified_horizon_on_scan_and_replay() {
     assert_eq!(live[0].facts.cleanup_visibility_complete, Some(false));
     assert!(live[0].fix.as_ref().unwrap().sql.is_none());
 
-    snapshot.pressure.as_mut().unwrap().native.retention = None;
+    PostgresFact::set_retention(&mut snapshot, None).unwrap();
     assert!(cleanup(&replay(snapshot).findings).is_empty());
 }

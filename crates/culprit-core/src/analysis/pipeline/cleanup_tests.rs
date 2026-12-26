@@ -1,7 +1,7 @@
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::cleanup;
 use crate::analysis::waits::snapshot_with;
-use crate::{source_id, telemetry::*};
+use crate::{facts::PostgresFact, source_id, telemetry::*};
 use culprit_model::Counter;
 use culprit_model::MeasurementScope;
 use culprit_model::SourceOutcome;
@@ -136,14 +136,15 @@ fn holder(snapshot: &Snapshot, id: &str) -> RetentionObservation {
 
 fn install_retention(snapshot: &mut Snapshot, holders: Vec<RetentionObservation>) {
     let source = holders[0].source.clone();
-    snapshot.pressure.get_or_insert_default().native.retention = Some(RetentionSnapshot {
+    let read = RetentionSnapshot {
         sources: vec![RetentionSourceCoverage { source: source.clone(), state: SourceState::Collected }],
         coverage: RetentionCoverage {
             native_sources: vec![source.clone()],
             qualified_horizons: vec![CleanupHorizon::Data, CleanupHorizon::Catalog],
         },
         holders,
-    });
+    };
+    PostgresFact::set_retention(snapshot, Some(read)).unwrap();
     snapshot.sources.push(outcome(&source, SourceState::Collected));
 }
 
@@ -154,7 +155,7 @@ fn analyze(snapshot: Snapshot) -> crate::Report {
 }
 
 fn retention(snapshot: &Snapshot) -> Option<&RetentionSnapshot> {
-    snapshot.pressure.as_ref()?.native.retention.as_ref()
+    PostgresFact::retention_in(snapshot)
 }
 
 fn assert_matches_pure_view(mut snapshot: Snapshot) -> CleanupReport {
@@ -335,8 +336,8 @@ fn unknown_retention_qualification_preserves_native_holders_without_claiming_a_c
     let mut snapshot = snapshot(POSTGRES);
     let original = holder(&snapshot, "42");
     install_retention(&mut snapshot, vec![original.clone()]);
-    snapshot.pressure.as_mut().unwrap().native.retention.as_mut().unwrap().coverage.native_sources.clear();
-    let raw = snapshot.pressure.as_ref().unwrap().native.retention.clone();
+    PostgresFact::retention_in_mut(&mut snapshot).unwrap().coverage.native_sources.clear();
+    let raw = retention(&snapshot).cloned();
     let report = analyze(snapshot);
     let explained = report.sections.cleanup().unwrap();
     assert_eq!(explained.entries.len(), 1);
@@ -344,7 +345,7 @@ fn unknown_retention_qualification_preserves_native_holders_without_claiming_a_c
     assert_eq!(explained.entries[0].mechanisms, [CleanupMechanism::SessionHorizon]);
     assert!(explained.boundaries.iter().all(|boundary| !boundary.complete));
     assert!(explained.limitations.iter().any(|text| text.as_str() == culprit_model::t!("view.cleanup.invalid")));
-    assert_eq!(report.snapshot.pressure.as_ref().unwrap().native.retention, raw);
+    assert_eq!(retention(&report.snapshot), raw.as_ref());
 }
 
 #[test]
@@ -374,13 +375,13 @@ fn invalid_retention_rows_do_not_erase_other_positive_holders_or_independent_pvs
         bad.database =
             database.map(|name| if name == "selected" { snapshot.server.database.clone() } else { name.into() });
         install_retention(&mut snapshot, vec![good.clone(), bad]);
-        let original = snapshot.pressure.as_ref().unwrap().native.retention.clone();
+        let original = retention(&snapshot).cloned();
         let report = analyze(snapshot);
         let explained = report.sections.cleanup().unwrap();
         assert_eq!(explained.entries.len(), 1);
         assert_eq!(explained.entries[0].reference.identity.as_ref(), Some(&good.identity));
         assert!(explained.boundaries.iter().all(|boundary| !boundary.complete));
-        assert_eq!(report.snapshot.pressure.as_ref().unwrap().native.retention, original);
+        assert_eq!(retention(&report.snapshot), original.as_ref());
         assert!(
             explained
                 .sources
@@ -406,7 +407,7 @@ fn server_scoped_slot_or_walsender_context_can_name_another_database_without_bec
         assert!(
             explained.boundaries.iter().any(|boundary| boundary.horizon == CleanupHorizon::Data && boundary.complete)
         );
-        assert_eq!(report.snapshot.pressure.unwrap().native.retention.unwrap().holders, vec![global]);
+        assert_eq!(retention(&report.snapshot).unwrap().holders, vec![global]);
     }
 }
 

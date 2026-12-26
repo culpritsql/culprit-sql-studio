@@ -19,7 +19,7 @@ mod tests {
         COMPILES, CatalogObjectRef, CleanupHolder, Evidence, Finding, FindingCause, FindingRole, Policy, RefineFixture,
         RefinementOutcome, Rule, Severity, SubjectKind, decide, key, retention_proofs, support,
     };
-    use crate::SnapshotDraft as Snapshot;
+    use crate::{SnapshotDraft as Snapshot, facts::PostgresFact};
     use culprit_model::finding::Category;
     use culprit_model::resources::OpenTransaction;
     fn repair(finding: &Finding, snapshot: &Snapshot) -> Option<String> {
@@ -48,7 +48,7 @@ mod tests {
                 support::subject(SubjectKind::Database, "consumer_a"),
             );
             f.facts.cleanup_holder = Some("consumer_a".into());
-            let holder = &s.pressure.as_ref().unwrap().native.retention.as_ref().unwrap().holders[0];
+            let holder = &PostgresFact::retention_in(&s).unwrap().holders[0];
             f.facts.cleanup_horizon = Some(culprit_postgres_knowledge::retention::CleanupHorizon::Data);
             f.facts.cleanup_retention_key = Some(holder.key().unwrap());
             f
@@ -80,7 +80,7 @@ mod tests {
     #[test]
     fn a_title_alone_cannot_turn_a_session_into_a_replication_slot() {
         let (mut s, mut findings) = slot();
-        s.pressure.as_mut().unwrap().native.retention.as_mut().unwrap().holders[0].holder = CleanupHolder::Session;
+        PostgresFact::retention_in_mut(&mut s).unwrap().holders[0].holder = CleanupHolder::Session;
         findings[0].title = "Replication slot consumer_a holds VACUUM back".into();
         assert!(
             decide(Policy::Slot, &s.tables, &retention_proofs(&s, &findings), &findings, {
@@ -97,7 +97,7 @@ mod tests {
     #[test]
     fn catalog_only_horizons_do_not_claim_to_hold_back_every_application_table() {
         let (mut s, mut findings) = slot();
-        s.pressure.as_mut().unwrap().native.retention.as_mut().unwrap().holders[0].horizons[0].protects = vec![
+        PostgresFact::retention_in_mut(&mut s).unwrap().holders[0].horizons[0].protects = vec![
             culprit_postgres_knowledge::retention::CleanupHorizon::Catalog,
             culprit_postgres_knowledge::retention::CleanupHorizon::SharedCatalog,
         ];
@@ -120,7 +120,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let retention = snapshot.pressure.as_mut().unwrap().native.retention.as_mut().unwrap();
+        let retention = PostgresFact::retention_in_mut(&mut snapshot).unwrap();
         retention.holders.push(older);
         assert!(retention.is_horizon_complete(culprit_model::resources::CleanupHorizon::Data));
         assert_eq!(retention.oldest_observed(culprit_model::resources::CleanupHorizon::Data)[0].name, "older_slot");
@@ -141,12 +141,12 @@ mod tests {
                 ..Default::default()
             },
         );
-        let retention = snapshot.pressure.as_mut().unwrap().native.retention.as_mut().unwrap();
+        let retention = PostgresFact::retention_in_mut(&mut snapshot).unwrap();
         retention.holders.push(other);
         retention.holders[1].horizons[0].transactions_behind = None;
         assert!(retention.is_valid());
         assert!(retention_proofs(&snapshot, &findings).is_empty());
-        snapshot.pressure.as_mut().unwrap().native.retention.as_mut().unwrap().holders[1].horizons[0].protects =
+        PostgresFact::retention_in_mut(&mut snapshot).unwrap().holders[1].horizons[0].protects =
             vec![culprit_model::resources::CleanupHorizon::Catalog];
         assert_eq!(retention_proofs(&snapshot, &findings).len(), 1);
     }
@@ -154,7 +154,7 @@ mod tests {
     #[test]
     fn partial_retention_or_tied_observations_cannot_be_folded_into_an_exclusive_cause() {
         let (mut snapshot, findings) = slot();
-        snapshot.pressure.as_mut().unwrap().native.retention.as_mut().unwrap().sources[0].state =
+        PostgresFact::retention_in_mut(&mut snapshot).unwrap().sources[0].state =
             culprit_model::coverage::SourceState::Partial;
         assert!(
             decide(Policy::Slot, &snapshot.tables, &retention_proofs(&snapshot, &findings), &findings, {
@@ -165,12 +165,12 @@ mod tests {
             })
             .is_empty()
         );
-        snapshot.pressure.as_mut().unwrap().native.retention.as_mut().unwrap().sources[0].state =
+        PostgresFact::retention_in_mut(&mut snapshot).unwrap().sources[0].state =
             culprit_model::coverage::SourceState::Collected;
-        let mut tied = snapshot.pressure.as_ref().unwrap().native.retention.as_ref().unwrap().holders[0].clone();
+        let mut tied = PostgresFact::retention_in(&snapshot).unwrap().holders[0].clone();
         tied.identity = culprit_model::identity::NativeIdentity::new("another-slot");
         tied.name = "another-slot".into();
-        snapshot.pressure.as_mut().unwrap().native.retention.as_mut().unwrap().holders.push(tied);
+        PostgresFact::retention_in_mut(&mut snapshot).unwrap().holders.push(tied);
         assert!(
             decide(Policy::Slot, &snapshot.tables, &retention_proofs(&snapshot, &findings), &findings, {
                 let engine_id = snapshot.server.engine.clone();

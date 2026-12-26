@@ -107,7 +107,7 @@ pub enum PostgresParts {}
 
 impl OwnParts for PostgresParts {
     type Scan = Infallible;
-    type Pressure = RetentionSnapshot;
+    type Pressure = Infallible;
     type Index = Infallible;
     type Costs = Infallible;
 }
@@ -130,7 +130,9 @@ where
             }
             SavedSource::Snapshot(dataset) => match dataset {
                 Operational => ScanUse::Read(ScanRead::Rows(|capture| operational(capture, Self::MultixactFreezeAge))),
-                Cleanup => ScanUse::Read(ScanRead::Rows(cleanup)),
+                Cleanup => ScanUse::Read(ScanRead::Rows(|capture| {
+                    cleanup(capture, |read| Self::RetentionRead(Box::new(read)))
+                })),
                 StatementCounters | Settings | Sequences | Tables | Indexes | Columns | Statistics | ForeignKeys
                 | CheckConstraints | Triggers | Partitions => ScanUse::Shared,
                 StatementDefinitions | Objects => ScanUse::EvidenceOnly(EvidenceUse::OtherCaptures),
@@ -297,6 +299,7 @@ fn checkpoints<Own, Source: OperationalSource<Row>, Row: SavedRow>(
 
 fn cleanup<Own, Source: OperationalSource<Row>, Row: RetentionRow>(
     capture: &SavedCapture<'_, Own, Source, Row>,
+    fact: fn(RetentionSnapshot) -> Own,
 ) -> Result<ScanParts<Own, PostgresParts>> {
     let mut parts = ScanParts::new(ScanSources::AsRead);
     let rows = capture.rows().map(RetentionRow::retention_row);
@@ -306,7 +309,7 @@ fn cleanup<Own, Source: OperationalSource<Row>, Row: RetentionRow>(
     let mut pressure = ScanPressure::default();
     project_cleanup(&mut pressure, retention);
     parts.pressure = Some(pressure.base);
-    parts.own_pressure = pressure.native.retention;
+    parts.facts = pressure.native.retention.map(fact).into_iter().collect();
     Ok(parts)
 }
 

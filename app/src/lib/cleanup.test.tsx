@@ -11,7 +11,7 @@ import type { RetentionSnapshot } from "../gen/RetentionSnapshot";
 import {
   EXACT_REASON_COUNT, NATIVE_COLUMN_CANARY, PREPARED_AT, PVS_SOURCE,
   persistentVersionObservation, persistentVersionRead, persistentVersionReport,
-  preparedRetainer, retainer, retentionEvidence, retentionReport,
+  preparedRetainer, retainer, retentionEvidence, retentionObservation, retentionReport,
 } from "../test/cleanup";
 import { healthReportFixture, observationFixture } from "../test/health-report";
 
@@ -111,6 +111,15 @@ test("failed reads and raw evidence without an admitted explanation remain visib
     expect(html).toContain(failed ? "Native cleanup permission denied." : english["view.cleanup.invalid"]);
     expect(html).not.toContain(EXACT_REASON_COUNT);
   }
+});
+
+test("what PostgreSQL saw holding cleanup back is found among its own facts, also without an explanation", () => {
+  const observations = [retentionObservation(retentionEvidence([retainer(0)]))];
+  const shown = (engine: "postgres" | "mysql") => renderToStaticMarkup(<HealthTab
+    report={healthReportFixture({ snapshot: { server: { engine }, sources: [], observations: engine === "postgres" ? observations : [] } })}
+    pressure={null} resources={[]} engineLabel="PostgreSQL" />);
+  expect(shown("postgres")).toContain(english["view.cleanup.invalid"]);
+  expect(shown("mysql")).not.toContain(english["view.cleanup.invalid"]);
 });
 
 test("a replication slot of unknown age says that how far it holds cleanup back isn't known", () => {

@@ -46,6 +46,7 @@ where
             | Self::MultixactFreezeAge(_)
             | Self::TimescaleJobs { .. }
             | Self::LogFailures(_)
+            | Self::RetentionRead(_)
             | Self::MaintenanceProgressRead(_)
             | Self::PostgresTransactionMetadata(_)
             | Self::PostgresLog(_)

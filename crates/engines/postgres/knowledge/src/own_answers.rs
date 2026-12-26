@@ -52,11 +52,11 @@ where
     fn redact_for_sharing(
         &mut self,
         _: &GrammarProfile,
-        _: &DatabaseIdentity,
+        database: &DatabaseIdentity,
         source: &mut ObservedSourceId,
         _: &mut Host,
     ) -> FactShareDisposition {
-        self.redact_for_sharing(source)
+        self.redact_for_sharing(&database.database, source)
     }
 
     fn redact_maintenance_statement(&mut self, redact: &dyn Fn(&mut NativeIdentity)) {
