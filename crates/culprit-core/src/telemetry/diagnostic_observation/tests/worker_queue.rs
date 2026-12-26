@@ -198,6 +198,7 @@ fn one_new_connection_that_waits_a_second_for_a_worker_opens_an_incident() {
     assert_eq!(incidents(&[queue(NOBODY, (1, Some(1_000)))]), [1]);
     assert_eq!(incidents(&[queue(NOBODY, (1, Some(999)))]), [0]);
     assert_eq!(incidents(&[queue((1, Some(1_000)), NOBODY)]), [1], "a task of this database counts as before");
+    assert_eq!(incidents(&[queue(NOBODY, NOBODY), queue(NOBODY, NOBODY)]), [0, 0], "an empty queue is normal");
 }
 
 #[test]

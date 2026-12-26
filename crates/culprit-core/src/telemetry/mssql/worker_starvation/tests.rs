@@ -108,30 +108,31 @@ fn a_worker_queue_cannot_be_exported_as_grants_or_as_the_answer_to_an_unasked_qu
     }
 }
 
-/// As an incident asks it.
-fn waits_for_a_worker(row: &crate::Observation) -> bool {
+/// How many tasks wait, as an incident asks it. No answer isn't the same as nobody: only a queue that somebody measured and
+/// found empty ends an incident.
+fn waiting_for_a_worker(row: &crate::Observation) -> Option<u64> {
     let owner = point::<ActivityObservation>().context;
     let source = operational_capture(&owner, SnapshotDataset::Operational, row.source.as_str());
     let read = IncidentRead { source: &source, dataset: DatasetFields::Operational, recorded: Recorded::Nothing };
     let own: Option<&crate::facts::MssqlFact> =
         row.body.engine_fact().and_then(culprit_protocol::own_rows::Lends::lend);
-    OwnIncidents::extent(&read, &RowView { own, row }).is_some()
+    OwnIncidents::extent(&read, &RowView { own, row })?.count
 }
 
 #[test]
 fn positive_worker_queue_is_not_a_task_count_foreign_source_or_absence_claim() {
     let row = worker_queue();
-    assert!(waits_for_a_worker(&row));
+    assert_eq!(waiting_for_a_worker(&row), Some(1));
     let mut wrong = row.clone();
     wrong.source = culprit_mssql::read_sources::activity::PENDING_GRANTS.id.into();
-    assert!(!waits_for_a_worker(&wrong));
+    assert_eq!(waiting_for_a_worker(&wrong), None);
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::Queue(queue))) =
         &mut wrong.body
     else {
         panic!()
     };
     queue.kind = QueueKind::MemoryGrants;
-    assert!(!waits_for_a_worker(&wrong));
+    assert_eq!(waiting_for_a_worker(&wrong), None);
     let mut zero = row;
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::Queue(queue))) =
         &mut zero.body
@@ -140,7 +141,7 @@ fn positive_worker_queue_is_not_a_task_count_foreign_source_or_absence_claim() {
     };
     queue.count = Counter::new(0);
     queue.longest_wait_ms = None;
-    assert!(!waits_for_a_worker(&zero));
+    assert_eq!(waiting_for_a_worker(&zero), Some(0));
 }
 
 #[test]
