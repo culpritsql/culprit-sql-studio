@@ -1,6 +1,8 @@
 //! Snapshot orchestration: collect independent source groups and account for their coverage once.
 use super::{
-    catalog::{columns, foreign_keys, indexes, measure_innodb_catalog, replica_role, settings, tables},
+    catalog::{
+        columns, foreign_keys, indexes, measure_innodb_catalog, replica_role, settings, tables, writes_by_table,
+    },
     digest_status::ServerDigestStatus,
     probe::probe,
     workload::collect_workload,
@@ -81,7 +83,8 @@ async fn acquire_with_event_validation(
     let mut table_counters = Coverage::default();
     let tables_result = tables(&mut reader, &db, &mut table_counters).await;
     let columns_result = columns(&mut reader, &db, &probe).await;
-    let indexes_result = indexes(&mut reader, &db, &probe).await;
+    let writes = writes_by_table(tables_result.as_deref().unwrap_or_default());
+    let indexes_result = indexes(&mut reader, &db, &probe, &writes).await;
     let fks_result = foreign_keys(&mut reader, &db).await;
     let mut settings_result = settings(&mut reader, probe.flavor).await;
     let role = replica_role(&mut reader, &probe).await;

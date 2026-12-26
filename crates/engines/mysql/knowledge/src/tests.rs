@@ -7,7 +7,7 @@ use culprit_protocol::{CollectionBudget, CollectionDescriptionFields, Observatio
 
 use crate::{
     ID, catalog, checks, jobs, operations,
-    reads::{self, Availability, AvailabilityRule, Flavor, ServerFeatures},
+    reads::{self, Availability, AvailabilityRule, Flavor, ServerFeatures, session::Value},
     workload,
 };
 
@@ -94,6 +94,25 @@ fn availability_uses_the_native_product_and_version() {
     assert_eq!(operations::replication_query(Flavor::Mysql, "8.0.21"), "SHOW SLAVE STATUS");
     assert_eq!(operations::replication_query(Flavor::Mysql, "8.0.22"), "SHOW REPLICA STATUS");
     assert_eq!(operations::replication_query(Flavor::Mariadb, "5.5.5-10.5.1-MariaDB"), "SHOW ALL REPLICAS STATUS");
+}
+
+/// A join by the exact name alone uses no key, so the server would compare each table with all others.
+#[test]
+fn a_read_of_two_views_lists_the_tables_of_one_of_them_first() {
+    let statements = [
+        catalog::INNODB_LEAVES.into(),
+        catalog::AUTO_INCREMENT_QUERY.into(),
+        catalog::tables_query(),
+        catalog::foreign_keys_query(),
+    ];
+    for sql in statements {
+        assert_eq!(sql.matches("information_schema.").count(), 2, "{sql}");
+        assert_eq!(sql.matches("JOIN (SELECT DISTINCT CAST(TABLE_NAME AS BINARY) AS exact_name").count(), 1, "{sql}");
+        assert_eq!(sql.matches("exact_name = CAST(").count(), 1, "{sql}");
+        assert_eq!(catalog::schema_parameters(&sql, "Sales"), vec![Value::from("Sales"); 2], "{sql}");
+    }
+    let one = catalog::Kind::Columns.query(Flavor::Mysql, "8.4.0", 7);
+    assert_eq!(catalog::schema_parameters(&one, "Sales"), [Value::from("Sales")]);
 }
 
 #[test]

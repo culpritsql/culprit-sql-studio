@@ -334,12 +334,16 @@ impl PagedRead {
         let meta = self.metadata()?;
         let digests = self.layout.as_ref().zip(self.digests.as_ref());
         let digests = digests.map(|(layout, read)| (layout, read.list(), read.row_limit()));
-        let scoped = recipe.reads_digests()
-            || matches!(recipe, Recipe::Catalog(_))
-            || matches!(recipe, Recipe::Operational(kind) if kind.database_scoped());
+        let schema = &meta.connection.database_name;
+        let sql = recipe.query(meta.connection.flavor, &meta.connection.version, digests, &self.budget)?;
         Ok(Statement {
-            sql: recipe.query(meta.connection.flavor, &meta.connection.version, digests, &self.budget)?,
-            parameters: if scoped { native::statements::parameters(&meta.connection.database_name) } else { vec![] },
+            parameters: match recipe {
+                Recipe::Catalog(_) => crate::catalog::schema_parameters(&sql, schema),
+                Recipe::Statements | Recipe::Definitions => native::statements::parameters(schema),
+                Recipe::Operational(kind) if kind.database_scoped() => native::statements::parameters(schema),
+                Recipe::Operational(_) | Recipe::Settings | Recipe::Replication => vec![],
+            },
+            sql,
             row_limit: digests.map_or(self.budget.max_snapshot_rows + 1, |(_, _, limit)| limit) as usize,
         })
     }

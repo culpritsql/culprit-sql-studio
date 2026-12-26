@@ -1,4 +1,3 @@
-use crate::reads::session::Value;
 use crate::scan::{REDO_WAIT_COUNT, ScanOperations, redo_waits};
 use crate::{probe::Probe, reads::Flavor, reads::session::query_with, reads::sources, reads::variables as vars};
 use culprit_model::Coverage;
@@ -10,9 +9,8 @@ pub async fn collect(conn: &mut impl crate::reads::session::QueryRead, probe: &P
         result.redo_waits = status.get(REDO_WAIT_COUNT).map(|count| redo_waits(*count, probe.started_at.clone()));
     }
     let sql = crate::reads::native::catalog::AUTO_INCREMENT_QUERY;
-    if let Some(rows) = coverage
-        .read_rows(&sources::SEQUENCE_CAPACITY, query_with(conn, sql, vec![Value::from(probe.database.clone())]).await)
-    {
+    let schema = crate::catalog::schema_parameters(sql, &probe.database);
+    if let Some(rows) = coverage.read_rows(&sources::SEQUENCE_CAPACITY, query_with(conn, sql, schema).await) {
         for r in rows {
             let column_type = r.string("column_type");
             if crate::auto_increment::integer_bounds(&column_type).is_none() {

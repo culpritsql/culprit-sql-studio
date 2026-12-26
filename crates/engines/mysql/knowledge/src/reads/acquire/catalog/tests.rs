@@ -33,13 +33,8 @@ fn leaf(table: &str, part: Option<&str>, subpart: Option<&str>, native_table: &s
     ])
 }
 
-fn usage(table: &str, name: &str, reads: u64, writes: u64) -> Rec {
-    Rec::from_values(vec![
-        ("t", table.into()),
-        ("i", name.into()),
-        ("read_count", reads.into()),
-        ("write_count", writes.into()),
-    ])
+fn usage(table: &str, name: &str, reads: u64) -> Rec {
+    Rec::from_values(vec![("t", table.into()), ("i", name.into()), ("read_count", reads.into())])
 }
 
 fn dictionary_row(name: &str) -> Rec {
@@ -121,7 +116,7 @@ fn innodb_statistics_that_could_not_be_read_are_a_gap() {
         crate::reads::testing::complete(async {
             let probe = crate::reads::acquire::probe::fixture(Flavor::Mysql, true);
             let mut catalog = Read::with(vec![Ok(vec![index("orders", "PRIMARY")]), Ok(vec![]), Ok(vec![])]);
-            let (mut indexes, _) = indexes(&mut catalog, "shop", &probe).await.unwrap();
+            let (mut indexes, _) = indexes(&mut catalog, "shop", &probe, &HashMap::new()).await.unwrap();
             let mut tables = [table("orders")];
             let mut read = Read::with(replies);
             let mut coverage = Coverage::default();
@@ -171,7 +166,7 @@ fn only_a_denied_performance_schema_read_offers_an_index_usage_grant() {
                 Ok(vec![]),
                 Err(Error::new(code, "usage unavailable")),
             ]);
-            let (catalog, missing) = indexes(&mut read, "shop", &probe).await.unwrap();
+            let (catalog, missing) = indexes(&mut read, "shop", &probe, &HashMap::new()).await.unwrap();
             assert_eq!(catalog.len(), 1);
             assert!(catalog[0].reads.is_none() && catalog[0].writes.is_none());
             let missing = missing.unwrap();
@@ -214,10 +209,11 @@ fn index_measurements_keep_case_distinct_tables_and_unambiguous_partitions() {
                 table_engine("orders#P#east"),
             ]),
             Ok(vec![
-                usage("Orders", "primary", 12, 4),
-                usage("orders", "PRIMARY", 0, 3),
-                usage("orders", "secondary", 3, 5),
-                usage("orders", "secondary", 4, 5),
+                usage("Orders", "primary", 12),
+                usage("orders", "PRIMARY", 0),
+                usage("orders", "secondary", 3),
+                usage("orders", "secondary", 4),
+                usage("events", "PRIMARY", 6),
             ]),
             Ok(vec![
                 leaf("Orders", None, None, "Orders"),
@@ -249,7 +245,14 @@ fn index_measurements_keep_case_distinct_tables_and_unambiguous_partitions() {
                 size("orders#P#east", "PRIMARY", 19),
             ]),
         ]);
-        let (mut observed, note) = indexes(&mut read, "shop", &probe).await.unwrap();
+        let counted = |name, inserts| {
+            let (updates, deletes) = (Some(1.0), Some(0.0));
+            TableStat { inserts: Some(inserts), updates, deletes, ..table(name) }
+        };
+        // A table without all of its counters has no number of writes, and it isn't zero.
+        let tables = [counted("Orders", 3.0), counted("orders", 2.0), table("events")];
+        let writes = writes_by_table(&tables);
+        let (mut observed, note) = indexes(&mut read, "shop", &probe, &writes).await.unwrap();
         let mut coverage = Coverage::default();
         measure_innodb_catalog(&mut read, &probe, &mut [], &mut observed, &mut coverage).await;
         assert_eq!(innodb_gap(coverage), (SourceState::Collected, None));
@@ -264,7 +267,7 @@ fn index_measurements_keep_case_distinct_tables_and_unambiguous_partitions() {
         assert_eq!(metrics("orders", "secondary"), (None, None, None, false));
         assert_eq!(metrics("ORDERS", "PRIMARY"), (None, None, None, true));
         assert_eq!(metrics("orders#P#east", "PRIMARY"), (Some(77824.0), None, None, true));
-        assert_eq!(metrics("events", "PRIMARY"), (Some(0.0), None, None, true));
+        assert_eq!(metrics("events", "PRIMARY"), (Some(0.0), Some(6.0), None, true));
         assert_eq!(metrics("events", "secondary"), (None, None, None, false));
         let (dictionary_query, parameters, limit) = &read.queries[4];
         assert!(dictionary_query.contains("information_schema.INNODB_TABLES"));
@@ -465,7 +468,7 @@ fn userstat_attributes_an_absent_index_to_zero_only_on_its_observed_table() {
                 ("rows_read", 7u64.into()),
             ])]),
         ]);
-        let (observed, note) = indexes(&mut read, "shop", &probe).await.unwrap();
+        let (observed, note) = indexes(&mut read, "shop", &probe, &HashMap::new()).await.unwrap();
         assert!(note.is_none());
         let counts: Vec<_> = observed
             .iter()

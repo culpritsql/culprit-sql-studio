@@ -6,7 +6,7 @@ use ts_rs::TS;
 
 use crate::{
     label,
-    reads::{Flavor, ScanRow},
+    reads::{Flavor, ScanRow, session::Value},
 };
 
 pub mod archive;
@@ -27,6 +27,32 @@ pub use innodb_dictionary::{InnoDbDictionary, InnoDbLeaf};
 pub use innodb_filename::innodb_schema_path;
 pub use projection::{apply_mixed_collations, default_sql, delete_rule, index_key_part};
 
+/// What another view says about the tables of the schema, by their exact name.
+///
+/// A join of two views by the exact name uses no key. The server compares each table with all others, and with 2,000 tables
+/// MySQL 8.4 needed 5 s of CPU to list them instead of 0.04. MariaDB also opens the tables of all other schemas for it.
+/// `DISTINCT` keeps the server from turning this list back into such a join.
+macro_rules! tables_in {
+    ($view:literal, $schema:literal, $columns:literal, $condition:literal) => {
+        concat!(
+            "(SELECT DISTINCT CAST(TABLE_NAME AS BINARY) AS exact_name",
+            $columns,
+            " FROM information_schema.",
+            $view,
+            " WHERE ",
+            $schema,
+            " = CAST(? AS BINARY) AND ",
+            $condition,
+            ")"
+        )
+    };
+}
+
+/// Each `?` of a statement about the catalog is the schema.
+pub fn schema_parameters(sql: &str, schema: &str) -> Vec<Value> {
+    vec![Value::from(schema); sql.matches('?').count()]
+}
+
 pub const TABLE_IO_SUMMARY_SQL: &str =
     "SELECT OBJECT_NAME AS name, COUNT_INSERT AS inserts, COUNT_UPDATE AS updates, COUNT_DELETE AS deletes
        FROM performance_schema.table_io_waits_summary_by_table WHERE OBJECT_SCHEMA = CAST(? AS BINARY)";
@@ -35,13 +61,11 @@ pub const TABLE_FULL_SCAN_SQL: &str =
     "SELECT OBJECT_NAME AS name, COUNT_READ AS read_rows FROM performance_schema.table_io_waits_summary_by_index_usage
       WHERE OBJECT_SCHEMA = CAST(? AS BINARY) AND INDEX_NAME IS NULL";
 
-pub const INDEX_USAGE_SQL: &str = "SELECT i.OBJECT_NAME AS t, i.INDEX_NAME AS i, i.COUNT_FETCH AS read_count,
-            t.COUNT_INSERT + t.COUNT_UPDATE + t.COUNT_DELETE AS write_count
-       FROM performance_schema.table_io_waits_summary_by_index_usage i
-       LEFT JOIN performance_schema.table_io_waits_summary_by_table t
-         ON t.OBJECT_TYPE = i.OBJECT_TYPE AND t.OBJECT_SCHEMA = CAST(i.OBJECT_SCHEMA AS BINARY)
-        AND t.OBJECT_NAME = CAST(i.OBJECT_NAME AS BINARY)
-      WHERE i.OBJECT_SCHEMA = CAST(? AS BINARY) AND i.INDEX_NAME IS NOT NULL";
+/// The writes of a table come from `TABLE_IO_SUMMARY_SQL`. The server can't join the two well. By the exact name it compares
+/// each index with every table. By its key, which ignores case and accents, it finds only one of `Users` and `users`.
+pub const INDEX_USAGE_SQL: &str = "SELECT OBJECT_NAME AS t, INDEX_NAME AS i, COUNT_FETCH AS read_count
+       FROM performance_schema.table_io_waits_summary_by_index_usage
+      WHERE OBJECT_SCHEMA = CAST(? AS BINARY) AND INDEX_NAME IS NOT NULL";
 
 pub const USERSTAT_TABLE_SQL: &str = "SELECT TABLE_NAME AS t, ROWS_CHANGED AS changed FROM information_schema.TABLE_STATISTICS WHERE TABLE_SCHEMA = CAST(? AS BINARY)";
 
@@ -145,12 +169,15 @@ pub const TABLE_ENGINES: &str = "SELECT TABLE_NAME AS name, ENGINE AS engine
     FROM information_schema.TABLES WHERE TABLE_SCHEMA = CAST(? AS BINARY) AND TABLE_TYPE = 'BASE TABLE'";
 
 /// The SQL catalog supplies the expected leaves and the server's case rules for schema/table names.
-pub const INNODB_LEAVES: &str = "SELECT p.TABLE_NAME AS name, p.PARTITION_NAME AS part, p.SUBPARTITION_NAME AS subpart,
+pub const INNODB_LEAVES: &str = concat!(
+    "SELECT p.TABLE_NAME AS name, p.PARTITION_NAME AS part, p.SUBPARTITION_NAME AS subpart,
             CASE WHEN @@lower_case_table_names = 0 THEN p.TABLE_SCHEMA ELSE LOWER(p.TABLE_SCHEMA) END AS stats_schema,
             CASE WHEN @@lower_case_table_names = 0 THEN p.TABLE_NAME ELSE LOWER(p.TABLE_NAME) END AS native_table
-       FROM information_schema.PARTITIONS p JOIN information_schema.TABLES t
-         ON t.TABLE_SCHEMA = CAST(p.TABLE_SCHEMA AS BINARY) AND t.TABLE_NAME = CAST(p.TABLE_NAME AS BINARY)
-      WHERE p.TABLE_SCHEMA = CAST(? AS BINARY) AND t.ENGINE = 'InnoDB'";
+       FROM information_schema.PARTITIONS p JOIN ",
+    tables_in!("TABLES", "TABLE_SCHEMA", "", "ENGINE = 'InnoDB'"),
+    " t ON t.exact_name = CAST(p.TABLE_NAME AS BINARY)
+      WHERE p.TABLE_SCHEMA = CAST(? AS BINARY)"
+);
 
 /// PROCESS grants access to the dictionary independently of individual table grants. Only names from
 /// the selected native schema can cross this query. The server version selects the view, not the spelling.
@@ -261,13 +288,16 @@ impl Kind {
     }
 }
 pub fn tables_query() -> String {
-    "SELECT t.TABLE_NAME AS name, t.TABLE_ROWS AS row_estimate, t.DATA_LENGTH AS data_bytes, t.INDEX_LENGTH AS index_bytes,
+    concat!(
+        "SELECT t.TABLE_NAME AS name, t.TABLE_ROWS AS row_estimate, t.DATA_LENGTH AS data_bytes, t.INDEX_LENGTH AS index_bytes,
         t.ENGINE AS engine, t.TABLE_TYPE AS table_type,
-        CAST(c.CONSTRAINT_NAME IS NOT NULL AS CHAR) AS has_pk
-        FROM information_schema.TABLES t LEFT JOIN information_schema.TABLE_CONSTRAINTS c
-          ON c.TABLE_SCHEMA=CAST(t.TABLE_SCHEMA AS BINARY) AND c.TABLE_NAME=CAST(t.TABLE_NAME AS BINARY)
-         AND c.CONSTRAINT_TYPE='PRIMARY KEY'
-        WHERE t.TABLE_SCHEMA=CAST(? AS BINARY) AND t.TABLE_TYPE='BASE TABLE'".into()
+        CAST(k.exact_name IS NOT NULL AS CHAR) AS has_pk
+        FROM information_schema.TABLES t LEFT JOIN ",
+        tables_in!("TABLE_CONSTRAINTS", "TABLE_SCHEMA", "", "CONSTRAINT_TYPE = 'PRIMARY KEY'"),
+        " k ON k.exact_name = CAST(t.TABLE_NAME AS BINARY)
+        WHERE t.TABLE_SCHEMA=CAST(? AS BINARY) AND t.TABLE_TYPE='BASE TABLE'"
+    )
+    .into()
 }
 pub fn columns_query(defaults: bool) -> String {
     let default = if defaults { "COLUMN_DEFAULT" } else { "NULL" };
@@ -301,20 +331,32 @@ pub fn indexes_query(flavor: Flavor, version: &str, expressions: bool) -> String
     )
 }
 pub fn foreign_keys_query() -> String {
-    "SELECT k.CONSTRAINT_NAME AS name, k.TABLE_NAME AS table_name, k.COLUMN_NAME AS column_name,
+    concat!(
+        "SELECT k.CONSTRAINT_NAME AS name, k.TABLE_NAME AS table_name, k.COLUMN_NAME AS column_name,
         k.REFERENCED_TABLE_SCHEMA AS ref_schema, k.REFERENCED_TABLE_NAME AS ref_table,
         k.REFERENCED_COLUMN_NAME AS ref_column, rc.DELETE_RULE AS delete_rule, rc.UPDATE_RULE AS update_rule,
         CAST(k.ORDINAL_POSITION AS CHAR) AS ordinal
-        FROM information_schema.KEY_COLUMN_USAGE k LEFT JOIN information_schema.REFERENTIAL_CONSTRAINTS rc
-        ON rc.CONSTRAINT_SCHEMA=CAST(k.TABLE_SCHEMA AS BINARY) AND rc.TABLE_NAME=CAST(k.TABLE_NAME AS BINARY) AND rc.CONSTRAINT_NAME=k.CONSTRAINT_NAME
-        WHERE k.TABLE_SCHEMA=CAST(? AS BINARY) AND k.REFERENCED_TABLE_NAME IS NOT NULL ORDER BY k.TABLE_NAME,k.CONSTRAINT_NAME,k.ORDINAL_POSITION".into()
+        FROM information_schema.KEY_COLUMN_USAGE k LEFT JOIN ",
+        tables_in!(
+            "REFERENTIAL_CONSTRAINTS",
+            "CONSTRAINT_SCHEMA",
+            ", CONSTRAINT_NAME, DELETE_RULE, UPDATE_RULE",
+            "REFERENCED_TABLE_NAME IS NOT NULL"
+        ),
+        " rc ON rc.exact_name = CAST(k.TABLE_NAME AS BINARY) AND rc.CONSTRAINT_NAME = k.CONSTRAINT_NAME
+        WHERE k.TABLE_SCHEMA=CAST(? AS BINARY) AND k.REFERENCED_TABLE_NAME IS NOT NULL ORDER BY k.TABLE_NAME,k.CONSTRAINT_NAME,k.ORDINAL_POSITION"
+    )
+    .into()
 }
-pub const AUTO_INCREMENT_QUERY: &str = "SELECT CONCAT(t.TABLE_SCHEMA,'.',t.TABLE_NAME,'.',c.COLUMN_NAME) AS name,
+pub const AUTO_INCREMENT_QUERY: &str = concat!(
+    "SELECT CONCAT(t.TABLE_SCHEMA,'.',t.TABLE_NAME,'.',c.COLUMN_NAME) AS name,
     CONCAT(t.TABLE_SCHEMA,'.',t.TABLE_NAME) AS table_name, CAST(t.AUTO_INCREMENT AS CHAR) AS next_value,
     c.COLUMN_TYPE AS column_type, CAST(@@GLOBAL.auto_increment_increment AS CHAR) AS step
-    FROM information_schema.TABLES t JOIN information_schema.COLUMNS c
-    ON c.TABLE_SCHEMA=CAST(t.TABLE_SCHEMA AS BINARY) AND c.TABLE_NAME=CAST(t.TABLE_NAME AS BINARY)
-    WHERE t.TABLE_SCHEMA=CAST(? AS BINARY) AND c.EXTRA LIKE '%auto_increment%' AND t.AUTO_INCREMENT IS NOT NULL";
+    FROM information_schema.TABLES t JOIN ",
+    tables_in!("COLUMNS", "TABLE_SCHEMA", ", COLUMN_NAME, COLUMN_TYPE", "EXTRA LIKE '%auto_increment%'"),
+    " c ON c.exact_name = CAST(t.TABLE_NAME AS BINARY)
+    WHERE t.TABLE_SCHEMA=CAST(? AS BINARY) AND t.AUTO_INCREMENT IS NOT NULL"
+);
 
 pub fn histogram_query(flavor: Flavor) -> String {
     match flavor {
