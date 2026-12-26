@@ -206,22 +206,29 @@ pub async fn capture_plans(
         );
     }
     session.before_deadline().await;
+    // Without this answer nobody knows whose statements the login may plan, so none is planned.
     let elevated = match driver.until(deadline, crate::family::session::elevated(session)).await {
         Ok(Ok(value)) => Some(value),
-        _ => {
+        Ok(Err(error)) => {
             coverage.note("YSQL plans", culprit_model::message!("provider.yugabyte.coverage.plan_permissions"));
+            coverage.note("YSQL plans", error.message_source());
+            None
+        }
+        Err(_) => {
+            coverage.note("YSQL plans", culprit_model::message!("provider.yugabyte.coverage.plans_deadline"));
             None
         }
     };
+    let planned = if elevated.is_some() { count } else { 0 };
     let mut failed = false;
     let mut foreign = false;
-    for q in workload.queries.iter_mut().take(count) {
+    for q in workload.queries.iter_mut().take(planned) {
         if retained.truncated() {
             break;
         }
         session.before_deadline().await;
         let capture = async {
-            let text = if elevated.ok_or_else(trust::not_its_own)? {
+            let text = if elevated != Some(false) {
                 own_ysql_text_from(session, &q.id, probe.cluster, driver.target().owner.spec())
                     .await?
                     .ok_or_else(trust::not_its_own)?

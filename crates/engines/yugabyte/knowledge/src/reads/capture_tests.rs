@@ -1,5 +1,6 @@
 //! Exercise native declarations with bounded evidence before any transport or Core union conversion.
 use super::{
+    ScanDriver, Target, capture_plans,
     fixture::{BACKEND, NODE, OTHER_NODE, Reader, context, row, survey},
     fixture_owner,
     history::StoredPlan,
@@ -18,6 +19,7 @@ use culprit_protocol::{
 };
 use std::{
     cell::Cell,
+    sync::atomic::{AtomicUsize, Ordering},
     time::{Duration, Instant},
 };
 
@@ -283,5 +285,69 @@ async fn a_node_with_more_tables_than_a_capture_takes_gives_the_first_ones() {
         let scopes = capture.recheck(&mut reader).await.unwrap().scopes;
         let [SnapshotScope::Available { part, .. }] = scopes.as_slice() else { panic!("one source") };
         assert_eq!(part.is_none(), complete, "{rows}");
+    }
+}
+
+/// Its time for all plans is over at the given step: 0 is the history, 1 are its plans, and 2 asks who the login is.
+struct Planner {
+    steps: AtomicUsize,
+    over_at: usize,
+}
+
+impl ScanDriver for Planner {
+    type Elapsed = ();
+    fn target(&self) -> Target<'_> {
+        Target { owner: fixture_owner(), host: HOST, port: PORT, environment: Default::default() }
+    }
+    fn plan_deadline(&self) -> Instant {
+        Instant::now()
+    }
+    async fn estimate(&self, _: &str) -> Result<crate::plan_capture::YugabytePlan> {
+        Err(culprit_model::Error::new(culprit_model::ErrorCode::QueryFailed, "fixture"))
+    }
+    async fn until<T: Send>(
+        &self,
+        _: Instant,
+        work: impl Future<Output = T> + Send,
+    ) -> std::result::Result<T, Self::Elapsed> {
+        if self.steps.fetch_add(1, Ordering::Relaxed) == self.over_at { Err(()) } else { Ok(work.await) }
+    }
+    async fn observe_substep<T: Send>(&self, work: impl Future<Output = Result<T>> + Send) -> Result<T> {
+        work.await
+    }
+}
+
+/// Who the login is stays open for one of two reasons, and neither says anything about its rights.
+#[tokio::test]
+async fn plans_that_ran_out_of_time_are_not_missing_for_a_right() {
+    let note = |id: culprit_model::i18n::Message| id.render();
+    let over = note(culprit_model::message!("provider.yugabyte.coverage.plans_deadline"));
+    let unknown = note(culprit_model::message!("provider.yugabyte.coverage.plan_permissions"));
+    let failed = note(culprit_model::message!("provider.yugabyte.coverage.plans_failed"));
+    let stopped = || CollectionStop::TimedOut.error();
+    let ordinary = || Ok(vec![row(&[("elevated", Some("f"))])]);
+    for (over_at, reply, expected) in [
+        (2, None, vec![over.clone()]),
+        (9, Some(Err(stopped())), vec![unknown, note(stopped().message_source())]),
+        // An ordinary login plans its statements. The time can also end there, or the statement can fail.
+        (3, Some(ordinary()), vec![over]),
+        (9, Some(ordinary()), vec![failed]),
+    ] {
+        let probe = probe::read_from(&mut scripted(local_probe())).await.unwrap();
+        let mut workload = serde_json::from_value(serde_json::json!({
+            "source": "fixture", "windowed": false, "total_time_ms": 1.0, "total_executions": 1.0, "query_count": 1.0,
+            "queries": [{
+                "id": "orders", "text": "SELECT 1", "executions": 1.0, "total_time_ms": 1.0, "mean_time_ms": 1.0,
+                "plans": [], "waits": [],
+            }],
+        }))
+        .unwrap();
+        let mut reader = scripted(reply.into_iter().collect());
+        let mut coverage = culprit_model::Coverage::default();
+        let driver = Planner { steps: AtomicUsize::new(0), over_at };
+        capture_plans(&driver, &mut reader, &probe, &mut workload, 1, &mut coverage).await;
+        assert!(reader.replies.is_empty());
+        let notes = coverage.finish().2.into_iter().filter(|note| note.collector == "YSQL plans");
+        assert_eq!(notes.map(|note| note.message.to_string()).collect::<Vec<_>>(), expected, "step {over_at}");
     }
 }
