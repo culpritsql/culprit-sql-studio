@@ -1,8 +1,10 @@
 //! How a scan lends an engine its own facts.
-use crate::{Observation, SnapshotDraft, facts::MysqlFact};
+use crate::{NativeIndexFacts, NativeTableFacts, Observation, SnapshotDraft, facts::MysqlFact};
 use culprit_model::MeasurementScope;
-use culprit_protocol::own_scan::{Place, ScanFacts};
+use culprit_mssql::catalog::projection::{MssqlIndexExt, MssqlTableExt};
+use culprit_protocol::own_scan::{OwnCatalog, Place, ScanFacts, ScanMeasures};
 use culprit_sqlite_knowledge::{evidence::SqliteFact, file::SqliteFileHealth};
+use culprit_yugabyte_knowledge::catalog_scan::{DocdbIndex, DocdbTable};
 
 fn is_health(fact: &SqliteFact) -> bool {
     matches!(fact, SqliteFact::FileHealth(_))
@@ -75,4 +77,29 @@ fn a_fact_is_added_at_the_end_and_only_the_unwanted_ones_leave() {
     assert_eq!((added.source.as_str(), added.scope), ("wal_file", MeasurementScope::Database));
     scan.remove(&is_health);
     assert_eq!(scan.observations, others);
+}
+
+#[test]
+fn a_scan_lends_a_table_or_an_index_only_to_the_engine_that_kept_something_on_it() {
+    let mut scan: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../fixtures/yugabyte-demo.json")).unwrap();
+    scan.tables.iter_mut().for_each(|table| table.native = None);
+    scan.indexes.iter_mut().for_each(|index| index.native = None);
+    scan.tables[1].native = Some(NativeTableFacts::Yugabyte(Default::default()));
+    scan.indexes[2].native = Some(NativeIndexFacts::Yugabyte(Default::default()));
+    let tables: Vec<_> = OwnCatalog::<DocdbTable, DocdbIndex>::tables(&scan).map(|(table, _)| &table.name).collect();
+    let indexes: Vec<_> = OwnCatalog::<DocdbTable, DocdbIndex>::indexes(&scan).map(|(index, _)| &index.name).collect();
+    assert_eq!((tables, indexes), (vec![&scan.tables[1].name], vec![&scan.indexes[2].name]));
+    assert_eq!(OwnCatalog::<MssqlTableExt, MssqlIndexExt>::tables(&scan).count(), 0);
+    assert_eq!(OwnCatalog::<MssqlTableExt, MssqlIndexExt>::indexes(&scan).count(), 0);
+}
+
+#[test]
+fn a_scan_that_read_no_counters_lends_none() {
+    let mut scan = scan();
+    scan.pressure = None;
+    assert!(ScanMeasures::counters(&scan).is_empty());
+    let point = culprit_mssql::test_support::counter_ratios::sample();
+    scan.pressure.get_or_insert_default().native.resource_counters = Some(vec![point.clone()]);
+    assert_eq!(ScanMeasures::counters(&scan), [point]);
 }
