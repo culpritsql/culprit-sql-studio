@@ -9,11 +9,11 @@ use culprit_model::{
     workload::{
         RecordedTotals, RecordedWaits,
         family::{FamilyBasis, FamilyMember, FollowedAs, RecordedPeriod, RecordedWork, StatementFamily},
-        heavy::{HeavyStatement, RecordedHour},
+        heavy::HeavyStatement,
         share::{OmittedStatements, RankedStatements},
     },
 };
-use culprit_protocol::{IntervalRecording, PartlyRecorded, QueryIdGeneration};
+use culprit_protocol::{IntervalRecording, PartlyRecorded, QueryIdGeneration, RecordedHour};
 
 const UPDATE: &str = "UPDATE app.orders SET state = @state WHERE id = @id";
 /// The source gave it the same hash.
@@ -128,9 +128,8 @@ impl Collector {
     /// Core does this with the saved incidents.
     fn follow(&mut self, hour: UtcHour, heavy: Vec<HeavyStatement>) {
         let ledger = open(self.pages.clone(), hours_to_follow(hour));
-        let (history, finished) = (CollectedQueryPopulation::Unpartitioned, vec![]);
         let [start, until] = [hour.start(), hour.end()].map(Option::unwrap);
-        let read = RecordedHour { history, hour: start, until, heavy, finished };
+        let read = RecordedHour { heavy, ..RecordedHour::new(CollectedQueryPopulation::Unpartitioned, start, until) };
         let after = |opened: &HeavyStatement| {
             let last_seen_at = &UtcHour::containing(&opened.hour).end().unwrap();
             after_hour(OpenIncident { opened, since: &opened.hour, last_seen_at }, &read, &ledger)

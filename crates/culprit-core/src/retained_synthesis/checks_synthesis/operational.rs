@@ -4,11 +4,8 @@ use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::{catalogs::CatalogContext, own::Beside};
 use crate::telemetry::TelemetryRecord;
 use culprit_evidence::original_projection::finding::{FindingEvidence, FindingLinks, OperationalEvidence};
-use culprit_model::{
-    ledger::{AnalyzedHour, HourPage},
-    resources::OpenTransaction,
-};
-use culprit_protocol::derived_diagnosis::DerivedFindingScope;
+use culprit_model::{ledger::HourPage, resources::OpenTransaction};
+use culprit_protocol::{AnalyzedHour, derived_diagnosis::DerivedFindingScope};
 
 pub(super) fn supports(original: &NativeProjection<'_>) -> bool {
     crate::retained_synthesis::collected_evidence::supports_operational(original)

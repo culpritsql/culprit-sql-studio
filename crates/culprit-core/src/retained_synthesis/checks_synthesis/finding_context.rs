@@ -5,10 +5,10 @@ use crate::{Report, analysis::cases::with_its_case};
 use culprit_evidence::original_projection::finding::{FindingEvidence, FindingRows};
 use culprit_model::{
     derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation},
-    ledger::{AnalyzedHour, EarlierPages},
+    ledger::EarlierPages,
 };
 use culprit_protocol::{
-    AssessedChecks, EvaluationSink,
+    AnalyzedHour, AssessedChecks, EvaluationSink,
     derived_diagnosis::{DerivedFindingScope, participants::DerivedWhen},
 };
 

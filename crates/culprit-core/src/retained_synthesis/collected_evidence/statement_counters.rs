@@ -15,12 +15,10 @@ use culprit_evidence::original_projection::{
     statements::{CounterRoster, StatementRecord},
 };
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
-use culprit_model::{
-    ledger::{AnalyzedHour, EarlierPages},
-    locate_error,
-};
+use culprit_model::{NativeQueryIdentity, ledger::EarlierPages, locate_error};
 use culprit_protocol::{
-    StatementCounterRead, derived_diagnosis::DerivedFindingScope, query_definitions::QueryDefinition,
+    AnalyzedHour, RecordedText, StatementCounterRead, derived_diagnosis::DerivedFindingScope,
+    query_definitions::QueryDefinition,
 };
 
 impl StatementRecord for TelemetryRecord {
@@ -85,6 +83,13 @@ pub fn analyze_statement_counters_in<'a>(
         None => None,
     };
     super::compare(workload.as_mut(), hour.as_mut(), earlier)?;
+    if let Some(recorded) = hour.as_mut().and_then(|hour| hour.recorded.as_mut()) {
+        let queries = recorded.heavy.iter().flat_map(|heavy| &heavy.queries);
+        let text = |query: &NativeQueryIdentity| {
+            Some(RecordedText { query: query.clone(), row: query_evidence.definition(query)?.clone() })
+        };
+        recorded.texts = queries.filter_map(text).collect();
+    }
     let analysis_key = primary.original().key()?;
     let policy = AnalysisPolicy {
         analysis_key: &analysis_key,

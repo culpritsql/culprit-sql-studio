@@ -6,7 +6,7 @@ use crate::{
     t,
     workload::{
         family::{FollowedAs, StatementId, WorkExtent},
-        heavy::{ReadPart, RecordedHour},
+        heavy::ReadPart,
         share::WorkMeasure,
     },
 };
@@ -450,16 +450,6 @@ impl HourPage {
             })
             && unsaid(&self.entries, self.followed.clone()) == self.followed
     }
-}
-
-/// What the analysis of one original says about an hour.
-#[derive(Clone, Debug, PartialEq)]
-pub struct AnalyzedHour {
-    pub page: HourPage,
-    /// The page of the next hour, if the original has the first minutes of it too.
-    pub next: Option<HourPage>,
-    /// `None` if the original isn't a history of statements.
-    pub recorded: Option<RecordedHour>,
 }
 
 /// What one source read about one day. It's made from the pages of its hours and stays when those are gone.

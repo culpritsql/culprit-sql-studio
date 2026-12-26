@@ -5,11 +5,11 @@ use culprit_model::{
     derived_diagnosis::CollectedQueryPopulation,
     workload::{
         family::{FamilyBasis, FamilyMember, RecordedPeriod, RecordedWork, StatementFamily},
-        heavy::{HeavyStatement, HeavyWork, RecordedHour},
+        heavy::{HeavyStatement, HeavyWork},
         share::{EarlierHours, HourCompared, RankedStatements},
     },
 };
-use culprit_protocol::{IntervalRecording, QueryIdGeneration};
+use culprit_protocol::{IntervalRecording, QueryIdGeneration, RecordedHour};
 
 /// 2030-05-06, a Monday.
 const MONDAY: i64 = 22_040;
@@ -86,13 +86,8 @@ impl Replayed {
             input: Digest::sha256(until.as_str().as_bytes()),
         };
         let mut page = page_of(read, &ranked).unwrap().unwrap();
-        let mut recorded = RecordedHour {
-            history: CollectedQueryPopulation::Unpartitioned,
-            hour: hour.start().unwrap(),
-            until: until.clone(),
-            heavy: vec![],
-            finished: vec![],
-        };
+        let history = CollectedQueryPopulation::Unpartitioned;
+        let mut recorded = RecordedHour::new(history, hour.start().unwrap(), until.clone());
         let was_large = || self.hours.last().is_some_and(|page| page.hour == hour && !page.large_so_far.is_empty());
         if minutes > 0.0 || was_large() {
             let saved = Saved(self.hours.clone(), self.days.clone());

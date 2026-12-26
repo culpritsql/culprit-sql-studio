@@ -50,6 +50,12 @@ impl<'a> DiagnosticInputs<'a> {
             })
     }
 
+    /// What the measurement's own capture has belongs to its participants.
+    pub fn context_of_other_captures(self) -> bool {
+        let input = self.observation.capture_ref();
+        DiagnosticEvidenceRef::are_distinct(self.context) && !self.context.iter().any(|row| row.belongs_to(&input))
+    }
+
     pub fn valid_blocking_population(self) -> bool {
         self.observation.stream == TelemetryStream::ActivityObservations
             && self.participants.len() < MAX_BLOCKING_PARTICIPANTS as usize

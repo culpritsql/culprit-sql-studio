@@ -3,22 +3,29 @@ use super::{
     explanations::Explanation, invalid,
 };
 use crate::evidence::{NativeProjection, NativeRange};
+use crate::retained_synthesis::collected_evidence::ranking;
 use crate::telemetry::SourceObservation;
-use culprit_checks::{case, query_ranking::rank_statements, work_share};
+use crate::{RetainedStatements, Workload, engines::RankStatements};
+use culprit_checks::{case, work_share};
 use culprit_evidence::original_projection::{
     analysis::AnalysisBudget,
     finding::FindingEvidence,
+    statements::CounterRoster,
     window::{PreparedPopulation, history::index::HistoryInput},
 };
 use culprit_model::{
     derived_diagnosis::CollectedQueryPopulation,
+    finding::{FindingStatement, QueryRef},
     locate_error,
     plan::{DefinitionPayload, PayloadUnavailable},
-    workload::heavy::HeavyStatement,
+    workload::{family::RecordedInterval, heavy::HeavyStatement, share::RecognizedStatements},
 };
-use culprit_protocol::derived_diagnosis::{
-    DerivedFindingScope,
-    participants::{DerivedParticipant, DerivedStatement, DerivedStatementIdentity, DerivedWhen},
+use culprit_protocol::{
+    CountedHistory,
+    derived_diagnosis::{
+        DerivedFindingScope,
+        participants::{DerivedParticipant, DerivedStatement, DerivedStatementIdentity, DerivedWhen},
+    },
 };
 
 pub(super) fn findings(
@@ -90,36 +97,84 @@ pub(super) fn of_incident(
     opening()
 }
 
+/// Where an hour was read.
+pub(super) struct Recorded<'a> {
+    pub original: &'a NativeProjection<'a>,
+    /// The texts of its statements, if another capture has them.
+    pub definitions: Option<&'a NativeProjection<'a>>,
+    pub history: &'a CollectedQueryPopulation,
+}
+
 /// The incident of a statement that needed a large part of an hour. The hour is ranked again, as for its findings, so both
 /// say the same about the statement.
 pub(super) fn of_hour(
-    original: &NativeProjection<'_>,
-    of: &CollectedQueryPopulation,
+    recorded: &Recorded<'_>,
     opened: &HeavyStatement,
     engine: RetainedAccess<'_>,
     rankings: Option<&dyn ReportPartsBuilder>,
 ) -> Result<Explanation> {
     let said = work_share::incident::explanation(opened);
-    let Some(statements) = rankings.and_then(|rankings| rankings.recorded_statements(engine.owner())) else {
-        return Ok(said);
+    let Some(rankings) = rankings else { return Ok(said) };
+    let rank = ranking(rankings, engine);
+    let found = match recorded.original.source().query_history() {
+        Some(_) => recorded.in_history(opened, engine, rank)?,
+        None => recorded.in_counters(opened, engine, &rank)?,
     };
-    let history = HistoryInput::<NativeRange>::require(original)?.index(None)?;
-    // Nobody looks at the plans here.
-    let populations = history.prepare(engine.owner(), |_| Ok(None), |hour| Some(rank_statements(statements, hour)))?;
-    for population in populations {
-        let PreparedPopulation { population, query_inputs, workload, .. } = population?;
-        let Some(workload) = workload.filter(|_| population == *of) else { continue };
-        let ranked = workload.contributors.iter().flat_map(|ranked| &ranked.statements);
-        let mut ranked = ranked.filter(|one| one.members.iter().any(|member| opened.queries.contains(&member.query)));
-        let Some(statement) = ranked.next() else { continue };
-        let Some(recorded) = work_share::facts(&workload, statement) else { continue };
-        let queries = work_share::queries_of(&workload, statement);
-        let FindingEvidence { text, measured, .. } =
-            history.finding(&population, &query_inputs, &queries, Some(statement))?;
-        let Some(measured) = measured else { continue };
-        return case::of_recorded_work(said, *recorded, text, measured, &DerivedWhen::look(opened.hour.canonical()));
+    let Some((statement, FindingEvidence { text, measured: Some(measured), .. })) = found else { return Ok(said) };
+    case::of_recorded_work(said, statement, text, measured, &DerivedWhen::look(opened.hour.canonical()))
+}
+
+impl Recorded<'_> {
+    fn in_history(
+        &self,
+        opened: &HeavyStatement,
+        engine: RetainedAccess<'_>,
+        rank: impl Fn(RecordedInterval<'_>) -> Option<RecognizedStatements>,
+    ) -> Result<Option<(FindingStatement, FindingEvidence)>> {
+        let history = HistoryInput::<NativeRange>::require(self.original)?.index(None)?;
+        // Nobody looks at the plans here.
+        for population in history.prepare(engine.owner(), |_| Ok(None), rank)? {
+            let PreparedPopulation { population, query_inputs, workload, .. } = population?;
+            let Some(workload) = workload.filter(|_| population == *self.history) else { continue };
+            if let Some((statement, queries)) = ranked(&workload, opened) {
+                let of = Some(&statement.statement);
+                let evidence = history.finding(&population, &query_inputs, &queries, of)?;
+                return Ok(Some((statement, evidence)));
+            }
+        }
+        Ok(None)
     }
-    Ok(said)
+
+    fn in_counters(
+        &self,
+        opened: &HeavyStatement,
+        engine: RetainedAccess<'_>,
+        rank: RankStatements<'_>,
+    ) -> Result<Option<(FindingStatement, FindingEvidence)>> {
+        let is_of_history = |counted: CountedHistory| counted.population == *self.history;
+        if !self.original.source().counted_history().is_some_and(is_of_history) {
+            return Err(locate_error!(invalid()));
+        }
+        // Without the texts nobody knows which entries are one statement.
+        let Some(definitions) = self.definitions else { return Ok(None) };
+        let counters = CounterRoster::open::<NativeRange>(self.original)?;
+        let statements = crate::native_spec(engine.owner()).statements();
+        let projected = statements.project_retained(&counters, &[self.original, definitions], rank)?;
+        let Some(RetainedStatements { workload: Some(workload), query_evidence, .. }) = projected else {
+            return Ok(None);
+        };
+        let Some((statement, queries)) = ranked(&workload, opened) else { return Ok(None) };
+        let evidence = query_evidence.finding(&queries, Some(&statement.statement))?;
+        Ok(Some((statement, evidence)))
+    }
+}
+
+/// The statement of an incident among those of an hour, with its queries.
+fn ranked(workload: &Workload, opened: &HeavyStatement) -> Option<(FindingStatement, Vec<QueryRef>)> {
+    let ranked = workload.contributors.iter().flat_map(|ranked| &ranked.statements);
+    let mut own = ranked.filter(|one| one.members.iter().any(|member| opened.queries.contains(&member.query)));
+    let statement = own.next()?;
+    Some((*work_share::facts(workload, statement)?, work_share::queries_of(workload, statement)))
 }
 
 fn has_text(measured: &DerivedParticipant) -> bool {
@@ -205,7 +260,7 @@ mod tests {
     /// The incident of a statement and the finding of the same hour can't say two different things.
     #[tokio::test]
     async fn the_incident_of_an_expensive_hour_names_its_statement_as_the_finding_does() {
-        use super::{HeavyStatement, RetainedAccess, case, of_hour};
+        use super::{HeavyStatement, Recorded, RetainedAccess, case, of_hour};
         use culprit_model::{
             UtcInstant,
             derived_diagnosis::DerivedAttributionStatus,
@@ -257,10 +312,11 @@ mod tests {
         };
         let engine = RetainedAccess::resolve(&roster, original.source().target.engine()).unwrap();
 
-        let unranked = of_hour(&original, &population, &opened, engine, None).unwrap();
+        let recorded = Recorded { original: &original, definitions: None, history: &population };
+        let unranked = of_hour(&recorded, &opened, engine, None).unwrap();
         assert!(unranked.participants.is_empty() && !unranked.claims.is_empty());
         let mut answer = case::CaseExplanation::default();
-        answer.add(of_hour(&original, &population, &opened, engine, Some(&pipeline)).unwrap()).unwrap();
+        answer.add(of_hour(&recorded, &opened, engine, Some(&pipeline)).unwrap()).unwrap();
         let case::JudgedExplanation { explanation, verdict } = answer.judge();
         assert_eq!(verdict.status, DerivedAttributionStatus::StatementConfirmed, "{:#?}", explanation.participants);
         assert!(!verdict.impact.shares.is_empty() && verdict.impact.score > 0.0, "{:?}", verdict.impact);

@@ -19,6 +19,8 @@ pub enum DiagnosticReport<Verdict, Native> {
     OriginalObservation {
         observation: DiagnosticEvidenceRef,
         peers: Vec<DiagnosticEvidenceRef>,
+        /// The rows with the text of what was measured, if another capture has it.
+        definitions: Vec<DiagnosticEvidenceRef>,
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         verdict: Option<Verdict>,
@@ -49,8 +51,8 @@ impl<Verdict: Copy, Native> DiagnosticReport<Verdict, Native> {
 impl<Verdict, Native: NativeAnswer> DiagnosticReport<Verdict, Native> {
     fn inputs(&self) -> DiagnosticInputs<'_> {
         match self {
-            Self::OriginalObservation { observation, peers, .. } => {
-                DiagnosticInputs::from_observation(observation, peers)
+            Self::OriginalObservation { observation, peers, definitions, .. } => {
+                DiagnosticInputs { context: definitions, ..DiagnosticInputs::from_observation(observation, peers) }
             }
             Self::Blocking { observation, participants } => {
                 DiagnosticInputs::from_observation(observation, participants)
@@ -68,6 +70,10 @@ impl<Verdict, Native: NativeAnswer> DiagnosticReport<Verdict, Native> {
         self.inputs().prerequisite
     }
 
+    pub fn definitions(&self) -> &[DiagnosticEvidenceRef] {
+        if let Self::OriginalObservation { definitions, .. } = self { definitions } else { &[] }
+    }
+
     /// Every contributing row participates in pinning, validation and immutable history.
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
         self.inputs().references()
@@ -79,6 +85,7 @@ impl<Verdict, Native: NativeAnswer> DiagnosticReport<Verdict, Native> {
             Self::Blocking { .. } => inputs.valid_blocking_population(),
             Self::OriginalObservation { .. } => {
                 inputs.same_stream_participants()
+                    && inputs.context_of_other_captures()
                     && matches!(
                         inputs.observation.native_key,
                         NativeRecordIdentity::Operational { .. }
@@ -101,3 +108,6 @@ impl<Verdict, Native: NativeAnswer> super::DiagnosticReferences for DiagnosticRe
         Self::references(self)
     }
 }
+
+#[cfg(test)]
+mod tests;

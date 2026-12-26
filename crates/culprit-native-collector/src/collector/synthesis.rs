@@ -7,12 +7,9 @@ use culprit_model::ComponentVersion;
 use culprit_model::Result;
 use culprit_model::locate_error;
 use culprit_model::{
-    derived_diagnosis::DerivedDisplayContext,
-    error_detail::DeliveryProblem,
-    ledger::{AnalyzedHour, EarlierPages},
-    time::canonical_time,
+    derived_diagnosis::DerivedDisplayContext, error_detail::DeliveryProblem, ledger::EarlierPages, time::canonical_time,
 };
-use culprit_protocol::{DiagnosticCaptureRef, MAX_SYNTHESIS_CAPTURES as MAX_DERIVED_CAPTURES};
+use culprit_protocol::{AnalyzedHour, DiagnosticCaptureRef, MAX_SYNTHESIS_CAPTURES as MAX_DERIVED_CAPTURES};
 mod automatic;
 mod context;
 pub(crate) mod store;

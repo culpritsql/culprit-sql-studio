@@ -8,12 +8,11 @@ use culprit_model::{
         valid_derived_label,
     },
     error_detail::DeliveryProblem,
-    ledger::AnalyzedHour,
     locate_error,
     time::canonical_time,
 };
 use culprit_protocol::{
-    MAX_SYNTHESIS_CAPTURES, ProjectedFindings, ReplayOrigin, ReplaySource, SynthesisProjection,
+    AnalyzedHour, MAX_SYNTHESIS_CAPTURES, ProjectedFindings, ReplayOrigin, ReplaySource, SynthesisProjection,
     derived_diagnosis::{DerivedDiagnosis, DerivedDiagnosisDescription, DerivedInputReference},
     synthesis_output_budget::OutputBudget,
 };

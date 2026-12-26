@@ -5,21 +5,21 @@ use super::{
     DiagnosticObservationUpdate, DiagnosticOriginalRow, DiagnosticRecoveryProof, DiagnosticSignal, OriginalEvidence,
     Result, TelemetryRecord, invalid,
 };
-use crate::telemetry::{
-    DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticReport, DiagnosticScope, Observation, ObservationBody,
-};
+use crate::telemetry::{DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticReport, DiagnosticScope};
 use culprit_checks::ledger::{AfterHour, Ledger, OpenIncident, after_hour, comes_back, opening, whole_hour};
+use culprit_evidence::original_projection::statements::StatementRecord;
 use culprit_model::{
-    UtcInstant,
+    NativeQueryIdentity,
     derived_diagnosis::CollectedQueryPopulation,
     ledger::UtcHour,
     locate_error,
     runtime_measurement::{RuntimeMeasurement, RuntimeMetricKey},
-    workload::heavy::{HeavyStatement, HeavyWork, RecordedHour},
+    workload::heavy::{HeavyStatement, HeavyWork},
 };
 use culprit_protocol::{
-    DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticOriginals,
-    QueryExecutionPopulation, QueryHistoryDescription, StatementCounterSample,
+    CountedStatements, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticOriginals,
+    QueryExecutionPopulation, QueryHistoryDescription, RecordedHour, RecordedText, StatementCounterSample,
+    StatementObservation, StatementPoint,
     diagnostic_revision::{Absence, ObservationBatch},
 };
 use std::collections::{BTreeMap, HashMap};
@@ -32,8 +32,15 @@ pub struct HeavyStatementEvidence<'a> {
     scope: DiagnosticScope,
     input: &'a DiagnosticCaptureRef,
     recorded: &'a RecordedHour,
-    /// Of each statement, the row that took the most time first.
-    rows: Vec<Vec<DiagnosticEvidenceRef>>,
+    rows: Vec<StatementRows>,
+}
+
+/// The rows of one statement.
+struct StatementRows {
+    /// The one that took the most time comes first.
+    measured: Vec<DiagnosticEvidenceRef>,
+    /// The rows with its text, if this capture doesn't have it.
+    definitions: Vec<DiagnosticEvidenceRef>,
 }
 
 impl<'a> HeavyStatementEvidence<'a> {
@@ -48,8 +55,7 @@ impl<'a> HeavyStatementEvidence<'a> {
         let rows = rows_of_each(source.query_history(), rows, recorded)?;
         if !recorded.is_valid()
             || !source.read_hour_until(&recorded.until)
-            || recorded.heavy.iter().any(|statement| !statement.is_valid() || statement.hour != recorded.hour)
-            || rows.iter().any(Vec::is_empty)
+            || rows.iter().any(|rows| rows.measured.is_empty())
         {
             return Err(locate_error!(invalid()));
         }
@@ -78,11 +84,13 @@ impl<'a> HeavyStatementEvidence<'a> {
         let (ongoing, others): (Vec<_>, Vec<_>) =
             batch.ongoing().partition(|episode| after[&episode.id] == AfterHour::GoesOn);
         for (heavy, rows) in self.recorded.heavy.iter().zip(&self.rows) {
+            let costliest = &rows.measured[0];
             let record = |episode: &mut DiagnosticEpisode| {
                 self.finish(episode);
                 episode.report = Some(DiagnosticReport::OriginalObservation {
-                    observation: rows[0].clone(),
-                    peers: rows[1..].to_vec(),
+                    observation: rows.measured[0].clone(),
+                    peers: rows.measured[1..].to_vec(),
+                    definitions: rows.definitions.clone(),
                     verdict: None,
                 });
                 // The hour already says everything, so there's no question to ask.
@@ -90,7 +98,7 @@ impl<'a> HeavyStatementEvidence<'a> {
                 Ok(())
             };
             if let Some(episode) = ongoing.iter().find(|episode| episode.signal.is_about(heavy)) {
-                batch.observe(&episode.signal, &rows[0], |episode, _| record(episode))?;
+                batch.observe(&episode.signal, costliest, |episode, _| record(episode))?;
                 continue;
             }
             // The one that is ongoing is about another kind of work, or it can't be recognized any more.
@@ -101,9 +109,9 @@ impl<'a> HeavyStatementEvidence<'a> {
             };
             match self.paused(&batch, &opened) {
                 Paused::ReadLate => {}
-                Paused::ComesBack(episode) => batch.come_back(episode, &self.recorded.hour, &rows[0], record)?,
+                Paused::ComesBack(episode) => batch.come_back(episode, &self.recorded.hour, costliest, record)?,
                 Paused::None => {
-                    batch.observe(&signal(opened, &rows[0]), &rows[0], |episode, _| record(episode))?;
+                    batch.observe(&signal(opened, costliest), costliest, |episode, _| record(episode))?;
                 }
             }
         }
@@ -164,12 +172,12 @@ impl<'a> HeavyStatementEvidence<'a> {
         last.map_or(Paused::None, Paused::ComesBack)
     }
 
-    fn statement(&self, episode: &DiagnosticEpisode) -> Option<(&HeavyStatement, &[DiagnosticEvidenceRef])> {
+    fn statement(&self, episode: &DiagnosticEpisode) -> Option<(&HeavyStatement, &StatementRows)> {
         if episode.scope != self.scope || !episode.is_valid() {
             return None;
         }
         let mut heavy = self.recorded.heavy.iter().zip(&self.rows);
-        heavy.find(|(heavy, _)| episode.signal.is_about(heavy)).map(|(heavy, rows)| (heavy, rows.as_slice()))
+        heavy.find(|(heavy, _)| episode.signal.is_about(heavy))
     }
 }
 
@@ -185,7 +193,7 @@ impl OriginalEvidence for HeavyStatementEvidence<'_> {
     fn starts_episode(&self, episode: &DiagnosticEpisode) -> Result<bool> {
         Ok(episode.first_seen_at == self.recorded.until
             && self.statement(episode).is_some_and(|(heavy, rows)| {
-                rows[0] == episode.first
+                rows.measured[0] == episode.first
                     && episode.signal.heavy_statement().is_some_and(|opened| {
                         opened.hour == heavy.hour
                             && opened.so_far == heavy.so_far
@@ -196,11 +204,15 @@ impl OriginalEvidence for HeavyStatementEvidence<'_> {
     }
 
     fn matches_episode(&self, episode: &DiagnosticEpisode) -> bool {
-        let Some(DiagnosticReport::OriginalObservation { observation, peers, verdict: None }) = &episode.report else {
+        let Some(DiagnosticReport::OriginalObservation { observation, peers, definitions, verdict: None }) =
+            &episode.report
+        else {
             return false;
         };
         observation == &episode.latest
-            && self.statement(episode).is_some_and(|(_, rows)| rows[0] == *observation && rows[1..] == **peers)
+            && self.statement(episode).is_some_and(|(_, rows)| {
+                rows.measured[0] == *observation && rows.measured[1..] == **peers && rows.definitions == *definitions
+            })
     }
 
     fn confirms_recovery(&self, episode: &DiagnosticEpisode, proof: &DiagnosticRecoveryProof) -> bool {
@@ -231,6 +243,27 @@ impl DiagnosticEpisode {
     }
 }
 
+impl CollectionDescription {
+    /// Whether this row of the capture has the text of one of the measured statements.
+    pub(crate) fn defines<'r>(
+        &self,
+        record: &TelemetryRecord,
+        measured: impl IntoIterator<Item = &'r TelemetryRecord>,
+    ) -> Result<bool> {
+        let Some(definition) = record.statement_definition() else { return Ok(false) };
+        let is_known = measured.into_iter().flat_map(counted).any(|point| point.sample.identity == definition.identity);
+        Ok(is_known && definition.matches_source(self)?)
+    }
+}
+
+/// One record can have the counters of many statements.
+fn counted(record: &TelemetryRecord) -> Vec<StatementPoint<'_>> {
+    match record.operational().and_then(StatementObservation::counted_statements) {
+        Some(CountedStatements::Listed(points)) => points,
+        Some(CountedStatements::All(_)) | None => Vec::new(),
+    }
+}
+
 /// Whether the hour can change an incident at all. Most hours don't, and then nobody has to read the capture again.
 pub fn can_change_incidents(previous: Option<&DiagnosticCheckpoint>, recorded: &RecordedHour, ledger: &Ledger) -> bool {
     let mut open = previous.into_iter().flat_map(|checkpoint| &checkpoint.episodes);
@@ -253,32 +286,71 @@ fn rows_of_each(
     history: Option<&QueryHistoryDescription>,
     rows: &[DiagnosticOriginalRow<'_>],
     recorded: &RecordedHour,
-) -> Result<Vec<Vec<DiagnosticEvidenceRef>>> {
+) -> Result<Vec<StatementRows>> {
     let mut statements = HashMap::<&str, Vec<_>>::new();
     for (index, heavy) in recorded.heavy.iter().enumerate() {
         for query in &heavy.queries {
             statements.entry(&query.query_id).or_default().push((index, &query.qualifiers));
         }
     }
-    let mut found = vec![Vec::new(); recorded.heavy.len()];
+    let mut found = Vec::new();
+    found.resize_with(recorded.heavy.len(), Vec::new);
+    let mut add = |query: &str, own: &BTreeMap<String, String>, row: MeasuredRow<'_>| {
+        for (index, _) in statements.get(query).into_iter().flatten().filter(|(_, qualifiers)| *qualifiers == own) {
+            found[*index].push(row);
+        }
+    };
     for row in rows {
-        let measured = match (row.record, history) {
+        match (row.record, history) {
             (TelemetryRecord::QueryRuntime(runtime), Some(history)) if is_of(history, runtime, recorded)? => {
-                let query = runtime.key.references.query.as_ref().map(|query| &query.native);
-                query.map(|query| (query.id.as_str(), &query.qualifiers, time(runtime)))
+                if let Some(query) = &runtime.key.references.query {
+                    let measured = MeasuredRow { time: time(runtime), row: row.reference, counted: None };
+                    add(&query.native.id, &query.native.qualifiers, measured);
+                }
             }
-            (
-                TelemetryRecord::Operational(Observation { body: ObservationBody::StatementCounters(sample), .. }),
-                None,
-            ) => Some((sample.identity.query_id.as_str(), &sample.identity.qualifiers, counted_time(sample))),
-            _ => None,
-        };
-        let Some((query, own, time)) = measured else { continue };
-        for (index, _) in statements.get(query).into_iter().flatten().filter(|(_, qualifiers)| **qualifiers == *own) {
-            found[*index].push((time, row.reference));
+            (record, None) => {
+                for StatementPoint { sample, .. } in counted(record) {
+                    let query = &sample.identity;
+                    let measured = MeasuredRow { time: counted_time(sample), row: row.reference, counted: Some(query) };
+                    add(&query.query_id, &query.qualifiers, measured);
+                }
+            }
+            _ => {}
         }
     }
-    Ok(found.into_iter().map(costliest).collect())
+    Ok(found.into_iter().map(|rows| StatementRows::costliest(rows, &recorded.texts)).collect())
+}
+
+#[derive(Clone, Copy)]
+struct MeasuredRow<'a> {
+    time: f64,
+    row: &'a DiagnosticEvidenceRef,
+    /// The one it counts. Its text is in another capture.
+    counted: Option<&'a NativeQueryIdentity>,
+}
+
+impl StatementRows {
+    fn costliest(mut rows: Vec<MeasuredRow<'_>>, texts: &[RecordedText]) -> Self {
+        // Rows that arrive in another order have to give the same incident.
+        let place = |of: &MeasuredRow<'_>| (of.row.batch_id.clone(), of.row.row_ordinal);
+        rows.sort_by(|one, other| other.time.total_cmp(&one.time).then_with(|| place(one).cmp(&place(other))));
+        let mut chosen = Self { measured: Vec::new(), definitions: Vec::new() };
+        for MeasuredRow { row, counted, .. } in rows {
+            if !chosen.measured.contains(row) {
+                if chosen.measured.len() == MOST_ROWS {
+                    continue;
+                }
+                chosen.measured.push(row.clone());
+            }
+            let text = texts.iter().find(|text| counted == Some(&text.query)).map(|text| &text.row);
+            if let Some(text) = text.filter(|text| !chosen.definitions.contains(text))
+                && chosen.definitions.len() < MOST_ROWS
+            {
+                chosen.definitions.push(text.clone());
+            }
+        }
+        chosen
+    }
 }
 
 fn is_of(
@@ -293,13 +365,6 @@ fn is_of(
             matches!(&recorded.history, CollectedQueryPopulation::Population { identity } if identity == of)
         }
     })
-}
-
-fn costliest(mut rows: Vec<(f64, &DiagnosticEvidenceRef)>) -> Vec<DiagnosticEvidenceRef> {
-    // Rows that arrive in another order have to give the same incident.
-    let place = |row: &DiagnosticEvidenceRef| (row.batch_id.clone(), row.row_ordinal);
-    rows.sort_by(|(one, first), (other, second)| other.total_cmp(one).then_with(|| place(first).cmp(&place(second))));
-    rows.into_iter().take(MOST_ROWS).map(|(_, row)| row.clone()).collect()
 }
 
 fn time<Pages>(row: &RuntimeMeasurement<Pages>) -> f64 {

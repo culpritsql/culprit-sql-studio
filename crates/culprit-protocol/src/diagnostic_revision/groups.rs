@@ -253,6 +253,7 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
                 verdict: group.verdict,
                 observation: group.observation.clone(),
                 peers: group.peers.clone(),
+                definitions: Vec::new(),
             },
         })
     }

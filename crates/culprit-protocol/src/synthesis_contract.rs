@@ -106,6 +106,7 @@ pub trait ReplaySource {
     fn replay_origin(&self) -> Option<ReplayOrigin<'_>>;
 }
 
+use crate::AnalyzedHour;
 use crate::derived_diagnosis::{
     DerivedChange, DerivedChangeEvaluation, DerivedDiagnosisDescription, DerivedFinding, DerivedFindingScope,
     DerivedIncident, RecordedFinding,
@@ -113,7 +114,7 @@ use crate::derived_diagnosis::{
 use crate::synthesis_output_budget::OutputBudget;
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, DerivedContextIssue, DerivedOutputGap, EvidenceUse};
 use culprit_model::reports::jobs::NativeJobIdentity;
-use culprit_model::{CheckAssessment, CheckId, finding::LockedCheck, ledger::AnalyzedHour};
+use culprit_model::{CheckAssessment, CheckId, finding::LockedCheck};
 
 /// One assessed population, including the unavailability facts behind its locked checks.
 /// The scope and catalog indexes refer to the caller's authenticated original order.

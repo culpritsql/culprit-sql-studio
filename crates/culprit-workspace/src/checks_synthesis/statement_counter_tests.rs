@@ -1055,7 +1055,7 @@ async fn statement_rosters_preserve_native_order_and_exact_user_receipts_on_reve
             let contribution =
                 StatementContribution { id: id.clone(), definition: index, counter: row.position, preceding: None };
             let evidence = selected.bind(vec![contribution]).unwrap();
-            let finding = evidence.finding(&[QueryRef { id, plan_node: None, note: None }]).unwrap();
+            let finding = evidence.finding(&[QueryRef { id, plan_node: None, note: None }], None).unwrap();
             let links = vec![expected[index].clone(), definitions.reference(index).unwrap()];
             assert_eq!(finding.links.finish(), (links, None));
         }
@@ -1152,3 +1152,5 @@ async fn two_intervals_that_meet_compare_latency_and_work_per_call_and_each_stan
         assert!(!finding.finding.summary.contains("30 calls"), "{}", finding.finding.summary);
     }
 }
+
+mod busy_hour;

@@ -16,13 +16,14 @@ use culprit_model::derived_diagnosis::{CollectedAnalysisLimitation, CollectedQue
 use culprit_model::{
     Digest, Environment, SourceId, UtcInstant,
     analysis_provenance::AnalysisOrigin,
-    ledger::{AnalyzedHour, EarlierPages},
+    ledger::EarlierPages,
     locate_error,
-    workload::{family::RecordedInterval, heavy::RecordedHour, share::RecognizedStatements},
+    workload::{family::RecordedInterval, share::RecognizedStatements},
 };
 use culprit_model::{Result, Roster, derived_diagnosis::runtime::CapturedTotals, error_detail::DeliveryProblem};
 use culprit_protocol::{
-    CollectionTarget, derived_diagnosis::DerivedFindingScope, synthesis_catalog::coverage::canonical_sources,
+    AnalyzedHour, CollectionTarget, RecordedHour, derived_diagnosis::DerivedFindingScope,
+    synthesis_catalog::coverage::canonical_sources,
 };
 
 pub mod catalog_findings;
@@ -190,7 +191,7 @@ fn analyze_populations(
 
 /// The rule that finds the statements behind the work of one interval. `None` if the engine can't say which queries are one
 /// statement.
-fn ranking(
+pub(in crate::retained_synthesis) fn ranking(
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     engine: RetainedAccess<'_>,
 ) -> impl Fn(RecordedInterval<'_>) -> Option<RecognizedStatements> + use<> {
@@ -270,7 +271,7 @@ fn hour_of(
     let Some(hour) = page.hour.start() else { return Ok(None) };
     let read = UtcInstant::parse(&period.interval.until).map_err(|_| locate_error!(invalid()))?;
     let until = page.hour.end().map_or(read.clone(), |end| read.min(end));
-    let recorded = RecordedHour { history: population.clone(), hour, until, heavy: Vec::new(), finished: Vec::new() };
+    let recorded = RecordedHour::new(population.clone(), hour, until);
     let next = ledger::next_page_of(&page, &period.interval);
     Ok(Some(AnalyzedHour { page, next, recorded: Some(recorded) }))
 }

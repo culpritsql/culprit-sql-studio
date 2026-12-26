@@ -158,10 +158,12 @@ impl DiagnosticOriginalEvidence {
     }
 
     pub fn matches_episode(&self, episode: &DiagnosticEpisode) -> bool {
-        let Some(DiagnosticReport::OriginalObservation { observation, peers, verdict }) = &episode.report else {
+        let Some(DiagnosticReport::OriginalObservation { observation, peers, definitions, verdict }) = &episode.report
+        else {
             return false;
         };
-        if episode.scope != *self.scope || !episode.is_valid() || observation != &episode.latest {
+        let has_texts = !definitions.is_empty();
+        if episode.scope != *self.scope || !episode.is_valid() || observation != &episode.latest || has_texts {
             return false;
         }
         if let Some(interval) = episode.signal.counter_interval() {

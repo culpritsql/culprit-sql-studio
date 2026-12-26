@@ -51,6 +51,8 @@ struct SelectedReport<'a, 'r> {
     position: usize,
     /// The poll whose wait a page follow-up looked at. That can be a later one than the poll that opened the incident.
     poll: Option<&'a NativeProjection<'a>>,
+    /// The capture that has the text of what was measured, if it isn't the same one.
+    definitions: Option<&'a NativeProjection<'a>>,
 }
 
 /// Only a selected input crosses roster admission. Native interpretation cannot
@@ -170,7 +172,12 @@ impl<'a> IncidentExplanations<'a> {
             Some(poll) => self.originals.capture(&poll)?.map(|poll| poll.projection()),
             None => None,
         };
-        Ok(Some(SelectedReport { input, original, position, poll }))
+        // One read has all of them.
+        let definitions = match report.definitions().first() {
+            Some(text) => self.originals.resolve(text)?.map(|(original, _)| original),
+            None => None,
+        };
+        Ok(Some(SelectedReport { input, original, position, poll, definitions }))
     }
 
     fn explain(
@@ -302,7 +309,7 @@ fn from_report<'a>(
     roster: &Roster,
     rankings: Option<&dyn ReportPartsBuilder>,
 ) -> Result<Explanation> {
-    let SelectedReport { original, position, .. } = selected;
+    let SelectedReport { original, position, definitions, .. } = selected;
     let engine = RetainedAccess::resolve(roster, original.source().target.engine())?;
     match selected.input {
         ReportInput::Blocking(activity) => blocking_impl(&activity, engine),
@@ -311,7 +318,8 @@ fn from_report<'a>(
         ReportInput::Original(observation) => observation.explain(original, position, engine),
         ReportInput::Statement(opened) => match &episode.scope.population {
             DiagnosticPopulation::QueryHistory { history } => {
-                queries::of_hour(original, history, opened, engine, rankings)
+                let recorded = queries::Recorded { original, definitions, history };
+                queries::of_hour(&recorded, opened, engine, rankings)
             }
             _ => Err(locate_error!(invalid())),
         },

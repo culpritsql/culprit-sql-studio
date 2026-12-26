@@ -3,11 +3,12 @@
 use super::{OriginalProjection, invalid};
 use culprit_model::{FindingId, Profile, derived_diagnosis::DerivedGuidance};
 use culprit_model::{
-    Result,
+    NativeQueryIdentity, Result,
     finding::{FindingCause, FindingFacts, QueryRef},
     locate_error,
     plan::deadlock::DeadlockGroup,
     serialization::json_size,
+    workload::family::{FamilyMember, StatementFamily},
 };
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, RetainedRecord,
@@ -37,6 +38,22 @@ impl FindingEvidence {
     ) -> Result<Self> {
         let text = if let [single] = queries { sole(single)? } else { None };
         Ok(Self { text, ..Self::of_rows(links) })
+    }
+
+    /// Gives it the text of the costliest query of the statement whose text was read. If they are known to be one
+    /// statement, all have the same.
+    pub(super) fn name<'q>(
+        &mut self,
+        statement: &StatementFamily,
+        definitions: impl Iterator<Item = &'q DefinedQuery> + Clone,
+    ) {
+        let of = |member: &FamilyMember| {
+            let mut own = definitions.clone().filter(|definition| definition.identity == member.query);
+            own.find(|definition| definition.sql.is_available())
+        };
+        if let Some(text) = statement.members.iter().find_map(of) {
+            self.text = Some(text.clone());
+        }
     }
 
     pub fn of_rows(links: FindingLinks) -> Self {
@@ -259,13 +276,22 @@ impl StatementEvidence {
         Ok(())
     }
 
-    pub fn finding(&self, queries: &[QueryRef]) -> Result<FindingEvidence> {
-        let matched = queries.iter().filter_map(|query| self.entries.get(&query.id));
-        FindingEvidence::collect(
+    /// The row with the text of a query.
+    pub fn definition(&self, query: &NativeQueryIdentity) -> Option<&DiagnosticEvidenceRef> {
+        self.entries.values().find(|(known, _)| known.identity == *query).map(|(known, _)| &known.reference)
+    }
+
+    pub fn finding(&self, queries: &[QueryRef], statement: Option<&StatementFamily>) -> Result<FindingEvidence> {
+        let matched = queries.iter().filter_map(|query| self.entries.get(&query.id)).collect::<Vec<_>>();
+        let mut found = FindingEvidence::collect(
             queries,
             |single| Ok(self.entries.get(&single.id).map(|(query, _)| query.clone())),
-            FindingLinks::first(matched.flat_map(|(_, inputs)| inputs.iter().cloned().map(Ok)))?,
-        )
+            FindingLinks::first(matched.iter().flat_map(|(_, inputs)| inputs.iter().cloned().map(Ok)))?,
+        )?;
+        if let Some(statement) = statement {
+            found.name(statement, matched.iter().map(|(query, _)| query));
+        }
+        Ok(found)
     }
 }
 

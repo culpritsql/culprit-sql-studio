@@ -14,16 +14,17 @@ use culprit_model::{
     Digest, SharedResourceIdentity, SharedResourceKind, UtcInstant,
     cause::CauseSubject,
     derived_diagnosis::CollectedQueryPopulation,
-    ledger::{AnalyzedHour, Covered, HourPage, LedgerKey, LedgerMeasure, LedgerValue, UtcHour},
+    ledger::{Covered, HourPage, LedgerKey, LedgerMeasure, LedgerValue, UtcHour},
     workload::{
         RuntimePopulationMembership,
         family::{StatementId, WorkExtent},
-        heavy::{HeavyStatement, HeavyWork, RecordedHour},
+        heavy::{HeavyStatement, HeavyWork},
         share::WorkMeasure,
     },
 };
 use culprit_protocol::{
-    DiagnosticLifecycle, NativeReadContext, SourcePartition, runtime_population::NativeRuntimePopulationCatalog,
+    AnalyzedHour, DiagnosticLifecycle, NativeReadContext, RecordedHour, SourcePartition,
+    runtime_population::NativeRuntimePopulationCatalog,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -123,13 +124,8 @@ fn recorded_in(hour: UtcHour, query: NativeQueryIdentity) -> RecordedHour {
         queries: vec![query],
         work: vec![work],
     };
-    RecordedHour {
-        history: CollectedQueryPopulation::Unpartitioned,
-        hour: heavy.hour.clone(),
-        until: hour.end().unwrap(),
-        heavy: vec![heavy],
-        finished: vec![],
-    }
+    let (history, until) = (CollectedQueryPopulation::Unpartitioned, hour.end().unwrap());
+    RecordedHour { heavy: vec![heavy.clone()], ..RecordedHour::new(history, heavy.hour, until) }
 }
 
 impl Synthesizer for HeavyAnalysis {

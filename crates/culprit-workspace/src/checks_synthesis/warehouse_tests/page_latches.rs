@@ -95,7 +95,7 @@ async fn hydrate(warehouse: &Warehouse, family: EvidenceFamily) -> EvidenceCaptu
         .unwrap()
 }
 
-async fn seal_diagnostics(episode: DiagnosticEpisode, seq: u64) -> EvidenceCapture {
+pub(in crate::checks_synthesis) async fn seal_diagnostics(episode: DiagnosticEpisode, seq: u64) -> EvidenceCapture {
     let revision = DiagnosticRevision::between(None, episode, "2020-01-01T12:00:05Z").unwrap().unwrap();
     let parent = revision
         .episode

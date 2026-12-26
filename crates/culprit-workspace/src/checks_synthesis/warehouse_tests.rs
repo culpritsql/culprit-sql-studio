@@ -13,14 +13,14 @@ use culprit_model::{
     error::{ErrorDetail, Result},
     error_detail::DeliveryProblem,
     events::EventSource,
-    ledger::{AnalyzedHour, EarlierPages, HourPage, LedgerMeasure, UtcHour},
+    ledger::{EarlierPages, HourPage, LedgerMeasure, UtcHour},
     plan::DefinitionPayload,
     time::{SourceContinuity, canonical_time},
     workload::share::{EarlierHours, HourCompared, WorkMeasure},
 };
 use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 use culprit_protocol::{
-    CollectionTarget, MAX_SYNTHESIS_CAPTURES as MAX_DERIVED_CAPTURES, SourcePartition, TelemetryStream,
+    AnalyzedHour, CollectionTarget, MAX_SYNTHESIS_CAPTURES as MAX_DERIVED_CAPTURES, SourcePartition, TelemetryStream,
     derived_diagnosis::{DERIVED_DIAGNOSIS_SOURCE, DerivedChangeEvaluation, participants::DerivedHistoryMatch},
 };
 mod agent_steps;
@@ -28,6 +28,7 @@ mod digest_regression;
 mod many_rows;
 mod ownership;
 mod page_latches;
+pub(super) use page_latches::seal_diagnostics;
 mod parameter_sensitivity;
 mod references;
 mod relational_inputs;

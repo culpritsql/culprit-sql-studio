@@ -4,8 +4,9 @@ use crate::query_family::recorded::TEXT_RULES;
 use culprit_model::{
     UtcInstant,
     ledger::UtcHour,
-    workload::heavy::{HeavyStatement, HeavyWork, RecordedHour},
+    workload::heavy::{HeavyStatement, HeavyWork},
 };
+use culprit_protocol::RecordedHour;
 use std::ops::Range;
 
 /// An old hour can be read later than the ones after it. So many of them can show that it's over already.

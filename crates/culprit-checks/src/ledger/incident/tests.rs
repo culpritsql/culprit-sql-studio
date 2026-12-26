@@ -40,7 +40,7 @@ fn quiet(hours: impl IntoIterator<Item = i64>) -> Ledger {
 fn read(hour: i64, heavy: &[HeavyStatement]) -> RecordedHour {
     let [hour, until] = [UtcHour(hour).start(), UtcHour(hour).end()].map(Option::unwrap);
     let history = CollectedQueryPopulation::Unpartitioned;
-    RecordedHour { history, hour, until, heavy: heavy.to_vec(), finished: vec![] }
+    RecordedHour { heavy: heavy.to_vec(), ..RecordedHour::new(history, hour, until) }
 }
 
 /// The incident opened or came back in the hour `since`, and was last seen when that was over.

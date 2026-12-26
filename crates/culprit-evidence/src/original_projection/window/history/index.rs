@@ -23,7 +23,7 @@ use culprit_model::{
     locate_error,
     plan::{DefinitionPayload, PayloadUnavailable},
     runtime_measurement::{RuntimeMeasurement, RuntimePageStatistics, StatementReferences, WaitMeasurement},
-    workload::family::{FamilyMember, StatementFamily},
+    workload::family::StatementFamily,
 };
 use culprit_protocol::{
     CollectionTarget, DiagnosticEvidenceRef,
@@ -278,14 +278,9 @@ impl<'a, D: HistoryDomain> QueryHistory<'a, D> {
             links,
         )?;
         if let Some(statement) = statement {
-            // The costliest of its queries whose text was read. If they are known to be one statement, all have the same.
             let definitions = inputs.iter().filter_map(|input| self.link(&input.references).transpose());
             let definitions = definitions.collect::<Result<Vec<_>>>()?;
-            let of = |member: &FamilyMember| {
-                let mut own = definitions.iter().filter(|definition| definition.identity == member.query);
-                own.find(|definition| definition.sql.is_available())
-            };
-            found.text = statement.members.iter().find_map(of).cloned().or(found.text);
+            found.name(statement, definitions.iter());
         }
         Ok(found)
     }

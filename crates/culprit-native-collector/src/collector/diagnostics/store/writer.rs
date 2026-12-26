@@ -6,11 +6,10 @@ use culprit_model::{
     serialization::json_size,
     time::SourceContinuity,
     valid_digest,
-    workload::heavy::RecordedHour,
 };
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticCaptureRef, DiagnosticLifecycle,
-    MAX_DIAGNOSTIC_EPISODES, OutboxCaptureState,
+    MAX_DIAGNOSTIC_EPISODES, OutboxCaptureState, RecordedHour,
     collector_diagnostics::{CheckedTransition, forget_oldest},
     diagnostic_revision::RevisionEvidence,
 };

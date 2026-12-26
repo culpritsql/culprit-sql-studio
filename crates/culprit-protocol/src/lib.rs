@@ -81,6 +81,7 @@ mod page_prerequisite;
 mod published_resources;
 mod range_domain;
 mod read_connections;
+mod recorded_hour;
 pub use read_connections::{
     MAX_READ_CONNECTION_ATTEMPTS, MAX_READ_CONNECTION_PHASES, ReadConnectionAttempt, ReadConnectionOutcome,
     ReadConnectionPhase, ReadConnectionStage, ReadConnectionUse, ReadConnectionWork,
@@ -193,6 +194,7 @@ pub use published_resources::*;
 pub use range_domain::{RangeDomain, StreamAdvance};
 pub use read_fingerprint::declared_read_fingerprint;
 pub use recipes::{RecipeQualificationAssessment, RecipeQualificationState, RecipeQualificationSummary};
+pub use recorded_hour::{AnalyzedHour, RecordedHour, RecordedText};
 pub use request::{
     CollectionRequest, CollectionRequestFields, Dataset, MAX_HISTORY_WINDOW_SECONDS, RequestBinding, Selection,
     SelectionFields, history_bounds,

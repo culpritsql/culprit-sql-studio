@@ -6,11 +6,10 @@ use culprit_model::{
     Digest, UtcInstant,
     cause::CauseSubject,
     derived_diagnosis::CollectedQueryPopulation,
-    ledger::{
-        AnalyzedHour, Covered, EarlierPages, HourPage, LedgerKey, LedgerMeasure, LedgerValue, NotRead, Reading, UtcHour,
-    },
-    workload::{family::WorkExtent, heavy::RecordedHour, share::WorkMeasure},
+    ledger::{Covered, EarlierPages, HourPage, LedgerKey, LedgerMeasure, LedgerValue, NotRead, Reading, UtcHour},
+    workload::{family::WorkExtent, share::WorkMeasure},
 };
+use culprit_protocol::{AnalyzedHour, RecordedHour};
 use std::collections::BTreeMap;
 
 /// Finds 300 ms of work in the same hour of every original, and keeps which hours it got to compare with.
@@ -58,13 +57,8 @@ impl Synthesizer for HourAnalysis {
             matching_calls: BTreeMap::new(),
             followed: BTreeMap::new(),
         };
-        let recorded = RecordedHour {
-            history: CollectedQueryPopulation::Unpartitioned,
-            hour: page.hour.start().unwrap(),
-            until: page.hour.end().unwrap(),
-            heavy: vec![],
-            finished: vec![],
-        };
+        let [start, end] = [page.hour.start(), page.hour.end()].map(Option::unwrap);
+        let recorded = RecordedHour::new(CollectedQueryPopulation::Unpartitioned, start, end);
         let hour = AnalyzedHour { page, next: None, recorded: Some(recorded) };
         Ok(Synthesis { hours: vec![hour], ..self.queue.synthesize(input)? })
     }

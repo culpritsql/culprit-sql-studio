@@ -120,6 +120,19 @@ fn contributes_to_episode(
             return Ok(focus.matches_original_structure(source, row));
         }
     }
+    if let Some(report) = &episode.report
+        && report.definitions().contains(reference)
+    {
+        let measured = report.references().filter(|entry| !report.definitions().contains(entry));
+        let measured = measured.map(|entry| originals.resolve(entry)).collect::<Result<Option<Vec<_>>>>()?;
+        if source.target.telemetry_id()? != scope.target.telemetry_id()? {
+            return Ok(false);
+        }
+        // Without the hour, nothing is said with this text either.
+        let Some(measured) = measured else { return Ok(true) };
+        let mut measured = measured.iter().map(|(original, position)| &original.records()[*position].row().record);
+        return source.defines(&row.record, &mut measured);
+    }
     // Focused peers are from the same authenticated body as the validated report's primary row.
     if let Some(report) = &episode.report
         && report.references().any(|entry| entry == reference)

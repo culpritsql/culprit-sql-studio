@@ -1,7 +1,7 @@
 //! What the analysis of a capture said about its hour. It waits here until the incidents of the statements are up to date,
 //! and so does the capture, because an incident needs its rows.
 use super::*;
-use culprit_model::workload::heavy::RecordedHour;
+use culprit_protocol::RecordedHour;
 
 #[derive(Clone)]
 pub struct WaitingHour {
@@ -35,6 +35,19 @@ pub fn save_hour(tx: &CaptureTx<'_>, observation_id: &str, recorded: &RecordedHo
     if !is_diagnosed {
         return Ok(());
     }
+    // An earlier analysis can have found the texts in another capture.
+    let known: Option<i64> = tx
+        .db()
+        .query_row(
+            "SELECT number FROM diagnostic_hours WHERE observation_id=?1 AND history=?2",
+            params![observation_id, encode(&recorded.history)?],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(failed_here!())?;
+    if let Some(number) = known {
+        capture_journal::unpin_owner(tx, &hour_owner(number))?;
+    }
     let number: i64 = tx
         .db()
         .query_row(
@@ -44,7 +57,9 @@ pub fn save_hour(tx: &CaptureTx<'_>, observation_id: &str, recorded: &RecordedHo
             |row| row.get(0),
         )
         .map_err(failed_here!())?;
-    capture_journal::pin(tx, &hour_owner(number), observation_id)
+    let owner = hour_owner(number);
+    let texts = recorded.texts.iter().map(|text| text.row.capture.observation_id.as_str());
+    std::iter::once(observation_id).chain(texts).try_for_each(|id| capture_journal::pin(tx, &owner, id))
 }
 
 /// The oldest one whose own diagnosis is done, of a database that isn't `resting`.

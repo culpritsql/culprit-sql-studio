@@ -33,7 +33,8 @@ pub(super) fn project(
                 &evaluated.limitations,
                 catalogs.inputs(),
                 |finding| {
-                    let found = evaluated.query_evidence.finding(&finding.queries)?;
+                    let statement = finding.facts.recorded_statement.as_deref().map(|recorded| &recorded.statement);
+                    let found = evaluated.query_evidence.finding(&finding.queries, statement)?;
                     let links =
                         catalogs.provenance.complete_links(originals, &finding.facts.catalog_refs, found.links)?;
                     Ok(FindingEvidence { links, ..found })

@@ -1,0 +1,136 @@
+//! A statement of PostgreSQL that suddenly needs most of an hour opens an incident. Its counters and its text are in two
+//! captures.
+use super::*;
+use crate::checks_synthesis::warehouse_tests::seal_diagnostics;
+use culprit_checks::ledger::{Ledger, hours_to_follow};
+use culprit_core::{
+    evidence::NativeProjection, retained_synthesis::EarlierAnalyses, telemetry::HeavyStatementEvidence,
+};
+use culprit_model::{
+    derived_diagnosis::DerivedAttributionStatus,
+    ledger::{EarlierPages, HourPage, LedgerValue},
+};
+use culprit_protocol::AnalyzedHour;
+
+const ORDERS: &str = "SELECT id FROM public.orders WHERE customer_id = $1";
+const STOCK: &str = "SELECT amount FROM public.stock WHERE article_id = $1";
+const NOW: &str = "2020-01-01T11:05:00Z";
+
+/// Two users run the query of the orders. Nobody ran the last one in this hour.
+fn queries() -> [NativeQueryIdentity; 4] {
+    [("301", "41"), ("301", "42"), ("302", "41"), ("303", "41")]
+        .map(|(query, user)| identity_for(query, user, true, "2020-01-01T08:00:00Z"))
+}
+
+/// From ten to eleven, the orders took 900 seconds, and the stock took 100.
+async fn counters() -> EvidenceCapture {
+    let rows = |at: &str, calls: u64, times: [f64; 3]| {
+        let row = |(query, ms)| counter_row(query, at, calls, ms, 100, 20, calls);
+        queries().into_iter().zip(times).map(row).collect::<Vec<_>>()
+    };
+    let (mut source, _) = evidence(true, 1);
+    let SourceObservation::Snapshot {
+        snapshot,
+        header: Some(SnapshotCaptureHeader::Acquisition { execution, .. }),
+        scope: None,
+    } = &mut source.observation
+    else {
+        panic!()
+    };
+    (snapshot.observed_from, snapshot.observed_until) = ("2020-01-01T11:00:00Z".into(), "2020-01-01T11:00:01Z".into());
+    (execution.observed_from, execution.observed_until) =
+        (snapshot.observed_from.clone(), snapshot.observed_until.clone());
+    let before = rows("2020-01-01T10:00:00Z", 100, [5_000.0, 5_000.0, 5_000.0]);
+    let after = rows("2020-01-01T11:00:00Z", 1_100, [605_000.0, 305_000.0, 105_000.0]);
+    let (source, rows) = compared((source, after), &before);
+    seal_stream(source, rows, EvidenceFamily::OperationalSamples, "2020-01-01T11:00:00Z", "2020-01-01T11:00:02Z").await
+}
+
+async fn texts(counters: &EvidenceCapture) -> EvidenceCapture {
+    let grammar = crate::fixture_admission::fixture_engine(engine_ids::POSTGRES).grammar();
+    let texts = queries().into_iter().zip([ORDERS, ORDERS, STOCK, "SELECT 1"]);
+    let entries = texts
+        .map(|(query, sql)| (query, StatementOrigin::Application, DefinitionPayload::sql_with_grammar(sql, grammar)));
+    let (from, until) = ("2020-01-01T10:50:00Z", "2020-01-01T10:50:01Z");
+    let (source, rows) = definition_capture_from(counters.source(), from, until, entries.collect());
+    seal_stream(source, rows, EvidenceFamily::ObjectDefinitions, from, until).await
+}
+
+fn policy() -> ChecksSynthesizer {
+    let pipeline = Arc::new(culprit_core::analysis::Pipeline::builtin());
+    let roster = Arc::new(culprit_portable_roster::builtin_roster());
+    ChecksSynthesizer::new_in(pipeline, "controlled-busy-hour-1", roster).unwrap()
+}
+
+fn display() -> DerivedDisplayContext {
+    DerivedDisplayContext { connection_alias: "orders".into(), environment: None, database_name: None }
+}
+
+fn analyzed(originals: &[&NativeProjection<'_>], earlier: &EarlierPages) -> AnalyzedHour {
+    let earlier = EarlierAnalyses { hours: Some(earlier), ..EarlierAnalyses::default() };
+    let hours = policy().replay(originals, NOW, &display(), vec![], earlier).unwrap().hours;
+    let [hour] = <[_; 1]>::try_from(hours).unwrap();
+    hour
+}
+
+/// The three hours before, with a tenth of the work.
+fn calm(page: &HourPage) -> Vec<HourPage> {
+    let calm = |before| {
+        let mut page = HourPage { hour: page.hour.earlier(before), ..page.clone() };
+        for value in page.entries.values_mut() {
+            if let LedgerValue::Sum { amount, .. } = value {
+                *amount /= 10.0;
+            }
+        }
+        page
+    };
+    (1..=3).map(calm).collect()
+}
+
+/// The incident that the hour opens.
+fn opened(counters: &NativeProjection<'_>, hour: &AnalyzedHour, before: Vec<HourPage>) -> DiagnosticEpisode {
+    let references = (0..counters.records().len()).map(|row| counters.reference(row).unwrap()).collect::<Vec<_>>();
+    let rows = references.iter().zip(counters.records());
+    let rows = rows.map(|(reference, row)| DiagnosticOriginalRow { reference, record: &row.row().record });
+    let recorded = hour.recorded.as_ref().expect("statements");
+    let evidence =
+        HeavyStatementEvidence::new(counters.source(), counters.original(), &rows.collect::<Vec<_>>(), recorded);
+    let ledger = Ledger::of(before.into_iter().chain([hour.page.clone()]), hours_to_follow(hour.page.hour));
+    let update = evidence.unwrap().observe(None, &ledger, NOW).unwrap().expect("an incident");
+    let [revision] = <[_; 1]>::try_from(update.revisions).unwrap();
+    revision.episode
+}
+
+#[tokio::test]
+async fn the_incident_of_a_busy_hour_names_its_statement_with_the_text_from_another_capture() {
+    let counters = counters().await;
+    let texts = texts(&counters).await;
+    let (hour_read, texts_read) = (counters.verified_original().unwrap(), texts.verified_original().unwrap());
+    let originals = [&hour_read, &texts_read];
+    let before = calm(&analyzed(&originals, &EarlierPages::default()).page);
+    let hour = analyzed(&originals, &EarlierPages { hours: before.clone(), older: vec![] });
+    let incident = opened(&hour_read, &hour, before);
+    let heavy = incident.signal.heavy_statement().unwrap();
+    assert_eq!(heavy.queries.len(), 2, "one statement for both users");
+    let report = incident.report.clone().unwrap();
+    let own = [0, 1].map(|row| texts_read.reference(row).unwrap());
+    assert_eq!((report.evidence(), report.definitions()), (&hour_read.reference(0).unwrap(), own.as_slice()));
+
+    let answer = |diagnosis: EvidenceCapture, context: Vec<&EvidenceCapture>| {
+        policy().synthesize_captures(&diagnosis, &context, NOW, &display())
+    };
+    let named = answer(seal_diagnostics(incident.clone(), 8_400_001).await, vec![&counters, &texts]).unwrap();
+    let [answered] = named.incidents.as_slice() else { panic!("one incident") };
+    assert_eq!(answered.case.status, DerivedAttributionStatus::StatementConfirmed, "{:#?}", answered.case);
+    assert_eq!(answered.case.first_sql(), Some(ORDERS));
+
+    // Without its text, nobody knows any more which entries are one statement.
+    let unnamed = answer(seal_diagnostics(incident.clone(), 8_400_002).await, vec![&counters]).unwrap();
+    assert!(unnamed.incidents[0].case.participants.is_empty() && !unnamed.incidents[0].case.claims.is_empty());
+
+    let mut foreign = incident;
+    let Some(DiagnosticReport::OriginalObservation { definitions, .. }) = &mut foreign.report else { panic!() };
+    *definitions = vec![texts_read.reference(3).unwrap()];
+    let refused = answer(seal_diagnostics(foreign, 8_400_003).await, vec![&counters, &texts]);
+    assert!(refused.is_err(), "nobody counted the query that this text belongs to");
+}

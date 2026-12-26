@@ -21,13 +21,13 @@ use culprit_model::{
     workload::{
         RuntimePopulationMembership,
         family::{StatementId, WorkExtent},
-        heavy::{FinishedHour, HeavyStatement, HeavyWork, ReadPart, RecordedHour},
+        heavy::{FinishedHour, HeavyStatement, HeavyWork, ReadPart},
         share::WorkMeasure,
     },
 };
 use culprit_protocol::{
     CollectionTarget, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle,
-    QueryHistoryDescription, QueryHistoryPopulationBinding, QueryIdGeneration, SourcePartition,
+    QueryHistoryDescription, QueryHistoryPopulationBinding, QueryIdGeneration, RecordedHour, SourcePartition,
     diagnostic_revision::Recurrence, query_definitions::NativeDefinitionIdentity,
     runtime_population::NativeRuntimePopulationCatalog,
 };
@@ -180,13 +180,8 @@ fn captured_part(
         (reference, record)
     });
     let rows = rows.collect();
-    let recorded = RecordedHour {
-        history: CollectedQueryPopulation::Unpartitioned,
-        hour: at(number),
-        until: minute(number, until.min(60)),
-        heavy,
-        finished: vec![],
-    };
+    let history = CollectedQueryPopulation::Unpartitioned;
+    let recorded = RecordedHour { heavy, ..RecordedHour::new(history, at(number), minute(number, until)) };
     Captured { source, input, rows, recorded }
 }
 
@@ -544,7 +539,8 @@ fn only_the_costliest_rows_are_named() {
     let hour = captured(0, &rows, vec![heavy(0, ORDERS, &["4"], true)]);
     let named = &hour.evidence().unwrap().rows[0];
     let costliest: Vec<_> = hour.rows.iter().rev().take(MOST_ROWS).map(|(reference, _)| reference.clone()).collect();
-    assert_eq!(*named, costliest);
+    assert_eq!(named.measured, costliest);
+    assert!(named.definitions.is_empty(), "its text is in the same capture");
 }
 
 /// The statement of the orders is large in this part of the hour, which began with the hour.
