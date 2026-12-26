@@ -1,4 +1,5 @@
 //! The transport owns one bounded row stream through final verification and close.
+use crate::approval::ReadApproval;
 use culprit_model::Result;
 use culprit_pgwire_host::{Connector, NativeRead, ReadSession};
 use culprit_protocol::read_metrics::ClientReadMetrics;
@@ -16,6 +17,7 @@ use std::{convert::Infallible, sync::Arc};
 pub struct PageReader {
     io: ReadSession,
     capture: PageCapture,
+    approval: ReadApproval,
     last: LastStatements,
     /// What the polls have learned. None outside of the collector.
     seen: Option<Arc<dyn SeenStatements>>,
@@ -29,13 +31,14 @@ impl PageReader {
         connector: Connector,
         recipe: PageRead,
         budget: &CollectionBudget,
+        approval: ReadApproval,
         last: LastStatements,
         seen: Option<Arc<dyn SeenStatements>>,
     ) -> Self {
         let capture =
             PageCapture::new(connector.host.clone(), connector.port, connector.owner(), recipe, budget.clone())
                 .after(last.get());
-        Self { io: ReadSession::new(connector, budget.clone()), capture, last, seen }
+        Self { io: approval.session(connector, budget.clone()), capture, approval, last, seen }
     }
 }
 #[async_trait::async_trait]
@@ -45,7 +48,7 @@ impl NativePagedCapture for PageReader {
     type Work = ClientReadMetrics;
     type Row = PageRow;
     async fn describe(&mut self) -> Result<PageHeader> {
-        self.capture.describe(&mut self.io).await
+        self.capture.describe(&mut self.io, self.approval.rules()).await
     }
     async fn begin(&mut self) -> Result<()> {
         let request = self.capture.request()?;
@@ -65,7 +68,7 @@ impl NativePagedCapture for PageReader {
         Ok(ReadBatch { rows, complete: batch.complete })
     }
     async fn recheck(&mut self) -> Result<SnapshotRecheck<Infallible>> {
-        let result = self.capture.recheck(&mut self.io).await?;
+        let result = self.capture.recheck(&mut self.io, self.approval.rules()).await?;
         // Until a read is complete, the next one compares itself with the one before.
         if let Some(read) = self.capture.remembered() {
             self.last.set(read);

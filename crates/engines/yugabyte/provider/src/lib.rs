@@ -262,8 +262,13 @@ pub use progress::ProgressReader;
 pub use telemetry::activity::ActivityReader;
 pub use telemetry::operational::OperationalReader;
 impl YugabyteProvider {
-    pub fn read_page_stream(&self, read: PageRead, budget: &culprit_protocol::CollectionBudget) -> PageReader {
-        PageReader::new(self.connector.clone(), read, budget, self.last_statements.clone(), self.seen.get())
+    pub fn read_page_stream(
+        &self,
+        read: PageRead,
+        budget: &culprit_protocol::CollectionBudget,
+        approval: ReadApproval,
+    ) -> PageReader {
+        PageReader::new(self.connector.clone(), read, budget, approval, self.last_statements.clone(), self.seen.get())
     }
     pub fn read_activity(&self, budget: &culprit_protocol::CollectionBudget, approval: ReadApproval) -> ActivityReader {
         let last = self.last_blockers.clone();
@@ -276,8 +281,12 @@ impl YugabyteProvider {
     ) -> ProgressReader {
         ProgressReader::new(self.connector.clone(), origin, budget)
     }
-    pub fn read_operational(&self, budget: &culprit_protocol::CollectionBudget) -> OperationalReader {
-        OperationalReader::new(self.connector.clone(), budget)
+    pub fn read_operational(
+        &self,
+        budget: &culprit_protocol::CollectionBudget,
+        approval: ReadApproval,
+    ) -> OperationalReader {
+        OperationalReader::new(self.connector.clone(), budget, approval)
     }
 }
 

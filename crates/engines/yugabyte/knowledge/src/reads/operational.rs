@@ -1,4 +1,5 @@
 //! One YSQL operational snapshot, including per-source completeness and final identity.
+use super::approval::Approval;
 use super::native::{
     self,
     metadata::{self, Metadata},
@@ -44,11 +45,17 @@ impl OperationalCapture {
         Self { host, port, metadata: None, budget, rows: None, scopes: vec![] }
     }
 
-    pub async fn describe(&mut self, reader: &mut impl NoticeRead) -> Result<OperationalHeader> {
+    pub async fn describe(
+        &mut self,
+        reader: &mut impl NoticeRead,
+        approval: Approval<'_>,
+    ) -> Result<OperationalHeader> {
         if self.metadata.is_some() {
             return Err(native::invalid());
         }
+        approval.ensure_active()?;
         let meta = metadata::read(reader, &self.host, self.port).await?;
+        approval.admit(reader, &meta)?;
         let description = OperationalHeader {
             target: meta.database.clone(),
             node: meta.node.clone(),
@@ -105,12 +112,17 @@ impl OperationalCapture {
         self.rows.take().ok_or_else(native::invalid)
     }
 
-    pub async fn recheck(&mut self, reader: &mut impl NoticeRead) -> Result<SnapshotRecheck<Infallible>> {
+    pub async fn recheck(
+        &mut self,
+        reader: &mut impl NoticeRead,
+        approval: Approval<'_>,
+    ) -> Result<SnapshotRecheck<Infallible>> {
         let before = self.metadata.as_ref().ok_or_else(native::invalid)?;
         if self.rows.is_some() || self.scopes.len() != Kind::ALL.len() {
             return Err(native::invalid());
         }
         let after = metadata::read(reader, &self.host, self.port).await?;
+        approval.complete_read(reader, before, &after)?;
         Ok(SnapshotRecheck {
             settings_context: None,
             execution: None,

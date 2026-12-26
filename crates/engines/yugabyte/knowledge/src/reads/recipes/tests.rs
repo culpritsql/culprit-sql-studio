@@ -196,16 +196,16 @@ async fn run(route: Route, session: &mut Session, budget: CollectionBudget) -> R
         }
         Route::Operational => {
             let mut capture = OperationalCapture::new(HOST.into(), PORT, budget);
-            capture.describe(session).await?;
+            capture.describe(session, Approval::default()).await?;
             capture.begin(session).await?;
             capture.take_rows()?;
-            capture.recheck(session).await.map(drop)
+            capture.recheck(session, Approval::default()).await.map(drop)
         }
         Route::Snapshot(read) => {
             let mut capture = PageCapture::new(HOST.into(), PORT, fixture_owner(), read, budget);
-            capture.describe(session).await?;
+            capture.describe(session, Approval::default()).await?;
             session.sent.push(capture.request()?.sql);
-            capture.recheck(session).await.map(drop)
+            capture.recheck(session, Approval::default()).await.map(drop)
         }
     }
 }
@@ -336,10 +336,10 @@ async fn a_history_that_shows_only_the_login_s_own_work_says_so() {
     for (server, sees_all) in servers().into_iter().zip([true, true, false]) {
         let mut session = Session { probe: server, crowded: false, calm: false, sent: vec![] };
         let mut capture = OperationalCapture::new(HOST.into(), PORT, CollectionBudget::default());
-        capture.describe(&mut session).await.unwrap();
+        capture.describe(&mut session, Approval::default()).await.unwrap();
         capture.begin(&mut session).await.unwrap();
         capture.take_rows().unwrap();
-        let scopes = capture.recheck(&mut session).await.unwrap().scopes;
+        let scopes = capture.recheck(&mut session, Approval::default()).await.unwrap().scopes;
         let state = |name: &str| {
             scopes.iter().find_map(|scope| match scope {
                 SnapshotScope::Available { source, complete, failure, .. } if source == name => {

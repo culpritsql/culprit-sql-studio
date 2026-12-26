@@ -1,4 +1,5 @@
 //! YSQL page selection, bounded decoding, and final identity evidence on one admitted source.
+use super::approval::Approval;
 use super::native::{
     self,
     metadata::{self, Metadata},
@@ -180,11 +181,13 @@ impl PageCapture {
             .await
     }
 
-    pub async fn describe(&mut self, reader: &mut impl NoticeRead) -> Result<PageHeader> {
+    pub async fn describe(&mut self, reader: &mut impl NoticeRead, approval: Approval<'_>) -> Result<PageHeader> {
         if self.baseline.is_some() || self.owner.id() != culprit_yugabyte_portable::ID {
             return Err(native::invalid());
         }
+        approval.ensure_active()?;
         let meta = metadata::read(reader, &self.host, self.port).await?;
+        approval.admit(reader, &meta)?;
         if !self.visible(reader).await? {
             return Err(Error::new(ErrorCode::PermissionDenied, t!("collection.invalid_source")));
         }
@@ -272,9 +275,14 @@ impl PageCapture {
         Some(PageRow::ShownStatements(known))
     }
 
-    pub async fn recheck(&mut self, reader: &mut impl NoticeRead) -> Result<SnapshotRecheck<Infallible>> {
+    pub async fn recheck(
+        &mut self,
+        reader: &mut impl NoticeRead,
+        approval: Approval<'_>,
+    ) -> Result<SnapshotRecheck<Infallible>> {
         let before = self.baseline.as_ref().ok_or_else(native::invalid)?;
         let after = metadata::read(reader, &self.host, self.port).await?;
+        approval.complete_read(reader, &before.metadata, &after)?;
         let cut = left_out_rows(self.rows_read, row_limit(self.recipe, &self.budget));
         let unchanged = before.metadata.same_source(&after) && self.visible(reader).await?;
         let complete = reader.notices() == before.notices;

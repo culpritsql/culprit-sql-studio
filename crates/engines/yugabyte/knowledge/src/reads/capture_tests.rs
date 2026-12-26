@@ -56,12 +56,12 @@ async fn page_header_and_settings_request_share_the_owner_budget_and_native_sour
     let mut reader = scripted(replies);
     assert!(capture.request().is_err());
     assert!(capture.decode(&[], true).is_err());
-    assert!(capture.recheck(&mut reader).await.is_err());
+    assert!(capture.recheck(&mut reader, Approval::default()).await.is_err());
     assert!(reader.calls.is_empty());
-    let header = capture.describe(&mut reader).await.unwrap();
+    let header = capture.describe(&mut reader, Approval::default()).await.unwrap();
     assert_eq!(header.node, NODE);
     assert_eq!(header.owner.id(), owner.id());
-    assert!(capture.describe(&mut reader).await.is_err());
+    assert!(capture.describe(&mut reader, Approval::default()).await.is_err());
     assert_eq!(reader.calls.len(), 3);
     let query = capture.request().unwrap();
     assert_eq!(query.limit, 11);
@@ -70,7 +70,7 @@ async fn page_header_and_settings_request_share_the_owner_budget_and_native_sour
     assert_eq!(names, crate::settings::READ.names().collect::<Vec<_>>());
     assert!(capture.decode(&[], true).unwrap().is_empty());
     reader.notices += 1;
-    let check = capture.recheck(&mut reader).await.unwrap();
+    let check = capture.recheck(&mut reader, Approval::default()).await.unwrap();
     assert!(!check.unchanged);
     assert!(matches!(check.scopes.as_slice(), [SnapshotScope::Available { complete: false, .. }]));
     assert!(reader.replies.is_empty());
@@ -161,7 +161,7 @@ async fn counted(
     };
     let mut capture =
         PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::Statements, budget).after(earlier.cloned());
-    let header = capture.describe(&mut reader).await.unwrap();
+    let header = capture.describe(&mut reader, Approval::default()).await.unwrap();
     assert!(header.execution().unwrap().names_its_server(false), "a node, and every node writes");
     assert_eq!(capture.request().unwrap().sql.contains("pg_stat_statements_info"), told.reset.is_some());
     let epoch = [("all_reset", told.reset), ("removals", Some("3"))];
@@ -179,7 +179,7 @@ async fn counted(
     }
     assert!(capture.remembered().is_none(), "the read hasn't checked its node again");
     reader.notices = told.notices;
-    let check = capture.recheck(&mut reader).await.unwrap();
+    let check = capture.recheck(&mut reader, Approval::default()).await.unwrap();
     assert!(reader.replies.is_empty());
     let answered = check.execution.map(|execution| execution.partition);
     assert_eq!(answered.as_ref(), check.unchanged.then_some(header.partition()), "the same node at the end");
@@ -240,7 +240,7 @@ async fn a_node_with_more_statements_than_a_read_lists_gives_the_most_expensive_
         replies.push(Ok(known_columns().iter().map(|name| row(&[("attname", Some(name))])).collect()));
         replies.push(Ok(vec![survey(statements)]));
         let mut reader = scripted(replies);
-        let header = capture.describe(&mut reader).await.unwrap();
+        let header = capture.describe(&mut reader, Approval::default()).await.unwrap();
         assert!(reader.replies.is_empty());
         let request = capture.request().unwrap();
         assert_eq!(request.sql.contains("(s.total_exec_time)::float8>0.25::float8 OR (s.calls)::float8>40"), chosen);
@@ -308,7 +308,7 @@ async fn a_read_of_a_node_brings_the_sql_that_sessions_have_shown_of_its_stateme
         replies.push(Ok(vec![survey("2")]));
         replies.extend(meta());
         let mut reader = scripted(replies);
-        let mut header = capture.describe(&mut reader).await.unwrap();
+        let mut header = capture.describe(&mut reader, Approval::default()).await.unwrap();
         let rows = ["7", "8"].map(|id| statement(id, super::fixture::NOW, "41", &[]));
         capture.decode(&rows, true).unwrap();
         let sessions = Sessions { is_broken };
@@ -334,7 +334,7 @@ async fn a_read_of_a_node_brings_the_sql_that_sessions_have_shown_of_its_stateme
             (header.read, header.node) = (PageRead::Statements, OTHER_NODE.into());
             assert!(header.shown(second, &Capture).is_err(), "each node counts for itself");
         }
-        let scopes = capture.recheck(&mut reader).await.unwrap().scopes;
+        let scopes = capture.recheck(&mut reader, Approval::default()).await.unwrap().scopes;
         let [SnapshotScope::Available { complete: true, unread_texts, .. }] = scopes.as_slice() else {
             panic!("the counters are worth the same without their SQL")
         };
@@ -349,11 +349,11 @@ async fn operational_cancellation_stops_before_another_native_read_and_exposes_n
     replies.push(Err(CollectionStop::Cancelled.error()));
     let mut reader = scripted(replies);
     let mut capture = OperationalCapture::new(HOST.into(), PORT, CollectionBudget::default());
-    capture.describe(&mut reader).await.unwrap();
+    capture.describe(&mut reader, Approval::default()).await.unwrap();
     let error = capture.begin(&mut reader).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::Cancelled);
     assert!(capture.take_rows().is_err());
-    assert!(capture.recheck(&mut reader).await.is_err());
+    assert!(capture.recheck(&mut reader, Approval::default()).await.is_err());
     assert_eq!(reader.calls.len(), 4);
 }
 
@@ -477,7 +477,7 @@ async fn catalog_estimates_keep_their_database_node_and_relation_type() {
         CollectionBudget::default(),
     );
     let mut reader = scripted(context(NODE, STARTED));
-    let header = capture.describe(&mut reader).await.unwrap();
+    let header = capture.describe(&mut reader, Approval::default()).await.unwrap();
     let relation = |kind, db: &str, estimate| {
         PageRow::Relation(OriginalCatalogRow {
             identity: NativeIdentity::new("23").qualified("database_oid", db),
@@ -526,12 +526,12 @@ async fn a_node_with_more_tables_than_a_capture_takes_gives_the_first_ones() {
         let mut replies = context(NODE, STARTED);
         replies.extend(context(NODE, STARTED));
         let mut reader = scripted(replies);
-        capture.describe(&mut reader).await.unwrap();
+        capture.describe(&mut reader, Approval::default()).await.unwrap();
         let request = capture.request().unwrap();
         assert!(request.sql.ends_with("ORDER BY c.oid LIMIT 3") && request.limit == 3, "{}", request.sql);
         let tables = (1..=rows).map(|oid| table(&oid.to_string())).collect::<Vec<_>>();
         assert_eq!(capture.decode(&tables, true).unwrap().len(), rows);
-        let scopes = capture.recheck(&mut reader).await.unwrap().scopes;
+        let scopes = capture.recheck(&mut reader, Approval::default()).await.unwrap().scopes;
         let [SnapshotScope::Available { part, .. }] = scopes.as_slice() else { panic!("one source") };
         assert_eq!(part.is_none(), complete, "{rows}");
     }

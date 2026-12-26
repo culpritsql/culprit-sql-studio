@@ -41,4 +41,13 @@ impl Approval<'_> {
     pub(super) fn complete(&self, reader: &impl QueryRead, node: &NativeReadContext) -> Result<()> {
         self.guard.map_or(Ok(()), |guard| guard.verify_final(node, reader.connection_generation()))
     }
+
+    /// The same for a read that begins and ends with the question who the server is.
+    pub(super) fn complete_read(&self, reader: &impl QueryRead, before: &Metadata, after: &Metadata) -> Result<()> {
+        if self.guard.is_none() {
+            return Ok(());
+        }
+        let node = before.completed_action_context(after).ok_or_else(|| CollectionStop::SourceChanged.error())?;
+        self.complete(reader, &node)
+    }
 }

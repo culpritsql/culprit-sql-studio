@@ -16,6 +16,11 @@ impl ReadApproval {
         Self { guard: Some(guard), releases }
     }
 
+    /// Whether the collector starts the read by itself.
+    pub fn is_given(&self) -> bool {
+        self.guard.is_some()
+    }
+
     pub(crate) fn guard(&self) -> Option<&NativeProfileGuard> {
         self.guard.as_ref()
     }

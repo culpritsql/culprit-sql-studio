@@ -27,31 +27,31 @@ fn selector(route: Route) -> RecipeSelector {
         _ => RecipeSelector::Collection(collection(route)),
     }
 }
-fn open_activity(
+fn open_route(
+    route: Route,
     driver: &YugabyteProvider,
     request: &CollectionRequest,
     approval: ReadApproval,
 ) -> Result<Box<TelemetrySource>> {
-    let reader = driver.read_activity(&request.budget, approval);
-    Ok(Box::new(FrozenSource::bind(Box::new(reader), captures::bind_yugabyte_activity, request)?))
-}
-fn open_route(route: Route, driver: &YugabyteProvider, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
+    let budget = &request.budget;
     match route {
-        Route::Activity => open_activity(driver, request, ReadApproval::default()),
+        Route::Activity => {
+            let native = Box::new(driver.read_activity(budget, approval));
+            Ok(Box::new(FrozenSource::bind(native, captures::bind_yugabyte_activity, request)?))
+        }
+        // Only somebody who looks at a statement asks for its progress.
+        Route::MaintenanceProgress if approval.is_given() => Err(unsupported()),
         Route::MaintenanceProgress => {
             let origin = captures::yugabyte_progress_origin(request)?;
-            Ok(Box::new(FrozenSource::bind(
-                Box::new(driver.read_progress(origin.into_owned(), &request.budget)),
-                captures::bind_yugabyte_progress,
-                request,
-            )?))
+            let native = Box::new(driver.read_progress(origin.into_owned(), budget));
+            Ok(Box::new(FrozenSource::bind(native, captures::bind_yugabyte_progress, request)?))
         }
         Route::Operational => {
-            let native = driver.read_operational(&request.budget);
+            let native = driver.read_operational(budget, approval);
             Ok(Box::new(SnapshotSource::new(native, captures::YugabyteOperationalBinding, request)?))
         }
         Route::Snapshot(recipe) => {
-            let native = driver.read_page_stream(recipe, &request.budget);
+            let native = driver.read_page_stream(recipe, budget, approval);
             Ok(Box::new(SnapshotSource::new(native, YugabytePageBinding, request)?))
         }
     }
@@ -92,7 +92,7 @@ pub(super) fn open(driver: &YugabyteProvider, request: &CollectionRequest) -> Re
     let registration = registered(request)?;
     let bounded = bounded_request(registration, request);
     bounded.budget.validate()?;
-    open_route(registration.route, driver, &bounded)
+    open_route(registration.route, driver, &bounded, ReadApproval::default())
 }
 
 /// The baseline captures that the built-in safety policy covers.
@@ -113,10 +113,7 @@ pub(super) fn open_approved(
     }
     let releases = profile.builtin_policy().map(builtin_safety::approved_releases).transpose()?;
     let approval = ReadApproval::new(profile.open_guard(request)?, releases);
-    match registration.route {
-        Route::Activity => open_activity(driver, request, approval),
-        Route::MaintenanceProgress | Route::Operational | Route::Snapshot(_) => Err(unsupported()),
-    }
+    open_route(registration.route, driver, request, approval)
 }
 
 fn unsupported() -> Error {
