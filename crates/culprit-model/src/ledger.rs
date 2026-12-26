@@ -387,6 +387,11 @@ impl HourPage {
         self.rest() == Rest::Nothing
     }
 
+    /// The source has read its last second. A part before that can still be missing.
+    pub fn is_over(&self) -> bool {
+        self.covered.parts().last().is_some_and(|&(_, until)| until == Covered::HOUR)
+    }
+
     /// Once the whole hour is covered, no later read brings what was skipped.
     pub fn rest(&self) -> Rest {
         match (self.covered.is_whole(), self.skipped) {

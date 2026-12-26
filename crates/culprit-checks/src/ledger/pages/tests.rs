@@ -90,6 +90,37 @@ fn a_sum_that_one_part_can_have_left_out_is_marked() {
     assert!(hour.partly_listed.is_empty() && hour.is_valid());
 }
 
+/// Every part of the hour can bring other statements.
+#[test]
+fn only_an_hour_that_is_over_is_cut_down_to_its_main_statements() {
+    let of = |minute: u32, from: u16| {
+        let entries: Vec<_> =
+            (0..30).map(|nth| (key(&format!("{minute} {nth}"), LOCKS), sum(f64::from(minute * 100 + nth)))).collect();
+        page(minute, part(from, from + 1_200), &entries)
+    };
+    let mut hour = of(1, 0);
+    take(&mut hour, of(2, 1_200));
+    assert_eq!((hour.entries.len(), hour.left_out.len()), (60, 0));
+    take(&mut hour, of(3, 2_400));
+    assert_eq!(hour.entries.len(), MOST_WORKERS);
+    assert_eq!(hour.left_out[&LOCKS].subjects as usize, 90 - MOST_WORKERS);
+    assert!(hour.entries.keys().all(|key| *key != self::key("1 0", LOCKS)), "it did least");
+    assert!(hour.is_valid());
+
+    // Everything else that somebody measured, such as how full each file is, stays.
+    let of = |minute: u32, from| {
+        let mut page = of(minute, from);
+        page.measured = [AT_ONCE].into();
+        page.entries =
+            page.entries.into_iter().map(|(key, _)| (LedgerKey { measure: AT_ONCE, ..key }, highest(1.0))).collect();
+        page
+    };
+    let mut hour = of(1, 0);
+    take(&mut hour, of(2, 1_200));
+    take(&mut hour, of(3, 2_400));
+    assert_eq!((hour.is_whole(), hour.entries.len()), (true, 90));
+}
+
 #[test]
 fn a_day_keeps_a_marked_sum_as_a_lower_limit() {
     let mut hour = page(1, Covered::whole(), &[(key("a", LOCKS), sum(5.0)), (key("b", LOCKS), sum(4.0))]);

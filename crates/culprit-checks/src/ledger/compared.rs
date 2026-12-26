@@ -1,6 +1,7 @@
 //! What the hours before say about the main statements of an hour.
 use super::{
-    HeavyHour, HoursBefore, Ledger, OlderAmounts, ReadInterval, older::known, over_day::share_over_day, page_of, take,
+    HeavyHour, HoursBefore, Ledger, OlderAmounts, ReadInterval, next_page_of, older::known, over_day::share_over_day,
+    page_of, take,
 };
 use crate::{
     query_family::{
@@ -66,12 +67,15 @@ pub(crate) fn of_window(intervals: &[RankedStatements]) -> Result<Ledger> {
         let (query_ids, recording) = (QueryIdGeneration::InTarget, IntervalRecording::Throughout);
         let read = ReadInterval { scope: String::new(), source: String::new(), query_ids, recording, read_at, input };
         let Some(page) = page_of(read, interval)? else { continue };
-        match pages.entry(page.hour) {
-            Entry::Occupied(mut hour) => {
-                take(hour.get_mut(), page);
-            }
-            Entry::Vacant(hour) => {
-                hour.insert(page);
+        let next = interval.whole.first().and_then(|period| next_page_of(&page, &period.interval));
+        for page in [page].into_iter().chain(next) {
+            match pages.entry(page.hour) {
+                Entry::Occupied(mut hour) => {
+                    take(hour.get_mut(), page);
+                }
+                Entry::Vacant(hour) => {
+                    hour.insert(page);
+                }
             }
         }
     }

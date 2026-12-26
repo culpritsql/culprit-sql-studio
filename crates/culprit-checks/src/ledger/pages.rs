@@ -1,18 +1,25 @@
 //! How the parts of an hour become one page, so that nothing counts twice.
-use super::{HeavyHour, room::leave_out};
+use super::{
+    HeavyHour,
+    room::{leave_out, thin},
+};
 use culprit_model::{
     Digest,
     cause::CauseSubject,
     ledger::{BusiestHours, Combined, DayPage, HourPage, HoursOfDay, LedgerKey, LedgerMeasure, LedgerValue, LeftOut},
     workload::{
         family::{FollowedAs, StatementId, WorkExtent},
-        share::WorkMeasure,
+        share::{MAX_RANKED_STATEMENTS, WorkMeasure},
     },
 };
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 /// How many of those who caused a number are kept.
 const MOST_CAUSES: usize = 3;
+
+/// Of an hour that is over: as many statements as one list has, and the database itself. Each part of the hour can bring
+/// others.
+const MOST_WORKERS: usize = MAX_RANKED_STATEMENTS + 1;
 
 /// What became of a new part.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +56,10 @@ pub fn take(page: &mut HourPage, part: HourPage) -> Taken {
         return Taken::Skipped;
     }
     add(page, part, later);
+    // While the hour goes on, each of them can still become one of the main ones.
+    if page.is_over() && page.measured.iter().any(|measure| matches!(measure, LedgerMeasure::Work(_))) {
+        thin(page, MOST_WORKERS);
+    }
     Taken::Added
 }
 

@@ -38,7 +38,7 @@ pub use limits::{SeenLimits, hours_for_limits, see_limits};
 pub use long_run::{KNOWN_RUN_LEAST_MS, usual_run};
 pub use older::read_earlier;
 pub use pages::{Taken, day, take};
-pub use ranked::{ReadInterval, hour_of, is_history_of, page_of, scope};
+pub use ranked::{ReadInterval, hour_of, is_history_of, next_page_of, page_of, scope};
 pub use room::{PageSize, Saving, next_saving, subjects, thin};
 pub use seen_run::{began_in, scope_of_polls, with_run};
 

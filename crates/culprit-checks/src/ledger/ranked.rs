@@ -1,4 +1,4 @@
-//! The page of a closed hour of recorded statements.
+//! The page of recorded statements for an hour, or for a part of it.
 use crate::query_family::{call_pattern, recorded::TEXT_RULES};
 use culprit_model::{
     Digest, Result, TelemetryInterval, UtcInstant,
@@ -51,11 +51,14 @@ pub struct ReadInterval {
     pub input: Digest,
 }
 
-/// `None` for an interval that is longer than an hour or goes over the end of one, because nobody knows in which hour
-/// the work was done.
+/// A source that is read every few minutes can't be read exactly at the end of an hour. The work of such an interval counts
+/// for the hour in which it began. In a longer one, too much of it can be work of the next hour.
+const MOST_OVER_THE_END: i64 = 600;
+
+/// `None` for an interval that is about more than one hour, because nobody knows in which hour the work was done.
 pub fn page_of(read: ReadInterval, ranked: &RankedStatements) -> Result<Option<HourPage>> {
     let [period] = ranked.whole.as_slice() else { return Ok(None) };
-    let Some((hour, covered)) = part_of_hour(&period.interval) else { return Ok(None) };
+    let Some(PartOfHour { hour, covered, .. }) = part_of_hour(&period.interval) else { return Ok(None) };
     // What isn't known of the whole isn't known of each statement either.
     let known = |measure: &LedgerMeasure| value_of(&period.work, *measure).is_some();
     let measured: BTreeSet<_> = recorded_measures().filter(known).collect();
@@ -119,17 +122,46 @@ pub fn page_of(read: ReadInterval, ranked: &RankedStatements) -> Result<Option<H
     Ok(Some(page))
 }
 
-/// The hour that an interval is from. `None` if it isn't all from the same one.
-pub fn hour_of(interval: &TelemetryInterval) -> Option<UtcHour> {
-    part_of_hour(interval).map(|(hour, _)| hour)
+/// If the interval of a page goes over the end of its hour, the page of the next one. It only says that its first minutes
+/// were read, because all the numbers are in the other page.
+pub fn next_page_of(page: &HourPage, interval: &TelemetryInterval) -> Option<HourPage> {
+    let covered = part_of_hour(interval)?.next?;
+    Some(HourPage {
+        hour: UtcHour(page.hour.0 + 1),
+        covered,
+        skipped: false,
+        entries: BTreeMap::new(),
+        left_out: BTreeMap::new(),
+        partly_listed: BTreeSet::new(),
+        matching_calls: BTreeMap::new(),
+        followed: BTreeMap::new(),
+        ..page.clone()
+    })
 }
 
-fn part_of_hour(interval: &TelemetryInterval) -> Option<(UtcHour, Covered)> {
+/// The hour that the work of an interval counts for. `None` if it's about more than one.
+pub fn hour_of(interval: &TelemetryInterval) -> Option<UtcHour> {
+    part_of_hour(interval).map(|part| part.hour)
+}
+
+struct PartOfHour {
+    hour: UtcHour,
+    covered: Covered,
+    /// What the interval covers of the next hour.
+    next: Option<Covered>,
+}
+
+fn part_of_hour(interval: &TelemetryInterval) -> Option<PartOfHour> {
+    const HOUR: i64 = 3_600;
     let from = UtcInstant::parse(&interval.from).ok()?;
     let until = UtcInstant::parse(&interval.until).ok()?;
     let hour = UtcHour::containing(&from);
-    let second = |at: &UtcInstant| u16::try_from(at.datetime().timestamp() - hour.0 * 3_600).ok();
-    Some((hour, Covered::part(second(&from)?, second(&until)?).ok()?))
+    let [from, until] = [from, until].map(|at| at.datetime().timestamp() - hour.0 * HOUR);
+    let part = |from, until| Covered::part(u16::try_from(from).ok()?, u16::try_from(until).ok()?).ok();
+    if until > HOUR && until - from > MOST_OVER_THE_END {
+        return None;
+    }
+    Some(PartOfHour { hour, covered: part(from, until.min(HOUR))?, next: part(0, until - HOUR) })
 }
 
 /// What the history of a statement says about an hour.

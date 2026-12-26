@@ -190,7 +190,7 @@ fn a_readable_secondary_has_pages_of_its_own() {
 }
 
 #[test]
-fn an_interval_belongs_to_one_hour_or_to_none() {
+fn a_long_interval_belongs_to_one_hour_or_to_none() {
     let covered = |from, until| page(&ranked(from, until, None)).map(|page| page.covered.parts().to_vec());
     assert_eq!(covered("2030-05-06T04:15:00Z", "2030-05-06T04:30:00Z"), Some(vec![(900, 1_800)]));
     assert_eq!(covered("2030-05-06T04:30:00Z", "2030-05-06T05:30:00Z"), None);
@@ -198,6 +198,34 @@ fn an_interval_belongs_to_one_hour_or_to_none() {
     let mut two = ranked(FROM, UNTIL, None);
     two.whole.push(two.whole[0].clone());
     assert_eq!(page(&two), None);
+}
+
+/// Both hours know that they were read, and the work counts once.
+#[test]
+fn a_short_interval_over_the_end_of_an_hour_counts_for_the_hour_in_which_it_began() {
+    let of = |from, until| {
+        let ranked = ranked(from, until, None);
+        let page = page(&ranked)?;
+        let next = next_page_of(&page, &ranked.whole[0].interval);
+        Some((page, next))
+    };
+    let parts = |page: &HourPage| (page.hour, page.covered.parts().to_vec());
+    let (page, next) = of("2030-05-06T04:57:03.400Z", "2030-05-06T05:02:03.700Z").unwrap();
+    let next = next.unwrap();
+    assert_eq!(parts(&page), (hour_at("2030-05-06T04:00:00Z"), vec![(3_423, 3_600)]));
+    assert_eq!(parts(&next), (hour_at("2030-05-06T05:00:00Z"), vec![(0, 123)]));
+    assert!(!page.entries.is_empty() && next.entries.is_empty());
+    assert!(page.is_valid() && next.is_valid() && page.is_over() && !next.is_over());
+    assert_eq!((&next.measured, &next.epoch, &next.input), (&page.measured, &page.epoch, &page.input));
+
+    let (page, next) = of("2030-05-06T04:55:00Z", "2030-05-06T05:00:00Z").unwrap();
+    assert_eq!((parts(&page).1, next), (vec![(3_300, 3_600)], None));
+    assert!(of("2030-05-06T04:55:00Z", "2030-05-06T05:05:00Z").is_some());
+    assert!(of("2030-05-06T04:55:00Z", "2030-05-06T05:05:01Z").is_none(), "too much can be work of the next hour");
+}
+
+fn hour_at(time: &str) -> UtcHour {
+    UtcHour::containing(&UtcInstant::parse(time).unwrap())
 }
 
 #[test]
