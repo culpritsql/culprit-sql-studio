@@ -256,7 +256,8 @@ async fn settings_uses_eighteen_actual_phases_with_native_member_and_no_instrume
 #[tokio::test]
 async fn a_guarded_list_of_tables_names_its_server_and_says_how_many_there_are() {
     use culprit_model::coverage::{ListedTables, SourcePart};
-    use culprit_mysql_knowledge::catalog::Kind;
+    use culprit_mysql_knowledge::{catalog::Kind, reads::capture::recipes::DECLARED};
+    let list = DECLARED.iter().find(|read| read.id == "mysql.tables").unwrap();
     let table = |name: &str| {
         Rec::from_values(vec![
             ("name", name.into()),
@@ -270,7 +271,7 @@ async fn a_guarded_list_of_tables_names_its_server_and_says_how_many_there_are()
     };
     let first = ListedTables::First { read: 1, of: 2, stopped: CollectionStop::RowLimit };
     for (max_snapshot_rows, lacks) in [(2, None), (1, Some(SourcePart::Tables(first)))] {
-        let budget = CollectionBudget { max_snapshot_rows, ..budget() };
+        let budget = list.bounded(&CollectionBudget { page_rows: 1, max_snapshot_rows, ..Default::default() });
         let (mut reader, _) = reader(&budget, false, true, true).await;
         reader.read = PagedRead::new(MysqlSnapshotKind::Catalog(Kind::Tables), &budget);
         let tables = || Ok(vec![table("orders"), table("users")]);
