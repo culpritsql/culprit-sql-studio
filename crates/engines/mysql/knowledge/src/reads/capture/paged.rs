@@ -80,13 +80,13 @@ impl MysqlPagedHeader {
         self.settings.as_ref()
     }
 
-    /// A profiled settings read has a local execution witness, but the
-    /// configuration remains database-scoped. Digests and channels belong
+    /// A guarded read of the settings or of a catalog names the server that answered, but it is
+    /// about the whole database. Digests and channels belong
     /// to the exact observed member only when that owner was available.
     pub fn partition(&self) -> culprit_protocol::SourcePartition {
         use culprit_protocol::SourcePartition;
         match (self.kind, self.execution()) {
-            (MysqlSnapshotKind::Settings, _) | (_, None) => SourcePartition::Target,
+            (MysqlSnapshotKind::Settings | MysqlSnapshotKind::Catalog(_), _) | (_, None) => SourcePartition::Target,
             (_, Some(execution)) => execution.partition.clone(),
         }
     }
@@ -257,7 +257,30 @@ pub struct PagedRead {
     digests: Option<DigestRead>,
     /// Only a read of the statement counters looks at it.
     earlier: Option<Arc<EarlierDigests>>,
+    /// How many rows a catalog has in all.
+    all_rows: Option<u64>,
     budget: CollectionBudget,
+}
+
+/// The session's own setup, the native context at both ends and one list. A database with more tables or columns of
+/// indexes than this keeps the first ones by name, and the capture says how many there are.
+///
+/// On MySQL 8.0 and 8.4 and MariaDB 10.6 to 11.8, each list of 2,000 tables with 8,000 columns of indexes took up to 0.1 s
+/// of CPU. With 20,000 tables MySQL needed 0.3 to 1.4 s. MariaDB opens each table for its part of the list and needed more
+/// than the second that it gets, so there the capture says that the read took too long.
+const CATALOG_LIMIT: CollectionBudget = CollectionBudget {
+    max_snapshot_rows: 10_000,
+    page_rows: 250,
+    page_bytes: 4 * 1024 * 1024,
+    total_bytes: 32 * 1024 * 1024,
+    max_queries: 18,
+    statement_timeout_ms: 1000,
+    total_timeout_ms: 5000,
+    ..CollectionBudget::upper_limits()
+};
+
+pub(super) fn catalog_budget(requested: &CollectionBudget) -> CollectionBudget {
+    requested.intersection(&CATALOG_LIMIT)
 }
 
 impl PagedRead {
@@ -271,6 +294,7 @@ impl PagedRead {
             layout: None,
             digests: None,
             earlier: None,
+            all_rows: None,
             budget: budget.clone(),
         }
     }
@@ -319,7 +343,7 @@ impl PagedRead {
             observed_from: meta.connection.at.clone(),
             recipes: self.declared.clone(),
             execution: execution.map(Box::new),
-            settings: profile.map(|_| MysqlSettingsFrame::from(&meta)),
+            settings: self.settings_frame(profile, &meta),
         };
         self.metadata = Some(meta);
         Ok(header)

@@ -246,11 +246,16 @@ impl Kind {
     }
     /// The first `limit` rows, in the same order each time. Without one the server picks which rows a limit keeps.
     pub fn query(self, flavor: Flavor, version: &str, limit: usize) -> String {
+        let counted = |sql: String| match flavor.has_window_functions(version) {
+            true => sql.replacen("SELECT ", "SELECT COUNT(*) OVER() AS all_rows, ", 1),
+            false => sql,
+        };
         let sql = match self {
-            Self::Tables => tables_query(),
+            Self::Tables => counted(tables_query()),
             Self::Histograms => histogram_query(flavor),
             Self::Columns => columns_query(false),
-            Self::Indexes | Self::Statistics => indexes_query(flavor, version, false),
+            Self::Indexes => counted(indexes_query(flavor, version, false)),
+            Self::Statistics => indexes_query(flavor, version, false),
             Self::ForeignKeys => foreign_keys_query(),
             Self::Checks => "SELECT TABLE_NAME AS table_name, CONSTRAINT_NAME AS name
                 FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=CAST(? AS BINARY) AND CONSTRAINT_TYPE='CHECK'"
@@ -287,6 +292,13 @@ impl Kind {
         format!("/* culprit */ {sql}{order} LIMIT {limit}")
     }
 }
+
+/// How many rows the source of this row has, also if the read has only the first ones. An old server can't count them
+/// beside the rows.
+pub(crate) fn all_rows(row: &impl crate::reads::NativeEvidenceRow) -> culprit_model::Result<Option<u64>> {
+    if row.has_column("all_rows") { crate::reads::row_integer(row, "all_rows").map(Some) } else { Ok(None) }
+}
+
 pub fn tables_query() -> String {
     concat!(
         "SELECT t.TABLE_NAME AS name, t.TABLE_ROWS AS row_estimate, t.DATA_LENGTH AS data_bytes, t.INDEX_LENGTH AS index_bytes,

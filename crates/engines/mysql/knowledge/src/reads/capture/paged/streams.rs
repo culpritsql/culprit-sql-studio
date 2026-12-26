@@ -86,6 +86,9 @@ impl PagedRead {
         if recipe.reads_digests() {
             self.digests.as_mut().ok_or_else(native::invalid)?.count(rows)?;
         }
+        if let (Recipe::Catalog(_), None, Some(row)) = (recipe, self.all_rows, rows.first()) {
+            self.all_rows = crate::catalog::all_rows(row)?;
+        }
         let records = if recipe == Recipe::Statements {
             let (layout, read) = self.layout.as_ref().zip(self.digests.as_mut()).ok_or_else(native::invalid)?;
             read.counters(rows, last, layout, &meta.connection.database_name)?

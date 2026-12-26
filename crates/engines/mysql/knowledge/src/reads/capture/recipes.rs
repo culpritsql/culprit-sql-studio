@@ -87,8 +87,8 @@ reads! {
     "mysql.current-request-work", 3, Investigation, [ReadKind::CurrentRequestWork], measured::EVERY, progress::bounded_budget, rights::INSTRUMENTS, statements::current_request;
     "mysql.statement-definitions", 3, Investigation, [Snapshot(StatementDefinitions)], measured::NONE, CollectionBudget::clone, rights::INSTRUMENTS, paged::statements::declared;
     "mysql.cleanup", 2, Investigation, [Snapshot(Cleanup)], measured::NONE, CollectionBudget::clone, rights::PROCESS, paged::statements::declared;
-    "mysql.tables", 1, Investigation, [Snapshot(Catalog(Kind::Tables))], measured::NONE, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
-    "mysql.indexes", 1, Investigation, [Snapshot(Catalog(Kind::Indexes))], measured::NONE, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
+    "mysql.tables", 2, Baseline, [Snapshot(Catalog(Kind::Tables))], measured::EVERY, paged::catalog_budget, rights::TABLES, paged::statements::declared;
+    "mysql.indexes", 2, Baseline, [Snapshot(Catalog(Kind::Indexes))], measured::EVERY, paged::catalog_budget, rights::TABLES, paged::statements::declared;
     "mysql.columns", 1, Investigation, [Snapshot(Catalog(Kind::Columns))], measured::NONE, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
     "mysql.foreign-keys", 1, Investigation, [Snapshot(Catalog(Kind::ForeignKeys))], measured::NONE, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
     "mysql.check-constraints", 1, Investigation, [Snapshot(Catalog(Kind::Checks))], measured::NONE, CollectionBudget::clone, rights::TABLES, paged::statements::declared;

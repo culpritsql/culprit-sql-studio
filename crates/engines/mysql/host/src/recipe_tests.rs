@@ -236,7 +236,7 @@ fn profiles_reuse_native_caps_and_preserve_every_stricter_caller_dimension() {
 }
 
 #[test]
-fn ordinary_catalog_and_retained_history_routes_keep_valid_above_default_budgets() {
+fn a_read_without_limits_of_its_own_keeps_a_larger_budget() {
     let defaults = CollectionBudget::default();
     let larger = CollectionBudget {
         max_snapshot_rows: defaults.max_snapshot_rows + 1,
@@ -246,7 +246,7 @@ fn ordinary_catalog_and_retained_history_routes_keep_valid_above_default_budgets
         ..defaults
     };
     larger.validate().unwrap();
-    for id in ["mysql.tables", "mysql.statement-counters"] {
+    for id in ["mysql.operational", "mysql.statement-counters"] {
         let registration = declarations().into_iter().find(|recipe| recipe.id == id).unwrap();
         let mut request = request(&registration);
         request.budget = larger.clone();
@@ -440,7 +440,9 @@ fn guarded_settings_is_a_baseline_without_enabling_statement_definitions() {
         vec![
             RecipeSelector::Collection(TelemetryCollection::Activity),
             RecipeSelector::Collection(TelemetryCollection::DeadlockHistory),
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Settings))
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Settings)),
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Tables)),
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Indexes)),
         ]
     );
 }

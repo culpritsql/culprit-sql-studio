@@ -426,8 +426,16 @@ fn every_read_sends_exactly_the_statements_of_its_row() {
                 let mut session = Session { host, sent: vec![], reads: 0 };
                 let result = complete(run(read, &mut session, &host));
                 let row = read.statements(host.server()).unwrap().iter().map(|sql| shape(sql)).collect::<BTreeSet<_>>();
+                let covered = check_release(read.approved, Flavor::of_version(version), version).is_ok();
+                let signed = if host.profiled && covered { read.guarded_templates().unwrap() } else { vec![] };
+                let signed = signed.iter().map(|sql| shape(sql)).collect::<BTreeSet<_>>();
                 for sql in session.sent.iter().map(|sql| shape(sql)) {
                     assert!(row.contains(&sql), "{} sent an undeclared statement to {version}: {sql}", read.id);
+                    assert!(
+                        signed.is_empty() || signed.contains(&sql),
+                        "{} sent {version} a statement that its policy doesn't sign: {sql}",
+                        read.id
+                    );
                     sent.insert(sql);
                 }
                 declared.extend(row);

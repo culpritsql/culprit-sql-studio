@@ -559,8 +559,10 @@ mod mysql_safety_tests {
                 "mysql.blocking",
                 "mysql.current-request-work",
                 "mysql.deadlock-history",
+                "mysql.indexes",
                 "mysql.metadata-lock-context",
                 "mysql.settings",
+                "mysql.tables",
             ]
         );
         let untrusted = ProviderRegistration::new(

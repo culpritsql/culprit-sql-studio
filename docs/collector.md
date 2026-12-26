@@ -1354,6 +1354,8 @@ back between two reads, so its work in between is at least the difference.
 | `mysql.deadlock-history` | yes | yes | yes | yes | yes |
 | `mysql.settings` | yes | yes | yes | yes | yes |
 | `mysql.current-request-work` | yes | yes | yes | yes | yes |
+| `mysql.tables` | yes | yes | yes | yes | yes |
+| `mysql.indexes` | yes | yes | yes | yes | yes |
 
 Earlier versions of MariaDB 10.6 and 10.11 don't have `server_uid`, which tells one server from another, so they are
 refused.
@@ -1374,7 +1376,7 @@ nobody knows for whom they wait, and the next poll asks again. After two such an
 right `yb_db_admin`, the question rests for five minutes. Each poll and each incident then says so, and from when on it's
 asked again.
 
-MySQL/MariaDB Settings admission requires a writable native role.
+The reads of the settings, tables and indexes of MySQL and MariaDB need a server that takes writes.
 A completed Settings read uses these normal-path dispatch ceilings, including session setup:
 
 | Settings profile | Native dispatch ledger | Statement / total timeout |
@@ -2005,21 +2007,20 @@ of them.
 An incomplete source never shows that an object doesn't exist, was dropped or has started to count again. Captures are only
 compared with each other if both are complete.
 
-`postgres.tables` and `postgres.indexes` run by themselves every six hours and take up to 10,000 rows in one second. In a
-database with more tables or indexes than that, the source says how many there are. No check judges a part of a catalog, so
-each check that needs this one reports that it had no evidence, with the read, its limit and the number of rows as the
-reason. SQL Server's catalogs that were read only in part say the same.
-
 The same holds for `total_bytes`, the size of the file with 1 KB around each row. A row that is too large for a page ends
 its source. Three cases still fail as a whole: a capture without room for even one row, one that needs more than
 `max_pages`, and a single statement whose answer is larger than `total_bytes`, because the reader stops it on the way. A
 capture of a SQLite file fails at its row limit too.
 
-The reads of tables and indexes of PostgreSQL run by themselves every six hours and take up to 10,000 rows in one
-second. They begin with the largest ones and look no further one up after 0.6 seconds, so a very large database gives a
-part and not a failed read. The source then says how many there are. No check judges a part of a catalog, so each check
-that needs this one reports that it had no evidence, and why: the read, its limit and the number of rows. The same holds
-for a catalog of SQL Server that was read only in part.
+The reads of tables and indexes of PostgreSQL, MySQL and MariaDB run by themselves every six hours and take up to 10,000
+rows in one second. PostgreSQL begins with the largest ones and looks no further one up after 0.6 seconds, so a very
+large database gives a part and not a failed read. MySQL's and MariaDB's list of indexes has one row for each column of
+an index. In a database with more rows than that, the source says how many there are. MariaDB opens each table to
+list it: 2,000 tables took 0.03 seconds, and 20,000 more than the one second, so there the source says that the read
+took too long and how long it was allowed to take. No check judges a part of a
+catalog, so each check that needs this one reports that it had no evidence, and why: the read, its limit and the number
+of rows. The same holds for a catalog of SQL Server that was read only in part.
+
 ### SQL Server catalogs in pages
 
 SQL Server's tables, indexes, columns and statistics are read in pages, each with a statement of its own that has one

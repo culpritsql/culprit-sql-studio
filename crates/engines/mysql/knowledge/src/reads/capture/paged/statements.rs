@@ -16,7 +16,7 @@ pub(in crate::reads::capture) fn declared(read: &ReadDeclaration, server: Server
     let ReadKind::Snapshot(kind) = read.kind else { return Err(native::invalid()) };
     let (recipes, budget) = (kind.recipes(), read.budget());
     let mut statements = vec![instance::connection_context_sql()];
-    statements.extend(visibility(&recipes, server));
+    statements.extend(visibility(read, &recipes, server));
     let layout = Layout::known();
     let mut lists = vec![];
     if let Some(recipe) = recipes.iter().find(|recipe| recipe.reads_digests()) {
@@ -49,11 +49,12 @@ pub(in crate::reads::capture) fn declared(read: &ReadDeclaration, server: Server
 }
 
 /// Which instance answers matters to only some datasets, and a small budget or a refused uptime leaves it unknown.
-fn visibility(recipes: &[Recipe], server: Server<'_>) -> Vec<String> {
+/// A guard holds the instance for the whole read, so a read with one always names it.
+fn visibility(read: &ReadDeclaration, recipes: &[Recipe], server: Server<'_>) -> Vec<String> {
     let unowned = instance::visibility_sql("NULL", false);
     let owned = instance::visibility_sql(server.member(), false);
     match recipes {
-        [Recipe::Settings] if server.profiled => vec![server.started(), owned],
+        _ if server.profiled && read.is_guarded() => vec![server.started(), owned],
         [Recipe::Operational(Kind::Status), ..] => vec![owned],
         [Recipe::Replication | Recipe::Statements | Recipe::Definitions] if server.configuration().is_some() => {
             vec![unowned, instance::UPTIME_SHOW_SQL.into(), instance::visibility_sql(server.member(), true), owned]

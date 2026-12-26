@@ -6,7 +6,7 @@ use crate::{
 use culprit_model::{DatabaseIdentity, native_counters::NativeCounterSet};
 use culprit_protocol::NativeReadContext;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum MysqlSnapshotKind {
     Settings,
     StatementCounters,

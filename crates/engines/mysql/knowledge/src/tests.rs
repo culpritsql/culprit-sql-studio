@@ -115,6 +115,23 @@ fn a_read_of_two_views_lists_the_tables_of_one_of_them_first() {
     assert_eq!(catalog::schema_parameters(&one, "Sales"), [Value::from("Sales")]);
 }
 
+/// An old server can't count the rows beside them, and the scan has no limit.
+#[test]
+fn a_list_with_a_limit_says_how_many_rows_there_are_if_the_server_can_count_them() {
+    for kind in [catalog::Kind::Tables, catalog::Kind::Indexes] {
+        for (flavor, version, counts) in [
+            (Flavor::Mysql, "8.0.19", true),
+            (Flavor::Mariadb, "10.6.19-MariaDB", true),
+            (Flavor::Mysql, "5.7.44", false),
+        ] {
+            let sql = kind.query(flavor, version, 17);
+            assert_eq!(sql.contains("SELECT COUNT(*) OVER() AS all_rows, "), counts, "{sql}");
+            assert!(sql.ends_with(" LIMIT 17"), "{sql}");
+        }
+    }
+    assert!(!catalog::tables_query().contains("all_rows"));
+}
+
 #[test]
 fn catalog_sql_keeps_values_bound() {
     let sql = catalog::Kind::Indexes.query(Flavor::Mysql, "8.0.19", 17);

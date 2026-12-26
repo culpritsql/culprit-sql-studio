@@ -23,6 +23,11 @@ impl From<&Metadata> for MysqlSettingsFrame {
 }
 
 impl PagedRead {
+    /// The built-in safety policy covers this read on some release, so a guard holds its server for the whole read.
+    fn is_guarded(&self) -> bool {
+        ReadKind::Snapshot(self.kind).declared().is_guarded()
+    }
+
     fn binds_instance_owner(&self) -> bool {
         // Setup, native metadata at both ends and the data read. Digest captures also recheck their Performance Schema
         // layout, look at all digests before and after, and can have to choose among them. Smaller budgets can still
@@ -58,6 +63,15 @@ impl PagedRead {
         }
     }
 
+    /// Only a capture of the settings says which product's settings they are.
+    pub(super) fn settings_frame(
+        &self,
+        profile: Option<&dyn CaptureProfile>,
+        meta: &Metadata,
+    ) -> Option<MysqlSettingsFrame> {
+        profile.filter(|_| self.kind == MysqlSnapshotKind::Settings).map(|_| MysqlSettingsFrame::from(meta))
+    }
+
     /// The driver can still see the held generation while a streaming task owns its connection.
     pub fn check_generation(&self, current: Option<u64>) -> Result<()> {
         if self.generation.is_some_and(|generation| current != Some(generation)) {
@@ -74,10 +88,10 @@ impl PagedRead {
         current: Option<u64>,
     ) -> Result<Option<NativeReadContext>> {
         if let Some(profile) = profile {
-            if !matches!(self.declared.as_ref(), [Recipe::Settings]) {
+            if !self.is_guarded() {
                 return Err(native::invalid());
             }
-            let approved = ReadKind::Snapshot(MysqlSnapshotKind::Settings).declared().approved;
+            let approved = ReadKind::Snapshot(self.kind).declared().approved;
             settings_profile::verify_metadata(meta, approved, Some(profile))?;
         } else if !self.binds_instance_owner() || meta.member.is_none() || current.is_none() {
             return Ok(None);
@@ -136,7 +150,7 @@ impl PagedRead {
     async fn final_metadata(&self, reader: &mut impl QueryRead, host: &impl CaptureHost) -> Result<Metadata> {
         let target = host.target();
         let acquired = host.profile().is_some();
-        if acquired != (matches!(self.declared.as_ref(), [Recipe::Settings]) && self.generation.is_some()) {
+        if acquired != (self.is_guarded() && self.generation.is_some()) {
             return Err(CollectionStop::SourceChanged.error());
         }
         match self.generation {
@@ -166,6 +180,14 @@ impl PagedRead {
         } else {
             None
         };
+        let limit = u64::from(self.budget.max_snapshot_rows);
+        if let Some(all) = self.all_rows.filter(|&all| all > limit) {
+            for scope in &mut scopes {
+                if let SnapshotScope::Available { part, .. } = scope {
+                    *part = Some(SourcePart::FirstRows { of: Some(all) });
+                }
+            }
+        }
         let mut unchanged = before.same_source(&after);
         if let Some(layout) = &self.layout {
             let final_layout = self.read_layout(reader).await?;
@@ -180,7 +202,7 @@ impl PagedRead {
             }
         }
         Ok(SnapshotRecheck {
-            settings_context: host.profile().map(|_| MysqlSettingsFrame::from(&after)),
+            settings_context: self.settings_frame(host.profile(), &after),
             execution,
             unchanged,
             observed_until: after.connection.at,

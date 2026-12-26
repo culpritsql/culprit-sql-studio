@@ -30,8 +30,8 @@ enum Completion {
     RowLock,
     DefaultCadenceRecovery,
 }
-/// Activity, deadlock history, settings and the question about the lock.
-const FIRST_CAPTURES: usize = 4;
+/// Activity, deadlock history, settings, tables, indexes and the question about the lock.
+const FIRST_CAPTURES: usize = 6;
 impl Completion {
     /// Activity and deadlock history are both due again after a minute, in either order.
     fn most_captures(self) -> usize {
@@ -41,12 +41,14 @@ impl Completion {
         }
     }
 }
+const BASELINES: [&str; 5] =
+    ["mysql.activity", "mysql.deadlock-history", "mysql.indexes", "mysql.settings", "mysql.tables"];
 /// The most queries a scheduled read may send, with its setup.
 fn query_limit(schedule: &str) -> u32 {
     match schedule {
         "mysql.activity" => 20,
         "mysql.deadlock-history" => 25,
-        "mysql.settings" => 18,
+        "mysql.settings" | "mysql.tables" | "mysql.indexes" => 18,
         "mysql.blocking" => MAX_QUERIES,
         _ => panic!("unselected native schedule"),
     }
@@ -115,11 +117,7 @@ fn configured(
     let plan = Enrollment::resolve(&workspace, &config).unwrap();
     let mut selected = plan.summary.automatic.iter().map(|source| source.recipe_id.as_str()).collect::<Vec<_>>();
     selected.sort_unstable();
-    assert_eq!(
-        selected,
-        ["mysql.activity", "mysql.deadlock-history", "mysql.settings"],
-        "the actual normal production catalog, without filtering a sibling baseline"
-    );
+    assert_eq!(selected, BASELINES, "the actual normal production catalog, without filtering a sibling baseline");
     assert!(!plan.summary.gaps.iter().any(|gap| gap.recipe_id.as_deref() == Some("mysql.activity")));
     let schedule = plan.inventory.as_ref().unwrap().targets[0]
         .schedules
@@ -233,7 +231,8 @@ async fn prove(fixture: &mut BlockingFixture, completion: Completion) {
     }
     let mut selected = events.iter().map(|event| event.schedule.as_str()).collect::<Vec<_>>();
     selected.sort_unstable();
-    assert_eq!(selected, ["mysql.activity", "mysql.blocking", "mysql.deadlock-history", "mysql.settings"]);
+    selected.retain(|schedule| *schedule != "mysql.blocking");
+    assert_eq!(selected, BASELINES);
     if completion == Completion::DefaultCadenceRecovery {
         let mut runner = FleetRunner::new(&backend, inventory, &config.shard, &journal, &mut outbox).unwrap();
         while events.iter().filter(|event| event.schedule == "mysql.activity").count() < 2 {

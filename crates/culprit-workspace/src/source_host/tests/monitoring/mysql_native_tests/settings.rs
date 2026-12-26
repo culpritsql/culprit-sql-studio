@@ -28,13 +28,13 @@ async fn prove(fixture: &mut BlockingFixture) {
     let mut events = Vec::new();
     {
         let mut runner = FleetRunner::new(&backend, inventory, &config.shard, &journal, &mut outbox).unwrap();
-        for _ in 0..3 {
+        for _ in BASELINES {
             Box::pin(step(&mut runner, &fixture.cancellation, &mut events, Completion::Focused)).await;
         }
     }
     let mut schedules = events.iter().map(|event| event.schedule.as_str()).collect::<Vec<_>>();
     schedules.sort_unstable();
-    assert_eq!(schedules, ["mysql.activity", "mysql.deadlock-history", "mysql.settings"]);
+    assert_eq!(schedules, BASELINES);
     let selected = events.iter().find(|event| event.schedule == "mysql.settings").unwrap().capture.as_ref().unwrap();
     let mut source_queries = 0u32;
     for event in &events {

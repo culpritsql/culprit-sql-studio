@@ -244,6 +244,44 @@ async fn settings_uses_eighteen_actual_phases_with_native_member_and_no_instrume
         }
     }
 }
+/// The tables are those of the whole database, whichever server answered. A cut list is complete for no check, so it says
+/// what it lacks.
+#[tokio::test]
+async fn a_guarded_list_of_tables_names_its_server_and_says_how_many_there_are() {
+    use culprit_model::coverage::SourcePart;
+    use culprit_mysql_knowledge::catalog::Kind;
+    let table = |name: &str| {
+        Rec::from_values(vec![
+            ("all_rows", 2u64.into()),
+            ("name", name.into()),
+            ("engine", "InnoDB".into()),
+            ("table_type", "BASE TABLE".into()),
+            ("row_estimate", 7u64.into()),
+            ("data_bytes", 0u64.into()),
+            ("index_bytes", 0u64.into()),
+            ("has_pk", "1".into()),
+        ])
+    };
+    for (max_snapshot_rows, lacks) in [(2, None), (1, Some(SourcePart::FirstRows { of: Some(2) }))] {
+        let budget = CollectionBudget { max_snapshot_rows, ..budget() };
+        let (mut reader, _) = reader(&budget, false, true, true).await;
+        reader.read = PagedRead::new(MysqlSnapshotKind::Catalog(Kind::Tables), &budget);
+        reader.io.native.replies[3] = Ok(vec![table("orders"), table("users")]);
+        let before = reader.describe().await.unwrap();
+        assert_eq!(before.partition(), culprit_protocol::SourcePartition::Target);
+        assert!(before.execution().unwrap().has_qualified_local_owner() && before.settings().is_none());
+        assert_eq!(drain(&mut reader).await.unwrap().len(), 2);
+        let complete = reader.recheck().await.unwrap();
+        assert!(complete.unchanged && complete.settings_context.is_none());
+        assert!(complete.execution.unwrap().completes_read(before.execution().unwrap()));
+        assert_eq!(reader.query_count(), 18);
+        let [culprit_protocol::SnapshotScope::Available { part, .. }] = &complete.scopes[..] else {
+            panic!("one source")
+        };
+        assert_eq!(part, &lacks);
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+}
 #[tokio::test]
 async fn caller_seventeen_never_replaces_mandatory_final_execute_with_a_completed_header() {
     let mut budget = budget();
