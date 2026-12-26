@@ -74,7 +74,7 @@ This version is about one question: something is wrong with a database, so who i
 
 - **MySQL schemas with many tables.** With about 2,000 tables, a scan ran out of time and then said nothing about the use of the indexes, because that read alone took 33 seconds. It now takes a fraction of a second, and so does the list of tables.
 - **MySQL and MariaDB outside UTC.** The age of a transaction, deadlocks and the slow log are right on servers with another time zone. A session that builds an index no longer makes the whole poll fail.
-- **Live progress of MySQL and MariaDB statements without a plan.** The progress of an `ALTER TABLE`, of a statement that waits for a table and, on MySQL, of another login's statement failed as a whole. Now only the plan is missing, and the answer says why.
+- **Live progress of MySQL statements.** With the plan, the progress of a running statement failed as a whole on every MySQL server, because Culprit asked for the plan in a way that MySQL refuses. Now the plan is there. If a statement has none, as an `ALTER TABLE` or a statement that waits for a table, or if MySQL doesn't show it, as that of another login's statement, only the plan is missing, and the answer says why. MariaDB gets the same answers.
 - **PostgreSQL and YugabyteDB settings.** The report shows the server's settings and no longer the time limits that Culprit sets for its own session.
 - **Unknown stays unknown.** Reads that failed, were cut off or weren't allowed are named as such in many more places. They no longer look like zero, "none" or an all clear.
 - **Index advisor.** It shows writes and reads a day only if the server's counters allow it. Some of these numbers were too low.

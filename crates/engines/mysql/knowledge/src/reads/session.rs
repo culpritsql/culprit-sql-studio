@@ -100,6 +100,8 @@ pub trait QueryRead: Send {
         parameters: Vec<Value>,
         row_limit: usize,
     ) -> impl Future<Output = Result<Vec<Rec>>> + Send;
+    /// Explains a statement of an application. It's prepared first, so the text can only be one statement. MySQL prepares no
+    /// question about the plan of another session: [`Self::read`] sends that.
     fn explain(&mut self, sql: &str) -> impl Future<Output = Result<Option<Rec>>> + Send;
     /// How many queries this reader may still send. One with parameters counts twice, because the server prepares it first.
     fn queries_left(&self) -> u32;
@@ -383,8 +385,6 @@ pub async fn query_one(conn: &mut impl QueryRead, sql: &str) -> Result<Option<Re
 }
 
 /// EXPLAIN through the binary protocol: a prepared statement can only ever hold one statement, whatever the text says.
-/// Servers that can't prepare EXPLAIN (ER_UNSUPPORTED_PS) get the text protocol; callers have already checked the text
-/// is a single statement.
 pub async fn explain_one(conn: &mut impl QueryRead, sql: &str) -> Result<Option<Rec>> {
     conn.explain(sql).await
 }

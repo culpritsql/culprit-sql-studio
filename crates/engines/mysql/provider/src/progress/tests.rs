@@ -29,7 +29,7 @@ async fn one_held_native_profile_retains_exact_current_request_temp_and_parent_l
     let mut io = reader(after(), Ok(vec![stage(&[])]), statement(&[]));
     let captured = collect(&mut io, Some(&focus)).await.unwrap();
     assert_eq!(io.query_count(), 23, "seven setup phases, both native bounds, selected point/stage and final actor");
-    assert!(io.explains.is_empty());
+    assert!(io.live_plans().is_empty());
     assert!(io.replies.is_empty());
     assert_eq!(captured.snapshot.outcome.binding, FocusedRequestBinding::Matched);
     assert_eq!(captured.snapshot.outcome.membership, FocusedRequestMembership::Observed);
@@ -125,7 +125,7 @@ async fn stage_denial_preserves_request_temp_counters_and_terminal_errors_issue_
             6,
             "no actor recheck, context retry or process-list fallback after a terminal stage read"
         );
-        assert!(io.explains.is_empty());
+        assert!(io.live_plans().is_empty());
     }
 }
 
@@ -256,7 +256,7 @@ async fn retained_frozen_pages_reuse_the_completed_source_and_never_inspect_a_pl
     ));
     assert!(source.verify().await.unwrap());
     assert_eq!(source.query_count(), count);
-    assert!(source.io.explains.is_empty());
+    assert!(source.io.live_plans().is_empty());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
@@ -324,7 +324,7 @@ async fn an_absent_stage_consumer_is_unknown_at_either_bound_instead_of_explicit
 }
 
 #[tokio::test]
-async fn mysql_native_live_plan_is_inside_the_same_event_bracket_and_has_twenty_five_owned_phases() {
+async fn mysql_native_live_plan_is_inside_the_same_event_bracket_and_has_twenty_four_owned_phases() {
     let json = r#"{"query_block":{"select_id":1,"table":{"table_name":"orders","access_type":"ALL","rows_examined_per_scan":1,"rows_produced_per_join":1,"filtered":"100"}}}"#;
     for changed in [false, true] {
         let mut replies = bound(BEFORE, "8.4.0", Some(UUID), false, 100, true);
@@ -338,9 +338,9 @@ async fn mysql_native_live_plan_is_inside_the_same_event_bracket_and_has_twenty_
         let live = query_progress_from(&mut io, &connector(), 7, &live_budget(&CollectionBudget::default()), true)
             .await
             .unwrap();
-        assert_eq!(io.query_count(), 25);
+        assert_eq!(io.query_count(), 24);
         assert_eq!(io.closed, 1);
-        assert_eq!(io.explains, ["EXPLAIN FORMAT=JSON FOR CONNECTION 7"]);
+        assert_eq!(io.live_plans(), ["EXPLAIN FORMAT=JSON FOR CONNECTION 7"]);
         assert_eq!(live.plan.is_some(), !changed);
         assert_eq!(live.running, (!changed).then_some(true));
         if changed {
@@ -394,8 +394,8 @@ async fn mariadb_native_live_plan_keeps_operator_points_but_never_sums_stage_com
         let live = query_progress_from(&mut io, &connector(), 7, &live_budget(&CollectionBudget::default()), with_plan)
             .await
             .unwrap();
-        assert_eq!(io.query_count(), 25);
-        assert_eq!(io.explains, ["SHOW ANALYZE FORMAT=JSON FOR 7"]);
+        assert_eq!(io.query_count(), 24);
+        assert_eq!(io.live_plans(), ["SHOW ANALYZE FORMAT=JSON FOR 7"]);
         assert_eq!(live.running, (!changed).then_some(true));
         assert_eq!(live.plan.is_some(), with_plan && !changed);
         assert_eq!(live.nodes.is_empty(), changed);
@@ -415,8 +415,8 @@ async fn an_oversized_native_live_plan_stops_once_and_closes_without_followup_or
     let error = query_progress_from(&mut io, &connector(), 7, &budget, true).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::ByteLimit);
     assert_eq!(io.closed, 1);
-    assert_eq!(io.explains.len(), 1);
-    assert_eq!(io.queries.len(), 6);
+    assert_eq!(io.live_plans().len(), 1);
+    assert_eq!(io.queries.len(), 7);
     assert!(io.replies.is_empty());
 }
 
@@ -432,7 +432,7 @@ async fn a_malformed_live_plan_reports_where_without_repeating_the_document() {
     let mut io = Read::with(replies).with_native_phases().with_query_budget(MAX_LIVE_QUERIES, 7);
     let live =
         query_progress_from(&mut io, &connector(), 7, &live_budget(&CollectionBudget::default()), true).await.unwrap();
-    assert_eq!(io.explains, ["EXPLAIN FORMAT=JSON FOR CONNECTION 7"]);
+    assert_eq!(io.live_plans(), ["EXPLAIN FORMAT=JSON FOR CONNECTION 7"]);
     assert_eq!(live.running, Some(true));
     assert!(live.plan.is_none());
     assert!(!live.note.as_deref().unwrap().contains("marker-plan"));

@@ -12,7 +12,6 @@ pub struct Read {
     pub queries: Vec<(String, Vec<Value>, usize)>,
     pub closed: usize,
     pub shutdown: Option<SourceShutdown>,
-    pub explains: Vec<String>,
     query_limit: Option<u32>,
     initial_queries: u32,
     native_phases: bool,
@@ -21,8 +20,12 @@ pub struct Read {
 
 impl Read {
     pub fn recorded_count(&self) -> u32 {
-        self.initial_queries
-            + if self.native_phases { self.charged_phases } else { (self.queries.len() + self.explains.len()) as u32 }
+        self.initial_queries + if self.native_phases { self.charged_phases } else { self.queries.len() as u32 }
+    }
+    /// The questions about the plan of a running statement.
+    pub fn live_plans(&self) -> Vec<&str> {
+        let asks = |sql: &&str| sql.starts_with("EXPLAIN") || sql.starts_with("SHOW ANALYZE");
+        self.queries.iter().map(|(sql, ..)| sql.as_str()).filter(asks).collect()
     }
     pub fn finish(&mut self) -> SourceShutdown {
         self.closed += 1;
@@ -71,14 +74,7 @@ impl QueryRead for Read {
         Ok(rows.into_iter().map(|row| row.selected_by(sql)).collect())
     }
     async fn explain(&mut self, sql: &str) -> Result<Option<Rec>> {
-        self.charge(if self.native_phases { 2 } else { 1 })?;
-        self.explains.push(sql.into());
-        let rows = self.replies.pop_front().expect("unexpected native plan read")?;
-        match rows.len() {
-            0 => Ok(None),
-            1 => Ok(rows.into_iter().next()),
-            _ => Err(CollectionStop::InvalidPage.error()),
-        }
+        panic!("no script has a statement of an application to explain, and MySQL can't prepare anything else: {sql}")
     }
     fn queries_left(&self) -> u32 {
         self.query_limit.map_or(u32::MAX, |limit| limit.saturating_sub(self.recorded_count()))

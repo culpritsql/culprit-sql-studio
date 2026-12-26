@@ -89,11 +89,12 @@ pub(super) async fn plan<R: QueryRead>(
         return Ok(PlanEvidence { note: Some(mariadb_no_analyze().into()), ..Default::default() });
     }
     let sql = crate::activity::live_plan_sql(flavor, session);
-    let record = match reader.explain(&sql).await {
-        Ok(record) => record,
+    // MySQL can't prepare it, and it holds nothing but a number.
+    let rows = match reader.read(&sql, vec![], 1).await {
+        Ok(rows) => rows,
         Err(error) => return plan_refused(flavor, error),
     };
-    let Some(json) = record.and_then(|record| record.first_text()) else {
+    let Some(json) = rows.first().and_then(|row| row.first_text()) else {
         return Ok(PlanEvidence::default());
     };
     if json.len() > max_plan_bytes {
