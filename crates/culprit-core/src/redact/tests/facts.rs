@@ -86,6 +86,7 @@ fn every_fact() -> FindingFacts {
         log_write: Some(FindingLogWrite { bytes: 1.0, per_row: None }),
         large_rows: Some(FindingLargeRows { rows: 1.0, size: 2.0, large: 3.0 }),
         query_part: Some(culprit_model::finding::QueryPart::HadTheTrouble),
+        query_share: None,
         storage_point: Some(StoragePointRef { source: "files".into(), key: "orders_data".into() }),
         storage_files: vec![FileReference {
             name: "orders_data".into(),

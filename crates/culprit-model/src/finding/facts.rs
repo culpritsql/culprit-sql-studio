@@ -69,6 +69,10 @@ pub struct FindingFacts {
     #[serde(skip)]
     #[ts(skip)]
     pub query_part: Option<QueryPart>,
+    /// The share of all recorded run time that this query had, if the finding is about its run time. It has the same use.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub query_share: Option<Box<crate::workload::share::RecordedShare>>,
     /// Private source identity used only to issue the original allocation receipt during synthesis.
     #[serde(skip)]
     #[ts(skip)]

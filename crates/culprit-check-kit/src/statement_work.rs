@@ -5,9 +5,9 @@ use culprit_model::{
     WaitClass,
     finding::{QueryPart, QueryRef},
     workload::{
-        QueryStat,
-        family::{FamilyBasis, StatementId},
-        share::WorkMeasure,
+        QueryStat, Workload,
+        family::{FamilyBasis, StatementId, WorkExtent},
+        share::{RecordedShare, ShareOf, WorkMeasure},
     },
 };
 
@@ -54,12 +54,52 @@ fn is_held_up(class: WaitClass) -> bool {
     }
 }
 
-/// What the row of the one query says that a finding about so much of this work names. `None` without that row, or if the
-/// finding has several queries.
-pub(crate) fn part_of(scan: &Scan<'_>, queries: &[QueryRef], measure: WorkMeasure) -> Option<QueryPart> {
+/// What the row of the one query says that a finding names.
+pub(crate) struct FoundWork {
+    pub part: QueryPart,
+    /// Only if the finding is about its run time, because a scan has no whole for every kind of work.
+    pub run_time: Option<RecordedShare>,
+}
+
+/// `None` without a row of the one query, or if the finding has several of them.
+pub(crate) fn found_in(scan: &Scan<'_>, queries: &[QueryRef], measure: WorkMeasure) -> Option<FoundWork> {
     let [only] = queries else { return None };
-    let queries = &scan.base().fields().workload.as_ref()?.queries;
-    queries.iter().find(|query| query.id == only.id).map(|query| part(query, measure))
+    let workload = scan.base().fields().workload.as_ref()?;
+    let query = workload.queries.iter().find(|query| query.id == only.id)?;
+    let part = part(query, measure);
+    let did_it = part == QueryPart::DidTheWork { basis: FamilyBasis::VerifiedDefinition };
+    let run_time = (did_it && measure == WorkMeasure::Elapsed).then(|| share_of_run_time(workload, query)).flatten();
+    Some(FoundWork { part, run_time })
+}
+
+/// `None` if the finding gives another share than the one of these two totals, if another query is the same statement, or
+/// if nobody knows from when to when the source counted.
+fn share_of_run_time(workload: &Workload, query: &QueryStat) -> Option<RecordedShare> {
+    let is_whole = query.statement.is_none()
+        || workload.queries.iter().filter(|other| other.statement == query.statement).count() == 1;
+    if !is_whole || workload.scans_of(query).is_some() || workload.share_weight(query) < 1.0 {
+        return None;
+    }
+    let lost_entries = workload.eviction_rounds.is_some_and(|rounds| rounds.get() > 0);
+    let lost_time = workload.untracked_time_ms.is_some_and(|lost| lost > 0.0);
+    let extent = |lost| if lost { WorkExtent::AtLeast } else { WorkExtent::Exact };
+    let share = RecordedShare {
+        measure: WorkMeasure::Elapsed,
+        own: query.total_time_ms,
+        own_extent: extent(lost_entries),
+        of: ShareOf::RecordedStatements,
+        whole: workload.total_time_ms,
+        whole_extent: extent(lost_entries || lost_time),
+        whole_unread: None,
+        from: workload.window_start.clone()?,
+        until: workload.window_end.clone()?,
+        periods: 1,
+        expected_periods: 1,
+        calls: Some(query.executions),
+        also_in_callers: false,
+        earlier: None,
+    };
+    share.is_valid().then_some(share)
 }
 
 fn part(query: &QueryStat, measure: WorkMeasure) -> QueryPart {
@@ -82,9 +122,13 @@ mod tests {
     use crate::test_support::ScanFixture;
     use culprit_model::waits::WaitStat;
 
+    fn one() -> QueryRef {
+        QueryRef { id: "41".into(), plan_node: None, note: None }
+    }
+
     fn found(change: impl FnOnce(&mut QueryStat), measure: WorkMeasure) -> Option<QueryPart> {
         let scan = ScanFixture::healthy().query("41", "SELECT 1", change).admit();
-        part_of(&scan, &[QueryRef { id: "41".into(), plan_node: None, note: None }], measure)
+        found_in(&scan.scan(), &[one()], measure).map(|found| found.part)
     }
 
     fn waited(class: WaitClass, part: f64) -> impl Fn(&mut QueryStat) {
@@ -110,6 +154,32 @@ mod tests {
         assert_eq!(found(waited(WaitClass::Lock, 0.9), WorkMeasure::Rows), WORKED, "it returned them all the same");
     }
 
+    /// The case says the same share as the title, so there is none where the two could differ.
+    #[test]
+    fn a_finding_about_run_time_gets_its_share_of_all_recorded_run_time() {
+        let share = |scan: ScanFixture, measure| found_in(&scan.admit().scan(), &[one()], measure).unwrap().run_time;
+        let scan = || {
+            let taking = |ms: f64| move |query: &mut QueryStat| query.total_time_ms = ms;
+            ScanFixture::healthy().query("41", "SELECT 1", taking(300.0)).query("42", "SELECT 2", taking(100.0))
+        };
+        let known = share(scan(), WorkMeasure::Elapsed).unwrap();
+        assert_eq!((known.own, known.whole, known.calls), (300.0, 400.0, Some(1_000.0)));
+        assert_eq!((known.own_extent, known.whole_extent), (WorkExtent::Exact, WorkExtent::Exact));
+        assert_eq!((known.from.as_str(), known.until.as_str()), (ScanFixture::WINDOW_START, ScanFixture::TAKEN_AT));
+        assert_eq!(share(scan(), WorkMeasure::Rows), None, "a scan has no whole for it");
+
+        let lost = share(scan().workload(|all| all.untracked_time_ms = Some(50.0)), WorkMeasure::Elapsed).unwrap();
+        assert_eq!((lost.own_extent, lost.whole_extent), (WorkExtent::Exact, WorkExtent::AtLeast));
+        let undated = scan().workload(|all| all.window_start = None);
+        let one_statement = scan().workload(|all| {
+            let hash = || Some(StatementId::Text { schema: "app".into(), text_digest: "0A".into() });
+            all.queries.iter_mut().for_each(|query| query.statement = hash());
+        });
+        for unknown in [undated, one_statement] {
+            assert_eq!(share(unknown, WorkMeasure::Elapsed), None);
+        }
+    }
+
     #[test]
     fn a_hash_can_be_of_several_statements() {
         let only_hash = |query: &mut QueryStat| {
@@ -124,7 +194,8 @@ mod tests {
         let scan = ScanFixture::healthy().query("41", "SELECT 1", |_| {}).query("42", "SELECT 2", |_| {}).admit();
         let named = |ids: &[&str]| {
             let query = |id: &&str| QueryRef { id: (*id).into(), plan_node: None, note: None };
-            part_of(&scan, &ids.iter().map(query).collect::<Vec<_>>(), WorkMeasure::Elapsed)
+            found_in(&scan.scan(), &ids.iter().map(query).collect::<Vec<_>>(), WorkMeasure::Elapsed)
+                .map(|found| found.part)
         };
         assert_eq!(named(&["41"]), WORKED);
         for ids in [&["41", "42"][..], &["43"], &[]] {

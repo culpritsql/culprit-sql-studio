@@ -143,6 +143,14 @@ pub fn status(status: Status) -> Message {
     }
 }
 
+/// The status of a case in which only its measured work confirms a statement. That makes it responsible for this work, and
+/// not for what else went wrong on the server in the same time.
+pub(super) fn did_the_work(somebody_waited: bool) -> Vec<Message> {
+    let known = message!("view.case.status.work_confirmed");
+    let limit = (!somebody_waited).then(|| message!("view.case.limit.only_its_work"));
+    std::iter::once(known).chain(limit).collect()
+}
+
 /// Sessions are known to have had a part in it, and not more.
 pub(super) fn contributed(sessions: usize, is_likely: bool) -> Message {
     if is_likely {
@@ -439,6 +447,9 @@ pub(super) fn why(known: &Statement, of: &DerivedParticipant) -> Vec<Message> {
                 message!("view.case.statement.disputed", this = name_of(statement.statement()), others = others),
                 proof_message(statement.proof()),
             ]
+        }
+        Statement::Responsible { statement } if *statement.proof() == DerivedStatementProof::MeasuredWork => {
+            vec![message!("view.case.statement.did_the_work")]
         }
         Statement::Responsible { statement } => {
             vec![message!("view.case.statement.responsible"), proof_message(statement.proof())]

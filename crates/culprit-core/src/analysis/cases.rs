@@ -31,6 +31,7 @@ pub(crate) fn with_its_case(
     case.name_kept(seen.iter().map(|wait| &wait.capture));
     finding.facts.base.recorded_statement = None;
     finding.facts.base.query_part = None;
+    finding.facts.base.query_share = None;
     Ok((finding, case))
 }
 

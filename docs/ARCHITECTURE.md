@@ -1701,7 +1701,9 @@ A check that finds too much work of one statement declares which work, with `wor
 that statement then proves who did it, for a scan as for a capture and an incident. One rule for all of them, in
 [Check Kit](../crates/culprit-check-kit/src/statement_work.rs), makes two exceptions: a statement that waited for others for
 most of its time only had the trouble, and rows that share nothing but a hash can be several statements. A finding about
-the shape of a plan declares no work, so its statement stays a candidate. That a scan can't say when most of the work
+the shape of a plan declares no work, so its statement stays a candidate. Measured work makes a statement responsible for this
+work and for nothing else, so the answer says just that, and that nothing shows whether others had to wait because of it,
+unless the case has somebody who waited. That a scan can't say when most of the work
 happened is a limit of the time and changes nothing about who did it. [A test](../crates/culprit-core/src/analysis/checks/own/tests.rs)
 fails if a check that expects only a statement declares no work.
 

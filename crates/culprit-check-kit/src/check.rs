@@ -506,8 +506,13 @@ fn build_finding<Case>(
     }
     let mut facts = decision.facts.clone();
     declaration.apply_facts(&mut facts);
-    let measured = || statement_work::part_of(scan, &decision.evidence.queries, declaration.work?);
-    facts.query_part = facts.query_part.or_else(measured);
+    if facts.query_part.is_none()
+        && let Some(measure) = declaration.work
+        && let Some(found) = statement_work::found_in(scan, &decision.evidence.queries, measure)
+    {
+        facts.query_part = Some(found.part);
+        facts.query_share = found.run_time.map(Box::new);
+    }
     facts.plan_timeline = words.plan_timeline;
     facts.messages = words.messages;
     for (index, metric) in (0..).zip(&evidence.metrics) {

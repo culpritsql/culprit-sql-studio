@@ -31,7 +31,7 @@ use culprit_protocol::{
             DerivedEndCount, DerivedParticipantStatement, DerivedParticipants, DerivedStatementIdentity,
             DerivedWaitBlocker,
         },
-        responsibility::Responsibility,
+        responsibility::{Responsibility, StatementEvidence},
     },
 };
 use std::{
@@ -70,7 +70,7 @@ pub(super) fn verdict(case: &Case, waits: Waits, rule: Responsibility) -> CaseVe
     CaseVerdict {
         status,
         headline: headline(case, status, &waits),
-        confidence: DerivedConfidence { level: level(status, case), reasons: reasons(case, status, rule) },
+        confidence: DerivedConfidence { level: level(status, case), reasons: reasons(case, status, &waits, rule) },
         impact: waits.impact,
     }
 }
@@ -106,9 +106,11 @@ fn contributed(case: &DerivedParticipants, ends: &[End<'_>], status: Status) -> 
 }
 
 /// Only what counts for the time at which somebody was the end of a wait. The strongest come first.
-fn reasons(case: &Case, status: Status, rule: Responsibility) -> Vec<culprit_model::LocalizedText> {
+fn reasons(case: &Case, status: Status, waits: &Waits, rule: Responsibility) -> Vec<culprit_model::LocalizedText> {
     let mut ends = case.ends();
     ends.sort_by_key(|end| Reverse(end.status()));
+    let is_about_its_work = status == Status::StatementConfirmed
+        && case.confirmed_by().iter().all(|proof| *proof == StatementEvidence::MeasuredWork);
     let mut reasons = match (status, rule) {
         // That's more than not knowing who it was.
         (Status::Unestablished, _) if ends.iter().any(|end| is_unnamed(end.entry)) => {
@@ -121,6 +123,7 @@ fn reasons(case: &Case, status: Status, rule: Responsibility) -> Vec<culprit_mod
         (Status::Unestablished, Responsibility::Nobody { reason }) => vec![reason()],
         // Its title names what has to change.
         (Status::Unestablished, Responsibility::ItsSubject) => Vec::new(),
+        _ if is_about_its_work => words::did_the_work(somebody_waited(&case.participants, waits)),
         _ => vec![contributed(&case.participants, &ends, status).unwrap_or_else(|| words::status(status))],
     };
     let same = can_be_unnamed(&case.participants);
@@ -138,7 +141,9 @@ fn reasons(case: &Case, status: Status, rule: Responsibility) -> Vec<culprit_mod
                 reasons.push(reason);
             }
         }
-        let statements = known.proven.iter().chain(&known.disputed).chain(&known.supported);
+        // If its work is all that confirms somebody, the first sentence says it.
+        let proven = known.proven.iter().filter(|_| !is_about_its_work);
+        let statements = proven.chain(&known.disputed).chain(&known.supported);
         let statements = statements.flat_map(|known| words::why(known, entry));
         let narrowed = known.narrowed.iter().map(|few| words::narrowed(few));
         let gaps = entry.unproven.iter().filter(|gap| gap.when.contains(when));
@@ -155,6 +160,14 @@ fn reasons(case: &Case, status: Status, rule: Responsibility) -> Vec<culprit_mod
     let limits = limits_of_the_look(&case.participants);
     reasons.truncate(MOST_REASONS - limits.len());
     reasons.into_iter().chain(limits).map(Into::into).collect()
+}
+
+/// Whether the case shows anybody who had to wait, also if nobody measured for how long.
+fn somebody_waited(case: &DerivedParticipants, waits: &Waits) -> bool {
+    waits.impact.waiting.is_some()
+        || !case.edges.is_empty()
+        || !case.shared_waits.is_empty()
+        || case.entries.iter().any(DerivedParticipant::is_victim)
 }
 
 /// What nobody can know from evidence that isn't in a capture: the collector looks again and again, a scan or a live view

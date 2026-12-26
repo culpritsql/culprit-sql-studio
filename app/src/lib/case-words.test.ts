@@ -50,6 +50,18 @@ test("a dispute names both statements and calls neither of them responsible", ()
   expect(words).toContain("At most one of them can be right."); expect(words).not.toContain("is responsible");
 });
 
+test("a statement whose own work was measured is responsible for this work and not for more", () => {
+  const session = participant();
+  const known = session.statements[0]!;
+  if (known.kind !== "suffered") throw new Error("Expected the statement that waited");
+  const proven = (kind: "measured-work" | "running-task") => statementWords({
+    kind: "responsible", statement: { statement: known.statement, relations: [], proof: { kind }, evidence: session.evidence },
+  }, session);
+  expect(proven("measured-work")).toStartWith("This statement is responsible for this work, which the server measured.");
+  expect(proven("measured-work")).not.toContain("This statement is responsible. ");
+  expect(proven("running-task")).toStartWith("This statement is responsible. ");
+});
+
 test("a share of all rows with a usable number says how many have none", () => {
   const known: RecordedShare = {
     measure: { kind: "elapsed" }, own: 600, own_extent: "exact", of: "recorded-statements", whole: 800, whole_extent: "exact",

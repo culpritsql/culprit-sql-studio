@@ -380,8 +380,18 @@ fn a_query_whose_own_work_was_measured_is_confirmed_without_the_rest_of_its_stat
     assert_eq!(statement.proof(), &DerivedStatementProof::MeasuredWork);
     assert_eq!(statement.evidence(), [measured(), counted("41").reference]);
     assert_eq!(statement.relations()[0].when, hour(), "nothing else tells when it was");
+    assert_eq!(case.impact.shares, [], "its check looked at something else than its run time");
 
-    assert_eq!(judged_as(&finding, None).status, Status::CandidatesOnly, "no row shows how much it did");
+    let share = insert(|_| {}).facts.recorded_statement.unwrap().shares.remove(0);
+    finding.facts.query_share = Some(Box::new(share.clone()));
+    assert_eq!(judged_as(&finding, Some(measured())).impact.shares, [share]);
+
+    let no_row = judged_as(&finding, None);
+    assert_eq!(
+        (no_row.status, no_row.impact.shares.len()),
+        (Status::CandidatesOnly, 0),
+        "nothing shows how much it did"
+    );
     finding.facts.query_part = Some(QueryPart::DidTheWork { basis: FamilyBasis::QueryHashOnly });
     let several = judged_as(&finding, Some(measured()));
     assert_eq!(several.status, Status::CandidatesOnly);

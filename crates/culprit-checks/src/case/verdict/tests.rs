@@ -24,7 +24,7 @@ use culprit_protocol::blocking::{ClientWait, Contended, KnownClient};
 use culprit_protocol::derived_diagnosis::{
     participants::{
         DerivedPartProof, DerivedParticipant, DerivedParticipantStatement as Statement, DerivedSharedWait,
-        DerivedSightingWait, DerivedStatement, DerivedUnproven, DerivedWaitCount,
+        DerivedSightingWait, DerivedStatement, DerivedStatementProof, DerivedUnproven, DerivedWaitCount,
     },
     responsibility::Responsibility,
 };
@@ -47,6 +47,24 @@ fn cost(case: &Case) -> (Option<u32>, Option<u64>, f64) {
 fn counted(mut head: DerivedParticipant, at_least: u32, longest_ms: Option<u64>) -> DerivedParticipant {
     head.sightings[0].waiters = Some(CountedWaiters { at_least, longest_ms: longest_ms.map(Counter::new) });
     head
+}
+
+/// The server counted these for one memory page, each number under a wait type of its own.
+fn shared(waiters: &[u32]) -> DerivedSharedWait {
+    DerivedSharedWait {
+        observed_at: FIRST.into(),
+        waited_for: Contended::Resource(culprit_model::wait_resources::ObservedWaitResource {
+            kind: culprit_model::wait_resources::WaitResourceKind::MemoryPage,
+            native: culprit_model::NativeIdentity::new("7"),
+        }),
+        object: None,
+        object_kind: None,
+        being_changed: None,
+        object_seen_at: None,
+        by_type: waiters.iter().map(|n| DerivedWaitCount { wait_type: "shared".into(), waiters: *n }).collect(),
+        longest_ms: Some(Counter::new(3_000)),
+        evidence: vec![made_up_engine::receipt(&made_up_engine::request("75"))],
+    }
 }
 
 fn headline(judged: &JudgedCase) -> Option<String> {
@@ -101,20 +119,6 @@ fn the_moment_with_most_waiters_is_told_and_the_worst_one_is_scored() {
 
 #[test]
 fn waits_of_one_page_count_everybody_and_nobody_twice() {
-    let shared = |waiters: &[u32]| DerivedSharedWait {
-        observed_at: FIRST.into(),
-        waited_for: Contended::Resource(culprit_model::wait_resources::ObservedWaitResource {
-            kind: culprit_model::wait_resources::WaitResourceKind::MemoryPage,
-            native: culprit_model::NativeIdentity::new("7"),
-        }),
-        object: None,
-        object_kind: None,
-        being_changed: None,
-        object_seen_at: None,
-        by_type: waiters.iter().map(|n| DerivedWaitCount { wait_type: "shared".into(), waiters: *n }).collect(),
-        longest_ms: Some(Counter::new(3_000)),
-        evidence: vec![made_up_engine::receipt(&made_up_engine::request("75"))],
-    };
     let mut page = case([waited("75", FIRST, Some(1_000)), waited("76", FIRST, Some(1_000))]);
     page.share(shared(&[3, 4])).unwrap();
     assert_eq!(cost(&page), (Some(7), Some(3_000), 10.0));
@@ -256,6 +260,38 @@ fn how_sure_the_answer_is_follows_what_is_proven() {
         let first = verdict.confidence.reasons[0].message();
         assert_eq!(first.render(), crate::case::words::status(status).render());
     }
+}
+
+/// Its measured work makes a statement responsible for this work. In the same case, others can still have waited for it.
+#[test]
+fn a_statement_with_measured_work_is_responsible_for_that_and_the_answer_says_what_it_leaves_open() {
+    let worked = || {
+        let work = responsible(native("w"), DerivedStatementProof::MeasuredWork);
+        with(seen("61", Role::Contributor, FIRST, Some(false)), work)
+    };
+    let said = |case: Case| {
+        let verdict = case.judge(ANYBODY).verdict;
+        assert_eq!((verdict.status, verdict.confidence.level), (Status::StatementConfirmed, Confidence::High));
+        verdict.confidence.reasons.iter().map(|reason| reason.text().to_owned()).collect::<Vec<_>>()
+    };
+    let work = "The statement that did this work is known. It is responsible for this work, which the server measured.";
+    let nobody_waited = "That doesn't say that others had to wait because of it.";
+    assert_eq!(said(case([worked()])), [work, nobody_waited]);
+
+    let mut at_a_page = case([worked()]);
+    at_a_page.share(shared(&[12])).unwrap();
+    let by_the_server = case([counted(worked(), 3, None)]);
+    for others in
+        [case([worked(), waited("75", FIRST, Some(3_000))]), case([worked(), affected("75")]), at_a_page, by_the_server]
+    {
+        let said = said(others);
+        assert_eq!(said[0], work);
+        assert!(!said.iter().any(|sentence| sentence == nobody_waited), "somebody waited: {said:?}");
+    }
+
+    let lock = said(case([with(head("61"), responsible(native("s"), OWN_TRANSACTION))]));
+    assert_eq!(lock[0], "The responsible statement is known.");
+    assert!(lock[1].starts_with("This statement is responsible."), "others waited for it: {lock:?}");
 }
 
 /// A session that wrote much of a log or keeps old rows had a part in it. Whether it is the reason isn't known.

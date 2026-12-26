@@ -427,7 +427,13 @@ export function statementWords(known: DerivedParticipantStatement, participant: 
     words.push(seenAt(timesOf(known.relations)));
   } else if (known.kind === "responsible" || known.kind === "disputed") {
     const { proof, relations } = known.statement;
-    words.push(t(proof.kind === "statement-transaction" ? LOCK[proof.basis] : PROOF[proof.kind]), seenAt(timesOf(relations)));
+    if (known.kind === "responsible" && proof.kind === "measured-work") {
+      // It's responsible for this work, and not for what others had to wait for.
+      words[0] = t("view.case.statement.did_the_work");
+    } else {
+      words.push(t(proof.kind === "statement-transaction" ? LOCK[proof.basis] : PROOF[proof.kind]));
+    }
+    words.push(seenAt(timesOf(relations)));
   }
   const { inner_lock, text_from } = statementOf(known);
   if (inner_lock != null) words.push(innerLockWords(inner_lock));

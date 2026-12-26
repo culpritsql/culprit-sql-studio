@@ -76,6 +76,9 @@ pub fn of_finding<Facts>(
         }
         (None, Some(text)) if subject == SubjectKind::Query => {
             let waited = facts.lock_wait.is_some().then_some(QueryPart::HadTheTrouble);
+            if waited.is_none() && measured.is_some() {
+                shares.extend(facts.query_share.as_deref().cloned());
+            }
             case.add(found_query(text, measured.clone(), waited.or(facts.query_part), looked_at)?)?;
         }
         // The trouble is with something else, and this statement had it.

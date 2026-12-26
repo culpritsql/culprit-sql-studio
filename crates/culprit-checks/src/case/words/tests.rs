@@ -232,7 +232,10 @@ fn a_statement_says_what_its_sql_may_be_used_for() {
         DerivedStatementProof::StatementTransaction { basis: DerivedLockBasis::ConcludedFromTransaction },
     ];
     let proofs = all_differ(proofs.map(|proof| Message::from(responsible(proof))));
-    assert!(proofs.iter().all(|text| text.starts_with("This statement is responsible. ")), "{proofs:#?}");
+    let [work, others @ ..] = &proofs[..] else { panic!("{proofs:?}") };
+    let own = "This statement is responsible for this work, which the server measured.";
+    assert!(work.starts_with(own), "the server measured nobody who had to wait: {work}");
+    assert!(others.iter().all(|text| text.starts_with("This statement is responsible. ")), "{proofs:#?}");
     let when = said(&[seen_at([&DerivedWhen::look(AT)])]);
     assert!(when.contains("2026") && proofs.iter().chain(&supports).all(|text| text.ends_with(&when)), "{when}");
 
