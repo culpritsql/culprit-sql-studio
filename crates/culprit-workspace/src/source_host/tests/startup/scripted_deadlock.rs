@@ -1,4 +1,4 @@
-//! Two sessions of the scripted server that waited for each other until SQL Server ended one of them. Its own event
+//! Sessions of the scripted server that waited for each other until SQL Server ended one of them. Its own event
 //! session keeps the graph.
 
 use super::scripted_server::text;
@@ -12,15 +12,15 @@ pub(super) struct Party {
     pub(super) sql: &'static str,
     /// Azure SQL Database often shows only what the session sent, and of the statement that waited its hash.
     pub(super) sent: Option<&'static str>,
-    /// The row that it has. The other one waits for it.
+    /// The row that it has. The one before it waits for it.
     pub(super) row: &'static str,
 }
 
 pub(super) struct ScriptedDeadlock {
     pub(super) at: DateTime<Utc>,
     pub(super) object: &'static str,
-    /// SQL Server ended the first one.
-    pub(super) parties: [Party; 2],
+    /// Each waits for the next one, and the last for the first. SQL Server ended the first one.
+    pub(super) parties: Vec<Party>,
 }
 
 impl ScriptedDeadlock {
@@ -48,7 +48,7 @@ impl ScriptedDeadlock {
 
     fn event(&self, database: &str, sequence: u64) -> String {
         let at = self.at.format("%Y-%m-%dT%H:%M:%S%.3fZ");
-        let [victim, other] = &self.parties;
+        let next = |at: usize| &self.parties[(at + 1) % self.parties.len()];
         let process = |party: &Party, waits_for: &Party| {
             let (frame, module) = party.sent.map_or((party.sql, "adhoc"), |_| ("unknown", "unknown"));
             format!(
@@ -69,13 +69,12 @@ impl ScriptedDeadlock {
                 waiter = waiter.session,
             )
         };
+        let around = || self.parties.iter().enumerate();
+        let processes: String = around().map(|(at, party)| process(party, next(at))).collect();
+        let locks: String = around().map(|(at, party)| lock(next(at), party)).collect();
         format!(
-            r#"<event name="database_xml_deadlock_report" package="sqlserver" timestamp="{at}"><action name="event_sequence" package="package0"><value>{sequence}</value></action><data name="xml_report"><value><deadlock><victim-list><victimProcess id="process{ended}"/></victim-list><process-list>{first}{second}</process-list><resource-list>{had}{wanted}</resource-list></deadlock></value></data></event>"#,
-            ended = victim.session,
-            first = process(victim, other),
-            second = process(other, victim),
-            had = lock(victim, other),
-            wanted = lock(other, victim),
+            r#"<event name="database_xml_deadlock_report" package="sqlserver" timestamp="{at}"><action name="event_sequence" package="package0"><value>{sequence}</value></action><data name="xml_report"><value><deadlock><victim-list><victimProcess id="process{ended}"/></victim-list><process-list>{processes}</process-list><resource-list>{locks}</resource-list></deadlock></value></data></event>"#,
+            ended = self.parties[0].session,
         )
     }
 }

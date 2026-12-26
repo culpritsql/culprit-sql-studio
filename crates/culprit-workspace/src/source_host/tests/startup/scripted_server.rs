@@ -32,6 +32,8 @@ use std::sync::Mutex;
 pub(super) const COMPILE_QUEUE: &str = "RESOURCE_SEMAPHORE_QUERY_COMPILE";
 /// The session that every waiting request names.
 pub(super) const NAMED: i64 = 55;
+/// All databases of a server or a pool share it.
+const TEMPDB: i64 = 2;
 /// A request that already waited this long still waits when a follow-up asks for it. The others have ended.
 pub(super) const LASTING_MS: i64 = 5_000;
 /// A request that has run for so long is slow at the first poll, although nobody knows how long it usually takes.
@@ -340,8 +342,9 @@ impl Server {
             return rows;
         }
         // The wait was over, so this asks only what its page belongs to.
-        if let Some(page) = lone_page(parameters) {
-            return vec![self.row(&page_targets::header(0, page), now)];
+        if let Some((database, page)) = lone_page(parameters) {
+            let owner = if database == TEMPDB { system_table_of_tempdb() } else { vec![] };
+            return vec![with(&self.row(&page_targets::header(0, page), now), &owner)];
         }
         let context = self.row(&scripted::database_context(self.edition), now);
         match parameters.len() {
@@ -374,7 +377,8 @@ impl Server {
                 ];
                 vec![self.row(&with(&context, &rights), now)]
             }
-            3 if matches!(parameters[2], SqlParameter::Text(_)) => std::mem::take(&mut self.seen),
+            // A server of its own is also asked what the blockers run, which only a row that still waits answers.
+            3 | 4 if matches!(parameters[2], SqlParameter::Text(_)) => std::mem::take(&mut self.seen),
             3 => {
                 self.page_questions += 1;
                 let [_, SqlParameter::Integer(session), _] = parameters else { panic!("{parameters:?}") };
@@ -456,11 +460,25 @@ fn sessions(parameters: &[SqlParameter]) -> Vec<i64> {
     selected.split("session=\"").skip(1).map(|row| row.split('"').next().unwrap().parse().unwrap()).collect()
 }
 
-/// The number of the page that a question names.
-fn lone_page(parameters: &[SqlParameter]) -> Option<i64> {
+/// The database and the number of the page that a question names.
+fn lone_page(parameters: &[SqlParameter]) -> Option<(i64, i64)> {
     let [SqlParameter::Text(asked)] = parameters else { return None };
-    let page = asked.strip_prefix("<pages>").and_then(|pages| attribute(pages, " page"))?;
-    Some(page.parse().unwrap())
+    let pages = asked.strip_prefix("<pages>")?;
+    let number = |name: &str| attribute(pages, name).map(|number| number.parse().unwrap());
+    number(" database").zip(number(" page"))
+}
+
+/// What a page of tempdb belongs to, as far as every login may see it.
+fn system_table_of_tempdb() -> Vec<(&'static str, Val)> {
+    let number = |name| (name, Val::Int(TEMPDB));
+    let name = |name, value: &str| (name, text(value));
+    vec![
+        number("target_database_id"),
+        number("database_id"),
+        name("schema_name", "sys"),
+        name("object_name", "sysobjvalues"),
+        name("index_name", "clst"),
+    ]
 }
 
 /// SQL Server still has every text.

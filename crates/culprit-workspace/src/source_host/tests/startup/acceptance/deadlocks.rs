@@ -1,33 +1,107 @@
 //! Sessions that waited for each other.
 use super::*;
+use culprit_checks::case::words::member_of_ring;
+use culprit_model::finding::Confidence;
+use culprit_model::i18n::Message;
+
+fn party(session: i64, query: Query, row: &'static str) -> Party {
+    Party { session, hash: query.hash, sql: query.sql, sent: None, row }
+}
+
+/// They wait for each other on one table, and SQL Server ends the first one.
+async fn told_about_a_deadlock(parties: Vec<Party>) -> Vec<WarehouseWindowReport> {
+    let mut server = Server::new(SHOP, vec![]);
+    let at = clock::now() + chrono::TimeDelta::seconds(20);
+    server.deadlocks = Some(vec![ScriptedDeadlock { at, object: "dbo.stock_days", parties }]);
+    collected(server, UNTIL_THE_HOUR_IS_READ).await.told_about(SHOP, 1).await
+}
+
+/// Each of these sessions waited with its statement for the next one, and the last for the first. So the list, the opened
+/// case and the words show them together, and nothing calls one of them responsible, also not the first, which SQL Server
+/// ended.
+fn shows_a_ring_without_a_culprit(pages: &[WarehouseWindowReport], members: &[(&str, &str)], headline: &str) {
+    let (answer, case) = only_case(pages);
+    assert_eq!((answer.kind, answer.headline.as_deref()), (DerivedAnswerKind::Incident, Some(headline)));
+    assert_eq!([answer.status, case.case.status], [DerivedAttributionStatus::Ring; 2], "{answer:#?}");
+    assert_eq!(answer.confidence, Confidence::High, "the server itself reported it: {answer:#?}");
+
+    let Some(ListedStatements::Ring(listed)) = &answer.statements else { panic!("{answer:#?}") };
+    assert_eq!((listed.first.len(), listed.more as usize), (2, members.len() - 2));
+    for (at, (shown, (session, sql))) in listed.first.iter().zip(members).enumerate() {
+        let words = member_of_ring(shown).iter().map(Message::render).collect::<Vec<_>>();
+        let ended = (at == 0).then_some("The server ended it so that the others could go on.");
+        let waited = format!("Session {session} waited with this statement.");
+        assert_eq!(words, [waited.as_str()].into_iter().chain(ended).collect::<Vec<_>>());
+        let text = shown.sql.as_deref().unwrap();
+        assert!(text.starts_with(sql) && !text.contains("17") && !shown.is_only_a_batch, "{listed:#?}");
+    }
+
+    let edges = case.case.participants.edges.iter().map(|edge| {
+        let place = [&edge.object, &edge.index, &edge.mode, &edge.held_mode].map(Option::as_deref);
+        (edge.waiter.as_str(), edge.blocker_id(), place)
+    });
+    let mut edges = edges.collect::<Vec<_>>();
+    edges.sort_unstable();
+    let place = [Some("shop.dbo.stock_days"), Some("PK"), Some("X"), Some("X")];
+    let next = members.iter().cycle().skip(1);
+    let around = members.iter().zip(next).map(|((waiter, _), (blocker, _))| (*waiter, Some(*blocker), place));
+    assert_eq!(edges, around.collect::<Vec<_>>());
+
+    // Only the first one was ended. Everything else that is said of one is said of the others too.
+    let taking_part = case.taking_part();
+    assert_eq!((taking_part.entries.len(), taking_part.parts.len()), (members.len(), 0));
+    for (at, (session, sql)) in members.iter().enumerate() {
+        let one = case.session(session);
+        let ended = (at == 0).then_some(Role::Ended);
+        assert_eq!(one.all_roles(), ended.into_iter().chain([Role::IntermediateBlocker]).collect(), "{one:#?}");
+        let [DerivedParticipantStatement::InRing { statement, relations }] = one.statements.as_slice() else {
+            panic!("{one:#?}")
+        };
+        assert!(statement.sql.whole_text().unwrap().starts_with(sql), "{one:#?}");
+        assert!(relations.len() == 1 && one.narrowed.is_empty(), "{one:#?}");
+    }
+
+    let printed = printed(pages);
+    let first = listed.first.iter().map(|shown| shown.sql.as_deref().unwrap());
+    let said = ["index PK of shop.dbo.stock_days", "The server ended it so that the others could go on."];
+    for said in first.chain(said).chain([headline]).chain(members.iter().map(|(_, sql)| *sql)) {
+        assert!(printed.contains(said), "it doesn't say {said:?}:\n{printed}");
+    }
+    for blame in ["This statement is responsible.", "This statement may be responsible."] {
+        assert!(!printed.contains(blame), "{printed}");
+    }
+}
 
 /// Each one held what the other one wanted. That SQL Server ended one of them says nothing about whose fault it was.
 #[tokio::test(start_paused = true)]
-async fn a_deadlock_names_both_statements_and_both_locks_and_blames_nobody_for_being_ended() {
-    let mut server = Server::new(SHOP, vec![]);
-    let [_, _, _, visits] = SMALLER_ONES;
-    let party = |session, query: Query, row| Party { session, hash: query.hash, sql: query.sql, sent: None, row };
-    server.deadlocks = Some(vec![ScriptedDeadlock {
-        at: clock::now() + chrono::TimeDelta::seconds(20),
-        object: "dbo.stock_days",
-        parties: [party(81, visits, "8194443284a0"), party(82, CLOSES_DAYS, "61a06abd401c")],
-    }]);
-    let collector = collected(server, UNTIL_THE_HOUR_IS_READ).await;
+async fn a_deadlock_names_both_statements_and_both_locks_and_blames_nobody() {
+    let parties = vec![party(81, SMALLER_ONES[3], "8194443284a0"), party(82, CLOSES_DAYS, "61a06abd401c")];
+    let pages = told_about_a_deadlock(parties).await;
+    shows_a_ring_without_a_culprit(
+        &pages,
+        &[("81", "UPDATE dbo.visits SET pages = "), ("82", "UPDATE dbo.stock_days SET closed = ")],
+        "These two statements waited for each other, so neither could go on. They belong to Session 81 and Session 82.",
+    );
+}
 
-    let case = incident(&collector, "Deadlock").await;
-    let participants = parsed(&case, "Participants");
-    let participants = participants.as_array().unwrap();
-    assert_eq!(participants.len(), 2, "{participants:#?}");
-    for (session, table) in [("81", "dbo.visits"), ("82", "dbo.stock_days")] {
-        let one = participants.iter().find(|one| one["id"] == session).unwrap();
-        assert!(one["statements"].to_string().contains(table), "{one:#?}");
-    }
-    let waits = parsed(&case, "WaitEdges");
-    assert_eq!(waits.as_array().unwrap().len(), 2, "each one waits for the other: {waits:#?}");
-    let pages = collector.told_about(SHOP, 1).await;
-    let told = answers(&pages);
-    let [answer] = told.as_slice() else { panic!("{told:?}") };
-    assert_eq!(answer.kind, DerivedAnswerKind::Incident);
+/// The list has room for two of them and says that there is one more.
+#[tokio::test(start_paused = true)]
+async fn a_deadlock_of_three_shows_them_in_the_order_in_which_they_waited_and_blames_nobody() {
+    let parties = vec![
+        party(81, SMALLER_ONES[3], "8194443284a0"),
+        party(82, CLOSES_DAYS, "61a06abd401c"),
+        party(83, SMALLER_ONES[2], "a0c936a3c965"),
+    ];
+    let pages = told_about_a_deadlock(parties).await;
+    let members = [
+        ("81", "UPDATE dbo.visits SET pages = "),
+        ("82", "UPDATE dbo.stock_days SET closed = "),
+        ("83", "DELETE FROM dbo.carts WHERE id = "),
+    ];
+    let headline = "These three statements waited for each other in a circle, so none could go on. They belong to \
+                    Session 81, Session 82 and Session 83.";
+    shows_a_ring_without_a_culprit(&pages, &members, headline);
+    assert!(printed(&pages).contains("And 1 more waited in the same circle."));
 }
 
 /// Each deadlock is an incident of its own, and it says how often the same one happened that day. From the third one on, one
@@ -35,13 +109,11 @@ async fn a_deadlock_names_both_statements_and_both_locks_and_blames_nobody_for_b
 #[tokio::test(start_paused = true)]
 async fn a_deadlock_that_comes_back_is_an_incident_each_time_and_one_finding_with_its_real_number() {
     let mut server = Server::new(SHOP, vec![]);
-    let [_, _, _, visits] = SMALLER_ONES;
-    let party = |session, query: Query, row| Party { session, hash: query.hash, sql: query.sql, sent: None, row };
     let start = clock::now();
     let deadlock = |seconds| ScriptedDeadlock {
         at: start + chrono::TimeDelta::seconds(seconds),
         object: "dbo.stock_days",
-        parties: [party(81, visits, "8194443284a0"), party(82, CLOSES_DAYS, "61a06abd401c")],
+        parties: vec![party(81, SMALLER_ONES[3], "8194443284a0"), party(82, CLOSES_DAYS, "61a06abd401c")],
     };
     server.deadlocks = Some([20, 200, 380].map(deadlock).into());
     let collector = collected(server, UNTIL_THE_HOUR_IS_READ).await;
@@ -86,7 +158,7 @@ async fn a_deadlock_has_the_whole_long_statement_and_gets_the_text_that_its_grap
     server.deadlocks = Some(vec![ScriptedDeadlock {
         at: clock::now() + chrono::TimeDelta::seconds(20),
         object: "dbo.stock_days",
-        parties: [
+        parties: vec![
             Party { session: 81, hash: SMALLER_ONES[3].hash, sql: long, sent: None, row: "8194443284a0" },
             Party {
                 session: 82,
@@ -120,8 +192,19 @@ async fn a_deadlock_has_the_whole_long_statement_and_gets_the_text_that_its_grap
     let after = incident(&collector, "Deadlock").await;
     let [still, named] = ["81", "82"].map(|session| shown(&after, session));
     assert_eq!(still["sql"], whole["sql"]);
-    let text = named["sql"]["text"].as_str().unwrap();
+    let text = named["sql"]["text"].as_str().unwrap_or_else(|| panic!("the hour has its text: {named:#}"));
     assert!(text.contains("UPDATE dbo.stock_days SET closed = ") && !text.contains("17"), "{text}");
     assert_eq!((&named["query_hash"], &named["code"]), (&unnamed["query_hash"], &unnamed["code"]));
     assert!(named["history"].to_string().contains("\"41\""), "the row that has the text: {named:#?}");
+
+    // The archive has both revisions. A person reads of one deadlock, which is as over as before, with both texts.
+    assert_eq!((string(&before, "Revision"), string(&after, "PreviousRevision")), ("1", "1"));
+    assert_eq!((string(&before, "Lifecycle"), string(&after, "Lifecycle")), ("happened", "happened"));
+    let pages = collector.told_about(SHOP, 2).await;
+    let (_, case) = only_incident(&pages);
+    assert_eq!(case.case.participants.entries.len(), 2);
+    let printed = printed(&pages);
+    for said in ["pages_399 = ", "UPDATE dbo.stock_days SET closed = "] {
+        assert!(printed.contains(said), "it doesn't say {said:?}:\n{printed}");
+    }
 }

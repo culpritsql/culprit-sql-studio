@@ -14,8 +14,22 @@ pub const RECORDED: &str = include_str!("recorded.jsonl");
 pub const RECORDED_FOR_A_GUEST: &str = include_str!("recorded_for_a_guest.jsonl");
 
 pub fn recorded(case: &str) -> Value {
-    let mut lines = RECORDED.lines().map(|line| serde_json::from_str::<Value>(line).unwrap());
-    lines.find(|line| line["case"] == case).unwrap_or_else(|| panic!("{case} is recorded"))
+    played(RECORDED, case, |_| true)
+}
+
+/// The same case on a server on which a request waits for a transaction and not for the lock of a row.
+pub fn recorded_with_optimized_locking(case: &str) -> Value {
+    played(RECORDED, case, |server| server.contains("optimized locking"))
+}
+
+pub fn recorded_for_a_guest(case: &str) -> Value {
+    played(RECORDED_FOR_A_GUEST, case, |_| true)
+}
+
+fn played(lines: &str, case: &str, on: impl Fn(&str) -> bool) -> Value {
+    let mut lines = lines.lines().map(|line| serde_json::from_str::<Value>(line).unwrap());
+    let is_it = |line: &Value| line["case"] == case && on(line["server"].as_str().unwrap());
+    lines.find(is_it).unwrap_or_else(|| panic!("{case} is recorded"))
 }
 
 /// The recorded servers show how a request was started, and they have Service Broker.

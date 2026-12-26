@@ -56,7 +56,20 @@ async fn a_statement_with_several_ids_is_the_first_answer_with_its_share_of_seve
     let [answer] = told.iter().filter(about).collect::<Vec<_>>()[..] else { panic!("one case, not one of each ID") };
     assert_eq!(answer.kind, DerivedAnswerKind::Finding);
     assert_eq!(answer.case_id, told[0].case_id, "the worst comes first: {told:#?}");
+    let finding = opened_finding(&pages, answer);
+    let statement = finding.statement.unwrap();
+    let queries = statement.queries.iter().map(|query| query.query_id.as_str()).collect::<BTreeSet<_>>();
+    assert_eq!(queries, BTreeSet::from(["51", "52", "53"]));
+    let plans = statement.plans.iter().map(|plan| plan.plan_id.as_str()).collect::<BTreeSet<_>>();
+    assert_eq!(plans, BTreeSet::from(["951", "952", "953"]));
     assert_eq!(over_day(&collector, "dbo.folders", "elapsed").await, (2_736_669.0, 4_970_067.0, 7));
+    // Why it takes so long isn't known, so that is only a hypothesis and is called one.
+    let hypotheses = finding.case.claims.iter().filter(|claim| claim.kind == DerivedClaimKind::Hypothesis);
+    assert_ne!(hypotheses.count(), 0, "{:#?}", finding.case.claims);
+    let printed = printed(&pages);
+    for said in ["dbo.folders", "55%", "46 min"] {
+        assert!(printed.contains(said), "it doesn't say {said:?}:\n{printed}");
+    }
 }
 
 /// What the last finding about this statement says of its work since the first hour: its own, that of all, and of how
@@ -138,6 +151,50 @@ async fn late_numbers_a_correction_and_a_late_plan_improve_the_same_case_once_ea
     }
     let [open, closed, right] = [vec![], vec![(4_000.0, 4_106.0)], vec![(4_849.0, 4_955.0)]];
     assert_eq!(all.map(lock_waits), [open, closed, right.clone(), right], "a correction replaces the numbers");
-    let revisions = all.map(|row| string(row, "Revision").parse::<u32>().unwrap());
-    assert!(revisions.is_sorted(), "{revisions:?}");
+    says_something_new_with_each_revision(&collector).await;
+
+    let pages = collector.told_about(SHOP, 12).await;
+    Shown::RESPONSIBLE.is_what_a_person_reads(&pages, "after all of it");
+    let (_, case) = only_case(&pages);
+    let shares = case.case.impact.shares.iter().map(|share| (share.own, share.whole)).collect::<Vec<_>>();
+    assert_eq!(shares, [(4_849.0, 4_955.0)], "once, with the last numbers");
+    let statement = case.answer().statement.unwrap();
+    assert_eq!(statement.queries.iter().map(|query| query.query_id.as_str()).collect::<Vec<_>>(), ["41"]);
+    assert_eq!(statement.plans.iter().map(|plan| plan.plan_id.as_str()).collect::<Vec<_>>(), ["941"]);
 }
+
+/// The same answer again under a new number would tell a person of news that there aren't.
+async fn says_something_new_with_each_revision(collector: &Collector) {
+    let mut revisions = BTreeMap::<u32, Vec<Row>>::new();
+    for mut row in collector.delivered().await.incidents {
+        let number = string(&row, "Revision").parse().unwrap();
+        // What an answer says, and how far its investigation is. Everything else is about the revision and the analysis.
+        row.retain(|column, _| SAID.contains(&column.as_str()));
+        revisions.entry(number).or_default().push(row);
+    }
+    let numbers = revisions.keys().copied().collect::<Vec<_>>();
+    assert_eq!(numbers, (1..=numbers.len() as u32).collect::<Vec<_>>(), "none is missing");
+    let said = revisions.into_values().map(|mut copies| copies.pop().unwrap()).collect::<Vec<_>>();
+    let pairs = said.windows(2).enumerate().filter(|(_, two)| two[0] == two[1]);
+    let same = pairs.map(|(at, _)| (at + 1, at + 2)).collect::<Vec<_>>();
+    assert!(same.is_empty(), "these revisions say the same: {same:?}");
+}
+
+const SAID: [&str; 16] = [
+    "Lifecycle",
+    "Phase",
+    "EnrichmentStatus",
+    "Headline",
+    "Score",
+    "AttributionStatus",
+    "Sql",
+    "SqlKind",
+    "QueryIds",
+    "PlanIds",
+    "Shares",
+    "Waiting",
+    "Claims",
+    "Participants",
+    "WaitEdges",
+    "ResponsibleParts",
+];

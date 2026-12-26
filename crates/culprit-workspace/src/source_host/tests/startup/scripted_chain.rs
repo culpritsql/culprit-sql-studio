@@ -4,9 +4,10 @@
 use super::scripted_server::{Server, native, text, with};
 use chrono::{DateTime, TimeDelta, Utc};
 use culprit_mssql::activity::reads::held::fixture::census_row;
+use culprit_mssql::request_work::lock_proof::recorded;
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql::sql_parameter::SqlParameter;
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// What a session does while others wait for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +56,41 @@ pub(super) enum Holder {
     /// It runs another statement by now.
     WentOn,
     Gone,
+    /// A script made this session on a real server, and that server's answer is recorded.
+    Played(Played),
+}
+
+/// One of the recorded cases of `lock_proof`, whose script knows which statement took the lock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Played {
+    pub(super) case: &'static str,
+    pub(super) on: PlayedOn,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PlayedOn {
+    /// SQL Server with the question that Azure SQL Database gets from a login that doesn't own the database.
+    Azure,
+    OwnServer,
+    /// The same with optimized locking.
+    OptimizedLocking,
+}
+
+impl Played {
+    /// Only the number of the database is changed, because the scripted ones all have the same.
+    fn answer(self) -> Value {
+        let mut line = match self.on {
+            PlayedOn::Azure => recorded::recorded_for_a_guest(self.case),
+            PlayedOn::OwnServer => recorded::recorded(self.case),
+            PlayedOn::OptimizedLocking => recorded::recorded_with_optimized_locking(self.case),
+        };
+        let resource = line["wait"][1].as_str().unwrap().replace(": 5:", ": 7:");
+        line["wait"][1] = resource.into();
+        if let Some(of_a_procedure) = line["handle"].as_str().and_then(|handle| handle.strip_prefix("03000500")) {
+            line["handle"] = format!("03000700{of_a_procedure}").into();
+        }
+        line
+    }
 }
 
 pub(super) struct Chain {
@@ -80,7 +116,8 @@ impl Member {
         1_000 + self.session
     }
 
-    fn row(&self, server: &Server, now: DateTime<Utc>) -> NativeRow {
+    /// `knows` is whether our login sees a session. Of any other one SQL Server says only the number.
+    fn row(&self, server: &Server, now: DateTime<Utc>, knows: impl Fn(i64) -> bool) -> NativeRow {
         let began = text(native(now - TimeDelta::milliseconds(self.ms)));
         if self.state == State::Sleeps {
             let idle = server.row(&census_row(self.session, None, "Sleeping"), now);
@@ -97,7 +134,7 @@ impl Member {
             State::Sleeps => unreachable!(),
         };
         let request = server.row(&census_row(self.session, Some(0), "Running"), now);
-        let since = if blocker == 0 { Val::Null } else { text(native(server.since)) };
+        let since = if knows(blocker) { text(native(server.since)) } else { Val::Null };
         let waited = if matches!(wait, Val::Null) { Val::Null } else { Val::Int(self.ms) };
         with(
             &request,
@@ -123,7 +160,25 @@ impl Member {
 
 impl Chain {
     pub(super) fn rows(&self, server: &Server, now: DateTime<Utc>) -> Vec<NativeRow> {
-        self.members.iter().map(|member| member.row(server, now)).collect()
+        let row = |member: &Member| {
+            let row = member.row(server, now, |session| self.member(session).is_some());
+            self.played().map_or(row.clone(), |answer| with(&row, &as_played(member, &answer)))
+        };
+        self.members.iter().map(row).collect()
+    }
+
+    fn played(&self) -> Option<Value> {
+        match self.holder {
+            Holder::Played(played) => Some(played.answer()),
+            _ => None,
+        }
+    }
+
+    /// The name of the text that a member ran, as the poll has shown it.
+    fn handle(&self, member: &Member) -> String {
+        let played = self.played().filter(|_| matches!(member.state, State::Runs { .. }));
+        let played = played.and_then(|answer| answer["handle"].as_str().map(str::to_owned));
+        played.unwrap_or_else(|| member.handle())
     }
 
     /// The answer about what the poll saw, if this is a question about it.
@@ -164,7 +219,7 @@ impl Chain {
     }
 
     fn text_of(&self, wanted: &str, ordinal: i64) -> NativeRow {
-        let of_a_statement = self.members.iter().find(|member| wanted.contains(&member.handle()));
+        let of_a_statement = self.members.iter().find(|member| wanted.contains(&self.handle(member)));
         // An idle session has no handle, and the server finds its last batch by the session.
         let session = || attribute(wanted, "session").and_then(|session| session.parse().ok());
         let member = of_a_statement.or_else(|| self.member(session()?)).unwrap_or_else(|| panic!("{wanted}"));
@@ -188,6 +243,9 @@ impl Chain {
         let Some(member) = self.member(session.unwrap_or_else(|| panic!("{head}"))) else {
             return not_visible(ordinal, read_at);
         };
+        if let Some(answer) = self.played() {
+            return with(&recorded::row(ordinal, &answer), &[("read_at", read_at.clone())]);
+        }
         let is_there = self.holder != Holder::Gone;
         let is_idle = is_there && member.state == State::Sleeps;
         let runs = is_there && self.holder != Holder::WentOn && !is_idle;
@@ -232,6 +290,26 @@ impl Chain {
             ("locks", if is_there { text(lock.to_string()) } else { Val::Null }),
         ])
     }
+}
+
+/// What the poll saw in a recorded case: the lock that somebody waits for, the transaction that has it, and where the
+/// statement stands that this one ran.
+fn as_played(member: &Member, answer: &Value) -> Vec<(&'static str, Val)> {
+    let shown = |value: &Value| value.as_str().map_or(Val::Null, text);
+    if let State::WaitsFor { .. } = member.state {
+        return vec![("wait_type", shown(&answer["wait"][0])), ("wait_resource", shown(&answer["wait"][1]))];
+    }
+    let number = |name: &str| Val::Int(answer[name].as_i64().unwrap());
+    let mut columns = vec![("transaction_id", number("transaction"))];
+    if let State::Runs { .. } = member.state {
+        columns.extend([
+            ("command", shown(&answer["look"]["command"])),
+            ("sql_handle", shown(&answer["handle"])),
+            ("statement_start", number("begin")),
+            ("statement_end", number("end")),
+        ]);
+    }
+    columns
 }
 
 /// The login may see only sessions of its own database, and this one is in another.

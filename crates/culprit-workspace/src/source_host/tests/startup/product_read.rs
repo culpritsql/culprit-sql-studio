@@ -6,7 +6,7 @@
 use super::scripted_server::Collector;
 use crate::evidence::{EvidenceService, NamedWindowQuery};
 use culprit_collector::clock;
-use culprit_core::{WarehouseWindowReport, evidence::NativeRange};
+use culprit_core::{WarehouseWindowReport, evidence::NativeRange, warehouse_window::WindowPublishedAnalysis};
 use culprit_evidence::{
     analytical::{evidence::EvidenceReadBudget, test_support::delivered::DeliveredRows},
     delivery::recovery::reopen,
@@ -14,7 +14,10 @@ use culprit_evidence::{
 use culprit_model::derived_diagnosis::AnsweredStatementKind;
 use culprit_protocol::{
     PublishedResourceWindow, WarehouseWindowView,
-    derived_diagnosis::{ListedStatements, RankedAnswer, RankedStatement},
+    derived_diagnosis::{
+        DerivedAnswer, DerivedAnswerKind, DerivedIncident, ListedStatements, RankedAnswer, RankedStatement,
+        participants::DerivedWaitBlocker,
+    },
 };
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -94,6 +97,55 @@ pub(super) fn answers(pages: &[WarehouseWindowReport]) -> Vec<&RankedAnswer> {
     }
     last.sort_by(|one, other| other.score.total_cmp(&one.score));
     last
+}
+
+/// The case that a person sees who opens an answer.
+pub(super) fn opened<'p>(pages: &'p [WarehouseWindowReport], answer: &RankedAnswer) -> &'p DerivedIncident {
+    let revisions = pages.iter().flat_map(|page| &page.incidents.incidents);
+    let of_the_case = revisions.filter(|one| one.entry.episode_id == answer.case_id);
+    let newest = of_the_case.max_by_key(|one| one.entry.revision);
+    newest.unwrap_or_else(|| panic!("nobody can open this: {answer:#?}"))
+}
+
+/// The finding that a person sees who opens an answer, with all of its statement's IDs.
+pub(super) fn opened_finding(pages: &[WarehouseWindowReport], answer: &RankedAnswer) -> DerivedAnswer {
+    let newest = |one: &&WindowPublishedAnalysis| one.context.description.analysis_id == answer.analysis_id;
+    let published = pages.iter().flat_map(|page| &page.published).filter(newest);
+    let mut same = published.flat_map(|one| &one.findings).map(|row| row.finding.answer());
+    same.find(|one| one.case_id == answer.case_id).unwrap_or_else(|| panic!("nobody can open this: {answer:#?}"))
+}
+
+/// The only case that there is about a database: what the list says of it, and what opening it shows.
+pub(super) fn only_case(pages: &[WarehouseWindowReport]) -> (&RankedAnswer, &DerivedIncident) {
+    let [answer] = answers(pages)[..] else { panic!("one case:\n{}", list(pages)) };
+    (answer, opened(pages, answer))
+}
+
+/// The same where the hours have findings of their own beside the incident.
+pub(super) fn only_incident(pages: &[WarehouseWindowReport]) -> (&RankedAnswer, &DerivedIncident) {
+    let mut incidents = answers(pages);
+    incidents.retain(|answer| answer.kind == DerivedAnswerKind::Incident);
+    let [answer] = incidents[..] else { panic!("one incident:\n{}", list(pages)) };
+    (answer, opened(pages, answer))
+}
+
+/// All of it as the command line prints it.
+pub(super) fn printed(pages: &[WarehouseWindowReport]) -> String {
+    let roster = culprit_portable_roster::builtin_roster();
+    let page = |page| crate::presentation::native::window(page, &roster).unwrap();
+    pages.iter().map(page).collect::<Vec<_>>().join("\n\n")
+}
+
+/// Who waited for whom, by the numbers of their sessions, for which object and how many milliseconds.
+pub(super) fn waited(case: &DerivedIncident) -> Vec<(&str, &str, Option<&str>, Option<u64>)> {
+    let edges = case.case.participants.edges.iter().map(|edge| {
+        let blocker = match &edge.blocker {
+            DerivedWaitBlocker::Participant { id } => id,
+            DerivedWaitBlocker::Unknown { native_id, .. } => native_id,
+        };
+        (edge.waiter.as_str(), blocker.as_str(), edge.object.as_deref(), edge.elapsed_ms.map(|ms| ms.get()))
+    });
+    edges.collect()
 }
 
 /// The whole list as a person would see it, and what the pages say is missing. For a test that fails.
