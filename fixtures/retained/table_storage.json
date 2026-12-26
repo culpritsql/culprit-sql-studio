@@ -97,7 +97,11 @@
                   "history_retention_period_unit_desc_availability": "available",
                   "history_retention_period_unit_desc": null
                 },
-                "tracked_by_cdc": false
+                "tracked_by_cdc": false,
+                "index_operation": {
+                  "availability": "available",
+                  "unfinished": null
+                }
               }
             }
           }
