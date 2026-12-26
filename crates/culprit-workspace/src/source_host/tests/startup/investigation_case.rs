@@ -96,7 +96,7 @@ pub(super) fn after_the_counters_of_requests(before: &str) -> bool {
     before.contains("AS request_page_server_read_capability")
 }
 
-fn general(server: &Server, parameters: &[SqlParameter], now: DateTime<Utc>) -> Vec<Reply> {
+pub(super) fn general(server: &Server, parameters: &[SqlParameter], now: DateTime<Utc>) -> Vec<Reply> {
     let (session, point) = running(server, parameters, now);
     match server.plans.get(&session) {
         Some(plan) => vec![Ok(vec![point.clone()]), Ok(vec![plan.clone()]), Ok(vec![plan.clone()]), Ok(vec![point])],
@@ -133,6 +133,11 @@ fn incidents<'a>(delivered: &'a Delivered, database: &str) -> Vec<(i64, Vec<&'a 
         (session(rows[0]), rows)
     };
     incidents.into_values().map(last_first).collect()
+}
+
+/// What a person reads about each incident of a database in the end.
+pub(super) fn last_revisions(delivered: &Delivered, database: &str) -> Vec<String> {
+    incidents(delivered, database).into_iter().map(|(_, rows)| read(rows[0])).collect()
 }
 
 impl Case {

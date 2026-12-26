@@ -64,7 +64,7 @@ impl Fixture {
         (journal, scheduler)
     }
     fn focused_job(&self, intent: &DiagnosticInvestigationIntent) -> FocusedJob {
-        crate::collector::fleet::schedule::focused_job(intent, &self.inventory.targets[0], 60, None, false).unwrap()
+        crate::collector::fleet::schedule::focused_job(intent, &self.inventory.targets[0], 60, None).unwrap()
     }
 }
 fn wall(seconds: i64) -> DateTime<Utc> {

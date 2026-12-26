@@ -147,6 +147,7 @@ mod runtime_distributions;
 mod settings;
 mod source_partition;
 pub(crate) mod source_read;
+pub(crate) use source_read::shared_answer;
 pub use source_read::{
     CurrentExecutionPrerequisite, MAX_SOURCE_READ_STAGES, MetadataLockContextAnswer, MssqlAnswer, MssqlPrerequisite,
     MysqlAnswer, MysqlPrerequisite, PostgresAnswer, PostgresPrerequisite, ReadableSecondaryRecoveryAnswer,

@@ -28,6 +28,16 @@ use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, Sour
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+culprit_protocol::about_one_request!(
+    log_rate::LogRateAnswer,
+    output_grant::OutputGrantRetentionAnswer,
+    query_compilation::QueryCompilationAnswer,
+    recent_compilations::RecentCompilationsAnswer,
+    relational_input::RelationalInputAnswer,
+    temporary::TemporaryResourceAnswer,
+    workers::WorkerStarvationAnswer,
+);
+
 pub const WORKER_QUEUE_SOURCE: &str = crate::read_sources::activity::WORKER_QUEUE.id;
 
 pub use culprit_mssql_portable::capture::MssqlQuestion;

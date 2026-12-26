@@ -110,7 +110,7 @@ pub(super) struct Server {
     pub(super) waits: Vec<Vec<Wait>>,
     /// What a poll shows of every session, for a test that needs more than the usual columns.
     pub(super) as_polled: fn(NativeRow) -> NativeRow,
-    first_census: Option<DateTime<Utc>>,
+    pub(super) first_census: Option<DateTime<Utc>>,
     pub(super) censuses: usize,
     /// With it, every census finds requests that have only just begun to wait.
     pub(super) hour: Option<ClosingHour>,
@@ -126,6 +126,8 @@ pub(super) struct Server {
     followup: VecDeque<Reply>,
     pub(super) scripts: Vec<Script>,
     pub(super) lacks: Option<Right>,
+    /// The statement and the plan of a session. None if each session has a statement of its own and names no plan.
+    pub(super) work: Option<fn(i64) -> i64>,
     /// What the cache holds for the running statement of a session. The plan of any other one is gone.
     pub(super) plans: BTreeMap<i64, NativeRow>,
     /// Each scripted investigation that somebody asked, and when.
@@ -153,6 +155,7 @@ impl Server {
             followup,
             scripts: vec![],
             lacks: None,
+            work: None,
             plans: BTreeMap::new(),
             investigated: vec![],
             statements,
@@ -213,7 +216,9 @@ impl Server {
         let request = if wait.kind == COMPILE_QUEUE {
             with(&without_statement(&request), &[("sql_handle", text("02AB"))])
         } else if wait.has_statement {
-            with(&request, &[("query_hash", text(format!("{:016X}", wait.session)))])
+            let work = self.work.map(|of| format!("{:016X}", of(wait.session)));
+            let hash = text(work.clone().unwrap_or_else(|| format!("{:016X}", wait.session)));
+            with(&request, &[("query_hash", hash), ("request_plan_hash", work.map_or(Val::Null, text))])
         } else {
             awaiting_command(&request)
         };

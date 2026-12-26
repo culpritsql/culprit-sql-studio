@@ -73,6 +73,26 @@ pub trait ReadQuestion: Copy + Eq {
     }
 }
 
+/// Which work an answer is about.
+pub trait SeenWork {
+    /// When it saw at work what the asked request runs. None if that had ended, or if the answer is about this request
+    /// alone.
+    fn saw_work_at(&self) -> Option<&str>;
+}
+
+/// Each of these answers is about one session, one recorded query or one moment of the server. No other request can use
+/// them.
+#[macro_export]
+macro_rules! about_one_request {
+    ($($answer:ty),+ $(,)?) => {
+        $( impl $crate::source_read::SeenWork for $answer {
+            fn saw_work_at(&self) -> Option<&str> {
+                None
+            }
+        } )+
+    };
+}
+
 /// Bind an observed source question to the authority that can execute it.
 pub trait SelectedRead {
     type Dataset;
@@ -104,6 +124,8 @@ pub trait ReadFocus<Answer>:
     fn stage_key(&self, episode_id: &str) -> Result<String>;
     fn follows(&self, stages: &SourceReadStages<Self, Answer>) -> bool;
     fn accepts_answer(&self, answer: &Answer) -> bool;
+    /// Whether this question needs no read of its own, because another incident asked the same about the same work.
+    fn shares_answer(&self, asked: &Self, answer: &Answer) -> bool;
     fn matches_prerequisite(&self, episode: &Self::Episode) -> bool;
     fn requires_latest_original(&self) -> bool;
 }
@@ -117,6 +139,10 @@ pub trait ReadAnswer: crate::diagnostic_revision::DiagnosticReferences {
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct SourceReadStage<Focus, Answer> {
     pub focus: Focus,
+    /// The question of another incident that the answer belongs to. None if this incident asked itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub asked_as: Option<Box<Focus>>,
     pub state: SourceReadStageState<Answer>,
 }
 
@@ -185,8 +211,24 @@ impl<Answer: PartialEq> SourceReadStageState<Answer> {
 }
 
 impl<Focus: ReadFocus<Answer>, Answer> SourceReadStage<Focus, Answer> {
+    pub fn new(focus: Focus, state: SourceReadStageState<Answer>) -> Self {
+        Self { focus, asked_as: None, state }
+    }
+
     pub fn is_valid(&self) -> bool {
-        self.state.accepts_focus(&self.focus)
+        let Some(asked) = &self.asked_as else { return self.state.accepts_focus(&self.focus) };
+        let SourceReadStageState::Answered { answer } = &self.state else { return false };
+        self.focus.is_valid() && asked.accepts_answer(answer) && self.focus.shares_answer(asked, answer)
+    }
+
+    /// The question that was really asked, with its answer.
+    pub fn answered(&self) -> Option<(&Focus, &Answer)> {
+        match &self.state {
+            SourceReadStageState::Answered { answer } => {
+                Some((self.asked_as.as_deref().unwrap_or(&self.focus), answer.as_ref()))
+            }
+            _ => None,
+        }
     }
 
     pub fn matches_episode(&self, episode: &Focus::Episode) -> bool {
@@ -273,6 +315,32 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStage<Focus, Answer> {
                 SourceReadStageState::Recovered => !self.focus.question().can_start_during(lifecycle),
                 _ => true,
             }
+    }
+
+    /// This question with the answer that another incident got, if it is still open and the answer is about the same work.
+    fn answered_by(&self, others: &SourceReadStages<Focus, Answer>, lifecycle: DiagnosticLifecycle) -> Option<Self>
+    where
+        Answer: Clone,
+    {
+        if !self.owes_work(lifecycle) || !self.needs_admission() {
+            return None;
+        }
+        let own = others.iter().filter(|stage| stage.asked_as.is_none());
+        let (asked, answer) =
+            own.filter_map(Self::answered).find(|(asked, answer)| self.focus.shares_answer(asked, answer))?;
+        let state = SourceReadStageState::Answered { answer: Box::new(answer.clone()) };
+        Some(Self { focus: self.focus.clone(), asked_as: Some(Box::new(asked.clone())), state })
+    }
+
+    /// Whether the next revision of an incident may have this question in its new state.
+    fn accepts_next(&self, next: &Self, lifecycle: DiagnosticLifecycle) -> bool
+    where
+        Answer: PartialEq,
+    {
+        if self.asked_as == next.asked_as {
+            return self.permits(&next.state, lifecycle);
+        }
+        self.asked_as.is_none() && next.is_valid() && self.needs_admission() && self.owes_work(lifecycle)
     }
 
     fn check_transition(&self, state: &SourceReadStageState<Answer>, lifecycle: DiagnosticLifecycle) -> Result<()>

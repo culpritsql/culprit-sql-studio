@@ -14,7 +14,7 @@ use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::source_read::ReadQuestion;
 
 fn pending(focus: &SourceReadFocus) -> SourceReadStage {
-    SourceReadStage { focus: focus.clone(), state: SourceReadStageState::Pending }
+    SourceReadStage::new(focus.clone(), SourceReadStageState::Pending)
 }
 fn independent_stages() -> (Original, Original, SourceReadStages) {
     let compiler = original();

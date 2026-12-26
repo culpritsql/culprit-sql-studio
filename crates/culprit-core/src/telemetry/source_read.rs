@@ -14,6 +14,7 @@ pub use answer::SourceReadAnswer;
 mod stage;
 pub use culprit_protocol::source_read::MAX_SOURCE_READ_STAGES;
 pub(in crate::telemetry) use culprit_protocol::source_read::ObservationOrdinal;
+pub(crate) use stage::shared_answer;
 
 pub type SourceReadStageState = culprit_protocol::source_read::SourceReadStageState<SourceReadAnswer>;
 pub type SourceReadStage = culprit_protocol::source_read::SourceReadStage<SourceReadFocus, SourceReadAnswer>;

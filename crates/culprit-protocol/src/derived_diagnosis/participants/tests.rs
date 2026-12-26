@@ -40,6 +40,9 @@ impl NativeSessionDetails for Details {
     fn remembers_ended_work(&self) -> bool {
         false
     }
+    fn plan_id(&self) -> Option<&str> {
+        None
+    }
 }
 
 const FIRST: &str = "2027-01-10T08:00:00Z";

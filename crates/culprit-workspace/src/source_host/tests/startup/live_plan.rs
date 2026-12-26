@@ -1,16 +1,20 @@
 //! Which operator of its plan a running statement is at, from the poll that finds it to what a person reads.
 
 use super::investigation_case::{
-    Case, GENERAL, GENERAL_ANSWER, NEIGHBOR, Told, after_the_counters_of_requests, columns, running,
+    Case, GENERAL, GENERAL_ANSWER, NEIGHBOR, Told, after_the_counters_of_requests, columns, general, last_revisions,
+    running,
 };
-use super::scripted_server::{AZURE, ENTERPRISE, Owner, Reply, Script, Server, Wait, text, with};
+use super::scripted_server::{AZURE, Collector, ENTERPRISE, Owner, Reply, Script, Server, Wait, text, with};
 use chrono::{DateTime, Utc};
+use culprit_admission::disk::slow::{self, Disk};
 use culprit_mssql::activity::reads::held::{
     current_execution_profile_fixture as profile, current_request_work_fixture::without_finished_run,
     fixture::census_row,
 };
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql::sql_parameter::SqlParameter;
+use std::collections::BTreeMap;
+use tokio::time::{Duration, Instant};
 
 const SLOW: i64 = 42;
 const PROFILE: &str = "mssql.current-execution-profile";
@@ -22,7 +26,11 @@ const ON_AZURE: [(&str, Val); 1] = [("cloud_internal", Val::Null)];
 
 /// The plan that the request names, after some finished runs, with what the server says about its text.
 fn plan(origin: &[(&str, Val)]) -> NativeRow {
-    let hash = format!("{SLOW:016X}");
+    plan_of(SLOW, origin)
+}
+
+fn plan_of(statement: i64, origin: &[(&str, Val)]) -> NativeRow {
+    let hash = format!("{statement:016X}");
     let xml = profile::XML.replace("0123456789ABCDEF", &hash);
     let request = census_row(SLOW, Some(0), "Running");
     let handle = request.columns().find(|(name, _)| *name == "sql_handle").unwrap().1;
@@ -39,7 +47,8 @@ fn plan(origin: &[(&str, Val)]) -> NativeRow {
 fn progress(server: &Server, parameters: &[SqlParameter], now: DateTime<Utc>) -> Vec<Reply> {
     let (session, point) = running(server, parameters, now);
     let request = server.found(session, now).unwrap();
-    let workers = || [1, 2].map(|task| with(&profile::task("", task), &columns(&request))).to_vec();
+    let worker = |task| with(&profile::task("", task), &columns(&request));
+    let workers = || [1, 2].map(|task| with(&worker(task), &[("worker_session_id", Val::Int(session))])).to_vec();
     let guard = with(&profile::guard(), &columns(&point));
     let plan = &server.plans[&session];
     vec![
@@ -54,6 +63,9 @@ fn progress(server: &Server, parameters: &[SqlParameter], now: DateTime<Utc>) ->
     ]
 }
 
+const PROFILES: fn(&str, &str) -> bool =
+    |before, sql| sql.contains("work_elapsed_ms") && after_the_counters_of_requests(before);
+
 /// The request gets its live numbers while it runs, and they stay with the incident when it has ended.
 fn case(edition: i64, plan: NativeRow, says: Vec<&'static str>) -> Case {
     let trigger = Wait {
@@ -64,13 +76,12 @@ fn case(edition: i64, plan: NativeRow, says: Vec<&'static str>) -> Case {
         has_statement: true,
         owner: Owner::Nobody,
     };
-    let asks = |before: &str, sql: &str| sql.contains("work_elapsed_ms") && after_the_counters_of_requests(before);
     let numbers = ["2 operator-thread rows across 1 native operator", "Table Scan operator on dbo.items", "4200000"];
     Case {
         edition,
         trigger,
         ends_after: Some(2),
-        scripts: vec![Script { recipe: PROFILE, asks, answers: progress }],
+        scripts: vec![Script { recipe: PROFILE, asks: PROFILES, answers: progress }],
         plan: Some(plan),
         lacks: None,
         names_right: None,
@@ -112,4 +123,94 @@ async fn a_statement_outside_a_procedure_still_shows_which_operator_is_running()
 async fn a_procedure_of_more_than_2048_characters_still_shows_which_operator_is_running() {
     let long = [("text_complete", Val::Bool(false)), ("source_text_bytes", Val::Int(9_000))];
     case(ENTERPRISE, plan(&long), vec![]).holds().await;
+}
+
+/// The first session of the slow statements. They have all run for more than a minute when the first poll sees them.
+const FIRST: i64 = 51;
+const SESSIONS: i64 = 10;
+/// How long each piece of work on the collector's own disk takes.
+const PIECE: Duration = Duration::from_millis(150);
+const ON_TIME: Duration = Duration::from_secs(75);
+
+struct Seen {
+    /// When each plan was asked for, in seconds after the poll that found the statements.
+    plans: Vec<i64>,
+    counters: usize,
+    /// The longest time between two polls of any database.
+    gap: Duration,
+    /// How many incidents have the numbers of the plan, and how many of them say that another session was asked.
+    answered: usize,
+    taken_over: usize,
+}
+
+/// Ten sessions of one database are slow at once, and `work` says which statement each of them runs.
+async fn ten_slow_sessions(work: fn(i64) -> i64) -> Seen {
+    let slow = |session| Wait {
+        session,
+        kind: "SOS_SCHEDULER_YIELD",
+        page: "",
+        ms: 65_000 + session,
+        has_statement: true,
+        owner: Owner::Nobody,
+    };
+    let sessions = FIRST..FIRST + SESSIONS;
+    let mut shop = Server::new("shop", vec![sessions.clone().map(slow).collect(); 100]);
+    shop.work = Some(work);
+    shop.plans.extend(sessions.map(|session| (session, plan_of(work(session), &ON_AZURE))));
+    shop.scripts.push(Script { recipe: PROFILE, asks: PROFILES, answers: progress });
+    let counters = |before: &str, sql: &str| sql.contains("work_elapsed_ms") && !after_the_counters_of_requests(before);
+    shop.scripts.push(Script { recipe: GENERAL, asks: counters, answers: general });
+    let others = [("beside", "west"), ("third", "north"), ("fourth", "north"), ("alone", "east")];
+    let others = others.map(|(database, pool)| (Server::new(database, vec![]), pool));
+    let servers = [(shop, "west")].into_iter().chain(others).collect::<Vec<_>>();
+    let collector = Collector::with(servers, None).await;
+    slow::becomes(Disk { piece: PIECE, write: Duration::ZERO });
+    let script = async {
+        let (mut last, mut gap) = (BTreeMap::<String, (usize, Instant)>::new(), Duration::ZERO);
+        let began = Instant::now();
+        while began.elapsed() < Duration::from_secs(1_200) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            for (database, server) in &*collector.servers.lock().unwrap() {
+                let (polls, at) = last.entry(database.clone()).or_insert((server.censuses, Instant::now()));
+                if server.censuses > *polls {
+                    if *polls > 0 {
+                        gap = gap.max(at.elapsed());
+                    }
+                    (*polls, *at) = (server.censuses, Instant::now());
+                }
+            }
+        }
+        gap
+    };
+    let gap = super::shard::during(&collector.runtime, &collector.config, &collector.log, script).await;
+    slow::becomes(Disk::default());
+    collector.delivers_the_rest().await;
+    let delivered = collector.delivered().await;
+    let refused = collector.log.refused.lock().unwrap().clone();
+    assert!(refused.is_empty(), "a diagnosis or one of its questions failed: {refused:?}");
+    let last = last_revisions(&delivered, "shop");
+    let says = |sentence: &str| last.iter().filter(|text| text.contains(sentence)).count();
+    let servers = collector.servers.lock().unwrap();
+    let shop = &servers["shop"];
+    let of = |recipe: &str| shop.investigated.iter().filter(|(asked, _)| *asked == recipe).collect::<Vec<_>>();
+    Seen {
+        plans: of(PROFILE).iter().map(|(_, at)| (*at - shop.first_census.unwrap()).num_seconds()).collect(),
+        counters: of(GENERAL).len(),
+        gap,
+        answered: says("2 operator-thread rows across 1 native operator"),
+        taken_over: says("This was read from session"),
+    }
+}
+
+/// Ten sessions with one statement and one plan need one read, and with ten statements each gets its own. The polls stay
+/// in time, also on a slow disk.
+#[tokio::test(start_paused = true)]
+async fn sessions_that_do_the_same_work_share_one_live_plan_and_no_poll_waits() {
+    for (work, plans) in [((|_| 7) as fn(i64) -> i64, 1), (|session| session % 5, 5), (|session| session, 10)] {
+        let seen = ten_slow_sessions(work).await;
+        println!("plans after {:?} s, {} counters, longest gap {:?}", seen.plans, seen.counters, seen.gap);
+        assert_eq!((seen.plans.len(), seen.counters), (plans, SESSIONS as usize));
+        assert_eq!((seen.answered, seen.taken_over), (SESSIONS as usize, SESSIONS as usize - plans));
+        assert!(seen.gap <= ON_TIME, "{:?} without a poll", seen.gap);
+    }
 }

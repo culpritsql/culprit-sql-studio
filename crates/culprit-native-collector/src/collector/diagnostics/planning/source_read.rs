@@ -19,6 +19,7 @@ pub(in crate::collector::diagnostics) fn qualify(
     let failed = ask_each(&mut update.checkpoint.episodes, |episode, question| {
         with_question(input, &rows, assignment, episode, question)
     });
+    share_answers(&mut update.checkpoint.episodes)?;
     update.step_id = digest(
         &serde_json::to_vec(&("diagnostic-source-read-policy-v2", &update.step_id, &assignment.recipes))
             .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?,
@@ -52,6 +53,21 @@ fn ask_each(
         }
     }
     failed
+}
+
+/// A question that another incident has asked about the same work already has its answer.
+fn share_answers(episodes: &mut [DiagnosticEpisode]) -> Result<()> {
+    for index in 0..episodes.len() {
+        if !episodes[index].source_reads.iter().any(SourceReadStage::needs_admission) {
+            continue;
+        }
+        for other in 0..episodes.len() {
+            if let Some(next) = episodes[index].answered_by(&episodes[other])? {
+                episodes[index] = next;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn recipe_of(assignment: &DiagnosticAssignment, question: SourceReadQuestion) -> Option<&RecipeDescriptor> {

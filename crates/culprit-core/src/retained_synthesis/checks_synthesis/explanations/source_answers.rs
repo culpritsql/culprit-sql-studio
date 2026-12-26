@@ -4,7 +4,7 @@ use super::{
 };
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::remap_integrity;
-use crate::telemetry::{MssqlAnswer, PostgresAnswer, SourceReadAnswer, SourceReadFocus};
+use crate::telemetry::{MssqlAnswer, PostgresAnswer, SourceReadAnswer, SourceReadFocus, shared_answer};
 use culprit_checks::case::CaseExplanation;
 use culprit_protocol::DiagnosticEvidenceRef;
 mod metadata_locks;
@@ -25,7 +25,8 @@ pub fn append(
     roster: &Roster,
     case: &mut CaseExplanation,
 ) -> Result<()> {
-    for (focus, answer) in episode.source_reads.initial_answers() {
+    for stage in episode.source_reads.initial() {
+        let Some((focus, answer)) = stage.answered() else { continue };
         let Some(selected) = select_originals(originals, focus, answer)? else {
             if let Some(limitation) = crate::engines::native_spec_for_id(&episode.scope.target.engine())
                 .incidents()
@@ -45,7 +46,7 @@ pub fn append(
                 return Err(locate_error!(invalid()));
             }
         }
-        let followup = match answer {
+        let mut followup = match answer {
             SourceReadAnswer::Mssql(value) => value.retained_explanation(focus, selected.result, roster),
             SourceReadAnswer::Mysql(value) => {
                 metadata_locks::explain(selected.result.projection(), value.metadata_lock(), roster)
@@ -55,6 +56,11 @@ pub fn append(
                 readable_secondary_recovery::explain(selected.result, value)
             }
         }?;
+        if stage.asked_as.is_some() {
+            // The other session isn't part of this incident.
+            followup.participants = Default::default();
+            followup.limitations.extend(shared_answer(stage));
+        }
         case.add(followup)?;
     }
     Ok(())

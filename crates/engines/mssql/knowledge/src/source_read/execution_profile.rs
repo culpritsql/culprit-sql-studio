@@ -16,7 +16,7 @@ use culprit_model::{
 };
 use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
 use culprit_protocol::derived_diagnosis::{explanation::IncidentExplanation, participants::DerivedParticipant};
-use culprit_protocol::source_read::SnapshotReceipts;
+use culprit_protocol::source_read::{SeenWork, SnapshotReceipts};
 use culprit_protocol::{
     CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, LocalResourceReadScope, NativeReadContext,
     NativeRecordIdentity, TelemetryStream,
@@ -89,6 +89,13 @@ pub struct CurrentExecutionProfileAnswer {
     pub evidence: CurrentExecutionProfileEvidence,
     pub profiles: ExecutionProfileAvailability,
 }
+impl SeenWork for CurrentExecutionProfileAnswer {
+    /// The asked request had ended if the server showed none of its operators. Another one may still run then.
+    fn saw_work_at(&self) -> Option<&str> {
+        (self.profiles == ExecutionProfileAvailability::Observed).then_some(self.observed_at.as_str())
+    }
+}
+
 impl CurrentExecutionProfileAnswer {
     pub fn from_point<Row>(
         read: SnapshotReceipts,
@@ -251,3 +258,6 @@ impl CurrentExecutionProfileAnswer {
         self.evidence.explain(point, self.source_state)
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -68,6 +68,13 @@ pub struct MetadataLockContextAnswer<Evidence> {
     pub evidence: Evidence,
 }
 
+impl<Evidence> culprit_protocol::source_read::SeenWork for MetadataLockContextAnswer<Evidence> {
+    /// It is about the locks of one session.
+    fn saw_work_at(&self) -> Option<&str> {
+        None
+    }
+}
+
 impl<Resource> MetadataLockContextAnswer<MetadataQueueEvidence<Resource, MetadataQueueCandidate>> {
     pub fn is_valid(&self) -> bool {
         let NativeRecordIdentity::Activity(subject) = &self.basis.native_key else { return false };

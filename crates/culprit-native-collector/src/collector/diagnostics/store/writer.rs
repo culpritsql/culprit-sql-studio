@@ -387,10 +387,11 @@ impl Files {
             if revision.previous_revision.is_none() {
                 validate_new_episode(&current, &revision.episode, original_frame.as_ref(), original_source.as_deref())?;
             }
-            if intent.is_some_and(|intent| !intent.permits_result_episode(&revision.episode)) {
+            let prior = transition.previous(&revision.episode.id);
+            let took_over = prior.is_some_and(|prior| revision.episode.only_took_over_answers(prior));
+            if intent.is_some_and(|intent| !intent.permits_result_episode(&revision.episode)) && !took_over {
                 return Err(rule_broken!());
             }
-            let prior = transition.previous(&revision.episode.id);
             self.validate_revision_inputs(&mut originals, &current_rows, prior, revision, intent)?;
             if let Some(report) = &revision.episode.report {
                 let previous_report = prior
@@ -431,6 +432,10 @@ impl Files {
                     }
                 }
             }
+            // Each revision of this update is checked here, and the incidents of the last one were.
+            let known = current.checkpoint.iter().flat_map(|checkpoint| &checkpoint.episodes);
+            let known = known.chain(update.revisions.iter().map(|revision| &revision.episode));
+            source_read::validate_shared_answers(prior, &revision.episode, known)?;
             self.validate_source_read_revision(prior, revision, source_read_result.as_ref(), &current, unproven)?;
             if revision.episode.lifecycle == DiagnosticLifecycle::Resolved
                 && prior.is_none_or(|episode| episode.lifecycle != DiagnosticLifecycle::Resolved)

@@ -1,7 +1,7 @@
 //! Bind the concrete native signal and source-read answers to the shared history view.
 use crate::telemetry::{
     DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticOriginalCondition,
-    DiagnosticRecoveryProof, DiagnosticReport, DiagnosticSignal, SourceReadStageState,
+    DiagnosticRecoveryProof, DiagnosticReport, DiagnosticSignal, SourceReadStageState, shared_answer,
 };
 use culprit_check_kit::own_signals::{OwnSignal, SignalName};
 use culprit_checks::{
@@ -114,6 +114,7 @@ impl ReportedEpisode for DiagnosticEpisode {
             let mut details: Vec<_> = stage.focus.question.recorded_prompt().into_iter().collect();
             stage.focus.question.append_history_prerequisite(&stage.focus.prerequisite, &mut details);
             if let SourceReadStageState::Answered { answer } = &stage.state {
+                details.extend(shared_answer(stage));
                 answer.append_history(&mut details);
             }
             if stage.state.lacks_permission() {

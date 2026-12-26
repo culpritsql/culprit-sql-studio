@@ -591,8 +591,8 @@ fn sealed_question_selects_changed_incarnation_candidates_but_cannot_change_the_
     )
     .unwrap();
     let episode = &update.checkpoint.episodes[0];
-    let stage = SourceReadStage { focus: values.focus.clone(), state: SourceReadStageState::Pending };
+    let stage = SourceReadStage::new(values.focus.clone(), SourceReadStageState::Pending);
     assert!(stage.matches_episode(episode));
-    let wrong = SourceReadStage { focus: forged, state: SourceReadStageState::Pending };
+    let wrong = SourceReadStage::new(forged, SourceReadStageState::Pending);
     assert!(!wrong.matches_episode(episode));
 }

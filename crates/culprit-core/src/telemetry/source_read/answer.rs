@@ -7,7 +7,7 @@ use super::{
 use crate::telemetry::{DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent};
 use culprit_model::i18n::Message;
 use culprit_protocol::DiagnosticCaptureRef;
-use culprit_protocol::source_read::ReadQuestion;
+use culprit_protocol::source_read::{ReadQuestion, SeenWork};
 
 pub(super) mod response;
 
@@ -53,14 +53,26 @@ macro_rules! native_answers {
                     $( Self::$variant(value) => &value.result, )+
                 }
             }
-            pub(in crate::telemetry::source_read) fn response(&self) -> (&culprit_protocol::NativeReadContext, culprit_model::SourceState) {
-                match self { $( Self::$variant(value) => (&value.result_context, value.source_state), )+ }
+            pub(in crate::telemetry::source_read) fn response(&self) -> $crate::telemetry::source_read::answer::ReadResponse<'_> {
+                match self { $( Self::$variant(value) => $crate::telemetry::source_read::answer::ReadResponse {
+                    context: &value.result_context,
+                    state: value.source_state,
+                    saw_work_at: culprit_protocol::source_read::SeenWork::saw_work_at(value.as_ref()),
+                }, )+ }
             }
             pub(in crate::telemetry::source_read) fn references(&self) -> std::vec::IntoIter<&culprit_protocol::DiagnosticEvidenceRef> {
                 match self { $( Self::$variant(value) => value.references().collect::<Vec<_>>().into_iter(), )+ }
             }
         }
     };
+}
+
+/// What an answer says about the read that it comes from.
+pub(super) struct ReadResponse<'a> {
+    pub context: &'a culprit_protocol::NativeReadContext,
+    pub state: culprit_model::SourceState,
+    /// When it saw at work what the asked request runs. The owner of the answer decides it.
+    pub saw_work_at: Option<&'a str>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -139,20 +151,21 @@ impl SourceReadAnswer {
         if !self.matches_focus(focus) {
             return Ok(None);
         }
-        let (context, expected) = self.response();
-        crate::telemetry::SourceObservation::response_scope(source, focus, context, expected)
+        let read = self.response();
+        crate::telemetry::SourceObservation::response_scope(source, focus, read.context, read.state)
     }
 
-    fn response(&self) -> (&culprit_protocol::NativeReadContext, culprit_model::SourceState) {
-        match self {
-            Self::ReadableSecondaryRecovery(value) => (&value.result_context, value.source_state),
-            Self::Mssql(value) => value.response(),
-            Self::Postgres(value) => value.response(),
+    pub(super) fn response(&self) -> ReadResponse<'_> {
+        let (context, state, answer): (_, _, &dyn SeenWork) = match self {
+            Self::ReadableSecondaryRecovery(value) => (&value.result_context, value.source_state, value.as_ref()),
+            Self::Mssql(value) => return value.response(),
+            Self::Postgres(value) => return value.response(),
             Self::Mysql(answer) => {
                 let value = answer.metadata_lock();
-                (&value.result_context, value.source_state)
+                (&value.result_context, value.source_state, value)
             }
-        }
+        };
+        ReadResponse { context, state, saw_work_at: answer.saw_work_at() }
     }
 
     pub fn matches_focus(&self, focus: &SourceReadFocus) -> bool {

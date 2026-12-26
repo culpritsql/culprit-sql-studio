@@ -103,8 +103,16 @@ pub(super) fn analyze(input: &DiagnosticInput, original: &OriginalBasis, at: &st
             };
             let revision = DiagnosticRevision::with_investigation(&before, next, event, at)?
                 .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
-            checkpoint.episodes[index] = revision.episode.clone();
+            let answered = revision.episode.clone();
+            checkpoint.episodes[index] = answered.clone();
             revisions.push(revision);
+            for episode in &mut checkpoint.episodes {
+                let Some(next) = episode.answered_by(&answered)? else { continue };
+                let revision = DiagnosticRevision::between(Some(episode), next, at)?
+                    .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
+                *episode = revision.episode.clone();
+                revisions.push(revision);
+            }
         }
         // The read starts only after its admission is saved in the queue, and a start restores every diagnosis before
         // the answers. So an admission that is missing here was lost with its queue. No later sample brings it back.

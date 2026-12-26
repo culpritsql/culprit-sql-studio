@@ -261,6 +261,8 @@ pub struct ReadableSecondaryRecoveryAnswer {
     pub observation: Option<DiagnosticEvidenceRef>,
 }
 
+crate::about_one_request!(ReadableSecondaryRecoveryAnswer);
+
 impl ReadableSecondaryRecoveryAnswer {
     pub fn is_valid_for(&self, supports_engine: impl FnOnce(culprit_model::EngineId) -> bool) -> bool {
         self.result.follows_local_read(

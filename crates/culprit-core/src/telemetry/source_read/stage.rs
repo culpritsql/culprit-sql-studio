@@ -2,10 +2,11 @@
 use super::mysql::MysqlPrerequisiteReceipts;
 use super::{
     MAX_SOURCE_READ_STAGES, ObservationOrdinal, Result, SourceReadAnswer, SourceReadFocus, SourceReadPrerequisite,
-    SourceReadQuestion, SourceReadStages, invalid,
+    SourceReadQuestion, SourceReadStage, SourceReadStages, invalid,
 };
 use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::{DiagnosticEpisode, DiagnosticSignal};
+use culprit_model::{i18n::Message, message};
 use culprit_protocol::{
     ActivityCondition, CollectionTarget, DiagnosticCaptureRef,
     source_read::{ReadAnswer, ReadFocus, ReadQuestion, SelectedRead},
@@ -65,6 +66,12 @@ impl SourceReadFocus {
     }
 }
 
+/// Says which session an answer comes from, if another incident had asked for it.
+pub(crate) fn shared_answer(stage: &SourceReadStage) -> Option<Message> {
+    let request = stage.asked_as.as_ref()?.prerequisite.stored_request()?;
+    Some(message!("view.incident_history.shared_answer", session = request.original.key.session.id.as_str()))
+}
+
 impl DiagnosticEpisode {
     /// It still owes a question that has an answer only while the trouble lasts.
     pub fn owes_live_question(&self) -> bool {
@@ -102,6 +109,14 @@ impl ReadFocus<SourceReadAnswer> for SourceReadFocus {
 
     fn accepts_answer(&self, answer: &SourceReadAnswer) -> bool {
         answer.matches_focus(self)
+    }
+
+    fn shares_answer(&self, asked: &Self, answer: &SourceReadAnswer) -> bool {
+        let requests = self.prerequisite.stored_request().zip(asked.prerequisite.stored_request());
+        self.question == asked.question
+            && requests
+                .zip(answer.response().saw_work_at)
+                .is_some_and(|((request, asked), seen_at)| request.did_the_same(asked, seen_at))
     }
 
     fn requires_latest_original(&self) -> bool {

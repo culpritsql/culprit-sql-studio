@@ -593,8 +593,7 @@ fn a_saved_answer_cannot_be_rebound_to_another_database_or_engine_by_reusing_the
     assert!(changed.is_valid());
     assert_eq!(&*changed.basis, answer.basis());
     assert!(!answer.matches_focus(&changed));
-    let stage =
-        SourceReadStage { focus: changed.clone(), state: SourceReadStageState::Answered { answer: Box::new(answer) } };
+    let stage = SourceReadStage::new(changed.clone(), SourceReadStageState::Answered { answer: Box::new(answer) });
     assert!(!stage.is_valid());
 
     changed.target =

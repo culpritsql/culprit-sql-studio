@@ -896,8 +896,7 @@ fn exact_closed_gateway_prerequisite_cannot_be_missing_foreign_or_rebound_to_a_s
     let enrolled = original.episode.enroll_source_read(original.focus.clone()).unwrap();
     let mut replaced = enrolled.clone();
     replaced.source_reads =
-        SourceReadStages::from_stages(vec![SourceReadStage { focus: changed, state: SourceReadStageState::Pending }])
-            .unwrap();
+        SourceReadStages::from_stages(vec![SourceReadStage::new(changed, SourceReadStageState::Pending)]).unwrap();
     assert!(!replaced.is_valid(), "the flat prerequisite is byte-bound to the original gateway report");
 }
 

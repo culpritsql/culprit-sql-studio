@@ -100,7 +100,7 @@ impl<N: NativeSessionDetails, L> RequestPoint<N, L> {
     }
 }
 
-impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>> {
+impl<N: NativeSessionDetails, L> ActivityRequestFocus<RequestPoint<N, L>> {
     /// Since when the request runs, or at least since a poll saw it.
     pub fn runs_since(&self) -> Option<DateTime<Utc>> {
         let seen = UtcInstant::parse(&self.original_observed_at).ok()?.datetime();
@@ -108,6 +108,19 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
         seen.checked_sub_signed(TimeDelta::try_milliseconds(i64::try_from(ran).ok()?)?)
     }
 
+    /// Whether what a read saw of `asked` at this time is also true for this request: it ran the same statement with the
+    /// same plan in the same place, and it had already begun. A later run gets a read of its own.
+    pub fn did_the_same(&self, asked: &Self, seen_at: &str) -> bool {
+        let work = self.original.statement_plan();
+        work.is_some()
+            && work == asked.original.statement_plan()
+            && (&self.target, &self.partition) == (&asked.target, &asked.partition)
+            && UtcInstant::parse(seen_at)
+                .is_ok_and(|seen| self.runs_since().is_some_and(|began| began <= seen.datetime()))
+    }
+}
+
+impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>> {
     /// The caller authenticates the row and its receipt. A later lookup cannot provide a missing part, so the
     /// inner error names the first one, from the server down to the statement.
     pub fn from_original(
@@ -388,3 +401,6 @@ fn focus_key(focus: &impl Serialize, valid: bool) -> Result<String> {
     }
     capture_digest(focus)
 }
+
+#[cfg(test)]
+mod tests;

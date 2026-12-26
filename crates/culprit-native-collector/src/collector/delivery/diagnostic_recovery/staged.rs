@@ -236,7 +236,7 @@ impl<'a> StagedDiagnostics<'a> {
             {
                 task_holders::authenticate_episode(store, &manifest.contract, episode).await?;
             }
-            for capture in episode.source_read_captures() {
+            for (stage, capture) in episode.source_reads.iter().filter_map(|stage| Some((stage, stage.result()?))) {
                 if accepted.is_some_and(|before| before.source_read_captures().any(|known| known == capture)) {
                     continue;
                 }
@@ -254,7 +254,10 @@ impl<'a> StagedDiagnostics<'a> {
                     .as_ref()
                     .ok_or_else(|| locate_error!(invalid(), "delivery.staged_diagnostics.source_read_lineage_present"))?
                     .intent_for_source(&native.manifest().source)?;
-                validate_source_read_intent(intent, episode)?;
+                match &stage.asked_as {
+                    None => validate_source_read_intent(intent, episode)?,
+                    Some(asked) => validate_shared_answer(intent, asked)?,
+                }
                 source_reads::authenticate(store, intent).await?;
             }
             let Some(report) = &episode.report else { continue };
@@ -609,6 +612,14 @@ fn validate_source_read_intent(intent: &DiagnosticInvestigationIntent, episode: 
     }
     if !matches!(intent.focus, DiagnosticFocus::SourceRead { .. }) {
         return Err(locate_error!(invalid(), "delivery.staged_diagnostics.source_read_intent_focus"));
+    }
+    Ok(())
+}
+
+/// The answer belongs to the question of another incident.
+fn validate_shared_answer(intent: &DiagnosticInvestigationIntent, asked: &SourceReadFocus) -> Result<()> {
+    if !matches!(&intent.focus, DiagnosticFocus::SourceRead { focus } if **focus == *asked) {
+        return Err(locate_error!(invalid(), "delivery.staged_diagnostics.shared_answer_matches_question"));
     }
     Ok(())
 }

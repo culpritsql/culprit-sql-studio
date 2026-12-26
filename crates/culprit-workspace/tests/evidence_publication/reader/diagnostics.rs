@@ -211,7 +211,7 @@ fn every_existing_pointer_stage_is_curated_without_publishing_its_original_targe
         SourceReadStageState::Collecting,
         SourceReadStageState::Stopped { issue: DiagnosticAnalysisIssue::Interrupted },
     ] {
-        let stage = SourceReadStage { focus: focus.clone(), state };
+        let stage = SourceReadStage::new(focus.clone(), state);
         let raw = serde_json::to_vec(&stage).unwrap();
         let TelemetryRecord::Activity(actor) = &original.record else { panic!() };
         let mut episode = DiagnosticEpisode::start(

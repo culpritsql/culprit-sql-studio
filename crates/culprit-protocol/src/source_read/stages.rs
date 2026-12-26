@@ -71,16 +71,25 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStages<Focus, Answer> {
     }
 
     pub fn answers(&self) -> impl Iterator<Item = (&Focus, &Answer)> {
-        self.iter().filter_map(|stage| match &stage.state {
-            SourceReadStageState::Answered { answer } => Some((&stage.focus, answer.as_ref())),
-            _ => None,
-        })
+        self.iter().filter_map(SourceReadStage::answered)
     }
 
     /// The first response owns the initial interpretation. A continuation can
     /// qualify that interpretation without becoming a second independent answer.
-    pub fn initial_answers(&self) -> impl Iterator<Item = (&Focus, &Answer)> {
-        self.answers().filter(|(focus, _)| focus.observation_ordinal() == ObservationOrdinal::Initial)
+    pub fn initial(&self) -> impl Iterator<Item = &SourceReadStage<Focus, Answer>> {
+        self.iter().filter(|stage| stage.focus.observation_ordinal() == ObservationOrdinal::Initial)
+    }
+
+    /// These questions, with what the same ones found out for another incident. None if that answers none of them.
+    pub fn answered_by(&self, others: &Self, lifecycle: DiagnosticLifecycle) -> Option<Self>
+    where
+        Answer: Clone,
+    {
+        let answered = self.iter().map(|stage| stage.answered_by(others, lifecycle)).collect::<Vec<_>>();
+        answered.iter().any(Option::is_some).then(|| {
+            let stages = self.iter().zip(answered);
+            Self(stages.map(|(stage, answered)| answered.unwrap_or_else(|| stage.clone())).collect())
+        })
     }
 
     /// Reorder pending siblings without changing the saved order or granting a route.
@@ -204,12 +213,13 @@ impl<Focus: ReadFocus<Answer>, Answer: PartialEq> SourceReadStages<Focus, Answer
     pub(super) fn accepts_transition(&self, next: &Self, lifecycle: DiagnosticLifecycle) -> bool {
         self.is_valid()
             && next.is_valid()
-            && self.iter().all(|before| {
-                next.get_focus(&before.focus).is_some_and(|after| before.permits(&after.state, lifecycle))
-            })
+            && self
+                .iter()
+                .all(|before| next.get_focus(&before.focus).is_some_and(|after| before.accepts_next(after, lifecycle)))
             && next.iter().all(|after| {
                 self.get_focus(&after.focus).is_some()
-                    || after.needs_admission() && self.needs_admission(&after.focus, lifecycle)
+                    || (after.needs_admission() || after.asked_as.is_some())
+                        && self.needs_admission(&after.focus, lifecycle)
             })
     }
 

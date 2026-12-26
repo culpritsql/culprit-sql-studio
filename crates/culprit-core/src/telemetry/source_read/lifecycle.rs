@@ -140,7 +140,7 @@ impl DiagnosticEpisode {
         if !self.is_valid() || !self.read_progress().qualifies_for_enrollment(&focus) {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let stage = SourceReadStage { focus, state: SourceReadStageState::Pending };
+        let stage = SourceReadStage::new(focus, SourceReadStageState::Pending);
         let mut next = self.clone();
         next.source_reads.enroll(stage, self.lifecycle)?;
         if !next.is_valid() {
@@ -159,6 +159,28 @@ impl DiagnosticEpisode {
             return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(next)
+    }
+    /// This incident with what the same question found out for another one. None if that answers nothing here.
+    pub fn answered_by(&self, other: &Self) -> Result<Option<Self>> {
+        if self.id == other.id || self.scope != other.scope || !other.is_valid() {
+            return Ok(None);
+        }
+        let Some(source_reads) = self.source_reads.answered_by(&other.source_reads, self.lifecycle) else {
+            return Ok(None);
+        };
+        let mut next = self.clone();
+        next.source_reads = source_reads;
+        if !next.is_valid() {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        Ok(Some(next))
+    }
+    /// Since `before`, this incident got nothing but answers that other ones had asked for.
+    pub fn only_took_over_answers(&self, before: &Self) -> bool {
+        let known = |stage: &SourceReadStage| before.source_reads.get_focus(&stage.focus) == Some(stage);
+        let mut others = self.clone();
+        (others.source_reads, others.revision) = (before.source_reads.clone(), before.revision);
+        others == *before && self.source_reads.iter().all(|stage| stage.asked_as.is_some() || known(stage))
     }
     /// Completion is allowed only for a matching, still-owed question on a valid episode.
     pub(super) fn accepts_source_read_result(

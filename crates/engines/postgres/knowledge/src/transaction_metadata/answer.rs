@@ -31,6 +31,8 @@ pub struct TransactionMetadataAnswer {
     /// Exact observed native overflow states; these are candidates, not statements that caused the wait.
     pub overflowed_backends: Vec<NativeActivityIdentity>,
 }
+
+culprit_protocol::about_one_request!(TransactionMetadataAnswer);
 impl TransactionMetadataAnswer {
     /// An admitted empty result preserves the original wait and leaves all cache findings unknown.
     pub fn from_observation<Actor: TransactionActor>(

@@ -88,6 +88,9 @@ struct PublicSourceReadStage<'a> {
     focus_key: String,
     state: &'static str,
     result: Option<&'a DiagnosticCaptureRef>,
+    /// The question of another incident that this answer belongs to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shared_from: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     context_reuse: Option<SourceReadContextReuse<'a>>,
     /// Consistency only. Public keys cannot recreate original scope, cost authority or an answer.
@@ -113,6 +116,7 @@ pub fn source_stage(episode: &DiagnosticEpisode, stage: &SourceReadStage) -> Res
             SourceReadStageState::Stopped { .. } | SourceReadStageState::Refused { .. } => "stopped",
         },
         result: stage.result(),
+        shared_from: stage.asked_as.as_ref().map(|asked| asked.key()).transpose()?,
         context_reuse: episode.source_read_context_reuse(&stage.focus),
         content_sha256: digest(&body),
     })

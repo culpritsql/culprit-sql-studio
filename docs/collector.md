@@ -1643,10 +1643,18 @@ and keeps the plan with the answer. A statement whose first run hasn't ended get
 plan to `sys.dm_exec_query_stats` only when a run ends, so the answer says that there is no average to compare its numbers
 with. The question about the plan's table-valued inputs still needs a finished run.
 
-A wait can be over in seconds. So after each activity poll the collector plans the follow-ups of that database at once,
-the newest incident first. A follow-up about a request that a poll saw is a first one until its incident has an answer.
-A first follow-up waits only for the measured rest of its pool, and for 15 seconds after the last follow-up of the same
-kind in its database. With an activity and a deadlock poll every 60 seconds in each of three databases, it can start up
+Sessions that run the same statement with the same plan share one answer about it, and each of their incidents says which
+session was read. A request that began after that read, or that has another plan, gets a read of its own.
+
+A wait can be over in seconds, and a plan can only be read while its statement runs. So after each activity poll the
+collector plans the follow-ups of that database at once: first the newest wait, then the request that has run longest,
+because that one is the most likely to be there still. A statement that had an answer in the last 10 minutes goes behind
+the others. A follow-up about a request that a poll saw is a first one until its incident has an answer, and the question
+about the plan of a running statement is one too. A first follow-up waits only for the measured rest of its pool, and for
+15 seconds after the last follow-up of the same kind in its database. While a load of the server is too high, it waits
+like every other one, until a read has measured that load as low enough.
+
+With an activity and a deadlock poll every 60 seconds in each of three databases, a first follow-up can start up
 to 17 seconds after the poll, because other polls that are due at the same moment go first. No other read may run past
 its start, with two exceptions. One that has waited 8 minutes for its turn, or that is late, may hold it up for 15
 seconds at most. After its pool has refused a follow-up, one read can go first, as described above. A first follow-up
