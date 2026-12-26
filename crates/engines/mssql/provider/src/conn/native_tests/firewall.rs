@@ -153,16 +153,22 @@ async fn send_and_close(client: &mut tokio::net::TcpStream, lost: Lost) {
     }
 }
 
+/// No statement of ours has been sent by then, whatever the server would have said.
 #[tokio::test]
-async fn a_login_without_a_complete_answer_closes_the_pool() {
+async fn a_login_without_a_complete_answer_admits_the_next_read() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let pool = pool(&listener);
+    let server = tokio::spawn(async move {
+        for lost in [Lost::Nothing, Lost::PartOfTheAnswer] {
+            send_and_close(&mut login(&listener).await, lost).await;
+        }
+    });
     for lost in [Lost::Nothing, Lost::PartOfTheAnswer] {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let pool = pool(&listener);
-        let server = tokio::spawn(async move { send_and_close(&mut login(&listener).await, lost).await });
-        assert_eq!(CollectionStop::from_error(&read_error(&pool).await), CollectionStop::CancellationUnconfirmed);
-        assert_eq!(pool.source_shutdown(), SourceShutdown::Unconfirmed, "{lost:?}");
-        server.await.unwrap();
+        let error = read_error(&pool).await;
+        assert_ne!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed, "{lost:?}");
+        assert_eq!(pool.source_shutdown(), SourceShutdown::Quiescent, "{lost:?}");
     }
+    server.await.unwrap();
 }
 
 #[tokio::test]

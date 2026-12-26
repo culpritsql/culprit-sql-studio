@@ -3,6 +3,7 @@ use super::*;
 use crate::{conn::SessionKind, test_support::config};
 use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::SourceShutdown;
+use tokio::time::Instant;
 mod protocol;
 mod stops;
 

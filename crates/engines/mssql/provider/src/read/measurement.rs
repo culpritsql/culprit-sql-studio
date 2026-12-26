@@ -12,6 +12,7 @@ use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::{NativeReadContext, SourceShutdown};
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, Ordering};
+use tokio::time::Instant;
 
 const OBSERVER_TIMEOUT: Duration = Duration::from_secs(3);
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(10);

@@ -914,6 +914,7 @@ pub(crate) use culprit_mssql_knowledge::row::{
 mod tests {
     use super::*;
     use culprit_read::{DRAIN_GRACE, STREAMING_DRAIN_GRACE};
+    use tokio::time::Instant;
 
     #[test]
     fn live_scan_sessions_share_query_store_limits_and_bound_resource_history_independently() {
@@ -1034,7 +1035,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cancelled_collection_acquisition_keeps_the_original_fence_across_replacement_construction() {
+    async fn a_login_that_nobody_waits_for_any_more_admits_the_next_collection() {
         let mut fixture = stalled_login().await;
         let mut original =
             ReadSession::collection(fixture.pool.clone(), CollectionBudget { max_queries: 2, ..Default::default() })
@@ -1048,30 +1049,26 @@ mod tests {
                 _=&mut query=>panic!("the stalled login cannot finish a source query"),
             }
         }
-        let shutdown = original.close().await;
-        let mut replacement = ReadSession::collection(fixture.pool, CollectionBudget::default()).unwrap();
-        let refused = replacement.query("SELECT 2", vec![], 1).await;
-        let replacement_count = replacement.queries();
-        let replacement_shutdown = replacement.close().await;
+        assert!(matches!(original.admit(), Err(ReadError::Stopped(CollectionStop::Cancelled))), "its caller has left");
+        assert_eq!(original.close().await, culprit_protocol::SourceShutdown::Quiescent);
+        let budget = CollectionBudget { max_queries: 2, total_timeout_ms: 80, ..Default::default() };
+        let mut replacement = ReadSession::collection(fixture.pool, budget).unwrap();
+        let refused = replacement.query("SELECT 2", vec![], 1).await.unwrap_err();
+        assert_eq!(refused.stop(), Some(CollectionStop::NoConnection), "it tried a login of its own");
+        assert_eq!(replacement.close().await, culprit_protocol::SourceShutdown::Quiescent);
         let _ = fixture.release.send(());
         fixture.server.await.unwrap();
-        assert_eq!(shutdown, culprit_protocol::SourceShutdown::Unconfirmed);
-        assert!(matches!(refused, Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed))));
-        assert_eq!(replacement_count, 0, "a new collection budget cannot heal original native debt");
-        assert_eq!(replacement_shutdown, culprit_protocol::SourceShutdown::Unconfirmed);
     }
 
     #[tokio::test]
-    async fn timing_out_during_login_cannot_report_quiescence_or_admit_replacement_work() {
+    async fn timing_out_during_login_leaves_nothing_on_the_server() {
         let fixture = stalled_login().await;
         let budget = CollectionBudget { statement_timeout_ms: 20, total_timeout_ms: 20, ..Default::default() };
         let mut session = ReadSession::new(fixture.pool, budget);
-        assert!(matches!(
-            session.query("SELECT 1", vec![], 1).await,
-            Err(ReadError::Stopped(CollectionStop::TimedOut))
-        ));
-        assert!(matches!(session.admit(), Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed))));
-        assert_eq!(session.close().await, culprit_protocol::SourceShutdown::Unconfirmed);
+        let error = session.query("SELECT 1", vec![], 1).await.unwrap_err();
+        assert_eq!(error.stop(), Some(CollectionStop::NoConnection));
+        assert!(matches!(session.admit(), Err(ReadError::Stopped(CollectionStop::TimedOut))));
+        assert_eq!(session.close().await, culprit_protocol::SourceShutdown::Quiescent);
         let _ = fixture.release.send(());
         fixture.server.await.unwrap();
     }
@@ -1081,10 +1078,8 @@ mod tests {
         let budget = CollectionBudget { statement_timeout_ms: 15, total_timeout_ms: 80, ..Default::default() };
         let started = Instant::now();
         let mut session = ReadSession::new(fixture.pool, budget);
-        assert!(matches!(
-            session.query("SELECT 1", vec![], 1).await,
-            Err(ReadError::Stopped(CollectionStop::TimedOut))
-        ));
+        let error = session.query("SELECT 1", vec![], 1).await.unwrap_err();
+        assert_eq!(error.stop(), Some(CollectionStop::NoConnection));
         assert!(
             started.elapsed() >= Duration::from_millis(50),
             "connection acquisition must not abort at the 15 ms statement timeout while total_timeout_ms remains"
@@ -1092,7 +1087,7 @@ mod tests {
         let end = session.session_end();
         assert_eq!((end.limit, end.connected), (Some(TimeLimit::Capture), false));
         assert!(end.connecting.unwrap() >= Duration::from_millis(50) && end.statement.is_none());
-        assert_eq!(session.close().await, culprit_protocol::SourceShutdown::Unconfirmed);
+        assert_eq!(session.close().await, culprit_protocol::SourceShutdown::Quiescent);
         let _ = fixture.release.send(());
         fixture.server.await.unwrap();
     }
@@ -1120,7 +1115,7 @@ mod tests {
         assert_eq!(named(&session), (None, third));
     }
     #[tokio::test]
-    async fn dropping_a_read_during_login_keeps_uncertainty_visible_to_close() {
+    async fn dropping_a_read_during_login_leaves_nothing_on_the_server() {
         let mut fixture = stalled_login().await;
         let mut session = ReadSession::new(fixture.pool, CollectionBudget::default());
         {
@@ -1132,8 +1127,7 @@ mod tests {
                 _=&mut query=>panic!("the stalled login cannot finish a query"),
             }
         }
-        assert_eq!(session.close().await, culprit_protocol::SourceShutdown::Unconfirmed);
-        assert!(matches!(session.admit(), Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed))));
+        assert_eq!(session.close().await, culprit_protocol::SourceShutdown::Quiescent);
         let _ = fixture.release.send(());
         fixture.server.await.unwrap();
     }
@@ -1189,7 +1183,9 @@ mod tests {
         let pool = Arc::new(Pool::new(tiberius::Config::new(), None));
         let mut owner = ReadSession::application(pool.clone());
         let mut already_open = ReadSession::application(pool.clone());
-        owner.acquiring = true;
+        let connecting = pool.connecting();
+        connecting.reached(culprit_read::ConnectionStep::SettingUp);
+        (owner.connecting, owner.acquiring) = (Some(connecting), true);
         drop(owner);
         for reader in [&mut already_open, &mut ReadSession::application(pool.clone())] {
             assert!(matches!(
@@ -1203,7 +1199,7 @@ mod tests {
             );
             assert_eq!(reader.close().await, culprit_protocol::SourceShutdown::Unconfirmed);
         }
-        assert!(pool.get_observed(None, None).await.is_err());
+        assert!(pool.get_observed(None, None, &pool.connecting()).await.is_err());
         assert_eq!(pool.source_shutdown(), culprit_protocol::SourceShutdown::Unconfirmed);
     }
 

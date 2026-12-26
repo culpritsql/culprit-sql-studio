@@ -6,7 +6,7 @@ use culprit_model::{
 use culprit_protocol::{ReadConnectionStage, SourceShutdown};
 use std::{
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicU8, Ordering},
     },
     time::{Duration, Instant},
@@ -48,72 +48,91 @@ impl From<ReadConnectionStage> for ConnectionStep {
     }
 }
 
+/// Set in the state once nobody waits any more.
+const LEFT: u8 = 0b100;
+
 /// One new connection. Whoever waits for it has a copy, and still knows how far it got when it is gone.
 #[derive(Clone, Debug)]
-pub struct Connecting {
-    address: Arc<str>,
-    began: Instant,
-    step: Arc<AtomicU8>,
+pub struct Connecting(Arc<Attempt>);
+
+#[derive(Debug)]
+struct Attempt {
+    address: Box<str>,
+    began: OnceLock<Instant>,
+    /// The step, and whether somebody still waits. Both change together, so a statement is either sent or it isn't.
+    state: AtomicU8,
 }
 
 impl Connecting {
-    /// `address` is the server that a person would look for, also behind an SSH tunnel.
-    pub fn to(address: impl Into<Arc<str>>) -> Self {
-        Self { address: address.into(), began: Instant::now(), step: Arc::default() }
+    /// A connection that nobody has begun to open. `address` is the server that a person would look for, also behind an
+    /// SSH tunnel.
+    pub fn to(address: impl Into<Box<str>>) -> Self {
+        Self(Arc::new(Attempt { address: address.into(), began: OnceLock::new(), state: AtomicU8::new(0) }))
     }
 
     /// Call it before the first byte of this step is sent. A server that sends the login on to another one begins again.
-    pub fn reached(&self, step: ConnectionStep) {
-        self.step.store(step as u8, Ordering::Release);
+    /// `false` if nobody waits any more. Then nothing else may be sent, and the connection has to be closed.
+    #[must_use = "nothing may be sent for a caller that has left"]
+    pub fn reached(&self, step: ConnectionStep) -> bool {
+        self.0.began.get_or_init(Instant::now);
+        let go_on = |state| match state & LEFT {
+            0 => Some(step as u8),
+            // What is on its way already goes on. Its answer proves that it has ended.
+            _ => (state == step as u8 | LEFT).then_some(state),
+        };
+        self.0.state.fetch_update(Ordering::AcqRel, Ordering::Acquire, go_on).is_ok()
     }
 
-    pub fn step(&self) -> ConnectionStep {
-        match self.step.load(Ordering::Acquire) {
-            0 => ConnectionStep::Connecting,
-            1 => ConnectionStep::SigningIn,
-            _ => ConnectionStep::SettingUp,
-        }
+    /// Nobody waits from here on. What this says stays true, because the connection gets no further.
+    pub fn leave(&self) -> ConnectionStep {
+        step_of(self.0.state.fetch_or(LEFT, Ordering::AcqRel))
     }
 
     pub fn may_run(&self) -> bool {
-        self.step().may_run()
+        step_of(self.0.state.load(Ordering::Acquire)).may_run()
     }
 
-    pub fn took(&self) -> Duration {
-        self.began.elapsed()
+    /// `None` if it never began, for example because it waited for a free thread.
+    pub fn took(&self) -> Option<Duration> {
+        self.0.began.get().map(Instant::elapsed)
     }
 
-    /// What is left on the server if nobody waits for this connection any more. Its socket has to be closed as well, so
-    /// that the server can end a login that still waits.
+    /// What is left on the server once nobody waits for this connection any more. Its socket has to be closed as well,
+    /// so that the server can end a login that still waits.
     pub fn shutdown(&self) -> SourceShutdown {
         if self.may_run() { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent }
     }
 
-    /// The error of whoever stopped waiting, and why.
+    /// Leave, and say why there is no connection.
     pub fn given_up(&self, stop: CollectionStop) -> Error {
-        match (self.step(), stop) {
-            (ConnectionStep::SettingUp, _) => CollectionStop::CancellationUnconfirmed.error(),
-            (ConnectionStep::Connecting, CollectionStop::TimedOut) => self.no_connection(
-                message!("collection.no_connection.unanswered", address = &*self.address, waited = self.waited()),
+        let step = self.leave();
+        if step.may_run() {
+            return CollectionStop::CancellationUnconfirmed.error();
+        }
+        let Some(waited) = self.took().filter(|_| stop == CollectionStop::TimedOut) else { return stop.error() };
+        let (address, waited) = (&*self.0.address, format::duration(waited.as_secs_f64() * 1_000.0));
+        let (message, hint) = match step {
+            ConnectionStep::Connecting => (
+                message!("collection.no_connection.unanswered", address = address, waited = waited),
                 message!("collection.no_connection.unanswered_hint"),
             ),
-            (ConnectionStep::SigningIn, CollectionStop::TimedOut) => self.no_connection(
-                message!("collection.no_connection.signing_in", address = &*self.address, waited = self.waited()),
+            ConnectionStep::SigningIn | ConnectionStep::SettingUp => (
+                message!("collection.no_connection.signing_in", address = address, waited = waited),
                 message!("collection.no_connection.signing_in_hint"),
             ),
-            (ConnectionStep::Connecting | ConnectionStep::SigningIn, stop) => stop.error(),
-        }
-    }
-
-    fn waited(&self) -> String {
-        format::duration(self.took().as_secs_f64() * 1_000.0)
-    }
-
-    fn no_connection(&self, message: culprit_model::i18n::Message, hint: culprit_model::i18n::Message) -> Error {
+        };
         Error::database(ErrorCode::ConnectionFailed, DatabaseFailure::Timeout, None)
             .with_message(message)
             .with_hint(hint)
             .with_detail(ErrorDetail::CollectionStopped(CollectionStop::NoConnection))
+    }
+}
+
+fn step_of(state: u8) -> ConnectionStep {
+    match state & !LEFT {
+        0 => ConnectionStep::Connecting,
+        1 => ConnectionStep::SigningIn,
+        _ => ConnectionStep::SettingUp,
     }
 }
 
@@ -124,7 +143,7 @@ mod tests {
 
     fn stopped_at(step: ConnectionStep, stop: CollectionStop) -> (SourceShutdown, Error) {
         let connecting = Connecting::to("db.example.com:5432");
-        connecting.reached(step);
+        assert!(connecting.reached(step));
         // Whoever waits asks a copy, because the connection itself is gone by then.
         let waiting = connecting.clone();
         drop(connecting);
@@ -155,9 +174,28 @@ mod tests {
     #[test]
     fn a_login_that_another_server_takes_over_begins_again() {
         let connecting = Connecting::to("db.example.com:1433");
-        connecting.reached(ConnectionStep::SigningIn);
-        connecting.reached(ConnectionStep::Connecting);
-        assert_eq!(connecting.step(), ConnectionStep::Connecting);
+        assert!(connecting.reached(ConnectionStep::SigningIn) && connecting.reached(ConnectionStep::Connecting));
+        assert_eq!(connecting.leave(), ConnectionStep::Connecting);
+    }
+
+    #[test]
+    fn a_connection_gets_no_further_once_nobody_waits_for_it() {
+        let connecting = Connecting::to("db.example.com:8443");
+        assert_eq!(connecting.leave(), ConnectionStep::Connecting);
+        assert!(!connecting.reached(ConnectionStep::SettingUp), "so its statement is never sent");
+        assert_eq!(connecting.shutdown(), SourceShutdown::Quiescent);
+
+        let sending = Connecting::to("db.example.com:8443");
+        assert!(sending.reached(ConnectionStep::SettingUp));
+        assert_eq!(sending.leave(), ConnectionStep::SettingUp);
+        assert!(sending.reached(ConnectionStep::SettingUp), "a statement that is on its way is sent to its end");
+        assert_eq!(sending.shutdown(), SourceShutdown::Unconfirmed);
+    }
+
+    #[test]
+    fn a_connection_that_never_began_says_nothing_about_the_server() {
+        let error = Connecting::to("db.example.com:8443").given_up(CollectionStop::TimedOut);
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
     }
 
     #[test]
