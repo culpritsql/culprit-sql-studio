@@ -115,8 +115,8 @@ fn other_tables_are_another_pattern_and_need_no_day_of_their_own() {
     let stock = |time| (graph(&at(time), [55, 56], &["shop.stock"]), None);
     reads.read("collector", &[stock(0)]);
     let seen = reads.read("collector", &[(orders(&at(HOUR)), None), stock(30 * HOUR)]);
-    let times: Vec<_> = seen.iter().map(|seen| (seen.group.objects.len(), seen.times)).collect();
-    assert_eq!(times, [(1, 1), (2, 1)]);
+    let times: Vec<_> = seen.iter().map(|seen| (seen.group.objects.join(", "), seen.times)).collect();
+    assert_eq!(times, [("shop.lines, shop.orders".to_owned(), 1), ("shop.stock".to_owned(), 1)]);
 }
 
 #[test]

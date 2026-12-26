@@ -41,13 +41,20 @@ fn finding(scan: ScanFixture) -> Finding {
     found.remove(0)
 }
 
-/// The index of one table has too few counted days, and that of another has no size.
+/// When an index of a scan was created.
+fn ago(days: f64) -> String {
+    let taken_at = culprit_check_kit::settings::parse_epoch_seconds(ScanFixture::TAKEN_AT).unwrap();
+    format::iso_from_epoch(taken_at - days * 86_400.0)
+}
+
+/// Nobody has read these indexes since they were created. One is younger than a week, and one has no size.
 #[test]
 fn what_is_unknown_about_two_tables_hides_nothing_about_a_third() {
     let tables = [("orders", 6.0, Some(GB)), ("items", 30.0, None), ("events", 30.0, Some(GB))];
     let scan = tables.into_iter().fold(ScanFixture::of(&PROFILE), |scan, (table, days, size)| {
         scan.table(table, |_| {}).index(table, "ix_day", &["day"], |index| {
             (index.reads, index.unread_days, index.size_bytes) = (Some(0.0), Some(days), size);
+            index.created_at_latest = Some(ago(days));
         })
     });
     assert_eq!(finding(scan).id, "unused-index:app.events");
@@ -174,8 +181,6 @@ fn a_young_index_says_since_when_it_exists() {
         let finding = finding(scan);
         finding.metrics.iter().find(|metric| metric.key == "common.metric.counting_for").unwrap().value
     };
-    let taken_at = culprit_check_kit::settings::parse_epoch_seconds(ScanFixture::TAKEN_AT).unwrap();
-    let ago = |days: f64| format::iso_from_epoch(taken_at - days * 86_400.0);
     assert_eq!(since(&ago(8.0)), 8.0);
     assert_eq!(since(&ago(10.0)), 10.0);
     assert_eq!(since(&ago(400.0)), 10.0, "the counters cover ten days");

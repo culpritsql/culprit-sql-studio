@@ -449,6 +449,45 @@ fn a_running_statement_is_maintenance_by_its_kind_without_its_text() {
     assert!(!ended.is_maintenance(), "the statement of an idle session has ended");
 }
 
+/// Every joined list: its name, its columns and those that the statement takes from it. A list can have lists inside it,
+/// and a name belongs to the nearest SELECT that joins a list by it.
+fn joined_lists(sql: &str) -> Vec<(&str, &str, Vec<&str>)> {
+    const LIST: &str = "(SELECT ";
+    let end_of = |start: usize| {
+        let mut open = 1;
+        let end = sql[start..].find(|letter: char| {
+            open += i32::from(letter == '(') - i32::from(letter == ')');
+            open == 0
+        });
+        start + end.unwrap()
+    };
+    let lists = sql.match_indices(LIST).map(|(at, _)| at + LIST.len()).map(|start| (start, end_of(start)));
+    let lists: Vec<_> = [(0, sql.len())].into_iter().chain(lists).collect();
+    // The SELECTs around a place, the nearest one first: where each list begins, and the part of its UNION.
+    let selects_around = |at: usize| {
+        let around = |at| lists.iter().rev().filter(move |(start, end)| (*start..*end).contains(&at));
+        let unions: Vec<_> = sql[..at].match_indices("UNION ").map(|(union, _)| union).collect();
+        let part = move |list| unions.iter().rfind(|union| around(**union).next() == Some(list)).copied();
+        around(at).map(move |list| (list.0, part(list)))
+    };
+    let joined = sql.match_indices("JOIN (SELECT ").map(|(at, join)| {
+        let start = at + join.len();
+        let end = end_of(start);
+        let alias = sql[end + 1..].split_whitespace().next().unwrap();
+        (selects_around(at).next().unwrap(), alias, sql[start..end].split("FROM").next().unwrap())
+    });
+    let joined: Vec<_> = joined.collect();
+    let is_word = |letter: char| letter.is_alphanumeric() || "_.".contains(letter);
+    let taken = |select, alias: &str| {
+        let joins = |select: &_| joined.iter().any(|(by, name, _)| (by, *name) == (select, alias));
+        let places = sql.match_indices(alias).filter(|(at, _)| !sql[..*at].ends_with(is_word));
+        let own = places.filter(|(at, _)| selects_around(*at).find(joins) == Some(select));
+        let after = own.filter_map(|(at, _)| sql[at + alias.len()..].strip_prefix('.'));
+        after.filter_map(|rest| rest.split(|letter| !is_word(letter)).next()).collect()
+    };
+    joined.iter().map(|&(select, alias, columns)| (alias, columns, taken(select, alias))).collect()
+}
+
 /// A joined list gives only the columns that it names. A server refuses the whole read if a statement asks for another.
 #[test]
 fn a_joined_list_names_every_column_that_the_statement_takes_from_it() {
@@ -467,18 +506,8 @@ fn a_joined_list_names_every_column_that_the_statement_takes_from_it() {
         declared.chain(interactive)
     });
     for sql in statements {
-        let words = || sql.split(|letter: char| !(letter.is_alphanumeric() || "_.".contains(letter)));
-        for list in sql.split("JOIN (SELECT ").skip(1) {
-            let mut open = 1;
-            let end = list.find(|letter: char| {
-                open += i32::from(letter == '(') - i32::from(letter == ')');
-                open == 0
-            });
-            let (list, rest) = list.split_at(end.unwrap());
-            let alias = rest[1..].split_whitespace().next().unwrap();
-            let columns = list.split("FROM").next().unwrap();
+        for (alias, columns, taken) in joined_lists(&sql) {
             let named: Vec<_> = columns.split(',').filter_map(|column| column.split_whitespace().last()).collect();
-            let taken: Vec<_> = words().filter_map(|word| word.strip_prefix(alias)?.strip_prefix('.')).collect();
             assert!(!taken.is_empty(), "nothing takes a column from {alias}");
             for column in taken {
                 assert!(named.contains(&column), "{alias} has no {column}: {columns}");
