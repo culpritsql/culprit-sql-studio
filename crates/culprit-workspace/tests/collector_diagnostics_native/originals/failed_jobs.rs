@@ -8,14 +8,12 @@ use crate::capture_fixtures::{
     jobs::{JobsCase, jobs_evidence},
     mssql_agent_jobs::{MssqlAgentJobsCase, mssql_agent_jobs_evidence},
 };
-use culprit_core::{
-    Observation,
-    facts::{MssqlFact, PostgresFact},
-};
+use culprit_core::{Observation, facts::MssqlFact};
 use culprit_model::UtcInstant;
 use culprit_mssql::agent_jobs::{HISTORY, JOBS};
-use culprit_postgres_knowledge::timescale::jobs::evidence::{
-    TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE, TimescaleJobTimestamp,
+use culprit_postgres_knowledge::{
+    facts::PostgresFact,
+    timescale::jobs::evidence::{TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE, TimescaleJobTimestamp},
 };
 use std::collections::BTreeMap;
 
