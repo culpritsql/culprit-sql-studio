@@ -131,15 +131,29 @@ async fn native_profile_and_canonical_admission_share_one_classification_and_rej
 
 #[test]
 fn complete_select_builders_preserve_all_existing_native_dispatch_bytes() {
-    for (kind, original) in [
-        (Kind::Log, log::query(Kind::Log)),
-        (Kind::TempLog, log::query(Kind::TempLog)),
-        (Kind::Filegroups, files_sql()),
-        (Kind::Temp, TEMP_SQL.into()),
-        (Kind::Sequences, SEQUENCES_SQL.into()),
-    ] {
+    for (kind, original) in
+        [(Kind::Log, log::query(Kind::Log)), (Kind::TempLog, log::query(Kind::TempLog)), (Kind::Temp, TEMP_SQL.into())]
+    {
         assert_eq!(kind.sql(), format!("{original} OPTION(MAXDOP 1)"), "{kind:?}");
         assert_eq!(kind.sql().matches("OPTION(MAXDOP 1)").count(), 1, "{kind:?}: one complete serial SELECT");
+    }
+}
+
+/// The scan runs also while query memory is short.
+#[test]
+fn files_and_sequences_are_read_without_query_memory() {
+    for kind in [Kind::Filegroups, Kind::Sequences] {
+        let sql = kind.sql();
+        for costly in ["ORDER BY", "GROUP BY", "DISTINCT", "OVER(", "HASH"] {
+            assert!(!sql.contains(costly), "{kind:?}: {costly}");
+        }
+        assert_eq!(sql.matches("UNION").count(), sql.matches("UNION ALL").count(), "a plain UNION sorts");
+        for statement in sql.split(';').filter(|part| part.contains(" JOIN ") || part.contains("APPLY(")) {
+            assert!(
+                statement.ends_with("OPTION(LOOP JOIN,MAXDOP 1)"),
+                "{kind:?}: the server may choose a hash: {statement}"
+            );
+        }
     }
 }
 
