@@ -159,12 +159,7 @@ fn assert_native_parallel_refusal(
         .iter()
         .find_map(|resource| match resource.native.as_deref() {
             Some(NativeLockEvidence::Postgres(point)) => Some(point.as_ref()),
-            Some(
-                NativeLockEvidence::MssqlBlockingSession(_)
-                | NativeLockEvidence::MssqlObject(_)
-                | NativeLockEvidence::MysqlMetadata(_),
-            )
-            | None => None,
+            _ => None,
         })
         .unwrap();
     assert!(

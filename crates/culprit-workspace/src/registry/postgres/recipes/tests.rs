@@ -1,17 +1,14 @@
+use super::super::fixtures::foreign_dataset;
 use super::*;
-use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::SnapshotInput;
 use culprit_model::{
     error::ErrorCode,
     error_detail::CollectionStop,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
 };
-use culprit_mssql_portable::capture::MssqlDataset;
-use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 use culprit_portable_roster::engine_ids;
 use culprit_postgres_knowledge::{
-    timescale::jobs::evidence::MAX_TIMESCALE_JOB_OBSERVATIONS,
-    transaction_metadata::{MAX_TRANSACTION_METADATA_BACKENDS, TransactionMetadataWait},
+    timescale::jobs::evidence::MAX_TIMESCALE_JOB_OBSERVATIONS, transaction_metadata::MAX_TRANSACTION_METADATA_BACKENDS,
 };
 use culprit_postgres_provider::native_test_support::inspection;
 use culprit_protocol::RecipePurpose;
@@ -44,6 +41,11 @@ fn subject(kind: RecipeSubject) -> CollectionSubject {
     }
 }
 
+/// The saved question of an investigation.
+fn saved(question: &str) -> CollectionSelection {
+    serde_json::from_str(question).unwrap()
+}
+
 fn request(registration: &Registration, budget: CollectionBudget) -> CollectionRequest {
     CollectionRequest {
         subject: subject(registration.subject),
@@ -65,22 +67,10 @@ fn request(registration: &Registration, budget: CollectionBudget) -> CollectionR
                 crate::registry::postgres::fixtures::original_focus(),
             ),
             Route::ReadableSecondaryRecovery => {
-                let original = crate::capture_fixtures::readable_secondary_recovery::readable_secondary_original(
-                    engine_ids::POSTGRES,
-                );
-                CollectionSelection::SourceRead {
-                    focus: Box::new(original.focus),
-                    execution: Box::new(original.execution),
-                }
+                saved(include_str!("../../../../../../fixtures/retained/postgres_secondary_recovery_question.json"))
             }
             Route::TransactionMetadata => {
-                let original = crate::capture_fixtures::transaction_metadata::transaction_metadata_original(
-                    TransactionMetadataWait::Subtransaction,
-                );
-                CollectionSelection::SourceRead {
-                    focus: Box::new(original.focus),
-                    execution: Box::new(original.execution),
-                }
+                saved(include_str!("../../../../../../fixtures/retained/postgres_transaction_metadata_question.json"))
             }
             _ => match collection(registration.route) {
                 TelemetryCollection::Activity => CollectionSelection::plain_activity(),
@@ -116,9 +106,9 @@ fn every_public_declaration_has_one_actual_offline_constructor_and_no_native_cos
 fn unsupported_collections_and_subjects_cannot_construct_an_inherited_native_source() {
     let driver = driver();
     for (dataset, kind) in [
-        (SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)), RecipeSubject::Database),
-        (SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::RuntimeDistributions)), RecipeSubject::Database),
-        (SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace)), RecipeSubject::Database),
+        (foreign_dataset("mssql", "page-wait-targets"), RecipeSubject::Database),
+        (foreign_dataset("mysql", "runtime-distributions"), RecipeSubject::Database),
+        (foreign_dataset("mssql", "task-space"), RecipeSubject::Database),
         (SnapshotDataset::NativeFailures, RecipeSubject::Database),
         (SnapshotDataset::RetainedPlans, RecipeSubject::Database),
         (SnapshotDataset::StatementCounters, RecipeSubject::Shared(SharedResourceKind::Instance)),
@@ -142,10 +132,11 @@ fn unsupported_collections_and_subjects_cannot_construct_an_inherited_native_sou
         budget: CollectionBudget::default(),
     };
     assert_eq!(open(&driver, &request).err().unwrap().code, ErrorCode::Unsupported);
-    assert!(declarations().iter().all(|recipe| recipe.selector
-        != RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-            culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWait
-        ))));
+    assert!(
+        declarations()
+            .iter()
+            .all(|recipe| !matches!(recipe.selector, RecipeSelector::Focused(FocusedRecipeKind::Mssql(_))))
+    );
 }
 
 #[test]

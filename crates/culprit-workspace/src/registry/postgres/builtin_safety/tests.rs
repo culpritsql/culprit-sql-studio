@@ -33,8 +33,8 @@ fn only_the_exact_reader_policies_are_source_validated_and_neither_is_measured()
                 "component" => changed.component.version.as_mut().unwrap().push_str("-foreign"),
                 "budget" => changed.budget.max_queries += 1,
                 "selector" => {
-                    changed.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                        culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitTasks,
+                    changed.selector = RecipeSelector::Collection(TelemetryCollection::Snapshot(
+                        super::super::fixtures::foreign_dataset("mssql", "page-wait-targets"),
                     ))
                 }
                 "version" => changed.version += 1,

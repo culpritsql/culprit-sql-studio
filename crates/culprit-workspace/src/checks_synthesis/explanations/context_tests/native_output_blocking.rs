@@ -2,8 +2,7 @@
 //! This does not qualify cost, establish a network cause or identify the lock-acquiring SQL.
 
 use super::*;
-use crate::registry::postgres::PostgresBinding;
-use crate::{TelemetryProvider, TelemetryRequest};
+use crate::{Provider, TelemetryRequest};
 use culprit_check_kit::incident_limit::WaitLimit;
 use culprit_core::blocking::{OutputBlockingDependency, OutputBlockingEvidence};
 use culprit_model::{blocking::OutputBlockingStatus, limits::OperationGuard};
@@ -27,7 +26,7 @@ use std::{future::Future, mem::size_of, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 const HISTORY_SEQUENCE: u64 = 997_000;
-struct Factory(PostgresBinding);
+struct Factory(Box<dyn Provider>);
 #[async_trait::async_trait]
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     fn capture_admission(
@@ -39,7 +38,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
-        self.0.telemetry_source(TelemetryRequest::Ordinary(request))
+        self.0.as_telemetry().unwrap().telemetry_source(TelemetryRequest::Ordinary(request))
     }
 }
 #[tokio::test]
@@ -156,7 +155,7 @@ async fn capture(
     let specification = &fixture.specification;
     let captured = Box::new(
         Box::pin(captures.capture("owned-output-consumer", request, &fixture.cancellation, move |_| {
-            Factory(PostgresBinding::new(specification).unwrap())
+            Factory(crate::registry::provider(specification).unwrap())
         }))
         .await
         .unwrap(),

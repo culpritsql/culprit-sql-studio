@@ -1,0 +1,236 @@
+{
+  "kind": "source-read",
+  "focus": {
+    "basis": {
+      "capture": {
+        "observation_id": "recovery-original-EngineId(\"postgres\")",
+        "revision": {
+          "outbox_id": "58670967430449a73c6af28002ded1492137c679c2b1ecdd721f54459c7862b3",
+          "owner_epoch": "1",
+          "sequence": "1"
+        }
+      },
+      "manifest_sha256": "577ca3f909905cef44f4a50110e94231e0f9cd4aa078ca8e469b1452432b2009",
+      "source_scope_id": "df4b017eb769f77916e1cc92af9f3c6517867915d17c2d8bebd4be5c7f9807bc",
+      "stream": "activity-observations",
+      "native_key": {
+        "kind": "activity",
+        "data": {
+          "session": {
+            "id": "42",
+            "generation": "2020-01-01T11:00:42.000000Z"
+          },
+          "request": {
+            "id": "statement",
+            "generation": "2020-01-01T11:59:00Z"
+          },
+          "transaction": null
+        }
+      },
+      "batch_id": "43447b41158af1bd9bcf313dd6eda8b796418c9966932ae4df98a638d5fa4d81",
+      "record_id": "5de85b8dd4c5bd710048c0f486db78eedfca547ab0fb3ebdecd05f281c85218c",
+      "payload_sha256": "3e6eda5556d26018dcb515240f491231360a6f21cb0fe6d3b2c199e506329340",
+      "representation_version": 8,
+      "row_ordinal": 0
+    },
+    "target": {
+      "scope": "database",
+      "identity": {
+        "engine": "postgres",
+        "database": "db",
+        "location": {
+          "kind": "server",
+          "host": "fixture.invalid",
+          "port": 5432,
+          "instance": null
+        },
+        "incarnation": null
+      }
+    },
+    "question": "readable-secondary-recovery",
+    "prerequisite": {
+      "kind": "observed-readable-secondary-reader",
+      "proof": {
+        "request": {
+          "parent": {
+            "capture": {
+              "observation_id": "recovery-original-EngineId(\"postgres\")",
+              "revision": {
+                "outbox_id": "58670967430449a73c6af28002ded1492137c679c2b1ecdd721f54459c7862b3",
+                "owner_epoch": "1",
+                "sequence": "1"
+              }
+            },
+            "manifest_sha256": "577ca3f909905cef44f4a50110e94231e0f9cd4aa078ca8e469b1452432b2009",
+            "source_scope_id": "df4b017eb769f77916e1cc92af9f3c6517867915d17c2d8bebd4be5c7f9807bc",
+            "stream": "activity-observations",
+            "native_key": {
+              "kind": "activity",
+              "data": {
+                "session": {
+                  "id": "42",
+                  "generation": "2020-01-01T11:00:42.000000Z"
+                },
+                "request": {
+                  "id": "statement",
+                  "generation": "2020-01-01T11:59:00Z"
+                },
+                "transaction": null
+              }
+            },
+            "batch_id": "43447b41158af1bd9bcf313dd6eda8b796418c9966932ae4df98a638d5fa4d81",
+            "record_id": "5de85b8dd4c5bd710048c0f486db78eedfca547ab0fb3ebdecd05f281c85218c",
+            "payload_sha256": "3e6eda5556d26018dcb515240f491231360a6f21cb0fe6d3b2c199e506329340",
+            "representation_version": 8,
+            "row_ordinal": 0
+          },
+          "target": {
+            "scope": "database",
+            "identity": {
+              "engine": "postgres",
+              "database": "db",
+              "location": {
+                "kind": "server",
+                "host": "fixture.invalid",
+                "port": 5432,
+                "instance": null
+              },
+              "incarnation": null
+            }
+          },
+          "partition": {
+            "kind": "instance-local",
+            "member": {
+              "engine": "postgres",
+              "kind": "instance",
+              "namespace": {
+                "id": "transaction-metadata-cluster",
+                "qualifiers": {}
+              },
+              "native": {
+                "id": "transaction-metadata-member",
+                "qualifiers": {}
+              }
+            },
+            "epoch": "b41f047b9a35c505df83d85854c60895b177901644b0a142ca68962d2fa513c8"
+          },
+          "database_writable": false,
+          "source": "postgres-activity",
+          "epoch": "b41f047b9a35c505df83d85854c60895b177901644b0a142ca68962d2fa513c8",
+          "original_observed_at": "2020-01-01T12:00:00Z",
+          "original": {
+            "session_context": {
+              "lifecycle": "running",
+              "login_age_ms": null,
+              "last_request_end_age_ms": null,
+              "client_library": null,
+              "client_process_id": null,
+              "native": {
+                "kind": "postgres",
+                "data": {
+                  "database_oid": "16384",
+                  "database_name": "db",
+                  "backend_type": "client backend"
+                }
+              }
+            },
+            "blocking_status": "unknown",
+            "waiting_on_lock": false,
+            "key": {
+              "session": {
+                "id": "42",
+                "generation": "2020-01-01T11:00:42.000000Z"
+              },
+              "request": {
+                "id": "statement",
+                "generation": "2020-01-01T11:59:00Z"
+              },
+              "transaction": null
+            },
+            "idle": false,
+            "scope": "session-database",
+            "state": "active",
+            "database": "db",
+            "command": null,
+            "last_request_age_ms": null,
+            "open_transactions": null,
+            "elapsed_ms": "120000",
+            "transaction_age_ms": null,
+            "session_counters": {
+              "cpu_ms": null,
+              "logical_reads": null,
+              "physical_reads": null,
+              "writes": null
+            },
+            "request_counters": {
+              "cpu_ms": null,
+              "logical_reads": null,
+              "physical_reads": null,
+              "writes": null
+            },
+            "wait": null,
+            "query_hash": null,
+            "statement_identity": {
+              "id": "4209664db60f36b27febb8dd9b42e8ff7b355474b28c428e19fa62f541f8eae5",
+              "qualifiers": {
+                "basis": "backend-query-start",
+                "source": "pg_stat_activity"
+              }
+            },
+            "client": {
+              "application": "collector-name",
+              "user": "",
+              "host": null
+            },
+            "statement": {
+              "state": "available",
+              "text": "SELECT payload FROM orders WHERE tenant=? AND token='?'",
+              "sha256": "cbc8a6715fb80fefb709571661d21b0d786ac2e2f82bb35aba6d1fa68ee40b06",
+              "redaction_version": 2
+            }
+          },
+          "statement_identity": {
+            "id": "4209664db60f36b27febb8dd9b42e8ff7b355474b28c428e19fa62f541f8eae5",
+            "qualifiers": {
+              "basis": "backend-query-start",
+              "source": "pg_stat_activity"
+            }
+          }
+        }
+      }
+    }
+  },
+  "execution": {
+    "kind": "local",
+    "scope": {
+      "target": {
+        "engine": "postgres",
+        "database": "db",
+        "location": {
+          "kind": "server",
+          "host": "fixture.invalid",
+          "port": 5432,
+          "instance": null
+        },
+        "incarnation": null
+      },
+      "partition": {
+        "kind": "instance-local",
+        "member": {
+          "engine": "postgres",
+          "kind": "instance",
+          "namespace": {
+            "id": "transaction-metadata-cluster",
+            "qualifiers": {}
+          },
+          "native": {
+            "id": "transaction-metadata-member",
+            "qualifiers": {}
+          }
+        },
+        "epoch": "b41f047b9a35c505df83d85854c60895b177901644b0a142ca68962d2fa513c8"
+      },
+      "database_writable": false
+    }
+  }
+}

@@ -20,10 +20,8 @@ use culprit_postgres_knowledge::transaction_metadata::{
 };
 
 use super::*;
-use crate::ProviderReads;
 use crate::capture_fixtures::transaction_metadata::seen_by_the_poll_before;
-use crate::registry::postgres::PostgresBinding;
-use crate::{TelemetryProvider, TelemetryRequest};
+use crate::{Provider, TelemetryRequest};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_model::{
     NativeActivityIdentity, coverage::StateSourceCoverage, derived_diagnosis::DerivedAttributionStatus, error::Result,
@@ -44,7 +42,7 @@ use culprit_protocol::{
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
-struct Factory(PostgresBinding);
+struct Factory(Box<dyn Provider>);
 #[async_trait::async_trait]
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     fn capture_admission(
@@ -56,7 +54,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
-        self.0.telemetry_source(TelemetryRequest::Ordinary(request))
+        self.0.as_telemetry().unwrap().telemetry_source(TelemetryRequest::Ordinary(request))
     }
 }
 
@@ -378,7 +376,7 @@ async fn capture_activity(
 ) -> Box<Captured> {
     let cap = Box::new(
         Box::pin(captures.capture("owned-pg18-txmeta", request, cancellation, move |_| {
-            Factory(PostgresBinding::new(spec).unwrap())
+            Factory(crate::registry::provider(spec).unwrap())
         }))
         .await
         .unwrap(),
@@ -395,7 +393,7 @@ async fn read_transaction_metadata_source(
     focus: &SourceReadFocus,
     execution: &SourceReadExecutionScope,
 ) -> (CollectionDescription, Vec<TelemetryRecord>, u32) {
-    let provider = PostgresBinding::new(spec).unwrap();
+    let provider = crate::registry::provider(spec).unwrap();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::SourceRead {
@@ -404,7 +402,7 @@ async fn read_transaction_metadata_source(
         },
         budget: CollectionBudget::default(),
     };
-    let mut source = provider.telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
+    let mut source = provider.as_telemetry().unwrap().telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
     let description = source.describe().await.unwrap();
     let CollectionRead::Page { records, next_cursor: None } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()

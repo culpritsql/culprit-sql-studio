@@ -1,6 +1,9 @@
 //! Reproduce retained originals and CLI and MCP inputs from the same native builders.
 //! Re-record explicitly with CULPRIT_UPDATE_FRONT_DOOR_CAPTURES=1 and the recorded_captures tests.
 use crate::capture_fixtures as native;
+use culprit_core::telemetry::{CollectionSelection, SourceReadExecutionScope, SourceReadFocus};
+use culprit_portable_roster::engine_ids;
+use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
 use culprit_workspace::fixture_admission::{
     cases::*,
     recorded::{
@@ -73,6 +76,16 @@ fn retained_originals_match_their_native_builders() {
         "clickhouse_source",
         native::current_request_work::clickhouse_current_request_work_evidence().0,
     );
+    let definition = native::mysql_metadata_context::metadata_lock_original();
+    check_retained_original("mysql_metadata_lock_question", question(definition.focus, definition.execution));
+    let recovery = native::readable_secondary_recovery::readable_secondary_original(engine_ids::POSTGRES);
+    check_retained_original("postgres_secondary_recovery_question", question(recovery.focus, recovery.execution));
+    let metadata = native::transaction_metadata::transaction_metadata_original(TransactionMetadataWait::Subtransaction);
+    check_retained_original("postgres_transaction_metadata_question", question(metadata.focus, metadata.execution));
+}
+
+fn question(focus: SourceReadFocus, execution: SourceReadExecutionScope) -> CollectionSelection {
+    CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) }
 }
 
 #[test]

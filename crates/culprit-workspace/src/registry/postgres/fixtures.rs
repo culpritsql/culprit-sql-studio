@@ -4,6 +4,10 @@ use culprit_model::{
 };
 pub(super) use culprit_postgres_provider::native_test_support::{inspection, scripted::*};
 use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription, DiagnosticEvidenceRef, SourcePartition};
+/// A dataset that only another engine has.
+pub(crate) fn foreign_dataset(engine: &str, name: &str) -> SnapshotDataset {
+    serde_json::from_value(serde_json::json!({ engine: name })).unwrap()
+}
 pub(crate) fn original_source() -> CollectionDescription {
     CollectionDescription {
         target: culprit_model::identity::DatabaseIdentity::server(
