@@ -57,9 +57,7 @@ use culprit_protocol::{
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
     own_focus::BuildsOn,
 };
-use culprit_protocol::{
-    DiagnosisRefusal, DiagnosticCheckpoint, DiagnosticEvidenceRef, TelemetryStream, capture_id,
-};
+use culprit_protocol::{DiagnosisRefusal, DiagnosticCheckpoint, DiagnosticEvidenceRef, TelemetryStream, capture_id};
 use std::{collections::BTreeSet, time::Duration};
 use tokio_util::sync::CancellationToken;
 

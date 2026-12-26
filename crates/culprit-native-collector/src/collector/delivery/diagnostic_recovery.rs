@@ -8,9 +8,9 @@ use culprit_core::telemetry::diagnostic_custody::{takes_back, takes_back_inciden
 use culprit_core::telemetry::*;
 use culprit_evidence::delivery::evidence::range_id_for;
 use culprit_evidence::delivery::recovery::RecoveryRead;
-use culprit_model::{OriginalDigest, Result};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
+use culprit_model::{OriginalDigest, Result};
 use culprit_protocol::DiagnosticCapturePolicy;
 use culprit_protocol::own_focus::{BuildsOn, BuiltFrom};
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_DIAGNOSTIC_EPISODES, TelemetryStream};
@@ -416,10 +416,7 @@ async fn authenticate_owned_report<'a>(
 /// What an incident may refer to although it's in another target: by its proof, so nothing else passes under the same name.
 type SharedReferences = BTreeMap<String, BTreeSet<OriginalDigest>>;
 
-fn authorize_shared_owner(
-    authorized: &mut SharedReferences,
-    intent: &DiagnosticInvestigationIntent,
-) -> Result<()> {
+fn authorize_shared_owner(authorized: &mut SharedReferences, intent: &DiagnosticInvestigationIntent) -> Result<()> {
     if let Some(owner) = &intent.shared_owner {
         authorized.entry(intent.episode_id.clone()).or_default().insert(owner.proof()?);
     }

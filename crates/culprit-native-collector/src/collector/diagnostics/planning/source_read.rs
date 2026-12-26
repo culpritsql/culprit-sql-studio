@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::collector::outbox::DiagnosticInputRow;
-use culprit_model::locate_error;
 use culprit_model::error_detail::CollectionStop;
+use culprit_model::locate_error;
 use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;

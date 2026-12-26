@@ -75,8 +75,7 @@ fn change_incidents(
     let assignment = policies.assignment(&input)?;
     // What may be asked is a part of the change.
     let recipes = assignment.and_then(|assignment| assignment.recipes.as_ref());
-    let step_id =
-        capture_id(&("statement-hour-v2", DIAGNOSTIC_CONTROLLER_VERSION, &input.parent, recorded, recipes))?;
+    let step_id = capture_id(&("statement-hour-v2", DIAGNOSTIC_CONTROLLER_VERSION, &input.parent, recorded, recipes))?;
     if files
         .journal
         .with_conn(|conn| stored::existing_step(conn, observation_id, &step_id))?
