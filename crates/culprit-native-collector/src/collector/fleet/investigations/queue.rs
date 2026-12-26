@@ -54,10 +54,11 @@ impl Investigations {
         started: tokio::time::Instant,
         cancellation: &CancellationToken,
     ) -> Result<bool> {
-        self.bindings.refusals.end_rests(started.elapsed());
-        let round = self.bindings.search_time.begin(scheduler.leaves(started.elapsed()));
+        let now = started.elapsed();
+        self.bindings.refusals.end_rests(now);
+        let round = self.bindings.search_time.begin(scheduler.leaves(now));
         let questions =
-            planning::Questions::new(backend, journal, storage.recovery, &self.targets, &self.bindings, &round);
+            planning::Questions::new(backend, journal, storage.recovery, &self.targets, &self.bindings, &round, now);
         let prepared = planning::prepare(questions, storage.outbox, cancellation).await;
         let enqueued = match prepared {
             Ok(prepared) => self.enqueue(prepared, journal, storage, scheduler, started, cancellation).await,
@@ -137,8 +138,9 @@ impl Investigations {
         }
         let targets = std::slice::from_ref(target);
         let recovery = owners.storage.recovery;
+        let now = started.elapsed();
         let questions =
-            planning::Questions::new(owners.backend, owners.journal, recovery, targets, &self.bindings, round);
+            planning::Questions::new(owners.backend, owners.journal, recovery, targets, &self.bindings, round, now);
         planning::after_read(questions, owners.storage.outbox, &checkpoint, &queued).await
     }
 

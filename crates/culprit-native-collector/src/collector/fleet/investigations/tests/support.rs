@@ -942,7 +942,8 @@ impl Harness {
     ) -> Result<Vec<PreparedInvestigation>> {
         let round = self.bindings.search_time.begin(Duration::MAX);
         let targets = &self.inventory.targets;
-        let questions = Questions::new(&self.backend, &self.journal, None, targets, &self.bindings, &round);
+        let (bindings, now) = (&self.bindings, Duration::ZERO);
+        let questions = Questions::new(&self.backend, &self.journal, None, targets, bindings, &round, now);
         prepare(questions, &mut self.outbox, cancellation).await
     }
 }

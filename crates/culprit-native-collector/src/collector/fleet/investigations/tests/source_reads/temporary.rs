@@ -23,7 +23,7 @@ pub(in crate::collector::fleet::investigations) fn frame(
     let (source, records) = temporary_resource_result(focus, execution, culprit_model::SourceState::Collected);
     Frame { source, records }
 }
-async fn fixture(qualified: bool, boundary: bool) -> Harness {
+pub(in crate::collector::fleet::investigations) async fn fixture(qualified: bool, boundary: bool) -> Harness {
     fixture_with_age(qualified, boundary, Some("3600")).await
 }
 async fn fixture_with_age(qualified: bool, boundary: bool, age: Option<&str>) -> Harness {

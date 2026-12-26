@@ -1,12 +1,12 @@
 //! Real planner/scheduler/Outbox answer ownership over controlled native-shaped inputs; no native approval.
 
-use super::super::support::missing_right;
+use super::super::support::{assert_no_lost_change, missing_right};
 use super::*;
 use crate::capture_fixtures::worker_starvation::worker_starvation_basis;
 use crate::capture_fixtures::worker_starvation::worker_starvation_result;
 use crate::collector::fleet::scheduler::FocusRetry;
 use culprit_core::telemetry::NativeDataset;
-use culprit_model::{ErrorCode, error_detail::CollectionStop};
+use culprit_model::{ErrorCode, SharedResourceKind, error_detail::CollectionStop};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
@@ -24,7 +24,19 @@ pub(in crate::collector::fleet::investigations) fn frame(
 }
 async fn fixture(shared: bool, qualified: bool) -> Harness {
     let (source, records) = worker_starvation_basis(shared);
-    let mut fixture = if shared {
+    fixture_of(Frame { source, records }, qualified).await
+}
+/// Tasks wait for a worker of a whole server, of one node or of a pool.
+pub(in crate::collector::fleet::investigations) async fn shared_by(kind: SharedResourceKind) -> Harness {
+    let (mut source, records) = worker_starvation_basis(true);
+    let CollectionTarget::Shared(owner) = &mut source.target else { panic!() };
+    owner.kind = kind;
+    let SourcePartition::InstanceLocal { member, .. } = &mut source.partition else { panic!() };
+    *member = Some(owner.clone());
+    fixture_of(Frame { source, records }, true).await
+}
+async fn fixture_of(Frame { source, records }: Frame, qualified: bool) -> Harness {
+    let mut fixture = if matches!(source.target, CollectionTarget::Shared(_)) {
         Harness::with_shared_original(Frame { source, records }).await
     } else {
         Harness::with_activity(Frame { source, records }).await
@@ -65,6 +77,7 @@ async fn owed(runtime: &Runtime) -> Vec<DiagnosticEpisode> {
 /// The newest state of the incident with the question about workers, whether it goes on or is over. A later diagnosis can
 /// be about another incident.
 async fn answered(runtime: &Runtime) -> DiagnosticEpisode {
+    assert_no_lost_change(&runtime.fixture.outbox);
     let status = runtime.fixture.outbox.status(100, None).await.unwrap();
     assert!(status.next_cursor.is_none());
     let is_diagnosis = |entry: &OutboxEntry| entry.request.collection() == TelemetryCollection::Diagnostics;

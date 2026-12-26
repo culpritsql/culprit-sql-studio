@@ -458,6 +458,7 @@ pub(crate) fn issue_message(issue: &DiagnosticAnalysisIssue) -> Message {
         DiagnosticAnalysisIssue::Unsupported => "unsupported",
         DiagnosticAnalysisIssue::EvidenceUnavailable => "evidence",
         DiagnosticAnalysisIssue::ConnectionUnproven => "unproven",
+        DiagnosticAnalysisIssue::NoRoute => "no-route",
         DiagnosticAnalysisIssue::Interrupted => "interrupted",
         DiagnosticAnalysisIssue::Capacity => "capacity",
     };

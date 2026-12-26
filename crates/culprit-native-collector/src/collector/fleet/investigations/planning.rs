@@ -6,6 +6,7 @@ use super::{
     refusals::without_answer,
     round_time::Round,
     routes::{PlanningPosition, PlanningQuestionCursor, RouteBinding},
+    unreached::patience,
 };
 use crate::collector::delivery::recovery::{RecoveryStore, unreachable};
 use crate::collector::diagnostics::{
@@ -32,6 +33,7 @@ use culprit_protocol::{
 };
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 mod page_tasks;
 mod source_reads;
@@ -324,6 +326,8 @@ pub(super) struct Questions<'a> {
     evidence: EvidencePlanner<'a>,
     targets: &'a [FleetTarget],
     bindings: &'a RouteBindings,
+    /// Since the fleet started.
+    now: Duration,
     routes: BTreeMap<(String, Vec<u8>), Planned<SelectedRoute>>,
     populations: BTreeSet<String>,
     seen: BTreeSet<String>,
@@ -339,6 +343,7 @@ impl<'a> Questions<'a> {
         targets: &'a [FleetTarget],
         bindings: &'a RouteBindings,
         round: &'a Round,
+        now: Duration,
     ) -> Self {
         Self {
             evidence: EvidencePlanner {
@@ -351,6 +356,7 @@ impl<'a> Questions<'a> {
             },
             targets,
             bindings,
+            now,
             routes: BTreeMap::new(),
             populations: BTreeSet::new(),
             seen: BTreeSet::new(),
@@ -397,6 +403,8 @@ impl<'a> Questions<'a> {
         let (targets, bindings) = (self.targets, self.bindings);
         let mut selected_resources = BTreeSet::new();
         let mut refused_before = None;
+        // An earlier part of this search found a way there.
+        let mut is_reached = resume_target > 0 || resume_question.is_some();
         for (target_index, target) in targets.iter().enumerate().skip(resume_target) {
             if self.is_over() {
                 return Ok(false);
@@ -418,6 +426,10 @@ impl<'a> Questions<'a> {
             let resource = binding.budget(self.evidence.backend, target).and_then(|budget| {
                 budget.map(|_| binding.source.target.telemetry_id()).transpose().map_err(Rejected::Rule)
             });
+            if !matches!(resource, Ok(None)) {
+                is_reached = true;
+                bindings.unreached.ends(&episode.id);
+            }
             // Every question to this connection breaks the same rule. Another one may still lead to the same database.
             let refused = match resource {
                 Ok(Some(resource)) => {
@@ -501,6 +513,10 @@ impl<'a> Questions<'a> {
         if let Some(candidate) = refused_before {
             self.prepared.push(candidate);
             self.evidence.round.finished_one();
+        }
+        // Only the search looks at every connection.
+        if place.is_some() && !is_reached {
+            self.explain_silence(outbox, sample, episode, &available, said).await?;
         }
         Ok(true)
     }
@@ -616,6 +632,38 @@ impl<'a> Questions<'a> {
             return Ok(());
         }
         self.bindings.remember_who_gave(key, &target.id);
+        Ok(())
+    }
+
+    /// Says that there was nobody to ask, once that has lasted. A reason that a connection gave says more.
+    async fn explain_silence<'b>(
+        &self,
+        outbox: &mut Outbox,
+        sample: &DiagnosticCaptureRef,
+        episode: &DiagnosticEpisode,
+        questions: &[EpisodeQuestion<'b>],
+        mut said: Vec<ReasonFor<'b>>,
+    ) -> Result<()> {
+        let is_open = |question: &&EpisodeQuestion<'_>| {
+            !question.issue(episode).is_some_and(DiagnosticAnalysisIssue::outlasts_polls)
+        };
+        let mut open = questions.iter().filter(is_open).filter_map(EpisodeQuestion::reason_for).collect::<Vec<_>>();
+        open.retain(|about| !said.contains(about));
+        let long = patience(self.targets, &episode.scope);
+        if open.is_empty() || !self.bindings.unreached.lasts(&episode.id, self.now, long) {
+            return Ok(());
+        }
+        for about in open {
+            // Two general questions share one reason.
+            if said.contains(&about) {
+                continue;
+            }
+            said.push(about);
+            if leave_unasked(outbox, sample, episode, about.followup(), DiagnosticAnalysisIssue::NoRoute).await? {
+                self.evidence.round.finished_one();
+                self.bindings.forget_who_gave(&about.key(episode)?);
+            }
+        }
         Ok(())
     }
 

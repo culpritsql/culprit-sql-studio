@@ -479,6 +479,8 @@ pub enum DiagnosticAnalysisIssue {
     /// Nothing on the collector's own disk shows that the connection recorded the original, as after the loss of that
     /// disk. The archive doesn't say so either, and without the proof nobody may ask a server about it.
     ConnectionUnproven,
+    /// None of the saved connections has led to the place of the incident for some time, so there is nobody to ask.
+    NoRoute,
     Interrupted,
     Capacity,
 }

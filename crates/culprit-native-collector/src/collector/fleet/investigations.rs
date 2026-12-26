@@ -9,6 +9,7 @@ mod queue;
 mod refusals;
 mod round_time;
 mod routes;
+mod unreached;
 
 pub(crate) use culprit_collector::diagnostics::FOCUSED_COOLDOWN_SECONDS;
 pub(super) use execution::failed;
@@ -92,11 +93,12 @@ impl Investigations {
         // over a different one.
         let bound = self.bindings.get(&job.target);
         let went_another_way = bound.zip(route).is_some_and(|(bound, route)| bound.revision != route);
-        let ended = finds_route(job) && !bound.is_some_and(|bound| bound.outlasts(result));
+        let ended =
+            finds_route(&job.subject, &job.schedule.collection) && !bound.is_some_and(|bound| bound.outlasts(result));
         if ended || went_another_way {
             self.bindings.invalidate(&job.target);
         }
-        if shared_owner_baseline(job)
+        if shared_owner_baseline(&job.subject, &job.schedule.collection)
             && result.event.status == CollectionStatus::Complete
             && let (Some(capture), Some(source), Some(revision)) = (&result.event.capture, &result.source, route)
             && let Some((owner, verified, _)) = outbox.diagnostic_owner(capture).await?
@@ -119,15 +121,16 @@ impl Investigations {
 }
 
 pub(super) fn is_baseline(job: &Job) -> bool {
-    finds_route(job) || DiagnosticSourceKind::supports_collection(job.schedule.collection.collection())
+    finds_route(&job.subject, &job.schedule.collection)
+        || DiagnosticSourceKind::supports_collection(job.schedule.collection.collection())
 }
 
 /// The read that every other question about a target depends on.
-fn finds_route(job: &Job) -> bool {
-    matches!(job.schedule.collection, ScheduledCollection::Activity { .. }) || shared_owner_baseline(job)
+fn finds_route(subject: &CollectionSubject, collection: &ScheduledCollection) -> bool {
+    matches!(collection, ScheduledCollection::Activity { .. }) || shared_owner_baseline(subject, collection)
 }
 
-fn shared_owner_baseline(job: &Job) -> bool {
-    matches!(job.subject, CollectionSubject::Shared { .. })
-        && matches!(job.schedule.collection, ScheduledCollection::Snapshot { dataset: SnapshotDataset::Operational })
+fn shared_owner_baseline(subject: &CollectionSubject, collection: &ScheduledCollection) -> bool {
+    matches!(subject, CollectionSubject::Shared { .. })
+        && matches!(collection, ScheduledCollection::Snapshot { dataset: SnapshotDataset::Operational })
 }

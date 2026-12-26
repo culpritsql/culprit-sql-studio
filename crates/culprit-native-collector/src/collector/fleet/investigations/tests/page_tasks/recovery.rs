@@ -162,8 +162,9 @@ async fn completed_population_skips_evicted_original_before_any_archive_cost_or_
         let fixture = &mut runtime.fixture;
         let round = fixture.bindings.search_time.begin(Duration::MAX);
         let targets = &fixture.inventory.targets;
+        let (bindings, now) = (&fixture.bindings, Duration::ZERO);
         let questions =
-            Questions::new(&fixture.backend, &fixture.journal, Some(&probe), targets, &fixture.bindings, &round);
+            Questions::new(&fixture.backend, &fixture.journal, Some(&probe), targets, bindings, &round, now);
         let prepared = prepare(questions, &mut fixture.outbox, &CancellationToken::new()).await.unwrap();
         assert!(prepared.is_empty());
     }

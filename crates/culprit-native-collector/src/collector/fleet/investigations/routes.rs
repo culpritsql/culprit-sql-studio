@@ -3,6 +3,7 @@
 use super::{
     refusals::{Refusals, ServerRun},
     round_time::RoundTime,
+    unreached::Unreached,
 };
 use crate::collector::{
     diagnostics::{Judged, Rejected},
@@ -30,6 +31,7 @@ pub(in crate::collector::fleet) struct RouteBindings {
     /// Which target gave the reason that an incident shows for one of its questions. Two connections to the same database
     /// can have different rights, and each would write its own reason over the one of the other with every poll.
     reasons: Mutex<BTreeMap<String, String>>,
+    pub(super) unreached: Unreached,
     /// For the questions about the database that was just read.
     pub(super) planning_time: RoundTime,
     /// For the search through the incidents of all databases.
@@ -224,6 +226,11 @@ impl RouteBindings {
             reasons.clear();
         }
         reasons.insert(question, target.into());
+    }
+
+    /// Nobody gave the reason that the incident shows now, so whoever finds another one may replace it.
+    pub(super) fn forget_who_gave(&self, question: &str) {
+        self.reasons.lock().unwrap_or_else(PoisonError::into_inner).remove(question);
     }
 
     /// False when this connection has given the same reason before, and has answered nothing in between.

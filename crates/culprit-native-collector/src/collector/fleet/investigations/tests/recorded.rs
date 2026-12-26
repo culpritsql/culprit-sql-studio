@@ -23,7 +23,7 @@ use culprit_protocol::{
 };
 use tokio_util::sync::CancellationToken;
 
-async fn original_incident() -> (Runtime, DiagnosticEvidenceRef, DiagnosticPolicies) {
+pub(super) async fn original_incident() -> (Runtime, DiagnosticEvidenceRef, DiagnosticPolicies) {
     incident_beside(None).await
 }
 

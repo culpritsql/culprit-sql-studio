@@ -36,7 +36,7 @@ pub(in crate::collector::fleet::investigations) fn frame(
     );
     Frame { source, records }
 }
-async fn fixture() -> Harness {
+pub(in crate::collector::fleet::investigations) async fn fixture() -> Harness {
     fixture_with_fence(None).await
 }
 async fn fixture_with_fence(fence: Option<&culprit_evidence::delivery::mutations::Fence>) -> Harness {

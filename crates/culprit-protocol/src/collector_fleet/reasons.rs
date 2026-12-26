@@ -33,6 +33,7 @@ impl DiagnosticAnalysisIssue {
             | Self::Unsupported
             | Self::EvidenceUnavailable
             | Self::ConnectionUnproven
+            | Self::NoRoute
             | Self::Interrupted
             | Self::Capacity => false,
         }
@@ -62,6 +63,7 @@ impl DiagnosticAnalysisIssue {
             | Self::Unsupported
             | Self::EvidenceUnavailable
             | Self::ConnectionUnproven
+            | Self::NoRoute
             | Self::GivenUp { .. }
             | Self::Capacity => true,
             Self::Refused { .. } | Self::SourceUnavailable { .. } => self.may_be_asked_again(),

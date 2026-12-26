@@ -319,6 +319,11 @@ fn a_question_that_nobody_asked_says_why_in_plain_words() {
              original sample, as after the loss of that disk. The collector asks as soon as a new poll sees the same \
              again.",
         ),
+        (
+            Issue::NoRoute,
+            "This question was not asked. None of the saved connections has reached the server or the database of this \
+             incident since it was last seen. The collector asks as soon as one does.",
+        ),
     ];
     for (issue, sentence) in sentences {
         assert_eq!(issue_message(&issue).render(), sentence);
