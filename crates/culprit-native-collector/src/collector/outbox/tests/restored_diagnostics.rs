@@ -3,9 +3,13 @@ use crate::capture_fixtures::current_request_work::mssql::MssqlWorkCase;
 use crate::capture_fixtures::current_request_work::mssql::mssql_current_work_evidence;
 use crate::collector::delivery::{diagnostic_recovery::*, recovery::*};
 use culprit_core::evidence::CommittedRange;
+use culprit_core::telemetry::{ActivitySessionContext, SessionNativeContext};
 use culprit_evidence::delivery::mutations::Fence;
-use culprit_model::plan::digest;
-use culprit_mssql::request_work::mssql_request_statement_identity;
+use culprit_model::{identity::SessionLifecycle, plan::digest};
+use culprit_mssql::{
+    activity::session_context::{MssqlSessionContext, MssqlSessionTimeTokens},
+    request_work::mssql_request_statement_identity,
+};
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityWaitClass, ActivityWaitOwner, DiagnosticAnalysisStatus, DiagnosticLifecycle,
     OutboxLimits, SourcePartition, TelemetryStream, TransactionWaitOwner,
@@ -23,6 +27,36 @@ pub(super) fn observation() -> ActivityObservation {
         observation.statement_identity.as_ref().unwrap()
     ));
     observation
+}
+/// Every poll of SQL Server says this about the session of a running request.
+fn session_of(row: &ActivityObservation) -> ActivitySessionContext {
+    let native = MssqlSessionContext {
+        native_state: "running".into(),
+        login_established: true,
+        tds_protocol_version: None,
+        elapsed_ms: None,
+        session_database_id: None,
+        session_database_name: None,
+        request_database_id: None,
+        times: MssqlSessionTimeTokens {
+            login_without_offset: row.key.session.generation.clone(),
+            last_request_start_without_offset: None,
+            last_request_end_without_offset: None,
+        },
+        has_current_request: true,
+        request_connection_id: None,
+        idle_connection: None,
+        request: None,
+        transaction: None,
+    };
+    ActivitySessionContext {
+        lifecycle: SessionLifecycle::Running,
+        login_age_ms: None,
+        last_request_end_age_ms: None,
+        client_library: None,
+        client_process_id: None,
+        native: Some(Box::new(SessionNativeContext::Mssql(native))),
+    }
 }
 pub(super) fn pending_update(input: &DiagnosticInput, step: &str) -> DiagnosticUpdate {
     let rows = input
@@ -162,8 +196,9 @@ async fn restored_after_empty_polls(observation: ActivityObservation, minutes: R
 }
 #[tokio::test]
 async fn volume_loss_restores_native_episode_history_and_a_quiet_time_preserves_owed_analysis() {
-    // The database's log limits can still be read when the request that waited for them has ended.
+    // SQL Server can still say what the request ran when it has ended.
     let mut waits_for_the_log = observation();
+    waits_for_the_log.session_context = Some(Box::new(session_of(&waits_for_the_log)));
     waits_for_the_log.elapsed_ms = Some(culprit_model::Counter::new(2_000));
     waits_for_the_log.wait = Some(ActivityWait {
         class: Some(ActivityWaitClass::LogRateGovernance),
