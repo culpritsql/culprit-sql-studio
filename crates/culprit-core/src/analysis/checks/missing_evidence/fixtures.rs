@@ -34,6 +34,7 @@ pub(super) fn all() -> Vec<(&'static str, SnapshotDraft)> {
         ("yugabyte-retries", yugabyte::retrying()),
         ("sqlite-full-disk", sqlite::on_a_full_disk()),
         ("clickhouse-full-disk", clickhouse::on_a_full_disk()),
+        ("clickhouse-crowded-partition", clickhouse::with_a_crowded_partition()),
     ]
 }
 

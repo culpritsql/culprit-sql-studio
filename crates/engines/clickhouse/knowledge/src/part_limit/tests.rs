@@ -96,7 +96,7 @@ fn a_table_is_judged_by_its_own_limits_and_by_its_fullest_partition() {
     let january = ClickHousePartLimit { partition_id: "202601".into(), ..partition("orders", 1_200) };
     let [small, orders] = judged(&[partition("orders", 60), january, own]).try_into().unwrap();
     assert_eq!([&*small.id, &*orders.id], ["part-limit:n1:small", "part-limit:n1:orders"], "the nearest comes first");
-    assert!(orders.summary.contains("1200 active parts"), "{}", orders.summary);
+    assert!(orders.summary.contains("1,200 active parts"), "{}", orders.summary);
 }
 
 /// ClickHouse takes no notice of the number if the parts of the fullest partition are large already.
