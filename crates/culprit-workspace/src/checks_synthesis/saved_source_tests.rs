@@ -169,7 +169,6 @@ fn every_source_of_a_capture_that_the_checks_read_reaches_one_or_says_why_not() 
     const AWAITS_CHECK: &[(&str, &str, &[&str])] = &[
         ("mysql", "performance_schema.events_waits_summary_global_by_event_name", &[]),
         ("mysql", "performance_schema.table_io_waits_summary_by_table", &[]),
-        ("postgres", "pg_stat_statements_info", &[]),
         ("postgres", "shared memory allocations", &[]),
         ("yugabyte", "pg_stat_database", &[]),
     ];

@@ -79,7 +79,7 @@ pub fn analyze_statement_counters_in<'a>(
     let Some(projected) = projected.flatten() else {
         return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
     };
-    let RetainedStatements { mut workload, mut ranked, limitations: observed, partial, query_evidence } = projected;
+    let RetainedStatements { mut workload, mut ranked, limitations: observed, gap, query_evidence } = projected;
     let ranked = super::ranked_of(workload.as_mut(), ranked.as_mut());
     let mut hour = match primary.source().counted_history() {
         Some(history) => super::hour_of(primary, &history.population, ranked, earlier)?,
@@ -101,7 +101,7 @@ pub fn analyze_statement_counters_in<'a>(
         earlier,
     };
     let target = &primary.source().target;
-    let mut snapshot = super::snapshot(primary, target, workload, partial, &policy, engine)?;
+    let mut snapshot = super::snapshot(primary, target, workload, gap, &policy, engine)?;
     catalogs.apply(&mut snapshot);
     let mut limitations = report_limitations(&DerivedFindingScope::StatementCounters, catalogs.settings_complete());
     limitations.extend(observed);

@@ -57,7 +57,7 @@ pub(in crate::retained_synthesis) fn analyze_selected(
         catalogs: &empty_catalogs,
         earlier: None,
     };
-    let mut snapshot = super::snapshot(primary, &source.target, None, !primary.is_read_complete(), &policy, engine)?;
+    let mut snapshot = super::snapshot(primary, &source.target, None, None, &policy, engine)?;
     snapshot.taken_at = header.observed_until.clone();
 
     let mut limitations = report_limitations(&DerivedFindingScope::Catalog, context.settings_complete());

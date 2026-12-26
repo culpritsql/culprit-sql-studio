@@ -102,7 +102,7 @@ pub(crate) fn analyze_operational_original_registered(
         catalogs,
         earlier: None,
     };
-    let mut snapshot = super::snapshot(original, &source.target, None, !original.is_read_complete(), &policy, engine)?;
+    let mut snapshot = super::snapshot(original, &source.target, None, None, &policy, engine)?;
     snapshot.taken_at = taken_at;
     catalogs.apply(&mut snapshot);
     let mut limitations = report_limitations(&DerivedFindingScope::Operational, catalogs.settings_complete());

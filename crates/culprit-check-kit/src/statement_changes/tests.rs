@@ -646,6 +646,12 @@ fn a_saved_read_says_what_each_statement_did_since_the_one_before() {
     let sums = |read: &mut Saved| read.since().unlisted.extent = AtLeast;
     assert_eq!(Saved::answer(sums), Some((AtLeast, all.clone())));
     let removed = |read: &mut Saved| read.all.removals = Some(Counter::new(5));
+    let times = |change: fn(&mut Saved)| {
+        let mut saved = Saved::new();
+        change(&mut saved);
+        StatementInterval::of::<Numbered>(&saved.rows(), &saved.all).unwrap().removals
+    };
+    assert_eq!((times(|_| ()), times(removed), times(|read| read.all.removals = None)), (Some(0), Some(1), None));
     let restarted = vec![work("1", 15, Exact), work("2", 3, AtLeast), work("3", 4, AtLeast)];
     assert_eq!(Saved::answer(removed), Some((AtLeast, restarted)), "a new one can have been there before");
 

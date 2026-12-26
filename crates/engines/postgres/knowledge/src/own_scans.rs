@@ -65,7 +65,9 @@ const DECIDED: &[(&str, RowUse)] = &[
     (IO_SOURCE, RowUse::Judged(&[SharedCheck::SlowStorage.name()])),
     // The report about commits shows it.
     ("pg_stat_wal", RowUse::EvidenceOnly(EvidenceUse::Report)),
-    (STATEMENTS_INFO_SOURCE, RowUse::AwaitsCheck(&[])),
+    // The read of the statements asks for the same counter at its own moment, and the coverage of its ranking says how
+    // often statements were removed.
+    (STATEMENTS_INFO_SOURCE, RowUse::EvidenceOnly(EvidenceUse::OtherCaptures)),
     (memory::SOURCE_NAME, RowUse::AwaitsCheck(&[])),
     (retention::read::Kind::Session.source(), CLEANUP),
     (retention::read::Kind::Prepared.source(), CLEANUP),

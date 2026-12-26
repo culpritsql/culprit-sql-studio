@@ -1,7 +1,8 @@
 //! A historical analysis can report the workload it actually recovered. Its source list
 //! and missing capabilities never claim a current server read or current server metadata.
 use culprit_model::{
-    Capability, CollectorNote, EngineId, MissingCapability, Result, ServerInfo, SourceId, SourceOutcome, SourceState,
+    Capability, CollectorNote, EngineId, LocalizedText, MissingCapability, Result, ServerInfo, SourceId, SourceOutcome,
+    SourceState,
     coverage::sources::{QUERY_WAITS, WORKLOAD},
     message,
     workload::Workload,
@@ -61,7 +62,12 @@ impl RetainedCoverage {
     }
 
     pub fn record_posture(sources: &mut Vec<SourceOutcome>) -> Result<()> {
-        record_measurement(sources, culprit_model::posture::POSTURE_SOURCE, false)
+        record_measurement(sources, culprit_model::posture::POSTURE_SOURCE, None)
+    }
+
+    /// Why a part of the measurements is missing. `known` is what the engine itself says about it.
+    pub fn gap(partial: bool, known: Option<LocalizedText>) -> Option<LocalizedText> {
+        partial.then(|| known.unwrap_or_else(|| message!("engine.collected_analysis.partial_workload").into()))
     }
 
     /// `name` is the name of the database, or of the server when the capture is about all of it.
@@ -69,7 +75,7 @@ impl RetainedCoverage {
         engine: EngineId,
         name: &str,
         workload: Option<&Workload<P, C, V, W>>,
-        partial: bool,
+        gap: Option<LocalizedText>,
         placeholders: &[&str],
         declared: &ScanSources,
         required: impl IntoIterator<Item = Capability>,
@@ -90,15 +96,15 @@ impl RetainedCoverage {
             // The rows of the history came with the capture, whatever else it lacks.
             let has_plans = workload.queries.iter().any(|query| query.plan.is_some());
             capabilities.extend(declared.history_delivers(has_plans));
-            record_measurement(&mut sources, WORKLOAD, partial)?;
+            record_measurement(&mut sources, WORKLOAD, gap)?;
             if workload.queries.iter().any(|query| query.waits_coverage.is_some()) {
                 let complete = workload.queries.iter().all(|query| {
                     query.waits_coverage.as_ref().is_some_and(|coverage| coverage.complete && coverage.is_valid())
                 });
-                record_measurement(&mut sources, QUERY_WAITS, !complete)?;
+                record_measurement(&mut sources, QUERY_WAITS, Self::gap(!complete, None))?;
             }
             if let Some(source) = declared.retained_plans.as_ref().filter(|_| has_plans) {
-                record_measurement(&mut sources, source.name, true)?;
+                record_measurement(&mut sources, source.name, Self::gap(true, None))?;
             }
         }
         let server = ServerInfo {
@@ -127,9 +133,8 @@ fn not_captured() -> culprit_model::i18n::Message {
     message!("engine.collected_analysis.not_captured")
 }
 
-fn record_measurement(sources: &mut Vec<SourceOutcome>, id: &str, partial: bool) -> Result<()> {
-    let state = if partial { SourceState::Partial } else { SourceState::Collected };
-    let reason = partial.then(|| message!("engine.collected_analysis.partial_workload").into());
+fn record_measurement(sources: &mut Vec<SourceOutcome>, id: &str, reason: Option<LocalizedText>) -> Result<()> {
+    let state = if reason.is_some() { SourceState::Partial } else { SourceState::Collected };
     RetainedCoverage::record(sources, SourceOutcome { source: SourceId::parse(id)?, state, reason });
     Ok(())
 }

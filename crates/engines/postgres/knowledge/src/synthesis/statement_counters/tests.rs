@@ -505,6 +505,9 @@ fn work_that_the_server_may_have_lost_is_at_least_that_much() {
         let lost = read.limitations.iter().any(|limit| limit.reason == CollectedAnalysisLimit::CountersLost);
         let interval = intervals.current.unwrap();
         assert_eq!(lost, interval.extent == WorkExtent::AtLeast);
+        let said = read.removed.map(|text| text.to_string());
+        let removed = population.removals == Some(Counter::new(5));
+        assert_eq!(said, removed.then(|| culprit_model::t!("evidence.statements_removed", n = 1, count = "1")));
         (interval.extent, interval.statements.len())
     };
     assert_eq!(extent(|_, _| ()), (WorkExtent::Exact, 2));

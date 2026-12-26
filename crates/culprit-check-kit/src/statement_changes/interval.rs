@@ -28,6 +28,8 @@ pub struct StatementInterval<'a> {
     pub hours: f64,
     /// At least this much if the server can have lost a part of it, or if the read couldn't look at every statement.
     pub extent: WorkExtent,
+    /// How often the server removed statements in between, if it did and says so.
+    pub removals: Option<u64>,
     /// Without the ones for which nobody knows which part of their totals is new.
     pub statements: BTreeMap<EntryKey, ChangedStatement>,
     pub unlisted: &'a UnlistedStatements,
@@ -69,6 +71,7 @@ impl<'a> StatementInterval<'a> {
             until: &all.observed_at,
             hours: elapsed.as_secs_f64() / 3600.0,
             extent,
+            removals: since.removals.zip(all.removals).and_then(|(before, now)| now.get().checked_sub(before.get())),
             statements,
             unlisted: &since.unlisted,
             nested: &since.nested,

@@ -15,7 +15,7 @@ use culprit_evidence::original_projection::coverage::RetainedCoverage;
 use culprit_evidence::original_projection::window::history::index::{HistoryInput, QueryHistory};
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimitation, CollectedQueryInput, CollectedQueryPopulation};
 use culprit_model::{
-    Environment, SourceId, UtcInstant,
+    Environment, LocalizedText, SourceId, UtcInstant,
     analysis_provenance::AnalysisOrigin,
     ledger::EarlierPages,
     locate_error,
@@ -173,7 +173,7 @@ pub fn settings_snapshot_in(
         earlier: None,
     };
     let engine = RetainedAccess::resolve(roster, target.engine())?;
-    let mut snapshot = snapshot(original, target, None, false, &policy, engine)?;
+    let mut snapshot = snapshot(original, target, None, None, &policy, engine)?;
     snapshot.taken_at = taken_at.into();
     snapshot.settings = settings;
     Ok(snapshot)
@@ -228,7 +228,8 @@ fn finish_population(
     let plans_of_day = hour.as_ref().zip(policy.earlier).zip(workload.as_ref());
     let plans_of_day =
         plans_of_day.map(|((hour, earlier), work)| ledger::plans_of_day(&hour.page, earlier, &work.queries));
-    let mut snapshot = snapshot(capture, &capture.source().target, workload, partial, policy, engine)?;
+    let gap = RetainedCoverage::gap(partial, None);
+    let mut snapshot = snapshot(capture, &capture.source().target, workload, gap, policy, engine)?;
     policy.catalogs.apply(&mut snapshot);
     let mut limitations = report_limitations(
         &DerivedFindingScope::QueryHistory { population: population.clone() },
@@ -314,7 +315,7 @@ fn snapshot(
     capture: &NativeProjection<'_>,
     target: &CollectionTarget,
     workload: Option<Workload>,
-    partial: bool,
+    gap: Option<LocalizedText>,
     policy: &AnalysisPolicy<'_>,
     engine: RetainedAccess<'_>,
 ) -> Result<Snapshot> {
@@ -322,7 +323,7 @@ fn snapshot(
         engine.owner().id(),
         target.name(),
         workload.as_ref(),
-        partial,
+        gap,
         policy.pipeline.archive_placeholder_sources(engine.owner()),
         crate::native_spec(engine.owner()).scan().sources(),
         policy.pipeline.required_capabilities(engine.roster()),

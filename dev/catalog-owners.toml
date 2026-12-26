@@ -2027,6 +2027,7 @@ keys = [
   "evidence.source_not_applicable",
   "evidence.source_not_recorded",
   "evidence.source_outcome_missing",
+  "evidence.statements_removed",
   "evidence.statistics_incomplete",
   "evidence.warehouse.other_columns",
   "evidence.storage_assessment_incomplete",

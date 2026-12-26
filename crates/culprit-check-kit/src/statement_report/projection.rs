@@ -9,6 +9,8 @@ use crate::statement_changes::{CountedStatements, StatementInterval, entry_key};
 use culprit_model::{
     LocalizedText, NativeQueryIdentity, Result, WorkloadKind,
     derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation},
+    i18n::MessageValue,
+    message,
     native_counters::MAX_EXACT_COUNT,
     runtime_measurement::RuntimeMetricKey,
     time::canonical_time,
@@ -29,6 +31,8 @@ pub struct Population<Costs> {
     pub costs: Vec<Option<Costs>>,
     pub limitations: Vec<CollectedAnalysisLimitation>,
     pub partial: bool,
+    /// Says that the server removed statements in the interval, and what that means for the ranking.
+    pub removed: Option<LocalizedText>,
     pub evidence: Vec<StatementContribution>,
 }
 
@@ -41,6 +45,7 @@ pub fn project_population<Server: CountedServer>(
 ) -> Result<Population<Server::Costs>> {
     let mut limitations = Vec::new();
     let mut partial = false;
+    let mut removed = None;
     let mut denominator = Some(ApplicationTotals::default());
     if let Some(interval) = &intervals.current {
         // They count in every share. Nobody knows whose they are, so the collector's own are among them.
@@ -48,6 +53,11 @@ pub fn project_population<Server: CountedServer>(
         if interval.extent == WorkExtent::AtLeast {
             limitations.push(CollectedAnalysisLimitation::new(None, CollectedAnalysisLimit::CountersLost));
             partial = true;
+            let times = interval.removals.filter(|times| *times > 0);
+            removed = times.map(|times| {
+                message!("evidence.statements_removed", n = times, count = MessageValue::Digits(times.to_string()))
+                    .into()
+            });
         }
     }
     let mut queries = Vec::new();
@@ -174,7 +184,7 @@ pub fn project_population<Server: CountedServer>(
     if workload.is_none() {
         costs.clear();
     }
-    Ok(Population { workload, ranked, costs, limitations, partial, evidence })
+    Ok(Population { workload, ranked, costs, limitations, partial, removed, evidence })
 }
 
 #[derive(Default)]

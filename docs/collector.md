@@ -2185,7 +2185,9 @@ qualification before sharing an analytical namespace.
 Discovery requires access to `pg_control_system()`; unavailable permissions or a Unix-socket connection without a
 native network address cannot produce a guessed identity. The instance route reads `pg_stat_statements_info`
 only when that route's database exposes the extension's view. Select an appropriate existing route when this
-source is needed; Culprit never installs an extension or changes its settings. PostgreSQL documents the
+source is needed; Culprit never installs an extension or changes its settings. The hourly read of the statements
+asks for the same counter itself. If the server removed statements since the read before, the coverage of that hour's
+ranking says how often, because a statement can be missing there. PostgreSQL documents the
 [control-data functions and server address](https://www.postgresql.org/docs/current/functions-info.html).
 
 Fleet targets have a required stable `id`, a connection and an explicit `subject`. Database jobs use

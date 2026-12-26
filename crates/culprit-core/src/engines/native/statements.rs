@@ -1,6 +1,7 @@
 //! Keep statement counter identities, workload projection and internal retries under the same owner.
 use crate::evidence::{NativeProjection, NativeRange};
 use culprit_check_kit::statement_report::{CountedServer, CounterPoint, Population};
+use culprit_evidence::original_projection::coverage::RetainedCoverage;
 use culprit_model::workload::{
     family::RecordedInterval,
     share::{RankedStatements, RecognizedStatements},
@@ -20,7 +21,8 @@ pub struct RetainedStatements {
     /// The ranking of an interval that has no workload, such as one in which nothing ran.
     pub ranked: Option<RankedStatements>,
     pub limitations: Vec<culprit_model::derived_diagnosis::CollectedAnalysisLimitation>,
-    pub partial: bool,
+    /// Why some of the work isn't in it.
+    pub gap: Option<culprit_model::LocalizedText>,
     pub query_evidence: culprit_evidence::original_projection::finding::StatementEvidence,
 }
 
@@ -81,14 +83,15 @@ impl<Server: CountedServer> StatementReport for CountedReport<Server> {
         let Some(point) = counters.capture().and_then(CounterPoint::<Server>::guarded) else { return Ok(None) };
         let Some(selected) = counters.definitions::<NativeRange>(originals)? else { return Ok(None) };
         let preceding = selected.preceding().and_then(|roster| roster.capture()).and_then(CounterPoint::guarded);
-        let Population { workload, ranked, costs, limitations, partial, evidence } =
+        let Population { workload, ranked, costs, limitations, partial, removed, evidence } =
             point.project(selected.entries(), preceding, |identity| counters.entry_id(identity), rank)?;
         let query_evidence = selected.bind(evidence)?;
         let mut native = crate::WorkloadNative::default();
         for (position, own) in costs.into_iter().enumerate().filter_map(|(at, own)| Some((at, own?))) {
             native.queries.entry(position).or_default().costs = Some((self.costs)(own));
         }
+        let gap = RetainedCoverage::gap(partial, removed);
         let workload = native.join(workload)?;
-        Ok(Some(RetainedStatements { workload, ranked, limitations, partial, query_evidence }))
+        Ok(Some(RetainedStatements { workload, ranked, limitations, gap, query_evidence }))
     }
 }

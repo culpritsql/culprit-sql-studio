@@ -167,7 +167,7 @@ async fn sql_server_suspect_pages_archive_keeps_selected_evidence_distinct_from_
     };
     let database = original.source().target.database().unwrap();
     let engine = RetainedAccess::bind(&roster, owner, database.engine.clone()).unwrap();
-    let snapshot = snapshot(&original, &original.source().target, None, false, &policy, engine).unwrap();
+    let snapshot = snapshot(&original, &original.source().target, None, None, &policy, engine).unwrap();
     assert!(snapshot.mssql_suspect_pages().is_none());
     let report = pipeline.run_admitted(snapshot, &roster, owner).unwrap();
     culprit_core::ResolvedReport::resolve(&report, &roster).unwrap();

@@ -5402,6 +5402,7 @@
   "evidence.source_not_recorded": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence.",
   "evidence.source_outcome_missing": "This scan did not record the required source's collection outcome.",
   "evidence.statement_grants_historical": "Cached grant history cannot establish the absence or cause of current memory pressure.",
+  "evidence.statements_removed": "The server keeps only a limited number of statements. Since the read before, it removed some {n, plural, one {once} other {{count} times}} to make room for others. Their work is lost, so a statement can be missing here, and the time of the others is a lower limit.",
   "evidence.statistics_incomplete": "Statistics update measurements were not collected completely.",
   "evidence.storage_assessment_incomplete": "Some native I/O populations lack qualified storage-operation accounting, timing or enough operations for a storage-speed assessment.",
   "evidence.storage_untimed": "Storage operations were not timed in this scan.",

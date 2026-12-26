@@ -1233,4 +1233,43 @@ async fn two_intervals_that_meet_compare_latency_and_work_per_call_and_each_stan
     }
 }
 
+/// Work that the server threw out can't be listed, so the published coverage of the ranking says how often that happened.
+#[tokio::test]
+async fn a_ranking_says_that_the_server_removed_statements_in_between() {
+    let judged = async |removals: u64| {
+        let (_, before) = measured_counter_point("11:00", 5, 20.0, None, None);
+        let (source, mut rows) = compared(measured_counter_point("11:15", 35, 320.0, None, None), &before);
+        let Some(TelemetryRecord::Operational(culprit_core::Observation {
+            body: culprit_core::ObservationBody::StatementPopulation(all),
+            ..
+        })) = rows.last_mut()
+        else {
+            panic!("what the server says about all statements")
+        };
+        all.removals = Some(Counter::new(removals));
+        let (from, until) = ("2020-01-01T11:15:00Z", "2020-01-01T11:15:01Z");
+        let counters = seal_stream(source, rows, EvidenceFamily::OperationalSamples, from, until).await;
+        let sql = DefinitionPayload::sql_with_grammar(
+            "SELECT id FROM public.accounts",
+            crate::fixture_admission::fixture_engine(engine_ids::POSTGRES).grammar(),
+        );
+        let id = identity_for("410", "41", true, "2020-01-01T08:00:00Z");
+        let (from, until) = ("2020-01-01T10:50:00Z", "2020-01-01T10:50:01Z");
+        let texts = vec![(id, StatementOrigin::Application, sql)];
+        let (source, rows) = definition_capture_from(counters.source(), from, until, texts);
+        let texts = seal_stream(source, rows, EvidenceFamily::ObjectDefinitions, from, until).await;
+        let output = project_with_context(&counters, &[&texts]);
+        output.validate().unwrap();
+        let lost = assessment(&output).limitations.contains(&Limit::CountersLost);
+        let checks = &output.description.finding_evaluations.checks;
+        let ranking = checks.iter().find(|state| state.check == "heavy-query").unwrap();
+        (lost, ranking.reason.clone())
+    };
+    let removed = Some(culprit_model::t!("evidence.statements_removed", n = 3, count = "3"));
+    assert_eq!(judged(3).await, (true, removed.clone()));
+    let (lost, reason) = judged(0).await;
+    assert!(!lost);
+    assert_ne!(reason, removed);
+}
+
 mod busy_hour;
