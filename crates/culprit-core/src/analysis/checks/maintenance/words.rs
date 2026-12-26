@@ -2,7 +2,7 @@
 //! locales/en.json, and moving them there must not change a word of English.
 
 use crate::SnapshotDraft as Snapshot;
-use crate::analysis::checks::MAINTENANCE;
+use crate::analysis::checks::builtins;
 use crate::analysis::checks::pressure::words::pin;
 use crate::analysis::waits::snapshot_with;
 use culprit_model::catalog::TableStorage;
@@ -43,14 +43,14 @@ fn session(behind: f64) -> OpenTransaction {
 
 #[test]
 fn every_maintenance_check_describes_itself() {
-    let said: Vec<String> = MAINTENANCE
-        .iter()
-        .map(|c| {
-            let roster = culprit_portable_roster::builtin_roster();
-            let engines = culprit_model::CheckEngines::Admitted(&roster);
-            let info = c.info_in(engines);
-            format!("{}: {}: {}", info.id, info.title, info.description)
-        })
+    // Each engine lists its own ones, so take all that run after the statements and before the settings.
+    let roster = culprit_portable_roster::builtin_roster();
+    let engines = culprit_model::CheckEngines::Admitted(&roster);
+    let said: Vec<String> = builtins()
+        .map(|check| check.info_in(engines))
+        .skip_while(|info| info.id != "clickhouse-health")
+        .take_while(|info| info.id != "config")
+        .map(|info| format!("{}: {}: {}", info.id, info.title, info.description))
         .collect();
     pin(vec![("infos", said.join("\n"))], INFOS);
 }
