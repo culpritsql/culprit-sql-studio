@@ -173,6 +173,19 @@ fn a_question_that_came_too_late_is_asked_again_less_and_less_often() {
     assert_eq!(asked, [1, 2, 4, 8, 16, 32]);
 }
 
+#[test]
+fn a_case_gets_its_question_from_the_first_poll_that_names_somebody() {
+    let nobody = DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Wait };
+    let mut counted = waiter("51", 0);
+    counted.key.request = None;
+    let named = waiter("60", 5_000);
+    assert!(names_the_first(&[&counted, &named], Some(&nobody)));
+    assert!(!names_the_first(&[&counted], Some(&nobody)), "the server still only counts them");
+    assert!(!names_the_first(&[&named], None), "its question is open already");
+    let other = DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Statement };
+    assert!(!names_the_first(&[&named], Some(&other)), "somebody was named before");
+}
+
 /// Otherwise the poll that asks again would find the question closed, and nobody would ever ask it.
 #[test]
 fn a_question_stays_open_for_every_poll_that_may_ask_it_again() {

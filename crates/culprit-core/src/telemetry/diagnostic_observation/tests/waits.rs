@@ -310,6 +310,11 @@ fn a_session_that_others_wait_for_is_an_incident_although_nobody_names_them() {
     let saved = serde_json::to_string(&first.checkpoint).unwrap();
     assert_eq!(serde_json::from_str::<DiagnosticCheckpoint>(&saved).unwrap(), first.checkpoint);
 
+    let still = of(2, vec![counted(idle("51", ""), 14, 100_000)], Some(&first.checkpoint));
+    let unnamed = only(&still.checkpoint.episodes);
+    assert_eq!((unnamed.analysis, &unnamed.issue), (opened.analysis, &opened.issue), "the incident goes on saying why");
+    assert!(unnamed.issue.is_some() && still.focuses.is_empty());
+
     // Somebody who waits is named now. That is the same incident, and there is somebody to ask about.
     let named = counted(waiter("60", Some(owner("51")), 5_000), 0, 0);
     let next = of(2, vec![counted(idle("51", ""), 14, 100_000), named], Some(&first.checkpoint));

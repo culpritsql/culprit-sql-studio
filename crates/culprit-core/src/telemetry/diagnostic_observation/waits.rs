@@ -3,7 +3,8 @@ use crate::telemetry::{ActivityFrameEvidence, ActivityObservation, DiagnosticEpi
 use culprit_check_kit::incident_limit::Trouble;
 use culprit_checks::blocking::{
     Candidate, OpenCase, OpenRuns, SameWork, SharedWait, WaitCase, Waiting, Waits, asks_about_another_run, asks_again,
-    is_same_trouble, may_ask_again, same_work, seen_again, shared_waits, too_long_again, worth_opening,
+    is_same_trouble, may_ask_again, names_the_first, same_work, seen_again, shared_waits, too_long_again,
+    worth_opening,
 };
 use culprit_model::UtcInstant;
 use culprit_protocol::{
@@ -117,6 +118,9 @@ impl DiagnosticEpisode {
             }
             self.recurrence = Some(Recurrence::Runs(case));
             return;
+        }
+        if self.signal.asks_about_its_request() && names_the_first(seen, self.issue.as_ref()) {
+            (self.analysis, self.issue) = (DiagnosticAnalysisStatus::Pending, None);
         }
         let Some(contended) = self.signal.contended() else { return };
         let waiters = u32::try_from(seen.len()).unwrap_or(u32::MAX);

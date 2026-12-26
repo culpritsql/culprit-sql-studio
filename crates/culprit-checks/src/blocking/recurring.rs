@@ -12,7 +12,7 @@ use culprit_model::{
 use culprit_protocol::{
     activity::{ActivityIndex, ActivityLock, ActivityPoint, ActivitySession, CountedWaiters},
     blocking::{Contended, EarlierTexts, PollWatch, WaitRecurrence, WatchMark},
-    collector_fleet::DiagnosticAnalysisIssue,
+    collector_fleet::{DiagnosticAnalysisIssue, MissingIdentity},
 };
 use std::cmp::Reverse;
 
@@ -149,6 +149,13 @@ pub fn is_over(case: &WaitRecurrence, watch: &PollWatch) -> bool {
 /// contended for hours gets only a few more questions.
 pub fn asks_again(case: &WaitRecurrence, has_answer: bool, issue: Option<&DiagnosticAnalysisIssue>) -> bool {
     !has_answer && came_too_late(issue) && case.samples.is_power_of_two()
+}
+
+/// Whether this poll names somebody who waits after the server had only counted them. Nobody was asked before, so the
+/// question is still new.
+pub fn names_the_first<S, L>(waiting: &[&ActivityPoint<S, L>], issue: Option<&DiagnosticAnalysisIssue>) -> bool {
+    issue == Some(&DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Wait })
+        && waiting.iter().any(|row| row.request_wait().is_some())
 }
 
 /// Whether the question stays open for such a poll after a read that brought no answer. `is_open` if a poll has asked again
