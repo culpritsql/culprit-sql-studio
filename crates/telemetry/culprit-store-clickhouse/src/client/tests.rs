@@ -216,9 +216,10 @@ async fn a_write_that_never_began_is_an_error_with_its_reason() {
         (404, 115, Some(""), DatabaseFailure::Other),
         (400, 117, Some(""), DatabaseFailure::Other),
     ] {
+        let is_sign_in = kind == DatabaseFailure::Permission;
         let error = refusal(status, &code.to_string(), query, NOTHING_WRITTEN).await.expect_err("nothing was written");
-        // Transport is retried with a growing wait, so a grant or a table that is added later is enough to go on.
-        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Transport)));
+        // Both are retried with a growing wait, so a grant or a table that is added later is enough to go on.
+        assert_eq!(error.detail, refused_or_silent(is_sign_in), "{code}");
         assert_eq!(
             error.diagnostic().unwrap().class,
             Some(FailureClass::Database { kind, code: Some(DatabaseCode::Number(code)) })
@@ -309,6 +310,11 @@ async fn query_wire_reads_obey_the_smaller_request_limit() {
     assert!(request.contains("max_result_bytes=1024"));
 }
 
+fn refused_or_silent(is_sign_in: bool) -> Option<culprit_model::ErrorDetail> {
+    let problem = if is_sign_in { DeliveryProblem::WarehouseSignIn } else { DeliveryProblem::Transport };
+    Some(culprit_model::ErrorDetail::Delivery(problem))
+}
+
 #[tokio::test]
 async fn rejected_queries_preserve_the_http_class_without_the_body() {
     use culprit_model::error::{FailureClass, HttpFailure};
@@ -334,7 +340,7 @@ async fn rejected_queries_preserve_the_http_class_without_the_body() {
             .await
             .err()
             .unwrap();
-        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Transport)));
+        assert_eq!(error.detail, refused_or_silent(failure == HttpFailure::Authentication), "{status}");
         assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(failure)));
         let whole_error = format!("{error:?}");
         for marker in [REQUEST_MARKER, RESPONSE_HEADER_MARKER, BODY_MARKER] {

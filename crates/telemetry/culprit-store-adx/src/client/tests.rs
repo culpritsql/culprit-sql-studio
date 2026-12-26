@@ -1,5 +1,6 @@
 use super::{AdxConfig, MAX_QUERY_BYTES, MAX_REQUEST_BYTES, QueryRequest, http};
 use crate::response::{self, Column};
+use culprit_evidence::delivery::sign_in::SignIn;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, io::Write};
 
@@ -166,6 +167,8 @@ fn query_http_checks_native_completion_and_never_exposes_service_error_bodies() 
                 assert!(!whole_error.contains(marker), "remote data entered the ADX error");
             }
             assert_eq!(error.diagnostic().and_then(|diagnostic| diagnostic.class), failure.map(FailureClass::Http));
+            let refused = failure == Some(HttpFailure::Authentication);
+            assert_eq!(SignIn::of(&error), refused.then_some(SignIn::Warehouse), "{status}");
         }
         let sent = server.join().unwrap().to_ascii_lowercase();
         assert!(sent.starts_with(&format!("post /{REQUEST_MARKER}/v2/rest/query ")));

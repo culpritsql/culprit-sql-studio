@@ -58,7 +58,9 @@ async fn read_and_write_rejections_keep_http_class_without_response_data() {
             } else {
                 transport.get("state.json").await.err().unwrap()
             };
-            assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Transport)));
+            let is_refused = failure == HttpFailure::Authentication;
+            let problem = if is_refused { DeliveryProblem::ArchiveSignIn } else { DeliveryProblem::Transport };
+            assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(problem)));
             assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(failure)));
             let rendered = format!("{error:?}");
             assert!(!rendered.contains("private-body") && !rendered.contains("127.0.0.1"));

@@ -3,6 +3,7 @@ use super::{Condition, Upload, etag};
 use super::{Endpoint, RequestSigner, STORAGE_VERSION, agent, response_metadata, storage_date, transport_error};
 #[cfg(feature = "write")]
 use culprit_evidence::delivery::object_store::transport::{ObjectWrite, WriteCondition};
+use culprit_evidence::delivery::sign_in::SignIn;
 use culprit_model::{Result, error::FailureClass, locate_error};
 use std::sync::Arc;
 
@@ -55,7 +56,7 @@ impl BlobRequest {
             return Ok(None);
         }
         if response.status().as_u16() != 200 {
-            return Err(locate_error!(transport_error()).with_class(rejection_class(&response)));
+            return Err(locate_error!(SignIn::Archive.refused(rejection_class(&response))));
         }
         let (etag, bytes) = response_metadata(&response)?;
         Ok(Some((response, etag, bytes)))
@@ -85,7 +86,7 @@ fn write_result(response: &ureq::http::Response<ureq::Body>, condition: &Conditi
         409 if matches!(condition, Condition::Absent) && code.is_some_and(|code| code == "BlobAlreadyExists") => {
             Ok(ObjectWrite::ConditionNotMet)
         }
-        _ => Err(locate_error!(transport_error()).with_class(rejection_class(response))),
+        _ => Err(locate_error!(SignIn::Archive.refused(rejection_class(response)))),
     }
 }
 

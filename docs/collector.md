@@ -3577,7 +3577,8 @@ the reason `archive-awaited`. An archive whose container doesn't exist counts as
 A failed sign-in to the archive or to the warehouse has the same effect as a store that doesn't answer: nothing ends,
 and the collector tries again. The log and `/ready` name the reason, and the event `archive-unreachable` has it as
 `sign_in`. An outage of the identity service ends by itself. Something that is wrong for good, for example a missing
-token file, stays there until somebody corrects it.
+token file, stays there until somebody corrects it. A store that refuses the credentials of the collector (HTTP 401 or 403)
+counts as a failed sign-in as well.
 
 A sample that can't be diagnosed doesn't hold back the next one. Its diagnosis ends without an answer, the sample stays
 in the archive, and the service reports the event `diagnosis-refused` with the connection and the reason, once a day at
