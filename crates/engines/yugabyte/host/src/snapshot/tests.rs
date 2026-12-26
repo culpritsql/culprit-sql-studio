@@ -120,3 +120,19 @@ fn yugabyte_scan_binds_docdb_storage_to_the_original_catalog_slot() {
     assert_eq!(storage.hash_key_columns, None);
     assert!(bind(input(true), options).is_err());
 }
+
+/// The first database of every cluster has the same OID. If a scan names it, two clusters look like one database.
+#[test]
+fn a_scan_does_not_say_that_the_oid_identifies_its_database() {
+    use culprit_yugabyte_knowledge::scan::{ScanFacts, YugabyteAcquisition};
+    let draft = demo();
+    let admitted = |incarnation: Option<&str>| {
+        let mut fields = draft.checked_pair().unwrap().base().fields().clone();
+        fields.workload = None;
+        fields.identity.as_mut().unwrap().incarnation = incarnation.map(Into::into);
+        let base = SnapshotBase::assemble(fields, Default::default()).unwrap();
+        YugabyteAcquisition::new(base, ScanFacts::default()).is_ok()
+    };
+    assert!(admitted(None));
+    assert!(!admitted(Some("16384")));
+}

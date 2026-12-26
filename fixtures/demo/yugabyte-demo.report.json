@@ -2747,7 +2747,7 @@
     "identity": {
       "database": "culprit_yugabyte",
       "engine": "yugabyte",
-      "incarnation": "16384",
+      "incarnation": null,
       "location": {
         "host": "127.0.0.1",
         "instance": null,

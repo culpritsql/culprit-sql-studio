@@ -123,14 +123,13 @@ pub async fn observe(
     }
     coverage.note("DocDB measurements", culprit_model::message!("provider.yugabyte.coverage.docdb_measurements"));
     let server = probe::server(&probe);
-    let mut identity = culprit_model::DatabaseIdentity::server(
+    let identity = culprit_model::DatabaseIdentity::server(
         culprit_yugabyte_portable::ID,
         &server.database,
         target.host,
         target.port,
         None,
     );
-    identity.incarnation = Some(probe.oid.to_string());
     let base = SnapshotBase::assemble(
         SnapshotBaseFields {
             id: probe.now.replace(['-', ':'], ""),

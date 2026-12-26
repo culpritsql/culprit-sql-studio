@@ -50,16 +50,14 @@ pub struct YugabyteAcquisition {
 }
 
 impl YugabyteAcquisition {
+    /// A database has no identity of its own here. Its OID says nothing, because every cluster counts from the same number.
     pub fn new(base: SnapshotBase, facts: ScanFacts) -> Result<Self> {
         let fields = base.fields();
         let identity = fields.identity.as_ref().ok_or_else(|| CollectionStop::InvalidPage.error())?;
         if fields.server.engine != culprit_yugabyte_portable::ID
             || fields.workload.is_some()
             || !matches!(identity.location, DatabaseLocation::Server { .. })
-            || identity
-                .incarnation
-                .as_ref()
-                .is_none_or(|value| value.parse::<u32>().ok().is_none_or(|oid| oid == 0 || oid.to_string() != *value))
+            || identity.incarnation.is_some()
         {
             return Err(CollectionStop::InvalidPage.error());
         }
