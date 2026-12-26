@@ -5,7 +5,7 @@ use crate::{
 };
 use culprit_mysql_knowledge::lost_read;
 use culprit_protocol::lost_read::{RecordedSession, SessionJournal, StatementKind as SentKind};
-use culprit_read::ReadWork;
+use culprit_read::{Connecting, ConnectionStep, ReadWork};
 use mysql_async::{QueryResult, prelude::Protocol};
 use std::{
     future::{Future, poll_fn},
@@ -34,6 +34,8 @@ pub(super) struct Task<O> {
     pub scope: Scope,
     pub operation: O,
     pub accounting: Accounting,
+    /// Its caller has a copy, and knows from it whether anything was sent.
+    pub connecting: Connecting,
 }
 #[async_trait::async_trait]
 pub(super) trait Operation: Send + Sync {
@@ -71,6 +73,14 @@ impl<O: Operation> Task<O> {
             None => self.acquire(&work, &mut cancellation, &mut shutdown).await,
         };
         let mut peer = match peer {
+            Ok(peer) if !self.connecting.reached(ConnectionStep::SettingUp) => {
+                if let Some(journal) = self.connector.sessions.journal().filter(|_| !peer.initialized) {
+                    journal.nothing_sent().await;
+                }
+                peer.close().await;
+                work.complete(shutdown);
+                return Reply { peer: None, result: Err(CollectionStop::Cancelled.error()), shutdown };
+            }
             Ok(peer) => peer,
             Err(error) => {
                 work.complete(shutdown);
@@ -166,7 +176,7 @@ impl<O: Operation> Task<O> {
         if let Some(journal) = &journal {
             journal.opening().await?;
         }
-        let connecting = self.connector.connecting();
+        let connecting = &self.connecting;
         let connect = async {
             let client = self.connect(false, work).await?;
             // No read runs on this one, so nobody has to ask about it later.

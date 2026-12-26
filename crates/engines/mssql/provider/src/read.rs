@@ -340,7 +340,7 @@ impl ReadSession {
             statement,
             answered: self.metrics.answered(),
             limit: self.hit_limit.or(timed_out.then_some(self.next_limit)),
-            connecting: self.connected_after.or(self.connecting.as_ref().map(Connecting::took)),
+            connecting: self.connected_after.or_else(|| self.connecting.as_ref().and_then(Connecting::took)),
             connected: self.connected_after.is_some(),
         }
     }
@@ -1184,7 +1184,7 @@ mod tests {
         let mut owner = ReadSession::application(pool.clone());
         let mut already_open = ReadSession::application(pool.clone());
         let connecting = pool.connecting();
-        connecting.reached(culprit_read::ConnectionStep::SettingUp);
+        assert!(connecting.reached(culprit_read::ConnectionStep::SettingUp));
         (owner.connecting, owner.acquiring) = (Some(connecting), true);
         drop(owner);
         for reader in [&mut already_open, &mut ReadSession::application(pool.clone())] {

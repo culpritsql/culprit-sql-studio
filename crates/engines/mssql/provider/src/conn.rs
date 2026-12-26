@@ -338,9 +338,13 @@ struct ConnectionWork<'a> {
     answered: bool,
 }
 impl ConnectionWork<'_> {
-    fn begin(&mut self, step: ConnectionStep) {
-        self.connecting.reached(step);
+    /// Refused once its caller has left, so nothing is sent for nobody.
+    fn begin(&mut self, step: ConnectionStep) -> Result<()> {
+        if !self.connecting.reached(step) {
+            return Err(CollectionStop::Cancelled.error());
+        }
         self.answered = false;
+        Ok(())
     }
     /// The driver returns a server error only after the whole answer, so the batch has ended. A lost or incomplete
     /// answer proves nothing and closes the pool.
@@ -397,7 +401,7 @@ async fn open_tcp(
     if let Some(accounting) = accounting {
         accounting.check_profile()?;
     }
-    work.begin(ConnectionStep::Connecting);
+    work.begin(ConnectionStep::Connecting)?;
     let dial = endpoint.map_or_else(|| config.get_addr(), |endpoint| endpoint.address.to_string());
     #[cfg(any(test, feature = "native-test-support"))]
     let recv_buffer_bytes = work.pool.recv_buffer_bytes;
@@ -442,7 +446,7 @@ async fn open_tcp(
     if let Some(accounting) = accounting {
         accounting.check_profile()?;
     }
-    work.begin(ConnectionStep::SigningIn);
+    work.begin(ConnectionStep::SigningIn)?;
     let connected = native_phase(
         attempt,
         ReadConnectionStage::HandshakeAndLogin,
@@ -548,7 +552,7 @@ async fn connect(
         SessionKind::User => USER_SESSION_SETUP,
     };
     let recorded = accounting.map(|accounting| accounting.begin(setup)).transpose()?;
-    work.begin(ConnectionStep::SettingUp);
+    work.begin(ConnectionStep::SettingUp)?;
     let result = native_phase(observed, ReadConnectionStage::SessionSetup, set_up(&mut client, setup))
         .await
         .inspect_err(|error| work.answered(error))
@@ -747,6 +751,9 @@ impl Pool {
     }
     pub(crate) fn start_work(&self) -> Result<culprit_read::ReadWork> {
         self.uncertain.start_work()
+    }
+    pub(crate) fn start_connecting(&self, connecting: &Connecting) -> Result<culprit_read::ReadWork> {
+        self.uncertain.start_connecting(connecting)
     }
     pub(crate) fn ensure_available(&self) -> Result<()> {
         self.uncertain.ensure_available()

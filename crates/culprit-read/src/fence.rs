@@ -1,6 +1,6 @@
 //! Unconfirmed native work permanently closes admission for this owner. Only a new owner starts healthy.
-use culprit_model::{Error, ErrorCode, ErrorDetail, Result, error_detail::CollectionStop};
 use crate::Connecting;
+use culprit_model::{Error, ErrorCode, ErrorDetail, Result, error_detail::CollectionStop};
 use culprit_protocol::SourceShutdown;
 use std::sync::{
     Arc,

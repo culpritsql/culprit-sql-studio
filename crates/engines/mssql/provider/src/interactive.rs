@@ -6,7 +6,7 @@ use crate::{
 };
 use culprit_model::{Result, i18n::LanguageContext};
 use culprit_protocol::{CollectionStop, SourceShutdown, confirm_shutdown};
-use culprit_read::{Ended, ReadWork, until_ended};
+use culprit_read::{Connecting, Ended, ReadWork, until_ended};
 use futures_util::future::BoxFuture;
 use std::{
     sync::{
@@ -35,8 +35,8 @@ impl Progress {
     }
 }
 
-/// Connect and run `work` within `limit`, in a task that owns the session. Dropping the caller stops the statement on the server. Nobody waits for
-/// the proof then, so this provider stays closed.
+/// Connect and run `work` within `limit`, in a task that owns the session. Dropping the caller stops the statement on
+/// the server. Nobody waits for the proof then, so this provider stays closed, unless no statement had been sent yet.
 pub(crate) async fn until_settled<T: Send + 'static>(
     pool: &Arc<Pool>,
     limit: Duration,
@@ -45,14 +45,15 @@ pub(crate) async fn until_settled<T: Send + 'static>(
     if let Some(observer) = &pool.observation {
         observer.untracked_enrichment();
     }
-    let caller = pool.start_work()?;
+    let connecting = pool.connecting();
+    let caller = pool.start_connecting(&connecting)?;
     let worker = pool.start_work()?;
     let (owner, cancelled) = oneshot::channel();
     let language = LanguageContext::current();
     // The pool holds the SSH route, which has to outlive the caller until the server has answered.
     let pool = pool.clone();
     let task = tokio::spawn(async move {
-        let (result, shutdown) = language.run_async(settle(pool, &worker, limit, work, cancelled)).await;
+        let (result, shutdown) = language.run_async(settle(pool, connecting, &worker, limit, work, cancelled)).await;
         worker.complete(shutdown);
         (result, shutdown)
     });
@@ -64,13 +65,13 @@ pub(crate) async fn until_settled<T: Send + 'static>(
 
 async fn settle<T: Send>(
     pool: Arc<Pool>,
+    connecting: Connecting,
     worker: &ReadWork,
     limit: Duration,
     work: impl for<'a> FnOnce(&'a mut MsClient, &'a Progress) -> BoxFuture<'a, Answer<T>> + Send,
     mut cancelled: oneshot::Receiver<()>,
 ) -> (Result<T>, SourceShutdown) {
     let started = Instant::now();
-    let connecting = pool.connecting();
     let connected = tokio::select! {
         biased;
         _ = &mut cancelled => Err(CollectionStop::Cancelled),

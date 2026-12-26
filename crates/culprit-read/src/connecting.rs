@@ -64,9 +64,16 @@ struct Attempt {
 }
 
 impl Connecting {
-    /// A connection that nobody has begun to open. `address` is the server that a person would look for, also behind an
-    /// SSH tunnel.
+    /// A connection that is opened from now on. `address` is the server that a person would look for, also behind an SSH
+    /// tunnel.
     pub fn to(address: impl Into<Box<str>>) -> Self {
+        let connecting = Self::waiting(address);
+        connecting.0.began.get_or_init(Instant::now);
+        connecting
+    }
+
+    /// A connection that still waits for its turn in Culprit. It begins with its first step.
+    pub fn waiting(address: impl Into<Box<str>>) -> Self {
         Self(Arc::new(Attempt { address: address.into(), began: OnceLock::new(), state: AtomicU8::new(0) }))
     }
 
@@ -92,7 +99,7 @@ impl Connecting {
         step_of(self.0.state.load(Ordering::Acquire)).may_run()
     }
 
-    /// `None` if it never began, for example because it waited for a free thread.
+    /// `None` if it never began.
     pub fn took(&self) -> Option<Duration> {
         self.0.began.get().map(Instant::elapsed)
     }
@@ -194,7 +201,7 @@ mod tests {
 
     #[test]
     fn a_connection_that_never_began_says_nothing_about_the_server() {
-        let error = Connecting::to("db.example.com:8443").given_up(CollectionStop::TimedOut);
+        let error = Connecting::waiting("db.example.com:8443").given_up(CollectionStop::TimedOut);
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
     }
 

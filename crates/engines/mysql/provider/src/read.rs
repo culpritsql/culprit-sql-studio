@@ -22,7 +22,7 @@ use culprit_protocol::{
     CollectionBudget, CollectionStop, ReadConnectionOutcome, ReadConnectionStage, ReadConnectionUse, SourceShutdown,
 };
 use culprit_read::{
-    ReadBatch, ReadConnectionAttemptRecorder, ReadConnectionRecorder, ReadMetricsRecorder, ReadProgress,
+    Connecting, ReadBatch, ReadConnectionAttemptRecorder, ReadConnectionRecorder, ReadMetricsRecorder, ReadProgress,
     ReadTaskOutcome, ReadTime, SessionRecord, SettledSession, confirm_shutdown,
 };
 use mysql_async::{Conn, prelude::Queryable};
@@ -115,6 +115,8 @@ pub struct ReadSession {
     scope: Scope,
     peer: Option<Peer>,
     active: Option<JoinHandle<Reply>>,
+    /// How far the active read got.
+    connecting: Connecting,
     streaming: Option<StreamingCursor<Rec>>,
     accounting: Accounting,
     observation: Option<culprit_read::StatementSettlement>,
@@ -137,7 +139,18 @@ impl ReadSession {
             receipt.settle
         });
         accounting.connection_work = Some(Default::default());
-        Self { connector, scope, peer: None, active: None, streaming: None, closed: false, accounting, observation }
+        let connecting = connector.connecting();
+        Self {
+            connector,
+            scope,
+            peer: None,
+            active: None,
+            connecting,
+            streaming: None,
+            closed: false,
+            accounting,
+            observation,
+        }
     }
     async fn start(&mut self, request: owned::Request, output: RowOutput<Rec>) -> Result<oneshot::Sender<()>> {
         self.connector.fence.ensure_available()?;
@@ -150,6 +163,7 @@ impl ReadSession {
             return Err(CollectionStop::QueryLimit.error());
         }
         let (owner, cancellation) = oneshot::channel();
+        self.connecting = self.connector.connecting();
         self.active = Some(tokio::spawn(
             owned::Task {
                 peer: self.peer.take(),
@@ -157,6 +171,7 @@ impl ReadSession {
                 scope: self.scope,
                 operation: owned::Rows { request, output },
                 accounting: self.accounting.clone(),
+                connecting: self.connecting.clone(),
             }
             .run(cancellation),
         ));
@@ -297,11 +312,12 @@ impl OwnedRead for ReadSession {
 impl Drop for ReadSession {
     fn drop(&mut self) {
         self.accounting.publish();
-        if self.active.is_some() {
+        // The detached native task retains the clients and route. Releasing the query token asks it to retire;
+        // missing proof permanently fences the connector rather than admitting a replacement query. A task that hadn't
+        // sent anything yet sends nothing from here on.
+        if self.active.is_some() && self.connecting.leave().may_run() {
             self.connector.fence.mark_uncertain();
         }
-        // The detached native task retains the clients and route. Releasing the query token asks it to retire;
-        // missing proof permanently fences the connector rather than admitting a replacement query.
     }
 }
 impl Peer {
@@ -355,7 +371,8 @@ pub(crate) async fn preview(
 }
 
 /// Run an operation in a task that keeps its connections until the server answers or confirms that it stopped.
-/// Dropping the caller cancels the work on the server. Nobody waits for the proof then, so this provider stays closed.
+/// Dropping the caller cancels the work on the server. Nobody waits for the proof then, so this provider stays closed,
+/// unless no statement had been sent yet.
 async fn until_settled<O: owned::Operation + 'static>(
     connector: Arc<Connector>,
     operation: O,
@@ -364,12 +381,13 @@ async fn until_settled<O: owned::Operation + 'static>(
     if let Some(observer) = &connector.observation {
         observer.untracked_enrichment();
     }
-    let caller = connector.fence.start_work()?;
+    let connecting = connector.connecting();
+    let caller = connector.fence.start_connecting(&connecting)?;
     let (owner, cancellation) = oneshot::channel();
     let language = culprit_model::i18n::LanguageContext::current();
     let task = tokio::spawn(async move {
         let _permit = permit;
-        language.run_async(settled_work(connector, None, operation, cancellation)).await
+        language.run_async(settled_work(connector, connecting, None, operation, cancellation)).await
     });
     let reply = task.await.map_err(|_| CollectionStop::CancellationUnconfirmed.error())?;
     drop(owner);
@@ -379,6 +397,7 @@ async fn until_settled<O: owned::Operation + 'static>(
 
 async fn settled_work<O: owned::Operation>(
     connector: Arc<Connector>,
+    connecting: Connecting,
     peer: Option<Peer>,
     operation: O,
     cancellation: oneshot::Receiver<()>,
@@ -388,7 +407,7 @@ async fn settled_work<O: owned::Operation>(
         ..Default::default()
     };
     let accounting = Accounting::new(budget, connector.sessions.clone());
-    let task = owned::Task { connector, peer, scope: Scope::Database, operation, accounting };
+    let task = owned::Task { connector, peer, scope: Scope::Database, operation, accounting, connecting };
     let mut reply = task.run(cancellation).await;
     if let Some(peer) = reply.peer.take() {
         peer.close().await;
@@ -421,7 +440,8 @@ pub(crate) async fn preview_with_clients(
     let kind = owned::StatementKind::Preview;
     let preview = owned::Statement { sql: sql.into(), limit, kind, setting: Some(setting.into()) };
     let peer = Peer { client, control, initialized: true, recorded: None };
-    settled_work(connector, Some(peer), preview, cancellation).await.result.map_err(preview_error)
+    let connecting = connector.connecting();
+    settled_work(connector, connecting, Some(peer), preview, cancellation).await.result.map_err(preview_error)
 }
 
 #[cfg(test)]

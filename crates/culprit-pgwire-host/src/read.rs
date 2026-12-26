@@ -265,7 +265,9 @@ impl ReadSession {
             let limit = self.remaining()?;
             // A caller that gives up meanwhile leaves this statement running.
             let connecting = self.connector.connecting();
-            connecting.reached(ConnectionStep::SettingUp);
+            if !connecting.reached(ConnectionStep::SettingUp) {
+                return Err(CollectionStop::Cancelled.error());
+            }
             self.connecting = Some(connecting);
             let written = self.time.limit(limit, self.connector.write_down(&session, self.login)).await;
             self.connecting = None;
