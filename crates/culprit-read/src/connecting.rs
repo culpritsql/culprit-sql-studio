@@ -87,7 +87,7 @@ impl Connecting {
             // What is on its way already goes on. Its answer proves that it has ended.
             _ => (state == step as u8 | LEFT).then_some(state),
         };
-        self.0.state.fetch_update(Ordering::AcqRel, Ordering::Acquire, go_on).is_ok()
+        self.0.state.try_update(Ordering::AcqRel, Ordering::Acquire, go_on).is_ok()
     }
 
     /// Nobody waits from here on. What this says stays true, because the connection gets no further.
