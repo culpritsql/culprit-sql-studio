@@ -91,8 +91,9 @@ fn execution_input<Focus: ExecutionFocus>(
         return Err(culprit_model::locate_error!(invalid()));
     }
     encoded_digest(&(
-        "mssql-current-execution-relational-input-v1",
-        scope,
+        "mssql-current-execution-relational-input-v2",
+        // The scope is a name, so it leaves out what proves the original poll.
+        (scope, point.focus.parent()),
         context,
         &inputs.module_parameters,
         (&inputs.statement_utf16_bytes, &inputs.statement_native_sha256),
