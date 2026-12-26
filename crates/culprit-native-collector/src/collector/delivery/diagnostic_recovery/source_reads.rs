@@ -24,7 +24,7 @@ pub(crate) async fn authenticate(
         return Err(locate_error!(invalid(), "delivery.diagnostic_source_read.prerequisite.reopened_capture_matches"));
     }
     if let Some(participant) = focus.activity_participant(&manifest.source)? {
-        let apart = match participant.parent == focus.basis {
+        let apart = match participant.parent == *focus.basis {
             true => None,
             false => Some(load_diagnostic_evidence(store, &participant.parent).await?),
         };

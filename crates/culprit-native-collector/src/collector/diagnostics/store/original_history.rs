@@ -8,7 +8,7 @@ use culprit_model::{
     CaptureIdentity,
     error_detail::{DeliveryProblem, OutboxProblem},
 };
-use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, TelemetryStream};
+use culprit_protocol::{DiagnosticEvidenceRef, TelemetryStream};
 
 impl CaptureStore {
     pub(super) fn original_history_witness(&self) -> Result<crate::collector::outbox::OriginalHistoryWitness> {

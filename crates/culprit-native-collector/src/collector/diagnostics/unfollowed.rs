@@ -89,12 +89,13 @@ pub(super) fn give_up(
     let database = update.checkpoint.target.telemetry_id()?;
     let counted = files.refused_in_a_row.count(database, &open.keys().copied().collect(), &went_on, refused.keys());
     let at = &update.analyzed_at;
-    let mut end = |incident: &str, step: &dyn Fn(&DiagnosticEpisode) -> Result<Option<DiagnosticRevision>>| {
-        let input = files.diagnostic_input(&input.parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
-        let ended = commit_revision(files, &input, incident, step);
-        refusals.extend(lose_only_the_change(&input, incident, ended)?.map(|(_, _, refusal)| refusal));
-        Result::Ok(())
-    };
+    let mut end =
+        |incident: &str, step: &dyn Fn(&DiagnosticEpisode) -> Result<Option<DiagnosticRevision>>| -> Result<()> {
+            let input = files.diagnostic_input(&input.parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
+            let ended = commit_revision(files, &input, incident, step);
+            refusals.extend(lose_only_the_change(&input, incident, ended)?.map(|(_, _, refusal)| refusal));
+            Ok(())
+        };
     for (incident, times) in counted {
         let (Some(episode), Some(rule)) = (open.get(incident.as_str()), refused.get(&incident)) else { continue };
         if following::stops(times, episode.earlier.as_ref(), at) {

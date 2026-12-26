@@ -41,11 +41,10 @@ use culprit_core::collector_diagnostics::{Diagnosis, DiagnosticAnalysisInput};
 use culprit_core::telemetry::{
     ActivityFrameEvidence, ActivityRequestFocus, CollectionDescription, CollectionRequest,
     DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan,
-    DiagnosticInvestigationEvent, DiagnosticInvestigationIntent, DiagnosticInvestigationOutcome,
-    DiagnosticOriginalEvidence, DiagnosticOriginalRow, DiagnosticRevision, DiagnosticSourceKind, ExportedRecord,
-    FleetInventory, MAX_DIAGNOSTIC_INPUTS, RecipeAdmission, RecipeDescriptor, RecipeSelector, RecordedExecutionFocus,
-    ScheduledCollection, SourceReadFocus, SourceReadQuestion, SourceReadStage, SourceReadStageState, TelemetryRecord,
-    diagnostic_original_source_kind,
+    DiagnosticInvestigationEvent, DiagnosticInvestigationIntent, DiagnosticInvestigationOutcome, DiagnosticOriginalRow,
+    DiagnosticRevision, DiagnosticSourceKind, ExportedRecord, FleetInventory, MAX_DIAGNOSTIC_INPUTS, RecipeAdmission,
+    RecipeDescriptor, RecipeSelector, RecordedExecutionFocus, ScheduledCollection, SourceReadFocus, SourceReadQuestion,
+    SourceReadStage, SourceReadStageState, TelemetryRecord, diagnostic_original_source_kind,
 };
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem};
 use culprit_model::locate_error;
