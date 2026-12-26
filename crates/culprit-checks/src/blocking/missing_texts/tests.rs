@@ -158,6 +158,13 @@ fn each_part_that_did_not_come_has_its_reason_and_the_texts_are_not_missed_twice
         gaps(vec![part(AnswerPart::Statements, MissingReason::NotInTime), part(AnswerPart::Transactions, cut)], 0);
     let times = "So the time since when a session waits or its transaction is open can be missing here.";
     assert_eq!(said[1], format!("{list} {times}"));
+    let queue = MissingReason::LongQueue { waiting: 1_002 };
+    let said = gaps(vec![part(AnswerPart::Statements, MissingReason::NotInTime), part(AnswerPart::Locks, queue)], 0);
+    let long = "1,002 sessions wait for a row at the same time. With so many, this server lets nobody change a row while it makes its list of the open transactions, so Culprit didn't ask for it.";
+    assert_eq!(said[1], format!("{long} Who has the lock is unknown here."));
+    let said =
+        gaps(vec![part(AnswerPart::Statements, MissingReason::NotInTime), part(AnswerPart::Transactions, queue)], 0);
+    assert_eq!(said[1], format!("{long} {times}"));
     let said = gaps(vec![part(AnswerPart::Locks, MissingReason::NotInTime)], 0);
     let [texts, locks] = said.as_slice() else { panic!("{said:?}") };
     assert_eq!(

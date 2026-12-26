@@ -797,6 +797,7 @@ keys = [
   "provider.mysql.explain.recorded_without_values_hint",
   "provider.mysql.galera.unsupported",
   "provider.mysql.group_replication.unsupported",
+  "provider.mysql.locks.left_out",
   "provider.mysql.locks.unclear",
   "provider.mysql.locks.unnamed",
   "provider.mysql.not_mysql",

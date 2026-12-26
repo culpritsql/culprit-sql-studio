@@ -2,7 +2,7 @@
 use super::{Flavor, Server};
 use crate::{
     activity as sessions, galera as cluster, group_replication as group,
-    innodb_transactions::gaps,
+    innodb_transactions::{gaps, lists::InnodbLists},
     instance, jobs as scheduler,
     lock_capture::{self, SelectedLockFamily},
     metadata_locks as tickets,
@@ -57,11 +57,9 @@ pub(super) fn activity(read: &ReadDeclaration, server: Server<'_>) -> Statements
         [true, false]
             .map(|transactions| sessions::instrumented_query(server.flavor, server.version, rows, transactions)),
     );
-    statements.push(if gaps::can_ask_threads(server.flavor, server.version) {
-        gaps::waiting_threads_query(native::activity::ASKED_AGAIN)
-    } else {
-        gaps::waits_now_query(server.flavor)
-    });
+    if gaps::can_ask_threads(server.flavor, server.version) {
+        statements.push(gaps::waiting_threads_query(native::activity::ASKED_AGAIN));
+    }
     Ok(statements)
 }
 
@@ -81,7 +79,8 @@ pub(super) fn blocking(read: &ReadDeclaration, server: Server<'_>) -> Statements
         statements.push(lock_capture::selected_lock_query(server.flavor, server.version, family, edges)?);
     }
     let participants = participants as usize;
-    statements.push(sessions::selected_participants_query(participants, participants + 1)?);
+    let lists = InnodbLists::of(server.flavor, server.version);
+    statements.push(sessions::selected_participants_query(participants, participants + 1, lists)?);
     statements.push(native::activity::payload::texts_query(participants)?);
     statements.push(native::locks::prepared::list_sql(server.flavor).into());
     statements.push(crate::application_locks::in_front_query(participants)?);

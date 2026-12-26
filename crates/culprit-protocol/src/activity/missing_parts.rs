@@ -55,6 +55,9 @@ pub enum MissingReason {
     UnlistedHolder,
     /// The server left out a part of its list of the transactions. It has so many of at least so many that wait.
     CutList { listed: u32, waiting: u32 },
+    /// So many wait for a row that Culprit didn't ask for the list of the transactions. While this server makes it, nobody
+    /// else can change a row.
+    LongQueue { waiting: u32 },
 }
 
 impl MissingReason {
@@ -80,7 +83,9 @@ impl MissingReason {
             Self::NotInTime => ErrorCode::Timeout,
             Self::Refused { code } => code,
             Self::LimitReached => ErrorCode::QueryFailed,
-            Self::UnclearLock | Self::UnlistedHolder | Self::CutList { .. } => ErrorCode::Unsupported,
+            Self::UnclearLock | Self::UnlistedHolder | Self::CutList { .. } | Self::LongQueue { .. } => {
+                ErrorCode::Unsupported
+            }
         }
     }
 

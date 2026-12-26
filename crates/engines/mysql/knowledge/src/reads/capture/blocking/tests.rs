@@ -314,6 +314,11 @@ pub(in crate::reads::capture) fn row_edge(blocking: impl Into<Value>, thread: im
     ])
 }
 
+/// The server was told to do without the list, because 1,001 sessions wait for a row.
+fn without_the_list(row: Rec) -> Rec {
+    row.with_fields(&[("row_waits_now", 1_001u64.into()), ("row_waits_listed", Value::Null)])
+}
+
 /// The server counts 1,001 sessions that wait for a row, and its list has 364 of them.
 fn from_a_cut_list(row: Rec) -> Rec {
     row.with_fields(&[("row_waits_now", 1_001u64.into()), ("row_waits_listed", 364u64.into())])
@@ -337,7 +342,8 @@ fn somebody_whom_a_cut_list_lacks_is_named_by_the_lock_and_the_answer_says_that_
     let cut = MissingReason::CutList { listed: 364, waiting: 1_001 };
     let last = vec![vec![text(2, 3, "UPDATE shop.items SET price = 2")]];
     let edges = || vec![from_a_cut_list(row_edge(2u64, 102u64))];
-    let seen = waits_for_a_row(edges, || vec![updating(), row(2, "Sleep", false)], last);
+    let sessions = || vec![from_a_cut_list(updating()), from_a_cut_list(row(2, "Sleep", false))];
+    let seen = waits_for_a_row(edges, sessions, last);
     assert_eq!(seen.status, BlockingClosureStatus::Observed);
     assert_eq!(seen.missing(None), [MissingPart { part: AnswerPart::Transactions, reason: cut }]);
     let [waiter, holder] = seen.frame.rows.as_slice() else { panic!("both") };
@@ -370,6 +376,22 @@ fn somebody_whom_a_cut_list_lacks_is_named_by_the_lock_and_the_answer_says_that_
 
     let ended = waits_for_a_row(|| vec![only_numbers()], || vec![updating()], vec![]);
     assert_eq!(ended.missing(None), [], "it has its lock by now, and the list is whole");
+}
+
+#[test]
+fn a_question_that_did_without_the_list_says_that_nobody_knows_who_has_the_row() {
+    let reason = MissingReason::LongQueue { waiting: 1_001 };
+    let part = |part| MissingPart { part, reason };
+    let nobody = || vec![without_the_list(only_numbers())];
+    let seen = waits_for_a_row(nobody, || vec![without_the_list(updating())], vec![]);
+    assert_eq!(seen.missing(None), [part(AnswerPart::Locks), part(AnswerPart::Transactions)]);
+    assert!(seen.frame.rows[0].wait.as_ref().is_none_or(|wait| wait.owners.is_empty()));
+
+    // The queue for a row says nothing about a request that waits for a table.
+    let look = || [Ok(nobody()), Ok(vec![]), Ok(vec![without_the_list(waiter())])];
+    let (table, failed) = observed(waiter(), true, look().into_iter().chain(look()).collect()).unwrap();
+    let unlisted = MissingPart { part: AnswerPart::Locks, reason: MissingReason::UnlistedHolder };
+    assert_eq!(table.missing(failed), [unlisted, part(AnswerPart::Transactions)]);
 }
 
 /// What the server answers if nobody is in front of the session.

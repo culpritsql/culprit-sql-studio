@@ -7,6 +7,7 @@ use super::{
     probe::probe,
     workload::collect_workload,
 };
+use crate::innodb_transactions::lists::InnodbLists;
 use crate::probe::{GrantSource, Probe};
 use crate::reads::{
     Flavor,
@@ -105,8 +106,9 @@ async fn acquire_with_event_validation(
     if waits_result.is_ok() && metadata_lock_ms.is_none() {
         super::deadlocks::lists_table_locks(&mut reader, &mut lock_list).await;
     }
+    let lists = InnodbLists::of(probe.flavor, &probe.version);
     let (pressure, pressure_coverage) =
-        crate::reads::acquire::pressure::collect(&mut reader, probe.flavor, &probe.user, metadata_lock_ms).await;
+        crate::reads::acquire::pressure::collect(&mut reader, probe.flavor, &probe.user, metadata_lock_ms, lists).await;
 
     let mut server = probe.server_info(host.owner().spec());
     // What the sources could read, starting from what the probe found (`Coverage`).

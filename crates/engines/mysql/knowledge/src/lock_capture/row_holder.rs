@@ -3,8 +3,14 @@
 //! InnoDB's list of the transactions says which session works in each of them. But it's a copy, so it can be old, and the
 //! server cuts it at 16 MiB. With 1,000 sessions in the queue for one row, MySQL 8.0 left out the transaction that all of
 //! them waited for. The list of the locks is always new and whole. So MySQL 8 is asked there first.
-use super::{NUMBERS, RowLockList, TRANSACTIONS};
-use crate::{innodb_transactions::gaps, reads::Flavor};
+use super::{NUMBERS, RowLockList, transactions};
+use crate::{
+    innodb_transactions::{
+        gaps,
+        lists::{self, InnodbLists},
+    },
+    reads::Flavor,
+};
 
 impl RowLockList {
     /// Who is in front of one session, with the threads and transactions of both. Bind its number.
@@ -12,7 +18,7 @@ impl RowLockList {
     /// In a queue it waits for everybody ahead of it, so whoever has the lock comes first: the answer has room for only
     /// some. If nobody is in front, one row says how many wait and how many of them the list of the transactions has.
     pub(super) fn selected_sql(self, flavor: Flavor, lookahead: usize) -> String {
-        let gaps = gaps::waits_now_and_listed(flavor);
+        let gaps = gaps::waits_now_and_listed(self.lists(flavor));
         match self {
             Self::PerformanceSchema => by_the_locks(&gaps, lookahead),
             Self::InnoDb => {
@@ -22,7 +28,7 @@ impl RowLockList {
                 let threads = "
   JOIN performance_schema.threads wt ON wt.PROCESSLIST_ID = r.trx_mysql_thread_id
   LEFT JOIN performance_schema.threads bt ON bt.PROCESSLIST_ID = b.trx_mysql_thread_id";
-                let list = self.select(NUMBERS, columns, threads);
+                let list = self.select(flavor, NUMBERS, columns, threads);
                 format!(
                     "SELECT f.*, gaps.* FROM (SELECT {gaps}) gaps
   LEFT JOIN ({list} WHERE r.trx_mysql_thread_id=? ORDER BY waits_too LIMIT {lookahead}) f ON TRUE ORDER BY f.waits_too"
@@ -44,10 +50,13 @@ impl RowLockList {
 /// The joins are in the order in which the server can find each row by its key. With 1,000 sessions in one queue, this took
 /// 15 ms of CPU for the first and 65 ms for the last of them.
 fn by_the_locks(gaps: &str, lookahead: usize) -> String {
+    let transactions = transactions(InnodbLists::Cheap);
+    let mine =
+        InnodbLists::Cheap.select("trx_requested_lock_id, trx_id, trx_mysql_thread_id", lists::TRANSACTIONS, None);
     format!(
         "WITH me AS (SELECT PROCESSLIST_ID AS session, THREAD_ID AS thread FROM performance_schema.threads WHERE PROCESSLIST_ID=?),
  mine AS (SELECT x.trx_requested_lock_id AS lock_id, 'INNODB' AS engine, x.trx_id AS trx FROM me
-   JOIN information_schema.INNODB_TRX x ON x.trx_mysql_thread_id=me.session WHERE x.trx_requested_lock_id IS NOT NULL
+   JOIN ({mine}) x ON x.trx_mysql_thread_id=me.session WHERE x.trx_requested_lock_id IS NOT NULL
   UNION SELECT w.REQUESTING_ENGINE_LOCK_ID, w.ENGINE, w.REQUESTING_ENGINE_TRANSACTION_ID FROM me
    STRAIGHT_JOIN performance_schema.data_lock_waits w ON w.REQUESTING_THREAD_ID=me.thread),
  ahead AS (SELECT STRAIGHT_JOIN r.lock_id, r.engine, r.trx AS waiter, w.BLOCKING_ENGINE_TRANSACTION_ID AS trx,
@@ -56,7 +65,7 @@ fn by_the_locks(gaps: &str, lookahead: usize) -> String {
      WHERE o.ENGINE_TRANSACTION_ID=r.trx AND o.ENGINE=r.engine AND o.LOCK_TYPE='TABLE' LIMIT 1)
    JOIN performance_schema.data_lock_waits w ON w.REQUESTING_ENGINE_LOCK_ID=r.lock_id AND w.ENGINE=r.engine
    JOIN performance_schema.data_locks g ON g.ENGINE_LOCK_ID=w.BLOCKING_ENGINE_LOCK_ID AND g.ENGINE=w.ENGINE
-   LEFT JOIN {TRANSACTIONS} b ON b.trx_id=w.BLOCKING_ENGINE_TRANSACTION_ID
+   LEFT JOIN {transactions} b ON b.trx_id=w.BLOCKING_ENGINE_TRANSACTION_ID
    ORDER BY waits_too LIMIT {lookahead}),
  owned AS (SELECT a.*, CASE WHEN a.listed=0 THEN 0 ELSE (SELECT CASE
      WHEN x.THREAD_ID IS NULL THEN IF(t.PROCESSLIST_ID=a.listed, a.listed, NULL)

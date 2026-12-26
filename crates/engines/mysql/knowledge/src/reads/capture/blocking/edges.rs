@@ -4,7 +4,7 @@ use super::*;
 use crate::metadata_locks::MysqlMetadataLockPoint;
 use crate::reads::native::locks::selected::{self, Edge, Proof};
 use crate::{
-    innodb_transactions::{LOCK_WAIT, gaps::Cut},
+    innodb_transactions::{LOCK_WAIT, gaps::ListGap},
     lock_capture::LiveLockWait,
 };
 use culprit_model::{NativeActivityIdentity, wait_resources::ObservedWaitResource};
@@ -20,7 +20,7 @@ pub(super) struct Roster {
     /// Whether somebody is in the way whom the server doesn't name.
     unnamed: bool,
     has_row_wait: bool,
-    cut: Option<Cut>,
+    gap: Option<ListGap>,
     /// Whether the question had no room to ask who else is in the way.
     cut_short: bool,
     /// The threads whose own statement said which lock they wait for.
@@ -65,7 +65,7 @@ impl Roster {
         self.limited |= answer.limited;
         self.unnamed |= answer.unnamed;
         self.has_row_wait |= answer.has_row_wait;
-        self.cut = self.cut.or(answer.cut);
+        self.gap = self.gap.or(answer.gap);
         let proofs = selected::proofs(&answer.edges.iter().map(Edge::front).collect::<Vec<_>>());
         for (mut edge, proof) in answer.edges.into_iter().zip(proofs) {
             if !asked.contains(&edge.waiter_thread) {
@@ -114,9 +114,9 @@ impl Roster {
     pub fn unnamed(&self) -> bool {
         self.unnamed
     }
-    /// Whether InnoDB's list of the transactions was cut when these edges were read.
-    pub fn cut(&self) -> Option<Cut> {
-        self.cut
+    /// Whether InnoDB's list of the transactions wasn't whole when these edges were read.
+    pub fn gap(&self) -> Option<ListGap> {
+        self.gap
     }
     /// Whether the edges have somebody who doesn't wait for a row too.
     pub fn names_a_holder(&self) -> bool {
@@ -146,7 +146,7 @@ pub(super) async fn read<R: QueryRead>(
         unclear: Vec::new(),
         unnamed: false,
         has_row_wait: false,
-        cut: None,
+        gap: None,
     };
     roster.add(selected::rows(reader, meta, root, limit).await?, &[thread])?;
     if record.is_list {

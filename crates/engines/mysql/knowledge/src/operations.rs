@@ -15,7 +15,11 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{invalid, label, reads::Flavor};
+use crate::{
+    innodb_transactions::lists::{self, InnodbLists},
+    invalid, label,
+    reads::Flavor,
+};
 
 pub const GLOBAL_STATUS: &str = "global-status";
 pub const REFUSALS: &str = "Connection_errors_max_connections";
@@ -24,7 +28,7 @@ pub const INNODB_METRICS: &str = "information_schema.innodb_metrics";
 pub const TABLE_IO: &str = "performance_schema.table_io_waits_summary_by_table";
 pub const WAITS: &str = "performance_schema.events_waits_summary_global_by_event_name";
 pub const FILES: &str = "performance_schema.file_summary_by_instance";
-pub const TRANSACTIONS: &str = "information_schema.innodb_trx";
+pub use crate::innodb_transactions::lists::SOURCE as TRANSACTIONS;
 /// The native object accompanying the purge limit in an InnoDB metric row.
 pub(crate) const PURGE_LIMIT_OBJECT: &str = "global_variables";
 pub const INNODB_PURGE_LIMIT: &str = "innodb_max_purge_lag";
@@ -328,14 +332,20 @@ pub const TABLE_IO_QUERY: &str = "/* culprit */ SELECT OBJECT_NAME AS name, COUN
     COUNT_INSERT AS inserts, COUNT_UPDATE AS updates, COUNT_DELETE AS deletes
     FROM performance_schema.table_io_waits_summary_by_table WHERE OBJECT_SCHEMA=?
     ORDER BY SUM_TIMER_WAIT DESC, COUNT_STAR DESC, OBJECT_NAME LIMIT ?";
-pub fn transactions_query(limit: usize) -> String {
+pub fn transactions_query(flavor: Flavor, version: &str, limit: usize) -> String {
+    let server = InnodbLists::of(flavor, version);
+    let columns =
+        "trx_id, trx_mysql_thread_id, trx_state, trx_isolation_level, trx_started, trx_rows_locked, trx_rows_modified";
+    let transactions = format!("({} LIMIT 100000) t", server.select(columns, lists::TRANSACTIONS, None));
+    let (from, only) = server.told(&transactions, "t.trx_id", "TRUE");
     format!(
         "/* culprit */ SELECT trx_id AS id, CAST(trx_mysql_thread_id AS CHAR) AS session_id,
             trx_state AS state, trx_isolation_level AS isolation_level,
             DATE_FORMAT(trx_started,'%Y-%m-%dT%H:%i:%s') AS started_without_offset, {age} DIV 1000 AS age_ms,
-            trx_rows_locked AS rows_locked, trx_rows_modified AS rows_modified
-         FROM information_schema.INNODB_TRX ORDER BY trx_started, trx_id LIMIT {limit}",
-        age = crate::server_clock::age("MICROSECOND", "trx_started")
+            trx_rows_locked AS rows_locked, trx_rows_modified AS rows_modified{waiting}
+         FROM {from} WHERE {only} ORDER BY trx_started, trx_id LIMIT {limit}",
+        age = crate::server_clock::age("MICROSECOND", "trx_started"),
+        waiting = server.waiting_column()
     )
 }
 

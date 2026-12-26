@@ -9,7 +9,7 @@ use crate::{
     },
     innodb_transactions::{
         LOCK_WAIT, OpenTransaction,
-        gaps::{self, CutList, EarlierPolls, UnlistedWaits},
+        gaps::{self, EarlierPolls, ListGap, UnlistedWaits},
     },
     session_context::MysqlSessionContext,
 };
@@ -56,20 +56,24 @@ pub async fn observe<R: QueryRead>(
     let instrumented = instrumentation_enabled(reader).await?;
     let limit = budget.max_snapshot_rows as usize;
     let server = &meta.connection;
-    let without_list = meta.process_wide && does_without_list(reader, server.flavor, &mut earlier.cut).await?;
-    let rows = sessions(reader, meta, meta.process_wide && !without_list, limit + 1).await?;
+    let rows = sessions(reader, meta, meta.process_wide, limit + 1).await?;
     if rows.len() > limit + 1 {
         return Err(invalid());
     }
     let at =
         rows.first().map(|row| text(row, "observed_at")).transpose()?.unwrap_or_else(|| meta.connection.at.clone());
     let at = canonical_time(&at)?;
-    let mut unlisted = UnlistedWaiters::default();
-    if gaps::can_ask_threads(server.flavor, &server.version) {
-        unlisted = unlisted_waiters(reader, rows.get(..limit).unwrap_or(&rows), &mut earlier.unlisted).await?;
-    } else if without_list || rows.first().map(|row| earlier.cut.look_at(row)).transpose()?.unwrap_or(false) {
-        unlisted.are_known = false;
-    }
+    let unlisted = if gaps::can_ask_threads(server.flavor, &server.version) {
+        unlisted_waiters(reader, rows.get(..limit).unwrap_or(&rows), &mut earlier.unlisted).await?
+    } else {
+        // Whoever is missing in the list seems to run. So this poll doesn't show that a wait is over.
+        let gap = rows.first().map(ListGap::of).transpose()?.flatten();
+        let stopped = gap.map(|gap| match gap {
+            ListGap::Cut { .. } => CollectionStop::RowLimit,
+            ListGap::LeftOut { .. } => CollectionStop::Pressure,
+        });
+        UnlistedWaiters { stopped, ..UnlistedWaiters::default() }
+    };
     let mut observations = Vec::new();
     let mut fully_represented = true;
     for row in rows.iter().take(limit) {
@@ -94,13 +98,15 @@ pub async fn observe<R: QueryRead>(
     }
     ActivityIndex::new(&observations)?;
     let limited = rows.len() > limit;
-    let complete = meta.process_wide && instrumented && fully_represented && !limited && unlisted.are_known;
+    let complete = meta.process_wide && instrumented && fully_represented && !limited && unlisted.stopped.is_none();
     let mut coverage = StateSourceCoverage::observed(SOURCE.into(), observations.len() as u32, complete);
     if !meta.process_wide {
         coverage = coverage.with_failure(Some(SourceFailure::missing(PROCESS)));
     }
-    if limited || !unlisted.are_known {
+    if limited {
         coverage.stopped = Some(CollectionStop::RowLimit);
+    } else if unlisted.stopped.is_some() {
+        coverage.stopped = unlisted.stopped;
     } else if !complete {
         coverage.stopped = Some(CollectionStop::SourceUnavailable);
     }
@@ -114,11 +120,11 @@ pub async fn observe<R: QueryRead>(
     };
     // With every session here, its rows are as good as the server's own count.
     let every_session = meta.process_wide && !limited && observations.len() == rows.len();
-    if unlisted.missing || !unlisted.are_known {
+    if unlisted.missing || unlisted.stopped.is_some() {
         // Who waits and who has a transaction open comes from the list, so the server's counts have the same gap.
         counted = CountedSessions::default();
     }
-    if counted.is_empty() && every_session && unlisted.are_known {
+    if counted.is_empty() && every_session && unlisted.stopped.is_none() {
         counted = CountedSessions::of_all(&observations);
     }
     Ok(Frame { observations, native_rows, counted, at, coverage })
@@ -130,27 +136,13 @@ pub(crate) const ASKED_AGAIN: usize = 20;
 const ASKED_AGAIN_AFTER_PS: u64 = 1_000_000_000_000;
 
 /// The threads that wait for a row although the list of InnoDB's transactions doesn't have them.
+#[derive(Default)]
 struct UnlistedWaiters {
     threads: BTreeSet<u64>,
     /// The server counts more waits than it lists.
     missing: bool,
-    /// Whether nobody else of these sessions can wait unseen for longer than a second.
-    are_known: bool,
-}
-
-impl Default for UnlistedWaiters {
-    fn default() -> Self {
-        Self { threads: BTreeSet::new(), missing: false, are_known: true }
-    }
-}
-
-/// Whether this poll does without the list, because the last one was cut and the queue is still too long for it.
-async fn does_without_list<R: QueryRead>(reader: &mut R, flavor: Flavor, list: &mut CutList) -> Result<bool> {
-    if !list.was_cut() {
-        return Ok(false);
-    }
-    let waits = reader.read(&gaps::waits_now_query(flavor), vec![], 1).await?;
-    Ok(!list.is_read_again(waits.first().ok_or_else(invalid)?)?)
+    /// Why somebody else of these sessions can wait unseen for longer than a second.
+    stopped: Option<CollectionStop>,
 }
 
 /// Asks the requests that have run longest and don't seem to wait, but only if the server counts more waits than it lists.
@@ -178,7 +170,7 @@ async fn unlisted_waiters<R: QueryRead>(
         }
     }
     asked.sort_unstable_by_key(|(elapsed, thread)| (std::cmp::Reverse(*elapsed), *thread));
-    let are_known = asked.len() <= ASKED_AGAIN;
+    let stopped = (asked.len() > ASKED_AGAIN).then_some(CollectionStop::RowLimit);
     asked.truncate(ASKED_AGAIN);
     if asked.is_empty() {
         return Ok(UnlistedWaiters { missing: true, ..UnlistedWaiters::default() });
@@ -193,7 +185,7 @@ async fn unlisted_waiters<R: QueryRead>(
         }
     }
     earlier.asked(!threads.is_empty());
-    Ok(UnlistedWaiters { threads, missing: true, are_known })
+    Ok(UnlistedWaiters { threads, missing: true, stopped })
 }
 
 /// Since when isn't known: only the list of the transactions has that.

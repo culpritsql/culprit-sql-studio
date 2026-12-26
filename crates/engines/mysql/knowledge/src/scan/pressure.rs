@@ -6,10 +6,14 @@ use std::collections::{BTreeMap, HashMap};
 
 use crate::{
     activity::wait_category,
-    innodb_transactions::waits_for_a_row,
+    innodb_transactions::{
+        gaps::{self, ListGap},
+        lists::{self, InnodbLists, TRANSACTIONS},
+        waits_for_a_row,
+    },
     instance::PROCESS_WIDE,
     operations::measured_metadata_locks,
-    reads::{Flavor, ScanRow},
+    reads::{Flavor, NativeEvidenceRow, ScanRow},
     server_clock,
 };
 use culprit_check_kit::settings::digests_begin_with_the_server;
@@ -95,15 +99,22 @@ pub const TRX_HISTORY_LEN_SQL: &str =
     "SELECT `COUNT` AS n FROM information_schema.INNODB_METRICS WHERE NAME = 'trx_rseg_history_len'";
 
 /// What each busy session is doing, from the process list: the state text and whether InnoDB has it waiting for a lock.
-pub fn sessions_sample_sql() -> String {
+pub fn sessions_sample_sql(lists: InnodbLists) -> String {
     format!(
-        "SELECT p.STATE AS state, trx.trx_state AS trx_state
+        "SELECT p.STATE AS state, trx.trx_state AS trx_state, {waits}
            FROM information_schema.PROCESSLIST p
-           {}
+           {transactions}
           WHERE p.ID <> CONNECTION_ID() AND p.COMMAND NOT IN ('Sleep', 'Daemon', 'Binlog Dump', 'Binlog Dump GTID')
             AND p.USER <> 'system user' AND (p.INFO IS NULL OR p.INFO NOT LIKE '%/* culprit */%')",
-        crate::innodb_transactions::join("p.ID")
+        waits = gaps::waits_now_and_listed(lists),
+        transactions = crate::innodb_transactions::join("p.ID", lists),
     )
+}
+
+/// Whether the server was told to do without the list of those who wait for a row.
+pub fn left_out(rows: &[impl NativeEvidenceRow]) -> Result<bool> {
+    let gap = rows.first().map(ListGap::of).transpose()?.flatten();
+    Ok(matches!(gap, Some(ListGap::LeftOut { .. })))
 }
 
 pub const NOW_SQL: &str = "SELECT DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%dT%H:%i:%sZ') AS now";
@@ -219,6 +230,8 @@ pub struct Sampled {
     pub ticks: u32,
     /// Busy sessions seen, by (category, what they were doing).
     pub observed: BTreeMap<(&'static str, String), f64>,
+    /// Whether so many waited for a row that the server was told to do without the list that says who they are.
+    pub left_out: bool,
     /// Whether performance_schema is on. `None` when that couldn't be read.
     pub instruments_on: Option<bool>,
     pub first: Option<HashMap<String, (f64, f64)>>,
@@ -236,6 +249,7 @@ impl Sampled {
             elapsed,
             ticks,
             observed,
+            left_out,
             instruments_on,
             first,
             second,
@@ -283,6 +297,9 @@ impl Sampled {
                 _ => message!("provider.mysql.wait_sample.instruments_unread"),
             };
             notes.push(why.into());
+            if left_out {
+                notes.push(lists::left_out().message_source().into());
+            }
             (sampled, message!("provider.mysql.wait_sample.method.process_list", span = span))
         };
         let total_ms: f64 = categories.iter().filter_map(|c| c.measured_wait_ms()).sum();
@@ -339,7 +356,7 @@ impl Sampled {
 /// themselves, and takes 8 to 10 ms this way.
 ///
 /// InnoDB gives the start in whole seconds. Of several that began in the same one, each scan names the same session.
-pub fn oldest_sql(with_program: bool) -> String {
+pub fn oldest_sql(lists: InnodbLists, with_program: bool) -> String {
     let (column, join) = match with_program {
         true => (
             "a.ATTR_VALUE AS program",
@@ -348,17 +365,25 @@ pub fn oldest_sql(with_program: bool) -> String {
         ),
         false => ("NULL AS program", ""),
     };
+    let columns = "trx_id, trx_mysql_thread_id, trx_started, trx_rows_modified, trx_isolation_level";
+    let transactions = format!("({} LIMIT 100000) t", lists.select(columns, TRANSACTIONS, None));
+    let (from, only) = lists.told(
+        &transactions,
+        "t.trx_id",
+        "t.trx_mysql_thread_id <> CONNECTION_ID()
+            AND (t.trx_isolation_level IN ('REPEATABLE READ', 'SERIALIZABLE') OR p.COMMAND <> 'Sleep')",
+    );
     format!(
         "SELECT CAST(t.trx_mysql_thread_id AS CHAR) AS session, {age} AS seconds,
-                p.COMMAND AS command, p.DB AS db, t.trx_rows_modified AS modified, {column}
-           FROM information_schema.INNODB_TRX t
+                p.COMMAND AS command, p.DB AS db, t.trx_rows_modified AS modified, {column}{waiting}
+           FROM {from}
            LEFT JOIN (SELECT ID, COMMAND, DB FROM information_schema.PROCESSLIST LIMIT 100000) p
                   ON p.ID = t.trx_mysql_thread_id
            {join}
-          WHERE t.trx_mysql_thread_id <> CONNECTION_ID()
-            AND (t.trx_isolation_level IN ('REPEATABLE READ', 'SERIALIZABLE') OR p.COMMAND <> 'Sleep')
+          WHERE {only}
           ORDER BY t.trx_started, t.trx_mysql_thread_id LIMIT 1",
-        age = crate::server_clock::age("SECOND", "t.trx_started")
+        age = crate::server_clock::age("SECOND", "t.trx_started"),
+        waiting = lists.waiting_column()
     )
 }
 
@@ -475,7 +500,7 @@ mod tests {
     /// Without it, MariaDB 11.8 named three sessions in six reads of the same transactions.
     #[test]
     fn of_transactions_that_began_in_the_same_second_every_scan_names_the_same_one() {
-        for sql in [true, false].map(oldest_sql) {
+        for sql in [true, false].map(|with_program| oldest_sql(InnodbLists::Cheap, with_program)) {
             assert!(sql.ends_with("ORDER BY t.trx_started, t.trx_mysql_thread_id LIMIT 1"), "{sql}");
         }
     }
@@ -809,6 +834,7 @@ mod tests {
                 elapsed: 6.0,
                 ticks: 6,
                 observed,
+                left_out: false,
                 instruments_on,
                 first,
                 second,
@@ -873,5 +899,28 @@ mod tests {
                  default; enable them in performance_schema.setup_instruments to see more."
             ]
         );
+    }
+    #[test]
+    fn a_sample_during_a_long_queue_says_that_it_does_not_know_who_waits_for_a_row() {
+        let look = |now: u64, listed: Value| {
+            left_out(&[Rec::from_values(vec![("row_waits_now", now.into()), ("row_waits_listed", listed)])]).unwrap()
+        };
+        assert!(look(1_000, Value::Null) && !look(1_000, 1_000u64.into()) && !look(0, 0u64.into()));
+        assert!(!left_out(&Vec::<Rec>::new()).unwrap(), "nobody was busy");
+        let sample = Sampled {
+            taken_at: "2026-11-08T10:00:00Z".into(),
+            seconds: 5,
+            elapsed: 6.0,
+            ticks: 6,
+            observed: [(("Running", "updating".to_string()), 900.0)].into(),
+            left_out: true,
+            instruments_on: Some(false),
+            first: None,
+            second: None,
+            status_before: Some(HashMap::new()),
+            status_after: Some(HashMap::new()),
+        };
+        let notes = sample.summary().notes;
+        assert!(notes.contains(&lists::left_out().message_source().into()), "{notes:?}");
     }
 }

@@ -222,7 +222,8 @@ async fn ask<R: SqlServerSession>(reader: &mut R, asked: &BTreeMap<&WantedText, 
                 MissingReason::Refused { .. }
                 | MissingReason::UnclearLock
                 | MissingReason::UnlistedHolder
-                | MissingReason::CutList { .. } => PayloadUnavailable::SourceUnavailable,
+                | MissingReason::CutList { .. }
+                | MissingReason::LongQueue { .. } => PayloadUnavailable::SourceUnavailable,
             };
             return Ok(StatementTexts {
                 texts: vec![StatementText::missing(reason); asked.len()],

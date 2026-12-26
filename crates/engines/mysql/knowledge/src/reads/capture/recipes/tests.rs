@@ -3,7 +3,10 @@ use super::*;
 use crate::{
     activity::SOURCE as ACTIVITY,
     blocking_capture::BlockingCapture,
-    innodb_transactions::gaps::{self, EarlierPolls},
+    innodb_transactions::{
+        gaps::{self, EarlierPolls},
+        lists::InnodbLists,
+    },
     instance as identity, jobs as scheduler,
     lock_capture::{self, SelectedLockFamily},
     operations::GROUP_LAYOUT,
@@ -264,10 +267,7 @@ impl Session {
             _ if sql == gaps::waiting_threads_query(1) => {
                 vec![named("thread_id", 101u64).with_fields(&[("waits", 1u64.into())])]
             }
-            _ if sql == gaps::waits_now_query(self.host.flavor()) => {
-                vec![Rec::from_values(vec![("row_waits_now", 1_500u64.into())])]
-            }
-            _ if sql.contains("AS row_waits_listed") && self.host.short_list => {
+            _ if sql.contains("AS lock_waiting_sessions") && self.host.short_list => {
                 vec![waiter().with_fields(&[
                     ("state", "updating".into()),
                     ("elapsed_ps", 40_000_000_000_000u64.into()),
@@ -411,10 +411,7 @@ async fn run(read: &ReadDeclaration, session: &mut Session, host: &Host) -> Resu
     match read.kind {
         ReadKind::Activity => {
             let mut earlier = EarlierPolls::default();
-            for _ in 0..if host.short_list { 2 } else { 1 } {
-                activity::capture(session, host, &budget, &mut earlier).await?;
-            }
-            Ok(())
+            activity::capture(session, host, &budget, &mut earlier).await.map(drop)
         }
         ReadKind::Blocking | ReadKind::MetadataLocks => {
             let request = blocked_request(host, matches!(read.kind, ReadKind::MetadataLocks)).await?;
@@ -639,7 +636,10 @@ fn guarded_lock_templates_budget_the_root_separately_and_use_the_correct_project
         let expected =
             lock_capture::selected_lock_query(Flavor::Mysql, "8.4.0", SelectedLockFamily::Data, cap).unwrap();
         assert!(templates.contains(&expected));
-        assert!(templates.contains(&crate::activity::selected_participants_query(cap, cap + 1).unwrap()));
+        assert!(
+            templates
+                .contains(&crate::activity::selected_participants_query(cap, cap + 1, InnodbLists::Cheap).unwrap())
+        );
         assert!(templates.contains(&payload::texts_query(cap).unwrap()));
     }
 }

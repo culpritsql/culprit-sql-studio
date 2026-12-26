@@ -1,6 +1,9 @@
 //! Selected native request/session points through Activity's one projection and decoder.
 use super::*;
-use crate::reads::{native::locks::prepared::Prepared, session::missing_reason};
+use crate::{
+    innodb_transactions::lists::InnodbLists,
+    reads::{native::locks::prepared::Prepared, session::missing_reason},
+};
 use culprit_model::{
     derived_diagnosis::{DerivedUnseen, PreparedTransaction},
     plan::{DefinitionPayload, PayloadUnavailable},
@@ -15,6 +18,8 @@ pub(super) struct Frame {
     pub rows: Vec<MysqlActivityPoint>,
     pub at: String,
     pub limited: bool,
+    /// Whether InnoDB's list lacks some of the open transactions.
+    pub gap: Option<ListGap>,
     /// What the server had as the statement of each session, whether it still ran or not.
     pub statements: Vec<(String, Statement)>,
 }
@@ -59,7 +64,8 @@ pub(super) async fn selected<R: QueryRead>(
     ids: &[u64],
     before: &str,
 ) -> Result<Frame> {
-    let sql = native::activity::selected_participants_query(ids.len(), ids.len() + 1)?;
+    let lists = InnodbLists::of(meta.connection.flavor, &meta.connection.version);
+    let sql = native::activity::selected_participants_query(ids.len(), ids.len() + 1, lists)?;
     let parameters = ids.iter().copied().map(Value::UInt).collect();
     let raw = reader.read(&sql, parameters, ids.len() + 1).await?;
     for row in &raw {
@@ -200,7 +206,14 @@ fn decode(
         rows.push(actor);
     }
     ActivityIndex::new(&rows)?;
-    Ok(Frame { rows, at: at.unwrap_or_else(|| before.to_owned()), limited, statements })
+    let gap = raw.first().map(ListGap::of).transpose()?.flatten();
+    Ok(Frame { rows, at: at.unwrap_or_else(|| before.to_owned()), limited, gap, statements })
+}
+/// Why the transactions of some sessions in the answer are missing. Whoever has one open or waits for a row stands in the
+/// list, if it's whole.
+pub(super) fn missing_transactions(looks: [&Frame; 2], answer: &Frame) -> Option<ListGap> {
+    let gap = looks.into_iter().find_map(|look| look.gap);
+    gap.filter(|_| answer.rows.iter().any(|row| row.transaction_age_ms.is_none()))
 }
 pub(super) fn same_request(row: &MysqlActivityPoint, focus: RequestOrigin<'_>) -> bool {
     row.key == *focus.actor && row.statement_identity.as_ref() == focus.statement_identity

@@ -95,10 +95,15 @@ pub async fn live_rows<R: QueryRead>(
     target: Target<'_>,
     production: bool,
     flavor: Flavor,
+    version: &str,
 ) -> Result<LiveRows> {
     let before = if production { None } else { Context::read(reader, target).await? };
     let rows = reader
-        .read(&crate::activity::live_query(flavor, before.is_some()), vec![], culprit_model::limits::MAX_RESULT_ROWS)
+        .read(
+            &crate::activity::live_query(flavor, version, before.is_some()),
+            vec![],
+            culprit_model::limits::MAX_RESULT_ROWS,
+        )
         .await;
     let (rows, before) = match rows {
         Ok(rows) => (rows, before),
@@ -106,7 +111,11 @@ pub async fn live_rows<R: QueryRead>(
             // Missing instrumentation visibility must not hide ordinary process-list diagnostics.
             (
                 reader
-                    .read(&crate::activity::live_query(flavor, false), vec![], culprit_model::limits::MAX_RESULT_ROWS)
+                    .read(
+                        &crate::activity::live_query(flavor, version, false),
+                        vec![],
+                        culprit_model::limits::MAX_RESULT_ROWS,
+                    )
                     .await?,
                 None,
             )

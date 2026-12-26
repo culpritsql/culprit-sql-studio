@@ -28,7 +28,7 @@ pub(crate) fn as_logged(moment: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::reads::Flavor;
+    use crate::{innodb_transactions::lists::InnodbLists, reads::Flavor};
 
     #[test]
     fn a_logged_run_and_its_period_are_compared_by_the_same_clock() {
@@ -59,11 +59,14 @@ mod tests {
     /// The meaning is measured on servers ahead of UTC and behind it, by the provider's live test.
     #[test]
     fn no_read_compares_a_time_of_innodb_with_a_clock_in_another_zone() {
-        let live = [Flavor::Mysql, Flavor::Mariadb]
-            .into_iter()
-            .flat_map(|flavor| [true, false].map(|actions| crate::activity::live_query(flavor, actions)));
-        let scan = [true, false].map(crate::scan::pressure::oldest_sql);
-        for sql in live.chain(scan).chain([crate::operations::transactions_query(5)]) {
+        let statements = ["8.4.6", "11.8.2-MariaDB"].into_iter().flat_map(|version| {
+            let flavor = Flavor::of_version(version);
+            let lists = InnodbLists::of(flavor, version);
+            let live = [true, false].map(|actions| crate::activity::live_query(flavor, version, actions));
+            let scan = [true, false].map(|with_program| crate::scan::pressure::oldest_sql(lists, with_program));
+            live.into_iter().chain(scan).chain([crate::operations::transactions_query(flavor, version, 5)])
+        });
+        for sql in statements {
             assert!(!sql.contains(" NOW(") && !sql.contains(",NOW("), "{sql}");
             assert!(sql.contains("trx_started,'SYSTEM','+00:00')") && sql.contains("UTC_TIMESTAMP(6)"), "{sql}");
         }

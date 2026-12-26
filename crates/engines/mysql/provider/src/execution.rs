@@ -59,7 +59,8 @@ pub(crate) async fn live(connector: &Arc<Connector>, production: bool) -> Result
 async fn live_from(reader: &mut impl OwnedRead, host: &impl SessionHost, production: bool) -> Result<LiveReply> {
     let result = async {
         let now = pressure::observed_at(reader).await?;
-        let rows = live_rows(reader, host.target(), production, host.flavor()).await?;
+        let rows =
+            live_rows(reader, host.target(), production, host.flavor(), host.version().unwrap_or_default()).await?;
         let mut blocking = deadlocks::blocking_evidence(reader).await;
         let owner = host.owner();
         application_locks::add_holders(reader, &rows, &mut blocking, host.flavor(), owner.grammar()).await;

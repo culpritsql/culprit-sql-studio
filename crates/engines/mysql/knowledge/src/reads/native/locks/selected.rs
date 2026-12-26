@@ -6,7 +6,7 @@ pub use crate::lock_capture::{
 use crate::reads::session::Value;
 use crate::{
     application_locks::{AwaitedLock, in_front_query},
-    innodb_transactions::gaps::Cut,
+    innodb_transactions::gaps::ListGap,
     reads::native::{self, activity::payload, metadata::Metadata},
     reads::session::QueryRead,
 };
@@ -23,8 +23,8 @@ pub struct Edges {
     pub unnamed: bool,
     /// Whether the session waits for a row, whoever has it.
     pub has_row_wait: bool,
-    /// Whether InnoDB's list of the transactions was cut, so that it can lack some of them.
-    pub cut: Option<Cut>,
+    /// Whether InnoDB's list of the transactions lacks some of them.
+    pub gap: Option<ListGap>,
 }
 
 pub async fn instrumented<R: QueryRead>(reader: &mut R) -> Result<bool> {
@@ -101,6 +101,6 @@ async fn read<R: QueryRead>(
             edges.extend(edge);
         }
     }
-    let cut = rows.first().map(Cut::of).transpose()?.flatten();
-    Ok(Edges { edges, limited, unnamed, has_row_wait, cut })
+    let gap = rows.first().map(ListGap::of).transpose()?.flatten();
+    Ok(Edges { edges, limited, unnamed, has_row_wait, gap })
 }

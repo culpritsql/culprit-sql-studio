@@ -17,6 +17,7 @@ use culprit_protocol::{ActivityWaitOwner, MAX_BLOCKING_PARTICIPANTS, Transaction
 
 use crate::{
     activity::{waiting_on_lock, waits_for_the_application},
+    innodb_transactions::lists::{self, InnodbLists},
     invalid,
     metadata_locks::conflicts::{Effect, FLUSH, Listed, MAYBE_FLUSH, OPEN, OPENED, QUEUED, waits_for_flushed_tables},
     reads::{Flavor, NativeEvidenceRow, row_enabled, row_integer, row_text},
@@ -64,7 +65,10 @@ pub const METADATA_INSTRUMENT_SQL: &str =
 
 /// InnoDB's open transactions and their sessions, which needs PROCESS. The `LIMIT` makes the server read the list once and
 /// keep it: 5 to 7 ms with 3,000 of them on MariaDB, instead of 50.
-const TRANSACTIONS: &str = "(SELECT trx_id, trx_mysql_thread_id, trx_state, trx_requested_lock_id FROM information_schema.INNODB_TRX LIMIT 100000)";
+fn transactions(lists: InnodbLists) -> String {
+    let columns = "trx_id, trx_mysql_thread_id, trx_state, trx_requested_lock_id";
+    format!("({} LIMIT 100000)", lists.select(columns, lists::TRANSACTIONS, None))
+}
 
 /// Every session with its number and with what the process list says that it does.
 pub(crate) const SESSIONS: &str = "(SELECT THREAD_ID,PROCESSLIST_ID,PROCESSLIST_COMMAND,PROCESSLIST_STATE FROM performance_schema.threads WHERE PROCESSLIST_ID>0 LIMIT 100000)";
@@ -349,8 +353,16 @@ impl RowLockList {
         if has_data_locks { Self::PerformanceSchema } else { Self::InnoDb }
     }
 
+    /// Only the servers that have no other list of the locks make everybody wait while they make InnoDB's.
+    pub(crate) fn lists(self, flavor: Flavor) -> InnodbLists {
+        match self {
+            Self::PerformanceSchema => InnodbLists::Cheap,
+            Self::InnoDb => InnodbLists::Dear(flavor),
+        }
+    }
+
     /// Every session that waits for a row, and who is in front of it.
-    pub fn sql(self) -> String {
+    pub fn sql(self, flavor: Flavor) -> String {
         match self {
             // InnoDB copies its transactions for `INNODB_TRX`, and keeps that copy for as long as somebody reads it more
             // often than every 100 ms. The list of the waits is always new. So a session can wait whose transaction isn't in
@@ -365,9 +377,14 @@ impl RowLockList {
                     "COALESCE(r.trx_mysql_thread_id, wt.PROCESSLIST_ID)",
                     "IF(b.trx_mysql_thread_id = 0, 0, bt.PROCESSLIST_ID)",
                 ];
-                self.select(sessions, "", threads)
+                self.select(flavor, sessions, "", threads)
             }
-            Self::InnoDb => self.select(NUMBERS, "", ""),
+            Self::InnoDb => {
+                let lists = self.lists(flavor);
+                let pairs = format!("({}) f", self.select(flavor, NUMBERS, "", ""));
+                let (from, only) = lists.told(&pairs, "f.session", "TRUE");
+                format!("SELECT f.*{waiting} FROM {from} WHERE {only}", waiting = lists.waiting_column())
+            }
         }
     }
 
@@ -376,7 +393,9 @@ impl RowLockList {
     /// entry of the lock that it waits for.
     ///
     /// Lock IDs are opaque. Never read their parts, and never ask for `LOCK_DATA`, which has the values of a key.
-    fn select(self, [session, blocking]: [&str; 2], columns: &str, joins: &str) -> String {
+    fn select(self, flavor: Flavor, [session, blocking]: [&str; 2], columns: &str, joins: &str) -> String {
+        let lists = self.lists(flavor);
+        let transactions = transactions(lists);
         let (lock, waits) = match self {
             Self::PerformanceSchema => (
                 "l.LOCK_MODE AS mode, l.LOCK_TYPE AS resource, CONCAT(l.OBJECT_SCHEMA, '.', l.OBJECT_NAME) AS object,
@@ -384,18 +403,20 @@ impl RowLockList {
                 format!(
                     "performance_schema.data_lock_waits w
   JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID AND l.ENGINE = w.ENGINE
-  LEFT JOIN {TRANSACTIONS} r ON r.trx_id = w.REQUESTING_ENGINE_TRANSACTION_ID
-  LEFT JOIN {TRANSACTIONS} b ON b.trx_id = w.BLOCKING_ENGINE_TRANSACTION_ID"
+  LEFT JOIN {transactions} r ON r.trx_id = w.REQUESTING_ENGINE_TRANSACTION_ID
+  LEFT JOIN {transactions} b ON b.trx_id = w.BLOCKING_ENGINE_TRANSACTION_ID"
                 ),
             ),
             Self::InnoDb => (
                 "l.lock_mode AS mode, l.lock_type AS resource, REPLACE(l.lock_table, '`', '') AS object,
        l.lock_index AS index_name, w.requested_lock_id AS native_lock_id, 'INNODB' AS native_engine",
                 format!(
-                    "information_schema.INNODB_LOCK_WAITS w
-  JOIN {TRANSACTIONS} r ON r.trx_requested_lock_id = w.requested_lock_id
-  LEFT JOIN {TRANSACTIONS} b ON b.trx_id = w.blocking_trx_id AND w.blocking_trx_id <> 0
-  LEFT JOIN information_schema.INNODB_LOCKS l ON l.lock_id = w.requested_lock_id"
+                    "({waits} LIMIT 100000) w
+  JOIN {transactions} r ON r.trx_requested_lock_id = w.requested_lock_id
+  LEFT JOIN {transactions} b ON b.trx_id = w.blocking_trx_id AND w.blocking_trx_id <> 0
+  LEFT JOIN ({locks} LIMIT 100000) l ON l.lock_id = w.requested_lock_id",
+                    waits = lists.select("requested_lock_id, blocking_trx_id", lists::LOCK_WAITS, None),
+                    locks = lists.select("lock_id, lock_mode, lock_type, lock_table, lock_index", lists::LOCKS, None),
                 ),
             ),
         };
@@ -896,7 +917,7 @@ mod tests {
                 sql.contains("ORDER BY waits_too LIMIT 3") && sql.ends_with("ORDER BY f.waits_too"),
                 "{version}: {sql}"
             );
-            for sql in [sql, list.sql()] {
+            for sql in [sql, list.sql(flavor)] {
                 assert!(!sql.contains("BLOCKING_THREAD_ID"), "{version}: {sql}");
                 assert!(!sql.contains("LOCK_DATA"), "{version}: a key's values stay on the server");
             }
@@ -906,7 +927,7 @@ mod tests {
     /// Tried on MySQL 8.0 and 8.4 while another tool read `INNODB_TRX` every 10 ms. Its rows were older than the waits then.
     #[test]
     fn an_old_copy_of_the_transactions_hides_nobody_who_waits_and_names_nobody_who_left() {
-        let list = RowLockList::PerformanceSchema.sql();
+        let list = RowLockList::PerformanceSchema.sql(Flavor::Mysql);
         assert!(list.contains("LEFT JOIN (SELECT trx_id, trx_mysql_thread_id, trx_state, trx_requested_lock_id FROM information_schema.INNODB_TRX LIMIT 100000) r ON r.trx_id = w.REQUESTING_ENGINE_TRANSACTION_ID"));
         assert!(list.contains("COALESCE(r.trx_mysql_thread_id, wt.PROCESSLIST_ID) AS session"));
         assert!(list.contains("LEFT JOIN performance_schema.threads wt ON wt.THREAD_ID = w.REQUESTING_THREAD_ID"));

@@ -8,7 +8,10 @@ use culprit_mysql_portable::LOCK_WAIT_STATES;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{innodb_transactions, label};
+use crate::{
+    innodb_transactions::{self, lists::InnodbLists},
+    label,
+};
 
 pub type MysqlActivityPoint = culprit_protocol::activity::ActivityPoint<
     crate::session_context::MysqlSessionContext,
@@ -75,9 +78,10 @@ pub fn instrumented_query(flavor: crate::reads::Flavor, version: &str, limit: u3
     let mut waits = format!("t.PROCESSLIST_STATE IN ({states})");
     let (mut columns, mut join, mut holds) = (String::new(), String::new(), String::new());
     if transactions {
-        let gaps = innodb_transactions::gaps::waits_now_and_listed(flavor);
+        let lists = InnodbLists::of(flavor, version);
+        let gaps = innodb_transactions::gaps::waits_now_and_listed(lists);
         columns = format!(", {}, {gaps}", innodb_transactions::columns());
-        join = innodb_transactions::join("t.PROCESSLIST_ID");
+        join = innodb_transactions::join("t.PROCESSLIST_ID", lists);
         waits = format!("trx.trx_state='{}' OR {waits}", innodb_transactions::LOCK_WAIT);
         holds = "WHEN trx.trx_id IS NOT NULL THEN 1 ".into();
     }
@@ -220,8 +224,12 @@ pub fn selected_request_query(projection: &str, limit: usize) -> String {
     selected_query(projection, SelectedRows::Request, limit)
 }
 /// The sessions of a chain without their texts. `payload::texts_query` asks for those.
-pub fn selected_participants_query(participants: usize, limit: usize) -> culprit_model::Result<String> {
-    Ok(selected_query("NULL AS info", SelectedRows::Participants(chain_size(participants)?), limit))
+pub fn selected_participants_query(
+    participants: usize,
+    limit: usize,
+    lists: InnodbLists,
+) -> culprit_model::Result<String> {
+    Ok(selected_query("NULL AS info", SelectedRows::Participants(chain_size(participants)?, lists), limit))
 }
 /// A chain has at least one session, and never more than an answer has room for.
 pub fn chain_size(participants: usize) -> culprit_model::Result<usize> {
@@ -230,18 +238,19 @@ pub fn chain_size(participants: usize) -> culprit_model::Result<usize> {
 }
 enum SelectedRows {
     Request,
-    Participants(usize),
+    Participants(usize, InnodbLists),
 }
 fn selected_query(projection: &str, rows: SelectedRows, limit: usize) -> String {
-    let (selection, database, include_idle_holders) = match rows {
-        SelectedRows::Request => ("t.PROCESSLIST_ID=?".to_owned(), "t.PROCESSLIST_DB=? AND ", false),
-        SelectedRows::Participants(count) => {
-            (format!("t.PROCESSLIST_ID IN ({})", vec!["?"; count].join(",")), "", true)
+    let (selection, database, lists) = match rows {
+        SelectedRows::Request => ("t.PROCESSLIST_ID=?".to_owned(), "t.PROCESSLIST_DB=? AND ", None),
+        SelectedRows::Participants(count, lists) => {
+            (format!("t.PROCESSLIST_ID IN ({})", vec!["?"; count].join(",")), "", Some(lists))
         }
     };
     // Who holds a lock has a transaction open. An idle owner is recognized by it.
-    let (transaction, join) = if include_idle_holders {
-        (format!(", {}", innodb_transactions::columns()), innodb_transactions::join("t.PROCESSLIST_ID"))
+    let (transaction, join) = if let Some(lists) = lists {
+        let gaps = innodb_transactions::gaps::waits_now_and_listed(lists);
+        (format!(", {}, {gaps}", innodb_transactions::columns()), innodb_transactions::join("t.PROCESSLIST_ID", lists))
     } else {
         (String::new(), String::new())
     };
@@ -249,7 +258,7 @@ fn selected_query(projection: &str, rows: SelectedRows, limit: usize) -> String 
         "(e.SQL_TEXT IS NULL OR (e.SQL_TEXT NOT LIKE '%/* culprit */%' AND e.SQL_TEXT NOT LIKE '%/* culprit:%'))";
     // A completed/idle statement is never acquiring SQL. Its session may nevertheless hold the exact native
     // grant sampled by the lock owner, including after a tagged fixture/control statement.
-    let statement = if include_idle_holders {
+    let statement = if lists.is_some() {
         format!("(t.PROCESSLIST_COMMAND='Sleep' OR e.END_EVENT_ID IS NOT NULL OR {live_statement})")
     } else {
         live_statement.into()
@@ -367,7 +376,7 @@ pub fn decode_consumers(
 ///
 /// Every joined list is read once, as in the poll. With 3,000 open transactions it took 3.3 to 3.5 s on MariaDB and
 /// 0.2 s on MySQL 8.4 while it joined the tables themselves, and takes 25 to 33 ms this way.
-pub fn live_query(flavor: crate::reads::Flavor, actions: bool) -> String {
+pub fn live_query(flavor: crate::reads::Flavor, version: &str, actions: bool) -> String {
     let extra = match flavor {
         crate::reads::Flavor::Mariadb => {
             "p.TIME_MS AS ms, p.PROGRESS AS progress, p.STAGE AS stage, p.MAX_STAGE AS max_stage"
@@ -395,7 +404,7 @@ pub fn live_query(flavor: crate::reads::Flavor, actions: bool) -> String {
                AND p.USER<>'system user'",
         age = crate::server_clock::age("MICROSECOND", "trx.trx_started"),
         row_wait = crate::server_clock::age("MICROSECOND", "trx.trx_wait_started"),
-        transaction = innodb_transactions::join("p.ID")
+        transaction = innodb_transactions::join("p.ID", InnodbLists::of(flavor, version))
     )
 }
 

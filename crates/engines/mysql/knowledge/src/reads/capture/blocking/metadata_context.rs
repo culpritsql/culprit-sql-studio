@@ -29,7 +29,7 @@ pub(super) async fn observe<R: QueryRead>(
             request_end: BlockingRequestState::NotRead,
             status: BlockingClosureStatus::NotRead,
             unnamed: None,
-            cut: None,
+            gap: None,
         });
     }
     // One guard row and one native lookahead are inside the unchanged caller/native response-row ceiling.
@@ -98,6 +98,7 @@ pub(super) async fn observe<R: QueryRead>(
         index: None,
         native: Some(Box::new(point)),
     });
+    let gap = participants::missing_transactions([&first, &end], &frame);
     Ok(Observation {
         frame,
         binding: FocusedRequestBinding::Matched,
@@ -105,7 +106,7 @@ pub(super) async fn observe<R: QueryRead>(
         request_end,
         status,
         unnamed,
-        cut: None,
+        gap,
     })
 }
 fn lock_actor(row: &MysqlActivityPoint) -> LockActor<'_> {

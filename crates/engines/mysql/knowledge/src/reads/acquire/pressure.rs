@@ -10,18 +10,19 @@ use culprit_model::{
     waits::WaitSample,
 };
 
+use crate::innodb_transactions::lists::{InnodbLists, was_read};
 use crate::instance::grantee;
 use crate::operations::METADATA_LOCKS;
 use crate::reads::Flavor;
-use crate::reads::session::{QueryRead, TAG, Value, query, query_one, query_with};
+use crate::reads::session::{QueryRead, TAG, VERSION_SQL, Value, query, query_one, query_with};
 use crate::reads::sources;
 
 use crate::scan::pressure::readings::{ConnectionLimit, PressureReadings};
 use crate::scan::pressure::{
     MAX_CONNECTIONS_SQL, MAX_USED_CONNECTIONS_TIME_SQL, NOW_SQL, OWN_SESSIONS_NAMED_SQL, OWN_SESSIONS_TAGGED_SQL,
     PERFORMANCE_SCHEMA_SQL, STATUS_NAMES, Sampled, TRX_HISTORY_LEN_SQL, WAIT_TOTALS_SQL, WaitReading,
-    decode_oldest_transaction, decode_wait_totals, fold, observation, oldest_sql, peak_age_sql, running_statements_sql,
-    sessions_sample_sql,
+    decode_oldest_transaction, decode_wait_totals, fold, left_out, observation, oldest_sql, peak_age_sql,
+    running_statements_sql, sessions_sample_sql,
 };
 
 async fn wait_totals(conn: &mut impl QueryRead) -> Result<HashMap<String, (f64, f64)>> {
@@ -87,6 +88,7 @@ pub async fn collect(
     flavor: Flavor,
     login: &str,
     metadata_lock_ms: Option<f64>,
+    lists: InnodbLists,
 ) -> (Pressure, Coverage) {
     let mut coverage = Coverage::default();
     let running_statements =
@@ -97,7 +99,8 @@ pub async fn collect(
         None => None,
     };
     let history_length = coverage.read(&sources::UNDO_HISTORY, history_length(conn).await).flatten();
-    let oldest_transaction = coverage.read(&sources::OPEN_TRANSACTIONS, oldest_transaction(conn).await).flatten();
+    let oldest_transaction =
+        coverage.read(&sources::OPEN_TRANSACTIONS, oldest_transaction(conn, lists).await).flatten();
     let readings = PressureReadings {
         status,
         running_statements,
@@ -126,12 +129,13 @@ async fn connection_limit(
     Some(ConnectionLimit { max, culprit_sessions, peak_age_seconds })
 }
 
-async fn oldest_transaction(conn: &mut impl QueryRead) -> Result<Option<OpenTransaction>> {
+async fn oldest_transaction(conn: &mut impl QueryRead, lists: InnodbLists) -> Result<Option<OpenTransaction>> {
     // Program names require performance_schema connection attributes.
-    let row = match query_one(conn, &oldest_sql(true)).await {
+    let row = match query_one(conn, &oldest_sql(lists, true)).await {
         Ok(found) => found,
-        Err(_) => query_one(conn, &oldest_sql(false)).await?,
+        Err(_) => query_one(conn, &oldest_sql(lists, false)).await?,
     };
+    row.iter().try_for_each(|row| was_read(row, "session"))?;
     row.as_ref().map(decode_oldest_transaction).transpose()
 }
 
@@ -150,6 +154,11 @@ async fn sampled_status(conn: &mut impl QueryRead) -> Option<HashMap<String, f64
     status(conn).await.ok()
 }
 
+async fn innodb_lists(conn: &mut impl QueryRead) -> Result<InnodbLists> {
+    let version = query_one(conn, VERSION_SQL).await?.and_then(|row| row.text("version")).unwrap_or_default();
+    Ok(InnodbLists::of(Flavor::of_version(&version), &version))
+}
+
 /// Readings of performance_schema's wait totals `seconds` apart, with the process list sampled once a second in
 /// between.
 pub async fn sample<F: std::future::Future<Output = ()>>(
@@ -159,6 +168,7 @@ pub async fn sample<F: std::future::Future<Output = ()>>(
 ) -> Result<WaitSample<WaitReading>> {
     let started = Instant::now();
     let taken_at = observed_at(conn).await?;
+    let lists = innodb_lists(conn).await?;
     // The summary says what is missing where one of these is `None`.
     let instruments_on = match query_one(conn, PERFORMANCE_SCHEMA_SQL).await {
         Ok(row) => row.map(|r| r.flag("ps")),
@@ -167,9 +177,12 @@ pub async fn sample<F: std::future::Future<Output = ()>>(
     let first = instrumented(conn, instruments_on).await;
     let status_before = sampled_status(conn).await;
     let mut observed: BTreeMap<(&'static str, String), f64> = BTreeMap::new();
+    let mut without_list = false;
     let ticks = seconds.max(1) + 1;
     for tick in 0..ticks {
-        for r in query(conn, &sessions_sample_sql()).await? {
+        let rows = query(conn, &sessions_sample_sql(lists)).await?;
+        without_list |= left_out(&rows)?;
+        for r in rows {
             *observed.entry(observation(r.text("state"), r.text("trx_state"))).or_default() += 1.0;
         }
         if tick + 1 < ticks {
@@ -184,6 +197,7 @@ pub async fn sample<F: std::future::Future<Output = ()>>(
         elapsed: started.elapsed().as_secs_f64().max(1.0),
         ticks,
         observed,
+        left_out: without_list,
         instruments_on,
         first,
         second,
@@ -195,14 +209,14 @@ pub async fn sample<F: std::future::Future<Output = ()>>(
 
 #[cfg(test)]
 mod tests {
-    use super::{collect, sources};
+    use super::{InnodbLists, collect, oldest_transaction, sources};
     use crate::reads::{
         Flavor,
         session::{Rec, Value},
         testing::{Read, complete},
     };
     use culprit_model::{
-        Error, Result,
+        Error, ErrorCode, Result,
         coverage::{SourceState, source_outcome},
         resources::signal_id,
     };
@@ -224,7 +238,7 @@ mod tests {
                 Ok(vec![]),
                 Ok(vec![]),
             ]);
-            let (pressure, _) = complete(collect(&mut reader, Flavor::Mysql, LOGIN, None));
+            let (pressure, _) = complete(collect(&mut reader, Flavor::Mysql, LOGIN, None, InnodbLists::Cheap));
             assert!(reader.replies.is_empty());
             assert_eq!(reader.queries[0].1[0], Value::from("'observer'@'%'"));
             let [signal] = pressure.signals.as_slice() else { panic!("expected only the running statements") };
@@ -243,7 +257,7 @@ mod tests {
             replies.extend((0..sessions_asked).map(|_| Ok(vec![Rec::from_values(vec![("n", Value::UInt(1))])])));
             replies.extend([Ok(vec![]), Ok(vec![])]);
             let mut reader = Read::with(replies);
-            let (pressure, _) = complete(collect(&mut reader, Flavor::Mysql, LOGIN, None));
+            let (pressure, _) = complete(collect(&mut reader, Flavor::Mysql, LOGIN, None, InnodbLists::Cheap));
             assert!(reader.replies.is_empty());
             let compared = pressure.signals.iter().any(|signal| signal.key == signal_id::CONNECTIONS);
             assert_eq!(compared, max > 0, "a limit of {max}");
@@ -258,7 +272,7 @@ mod tests {
             Ok(vec![]),
             Ok(vec![]),
         ]);
-        let (pressure, coverage) = complete(collect(&mut reader, Flavor::Mysql, LOGIN, None));
+        let (pressure, coverage) = complete(collect(&mut reader, Flavor::Mysql, LOGIN, None, InnodbLists::Cheap));
         assert!(reader.replies.is_empty());
         let [signal] = pressure.signals.as_slice() else { panic!("expected the observed process list count") };
         assert_eq!(signal.key, signal_id::THREADS_RUNNING);
@@ -296,7 +310,7 @@ mod tests {
             }
             replies.extend([Ok(vec![]), Ok(vec![])]);
             let mut reader = Read::with(replies);
-            let (pressure, coverage) = complete(collect(&mut reader, Flavor::Mysql, LOGIN, None));
+            let (pressure, coverage) = complete(collect(&mut reader, Flavor::Mysql, LOGIN, None, InnodbLists::Cheap));
             assert!(reader.replies.is_empty());
             let used = pressure.signals.iter().find(|signal| signal.key == signal_id::CONNECTIONS);
             assert_eq!(used.map(|signal| signal.value), connections);
@@ -310,15 +324,27 @@ mod tests {
     }
 
     #[test]
+    fn the_oldest_transaction_of_a_server_with_a_long_queue_is_unknown_and_not_missing() {
+        let lists = InnodbLists::Dear(Flavor::Mariadb);
+        let answer = |session: Value, waiting: u64| {
+            let row = vec![("session", session), ("seconds", 90u64.into()), ("row_waits_now", waiting.into())];
+            let mut reader = Read::with(vec![Ok(vec![Rec::from_values(row)])]);
+            complete(oldest_transaction(&mut reader, lists))
+        };
+        assert!(answer("7".into(), 12).unwrap().is_some());
+        assert_eq!(answer(Value::Null, 1_000).unwrap_err().code, ErrorCode::Unsupported);
+    }
+
+    #[test]
     fn a_sample_says_which_of_its_readings_failed() {
         let refused = || Err(Error::invalid("the read ran out of time"));
         let instruments = |on| Ok(vec![Rec::from_values(vec![("ps", Value::UInt(on))])]);
         let counter = |value: &'static str| {
             Ok(vec![Rec::from_values(vec![("Variable_name", "Questions".into()), ("Value", value.into())])])
         };
-        // The clock, what `before` scripts, the two looks at the process list, and what `after` scripts.
+        // The clock, the release, what `before` scripts, the two looks at the process list, and what `after` scripts.
         let sampled = |before: Vec<Result<Vec<Rec>>>, after: Vec<Result<Vec<Rec>>>| {
-            let mut replies = vec![Ok(vec![])];
+            let mut replies = vec![Ok(vec![]), Ok(vec![Rec::from_values(vec![("version", "8.4.6".into())])])];
             replies.extend(before);
             replies.extend([Ok(vec![]), Ok(vec![])]);
             replies.extend(after);
@@ -348,7 +374,7 @@ mod tests {
         let refused = || Err(Error::invalid("PROCESS privilege needed"));
         let counters = Rec::from_values(vec![("Variable_name", "Questions".into()), ("Value", "7".into())]);
         let mut reader = Read::with(vec![refused(), Ok(vec![counters]), refused(), refused(), Ok(vec![])]);
-        let (pressure, coverage) = complete(collect(&mut reader, Flavor::Mysql, LOGIN, None));
+        let (pressure, coverage) = complete(collect(&mut reader, Flavor::Mysql, LOGIN, None, InnodbLists::Cheap));
         assert!(reader.replies.is_empty());
         assert!(pressure.signals.iter().all(|signal| signal.key != signal_id::HISTORY_LENGTH));
         let (_, _, _, outcomes) = coverage.into_parts();

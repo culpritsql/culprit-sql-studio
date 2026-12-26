@@ -24,6 +24,7 @@ use culprit_protocol::{ActivityWaitOwner, TransactionWaitOwner};
 use crate::reads::acquire::native_plan::deadlocks::{local_time, parse_at};
 use crate::reads::session::{query, query_one};
 use crate::{
+    innodb_transactions::lists::was_read,
     reads::Flavor,
     reads::native::locks::{self, Blocker, prepared::Prepared},
 };
@@ -162,7 +163,10 @@ async fn wait_pairs(
     version: &Result<String>,
 ) -> Result<Vec<locks::LockPair>> {
     let version = version.as_ref().map_err(Clone::clone)?;
-    locks::decode(query(conn, &locks::RowLockList::of(Flavor::of_version(version), version).sql()).await?)
+    let flavor = Flavor::of_version(version);
+    let rows = query(conn, &locks::RowLockList::of(flavor, version).sql(flavor)).await?;
+    rows.iter().try_for_each(|row| was_read(row, "session"))?;
+    locks::decode(rows)
 }
 
 async fn metadata_waits(
@@ -306,7 +310,7 @@ mod tests {
                 assert!(lock_waits(&mut reader).await.unwrap().is_empty());
                 let issued = reader.queries.iter().map(|(sql, _, _)| sql.as_str()).collect::<Vec<_>>();
                 let tables = locks::contested_locks_sql(Flavor::of_version(version), version);
-                assert_eq!(issued, [VERSION_SQL, &list.sql(), &tables, TABLE_LOCK_LIST_SQL]);
+                assert_eq!(issued, [VERSION_SQL, &list.sql(Flavor::of_version(version)), &tables, TABLE_LOCK_LIST_SQL]);
             }
         });
     }

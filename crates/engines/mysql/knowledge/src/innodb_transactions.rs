@@ -6,6 +6,9 @@ use culprit_model::{Counter, Result};
 use crate::{reads::NativeEvidenceRow, server_clock};
 
 pub mod gaps;
+pub mod lists;
+
+use lists::{InnodbLists, TRANSACTIONS};
 
 /// Joins the open transaction to a row whose column `session` has the number of its session.
 ///
@@ -14,13 +17,16 @@ pub mod gaps;
 ///
 /// The list has no index. The `LIMIT` makes the server read it once and keep it, instead of again for every session.
 /// Neither server lets in more than 100,000 sessions.
-pub(crate) fn join(session: &str) -> String {
-    format!(
-        "LEFT JOIN (SELECT trx_mysql_thread_id, MIN(trx_id) AS trx_id,
+pub(crate) fn join(session: &str, lists: InnodbLists) -> String {
+    let columns = format!(
+        "trx_mysql_thread_id, MIN(trx_id) AS trx_id,
         COALESCE(MAX(CASE WHEN trx_state='{LOCK_WAIT}' THEN trx_state END),MIN(trx_state)) AS trx_state,
-        MIN(trx_started) AS trx_started, MIN(trx_wait_started) AS trx_wait_started
-        FROM information_schema.INNODB_TRX GROUP BY trx_mysql_thread_id LIMIT 100000) trx
-        ON trx.trx_mysql_thread_id={session}"
+        MIN(trx_started) AS trx_started, MIN(trx_wait_started) AS trx_wait_started"
+    );
+    let list = lists.select(&columns, TRANSACTIONS, None);
+    format!(
+        "LEFT JOIN ({list}
+        GROUP BY trx_mysql_thread_id LIMIT 100000) trx ON trx.trx_mysql_thread_id={session}"
     )
 }
 
@@ -86,16 +92,17 @@ mod tests {
     #[test]
     fn a_read_of_every_session_joins_no_list_of_the_server_itself() {
         use crate::{activity, lock_capture, reads::Flavor, scan::pressure};
-        let sessions = [Flavor::Mysql, Flavor::Mariadb].into_iter().flat_map(|flavor| {
-            let poll = [true, false].map(|open| activity::instrumented_query(flavor, "11.8.2", 500, open));
-            [true, false].map(|actions| activity::live_query(flavor, actions)).into_iter().chain(poll)
+        let statements = ["8.4.6", "5.7.44", "11.8.2-MariaDB"].into_iter().flat_map(|version| {
+            let flavor = Flavor::of_version(version);
+            let lists = InnodbLists::of(flavor, version);
+            let poll = [true, false].map(|open| activity::instrumented_query(flavor, version, 500, open));
+            let live = [true, false].map(|actions| activity::live_query(flavor, version, actions));
+            let oldest = [true, false].map(|with_program| pressure::oldest_sql(lists, with_program));
+            let locks = lock_capture::RowLockList::InnoDb.sql(flavor);
+            poll.into_iter().chain(live).chain(oldest).chain([pressure::sessions_sample_sql(lists), locks])
         });
-        let others = [pressure::sessions_sample_sql(), lock_capture::RowLockList::InnoDb.sql()];
-        for sql in sessions.chain([true, false].map(pressure::oldest_sql)).chain(others) {
-            let joined = sql.split("JOIN ").skip(1);
-            // InnoDB lists only the locks that somebody waits for.
-            let joined = joined.filter(|list| !list.starts_with("information_schema.INNODB_LOCKS "));
-            for list in joined {
+        for sql in statements {
+            for list in sql.split("JOIN ").skip(1) {
                 assert!(list.starts_with("(SELECT "), "{list}");
                 assert!(list.contains(" LIMIT 100000) "), "{list}");
             }
@@ -105,9 +112,9 @@ mod tests {
     /// A second row would list the session twice, and a poll with the same session twice is refused as a whole.
     #[test]
     fn a_session_with_two_transactions_is_joined_once() {
-        let sql = join("t.PROCESSLIST_ID");
-        let (columns, list) = sql.split_once("FROM information_schema.INNODB_TRX ").unwrap();
-        assert!(list.starts_with("GROUP BY trx_mysql_thread_id LIMIT 100000) trx"), "{list}");
+        let sql = join("t.PROCESSLIST_ID", InnodbLists::Cheap);
+        let (columns, list) = sql.split_once("FROM information_schema.INNODB_TRX").unwrap();
+        assert!(list.trim_start().starts_with("GROUP BY trx_mysql_thread_id LIMIT 100000) trx"), "{list}");
         for column in ["trx_id", "trx_started", "trx_wait_started"] {
             assert!(columns.contains(&format!("MIN({column}) AS {column}")), "{columns}");
         }

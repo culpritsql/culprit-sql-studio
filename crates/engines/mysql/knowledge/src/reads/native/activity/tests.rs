@@ -1,5 +1,6 @@
 use super::test_support::{consumers, in_transaction, metadata, row, row_with};
 use super::*;
+use crate::innodb_transactions::lists::InnodbLists;
 use crate::reads::testing::Read;
 use culprit_model::ErrorCode;
 use culprit_protocol::ActivityBlockingStatus;
@@ -325,39 +326,31 @@ fn a_request_that_waits_is_found_also_while_the_list_of_the_transactions_is_old(
     });
 }
 
-/// MariaDB writes a warning into its log whenever somebody reads a list that was cut.
+/// While MariaDB makes the list for a long queue, nobody else can change a row.
 #[test]
-fn a_poll_does_without_a_cut_list_as_long_as_the_queue_is_long() {
+fn a_poll_does_without_the_list_while_the_queue_is_long_and_ends_no_wait_by_that() {
     let mut server = metadata();
     (server.connection.flavor, server.connection.version) = (Flavor::Mariadb, "11.8.9-MariaDB".into());
-    let many = |now: u64, listed: u64| {
-        let waits =
-            in_transaction(row_with(1, "Query", true, &[("state", "updating".into())]), 421, 45_000, Some(40_000));
-        vec![waits.with_fields(&[("row_waits_now", now.into()), ("row_waits_listed", listed.into())])]
+    let answer = |now: u64, listed: Value| {
+        let row = row_with(1, "Query", true, &[("state", "updating".into())]);
+        let row = if listed == Value::Null { row } else { in_transaction(row, 421, 45_000, Some(40_000)) };
+        row.with_fields(&[("row_waits_now", now.into()), ("row_waits_listed", listed)])
     };
-    let works = || vec![row_with(1, "Query", true, &[("state", "updating".into())])];
-    let now = |waits: u64| Ok(vec![Rec::from_values(vec![("row_waits_now", waits.into())])]);
     let mut earlier = EarlierPolls::default();
-    // What the server answers, whether the poll read the list, whether it knows everybody who waits, and who does.
-    for (replies, reads_list, knows_all, waiting) in [
-        (vec![Ok(many(1_500, 1_017))], true, false, 1),
-        (vec![now(1_500), Ok(works())], false, false, 0),
-        (vec![now(1_400), Ok(works())], false, false, 0),
-        (vec![now(1_400), Ok(works())], false, false, 0),
-        (vec![now(1_500), Ok(many(1_500, 1_017))], true, false, 1),
-        (vec![now(3), Ok(many(3, 3))], true, true, 1),
-        (vec![Ok(many(3, 3))], true, true, 1),
+    // What the server answers, why the poll doesn't know everybody who waits, and who waits as far as it knows.
+    for (row, stopped, waiting) in [
+        (answer(3, 3u64.into()), None, 1),
+        (answer(1_500, Value::Null), Some(CollectionStop::Pressure), 0),
+        (answer(1_500, 1_017u64.into()), Some(CollectionStop::RowLimit), 1),
+        (answer(3, 3u64.into()), None, 1),
     ] {
         crate::reads::testing::complete(async {
-            let asked = replies.len() + 1;
-            let mut reader = Read::with([Ok(consumers(true))].into_iter().chain(replies).collect());
+            let mut reader = Read::with(vec![Ok(consumers(true)), Ok(vec![row])]);
             let budget = CollectionBudget::default();
             let frame = super::observe(&mut reader, &server, &budget, &mut earlier).await.unwrap();
-            assert_eq!(reader.queries.len(), asked);
-            assert_eq!(reader.queries[asked - 1].0.contains("INNODB_TRX"), reads_list);
-            assert_eq!(frame.coverage.complete_scope, knows_all);
-            assert_eq!(frame.coverage.stopped, (!knows_all).then_some(CollectionStop::RowLimit));
-            assert_eq!(frame.counted.waiting_for_lock, knows_all.then_some(1), "a cut list counts too few");
+            assert_eq!(reader.queries.len(), 2, "the statement asks for the length of the queue itself");
+            assert_eq!((frame.coverage.stopped, frame.coverage.complete_scope), (stopped, stopped.is_none()));
+            assert_eq!(frame.counted.waiting_for_lock, stopped.is_none().then_some(1), "or it counts too few");
             assert_eq!(frame.observations.iter().filter(|row| row.wait.is_some()).count(), waiting);
         });
     }
@@ -402,7 +395,8 @@ fn every_server_is_asked_how_many_wait_now_beside_its_list() {
         ("11.8.9-MariaDB", "information_schema.GLOBAL_STATUS"),
     ] {
         let sql = |open| crate::activity::instrumented_query(Flavor::of_version(version), version, 501, open);
-        let counter = format!("FROM {status}\n        WHERE VARIABLE_NAME='Innodb_row_lock_current_waits'");
+        let counter =
+            format!("FROM {status} WHERE VARIABLE_NAME IN ('Innodb_row_lock_current_waits','Threads_running')");
         assert!(sql(true).contains(&counter), "{version}");
         assert!(!sql(false).contains("row_waits_"), "{version}: this poll doesn't read the list");
     }
@@ -518,11 +512,15 @@ fn a_poll_with_every_session_counts_each_kind_itself_where_the_server_cant() {
 #[test]
 fn the_poll_reads_each_list_of_the_server_once_and_not_again_for_every_session() {
     let sql = crate::activity::instrumented_query(Flavor::Mariadb, "11.8.0", 501, true);
-    let requests = "performance_schema.events_statements_current WHERE NESTING_EVENT_LEVEL=0";
-    for list in [requests, "information_schema.INNODB_TRX GROUP BY trx_mysql_thread_id"] {
-        assert!(sql.contains(&format!("FROM {list} LIMIT 100000) ")), "{list} in {sql}");
-        assert_eq!(sql.matches(list.split(' ').next().unwrap()).count(), 1, "{sql}");
-    }
+    let requests = "performance_schema.events_statements_current";
+    assert!(sql.contains(&format!("FROM {requests} WHERE NESTING_EVENT_LEVEL=0 LIMIT 100000) ")), "{sql}");
+    assert_eq!(sql.matches(requests).count(), 1, "{sql}");
+    assert!(sql.contains("GROUP BY trx_mysql_thread_id LIMIT 100000) trx "), "{sql}");
+    assert_eq!(
+        sql.matches("INNODB_TRX").count(),
+        2,
+        "once for the sessions, and once for how many of them wait: {sql}"
+    );
 }
 
 /// There the server lists the statement of the client and every statement inside that still runs. A chain has one row for
@@ -531,8 +529,8 @@ fn the_poll_reads_each_list_of_the_server_once_and_not_again_for_every_session()
 fn a_session_inside_a_procedure_is_listed_once() {
     let poll = crate::activity::instrumented_query(Flavor::Mysql, "8.4.0", 501, true);
     let request = selected_request_query("NULL AS info", 2);
-    let chain = selected_participants_query(2, 3).unwrap();
-    let live = crate::activity::live_query(Flavor::Mysql, true);
+    let chain = selected_participants_query(2, 3, InnodbLists::Cheap).unwrap();
+    let live = crate::activity::live_query(Flavor::Mysql, "8.4.0", true);
     for sql in [poll, request, chain, live] {
         assert!(sql.contains("NESTING_EVENT_LEVEL=0"), "{sql}");
     }
@@ -644,29 +642,50 @@ fn joined_lists(sql: &str) -> Vec<(&str, &str, Vec<&str>)> {
         let places = sql.match_indices(alias).filter(|(at, _)| !sql[..*at].ends_with(is_word));
         let own = places.filter(|(at, _)| selects_around(*at).find(joins) == Some(select));
         let after = own.filter_map(|(at, _)| sql[at + alias.len()..].strip_prefix('.'));
-        after.filter_map(|rest| rest.split(|letter| !is_word(letter)).next()).collect()
+        let columns = after.filter_map(|rest| rest.split(|letter| !is_word(letter)).next());
+        columns.filter(|column| !column.is_empty()).collect()
     };
     joined.iter().map(|&(select, alias, columns)| (alias, columns, taken(select, alias))).collect()
+}
+
+/// Everything that Culprit sends to each release: the declared reads, Live and the scan.
+fn every_statement() -> impl Iterator<Item = (Flavor, &'static str, String)> {
+    use crate::reads::capture::recipes::{DECLARED, Server};
+    let servers = ["8.4.6", "8.0.46", "5.7.44", "11.8.9-MariaDB", "10.11.15-MariaDB", "10.6.24-MariaDB"];
+    servers.into_iter().flat_map(|version| {
+        let flavor = Flavor::of_version(version);
+        let lists = InnodbLists::of(flavor, version);
+        let server = Server { flavor, version, profiled: true };
+        let declared = DECLARED.iter().flat_map(move |read| read.statements(server).unwrap());
+        let interactive = [
+            crate::activity::live_query(flavor, version, true),
+            crate::scan::pressure::oldest_sql(lists, true),
+            crate::scan::pressure::sessions_sample_sql(lists),
+            crate::lock_capture::RowLockList::of(flavor, version).sql(flavor),
+        ];
+        declared.chain(interactive).map(move |sql| (flavor, version, sql))
+    })
+}
+
+/// MySQL 8 makes its lists in 6 to 12 ms for 1,000 who wait. The others need seconds, and everybody else has to wait.
+#[test]
+fn every_statement_does_without_innodbs_lists_while_many_wait_if_the_server_would_stop_for_them() {
+    use crate::innodb_transactions::lists::tests::lists_read;
+    let mut lists = 0;
+    for (flavor, version, sql) in every_statement() {
+        let is_dear = InnodbLists::of(flavor, version) != InnodbLists::Cheap;
+        for (list, does_without) in lists_read(&sql, flavor, version) {
+            assert_eq!(does_without, is_dear, "{version}: {list} in {sql}");
+            lists += 1;
+        }
+    }
+    assert!(lists > 60, "only {lists} were found");
 }
 
 /// A joined list gives only the columns that it names. A server refuses the whole read if a statement asks for another.
 #[test]
 fn a_joined_list_names_every_column_that_the_statement_takes_from_it() {
-    use crate::reads::capture::recipes::{DECLARED, Server};
-    let servers = ["8.4.6", "8.0.46", "5.7.44", "11.8.9-MariaDB", "10.11.15-MariaDB", "10.6.24-MariaDB"];
-    let statements = servers.into_iter().flat_map(|version| {
-        let flavor = Flavor::of_version(version);
-        let server = Server { flavor, version, profiled: true };
-        let declared = DECLARED.iter().flat_map(move |read| read.statements(server).unwrap());
-        let interactive = [
-            crate::activity::live_query(flavor, true),
-            crate::scan::pressure::oldest_sql(true),
-            crate::scan::pressure::sessions_sample_sql(),
-            crate::lock_capture::RowLockList::InnoDb.sql(),
-        ];
-        declared.chain(interactive)
-    });
-    for sql in statements {
+    for (_, _, sql) in every_statement() {
         for (alias, columns, taken) in joined_lists(&sql) {
             let named: Vec<_> = columns.split(',').filter_map(|column| column.split_whitespace().last()).collect();
             assert!(!taken.is_empty(), "nothing takes a column from {alias}");

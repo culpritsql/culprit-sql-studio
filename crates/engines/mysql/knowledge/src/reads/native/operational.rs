@@ -1,9 +1,12 @@
 //! Server totals, InnoDB trouble and native I/O. Shared scope and reset uncertainty remain explicit.
 use super::*;
 use crate::operations as owner;
-use crate::reads::{Flavor, capture::recipes::rights};
+use crate::{
+    innodb_transactions::lists,
+    reads::{Flavor, capture::recipes::rights},
+};
 use culprit_model::{
-    Counter, MeasurementScope, NativeIdentity, ObservationBounds, ResetMarker, SharedResourceIdentity,
+    Counter, ErrorDetail, MeasurementScope, NativeIdentity, ObservationBounds, ResetMarker, SharedResourceIdentity,
     error::DeclaredRight,
     native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
     time::canonical_time,
@@ -61,7 +64,7 @@ impl Kind {
             Self::Files => format!("{FILES_QUERY} LIMIT {limit}"),
             // Preserve a text-protocol read for server-wide cleanup and the existing schema bind for table I/O.
             Self::Tables => owner::TABLE_IO_QUERY.replace("LIMIT ?", &format!("LIMIT {limit}")),
-            Self::Transactions => owner::transactions_query(limit),
+            Self::Transactions => owner::transactions_query(flavor, version, limit),
         }
     }
     pub fn decode(
@@ -183,6 +186,9 @@ impl Kind {
                 measured.table
             }
             Self::Transactions => {
+                // The read has its answer and lacks a part of it. That's no reason to ask this server less.
+                let stopped = ErrorDetail::CollectionStopped(CollectionStop::RowLimit);
+                lists::was_read(row, "id").map_err(|error| error.with_detail(stopped))?;
                 let session_id = text(row, "session_id")?;
                 let started = text(row, "started_without_offset")?;
                 let read = |field| integer(row, field).map(Counter::new).map(Some);

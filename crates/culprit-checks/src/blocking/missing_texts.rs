@@ -97,6 +97,9 @@ fn about_missing_part(MissingPart { part, reason }: &MissingPart) -> Message {
             let [listed, waiting] = [listed, waiting].map(|count| MessageValue::Count(f64::from(*count)));
             message!("view.blocking.missing.cut", part = part, listed = listed, waiting = waiting)
         }
+        MissingReason::LongQueue { waiting } => {
+            message!("view.blocking.missing.queue", part = part, waiting = MessageValue::Count(f64::from(*waiting)))
+        }
     }
 }
 
