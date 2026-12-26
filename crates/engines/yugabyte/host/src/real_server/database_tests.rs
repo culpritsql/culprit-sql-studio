@@ -93,8 +93,11 @@ async fn live_partitioned_indexes_preserve_physical_catalog_and_cluster_usage() 
             .map_err(culprit_pgwire_host::map_error)?;
         let probe = native::read_probe(global.fixture_client()).await?;
         let mut coverage = culprit_model::coverage::Coverage::default();
-        let fields = snapshot.checked_pair()?.base().fields();
-        let (tables, mut indexes) = (fields.tables.clone(), fields.indexes.clone());
+        let (tables, mut indexes) = {
+            let scan = snapshot.checked_pair()?;
+            let fields = scan.base().fields();
+            (fields.tables.clone(), fields.indexes.clone())
+        };
         native::read_index_usage(&mut BorrowedRead::new(&global), &probe, &tables, &mut indexes, &mut coverage).await;
         for (index, reading) in snapshot.indexes.iter_mut().zip(indexes) {
             index.reads = reading.reads;
