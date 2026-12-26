@@ -17,7 +17,7 @@ fn recorded_capability_labels_match_english_defaults() {
         (Capability::StatementStats, "pg_stat_statements"),
         (Capability::PerformanceSchema, "performance_schema statement digests"),
         (Capability::QueryPlans, "Query plans"),
-        (Capability::GenericPlans, "Generic plans (PostgreSQL 12+)"),
+        (Capability::GenericPlans, "Generic plans"),
         (Capability::TableStats, "Table statistics"),
         (Capability::IndexUsage, "Index usage statistics"),
         (Capability::MissingIndexes, "Missing-index suggestions"),

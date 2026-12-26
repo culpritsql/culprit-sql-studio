@@ -332,7 +332,7 @@ PlanKind: Plan 2 is an actual plan and plan A isn't. | Compare estimates with es
 ## estimated and generic
 PlanKind: plan A is a estimated plan and Plan 2 a generic plan. | Compare estimates with estimates; actual rows and times only exist on the executed plan.
 ## estimator and parameters
-Estimator: Different cardinality estimators: version 70 in plan A, 160 in Plan 2. | SQL Server estimates rows differently per estimator version. It follows the database's compatibility level unless a hint or LEGACY_CARDINALITY_ESTIMATION overrides it, so a compatibility-level change alone can change the plan.
+Estimator: Different cardinality estimators: version 70 in plan A, 160 in Plan 2. | The server estimates rows differently per estimator version. It follows the database's compatibility level unless a hint or LEGACY_CARDINALITY_ESTIMATION overrides it, so a compatibility-level change alone can change the plan.
 Estimates: On orders, plan A expects 12 rows and Plan 2 expects 140K rows. | Different row estimates lead the optimizer to different joins and access paths. They come from different parameter values, newer statistics or a different estimator.
 Index: Different indexes on orders. | orders: plan A uses ix_status, Plan 2 uses pk_orders. If an index was added, dropped or rebuilt between the two plans, that explains it; otherwise the optimizer chose differently because it expected a different number of rows.
 ## stale

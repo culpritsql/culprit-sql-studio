@@ -345,7 +345,7 @@ fn sql_server_says_what_the_transaction_holds() {
     let f = held_cleanup(&s);
     assert!(f[0].title.contains("uncommitted changes"), "{}", f[0].title);
     assert!(f[0].summary.contains("Work logged in this database remains uncommitted."));
-    assert!(f[0].summary.contains("SQL Server's reported reuse wait"));
+    assert!(f[0].summary.contains("the reuse wait that the server reports"));
     assert!(!f[0].summary.contains("version store"), "{}", f[0].summary);
 }
 

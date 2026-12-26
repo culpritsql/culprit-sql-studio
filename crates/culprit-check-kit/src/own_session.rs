@@ -47,6 +47,8 @@ pub enum SessionTimes<'a> {
 pub struct RecentPolicy<R> {
     pub window_ms: u32,
     pub reported_label_policy: &'static str,
+    /// The programs that people use to look at the server, by the name they give themselves. Their sessions are left out.
+    pub excluded_programs: &'static [&'static str],
     pub combine: fn(R, R) -> Option<R>,
     pub disposition: fn(&R) -> RecentClientDisposition,
     pub append_fields: fn(&mut Vec<SessionCensusField>, &[&R]),

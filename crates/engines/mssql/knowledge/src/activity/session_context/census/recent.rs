@@ -6,7 +6,9 @@ use std::collections::BTreeSet;
 
 pub(super) const COMPLETION_WINDOW_MS: u32 = 3_600_000;
 pub(super) const REPORTED_LABEL_POLICY: &str = "culprit-reported-client-tools-v1";
-const EXCLUDED_PROGRAM_PREFIXES: [&str; 3] = ["microsoft sql server management studio", "sqlserverextension", "azdata"];
+/// What such a program calls itself begins with one of these, in any case.
+pub(super) const EXCLUDED_PROGRAMS: &[&str] =
+    &["Microsoft SQL Server Management Studio", "SqlServerExtension", "azdata"];
 
 pub struct RecentSession<'a> {
     client: ClientDetails<'a>,
@@ -149,8 +151,8 @@ impl<'a> Observations<'a> {
 }
 
 fn excluded_label(program: &str) -> bool {
-    let folded = program.to_ascii_lowercase();
-    EXCLUDED_PROGRAM_PREFIXES.iter().any(|prefix| folded.starts_with(prefix))
+    let begins = |name: &&str| program.get(..name.len()).is_some_and(|start| start.eq_ignore_ascii_case(name));
+    EXCLUDED_PROGRAMS.iter().any(begins)
 }
 
 #[cfg(test)]

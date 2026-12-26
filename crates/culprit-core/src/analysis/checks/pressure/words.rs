@@ -1060,7 +1060,7 @@ verify: Re-scan: the oldest open transaction should be minutes old, not hours."#
         "mssql-wrote",
         r#"held-cleanup:71 · Medium · High · OptionalImprovement · score 22.00
 title: Session 71 has kept a transaction with uncommitted changes open for 1 h
-summary: Work logged in this database remains uncommitted. Log growth also depends on SQL Server's reported reuse wait. It comes from billing-worker. Keep transactions short.
+summary: Work logged in this database remains uncommitted. Log growth also depends on the reuse wait that the server reports. It comes from billing-worker. Keep transactions short.
 impact: open 1 h
 metric: Open for
 fix: Find out what the application does in that session and make it commit or roll back promptly; transactions should never wait on a person or a slow call. After checking it is safe, a DBA can end the session, which rolls its transaction back.
@@ -1073,7 +1073,7 @@ verify: Re-scan: the oldest open transaction should be minutes old, not hours."#
         "mssql-snapshot-writer",
         r#"held-cleanup:72 · Medium · High · OptionalImprovement · score 22.00
 title: Session 72 has kept a transaction with uncommitted changes open for 1 h
-summary: This transaction uses row versions. The database's version-store size does not measure bytes retained by this transaction. Work logged in this database remains uncommitted. Log growth also depends on SQL Server's reported reuse wait. It comes from billing-worker. Keep transactions short.
+summary: This transaction uses row versions. The database's version-store size does not measure bytes retained by this transaction. Work logged in this database remains uncommitted. Log growth also depends on the reuse wait that the server reports. It comes from billing-worker. Keep transactions short.
 impact: open 1 h
 metric: Open for
 fix: Find out what the application does in that session and make it commit or roll back promptly; transactions should never wait on a person or a slow call. After checking it is safe, a DBA can end the session, which rolls its transaction back.
@@ -1178,7 +1178,7 @@ verify: Re-scan: the oldest open transaction should be minutes old, not hours."#
         "mysql-history",
         r#"held-cleanup:104 · Medium · Medium · OptionalImprovement · score 22.00
 title: A transaction in session 104 has been open for 2 h; check its locks and read view
-summary: InnoDB keeps old versions of changed rows until the oldest read view that might need them closes. Transaction age and isolation level do not establish whether this transaction has acquired that read view, or how much undo it retains. Inspect its read view and locks before attributing whole-server purge history to it. InnoDB's undo history (the whole server's) is 2.1M undo logs long now. It runs in database billing. It comes from billing-worker.
+summary: InnoDB keeps old versions of changed rows until the oldest read view that might need them closes. Transaction age and isolation level do not establish whether this transaction has acquired that read view, or how much undo it retains. Inspect its read view and locks before attributing whole-server purge history to it. The undo history of the whole server is 2.1M undo logs long now. It runs in database billing. It comes from billing-worker.
 impact: open 2 h
 metric: Open for
 fix: Find out what the application does in that session and make it commit or roll back promptly; transactions should never wait on a person or a slow call. After checking it is safe, a DBA can end the session, which rolls its transaction back.

@@ -1112,7 +1112,7 @@ impl Execution<'_> {
                 let mut result = self.connections.forget_rejected(&route, read)?;
                 // Say so when the second opinion couldn't be asked for: the person (or the agent's approver) should know.
                 if !server_checked && spec.validates_statements_on_server() {
-                    result.messages.push(t!("engine.execution.no_showplan"));
+                    result.messages.push(t!("engine.execution.no_showplan", engine = spec.label()));
                 }
                 Ok(result)
             },

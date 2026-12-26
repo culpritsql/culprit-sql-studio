@@ -966,7 +966,7 @@
   "ui.demo_api.export_comparisons_only": "The demo exports its sample comparisons; others come from the desktop app.",
   "ui.demo_api.export_query_plan": "Exporting a query's stored plan reads it from the database.",
   "ui.demo_api.export_samples_only": "The demo exports its sample plans as Markdown; HTML pages and .sqlplan files come from the desktop app.",
-  "ui.demo_api.file_without_ssh": "SQLite opens a local file and cannot use SSH forwarding",
+  "ui.demo_api.file_without_ssh": "{engine} opens a local file and cannot use SSH forwarding",
   "ui.demo_api.finding_pages": "The demo has HTML pages for the top findings only.",
   "ui.demo_api.invalid_name": "'{name}' is not a valid connection name",
   "ui.demo_api.json_plans_only": "The browser demo only reads plans Culprit saved as JSON.",

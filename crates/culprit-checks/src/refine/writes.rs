@@ -179,6 +179,7 @@ pub fn apply<
                 let target = findings[d.into].finding_mut();
                 let caveat = target.facts.portable_mut().messages.say(message!(
                     "refine.writes.bloat_caveat",
+                    engine = profile.label(),
                     bytes = MessageValue::Bytes(bloat.bytes),
                     table = &s.tables[table].table_stat().name,
                     share = MessageValue::Percent(bloat.share)

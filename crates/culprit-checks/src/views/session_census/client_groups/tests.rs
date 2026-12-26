@@ -35,6 +35,7 @@ fn observed(point: &Point) -> Option<ClientObservation<'_, String>> {
 const LATELY: RecentPolicy<String> = RecentPolicy {
     window_ms: 1_000,
     reported_label_policy: "none",
+    excluded_programs: &[],
     combine: |left, right| (left == right).then_some(left),
     disposition: |state| match state.as_str() {
         "recent" => RecentClientDisposition::Recent,
@@ -113,6 +114,19 @@ fn a_negative_age_is_pointed_out() {
         groups.entries[0].limitations.contains(&t!("view.session_census.groups.limit.elapsed"))
     };
     assert_eq!([limits("-1"), limits("0"), limits("1")], [true, false, false]);
+}
+
+/// The engine names the programs, and one that leaves none out says nothing about it.
+#[test]
+fn the_programs_that_are_left_out_are_named() {
+    let said = |excluded_programs| {
+        let policy = RecentPolicy { excluded_programs, ..LATELY };
+        let recent = reports(&source(1), &[used("recent", quiet("1"))], true, Some(policy)).recent;
+        recent.groups.limitations.into_iter().find(|said| said.contains("are left out here"))
+    };
+    let named = said(&["Spyglass", "Tide Table"]).expect("both are named");
+    assert!(named.starts_with("Sessions of Spyglass and Tide Table are left out here"), "{named}");
+    assert_eq!(said(&[]), None);
 }
 
 /// Every session is used lately, longer ago, not a client's, or unknown.

@@ -97,7 +97,9 @@ fn reported_tool_prefixes_are_explicit_and_unknown_program_or_completion_never_b
     );
     assert_eq!(recent.groups.entries[0].key.application.as_deref(), Some("customer-azdata-workload"));
     assert_eq!(recent.source.state, culprit_model::coverage::SourceState::Partial);
-    assert!(recent.groups.limitations.contains(&t!("view.session_census.recent.limit.labels")));
+    let programs = "Microsoft SQL Server Management Studio, SqlServerExtension and azdata";
+    let left_out = t!("view.session_census.recent.limit.labels", programs = programs);
+    assert!(recent.groups.limitations.contains(&left_out), "{:?}", recent.groups.limitations);
     balanced(&recent);
 }
 #[test]

@@ -123,7 +123,7 @@
   "core.dashboard.tile.waits": "Where time goes",
   "core.engines.refusal.cant": "{engine} can't do this ({ability, select, sessions {sessions} wait_sample {wait sample} deadlocks {deadlocks} measures_runs {measures runs} plan_estimates {plan estimates} writes {writes} periods {periods} last_actual_plan {last actual plan} operator_progress {operator progress} sign_in {sign in} other {{ability}}})",
   "core.engines.refusal.operator_progress_hint": "Its plan doesn't change while it runs: ask for the plan once.",
-  "core.model.capability.generic_plans": "Generic plans (PostgreSQL 12+)",
+  "core.model.capability.generic_plans": "Generic plans",
   "core.model.capability.index_usage": "Index usage statistics",
   "core.model.capability.missing_indexes": "Missing-index suggestions",
   "core.model.capability.plan_cache": "Plan cache statistics",

@@ -203,6 +203,7 @@ fn copies_words(wording: &Wording<'_>, copies: &Copies<'_>, policy: FamilyPolicy
     let ran = match differ {
         Differ::Declarations(examples) => t!(
             "check.query_family.summary.declarations",
+            engine = wording.profile().label(),
             variants = &variants,
             executions = &executions,
             timed = timed,
@@ -216,6 +217,7 @@ fn copies_words(wording: &Wording<'_>, copies: &Copies<'_>, policy: FamilyPolicy
         ),
         Differ::Literals => t!(
             "check.query_family.summary.literals",
+            engine = wording.profile().label(),
             variants = &variants,
             executions = &executions,
             timed = timed,

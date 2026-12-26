@@ -45,6 +45,7 @@ impl OwnSession for MssqlSessionContext {
             policy: RecentPolicy {
                 window_ms: recent::COMPLETION_WINDOW_MS,
                 reported_label_policy: recent::REPORTED_LABEL_POLICY,
+                excluded_programs: recent::EXCLUDED_PROGRAMS,
                 combine: RecentSession::combine,
                 disposition: RecentSession::disposition,
                 append_fields: |fields, sessions| RecentSession::append_group_fields(fields, sessions.iter().copied()),

@@ -59,6 +59,7 @@ impl OwnSession for Session {
             policy: RecentPolicy {
                 window_ms: 1_000,
                 reported_label_policy: "none",
+                excluded_programs: &[],
                 combine: |left, right| (left == right).then_some(left),
                 disposition: |age| match age.map(Counter::get) {
                     Some(..1_000) => RecentClientDisposition::Recent,

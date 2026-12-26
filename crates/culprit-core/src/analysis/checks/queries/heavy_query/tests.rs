@@ -3383,7 +3383,7 @@ metric: Average duration
 metric: Pages read per run
 metric: CPU share of its time
 fix: Check whether this was an automatic refresh or scheduled maintenance. Keep necessary statistics current; review an unnecessarily frequent schedule or full scan only with evidence of its cost.
-verify: Compare the frequency and duration of subsequent statistics refreshes under comparable load, together with query performance. A completed maintenance operation can remain in Query Store's history after any scheduling change."#,
+verify: Compare the frequency and duration of subsequent statistics refreshes under comparable load, together with query performance. A completed maintenance operation can remain in the recorded history after any scheduling change."#,
     ),
     (
         "write/skip-insert",

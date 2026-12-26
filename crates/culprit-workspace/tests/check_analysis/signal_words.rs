@@ -367,7 +367,7 @@ verify: Compare two scans over a stated interval: new errors or waits should sto
 
 id: operational-errors:redo-waits:server
 title: Redo buffer waits (whole server): 100 newly counted between scans
-summary: server: InnoDB waited for redo buffer space to become available. This counter does not measure wait duration or prove that this database's requests were delayed. Its statistics period is unknown. The comparison covers 2026-10-11T10:54:21Z to 2026-10-11T11:54:21Z. It is context for the whole server and is not graded as a problem in this database.
+summary: server: the storage engine waited for redo buffer space to become available. This counter does not measure wait duration or prove that this database's requests were delayed. Its statistics period is unknown. The comparison covers 2026-10-11T10:54:21Z to 2026-10-11T11:54:21Z. It is context for the whole server and is not graded as a problem in this database.
 impact: 100 between scans
 metric: Source total
 metric: New events between scans

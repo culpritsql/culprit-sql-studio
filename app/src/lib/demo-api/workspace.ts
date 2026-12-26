@@ -4,7 +4,7 @@ import type { SshConfig } from "../../gen/SshConfig";
 import type { SavedConnectionTarget } from "../saved-target";
 import { DemoSshTargets } from "../demo-ssh";
 import { demoSecurityInfo } from "../demo-security";
-import { type Ability, admitEngine, can, connectFacts, refusal, unsupportedEngineMessage } from "../engines";
+import { type Ability, admitEngine, can, connectFacts, engineLabel, refusal, unsupportedEngineMessage } from "../engines";
 import { t } from "../i18n";
 import { delay, unsupported } from "./availability";
 
@@ -146,7 +146,7 @@ export function demoWorkspace(reports: readonly Report[], { firstRun, waitForSca
     setSsh(target: SavedConnectionTarget, ssh: SshConfig | null) {
       return editConnection(target, (current) => {
         if (ssh && connectFacts(current.engine).file) {
-          throw { code: "invalid_input", message: t("ui.demo_api.file_without_ssh"), hint: null };
+          throw { code: "invalid_input", message: t("ui.demo_api.file_without_ssh", { engine: engineLabel(current.engine) }), hint: null };
         }
         return sshTargets.update(current, ssh);
       });

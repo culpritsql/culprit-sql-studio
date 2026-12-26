@@ -91,10 +91,10 @@ one-engine-settings = 174
 
 # Texts in shared packages and in the app that name an engine or a part that only one engine has, such as Query Store
 # (`named`), and texts that choose their words by the engine (`chosen`): a seventh engine would get the words of `other`
-# there without anyone noticing. The goal for both is 0, and `chosen` has reached it. An engine's own sentence belongs to
-# its package, and a shared one takes the name from the roster.
+# there without anyone noticing. Both have reached their goal, 0. An engine's own sentence belongs to its package, and a
+# shared one takes the name from the roster.
 [limits.engine-texts]
-"named" = 24
+"named" = 0
 
 # Uses of names that only one engine needs, though the name doesn't say so. Whoever finds another one adds it to NEUTRAL
 # in dev/budgets.py.

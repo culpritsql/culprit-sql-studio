@@ -434,7 +434,7 @@
   "incident.cli.about": "Read stored incidents and their exact original evidence around a time without opening the database.",
   "incident.cli.action": "Developer action: {action}",
   "incident.cli.around": "A time with an explicit RFC 3339 offset; search five minutes before and after it.",
-  "incident.cli.caller_agent_step": "Client-reported SQL Server Agent T-SQL step label: job {job}, step {step} (application-supplied label, not verified scheduler ownership).",
+  "incident.cli.caller_agent_step": "Client-reported job step label: job {job}, step {step} (application-supplied label, not verified scheduler ownership).",
   "incident.cli.caller_qualification": "Database-reported client labels do not establish a service, team, source file or business owner.",
   "incident.cli.caller_session": "Database-reported client context: library {library}; client-reported process ID {process}.",
   "incident.cli.caller_unavailable": "Database-reported caller context was not retained.",
