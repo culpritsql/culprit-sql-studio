@@ -26,8 +26,8 @@ async fn failing(archive: &Archive, families: &[u64]) -> Runtime {
 }
 
 /// The log still has the first failed inserts, and others failed since.
-async fn next_sample(archive: &Archive, runtime: &mut Runtime) -> culprit_model::CaptureIdentity {
-    let frame = failed_inserts(&[1, 2], 5);
+async fn next_sample(archive: &Archive, runtime: &mut Runtime, minute: u32) -> culprit_model::CaptureIdentity {
+    let frame = failed_inserts(&[1, 2], minute);
     let source = frame.source.clone();
     runtime.fixture.backend.activity = frame.clone();
     let sample = capture_frame(&mut runtime.fixture.outbox, frame).await;
@@ -38,7 +38,7 @@ async fn next_sample(archive: &Archive, runtime: &mut Runtime) -> culprit_model:
 
 /// The next sample, once the first failed inserts have a closed incident.
 async fn read_again(archive: &Archive, runtime: &mut Runtime) -> DiagnosticEpisode {
-    let sample = next_sample(archive, runtime).await;
+    let sample = next_sample(archive, runtime, 5).await;
     let open = open_incidents(&runtime.fixture.outbox).await;
     assert_eq!(open.len(), 1);
     assert_eq!(open[0].first.capture, sample);
@@ -70,7 +70,8 @@ async fn a_queued_question_outlives_the_archived_diagnosis_that_its_sample_follo
     assert_eq!(answered.first, second.first);
 }
 
-/// The same, for a question that can't be asked: what the planner writes into the incident reads the sample again.
+/// The same, for a question that can't be asked. The archive has taken over everything that came before, so the next
+/// sample is the first one that the reason can be saved with.
 #[tokio::test]
 async fn a_refused_question_is_recorded_after_the_diagnosis_that_its_sample_followed_has_left() {
     let archive = Archive::new().await;
@@ -82,12 +83,18 @@ async fn a_refused_question_is_recorded_after_the_diagnosis_that_its_sample_foll
     let second = read_again(&archive, &mut runtime).await;
     archive.take_over(&mut runtime).await;
     assert!(has_left(&runtime, &earlier.capture.observation_id).await);
+    assert!(has_left(&runtime, &second.first.capture.observation_id).await);
     runtime.fixture.backend.recipe.admission = RecipeAdmission::Unqualified;
+    let refused_with = async |runtime: &mut Runtime| {
+        assert!(!runtime.try_enroll(Some(&archive.store)).await.unwrap());
+        let after = open_incidents(&runtime.fixture.outbox).await.pop().unwrap();
+        assert_eq!(after.id, second.id);
+        after.issue.clone()
+    };
+    assert_eq!(refused_with(&mut runtime).await, None, "no sample is left that says anything about it");
 
-    assert!(!runtime.try_enroll(Some(&archive.store)).await.unwrap());
-    let after = open_incidents(&runtime.fixture.outbox).await.pop().unwrap();
-    assert_eq!((&after.id, after.revision.previous()), (&second.id, Some(second.revision)));
-    assert_eq!(after.issue, Some(DiagnosticAnalysisIssue::CostUnqualified));
+    next_sample(&archive, &mut runtime, 9).await;
+    assert_eq!(refused_with(&mut runtime).await, Some(DiagnosticAnalysisIssue::CostUnqualified));
 }
 
 /// The archive may take the sample over at any point between the planner's first look and the queued question.
@@ -248,7 +255,7 @@ async fn a_question_waits_for_a_silent_archive_and_is_never_asked_about_a_sample
         } else {
             assert_eq!(runtime.native_calls(), [0; 5], "{fault}");
             // The next sample is diagnosed, and its own question is asked.
-            let sample = next_sample(&archive, &mut runtime).await;
+            let sample = next_sample(&archive, &mut runtime, 5).await;
             let open = open_incidents(&runtime.fixture.outbox).await;
             let second = open.iter().find(|incident| incident.first.capture == sample).unwrap();
             assert!(runtime.try_enroll(Some(&archive.store)).await.unwrap(), "{fault}");

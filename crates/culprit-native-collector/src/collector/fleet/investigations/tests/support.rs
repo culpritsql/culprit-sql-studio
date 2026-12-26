@@ -718,6 +718,17 @@ impl Harness {
         Self::build(rows, fence, FixtureRoutes::Database, None).await
     }
 
+    /// As if it had been set up to read snapshots from the start. A saved journal refuses to change a read.
+    pub(in crate::collector::fleet::investigations) async fn that_reads_snapshots(mut self) -> Self {
+        self.inventory.targets[0].schedules[0].collection =
+            ScheduledCollection::Snapshot { dataset: SnapshotDataset::Operational };
+        let path = self._directory.path().join("fleet");
+        drop(self.journal);
+        std::fs::remove_dir_all(&path).unwrap();
+        let journal = FleetJournal::open(&path, &self.inventory, "one").await.unwrap();
+        Self { journal, ..self }
+    }
+
     pub(in crate::collector::fleet::investigations) async fn with_query_history(source: Frame) -> Self {
         assert!(matches!(source.source.observation, SourceObservation::QueryHistory(_)));
         Self::build(0, None, FixtureRoutes::Database, Some(source)).await

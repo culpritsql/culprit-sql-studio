@@ -39,9 +39,7 @@ pub(super) async fn failed_execution(
     original: Frame,
 ) -> (Runtime, DiagnosticEvidenceRef, DiagnosticPolicies) {
     let source = original.source.clone();
-    let mut harness = Harness::with_recovery_store(page_waits, archive).await;
-    harness.inventory.targets[0].schedules[0].collection =
-        ScheduledCollection::Snapshot { dataset: SnapshotDataset::Operational };
+    let mut harness = Harness::with_recovery_store(page_waits, archive).await.that_reads_snapshots().await;
     let mut recipe = RecipeDescriptor {
         id: "fixture.recorded-execution".into(),
         version: 1,
