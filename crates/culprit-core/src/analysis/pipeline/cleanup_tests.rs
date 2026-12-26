@@ -217,14 +217,31 @@ fn scan_pipeline_reuses_the_pure_view_for_independent_native_points_and_tied_ret
 
 #[test]
 fn a_full_roster_does_not_authorize_cross_engine_cleanup_on_a_single_snapshot() {
-    let mut mixed = snapshot(MYSQL);
-    culprit_mssql::facts::scan::set_cleanups(&mut mixed, vec![persistent(), horizon(false)]);
-    let holders = vec![holder(&mixed, "42"), holder(&mixed, "43")];
-    install_retention(&mut mixed, holders);
-    assert_eq!(
-        crate::ResolvedSnapshot::resolve(&mixed, &culprit_portable_roster::builtin_roster()).err(),
-        Some(culprit_model::EngineRefusal::InvalidSource),
-    );
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut sql = snapshot(MSSQL);
+    culprit_mssql::facts::scan::set_cleanups(&mut sql, vec![persistent(), horizon(false)]);
+    let mut pg = snapshot(POSTGRES);
+    let holders = vec![holder(&pg, "42"), holder(&pg, "43")];
+    install_retention(&mut pg, holders);
+    for own in [&sql, &pg] {
+        assert!(crate::ResolvedSnapshot::resolve(own, &roster).is_ok(), "each engine's rows are right in its own scan");
+    }
+
+    let both = [sql.observations.as_slice(), &pg.observations].concat();
+    for foreign in [sql.observations, pg.observations.clone(), both] {
+        // A saved file can claim what no setter would take.
+        let mut mixed = snapshot(MYSQL);
+        mixed.observations = foreign;
+        assert_eq!(
+            crate::ResolvedSnapshot::resolve(&mixed, &roster).err(),
+            Some(culprit_model::EngineRefusal::InvalidSource),
+        );
+    }
+
+    let mut mysql = snapshot(MYSQL);
+    let before = mysql.observations.clone();
+    assert!(postgres::scan::set_retention(&mut mysql, retention(&pg).cloned()).is_err());
+    assert_eq!(mysql.observations, before);
 }
 
 #[test]

@@ -4,10 +4,10 @@ use crate::{
     analysis::{checks::test_own_run, plan_fixture},
 };
 use culprit_check_kit::statement_handle::app_statements;
-use culprit_model::{catalog::ForeignKey, time::ResetMarker};
+use culprit_model::{EngineRefusal, Roster, catalog::ForeignKey, time::ResetMarker};
 use culprit_mssql::{
     catalog::index_operations::contention::{IndexContention, workload::IndexWorkload},
-    hot_rows,
+    hot_rows::{self, ContentionRead},
     lock_escalations::{self, ReadLockEvidence},
 };
 use culprit_portable_roster::{AnyNativePlan, engine_ids};
@@ -47,6 +47,8 @@ fn hot_rows_do_not_name_monitored_catalog_reads() {
     assert!(findings[0].queries.is_empty(), "A catalog read is not application work");
 }
 
+/// A host that doesn't have the plan's engine refuses the whole scan before any check runs. So this asks the pairing of
+/// the statements with their plans, which doesn't rely on that.
 #[test]
 fn a_refused_plan_names_the_same_statements_as_no_plan() {
     let mut snapshot = contended_snapshot();
@@ -58,14 +60,25 @@ fn a_refused_plan_names_the_same_statements_as_no_plan() {
         plan.root.children.clear();
     });
     let id = query.id.clone();
-    let named = |snapshot: &Snapshot| {
-        let found = test_own_run(&hot_rows::DECLARATION, snapshot);
-        assert_eq!(found.len(), 1);
-        found[0].queries.iter().map(|query| query.id.clone()).collect::<Vec<_>>()
+    let sql_server = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let with_postgres = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL, engine_ids::POSTGRES]).unwrap();
+    let named = |snapshot: &Snapshot, roster: &Roster| {
+        with_index_workload(snapshot, roster, |workload| {
+            let read = ContentionRead::observe(&snapshot.index_counters(), None, None, workload);
+            read.statements.into_iter().map(|statement| statement.id).collect::<Vec<_>>()
+        })
     };
-    assert_eq!(named(&snapshot), [id.clone()]);
+    assert_eq!(
+        crate::ResolvedSnapshot::resolve(&snapshot, &sql_server).err(),
+        Some(EngineRefusal::UnknownEngine { tag: "postgres".into() }),
+    );
+    assert!(named(&snapshot, &with_postgres).is_empty(), "A plan that counts says which tables its statement reads");
+    assert_eq!(named(&snapshot, &sql_server), [id.clone()]);
     snapshot.workload.as_mut().unwrap().queries[0].plan = None;
-    assert_eq!(named(&snapshot), [id]);
+    assert_eq!(named(&snapshot, &sql_server), [id.clone()]);
+    let found = test_own_run(&hot_rows::DECLARATION, &snapshot);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].queries.iter().map(|query| query.id.clone()).collect::<Vec<_>>(), [id]);
 }
 
 #[test]
@@ -114,15 +127,21 @@ fn child_table_escalation_without_direct_sql_names_unindexed_parent_foreign_key(
     assert!(!finding.queries.is_empty());
 }
 
-fn read_candidates(snapshot: &Snapshot) -> Vec<(usize, Option<ReadLockEvidence>)> {
-    let roster = culprit_portable_roster::builtin_roster();
-    let plans = culprit_model::CheckEngines::Admitted(&roster).plans();
+/// The statements with those plans that a host with these engines admits.
+fn with_index_workload<R>(snapshot: &Snapshot, roster: &Roster, read: impl FnOnce(&IndexWorkload<'_>) -> R) -> R {
+    let plans = culprit_model::CheckEngines::Admitted(roster).plans();
     let paired = snapshot.checked_pair().unwrap();
     let statements = app_statements(paired.base(), snapshot.queries(), plans, |native| match native {
         AnyNativePlan::Mssql(own) => Some(&**own),
         _ => None,
     });
-    IndexWorkload::new(paired.base(), statements.unwrap()).read_candidates("shop", "orders")
+    read(&IndexWorkload::new(paired.base(), statements.unwrap()))
+}
+
+fn read_candidates(snapshot: &Snapshot) -> Vec<(usize, Option<ReadLockEvidence>)> {
+    with_index_workload(snapshot, &culprit_portable_roster::builtin_roster(), |workload| {
+        workload.read_candidates("shop", "orders")
+    })
 }
 
 #[test]
