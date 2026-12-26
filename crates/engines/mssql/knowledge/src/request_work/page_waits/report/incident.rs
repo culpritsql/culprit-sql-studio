@@ -1,10 +1,11 @@
 //! A writer's plan describes object access. Only the independently observed
 //! holder of the original task at the same mapped target can establish a role.
 use super::super::{
-    MappedPageTarget, MssqlPageTaskWait, PageWaitAddress, PageWaitRelation, PageWaitRequestState, PageWaitTargetKind,
+    MappedPageTarget, MssqlPageTaskWait, PageWaitObservation, PageWaitObservedWait, PageWaitRelation,
+    PageWaitRequestState,
+    busy_page::PageContent,
     focus::{holders::PageTaskHolderFocus, writers::PageWaitWriterFocus},
     holders::{PageTaskHolderObservation, PageTaskHolderRelation},
-    space_page,
     writers::{PageWaitWriterObservation, PageWriterTargetState},
 };
 use super::{holders, kind_message, object_detail, writers};
@@ -17,7 +18,7 @@ use culprit_model::{
     derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole as Role, DerivedWaitBasis},
     i18n::{Message, MessageValue, ReportText},
     locate_error, message,
-    wait_resources::WaitResourceKind,
+    wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
 use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 use culprit_protocol::{
@@ -35,7 +36,12 @@ use culprit_protocol::{
 use serde::Serialize;
 
 /// A retained waiting request explains the sampled page. It does not by itself establish an owner.
-pub fn waiter(report: super::PageWaitReport, key: &str) -> IncidentExplanation {
+pub fn waiter<N: NativeSessionDetails, L: ActivityLock>(
+    report: super::PageWaitReport,
+    rows: &[&PageWaitObservation<RequestPoint<N, L>>],
+    key: &str,
+) -> IncidentExplanation {
+    let row = rows.iter().find(|row| row.key().is_ok_and(|own| own == key));
     let mut explanation = report
         .entries
         .iter()
@@ -49,6 +55,10 @@ pub fn waiter(report: super::PageWaitReport, key: &str) -> IncidentExplanation {
             )
         })
         .unwrap_or_default();
+    explanation.victim_summary = row.and_then(|row| match &row.task_wait {
+        Some(task) => waited(task),
+        None => request_waited(&row.request.key.session.id, row.observed_wait()),
+    });
     explanation.add_limits(report.limitations);
     explanation
 }
@@ -65,45 +75,51 @@ pub fn unexplained<N: NativeSessionDetails, L: ActivityLock, Source>(
     let blocking = participation(frame, &waiter.key, false)?;
     let mut details = vec![];
     super::render_blocking(&blocking, &mut details);
-    details.extend(space_page_words(&resource.native.id));
+    let content = PageContent::by_number(&resource.native.id);
+    details.extend(content.map(|content| content.explain(&[])));
     let mut unknown = vec![message!("view.page_waits.unexplained.cause", end = wait_end(issue, lifecycle))];
     if waiter.work() == RequestWork::Unnamed {
         unknown.push(message!("view.page_waits.no_statement"));
     }
-    let wait = waiter.request_wait();
-    let measured = wait.and_then(|wait| wait.native_type.as_deref().zip(wait.elapsed_ms));
-    let victim_summary = measured.map(|(native, elapsed)| {
-        message!(
-            "view.page_waits.unexplained.wait",
-            kind = MessageValue::keyword(match resource.kind {
-                WaitResourceKind::MemoryPage => "memory",
-                _ => "storage",
-            }),
-            session = waiter.key.session.id.as_str(),
-            time = MessageValue::Duration(elapsed.get() as f64),
-            page = MessageValue::name(&resource.native.id),
-            wait = native
-        )
+    let victim_summary = waiter.request_wait().and_then(|wait| {
+        let wait =
+            PageWaitObservedWait { native_type: wait.native_type.as_deref(), elapsed_ms: wait.elapsed_ms, resource };
+        request_waited(&waiter.key.session.id, wait)
     });
     Ok(IncidentExplanation {
         victim_summary,
         claims: observed(details),
-        action: Some(message!("view.page_waits.unexplained.action")),
         limitations: unknown,
-        ..IncidentExplanation::default()
+        ..what_to_do(content, resource)
     })
 }
 
-/// What the page is, if its number alone tells it.
-fn space_page_words(native: &str) -> Option<Message> {
-    let page = PageWaitAddress::parse_sql_server_resource(native)?.page_id;
-    let kind = match space_page(page)? {
-        PageWaitTargetKind::Pfs => "pfs",
-        PageWaitTargetKind::Gam => "gam",
-        PageWaitTargetKind::Sgam => "sgam",
-        _ => return None,
-    };
-    Some(message!("view.page_waits.unexplained.space", kind = MessageValue::keyword(kind)))
+/// The number of a page can say what to change before anybody knows who had it. A page that comes from storage waits for
+/// the storage, whatever it is for.
+fn what_to_do(content: Option<PageContent<'_>>, resource: &ObservedWaitResource) -> IncidentExplanation {
+    let content = content.filter(|_| resource.kind == WaitResourceKind::MemoryPage);
+    let advice = content.and_then(|content| content.advice());
+    IncidentExplanation {
+        verify: advice.is_some().then(|| message!("view.page_waits.page.verify")),
+        action: advice.or_else(|| Some(message!("view.page_waits.unexplained.action"))),
+        ..IncidentExplanation::default()
+    }
+}
+
+/// Which session waited, for how long and for which page. `None` if the server measured no time.
+fn request_waited(session: &str, wait: PageWaitObservedWait<'_>) -> Option<Message> {
+    let (native, elapsed) = wait.native_type.zip(wait.elapsed_ms)?;
+    Some(message!(
+        "view.page_waits.unexplained.wait",
+        kind = MessageValue::keyword(match wait.resource.kind {
+            WaitResourceKind::MemoryPage => "memory",
+            _ => "storage",
+        }),
+        session = session,
+        time = MessageValue::Duration(elapsed.get() as f64),
+        page = MessageValue::name(&wait.resource.native.id),
+        wait = native
+    ))
 }
 
 /// Whether the cause can still become known, for the sentence that says it is unknown.
@@ -134,12 +150,12 @@ impl TaskPoint<'_> {
             unknown.push(refusal.message());
         }
         unknown.extend(self.missing_right(issue));
+        let content = PageContent::by_number(&self.task.resource.native.id);
         IncidentExplanation {
             victim_summary: waited(self.task),
-            claims: observed(space_page_words(&self.task.resource.native.id).into_iter().collect()),
+            claims: observed(content.map(|content| content.explain(&[])).into_iter().collect()),
             limitations: unknown,
-            action: Some(message!("view.page_waits.unexplained.action")),
-            ..IncidentExplanation::default()
+            ..what_to_do(content, &self.task.resource)
         }
     }
 }

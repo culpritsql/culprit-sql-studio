@@ -34,15 +34,16 @@ fn waited(code: &RequestCode, waits: u32) -> WaitingCode<'_> {
 
 #[test]
 fn the_number_of_a_page_is_enough_if_it_records_free_space() {
-    for (number, kind) in [(1, "PFS"), (2, "GAM"), (3, "SGAM"), (8_088, "PFS")] {
+    for (number, kind) in [(1, "a PFS"), (2, "a GAM"), (3, "an SGAM"), (8_088, "a PFS")] {
         let content = PageContent::new(page(2, number), None);
         let said = content.explain(&[]).render();
-        assert_eq!(
-            said,
-            format!("The page keeps track of the free space in data file 1. SQL Server calls it a {kind} page.")
-        );
+        assert!(said.starts_with(&format!("This page belongs to no table. It is {kind} page:")), "{said}");
+        assert_eq!(PageContent::by_number(&format!("2:1:{number}")), Some(content));
         assert!(content.advice().unwrap().render().contains("tempdb data files"), "{number}");
         assert!(PageContent::new(page(5, number), None).advice().is_none(), "that advice is about tempdb");
+    }
+    for unknown in ["2:1:122", "2:1", "KEY: 7:72057594038845440"] {
+        assert!(PageContent::by_number(unknown).is_none(), "{unknown}");
     }
 }
 

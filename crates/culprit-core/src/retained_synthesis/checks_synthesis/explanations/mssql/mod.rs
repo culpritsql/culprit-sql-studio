@@ -85,7 +85,7 @@ fn page(selected: &super::SelectedReport<'_, '_>, owner: Engine) -> Result<Expla
     let frame = activity.as_ref().map(|activity| activity.frame()).transpose()?;
     let poll = frame.as_ref().map(|frame| PageWaitActivityEvidence::from_frame(source, frame));
     let report = crate::analysis::page_waits::explain(&rows, Some(&outcome), poll, EngineAccess::admitted(owner))?;
-    Ok(incident::waiter(report, &point.key))
+    Ok(incident::waiter(report, &rows, &point.key))
 }
 
 /// A focused answer can only be the single authenticated row in the selected original.

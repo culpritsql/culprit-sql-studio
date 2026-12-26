@@ -2,7 +2,13 @@
 use crate::{
     activity::MssqlActivityPoint,
     diagnostic_signal::MssqlDiagnosticSignal,
-    request_work::page_waits::report::incident::unexplained,
+    request_work::page_waits::{
+        NativePageWait,
+        report::{
+            explain_observations,
+            incident::{unexplained, waiter},
+        },
+    },
     rights,
     test_support::{
         activity::{ActivitySource, frame, receipts},
@@ -19,6 +25,10 @@ use culprit_protocol::{
 };
 
 fn explained(waiter: MssqlActivityPoint) -> String {
+    told(&incident(waiter))
+}
+
+fn incident(waiter: MssqlActivityPoint) -> IncidentExplanation {
     let context = context();
     let source = ActivitySource::read(&context, &context.observed_from, 1);
     let signal = MssqlDiagnosticSignal::PageWait {
@@ -30,9 +40,7 @@ fn explained(waiter: MssqlActivityPoint) -> String {
     let rows = [waiter];
     let receipts = receipts(&source, &rows);
     let frame = frame(&source, &rows, &receipts, true);
-    let explanation: IncidentExplanation =
-        unexplained(&frame, &rows[0], &signal, DiagnosticLifecycle::Active, None).unwrap();
-    told(&explanation)
+    unexplained(&frame, &rows[0], &signal, DiagnosticLifecycle::Active, None).unwrap()
 }
 
 #[test]
@@ -93,4 +101,45 @@ fn a_page_that_records_free_space_is_named_for_a_request_and_for_a_task() {
             assert!(words.is_none_or(|words| told.contains(&format!("{words} page"))), "{page}: {told}");
         }
     }
+}
+
+/// More data files spread the waits for such a page in memory. They don't make its file faster.
+#[test]
+fn only_a_memory_wait_for_a_space_page_of_tempdb_says_what_to_change() {
+    let general = message!("view.page_waits.unexplained.action").render();
+    for (kind, page, is_known) in [
+        (WaitResourceKind::MemoryPage, "2:1:1", true),
+        (WaitResourceKind::MemoryPage, "7:1:1", false),
+        (WaitResourceKind::MemoryPage, "2:1:4144", false),
+        (WaitResourceKind::PageIo, "2:1:1", false),
+    ] {
+        let mut waiter: MssqlActivityPoint = waiting("61", kind).request;
+        waiter.wait.as_mut().unwrap().identified_resources[0].native.id = page.into();
+        let explanation = incident(waiter);
+        let action = explanation.action.unwrap().render();
+        assert_eq!(action.contains("tempdb data files"), is_known, "{kind:?} {page}: {action}");
+        assert_eq!(action == general, !is_known, "{kind:?} {page}: {action}");
+        assert_eq!(explanation.verify.is_some(), is_known, "{kind:?} {page}");
+    }
+}
+
+/// An incident with an answer has no other sentence that says it.
+#[test]
+fn an_incident_with_an_answer_still_says_who_waited() {
+    let said = |row: &NativePageWait, key: &str| {
+        let report = explain_observations::<_, _, ()>(&[row], None, None).unwrap();
+        waiter(report, &[row], key).victim_summary.map(|said| said.render())
+    };
+    let request: NativePageWait = waiting("61", WaitResourceKind::MemoryPage);
+    let sentence = said(&request, &request.key().unwrap());
+    assert_eq!(sentence.as_deref(), Some("Session 61 waited 1 ms for page 7:1:4144 in memory (PAGELATCH_EX)."));
+    assert_eq!(said(&request, "another page"), None);
+
+    let (.., observation) = holder();
+    let task = observation.page.unwrap();
+    let sentence = said(&task, &task.key().unwrap());
+    assert_eq!(
+        sentence.as_deref(),
+        Some("A task of session 42 waited 1.0 s for page 5:1:42 in memory (PAGELATCH_EX).")
+    );
 }

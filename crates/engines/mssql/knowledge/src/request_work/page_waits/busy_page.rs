@@ -63,6 +63,12 @@ impl<'a> PageContent<'a> {
         }
     }
 
+    /// What the number of the page tells by itself, before anybody has looked at it.
+    pub fn by_number(native: &str) -> Option<Self> {
+        let page = PageWaitAddress::parse_sql_server_resource(native)?;
+        space_page(page.page_id).map(|kind| Self::FreeSpace { page, kind })
+    }
+
     /// The owner was read after the wait. In tempdb a page can belong to another temporary table seconds later, so only a
     /// system table counts there.
     pub fn read_later(page: PageWaitAddress, owner: Option<&'a PageWaitObject>) -> Self {
@@ -95,13 +101,12 @@ impl<'a> PageContent<'a> {
 
     fn describe(&self) -> Message {
         match self {
-            Self::FreeSpace { page, kind } => message!(
-                "view.page_waits.page.free_space",
-                file = MessageValue::Digits(page.file_id.to_string()),
-                page = MessageValue::keyword(match kind {
-                    PageWaitTargetKind::Gam => "GAM",
-                    PageWaitTargetKind::Sgam => "SGAM",
-                    _ => "PFS",
+            Self::FreeSpace { kind, .. } => message!(
+                "view.page_waits.unexplained.space",
+                kind = MessageValue::keyword(match kind {
+                    PageWaitTargetKind::Gam => "gam",
+                    PageWaitTargetKind::Sgam => "sgam",
+                    _ => "pfs",
                 })
             ),
             Self::TemporaryTables(owner) => message!("view.page_waits.page.temporary_tables", table = table(owner)),
