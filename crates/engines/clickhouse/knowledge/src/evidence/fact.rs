@@ -58,7 +58,10 @@ impl ClickhouseFact {
     }
 
     /// Publish only the validated focus digest alongside the host's public snapshot header.
-    pub fn published_investigation<Snapshot: Serialize>(&self, snapshot: Snapshot) -> Result<Option<impl Serialize>> {
+    pub(crate) fn published_investigation<Snapshot: Serialize>(
+        &self,
+        snapshot: Snapshot,
+    ) -> Result<Option<impl Serialize>> {
         Ok(self.investigation_key()?.map(|focus_key| PublishedScope::ClickHouseInvestigation { snapshot, focus_key }))
     }
 

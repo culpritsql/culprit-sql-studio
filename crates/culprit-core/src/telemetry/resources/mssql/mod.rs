@@ -27,5 +27,5 @@ fn assert_history_binding(source: &CollectionDescription, expected: bool) {
     } else {
         assert!(completed.is_err());
     }
-    assert_eq!(fact.published_history(header).is_ok(), expected);
+    assert_eq!(fact.published_history(header).is_some(), expected);
 }

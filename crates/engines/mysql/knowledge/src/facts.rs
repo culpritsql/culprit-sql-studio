@@ -88,7 +88,7 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
     }
 
     /// Public coverage deliberately omits the native database, group identity and private replica topology.
-    pub fn published_snapshot<'a, D: Serialize>(
+    pub(crate) fn published_snapshot<'a, D: Serialize>(
         &'a self,
         snapshot: &'a StateSnapshotDescription<D>,
     ) -> Option<impl Serialize + 'a> {

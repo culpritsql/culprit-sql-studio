@@ -13,8 +13,12 @@ use culprit_protocol::{
     },
     collection_selection::Selected,
     scheduler::SchedulerOriginal,
-    source_observation::{ActivityScope, CollectionSource, ScopeProof, SnapshotProof},
+    source_observation::{
+        ActivityScope, CollectionSource, PublishedScope, ScopeProof, ScopedRead, SnapshotProof, published,
+    },
 };
+use serde::Serialize;
+use serde_json::Value;
 
 type Snapshot<D> = StateSnapshotDescription<DatasetFields<D>>;
 
@@ -121,6 +125,27 @@ where
                 backend.and_then(BackendSample::client_database_oid),
             )
         })
+    }
+}
+
+impl<D: Serialize, N: RequestSession, L: ActivityLock, Row, Focused, Focus, Counters, Replica>
+    PublishedScope<D, ActivityBlockingFocusResult<RequestPoint<N, L>>>
+    for PostgresFact<Row, Focused, RequestPoint<N, L>, Focus, Counters, Replica>
+where
+    RequestPoint<N, L>: Serialize,
+{
+    fn published_scope(
+        &self,
+        read: ScopedRead<'_, D, ActivityBlockingFocusResult<RequestPoint<N, L>>>,
+    ) -> Result<Option<Value>> {
+        match (self, read) {
+            (_, ScopedRead::Snapshot(snapshot)) => self.published_snapshot(snapshot).map(published).transpose(),
+            // The readers learn about the request only. How far its maintenance job was stays private.
+            (Self::BlockingMaintenanceProgress(_), ScopedRead::Blocking { snapshot, result }) => {
+                published(result.published_context(snapshot)?).map(Some)
+            }
+            (_, ScopedRead::Blocking { .. } | ScopedRead::Activity { .. } | ScopedRead::History(_)) => Ok(None),
+        }
     }
 }
 

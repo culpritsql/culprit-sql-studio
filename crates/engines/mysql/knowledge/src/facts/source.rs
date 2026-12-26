@@ -12,8 +12,12 @@ use culprit_protocol::{
         RequestSession,
     },
     collection_selection::Selected,
-    source_observation::{ActivityScope, CollectionSource, ScopeProof, SnapshotProof},
+    source_observation::{
+        ActivityScope, CollectionSource, PublishedScope, ScopeProof, ScopedRead, SnapshotProof, published,
+    },
 };
+use serde::Serialize;
+use serde_json::Value;
 
 type Snapshot<D> = StateSnapshotDescription<DatasetFields<D>>;
 
@@ -165,6 +169,25 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
             | Self::MariadbGalera(_)
             | Self::SessionMemory(_)
             | Self::CurrentRequestWork(_) => false,
+        }
+    }
+}
+
+impl<D: Serialize, N: RequestSession, L: ActivityLock, Row, Read>
+    PublishedScope<D, ActivityBlockingFocusResult<RequestPoint<N, L>>>
+    for MysqlFact<Row, Read, ActivityBlockingFocusResult<RequestPoint<N, L>>>
+{
+    fn published_scope(
+        &self,
+        read: ScopedRead<'_, D, ActivityBlockingFocusResult<RequestPoint<N, L>>>,
+    ) -> Result<Option<Value>> {
+        match read {
+            ScopedRead::Snapshot(snapshot) => self.published_snapshot(snapshot).map(published).transpose(),
+            ScopedRead::Activity { snapshot, keys } => {
+                let Some(context) = self.metadata_lock_context() else { return Ok(None) };
+                published(context.published_context(snapshot, keys)?).map(Some)
+            }
+            ScopedRead::Blocking { .. } | ScopedRead::History(_) => Ok(None),
         }
     }
 }

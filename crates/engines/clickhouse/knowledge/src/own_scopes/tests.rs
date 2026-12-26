@@ -2,9 +2,8 @@ use super::*;
 use crate::evidence::{CLICKHOUSE_OPERATIONAL_SOURCE, ClickHouseRequestIdentity};
 use culprit_model::{DatabaseIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_protocol::{SourcePartition, own_rows::test_support::SavedRead};
-use std::convert::Infallible;
 
-type Read = SavedRead<Infallible>;
+type Read = SavedRead<()>;
 
 /// What one recorded request did.
 fn investigation(query_id: &str) -> ClickHouseInvestigation {
@@ -95,8 +94,8 @@ fn a_scope_that_isnt_valid_covers_nothing() {
     let consistent = |read: &Read| ScopeProof::<_, _, ()>::scope_partition_is_consistent(&own, read, &read.snapshot);
     assert!(consistent(&saved()));
     assert!(!consistent(&settings));
-    let accepts = |scope: &ClickhouseFact, subject, dataset: DatasetFields<Infallible>| {
-        SelectionTarget::<Infallible, ()>::is_valid_snapshot_selection(scope, &subject, dataset)
+    let accepts = |scope: &ClickhouseFact, subject, dataset: DatasetFields<()>| {
+        SelectionTarget::<(), ()>::is_valid_snapshot_selection(scope, &subject, dataset)
     };
     assert!(accepts(&own, CollectionSubject::Database, DatasetFields::Operational));
     assert!(!accepts(&own, CollectionSubject::Database, DatasetFields::Settings));
@@ -105,12 +104,25 @@ fn a_scope_that_isnt_valid_covers_nothing() {
 
 #[test]
 fn only_the_operational_read_of_one_request_has_a_recipe() {
-    let recipe = |fact: &ClickhouseFact, dataset: DatasetFields<Infallible>| {
-        SelectionTarget::<Infallible, ()>::selection_recipe_kind(fact, dataset)
+    let recipe = |fact: &ClickhouseFact, dataset: DatasetFields<()>| {
+        SelectionTarget::<(), ()>::selection_recipe_kind(fact, dataset)
     };
     let own = scope(investigation("one"));
     assert_eq!(recipe(&own, DatasetFields::Operational), Some(RecordedExecutionRecipe));
     assert_eq!(recipe(&own, DatasetFields::Settings), None);
-    let work = ClickhouseFact::CurrentRequestWork(Box::new(crate::evidence::fact::tests::request_work()));
+    let work = ClickhouseFact::CurrentRequestWork(Box::new(crate::evidence::request_work()));
     assert_eq!(recipe(&work, DatasetFields::Operational), None, "a running request isn't recorded yet");
+}
+
+#[test]
+fn a_publication_names_the_followed_request_only_by_its_key() {
+    let own = scope(investigation("one"));
+    let read = saved();
+    let shown = |read| PublishedScope::<DatasetFields<()>, ()>::published_scope(&own, read).unwrap();
+    let context = shown(ScopedRead::Snapshot(&read.snapshot)).unwrap().to_string();
+    assert!(context.contains(&investigation("one").key().unwrap()), "{context}");
+    assert!(!context.contains("db.example.test") && !context.contains("demo-1"), "{context}");
+    let work = ClickhouseFact::CurrentRequestWork(Box::new(crate::evidence::request_work()));
+    let unscoped = PublishedScope::<_, ()>::published_scope(&work, ScopedRead::Snapshot(&read.snapshot));
+    assert!(unscoped.unwrap().is_none(), "a row isn't the scope of a read");
 }

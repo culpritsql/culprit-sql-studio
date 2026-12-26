@@ -13,9 +13,10 @@ use culprit_protocol::{
     collection_selection::Selected,
     own_rows::RowSource,
     scheduler::SchedulerOriginal,
-    source_observation::{SampleProof, SampleScope, ScopeProof, SnapshotProof},
+    source_observation::{PublishedScope, SampleProof, SampleScope, ScopeProof, ScopedRead, SnapshotProof, published},
 };
 use serde::Serialize;
+use serde_json::Value;
 
 type Fact<Session, Lock, Source, Row> = MssqlFact<RequestPoint<Session, Lock>, Source, Row>;
 type Snapshot<D> = StateSnapshotDescription<DatasetFields<D>>;
@@ -48,7 +49,7 @@ where
     }
 }
 
-impl<Request, Source, Row> SampleScope for MssqlFact<Request, Source, Row> {
+impl<Session: RequestSession, Lock: ActivityLock, Source, Row> SampleScope for Fact<Session, Lock, Source, Row> {
     fn sample_proof(&self, header: &SampleHistoryHeader) -> Option<&dyn SampleProof> {
         Some(match self.scoped_history(header)? {
             ScopedHistory::Readable(history) => history,
@@ -115,6 +116,22 @@ where
 
     fn scope_activity_focus(&self) -> Option<&ActivityRequestFocus<RequestPoint<Session, Lock>>> {
         self.scope_activity_focus()
+    }
+}
+
+impl<D, Blocking, Session, Lock, Source, Row> PublishedScope<D, Blocking> for Fact<Session, Lock, Source, Row>
+where
+    D: Serialize,
+    Session: RequestSession,
+    Lock: ActivityLock,
+    RequestPoint<Session, Lock>: Serialize,
+{
+    fn published_scope(&self, read: ScopedRead<'_, D, Blocking>) -> Result<Option<Value>> {
+        match read {
+            ScopedRead::Snapshot(snapshot) => self.published_snapshot(snapshot)?.map(published).transpose(),
+            ScopedRead::History(header) => self.published_history(header).map(published).transpose(),
+            ScopedRead::Blocking { .. } | ScopedRead::Activity { .. } => Ok(None),
+        }
     }
 }
 

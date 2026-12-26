@@ -1019,15 +1019,13 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
     pub fn published_history<'a>(
         &'a self,
         header: &culprit_protocol::SampleHistoryHeader,
-    ) -> culprit_model::Result<impl Serialize + 'a> {
-        self.scoped_history(header)
-            .map(|scope| scope.published())
-            .ok_or_else(|| culprit_model::error_detail::DeliveryProblem::Integrity.error())
+    ) -> Option<impl Serialize + 'a> {
+        self.scoped_history(header).map(|scope| scope.published())
     }
 
     /// Only explicitly published fields may cross from a private capture into analytical coverage.
     /// Selected operations publish through their registration instead of an unattached scope.
-    pub fn published_snapshot<'a, D: Serialize>(
+    pub(crate) fn published_snapshot<'a, D: Serialize>(
         &'a self,
         snapshot: &'a culprit_protocol::StateSnapshotDescription<D>,
     ) -> culprit_model::Result<Option<impl Serialize + 'a>>

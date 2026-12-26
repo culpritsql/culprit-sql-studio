@@ -145,17 +145,12 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
         matches!(self, Self::TimescaleJobs { .. })
     }
 
-    pub fn published_snapshot<'a, D: Serialize>(
+    pub(crate) fn published_snapshot<'a, D: Serialize>(
         &'a self,
         snapshot: &'a StateSnapshotDescription<D>,
     ) -> Option<impl Serialize + 'a> {
         let Self::TimescaleJobsScope { metadata } = self else { return None };
         Some(PublishedSnapshot::Jobs { snapshot, metadata })
-    }
-
-    /// The public blocking closure covers the request only. Its private maintenance sample stays separate.
-    pub fn publishes_blocking_context(&self) -> bool {
-        matches!(self, Self::BlockingMaintenanceProgress(_))
     }
 
     pub fn bind_jobs(&self, rows: culprit_protocol::scheduler::SchedulerRows<Row>, read_complete: bool) -> Option<Self>

@@ -5,7 +5,6 @@ mod decode;
 mod investigations;
 mod mssql;
 mod prepared;
-pub(crate) use prepared::PreparedNative;
 
 /// Only owner-curated coverage crosses a selected-read binding. The union is transparent
 /// because each native public context already carries its own wire discriminator.
@@ -18,7 +17,6 @@ pub(crate) enum SelectedContext<'a> {
 pub(crate) use columns::project_into;
 pub use columns::project_record;
 pub use context::observation;
-pub(crate) use context::serialize;
 pub use decode::decode_record;
 pub use investigations::{lineage, source_stage};
 pub use mssql::{

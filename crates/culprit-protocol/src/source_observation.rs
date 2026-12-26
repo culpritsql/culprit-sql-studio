@@ -32,7 +32,7 @@ mod window;
 pub use binding::*;
 pub use failures::FailureAcquisition;
 pub use identity::RecordKey;
-pub use publication::PublishedReadKeys;
+pub use publication::{PublishedReadKeys, PublishedScope, ScopedRead, published};
 pub const DIAGNOSTICS_SOURCE: &str = "culprit-diagnostics";
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]

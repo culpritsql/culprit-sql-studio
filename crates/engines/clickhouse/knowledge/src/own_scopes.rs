@@ -6,8 +6,10 @@ use culprit_protocol::{
     CollectionSubject, DatasetFields, StateSnapshotDescription, TelemetryCollection,
     activity::ActivityRequestFocus,
     collection_selection::{Selected, SelectionTarget},
-    source_observation::{CollectionSource, ScopeProof, SnapshotProof},
+    source_observation::{CollectionSource, PublishedScope, ScopeProof, ScopedRead, SnapshotProof, published},
 };
+use serde::Serialize;
+use serde_json::Value;
 
 type Snapshot<D> = StateSnapshotDescription<DatasetFields<D>>;
 
@@ -82,6 +84,15 @@ impl<D, Request> SelectionTarget<D, Request> for ClickhouseFact {
 
     fn selection_requires_authenticated_parent(&self) -> bool {
         false
+    }
+}
+
+impl<D: Serialize, Blocking> PublishedScope<D, Blocking> for ClickhouseFact {
+    fn published_scope(&self, read: ScopedRead<'_, D, Blocking>) -> Result<Option<Value>> {
+        match read {
+            ScopedRead::Snapshot(snapshot) => self.published_investigation(snapshot)?.map(published).transpose(),
+            ScopedRead::History(_) | ScopedRead::Blocking { .. } | ScopedRead::Activity { .. } => Ok(None),
+        }
     }
 }
 
