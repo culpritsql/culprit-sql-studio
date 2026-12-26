@@ -9,6 +9,7 @@ use super::*;
 use culprit_collector::clock;
 use culprit_model::error::NamedRule;
 use culprit_mssql_provider::native_test_support::scripted::ClosingHour;
+use culprit_protocol::blocking::MAX_EARLIER_READS;
 use culprit_protocol::{CollectionStatus, CollectionTarget, DeliveryPhase, DiagnosisRefusal};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -158,7 +159,10 @@ async fn an_hour_in_parts_late_rows_and_a_restart_delay_no_poll_and_lose_nothing
         assert!(entry.times.admitted_ms.unwrap() > recent, "{entry:#?}");
     }
     shard::everything_is_delivered(&collector.runtime, &collector.config, &log).await;
-    assert!(collector.local_copies().await.is_empty(), "the local copies have to leave in the end");
+    assert!(collector.local_polls().await.is_empty(), "the local copies have to leave in the end");
+    let for_later = DATABASES.len() * (1 + MAX_EARLIER_READS);
+    let kept = collector.local_copies().await;
+    assert!(kept.len() <= for_later, "of each database, the newest hour and the last reads with SQL: {kept:?}");
     let archived = collector.local.recovery.committed_ranges().await.unwrap();
     warehouse.assert_everything_arrived_once(&archived);
 

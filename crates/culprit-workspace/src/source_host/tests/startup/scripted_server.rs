@@ -7,7 +7,7 @@ use super::shard::{self, Archive, Samples, Warehouse, schedule};
 use super::*;
 use chrono::{DateTime, TimeDelta, Utc};
 use culprit_collector::clock;
-use culprit_core::evidence::NativeRange;
+use culprit_core::evidence::{NativeRange, RangeManifest};
 use culprit_core::telemetry::{ExportedRecord, RecipeSelector};
 use culprit_evidence::analytical::{catalog::LogicalCatalog, envelope::Envelope};
 use culprit_evidence::delivery::recovery::{TypedRecoveryRecords, reopen};
@@ -19,7 +19,9 @@ use culprit_mssql_provider::native_test_support::scripted::{
     self, ClosingHour, RecordedHours, ScriptError, page_targets,
 };
 use culprit_portable_roster::engine_ids;
-use culprit_protocol::{CollectionTarget, RecipePurpose, TelemetryStream, connection::ConnectionSpec};
+use culprit_protocol::{
+    CollectionTarget, RecipePurpose, TelemetryStream, connection::ConnectionSpec, source_observation::SourceObservation,
+};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Mutex;
@@ -630,6 +632,20 @@ impl Collector {
         let kept = Outbox::inspect(&state, 100, None).await.unwrap();
         assert_eq!(kept.next_cursor, None);
         kept.entries.into_iter().map(|entry| entry.capture.observation_id).collect()
+    }
+
+    /// The polls among them. Everything else can stay for the answers to come, such as the newest hour of Query Store
+    /// and the last few reads that have the SQL of a statement.
+    pub(super) async fn local_polls(&self) -> Vec<String> {
+        let copies = self.local_copies().await;
+        let archived = self.local.recovery.committed_ranges().await.unwrap();
+        let archived = archived.iter().filter(|range| copies.contains(&range.capture.observation_id));
+        let is_poll = |range: &&RangeManifest| {
+            matches!(range.source.observation, SourceObservation::Activity { .. }) && range.investigation.is_none()
+        };
+        let polls = archived.clone().filter(is_poll).map(|range| range.capture.observation_id.clone()).collect();
+        assert_eq!(archived.count(), copies.len(), "the archive has all of them");
+        polls
     }
 
     /// What the warehouse gets, read back from the archive.

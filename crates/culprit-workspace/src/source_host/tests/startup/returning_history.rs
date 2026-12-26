@@ -86,7 +86,7 @@ async fn an_incident_that_ends_before_the_last_diagnosis_is_back_is_told_as_well
 async fn an_incident_begins_while_the_archive_is_silent(goes_on: bool) {
     let used = Arc::new(AtomicBool::new(false));
     let answer = {
-        let (busy, idle, used) = (Reads::recorded(), Reads::recorded().idle(), used.clone());
+        let (busy, idle, used) = (Reads::recorded().with_long_requests(), Reads::recorded().idle(), used.clone());
         move |database: &str, request: &CollectionRequest| {
             let reads = if used.load(Ordering::SeqCst) { &busy } else { &idle };
             reads.answer(database, request)
@@ -144,7 +144,9 @@ async fn an_incident_begins_while_the_archive_is_silent(goes_on: bool) {
         // An alert asks for what was found in the last minutes, and the incident itself says since when it goes on.
         assert!(first.analyzed_at.datetime() >= answered, "nobody could find it before");
         let began_before = (answered - first.episode.first_seen_at.datetime()).to_std().unwrap();
-        assert!(began_before > A_WHILE - Samples::LONGEST_GAP, "it began {began_before:?} before the archive answered");
+        // The second sample that has the request opens its incident.
+        let least = A_WHILE - 2 * Samples::LONGEST_GAP;
+        assert!(began_before > least, "it began {began_before:?} before the archive answered");
         let has_ended = last.episode.lifecycle == DiagnosticLifecycle::Resolved;
         assert!(goes_on || has_ended && last.episode.last_seen_at.datetime() <= over, "{last:#?}");
         any_goes_on |= !has_ended;

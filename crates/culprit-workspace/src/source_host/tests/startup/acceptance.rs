@@ -159,7 +159,7 @@ fn with_role(incident: &Row, role: &str) -> Vec<String> {
     let participants = parsed(incident, "Participants");
     let has_role = |one: &&Value| super::scripted_server::roles(one).contains(&role);
     let with_role = participants.as_array().unwrap().iter().filter(has_role);
-    with_role.map(|one| one["session"]["id"].as_str().unwrap().to_owned()).collect()
+    with_role.map(|one| one["id"].as_str().unwrap().to_owned()).collect()
 }
 
 /// Six sessions that one poll saw and nobody finds again. The statement at the head is the whole transaction, so it took
@@ -290,7 +290,7 @@ async fn a_blocker_that_still_runs_shows_its_statement_and_the_procedure_around_
 
     let case = incident(&collector, "Lock-wait").await;
     let participants = parsed(&case, "Participants");
-    let blocker = participants.as_array().unwrap().iter().find(|one| one["session"]["id"] == "71").unwrap();
+    let blocker = participants.as_array().unwrap().iter().find(|one| one["id"] == "71").unwrap();
     let [known] = blocker["statements"].as_array().unwrap().as_slice() else { panic!("{blocker}") };
     let known = known["statement"].get("statement").unwrap_or(&known["statement"]);
     assert!(known["sql"]["text"].as_str().unwrap().contains("UPDATE dbo.stock_days"), "{known}");
@@ -435,7 +435,7 @@ async fn a_deadlock_names_both_statements_and_both_locks_and_blames_nobody_for_b
     let participants = participants.as_array().unwrap();
     assert_eq!(participants.len(), 2, "{participants:#?}");
     for (session, table) in [("81", "dbo.visits"), ("82", "dbo.stock_days")] {
-        let one = participants.iter().find(|one| one["session"]["id"] == session).unwrap();
+        let one = participants.iter().find(|one| one["id"] == session).unwrap();
         assert!(one["statements"].to_string().contains(table), "{one:#?}");
     }
     let waits = parsed(&case, "WaitEdges");
@@ -475,7 +475,7 @@ async fn a_session_that_waits_for_a_commit_shows_the_commit_and_what_that_waits_
     let participants = parsed(&case, "Participants");
     let of = |session: &str| {
         let mut all = participants.as_array().unwrap().iter();
-        all.find(|one| one["session"]["id"] == session).unwrap().to_string()
+        all.find(|one| one["id"] == session).unwrap().to_string()
     };
     assert!(of("71").contains("WRITELOG") && of("71").contains("COMMIT TRANSACTION"), "{}", of("71"));
     assert!(of("72").contains("dbo.book_order") && !of("72").contains("17"), "{}", of("72"));
@@ -513,7 +513,7 @@ async fn late_numbers_a_correction_and_a_late_plan_improve_the_same_case_once_ea
     let first = incident(&collector, "Lock-wait").await;
     assert_eq!(string(&first, "AttributionStatus"), "statement-confirmed");
     assert!(locks(&first).is_empty(), "the hour is still open");
-    assert!(collector.local_copies().await.is_empty(), "the collector has let go of the first capture");
+    assert!(collector.local_polls().await.is_empty(), "the collector has let go of the first capture");
 
     works(&collector, left_until(600)).await;
     let with_the_hour = incident(&collector, "Lock-wait").await;

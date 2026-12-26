@@ -176,7 +176,8 @@ impl Chain {
         ])
     }
 
-    /// As SQL Server 2025 answered in the recorded cases of `request_work::lock_proof`.
+    /// As SQL Server 2025 answered in the recorded cases of `request_work::lock_proof`. These servers are databases in
+    /// Azure, which show nobody but their owner how a request was started.
     fn transaction_of(&self, head: &str, ordinal: i64, read_at: &Val) -> NativeRow {
         let session = attribute(head, "session").and_then(|session| session.parse().ok());
         let Some(member) = self.member(session.unwrap_or_else(|| panic!("{head}"))) else {
@@ -185,10 +186,10 @@ impl Chain {
         let is_there = self.holder != Holder::Gone;
         let is_idle = is_there && member.state == State::Sleeps;
         let runs = is_there && self.holder != Holder::WentOn && !is_idle;
-        let (level, sent_by) = match member.sent {
-            Sent::AsBatch => (0, "Language Event"),
-            Sent::InProcedure => (1, "RPC Event"),
-            Sent::WithParameters => (2, "RPC Event"),
+        let level = match member.sent {
+            Sent::AsBatch => 0,
+            Sent::InProcedure => 1,
+            Sent::WithParameters => 2,
         };
         let in_procedure = runs && member.sent == Sent::InProcedure;
         let opened = self.holder != Holder::OneStatement;
@@ -202,6 +203,8 @@ impl Chain {
             ("locks_held", Val::Int(6_266)),
             ("all_visible", Val::Bool(true)),
             ("clr_enabled", Val::Int(0)),
+            ("started", text("not-asked")),
+            ("has_service_broker", Val::Bool(false)),
             ("still_runs", Val::Bool(runs)),
             ("still_idle", Val::Bool(is_idle)),
             ("named_as_blocker", Val::Bool(is_there)),
@@ -215,8 +218,9 @@ impl Chain {
             ("bound", of_the_transaction(Val::Bool(false))),
             ("module_type", if in_procedure { text("P") } else { Val::Null }),
             ("native", if in_procedure { Val::Bool(false) } else { Val::Null }),
-            ("event_type", if runs { text(sent_by) } else { Val::Null }),
+            ("event_type", Val::Null),
             ("sent_as_such", Val::Null),
+            ("named_parameters", if runs && level == 2 { Val::Bool(true) } else { Val::Null }),
             ("connections", if is_idle { Val::Int(1) } else { Val::Null }),
             ("began_in_last_request", if is_idle { Val::Bool(self.holder == Holder::LastBatch) } else { Val::Null }),
             ("cursors", Val::Null),
@@ -233,6 +237,8 @@ fn not_visible(ordinal: i64, read_at: &Val) -> NativeRow {
         ("list", text("refused")),
         ("all_visible", Val::Bool(false)),
         ("clr_enabled", Val::Int(0)),
+        ("started", text("not-asked")),
+        ("has_service_broker", Val::Bool(false)),
         ("still_runs", Val::Bool(false)),
         ("still_idle", Val::Bool(false)),
         ("named_as_blocker", Val::Bool(true)),
@@ -251,6 +257,7 @@ fn not_visible(ordinal: i64, read_at: &Val) -> NativeRow {
         "native",
         "event_type",
         "sent_as_such",
+        "named_parameters",
         "connections",
         "began_in_last_request",
         "cursors",

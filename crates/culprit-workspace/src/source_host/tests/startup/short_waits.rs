@@ -222,10 +222,10 @@ async fn a_short_page_wait_keeps_its_evidence_until_its_last_revision_is_deliver
             assert!(mechanism.contains(&seen_in(samples, samples, most)), "{mechanism}");
             assert!(mechanism.contains(&owner_sentence(wait.owner, named)), "{mechanism}");
             let says = |sentence: &str| unknown.iter().any(|said| said.contains(sentence));
-            // A follow-up says it beside what it saw. Without one, it's among what isn't known.
-            let place = if wait.ms >= LASTING_MS { std::slice::from_ref(&mechanism) } else { unknown.as_slice() };
-            let without_sql = place.iter().any(|said| said.contains("SQL Server showed no active statement"));
-            assert_eq!(without_sql, !wait.has_statement, "{place:?}");
+            // A follow-up that still reads the page says it beside what it saw. Else it's among what isn't known.
+            let no_statement = "SQL Server showed no active statement";
+            let without_sql = mechanism.contains(no_statement) || says(no_statement);
+            assert_eq!(without_sql, !wait.has_statement, "{mechanism} {unknown:?}");
             if wait.ms >= LASTING_MS {
                 assert!(mechanism.contains("The current catalog mapped the page to dbo.orders"), "{mechanism}");
                 let gives_up = says("cause is unknown") || mechanism.contains("cause is unknown");
@@ -239,10 +239,14 @@ async fn a_short_page_wait_keeps_its_evidence_until_its_last_revision_is_deliver
                 victim,
                 format!("Session {session} waited {waited} s for page {page} in memory ({}).", wait.kind)
             );
-            assert!(
-                says("The wait had ended before a follow-up could look at it, so its cause is unknown."),
-                "{unknown:?}"
-            );
+            let names_the_table = mechanism.contains("The page belongs to index PK_orders of table dbo.orders.");
+            assert!(names_the_table || database != SHOP, "its follow-up came in time: {mechanism}");
+            let has_ended = if names_the_table {
+                mechanism.contains("The wait had already ended.")
+            } else {
+                says("The wait had ended before a follow-up could look at it, so its cause is unknown.")
+            };
+            assert!(has_ended, "{mechanism} {unknown:?}");
             assert_eq!(
                 string(last, "DeveloperAction"),
                 "There is no known cause to fix. If requests wait for this page again, compare what they run at that time."

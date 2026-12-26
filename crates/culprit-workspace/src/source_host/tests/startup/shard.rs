@@ -32,7 +32,7 @@ use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionStatus, DiagnosisRefusal, HeldCaptures};
 use culprit_protocol::{
     CollectionTarget, EventHistoryDescription, SampleHistoryDescription, SourcePartition, SourceShutdown,
-    StateSnapshotDescription, TelemetryStream, source_observation::SourceObservation,
+    StateSnapshotDescription, TelemetryStream, collector_fleet::UNKNOWN_RUN_MS, source_observation::SourceObservation,
 };
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -441,6 +441,17 @@ impl Reads {
         let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { panic!("no activity") };
         (snapshot.native_rows, snapshot.observations) = (0, 0);
         snapshot.coverage = StateSourceCoverage::collected(snapshot.coverage.source.clone(), 0);
+        self
+    }
+
+    /// The same databases while each request has run so long that it opens an incident, and waits for nothing.
+    pub(super) fn with_long_requests(mut self) -> Self {
+        for row in &mut self.activity.1 {
+            let TelemetryRecord::Activity(row) = row else { panic!("not activity") };
+            if row.key.request.is_some() {
+                (row.elapsed_ms, row.wait) = (Some(u64::from(UNKNOWN_RUN_MS).into()), None);
+            }
+        }
         self
     }
 
