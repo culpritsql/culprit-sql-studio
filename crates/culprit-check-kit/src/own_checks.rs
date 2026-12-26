@@ -5,11 +5,11 @@
 
 use crate::{
     Check, CheckDecl, ListedCheck, Scan, SharedCheck, engine_policy::AnalysisPolicies,
-    index_findings::links::CatalogLinks, index_remedy::IndexCatalog,
+    index_findings::links::CatalogLinks, index_remedy::IndexCatalog, statement_handle::AppStatement,
 };
 use culprit_model::{
-    ResolvedServer, Result, SectionProvenance, SourceOutcome, plan::PortablePlan, reports::advice::IndexCandidate,
-    workload::LoggedFailure,
+    DatabaseIdentity, ResolvedServer, Result, SectionProvenance, ServerInfo, SourceOutcome, plan::PortablePlan,
+    reports::advice::IndexCandidate, resources::SpaceUsage, workload::LoggedFailure,
 };
 use std::{marker::PhantomData, sync::LazyLock};
 
@@ -23,6 +23,12 @@ pub trait OwnEvidence<'s, Own: OwnChecks> {
     fn facts(&self) -> OwnFacts<'s, Own>;
     /// What the engine itself measured about the statement in this position of the scan.
     fn measured(&self, statement: usize) -> Option<&'s Own::Measured>;
+    /// What the engine itself keeps on the index in this position of the scan.
+    fn on_index(&self, index: usize) -> Option<&'s Own::OnIndex>;
+    /// The statements of the application. Statements that only watch the server aren't among them.
+    fn app_statements(&self) -> Result<Vec<AppStatement<'s, Own::Planned>>>;
+    /// How full the files of this database are, as any engine measures it.
+    fn spaces(&self) -> Vec<&'s SpaceUsage>;
     /// The admitted plan of each statement, in the order of the scan's statements.
     fn plans(&self) -> Result<Vec<Option<&'s PortablePlan>>>;
     fn catalog(&self) -> Result<Box<dyn IndexCatalog<'s> + 's>>;
@@ -32,7 +38,8 @@ pub trait OwnEvidence<'s, Own: OwnChecks> {
     fn prepared(&self) -> &Own::Prepared<'s>;
 }
 
-/// What the engine itself recorded: each observation, and the facts that a scan holds once.
+/// What the engine itself recorded about the scanned database: each observation, and the facts that a scan holds once.
+/// The host leaves out what [`OwnChecks::is_about`] refuses, so a check can't forget to ask.
 pub struct OwnFacts<'s, Own: OwnChecks> {
     pub observed: Vec<&'s Own>,
     pub recorded: Option<&'s Own::Recorded>,
@@ -106,8 +113,15 @@ pub trait OwnChecks: Sized + 'static {
     type Recorded: 'static;
     /// What it measures about a statement and no other engine does. An empty type is an engine without such figures.
     type Measured: 'static;
+    /// What it keeps on an index and no other engine does.
+    type OnIndex: 'static;
+    /// What it reads from a plan and no other engine does.
+    type Planned: 'static;
     type Prepared<'s>: Default;
     const CHECKS: &'static [OwnCheck<Self>];
+    /// Whether this fact is about the scanned database. A capture that was attached to a scan names its own target, and
+    /// [`culprit_protocol::CollectionTarget`] compares the two. What the scan read itself is always about it.
+    fn is_about(&self, server: &ServerInfo, scanned: Option<&DatabaseIdentity>) -> bool;
     /// Judges the settings of this scan, for the check about settings that every engine shares. `None` is an engine
     /// that has nothing to say about its settings.
     fn settings_check<'s>(evidence: &dyn OwnEvidence<'s, Self>) -> Result<Option<Box<dyn Check + 's>>>;

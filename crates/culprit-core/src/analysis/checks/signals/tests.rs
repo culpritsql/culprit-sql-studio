@@ -1,7 +1,7 @@
 use super::{
-    BigResultCheck, ConnectionChurnCheck, FailingQueryCheck, FileIo, FileKind, Finding, HotRowsCheck, LargeRowsCheck,
-    LastPageInsertCheck, LockEscalationsCheck, LockTimeCheck, LogVolumeCheck, PlanningTimeCheck, ReplicaLagCheck,
-    Severity, SlowStorageCheck, UntrustedConstraintCheck, operational_errors, restate_large_rows, sequence_capacity,
+    BigResultCheck, ConnectionChurnCheck, FailingQueryCheck, FileIo, FileKind, Finding, LargeRowsCheck, LockTimeCheck,
+    LogVolumeCheck, PlanningTimeCheck, ReplicaLagCheck, Severity, SlowStorageCheck, UntrustedConstraintCheck,
+    operational_errors, restate_large_rows, sequence_capacity,
 };
 use crate::QueryStat;
 use crate::SnapshotDraft as Snapshot;
@@ -19,8 +19,11 @@ use culprit_model::{
     catalog::{ColumnHistogram, ConstraintIssue, ConstraintKind},
     resources::{Replica, ReplicaRole, Signal, SignalUnit},
 };
-use culprit_mssql::catalog::index_operations::contention::IndexContention;
-use culprit_mssql::catalog::index_operations::contention::history::events::ESCALATIONS_METRIC;
+use culprit_mssql::{
+    catalog::index_operations::contention::{IndexContention, history::events::ESCALATIONS_METRIC},
+    hot_rows, lock_escalations,
+    pressure_checks::page_latch,
+};
 use culprit_postgres_knowledge::{
     dead_rows::DECLARATION as DEAD_ROWS, hot_updates::DECLARATION as HOT_UPDATES,
     jit_overhead::DECLARATION as JIT_OVERHEAD, table_bloat::DECLARATION as TABLE_BLOAT,
@@ -504,11 +507,11 @@ fn hot_rows_and_last_page() {
         }
         .into(),
     );
-    let hot = crate::analysis::checks::test_kit_run(&HotRowsCheck, &s);
+    let hot = test_own_run(&hot_rows::DECLARATION, &s);
     assert_eq!(hot[0].title, format!("{table} has 40 recorded historical lock waits"));
     assert_eq!(hot[0].actionability, culprit_model::finding::Actionability::Information);
     assert!(hot[0].summary.contains("escalated"));
-    let page = crate::analysis::checks::test_kit_run(&LastPageInsertCheck, &s);
+    let page = test_own_run(&page_latch::DECLARATION, &s);
     assert_eq!(page[0].title, format!("Page-latch waits on {index}"));
     assert!(page[0].fix.as_ref().unwrap().sql.is_none());
     assert!(page[0].queries.is_empty());
@@ -569,13 +572,13 @@ fn index_contention_never_borrows_server_or_workload_uptime() {
         c.page_latch_waits = 50_000.0;
         c.page_latch_wait_ms = 900_000.0;
     }
-    let escalations = crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s);
-    let latch = crate::analysis::checks::test_kit_run(&LastPageInsertCheck, &s);
+    let escalations = test_own_run(&lock_escalations::DECLARATION, &s);
+    let latch = test_own_run(&page_latch::DECLARATION, &s);
     for findings in [escalations, latch] {
         assert!(!findings.is_empty());
         assert!(findings.iter().all(|f| f.severity == Severity::Low && !f.is_actionable()));
     }
-    let finding = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0];
+    let finding = &test_own_run(&lock_escalations::DECLARATION, &s)[0];
     assert!(finding.summary.contains("reset time is unknown"), "{}", finding.summary);
     assert!(!finding.summary.contains("too little time"));
 }
@@ -585,7 +588,7 @@ fn aggregating_indexes_with_different_reset_epochs_establishes_no_rate() {
     let mut s = escalations_on("orders", escalating(20.0, 0.0, 0.0), escalating(20.0, 0.0, 0.0));
     s.indexes.last_mut().unwrap().contention_mut().unwrap().reset =
         culprit_model::time::ResetMarker::At("2026-10-11T06:00:00Z".into());
-    let finding = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0];
+    let finding = &test_own_run(&lock_escalations::DECLARATION, &s)[0];
     assert_eq!(finding.severity, Severity::Low);
     assert!(!finding.is_actionable());
     assert!(finding.summary.contains("reset time is unknown"), "{}", finding.summary);
@@ -610,7 +613,7 @@ fn an_escalation_names_only_a_write_to_that_local_table() {
     ] {
         query.text = text.into();
         snapshot.workload.as_mut().unwrap().queries = vec![query.clone()];
-        let findings = crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &snapshot);
+        let findings = test_own_run(&lock_escalations::DECLARATION, &snapshot);
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].queries.iter().any(|statement| statement.id == query.id), attributed, "{text}");
     }
@@ -631,7 +634,7 @@ fn an_escalation_names_only_a_write_to_that_local_table() {
         assert_eq!(checked.portable().root.names.relation, relation);
         query.plan = Some(checked);
         snapshot.workload.as_mut().unwrap().queries = vec![query.clone()];
-        let findings = crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &snapshot);
+        let findings = test_own_run(&lock_escalations::DECLARATION, &snapshot);
         assert_eq!(findings.len(), 1);
         assert_eq!(
             !findings[0].queries.is_empty(),
@@ -650,7 +653,7 @@ fn lock_escalations_add_up_per_table_and_name_the_write_that_changes_the_most_ro
     q.executions = 4.0;
     q.rows = Some(40_000.0);
     let id = q.id.clone();
-    let f = crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s);
+    let f = test_own_run(&lock_escalations::DECLARATION, &s);
     assert_eq!(f.len(), 1);
     assert_eq!(f[0].id, "lock-escalations:dbo.orders");
     assert_eq!(
@@ -692,15 +695,15 @@ fn lock_escalations_add_up_per_table_and_name_the_write_that_changes_the_most_ro
 #[test]
 fn lock_escalation_attempts_alone_are_not_a_finding() {
     let s = escalations_on("audit_archive", escalating(0.0, 24.0, 0.0), escalating(0.0, 24.0, 0.0));
-    assert!(crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s).is_empty());
+    assert!(test_own_run(&lock_escalations::DECLARATION, &s).is_empty());
     let s = escalations_on("orders", escalating(0.0, 0.0, 90_000.0), IndexContention::default());
-    assert!(crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s).is_empty());
+    assert!(test_own_run(&lock_escalations::DECLARATION, &s).is_empty());
 }
 
 #[test]
 fn a_table_with_no_statement_writing_to_it_says_where_to_look() {
     let s = escalations_on("audit_archive", escalating(2.0, 0.0, 0.0), IndexContention::default());
-    let f = crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s);
+    let f = test_own_run(&lock_escalations::DECLARATION, &s);
     assert_eq!(
         f[0].title,
         "Row locks on audit_archive escalated to a table lock 2 times since these counters were reset (Oct 11)"
@@ -713,7 +716,7 @@ fn a_table_with_no_statement_writing_to_it_says_where_to_look() {
 #[test]
 fn a_single_lock_escalation_is_high() {
     let s = escalations_on("orders", escalating(1.0, 1.0, 0.0), IndexContention::default());
-    let f = crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s);
+    let f = test_own_run(&lock_escalations::DECLARATION, &s);
     assert_eq!(
         f[0].title,
         "Row locks on orders escalated to a table lock once since these counters were reset (Oct 11)"
@@ -752,7 +755,7 @@ fn with_earlier_scan_at(mut s: Snapshot, taken_at: &str, counts: &[(&str, f64)],
 #[test]
 fn escalations_without_an_earlier_scan_require_their_own_reset_epoch_for_a_rate() {
     let mut s = escalations_on("orders", escalating(2.0, 0.0, 0.0), IndexContention::default());
-    let f = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0];
+    let f = &test_own_run(&lock_escalations::DECLARATION, &s)[0];
     assert_eq!(f.severity, Severity::High);
     assert!(f.is_actionable());
     // Counted for 12 hours: none of them is older than that (the fresh SQL Server reading said "they may be old" three
@@ -769,7 +772,7 @@ fn escalations_without_an_earlier_scan_require_their_own_reset_epoch_for_a_rate(
     assert_eq!(f.metrics.len(), 1);
     // Counted for days, they may be old.
     reset_contention_at(&mut s, "2026-10-08T00:13:03Z");
-    let f = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0];
+    let f = &test_own_run(&lock_escalations::DECLARATION, &s)[0];
     assert_eq!(f.severity, Severity::Medium);
     assert!(f.is_actionable());
     assert!(
@@ -789,18 +792,18 @@ fn escalations_without_an_earlier_scan_require_their_own_reset_epoch_for_a_rate(
 fn one_escalation_in_six_months_is_low_history_on_a_first_scan() {
     let mut s = escalations_on("orders", escalating(1.0, 0.0, 0.0), IndexContention::default());
     reset_contention_at(&mut s, "2026-04-11T12:00:00Z");
-    let f = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0];
+    let f = &test_own_run(&lock_escalations::DECLARATION, &s)[0];
     assert_eq!(f.severity, Severity::Low);
     assert_eq!(f.actionability, culprit_model::finding::Actionability::Information);
     assert!(f.summary.contains("less than once a week on average since then: they may all be old"), "{}", f.summary);
     // A few a week since the start is Medium: likely to happen again.
     reset_contention_at(&mut s, "2026-10-01T12:00:00Z");
     s.indexes.iter_mut().filter_map(|i| i.contention_mut()).for_each(|c| c.lock_escalations = 3.0);
-    assert_eq!(crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0].severity, Severity::Medium);
-    assert!(crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0].is_actionable());
+    assert_eq!(test_own_run(&lock_escalations::DECLARATION, &s)[0].severity, Severity::Medium);
+    assert!(test_own_run(&lock_escalations::DECLARATION, &s)[0].is_actionable());
     // Minutes of counting make no rate: the demo's server started 44 seconds before the scan.
     reset_contention_at(&mut s, "2026-10-11T12:13:03Z");
-    let f = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0];
+    let f = &test_own_run(&lock_escalations::DECLARATION, &s)[0];
     assert_eq!(f.severity, Severity::Low);
     assert_eq!(f.actionability, culprit_model::finding::Actionability::Information);
     assert!(f.summary.contains("cover too little time to assess a rate"), "{}", f.summary);
@@ -818,7 +821,7 @@ fn escalations_since_the_previous_scan_are_high_and_counted() {
         s.mssql().unwrap().escalations_before.as_ref().unwrap().since(&s.index_counters(), "dbo", "orders"),
         Some(1.0)
     );
-    let f = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0];
+    let f = &test_own_run(&lock_escalations::DECLARATION, &s)[0];
     assert_eq!(f.severity, Severity::High);
     assert_eq!(f.title, "Row locks on orders escalated to a table lock once since Oct 11, 06:00 UTC");
     assert!(
@@ -840,7 +843,7 @@ fn escalations_since_the_previous_scan_are_high_and_counted() {
 fn a_count_that_fell_without_a_restart_is_not_new_escalations() {
     let s = escalations_on("orders", escalating(2.0, 0.0, 0.0), IndexContention::default());
     let s = with_earlier_scan(s, &[("pk_orders", 5.0)], None);
-    let f = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0];
+    let f = &test_own_run(&lock_escalations::DECLARATION, &s)[0];
     assert!(!f.title.contains("since Oct 11, 06:00"), "{}", f.title);
     assert!(f.summary.contains("since these counters were reset"), "{}", f.summary);
 }
@@ -855,7 +858,7 @@ fn escalations_with_none_since_the_previous_scan_are_low_history() {
     q.plan = None;
     q.rows = Some(q.executions * 900.0);
     let observed = with_earlier_scan(s, &[("pk_orders", 2.0)], None);
-    let f = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &observed)[0];
+    let f = &test_own_run(&lock_escalations::DECLARATION, &observed)[0];
     assert_eq!(f.severity, Severity::Low);
     assert_eq!(
         f.title,
@@ -898,14 +901,14 @@ fn all_timespan_windows_require_baseline_to_cover_the_window_before_silencing_es
 
         // A baseline covering only a fraction of the selected window must never silence escalations into History.
         let partial = with_earlier_scan_at(selected.clone(), partial_at, &[("pk_orders", 40.0)], None);
-        let f = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &partial)[0];
+        let f = &test_own_run(&lock_escalations::DECLARATION, &partial)[0];
         assert_eq!(f.severity, Severity::High, "window {window_minutes}m should keep active escalations High");
         assert!(f.is_actionable(), "window {window_minutes}m");
         assert!(!f.title.contains(", no observed increase since "), "window {window_minutes}m: {}", f.title);
 
         // When the baseline covers the full selected window with zero delta, it is History.
         let full = with_earlier_scan_at(selected, full_at, &[("pk_orders", 40.0)], None);
-        let f = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &full)[0];
+        let f = &test_own_run(&lock_escalations::DECLARATION, &full)[0];
         assert_eq!(f.severity, Severity::Low, "window {window_minutes}m with full baseline should be Low");
         assert_eq!(f.actionability, culprit_model::finding::Actionability::History, "window {window_minutes}m");
         assert!(f.title.contains(", no observed increase since "), "window {window_minutes}m: {}", f.title);
@@ -932,7 +935,7 @@ fn an_escalation_baseline_cannot_extend_the_window_beyond_its_source_scan() {
         ),
         None
     );
-    let finding = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &observed)[0];
+    let finding = &test_own_run(&lock_escalations::DECLARATION, &observed)[0];
     assert_eq!(finding.severity, Severity::High);
     assert!(finding.is_actionable());
     assert!(!finding.title.contains(", no observed increase since "));
@@ -946,7 +949,7 @@ fn a_probe_restart_cannot_reinterpret_shrinking_native_escalation_totals_as_new(
     // why this index's total shrank.
     let s = with_earlier_scan(s, &[("pk_orders", 9.0)], Some("2026-10-01T00:00:00Z"));
     assert!(s.mssql().unwrap().escalations_before.is_none());
-    let f = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0];
+    let f = &test_own_run(&lock_escalations::DECLARATION, &s)[0];
     assert_eq!(f.severity, Severity::High);
     assert!(f.title.contains("2 times since these counters were reset"), "{}", f.title);
     assert!(!f.summary.contains("restarted"), "{}", f.summary);
@@ -958,11 +961,9 @@ fn a_probe_restart_cannot_reinterpret_shrinking_native_escalation_totals_as_new(
 #[test]
 fn the_fix_starts_an_event_session_that_keeps_the_statement() {
     let s = escalations_on("orders", escalating(2.0, 0.0, 0.0), IndexContention::default());
-    let sql = crate::test_support::granted_fix(
-        &s,
-        crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0].fix.as_ref().unwrap(),
-    )
-    .unwrap();
+    let sql =
+        crate::test_support::granted_fix(&s, test_own_run(&lock_escalations::DECLARATION, &s)[0].fix.as_ref().unwrap())
+            .unwrap();
     assert!(sql.contains("CREATE EVENT SESSION [culprit_lock_escalation] ON SERVER"), "{sql}");
     assert!(sql.contains("WHERE sqlserver.database_name = N'culprit_demo')"), "{sql}");
     assert!(sql.contains("FROM sys.dm_xe_session_targets t"), "{sql}");
@@ -992,7 +993,7 @@ fn the_fix_starts_an_event_session_that_keeps_the_statement() {
     let other = escalations_on("customers", escalating(2.0, 0.0, 0.0), IndexContention::default());
     let again = crate::test_support::granted_fix(
         &other,
-        crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &other)[0].fix.as_ref().unwrap(),
+        test_own_run(&lock_escalations::DECLARATION, &other)[0].fix.as_ref().unwrap(),
     )
     .unwrap();
     let start = |sql: &str| sql[..sql.find("-- Then read").unwrap()].to_string();
@@ -1006,7 +1007,7 @@ fn the_fix_starts_an_event_session_that_keeps_the_statement() {
     };
     let sql = crate::test_support::granted_fix(
         &azure,
-        crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &azure)[0].fix.as_ref().unwrap(),
+        test_own_run(&lock_escalations::DECLARATION, &azure)[0].fix.as_ref().unwrap(),
     )
     .unwrap();
     assert!(sql.contains("CREATE EVENT SESSION [culprit_lock_escalation] ON DATABASE"), "{sql}");
@@ -1021,7 +1022,7 @@ fn lock_escalations_fix_omits_event_session_for_control_char_or_batch_splitting_
     quoted.identity.as_mut().unwrap().database = quoted.server.database.clone();
     let sql = crate::test_support::granted_fix(
         &quoted,
-        crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &quoted)[0].fix.as_ref().unwrap(),
+        test_own_run(&lock_escalations::DECLARATION, &quoted)[0].fix.as_ref().unwrap(),
     )
     .unwrap();
     assert!(sql.contains("WHERE sqlserver.database_name = N'o''brien')"), "{sql}");
@@ -1030,7 +1031,7 @@ fn lock_escalations_fix_omits_event_session_for_control_char_or_batch_splitting_
         let mut s = escalations_on("orders", escalating(2.0, 0.0, 0.0), IndexContention::default());
         s.server.database = bad.into();
         s.identity.as_mut().unwrap().database = s.server.database.clone();
-        let fix = crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0].fix.clone().unwrap();
+        let fix = test_own_run(&lock_escalations::DECLARATION, &s)[0].fix.clone().unwrap();
         assert!(fix.sql.is_none(), "unsafe database name {bad:?} must not emit event session DDL: {:?}", fix.sql);
     }
 }

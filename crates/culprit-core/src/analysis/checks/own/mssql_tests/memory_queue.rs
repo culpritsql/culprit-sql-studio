@@ -1,4 +1,4 @@
-use crate::analysis::checks::KitCheck;
+use crate::analysis::checks::{own_check, test_own_run};
 use crate::telemetry::{ActivityWait, ExecutionGrantObservation, RequestMemorySnapshot};
 use crate::{Finding, SnapshotDraft as Snapshot};
 use culprit_model::Counter;
@@ -11,6 +11,7 @@ use culprit_model::{
     coverage::{SourceOutcome, SourceState},
     resources::{OpenTransaction, TransactionActivity},
 };
+use culprit_mssql::memory_queue;
 use culprit_mssql::request_work::memory::{ExecutionGrantState, RequestGrantAssociation};
 use culprit_mssql::test_support::request_memory::{associated, context, observation};
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
@@ -95,7 +96,9 @@ fn captured(snapshot: &mut Snapshot) -> &mut RequestMemorySnapshot {
     culprit_mssql::facts::scan::request_memory_mut(snapshot).unwrap()
 }
 fn finding_at_point(snapshot: &Snapshot) -> Option<Finding> {
-    super::super::memory_queue(snapshot).into_iter().find(|finding| finding.id.as_str().contains(":recorded:"))
+    test_own_run(&memory_queue::DECLARATION, snapshot)
+        .into_iter()
+        .find(|finding| finding.id.as_str().contains(":recorded:"))
 }
 fn observed_text(finding: &Finding) -> String {
     serde_json::to_string(&finding.metrics).unwrap()
@@ -116,8 +119,7 @@ fn partial_native_reads_never_establish_a_healthy_queue_from_missing_or_unowned_
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
-                KitCheck::evidence_in(
-                    &super::super::MemoryQueueCheck,
+                own_check(&memory_queue::DECLARATION).evidence_in(
                     snapshot,
                     culprit_model::engine_access::EngineAccess::admitted(owner),
                     &culprit_check_kit::Contributions::default(),
@@ -150,8 +152,7 @@ fn the_pipeline_keeps_native_positive_evidence_without_an_unrelated_aggregate_si
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
-                KitCheck::evidence_in(
-                    &super::super::MemoryQueueCheck,
+                own_check(&memory_queue::DECLARATION).evidence_in(
                     snapshot,
                     culprit_model::engine_access::EngineAccess::admitted(owner),
                     &culprit_check_kit::Contributions::default(),
@@ -185,7 +186,7 @@ fn an_independent_aggregate_queue_never_supplies_severity_time_or_sql_authority(
         .signals
         .push(culprit_mssql::resources::scan_pressure::signals::pending_grants_signal(20.0));
     let native = finding_at_point(&snapshot).unwrap();
-    let all = super::super::memory_queue(&snapshot);
+    let all = test_own_run(&memory_queue::DECLARATION, &snapshot);
     assert_eq!(all.len(), 2, "independent populations cannot be joined by matching counts or a scan container");
     assert_eq!(native.severity, Severity::Low);
     let generic = all.iter().find(|finding| finding.id != native.id).unwrap();

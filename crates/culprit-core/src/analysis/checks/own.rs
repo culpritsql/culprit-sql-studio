@@ -11,10 +11,11 @@ use culprit_check_kit::{
     index_findings::links::CatalogLinks,
     index_remedy::IndexCatalog,
     own_checks::{CatalogRead, CheckPlace, IndexUse, OwnCheck, OwnEvidence, OwnFacts, OwnIndexAdvice, in_order},
-    statement_handle::admitted_plans,
+    statement_handle::{AppStatement, admitted_plans, app_statements},
 };
 use culprit_model::{
     CheckPlans, ResolvedServer, Result, SectionProvenance, plan::PortablePlan, reports::advice::IndexCandidate,
+    resources::SpaceUsage,
 };
 use std::sync::LazyLock;
 
@@ -180,6 +181,18 @@ impl<'s, Own: OwnIndexAdvice> OwnEvidence<'s, Own> for Evidence<'_, 's, Own> {
         self.place.measured(self.context.source.wire(), statement)
     }
 
+    fn on_index(&self, index: usize) -> Option<&'s Own::OnIndex> {
+        self.place.on_index(self.context.source.wire(), index)
+    }
+
+    fn app_statements(&self) -> Result<Vec<AppStatement<'s, Own::Planned>>> {
+        app_statements(self.context.base(), self.context.source.wire().queries(), self.plans, self.place.planned)
+    }
+
+    fn spaces(&self) -> Vec<&'s SpaceUsage> {
+        self.context.source.wire().spaces().collect()
+    }
+
     fn plans(&self) -> Result<Vec<Option<&'s PortablePlan>>> {
         admitted_plans(self.context.base(), self.context.source.wire().queries(), self.plans)
     }
@@ -208,7 +221,7 @@ impl<'s, Own: OwnIndexAdvice> OwnEvidence<'s, Own> for Evidence<'_, 's, Own> {
 #[cfg(test)]
 mod clickhouse_tests;
 #[cfg(test)]
-mod mssql_tests;
+pub(in crate::analysis::checks) mod mssql_tests;
 #[cfg(test)]
 mod sqlite_tests;
 #[cfg(test)]

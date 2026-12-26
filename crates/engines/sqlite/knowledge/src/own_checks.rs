@@ -12,7 +12,9 @@ use culprit_check_kit::{
     own_dashboard::{DashboardFacts, OwnDashboard, OwnTiles},
     own_history::{Comparison, OwnHistory},
 };
-use culprit_model::{BaselinePurpose, BaselineReference, Result, reports::advice::IndexCandidate};
+use culprit_model::{
+    BaselinePurpose, BaselineReference, DatabaseIdentity, Result, ServerInfo, reports::advice::IndexCandidate,
+};
 use std::convert::Infallible;
 
 pub type SqlitePrepared<'s> = NothingShared<'s>;
@@ -21,6 +23,8 @@ impl OwnChecks for SqliteFact {
     type Listed = crate::SqliteCheck;
     type Recorded = Infallible;
     type Measured = Infallible;
+    type OnIndex = Infallible;
+    type Planned = Infallible;
     type Prepared<'s> = SqlitePrepared<'s>;
     const CHECKS: &'static [OwnCheck<Self>] = &[
         OwnCheck {
@@ -36,6 +40,11 @@ impl OwnChecks for SqliteFact {
             bind: |evidence| Ok(Box::new(diagnoses::bind_wal(evidence.origin(), file_health(&evidence.facts())))),
         },
     ];
+
+    /// The scan itself reads all of them.
+    fn is_about(&self, _: &ServerInfo, _: Option<&DatabaseIdentity>) -> bool {
+        true
+    }
 
     fn settings_check<'s>(evidence: &dyn OwnEvidence<'s, Self>) -> Result<Option<Box<dyn Check + 's>>> {
         let broken = evidence.facts().only(SqliteFact::broken_foreign_keys);

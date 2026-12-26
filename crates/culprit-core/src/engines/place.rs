@@ -3,7 +3,7 @@
 //! The generated list has a place for every engine that checks something of its own. Core goes through the list, lends
 //! each engine the scan that it opened, and names none of them.
 use crate::{
-    NativeQueryCosts, NativeSnapshotFacts, ObservationBody, SnapshotDraft,
+    NativeIndexFacts, NativeQueryCosts, NativeSnapshotFacts, ObservationBody, SnapshotDraft,
     analysis::checks::{KitCheck, context::CheckContext, own},
     engines::OperationalDashboard,
     facts::EngineFact,
@@ -17,10 +17,13 @@ use culprit_check_kit::{
 };
 use culprit_checks::views::dashboard::family_in;
 use culprit_model::{BaselineReference, CheckPlans, EngineId, Result, ScanReference, reports::advice::IndexCandidate};
+use culprit_portable_roster::AnyNativePlan;
 use std::sync::LazyLock;
 
 culprit_knowledge_roster::engine_places! {
-    pub(crate) struct EnginePrepared of EngineFact, NativeSnapshotFacts and NativeQueryCosts, placed by EnginePlace
+    pub(crate) struct EnginePrepared of
+        EngineFact, NativeSnapshotFacts, NativeQueryCosts, NativeIndexFacts and AnyNativePlan,
+    placed by EnginePlace
 }
 
 static ENGINES: LazyLock<Vec<Box<dyn EnginePlace>>> = LazyLock::new(EnginePrepared::engines);
@@ -74,13 +77,16 @@ pub(crate) struct Place<Own: OwnIndexAdvice> {
     fact: fn(&EngineFact) -> Option<&Own>,
     recorded: fn(&NativeSnapshotFacts) -> Option<&Own::Recorded>,
     measured: fn(&NativeQueryCosts) -> Option<&Own::Measured>,
+    on_index: fn(&NativeIndexFacts) -> Option<&Own::OnIndex>,
+    pub(crate) planned: fn(&AnyNativePlan) -> Option<&Own::Planned>,
     pub(crate) prepared: for<'p, 's> fn(&'p EnginePrepared<'s>) -> &'p Own::Prepared<'s>,
 }
 
 impl<Own: OwnIndexAdvice> Place<Own> {
     pub(crate) fn facts<'s>(&self, snapshot: &'s SnapshotDraft) -> OwnFacts<'s, Own> {
+        let own = snapshot.observations.iter().filter_map(|row| (self.fact)(row.body.engine_fact()?));
         OwnFacts {
-            observed: snapshot.observations.iter().filter_map(|row| (self.fact)(row.body.engine_fact()?)).collect(),
+            observed: own.filter(|fact| fact.is_about(&snapshot.server, snapshot.identity.as_ref())).collect(),
             recorded: snapshot.native.as_ref().and_then(self.recorded),
             failures: snapshot.log_failures().collect(),
         }
@@ -88,6 +94,10 @@ impl<Own: OwnIndexAdvice> Place<Own> {
 
     pub(crate) fn measured<'s>(&self, snapshot: &'s SnapshotDraft, statement: usize) -> Option<&'s Own::Measured> {
         (self.measured)(snapshot.queries().get(statement)?.costs.as_ref()?.native.as_ref()?)
+    }
+
+    pub(crate) fn on_index<'s>(&self, snapshot: &'s SnapshotDraft, index: usize) -> Option<&'s Own::OnIndex> {
+        (self.on_index)(snapshot.indexes.get(index)?.native.as_ref()?)
     }
 }
 
@@ -169,5 +179,7 @@ where
     }
 }
 
+#[cfg(test)]
+pub(crate) mod shop;
 #[cfg(test)]
 mod tests;

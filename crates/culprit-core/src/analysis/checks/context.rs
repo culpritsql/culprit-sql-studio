@@ -9,7 +9,7 @@ use culprit_checks::{
 };
 use culprit_model::{EngineRefusal, Result};
 
-use super::{indexes::diagnosis, mssql};
+use super::indexes::diagnosis;
 use crate::{Finding, ResolvedSnapshot};
 
 /// Each binding borrows one immutable acquisition. A missing capability or an unrelated
@@ -20,7 +20,6 @@ pub(crate) struct CheckContext<'s> {
     catalog: OnceCell<Result<AdmittedCatalog<'s>>>,
     scans: OnceCell<Result<PreparedScans<'s>>>,
     posture: OnceCell<PostureInput<'s>>,
-    pub(super) mssql: mssql::prepared::Inputs<'s>,
     pub(super) own: crate::engines::place::EnginePrepared<'s>,
     aside: RefCell<Findings<std::convert::Infallible>>,
 }
@@ -36,7 +35,6 @@ impl<'s> CheckContext<'s> {
             catalog: OnceCell::new(),
             scans: OnceCell::new(),
             posture: OnceCell::new(),
-            mssql: mssql::prepared::Inputs::default(),
             own: crate::engines::place::EnginePrepared::default(),
             aside: RefCell::default(),
         })

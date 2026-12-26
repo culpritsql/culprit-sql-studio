@@ -14,7 +14,7 @@ mod telemetry_measurement {
     };
     impl Snapshot {
         pub fn database_identity(&self) -> DatabaseIdentity {
-            self.identity.clone().unwrap_or_else(|| self.server.unplaced_database())
+            self.server.database_read(self.identity.as_ref())
         }
         /// Whether the identity a provider bound names this scan's own engine and database. One that names another is a
         /// collector's mistake; one that can't say where the database is still names it (it only compares with nothing).

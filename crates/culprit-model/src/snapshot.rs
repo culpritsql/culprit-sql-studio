@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    CollectorNote, Coverage, DatabaseIdentity, Result, ServerInfo, SourceOutcome, UtcInstant,
+    CollectorNote, Coverage, DatabaseIdentity, Result, ScanReference, ServerInfo, SourceOutcome, UtcInstant,
     catalog::{
         ColumnHistogram, ColumnInfo, ConstraintIssue, ForeignKey, IndexStat, MissingIndex, Setting, StatisticsInfo,
         TableMatch, TableStat,
@@ -82,6 +82,17 @@ pub struct SnapshotBaseFields {
 #[engine_owners(api = crate, source = Self::admission_owner)]
 pub struct SnapshotBase {
     fields: SnapshotBaseFields,
+}
+
+impl From<&SnapshotBase> for ScanReference {
+    fn from(base: &SnapshotBase) -> Self {
+        let scan = base.fields();
+        Self {
+            id: (!scan.id.is_empty()).then(|| scan.id.clone()),
+            taken_at: scan.taken_at.to_string(),
+            database: Some(scan.server.database_read(scan.identity.as_ref())),
+        }
+    }
 }
 
 impl SnapshotBase {

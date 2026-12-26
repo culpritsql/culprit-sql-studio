@@ -341,6 +341,39 @@ pub fn application_plan_rows<'a, F: NativePlanFacts, C, V, W>(
     }))
 }
 
+/// A statement of the application with its admitted plan, and what only the scan's own engine read from that plan.
+pub struct AppStatement<'a, Own> {
+    /// Its place among all statements of the scan.
+    pub position: usize,
+    pub query: &'a QueryStat,
+    pub grammar: &'static GrammarProfile,
+    pub plan: Option<&'a culprit_model::plan::PortablePlan>,
+    pub own: Option<&'a Own>,
+}
+
+impl<Own> AppStatement<'_, Own> {
+    pub fn touches(&self, target: &TableTarget) -> bool {
+        target.access(&self.query.text, self.plan, self.grammar).is_some()
+    }
+}
+
+/// [`application_plan_rows`] for a check of one engine. `own` finds this engine's part of a plan's native facts.
+pub fn app_statements<'a, F: NativePlanFacts, C, V, W, Own>(
+    base: &'a culprit_model::SnapshotBase,
+    originals: &'a [QueryStat<PlanWire<F>, C, V, W>],
+    plans: CheckPlans<'_>,
+    own: impl Fn(&'a F) -> Option<&'a Own>,
+) -> culprit_model::Result<Vec<AppStatement<'a, Own>>> {
+    let rows = application_plan_rows(base, originals, plans)?.map(|(position, query, plan)| AppStatement {
+        position,
+        query,
+        grammar: plan.grammar,
+        plan: plan.portable(),
+        own: plan.view.and_then(|view| own(view.wire().native()?)),
+    });
+    Ok(rows.collect())
+}
+
 /// A captured modification must identify the same destination throughout the plan. If it has
 /// none, admit the statement's resolved target through exactly the same catalog lookup.
 pub fn write_destination<T: Eq>(

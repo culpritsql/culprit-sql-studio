@@ -503,10 +503,11 @@ class EngineRosterTests(unittest.TestCase):
         places = {owner.tag: place for owner, place in zip(checking, macro.split("Box::new(Place {")[1:], strict=True)}
         for owner in checking:
             self.assertIn(f"engine: $crate::{owner.tag}::ID,", places[owner.tag])
-            for kept, field, union in (("scan", "recorded", "$recorded"), ("query", "measured", "$measured")):
-                lends = f"{field}: |fact: &{union}| match fact {{ {union}::{owner.variant}(own) => Some(own), _ => None }},"
-                own = lends if kept in owner.knowledge.kept else f"{field}: |_| None,"
-                self.assertIn(own, places[owner.tag], (owner.tag, field))
+            fields = [(field, owner.variant, kept in owner.knowledge.kept)
+                      for kept, field in (("scan", "recorded"), ("query", "measured"), ("index", "on_index"))]
+            for field, variant, known in (*fields, ("planned", owner.native_plan_facts and owner.native_variant, owner.native_plan_facts)):
+                lends = f"{field}: |fact: &${field}| match fact {{ ${field}::{variant}(own) => Some(own), _ => None }},"
+                self.assertIn(lends if known else f"{field}: |_| None,", places[owner.tag], (owner.tag, field))
 
     def test_manifest_rejects_bad_knowledge_declarations(self):
         cases = (

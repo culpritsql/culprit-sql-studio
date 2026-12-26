@@ -1,5 +1,10 @@
-use culprit_check_kit::test_support::{ScanFixture, assert_reports, findings, severity};
+use crate::catalog::index_operations::contention::workload::IndexWorkload;
+use culprit_check_kit::{
+    statement_handle::app_statements,
+    test_support::{ScanFixture, assert_reports, findings, severity},
+};
 use culprit_model::finding::Finding;
+use culprit_mssql_portable::plan::MssqlPlanFacts;
 
 use super::*;
 
@@ -67,4 +72,36 @@ fn a_read_is_suspected_only_while_the_table_is_still_locked_whole() {
     };
     assert_eq!(suspects(10.0), ["42"]);
     assert_eq!(suspects(0.0), [""; 0]);
+}
+
+#[test]
+fn only_a_locking_hint_on_the_escalating_table_can_explain_held_read_locks() {
+    let statements = [
+        ("SELECT id FROM app.customers WITH (HOLDLOCK)", false),
+        ("SELECT id FROM app.orders WITH (ROWLOCK, UPDLOCK)", true),
+        ("SELECT TOP (1) [XLOCK] FROM app.orders", false),
+        ("SELECT 'HOLDLOCK' FROM app.orders", false),
+        ("SELECT id FROM app.orders -- SERIALIZABLE", false),
+        ("SELECT id FROM app.orders /* UPDLOCK */", false),
+        ("SELECT o.id FROM app.orders o JOIN app.customers c WITH (HOLDLOCK) ON o.customer_id=c.id", false),
+        ("SELECT id FROM [app].[orders] AS o WITH (HOLDLOCK)", true),
+    ];
+    let scan = crate::tests::healthy().table("orders", |_| {}).table("customers", |_| {});
+    let fixture = statements
+        .iter()
+        .enumerate()
+        .fold(scan, |scan, (position, (text, _))| scan.query(&position.to_string(), text, |_| {}))
+        .admit();
+    let native = fixture.native_queries::<MssqlPlanFacts>();
+    let applications = app_statements(fixture.base(), &native, fixture.plans(), Some).unwrap();
+    let reads = IndexWorkload::new(fixture.base(), applications).read_candidates("app", "orders");
+    let positions = reads.iter().map(|(position, _)| *position).collect::<Vec<_>>();
+    assert_eq!(positions, (1..statements.len()).collect::<Vec<_>>(), "the first reads another table");
+    for (position, proof) in reads {
+        let (statement, expected) = statements[position];
+        assert_eq!(proof == Some(ReadLockEvidence::Hint), expected, "{statement}");
+        for versioned in [None, Some(false), Some(true)] {
+            assert_eq!(proof.is_some_and(|proof| proof.retains_locks(versioned)), expected, "{statement}");
+        }
+    }
 }

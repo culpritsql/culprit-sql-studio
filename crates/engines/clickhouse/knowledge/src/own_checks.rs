@@ -12,7 +12,11 @@ use culprit_check_kit::{
     own_dashboard::{DashboardFacts, OwnDashboard, OwnTiles},
     own_history::{Comparison, OwnHistory},
 };
-use culprit_model::{BaselineReference, Result, finding::DashboardSignalSlot, reports::advice::IndexCandidate};
+use culprit_clickhouse_portable::plan::ClickHousePlanFacts;
+use culprit_model::{
+    BaselineReference, DatabaseIdentity, Result, ServerInfo, finding::DashboardSignalSlot,
+    reports::advice::IndexCandidate,
+};
 use std::convert::Infallible;
 
 pub type ClickhousePrepared<'s> = NothingShared<'s>;
@@ -21,6 +25,8 @@ impl OwnChecks for ClickhouseFact {
     type Listed = crate::ClickhouseCheck;
     type Recorded = Infallible;
     type Measured = ClickHouseQueryResources;
+    type OnIndex = Infallible;
+    type Planned = ClickHousePlanFacts;
     type Prepared<'s> = ClickhousePrepared<'s>;
     const CHECKS: &'static [OwnCheck<Self>] = &[
         OwnCheck {
@@ -36,6 +42,11 @@ impl OwnChecks for ClickhouseFact {
             bind: |evidence| Ok(Box::new(disk_space::bind(evidence.origin(), observations(&evidence.facts())))),
         },
     ];
+
+    /// The scan itself reads all of them.
+    fn is_about(&self, _: &ServerInfo, _: Option<&DatabaseIdentity>) -> bool {
+        true
+    }
 
     fn settings_check<'s>(_: &dyn OwnEvidence<'s, Self>) -> Result<Option<Box<dyn Check + 's>>> {
         Ok(None)

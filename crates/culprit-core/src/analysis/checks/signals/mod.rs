@@ -35,9 +35,6 @@ mod tests;
 pub(crate) mod untrusted_constraint;
 pub(crate) mod work_share;
 
-pub(crate) use crate::analysis::checks::mssql::hot_rows::HotRowsCheck;
-pub(crate) use crate::analysis::checks::mssql::last_page_insert::LastPageInsertCheck;
-pub(crate) use crate::analysis::checks::mssql::lock_escalations::LockEscalationsCheck;
 pub(crate) use big_result::BigResultCheck;
 pub(crate) use connection_churn::ConnectionChurnCheck;
 pub(crate) use contention_share::ContentionShareCheck;

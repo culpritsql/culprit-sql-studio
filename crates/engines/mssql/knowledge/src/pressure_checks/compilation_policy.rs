@@ -38,6 +38,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     declaration
 });
 
+#[derive(Clone)]
 pub struct CompilationPolicyDiagnosis<'a>(Contributed<Vec<RecordedRecompilation<'a>>>);
 impl<'a> CompilationPolicyDiagnosis<'a> {
     pub(super) fn bind(origin: SectionProvenance, mut cases: Vec<RecordedRecompilation<'a>>) -> Self {

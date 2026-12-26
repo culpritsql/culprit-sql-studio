@@ -123,7 +123,7 @@ pub(super) fn recorded_statements() -> SnapshotDraft {
     };
     scan.native =
         Some(MssqlSnapshotFacts { tuning: Some(tuning), plan_cache: Some(plan_cache), ..Default::default() }.into());
-    crate::analysis::checks::mssql::compilation_policy::tests::install(&mut scan);
+    crate::analysis::checks::own::mssql_tests::compilation_policy::install(&mut scan);
     crate::analysis::statement_grant_fixture::install(&mut scan);
     // 64 MB in each of the 17 runs.
     let mut spills = completed_spills::tests::fixture::Evidence::runtime(Some(17 * 8_192)).runtime_read();

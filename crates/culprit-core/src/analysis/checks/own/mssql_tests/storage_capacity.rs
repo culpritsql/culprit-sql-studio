@@ -1,19 +1,22 @@
-use super::{Finding, StorageCapacityCheck, t};
-use crate::SnapshotDraft as Snapshot;
+use crate::analysis::checks::test_own_run;
+use crate::{Finding, SnapshotDraft as Snapshot};
 use culprit_model::Counter;
 use culprit_model::coverage::StateSourceCoverage;
 use culprit_model::resources::SpaceUsage;
 use culprit_model::{
     FileKind,
     resources::{FileScope, StoragePointRef},
+    t,
 };
-use culprit_mssql::pressure_checks::storage_capacity::{CAPACITY_ATTENTION_PERCENT, CAPACITY_WARNING_PERCENT};
+use culprit_mssql::pressure_checks::storage_capacity::{
+    CAPACITY_ATTENTION_PERCENT, CAPACITY_WARNING_PERCENT, DECLARATION,
+};
 use culprit_mssql::resources::space::read::{StoragePoint, StorageSample};
 use culprit_mssql::resources::space::{OperationalSpace, StoragePopulation};
 use culprit_protocol::ObservationReadContext;
 
 fn findings(snapshot: &Snapshot) -> Vec<Finding> {
-    crate::analysis::checks::test_kit_run(&StorageCapacityCheck, snapshot)
+    test_own_run(&DECLARATION, snapshot)
 }
 use crate::telemetry::*;
 

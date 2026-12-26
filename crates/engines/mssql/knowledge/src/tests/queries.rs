@@ -112,8 +112,9 @@ fn recompiles(compilations: u64, average_ms: f64) -> Vec<Finding> {
         observed_until: ScanFixture::TAKEN_AT.into(),
         observations: vec![Compiled { source: source.into(), native }],
     };
-    let scan = fixture.scan();
-    let (_, policy) = compilations::bind(fixture.origin(), Some(&read), &database(), &scan, fixture.plans());
+    let (scan, native) = (fixture.scan(), fixture.native_queries::<MssqlPlanFacts>());
+    let statements = app_statements(fixture.base(), &native, fixture.plans(), Some).unwrap();
+    let (_, policy) = compilations::bind(fixture.origin(), Some(&read), &scan, &statements);
     findings(&fixture, &policy)
 }
 
@@ -122,9 +123,10 @@ fn waiting_to_compile(requests: f64) -> Vec<Finding> {
     let mut signal = Signal::new(signal_id::COMPILATION_WAITING, "", requests, SignalUnit::Count, SignalScope::Now);
     signal.measurement_scope = Some(MeasurementScope::Database);
     let fixture = healthy().pressure(|pressure| pressure.signals.push(signal)).admit();
-    let scan = fixture.scan();
+    let (scan, native) = (fixture.scan(), fixture.native_queries::<MssqlPlanFacts>());
+    let statements = app_statements(fixture.base(), &native, fixture.plans(), Some).unwrap();
     let unread: Option<&CompilationSnapshot<Compiled>> = None;
-    let (queue, _) = compilations::bind(fixture.origin(), unread, &database(), &scan, fixture.plans());
+    let (queue, _) = compilations::bind(fixture.origin(), unread, &scan, &statements);
     findings(&fixture, &queue)
 }
 
@@ -150,6 +152,10 @@ impl<'a> IndexCatalog<'a> for OneIndex<'a> {
 
     fn covered_drop(&self, _: usize) -> Option<bool> {
         Some(false)
+    }
+
+    fn serves_foreign_key(&self, key: &ForeignKey) -> bool {
+        self.0.base().indexes_on(&key.schema, &key.table).any(|index| index.columns.starts_with(&key.columns))
     }
 
     fn scan_rows(&self, _: &PlanNode, schema: &str, table: &str) -> Option<f64> {

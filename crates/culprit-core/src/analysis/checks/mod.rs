@@ -146,11 +146,21 @@ macro_rules! check_table {
                 $($(Listed::$owner($owner::$check) => {})+)+
                 // The engine's own list has them. The last step of the move takes this whole match with it.
                 Listed::Mssql(
-                    Mssql::DamagedPages
+                    Mssql::CompilationPolicy
+                    | Mssql::CompilePressure
+                    | Mssql::CompileQueue
+                    | Mssql::DamagedPages
                     | Mssql::HeapTable
+                    | Mssql::HotRows
                     | Mssql::LastActualPlans
+                    | Mssql::LastPageInsert
+                    | Mssql::LockEscalations
+                    | Mssql::LogReuseBlocked
+                    | Mssql::MemoryQueue
                     | Mssql::MissingIndex
                     | Mssql::PlanRegression
+                    | Mssql::QuerySpills
+                    | Mssql::StorageCapacity
                     | Mssql::SyncStatsRefresh
                     | Mssql::TierLimit
                     | Mssql::TuningAdvice,
@@ -214,11 +224,6 @@ check_table! {
     }
     PRESSURE {
         Mssql::MemoryGrant => pressure::MemoryGrantCheck,
-        Mssql::QuerySpills => pressure::QuerySpillsCheck,
-        Mssql::MemoryQueue => pressure::MemoryQueueCheck,
-        Mssql::CompilePressure => pressure::CompilePressureCheck,
-        Mssql::CompileQueue => pressure::CompileQueueCheck,
-        Mssql::CompilationPolicy => pressure::CompilationPolicyCheck,
         Shared::WorkerPressure => pressure::WorkerPressureCheck,
         Shared::HeldCleanup => pressure::HeldCleanupCheck,
         Shared::NetworkWait => pressure::NetworkWaitCheck,
@@ -227,8 +232,6 @@ check_table! {
         Mysql::MetadataLockWaits => mysql::row_lock_waits::MetadataLockWaitsCheck,
     }
     SIGNALS {
-        Mssql::StorageCapacity => mssql::storage_capacity::StorageCapacityCheck,
-        Mssql::LogReuseBlocked => mssql::log_reuse_blocked::LogReuseBlockedCheck,
         Shared::SequenceCapacity => signals::sequence_capacity::SequenceCapacityCheck,
         Shared::OperationalErrors => signals::operational_errors::OperationalErrorsCheck,
         Mysql::ClusterHealth => mysql::cluster_health::ClusterHealthCheck,
@@ -242,9 +245,6 @@ check_table! {
         Shared::RepeatedWait => signals::RepeatedWaitCheck,
         Shared::SampledShare => signals::SampledShareCheck,
         Shared::BigResult => signals::BigResultCheck,
-        Mssql::HotRows => signals::HotRowsCheck,
-        Mssql::LockEscalations => signals::LockEscalationsCheck,
-        Mssql::LastPageInsert => signals::LastPageInsertCheck,
         Shared::UntrustedConstraint => signals::UntrustedConstraintCheck,
         Mysql::MissingHistogram => mysql::missing_histogram::MissingHistogramCheck,
         Shared::LargeRows => signals::LargeRowsCheck,

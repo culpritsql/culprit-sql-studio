@@ -1,65 +1,18 @@
-use super::Place;
-use crate::{NativeQueryCosts, QueryCosts, analysis::waits::snapshot_with};
-use culprit_check_kit::{
-    Check, CheckDecl, SharedCheck,
-    index_findings::links::CatalogLinks,
-    own_checks::{CatalogRead, NothingShared, OwnCheck, OwnChecks, OwnEvidence, OwnFacts, OwnIndexAdvice},
+use super::{Place, shop};
+use crate::{
+    QueryCosts,
+    analysis::{postgres_settings_fixture::set_multixacts, waits::snapshot_with},
 };
-use culprit_model::{EngineId, Result, reports::advice::IndexCandidate};
+use culprit_model::Counter;
 use culprit_portable_roster::engine_ids::YUGABYTE;
-use culprit_yugabyte_knowledge::statement_metrics::DocdbStatementMetrics;
-use std::convert::Infallible;
-
-/// A made-up engine that measures the same figures about a statement as YugabyteDB.
-struct Shop;
-
-culprit_check_kit::check_list! {
-    enum ShopCheck {
-        Queue = "shop-queue",
-    }
-}
-
-impl OwnChecks for Shop {
-    type Listed = ShopCheck;
-    type Recorded = Infallible;
-    type Measured = DocdbStatementMetrics;
-    type Prepared<'s> = NothingShared<'s>;
-    const CHECKS: &'static [OwnCheck<Self>] = &[];
-
-    fn settings_check<'s>(_: &dyn OwnEvidence<'s, Self>) -> Result<Option<Box<dyn Check + 's>>> {
-        Ok(None)
-    }
-
-    fn beside<'s>(
-        _: SharedCheck,
-        _: &'static CheckDecl,
-        _: &dyn OwnEvidence<'s, Self>,
-    ) -> Result<Option<Box<dyn Check + 's>>> {
-        Ok(None)
-    }
-}
-
-impl OwnIndexAdvice for Shop {
-    fn permits_index_on(_: &OwnFacts<'_, Self>, _: CatalogRead<'_>, _: &str, _: &str) -> bool {
-        true
-    }
-
-    fn requested_indexes(_: &dyn OwnEvidence<'_, Self>, _: &CatalogLinks<'_>) -> Result<Vec<IndexCandidate>> {
-        Ok(Vec::new())
-    }
-}
+use culprit_postgres_knowledge::maintenance::FreezeAge;
+use culprit_yugabyte_knowledge::{catalog_scan::DocdbIndex, statement_metrics::DocdbStatementMetrics};
 
 #[test]
 fn a_check_reads_what_its_engine_measured_about_this_one_statement() {
-    let shop = Place::<Shop> {
-        engine: EngineId::from_static("shop"),
-        fact: |_| None,
-        recorded: |_| None,
-        measured: |costs| if let NativeQueryCosts::Yugabyte(own) = costs { Some(own) } else { None },
-        prepared: |_| &std::marker::PhantomData,
-    };
+    let shop = shop::place();
     let mut snapshot = snapshot_with(YUGABYTE);
-    let measured = DocdbStatementMetrics { retries: Some(culprit_model::Counter::new(7)), ..Default::default() };
+    let measured = DocdbStatementMetrics { retries: Some(Counter::new(7)), ..Default::default() };
     let queries = &mut snapshot.workload.as_mut().unwrap().queries;
     queries.truncate(2);
     assert_eq!(queries.len(), 2);
@@ -68,6 +21,34 @@ fn a_check_reads_what_its_engine_measured_about_this_one_statement() {
     assert_eq!(shop.measured(&snapshot, 0), None, "This statement has only figures that every engine has");
     assert_eq!(shop.measured(&snapshot, 1), Some(&measured));
     assert_eq!(shop.measured(&snapshot, 2), None, "The scan has no third statement");
-    let stranger = Place::<Shop> { measured: |_| None, ..shop };
+    let stranger = Place { measured: |_| None, ..shop };
     assert_eq!(stranger.measured(&snapshot, 1), None, "Another engine's figures aren't its own");
+}
+
+#[test]
+fn a_check_reads_what_its_engine_keeps_on_this_one_index() {
+    let shop = shop::place();
+    let mut snapshot = snapshot_with(YUGABYTE);
+    let kept = DocdbIndex { hash_columns: vec!["id".into()], tablets: Some(3) };
+    snapshot.indexes.truncate(2);
+    assert_eq!(snapshot.indexes.len(), 2);
+    snapshot.indexes[0].native = None;
+    snapshot.indexes[1].native = Some(kept.clone().into());
+    assert_eq!(shop.on_index(&snapshot, 0), None, "The engine keeps nothing on this index");
+    assert_eq!(shop.on_index(&snapshot, 1), Some(&kept));
+    assert_eq!(shop.on_index(&snapshot, 2), None, "The scan has no third index");
+    let stranger = Place { on_index: |_| None, ..shop };
+    assert_eq!(stranger.on_index(&snapshot, 1), None, "Another engine's figures aren't its own");
+}
+
+#[test]
+fn a_fact_about_another_database_never_reaches_a_check() {
+    let shop = shop::place();
+    let mut snapshot = snapshot_with(YUGABYTE);
+    let age = FreezeAge { subject: "orders".into(), age: 1.0, freeze_max_age: None };
+    set_multixacts(&mut snapshot, vec![age]);
+    snapshot.server.database = "shop".into();
+    assert_eq!(shop.facts(&snapshot).observed.len(), 1);
+    snapshot.server.database = "warehouse".into();
+    assert_eq!(shop.facts(&snapshot).observed.len(), 0);
 }

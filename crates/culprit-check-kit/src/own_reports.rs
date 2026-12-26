@@ -29,9 +29,8 @@ impl<'a> ReportContext<'a> {
         self.sources.iter().find(|outcome| *outcome.source == *id)
     }
 
-    /// The database that was read. Without a known place it only has its name.
     pub fn database(&self) -> DatabaseIdentity {
-        self.identity.cloned().unwrap_or_else(|| self.server.unplaced_database())
+        self.server.database_read(self.identity)
     }
 }
 

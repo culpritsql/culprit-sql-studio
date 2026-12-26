@@ -831,7 +831,8 @@ def render_knowledge_union(manifest: Manifest) -> str:
 
     def places() -> list[str]:
         """What the checks of one engine share, and where its facts stand in the unions of its host."""
-        checking = [(owner.variant, owner.tag.replace("-", "_"), owner.knowledge) for owner in owners if owner.knowledge.prepared]
+        checking = [(owner, owner.tag.replace("-", "_"), owner.knowledge) for owner in owners if owner.knowledge.prepared]
+        kept_at = (("scan", "recorded"), ("query", "measured"), ("index", "on_index"))
 
         rows = [
             "",
@@ -839,7 +840,8 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "/// host's unions to the host's own `$place`.",
             "#[macro_export]",
             "macro_rules! engine_places {",
-            "    ($vis:vis struct $prepared:ident of $facts:ident, $recorded:ident and $measured:ident, placed by $place:ident) => {",
+            "    ($vis:vis struct $prepared:ident of $facts:ident, $recorded:ident, $measured:ident, $on_index:ident and $planned:ident,",
+            "     placed by $place:ident) => {",
             "        #[derive(Default)]",
             "        $vis struct $prepared<'s> {",
             *(f"            {module}: $crate::{module}::{knowledge.prepared}<'s>," for _, module, knowledge in checking),
@@ -850,13 +852,14 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "            $vis fn engines() -> Vec<Box<dyn $place>> {",
             "                vec![",
         ]
-        for variant, module, knowledge in checking:
+        for owner, module, knowledge in checking:
             rows.extend([
                 "                    Box::new(Place {",
                 f"                        engine: $crate::{module}::ID,",
-                f"                        fact: {variant_of('$facts', variant)},",
-                f"                        recorded: {variant_of('$recorded', variant) if 'scan' in knowledge.kept else '|_| None'},",
-                f"                        measured: {variant_of('$measured', variant) if 'query' in knowledge.kept else '|_| None'},",
+                f"                        fact: {variant_of('$facts', owner.variant)},",
+                *(f"                        {field}: {variant_of(f'${field}', owner.variant) if place in knowledge.kept else '|_| None'},"
+                  for place, field in kept_at),
+                f"                        planned: {variant_of('$planned', owner.native_variant) if owner.native_plan_facts else '|_| None'},",
                 f"                        prepared: |prepared| &prepared.{module},",
                 "                    }),",
             ])

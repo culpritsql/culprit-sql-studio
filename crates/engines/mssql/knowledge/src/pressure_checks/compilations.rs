@@ -1,11 +1,9 @@
 //! The queue and historical policy checks share one validated Query Store population.
 //! Native observations are independent of workload admission and execution counters.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use culprit_check_kit::Scan;
-use culprit_model::{
-    CheckPlans, DatabaseIdentity, NativeQueryIdentity, SectionProvenance, SourceState, workload::QueryStat,
-};
+use culprit_check_kit::{Scan, statement_handle::AppStatement};
+use culprit_model::{NativeQueryIdentity, SectionProvenance, SourceState, workload::QueryStat};
 
 use super::{
     compilation_policy::{CompilationPolicyDiagnosis, RecordedRecompilation},
@@ -29,14 +27,15 @@ fn unique_positions(queries: &[QueryStat]) -> HashMap<&NativeQueryIdentity, Opti
     positions
 }
 
-pub fn bind<'a, Row: CompilationSample>(
+/// `read` belongs to this scan's database, or it's missing.
+pub fn bind<'a, Row: CompilationSample, Own>(
     origin: SectionProvenance,
     read: Option<&'a CompilationSnapshot<Row>>,
-    database: &DatabaseIdentity,
     scan: &Scan<'a>,
-    plans: CheckPlans<'_>,
+    statements: &[AppStatement<'a, Own>],
 ) -> (CompilationQueueDiagnosis<'a>, CompilationPolicyDiagnosis<'a>) {
-    let captured = read.filter(|read| read.is_valid_for_database(database)).and_then(|read| {
+    let applications: HashSet<usize> = statements.iter().map(|statement| statement.position).collect();
+    let captured = read.filter(|read| read.is_valid()).and_then(|read| {
         let source = scan.base().source_outcome(&read.source);
         let cases = bind_cases(read.observations.iter(), None, source).ok()?;
         Some((read, source, cases))
@@ -50,7 +49,9 @@ pub fn bind<'a, Row: CompilationSample>(
             cases.iter().any(|case| !case.native.statement.is_available()),
         );
         let queries = scan.base().queries();
-        let positions = read.matches_database_namespace(database).then(|| unique_positions(queries));
+        let fields = scan.base().fields();
+        let database = fields.server.database_read(fields.identity.as_ref());
+        let positions = read.matches_database_namespace(&database).then(|| unique_positions(queries));
         // Only a native clock can qualify a recent candidate. Neither the client
         // read bounds nor an execution projection can substitute for this context.
         let observed_until = read
@@ -64,7 +65,7 @@ pub fn bind<'a, Row: CompilationSample>(
             let position =
                 positions.as_ref().and_then(|positions| positions.get(&case.native.identity).copied().flatten());
             if let (Some(until), Some(position)) = (observed_until, position)
-                && scan.application_query_profile(position, plans).is_some()
+                && applications.contains(&position)
                 && let Some(candidate) = RecentCompiler::observed(&case, until, &queries[position].id)
             {
                 candidates.push(candidate);

@@ -28,18 +28,9 @@ mod tests;
 pub(crate) mod words;
 pub(crate) mod worker_pressure;
 
-pub(crate) use crate::analysis::checks::mssql::compilation_policy::CompilationPolicyCheck;
-pub(crate) use crate::analysis::checks::mssql::compile_pressure::CompilePressureCheck;
-#[cfg(test)]
-pub(crate) use crate::analysis::checks::mssql::compile_pressure::compile_pressure;
-pub(crate) use crate::analysis::checks::mssql::compile_queue::CompileQueueCheck;
 pub(crate) use crate::analysis::checks::mssql::memory_grant::MemoryGrantCheck;
 #[cfg(test)]
 pub(crate) use crate::analysis::checks::mssql::memory_grant::memory_grant;
-pub(crate) use crate::analysis::checks::mssql::memory_queue::MemoryQueueCheck;
-#[cfg(test)]
-pub(crate) use crate::analysis::checks::mssql::memory_queue::memory_queue;
-pub(crate) use crate::analysis::checks::mssql::query_spills::QuerySpillsCheck;
 #[cfg(test)]
 pub(crate) use crate::analysis::checks::mysql::row_lock_waits::row_lock_waits;
 pub(crate) use crate::analysis::checks::postgres::checkpoint_pressure::CheckpointPressureCheck;
@@ -54,6 +45,16 @@ pub(crate) use network_wait::network_wait;
 pub(crate) use worker_pressure::WorkerPressureCheck;
 #[cfg(test)]
 pub(crate) use worker_pressure::worker_pressure;
+
+#[cfg(test)]
+pub(crate) fn compile_pressure(snapshot: &Snapshot) -> Vec<Finding> {
+    super::test_own_run(&culprit_mssql::pressure_checks::compile_pressure::DECLARATION, snapshot)
+}
+
+#[cfg(test)]
+pub(crate) fn memory_queue(snapshot: &Snapshot) -> Vec<Finding> {
+    super::test_own_run(&culprit_mssql::memory_queue::DECLARATION, snapshot)
+}
 
 #[cfg(test)]
 pub(crate) fn tier_limit(snapshot: &Snapshot) -> Vec<Finding> {

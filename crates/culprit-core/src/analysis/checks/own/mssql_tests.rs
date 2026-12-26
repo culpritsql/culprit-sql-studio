@@ -1,5 +1,11 @@
 //! SQL Server's own checks over Core's rows: what they get from a scan, and that a live report, a saved one and the
 //! portable run agree.
+pub(in crate::analysis::checks) mod compilation_policy;
+mod compile_queue;
+mod index_waits;
+mod memory_queue;
+mod storage_capacity;
+
 use super::bound;
 use crate::{
     Finding, SnapshotDraft as Snapshot,

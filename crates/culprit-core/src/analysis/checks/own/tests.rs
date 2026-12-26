@@ -1,8 +1,21 @@
-use super::{admitted_plans, beside, engines, permits_index_on, requested_indexes};
-use crate::{ResolvedSnapshot, SnapshotDraft, analysis::indexes::diagnosis::admitted_catalog};
-use culprit_check_kit::{Contributions, Scan, SharedCheck, index_findings::links::CatalogLinks};
-use culprit_model::IndexState;
-use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES};
+use super::{CheckContext, Evidence, admitted_plans, beside, engines, permits_index_on, requested_indexes};
+use crate::{
+    ResolvedSnapshot, SnapshotDraft,
+    analysis::{indexes::diagnosis::admitted_catalog, waits::snapshot_with},
+    engines::place::shop::{self, Shop},
+};
+use culprit_check_kit::{
+    Contributions, Scan, SharedCheck, index_findings::links::CatalogLinks, own_checks::OwnEvidence,
+};
+use culprit_model::{
+    FileKind, IndexState,
+    resources::{FileScope, SpaceUsage},
+};
+use culprit_portable_roster::{
+    AnyNativePlan,
+    engine_ids::{MSSQL, POSTGRES, YUGABYTE},
+};
+use culprit_yugabyte_portable::plan::{DocdbMetrics, YugabytePlanFacts};
 use std::collections::BTreeSet;
 
 fn scanned<R>(
@@ -78,11 +91,11 @@ fn an_engine_without_requests_of_its_own_neither_objects_nor_asks() {
 fn an_engine_adds_its_own_findings_to_a_shared_check_and_leaves_the_others_alone() {
     let unused = &*culprit_checks::indexes::unused::DECLARATION;
     for engine in engines() {
-        let snapshot = crate::analysis::waits::snapshot_with(engine.id().clone());
+        let snapshot = snapshot_with(engine.id().clone());
         scanned(&snapshot, |source, base| {
             let supplied = Contributions::default();
             let scan = Scan::open(base, source.engine(), &supplied, source.policies()).unwrap();
-            let context = crate::analysis::checks::context::CheckContext::new(source, &scan).unwrap();
+            let context = CheckContext::new(source, &scan).unwrap();
             let adds = |check| beside(check, unused, &context).unwrap().is_some();
             let profile = source.engine().spec();
             let policy = profile.server_policy(&snapshot.server).unwrap();
@@ -91,4 +104,60 @@ fn an_engine_adds_its_own_findings_to_a_shared_check_and_leaves_the_others_alone
             assert!(!adds(SharedCheck::DuplicateIndex), "{}", engine.id());
         });
     }
+}
+
+/// What a scan lends the checks of the made-up engine.
+fn lent<R>(snapshot: &SnapshotDraft, read: impl FnOnce(&dyn OwnEvidence<'_, Shop>) -> R) -> R {
+    let roster = culprit_portable_roster::builtin_roster();
+    let source = ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
+    let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
+    let supplied = Contributions::default();
+    let scan = inputs.scan(&supplied).unwrap();
+    let context = CheckContext::new(source, &scan).unwrap();
+    read(&Evidence { place: &shop::place(), context: &context, plans: source.plans() })
+}
+
+#[test]
+fn a_statement_of_the_application_brings_its_plan_and_what_only_its_engine_read_from_it() {
+    let mut snapshot = snapshot_with(YUGABYTE);
+    let queries = &mut snapshot.workload.as_mut().unwrap().queries;
+    queries.truncate(3);
+    assert_eq!(queries.len(), 3);
+    let docdb = DocdbMetrics { retries: Some(7.0), ..Default::default() };
+    let own = YugabytePlanFacts { docdb: Some(docdb), ..Default::default() };
+    queries[0].text = "SELECT * FROM pg_catalog.pg_stat_activity".into();
+    queries[0].plan = None;
+    queries[1].plan.as_mut().unwrap().set_native(Some(AnyNativePlan::Yugabyte(Box::new(own.clone())))).unwrap();
+    queries[2].plan = None;
+    lent(&snapshot, |evidence| {
+        let statements = evidence.app_statements().unwrap();
+        let positions: Vec<_> = statements.iter().map(|statement| statement.position).collect();
+        assert_eq!(positions, [1, 2], "the first only watches the server");
+        assert!(statements[0].plan.is_some());
+        assert_eq!(statements[0].own, Some(&own));
+        assert!(statements[1].plan.is_none() && statements[1].own.is_none());
+    });
+}
+
+#[test]
+fn a_check_reads_how_full_every_file_of_the_scan_is() {
+    let mut snapshot = snapshot_with(YUGABYTE);
+    let file = SpaceUsage {
+        origin: None,
+        name: "orders".into(),
+        kind: FileKind::Data,
+        scope: FileScope::Database,
+        total_bytes: 100.0,
+        used_bytes: 60.0,
+        parts: Vec::new(),
+        growth_enabled: None,
+        limit_bytes: None,
+        reuse_wait: None,
+    };
+    let before = lent(&snapshot, |evidence| evidence.spaces().len());
+    snapshot.push_space(file);
+    lent(&snapshot, |evidence| {
+        let added: Vec<_> = evidence.spaces().iter().skip(before).map(|space| space.name.as_str()).collect();
+        assert_eq!(added, ["orders"]);
+    });
 }

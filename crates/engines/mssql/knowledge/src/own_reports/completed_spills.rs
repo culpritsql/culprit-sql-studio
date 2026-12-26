@@ -10,24 +10,18 @@ use crate::{
 };
 use culprit_check_kit::own_reports::{Refused, ReportContext};
 use culprit_model::{DatabaseIdentity, ServerInfo, locate_error, message};
-use culprit_protocol::{own_scan::RowOf, source_observation::CollectionSource};
+use culprit_protocol::own_scan::RowOf;
 
-/// The read of this scan, and whether nobody knows if it is about the same database.
-///
-/// A saved entry may be shown although the scan doesn't know its own identity, and the report says so. A read that is
-/// known to be about another database, server or start of the server is refused.
-pub fn read_of<'a, Scan: OwnScan>(
+/// The read of this scan, and whether nobody knows if it is about the same database. One that is known to be about another
+/// is refused.
+fn read_of<'a, Scan: OwnScan>(
     scan: &'a Scan,
     server: &ServerInfo,
     identity: Option<&DatabaseIdentity>,
 ) -> culprit_model::Result<Option<(&'a CachedRuntimeRead<SourceOf<Scan>, RowOf<Scan>>, bool)>> {
     let Some(read) = scan::cached_runtime(scan) else { return Ok(None) };
-    let target = CollectionSource::target_partition(&read.description).0;
-    let unknown = match read.is_captured() {
-        true => target.is_scanned_database(server, identity).then_some(false),
-        false => target.compare_with_scan(server, identity).unknown_unless_refused(),
-    };
-    Ok(Some((read, unknown.ok_or_else(|| locate_error!(invalid()))?)))
+    let unknown = read.unknown_database(server, identity).ok_or_else(|| locate_error!(invalid()))?;
+    Ok(Some((read, unknown)))
 }
 
 pub fn explain<Scan: OwnScan<Source: StatementSource>>(

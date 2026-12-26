@@ -118,6 +118,21 @@ fn storage_checks_change_their_mind_at_the_stated_values() {
     assert_eq!(severity(page_latches(1_000_000.0, 10_000_000.0, None)), Some(Low), "its days are unknown");
 }
 
+#[test]
+fn a_log_that_is_about_to_be_full_says_what_holds_it() {
+    for (reason, first_step) in [
+        ("ACTIVE_TRANSACTION", "DBCC OPENTRAN"),
+        ("REPLICATION", "CDC"),
+        ("AVAILABILITY_REPLICA", "Availability Group"),
+    ] {
+        let found = log_reuse(90, false, reason).remove(0);
+        assert!(found.title.contains(reason), "{}", found.title);
+        assert!(found.summary.contains("9002"), "{reason}: {}", found.summary);
+        assert!(found.fix.as_ref().unwrap().summary.contains(first_step), "{reason}");
+    }
+    assert_eq!(severity(log_reuse(95, false, "CHECKPOINT")), None, "it frees itself");
+}
+
 /// A file or log with 60 of its 100 bytes in use, after ten days with these highest values.
 fn filling(kind: FileKind, grows: bool, highest: impl Fn(u32) -> f64) -> Vec<Finding> {
     filling_on(healthy(), file(kind, 60, grows, None), highest)

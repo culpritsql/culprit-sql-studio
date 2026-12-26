@@ -1,15 +1,16 @@
-use super::{CompileQueueCheck, t};
+use crate::analysis::checks::test_own_run;
 use crate::analysis::views::compilation::tests::{native as retained_native, observation};
 use crate::analysis::waits::snapshot_with;
 use crate::{Pressure, QueryCosts, telemetry::*};
 use crate::{QueryStat, SnapshotDraft as Snapshot};
-use culprit_model::Severity;
 use culprit_model::resources::signal_id;
 use culprit_model::{MeasurementScope, SignalScope};
+use culprit_model::{Severity, t};
 use culprit_model::{
     coverage::{SourceOutcome, SourceState},
     resources::{CompilationMemory, Signal, SignalUnit},
 };
+use culprit_mssql::pressure_checks::compilation_queue;
 use culprit_mssql::query_store::compilation::CompileHistory;
 use culprit_mssql::query_store::compilation::MssqlQueryCompilation;
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
@@ -96,7 +97,7 @@ fn compilation(snapshot: &mut Snapshot) -> &mut MssqlQueryCompilation {
 }
 
 fn queue_without_candidates(snapshot: &Snapshot) {
-    let findings = crate::analysis::checks::test_kit_run(&CompileQueueCheck, snapshot);
+    let findings = test_own_run(&compilation_queue::DECLARATION, snapshot);
     assert_eq!(findings.len(), 1, "missing candidate evidence cannot hide the independently observed queue");
     assert!(findings[0].queries.is_empty());
     assert_eq!(findings[0].title, "2 requests are waiting to compile");
@@ -106,7 +107,7 @@ fn queue_without_candidates(snapshot: &Snapshot) {
 #[test]
 fn a_database_compiler_queue_links_recent_memory_heavy_compiles_as_candidates_without_asserting_ownership() {
     let snapshot = observed_queue();
-    let findings = crate::analysis::checks::test_kit_run(&CompileQueueCheck, &snapshot);
+    let findings = test_own_run(&compilation_queue::DECLARATION, &snapshot);
     assert_eq!(findings.len(), 1);
     let finding = &findings[0];
     assert_eq!(finding.title, "2 requests are waiting to compile");
@@ -139,12 +140,12 @@ fn the_compiler_queue_also_requires_an_unambiguous_count() {
         } else {
             row.value = 1.5;
         }
-        assert!(crate::analysis::checks::test_kit_run(&CompileQueueCheck, &snapshot).is_empty());
+        assert!(test_own_run(&compilation_queue::DECLARATION, &snapshot).is_empty());
     }
     let mut snapshot = observed_queue();
     let readings = &mut snapshot.pressure.as_mut().unwrap().signals;
     readings.push(readings[0].clone());
-    assert!(crate::analysis::checks::test_kit_run(&CompileQueueCheck, &snapshot).is_empty());
+    assert!(test_own_run(&compilation_queue::DECLARATION, &snapshot).is_empty());
 }
 
 #[test]
@@ -152,17 +153,17 @@ fn shared_unknown_execution_or_empty_queues_do_not_establish_database_compiler_p
     for scope in [None, Some(MeasurementScope::Server), Some(MeasurementScope::Pool)] {
         let mut snapshot = observed_queue();
         snapshot.pressure.as_mut().unwrap().signals[0].measurement_scope = scope;
-        assert!(crate::analysis::checks::test_kit_run(&CompileQueueCheck, &snapshot).is_empty());
+        assert!(test_own_run(&compilation_queue::DECLARATION, &snapshot).is_empty());
     }
     let mut snapshot = observed_queue();
     snapshot.pressure.as_mut().unwrap().signals[0].key = signal_id::MEMORY_GRANTS_PENDING.into();
     assert!(
-        crate::analysis::checks::test_kit_run(&CompileQueueCheck, &snapshot).is_empty(),
+        test_own_run(&compilation_queue::DECLARATION, &snapshot).is_empty(),
         "execution grants are a different allocator"
     );
     let mut snapshot = observed_queue();
     snapshot.pressure.as_mut().unwrap().signals[0].value = 0.0;
-    assert!(crate::analysis::checks::test_kit_run(&CompileQueueCheck, &snapshot).is_empty());
+    assert!(test_own_run(&compilation_queue::DECLARATION, &snapshot).is_empty());
 }
 
 #[test]
@@ -177,7 +178,7 @@ fn old_future_unmeasured_or_peak_only_memory_never_identifies_a_recent_candidate
         let native = compilation(&mut snapshot);
         native.last_compile_at = last_at.into();
         native.memory.as_mut().unwrap().last_kb = last_kb;
-        let finding = crate::analysis::checks::test_kit_run(&CompileQueueCheck, &snapshot).remove(0);
+        let finding = test_own_run(&compilation_queue::DECLARATION, &snapshot).remove(0);
         assert!(finding.queries.is_empty());
         assert!(!finding.fix.as_ref().unwrap().summary.is_empty(), "missing attribution still needs a next step");
     }
@@ -193,7 +194,7 @@ fn original_native_clock_and_memory_survive_client_clock_skew_and_projected_hist
         read.observed_until = client_time.into();
         // Projected costs can be absent; they do not supply the native lifetime, namespace or memory.
         application_query(&mut snapshot).costs = None;
-        let finding = crate::analysis::checks::test_kit_run(&CompileQueueCheck, &snapshot).remove(0);
+        let finding = test_own_run(&compilation_queue::DECLARATION, &snapshot).remove(0);
         assert_eq!(finding.queries.len(), 1, "{client_time}");
         assert!(finding.queries[0].note.as_ref().unwrap().contains("32.0 MB"));
         let query = application_query(&mut snapshot);
@@ -206,7 +207,7 @@ fn original_native_clock_and_memory_survive_client_clock_skew_and_projected_hist
             })),
             ..Default::default()
         });
-        let finding = crate::analysis::checks::test_kit_run(&CompileQueueCheck, &snapshot).remove(0);
+        let finding = test_own_run(&compilation_queue::DECLARATION, &snapshot).remove(0);
         assert!(finding.queries[0].note.as_ref().unwrap().contains("32.0 MB"));
         assert!(!finding.queries[0].note.as_ref().unwrap().contains("1.1 GB"));
     }
@@ -259,7 +260,7 @@ fn exact_recent_interval_rejects_future_compilations_and_native_clock_regression
     ] {
         let mut snapshot = observed_queue();
         compilation(&mut snapshot).last_compile_at = last_at.into();
-        let finding = crate::analysis::checks::test_kit_run(&CompileQueueCheck, &snapshot).remove(0);
+        let finding = test_own_run(&compilation_queue::DECLARATION, &snapshot).remove(0);
         assert_eq!(finding.queries.len(), expected, "{last_at}");
     }
     for changed in ["regressing-clock", "malformed-clock", "reported-skew", "compile-lifetime"] {
@@ -325,7 +326,7 @@ fn partial_native_reads_keep_exact_present_candidates_and_source_loss_does_not_z
         .find(|source| source.source == culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id)
         .unwrap()
         .state = SourceState::Partial;
-    assert_eq!(crate::analysis::checks::test_kit_run(&CompileQueueCheck, &snapshot)[0].queries.len(), 1);
+    assert_eq!(test_own_run(&compilation_queue::DECLARATION, &snapshot)[0].queries.len(), 1);
     captured(&mut snapshot).observations.clear();
     queue_without_candidates(&snapshot);
     for state in [SourceState::Unavailable, SourceState::NotApplicable, SourceState::Empty] {

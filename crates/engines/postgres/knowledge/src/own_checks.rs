@@ -22,7 +22,10 @@ use culprit_check_kit::{
     own_dashboard::{DashboardFacts, OwnDashboard, OwnTiles},
     own_history::{Comparison, OwnHistory},
 };
-use culprit_model::{BaselineReference, Result, reports::advice::IndexCandidate, resources::OpenTransaction};
+use culprit_model::{
+    BaselineReference, DatabaseIdentity, Result, ServerInfo, reports::advice::IndexCandidate,
+    resources::OpenTransaction,
+};
 use std::convert::Infallible;
 
 pub type PostgresPrepared<'s> = NothingShared<'s>;
@@ -35,6 +38,8 @@ where
     type Listed = crate::PostgresCheck;
     type Recorded = Infallible;
     type Measured = Infallible;
+    type OnIndex = Infallible;
+    type Planned = Infallible;
     type Prepared<'s> = PostgresPrepared<'s>;
     const CHECKS: &'static [OwnCheck<Self>] = &[
         OwnCheck {
@@ -89,6 +94,12 @@ where
             },
         },
     ];
+
+    /// The scan itself reads all of them. The read of the settings also names its target, and the advice says so when
+    /// that is another database.
+    fn is_about(&self, _: &ServerInfo, _: Option<&DatabaseIdentity>) -> bool {
+        true
+    }
 
     fn settings_check<'s>(evidence: &dyn OwnEvidence<'s, Self>) -> Result<Option<Box<dyn Check + 's>>> {
         let advice = settings_advice(evidence);

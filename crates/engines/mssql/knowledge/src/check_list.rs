@@ -1,5 +1,5 @@
 culprit_check_kit::check_list! {
-    /// The checks that only SQL Server needs. Core's table has a row for each.
+    /// The checks that only SQL Server needs. Core's table still has a row for memory grants. `own_checks` binds the others.
     pub enum MssqlCheck {
         CompilationPolicy = "compilation-policy",
         CompilePressure = "compile-pressure",

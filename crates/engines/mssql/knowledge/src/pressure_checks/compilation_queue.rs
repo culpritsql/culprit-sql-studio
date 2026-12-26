@@ -36,6 +36,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     declaration
 });
 
+#[derive(Clone)]
 pub struct CompilationQueueDiagnosis<'a>(Contributed<Vec<RecentCompiler<'a>>>);
 
 impl<'a> CompilationQueueDiagnosis<'a> {

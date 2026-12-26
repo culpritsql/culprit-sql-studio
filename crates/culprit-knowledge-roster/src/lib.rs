@@ -674,7 +674,8 @@ macro_rules! engine_reports {
 /// host's unions to the host's own `$place`.
 #[macro_export]
 macro_rules! engine_places {
-    ($vis:vis struct $prepared:ident of $facts:ident, $recorded:ident and $measured:ident, placed by $place:ident) => {
+    ($vis:vis struct $prepared:ident of $facts:ident, $recorded:ident, $measured:ident, $on_index:ident and $planned:ident,
+     placed by $place:ident) => {
         #[derive(Default)]
         $vis struct $prepared<'s> {
             mssql: $crate::mssql::own_checks::MssqlPrepared<'s>,
@@ -693,6 +694,8 @@ macro_rules! engine_places {
                         fact: |fact: &$facts| match fact { $facts::Mssql(own) => Some(own), _ => None },
                         recorded: |fact: &$recorded| match fact { $recorded::Mssql(own) => Some(own), _ => None },
                         measured: |fact: &$measured| match fact { $measured::Mssql(own) => Some(own), _ => None },
+                        on_index: |fact: &$on_index| match fact { $on_index::Mssql(own) => Some(own), _ => None },
+                        planned: |fact: &$planned| match fact { $planned::Mssql(own) => Some(own), _ => None },
                         prepared: |prepared| &prepared.mssql,
                     }),
                     Box::new(Place {
@@ -700,6 +703,8 @@ macro_rules! engine_places {
                         fact: |fact: &$facts| match fact { $facts::Postgres(own) => Some(own), _ => None },
                         recorded: |_| None,
                         measured: |_| None,
+                        on_index: |_| None,
+                        planned: |_| None,
                         prepared: |prepared| &prepared.postgres,
                     }),
                     Box::new(Place {
@@ -707,6 +712,8 @@ macro_rules! engine_places {
                         fact: |fact: &$facts| match fact { $facts::Yugabyte(own) => Some(own), _ => None },
                         recorded: |_| None,
                         measured: |fact: &$measured| match fact { $measured::Yugabyte(own) => Some(own), _ => None },
+                        on_index: |fact: &$on_index| match fact { $on_index::Yugabyte(own) => Some(own), _ => None },
+                        planned: |fact: &$planned| match fact { $planned::Yugabyte(own) => Some(own), _ => None },
                         prepared: |prepared| &prepared.yugabyte,
                     }),
                     Box::new(Place {
@@ -714,6 +721,8 @@ macro_rules! engine_places {
                         fact: |fact: &$facts| match fact { $facts::Sqlite(own) => Some(own), _ => None },
                         recorded: |_| None,
                         measured: |_| None,
+                        on_index: |_| None,
+                        planned: |_| None,
                         prepared: |prepared| &prepared.sqlite,
                     }),
                     Box::new(Place {
@@ -721,6 +730,8 @@ macro_rules! engine_places {
                         fact: |fact: &$facts| match fact { $facts::Clickhouse(own) => Some(own), _ => None },
                         recorded: |_| None,
                         measured: |fact: &$measured| match fact { $measured::Clickhouse(own) => Some(own), _ => None },
+                        on_index: |_| None,
+                        planned: |fact: &$planned| match fact { $planned::ClickHouse(own) => Some(own), _ => None },
                         prepared: |prepared| &prepared.clickhouse,
                     }),
                 ]

@@ -1,12 +1,13 @@
-use super::{CompilationPolicyCheck, t};
 use crate::SnapshotDraft as Snapshot;
+use crate::analysis::checks::test_own_run;
 use crate::analysis::views::compilation::{policy::tests::measured_recompile, tests::native};
 use crate::{QueryCosts, telemetry::*};
 use culprit_model::Counter;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::finding::{VerificationBasis, WorkloadDependency};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
-use culprit_model::{Severity, Unit, finding::Actionability};
+use culprit_model::{Severity, Unit, finding::Actionability, t};
+use culprit_mssql::pressure_checks::compilation_policy;
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
 fn recorded() -> Snapshot {
@@ -17,7 +18,7 @@ fn recorded() -> Snapshot {
 }
 
 /// Query Store saw one statement compile every time it ran.
-pub(crate) fn install(snapshot: &mut Snapshot) {
+pub(in crate::analysis::checks) fn install(snapshot: &mut Snapshot) {
     let mut database = snapshot.database_identity();
     database.incarnation = Some("synthetic-query-store-namespace".into());
     snapshot.identity = Some(database.clone());
@@ -51,7 +52,7 @@ pub(crate) fn install(snapshot: &mut Snapshot) {
 #[test]
 fn recorded_policy_needs_no_runtime_denominator_and_cannot_borrow_live_waits_or_costs() {
     let snapshot = recorded();
-    let finding = crate::analysis::checks::test_kit_run(&CompilationPolicyCheck, &snapshot).remove(0);
+    let finding = test_own_run(&compilation_policy::DECLARATION, &snapshot).remove(0);
     assert_eq!(finding.actionability, Actionability::Information);
     assert_eq!(finding.verification_basis, VerificationBasis::CounterChange);
     assert!(finding.queries.is_empty());
@@ -94,7 +95,7 @@ fn the_compiler_finding_and_report_preserve_identical_native_timings_and_memory(
     )
     .unwrap();
     let entry = &report.entries[0];
-    let finding = crate::analysis::checks::test_kit_run(&CompilationPolicyCheck, &snapshot).remove(0);
+    let finding = test_own_run(&compilation_policy::DECLARATION, &snapshot).remove(0);
     assert_eq!(finding.title, entry.title);
     assert_eq!(finding.summary, entry.explanation.to_string());
     assert_eq!(finding.metrics, entry.metrics);
@@ -135,7 +136,7 @@ fn comparable_material_compilation_keeps_its_supported_severity_and_impact_inste
     });
     workload.queries = vec![query];
     snapshot.workload = Some(workload);
-    assert!(crate::analysis::checks::test_kit_run(&CompilationPolicyCheck, &snapshot).is_empty());
+    assert!(test_own_run(&compilation_policy::DECLARATION, &snapshot).is_empty());
     let finding =
         crate::analysis::checks::test_kit_run(&crate::analysis::checks::signals::PlanningTimeCheck, &snapshot)
             .remove(0);
@@ -147,10 +148,10 @@ fn comparable_material_compilation_keeps_its_supported_severity_and_impact_inste
     let mut duplicate = queries[0].clone();
     duplicate.id = "another-statement".into();
     queries.push(duplicate);
-    let ambiguous_history = crate::analysis::checks::test_kit_run(&CompilationPolicyCheck, &ambiguous).remove(0);
+    let ambiguous_history = test_own_run(&compilation_policy::DECLARATION, &ambiguous).remove(0);
     assert!(ambiguous_history.queries.is_empty(), "ambiguous runtime cannot suppress or inherit historical evidence");
     snapshot.workload.as_mut().unwrap().queries[0].costs.as_mut().unwrap().plan_ms = None;
-    let historical = crate::analysis::checks::test_kit_run(&CompilationPolicyCheck, &snapshot).remove(0);
+    let historical = test_own_run(&compilation_policy::DECLARATION, &snapshot).remove(0);
     assert_eq!(historical.queries[0].id, "42");
     assert_eq!(historical.subject.name, "42");
     snapshot.workload.as_mut().unwrap().queries[0]
@@ -160,7 +161,7 @@ fn comparable_material_compilation_keeps_its_supported_severity_and_impact_inste
         .qualifiers
         .insert("context_settings_id".into(), "other-context".into());
     assert!(
-        crate::analysis::checks::test_kit_run(&CompilationPolicyCheck, &snapshot)[0].queries.is_empty(),
+        test_own_run(&compilation_policy::DECLARATION, &snapshot)[0].queries.is_empty(),
         "another native incarnation cannot acquire the original SQL link"
     );
 }
@@ -171,12 +172,12 @@ fn incomplete_optional_policy_and_conflicting_native_rows_do_not_become_a_findin
     let raw = culprit_mssql::facts::scan::query_compilation_mut(&mut snapshot).unwrap();
     native(&mut raw.observations[0]).statement =
         DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
-    assert!(crate::analysis::checks::test_kit_run(&CompilationPolicyCheck, &snapshot).is_empty());
+    assert!(test_own_run(&compilation_policy::DECLARATION, &snapshot).is_empty());
     let mut snapshot = recorded();
     let raw = culprit_mssql::facts::scan::query_compilation_mut(&mut snapshot).unwrap();
     raw.observations.push(raw.observations[0].clone());
     assert!(
-        crate::analysis::checks::test_kit_run(&CompilationPolicyCheck, &snapshot).is_empty(),
+        test_own_run(&compilation_policy::DECLARATION, &snapshot).is_empty(),
         "duplicate native entry cannot choose a representative"
     );
 }
@@ -201,14 +202,14 @@ fn unknown_or_foreign_database_namespace_cannot_lend_a_query_link_or_comparable_
     });
     snapshot.workload = Some(workload);
     culprit_mssql::facts::scan::query_compilation_mut(&mut snapshot).unwrap().context = None;
-    let finding = crate::analysis::checks::test_kit_run(&CompilationPolicyCheck, &snapshot).remove(0);
+    let finding = test_own_run(&compilation_policy::DECLARATION, &snapshot).remove(0);
     assert!(finding.queries.is_empty());
     let mut foreign = recorded();
     let context = culprit_mssql::facts::scan::query_compilation_mut(&mut foreign).unwrap().context.as_mut().unwrap();
     if let CollectionTarget::Database(database) = &mut context.target {
         database.incarnation = Some("foreign-native-database".into());
     }
-    assert!(crate::analysis::checks::test_kit_run(&CompilationPolicyCheck, &foreign).is_empty());
+    assert!(test_own_run(&compilation_policy::DECLARATION, &foreign).is_empty());
 }
 
 #[test]

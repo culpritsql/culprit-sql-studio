@@ -1,18 +1,38 @@
 //! The checks that only SQL Server has, and what each reads. Their host goes through this list and names none of them.
 
 use crate::{
-    catalog::indexes::MssqlIndexedViewCatalog,
+    catalog::{
+        index_operations::contention::{IndexContention, history::IndexPopulation, workload::IndexWorkload},
+        indexes::MssqlIndexedViewCatalog,
+        projection::MssqlIndexExt,
+    },
     damaged_pages::{self, DamagedPagesDiagnosis},
-    facts::MssqlFact,
+    facts::{
+        MssqlFact,
+        snapshot::{FactIn, OwnRow},
+    },
     heap_table::{self, HeapTableDiagnosis},
+    hot_rows::{self, ContentionRead, HotRowsDiagnosis},
     last_actual_plans::{self, LastActualPlans},
+    lock_escalations::{self, EscalationRead, LockEscalationsDiagnosis},
+    memory_queue::{self, MemoryQueueDiagnosis, QueuePoint},
     optimizer_index_check::{self, OptimizerIndexes, advisor},
     optimizer_requests::{observations::OptimizerInputs, permits_table_advice},
     pressure_checks::{
+        allocation::AllocationReading,
+        compilation_policy::{self, CompilationPolicyDiagnosis},
+        compilation_queue::{self, CompilationQueueDiagnosis},
+        compilations,
+        compile_pressure::{self, CompilePressureDiagnosis},
+        log_reuse::{self, LogReuseDiagnosis},
+        page_latch::{self, PageLatchDiagnosis, PageLatchReading},
+        storage_capacity::{self, StorageCapacityDiagnosis},
         sync_stats_refresh::{self, SyncStatsRefreshDiagnosis},
         tier_limit::{self, TierLimitDiagnosis},
     },
+    query_spills::{self, QuerySpillsDiagnosis},
     query_store::compilation::CompileHistory,
+    resources::space::allocations::AllocationEvidence,
     snapshot_facts::MssqlSnapshotFacts,
     workload_advice::{
         plan_regression::{self, PlanRegression},
@@ -20,34 +40,43 @@ use crate::{
     },
 };
 use culprit_check_kit::{
-    Check, CheckDecl, SharedCheck,
+    Check, CheckDecl, Contributed, SharedCheck,
     index_findings::links::CatalogLinks,
     own_checks::{CatalogRead, CheckPlace, OwnCheck, OwnChecks, OwnEvidence, OwnFacts, OwnIndexAdvice},
     own_dashboard::{DashboardFacts, OwnDashboard, OwnTiles},
     own_history::{Comparison, OwnHistory},
 };
-use culprit_model::{BaselineReference, Result, reports::advice::IndexCandidate};
-use culprit_protocol::activity::{ActivityLock, RequestPoint, RequestSession};
+use culprit_model::{
+    BaselineReference, DatabaseIdentity, Result, ServerInfo,
+    catalog::{ForeignKey, IndexStat},
+    engine_access::EngineAccess,
+    reports::advice::IndexCandidate,
+};
+use culprit_mssql_portable::plan::MssqlPlanFacts;
+use culprit_protocol::source_observation::CollectionSource;
 use std::{cell::OnceCell, sync::Arc};
+
+/// The one read of its kind that the scan has.
+macro_rules! only {
+    ($evidence:ident, $kind:ident) => {
+        $evidence.facts().only(|fact| if let MssqlFact::$kind(read) = fact { Some(&**read) } else { None })
+    };
+}
 
 /// What the checks of one scan share. Nothing is read before a check asks for it.
 #[derive(Default)]
 pub struct MssqlPrepared<'s> {
     optimizer: OnceCell<Result<Arc<OptimizerInputs<'s>>>>,
+    index_work: OnceCell<Result<(IndexPopulation<'s>, IndexWorkload<'s>)>>,
+    compilations: OnceCell<Result<(CompilationQueueDiagnosis<'s>, CompilationPolicyDiagnosis<'s>)>>,
 }
 
-type Fact<Session, Lock, Source, Row> = MssqlFact<RequestPoint<Session, Lock>, Source, Row>;
-
-impl<Session, Lock, Source, Row> OwnChecks for Fact<Session, Lock, Source, Row>
-where
-    Session: RequestSession + 'static,
-    Lock: ActivityLock + 'static,
-    Source: 'static,
-    Row: 'static,
-{
+impl<Row: OwnRow<Source: CollectionSource> + 'static> OwnChecks for FactIn<Row> {
     type Listed = crate::MssqlCheck;
     type Recorded = MssqlSnapshotFacts;
     type Measured = CompileHistory;
+    type OnIndex = MssqlIndexExt;
+    type Planned = MssqlPlanFacts;
     type Prepared<'s> = MssqlPrepared<'s>;
     const CHECKS: &'static [OwnCheck<Self>] = &[
         OwnCheck {
@@ -86,6 +115,44 @@ where
             },
         },
         OwnCheck {
+            declaration: &query_spills::DECLARATION,
+            place: CheckPlace::Before(SharedCheck::WorkerPressure),
+            observed: None,
+            bind: |evidence| {
+                Ok(Box::new(QuerySpillsDiagnosis::bind(evidence.origin(), only!(evidence, CachedRuntime))))
+            },
+        },
+        OwnCheck {
+            declaration: &memory_queue::DECLARATION,
+            place: CheckPlace::Before(SharedCheck::WorkerPressure),
+            observed: None,
+            bind: |evidence| {
+                let sources = &evidence.scan().base().fields().sources;
+                let access = EngineAccess::admitted(evidence.scan().engine());
+                let point =
+                    only!(evidence, RequestMemory).and_then(|read| QueuePoint::from_recorded(read, sources, access));
+                Ok(Box::new(MemoryQueueDiagnosis::bind(Contributed::new(evidence.origin(), point))))
+            },
+        },
+        OwnCheck {
+            declaration: &compile_pressure::DECLARATION,
+            place: CheckPlace::Before(SharedCheck::WorkerPressure),
+            observed: None,
+            bind: |_| Ok(Box::new(CompilePressureDiagnosis)),
+        },
+        OwnCheck {
+            declaration: &compilation_queue::DECLARATION,
+            place: CheckPlace::Before(SharedCheck::WorkerPressure),
+            observed: None,
+            bind: |evidence| Ok(Box::new(compilations(evidence)?.0.clone())),
+        },
+        OwnCheck {
+            declaration: &compilation_policy::DECLARATION,
+            place: CheckPlace::Before(SharedCheck::WorkerPressure),
+            observed: None,
+            bind: |evidence| Ok(Box::new(compilations(evidence)?.1.clone())),
+        },
+        OwnCheck {
             declaration: &sync_stats_refresh::DECLARATION,
             place: CheckPlace::Before(SharedCheck::WorkerPressure),
             observed: None,
@@ -98,12 +165,71 @@ where
             bind: |_| Ok(Box::new(TierLimitDiagnosis)),
         },
         OwnCheck {
+            declaration: &storage_capacity::DECLARATION,
+            place: CheckPlace::Before(SharedCheck::SequenceCapacity),
+            observed: None,
+            bind: |evidence| Ok(Box::new(StorageCapacityDiagnosis::bind(allocations(evidence)))),
+        },
+        OwnCheck {
+            declaration: &log_reuse::DECLARATION,
+            place: CheckPlace::Before(SharedCheck::SequenceCapacity),
+            observed: None,
+            bind: |evidence| Ok(Box::new(LogReuseDiagnosis::bind(allocations(evidence)))),
+        },
+        OwnCheck {
+            declaration: &hot_rows::DECLARATION,
+            place: CheckPlace::After(SharedCheck::BigResult),
+            observed: None,
+            bind: |evidence| {
+                let (counters, workload) = index_work(evidence)?;
+                let before = evidence.facts().recorded.and_then(|recorded| recorded.contention_before.as_ref());
+                let read = ContentionRead::observe(counters, before, window_minutes(evidence), workload);
+                Ok(Box::new(HotRowsDiagnosis::bind(Contributed::new(evidence.origin(), read))))
+            },
+        },
+        OwnCheck {
+            declaration: &lock_escalations::DECLARATION,
+            place: CheckPlace::After(SharedCheck::BigResult),
+            observed: None,
+            bind: |evidence| {
+                let (counters, workload) = index_work(evidence)?;
+                let before = evidence.facts().recorded.and_then(|recorded| recorded.escalations_before.as_ref());
+                let catalog = evidence.catalog()?;
+                let indexed = |key: &ForeignKey| catalog.serves_foreign_key(key);
+                let read = EscalationRead::observe(counters, before, window_minutes(evidence), workload, indexed);
+                Ok(Box::new(LockEscalationsDiagnosis::bind(Contributed::new(evidence.origin(), read))))
+            },
+        },
+        OwnCheck {
+            declaration: &page_latch::DECLARATION,
+            place: CheckPlace::After(SharedCheck::BigResult),
+            observed: None,
+            bind: |evidence| {
+                let taken_at = evidence.scan().base().fields().taken_at.as_str();
+                let measured = contentions(evidence).enumerate();
+                let readings = measured.filter_map(|(position, (_, counters))| {
+                    Some((position, PageLatchReading::from_contention(counters?, taken_at)))
+                });
+                Ok(Box::new(PageLatchDiagnosis::bind(Contributed::new(evidence.origin(), readings.collect()))))
+            },
+        },
+        OwnCheck {
             declaration: &last_actual_plans::DECLARATION,
             place: CheckPlace::After(SharedCheck::ReplicaLag),
             observed: None,
             bind: |_| Ok(Box::new(LastActualPlans)),
         },
     ];
+
+    fn is_about(&self, server: &ServerInfo, scanned: Option<&DatabaseIdentity>) -> bool {
+        match self {
+            Self::CachedRuntime(read) => read.unknown_database(server, scanned).is_some(),
+            Self::RequestMemory(read) => read.context.target.compare_with_scan(server, scanned).allows_comparison(),
+            Self::QueryCompilation(read) => read.fits_database(&server.database_read(scanned)),
+            // The scan itself reads all the others.
+            _ => true,
+        }
+    }
 
     fn settings_check<'s>(_: &dyn OwnEvidence<'s, Self>) -> Result<Option<Box<dyn Check + 's>>> {
         Ok(Some(Box::new(crate::config_check::MssqlConfigDiagnosis)))
@@ -119,13 +245,7 @@ where
     }
 }
 
-impl<Session, Lock, Source, Row> OwnIndexAdvice for Fact<Session, Lock, Source, Row>
-where
-    Session: RequestSession + 'static,
-    Lock: ActivityLock + 'static,
-    Source: 'static,
-    Row: 'static,
-{
+impl<Row: OwnRow<Source: CollectionSource> + 'static> OwnIndexAdvice for FactIn<Row> {
     fn permits_index_on(facts: &OwnFacts<'_, Self>, catalog: CatalogRead<'_>, schema: &str, table: &str) -> bool {
         permits_table_advice(catalog.sources, indexed_views(facts), catalog.tables, schema, table)
     }
@@ -141,13 +261,7 @@ where
 }
 
 /// What SQL Server compares with an earlier scan is in the facts that a scan holds once, and already has its start.
-impl<Session, Lock, Source, Row> OwnHistory for Fact<Session, Lock, Source, Row>
-where
-    Session: RequestSession + 'static,
-    Lock: ActivityLock + 'static,
-    Source: 'static,
-    Row: 'static,
-{
+impl<Row: OwnRow<Source: CollectionSource> + 'static> OwnHistory for FactIn<Row> {
     fn comparison(&self) -> Option<Comparison<Self>> {
         None
     }
@@ -157,28 +271,16 @@ where
     }
 }
 
-impl<Session, Lock, Source, Row> OwnDashboard for Fact<Session, Lock, Source, Row>
-where
-    Session: RequestSession + 'static,
-    Lock: ActivityLock + 'static,
-    Source: 'static,
-    Row: 'static,
-{
+impl<Row: OwnRow<Source: CollectionSource> + 'static> OwnDashboard for FactIn<Row> {
     fn tiles(_: &DashboardFacts<'_, Self>) -> OwnTiles {
         OwnTiles::default()
     }
 }
 
 /// Both optimizer checks and the advisor read the same requests, plans and catalog.
-fn optimizer<'s, Session, Lock, Source, Row>(
-    evidence: &dyn OwnEvidence<'s, Fact<Session, Lock, Source, Row>>,
-) -> Result<Arc<OptimizerInputs<'s>>>
-where
-    Session: RequestSession + 'static,
-    Lock: ActivityLock + 'static,
-    Source: 'static,
-    Row: 'static,
-{
+fn optimizer<'s, Row: OwnRow<Source: CollectionSource> + 'static>(
+    evidence: &dyn OwnEvidence<'s, FactIn<Row>>,
+) -> Result<Arc<OptimizerInputs<'s>>> {
     let bind = || {
         let facts = evidence.facts();
         let tuning = facts.recorded.and_then(|recorded| recorded.tuning.as_ref());
@@ -189,14 +291,54 @@ where
     evidence.prepared().optimizer.get_or_init(bind).clone()
 }
 
-fn indexed_views<'s, Session, Lock, Source, Row>(
-    facts: &OwnFacts<'s, Fact<Session, Lock, Source, Row>>,
-) -> Option<&'s MssqlIndexedViewCatalog>
-where
-    Session: RequestSession + 'static,
-    Lock: ActivityLock + 'static,
-    Source: 'static,
-    Row: 'static,
-{
+fn indexed_views<'s, Row: OwnRow<Source: CollectionSource> + 'static>(
+    facts: &OwnFacts<'s, FactIn<Row>>,
+) -> Option<&'s MssqlIndexedViewCatalog> {
     facts.observed.iter().find_map(|fact| if let MssqlFact::IndexedViews(views) = fact { Some(&**views) } else { None })
+}
+
+/// How long the scan's statements were watched. Unknown for a scan that didn't record what it was asked for.
+fn window_minutes<Row: OwnRow<Source: CollectionSource> + 'static>(
+    evidence: &dyn OwnEvidence<'_, FactIn<Row>>,
+) -> Option<u32> {
+    evidence.scan().base().fields().scan_request.as_ref().map(|request| request.window_minutes)
+}
+
+/// Every index of the scan with the waits that SQL Server counted on it.
+fn contentions<'e, 's: 'e, Row: OwnRow<Source: CollectionSource> + 'static>(
+    evidence: &'e dyn OwnEvidence<'s, FactIn<Row>>,
+) -> impl Iterator<Item = (&'s IndexStat, Option<&'s IndexContention>)> + 'e {
+    let indexes = evidence.scan().base().fields().indexes.iter().enumerate();
+    indexes.map(|(position, index)| (index, evidence.on_index(position).and_then(|own| own.contention.as_ref())))
+}
+
+/// The checks of waits and of escalations read the same counters and the same statements.
+fn index_work<'e, 's, Row: OwnRow<Source: CollectionSource> + 'static>(
+    evidence: &'e dyn OwnEvidence<'s, FactIn<Row>>,
+) -> Result<&'e (IndexPopulation<'s>, IndexWorkload<'s>)> {
+    let bind = || {
+        let base = evidence.scan().base();
+        let counters = IndexPopulation::from_scan(base.into(), contentions(evidence));
+        Ok((counters, IndexWorkload::new(base, evidence.app_statements()?)))
+    };
+    evidence.prepared().index_work.get_or_init(bind).as_ref().map_err(Clone::clone)
+}
+
+/// Both checks of compilations read the same saved statements.
+fn compilations<'e, 's, Row: OwnRow<Source: CollectionSource> + 'static>(
+    evidence: &'e dyn OwnEvidence<'s, FactIn<Row>>,
+) -> Result<&'e (CompilationQueueDiagnosis<'s>, CompilationPolicyDiagnosis<'s>)> {
+    let bind = || {
+        let (read, statements) = (only!(evidence, QueryCompilation), evidence.app_statements()?);
+        Ok(compilations::bind(evidence.origin(), read, evidence.scan(), &statements))
+    };
+    evidence.prepared().compilations.get_or_init(bind).as_ref().map_err(Clone::clone)
+}
+
+/// How full each file is: by its own exact counts where they were read, and otherwise by the shared chart.
+fn allocations<Row: OwnRow<Source: CollectionSource> + 'static>(
+    evidence: &dyn OwnEvidence<'_, FactIn<Row>>,
+) -> Contributed<Vec<AllocationReading>> {
+    let spaces = AllocationEvidence::from_read(only!(evidence, Storage), evidence.spaces()).unwrap_or_default();
+    Contributed::new(evidence.origin(), spaces.into_iter().map(AllocationEvidence::reading).collect())
 }

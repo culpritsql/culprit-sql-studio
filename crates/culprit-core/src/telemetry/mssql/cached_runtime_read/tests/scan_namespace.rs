@@ -1,4 +1,6 @@
 use super::{CachedRuntimeRead, CollectionTarget, read, snapshot};
+use crate::facts::MssqlFact;
+use culprit_check_kit::own_checks::OwnChecks;
 
 fn known_database() -> (CachedRuntimeRead, crate::SnapshotDraft) {
     let mut read = read();
@@ -68,4 +70,18 @@ fn a_native_identifier_cannot_correct_an_identity_that_names_another_scan_engine
         }
         assert!(!snapshot.matches_captured_database(&read.description.target), "{change}");
     }
+}
+
+/// The check of repeated spills takes every cached statement that it gets for one of this database.
+#[test]
+fn a_check_gets_no_statement_that_is_known_to_be_of_another_database() {
+    let (read, snapshot) = known_database();
+    let fact = MssqlFact::CachedRuntime(Box::new(read));
+    assert!(fact.is_about(&snapshot.server, snapshot.identity.as_ref()));
+    let mut restored = snapshot.identity.clone().unwrap();
+    restored.incarnation = Some("replacement-native-guid".into());
+    assert!(!fact.is_about(&snapshot.server, Some(&restored)));
+    let mut elsewhere = snapshot.server.clone();
+    elsewhere.engine = culprit_portable_roster::engine_ids::POSTGRES;
+    assert!(!fact.is_about(&elsewhere, snapshot.identity.as_ref()));
 }

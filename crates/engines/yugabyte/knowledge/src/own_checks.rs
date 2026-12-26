@@ -1,6 +1,7 @@
 //! The checks that only YugabyteDB has, and what each reads. Their host goes through this list and names none of them.
 
 use crate::{
+    catalog_scan::DocdbIndex,
     dashboard::{nodes, terminations},
     evidence::YugabyteFact,
     family::invalid_index::beside_unused,
@@ -15,7 +16,8 @@ use culprit_check_kit::{
     own_dashboard::{DashboardFacts, OwnDashboard, OwnTiles},
     own_history::{Comparison, OwnHistory},
 };
-use culprit_model::{BaselineReference, Result, reports::advice::IndexCandidate};
+use culprit_model::{BaselineReference, DatabaseIdentity, Result, ServerInfo, reports::advice::IndexCandidate};
+use culprit_yugabyte_portable::plan::YugabytePlanFacts;
 use std::convert::Infallible;
 
 pub type YugabytePrepared<'s> = NothingShared<'s>;
@@ -24,6 +26,8 @@ impl<Read: 'static> OwnChecks for YugabyteFact<Read> {
     type Listed = crate::YugabyteCheck;
     type Recorded = Infallible;
     type Measured = DocdbStatementMetrics;
+    type OnIndex = DocdbIndex;
+    type Planned = YugabytePlanFacts;
     type Prepared<'s> = YugabytePrepared<'s>;
     const CHECKS: &'static [OwnCheck<Self>] = &[
         OwnCheck {
@@ -46,6 +50,11 @@ impl<Read: 'static> OwnChecks for YugabyteFact<Read> {
             },
         },
     ];
+
+    /// The scan itself reads all of them.
+    fn is_about(&self, _: &ServerInfo, _: Option<&DatabaseIdentity>) -> bool {
+        true
+    }
 
     /// No check judges YugabyteDB's settings yet.
     fn settings_check<'s>(_: &dyn OwnEvidence<'s, Self>) -> Result<Option<Box<dyn Check + 's>>> {

@@ -1,7 +1,7 @@
 //! Decide whether a catalog already serves a key shape, can be widened, or needs a new index.
 //! The caller supplies qualified filter observations and owns the SQL it may safely write.
 use crate::index_findings::lower_set;
-use culprit_model::catalog::IndexStat;
+use culprit_model::catalog::{ForeignKey, IndexStat};
 use culprit_model::{Fix, ResolvedServer, ServerInfo, format, t};
 
 mod selection;
@@ -21,6 +21,8 @@ pub trait IndexCatalog<'a>: Send + Sync {
     fn scan_rows(&self, node: &culprit_model::plan::PlanNode, schema: &str, table: &str) -> Option<f64>;
     fn leading_index(&self, schema: &str, table: &str, equality: &[String], keys: &[String]) -> Option<&'a IndexStat>;
     fn serving(&self, shape: IndexShape<'_>) -> Option<(&'a IndexStat, Vec<String>)>;
+    /// Whether an index finds the rows that refer to one key, so that a change of the key reads no whole table.
+    fn serves_foreign_key(&self, key: &ForeignKey) -> bool;
 
     fn remedy(
         &self,

@@ -53,14 +53,15 @@ impl ServerInfo {
         }
     }
 
-    /// The database by its name alone, for a scan that couldn't tell where the database is. It compares with nothing.
-    pub fn unplaced_database(&self) -> DatabaseIdentity {
-        DatabaseIdentity {
+    /// The database that was read, with what the read found out about its place. Without that it only has its name, and
+    /// compares with nothing.
+    pub fn database_read(&self, identity: Option<&DatabaseIdentity>) -> DatabaseIdentity {
+        identity.cloned().unwrap_or_else(|| DatabaseIdentity {
             engine: self.engine.clone(),
             database: self.database.clone(),
             location: DatabaseLocation::Unknown,
             incarnation: None,
-        }
+        })
     }
 
     pub fn has(&self, capability: Capability) -> bool {

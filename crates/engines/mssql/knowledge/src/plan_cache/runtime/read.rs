@@ -8,7 +8,7 @@ use crate::{
     plan_capture::cache::CacheRead,
 };
 use culprit_model::{
-    CaptureIdentity, Error, Result, SourceContinuity, StateSourceCoverage,
+    CaptureIdentity, DatabaseIdentity, Error, Result, ServerInfo, SourceContinuity, StateSourceCoverage,
     ids::valid_evidence_key as valid_key,
     plan::{DefinitionPayload, digest},
     valid_digest,
@@ -191,6 +191,20 @@ impl<Source, Row> CachedRuntimeRead<Source, Row> {
 
     pub fn read_id(&self) -> Result<String> {
         self.origin.read_id()
+    }
+}
+
+impl<Source: CollectionSource, Row> CachedRuntimeRead<Source, Row> {
+    /// Whether nobody knows if the read is about the scanned database. `None` if it's known to be about another
+    /// database, server or start of the server.
+    ///
+    /// A saved entry may be shown although the scan doesn't know its own identity, and the report says so.
+    pub fn unknown_database(&self, server: &ServerInfo, scanned: Option<&DatabaseIdentity>) -> Option<bool> {
+        let (target, _) = self.description.target_partition();
+        match self.is_captured() {
+            true => target.is_scanned_database(server, scanned).then_some(false),
+            false => target.compare_with_scan(server, scanned).unknown_unless_refused(),
+        }
     }
 }
 
