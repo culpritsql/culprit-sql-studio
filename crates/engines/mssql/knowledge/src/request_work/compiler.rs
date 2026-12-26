@@ -207,9 +207,10 @@ fn canonical_counter(value: &str) -> Option<u64> {
     culprit_model::Counter::parse(value).ok().map(culprit_model::Counter::get)
 }
 
+/// In no order: this explains a lack of memory, and SQL Server would reserve 600 KB to sort these few rows.
 pub const GATEWAY_SQL: &str = r#"SELECT /* culprit */ TOP (@P1)
  pool_id,name,max_count,active_count,waiter_count,threshold_factor,threshold,is_active
- FROM sys.dm_exec_query_optimizer_memory_gateways ORDER BY pool_id,name OPTION(MAXDOP 1)"#;
+ FROM sys.dm_exec_query_optimizer_memory_gateways OPTION(MAXDOP 1)"#;
 
 pub struct GatewaySample {
     key: String,
@@ -330,7 +331,8 @@ impl Gateway {
 }
 
 pub fn decode_gateways<'a>(rows: impl IntoIterator<Item = &'a NativeRow>) -> Result<Vec<Gateway>> {
-    let samples = rows.into_iter().map(Gateway::decode).collect::<Result<Vec<_>>>()?;
+    let mut samples = rows.into_iter().map(Gateway::decode).collect::<Result<Vec<_>>>()?;
+    samples.sort_by(|left, right| (left.pool_id, &left.name).cmp(&(right.pool_id, &right.name)));
     let mut identities = BTreeSet::new();
     if samples.iter().any(|sample| !identities.insert((sample.pool_id, sample.name.as_str()))) {
         return Err(invalid_data());

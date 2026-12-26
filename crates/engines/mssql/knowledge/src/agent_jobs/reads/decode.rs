@@ -111,6 +111,8 @@ pub(super) fn context(rows: &[NativeRow], bound: MssqlAgentContextBound) -> Resu
             return Err(invalid_data());
         }
     }
+    // Even a sort of three rows waits when no query gets memory any more, so the server doesn't sort them.
+    services.sort_by(|left, right| left.name.cmp(&right.name));
     let point = MssqlAgentContext {
         observed_at,
         bound,

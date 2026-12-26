@@ -302,7 +302,7 @@ async fn opt_in_spec_matches_shared_resources_coverage() {
         if sql.contains("FROM sys.dm_os_sys_memory") && sql.contains("system_low_memory_signal_state") {
             return (Ok(vec![instance_pressure()]), None);
         }
-        if sql.contains("FROM sys.dm_os_schedulers") && sql.contains("ORDER BY [scheduler_id]") {
+        if sql.contains("FROM sys.dm_os_schedulers") && sql.contains("[scheduler_id]") {
             return (Ok(vec![schedulers_row()]), None);
         }
         (denied(), None)

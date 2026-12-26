@@ -156,3 +156,17 @@ fn service_permission_uses_the_existing_native_major_version_policy() {
         );
     }
 }
+
+#[tokio::test]
+async fn the_columns_say_the_same_in_any_order_and_the_server_needs_no_memory_for_them() {
+    let mut reversed = layout_rows();
+    reversed.reverse();
+    let mut layouts = Vec::new();
+    for rows in [layout_rows(), reversed] {
+        let mut io = FakeRead::new(vec![Ok(rows)]);
+        layouts.push(layout::read(&mut io, 3, 16).await.unwrap());
+        let sent = &io.calls[0].sql;
+        assert!(sent.ends_with("OPTION(MAXDOP 1,LOOP JOIN)") && !sent.contains("ORDER BY"), "{sent}");
+    }
+    assert_eq!(layouts[0], layouts[1]);
+}

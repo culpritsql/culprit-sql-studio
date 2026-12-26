@@ -52,7 +52,7 @@ fn context_with(sessions: bool, services: bool) -> String {
     let services = if services {
         r#"OUTER APPLY (
  SELECT TOP (3) servicename,status,CONVERT(varchar(48),last_startup_time,127) AS started_with_offset
- FROM sys.dm_server_services WHERE servicename LIKE N'SQL Server Agent (%' ORDER BY servicename) v"#
+ FROM sys.dm_server_services WHERE servicename LIKE N'SQL Server Agent (%') v"#
     } else {
         ""
     };

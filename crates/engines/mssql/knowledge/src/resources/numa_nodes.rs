@@ -15,7 +15,6 @@ pub trait NumaNodeRead: Sized {
     fn object(self) -> &'static str;
     fn source(self) -> &'static str;
     fn fields(self) -> &'static [MssqlNativeField];
-    fn identity_column(self) -> &'static str;
     fn from_sample(sample: &NativeCounterSet) -> Result<Self>;
 }
 
@@ -36,12 +35,6 @@ impl NumaNodeRead for MssqlNumaNodeKind {
         match self {
             Self::Cpu => CPU_FIELDS,
             Self::Memory => MEMORY_FIELDS,
-        }
-    }
-    fn identity_column(self) -> &'static str {
-        match self {
-            Self::Cpu => "node_id",
-            Self::Memory => "memory_node_id",
         }
     }
     fn from_sample(sample: &NativeCounterSet) -> Result<Self> {

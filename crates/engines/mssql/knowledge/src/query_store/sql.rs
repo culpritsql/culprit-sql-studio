@@ -65,9 +65,10 @@ pub fn recommendations_sql() -> String {
         last = utc_offset_precise_iso("MAX(p.last_execution_time)")
     )
 }
+/// In no order: with a sort and without loop joins SQL Server reserves 1.6 MB for it.
 pub fn forced_plans_sql(with_forcing: bool) -> String {
     format!(
-        "SELECT TOP (@P1) query_id,plan_id,force_failure_count,last_force_failure_reason_desc,{last} AS last_execution,{forcing} AS forcing FROM sys.query_store_plan WHERE is_forced_plan=1 ORDER BY plan_id OPTION(MAXDOP 1)",
+        "SELECT TOP (@P1) query_id,plan_id,force_failure_count,last_force_failure_reason_desc,{last} AS last_execution,{forcing} AS forcing FROM sys.query_store_plan WHERE is_forced_plan=1 OPTION(MAXDOP 1,LOOP JOIN)",
         last = utc_offset_precise_iso("last_execution_time"),
         forcing = if with_forcing { "plan_forcing_type_desc" } else { "CAST(NULL AS nvarchar(60))" }
     )

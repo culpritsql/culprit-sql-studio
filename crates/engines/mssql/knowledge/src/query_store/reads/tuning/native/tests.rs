@@ -69,6 +69,19 @@ async fn recommendations_are_ordered_here_and_not_on_a_server_that_lacks_memory(
     assert!(sent.contains("OPTION(MAXDOP 1,LOOP JOIN,NO_PERFORMANCE_SPOOL)") && !sent.contains("ORDER BY"), "{sent}");
 }
 #[tokio::test]
+async fn forced_plans_are_ordered_by_their_number_here_and_not_on_the_server() {
+    let numbered = |plan: i64| replace(&forced_row(), &[("plan_id", Val::Int(plan))]);
+    let mut reader = FakeRead::new(vec![Ok(vec![numbered(10), numbered(9), numbered(2)])]);
+    let facts = read_kind(&mut reader, Kind::ForcedPlans, &layout(), 3).await.unwrap().unwrap().rows;
+    let plans = facts.iter().map(|fact| match fact {
+        TuningRow::ForcedPlan(value) => value.plan_id.as_str(),
+        _ => panic!("forced plan"),
+    });
+    assert_eq!(plans.collect::<Vec<_>>(), ["2", "9", "10"]);
+    let sent = &reader.calls[0].sql;
+    assert!(sent.ends_with("OPTION(MAXDOP 1,LOOP JOIN)") && !sent.contains("ORDER BY"), "{sent}");
+}
+#[tokio::test]
 async fn absent_features_do_not_execute_queries_and_failed_or_oversized_sources_do_not_report_empty_success() {
     let missing = partial_layout(false, &["hints"]);
     let mut reader = FakeRead::new(vec![]);

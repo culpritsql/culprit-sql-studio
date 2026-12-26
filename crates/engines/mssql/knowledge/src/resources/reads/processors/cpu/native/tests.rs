@@ -38,6 +38,20 @@ async fn pool_cpu_keeps_every_native_pool_reset_and_exact_total_in_one_bounded_o
     assert!(!sql.contains("SUM(") && !sql.contains("workload_groups") && !sql.contains("WAITFOR"));
 }
 #[tokio::test]
+async fn pools_are_ordered_here_and_nothing_is_sorted_on_a_server_that_lacks_memory() {
+    let pool = |id| {
+        format!(
+            r#"{{"pool_id":{id},"statistics_started_without_offset":"2020-01-01T00:00:00","total_cpu_usage_ms":"1"}}"#
+        )
+    };
+    let listed = format!("[{},{},{}]", pool(10), pool(2), pool(1));
+    let mut reader = FakeRead::new(vec![Ok(vec![replace(&pool_row(), &[("pool_cpu_rows", Val::Text(listed))])])]);
+    let rows = read_pools(&mut reader, &owner(), MAX_MSSQL_CPU_POOLS as usize).await.unwrap();
+    let order: Vec<_> = rows.iter().map(|row| row.identity.id.as_str()).collect();
+    assert_eq!(order, ["1", "2", "10"]);
+    assert!(!pool_sql().contains("ORDER BY") && !history_sql().contains("ORDER BY"));
+}
+#[tokio::test]
 async fn malformed_or_incomplete_pool_population_never_becomes_a_smaller_complete_cpu_sum() {
     for raw in [
         "[]",

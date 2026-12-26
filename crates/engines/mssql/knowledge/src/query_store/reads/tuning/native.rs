@@ -130,6 +130,9 @@ pub async fn read_kind<R: SqlServerSession>(
     // SQL Server would reserve memory to sort these, and more rows than the limit are refused, not cut.
     rows.sort_by(|left, right| match (left, right) {
         (TuningRow::Recommendation(left), TuningRow::Recommendation(right)) => left.name.cmp(&right.name),
+        (TuningRow::ForcedPlan(left), TuningRow::ForcedPlan(right)) => {
+            left.plan_id.parse::<i64>().ok().cmp(&right.plan_id.parse::<i64>().ok())
+        }
         _ => std::cmp::Ordering::Equal,
     });
     Ok(Some(TuningRows { rows, unread_counts }))

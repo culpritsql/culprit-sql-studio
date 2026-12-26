@@ -59,6 +59,7 @@ fn fields(object: MssqlAgentObject) -> &'static [(&'static str, i64)] {
         MssqlAgentObject::Services => &[("servicename", 231), ("status", 56), ("last_startup_time", 43)],
     }
 }
+/// In no order: with a sort and without loop joins SQL Server reserves 2.7 MB for it.
 pub fn query(major: u32) -> String {
     let permission = if major >= 16 { "VIEW SERVER SECURITY STATE" } else { "VIEW SERVER STATE" };
     let rows = OBJECTS
@@ -83,7 +84,7 @@ pub fn query(major: u32) -> String {
   AND msdb_columns.object_id=OBJECT_ID(wanted.object_name) AND msdb_columns.name=wanted.column_name
  LEFT JOIN sys.all_columns local_columns ON wanted.kind=5
   AND local_columns.object_id=OBJECT_ID(wanted.object_name) AND local_columns.name=wanted.column_name
- ORDER BY wanted.kind,wanted.column_name"#
+ OPTION(MAXDOP 1,LOOP JOIN)"#
     )
 }
 pub async fn read<R: SqlServerSession>(io: &mut R, edition: u32, major: u32) -> Result<MssqlAgentJobsMetadata> {

@@ -27,6 +27,14 @@ async fn native_host_capacity_is_distinct_from_online_sql_user_schedulers() {
         && value.unit == CounterUnit::Count
         && value.reset == ResetMarker::Unknown));
 }
+#[test]
+fn nodes_are_counted_without_memory_for_a_sort() {
+    for process_cpu in [false, true] {
+        let sql = topology_sql(process_cpu);
+        assert!(["DISTINCT", "ORDER BY", "GROUP BY"].iter().all(|word| !sql.contains(word)), "{sql}");
+        assert!(sql.ends_with("OPTION(MAXDOP 1,LOOP JOIN)"), "{sql}");
+    }
+}
 #[tokio::test]
 async fn no_visible_schedulers_does_not_become_an_available_zero_processor_configuration() {
     let mut reader = FakeRead::new(vec![Ok(vec![replace(
