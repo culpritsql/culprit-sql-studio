@@ -268,7 +268,7 @@ pub(super) async fn after_read(
         let current = episode.lifecycle == DiagnosticLifecycle::Active
             || episode.signal.task_point().is_some()
             || binding.is_some_and(|binding| !binding.matches_episode(&episode.scope));
-        let owes = episode.signal.activity_key().is_some() && episode.report.is_none() || episode.owes_live_question();
+        let owes = episode.signal.activity_key().is_some() && !episode.has_answer() || episode.owes_live_question();
         current && owes && !queued.contains(&episode.id)
     };
     let mut episodes = checkpoint.episodes.iter().filter(live).collect::<Vec<_>>();
@@ -854,7 +854,9 @@ impl EvidencePlanner<'_> {
 }
 
 fn live_request(episode: &DiagnosticEpisode, focus: &DiagnosticFocus) -> Option<LiveRequest> {
-    let first_seen_at = episode.first_seen_at.datetime();
+    // Others waited for the same page before it. Their questions are over.
+    let of_many = episode.seen_waits().is_some();
+    let first_seen_at = if of_many { &episode.last_seen_at } else { &episode.first_seen_at }.datetime();
     let request = focus.request();
     let since = || request.and_then(ActivityRequestFocus::runs_since).unwrap_or(first_seen_at);
     focus.cannot_wait(episode).then(|| LiveRequest {

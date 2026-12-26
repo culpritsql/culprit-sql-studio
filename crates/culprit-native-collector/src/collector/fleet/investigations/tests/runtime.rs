@@ -34,6 +34,7 @@ use tokio_util::sync::CancellationToken;
 
 mod first_follow_up;
 mod late_admission;
+mod next_wait;
 mod provenance;
 
 pub(super) struct Runtime {
@@ -514,6 +515,7 @@ async fn admitted_missing_focus_keeps_lineage_and_original_after_terminal_retire
         remembers(runtime.fixture.journal.focused_stage(&stage).await.unwrap()),
         "only a later poll of the page can ask again"
     );
+    assert!(!runtime.enroll().await, "the same question gets the same answer");
 
     let Harness { _directory: directory, inventory, outbox, journal, backend, .. } = runtime.fixture;
     drop(outbox);

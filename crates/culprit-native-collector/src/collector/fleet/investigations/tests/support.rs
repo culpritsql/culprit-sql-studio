@@ -5,7 +5,7 @@ use culprit_core::telemetry::MssqlDiagnosticFocus;
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::SnapshotInput;
 use culprit_mssql::request_work::page_waits::{
-    PageWaitAddress, PageWaitRecheck, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
+    PageReadOnce, PageWaitAddress, PageWaitRecheck, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
 };
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::recipes::RecipeSubject;
@@ -986,32 +986,33 @@ fn focused_frame(
     let from = (at + chrono::Duration::seconds(1)).to_rfc3339();
     let until = (at + chrono::Duration::seconds(2)).to_rfc3339();
     let source = "fixture-focused-pages".to_owned();
+    // Nobody waited for the page any more when it was read.
+    let is_late = resolution == Some(PageWaitResolution::ReadOnce);
+    let wait = if is_late { PageWaitRelation::Unqualified } else { PageWaitRelation::OriginalObserved };
+    let seen_at = focus.participant().original_observed_at.clone();
     let records = resolution
         .map(|resolution| {
+            let address = if is_late {
+                PageWaitAddress::parse_sql_server_resource(&focus.resource.native.id).unwrap()
+            } else {
+                PageWaitAddress { database_id: 2, file_id: 1, page_id: 4144 }
+            };
             let page = PageWaitObservation {
                 source: source.clone(),
                 observed_from: from.clone(),
                 observed_until: until.clone(),
                 request: focus.participant().original.clone(),
                 task_wait: None,
-                before_check: Some(PageWaitRecheck {
-                    observed_at: from.clone(),
-                    request,
-                    wait: PageWaitRelation::OriginalObserved,
-                }),
-                after_check: Some(PageWaitRecheck {
-                    observed_at: until.clone(),
-                    request,
-                    wait: PageWaitRelation::OriginalObserved,
-                }),
+                before_check: Some(PageWaitRecheck { observed_at: from.clone(), request, wait }),
+                after_check: (!is_late).then(|| PageWaitRecheck { observed_at: until.clone(), request, wait }),
                 statement_identity: None,
                 plan_identity: None,
                 resource: focus.resource.clone(),
-                observed_address: Some(PageWaitAddress { database_id: 2, file_id: 1, page_id: 4144 }),
+                observed_address: Some(address),
                 resolution,
                 target: None,
                 index_operations: None,
-                read_once: None,
+                read_once: is_late.then(|| PageReadOnce::new(address, seen_at, until.clone(), None)),
             };
             assert!(page.is_valid());
             TelemetryRecord::Operational(culprit_core::Observation::sample(
@@ -1030,7 +1031,7 @@ fn focused_frame(
         observed_until: until.clone(),
         source: FocusSourceState::Matched,
         request,
-        wait: if records.is_empty() { PageWaitRelation::Unqualified } else { PageWaitRelation::OriginalObserved },
+        wait: if records.is_empty() { PageWaitRelation::Unqualified } else { wait },
     };
     assert!(result.is_valid());
     Frame {
