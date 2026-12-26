@@ -6,11 +6,16 @@ use super::{
 };
 use crate::capture_fixtures::investigations::investigation_fixture;
 use culprit_core::telemetry::*;
-use culprit_model::{Counter, error_detail::CollectionStop};
+use culprit_model::{
+    Counter, DatabaseIdentity, EngineId,
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+};
 use culprit_protocol::{
-    ActivityBlockingStatus, ActivityWaitOwner, DiagnosticLifecycle, SourceWorkState,
+    ActivityBlockingStatus, ActivityWaitOwner, DiagnosticLifecycle, SourcePartition, SourceWorkState,
     collector_fleet::DiagnosticAnalysisIssue,
 };
+use std::sync::atomic::Ordering;
 
 fn blocker() -> ActivityWaitOwner {
     ActivityWaitOwner::Session { id: "51".into(), generation: Some("2020-01-01T08:00:00".into()) }
@@ -34,7 +39,11 @@ pub(super) fn waits_behind_the_blocker() -> TelemetryRecord {
 
 async fn runtime() -> Runtime {
     let source = investigation_fixture().baseline_source;
-    let mut fixture = Harness::with_activity(Frame { source, records: vec![waits_behind_the_blocker()] }).await;
+    runtime_of(Frame { source, records: vec![waits_behind_the_blocker()] }).await
+}
+
+async fn runtime_of(poll: Frame) -> Runtime {
+    let mut fixture = Harness::with_activity(poll).await;
     let recipe = &mut fixture.backend.recipe;
     recipe.id = "fixture.blocking-chain".into();
     recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::Blocking);
@@ -79,4 +88,38 @@ async fn a_read_of_the_texts_that_may_still_run_costs_the_incident_only_the_text
         panic!("the poll that opened the incident is still there")
     };
     assert_eq!(waiter.wait.as_ref().unwrap().owners, [blocker()]);
+}
+
+/// Every node of a YugabyteDB cluster takes reads and writes, so no poll there names a role. A question about a session
+/// doesn't need one.
+#[tokio::test]
+async fn an_incident_of_a_node_that_has_no_role_gets_its_question_asked() {
+    let yugabyte = EngineId::from_static("yugabyte");
+    let mut source = investigation_fixture().baseline_source;
+    source.target = DatabaseIdentity::server(yugabyte.clone(), "app", "fixture.invalid", 5433, None).into();
+    let SourceObservation::Activity { snapshot, .. } = &source.observation else { panic!("the fixture has a poll") };
+    assert_eq!(snapshot.database_writable, None);
+    source.partition = SourcePartition::InstanceLocal {
+        member: Some(SharedResourceIdentity {
+            engine: yugabyte,
+            kind: SharedResourceKind::Node,
+            namespace: NativeIdentity::new("fixture-cluster"),
+            native: NativeIdentity::new("fixture-node"),
+        }),
+        epoch: snapshot.epoch.clone(),
+    };
+    let mut waiter = waits_behind_the_blocker();
+    let TelemetryRecord::Activity(row) = &mut waiter else { panic!("the fixture has a poll") };
+    let began = "2020-01-01T11:50:00.000001Z";
+    row.key.session.generation = began.into();
+    row.key.request.as_mut().unwrap().generation = began.into();
+    let mut runtime = runtime_of(Frame { source, records: vec![waiter] }).await;
+
+    assert!(runtime.enroll().await);
+    let job = runtime.take_focus().await;
+    let before = runtime.fixture.backend.calls.observed.load(Ordering::SeqCst);
+    // This server only plays a read that fails, and it fails only once it was asked.
+    runtime.fixture.backend.focus_failure = Some(CollectionStop::TimedOut);
+    runtime.execute(&job).await;
+    assert_eq!(runtime.fixture.backend.calls.observed.load(Ordering::SeqCst), before + 1);
 }

@@ -15,13 +15,11 @@ asks!(YugabyteDiagnosticIncident {
 /// What a host registers for YugabyteDB.
 pub const QUESTIONS: Questions = Questions {
     shared: |trigger| match trigger {
-        SharedTrigger::LockWait => {
-            Asks::Nothing { reason: "Culprit has no read for the holder of a distributed lock yet." }
-        }
         SharedTrigger::LongRequest | SharedTrigger::ClientWait => {
             Asks::Nothing { reason: "Culprit has no read for the work of one running request yet." }
         }
-        SharedTrigger::Deadlock | SharedTrigger::HeavyStatement => Asks::OwnReport,
+        // A poll that sees a long wait for a lock asks the cluster itself who holds it.
+        SharedTrigger::LockWait | SharedTrigger::Deadlock | SharedTrigger::HeavyStatement => Asks::OwnReport,
         SharedTrigger::FailingStatement => {
             Asks::Nothing { reason: "YugabyteDB doesn't count the failed runs of a statement." }
         }
