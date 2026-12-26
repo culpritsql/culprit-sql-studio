@@ -56,7 +56,7 @@ pub trait ScanMeasures {
 }
 
 /// The tables and indexes of a scan, each with what one engine keeps on it. The others are left out.
-pub trait OwnCatalog<Table, Index> {
+pub trait LendsCatalog<Table, Index> {
     fn tables<'a>(&'a self) -> impl Iterator<Item = (&'a TableStat, &'a Table)>
     where
         Table: 'a;
@@ -66,15 +66,15 @@ pub trait OwnCatalog<Table, Index> {
 }
 
 /// The plans of a scan's statements for which one engine counted something that only it has. The others are left out.
-pub trait OwnPlans<Own> {
+pub trait LendsPlans<Own> {
     /// The source that the scan read its statements from. `None` if it read none.
     fn statements_from(&self) -> Option<&str>;
-    fn plans<'a>(&'a self) -> impl Iterator<Item = OwnPlan<'a, Own>>
+    fn plans<'a>(&'a self) -> impl Iterator<Item = LentPlan<'a, Own>>
     where
         Own: 'a;
 }
 
-pub struct OwnPlan<'a, Own> {
+pub struct LentPlan<'a, Own> {
     pub query_id: &'a str,
     pub query_identity: Option<&'a NativeQueryIdentity>,
     pub plan_id: &'a str,

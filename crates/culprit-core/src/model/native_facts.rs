@@ -10,7 +10,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     own_rows::{Lends, LendsMut},
-    own_scan::{OwnCatalog, OwnPlan, OwnPlans, ScanMeasures},
+    own_scan::{LendsCatalog, LendsPlans, LentPlan, ScanMeasures},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -81,7 +81,7 @@ where
     }
 }
 
-impl<Table, Index> OwnCatalog<Table, Index> for SnapshotDraft
+impl<Table, Index> LendsCatalog<Table, Index> for SnapshotDraft
 where
     NativeTableFacts: Lends<Table>,
     NativeIndexFacts: Lends<Index>,
@@ -111,18 +111,18 @@ impl ScanMeasures for SnapshotDraft {
     }
 }
 
-impl OwnPlans<RemoteReads> for SnapshotDraft {
+impl LendsPlans<RemoteReads> for SnapshotDraft {
     fn statements_from(&self) -> Option<&str> {
         self.workload.as_ref().map(|workload| workload.source.as_str())
     }
 
-    fn plans<'a>(&'a self) -> impl Iterator<Item = OwnPlan<'a, RemoteReads>>
+    fn plans<'a>(&'a self) -> impl Iterator<Item = LentPlan<'a, RemoteReads>>
     where
         RemoteReads: 'a,
     {
         self.queries().iter().flat_map(|query| {
             query.plans.iter().filter_map(move |plan| {
-                Some(OwnPlan {
+                Some(LentPlan {
                     query_id: &query.id,
                     query_identity: query.native_identity.as_ref(),
                     plan_id: &plan.id,

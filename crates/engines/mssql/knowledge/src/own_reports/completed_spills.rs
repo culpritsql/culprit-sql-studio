@@ -1,7 +1,7 @@
 //! Sorts and hashes of finished statements that spilled to tempdb. The scan's list of statements is another read.
 use super::explained;
 use crate::{
-    facts::scan::{self, OwnScan, RowOf, SourceOf},
+    facts::scan::{self, OwnScan, SourceOf},
     plan_cache::runtime::{
         read::{CachedRuntimeRead, StatementSource},
         spills_report::{CompletedSpillReport, append_namespace_limitation, explain_read, invalid},
@@ -10,7 +10,7 @@ use crate::{
 };
 use culprit_check_kit::own_reports::{Refused, ReportContext};
 use culprit_model::{DatabaseIdentity, ServerInfo, locate_error, message};
-use culprit_protocol::source_observation::CollectionSource;
+use culprit_protocol::{own_scan::RowOf, source_observation::CollectionSource};
 
 /// The read of this scan, and whether nobody knows if it is about the same database.
 ///

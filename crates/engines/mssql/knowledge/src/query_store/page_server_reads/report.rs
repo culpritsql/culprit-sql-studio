@@ -21,7 +21,7 @@ use culprit_protocol::{
         CapturedReadRef, CapturedRecordReference,
         history::{HistorySource, ReferencedRuntime, definitions::QueryDefinitionEvidence},
     },
-    own_scan::OwnPlan,
+    own_scan::LentPlan,
     query_definitions::{DefinitionSource, QueryDefinition},
     source_observation::CollectionSource,
 };
@@ -245,7 +245,7 @@ fn runtime_entries(
 
 pub fn explain_scan<'a, Ref, Read>(
     workload_source: &str,
-    plans: impl Iterator<Item = OwnPlan<'a, PageServerReadSummary>>,
+    plans: impl Iterator<Item = LentPlan<'a, PageServerReadSummary>>,
     sources: &[SourceOutcome],
 ) -> Result<Option<PageServerReadReport<Ref, Read>>> {
     let mut plans = plans.peekable();
@@ -258,7 +258,7 @@ pub fn explain_scan<'a, Ref, Read>(
 
 pub fn explain_workload_plans<'a, Ref, Read>(
     workload_source: &str,
-    plans: impl IntoIterator<Item = OwnPlan<'a, PageServerReadSummary>>,
+    plans: impl IntoIterator<Item = LentPlan<'a, PageServerReadSummary>>,
     source: Option<&SourceOutcome>,
 ) -> Result<PageServerReadReport<Ref, Read>> {
     let mut entries = Vec::new();

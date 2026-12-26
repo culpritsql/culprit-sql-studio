@@ -103,7 +103,7 @@ impl<'a> CatalogOriginal<'a> {
         Self::bind(snapshot, description.operational_context()?, source, read_complete, rows)
     }
 
-    pub fn from_capture<Source: OwnSource>(
+    pub fn from_capture<Source: OwnSource + 'a>(
         read: &'a CapturedSnapshotRead<Source, Source::Row>,
         source: CatalogSource<'_>,
     ) -> Result<Self> {

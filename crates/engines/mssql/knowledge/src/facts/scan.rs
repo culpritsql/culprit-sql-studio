@@ -44,7 +44,7 @@ use culprit_protocol::{
     capture_history::{OperationalReceipt, RecordedRead, SavedCapture},
     captured_snapshot::CapturedSnapshotRead,
     own_rows::Lends,
-    own_scan::{HostScan, OwnCatalog, OwnPlans, Place, RowOf, SavedReads, ScanFacts, ScanMeasures},
+    own_scan::{HostScan, LendsCatalog, LendsPlans, Place, RowOf, SavedReads, ScanFacts, ScanMeasures},
     settings::SettingObservation,
 };
 
@@ -54,8 +54,8 @@ pub trait OwnScan:
     + ScanFacts<FactIn<RowOf<Self>>>
     + ScanMeasures
     + Lends<MssqlSnapshotFacts>
-    + OwnCatalog<MssqlTableExt, MssqlIndexExt>
-    + OwnPlans<PageServerReadSummary>
+    + LendsCatalog<MssqlTableExt, MssqlIndexExt>
+    + LendsPlans<PageServerReadSummary>
 {
 }
 
@@ -64,8 +64,8 @@ impl<Scan> OwnScan for Scan where
         + ScanFacts<FactIn<RowOf<Scan>>>
         + ScanMeasures
         + Lends<MssqlSnapshotFacts>
-        + OwnCatalog<MssqlTableExt, MssqlIndexExt>
-        + OwnPlans<PageServerReadSummary>
+        + LendsCatalog<MssqlTableExt, MssqlIndexExt>
+        + LendsPlans<PageServerReadSummary>
 {
 }
 

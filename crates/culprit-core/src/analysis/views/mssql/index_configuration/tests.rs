@@ -14,7 +14,7 @@ use culprit_mssql::catalog::interpretation::{
 };
 use culprit_mssql::catalog::projection::{MssqlIndexExt, MssqlTableExt};
 use culprit_mssql_portable::reports::catalog::{MssqlIndexParentKind, MssqlIndexUsage};
-use culprit_protocol::own_scan::OwnCatalog;
+use culprit_protocol::own_scan::LendsCatalog;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 use serde_json::json;
 
@@ -35,9 +35,9 @@ fn explain_snapshot(
     let catalog = CatalogScan { engine: &snapshot.server.engine, sources: &snapshot.sources };
     match dataset {
         SnapshotDataset::Indexes => {
-            catalog.indexes(OwnCatalog::<MssqlTableExt, MssqlIndexExt>::indexes(snapshot).map(Index::from))
+            catalog.indexes(LendsCatalog::<MssqlTableExt, MssqlIndexExt>::indexes(snapshot).map(Index::from))
         }
-        _ => catalog.heaps(OwnCatalog::<MssqlTableExt, MssqlIndexExt>::tables(snapshot).map(Table::from)),
+        _ => catalog.heaps(LendsCatalog::<MssqlTableExt, MssqlIndexExt>::tables(snapshot).map(Table::from)),
     }
 }
 
