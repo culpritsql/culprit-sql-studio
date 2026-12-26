@@ -358,6 +358,8 @@ async fn a_requested_shared_profile_is_explicitly_unsupported_while_file_evidenc
         .await
         .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
         .unwrap();
+    assert_eq!(ordinary.options.as_ref(), Some(&SnapshotOptions::default()));
+    assert_eq!(requested.options.as_ref(), Some(&options));
     let outcome = requested
         .sources
         .iter()

@@ -54,7 +54,8 @@ impl SqliteAcquisition {
         (self.base, wal.into_iter().chain(broken_keys).collect())
     }
 
-    pub fn with_requested_coverage(mut self, options: &SnapshotOptions, engine_label: &str) -> Result<Self> {
+    /// Records what the scan was asked for, and what of it this engine can't give.
+    pub fn with_request(mut self, options: &SnapshotOptions, engine_label: &str) -> Result<Self> {
         let mut coverage = Coverage::default();
         if options.collect_shared_resources {
             coverage.shared_resource_details_unavailable_in(engine_label);
@@ -62,7 +63,9 @@ impl SqliteAcquisition {
         if options.collect_request_memory {
             coverage.request_memory_unavailable_in(engine_label);
         }
-        self.base = SnapshotBase::assemble(self.base.into_fields(), coverage)?;
+        let mut fields = self.base.into_fields();
+        fields.scan_request = Some(options.summary());
+        self.base = SnapshotBase::assemble(fields, coverage)?;
         Ok(self)
     }
 

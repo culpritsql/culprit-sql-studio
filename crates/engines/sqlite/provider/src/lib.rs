@@ -187,7 +187,7 @@ impl SqliteProvider {
                 collect::acquire(conn, path, connection, environment, Instant::now(), handle, accounting)
             })
             .await?;
-        acquisition.with_requested_coverage(options, self.engine.label())
+        acquisition.with_request(options, self.engine.label())
     }
 
     pub async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<PortablePlan> {
