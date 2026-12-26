@@ -131,6 +131,10 @@ fn reasons(case: &Case, status: Status, rule: Responsibility) -> Vec<culprit_mod
             }
         }
     }
+    if reasons.is_empty() {
+        // The title says it all. A limit alone would look like the answer to who is responsible.
+        return Vec::new();
+    }
     let limits = limits_of_the_look(&case.participants);
     reasons.truncate(MOST_REASONS - limits.len());
     reasons.into_iter().chain(limits).map(Into::into).collect()

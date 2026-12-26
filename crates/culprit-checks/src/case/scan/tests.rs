@@ -17,6 +17,7 @@ use culprit_protocol::{
     derived_diagnosis::{
         DerivedCase,
         participants::{DerivedParticipantStatement as Statement, DerivedStatementIdentity, DerivedWhen},
+        responsibility::Responsibility,
     },
 };
 
@@ -73,6 +74,20 @@ fn a_finding_of_a_scan_names_its_statement_and_the_row_of_the_scan_that_shows_it
         reasons.last().unwrap(),
         &"One scan has only the totals of the whole time that it covers. It can't say when most of it happened."
     );
+}
+
+#[test]
+fn a_finding_whose_title_names_what_to_change_has_no_answer_that_consists_of_a_limit() {
+    let scan = ScanFixture::healthy().query("41", INSERT, |_| {}).admit();
+    let finding = about(SubjectKind::Table, "app.parts", &["41"]);
+    let ScanEvidence { text, measured } = evidence(&scan, &finding);
+    let looked_at = with_rows(&scan, |rows| rows.looked_at());
+    let judged = |rule| of_finding(&finding, &finding.facts, text.clone(), measured.clone(), &looked_at, rule, &[]);
+    let case = judged(Responsibility::ItsSubject).unwrap();
+    assert!(!case.participants.is_empty(), "the statement that had the trouble stays");
+    assert_eq!(case.confidence.reasons, []);
+    let said: Vec<_> = judged(ANYBODY).unwrap().confidence.reasons;
+    assert!(said.len() > 1, "an answer about somebody has its limit: {said:?}");
 }
 
 #[test]
