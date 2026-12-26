@@ -15,6 +15,7 @@ use culprit_model::{GrammarProfile, Result};
 /// The server keeps the first 1,024 bytes of a statement unless somebody raised that.
 const MAX_STATEMENT_BYTES: usize = 8 * 1024;
 
+#[derive(Default)]
 pub struct Edges {
     pub edges: Vec<Edge>,
     pub limited: bool,
@@ -58,7 +59,7 @@ pub async fn by_name<R: QueryRead>(
         awaited.extend(sql.and_then(|sql| AwaitedLock::of(&sql, grammar)).map(|lock| (thread, lock)));
     }
     if awaited.is_empty() {
-        return Ok(Edges { edges: vec![], limited: false, unnamed: false });
+        return Ok(Edges::default());
     }
     let parameters = awaited.iter().flat_map(|(thread, lock)| [Value::UInt(*thread), lock.name().into()]).collect();
     let rows = reader.read(&in_front_query(awaited.len())?, parameters, awaited.len()).await?;
@@ -74,7 +75,7 @@ pub async fn by_name<R: QueryRead>(
         }));
     }
     let unnamed = edges.len() < rows.len();
-    Ok(Edges { edges, limited: false, unnamed })
+    Ok(Edges { edges, unnamed, ..Edges::default() })
 }
 
 async fn read<R: QueryRead>(
