@@ -225,6 +225,7 @@ fn the_statements_that_did_most_are_listed_and_the_others_are_one_sum() {
     let calls: u64 = (0..140).filter(|id| ![1, 2].contains(id)).map(|id| id + 1).sum();
     assert_eq!(since.unlisted.totals[0], count(RuntimeMetricKey::Executions, calls));
     assert_eq!(since.unlisted.extent, WorkExtent::AtLeast, "the server records no start of an entry");
+    assert_eq!(since.unlisted.highest[..2], ran(139, 140).totals[..2], "the first one without a place");
     for part in [1, 7, 199] {
         let parts = read_in_parts(first.memory.as_ref(), &epoch(4), None, &busy, part);
         let mut listed = parts.listed.clone();
@@ -234,7 +235,27 @@ fn the_statements_that_did_most_are_listed_and_the_others_are_one_sum() {
         assert_eq!(listed, whole, "in parts of {part}");
         assert_eq!(parts.since().unlisted.statements, since.unlisted.statements);
         assert_eq!(parts.since().unlisted.totals[0], since.unlisted.totals[0]);
+        assert_eq!(parts.since().unlisted.highest, since.unlisted.highest);
     }
+}
+
+#[test]
+fn the_highest_number_of_each_counter_can_be_from_another_statement() {
+    let first = read(None, &epoch(4), &(0..100).map(|id| ran(id, 1)).collect::<Vec<_>>());
+    // The first sixty take all places, and five others read more than these two.
+    let mut rows: Vec<_> = (0..100).map(|id| ran(id, if id < 60 { 1_000 } else { 1 })).collect();
+    rows[60..65].iter_mut().for_each(|row| row.totals[2] = count(key("read"), 500));
+    rows[70] = ran(70, 31);
+    rows[70].totals[2] = count(key("read"), 7);
+    rows[80] = ran(80, 3);
+    rows[80].totals[2] = count(key("read"), 90);
+    let next = read(first.memory.as_ref(), &epoch(4), &at(LATER, rows));
+    let unlisted = &next.since().unlisted;
+    assert_eq!((unlisted.statements, next.listed.len()), (2, 65));
+    assert_eq!(unlisted.totals[0], count(RuntimeMetricKey::Executions, 32));
+    assert_eq!(unlisted.highest[0], count(RuntimeMetricKey::Executions, 30));
+    assert_eq!(unlisted.highest[1].total, MeasurementValue::Real(300.0));
+    assert_eq!((&unlisted.totals[2], &unlisted.highest[2]), (&count(key("read"), 97), &count(key("read"), 90)));
 }
 
 #[test]
@@ -263,8 +284,9 @@ fn the_sum_of_the_others_says_whether_it_can_be_too_small() {
     let others = |removals, other: StatementCounterSample| {
         let rows: Vec<_> = long(1_000).chain([other]).collect();
         let next = read(first.memory.as_ref(), &epoch(removals), &at(LATER, rows));
-        let UnlistedStatements { statements, without_earlier, totals, extent } = next.since().unlisted.clone();
+        let UnlistedStatements { statements, without_earlier, totals, highest, extent } = next.since().unlisted.clone();
         assert_eq!((statements, next.listed.len()), (1, PLACES_BY_TIME));
+        assert_eq!(highest, totals, "it's the only one");
         (without_earlier, totals.first().cloned(), extent)
     };
     let calls = |value| Some(count(RuntimeMetricKey::Executions, value));

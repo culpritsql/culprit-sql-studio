@@ -323,6 +323,7 @@ impl<Engine: CountedStatements> StatementRead<Engine> {
             sum.extent = sum.extent.max(growth.as_ref().map_or(WorkExtent::AtLeast, |growth| growth.extent));
             if let Some(growth) = growth {
                 add(&mut sum.totals, &growth.totals)?;
+                raise(&mut sum.highest, &growth.totals)?;
             }
         }
         Ok(())
@@ -366,17 +367,34 @@ impl<Engine: CountedStatements> StatementRead<Engine> {
 
 /// Adds the counters of a statement to a sum. One that a statement doesn't have adds nothing.
 fn add(sum: &mut Vec<StatementCounter>, totals: &[StatementCounter]) -> Result<()> {
+    combine(sum, totals, u64::checked_add, |sum, more| sum + more)
+}
+
+/// Keeps the higher number of each counter.
+fn raise(highest: &mut Vec<StatementCounter>, totals: &[StatementCounter]) -> Result<()> {
+    combine(highest, totals, |highest, other| Some(highest.max(other)), f64::max)
+}
+
+fn combine(
+    known: &mut Vec<StatementCounter>,
+    totals: &[StatementCounter],
+    counts: impl Fn(u64, u64) -> Option<u64>,
+    amounts: impl Fn(f64, f64) -> f64,
+) -> Result<()> {
     let invalid = || CollectionStop::InvalidPage.error();
     for counter in totals {
-        let Some(known) = sum.iter_mut().find(|known| (&known.key, known.unit) == (&counter.key, counter.unit)) else {
-            sum.push(counter.clone());
+        let Some(known) = known.iter_mut().find(|known| (&known.key, known.unit) == (&counter.key, counter.unit))
+        else {
+            known.push(counter.clone());
             continue;
         };
         known.total = match (&known.total, &counter.total) {
-            (MeasurementValue::Integer(sum), MeasurementValue::Integer(more)) => {
-                MeasurementValue::count(sum.get().checked_add(more.get()).ok_or_else(invalid)?)
+            (MeasurementValue::Integer(one), MeasurementValue::Integer(other)) => {
+                MeasurementValue::count(counts(one.get(), other.get()).ok_or_else(invalid)?)
             }
-            (MeasurementValue::Real(sum), MeasurementValue::Real(more)) => MeasurementValue::Real(sum + more),
+            (MeasurementValue::Real(one), MeasurementValue::Real(other)) => {
+                MeasurementValue::Real(amounts(*one, *other))
+            }
             _ => return Err(invalid()),
         };
     }

@@ -2,8 +2,8 @@
 use super::{StatementCounter, valid_totals};
 use crate::SourcePartition;
 use culprit_model::{
-    Counter, MeasurementScope, ObservationBounds, ResetMarker, UtcInstant, time::valid_reset,
-    workload::family::WorkExtent,
+    Counter, MeasurementScope, ObservationBounds, ResetMarker, UtcInstant, runtime_measurement::MeasurementValue,
+    time::valid_reset, workload::family::WorkExtent,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -61,7 +61,10 @@ pub struct UnlistedStatements {
     /// Their work since then. The server doesn't give these numbers. The collector takes the difference of each statement
     /// and adds them up.
     pub totals: Vec<StatementCounter>,
-    /// At least this much if a statement may have lost a part of its work, or if nobody knows which part of it is new.
+    /// For each of these counters, the most that one of them did. Two counters can be from two statements.
+    pub highest: Vec<StatementCounter>,
+    /// At least this much if a statement may have lost a part of its work, or if nobody knows which part of it is new. Then
+    /// one of them can also have done more than the highest.
     pub extent: WorkExtent,
 }
 
@@ -103,19 +106,36 @@ impl StatementsSince {
 
 impl UnlistedStatements {
     pub fn none() -> Self {
-        Self { statements: 0, without_earlier: 0, totals: vec![], extent: WorkExtent::Exact }
+        Self { statements: 0, without_earlier: 0, totals: vec![], highest: vec![], extent: WorkExtent::Exact }
     }
 
     fn is_valid(&self) -> bool {
-        let Self { statements, without_earlier, totals, extent: _ } = self;
-        without_earlier <= statements && (*statements > 0 || totals.is_empty()) && valid_totals(totals)
+        let Self { statements, without_earlier, totals, highest, extent: _ } = self;
+        without_earlier <= statements
+            && (*statements > 0 || totals.is_empty())
+            && valid_totals(totals)
+            && valid_totals(highest)
+            && totals.len() == highest.len()
+            && totals
+                .iter()
+                .zip(highest)
+                .all(|(all, one)| (&all.key, all.unit) == (&one.key, one.unit) && holds(all, one))
+    }
+}
+
+/// One statement of a sum can't have done more than all of them.
+fn holds(all: &StatementCounter, one: &StatementCounter) -> bool {
+    match (&all.total, &one.total) {
+        (MeasurementValue::Integer(all), MeasurementValue::Integer(one)) => one <= all,
+        (MeasurementValue::Real(all), MeasurementValue::Real(one)) => one <= all,
+        _ => false,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_model::runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit};
+    use culprit_model::runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit};
 
     fn calls(value: u64) -> Vec<StatementCounter> {
         let (key, unit) = (RuntimeMetricKey::Executions, RuntimeMetricUnit::Count);
@@ -139,9 +159,15 @@ mod tests {
                     statements: 80,
                     without_earlier: 3,
                     totals: calls(120),
+                    highest: calls(30),
                     extent: WorkExtent::Exact,
                 },
-                nested: UnlistedStatements { statements: 5, totals: calls(9), ..UnlistedStatements::none() },
+                nested: UnlistedStatements {
+                    statements: 5,
+                    totals: calls(9),
+                    highest: calls(9),
+                    ..UnlistedStatements::none()
+                },
             }),
         }
     }
@@ -160,6 +186,22 @@ mod tests {
         assert!(!valid(|since| since.unlisted.statements = 0), "nobody did this work");
         assert!(!valid(|since| since.nested.statements = 0), "nor this");
         assert!(!valid(|since| since.unlisted.totals.extend(calls(1))), "the same counter twice");
+        assert!(valid(|since| since.unlisted.highest = calls(120)), "the others did nothing that this counter counts");
+        assert!(!valid(|since| since.unlisted.highest = calls(121)), "more than all of them together");
+        assert!(!valid(|since| since.unlisted.highest.clear()));
+        assert!(!valid(|since| since.unlisted.highest[0].key = RuntimeMetricKey::Rows));
+        assert!(!valid(|since| since.unlisted.highest[0].total = MeasurementValue::Real(30.0)));
+        fn took(since: &mut StatementsSince, all: f64, one: f64) {
+            let time = |ms| StatementCounter {
+                key: RuntimeMetricKey::Duration,
+                unit: RuntimeMetricUnit::Milliseconds,
+                total: MeasurementValue::Real(ms),
+            };
+            since.unlisted.totals.push(time(all));
+            since.unlisted.highest.push(time(one));
+        }
+        assert!(valid(|since| took(since, 40.5, 40.5)));
+        assert!(!valid(|since| took(since, 40.5, 40.6)));
         assert!(!valid(|since| since.totals.extend(calls(1))));
         assert!(!valid(|since| since.totals.clear()), "the read before had the sums as well");
         assert!(!valid(|since| since.observed_at = UtcInstant::parse("2026-10-11T12:05:00Z").unwrap()));

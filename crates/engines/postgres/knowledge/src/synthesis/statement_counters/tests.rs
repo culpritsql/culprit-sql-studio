@@ -239,7 +239,13 @@ fn work(calls: u64) -> Vec<StatementCounter> {
 
 /// A read whose earlier one was at `from`: a server with ten statements, of which seven haven't run and one is a sum.
 fn all(from: UtcInstant, until: UtcInstant) -> StatementPopulation {
-    let unlisted = UnlistedStatements { statements: 1, without_earlier: 0, totals: work(5), extent: WorkExtent::Exact };
+    let unlisted = UnlistedStatements {
+        statements: 1,
+        without_earlier: 0,
+        totals: work(5),
+        highest: work(5),
+        extent: WorkExtent::Exact,
+    };
     StatementPopulation {
         scope: MeasurementScope::Database,
         observed_at: until,
@@ -253,7 +259,12 @@ fn all(from: UtcInstant, until: UtcInstant) -> StatementPopulation {
             totals: work(800),
             unchanged: 6,
             unlisted,
-            nested: UnlistedStatements { statements: 1, totals: work(7), ..UnlistedStatements::none() },
+            nested: UnlistedStatements {
+                statements: 1,
+                totals: work(7),
+                highest: work(7),
+                ..UnlistedStatements::none()
+            },
         }),
     }
 }
