@@ -14,7 +14,7 @@ use culprit_model::{
     locate_error, message,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
-use culprit_mssql_portable::plan::{MemoryNeed, MemoryStep, memory_need};
+use culprit_mssql_portable::plan::{KeepingStep, ResourceNeed, resource_need};
 use culprit_protocol::{CollectionStop, DiagnosticEvidenceRef, derived_diagnosis::explanation::IncidentExplanation};
 
 /// The largest ones explain the memory. More of them hide it.
@@ -43,7 +43,7 @@ fn who(had: &StatementShare) -> impl Iterator<Item = Message> {
     held.into_iter().chain(waited)
 }
 
-fn step(step: &MemoryStep) -> Message {
+fn step(step: &KeepingStep) -> Message {
     let (node, rows) = (step.node, MessageValue::Count(step.rows));
     let width = MessageValue::Bytes(step.row_bytes as f64);
     if step.tables.is_empty() {
@@ -60,7 +60,7 @@ fn step(step: &MemoryStep) -> Message {
     )
 }
 
-fn need(need: &MemoryNeed) -> Vec<Message> {
+fn need(need: &ResourceNeed) -> Vec<Message> {
     let mut words = steps(need);
     if let Some(table) = &need.compresses_into {
         words.push(message!("view.statement_plans.needs_columns", table = table));
@@ -68,7 +68,7 @@ fn need(need: &MemoryNeed) -> Vec<Message> {
     words
 }
 
-fn steps(need: &MemoryNeed) -> Vec<Message> {
+fn steps(need: &ResourceNeed) -> Vec<Message> {
     if need.steps.is_empty() {
         return match need.desired_kibibytes.filter(|amount| *amount > 0) {
             Some(amount) => vec![message!("view.statement_plans.needs_unnamed", amount = size(amount))],
@@ -97,9 +97,9 @@ fn earlier(finished: &FinishedRuns) -> Option<Message> {
 }
 
 /// The words about a plan, and what it needs if it could be read.
-fn plan(found: &MssqlStatementPlan) -> (Vec<Message>, Option<MemoryNeed>) {
+fn plan(found: &MssqlStatementPlan) -> (Vec<Message>, Option<ResourceNeed>) {
     let needed = match &found.plan.payload {
-        DefinitionPayload::Available { text, .. } => memory_need(text),
+        DefinitionPayload::Available { text, .. } => resource_need(text),
         DefinitionPayload::Unavailable { .. } => None,
     };
     let mut words = match &found.plan.payload {

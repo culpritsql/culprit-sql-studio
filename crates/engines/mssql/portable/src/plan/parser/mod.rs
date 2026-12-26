@@ -15,19 +15,19 @@ use super::OwnerPlan;
 
 mod hash_join;
 mod memory_feedback;
-mod memory_need;
 mod names;
 mod operator;
 mod page_server_io;
 mod parameters;
 mod relational_inputs;
+mod resource_need;
 mod retained;
 mod runtime_inputs;
 mod scan_completion;
 mod statement_input;
 mod statistics;
 mod writes;
-pub use memory_need::{MemoryNeed, MemoryStep, memory_need};
+pub use resource_need::{KeepingStep, ResourceNeed, resource_need};
 pub use writes::{PlannedWrites, WriteTarget, planned_writes};
 
 #[cfg(any(feature = "native-profile", test))]
@@ -392,7 +392,7 @@ fn statement_facts(statement: Node, plan: Node) -> culprit_model::plan::PlanFact
         used_threads: child(plan, "ThreadStat").and_then(|n| number(n, "UsedThreads")).and_then(count),
         cardinality_estimator: number(statement, "CardinalityEstimationModelVersion").and_then(count),
         memory_desired_kb: memory("SerialDesiredMemory"),
-        memory_desired_is_partial: memory_need::compresses_into(plan).is_some(),
+        memory_desired_is_partial: resource_need::compresses_into(plan).is_some(),
         memory_requested_kb: memory("RequestedMemory"),
         memory_granted_kb: memory("GrantedMemory"),
         memory_max_used_kb: memory("MaxUsedMemory"),

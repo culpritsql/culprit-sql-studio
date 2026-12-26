@@ -79,9 +79,9 @@ fn the_runs_that_have_ended_say_what_they_used() {
 #[test]
 fn a_plan_without_a_sort_doesnt_explain_the_memory() {
     let step =
-        |node, bytes: f64| MemoryStep { node, name: "Sort".into(), rows: bytes, row_bytes: 1, tables: Vec::new() };
-    let said = |need: &MemoryNeed| super::need(need).iter().map(Message::render).collect::<Vec<_>>().join(" ");
-    let need = |desired_kibibytes, steps| MemoryNeed { desired_kibibytes, steps, compresses_into: None };
+        |node, bytes: f64| KeepingStep { node, name: "Sort".into(), rows: bytes, row_bytes: 1, tables: Vec::new() };
+    let said = |need: &ResourceNeed| super::need(need).iter().map(Message::render).collect::<Vec<_>>().join(" ");
+    let need = |desired_kibibytes, steps| ResourceNeed { desired_kibibytes, steps, compresses_into: None };
     let none = need(None, Vec::new());
     assert!(said(&none).starts_with("The plan of this statement asks for no query memory. Another statement"));
     let unnamed = need(Some(2048), Vec::new());
@@ -98,11 +98,11 @@ fn an_insert_into_a_table_stored_by_columns_says_what_its_plan_leaves_out() {
     let columns = "This statement inserts into dbo.facts, which is stored by columns. SQL Server reserves memory to \
                    compress the new rows, and the plan doesn't say how much.";
     let said = |steps| {
-        let need = MemoryNeed { desired_kibibytes: Some(0), steps, compresses_into: Some("dbo.facts".into()) };
+        let need = ResourceNeed { desired_kibibytes: Some(0), steps, compresses_into: Some("dbo.facts".into()) };
         super::need(&need).iter().map(Message::render).collect::<Vec<_>>()
     };
     assert_eq!(said(Vec::new()), [columns]);
-    let sort = MemoryStep { node: 1, name: "Sort".into(), rows: 10.0, row_bytes: 1, tables: Vec::new() };
+    let sort = KeepingStep { node: 1, name: "Sort".into(), rows: 10.0, row_bytes: 1, tables: Vec::new() };
     let both = said(vec![sort]);
     assert!(both[0].contains("Sort (node 1)") && both[1] == columns, "{both:?}");
 }
