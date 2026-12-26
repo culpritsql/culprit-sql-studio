@@ -3495,7 +3495,6 @@ keys = [
   "collection.question_rests",
   "collection.refused_column",
   "collection.refused_rows",
-  "collection.rows_in_time",
   "collection.rows_left_out",
   "collection.source_not_ready",
   "collection.source_stopped",
