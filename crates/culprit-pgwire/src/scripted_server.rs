@@ -20,8 +20,8 @@ const TLS_REQUEST: u32 = 80_877_103;
 pub enum Reply {
     /// One row with one text column.
     Row(&'static str, String),
-    /// Rows with these text columns.
-    Rows(Vec<&'static str>, Vec<Vec<String>>),
+    /// Rows with these text columns. `None` is NULL.
+    Rows(Vec<&'static str>, Vec<Vec<Option<String>>>),
     Empty,
     /// An error with this SQLSTATE.
     Refuse(&'static str),
@@ -235,10 +235,10 @@ impl Session {
     }
 
     async fn row(&mut self, name: &str, value: &str, described: bool) -> std::io::Result<()> {
-        self.rows(&[name], &[vec![value.into()]], described).await
+        self.rows(&[name], &[vec![Some(value.into())]], described).await
     }
 
-    async fn rows(&mut self, names: &[&str], rows: &[Vec<String>], described: bool) -> std::io::Result<()> {
+    async fn rows(&mut self, names: &[&str], rows: &[Vec<Option<String>>], described: bool) -> std::io::Result<()> {
         if described {
             self.send(b'T', &columns(names)).await?;
         }
@@ -246,8 +246,9 @@ impl Session {
             assert_eq!(values.len(), names.len(), "{names:?}");
             let mut row = (values.len() as u16).to_be_bytes().to_vec();
             for value in values {
-                row.extend((value.len() as u32).to_be_bytes());
-                row.extend(value.as_bytes());
+                let size = value.as_ref().map_or(-1, |value| value.len() as i32);
+                row.extend(size.to_be_bytes());
+                row.extend(value.iter().flat_map(|value| value.as_bytes()));
             }
             self.send(b'D', &row).await?;
         }
