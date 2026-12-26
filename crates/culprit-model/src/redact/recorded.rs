@@ -55,6 +55,10 @@ pub fn names_something(role: &str) -> bool {
             | "node_id"
             | "session"
             | "session_id"
+            | "head"
+            | "blocker"
+            | "process"
+            | "id"
             | "gate"
             | "pid"
             | "session_generation"
@@ -290,9 +294,13 @@ mod tests {
     #[test]
     fn a_stored_argument_is_hidden_by_its_role_and_not_by_its_look() {
         let hide = |_: &str| "?".to_owned();
-        for (role, name) in
-            [("session", "61"), ("slot", "slot_2"), ("table", "orders_2024"), ("user", "'app'@'10.0.0.7'")]
-        {
+        for (role, name) in [
+            ("session", "61"),
+            ("blocker", "61"),
+            ("slot", "slot_2"),
+            ("table", "orders_2024"),
+            ("user", "'app'@'10.0.0.7'"),
+        ] {
             assert_eq!(redact_argument_values(role, name, hide), name, "{role}");
         }
         assert_eq!(redact_argument_values("application", "billing;Pwd=pa55", hide), "billing;Pwd=…");
@@ -303,6 +311,28 @@ mod tests {
         let mut names = message!("common.list.pair", first = "orders", last = "61");
         redact_message_values(&mut names, &hide);
         assert_eq!(names, message!("common.list.pair", first = "?", last = "?"), "a list's place names nothing");
+    }
+
+    /// `Session {blocker}` can't have a value there. A role that isn't a name would hide the number of the session, and the
+    /// saved answer would blame session "?".
+    #[test]
+    fn no_sentence_names_a_client_under_a_role_that_hides_it() {
+        const BEFORE: [&str; 9] =
+            ["session", "login", "user", "application", "host", "process", "backend", "transaction", "program"];
+        let english = crate::i18n::english();
+        let mut seen = 0;
+        for key in english.keys() {
+            let kinds = crate::i18n::argument_kinds(english.message(key).unwrap()).unwrap();
+            // Without what stands around it: a branch of a choice can have the same name as a client.
+            let sentence = english.message(key).unwrap().to_lowercase();
+            for role in
+                kinds.keys().filter(|role| BEFORE.iter().any(|word| sentence.contains(&format!("{word} {{{role}}}"))))
+            {
+                assert!(names_something(role), "{key} hides who {role} is");
+                seen += 1;
+            }
+        }
+        assert!(seen > 100, "only {seen} sentences name a client");
     }
 
     #[test]
