@@ -263,7 +263,9 @@ fn files_point(primary: &CollectionDescription, case: StorageCase, after: bool) 
                     file.size_pages = Counter::new(48);
                 }
             }
-            culprit_core::ObservationBody::OperationalSpace(space) => {
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::OperationalSpace(space),
+            )) => {
                 // Filegroup aggregates and file rows share their original catalog batch clock.
                 // The independent DMV log-space point keeps its separate later native timestamp.
                 space.observed_at = match space.population {
