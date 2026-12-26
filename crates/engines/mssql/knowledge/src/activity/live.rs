@@ -11,7 +11,7 @@ use culprit_protocol::{
     NativeReadContext, Session, SessionActionTarget, SessionStatementContext,
     activity::{
         ActivityCounters, ActivityFrame, ActivityFrameParticipant, ActivityIndex, ActivityWait, ActivityWaitOwner,
-        RequestCode,
+        MissingPart, RequestCode,
     },
 };
 
@@ -24,6 +24,7 @@ pub struct LiveReading {
     pub census: ActivityFrame<LiveParticipant>,
     pub action_context: Option<NativeReadContext>,
     pub notes: Vec<culprit_model::i18n::ReportText>,
+    pub missing: Vec<MissingPart>,
 }
 
 pub struct ProjectedLive {
@@ -392,6 +393,7 @@ mod tests {
             },
             action_context: Some(context),
             notes: Vec::new(),
+            missing: Vec::new(),
         };
 
         let projected = reading.project().unwrap();

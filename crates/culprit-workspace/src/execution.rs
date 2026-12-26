@@ -789,10 +789,7 @@ impl Execution<'_> {
                         return Err(error);
                     }
                     Err(error) => {
-                        live.notes.push(
-                            culprit_model::message!("engine.execution.no_lock_details", why = error.summary_message())
-                                .into(),
-                        );
+                        live.notes = live_evidence::without_lock_details(live.notes, &error);
                         Vec::new()
                     }
                 };

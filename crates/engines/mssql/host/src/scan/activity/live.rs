@@ -47,6 +47,27 @@ async fn production_live_binding_keeps_census_and_omits_action_authority() {
     assert_eq!(trace.close_count(), 1);
 }
 
+/// The whole view used to fail then, also on production.
+#[tokio::test]
+async fn a_live_view_keeps_its_sessions_if_their_sql_does_not_come() {
+    let late = || Err(scripted::ScriptError::Stopped(culprit_protocol::CollectionStop::TimedOut));
+    let refused = || Err(scripted::refusal(ErrorCode::PermissionDenied, 300));
+    for (reply, says) in [
+        (late(), "Culprit's question about the SQL of these statements ran out of time."),
+        (refused(), "The server doesn't let Culprit's login see the SQL of these statements."),
+    ] {
+        let replies = vec![Ok(vec![activity_metadata(42)]), reply];
+        let (driver, trace) =
+            scripted::provider_in_environment("fixture.invalid", 1433, Environment::Production, Some(1), replies)
+                .unwrap();
+        let (live, _) = MssqlBinding(driver).live_with_database().await.unwrap();
+        assert_eq!((live.sessions.len(), live.sessions[0].reads), (1, Some(20.0)));
+        assert!(live.sessions[0].sql.is_none());
+        assert_eq!(live.notes.iter().map(|note| note.as_str()).collect::<Vec<_>>(), [says]);
+        assert_eq!((trace.calls().len(), trace.close_count()), (2, 1));
+    }
+}
+
 #[tokio::test]
 async fn nonproduction_live_binding_retains_verified_action_target_and_terminate_action() {
     let authority = live_authority();
@@ -54,8 +75,8 @@ async fn nonproduction_live_binding_retains_verified_action_target_and_terminate
         Ok(vec![live_platform()]),
         Ok(vec![authority.clone()]),
         Ok(vec![activity_metadata(42)]),
-        Ok(vec![details(0, "SELECT original_statement")]),
         Ok(vec![authority]),
+        Ok(vec![details(0, "SELECT original_statement")]),
     ];
     let (driver, trace) =
         scripted::provider_in_environment("fixture.invalid", 1433, Environment::Development, Some(1), replies).unwrap();
@@ -91,10 +112,11 @@ async fn missing_member_or_denied_authority_keeps_live_sessions_without_action_t
                 if denied { Val::Text("91487244-730d-4b83-8e49-d482241c7288".into()) } else { Val::Null },
             )],
         );
-        replies.extend([Ok(vec![frame]), Ok(vec![details(0, "SELECT original_statement")])]);
+        replies.push(Ok(vec![frame]));
         if !denied {
             replies.push(Ok(vec![unknown]));
         }
+        replies.push(Ok(vec![details(0, "SELECT original_statement")]));
         let (driver, trace) =
             scripted::provider_in_environment("fixture.invalid", 1433, Environment::Development, Some(1), replies)
                 .unwrap();
@@ -119,8 +141,8 @@ async fn foreign_database_sessions_remain_visible_without_action_targets() {
         Ok(vec![live_platform()]),
         Ok(vec![authority.clone()]),
         Ok(vec![foreign]),
-        Ok(vec![details(0, "SELECT foreign_context")]),
         Ok(vec![authority]),
+        Ok(vec![details(0, "SELECT foreign_context")]),
     ];
     let (driver, trace) =
         scripted::provider_in_environment("fixture.invalid", 1433, Environment::Development, Some(1), replies).unwrap();

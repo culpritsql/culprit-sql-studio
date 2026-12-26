@@ -6605,7 +6605,6 @@
   "provider.interrupt_session.unsupported": "{engine} sessions can't be ended from Culprit",
   "provider.lock_waits.unsupported": "This provider cannot report which locks waiting sessions requested.",
   "provider.memory_failures.not_requested": "Native memory-failure details were not requested.",
-  "provider.mssql.activity.details_unavailable": "Some statement details could not be read. Session counters and blocking are still shown.",
   "provider.mssql.activity.visibility": "Reading activity for this database needs monitoring permissions. Ask an administrator to run {grant}",
   "provider.mssql.actual.cache_unreadable": "This login can't read the plan cache",
   "provider.mssql.actual.metadata_unavailable": "Plan statistics metadata is not visible to this login.",

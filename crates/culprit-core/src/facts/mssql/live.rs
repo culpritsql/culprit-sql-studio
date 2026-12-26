@@ -38,7 +38,7 @@ pub fn bind_live(read: LiveReading) -> Result<LiveState> {
         finished: crate::model::FinishedRead::notes_beside_blocking(),
         session_census: None,
         activity_census: Some(Box::new(activity_census)),
-        notes: read.notes,
+        notes: culprit_checks::blocking::with_missing_parts(read.notes, &read.missing),
         taken_at,
         waits,
         sessions,
@@ -143,6 +143,7 @@ mod tests {
             census: ActivityFrame { context: context.clone(), snapshot, rows },
             action_context: Some(context),
             notes: Vec::new(),
+            missing: Vec::new(),
         }
     }
 

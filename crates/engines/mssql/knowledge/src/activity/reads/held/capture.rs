@@ -142,23 +142,47 @@ impl PendingActivityFrame {
         self,
         reader: &mut ActivityReader<R>,
     ) -> Result<CompletedActivityFrame> {
-        let Self { mut baseline, before, authority, census_scope, profile } = self;
-        if census_scope != reader.census_scope {
+        let after = self.check_again(reader).await?;
+        self.complete(after, reader.io.connection_generation())
+    }
+
+    /// A live view keeps its sessions if the server doesn't answer this check in time. It only can't end any of them
+    /// then, because nothing proves that they are still those of the same server. The second value says that this happened.
+    pub async fn finish_view<R: crate::session::SqlServerSession>(
+        self,
+        reader: &mut ActivityReader<R>,
+    ) -> Result<(CompletedActivityFrame, bool)> {
+        let (after, is_late) = match self.check_again(reader).await {
+            Err(error) if CollectionStop::from_error(&error) == CollectionStop::TimedOut => {
+                (AuthorityRead { context: None, failure: Some(error.code.into()) }, true)
+            }
+            after => (after?, false),
+        };
+        Ok((self.complete(after, reader.io.connection_generation())?, is_late))
+    }
+
+    async fn check_again<R: crate::session::SqlServerSession>(
+        &self,
+        reader: &mut ActivityReader<R>,
+    ) -> Result<AuthorityRead> {
+        if self.census_scope != reader.census_scope {
             return Err(CollectionStop::SourceChanged.error());
         }
-        census_scope.validate_authority(before.context.as_ref(), reader.io.connection_generation())?;
-        let after = if authority == ActivityAuthorityPolicy::RetainPartialBaseline || before.context.is_some() {
-            AuthorityRead::admit(
-                match &before.context {
-                    Some(context) => database_context::recheck(reader, context).await,
-                    None => database_context::initial(reader).await,
-                },
-                authority,
-            )?
-        } else {
-            AuthorityRead::unobserved()
+        let before = self.before.context.as_ref();
+        self.census_scope.validate_authority(before, reader.io.connection_generation())?;
+        let read = match before {
+            Some(context) => database_context::recheck(reader, context).await,
+            None if self.authority == ActivityAuthorityPolicy::RetainPartialBaseline => {
+                database_context::initial(reader).await
+            }
+            None => return Ok(AuthorityRead::unobserved()),
         };
-        census_scope.validate_authority(after.context.as_ref(), reader.io.connection_generation())?;
+        AuthorityRead::admit(read, self.authority)
+    }
+
+    fn complete(self, after: AuthorityRead, connection: Option<u64>) -> Result<CompletedActivityFrame> {
+        let Self { mut baseline, before, authority, census_scope, profile } = self;
+        census_scope.validate_authority(after.context.as_ref(), connection)?;
         // Administrative candidates preserve the pre-existing stronger refusal of changed observed authority,
         // including when that authority cannot establish a qualified native member.
         let action_context = if authority == ActivityAuthorityPolicy::AdministrativeCandidates {
@@ -275,7 +299,7 @@ impl PendingActivityFrame {
             if !context.is_valid() {
                 return Err(CollectionStop::InvalidPage.error());
             }
-            profile.guard().verify_final(&context, reader.io.connection_generation())?;
+            profile.guard().verify_final(&context, connection)?;
         }
         Ok(CompletedActivityFrame { context, snapshot: activity, frame: baseline.frame, action_context })
     }

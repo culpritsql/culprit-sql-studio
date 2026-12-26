@@ -448,7 +448,9 @@ impl MssqlProvider {
     }
 
     pub async fn lock_waits(&self) -> Result<Vec<culprit_protocol::activity::LockWait<std::convert::Infallible>>> {
-        self.pool.observe(|c| Box::pin(deadlocks::lock_waits(c))).await
+        let mut reader = read::ReadSession::new(self.pool.clone(), execution::live_locks_budget());
+        let result = deadlocks::lock_waits(&mut reader).await;
+        reader.finish(result).await
     }
 
     pub async fn deadlocks(&self, since_hours: f64) -> Result<culprit_model::plan::deadlock::DeadlockReport> {

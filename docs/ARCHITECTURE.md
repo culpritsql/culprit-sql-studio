@@ -414,7 +414,8 @@ An unknown local member retains partial capture-scoped points, without stable de
 latest-head replacement or durable incident continuity. Another member's baseline cannot revise an existing episode.
 Focused follow-up binds both the original partition and native database updateability, including changes of role
 without a process restart. On every engine, a follow-up completes and checks its main answer before anything optional
-runs, so a later query that times out or is refused costs only its own part. What an error costs is decided by
+runs, so a later query that times out or is refused costs only its own part. The same goes for the live views, which
+keep their sessions and say which part is missing. What an error costs is decided by
 [`MissingReason`](../crates/culprit-protocol/src/activity/missing_parts.rs); an engine only says which errors its server
 can go on after. A case keeps at most four answers, and each only for what no earlier one said, so a later answer never
 costs a text that was there. [`KeptAnswer`](../crates/culprit-protocol/src/diagnostic_revision/kept_answers.rs) owns that

@@ -436,20 +436,41 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if targets.is_empty() {
             return Ok(ActivityDetailStatus::NotNeeded);
         }
-        let (rows, wanted): (Vec<_>, Vec<_>) = targets.into_iter().unzip();
         let connection = self.connection_generation();
-        let read = statement_texts(&mut self.io, &wanted).await?;
+        let failed = self.take_texts(frame, targets).await?;
         // A refusal costs only the texts. Whoever needs the same session for the rest checks that there.
-        if read.failed == Some(MissingReason::NotInTime) && !self.still_holds(connection) {
+        if failed == Some(MissingReason::NotInTime) && !self.still_holds(connection) {
             return Err(CollectionStop::TimedOut.error());
         }
-        for (index, answer) in rows.into_iter().zip(read.texts) {
-            frame.records[index].take_text(answer);
-        }
-        Ok(match read.failed {
+        Ok(match failed {
             Some(reason) => ActivityDetailStatus::Unavailable { code: reason.code() },
             None => ActivityDetailStatus::Collected,
         })
+    }
+
+    /// The texts as the last question of a view, also those of sessions that wait for their next statement. Nothing comes
+    /// after it, so it costs only the texts, even if its session ends with it.
+    pub async fn enrich_last(
+        &mut self,
+        frame: &mut ActivityFrame,
+        selected: &BTreeSet<ActivityKey>,
+        max_sql_bytes: u32,
+    ) -> Result<Option<MissingReason>> {
+        let targets = self.wanted_texts(frame, selected, true, max_sql_bytes)?;
+        self.take_texts(frame, targets).await
+    }
+
+    async fn take_texts(
+        &mut self,
+        frame: &mut ActivityFrame,
+        targets: Vec<(usize, WantedText)>,
+    ) -> Result<Option<MissingReason>> {
+        let (rows, wanted): (Vec<_>, Vec<_>) = targets.into_iter().unzip();
+        let read = statement_texts(&mut self.io, &wanted).await?;
+        for (index, answer) in rows.into_iter().zip(read.texts) {
+            frame.records[index].take_text(answer);
+        }
+        Ok(read.failed)
     }
 
     /// The texts that these rows need, each with the position of its row.

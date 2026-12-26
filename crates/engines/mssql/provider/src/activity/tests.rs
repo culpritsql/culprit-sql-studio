@@ -9,7 +9,7 @@ use culprit_mssql_knowledge::activity::reads::held::fixture::{
     Call, FakeRead, baseline_reader, gone, healthy, idle, reader, replace, running, without_statement,
 };
 use culprit_mssql_knowledge::statement_texts::query;
-use culprit_protocol::activity::{ActivityPopulation, CodeContent};
+use culprit_protocol::activity::{ActivityPopulation, AnswerPart, CodeContent, MissingPart, MissingReason};
 mod census;
 
 impl NativeRead for FakeRead {}
@@ -135,21 +135,16 @@ async fn optional_detail_failure_retains_metadata_with_explicit_unavailability()
         Some(culprit_model::Counter::new(20))
     );
     assert_eq!(live.census.rows[0].sql, Err(PayloadUnavailable::Restricted));
-    assert_eq!(live.notes.len(), 1);
+    let reason = MissingReason::Refused { code: ErrorCode::PermissionDenied };
+    assert_eq!(live.missing, [MissingPart { part: AnswerPart::Statements, reason }]);
     assert_eq!(reader.session().closed, 1);
 }
-/// Every stop of the text query ends this reading. Only a question that holds one session until its end may lose just the
-/// texts, and only at a time limit that SQL Server has confirmed. This session doesn't say which one it is, so nothing
-/// proves that it is still there. An answer over its bytes was cut off in the middle, and its rest is still on the way, so
-/// that session takes no other statement either.
+/// The SQL is the last question of this reading, so a stop at its time limit costs only the SQL once SQL Server has
+/// confirmed it. After every other stop nobody knows what the session still does. An answer over its bytes was cut off in
+/// the middle, for example, and its rest is still on the way.
 #[tokio::test]
 async fn stopped_or_unconfirmed_reads_close_owned_work_and_never_return_fresh_live_counts() {
-    for stop in [
-        CollectionStop::Cancelled,
-        CollectionStop::CancellationUnconfirmed,
-        CollectionStop::TimedOut,
-        CollectionStop::ByteLimit,
-    ] {
+    for stop in [CollectionStop::Cancelled, CollectionStop::CancellationUnconfirmed, CollectionStop::ByteLimit] {
         let mut reader = reader(vec![Ok(vec![metadata(42)]), Err(ReadError::Stopped(stop))], IdentityDetail::Endpoint);
         let error = crate::live::collect_native_from(&mut reader, false).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), stop);
