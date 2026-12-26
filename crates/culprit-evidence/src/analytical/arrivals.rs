@@ -4,9 +4,10 @@
 use super::query_helpers::names;
 use culprit_model::{Result, Severity};
 
-/// A finding or a deadlock that was so old when it arrived raises no alert, or else a new version of the rules would tell
-/// about weeks of old reads. The answers about its hour have it. A finding is news again when nobody found it for so long.
-/// An incident has no such limit: it is told once, however late it arrives.
+/// A finding that was so old when it arrived raises no alert, or else a new version of the rules would tell about weeks of
+/// old reads. The answers about its hour have it. It is news again when nobody found it for so long. An incident is told
+/// once, and has no such limit if it went on for a while. One that was over in a moment has it, such as a deadlock or a
+/// failed job: if its first time was too old, it is told with the first one that isn't.
 pub const NEWS_HOURS: u32 = 24;
 
 /// An alert says when something happened and when it arrived, if more than this lies between them.

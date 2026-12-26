@@ -90,7 +90,7 @@ async fn only_a_source_that_is_late_by_its_own_rhythm_raises_the_alarm() {
     let statuses = statuses.iter().map(|row| (row[0].clone(), row[1].clone(), names(&row[2]), names(&row[3])));
     assert_statuses(&statuses.collect::<Vec<_>>());
 
-    let rule = &assets.operator.alerts["groups"][0]["rules"][2]["data"][0]["model"]["rawSql"];
+    let rule = &assets.operator.alerts["groups"][0]["rules"][1]["data"][0]["model"]["rawSql"];
     let (alarm, settings) = rule.as_str().unwrap().rsplit_once(" SETTINGS ").unwrap();
     let raised = format!("SELECT ResourceId,LogicalSourceId,Kind FROM ({alarm}) WHERE Value>0 SETTINGS {settings}");
     let raised = strings(raised, &["ResourceId", "LogicalSourceId", "Kind"]).await;

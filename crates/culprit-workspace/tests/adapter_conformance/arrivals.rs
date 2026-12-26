@@ -1,9 +1,6 @@
 //! What the alerts tell, by when an incident, a finding or a deadlock arrived in the warehouse for the first time. Both
 //! stores calculate it from the same deliveries, which arrive in two steps, so the cases are rows and not whole captures.
-use culprit_evidence::analytical::{
-    arrivals::{BOTH_TIMES_AFTER_SECONDS, NEWS_HOURS},
-    ranked_answers::MOST_NEW_CASES,
-};
+use culprit_evidence::analytical::{arrivals::NEWS_HOURS, ranked_answers::MOST_NEW_CASES};
 use culprit_model::plan::digest;
 
 pub const STEPS: usize = 2;
@@ -15,13 +12,21 @@ struct Delivery {
     case: &'static str,
     read_ended: u32,
     revision: u32,
-    is_over: bool,
+    state: State,
     rules: Rules,
     score: u32,
     severity: &'static str,
     /// Whether the analysis had all inputs that it chose.
     is_whole: bool,
     shows: Shows,
+}
+/// How the incident stands.
+#[derive(Clone, Copy)]
+enum State {
+    GoesOn,
+    Over,
+    /// It has no length. It happened at these times, in minutes before the cases begin: the first and the last one.
+    Happened(u32, u32),
 }
 #[derive(Clone, Copy)]
 enum Shows {
@@ -43,14 +48,14 @@ const FOUND: Delivery = Delivery {
     case: "a",
     read_ended: 90,
     revision: 1,
-    is_over: false,
+    state: State::GoesOn,
     rules: Rules::Current,
     score: 50,
     severity: "high",
     is_whole: true,
     shows: Shows::Both,
 };
-/// Older than what an alert still tells about a finding or a deadlock.
+/// Older than what an alert still tells about a finding, or about something that was over in a moment.
 const TOO_OLD: u32 = NEWS_HOURS * 60 + 60;
 
 /// What an alert tells after a step: the names of the cases, the worst first, and how many there are in all.
@@ -76,6 +81,13 @@ const MANY: [&str; 12] = ["l", "k", "j", "i", "h", "g", "f", "e", "d", "c", "b",
 fn cases() -> Vec<Case> {
     let hour = |case, read_ended, score| Delivery { case, read_ended, score, ..FOUND };
     let finding = |read_ended, severity| Delivery { read_ended, severity, shows: Shows::Finding, ..FOUND };
+    let moment = |revision, read_ended, first, last| Delivery {
+        read_ended,
+        revision,
+        state: State::Happened(first, last),
+        shows: Shows::Incident,
+        ..FOUND
+    };
     let many = MANY.iter().zip(1..).map(|(case, place)| hour(*case, 60 + place, 100 - place));
     vec![
         Case { database: "an hour that ended long ago", steps: [vec![FOUND], vec![]], told: [ONE, NOTHING] },
@@ -110,7 +122,7 @@ fn cases() -> Vec<Case> {
         },
         Case {
             database: "began and ended during an outage",
-            steps: [vec![], vec![FOUND, Delivery { read_ended: 60, revision: 2, is_over: true, ..FOUND }]],
+            steps: [vec![], vec![FOUND, Delivery { read_ended: 60, revision: 2, state: State::Over, ..FOUND }]],
             told: [NOTHING, ONE],
         },
         Case {
@@ -146,6 +158,37 @@ fn cases() -> Vec<Case> {
             told: [NOTHING, FINDING],
         },
         Case {
+            database: JUST_NOW,
+            steps: [vec![Delivery { score: 100, ..moment(1, 1, 2, 2) }], vec![]],
+            told: [INCIDENT, NOTHING],
+        },
+        Case {
+            database: "a moment that an outage held back",
+            steps: [vec![], vec![moment(1, 60, 180, 180)]],
+            told: [NOTHING, INCIDENT],
+        },
+        Case {
+            database: "a moment from before yesterday",
+            steps: [vec![moment(1, 60, TOO_OLD, TOO_OLD)], vec![moment(1, 60, TOO_OLD, TOO_OLD)]],
+            told: [NOTHING, NOTHING],
+        },
+        Case {
+            database: "a moment that was too old to be told, and comes again",
+            steps: [vec![moment(1, 60, TOO_OLD, TOO_OLD)], vec![moment(2, 30, TOO_OLD, 40)]],
+            told: [NOTHING, INCIDENT],
+        },
+        Case {
+            database: "a moment that comes again",
+            steps: [vec![moment(1, 60, 70, 70)], vec![moment(2, 30, 70, 40)]],
+            told: [INCIDENT, NOTHING],
+        },
+        Case {
+            // All copies arrive now. So the first one says that it was in time, although its read ended days ago.
+            database: "a moment that comes again days later",
+            steps: [vec![moment(1, 3 * TOO_OLD, 3 * TOO_OLD, 60)], vec![moment(2, 30, 3 * TOO_OLD, 40)]],
+            told: [INCIDENT, NOTHING],
+        },
+        Case {
             database: HELD_BACK,
             steps: [
                 vec![Delivery { read_ended: 60, revision: 2, shows: Shows::Incident, ..FOUND }],
@@ -161,6 +204,8 @@ fn cases() -> Vec<Case> {
     ]
 }
 
+/// The database whose incident arrived so soon that its alarm needs no times.
+const JUST_NOW: &str = "a moment just now";
 /// The database with an incident whose second record arrives before its first one.
 const HELD_BACK: &str = "an incident without its first record";
 
@@ -190,6 +235,8 @@ pub struct Row {
     pub check: &'static str,
     pub revision: u32,
     pub lifecycle: &'static str,
+    /// Since when and until when the incident went on, in minutes before the cases begin.
+    pub seen: [u32; 2],
     pub rules: Rules,
     pub score: u32,
     pub severity: &'static str,
@@ -230,7 +277,15 @@ pub fn arriving(step: usize) -> Vec<Row> {
                 case_id: key(&["case", case.database, delivery.case]),
                 check: delivery.case,
                 revision: delivery.revision,
-                lifecycle: if delivery.is_over { "resolved" } else { "active" },
+                lifecycle: match delivery.state {
+                    State::GoesOn => "active",
+                    State::Over => "resolved",
+                    State::Happened(..) => "happened",
+                },
+                seen: match delivery.state {
+                    State::GoesOn | State::Over => [BEGAN, delivery.read_ended],
+                    State::Happened(first, last) => [first, last],
+                },
                 rules: delivery.rules,
                 score: delivery.score,
                 severity: delivery.severity,
@@ -277,8 +332,18 @@ pub fn alarms(others: usize) -> (usize, usize) {
 /// The incident that was already over when it arrived, as its database, and since when and until when it went on, in
 /// minutes before the cases begin.
 pub const OVER: (&str, u32, u32) = ("began and ended during an outage", BEGAN, 60);
-/// Every incident of the cases began at the same time.
-pub const BEGAN: u32 = 200;
+/// Every incident of the cases began at the same time, unless it was over in a moment.
+const BEGAN: u32 = 200;
+
+/// Whether each alarm of one incident names both times, by its database. It does only if a reader could take one for the
+/// other.
+pub fn assert_both_times(alarms: &[(String, bool)]) {
+    let of_the_cases = databases();
+    for (database, both) in alarms.iter().filter(|(database, _)| of_the_cases.contains(&database.as_str())) {
+        assert_eq!(*both, database != JUST_NOW, "{database}");
+    }
+    assert!(alarms.iter().any(|(database, _)| database == JUST_NOW), "it is one of the worst: {alarms:?}");
+}
 
 /// How a deadlock arrives in a step.
 #[derive(Clone, Copy, PartialEq)]
@@ -294,7 +359,7 @@ struct Deadlock {
     name: &'static str,
     happened: u32,
     arrives: [Copied; STEPS],
-    /// The step after which an alert tells it.
+    /// The step after which it is new.
     told: Option<usize>,
 }
 const DEADLOCKS: [Deadlock; 4] = [
@@ -343,22 +408,8 @@ pub fn assert_new_deadlocks(step: usize, mut positions: Vec<String>) {
     assert_eq!(positions, expected, "step {step}");
 }
 
-/// What the alarm says about each deadlock: its database, its position, and whether it names both times. It does only if
-/// a reader could take one for the other.
-pub fn assert_deadlock_alarms(mut alarms: Vec<(String, String, bool)>) {
-    let told = DEADLOCKS.iter().filter(|deadlock| deadlock.told.is_some());
-    let says = |deadlock: &Deadlock| {
-        let was_late = deadlock.happened * 60 > BOTH_TIMES_AFTER_SECONDS;
-        (WITH_DEADLOCKS.to_owned(), key(&["position", deadlock.name]), was_late)
-    };
-    alarms.sort();
-    let mut expected: Vec<_> = told.map(says).collect();
-    expected.sort();
-    assert_eq!(alarms, expected);
-}
-
 #[test]
 fn an_analysis_of_the_cases_keeps_its_range_when_it_arrives_again() {
     let [first, second] = [0, 1].map(|step| arriving(step).into_iter().map(|row| row.range_id).collect::<Vec<_>>());
-    assert_eq!(first.iter().filter(|range| second.contains(range)).count(), 1, "only the one that is delivered twice");
+    assert_eq!(first.iter().filter(|range| second.contains(range)).count(), 2, "only the two that are delivered twice");
 }

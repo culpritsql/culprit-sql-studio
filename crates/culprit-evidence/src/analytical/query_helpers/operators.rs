@@ -32,6 +32,9 @@ pub const INCIDENT_LABELS: [&str; 7] = [
     "EpisodeId",
     "ControllerVersion",
 ];
+/// Two more labels of an incident that was hours on its way, so that nobody takes it for one that begins now. They are
+/// empty if it arrived soon. No later revision changes them either.
+pub const LATE_LABELS: [&str; 2] = ["SeenFrom", "ArrivedAt"];
 /// The label `Kind` of an incident that has its own alarm, and of the one alarm that counts the others.
 pub const NAMED_INCIDENT: &str = "incident";
 pub const OTHER_INCIDENTS: &str = "other-incidents";
@@ -113,30 +116,27 @@ impl OperatorPanel {
 
 #[derive(Clone, Copy)]
 pub enum OperatorAlert {
+    /// A deadlock is an incident too, so it has no alarm of its own.
     IncidentRecorded,
-    DeadlockRecorded,
     DataUnavailable,
 }
 impl OperatorAlert {
-    const ALL: [Self; 3] = [Self::IncidentRecorded, Self::DeadlockRecorded, Self::DataUnavailable];
+    const ALL: [Self; 2] = [Self::IncidentRecorded, Self::DataUnavailable];
     fn panel(self) -> OperatorPanel {
         match self {
             Self::IncidentRecorded => OperatorPanel::Incidents,
-            Self::DeadlockRecorded => OperatorPanel::Deadlocks,
             Self::DataUnavailable => OperatorPanel::Availability,
         }
     }
     fn name(self) -> &'static str {
         match self {
             Self::IncidentRecorded => "incident",
-            Self::DeadlockRecorded => "deadlock",
             Self::DataUnavailable => "coverage",
         }
     }
     fn title(self) -> String {
         match self {
             Self::IncidentRecorded => t!("query_helpers.operator.alert.incident"),
-            Self::DeadlockRecorded => t!("query_helpers.operator.alert.deadlock"),
             Self::DataUnavailable => t!("query_helpers.operator.alert.coverage"),
         }
     }
@@ -145,11 +145,7 @@ impl OperatorAlert {
             Self::IncidentRecorded => t!(
                 "query_helpers.operator.alert.incident_note",
                 minutes = NOTIFICATION_WINDOW_SECONDS / 60,
-                count = MOST_NEW_CASES
-            ),
-            Self::DeadlockRecorded => t!(
-                "query_helpers.operator.alert.deadlock_note",
-                minutes = NOTIFICATION_WINDOW_SECONDS / 60,
+                count = MOST_NEW_CASES,
                 late = BOTH_TIMES_AFTER_SECONDS / 60,
                 hours = NEWS_HOURS
             ),

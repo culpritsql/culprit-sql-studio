@@ -42,7 +42,7 @@ fn interpretation_changes_do_not_rename_alert_instances_but_foreign_namespaces_d
 fn imported_rules_are_paused_numeric_table_conditions_without_contact_points_or_silent_errors() {
     let result = assets(&binding());
     let rules = result.alerts["groups"][0]["rules"].as_array().unwrap();
-    assert_eq!(rules.len(), 3);
+    assert_eq!(rules.len(), 2);
     assert_eq!(result.alerts["apiVersion"], 1);
     for rule in rules {
         assert_eq!(rule["isPaused"], true);
@@ -54,7 +54,7 @@ fn imported_rules_are_paused_numeric_table_conditions_without_contact_points_or_
         assert_eq!(rule["labels"].as_object().unwrap().len(), 2);
     }
     assert_eq!(rules[0]["noDataState"], "OK");
-    assert_eq!(rules[2]["noDataState"], "Alerting");
+    assert_eq!(rules[1]["noDataState"], "Alerting");
     assert!(configured(&binding(), "existing-plugin", |_| json!({}), |_| Value::Null).is_err());
 }
 #[test]

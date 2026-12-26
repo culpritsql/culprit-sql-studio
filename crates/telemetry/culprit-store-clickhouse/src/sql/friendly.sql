@@ -198,15 +198,16 @@ SELECT RangeId,min(ArrivedAt) AS FirstArrivedAt FROM $PUBLICATIONS WHERE RangeId
 
 CREATE OR REPLACE VIEW $NNewIncidentWindow SQL SECURITY INVOKER AS
 WITH Begun AS (
-    SELECT ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,min(OriginalRecordedAt) AS BegunAt FROM $NIncidentRows(asof={asof:DateTime64(9, 'UTC')})
-    WHERE Revision=toDecimal128(1,0) AND RangeId IN (SELECT RangeId FROM $NNewPublications(from={from:DateTime64(9, 'UTC')},until={until:DateTime64(9, 'UTC')},asof={asof:DateTime64(9, 'UTC')})) GROUP BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion
+    SELECT ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,min(least(OriginalRecordedAt,parseDateTime64BestEffort(NativeFirstSeenAt,9,'UTC'))) AS BegunAt FROM $NIncidentRows(asof={asof:DateTime64(9, 'UTC')})
+    WHERE (Revision=toDecimal128(1,0) OR Lifecycle IN ($MOMENTARY)) AND RangeId IN (SELECT RangeId FROM $NNewPublications(from={from:DateTime64(9, 'UTC')},until={until:DateTime64(9, 'UTC')},asof={asof:DateTime64(9, 'UTC')})) GROUP BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion
 ), Copies AS (
-    SELECT ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,RangeId FROM CulpritIncidentsV1
-    WHERE Revision=toDecimal128(1,0) AND (ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion) IN (SELECT ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion FROM Begun) AND CollectedUntil>=(SELECT min(BegunAt) FROM Begun)-INTERVAL 1 DAY
+    SELECT ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,RangeId,Lifecycle IN ($MOMENTARY) AS IsMoment,parseDateTime64BestEffort(NativeLastSeenAt,9,'UTC') AS HappenedAt FROM CulpritIncidentsV1
+    WHERE (Revision=toDecimal128(1,0) OR IsMoment) AND (ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion) IN (SELECT ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion FROM Begun) AND CollectedUntil>=(SELECT min(BegunAt) FROM Begun)-INTERVAL 1 DAY
 ), Arrivals AS (SELECT RangeId,min(ArrivedAt) AS FirstArrivedAt FROM $PUBLICATIONS WHERE RangeId IN (SELECT RangeId FROM Copies) GROUP BY RangeId),
 New AS (
     SELECT C.ResourceId AS NewResource,C.TargetId AS NewTarget,C.OriginalScopeId AS NewScope,C.OriginalSource AS NewSource,C.EpisodeId AS NewEpisode,C.ControllerVersion AS NewController,min(A.FirstArrivedAt) AS ArrivedAt
-    FROM Copies AS C ALL INNER JOIN Arrivals AS A ON C.RangeId=A.RangeId GROUP BY NewResource,NewTarget,NewScope,NewSource,NewEpisode,NewController HAVING ArrivedAt>={from:DateTime64(9, 'UTC')}
+    FROM Copies AS C ALL INNER JOIN Arrivals AS A ON C.RangeId=A.RangeId WHERE NOT C.IsMoment OR C.HappenedAt>=A.FirstArrivedAt-INTERVAL $NEWS_HOURS HOUR
+    GROUP BY NewResource,NewTarget,NewScope,NewSource,NewEpisode,NewController HAVING ArrivedAt>={from:DateTime64(9, 'UTC')}
 ), Shown AS (
     SELECT * FROM $NConsistentOriginals(asof={asof:DateTime64(9, 'UTC')}) WHERE AnalysisRank=1 AND isNotNull(RecordedAt) AND isNotNull(FirstRecordedObservation)
     ORDER BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision DESC,RangeId,BatchId,RowOrdinal LIMIT 1 BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion

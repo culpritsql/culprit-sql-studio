@@ -76,7 +76,7 @@ directory. Every rule starts paused. The file creates no contact points or notif
 rules must be maintained through their provisioning owner; Grafana Cloud requires its own supported alert
 configuration workflow rather than copying this file into a directory. See [Grafana file provisioning](https://grafana.com/docs/grafana/latest/alerting/set-up/provision-alerting-resources/file-provisioning/).
 
-The three examples are deliberately different:
+The two examples are deliberately different:
 
 - **Newly recorded incident:** an incident arrived in the warehouse for the first time within the last five minutes. It
   goes by the arrival and not by the time of the incident, so what an outage of the archive, the warehouse or the
@@ -85,14 +85,14 @@ The three examples are deliberately different:
   one that can see it raises the alarm. The ten worst incidents have an alarm each, with the label `Kind` set to
   `incident`. If more arrive at once, one more alarm with `other-incidents` counts the rest. The other labels contain
   the name of the database (`ConnectionAlias`) and the resource/target/original-scope/source/episode/controller
-  identities, so new wording, rules or records don't rename an alarm. The linked dashboard has the cause, the action, and
+  identities, so new wording, rules or records don't rename an alarm. If the incident began more than ten minutes before
+  it arrived, the labels `SeenFrom` and `ArrivedAt` say both times. The linked dashboard has the cause, the action, and
   since when and until when it went on.
-- **Native deadlock event:** a deadlock arrived in the warehouse for the first time within the last five minutes. If it
-  happened more than ten minutes before that, the labels `HappenedAt` and `ArrivedAt` say both times. A deadlock that is
-  older than 24 hours when it arrives raises no alarm. It is in the answers and in the view of the time in which it
-  happened. The alarm doesn't wait for the texts of the statements; until they arrive, the table doesn't list the
-  deadlock. Exact native event/source identity is the instance key. Aging out of the window, missing data or query
-  failure is not native recovery.
+
+  Something that was over in a moment, such as a deadlock or a failed job, is an incident too and has no alarm of its own.
+  If it is older than 24 hours when it arrives, it raises no alarm. It is in the answers and in the view of the time in
+  which it happened. Each deadlock is an incident of its own. If a job fails again within 48 hours, that belongs to the same
+  incident, and an incident that was told stays silent.
 - **Evidence availability:** something that Culprit should have is missing. The label `Kind` says what:
 
   | `Kind` | What is missing |
@@ -117,14 +117,14 @@ After 7 days without a read, the alarm ends. The table of source acquisitions ke
 time of the last read. The alarm doesn't look at analyses that could judge only a part: `partial` in `Status` shows those.
 A collector that never published anything can't be listed, and no alarm says that a database is down.
 
-The event rules treat an empty query as no selected event; the separate availability rule treats missing data as
+The incident rule treats an empty query as no new incident; the separate availability rule treats missing data as
 alerting. All execution errors remain errors. Results are numeric tables with one value and unique stable string
 labels, consumed directly by a threshold; see [Grafana tabular alerts](https://grafana.com/docs/grafana/latest/alerting/examples/table-data/).
 The examples use one-minute evaluation, five-minute event windows and an age of at least 30 minutes. Adjust those only
-after observing source cadences and end-to-end publication behavior. The windows of the incident rule and the
-deadlock rule mean "arrived within these five minutes" and not "happened within them". The window has to be longer than
+after observing source cadences and end-to-end publication behavior. The window of the incident rule
+means "arrived within these five minutes" and not "happened within them". The window has to be longer than
 the time between two evaluations, because a row can become visible some seconds after its time of arrival. A restored
-warehouse can give its rows a new time of arrival: pause both rules until the restore is through. Restart and
+warehouse can give its rows a new time of arrival: pause this rule until the restore is through. Restart and
 notification routing also need the alert system's existing deduplication policy; this is not an exactly-once acknowledgement log.
 
 Native `EventAt`, controller `OriginalRecordedAt`, the server's time of what was judged in

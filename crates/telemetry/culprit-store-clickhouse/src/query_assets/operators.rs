@@ -66,30 +66,22 @@ fn alert_query(n: &str, alert: OperatorAlert) -> String {
     );
     match alert {
         OperatorAlert::IncidentRecorded => incident_query(n, &window),
-        OperatorAlert::DeadlockRecorded => format!(
-            r#"SELECT N.ConnectionAlias AS ConnectionAlias,D.ResourceId AS ResourceId,D.SourceId AS SourceId,D.EventPosition AS EventPosition,{happened} AS HappenedAt,{arrived} AS ArrivedAt,toFloat64(1) AS Value
-FROM {n}NewDeadlocks({window}) AS D ANY LEFT JOIN {n}Names(asof=now64(9,'UTC')) AS N ON D.ResourceId=N.ResourceId"#,
-            happened = if_late("D.EventAt"),
-            arrived = if_late("D.ArrivedAt"),
-        ),
         OperatorAlert::DataUnavailable => availability_query(n),
     }
 }
-/// One of both times, if they are so far apart that a reader has to know them.
-fn if_late(time: &str) -> String {
-    format!(
-        "if(dateDiff('second',D.EventAt,D.ArrivedAt)>{BOTH_TIMES_AFTER_SECONDS},formatDateTime({time},'%Y-%m-%d %H:%i:%S UTC','UTC'),'')"
-    )
-}
 /// One row for each of the worst new incidents, and one for all others with their number.
 fn incident_query(n: &str, window: &str) -> String {
-    let named =
-        operators::INCIDENT_LABELS.map(|label| format!("if(N.IsNamed,toString(N.{label}),'') AS {label}")).join(",");
+    let named = operators::INCIDENT_LABELS.map(|label| format!("if(N.IsNamed,toString(N.{label}),'') AS {label}"));
+    let late = operators::LATE_LABELS.map(|time| {
+        format!("if(N.IsNamed AND N.IsLate,formatDateTime(N.{time},'%Y-%m-%d %H:%i:%S UTC','UTC'),'') AS {time}")
+    });
+    let labels = operators::INCIDENT_LABELS.into_iter().chain(operators::LATE_LABELS).collect::<Vec<_>>().join(",");
     format!(
         r#"WITH New AS (SELECT *,'incident' AS Kind FROM {n}NewIncidentWindow({window})),
-Ranked AS (SELECT *,row_number() OVER (ORDER BY {WORST_FIRST})<={MOST_NEW_CASES} AS IsNamed FROM New)
-SELECT {named},if(N.IsNamed,'{named_kind}','{others}') AS Kind,toFloat64(count()) AS Value FROM Ranked AS N GROUP BY {labels},Kind"#,
-        labels = operators::INCIDENT_LABELS.join(","),
+Ranked AS (SELECT *,row_number() OVER (ORDER BY {WORST_FIRST})<={MOST_NEW_CASES} AS IsNamed,dateDiff('second',SeenFrom,ArrivedAt)>{BOTH_TIMES_AFTER_SECONDS} AS IsLate FROM New)
+SELECT {named},{late},if(N.IsNamed,'{named_kind}','{others}') AS Kind,toFloat64(count()) AS Value FROM Ranked AS N GROUP BY {labels},Kind"#,
+        named = named.join(","),
+        late = late.join(","),
         named_kind = operators::NAMED_INCIDENT,
         others = operators::OTHER_INCIDENTS,
     )

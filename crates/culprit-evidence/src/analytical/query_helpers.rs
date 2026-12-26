@@ -95,6 +95,10 @@ pub fn lifecycles(quoted: impl Fn(&str) -> Result<String>) -> Result<String> {
 pub fn ended_lifecycles(quoted: impl Fn(&str) -> Result<String>) -> Result<String> {
     names(DiagnosticLifecycle::ALL.iter().filter(|lifecycle| lifecycle.has_ended()), quoted)
 }
+/// Those of something that has no length, only a time at which it happened.
+pub fn momentary_lifecycles(quoted: impl Fn(&str) -> Result<String>) -> Result<String> {
+    names(DiagnosticLifecycle::ALL.iter().filter(|lifecycle| lifecycle.is_moment()), quoted)
+}
 /// What the rows of the warehouse call these values.
 pub(super) fn names<T: Serialize>(
     values: impl Iterator<Item = T>,

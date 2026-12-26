@@ -60,30 +60,23 @@ fn alert_query(n: &str, alert: OperatorAlert) -> String {
     let window = operators::NOTIFICATION_WINDOW_SECONDS;
     match alert {
         OperatorAlert::IncidentRecorded => incident_query(n, window),
-        OperatorAlert::DeadlockRecorded => format!(
-            r#"{n}NewDeadlocks(ago({window}s),now(),now())
-| join kind=leftouter ({n}Names(now())) on ResourceId
-| extend IsLate=datetime_diff("second",ArrivedAt,EventAt) > {BOTH_TIMES_AFTER_SECONDS}
-| project ConnectionAlias,ResourceId,SourceId,EventPosition,HappenedAt=iff(IsLate,{happened},""),ArrivedAt=iff(IsLate,{arrived},""),Value=1.0"#,
-            happened = shown("EventAt"),
-            arrived = shown("ArrivedAt"),
-        ),
         OperatorAlert::DataUnavailable => availability_query(n),
     }
 }
-fn shown(time: &str) -> String {
-    format!(r#"strcat(format_datetime({time},"yyyy-MM-dd HH:mm:ss")," UTC")"#)
-}
 /// One row for each of the worst new incidents, and one for all others with their number.
 fn incident_query(n: &str, window: u32) -> String {
-    let named =
-        operators::INCIDENT_LABELS.map(|label| format!("{label}=iff(IsNamed,tostring({label}),\"\")")).join(",");
+    let named = operators::INCIDENT_LABELS.map(|label| format!("{label}=iff(IsNamed,tostring({label}),\"\")"));
+    let late = operators::LATE_LABELS.map(|time| {
+        format!(r#"{time}=iff(IsNamed and IsLate,strcat(format_datetime({time},"yyyy-MM-dd HH:mm:ss")," UTC"),"")"#)
+    });
     format!(
         r#"{n}NewIncidentWindow(ago({window}s),now(),now())
 | extend Kind="incident"
 | order by {WORST_FIRST}
-| extend IsNamed=row_number() <= {MOST_NEW_CASES}
-| summarize Value=todouble(count()) by {named},Kind=iff(IsNamed,"{named_kind}","{others}")"#,
+| extend IsNamed=row_number() <= {MOST_NEW_CASES},IsLate=datetime_diff("second",ArrivedAt,SeenFrom) > {BOTH_TIMES_AFTER_SECONDS}
+| summarize Value=todouble(count()) by {named},{late},Kind=iff(IsNamed,"{named_kind}","{others}")"#,
+        named = named.join(","),
+        late = late.join(","),
         named_kind = operators::NAMED_INCIDENT,
         others = operators::OTHER_INCIDENTS,
     )

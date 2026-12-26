@@ -4,7 +4,7 @@ use culprit_evidence::analytical::{
     arrivals,
     query_helpers::{
         QueryExample, QueryHelperAssets, QueryHelperBinding, ended_lifecycles, lifecycles, listed,
-        render_friendly_query,
+        momentary_lifecycles, render_friendly_query,
     },
     ranked_answers::{JUDGED_LAST_FIRST, MOST_NEW_CASES, NEWEST_FIRST, SHOWN_FIRST, WORST_FIRST},
     schema::control::PUBLICATIONS,
@@ -99,6 +99,7 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         ("$REGRESSION_CHECKS", listed(&binding.policy.regression_checks, string)?),
         ("$LIFECYCLES", lifecycles(string)?),
         ("$ENDED", ended_lifecycles(string)?),
+        ("$MOMENTARY", momentary_lifecycles(string)?),
         ("$JUDGED_READS", analyses.text()?),
         ("$OVERRULED_FINDINGS", analyses.overruled_findings()?),
     ];

@@ -281,15 +281,17 @@ $NFirstArrivals(Arrived) | where FirstArrivedAt >= window_from
 .create-or-alter function $NNewIncidentWindow(window_from:datetime,window_until:datetime,asof:datetime) {
 let Arrived=materialize($NNewPublications(window_from,window_until,asof));
 let Begun=materialize($NIncidentRows(asof)
-    | where Revision == todecimal(1) and RangeId in ((Arrived | project RangeId))
-    | summarize BegunAt=min(OriginalRecordedAt) by ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion);
+    | where (Revision == todecimal(1) or Lifecycle in ($MOMENTARY)) and RangeId in ((Arrived | project RangeId))
+    | summarize BegunAt=min(min_of(OriginalRecordedAt,todatetime(NativeFirstSeenAt))) by ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion);
 let Since=toscalar(Begun | summarize min(BegunAt))-1d;
 let Copies=materialize(CulpritIncidentsV1
-    | where CollectedUntil >= Since and Revision == todecimal(1) and EpisodeId in ((Begun | project EpisodeId))
+    | where CollectedUntil >= Since and (Revision == todecimal(1) or Lifecycle in ($MOMENTARY)) and EpisodeId in ((Begun | project EpisodeId))
     | join kind=leftsemi Begun on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion
-    | distinct ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,RangeId);
+    | extend HappenedAt=iff(Lifecycle in ($MOMENTARY),todatetime(NativeLastSeenAt),datetime(null))
+    | distinct ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,RangeId,HappenedAt);
 let New=materialize(Copies
     | join kind=inner ($NFirstArrivals(Copies)) on RangeId
+    | where isnull(HappenedAt) or HappenedAt >= FirstArrivedAt-$NEWS_HOURS*1h
     | summarize ArrivedAt=min(FirstArrivedAt) by ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion
     | where ArrivedAt >= window_from);
 let Rows=materialize($NIncidentRows(asof) | where EpisodeId in ((New | project EpisodeId)) | join kind=leftsemi New on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion);

@@ -3,8 +3,8 @@
 use super::*;
 use crate::adapter_conformance::{
     arrivals::{
-        Alert, BEGAN, DeadlockRow, OVER, Row, Rules, STEPS, alarms, arriving, assert_deadlock_alarms,
-        assert_new_deadlocks, assert_told, databases, deadlocks_arriving, held_back,
+        Alert, DeadlockRow, OVER, Row, Rules, STEPS, alarms, arriving, assert_both_times, assert_new_deadlocks,
+        assert_told, databases, deadlocks_arriving, held_back,
     },
     several_analyses,
     source_rhythm::{
@@ -87,7 +87,7 @@ impl<'a> Copies<'a> {
 
     /// Lets the copies arrive now. `began` is the time at which the cases begin.
     fn deliver(&self, began: &str, rows: &[Row]) {
-        let names = "NRange:string,NResource:string,NAlias:string,NSource:string,NEnded:long,NCase:string,NRevision:long,NLifecycle:string,NScore:real,NRules:string,NTables:string,NSeverity:string,NWhole:bool,NPlace:long,NCases:long,NAnalysis:string,NRecorded:long,NCheck:string,NJudged:string";
+        let names = "NRange:string,NResource:string,NAlias:string,NSource:string,NEnded:long,NCase:string,NRevision:long,NLifecycle:string,NScore:real,NRules:string,NTables:string,NSeverity:string,NWhole:bool,NPlace:long,NCases:long,NAnalysis:string,NRecorded:long,NCheck:string,NJudged:string,NFirst:long,NLast:long";
         let written = |row: &Row| {
             let (rules, tables) = match row.rules {
                 Rules::Current => ("", ""),
@@ -95,7 +95,7 @@ impl<'a> Copies<'a> {
                 Rules::BeforeTheUpdate => ("rules of another version", "0000"),
             };
             format!(
-                "\"{}\",\"{}\",\"{}\",\"{}\",{},\"{}\",{},\"{}\",{}.0,\"{rules}\",\"{tables}\",\"{}\",{},{},{},\"{}\",{},\"{}\",{}",
+                "\"{}\",\"{}\",\"{}\",\"{}\",{},\"{}\",{},\"{}\",{}.0,\"{rules}\",\"{tables}\",\"{}\",{},{},{},\"{}\",{},\"{}\",{},{},{}",
                 row.range_id,
                 row.resource_id,
                 row.alias,
@@ -112,7 +112,9 @@ impl<'a> Copies<'a> {
                 row.analysis_id,
                 row.recorded,
                 row.check,
-                text(&json!(row.conclusive_checks).to_string())
+                text(&json!(row.conclusive_checks).to_string()),
+                row.seen[0],
+                row.seen[1]
             )
         };
         let ended = format!("datetime({began})-NEnded*1m");
@@ -127,8 +129,8 @@ impl<'a> Copies<'a> {
             r#"PublicationId=NRange,HasJudgedSourceId=true,JudgedSourceId=NSource,ConclusiveChecks=NJudged,Batches=replace_string(Batches,'"rows":1,',strcat('"rows":',tostring(NCases),','))"#.to_owned(),
             format!(
                 "{analysis},OriginalObservedFrom={ended},EpisodeId=NCase,Revision=todecimal(NRevision),RevisionId=strcat(NCase,tostring(NRevision)),Lifecycle=NLifecycle,OriginalRecordedAt={ended},NativeFirstSeenAt={},NativeLastSeenAt={}",
-                at(&format!("datetime({began})-{BEGAN}m")),
-                at(&ended)
+                at(&format!("datetime({began})-NFirst*1m")),
+                at(&format!("datetime({began})-NLast*1m"))
             ),
             format!(
                 "{analysis},OriginalObservedFrom={ended}-1h,FindingId=strcat(NRange,NCase),CheckId=NCheck,Severity=NSeverity,Actionability=\"needs-attention\",Inactive=false"
@@ -172,7 +174,7 @@ impl<'a> Copies<'a> {
     async fn named_as_held_back(&self) -> Vec<(String, String)> {
         let named = format!(
             "{}\n| where Kind == {} and Value > 0 and isnotempty(Incident) | project ConnectionAlias,EpisodeId",
-            self.alarm(2),
+            self.alarm(1),
             text(HELD_BACK_INCIDENT)
         );
         let named = self.strings(named, &["ConnectionAlias", "EpisodeId"]).await;
@@ -218,15 +220,13 @@ pub(super) async fn assert_arrivals(
         assert_new_deadlocks(step, new.into_iter().flatten().collect());
     }
     let named = format!(
-        "{}\n| project ConnectionAlias,EventPosition,BothTimes=tostring(isnotempty(HappenedAt) and isnotempty(ArrivedAt))",
-        copies.alarm(1)
+        "{}\n| where Kind == {} | project ConnectionAlias,BothTimes=tostring(isnotempty(SeenFrom) and isnotempty(ArrivedAt))",
+        copies.alarm(0),
+        text(NAMED_INCIDENT)
     );
-    let named = copies.strings(named, &["ConnectionAlias", "EventPosition", "BothTimes"]).await;
-    let named = named.into_iter().map(|row| {
-        let [database, position, both] = <[String; 3]>::try_from(row).unwrap();
-        (database, position, both.eq_ignore_ascii_case("true"))
-    });
-    assert_deadlock_alarms(named.collect());
+    let named = copies.strings(named, &["ConnectionAlias", "BothTimes"]).await;
+    let named = named.into_iter().map(|row| (row[0].clone(), row[1].eq_ignore_ascii_case("true")));
+    assert_both_times(&named.collect::<Vec<_>>());
 
     let sums = format!(
         "{}\n| summarize Alarms=tostring(count()),Incidents=tostring(tolong(sum(Value))) by Kind | order by Kind asc | project Kind,Alarms,Incidents",
@@ -348,6 +348,6 @@ pub(super) async fn assert_rhythms(
     let statuses = statuses.iter().map(|row| (row[0].clone(), row[1].clone(), names(&row[2]), names(&row[3])));
     assert_statuses(&statuses.collect::<Vec<_>>());
 
-    let raised = format!("{}\n| where Value > 0 | project ResourceId,LogicalSourceId,Kind", copies.alarm(2));
+    let raised = format!("{}\n| where Value > 0 | project ResourceId,LogicalSourceId,Kind", copies.alarm(1));
     assert_alarms(&three(copies.strings(raised, &["ResourceId", "LogicalSourceId", "Kind"]).await));
 }

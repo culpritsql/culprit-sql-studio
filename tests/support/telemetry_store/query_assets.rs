@@ -7,7 +7,7 @@ use culprit_evidence::{
         arrivals::{BOTH_TIMES_AFTER_SECONDS, NEWS_HOURS},
         query_helpers::{
             QueryHelperBinding,
-            operators::{HELD_BACK_INCIDENT, INCIDENT_LABELS, NAMED_INCIDENT, OTHER_INCIDENTS},
+            operators::{HELD_BACK_INCIDENT, INCIDENT_LABELS, LATE_LABELS, NAMED_INCIDENT, OTHER_INCIDENTS},
         },
         ranked_answers::{
             JUDGED_LAST_FIRST, MOST_ANSWERS, MOST_NEW_CASES, NEWEST_FIRST, OPEN_WITHOUT_NEWS_DAYS, WORST_FIRST,
@@ -125,9 +125,9 @@ fn episode_heads_precede_window_and_rules_selection_and_alerts_show_the_latest_s
         "what arrived, and how it is now"
     );
     assert!(!alert.contains("InputReadComplete"), "an incident is told at once, whatever else was missing");
-    assert!(!alert.contains(&format!("{NEWS_HOURS}*1h")) && !alert.contains(&format!("INTERVAL {NEWS_HOURS} HOUR")));
-    // An alert says since when it goes on, or until when it did. That is no reason to raise one or to be silent.
-    for told in ["SeenFrom", "NativeFirstSeenAt", "SeenUntil", "NativeLastSeenAt", "IsOpen"] {
+    // An alert says since when an incident goes on, or until when it did. Only what was over in a moment gets too old.
+    assert!(alert.contains("HappenedAt") && alert.contains(&NEWS_HOURS.to_string()));
+    for told in ["SeenFrom", "SeenUntil", "IsOpen"] {
         assert_eq!(alert.matches(told).count(), 1, "nothing is selected by {told}");
     }
     assert!(
@@ -292,7 +292,7 @@ fn operator_imports_are_bound_paused_and_keep_data_quality_separate_from_recorde
         assert!(panel["description"].as_str().unwrap().contains("501"));
     }
     let rules = assets.operator.alerts["groups"][0]["rules"].as_array().unwrap();
-    assert_eq!(rules.len(), 3);
+    assert_eq!(rules.len(), 2);
     for rule in rules {
         assert_eq!(rule["isPaused"], true);
         assert!(rule["panelId"].as_u64().is_some_and(|id| (1..=8).contains(&id)));
@@ -305,8 +305,7 @@ fn operator_imports_are_bound_paused_and_keep_data_quality_separate_from_recorde
         assert!(!labels.contains("rules-2") && !labels.contains("Revision") && !labels.contains("Title"));
     }
     assert_eq!(rules[0]["noDataState"], "OK");
-    assert_eq!(rules[1]["noDataState"], "OK");
-    assert_eq!(rules[2]["noDataState"], "Alerting");
+    assert_eq!(rules[1]["noDataState"], "Alerting");
 }
 
 #[test]
@@ -394,13 +393,11 @@ fn operator_queries_have_one_numeric_alert_value_stable_native_labels_and_explic
         assert!(incident.contains(label), "{label}");
     }
     assert!(incident.contains(&MOST_NEW_CASES.to_string()), "after an outage the worst come first");
-    let native = rules[1]["data"][0]["model"][STORE.query].as_str().unwrap();
-    assert!(native.contains("PilotNewDeadlocks(") && native.contains("EventPosition"));
-    assert!(!native.contains("VictimCount"), "a new alarm for the same deadlock");
-    for label in ["ConnectionAlias", "HappenedAt", "ArrivedAt", &BOTH_TIMES_AFTER_SECONDS.to_string()] {
-        assert!(native.contains(label), "whoever is called knows where and when it was: {label}");
+    for label in LATE_LABELS.into_iter().chain([&*BOTH_TIMES_AFTER_SECONDS.to_string()]) {
+        assert!(incident.contains(label), "whoever is called knows since when it goes on and when it arrived: {label}");
     }
-    let availability = rules[2]["data"][0]["model"][STORE.query].as_str().unwrap();
+    assert!(!rules.iter().any(|rule| rule.to_string().contains("Deadlock")), "a deadlock is an incident, told once");
+    let availability = rules[1]["data"][0]["model"][STORE.query].as_str().unwrap();
     for state in ["namespace-unavailable", "acquisition-unavailable", "diagnosis-unavailable", "stale"] {
         assert!(availability.contains(state));
     }

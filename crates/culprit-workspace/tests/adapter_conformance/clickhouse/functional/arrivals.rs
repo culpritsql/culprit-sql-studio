@@ -4,7 +4,7 @@ use super::{
     *,
 };
 use crate::adapter_conformance::arrivals::{
-    Alert, BEGAN, DeadlockRow, OVER, Row, Rules, STEPS, alarms, arriving, assert_deadlock_alarms, assert_new_deadlocks,
+    Alert, DeadlockRow, OVER, Row, Rules, STEPS, alarms, arriving, assert_both_times, assert_new_deadlocks,
     assert_told, databases, deadlocks_arriving, held_back,
 };
 use culprit_evidence::analytical::query_helpers::operators::{HELD_BACK_INCIDENT, NAMED_INCIDENT, OTHER_INCIDENTS};
@@ -20,7 +20,7 @@ pub(super) fn deliver(server: &Server, template: &str, began: i64, rows: &[Row])
             Rules::BeforeTheUpdate => ("rules of another version", "0000"),
         };
         format!(
-            "('{}','{}','{}','{}',{},'{}',{},'{}',{},'{rules}','{tables}','{}',{},{},{},'{}',{},'{}','{}')",
+            "('{}','{}','{}','{}',{},'{}',{},'{}',{},'{rules}','{tables}','{}',{},{},{},'{}',{},'{}','{}',{},{})",
             row.range_id,
             row.resource_id,
             row.alias,
@@ -37,19 +37,20 @@ pub(super) fn deliver(server: &Server, template: &str, began: i64, rows: &[Row])
             row.analysis_id,
             began - i64::from(row.recorded) * 60,
             row.check,
-            json!(row.conclusive_checks)
+            json!(row.conclusive_checks),
+            began - i64::from(row.seen[0]) * 60,
+            began - i64::from(row.seen[1]) * 60
         )
     };
     let shared = "R.1 AS RangeId,R.16 AS AnalysisId,toDateTime64(R.17,9,'UTC') AS RecordedAt,if(R.10='',P.RulesVersion,R.10) AS RulesVersion,R.2 AS ResourceId,R.3 AS ConnectionAlias,Ended AS JudgedReadUntil,Ended AS CollectedFrom,Ended AS CollectedUntil,if(R.11='',P.SchemaDigest,R.11) AS SchemaDigest,if(R.11='',P.ContractId,R.11) AS ContractId";
     let analysis = "R.6 AS CaseId,toFloat64(R.9) AS Score,Ended AS OriginalObservedUntil,R.13 AS InputReadComplete,R.14 AS RowOrdinal";
-    let first_seen = began - i64::from(BEGAN) * 60;
     let text = |seconds: &str| format!("formatDateTime(toDateTime64({seconds},9,'UTC'),'%Y-%m-%dT%H:%i:%SZ','UTC')");
     let own = [
         r#"R.1 AS PublicationId,R.4 AS JudgedSourceId,R.19 AS ConclusiveChecks,now64(9) AS ArrivedAt,replaceAll(P.Batches,'"rows":1,',concat('"rows":',toString(R.15),',')) AS Batches"#.to_owned(),
         format!(
             "{analysis},Ended AS OriginalObservedFrom,R.6 AS EpisodeId,R.7 AS Revision,concat(R.6,toString(R.7)) AS RevisionId,R.8 AS Lifecycle,Ended AS OriginalRecordedAt,{} AS NativeFirstSeenAt,{} AS NativeLastSeenAt",
-            text(&first_seen.to_string()),
-            text("R.5")
+            text("R.20"),
+            text("R.21")
         ),
         format!(
             "{analysis},Ended-INTERVAL 1 HOUR AS OriginalObservedFrom,concat(R.1,R.6) AS FindingId,R.18 AS CheckId,R.12 AS Severity,'needs-attention' AS Actionability,false AS Inactive"
@@ -142,7 +143,7 @@ fn alarm(installed: &Installed, number: usize) -> (&str, &str) {
 
 /// Which incidents the alarm about missing data names, as their database and their episode.
 async fn named_as_held_back(server: &Server, installed: &Installed) -> Vec<(String, String)> {
-    let (alarm, settings) = alarm(installed, 2);
+    let (alarm, settings) = alarm(installed, 1);
     let query = format!(
         "SELECT ConnectionAlias,EpisodeId FROM ({alarm}) WHERE Kind='{HELD_BACK_INCIDENT}' AND Value>0 AND Incident!='' SETTINGS {settings}"
     );
@@ -168,17 +169,14 @@ async fn an_alert_tells_once_what_arrived_whenever_it_happened() {
         assert_eq!(named_as_held_back(&server, &installed).await, expected, "until its first record arrives");
     }
 
-    let (deadlocks, settings) = alarm(&installed, 1);
-    let named = format!(
-        "SELECT ConnectionAlias,EventPosition,HappenedAt!='' AND ArrivedAt!='' AS BothTimes FROM ({deadlocks}) SETTINGS {settings}"
-    );
-    let columns = [("ConnectionAlias", "String"), ("EventPosition", "String"), ("BothTimes", "Bool")];
-    let named = server.values(named, BTreeMap::new(), &columns).await;
-    let text = |cell: &Value| cell.as_str().unwrap().to_owned();
-    let named = named.iter().map(|row| (text(&row[0]), text(&row[1]), row[2].as_bool().unwrap()));
-    assert_deadlock_alarms(named.collect());
-
     let (incidents, settings) = alarm(&installed, 0);
+    let named = format!(
+        "SELECT ConnectionAlias,SeenFrom!='' AND ArrivedAt!='' AS BothTimes FROM ({incidents}) WHERE Kind='{NAMED_INCIDENT}' SETTINGS {settings}"
+    );
+    let named = server.values(named, BTreeMap::new(), &[("ConnectionAlias", "String"), ("BothTimes", "Bool")]).await;
+    let named = named.iter().map(|row| (row[0].as_str().unwrap().to_owned(), row[1].as_bool().unwrap()));
+    assert_both_times(&named.collect::<Vec<_>>());
+
     let sums = format!(
         "SELECT Kind,toUInt64(count()) AS Alarms,toUInt64(sum(Value)) AS Incidents FROM ({incidents}) GROUP BY Kind ORDER BY Kind SETTINGS {settings}"
     );

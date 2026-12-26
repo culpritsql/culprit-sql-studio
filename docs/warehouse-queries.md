@@ -330,15 +330,20 @@ The window of an alert means "arrived within" and not "happened within". What an
 the collector held back is therefore told when it arrives, however late that is, and `SeenFrom`, `SeenUntil`,
 `OriginalObservedFrom` and `OriginalObservedUntil` say which time it is about.
 
-What counts is the first arrival of the incident, the finding or the deadlock itself, in an analysis by any rules. After an
+What counts is the first arrival of the incident or the finding itself, in an analysis by any rules. After an
 update, Culprit analyzes the stored reads again, and the same read can be delivered twice. Both stay silent if the case
 was already there. If the first analysis of a read couldn't see it, the later analysis that can is news.
 Rows whose time of arrival isn't known, such as those from before the upgrade to 0.7.4, count as having arrived long ago.
 
 - **An incident** is told once, however late it arrives.
+- **An incident that was over in a moment**, such as a deadlock or a failed job, is told once too, unless it happened more
+  than 24 hours before it arrived. If it was too old and happens again, it's told then. `SeenFrom` and `SeenUntil` say when
+  it happened for the first and for the last time. If the server gives no time in UTC, they say when Culprit read it.
 - **A serious finding** is told again only if its severity rises, or if nobody found it for 24 hours. The analysis has to
   have all inputs that it chose. A read that is older than 24 hours when its analysis arrives raises nothing.
-- **A deadlock** (`NewDeadlocks`) is told once, unless it's older than 24 hours when it arrives.
+
+`NewDeadlocks` lists the single deadlocks that arrived, by the same 24 hours. It is a table and no alert: each deadlock is
+an incident too, and a second alert would tell it twice.
 
 The answers and the views for a time window have what is too old for an alert.
 
