@@ -1239,6 +1239,7 @@ impl Profile {
         (self.catalog.inactive_index_state)(server)
     }
 
+    #[cfg(feature = "native-profile")]
     pub fn before_an_index_change(
         &self,
         server: ServerPolicyInput<'_>,

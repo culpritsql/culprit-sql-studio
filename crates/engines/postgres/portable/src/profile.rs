@@ -412,7 +412,10 @@ pub(crate) static READ_SAFETY: ReadSafetyProfile = ReadSafetyProfile {
 pub(crate) static CATALOG: CatalogProfile = CatalogProfile {
     tables_dataset_proves_statistics_coverage: true,
     inactive_index_state: family::inactive_index_state,
+    #[cfg(feature = "native-profile")]
     before_an_index_change: crate::index_builds::before_an_index_change,
+    #[cfg(not(feature = "native-profile"))]
+    before_an_index_change: |_, _| None,
     hide_index: family::hide_index,
     unused_index_advice,
     change_setting,

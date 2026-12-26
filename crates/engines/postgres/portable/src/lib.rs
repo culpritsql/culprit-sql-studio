@@ -2,6 +2,7 @@
 
 pub mod advice_fragments;
 pub mod failure_kind;
+#[cfg(feature = "native-profile")]
 pub mod index_builds;
 pub mod plan;
 
