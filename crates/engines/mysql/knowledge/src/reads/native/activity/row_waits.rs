@@ -6,22 +6,18 @@ use crate::{
     innodb_transactions::gaps::EarlierPolls,
     lock_capture::{
         Blocker, LATEST_INNODB_STATUS_SQL, RowLockList,
-        queues::{self, AheadOf},
+        queues::{AheadOf, row_place, who_counts},
         status_holder::{LockingTransaction, StatusTransactions, WaitingTransaction},
     },
     reads::{
-        native::{self, metadata::Metadata},
-        session::{QueryRead, Rec, Value},
+        native::{self, locks::queues::Queues, metadata::Metadata},
+        session::{QueryRead, Rec},
     },
 };
 use culprit_check_kit::incident_limit::WaitLimit;
-use culprit_model::{
-    Counter, NativeIdentity, Result,
-    coverage::UnreadAnswer,
-    wait_resources::{ObservedWaitResource, WaitResourceKind},
-};
+use culprit_model::{Counter, Result, coverage::UnreadAnswer, wait_resources::ObservedWaitResource};
 use culprit_protocol::{
-    ActivityWaitOwner, TransactionWaitOwner,
+    ActivityWaitOwner,
     activity::{ActivityBlockingStatus, CountedWaiters, LockWait, UnknownWaitOwner, UnnamedWaiters},
 };
 use std::{
@@ -99,21 +95,15 @@ impl RowWaits {
         };
         // Whoever waited longest has the fewest in front.
         self.waiters.sort_by_key(|waiter| Reverse(waited_ms(&rows[waiter.at])));
-        for asked in list.rounds() {
-            let asked: Vec<_> = self.waiters.iter().filter_map(|waiter| number(waiter, rows)).take(*asked).collect();
-            if self.waiters.is_empty() || asked.is_empty() && list == RowLockList::PerformanceSchema {
-                break;
+        let waiting = self.waiters.iter().filter_map(|waiter| number(waiter, rows)).collect();
+        let mut queues = Queues::default();
+        let answer = queues.read(reader, list, flavor, waiting).await;
+        for waiter in &self.waiters {
+            if let Some(ahead) = number(waiter, rows).and_then(|number| queues.ahead.get(&number)) {
+                show(&mut rows[waiter.at], ahead, !queues.cut);
             }
-            let sql = list.queues_sql(flavor, asked.len());
-            let answer = reader.read(&sql, asked.into_iter().map(Value::UInt).collect(), queues::MAX_ROWS).await?;
-            let (ahead, is_whole) = (queues::decode(&answer)?, answer.len() < queues::MAX_ROWS);
-            self.waiters.retain(|waiter| {
-                let Some(ahead) = number(waiter, rows).and_then(|number| ahead.get(&number)) else { return true };
-                show(&mut rows[waiter.at], ahead, is_whole);
-                false
-            });
         }
-        Ok(())
+        answer
     }
 }
 
@@ -121,15 +111,12 @@ fn waited_ms(row: &MysqlActivityPoint) -> Option<Counter> {
     row.wait.as_ref()?.elapsed_ms
 }
 
-/// Whoever has the lock is named. Those who only come first are in front as well, but they wait for the same ones, so one
-/// of them stands here only if nobody has it.
+/// Names whoever has the lock, or whoever comes first if nobody has it.
 fn show(row: &mut MysqlActivityPoint, ahead: &[AheadOf], is_whole: bool) {
-    let have_it: Vec<_> = ahead.iter().filter(|one| !one.waits_too).collect();
-    let in_front = if have_it.is_empty() { ahead.iter().collect() } else { have_it };
+    let in_front = who_counts(ahead);
     let session = &row.key.session.id;
-    let is_other =
-        |owner: &&ActivityWaitOwner| !matches!(owner, ActivityWaitOwner::Session { id, .. } if id == session);
-    let owners: Vec<_> = in_front.iter().filter_map(|one| one.owner.as_ref()).filter(is_other).cloned().collect();
+    let is_other = |owner: &ActivityWaitOwner| !matches!(owner, ActivityWaitOwner::Session { id, .. } if id == session);
+    let owners: Vec<_> = in_front.iter().filter_map(|one| one.owner()).filter(is_other).collect();
     let is_known = is_whole && owners.len() == in_front.len() && owners.len() <= MAX_AHEAD;
     let Some(first) = in_front.first() else { return };
     let lock = Lock {
@@ -166,11 +153,6 @@ impl Lock {
             LockWait { session, resource: self.kind, object: self.object, index: self.index, ..LockWait::default() };
         wait.resources = Some(vec![lock]);
     }
-}
-
-fn row_place(place: String) -> ObservedWaitResource {
-    let native = NativeIdentity::new(place).qualified("engine", "INNODB".to_owned());
-    ObservedWaitResource { kind: WaitResourceKind::DataLock, native }
 }
 
 /// More wait than the server lists. Its status text says who they are, and often who can have the row. If that can't be
@@ -229,8 +211,8 @@ pub(crate) fn show_status(status: &StatusTransactions, rows: &mut [MysqlActivity
         let owner = ahead.clone().unwrap_or_else(unknown);
         let lock = waits.lock.as_ref().map(|lock| Lock {
             place: place.clone(),
-            kind: Some(if lock.index.is_some() { "RECORD" } else { "TABLE" }.to_owned()),
-            object: Some(format!("{}.{}", lock.database, lock.table)),
+            kind: Some(lock.kind().to_owned()),
+            object: Some(lock.object()),
             index: lock.index.clone(),
         });
         if let Some(lock) = lock {
@@ -247,13 +229,14 @@ pub(crate) fn show_status(status: &StatusTransactions, rows: &mut [MysqlActivity
 
 /// `None` if the text doesn't say who it is. `threads` are those of the sessions in the poll.
 fn in_front(one: &LockingTransaction, threads: &BTreeMap<String, String>) -> Option<ActivityWaitOwner> {
-    let Some(session) = one.session else {
-        let owner = if one.prepared { TransactionWaitOwner::Prepared } else { TransactionWaitOwner::Recovery };
-        return Some(Blocker::Transaction { id: one.number?, owner }.owner(None));
-    };
-    let id = session.to_string();
-    let generation = threads.get(&id).cloned();
-    Some(ActivityWaitOwner::Session { id, generation })
+    Some(match one.blocker()? {
+        Blocker::Session(id) => {
+            let id = id.to_string();
+            let generation = threads.get(&id).cloned();
+            ActivityWaitOwner::Session { id, generation }
+        }
+        transaction => transaction.owner(None),
+    })
 }
 
 /// The server only says how many wait, in all of its databases. So this one has them if at least half as many of its

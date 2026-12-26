@@ -331,6 +331,20 @@ impl LockPair {
         Self { session, blocking, mode: None, resource: None, object: None, index: None, identified_resource: None }
     }
 
+    /// What one line of a long queue says. `None` if the server has nobody for this session.
+    pub(crate) fn behind(session: u64, ahead: Option<&queues::AheadOf>) -> Self {
+        let blocking = ahead.and_then(|ahead| ahead.blocker).filter(|blocker| *blocker != Blocker::Session(session));
+        Self {
+            session,
+            blocking,
+            mode: None,
+            resource: ahead.and_then(|ahead| ahead.kind.clone()),
+            object: ahead.and_then(|ahead| ahead.object.clone()),
+            index: ahead.and_then(|ahead| ahead.index.clone()),
+            identified_resource: ahead.and_then(queues::AheadOf::resource).filter(ObservedWaitResource::is_valid),
+        }
+    }
+
     pub fn lock_wait(&self) -> LiveLockWait {
         LiveLockWait {
             session: self.session.to_string(),

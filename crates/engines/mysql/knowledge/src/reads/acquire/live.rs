@@ -2,7 +2,7 @@
 use super::deadlocks::{BlockingEvidence, LastStatements};
 use crate::{
     activity::waits_for_the_application,
-    innodb_transactions::waits_for_a_row,
+    innodb_transactions::{LOCK_WAIT, waits_for_a_row},
     reads::{
         Flavor,
         native::{
@@ -236,7 +236,9 @@ impl LiveRows {
         }
         .to_owned();
         let wait = if active { r.text("state").filter(|s| !s.is_empty()) } else { None };
-        let transaction_state = r.text("trx_state");
+        // If the list of the sessions doesn't say anything about its transaction, the one of the locks still can.
+        let in_the_queue = blocking.row_waiters.get(&id).filter(|_| r.text("trx_state").is_none());
+        let transaction_state = r.text("trx_state").or_else(|| in_the_queue.map(|_| LOCK_WAIT.to_owned()));
         let row_wait = active && waits_for_a_row(transaction_state.as_deref());
         let blocked = blocking.blockers.contains_key(&id);
         // Who blocks it is a read of its own, which can fail or come too late. The wait is there without it.
@@ -285,7 +287,10 @@ impl LiveRows {
             } else {
                 wait.map(|w| with_progress(w, r))
             },
-            wait_ms: r.number("row_wait_ms").filter(|_| row_wait),
+            wait_ms: r
+                .number("row_wait_ms")
+                .or(in_the_queue.and_then(|waited| *waited).map(|waited| waited as f64))
+                .filter(|_| row_wait),
             wait_resources: blocking.resources.get(&id).cloned(),
             elapsed_ms: r.number("ms").or_else(|| r.number("seconds").map(|s| s * 1000.0)),
             transaction_ms,
@@ -339,7 +344,7 @@ fn unresolved_application_lock() -> ReportText {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::{HashMap, HashSet};
+    use std::collections::HashMap;
 
     #[test]
     fn native_wait_state_drives_lock_counts_before_progress_is_rendered() {
@@ -358,16 +363,7 @@ mod tests {
             instrumented: false,
         };
         let project = |lists_table_locks| {
-            let blocking = BlockingEvidence {
-                blockers: HashMap::new(),
-                transactions: vec![],
-                likely: HashSet::new(),
-                locks: vec![],
-                resources: HashMap::new(),
-                notes: vec![],
-                lists_table_locks,
-                unread: None,
-            };
+            let blocking = BlockingEvidence { lists_table_locks, ..BlockingEvidence::default() };
             let latest = LastStatements::found(HashMap::from([("8".to_owned(), "SELECT 42".to_owned())]));
             live.project("2026-01-01T00:00:00Z".into(), blocking, latest, culprit_mysql_portable::PROFILE.grammar())
         };
@@ -391,16 +387,7 @@ mod tests {
         let shown = |command: &str, transaction_ms: Option<f64>| {
             let row = vec![("id", "8".into()), ("command", command.into()), ("trx_ms", transaction_ms.into())];
             let live = LiveRows { rows: vec![Rec::from_values(row)], context: None, instrumented: false };
-            let blocking = BlockingEvidence {
-                blockers: HashMap::new(),
-                transactions: vec![],
-                likely: HashSet::new(),
-                locks: vec![],
-                resources: HashMap::new(),
-                notes: vec![],
-                lists_table_locks: true,
-                unread: None,
-            };
+            let blocking = BlockingEvidence { lists_table_locks: true, ..BlockingEvidence::default() };
             let latest = LastStatements::found(HashMap::from([("8".to_owned(), "SELECT 42".to_owned())]));
             let grammar = culprit_mysql_portable::PROFILE.grammar();
             let session = live.project("2026-01-01T00:00:00Z".into(), blocking, latest, grammar).sessions.remove(0);
@@ -427,16 +414,8 @@ mod tests {
             let live = LiveRows { rows: vec![Rec::from_values(row)], context: None, instrumented: false };
             let blockers = blocker.map(|id| ("8".to_owned(), id.to_owned())).into_iter().collect();
             let likely = likely.then(|| "8".to_owned()).into_iter().collect();
-            let blocking = BlockingEvidence {
-                blockers,
-                transactions: vec![],
-                likely,
-                locks: vec![],
-                resources: HashMap::new(),
-                notes: vec![],
-                lists_table_locks: true,
-                unread: None,
-            };
+            let blocking =
+                BlockingEvidence { blockers, likely, lists_table_locks: true, ..BlockingEvidence::default() };
             let grammar = culprit_mysql_portable::PROFILE.grammar();
             let latest = LastStatements::found(HashMap::new());
             let seen = live.project("2026-01-01T00:00:00Z".into(), blocking, latest, grammar);
@@ -447,6 +426,33 @@ mod tests {
         assert_eq!(waits("RUNNING", Some("7"), false), lock(None));
         assert_eq!(waits("RUNNING", Some("7"), true), lock(Some(ActivityBlockingStatus::OnlyCandidate)));
         assert_eq!(waits("RUNNING", None, false), (None, None, vec![("Running".to_owned(), 1)]));
+    }
+
+    /// While hundreds wait for a row, MariaDB and MySQL 5.7 aren't asked for their list of the transactions. Without this,
+    /// all of them would look like updates that work.
+    #[test]
+    fn whoever_waits_in_a_long_queue_is_shown_waiting_though_the_session_list_does_not_say_so() {
+        let shown = |command: &str, transaction: Option<&str>| {
+            let row = vec![
+                ("id", "8".into()),
+                ("command", command.into()),
+                ("state", "updating".into()),
+                ("trx_state", transaction.into()),
+            ];
+            let live = LiveRows { rows: vec![Rec::from_values(row)], context: None, instrumented: false };
+            let blocking = BlockingEvidence {
+                row_waiters: HashMap::from([("8".to_owned(), Some(7_000))]),
+                lists_table_locks: true,
+                ..BlockingEvidence::default()
+            };
+            let grammar = culprit_mysql_portable::PROFILE.grammar();
+            let latest = LastStatements::found(HashMap::new());
+            let session = live.project("2026-01-01T00:00:00Z".into(), blocking, latest, grammar).sessions.remove(0);
+            (session.waiting_on_lock, session.wait_ms)
+        };
+        assert_eq!(shown("Query", None), (Some(true), Some(7_000.0)));
+        assert_eq!(shown("Query", Some("RUNNING")), (None, None), "the list of the sessions knows its transaction");
+        assert_eq!(shown("Sleep", None), (None, None), "it has the row by now");
     }
 
     /// The process list only says that it waits. Without the note it looks like a session that works.
@@ -462,13 +468,8 @@ mod tests {
             let live = LiveRows { rows: vec![Rec::from_values(row)], context: None, instrumented: false };
             let blocking = BlockingEvidence {
                 blockers: blocker.map(|id| ("8".to_owned(), id.to_owned())).into_iter().collect(),
-                transactions: vec![],
-                likely: HashSet::new(),
-                locks: vec![],
-                resources: HashMap::new(),
-                notes: vec![],
                 lists_table_locks,
-                unread: None,
+                ..BlockingEvidence::default()
             };
             let grammar = culprit_mysql_portable::PROFILE.grammar();
             let seen =

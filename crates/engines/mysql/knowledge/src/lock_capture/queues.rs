@@ -1,4 +1,5 @@
-//! For whom everybody waits who waits for a row, in one answer. A poll sees only who waits.
+//! For whom everybody waits who waits for a row, with one row in the answer for each of them. All pairs of a long queue are
+//! too many to read.
 use super::{Blocker, RowLockList, invalid, row_holder::WHOSE, transactions};
 use crate::{
     innodb_transactions::{
@@ -7,7 +8,10 @@ use crate::{
     },
     reads::{Flavor, NativeEvidenceRow, row_flag, row_integer},
 };
-use culprit_model::Result;
+use culprit_model::{
+    NativeIdentity, Result,
+    wait_resources::{ObservedWaitResource, WaitResourceKind},
+};
 use culprit_protocol::ActivityWaitOwner;
 use std::collections::BTreeMap;
 
@@ -19,14 +23,16 @@ const ASKED: [usize; 2] = [10, 50];
 /// The other servers put the whole list together for any answer.
 const EVERYBODY: [usize; 1] = [0];
 
-/// More than a poll can show, with several in front of each.
+/// More than a poll or the live view can show, with several in front of each.
 pub(crate) const MAX_ROWS: usize = 5_000;
 
 /// Somebody in front of a session that waits for a row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AheadOf {
     /// `None` if the server doesn't say who it is.
-    pub owner: Option<ActivityWaitOwner>,
+    pub blocker: Option<Blocker>,
+    /// Tells two sessions apart that had the same number.
+    pub thread: Option<u64>,
     /// It doesn't have the lock yet, and its request comes first.
     pub waits_too: bool,
     /// What the server calls the place of the row, or the lock on it.
@@ -34,6 +40,47 @@ pub(crate) struct AheadOf {
     pub kind: Option<String>,
     pub object: Option<String>,
     pub index: Option<String>,
+}
+
+impl AheadOf {
+    pub fn owner(&self) -> Option<ActivityWaitOwner> {
+        self.blocker.map(|blocker| blocker.owner(self.thread))
+    }
+
+    /// Whoever waits for the same place belongs together, also if nobody knows who has it.
+    pub fn resource(&self) -> Option<ObservedWaitResource> {
+        self.place.clone().map(row_place)
+    }
+}
+
+pub(crate) fn row_place(place: String) -> ObservedWaitResource {
+    let native = NativeIdentity::new(place).qualified("engine", "INNODB".to_owned());
+    ObservedWaitResource { kind: WaitResourceKind::DataLock, native }
+}
+
+/// Whoever has the lock. Those who only come first are in front as well, but they wait for the same ones, so they count
+/// only if nobody has it.
+pub(crate) fn who_counts(ahead: &[AheadOf]) -> Vec<&AheadOf> {
+    let have_it: Vec<_> = ahead.iter().filter(|one| !one.waits_too).collect();
+    if have_it.is_empty() { ahead.iter().collect() } else { have_it }
+}
+
+/// Everybody who waits for a row on MySQL 8, from whoever waited longest on.
+pub(crate) fn waiting_sql() -> String {
+    let columns = "trx_id AS waiter, trx_mysql_thread_id AS session";
+    let waits = format!("trx_state='{LOCK_WAIT}' AND trx_mysql_thread_id>0");
+    let list = InnodbLists::Cheap.select(columns, lists::TRANSACTIONS, Some(&waits));
+    format!("/* culprit */ {list} ORDER BY trx_wait_started, trx_id LIMIT {MAX_ROWS}")
+}
+
+/// The sessions of transactions that [`waiting_sql`] leaves out. InnoDB's list ends at 16 MiB: with 1,000 waiting for one row,
+/// MySQL 8.0 had only 364 of them there. The thread beside the lock that they wait for can be somebody else's, so the one
+/// beside their lock on the table says whose they are. Bind the numbers as one JSON list.
+pub(crate) fn sessions_sql() -> String {
+    format!(
+        "/* culprit */ SELECT a.trx AS waiter, {WHOSE} AS session FROM (SELECT j.trx, 'INNODB' AS engine, CAST(NULL AS UNSIGNED) AS listed
+  FROM JSON_TABLE(?, '$[*]' COLUMNS(trx BIGINT UNSIGNED PATH '$')) j LIMIT {MAX_ROWS}) a LIMIT {MAX_ROWS}"
+    )
 }
 
 impl RowLockList {
@@ -113,12 +160,12 @@ fn everybody(flavor: Flavor) -> String {
 pub(crate) fn decode(rows: &[impl NativeEvidenceRow]) -> Result<BTreeMap<u64, Vec<AheadOf>>> {
     let mut ahead: BTreeMap<u64, Vec<AheadOf>> = BTreeMap::new();
     for row in rows {
-        let blocker = Blocker::named_by(row)?;
         let thread = row.unsigned("blocking_native_thread")?;
         // Two sessions can have the same number, one after the other. Without its thread, nobody knows which one it is.
-        let owner = blocker.filter(|blocker| thread.is_some() || !matches!(blocker, Blocker::Session(_)));
+        let is_known = |blocker: &Blocker| thread.is_some() || !matches!(blocker, Blocker::Session(_));
         ahead.entry(row_integer(row, "waiter")?).or_default().push(AheadOf {
-            owner: owner.map(|owner| owner.owner(thread)),
+            blocker: Blocker::named_by(row)?.filter(is_known),
+            thread,
             waits_too: row_flag(row, "waits_too")?,
             place: row.native_text("place")?.filter(|place| !place.is_empty()),
             kind: row.native_text("resource")?,
@@ -186,7 +233,7 @@ mod tests {
             answer(3, nobody().0, nobody().1, nobody().2),
         ];
         let ahead = decode(&rows).unwrap();
-        let owners = |waiter: u64| ahead[&waiter].iter().map(|one| one.owner.clone()).collect::<Vec<_>>();
+        let owners = |waiter: u64| ahead[&waiter].iter().map(AheadOf::owner).collect::<Vec<_>>();
         let session = ActivityWaitOwner::Session { id: "7".into(), generation: Some("107".into()) };
         let prepared =
             ActivityWaitOwner::Transaction { native_id: "trx 409".into(), owner: TransactionWaitOwner::Prepared };

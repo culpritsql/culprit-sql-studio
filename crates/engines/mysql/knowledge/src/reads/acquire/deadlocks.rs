@@ -1,7 +1,7 @@
 //! What blocked sessions wait for, and the latest deadlock InnoDB remembers (`SHOW ENGINE INNODB STATUS`, which needs
 //! PROCESS). InnoDB prints the locked rows' contents too; Culprit keeps only tables, indexes and lock modes.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 pub use crate::lock_capture::LATEST_INNODB_STATUS_SQL as LATEST_SQL;
 use crate::lock_capture::{
@@ -9,10 +9,14 @@ use crate::lock_capture::{
     direct_blockers, metadata_locks_not_listed, metadata_locks_not_recorded, needs_process_privilege, only_the_latest,
     printed_time_sql, unclear_lock,
 };
+use crate::lock_capture::{
+    queues::{AheadOf, sessions_sql, waiting_sql, who_counts},
+    status_holder::{LockingTransaction, WaitedLock},
+};
 use crate::reads::session::Value;
 use culprit_model::{
     Coverage, Error, ErrorCode, GrammarProfile, MeasurementScope, Result, UtcInstant,
-    i18n::ReportText,
+    i18n::{Message, ReportText},
     message,
     plan::{PayloadUnavailable, deadlock::DeadlockReport},
     wait_resources::ObservedWaitResource,
@@ -22,11 +26,12 @@ use culprit_model::{
 use culprit_protocol::{ActivityWaitOwner, TransactionWaitOwner};
 
 use crate::reads::acquire::native_plan::deadlocks::{local_time, parse_at};
-use crate::reads::session::{query, query_one};
+use crate::reads::session::{query, query_one, query_with};
 use crate::{
-    innodb_transactions::lists::was_read,
+    innodb_transactions::lists::{left_out, was_read},
     reads::Flavor,
-    reads::native::locks::{self, Blocker, prepared::Prepared},
+    reads::native::activity::row_waits::read_status,
+    reads::native::locks::{self, Blocker, prepared::Prepared, queues::Queues},
 };
 
 #[derive(Default)]
@@ -38,10 +43,13 @@ pub struct BlockingEvidence {
     pub likely: HashSet<String>,
     pub locks: Vec<locks::LiveLockWait>,
     pub resources: HashMap<String, Vec<ObservedWaitResource>>,
+    /// The sessions that wait for a row, with how many milliseconds they have waited if the answer says it. While too many
+    /// wait for the server's lists, Live's own list of the sessions doesn't say so.
+    pub row_waiters: HashMap<String, Option<u64>>,
     pub notes: Vec<ReportText>,
     /// If not, a note says so. Then nobody can name who has a whole table.
     pub lists_table_locks: bool,
-    /// Why one of the two lists of locks is missing here. A note says it too.
+    /// Why a list of the locks is missing here, or a part of it. A note says it too.
     pub unread: Option<Error>,
 }
 
@@ -57,20 +65,24 @@ async fn blocking_for_version(
     let version =
         version.and_then(|row| crate::reads::native::text(&row.ok_or_else(crate::reads::native::invalid)?, "version"));
     let flavor = version.as_deref().map(Flavor::of_version).ok();
-    let rows = wait_pairs(conn, &version).await;
+    let mut waits = RowWaits::default();
+    let row_locks = waits.read(conn, &version).await;
     let metadata = metadata_waits(conn, &version).await;
-    let unread = rows.as_ref().err().or(metadata.as_ref().err()).cloned();
-    let mut rows = coverage.read(&crate::reads::sources::LIVE_LOCKS, rows).unwrap_or_default();
+    let unread = row_locks.as_ref().err().or(metadata.as_ref().err()).cloned();
+    coverage.read(&crate::reads::sources::LIVE_LOCKS, row_locks);
+    let RowWaits { pairs: mut rows, waited_ms, likely: likely_rows, others_wait } = waits;
+    let row_waiters = rows.iter().map(|row| (row.session.to_string(), waited_ms.get(&row.session).copied())).collect();
     let metadata = coverage.read(&crate::reads::sources::METADATA_LOCKS, metadata);
-    let locks::MetadataWaits { pairs, likely, unclear } = metadata.unwrap_or_default();
+    let locks::MetadataWaits { pairs, mut likely, unclear } = metadata.unwrap_or_default();
     rows.extend(pairs);
+    likely.extend(likely_rows);
     if unclear {
         coverage.note("metadata_locks", unclear_lock());
     }
     let lists_table_locks = lists_table_locks(conn, &mut coverage).await;
     let named = blockers(conn, &version, &rows, &mut coverage).await;
     let has_named = named.iter().map(|(session, ..)| *session).collect::<HashSet<_>>();
-    if rows.iter().any(|row| !has_named.contains(&row.session)) {
+    if others_wait || rows.iter().any(|row| !has_named.contains(&row.session)) {
         coverage.note(crate::reads::sources::LIVE_LOCKS.name, message!("provider.mysql.locks.unnamed"));
     }
     let pairs = named.iter().map(|(session, name, _)| (session.to_string(), name.clone())).collect::<Vec<_>>();
@@ -96,6 +108,7 @@ async fn blocking_for_version(
         likely: likely.iter().map(u64::to_string).collect(),
         locks,
         resources,
+        row_waiters,
         notes: notes(coverage, flavor),
         lists_table_locks,
         unread,
@@ -162,16 +175,120 @@ pub async fn lists_table_locks(conn: &mut impl crate::reads::session::QueryRead,
     false
 }
 
-/// Every (waiting, blocking) pair with what the waiter asked for, from whichever lock views this server has.
-async fn wait_pairs(
+/// So many who wait on MySQL 8 get everybody who is in front of them, 5,050 pairs if all of them wait for one row. That shows
+/// in which order they wait. For more of them, only whoever has the row is asked for. An answer has no room for the pairs of
+/// 141, and those of 1,000 took the server 2 to 3 s.
+const WITH_EVERY_PAIR: usize = 100;
+
+async fn add_sessions(
     conn: &mut impl crate::reads::session::QueryRead,
-    version: &Result<String>,
-) -> Result<Vec<locks::LockPair>> {
-    let version = version.as_ref().map_err(Clone::clone)?;
-    let flavor = Flavor::of_version(version);
-    let rows = query(conn, &locks::RowLockList::of(flavor, version).sql(flavor)).await?;
-    rows.iter().try_for_each(|row| was_read(row, "session"))?;
-    locks::decode(rows)
+    waiters: &[u64],
+    sessions: &mut BTreeMap<u64, u64>,
+) -> Result<()> {
+    let numbers = waiters.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
+    for row in query_with(conn, &sessions_sql(), vec![Value::from(format!("[{numbers}]"))]).await? {
+        if let Some(session) = row.unsigned("session")?.filter(|session| *session > 0) {
+            sessions.insert(crate::reads::native::integer(&row, "waiter")?, session);
+        }
+    }
+    Ok(())
+}
+
+/// Everybody who waits for a row, with who is in front of them and what they asked for.
+#[derive(Default)]
+struct RowWaits {
+    pairs: Vec<locks::LockPair>,
+    /// Only InnoDB's status text says it here.
+    waited_ms: HashMap<u64, u64>,
+    /// Those whose blocker is only the likely one.
+    likely: Vec<u64>,
+    /// Somebody else waits, and the server doesn't say which session it is.
+    others_wait: bool,
+}
+
+impl RowWaits {
+    /// From whichever list this server has. If a statement fails, what the ones before it said stays.
+    async fn read(&mut self, conn: &mut impl crate::reads::session::QueryRead, version: &Result<String>) -> Result<()> {
+        let version = version.as_ref().map_err(Clone::clone)?;
+        let flavor = Flavor::of_version(version);
+        let list = locks::RowLockList::of(flavor, version);
+        if list == locks::RowLockList::PerformanceSchema {
+            let waiting = query(conn, &waiting_sql()).await?;
+            if waiting.len() > WITH_EVERY_PAIR {
+                return self.read_the_queues(conn, list, flavor, &waiting).await;
+            }
+        }
+        let rows = query(conn, &list.sql(flavor)).await?;
+        if rows.iter().any(|row| was_read(row, "session").is_err()) {
+            return self.read_the_status(conn).await;
+        }
+        self.pairs = locks::decode(rows)?;
+        Ok(())
+    }
+
+    async fn read_the_queues(
+        &mut self,
+        conn: &mut impl crate::reads::session::QueryRead,
+        list: locks::RowLockList,
+        flavor: Flavor,
+        waiting: &[crate::reads::session::Rec],
+    ) -> Result<()> {
+        let number = |row, name| crate::reads::native::integer(row, name);
+        let listed = waiting.iter().map(|row| Ok((number(row, "waiter")?, number(row, "session")?)));
+        let listed: Vec<(u64, u64)> = listed.collect::<Result<_>>()?;
+        let mut queues = Queues::default();
+        let answer = queues.read(conn, list, flavor, listed.iter().map(|(waiter, _)| *waiter).collect()).await;
+        // InnoDB's list of the transactions can be cut or a moment old. The locks have everybody.
+        let mut sessions: BTreeMap<u64, u64> = listed.into_iter().collect();
+        let others: Vec<_> = queues.ahead.keys().filter(|waiter| !sessions.contains_key(waiter)).copied().collect();
+        let mut named = Ok(());
+        if !others.is_empty() {
+            named = add_sessions(conn, &others, &mut sessions).await;
+            self.others_wait = others.iter().any(|waiter| !sessions.contains_key(waiter));
+        }
+        for (waiter, session) in sessions {
+            match queues.ahead.get(&waiter).map(|ahead| who_counts(ahead)) {
+                Some(ahead) => {
+                    self.pairs.extend(ahead.into_iter().map(|one| locks::LockPair::behind(session, Some(one))));
+                }
+                None => self.pairs.push(locks::LockPair::behind(session, None)),
+            }
+        }
+        answer.and(named)
+    }
+
+    /// So many wait that the server was told to do without its lists.
+    async fn read_the_status(&mut self, conn: &mut impl crate::reads::session::QueryRead) -> Result<()> {
+        let status = match read_status(conn).await {
+            Ok(Some(status)) => status,
+            Ok(None) => return Err(left_out()),
+            // Why there is no list, and why the text can't say it either.
+            Err(error) => {
+                let reasons = vec![left_out().message_source(), error.message_source()];
+                return Err(error.with_message(Message::paragraph(reasons)));
+            }
+        };
+        let ahead = status.only_candidate().and_then(LockingTransaction::blocker);
+        for one in &status.waiting {
+            let Some(session) = one.session else { continue };
+            let lock = one.lock.as_ref();
+            let front = AheadOf {
+                blocker: ahead,
+                thread: None,
+                waits_too: false,
+                place: lock.and_then(|lock| lock.place.clone()),
+                kind: lock.map(|lock| lock.kind().to_owned()),
+                object: lock.map(WaitedLock::object),
+                index: lock.and_then(|lock| lock.index.clone()),
+            };
+            self.pairs.push(locks::LockPair::behind(session, Some(&front)));
+            self.waited_ms.extend(one.waited_ms.map(|waited| (session, waited)));
+            if ahead.is_some() && status.only_one_ahead().is_none() {
+                self.likely.push(session);
+            }
+        }
+        Ok(())
+    }
 }
 
 async fn metadata_waits(
@@ -301,6 +418,10 @@ mod tests {
     use super::*;
     use crate::reads::session::Rec;
 
+    fn is(version: &str) -> Result<Vec<Rec>> {
+        Ok(vec![Rec::from_values(vec![("version", version.into())])])
+    }
+
     #[test]
     fn one_version_observation_selects_the_correct_native_lock_layout() {
         use crate::reads::testing::{Read, complete};
@@ -311,21 +432,21 @@ mod tests {
                 ("5.7.44", RowLockList::InnoDb),
                 ("11.8.2-MariaDB", RowLockList::InnoDb),
             ] {
-                let mut reader = Read::with(vec![
-                    Ok(vec![Rec::from_values(vec![("version", version.into())])]),
-                    Ok(vec![]),
-                    Ok(vec![]),
-                    Ok(vec![]),
-                ]);
+                let mut reader = Read::with(vec![is(version), Ok(vec![]), Ok(vec![]), Ok(vec![]), Ok(vec![])]);
                 assert!(lock_waits(&mut reader).await.unwrap().is_empty());
                 let issued = reader.queries.iter().map(|(sql, _, _)| sql.as_str()).collect::<Vec<_>>();
                 let tables = locks::contested_locks_sql(Flavor::of_version(version), version);
-                assert_eq!(issued, [VERSION_SQL, &list.sql(Flavor::of_version(version)), &tables, TABLE_LOCK_LIST_SQL]);
+                let (waiting, pairs) = (waiting_sql(), list.sql(Flavor::of_version(version)));
+                // Only MySQL 8 is asked first how many wait. The others look at their counters in the same statement.
+                let expected = [VERSION_SQL, &waiting, &pairs, &tables, TABLE_LOCK_LIST_SQL];
+                let expected =
+                    expected.into_iter().filter(|sql| list == RowLockList::PerformanceSchema || *sql != waiting);
+                assert!(issued.iter().copied().eq(expected), "{issued:?}");
             }
         });
     }
 
-    /// What Live and the scan say about a row lock comes from the same list as the answer of an incident.
+    /// What Live says about a row lock comes from the same list as the answer of an incident.
     #[test]
     fn a_blocker_without_a_session_is_a_transaction_and_a_lock_of_nobody_is_said_to_be_one() {
         use crate::reads::testing::{Read, complete};
@@ -343,7 +464,6 @@ mod tests {
                 ("native_engine", Value::Null),
             ])
         };
-        let version = || Ok(vec![Rec::from_values(vec![("version", "8.4.6".into())])]);
         let xid = || {
             Rec::from_values(vec![
                 ("formatID", 1u64.into()),
@@ -361,7 +481,8 @@ mod tests {
             (vec![wait(7, None), wait(8, Some(7))], None, vec![("8", "7")], None, 1),
             (vec![wait(7, Some(7)), wait(7, Some(6))], None, vec![("7", "6")], None, 0),
         ] {
-            let replies = [version(), Ok(rows), Ok(vec![]), Ok(vec![])].into_iter().chain(told.map(Ok));
+            let replies = [is("8.4.6"), Ok(vec![]), Ok(rows), Ok(vec![]), Ok(vec![])];
+            let replies = replies.into_iter().chain(told.map(Ok));
             let mut reader = Read::with(replies.collect());
             let seen = complete(blocking_evidence(&mut reader));
             assert!(reader.replies.is_empty(), "only a prepared transaction is asked for its name");
@@ -372,6 +493,118 @@ mod tests {
             assert_eq!(seen.transactions, Vec::from_iter(transaction));
             assert_eq!(seen.notes.len(), notes);
         }
+    }
+
+    fn waiting(sessions: std::ops::Range<u64>) -> Result<Vec<Rec>> {
+        let row = |id: u64| Rec::from_values(vec![("waiter", (400 + id).into()), ("session", id.into())]);
+        Ok(sessions.map(row).collect())
+    }
+
+    /// Session 7 has the row.
+    fn behind(waiter: u64) -> Rec {
+        Rec::from_values(vec![
+            ("waiter", waiter.into()),
+            ("blocking", 7u64.into()),
+            ("blocking_transaction_id", 407u64.into()),
+            ("blocking_transaction_state", "RUNNING".into()),
+            ("blocking_native_thread", 107u64.into()),
+            ("waits_too", 0u64.into()),
+            ("place", "opaque".into()),
+            ("resource", "RECORD".into()),
+            ("object", "shop.items".into()),
+            ("index_name", "PRIMARY".into()),
+        ])
+    }
+
+    /// 1,000 who wait for one row are 500,500 pairs. An answer has room for 10,000, so before this nobody was named.
+    #[test]
+    fn in_a_long_queue_everybody_waits_for_whoever_has_the_row() {
+        use crate::reads::testing::{Read, complete};
+        let everybody = 10..1_010;
+        // 636 of them are missing from InnoDB's own list, as on a server where it is full.
+        let look = |session: fn(u64) -> Option<u64>| {
+            let queue = everybody.clone().map(|id| behind(400 + id)).collect();
+            let other =
+                |id: u64| Rec::from_values(vec![("waiter", (400 + id).into()), ("session", session(id).into())]);
+            let others = (374..1_010).map(other).collect();
+            let replies = vec![is("8.0.46"), waiting(10..374), Ok(queue), Ok(others), Ok(vec![]), Ok(vec![])];
+            let mut reader = Read::with(replies);
+            (complete(blocking_evidence(&mut reader)), reader)
+        };
+        let (seen, reader) = look(Some);
+        assert!(reader.replies.is_empty() && seen.notes.is_empty() && seen.unread.is_none(), "{:?}", seen.notes);
+        assert_eq!((seen.blockers.len(), seen.row_waiters.len()), (1_000, 1_000));
+        assert!(seen.blockers.values().all(|blocker| blocker == "7"));
+        let same = |id: u64| &seen.resources[&id.to_string()];
+        assert!(everybody.clone().all(|id| same(id) == same(10)), "they wait for the same row");
+        let lock = seen.locks.iter().find(|lock| lock.session == "10").unwrap();
+        assert_eq!((lock.object.as_deref(), lock.index.as_deref()), (Some("shop.items"), Some("PRIMARY")));
+        let pairs = locks::RowLockList::PerformanceSchema.sql(Flavor::Mysql);
+        assert!(reader.queries.iter().all(|(sql, ..)| *sql != pairs), "nobody asks for the pairs");
+        let (sql, asked, _) = &reader.queries[3];
+        assert_eq!((sql, asked.len()), (&sessions_sql(), 1), "their numbers are a value, not a part of the statement");
+        let (partly, _) = look(|id| (id < 1_000).then_some(id));
+        assert_eq!(
+            (partly.blockers.len(), partly.notes.len()),
+            (990, 1),
+            "ten more wait, and nobody knows who they are"
+        );
+        let mut few = Read::with(vec![waiting(10..10 + WITH_EVERY_PAIR as u64), Ok(vec![])]);
+        complete(RowWaits::default().read(&mut few, &Ok("8.4.6".into()))).unwrap();
+        assert_eq!(few.queries.last().unwrap().0, pairs, "a short queue shows in which order they wait");
+    }
+
+    #[test]
+    fn what_a_later_statement_cannot_say_about_a_queue_takes_nothing_from_the_first() {
+        use crate::reads::testing::{Read, complete};
+        use culprit_protocol::CollectionStop;
+        let late = || Err(CollectionStop::TimedOut.error());
+        let first = (10..110).map(|id| behind(400 + id)).collect();
+        let mut reader = Read::with(vec![is("8.4.6"), waiting(10..130), Ok(first), late(), Ok(vec![]), Ok(vec![])]);
+        let seen = complete(blocking_evidence(&mut reader));
+        assert_eq!((seen.blockers.len(), seen.row_waiters.len()), (100, 120));
+        assert_eq!(seen.unread.map(|error| CollectionStop::from_error(&error)), Some(CollectionStop::TimedOut));
+        assert_eq!(seen.notes.len(), 2, "why, and that somebody is shown without a blocker: {:?}", seen.notes);
+        // Nobody may take a list that wasn't read for one that is empty.
+        let mut reader = Read::with(vec![is("8.4.6"), late(), Ok(vec![]), Ok(vec![])]);
+        let error = complete(lock_waits(&mut reader)).unwrap_err();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
+    }
+
+    /// MariaDB and MySQL 5.7 do without their lists then. The text also has statements and rows of the application.
+    #[test]
+    fn a_long_queue_without_a_list_is_read_from_the_status_text_and_nothing_else_of_it_stays() {
+        use crate::reads::{
+            native::activity::test_support::{MARKED, has_rows_in_the_text, status, waits_in_the_text},
+            testing::{Read, complete},
+        };
+        use culprit_protocol::CollectionStop;
+        let left_out = || Ok(vec![Rec::from_values(vec![("session", Value::Null), ("row_waits_now", 364u64.into())])]);
+        let one = || vec![has_rows_in_the_text(7), waits_in_the_text(8, 2), waits_in_the_text(9, 2)];
+        let two = || one().into_iter().chain([has_rows_in_the_text(6)]).collect::<Vec<_>>();
+        for (text, named) in [(Some(one()), true), (Some(two()), false), (None, false)] {
+            let is_there = text.is_some();
+            let text = text.map_or_else(|| Ok(vec![]), |blocks| Ok(status("MariaDB", &blocks)));
+            let mut reader = Read::with(vec![is("10.6.28-MariaDB"), left_out(), text, Ok(vec![]), Ok(vec![])]);
+            let seen = complete(blocking_evidence(&mut reader));
+            assert!(reader.replies.is_empty());
+            let expected = if named { vec![("8", "7"), ("9", "7")] } else { vec![] };
+            let expected = expected.into_iter().map(|(session, by)| (session.to_owned(), by.to_owned()));
+            assert_eq!(seen.blockers, expected.collect::<HashMap<_, _>>());
+            assert_eq!(seen.row_waiters.len(), if is_there { 2 } else { 0 });
+            assert!(seen.row_waiters.values().all(|waited| *waited == Some(7_000)));
+            assert_eq!((seen.notes.len(), seen.unread.is_some()), (usize::from(!named), !is_there));
+            let said = format!("{:?} {:?} {:?} {:?}", seen.locks, seen.resources, seen.notes, seen.unread);
+            assert!(!said.contains(MARKED), "{said}");
+        }
+        let late = CollectionStop::TimedOut.error();
+        let mut reader = Read::with(vec![is("10.6.28-MariaDB"), left_out(), Err(late.clone()), Ok(vec![]), Ok(vec![])]);
+        let seen = complete(blocking_evidence(&mut reader));
+        let [note] = seen.notes.as_slice() else { panic!("{:?}", seen.notes) };
+        for reason in [super::left_out(), late] {
+            assert!(note.as_str().contains(&reason.message), "{note:?}");
+        }
+        assert!(seen.unread.is_some());
     }
 
     #[test]

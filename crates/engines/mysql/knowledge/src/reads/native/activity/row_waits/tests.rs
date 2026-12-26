@@ -9,11 +9,12 @@ use crate::{
     innodb_transactions::gaps::StatusTexts,
     reads::{
         Flavor,
+        session::Value,
         testing::{Read, complete},
     },
 };
 use culprit_model::{Error, ErrorCode};
-use culprit_protocol::{CollectionBudget, CollectionStop, activity::ActivityFrameEntry};
+use culprit_protocol::{CollectionBudget, CollectionStop, TransactionWaitOwner, activity::ActivityFrameEntry};
 
 const MARIADB: &str = "10.6.28-MariaDB";
 

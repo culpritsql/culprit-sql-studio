@@ -2,6 +2,8 @@
 //!
 //! The text also has the statements of the application and the contents of its rows. An answer from here has only numbers
 //! and the names of tables and indexes. If something can't be read, the answer says so without a word of the text.
+use super::Blocker;
+use culprit_protocol::TransactionWaitOwner;
 
 const LIST: &str = "LIST OF TRANSACTIONS FOR EACH SESSION:";
 /// The server gives 1 MiB at most. For more it leaves out the beginning of the list, with its headline, and puts this line
@@ -50,6 +52,17 @@ pub struct WaitedLock {
     pub place: Option<String>,
 }
 
+impl WaitedLock {
+    /// In the words of the server's own list.
+    pub fn kind(&self) -> &'static str {
+        if self.index.is_some() { "RECORD" } else { "TABLE" }
+    }
+
+    pub fn object(&self) -> String {
+        format!("{}.{}", self.database, self.table)
+    }
+}
+
 /// A transaction that has locks and waits for none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LockingTransaction {
@@ -65,6 +78,17 @@ pub struct LockingTransaction {
     pub row_locks: u64,
     /// So many entries in the undo log, about one for each changed row.
     pub changes: u64,
+}
+
+impl LockingTransaction {
+    /// `None` if the text gives neither a session nor a number.
+    pub fn blocker(&self) -> Option<Blocker> {
+        if let Some(session) = self.session {
+            return Some(Blocker::Session(session));
+        }
+        let owner = if self.prepared { TransactionWaitOwner::Prepared } else { TransactionWaitOwner::Recovery };
+        Some(Blocker::Transaction { id: self.number?, owner })
+    }
 }
 
 impl StatusTransactions {

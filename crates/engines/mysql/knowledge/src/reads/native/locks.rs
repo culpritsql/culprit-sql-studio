@@ -8,6 +8,7 @@ use culprit_model::Result;
 
 pub mod metadata_context;
 pub mod prepared;
+pub(crate) mod queues;
 pub mod selected;
 
 pub fn decode(rows: Vec<Rec>) -> Result<Vec<LockPair>> {

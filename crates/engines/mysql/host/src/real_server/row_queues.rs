@@ -5,6 +5,9 @@ use std::{collections::BTreeSet, time::Duration};
 use support::{Conn, Queryable};
 use tokio::task::JoinSet;
 
+#[path = "poll_cost.rs"]
+mod poll_cost;
+
 /// The server is told to do without InnoDB's lists while more than 200 wait.
 const TOO_MANY_FOR_THE_LIST: usize = 220;
 
@@ -23,17 +26,21 @@ impl Queue {
         holder.query_drop(format!("UPDATE culprit_queues SET n=n+100 WHERE id={row}")).await.unwrap();
         let mut queue = Self { holder, waiters: Vec::new(), waiting: JoinSet::new() };
         for _ in 0..waiters {
-            let mut waiter = fixture.control().await;
-            queue.waiters.push(waiter.id());
-            queue.waiting.spawn(async move {
-                waiter.query_drop("USE culprit_smoke").await.unwrap();
-                waiter.query_drop("SET SESSION innodb_lock_wait_timeout=600").await.unwrap();
-                // Some of them are killed.
-                let _ = waiter.query_drop(format!("UPDATE culprit_queues SET n=n+1 WHERE id={row}")).await;
-                let _ = waiter.disconnect().await;
-            });
+            queue.add(fixture, format!("UPDATE culprit_queues SET n=n+1 WHERE id={row}")).await;
         }
         queue
+    }
+
+    async fn add(&mut self, fixture: &OwnedServer, statement: String) {
+        let mut waiter = fixture.control().await;
+        self.waiters.push(waiter.id());
+        self.waiting.spawn(async move {
+            waiter.query_drop("USE culprit_smoke").await.unwrap();
+            waiter.query_drop("SET SESSION innodb_lock_wait_timeout=600").await.unwrap();
+            // Some of them are killed.
+            let _ = waiter.query_drop(statement).await;
+            let _ = waiter.disconnect().await;
+        });
     }
 
     async fn end(mut self) {
@@ -43,12 +50,28 @@ impl Queue {
     }
 }
 
+async fn make_the_table(control: &mut Conn) {
+    for sql in [
+        "USE culprit_smoke",
+        "DROP TABLE IF EXISTS culprit_queues",
+        "CREATE TABLE culprit_queues (id INT PRIMARY KEY, n INT NOT NULL) ENGINE=InnoDB",
+        "INSERT INTO culprit_queues VALUES (1,0),(2,0),(3,0),(4,0)",
+    ] {
+        control.query_drop(sql).await.unwrap();
+    }
+}
+
 fn poll() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_activity(),
         budget: Default::default(),
     }
+}
+
+fn who_blocks_whom(focus: DiagnosticFocus) -> CollectionRequest {
+    let DiagnosticFocus::Blocking { focus, .. } = focus else { panic!("who blocks whom") };
+    CollectionRequest { selection: CollectionSelection::focused_blocking(*focus), ..poll() }
 }
 
 fn incidents(poll: &Captured, before: Option<&DiagnosticCheckpoint>) -> DiagnosticObservationUpdate {
@@ -63,6 +86,29 @@ fn incidents(poll: &Captured, before: Option<&DiagnosticCheckpoint>) -> Diagnost
         .unwrap()
 }
 
+/// Whoever presses "Live" sees everybody wait, and at the end of each chain the one who has the row. 220 of them are 24,310
+/// pairs, more than an answer has room for.
+async fn live_shows_who_has_the_row(fixture: &OwnedServer, lines: &[Queue], case: &str) {
+    let provider = crate::real_server::provider(&fixture.specification).unwrap();
+    let live = provider.live().await.unwrap();
+    let listed = provider.lock_waits().await.unwrap().waits;
+    let session = |id: &str| live.sessions.iter().find(|session| session.id == id);
+    for line in lines {
+        let holder = line.holder.id().to_string();
+        for waiter in &line.waiters {
+            let waiter = waiter.to_string();
+            let mut ahead = vec![waiter.clone()];
+            while let Some(blocker) = session(ahead.last().unwrap()).and_then(|session| session.blocked_by.clone()) {
+                assert!(!ahead.contains(&blocker), "{case}: {ahead:?} and {blocker}");
+                ahead.push(blocker);
+            }
+            assert_eq!(ahead.last(), Some(&holder), "{case}, live: {ahead:?}; {:?}", live.notes);
+            assert_eq!(session(&waiter).unwrap().waiting_on_lock, Some(true), "{case}, live");
+            assert!(listed.iter().any(|wait| wait.session == waiter), "{case}: the lock that {waiter} waits for");
+        }
+    }
+}
+
 /// The sessions for which the open incidents say that everybody waits.
 fn blamed(checkpoint: &DiagnosticCheckpoint) -> BTreeSet<String> {
     let owner = |episode: &DiagnosticEpisode| {
@@ -74,6 +120,16 @@ fn blamed(checkpoint: &DiagnosticCheckpoint) -> BTreeSet<String> {
         }
     };
     checkpoint.episodes.iter().map(owner).collect()
+}
+
+/// The sessions that the server names in front of this one.
+fn waits_for(capture: &Captured, session: &str) -> BTreeSet<String> {
+    let rows = capture.records.iter().filter_map(|record| match &record.record {
+        TelemetryRecord::Activity(row) if row.key.session.id == session => Some(row),
+        _ => None,
+    });
+    let owners = rows.flat_map(|row| &row.wait).flat_map(|wait| &wait.owners);
+    owners.filter_map(ActivityWaitOwner::session).map(|session| session.id).collect()
 }
 
 /// What this session ran last, as the answer to the incident's question says.
@@ -92,15 +148,8 @@ async fn everybody_who_waits_for_a_row_is_one_incident_that_names_who_has_it_and
     let fixture = OwnedServer::open();
     let mut control = fixture.control().await;
     let limit: u32 = control.query_first("SELECT @@GLOBAL.max_connections").await.unwrap().unwrap();
-    for sql in [
-        "SET GLOBAL max_connections=400",
-        "USE culprit_smoke",
-        "DROP TABLE IF EXISTS culprit_queues",
-        "CREATE TABLE culprit_queues (id INT PRIMARY KEY, n INT NOT NULL) ENGINE=InnoDB",
-        "INSERT INTO culprit_queues VALUES (1,0),(2,0),(3,0),(4,0)",
-    ] {
-        control.query_drop(sql).await.unwrap();
-    }
+    control.query_drop("SET GLOBAL max_connections=400").await.unwrap();
+    make_the_table(&mut control).await;
     for (queues, waiters) in [(1, 50), (2, 25), (1, TOO_MANY_FOR_THE_LIST)] {
         let case = format!("{queues} queues of {waiters}");
         let mut captures = OwnedCaptures::new().unwrap();
@@ -122,10 +171,7 @@ async fn everybody_who_waits_for_a_row_is_one_incident_that_names_who_has_it_and
                 assert_eq!(update.focuses.len(), queues, "{case}: one question for each");
                 let mut answered = BTreeSet::new();
                 for (_, focus) in update.focuses {
-                    let DiagnosticFocus::Blocking { focus, .. } = focus else { panic!("who blocks whom") };
-                    let mut question = poll();
-                    question.selection = CollectionSelection::focused_blocking(*focus);
-                    let answer = fixture.capture_request(&mut captures, "row-queues", question).await;
+                    let answer = fixture.capture_request(&mut captures, "row-queues", who_blocks_whom(focus)).await;
                     answered.extend(holders.iter().filter_map(|holder| Some((holder, ran_last(&answer, holder)?))));
                 }
                 assert_eq!(answered.len(), queues, "{case}: what each of them ran, and not {answered:?}");
@@ -133,6 +179,7 @@ async fn everybody_who_waits_for_a_row_is_one_incident_that_names_who_has_it_and
             }
             checkpoint = Some(update.checkpoint);
         }
+        live_shows_who_has_the_row(&fixture, &lines, &case).await;
         if waiters == TOO_MANY_FOR_THE_LIST {
             // Fewer wait now, so the server's list is asked again.
             for id in &lines[0].waiters[..waiters / 2] {
@@ -151,5 +198,54 @@ async fn everybody_who_waits_for_a_row_is_one_incident_that_names_who_has_it_and
     }
     control.query_drop("DROP TABLE culprit_queues").await.unwrap();
     control.query_drop(format!("SET GLOBAL max_connections={limit}")).await.unwrap();
+    control.disconnect().await.unwrap();
+}
+
+/// The lock that the readers want goes together with the one that is held. They only stand behind the writer, who waits as
+/// well. So a poll names the writer for them, and still all of them are one incident: that of the one who has the row.
+#[tokio::test]
+#[ignore = "requires the owned MySQL or MariaDB fixture"]
+async fn readers_behind_a_waiting_writer_belong_to_the_incident_of_whoever_has_the_row() {
+    let fixture = OwnedServer::open();
+    let mut control = fixture.control().await;
+    make_the_table(&mut control).await;
+    let read = "SELECT n FROM culprit_queues WHERE id=1 LOCK IN SHARE MODE";
+    let mut holder = fixture.control().await;
+    // MariaDB has no number for a transaction that has only read, so nobody could name it.
+    let change = "UPDATE culprit_queues SET n=n+1 WHERE id=4";
+    for sql in ["USE culprit_smoke", "START TRANSACTION", change, read] {
+        holder.query_drop(sql).await.unwrap();
+    }
+    let mut line = Queue { holder, waiters: Vec::new(), waiting: JoinSet::new() };
+    line.add(&fixture, "UPDATE culprit_queues SET n=n+1 WHERE id=1".into()).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    for _ in 0..6 {
+        line.add(&fixture, read.into()).await;
+    }
+    let (writer, has_the_row) = (line.waiters[0].to_string(), BTreeSet::from([line.holder.id().to_string()]));
+    let mut captures = OwnedCaptures::new().unwrap();
+    let (mut checkpoint, mut asked): (Option<DiagnosticCheckpoint>, _) = (None, 0);
+    for sample in 1..=3 {
+        tokio::time::sleep(Duration::from_millis(1_200)).await;
+        let polled = fixture.capture_request(&mut captures, "readers", poll()).await;
+        assert_eq!(waits_for(&polled, &writer), has_the_row, "poll {sample}: the writer");
+        for reader in &line.waiters[1..] {
+            let ahead = waits_for(&polled, &reader.to_string());
+            assert_eq!(ahead, BTreeSet::from([writer.clone()]), "poll {sample}: a reader");
+        }
+        let update = incidents(&polled, checkpoint.as_ref());
+        assert_eq!(update.checkpoint.episodes.len(), 1, "poll {sample}");
+        assert_eq!(blamed(&update.checkpoint), has_the_row, "poll {sample}");
+        for (_, focus) in update.focuses {
+            let answer = fixture.capture_request(&mut captures, "readers", who_blocks_whom(focus)).await;
+            assert_eq!(waits_for(&answer, &writer), has_the_row, "the writer is in the answer, and waits as well");
+            asked += 1;
+        }
+        checkpoint = Some(update.checkpoint);
+    }
+    assert!(asked > 0, "an incident asks who is in the way");
+    live_shows_who_has_the_row(&fixture, std::slice::from_ref(&line), "readers behind a writer").await;
+    line.end().await;
+    control.query_drop("DROP TABLE culprit_queues").await.unwrap();
     control.disconnect().await.unwrap();
 }
