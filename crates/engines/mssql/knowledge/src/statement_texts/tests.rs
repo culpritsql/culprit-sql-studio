@@ -190,6 +190,25 @@ async fn a_change_that_begins_in_the_middle_of_the_read_gets_a_second_try_and_no
     assert_eq!(read(&mut reader, &wanted).await.unwrap(), [Err(PayloadUnavailable::SourceUnavailable)]);
 }
 
+/// The answer behind the error is what a second query would get.
+#[tokio::test]
+async fn nothing_but_a_refused_schema_lock_sends_the_read_again() {
+    let wanted = [statement(BATCH, 0, -1)];
+    let queries_after = async |error: ReadError| {
+        let mut reader = FakeRead::new(vec![Err(error), Ok(vec![text(0, "SELECT 1")])]);
+        let _ = statement_texts(&mut reader, &wanted).await;
+        reader.calls.len()
+    };
+    assert_eq!(queries_after(refusal(ErrorCode::Timeout, 1222)).await, 2);
+    for code in [297, 300, 371] {
+        assert_eq!(queries_after(refusal(ErrorCode::PermissionDenied, code)).await, 1, "missing right {code}");
+    }
+    assert_eq!(queries_after(refusal(ErrorCode::Timeout, 1205)).await, 1, "another error of the same class");
+    for stop in [CollectionStop::TimedOut, CollectionStop::CancellationUnconfirmed, CollectionStop::QueryLimit] {
+        assert_eq!(queries_after(ReadError::Stopped(stop)).await, 1, "{stop:?}");
+    }
+}
+
 #[tokio::test]
 async fn a_refused_read_names_the_right_and_a_lost_session_ends_the_series() {
     let wanted = [statement(BATCH, 0, -1)];
