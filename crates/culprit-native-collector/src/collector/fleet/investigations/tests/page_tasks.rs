@@ -210,7 +210,8 @@ async fn a_question_about_the_tasks_that_fails_makes_room_for_the_general_one() 
     }
 }
 
-/// A remembered refusal costs no read. Each new incident of a poll still says once what is missing.
+/// A remembered refusal costs no read. Each new incident of a poll still says once what is missing. One round has to
+/// plan all of them, so the clock stands still while the disk works.
 async fn new_incidents_after_a_refusal(code: ErrorCode) -> Vec<DiagnosticAnalysisIssue> {
     let mut fixture = fixture(true, true).await;
     fixture.inventory.targets[0].schedules[0].every_seconds = 30 * 60;
@@ -252,14 +253,14 @@ async fn new_incidents_after_a_refusal(code: ErrorCode) -> Vec<DiagnosticAnalysi
     }
     issues
 }
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn every_new_incident_says_which_right_the_question_about_its_tasks_needs() {
     let refusal = super::support::missing_right();
     let issues = new_incidents_after_a_refusal(ErrorCode::PermissionDenied).await;
     assert!(issues.len() > 1);
     assert_eq!(issues, vec![DiagnosticAnalysisIssue::Refused { refusal }; issues.len()]);
 }
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn every_new_incident_says_why_the_server_does_not_support_the_question_about_its_tasks() {
     let refusal = super::support::unapproved_release();
     let issues = new_incidents_after_a_refusal(ErrorCode::Unsupported).await;
