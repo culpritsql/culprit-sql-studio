@@ -556,6 +556,52 @@ async fn null_denied_partial_ambiguous_or_changed_scope_settings_do_not_mean_no_
     }
 }
 
+/// SQL Server's settings come from several views, and each of them can fail alone.
+#[tokio::test]
+async fn a_group_of_settings_that_was_not_read_does_not_hide_a_change_in_another() {
+    use culprit_core::source_id::DATABASE_SETTINGS;
+
+    let query = query().await;
+    let primary = query.verified_original().unwrap();
+    let read = async |at: &str, sequence, maxdop: &str, group: StateSourceCoverage, level: &str| {
+        let (mut source, mut rows) = settings_rows(&primary, at, Some(maxdop), false);
+        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+        if group.records > 0 {
+            let TelemetryRecord::Setting(mut setting) = rows[0].clone() else { panic!() };
+            setting.source = DATABASE_SETTINGS.into();
+            setting.namespace = "sys.databases".into();
+            setting.name = "compatibility_level".into();
+            setting.value = Some(level.into());
+            rows.push(TelemetryRecord::Setting(setting));
+        }
+        snapshot.records = rows.len() as u32;
+        snapshot.sources.push(group);
+        capture(source, rows, sequence, at, EvidenceFamily::SettingObservations).await
+    };
+    let level = || StateSourceCoverage::collected(DATABASE_SETTINGS.into(), 1);
+    let denied = StateSourceCoverage::unavailable(DATABASE_SETTINGS.into(), ErrorCode::PermissionDenied, None);
+    let before = read("2020-01-01T10:00:00Z", 7060, "0", level(), "160").await;
+    let before = before.verified_original().unwrap();
+    for (case, group, left_out) in [
+        ("read", level(), false),
+        ("denied", denied, true),
+        ("cut", level().with_part(Some(SourcePart::FirstRows)), true),
+    ] {
+        let after = read("2020-01-01T11:00:00Z", 7061, "8", group, "150").await;
+        let after = after.verified_original().unwrap();
+        let output = policy()
+            .analyze_originals(&[&primary, &before, &after], "2020-01-01T12:02:00Z", &display(), vec![])
+            .unwrap();
+        output.validate().unwrap();
+        let mut changed: Vec<_> = output.changes.iter().filter_map(|row| row.change.object.as_deref()).collect();
+        changed.sort();
+        let expected = if left_out { vec!["MAXDOP"] } else { vec!["MAXDOP", "compatibility_level"] };
+        assert_eq!(changed, expected, "{case}");
+        let open = output.description.context_issues.contains(&DerivedContextIssue::PartialCatalog);
+        assert_eq!(open, left_out, "{case}");
+    }
+}
+
 #[tokio::test]
 async fn retained_mssql_catalog_identity_cannot_bypass_server_partition_qualification() {
     let query = query().await;
