@@ -96,6 +96,7 @@ async fn owned_counter_profile_seals_exact_native_points_with_six_actual_phases_
     assert!(metrics.is_valid() && !metrics.has_unconfirmed_work());
     assert_eq!(metrics.templates.iter().map(|template| template.completed_tasks).sum::<u32>(), 6);
     let mut observations = Vec::new();
+    let (mut listed, mut all) = (0, None);
     for file in &manifest.files {
         let bytes = std::fs::read(output.join(&file.file)).unwrap();
         assert_eq!(file.sha256.as_deref(), Some(digest(&bytes).as_str()));
@@ -115,22 +116,30 @@ async fn owned_counter_profile_seals_exact_native_points_with_six_actual_phases_
                 .unwrap()
             );
             let TelemetryRecord::Operational(observation) = row.record else { panic!("counter point only") };
-            let culprit_core::ObservationBody::StatementCounterBlock(block) = &observation.body else {
-                panic!("no SQL or synthetic runtime")
-            };
-            for sample in &block.samples {
-                assert!(bounds.contains(sample.observed_at.as_str()));
-                assert!(matches!(sample.reset, culprit_model::time::ResetMarker::At(_)));
-                for name in ["userid", "toplevel", "stats_since", "postmaster_started_at"] {
-                    assert!(sample.identity.qualifiers.contains_key(name), "{name}");
+            match &observation.body {
+                culprit_core::ObservationBody::StatementCounterBlock(block) => {
+                    listed += block.samples.len();
+                    for sample in &block.samples {
+                        assert!(bounds.contains(sample.observed_at.as_str()));
+                        assert!(matches!(sample.reset, culprit_model::time::ResetMarker::At(_)));
+                        for name in ["userid", "toplevel", "stats_since", "postmaster_started_at"] {
+                            assert!(sample.identity.qualifiers.contains_key(name), "{name}");
+                        }
+                        assert_eq!(sample.member, None);
+                        assert_eq!(sample.scope, culprit_model::MeasurementScope::Database);
+                    }
                 }
-                assert_eq!(sample.member, None);
-                assert_eq!(sample.scope, culprit_model::MeasurementScope::Database);
+                culprit_core::ObservationBody::StatementPopulation(population) => {
+                    assert!(bounds.contains(population.observed_at.as_str()));
+                    assert_eq!(population.scope, culprit_model::MeasurementScope::Database);
+                    assert!(all.replace(population.statements as usize).is_none(), "one record counts them all");
+                }
+                _ => panic!("no SQL or synthetic runtime"),
             }
             observations.push(observation);
         }
     }
-    assert!(!observations.is_empty(), "the owned seeded fixture contains native statement entries");
+    assert!(listed > 0 && all.is_some_and(|all| listed <= all), "{listed} of {all:?} statements are listed");
     let counters =
         culprit_core::telemetry::SourceObservation::statement_counter_snapshot(description, observations).unwrap();
     assert!(counters.is_valid());

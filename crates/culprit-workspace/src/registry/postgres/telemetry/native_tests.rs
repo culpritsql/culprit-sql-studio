@@ -306,18 +306,25 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
         let records =
             content.lines().map(|line| serde_json::from_str::<ExportedRecord>(line).unwrap()).collect::<Vec<_>>();
         assert_eq!(records.len(), file.rows as usize);
+        let (mut listed, mut all) = (0, None);
         for exported in records {
             assert!(exported.record.is_valid());
             assert!(exported.record_id.is_some());
             match exported.record {
                 TelemetryRecord::Operational(row) => match row.body {
                     culprit_core::ObservationBody::StatementCounterBlock(block) => {
+                        listed += block.samples.len();
                         for sample in &block.samples {
                             let total = |key| sample.totals.iter().find(|metric| metric.key == key);
                             assert!(total(RuntimeMetricKey::CpuTime).is_none());
                             let calls = total(RuntimeMetricKey::Executions).unwrap().total.integer();
                             assert!(calls.is_none_or(|calls| calls == 0) || !sample.distributions.is_empty());
                         }
+                    }
+                    culprit_core::ObservationBody::StatementPopulation(population) => {
+                        assert_eq!(population.scope, culprit_model::MeasurementScope::Database);
+                        assert_eq!(population.since, None, "nobody read this database before");
+                        assert!(all.replace(population.statements as usize).is_none(), "one record counts them all");
                     }
                     culprit_core::ObservationBody::CatalogCounters(set) => {
                         assert!(set.is_valid());
@@ -388,6 +395,9 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
                 }
                 _ => panic!("wrong PostgreSQL stream"),
             }
+        }
+        if dataset == SnapshotDataset::StatementCounters {
+            assert!(listed > 0 && all.is_some_and(|all| listed <= all), "{listed} of {all:?} statements are listed");
         }
     }
     horizon.batch_execute("ROLLBACK").await.unwrap();
