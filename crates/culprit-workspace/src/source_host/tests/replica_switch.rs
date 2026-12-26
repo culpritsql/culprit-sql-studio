@@ -1,18 +1,25 @@
 //! What a running collector makes of the first answers after a replica switch. One process reads everything here, as in
 //! service: through its schedule, the built-in profile and the guard that holds the approval.
-use super::*;
-use crate::registry::mssql::{builtin_safety, recipes};
-use crate::{NewConnection, ProviderConstructionPolicy, ProviderReadContext, ProviderRegistration, Workspace};
+use crate::{NewConnection, ProviderReadContext, ProviderRegistration, Workspace};
 use culprit_auth::{DatabaseCredential, DatabaseTokenProvider, DatabaseTokenRequest};
+use culprit_core::telemetry::{FleetInventory, FleetSchedule, FleetTarget, ScheduledCollection, SnapshotDataset};
 use culprit_model::error::{ExpectedValue, FoundValue, ReadStep, RefusedAnswer};
-use culprit_model::{AuthKind, coverage::StateSourceCoverage, error_detail::CollectionStop};
-use culprit_mssql::replication::reads::{authority, azure_state};
+use culprit_model::{AuthKind, coverage::StateSourceCoverage, error::ErrorCode, error_detail::CollectionStop};
+use culprit_mssql::replication::reads::{authority::fixture as layout_fixture, azure_state};
+use culprit_mssql::row::{NativeRow, Val};
+use culprit_mssql_provider::native_test_support::scripted::{
+    self, replace,
+    replication::{AFTER, BEFORE, FINAL, LOCAL, authority, geo, pressure, recheck},
+};
 use culprit_native_collector::collector::{
     fleet::{FleetJournal, FleetRunner},
     outbox::Outbox,
 };
 use culprit_portable_roster::engine_ids;
-use culprit_protocol::{CollectionStatus, FleetCollectionEvent, OutboxLimits, connection::ConnectionSpec};
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, FleetCollectionEvent, OutboxLimits,
+    connection::ConnectionSpec,
+};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use tokio_util::sync::CancellationToken;
@@ -39,9 +46,9 @@ fn only_with(kept: &[&str]) -> NativeRow {
 fn read(replica: &str, state: Vec<NativeRow>) -> Vec<Vec<NativeRow>> {
     let layout = |at| {
         let edition = [("database_edition", Val::Text("General Purpose".into()))];
-        Ok(vec![replace(&authority::fixture::metadata(at, true), &edition)])
+        Ok(vec![replace(&layout_fixture::metadata(at, true), &edition)])
     };
-    let mut replies = super::authority(5, BEFORE);
+    let mut replies = authority(5, BEFORE);
     replies.extend([Ok(vec![pressure()]), Ok(vec![geo()]), layout("2020-01-01T06:01:59Z"), Ok(state)]);
     replies.extend(recheck(5, AFTER));
     replies.extend(recheck(5, FINAL));
@@ -80,13 +87,7 @@ fn installed(scripts: &Scripts) -> ProviderRegistration {
         });
         Ok(crate::registry::bind_mssql(scripted::scan_provider("fixture.invalid", 1433, answer)?))
     };
-    let construction = ProviderConstructionPolicy::DeferredNativeWork;
-    ProviderRegistration::new(engine_ids::MSSQL, Arc::new(factory), construction, recipes::declarations())
-        .unwrap()
-        .with_builtin_safety(culprit_mssql_provider::component_version(), Arc::new(builtin_safety::verify))
-        .unwrap()
-        .with_profile_selectors(recipes::profile_selectors())
-        .unwrap()
+    ProviderRegistration::declared_with(crate::registry::mssql::declaration(), Arc::new(factory)).unwrap()
 }
 
 /// Every event of the switched database, until it was read `times` times. Its neighbour in the same pool has a good
@@ -122,7 +123,7 @@ async fn collect(switched: Vec<Vec<NativeRow>>, times: usize) -> Vec<FleetCollec
                 every_seconds: 300,
                 jitter_seconds: 0,
                 collection: ScheduledCollection::Snapshot { dataset: SnapshotDataset::Replication },
-                budget: request().budget,
+                budget: CollectionBudget { page_rows: 2, ..Default::default() },
             }],
         }
     };

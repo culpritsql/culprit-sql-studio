@@ -151,10 +151,8 @@ async fn owned_readable_ag_workload_uses_real_factory_and_isolates_original_memb
 }
 
 fn assert_recipe(capture: &Captured, builtin: bool) -> culprit_model::error::Result<()> {
-    let recipe = crate::registry::registration(culprit_portable_roster::engine_ids::MSSQL)
-        .unwrap()
-        .telemetry_recipes()
-        .to_vec()
+    let recipe = crate::registry::mssql::declaration()
+        .recipes
         .into_iter()
         .find(|recipe| recipe.accepts(&capture.manifest.request))
         .expect("installed original recipe");

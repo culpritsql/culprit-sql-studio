@@ -8,7 +8,6 @@ use culprit_model::{
 use culprit_mssql::activity::blocking::SOURCE as BLOCKING_SOURCE;
 use culprit_mssql::activity::reads::held::blocking::fixture::Answers;
 use culprit_mssql::activity::reads::held::fixture::details;
-use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
     ActivityPopulation, CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourceShutdown, TelemetryStream,
 };
@@ -176,8 +175,8 @@ async fn focused_safety_profile_checks_the_selected_source_and_the_original_conn
         },
         measurement_scope: MeasurementScope::Database,
     };
-    let registration = crate::registry::registration(engine_ids::MSSQL).unwrap();
-    let recipe = registration.telemetry_recipes().iter().find(|recipe| recipe.id == "mssql.blocking").unwrap();
+    let declared = crate::registry::mssql::declaration();
+    let recipe = declared.recipes.iter().find(|recipe| recipe.id == "mssql.blocking").unwrap();
     let RecipeAdmission::BuiltinSafety(policy) = &recipe.admission else {
         panic!("expected builtin safety policy for mssql.blocking");
     };

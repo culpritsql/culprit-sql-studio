@@ -380,8 +380,6 @@ mod tests {
 mod native_captures;
 
 #[cfg(all(test, feature = "mssql-native-tests"))]
-pub(crate) mod fixture_source;
-#[cfg(all(test, feature = "mssql-native-tests"))]
 mod refused_connection;
 #[cfg(test)]
 mod relational_inputs;

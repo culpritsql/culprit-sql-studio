@@ -837,22 +837,13 @@ fn builtin_mssql_workspace(root: &Path) -> (CollectorConfig, Workspace, Arc<Atom
     config.monitoring = MonitoringPolicy::Standard { budget: CollectionBudget::default() };
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
-    let registration = ProviderRegistration::new(
-        engine_ids::MSSQL,
+    let registration = ProviderRegistration::declared_with(
+        crate::registry::mssql::declaration(),
         Arc::new(move |_, _| {
             count.fetch_add(1, Ordering::SeqCst);
             panic!("metadata-only enrollment cannot open a provider")
         }),
-        ProviderConstructionPolicy::DeferredNativeWork,
-        crate::registry::registration(culprit_portable_roster::engine_ids::MSSQL).unwrap().telemetry_recipes().to_vec(),
     )
-    .unwrap()
-    .with_builtin_safety(
-        culprit_mssql_provider::component_version(),
-        Arc::new(crate::registry::mssql::builtin_safety::verify),
-    )
-    .unwrap()
-    .with_profile_selectors(crate::registry::mssql::recipes::profile_selectors())
     .unwrap();
     let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_provider(engine_ids::MSSQL, registration)

@@ -1,7 +1,5 @@
-//! Open the production SQL Server binding on a fixture's already-owned connection pool.
-
-use super::MssqlBinding;
-use crate::{SourceProfileAdmission, TelemetryProvider, TelemetryRequest};
+//! What the tests of this package against a real SQL Server share.
+use crate::{Provider, SourceProfileAdmission, TelemetryRequest};
 use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
@@ -11,14 +9,15 @@ use culprit_native_collector::collector::capture::{CaptureAdmission, SourceFacto
 use culprit_protocol::{CollectionBudget, CollectionSubject};
 use std::sync::Arc;
 
+/// The installed adapter on a connection pool that the fixture already owns.
 pub(crate) struct FixtureSource {
-    binding: MssqlBinding,
+    provider: Box<dyn Provider>,
     case: Option<DiagnosticScope>,
 }
 
 impl FixtureSource {
     pub(crate) fn new(endpoint: &SourceEndpoint) -> Self {
-        Self { binding: MssqlBinding(endpoint.provider()), case: None }
+        Self { provider: super::bind_mssql(endpoint.provider()), case: None }
     }
 
     /// Asks about this case with the approval that the collector asks with. Only then does a question keep its session after
@@ -28,11 +27,11 @@ impl FixtureSource {
     }
 
     pub(crate) fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
+        let telemetry = self.provider.telemetry()?;
         let Some(case) = &self.case else {
-            return self.binding.telemetry_source(TelemetryRequest::Ordinary(request));
+            return telemetry.telemetry_source(TelemetryRequest::Ordinary(request));
         };
-        let recipes = super::recipes::declarations();
-        let recipe = recipes.iter().find(|recipe| recipe.accepts(request)).ok_or_else(invalid_page)?;
+        let recipe = recipe(request)?;
         let RecipeAdmission::BuiltinSafety(policy) = &recipe.admission else { return Err(invalid_page()) };
         let profile = SourceProfileAdmission::for_builtin(
             digest(b"fixture-source"),
@@ -41,7 +40,7 @@ impl FixtureSource {
             request.budget.clone(),
             || true,
         )?;
-        self.binding.telemetry_source(TelemetryRequest::Profiled { request, profile: &profile })
+        telemetry.telemetry_source(TelemetryRequest::Profiled { request, profile: &profile })
     }
 }
 
@@ -49,11 +48,15 @@ fn invalid_page() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }
 
+/// The declared read that answers this request.
+fn recipe(request: &CollectionRequest) -> Result<RecipeDescriptor> {
+    let mut recipes = super::mssql::declaration().recipes.into_iter();
+    recipes.find(|recipe| recipe.accepts(request)).ok_or_else(invalid_page)
+}
+
 pub(crate) fn capture_request(subject: CollectionSubject, selection: CollectionSelection) -> Result<CollectionRequest> {
     let mut request = CollectionRequest { subject, selection, budget: CollectionBudget::default() };
-    let recipes = super::recipes::declarations();
-    let recipe = recipes.iter().find(|recipe| recipe.accepts(&request)).ok_or_else(invalid_page)?;
-    request.budget = request.budget.intersection(&recipe.budget);
+    request.budget = request.budget.intersection(&recipe(&request)?.budget);
     Ok(request)
 }
 

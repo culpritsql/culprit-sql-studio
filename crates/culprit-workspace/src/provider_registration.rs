@@ -88,21 +88,26 @@ impl ProviderRegistration {
 
     /// The registration of an installed engine. The connection's owner is checked here, once for every engine.
     pub(crate) fn declared(declaration: ProviderDeclaration) -> Result<Self> {
+        let (expected, open) = (declaration.engine.clone(), declaration.open);
+        let factory: ProviderFactory = Arc::new(move |spec, context| {
+            let owner = crate::registry::driver_owner(spec, &context, expected.clone())?;
+            open(spec, owner, context)
+        });
+        Self::declared_with(declaration, factory)
+    }
+
+    /// The same registration with another way to open the engine. The tests put a scripted server there.
+    pub(crate) fn declared_with(declaration: ProviderDeclaration, factory: ProviderFactory) -> Result<Self> {
         let ProviderDeclaration {
             engine,
             reads,
             construction,
-            open,
+            open: _,
             recipes,
             builtin_safety,
             profile_selectors,
             cost_qualification,
         } = declaration;
-        let expected = engine.clone();
-        let factory: ProviderFactory = Arc::new(move |spec, context| {
-            let owner = crate::registry::driver_owner(spec, &context, expected.clone())?;
-            open(spec, owner, context)
-        });
         let mut registration = Self::new(engine, factory, construction, recipes)?.with_rights(reads.rights);
         if let Some(BuiltinSafety { component, verifier }) = builtin_safety {
             registration = registration.with_builtin_safety(component, verifier)?;

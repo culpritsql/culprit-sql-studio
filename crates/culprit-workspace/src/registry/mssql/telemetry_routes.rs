@@ -31,7 +31,6 @@ use culprit_mssql_provider::native_test_support::scripted::{
     self, ReadTrace, ScriptError, StreamScript, database_context, instance_epoch, instance_metadata, instance_pressure,
     pool_member, replace,
 };
-use culprit_portable_roster::engine_ids;
 use std::sync::Arc;
 
 type Replies = Vec<std::result::Result<Vec<NativeRow>, ScriptError>>;
@@ -99,8 +98,8 @@ pub(super) fn builtin_admission(
     request: &CollectionRequest,
     active: impl Fn() -> bool + Send + Sync + 'static,
 ) -> SourceProfileAdmission {
-    let registration = crate::registry::registration(engine_ids::MSSQL).unwrap();
-    let recipe = registration.telemetry_recipes().iter().find(|recipe| recipe.accepts(request)).unwrap();
+    let declared = crate::registry::mssql::declaration();
+    let recipe = declared.recipes.iter().find(|recipe| recipe.accepts(request)).unwrap();
     let RecipeAdmission::BuiltinSafety(policy) = &recipe.admission else {
         panic!("expected builtin recipe safety");
     };
@@ -120,6 +119,17 @@ pub(super) fn builtin_admission(
     .unwrap()
 }
 
+/// Open a read as the collector schedules it: only a declared one, and the source ends with its approval.
+pub(super) fn scheduled_source(
+    provider: &MssqlBinding,
+    request: &CollectionRequest,
+    profile: &SourceProfileAdmission,
+) -> culprit_model::Result<Box<TelemetrySource>> {
+    assert!(crate::registry::mssql::declaration().profile_selectors.contains(&profile.selector()));
+    let source = provider.telemetry_source(TelemetryRequest::Profiled { request, profile })?;
+    Ok(profile.watch_source(source))
+}
+
 /// Some of these reads bind their approval themselves, before the first row. The source around them binds it once more
 /// from the description, and both must agree.
 #[tokio::test]
@@ -130,8 +140,8 @@ async fn an_approved_source_question_answers_over_the_connection_it_bound() {
         task_space::question().await,
         worker_starvation::question().await,
     ] {
-        let registration = crate::registry::registration(engine_ids::MSSQL).unwrap();
-        let recipe = registration.telemetry_recipes().iter().find(|recipe| recipe.accepts(&request)).unwrap();
+        let declared = crate::registry::mssql::declaration();
+        let recipe = declared.recipes.iter().find(|recipe| recipe.accepts(&request)).unwrap();
         assert_eq!(recipe.id, id);
         request.budget = recipe.budget.clone();
         let profile = builtin_admission(&request, || true);

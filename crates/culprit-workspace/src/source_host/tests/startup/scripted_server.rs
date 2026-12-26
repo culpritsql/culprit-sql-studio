@@ -3,7 +3,6 @@
 
 use super::shard::{self, Archive, Samples, Warehouse, schedule};
 use super::*;
-use crate::ProviderConstructionPolicy;
 use chrono::{DateTime, TimeDelta, Utc};
 use culprit_collector::clock;
 use culprit_core::evidence::NativeRange;
@@ -359,14 +358,13 @@ type Servers = Arc<Mutex<BTreeMap<String, Server>>>;
 /// Query Store if a server has an hour of it.
 fn installed(servers: &Servers) -> ProviderRegistration {
     let hour = servers.lock().unwrap().values().any(|server| server.hour.is_some() || server.hours.is_some());
-    use crate::registry::mssql::{builtin_safety, recipes};
     let polled = move |selector: &RecipeSelector| match selector {
         RecipeSelector::Collection(TelemetryCollection::Activity) => true,
         RecipeSelector::Collection(TelemetryCollection::QueryHistory) => hour,
         _ => false,
     };
-    let mut declared = recipes::declarations();
-    declared.retain(|recipe| recipe.purpose != RecipePurpose::Baseline || polled(&recipe.selector));
+    let mut declared = crate::registry::mssql::declaration();
+    declared.recipes.retain(|recipe| recipe.purpose != RecipePurpose::Baseline || polled(&recipe.selector));
     let servers = servers.clone();
     let factory = move |connection: &culprit_protocol::connection::ConnectionSpec, _: crate::ProviderReadContext| {
         let (servers, database) = (servers.clone(), connection.database.clone().unwrap());
@@ -375,14 +373,8 @@ fn installed(servers: &Servers) -> ProviderRegistration {
         });
         Ok(crate::registry::bind_mssql(scripted::scan_provider("fixture.invalid", 1433, answer)?))
     };
-    let construction = ProviderConstructionPolicy::DeferredNativeWork;
-    ProviderRegistration::new(engine_ids::MSSQL, Arc::new(factory), construction, declared)
-        .unwrap()
-        .with_rights(culprit_mssql_provider::capture_recipes::DECLARED_READS.rights)
-        .with_builtin_safety(culprit_mssql_provider::component_version(), Arc::new(builtin_safety::verify))
-        .unwrap()
-        .with_profile_selectors(recipes::profile_selectors().into_iter().filter(polled).collect())
-        .unwrap()
+    declared.profile_selectors.retain(polled);
+    ProviderRegistration::declared_with(declared, Arc::new(factory)).unwrap()
 }
 
 /// A row as the warehouse gets it, by the names of its columns.

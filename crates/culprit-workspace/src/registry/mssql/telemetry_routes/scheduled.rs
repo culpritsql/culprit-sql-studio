@@ -128,9 +128,8 @@ async fn capture(source: &mut TelemetrySource, request: &CollectionRequest) -> R
 
 #[tokio::test]
 async fn every_capture_that_the_collector_can_schedule_passes_its_own_guard() {
-    let registration = crate::registry::registration(engine_ids::MSSQL).unwrap();
     let (mut covered, mut wrong) = (0, Vec::new());
-    for recipe in registration.telemetry_recipes() {
+    for recipe in &crate::registry::mssql::declaration().recipes {
         let RecipeAdmission::BuiltinSafety(_) = &recipe.admission else { continue };
         if recipe.purpose != RecipePurpose::Baseline {
             continue;
@@ -144,7 +143,7 @@ async fn every_capture_that_the_collector_can_schedule_passes_its_own_guard() {
                 wrong.push(format!("{} has no server here that answers it", recipe.id));
             }
             for (position, server) in servers.into_iter().enumerate() {
-                let mut source = registration.profile_source(&MssqlBinding(server), &request, &profile).unwrap();
+                let mut source = super::scheduled_source(&MssqlBinding(server), &request, &profile).unwrap();
                 // The panic's own message says what the script lacks.
                 let captured = AssertUnwindSafe(capture(source.as_mut(), &request)).catch_unwind().await;
                 match captured {

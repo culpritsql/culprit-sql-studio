@@ -4,7 +4,7 @@
 
 use super::native_mssql_output_retention::{capture, capture_from, lock_wait, reopen_all, synthesize};
 use super::*;
-use crate::registry::mssql::fixture_source::FixtureSource;
+use crate::registry::mssql_server_tests::FixtureSource;
 use culprit_core::DerivedIncident;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_mssql::activity::reads::held::telemetry::participants::MAX_ROW_LOCK_QUERIES;

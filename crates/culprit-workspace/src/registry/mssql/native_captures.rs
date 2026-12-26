@@ -98,7 +98,7 @@ impl OwnedCaptures {
         .await
     }
 
-    /// Open the capture as the collector schedules it, under the built-in profile that the registration admits.
+    /// Open the capture as the collector schedules it, under the built-in profile that the adapter declares.
     async fn capture_scheduled(
         &mut self,
         selection: CollectionSelection,
@@ -108,8 +108,7 @@ impl OwnedCaptures {
         let request =
             Self::bound_request(CollectionRequest { subject, selection, budget: CollectionBudget::default() })?;
         let profile = super::telemetry_routes::builtin_admission(&request, || true);
-        let registration = crate::registry::registration(culprit_portable_roster::engine_ids::MSSQL)?;
-        let source = registration.profile_source(&self.provider, &request, &profile)?;
+        let source = super::telemetry_routes::scheduled_source(&self.provider, &request, &profile)?;
         self.capture_prepared(request, source, cancellation).await
     }
 

@@ -139,9 +139,8 @@ fn request() -> Result<CollectionRequest> {
         selection: CollectionSelection::plain_activity(),
         budget: CollectionBudget::default(),
     };
-    let registration = crate::registry::registration(culprit_portable_roster::engine_ids::MSSQL)?;
-    let recipe =
-        registration.telemetry_recipes().iter().find(|recipe| recipe.accepts(&provisional)).ok_or_else(invalid_data)?;
+    let declared = crate::registry::mssql::declaration();
+    let recipe = declared.recipes.iter().find(|recipe| recipe.accepts(&provisional)).ok_or_else(invalid_data)?;
     let request = CollectionRequest { budget: provisional.budget.intersection(&recipe.budget), ..provisional };
     request.validate()?;
     Ok(request)

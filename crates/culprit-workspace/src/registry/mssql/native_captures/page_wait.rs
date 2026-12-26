@@ -7,7 +7,6 @@ use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::{Captured, OwnedCaptures, require_readable_capture};
-use crate::reports::mssql::PageWaitReport;
 use culprit_core::{PageWaitActivityEvidence, telemetry::*};
 use culprit_model::{ActivityScopeBasis, plan::DefinitionPayload};
 use culprit_model::{
@@ -15,6 +14,7 @@ use culprit_model::{
     error::{Error, Result},
     wait_resources::WaitResourceKind,
 };
+use culprit_mssql::request_work::page_waits::report::PageWaitReport;
 use culprit_mssql_provider::native_test_support::{
     PageFixture, WRITER_APPLICATIONS, WRITERS_PER_PATTERN, receipt_directory, run_page_case, save_cost_receipt,
 };

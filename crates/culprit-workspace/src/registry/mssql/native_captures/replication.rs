@@ -14,19 +14,11 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 fn selected_recipe() -> RecipeDescriptor {
-    let recipe = super::super::recipes::declarations()
+    super::super::declaration()
+        .recipes
         .into_iter()
         .find(|recipe| recipe.id == "mssql.replication")
-        .expect("selected installed replication recipe");
-    let installed = crate::registry::registration(culprit_portable_roster::engine_ids::MSSQL)
-        .expect("installed SQL Server registration")
-        .telemetry_recipes()
-        .to_vec()
-        .into_iter()
-        .find(|candidate| candidate.id == "mssql.replication")
-        .expect("registered replication recipe");
-    assert_eq!(installed, recipe);
-    recipe
+        .expect("declared replication recipe")
 }
 
 struct WorkspaceReplicationHost;

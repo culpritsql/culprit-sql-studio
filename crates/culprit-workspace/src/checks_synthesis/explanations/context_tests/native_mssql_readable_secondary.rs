@@ -11,7 +11,7 @@
 //!    `Activity` -> canonical reopen -> `DiagnosticLifecycle::Resolved` Gold retaining the reader and action.
 
 use super::*;
-use crate::registry::mssql::fixture_source::{FixtureSource, capture_request};
+use crate::registry::mssql_server_tests::{FixtureSource, capture_request};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 use culprit_model::limits::OperationGuard;

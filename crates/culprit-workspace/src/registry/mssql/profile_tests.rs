@@ -28,8 +28,8 @@ fn census_request() -> CollectionRequest {
         selection: CollectionSelection::plain_activity(),
         budget: CollectionBudget::default(),
     };
-    let registration = crate::registry::registration(engine_ids::MSSQL).unwrap();
-    let recipe = registration.telemetry_recipes().iter().find(|recipe| recipe.accepts(&request)).unwrap();
+    let declared = crate::registry::mssql::declaration();
+    let recipe = declared.recipes.iter().find(|recipe| recipe.accepts(&request)).unwrap();
     request.budget = request.budget.intersection(&recipe.budget);
     request
 }
@@ -78,8 +78,8 @@ async fn an_activity_poll_of_an_unapproved_release_names_it_and_does_not_look_li
     };
 
     let request = census_request();
-    let registration = crate::registry::registration(engine_ids::MSSQL).unwrap();
-    let recipe = registration.telemetry_recipes().iter().find(|recipe| recipe.accepts(&request)).unwrap();
+    let declared = crate::registry::mssql::declaration();
+    let recipe = declared.recipes.iter().find(|recipe| recipe.accepts(&request)).unwrap();
     let culprit_core::telemetry::RecipeAdmission::BuiltinSafety(policy) = &recipe.admission else {
         panic!("the collector polls with the built-in approval")
     };
@@ -161,9 +161,8 @@ async fn safety_profile_guard_enforces_exact_budget_and_refuses_revoked_executio
     let (basis, focus) = super::saved::execution_profile_question();
     let context = focus.original_context(&basis).unwrap();
     let execution = SourceReadExecutionScope::from_context(focus.question, &context).unwrap();
-    let registration = crate::registry::registration(engine_ids::MSSQL).unwrap();
-    let recipe =
-        registration.telemetry_recipes().iter().find(|recipe| recipe.id == "mssql.current-execution-profile").unwrap();
+    let declared = crate::registry::mssql::declaration();
+    let recipe = declared.recipes.iter().find(|recipe| recipe.id == "mssql.current-execution-profile").unwrap();
     let admission =
         RecipeExecutionAdmission::for_scope(recipe, RecipeCostScope::NativeRead(execution.clone()), &recipe.budget)
             .unwrap();

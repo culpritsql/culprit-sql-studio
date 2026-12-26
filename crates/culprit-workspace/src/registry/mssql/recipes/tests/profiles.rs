@@ -8,7 +8,6 @@ use culprit_core::facts::{
 use culprit_model::{error_detail::CollectionStop, plan::digest};
 use culprit_mssql::focused_recipe::MssqlFocusedRecipeKind as Focused;
 use culprit_mssql_provider::native_test_support::scripted::{self, ScriptError};
-use culprit_portable_roster::engine_ids;
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::{ActivityPopulation, CollectionSubject, CollectionTarget, NativeReadContext, SourceShutdown};
 use futures_util::FutureExt;
@@ -186,10 +185,10 @@ async fn requires_its_policy(binding: &MssqlBinding, recipe: &RecipeDescriptor, 
 
 #[tokio::test]
 async fn every_builtin_recipe_requires_its_registered_policy_and_its_reader_holds_the_approval() {
-    let registration = crate::registry::registration(engine_ids::MSSQL).unwrap();
+    let declared = crate::registry::mssql::declaration();
     let binding = unused_provider("no-native-dispatch.invalid");
     let (mut covered, mut wrong) = (BTreeSet::new(), Vec::new());
-    for recipe in registration.telemetry_recipes() {
+    for recipe in &declared.recipes {
         if !matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)) {
             continue;
         }

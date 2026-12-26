@@ -68,7 +68,7 @@ fn retained_original_expectation_redacts_only_original_sql_and_refuses_any_later
         culprit_model::engine_access::EngineAccess::admitted(owner()),
     )
     .unwrap();
-    report.recorded_incident = Some(crate::reports::mssql::PageWaitRecordedIncident {
+    report.recorded_incident = Some(culprit_mssql::request_work::page_waits::report::PageWaitRecordedIncident {
         original: focus.participant.parent.clone(),
         observed_at: focus.participant.original_observed_at.clone(),
         request: focus.participant.original.key.clone(),

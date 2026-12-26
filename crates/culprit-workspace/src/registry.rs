@@ -4,6 +4,8 @@
 mod hosts;
 #[cfg(feature = "mssql")]
 pub(crate) mod mssql;
+#[cfg(all(test, feature = "mssql-native-tests"))]
+pub(crate) mod mssql_server_tests;
 #[cfg(all(test, feature = "mysql-native-tests"))]
 pub(crate) mod mysql_server_tests;
 

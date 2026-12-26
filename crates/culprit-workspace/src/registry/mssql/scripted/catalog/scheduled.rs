@@ -4,12 +4,11 @@
 use super::*;
 use crate::registry::mssql::{
     outbox_capture::{self, SingleSource},
-    telemetry_routes::builtin_admission,
+    telemetry_routes::{builtin_admission, scheduled_source},
 };
 use culprit_admission::SourceGate;
 use culprit_model::{Error, error_detail::CollectionStop};
 use culprit_native_collector::collector::capture::collect_once;
-use culprit_portable_roster::engine_ids;
 use culprit_protocol::CollectionStatus;
 use futures_util::future::join_all;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -93,17 +92,16 @@ impl Scheduled {
         script: StreamScript,
         limit: impl Fn(&mut CollectionBudget),
     ) -> Self {
-        let registration = crate::registry::registration(engine_ids::MSSQL).unwrap();
         let mut request =
             CollectionRequest { subject: CollectionSubject::Database, selection, budget: CollectionBudget::default() };
-        let recipe = registration.telemetry_recipes().iter().find(|recipe| recipe.accepts(&request)).unwrap();
-        request.budget = recipe.budget.clone();
+        let declared = crate::registry::mssql::declaration();
+        request.budget = declared.recipes.into_iter().find(|recipe| recipe.accepts(&request)).unwrap().budget;
         limit(&mut request.budget);
         let approved = Arc::new(AtomicBool::new(true));
         let approval = approved.clone();
         let profile = builtin_admission(&request, move || approval.load(Ordering::Acquire));
         let (driver, trace) = script.provider("fixture.invalid", 1433).unwrap();
-        let source = registration.profile_source(&MssqlBinding(driver), &request, &profile).unwrap();
+        let source = scheduled_source(&MssqlBinding(driver), &request, &profile).unwrap();
         Self { read, request, source, trace, approved }
     }
 

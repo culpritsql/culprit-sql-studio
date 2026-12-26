@@ -64,10 +64,8 @@ fn owned_snapshot_request(dataset: SnapshotDataset) -> CollectionRequest {
         selection: CollectionSelection::plain_snapshot(dataset),
         budget: CollectionBudget::default(),
     };
-    let recipe = crate::registry::registration(culprit_portable_roster::engine_ids::MSSQL)
-        .unwrap()
-        .telemetry_recipes()
-        .to_vec()
+    let recipe = crate::registry::mssql::declaration()
+        .recipes
         .into_iter()
         .find(|recipe| recipe.accepts(&provisional))
         .expect("snapshot recipe is a declared source");

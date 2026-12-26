@@ -28,13 +28,7 @@ fn fixture_binding() -> MssqlBinding {
 }
 
 fn installed_recipe(id: &str) -> RecipeDescriptor {
-    crate::registry::registration(engine_ids::MSSQL)
-        .unwrap()
-        .telemetry_recipes()
-        .iter()
-        .find(|recipe| recipe.id == id)
-        .unwrap()
-        .clone()
+    super::declaration().recipes.into_iter().find(|recipe| recipe.id == id).unwrap()
 }
 
 #[test]
@@ -204,8 +198,7 @@ fn pool_operational_safety_is_restricted_to_explicit_pool_subjects() {
 
 #[test]
 fn focused_blocking_publishes_the_native_budget_and_selected_revision() {
-    let registration = crate::registry::registration(engine_ids::MSSQL).unwrap();
-    let recipes = registration.telemetry_recipes();
+    let recipes = super::declaration().recipes;
     let recipe = recipes.iter().find(|recipe| recipe.id == "mssql.blocking").unwrap();
     assert_eq!(recipe.selector, RecipeSelector::Focused(FocusedRecipeKind::Blocking));
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);

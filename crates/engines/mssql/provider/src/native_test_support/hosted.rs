@@ -11,8 +11,11 @@ pub async fn read(provider: &crate::MssqlProvider, sql: &str) -> culprit_model::
     culprit_protocol::confirm_shutdown(reader.close().await, result)
 }
 
+pub mod replica_script;
+
 /// Script rows at the native reader boundary of an isolated installed provider.
 pub mod scripted {
+    pub use super::replica_script as replication;
     #[cfg(debug_assertions)]
     pub use crate::activity::page_targets::script_support as page_targets;
     pub use crate::telemetry::compilation_script as compilation;
