@@ -1,7 +1,8 @@
 //! Who waits for the log rate blocks nobody, so there is no chain. The incident still asks what those involved run.
 use super::{
     CollectionDescription, DefinitionPayload, DiagnosticAnalysisIssue, DiagnosticCaptureRef, DiagnosticCheckpoint,
-    DiagnosticFocus, NativeIdentity, SourceObservation, StateSourceCoverage, frame, limits::resource_waiters, observe,
+    DiagnosticFocus, NativeIdentity, SourceObservation, StateSourceCoverage, limits::resource_waiters, observe,
+    request_memory::memory_frame,
 };
 use crate::telemetry::{
     ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityRequestFocus, DiagnosticFocusPlan,
@@ -21,7 +22,7 @@ fn asked() -> (DiagnosticCheckpoint, ActivityRequestFocus, AskedChain) {
     for (row, statement) in rows.iter_mut().zip(["insert", "delete", "insert"]) {
         row.statement_identity = Some(NativeIdentity::new(statement));
     }
-    let poll = frame(1, rows, true);
+    let poll = memory_frame(1, rows, true);
     let opened = observe(&poll, None).checkpoint;
     let [episode] = opened.episodes.as_slice() else { panic!("one shortage, one incident") };
     let rows = poll.2.iter().map(|(reference, row)| (reference, row));
@@ -35,9 +36,9 @@ fn asked() -> (DiagnosticCheckpoint, ActivityRequestFocus, AskedChain) {
     (opened, *focus, chain)
 }
 
-/// What the read of the texts brought back. It looked at no session.
+/// What the read of the texts brought back from the same server. It looked at no session.
 fn read(focus: &ActivityRequestFocus, chain: ChainAnswers) -> (CollectionDescription, DiagnosticCaptureRef) {
-    let (mut source, mut input, _) = frame(2, vec![], true);
+    let (mut source, mut input, _) = memory_frame(2, vec![], true);
     let SourceObservation::Activity { snapshot, .. } = source.observation else { unreachable!() };
     let mut snapshot = snapshot;
     snapshot.coverage = StateSourceCoverage::observed("focused-blocking".into(), 0, false);
