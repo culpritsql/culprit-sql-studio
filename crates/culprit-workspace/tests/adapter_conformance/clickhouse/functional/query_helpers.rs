@@ -44,6 +44,8 @@ pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
     let from = (original_time - chrono::Duration::minutes(1)).timestamp_nanos_opt().unwrap();
     let until = (original_time + chrono::Duration::minutes(1)).timestamp_nanos_opt().unwrap();
     let after = (original_time + chrono::Duration::days(8)).timestamp_nanos_opt().unwrap();
+    // The status only counts an incident of which there was news in the last seven days.
+    let within_a_week = (original_time + chrono::Duration::days(6)).timestamp_nanos_opt().unwrap();
     // An alert asks what arrived. All of it is about 2020, and it arrives while the test runs.
     let arrived = "from=now64(9,'UTC')-INTERVAL 1 HOUR,until=now64(9,'UTC'),asof=now64(9,'UTC')";
     let first = Scenario::new(
@@ -195,7 +197,7 @@ pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
         "conflicting original clocks withhold novelty even with a unique later active head"
     );
     assert_eq!(count(server, &since).await, 0, "the conflicting later clock cannot create a fresh alert");
-    assert_first_unavailable(server, &label, after).await;
+    assert_first_unavailable(server, &label, within_a_week).await;
     let (resolved_source, resolved) = crate::capture_fixtures::derived_diagnoses::unresolved_derived_diagnosis_output();
     assert_eq!(resolved.incidents[0].entry.lifecycle, DiagnosticLifecycle::Resolved);
     assert_eq!(resolved.incidents[0].entry.episode_id, output.incidents[0].entry.episode_id);
@@ -269,7 +271,7 @@ pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
         match case {
             crate::capture_fixtures::derived_diagnoses::FirstObservationCase::LaterActive => {
                 assert_eq!(count(server, &call).await, 0, "a retained later head cannot invent revision1");
-                assert_first_unavailable(server, selected, after).await;
+                assert_first_unavailable(server, selected, within_a_week).await;
             }
             crate::capture_fixtures::derived_diagnoses::FirstObservationCase::Original => {
                 assert_eq!(count(server, &call).await, 1, "one consistent first original establishes recorded novelty");
@@ -284,7 +286,7 @@ pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
         0,
         "conflicting first receipts cannot be collapsed into a known onset"
     );
-    assert_first_unavailable(server, &reference_label, after).await;
+    assert_first_unavailable(server, &reference_label, within_a_week).await;
     super::analyses::assert_shown_once(server, catalog, &output.description).await;
     super::analyses::assert_found_in_their_hours(server, catalog, &output.description).await;
 }

@@ -49,7 +49,12 @@ pub(super) async fn assert_neither_is_shown(
             emulator.management(true, &format!(".append {table} <|\nunion {again}"));
         }
         let shown = async |view: &str, column: &str| {
-            let rows = copies.strings(format!("{name}{view}(now()) | distinct {column}"), &[column]).await;
+            // The incidents are asked for by their episodes. Here that is every one.
+            let episodes = match view {
+                "EpisodeRows" => "(CulpritIncidentsV1 | distinct EpisodeId),",
+                _ => "",
+            };
+            let rows = copies.strings(format!("{name}{view}({episodes}now()) | distinct {column}"), &[column]).await;
             rows.into_iter().map(|mut row| row.remove(0)).collect::<Vec<_>>()
         };
         assert_withheld(view, &written, &shown(view, "RangeId").await);

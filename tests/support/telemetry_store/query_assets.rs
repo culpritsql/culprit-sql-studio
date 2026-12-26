@@ -52,6 +52,11 @@ fn definition<'a>(commands: &'a [String], name: &str) -> &'a String {
     commands.iter().find(|command| command.contains(&function) || command.contains(&view)).unwrap()
 }
 
+fn installed_name(command: &str) -> &str {
+    let start = [" function ", " VIEW "].into_iter().find_map(|kind| command.split_once(kind)).unwrap().1;
+    start.split(['(', ' ']).next().unwrap()
+}
+
 #[test]
 fn friendly_helpers_keep_publication_membership_and_closed_namespace_binding_for_all_three_gold_families() {
     let b = binding();
@@ -59,9 +64,10 @@ fn friendly_helpers_keep_publication_membership_and_closed_namespace_binding_for
     let text = assets.commands.join("\n");
     assert!(text.contains(&b.contract_id) && text.contains(&b.recovery_store_id) && text.contains(&b.schema_digest));
     for (view, table) in [
-        ("PilotIncidentRows", "CulpritIncidentsV1"),
         ("PilotFindingRows", "CulpritFindingsV1"),
         ("PilotChangeRows", "CulpritChangesV1"),
+        ("PilotChosenFindings", "CulpritFindingsV1"),
+        ("PilotChosenDeadlocks", "CulpritDeadlocksV1"),
     ] {
         let rows = definition(&assets.commands, view);
         for guard in [
@@ -131,9 +137,7 @@ fn episode_heads_precede_window_and_rules_selection_and_alerts_show_the_latest_s
         assert_eq!(alert.matches(told).count(), 1, "nothing is selected by {told}");
     }
     assert!(
-        text.contains("OutputRowsComplete")
-            && text.contains("IncidentRowsComplete")
-            && text.contains("incomplete-output")
+        text.contains("OutputRowsComplete") && text.contains("LastIncompleteAt") && text.contains("incomplete-output")
     );
     assert!(
         text.contains("ambiguous-label")
@@ -167,34 +171,34 @@ fn every_alert_asks_for_the_first_arrival_of_the_case_itself() {
     let assets = configured(binding()).unwrap();
     let publications = definition(&assets.commands, "PilotNewPublications");
     assert!(publications.contains("ArrivedAt") && !publications.contains("CollectedUntil <"), "however late it is");
-    // The rows of the deadlocks come with their own publications, or each look would read the whole archive.
-    let arrived = definition(&assets.commands, "PilotArrivedReads");
-    assert!(arrived.contains("PilotNewPublications("));
-    let deadlocks = definition(&assets.commands, "PilotArrivedDeadlocks");
-    assert!(deadlocks.contains("PilotArrivedReads(") && !deadlocks.contains("Namespace"));
-    for (name, arrived, table, identity) in [
+    // A copy that contradicts another one and an analysis with rows missing are shown nowhere, so they are no arrival.
+    // Only the rows that the views show say when a case arrived, and only those of the ranges that can have it are read.
+    let first = definition(&assets.commands, "PilotFirstArrivals");
+    assert!(first.contains("FirstArrivedAt") && first.contains("min(ArrivedAt)"));
+    for (name, shown, table, identity) in [
         (
             "PilotNewIncidentWindow",
-            "PilotNewPublications(",
+            "PilotEpisodeRows(",
             "CulpritIncidentsV1",
             ["EpisodeId", "TargetId", "OriginalScopeId", "ControllerVersion"],
         ),
         (
             "PilotNewFindings",
-            "PilotNewPublications(",
+            "PilotChosenFindings(",
             "CulpritFindingsV1",
             ["ResourceId", "CaseId", "Severity", "JudgedReadUntil"],
         ),
         (
             "PilotNewDeadlocks",
-            "PilotArrivedDeadlocks(",
+            "PilotChosenDeadlocks(",
             "CulpritDeadlocksV1",
             ["ResourceId", "SourceId", "EventPosition", "EventAt"],
         ),
     ] {
         let first = definition(&assets.commands, name);
-        assert!(first.contains(arrived), "{name} starts from what arrived");
-        assert!(first.contains(table), "{name} looks for an earlier copy in the table itself, whoever wrote it");
+        assert!(first.contains("PilotNewPublications("), "{name} starts from what arrived");
+        assert!(first.contains(table), "{name} finds in the table itself which ranges can have the case");
+        assert!(first.contains(shown) && first.contains("PilotFirstArrivals"), "{name} counts only what is shown");
         for column in identity {
             assert!(first.matches(column).count() >= 2, "{name} finds an earlier copy by {column}");
         }
@@ -331,9 +335,7 @@ fn operator_namespace_queries_keep_exact_source_populations_and_do_not_promote_e
     assert!(collection.contains("PilotNewestReads("));
     assert!(!collection.contains("Header.recorded_at") && !collection.contains("'recorded_at'"));
     let status = definition(&assets.commands, "PilotStatusRows");
-    assert!(
-        status.contains("ResourceId") && status.contains("OriginalHeadCount") && status.contains("SelectedHeadCount")
-    );
+    assert!(status.contains("ResourceId") && status.contains("PilotIncidentCounts("));
     for state in [
         "unknown-clock",
         "stale",
@@ -525,4 +527,57 @@ fn the_guide_prints_the_example_that_the_package_ships() {
     let example = assets.examples.iter().find(|example| example.name == "query-store-executions").unwrap();
     let guide = include_str!("../../../docs/warehouse-queries.md");
     assert!(guide.contains(&format!("```{}\n{}\n```", STORE.language, example.query)), "{}", example.query);
+}
+
+/// The archive grows with each day, and what the status, the fleet and the alarms say doesn't. A query that reads the rows
+/// of every analysis for that was the slowest of the pack.
+#[test]
+fn what_runs_every_minute_reads_the_analyses_that_it_shows_and_not_the_whole_archive() {
+    let assets = configured(binding()).unwrap();
+    let every_analysis = ["PilotFindingRows(", "PilotChangeRows(", "PilotCountingFindings("];
+    let calls = |name: &str| {
+        let command = definition(&assets.commands, name);
+        let is_called = |other: &&String| {
+            let other = installed_name(other);
+            other != name && command.contains(&format!("{other}("))
+        };
+        assets.commands.iter().filter(is_called).map(|other| installed_name(other).to_owned()).collect::<Vec<_>>()
+    };
+    for start in ["PilotStatusRows", "PilotNewIncidentWindow", "PilotHeldBackIncidents", "PilotNewDeadlocks"] {
+        let (mut open, mut seen) = (vec![start.to_owned()], std::collections::BTreeSet::new());
+        while let Some(name) = open.pop() {
+            for whole in every_analysis {
+                let command = definition(&assets.commands, &name);
+                assert!(!command.contains(whole), "{start} reads every row of the archive in {name}: {whole}");
+            }
+            open.extend(calls(&name).into_iter().filter(|other| seen.insert(other.clone())));
+        }
+        assert!(seen.len() > 1, "{start}: {seen:?}");
+    }
+    let rows = assets.commands.iter().filter(|command| command.contains("CulpritIncidentsV1"));
+    let whole = rows.filter(|command| command.contains("PilotAnalysisReads(")).map(|command| installed_name(command));
+    let whole = whole.filter(|name| !name.starts_with("PilotAnswer")).collect::<Vec<_>>();
+    assert!(whole.is_empty(), "the rows of every incident: {whole:?}");
+}
+
+/// Somebody closes a laptop, and nobody ever says that an incident ended. It stops counting after a week, but the status
+/// says how many there are and since when the oldest has no news.
+#[test]
+fn an_incident_without_news_for_a_week_leaves_the_count_and_the_status_says_so() {
+    let assets = configured(binding()).unwrap();
+    let days = source_rhythm::UNREAD_AFTER_DAYS.to_string();
+    let counting =
+        assets.commands.iter().filter(|command| command.contains("AS IsFollowed") || command.contains("IsFollowed="));
+    let counting = counting.collect::<Vec<_>>();
+    assert!(matches!(counting[..], [one] if one.contains(&days)), "one place says who is still followed");
+    // What is stored but not published, and what contradicts another copy, only says which incidents to look at.
+    assert!(counting[0].contains("PilotNewestStates(") && counting[0].contains("PilotPossiblyOpen("));
+    assert!(definition(&assets.commands, "PilotIncidentCounts").contains("WithoutNews"));
+    for view in ["PilotStatusRows", "PilotFleetSummary"] {
+        let shown = definition(&assets.commands, view);
+        for column in ["ActiveIncidents", "UncertainIncidents", "IncidentsWithoutNews", "OldestNewsAt"] {
+            assert!(shown.contains(column), "{view}: {column}");
+        }
+    }
+    assert!(!definition(&assets.commands, "PilotFleetSummary").contains("PilotHeads("), "one place counts them");
 }

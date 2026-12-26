@@ -6,6 +6,7 @@ use crate::adapter_conformance::{
         Alert, DeadlockRow, OVER, Row, Rules, STEPS, alarms, arriving, assert_both_times, assert_new_deadlocks,
         assert_told, databases, deadlocks_arriving, held_back,
     },
+    open_incidents::{self, Counts},
     several_analyses,
     source_rhythm::{
         COMPLETE, CUT_SHORT, NO_COUNTS, assert_alarms, assert_states, assert_statuses, published, written_counts,
@@ -298,6 +299,40 @@ pub(super) async fn assert_counting(
             several_analyses::assert_listed(database, list, listed.into_iter().flatten().collect());
         }
     }
+}
+
+/// Which incidents the status and the fleet count as open, and how the newest state of each one is shown.
+pub(super) async fn assert_open_incidents(
+    emulator: &Emulator,
+    template: &CommittedRange,
+    description: &DerivedDiagnosisDescription,
+) {
+    let copies = Copies::new(emulator, "OpenIncidents", template, description);
+    let (name, began) = (copies.name, copies.now().await);
+    copies.deliver(&began, &open_incidents::published());
+    // The fleet doesn't say why an incident isn't shown. The status does.
+    for (call, not_shown, first) in [
+        ("StatusRows(now(),30m)", "UnselectedIncidentHeads", "UnavailableFirstObservations"),
+        ("FleetSummary(now()-1d,now(),now(),30m)", "0", "0"),
+    ] {
+        let counted = format!(
+            "{name}{call} | project Alias,Active=tostring(ActiveIncidents),Uncertain=tostring(UncertainIncidents),NotShown=tostring({not_shown}),First=tostring({first}),WithoutNews=tostring(IncidentsWithoutNews),Oldest=tostring(datetime_diff(\"minute\",datetime({began}),OldestNewsAt))"
+        );
+        let columns = ["Alias", "Active", "Uncertain", "NotShown", "First", "WithoutNews", "Oldest"];
+        let counted = copies.strings(counted, &columns).await;
+        let counted = counted.into_iter().map(|row| {
+            let [active, uncertain, not_shown, without_first_record, without_news] =
+                [1, 2, 3, 4, 5].map(|cell| row[cell].parse().unwrap());
+            let oldest_news = row[6].parse().ok();
+            let counts = Counts { active, uncertain, not_shown, without_first_record, without_news, oldest_news };
+            (row[0].clone(), counts)
+        });
+        open_incidents::assert_counted(call, &counted.collect::<Vec<_>>());
+    }
+    let heads = format!("{name}Heads({EVERY_EPISODE},now()) | project EpisodeId,Lifecycle");
+    let heads = copies.strings(heads, &["EpisodeId", "Lifecycle"]).await;
+    let heads = heads.into_iter().map(|row| <[String; 2]>::try_from(row).unwrap().into());
+    open_incidents::assert_stand(&heads.collect::<Vec<_>>());
 }
 
 /// The shared cases about late sources, the state of a database and the alarm.

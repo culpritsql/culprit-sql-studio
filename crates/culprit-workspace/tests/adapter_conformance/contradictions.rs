@@ -7,7 +7,7 @@ use culprit_evidence::analytical::schema::{OutputColumn, control::PUBLICATIONS};
 /// Each table, with the view that shows its rows.
 pub const TABLES: [(&str, &str); 4] = [
     (PUBLICATIONS, "Published"),
-    ("CulpritIncidentsV1", "IncidentRows"),
+    ("CulpritIncidentsV1", "EpisodeRows"),
     ("CulpritFindingsV1", "FindingRows"),
     ("CulpritChangesV1", "ChangeRows"),
 ];

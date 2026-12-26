@@ -1,5 +1,8 @@
 //! Parameterized read helpers above the shared eligibility templates. No native detector is implemented in SQL.
-use crate::{catalog::SchemaCatalog, eligibility};
+use crate::{
+    catalog::SchemaCatalog,
+    eligibility::{self, Published},
+};
 use culprit_evidence::analytical::{
     arrivals,
     query_helpers::{
@@ -40,19 +43,21 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     let n = &binding.policy.name;
     let (contract, store) = (literal(&binding.contract_id), literal(&binding.recovery_store_id));
     let asof = "asof={asof:DateTime64(9, 'UTC')}";
-    let arriving = format!("from={{from:DateTime64(9, 'UTC')}},until={{until:DateTime64(9, 'UTC')}},{asof}");
     let analyses = format!("{n}AnalysisReads({asof})");
     let local = LOCAL_SOURCES.map(literal).join(",");
     let derived = literal(DERIVED_DIAGNOSIS_SOURCE);
     let archive = format!("ContractId={contract} AND RecoveryStoreId={store}");
-    let publications = |view: &str, chosen: &str| {
-        eligibility::published_where(&catalog, &format!("{n}{view}"), &archive, chosen, &history)
+    let copies = |view: &str, chosen: &str| {
+        eligibility::published_copies(&catalog, &format!("{n}{view}"), &archive, chosen, &history)
+    };
+    let newest_reads =
+        |chosen: &str| eligibility::published_where(&catalog, &format!("{n}NewestReads"), &archive, chosen, &history);
+    let every_analysis = Published {
+        view: analyses.clone(),
+        ranges: format!("(SELECT RangeId FROM {PUBLICATIONS} WHERE SourceName={derived})"),
     };
     let rows = |stream, view: &str| -> Result<String> {
-        Ok(eligibility::eligible_among(catalog.get(stream)?, &format!("{n}{view}"), &analyses))
-    };
-    let batches = |stream, view: &str| -> Result<String> {
-        Ok(eligibility::complete_batches(catalog.get(stream)?, &format!("{n}{view}"), &analyses))
+        Ok(eligibility::eligible_among(catalog.get(stream)?, &format!("{n}{view}"), &every_analysis, "1"))
     };
     let newest = format!(
         "SourceName NOT IN ({local}) AND (ResourceId,LogicalSourceId,CollectedUntil) IN (SELECT ResourceId,LogicalSourceId,LastReadAt FROM {n}Sources({asof}))"
@@ -63,26 +68,11 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         stored: &format!("ContractId={contract} AND CollectedUntil<={{asof:DateTime64(9, 'UTC')}}"),
     };
     let mut values = vec![
-        ("$ANALYSIS_READS", publications("AnalysisReads", &format!("SourceName={derived}"))),
-        ("$NEWEST_READS", publications("NewestReads", &newest)),
-        (
-            "$ARRIVED_READS",
-            publications("ArrivedReads", &format!("RangeId IN (SELECT RangeId FROM {n}NewPublications({arriving}))")),
-        ),
-        (
-            "$ARRIVED_DEADLOCKS",
-            eligibility::eligible_among(
-                deadlocks,
-                &format!("{n}ArrivedDeadlocks"),
-                &format!("{n}ArrivedReads({arriving})"),
-            ),
-        ),
-        ("$INCIDENT_ROWS", rows(TelemetryStream::DerivedIncidents, "IncidentRows")?),
+        ("$SOURCE_READS", copies("SourceReads", "1")),
+        ("$ANALYSIS_READS", copies("AnalysisReads", &format!("SourceName={derived}"))),
+        ("$NEWEST_READS", newest_reads(&newest)),
         ("$FINDING_ROWS", rows(TelemetryStream::DerivedFindings, "FindingRows")?),
         ("$CHANGE_ROWS", rows(TelemetryStream::DerivedChanges, "ChangeRows")?),
-        ("$INCIDENT_BATCHES", batches(TelemetryStream::DerivedIncidents, "IncidentBatches")?),
-        ("$FINDING_BATCHES", batches(TelemetryStream::DerivedFindings, "FindingBatches")?),
-        ("$CHANGE_BATCHES", batches(TelemetryStream::DerivedChanges, "ChangeBatches")?),
         ("$LOCAL_SOURCES", local.clone()),
         ("$ANALYSES", derived.clone()),
         ("$SCHEMA", literal(catalog.digest())),
@@ -106,6 +96,8 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         ("$MOMENTARY", momentary_lifecycles(|name| Ok(literal(name)))?),
         ("$OVERRULED_FINDINGS", overruled.overruled_findings()?),
     ];
+    let chosen = ChosenAnalyses { catalog: &catalog, binding: &binding, archive: &archive, history: &history };
+    values.extend(chosen.values()?);
     values.extend(source_rhythm::numbers());
     values.extend(arrivals::numbers(|name| Ok(literal(name)))?);
     let text = render_friendly_query(include_str!("sql/friendly.sql"), &values)?;
@@ -167,7 +159,7 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     });
     examples.push(QueryExample {
         name: "held-back-incidents",
-        query: format!("SELECT * FROM {n}HeldBackIncidents(asof=now64(9,'UTC')) WHERE ConnectionAlias={{resource:String}} AND LastRecordedAt>=now64(9,'UTC')-INTERVAL {} HOUR", arrivals::NEWS_HOURS),
+        query: format!("SELECT * FROM {n}HeldBackIncidents(from=now64(9,'UTC')-INTERVAL {} HOUR,asof=now64(9,'UTC')) WHERE ConnectionAlias={{resource:String}}", arrivals::NEWS_HOURS),
     });
     examples.push(QueryExample {
         name: "native-deadlock-window",
@@ -190,9 +182,11 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     Ok(QueryHelperAssets { binding, commands, script, examples, operator })
 }
 mod answers;
+mod chosen_analyses;
 mod operators;
 mod query_store;
 pub(crate) mod ranked_cases;
+use chosen_analyses::ChosenAnalyses;
 use ranked_cases::{Analyses, is_analyzer, is_made_by};
 #[cfg(test)]
 mod tests;

@@ -19,6 +19,16 @@ struct Delivery {
     /// Whether the analysis had all inputs that it chose.
     is_whole: bool,
     shows: Shows,
+    copies: Copies,
+}
+/// Whether the views can show what was written.
+#[derive(Clone, Copy, PartialEq)]
+enum Copies {
+    Good,
+    /// Each row is there twice, with another score. Nobody knows which one is right.
+    Contradicting,
+    /// The publication promises one row more than what arrived.
+    WithRowsMissing,
 }
 /// How the incident stands.
 #[derive(Clone, Copy)]
@@ -54,6 +64,7 @@ const FOUND: Delivery = Delivery {
     severity: "high",
     is_whole: true,
     shows: Shows::Both,
+    copies: Copies::Good,
 };
 /// Older than what an alert still tells about a finding, or about something that was over in a moment.
 const TOO_OLD: u32 = NEWS_HOURS * 60 + 60;
@@ -140,6 +151,17 @@ fn cases() -> Vec<Case> {
             database: "the first analysis of the read had only a part",
             steps: [vec![Delivery { rules: Rules::Others, is_whole: false, ..FOUND }], vec![FOUND]],
             told: [INCIDENT, FINDING],
+        },
+        Case {
+            // What no view shows is no arrival. Otherwise the case would never be told.
+            database: "the first copies of an analysis contradict each other",
+            steps: [vec![Delivery { rules: Rules::Others, copies: Copies::Contradicting, ..FOUND }], vec![FOUND]],
+            told: [NOTHING, ONE],
+        },
+        Case {
+            database: "the first analysis of the read arrived without some of its rows",
+            steps: [vec![Delivery { rules: Rules::Others, copies: Copies::WithRowsMissing, ..FOUND }], vec![FOUND]],
+            told: [NOTHING, ONE],
         },
         Case {
             database: "a finding that gets worse",
@@ -263,11 +285,12 @@ pub fn arriving(step: usize) -> Vec<Row> {
                 |other: &&Delivery| (other.read_ended, other.rules) == (delivery.read_ended, delivery.rules);
             let place = case.steps[step][..number].iter().filter(of_the_analysis).count() + 1;
             let analysis_id = key(&["analysis", case.database, &delivery.read_ended.to_string(), rules]);
-            rows.push(Row {
+            let of_one_score = |score| Row {
                 range_id: analysis_id.clone(),
-                analysis_id,
+                analysis_id: analysis_id.clone(),
                 place,
-                cases: case.steps[step].iter().filter(of_the_analysis).count(),
+                cases: case.steps[step].iter().filter(of_the_analysis).count()
+                    + usize::from(delivery.copies == Copies::WithRowsMissing),
                 resource_id: key(&["database", case.database]),
                 alias: case.database,
                 judged_source_id: key(&["scope", case.database]),
@@ -287,12 +310,16 @@ pub fn arriving(step: usize) -> Vec<Row> {
                     State::Happened(first, last) => [first, last],
                 },
                 rules: delivery.rules,
-                score: delivery.score,
+                score,
                 severity: delivery.severity,
                 is_whole: delivery.is_whole,
                 has_incident: matches!(delivery.shows, Shows::Both | Shows::Incident),
                 has_finding: matches!(delivery.shows, Shows::Both | Shows::Finding),
-            });
+            };
+            rows.push(of_one_score(delivery.score));
+            if delivery.copies == Copies::Contradicting {
+                rows.push(of_one_score(delivery.score + 1));
+            }
         }
     }
     rows
@@ -352,6 +379,8 @@ enum Copied {
     /// The definition of a statement or of a plan is still on its way.
     WithoutTexts,
     Whole,
+    /// It's there twice, with another time.
+    Contradicting,
 }
 
 /// A deadlock that happened so many minutes before the cases begin, in a database that has an analysis.
@@ -362,7 +391,7 @@ struct Deadlock {
     /// The step after which it is new.
     told: Option<usize>,
 }
-const DEADLOCKS: [Deadlock; 4] = [
+const DEADLOCKS: [Deadlock; 5] = [
     Deadlock { name: "just now, and read twice", happened: 2, arrives: [Copied::Whole, Copied::Whole], told: Some(0) },
     Deadlock {
         name: "its texts come later",
@@ -371,6 +400,12 @@ const DEADLOCKS: [Deadlock; 4] = [
         told: Some(0),
     },
     Deadlock { name: "held back by an outage", happened: 180, arrives: [Copied::No, Copied::Whole], told: Some(1) },
+    Deadlock {
+        name: "its first copies contradict each other",
+        happened: 4,
+        arrives: [Copied::Contradicting, Copied::Whole],
+        told: Some(1),
+    },
     Deadlock { name: "from before yesterday", happened: TOO_OLD, arrives: [Copied::Whole, Copied::No], told: None },
 ];
 const WITH_DEADLOCKS: &str = "an hour that ended long ago";
@@ -388,15 +423,19 @@ pub struct DeadlockRow {
 /// All deadlocks that arrive in a step, each with its own read.
 pub fn deadlocks_arriving(step: usize) -> Vec<DeadlockRow> {
     let arriving = DEADLOCKS.iter().filter(|deadlock| deadlock.arrives[step] != Copied::No);
-    let row = |deadlock: &Deadlock| DeadlockRow {
+    let row = |deadlock: &Deadlock, happened: u32| DeadlockRow {
         range_id: key(&["deadlocks", deadlock.name, &step.to_string()]),
         resource_id: key(&["database", WITH_DEADLOCKS]),
         source_id: key(&["events", WITH_DEADLOCKS]),
         position: key(&["position", deadlock.name]),
-        happened: deadlock.happened,
-        has_texts: deadlock.arrives[step] == Copied::Whole,
+        happened,
+        has_texts: deadlock.arrives[step] != Copied::WithoutTexts,
     };
-    arriving.map(row).collect()
+    let copies = |deadlock: &Deadlock| {
+        let other = (deadlock.arrives[step] == Copied::Contradicting).then(|| row(deadlock, deadlock.happened + 1));
+        [row(deadlock, deadlock.happened)].into_iter().chain(other).collect::<Vec<_>>()
+    };
+    arriving.flat_map(copies).collect()
 }
 
 /// The positions of the deadlocks that are new after a step.

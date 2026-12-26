@@ -29,8 +29,11 @@ fn physical_storage_and_canonical_views_share_one_complete_contract() {
     }
     assert!(script.contains(&assets.schema_digest));
     assert!(script.contains("R.ManifestSha256!=M.PublishedManifest"));
-    assert!(script.contains("GROUP BY RangeId,BatchId,RowOrdinal HAVING count()>1"), "two copies of a row are compared");
-    assert!(script.contains("WHERE WrongRowsInRange=0 AND FoundRows=ExpectedRows"));
+    assert!(
+        script.contains("GROUP BY RangeId,BatchId,RowOrdinal HAVING count()>1"),
+        "two copies of a row are compared"
+    );
+    assert!(script.contains("QUALIFY FoundRows=any(M.ExpectedRows) AND sum(InvalidRows+"));
     assert!(script.contains("JSONExtractBool(Coverage,'complete_scope')"));
     assert!(script.contains("JSONExtractBool(SourceDescription,'observation','data','coverage','complete_scope')"));
     assert!(script.contains(

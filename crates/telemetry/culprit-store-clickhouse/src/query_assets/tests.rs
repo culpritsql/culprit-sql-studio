@@ -43,32 +43,64 @@ fn resources_read_the_single_shared_completeness_owner_after_its_dependencies_ar
     assert!(completeness < resources);
     let query = &definitions[resources];
     assert!(query.contains("OutputRowsComplete"));
-    assert!(query.contains("FROM PilotCompleteness(asof="));
+    assert!(query.contains("FROM PilotCompleteness(ranges=(SELECT groupArray(RangeId) FROM PilotNewestAnalyses("));
     assert!(!query.contains("FROM PilotHeaders("));
     assert!(!query.contains("count()"));
-    for name in ["IncidentRows", "FindingRows", "ChangeRows"] {
+    for name in ["ChosenReads", "IncidentBatches", "FindingBatches", "ChangeBatches"] {
         assert!(position(name) < completeness);
     }
 }
 
 /// ClickHouse plans a view again for each of its uses, with everything below it.
 #[test]
-fn the_status_asks_for_its_rows_once_and_a_head_checks_only_its_incidents() {
+fn the_status_asks_for_its_rows_once_and_a_head_checks_only_the_analyses_since_then() {
     let assets = configured(binding()).unwrap();
     let uses = |view: &str, used: &str| {
         let start = format!("CREATE OR REPLACE VIEW Pilot{view} SQL SECURITY INVOKER AS");
         let command = assets.commands.iter().find(|command| command.starts_with(&start)).unwrap();
-        command.matches(&format!(" Pilot{used}(asof=")).count()
+        command.matches(&format!(" Pilot{used}(")).count()
     };
-    assert_eq!((uses("Status", "StatusRows"), uses("StatusRows", "Completeness")), (1, 1));
-    assert_eq!((uses("HeadBasis", "IncidentCompleteness"), uses("HeadBasis", "Completeness")), (1, 0));
+    let counted = ["Completeness", "IncidentCounts", "Heads", "EpisodeRows"];
+    assert_eq!((uses("Status", "StatusRows"), counted.map(|view| uses("StatusRows", view))), (1, [1, 1, 0, 0]));
+    assert_eq!(["Heads", "OpenEpisodes"].map(|view| uses("IncidentCounts", view)), [1; 2]);
+    assert_eq!(["PossiblyOpen", "NewestStates"].map(|rows| uses("OpenEpisodes", rows)), [1; 2]);
+    let read = ["IncompleteIncidents", "Completeness", "ConsistentOriginals", "EpisodeRows"];
+    assert_eq!(read.map(|rows| uses("HeadBasis", rows)), [1, 0, 1, 0]);
+    // Whoever asks for heads knows the newest states already, or reads them once.
+    assert_eq!(["NewestStates", "Heads"].map(|rows| uses("IncidentWindow", rows)), [1; 2]);
+    assert_eq!(["LaterReads", "LaterBatches"].map(|rows| uses("IncompleteIncidents", rows)), [1, 1]);
     let read = ["Headers", "IncidentBatches", "FindingBatches", "ChangeBatches"];
-    assert_eq!(read.map(|rows| uses("IncidentCompleteness", rows)), [1, 1, 0, 0]);
     assert_eq!(read.map(|rows| uses("Completeness", rows)), [1; 4]);
     assert_eq!((uses("CountingFindings", "FindingRows"), uses("NewFindings", "CountingFindings")), (1, 1));
     // The same is true of a named subquery. What it found is asked once for the rows and once for all their cases.
     let new = assets.commands.iter().find(|command| command.contains("VIEW PilotNewFindings ")).unwrap();
     assert_eq!(new.matches("FROM Found").count(), 2);
+}
+
+/// Where a view says `x IN Alias`, ClickHouse stores the subquery of that name there once more, and plans it twice.
+#[test]
+fn no_view_looks_a_value_up_in_a_named_subquery() {
+    for command in &configured(binding()).unwrap().commands {
+        let looked_up =
+            command.split(" IN ").skip(1).filter_map(|rest| rest.split(|c: char| !c.is_alphanumeric()).next());
+        let names = looked_up.filter(|name| !name.is_empty()).collect::<Vec<_>>();
+        assert!(names.is_empty(), "{}: {names:?}", command.lines().next().unwrap());
+    }
+}
+
+/// ClickHouse hands a list on from view to view only up to about one MiB, and searches a longer one again for each row.
+/// So what grows with the window is asked for in place, and incidents are named by a short key.
+#[test]
+fn no_list_that_grows_with_the_window_is_handed_on() {
+    let assets = configured(binding()).unwrap();
+    let view = |name: &str| {
+        assets.commands.iter().find(|command| command.contains(&format!("VIEW Pilot{name} "))).unwrap().as_str()
+    };
+    assert!(!view("FirstArrivals").contains('{'), "it has no parameter");
+    for name in ["NewPublications", "NewIncidentWindow", "NewFindings", "NewDeadlocks"] {
+        assert!(view(name).contains("FROM PilotFirstArrivals WHERE RangeId IN ("), "{name}");
+    }
+    assert!(!assets.commands.concat().contains("{episodes:Array(String)}"));
 }
 
 #[test]
@@ -98,12 +130,11 @@ fn first_observation_consistency_precedes_its_window_and_is_shared_by_heads_aler
         })
         .unwrap();
     assert!(alert.contains("PilotConsistentOriginals(") && alert.contains("FirstRecordedObservation"));
-    let status = definitions
-        .iter()
-        .find(|command| command.contains("VIEW PilotStatusRows ") || command.contains("function PilotStatusRows("))
-        .unwrap();
-    assert!(status.contains("PilotHeads(") && status.contains("FirstRecordedObservation"));
-    assert!(status.contains("first-observation-unavailable") && status.contains("UnavailableFirstObservations"));
+    let view = |name: &str| definitions.iter().find(|command| command.contains(&format!("VIEW {name} "))).unwrap();
+    let (counts, status) = (view("PilotIncidentCounts"), view("PilotStatusRows"));
+    assert!(counts.contains("PilotHeads(") && counts.contains("FirstRecordedObservation"));
+    assert!(status.contains("PilotIncidentCounts(") && status.contains("UnavailableFirstObservations"));
+    assert!(status.contains("first-observation-unavailable"));
 }
 
 #[test]

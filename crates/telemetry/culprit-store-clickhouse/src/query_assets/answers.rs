@@ -5,7 +5,10 @@ use super::{
     ranked_cases::{Analyses, RankedCases},
     split,
 };
-use crate::{catalog::SchemaCatalog, eligibility};
+use crate::{
+    catalog::SchemaCatalog,
+    eligibility::{self, Published},
+};
 use culprit_evidence::analytical::{
     query_helpers::{QueryHelperBinding, render_friendly_query},
     ranked_answers::{MOST_ANSWERS, OPEN_WITHOUT_NEWS_DAYS},
@@ -37,8 +40,8 @@ pub(super) fn commands(
     let archive = format!("ContractId={contract} AND RecoveryStoreId={store} AND ResourceId={resource}");
     let reads = format!("{bounds} AND JSONExtractString(SourceDescription,'observation','kind')='derived-diagnosis'");
     let since = format!("greatest({history},{WINDOW_FROM}-INTERVAL {OPEN_WITHOUT_NEWS_DAYS} DAY)");
+    let chosen = Published::by_view(format!("{n}AnswerChosenReads({args})"));
     let batches = |stream, view: &str| -> Result<String> {
-        let chosen = format!("{n}AnswerChosenReads({args})");
         Ok(eligibility::complete_batches(catalog.get(stream)?, &format!("{n}{view}"), &chosen))
     };
     let analyses = Analyses {

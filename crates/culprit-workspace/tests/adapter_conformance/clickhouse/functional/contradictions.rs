@@ -48,7 +48,12 @@ async fn two_copies_that_differ_in_any_column_show_neither() {
             server.execute(&format!("INSERT INTO {table} {}", again.collect::<Vec<_>>().join(" UNION ALL ")));
         }
         let shown = async |view: &str, column: &str| {
-            let query = format!("SELECT DISTINCT {column} FROM Pilot{view}(asof=now64(9))");
+            // The incidents are asked for by their episodes. Here that is every one.
+            let episodes = match view {
+                "EpisodeRows" => "episodes=(SELECT groupUniqArray(cityHash64(EpisodeId)) FROM CulpritIncidentsV1),",
+                _ => "",
+            };
+            let query = format!("SELECT DISTINCT {column} FROM Pilot{view}({episodes}asof=now64(9))");
             let rows = server.values(query, BTreeMap::new(), &[(column, "String")]).await;
             rows.iter().map(|row| row[0].as_str().unwrap().to_owned()).collect::<Vec<_>>()
         };

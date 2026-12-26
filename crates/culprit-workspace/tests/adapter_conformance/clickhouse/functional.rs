@@ -32,6 +32,7 @@ mod analyses;
 mod arrivals;
 mod contradictions;
 mod evidence;
+mod open_incidents;
 mod query_store;
 mod several_analyses;
 mod source_rhythm;

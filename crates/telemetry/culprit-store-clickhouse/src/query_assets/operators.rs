@@ -105,7 +105,7 @@ Collection AS (SELECT * FROM Sources WHERE SourceName NOT IN ({local})),
 States AS (
     SELECT ResourceId,LogicalSourceId,'' AS EpisodeId,'' AS Incident,'diagnosis' AS Kind,toFloat64(NOT {quiet}) AS Value FROM {n}StatusRows(asof=now64(9,'UTC'),max_age_seconds={age})
     UNION ALL SELECT ResourceId,LogicalSourceId,'' AS EpisodeId,'' AS Incident,'collection' AS Kind,toFloat64(State='stale') AS Value FROM Collection
-    UNION ALL SELECT ResourceId,'' AS LogicalSourceId,EpisodeId,Incident,'{held_back}' AS Kind,toFloat64(1) AS Value FROM {n}HeldBackIncidents(asof=now64(9,'UTC')) WHERE LastRecordedAt>=now64(9,'UTC')-INTERVAL {NEWS_HOURS} HOUR
+    UNION ALL SELECT ResourceId,'' AS LogicalSourceId,EpisodeId,Incident,'{held_back}' AS Kind,toFloat64(1) AS Value FROM {n}HeldBackIncidents(from=now64(9,'UTC')-INTERVAL {NEWS_HOURS} HOUR,asof=now64(9,'UTC'))
     UNION ALL SELECT ResourceId,'' AS LogicalSourceId,'' AS EpisodeId,'' AS Incident,'diagnosis-unavailable' AS Kind,toFloat64(1) AS Value FROM Collection
         WHERE ResourceKind='database' AND State!='no-longer-read' AND isNotNull(UsualSeconds) AND ResourceId NOT IN (SELECT ResourceId FROM Sources WHERE SourceName='{analyses}')
     UNION ALL SELECT '' AS ResourceId,'' AS LogicalSourceId,'' AS EpisodeId,'' AS Incident,'namespace-unavailable' AS Kind,toFloat64(1) AS Value WHERE (SELECT count() FROM Sources)=0

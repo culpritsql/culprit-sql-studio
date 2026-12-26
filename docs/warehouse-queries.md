@@ -261,6 +261,7 @@ It must select exactly one native resource in this namespace/history. Reused or 
 approved alias/environment/optional database name and output coverage. An absent name remains unknown; it is never
 filled from a target, endpoint or current connection. Resource IDs are internal selection keys; source/member/epoch
 scope remains independent in returned rows. Caller labels are database-supplied claims, not service/team ownership.
+`Resources` has one row for each database, with what its newest analysis says about it.
 
 Incidents first select the greatest exact controller revision within each original target/source/scope/episode and
 controller version, across all interpretation versions. Each revision then appears once, however many versions of the
@@ -270,8 +271,12 @@ rules. `ConfiguredRules` says which of the two it is. `OtherAnalyses` counts the
 incident, it says whether the other analyses agree. The functions and views whose names end in `Rows` keep a row for
 every analysis. An analysis that was stored twice with different content shows nothing: Status then counts the
 incident in `UnselectedIncidentHeads` and reports `head-interpretation-unavailable`. A newer revision is never given
-up for an older one with an analysis by the configured rules. Missing incident rows in an already published capture also withhold heads rather than reviving an
-older active row. Resolved heads remain readable, and IncidentHistory retains original revisions.
+up for an older one with an analysis by the configured rules. Resolved heads remain readable, and IncidentHistory
+retains original revisions.
+
+If an analysis is published and some of its incident rows are missing, the missing ones may say that an incident ended.
+So nothing is shown of the incidents of that database whose newest state isn't newer than that analysis. A state that a
+later analysis confirms is shown again.
 
 Findings lists each cause once, with what the newest analysis in the window says about it. A cause that an hourly
 analysis finds again is therefore one row a day and not 24. FindingHistory has every row, so filter it by `CaseId` to
@@ -333,6 +338,9 @@ the collector held back is therefore told when it arrives, however late that is,
 What counts is the first arrival of the incident or the finding itself, in an analysis by any rules. After an
 update, Culprit analyzes the stored reads again, and the same read can be delivered twice. Both stay silent if the case
 was already there. If the first analysis of a read couldn't see it, the later analysis that can is news.
+Only what the views show counts as arrived. A copy that contradicts another one and an analysis with rows missing are
+shown nowhere, so the case is told with the first analysis that is shown. If a contradicting copy arrives only after the
+case was told, the next analysis can tell it a second time.
 Rows whose time of arrival isn't known, such as those from before the upgrade to 0.7.4, count as having arrived long ago.
 
 - **An incident** is told once, however late it arrives.
@@ -361,8 +369,8 @@ SELECT * FROM PilotNewIncidents(resource='Orders production', from=now64(9)-INTE
 ```
 
 If the first record of an incident is missing, or its copies contradict each other, the incident can't be told.
-`HeldBackIncidents` lists those with their database, the title of the earliest record and the reason. The pack has the query
-`held-back-incidents` for it.
+`HeldBackIncidents` lists those since a time that you choose, with their database, the title of the earliest record and
+the reason. The pack has the query `held-back-incidents` for it, for the last 24 hours.
 
 `NewIncidents`, `NewHighFindings` and `NewRegressions` return at most ten rows, the worst first by `Rank`. `Cases` says
 how many there are in all, so a message can say "and 37 more". `IsOpen` is false if an incident is over: then print
@@ -409,11 +417,17 @@ read is late, and has the same alarm for all databases.
 | `no-published-analysis` | The database has no analysis |
 | `rules-unavailable` | The newest analysis is from other rules than those of this installation |
 | `incomplete-output` | Rows of the newest analysis are missing |
-| `head-interpretation-unavailable`, `first-observation-unavailable` | An incident can't be shown, or its first record is missing |
+| `head-interpretation-unavailable`, `first-observation-unavailable` | An open incident can't be shown, or its first record is missing |
 | `unknown-label`, `ambiguous-label` | The name fits no database, or more than one |
 | `unknown-clock`, `clock-boundary`, `invalid-max-age` | A time is missing or lies after `asof`, or the age that you passed isn't above zero |
 
 `ChangesJudgedAt` says when changes were last judged. A list without changes says something only up to then.
+
+`ActiveIncidents` and `UncertainIncidents` count the open incidents that can be shown, and `UnselectedIncidentHeads` those
+that can't. An incident of which nobody has read anything for 7 days no longer counts as open, because nobody would ever
+say that it ended. `IncidentsWithoutNews` says how many of those there are, and `OldestNewsAt` when the oldest one was last
+seen. Its newest state stays in the views for incidents. `FleetSummary` has the same numbers, except
+`UnselectedIncidentHeads`.
 
 Each read counts by the time at which the database was read, not by the time of the analysis or of its arrival, so an old
 read that is analyzed again never looks new. `observed` doesn't mean that the database is healthy, or that the whole

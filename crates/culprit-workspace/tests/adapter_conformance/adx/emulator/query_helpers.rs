@@ -43,6 +43,8 @@ async fn count(emulator: &Emulator, call: &str) -> u64 {
         .as_u64()
         .unwrap()
 }
+/// Asks for the incidents of the whole archive, as no view of the pack does.
+const EVERY_EPISODE: &str = "(CulpritIncidentsV1 | distinct EpisodeId)";
 async fn assert_first_unavailable(emulator: &Emulator, label: &str, asof: &str) {
     let query = format!(
         "FriendlySmokeStatus({label},datetime({asof}),3650d) | project State,UnavailableFirstObservations | distinct State,UnavailableFirstObservations"
@@ -88,6 +90,8 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
     let until = (original_time + chrono::Duration::minutes(1)).to_rfc3339();
     let later = (original_time + chrono::Duration::days(7)).to_rfc3339();
     let after = (original_time + chrono::Duration::days(8)).to_rfc3339();
+    // The status only counts an incident of which there was news in the last seven days.
+    let within_a_week = (original_time + chrono::Duration::days(6)).to_rfc3339();
     // An alert asks what arrived. All of it is about 2020, and it arrives while the test runs.
     let arrived = "ago(1h),now(),now()";
     let first = Scenario::new(
@@ -115,13 +119,13 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
         "unpublished source headers cannot supply resource names or batch membership"
     );
     assert_eq!(
-        count(emulator, "FriendlySmokeIncidentRows(now())").await,
+        count(emulator, &format!("FriendlySmokeEpisodeRows({EVERY_EPISODE},now())")).await,
         0,
         "landed incident rows remain unavailable before their publication"
     );
-    for stage in ["IncidentCompleteness", "HeadBasis", "Heads"] {
+    for stage in ["HeadBasis", "Heads"] {
         assert_eq!(
-            count(emulator, &format!("FriendlySmoke{stage}(now())")).await,
+            count(emulator, &format!("FriendlySmoke{stage}({EVERY_EPISODE},now())")).await,
             0,
             "{stage} cannot promote an unpublished incident"
         );
@@ -215,7 +219,7 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
         )
         .await;
     assert_eq!(provenance, vec![vec![json!(false)]]);
-    status::assert_census(emulator, &commands, &label, &after).await;
+    status::assert_census(emulator, &commands, &label, &within_a_week).await;
     let unknown = emulator
         .values(
             "FriendlySmokeStatusNow(\"not-observed\",30m) | project State,PublicationTimeKnown".into(),
@@ -315,7 +319,7 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
         "conflicting original clocks withhold novelty even with a unique later active head"
     );
     assert_eq!(count(emulator, &since).await, 0, "the conflicting later clock cannot create a fresh alert");
-    assert_first_unavailable(emulator, &label, &after).await;
+    assert_first_unavailable(emulator, &label, &within_a_week).await;
     census::assert_published_counts(emulator, &after).await;
     let (resolved_source, resolved) = crate::capture_fixtures::derived_diagnoses::unresolved_derived_diagnosis_output();
     assert_eq!(resolved.incidents[0].entry.lifecycle, DiagnosticLifecycle::Resolved);
@@ -370,9 +374,9 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
     assert_eq!(count(emulator, &new_call).await, 0);
     census::assert_published_counts(emulator, &after).await;
     assert_eq!(
-        count(emulator, &format!("FriendlySmokeHeadBasis(datetime({after}))")).await,
+        count(emulator, &format!("FriendlySmokeHeadBasis({EVERY_EPISODE},datetime({after}))")).await,
         0,
-        "an incomplete publication vetoes every raw head for the resource, including older complete captures"
+        "an incomplete publication hides every raw head of the resource that isn't newer than it"
     );
     let state = emulator
         .values(
@@ -402,7 +406,7 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
         match case {
             crate::capture_fixtures::derived_diagnoses::FirstObservationCase::LaterActive => {
                 assert_eq!(count(emulator, &call).await, 0, "a retained later head cannot invent revision1");
-                assert_first_unavailable(emulator, selected, &after).await;
+                assert_first_unavailable(emulator, selected, &within_a_week).await;
             }
             crate::capture_fixtures::derived_diagnoses::FirstObservationCase::Original => {
                 assert_eq!(
@@ -421,7 +425,7 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
         0,
         "conflicting first receipts cannot be collapsed into a known onset"
     );
-    assert_first_unavailable(emulator, &reference_label, &after).await;
+    assert_first_unavailable(emulator, &reference_label, &within_a_week).await;
     census::assert_published_counts(emulator, &after).await;
     let (ambiguous_source, ambiguous_output) =
         crate::capture_fixtures::derived_diagnoses::derived_diagnosis_output(true, false);
@@ -461,6 +465,7 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
     arrivals::assert_arrivals(emulator, &first.range, &output.description).await;
     arrivals::assert_counting(emulator, &first.range, &output.description).await;
     arrivals::assert_rhythms(emulator, &first.range, &output.description).await;
+    arrivals::assert_open_incidents(emulator, &first.range, &output.description).await;
     contradictions::assert_neither_is_shown(emulator, &first.range, &output.description).await;
     census::assert_published_counts(emulator, &after).await;
     query_store::assert_shared_cases(emulator, catalog).await;

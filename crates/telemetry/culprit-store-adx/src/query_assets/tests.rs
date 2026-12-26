@@ -34,7 +34,8 @@ fn namespace_membership_retains_the_published_resource_for_every_gold_family_whi
     let assets = configured(binding()).unwrap();
     let catalog = SchemaCatalog::new().unwrap();
     for (stream, function) in [
-        (TelemetryStream::DerivedIncidents, "PilotIncidentRows"),
+        (TelemetryStream::DerivedIncidents, "PilotChosenIncidents"),
+        (TelemetryStream::DeadlockEvents, "PilotChosenDeadlocks"),
         (TelemetryStream::DerivedFindings, "PilotFindingRows"),
         (TelemetryStream::DerivedChanges, "PilotChangeRows"),
         (TelemetryStream::DeadlockEvents, "CulpritDeadlocksV1NamespaceEligible"),
@@ -69,9 +70,8 @@ fn first_observation_consistency_precedes_its_window_and_is_shared_by_heads_aler
         .find(|command| command.contains("VIEW PilotHeadBasis ") || command.contains("function PilotHeadBasis("))
         .unwrap();
     assert!(head.contains("max(Revision)") && head.contains("PilotConsistentOriginalKeys(Rows)"));
-    assert!(head.contains("PilotIncidentCompletenessFromRows(OriginalRows,asof)"));
-    assert_eq!(head.matches("PilotIncidentRows(asof)").count(), 1);
-    assert!(!head.contains("PilotCompleteness(asof)"));
+    assert!(head.contains("PilotIncompleteIncidents(Since,asof)") && !head.contains("PilotCompleteness("));
+    assert_eq!(head.matches("PilotEpisodeRows(Episodes,asof)").count(), 1);
     let alert = definitions
         .iter()
         .find(|command| {
@@ -79,11 +79,10 @@ fn first_observation_consistency_precedes_its_window_and_is_shared_by_heads_aler
         })
         .unwrap();
     assert!(alert.contains("PilotConsistentOriginalKeys("));
-    let status = definitions
-        .iter()
-        .find(|command| command.contains("VIEW PilotStatusRows ") || command.contains("function PilotStatusRows("))
-        .unwrap();
-    assert!(status.contains("PilotEpisodeCensus(Rows)"));
+    let function =
+        |name: &str| definitions.iter().find(|command| command.contains(&format!("function {name}("))).unwrap();
+    let (counts, status) = (function("PilotIncidentCounts"), function("PilotStatusRows"));
+    assert!(counts.contains("PilotEpisodeCensus((Rows ") && status.contains("PilotIncidentCounts(asof)"));
     let census = definitions.iter().find(|command| command.contains("function PilotEpisodeCensus(")).unwrap();
     assert!(census.contains("PilotOriginalRevisionCensus(Rows)"));
     assert!(original.contains("PilotOriginalRevisionCensus(Rows)"));
@@ -234,7 +233,7 @@ fn each_revision_shows_the_analysis_by_the_configured_rules_or_else_the_newest_a
     assert!(cases.contains("ConfiguredRules=PilotConfiguredInterpretation(Analyzer,RulesVersion)"));
     assert!(!definition("AnswerReads").contains("rules_version"), "an older analysis can be the only one");
     let heads = definition("Heads");
-    assert_eq!(heads.matches("PilotHeadBasis(asof)").count(), 1);
+    assert_eq!(heads.matches("PilotHeadBasis(Episodes,asof)").count(), 1);
     assert!(heads.contains("isnotnull(RecordedAt)"));
     let census = heads.find("CulpritSigConflict=").unwrap();
     let accepted = heads.find("| where CulpritEpOrd == 1 and CulpritConflicts == 0").unwrap();
@@ -256,49 +255,63 @@ fn each_revision_shows_the_analysis_by_the_configured_rules_or_else_the_newest_a
     }
 }
 
+/// The rows that an analysis lacks may be about any incident of its database. So what it can't say hides the states that are
+/// not newer than it, and an old gap hides nothing that a later analysis shows.
 #[test]
-fn head_basis_applies_one_whole_resource_veto_after_original_consistency_and_raw_revision_selection() {
+fn a_head_is_hidden_by_an_analysis_with_rows_missing_that_is_at_least_as_new() {
     let assets = configured(binding()).unwrap();
-    let basis = assets
-        .commands
-        .iter()
-        .find(|command| command.starts_with(".create-or-alter function PilotHeadBasis("))
-        .unwrap();
-    let maximum = basis.find("Revision=max(Revision) by ResourceId,").unwrap();
+    let definition = |name: &str| {
+        let start = format!(".create-or-alter function Pilot{name}(");
+        assets.commands.iter().find(|command| command.starts_with(&start)).unwrap()
+    };
+    let basis = definition("HeadBasis");
+    let maximum = basis.find("Rows | summarize Revision=max(Revision) by ResourceId,").unwrap();
     let consistency = basis.find("PilotConsistentOriginalKeys(Rows)").unwrap();
-    let raw_head = basis.find("| join kind=leftsemi Versions on ResourceId,").unwrap();
-    let complete = basis.find("| join kind=leftsemi CompleteResources on ResourceId").unwrap();
-    assert!(maximum < raw_head && consistency < raw_head && raw_head < complete);
-    assert_eq!(basis.matches("CompleteResources on ResourceId").count(), 1);
-    assert!(basis.contains("let Rows=OriginalRows;"));
-    assert!(basis.trim_end().ends_with("| join kind=leftsemi CompleteResources on ResourceId\n}"));
+    let raw_head = basis.find("| lookup kind=inner Newest on ResourceId,").unwrap();
     let shown = basis.find("(PilotShownAnalyses(Rows)) on ResourceId,").unwrap();
-    assert!(raw_head < shown && shown < complete, "the newest revision is chosen before its analysis");
+    let holes = basis.find("(PilotIncompleteIncidents(Since,asof)) on ResourceId").unwrap();
+    assert!(maximum < raw_head && consistency < raw_head && raw_head < shown && shown < holes);
+    assert!(basis.contains("let Rows=OriginalRows;"));
     assert!(!basis.contains("RulesVersion") && !basis.contains("Analyzer"));
+    let as_new = "| where isnull(LastIncompleteAt) or LastIncompleteAt < LastShownAt";
+    assert!(basis.contains(as_new) && basis.contains("let Since=toscalar(Newest | summarize min(LastShownAt));"));
+    let counts = definition("IncidentCounts");
+    assert!(counts.contains("(isnull(LastIncompleteAt) or LastIncompleteAt < LastShownAt)"), "and it isn't counted");
+    assert!(definition("IncompleteIncidents").contains("tolong(Header.counts.incidents)"));
 }
 
 #[test]
 fn status_uses_one_compact_episode_census_and_names_each_database_once() {
     let assets = configured(binding()).unwrap();
-    let status = assets
-        .commands
-        .iter()
-        .find(|command| command.starts_with(".create-or-alter function PilotStatusRows("))
-        .unwrap();
-    assert_eq!(status.matches("PilotEpisodeCensus(Rows)").count(), 1);
-    assert_eq!(status.matches("PilotIncidentRows(asof)").count(), 1);
-    assert_eq!(status.matches("PilotIncidentCompletenessFromRows(Rows,asof)").count(), 1);
-    assert!(
-        !status.contains("PilotHeads(")
-            && !status.contains("PilotConsistentOriginals(")
-            && !status.contains("FirstCounts")
-    );
-    assert!(status.contains("SelectedInterpretation and coalesce(Missing == 0,false)"));
-    assert!(status.contains("OriginalHeadCount=count(),SelectedHeadCount=countif(SelectedHead),UnavailableFirstCount=countif(SelectedHead and not(HasFirstOriginal)) by ResourceId"));
-    assert!(status.contains("let Headers=materialize(PilotCompleteness(asof));"));
-    let newest = "order by ResourceId asc,CollectedUntil desc,JudgedReadUntil desc,RangeId desc\n    | where ResourceId != prev(ResourceId)";
-    assert!(status.contains(newest), "two analyses that end at the same moment are still one database");
-    assert!(!status.contains("arg_max"));
+    let definition = |name: &str| {
+        let start = format!(".create-or-alter function Pilot{name}(");
+        assets.commands.iter().find(|command| command.starts_with(&start)).unwrap()
+    };
+    let (status, counts) = (definition("StatusRows"), definition("IncidentCounts"));
+    assert_eq!(status.matches("PilotIncidentCounts(asof)").count(), 1);
+    assert_eq!(counts.matches("PilotEpisodeCensus((Rows ").count(), 1);
+    assert_eq!(counts.matches("PilotEpisodeRows((PilotPossiblyOpen(asof)),asof)").count(), 1);
+    for command in [status, counts] {
+        assert!(!command.contains("PilotHeads(") && !command.contains("PilotConsistentOriginals("));
+        assert!(!command.contains("arg_max"));
+    }
+    assert!(counts.contains("where SelectedInterpretation and ") && counts.contains("countif(not(HasFirstOriginal))"));
+    assert!(status.contains("PilotCompleteness(Newest,asof) | lookup kind=inner Newest on RangeId"));
+    assert!(status.contains("Headers\n| where IsNewest\n"));
+    let newest = "order by ResourceId asc,CollectedUntil desc,JudgedReadUntil desc,RangeId desc\n| extend IsNewest=ResourceId != prev(ResourceId)";
+    let analyses = definition("NewestAnalyses");
+    assert!(analyses.contains(newest), "two analyses that end at the same moment are still one database");
+}
+
+/// Kusto works out again what a function keeps, for each of its uses, once the caller keeps the function's rows.
+#[test]
+fn nothing_is_kept_inside_the_functions_whose_rows_the_status_keeps() {
+    let assets = configured(binding()).unwrap();
+    for name in ["NewestAnalyses", "ChosenReads", "ChosenIncidents", "Headers", "Completeness", "EpisodeRows"] {
+        let start = format!(".create-or-alter function Pilot{name}(");
+        let command = assets.commands.iter().find(|command| command.starts_with(&start)).unwrap();
+        assert!(!command.contains("materialize("), "{name}");
+    }
 }
 
 #[test]
@@ -332,11 +345,10 @@ fn bounded_signature_sets_keep_unknown_classes_and_raw_revision_selection_in_the
     assert!(census.contains("InterpretationValid=array_length(Signatures) == 1 and UnknownSignatures == 0"));
     assert!(census.contains("join kind=leftouter Interpretations on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision"));
     assert!(census.contains("OriginalValid and isnotnull(Revision) and coalesce(InterpretationValid,false)"));
-    assert!(census.contains("FirstOriginalCount=countif(Revision == todecimal(1) and OriginalValid),arg_max(Revision,SelectedInterpretation)"));
+    assert!(census.contains("FirstOriginalCount=countif(Revision == todecimal(1) and OriginalValid),arg_max(Revision,SelectedInterpretation,Lifecycle,LastShownAt)"));
     assert!(census.contains("PilotInterpretationSignature(AnalysisId,DetailSha256,"));
     let consistent = definition("ConsistentOriginals");
-    assert_eq!(consistent.matches("PilotIncidentRows(asof)").count(), 1);
-    assert!(consistent.contains("PilotOriginalRevisionCensus(PilotIncidentRows(asof))"));
+    assert!(consistent.contains("PilotOriginalRevisionCensus(PilotEpisodeRows(Episodes,asof))"));
     assert!(!consistent.contains("join"));
 }
 
@@ -353,7 +365,7 @@ fn publication_and_eligibility_are_single_pass_without_self_joins_and_alerts_mat
         published.contains("summarize Variants=count(),take_any(*) by RangeId")
             && published.contains("| where Variants == 1")
     );
-    for function in ["PilotIncidentRows", "PilotFindingRows", "PilotChangeRows"] {
+    for function in ["PilotChosenIncidents", "PilotChosenDeadlocks", "PilotFindingRows", "PilotChangeRows"] {
         let eligible = assets
             .commands
             .iter()

@@ -54,14 +54,24 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         );
         Ok(command.trim_end().into())
     };
-    let arriving = "(window_from:datetime,window_until:datetime,asof:datetime)";
-    let arrived = format!("RangeId in ({n}NewPublications(window_from,window_until,asof) | project RangeId)");
-    let arrived_reads = publications(&format!("ArrivedReads{arriving}"), &arrived);
-    let arrived_deadlocks = eligibility::eligible_among(
-        deadlocks,
-        &format!("{n}ArrivedDeadlocks{arriving}"),
-        &format!("{n}ArrivedReads(window_from,window_until,asof)"),
-        &format!("{stored} and {arrived}"),
+    // A query that knows which ranges it needs reads only those. One that reads them all gets slower with each day,
+    // though its answer doesn't grow.
+    let named = "RangeId in ((Ranges | project RangeId))";
+    let chosen = |stream, function: &str| -> Result<String> {
+        let command = eligibility::eligible_among(
+            catalog.get(stream)?,
+            &format!("{n}{function}(Ranges:(RangeId:string),asof:datetime)"),
+            &format!("{n}ChosenReads(Ranges,asof)"),
+            &format!("{stored} and {named}"),
+        );
+        Ok(command.trim_end().into())
+    };
+    let chosen_reads = eligibility::published_where(
+        &catalog,
+        &format!("{n}ChosenReads(Ranges:(RangeId:string),asof:datetime) {{"),
+        &format!("{archive} and {named}"),
+        "true",
+        &history,
     );
     let newest = format!(
         "SourceName !in ({local}) and RangeId in ({n}Reads(asof) | join kind=leftsemi ({n}Sources(asof) | project ResourceId,LogicalSourceId,IsRegular,ReadAt=LastReadAt) on ResourceId,LogicalSourceId,IsRegular,ReadAt | project RangeId)"
@@ -74,9 +84,11 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     let mut values = vec![
         ("$ANALYSIS_READS", publications("AnalysisReads(asof:datetime)", &format!("SourceName == {derived}"))),
         ("$NEWEST_READS", publications("NewestReads(asof:datetime)", &newest)),
-        ("$ARRIVED_READS", arrived_reads),
-        ("$ARRIVED_DEADLOCKS", arrived_deadlocks.trim_end().into()),
-        ("$INCIDENT_ROWS", rows(TelemetryStream::DerivedIncidents, "IncidentRows")?),
+        ("$CHOSEN_READS", chosen_reads),
+        ("$CHOSEN_INCIDENTS", chosen(TelemetryStream::DerivedIncidents, "ChosenIncidents")?),
+        ("$CHOSEN_FINDINGS", chosen(TelemetryStream::DerivedFindings, "ChosenFindings")?),
+        ("$CHOSEN_CHANGES", chosen(TelemetryStream::DerivedChanges, "ChosenChanges")?),
+        ("$CHOSEN_DEADLOCKS", chosen(TelemetryStream::DeadlockEvents, "ChosenDeadlocks")?),
         ("$FINDING_ROWS", rows(TelemetryStream::DerivedFindings, "FindingRows")?),
         ("$CHANGE_ROWS", rows(TelemetryStream::DerivedChanges, "ChangeRows")?),
         ("$LOCAL_SOURCES", local.clone()),
@@ -160,7 +172,7 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     examples.push(QueryExample {
         name: "held-back-incidents",
         query: format!(
-            "declare query_parameters(resource:string);\n{name}HeldBackIncidents(now()) | where ConnectionAlias == resource and LastRecordedAt >= now()-{}h",
+            "declare query_parameters(resource:string);\n{name}HeldBackIncidents(ago({}h),now()) | where ConnectionAlias == resource",
             arrivals::NEWS_HOURS
         ),
     });
