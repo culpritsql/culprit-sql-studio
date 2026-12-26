@@ -3,14 +3,13 @@ use super::{
     CollectionDescription, Deserialize, Serialize, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, TS,
     TelemetryRecord,
 };
-use crate::telemetry::{ProviderIncidentSource, counter_history::CounterReadings};
+use crate::facts::ask;
+use crate::telemetry::{DiagnosticOriginalRow, ProviderIncidentSource, counter_history::CounterReadings};
 use culprit_protocol::replication_pressure::{
-    ReplicationGaugeSample, ReplicationHeader, ReplicationMemberSource, ReplicationSource,
+    OwnMembers, ReplicationGaugeSample, ReplicationHeader, ReplicationMemberSource, ReplicationSource,
 };
-use culprit_protocol::{NativeReadContext, TelemetryStream};
+use culprit_protocol::{NativeReadContext, TelemetryStream, own_rows::Lends};
 mod channels;
-mod member_history;
-pub(in crate::telemetry) use member_history::member_readings;
 pub type ReplicationPressureTrigger =
     culprit_protocol::replication_pressure::ReplicationPressureTrigger<ReplicationGauge>;
 
@@ -37,8 +36,8 @@ impl ReplicationSource for CollectionDescription {
     }
 
     fn replication_trend_context(&self) -> Option<NativeReadContext> {
-        if let Some(original) = self.replication_original() {
-            return Some(original.context);
+        if let Some((scope, snapshot)) = self.recorded_scope().zip(self.observation.snapshot()) {
+            return ask!(members, scope, |own| own.member_read(self, snapshot), None);
         }
         match &self.observation {
             SourceObservation::Snapshot {
@@ -73,21 +72,21 @@ impl ReplicationSource for CollectionDescription {
             {
                 channels::sample(self, row).into_iter().collect()
             }
-            TelemetryRecord::Operational(row) => self
-                .replication_original()
-                .and_then(|original| original.recorded_member(row))
-                .map_or_else(Vec::new, |member| {
-                    member
-                        .gauges()
-                        .into_iter()
-                        .map(|sample| ReplicationGaugeSample {
-                            binding: sample.binding,
-                            gauge: sample.gauge.into(),
-                            subject: sample.subject,
-                            value: sample.value,
-                        })
-                        .collect()
-                }),
+            TelemetryRecord::Operational(row) => {
+                let Some((scope, snapshot)) = self.recorded_scope().zip(self.observation.snapshot()) else {
+                    return vec![];
+                };
+                ask!(
+                    members,
+                    scope,
+                    |own| {
+                        let gauges =
+                            row.lend().map(|fact| own.member_gauges(self, snapshot, row.observed_sample(), fact));
+                        gauges.into_iter().flatten().map(ReplicationGaugeSample::of_host).collect()
+                    },
+                    vec![]
+                )
+            }
             _ => vec![],
         }
     }
@@ -96,10 +95,14 @@ impl ReplicationSource for CollectionDescription {
 impl ReplicationMemberSource for CollectionDescription {
     type LocalCounters = CounterReadings;
 
-    fn local_member_counters(
-        &self,
-        rows: &[culprit_protocol::DiagnosticOriginalRow<'_, TelemetryRecord>],
-    ) -> Option<Self::LocalCounters> {
-        member_readings(self, rows)
+    fn local_member_counters(&self, row: &DiagnosticOriginalRow<'_>) -> Option<CounterReadings> {
+        let (scope, snapshot) = self.recorded_scope().zip(self.observation.snapshot())?;
+        let (reference, row) = (row.reference, row.record.operational()?);
+        ask!(
+            members,
+            scope,
+            |own| own.member_readings(self, snapshot, row.observed_sample(), row.lend()?, reference).map(Into::into),
+            None
+        )
     }
 }

@@ -41,6 +41,7 @@ mod own_failures;
 mod own_health;
 pub mod own_histories;
 mod own_incidents;
+mod own_members;
 pub mod own_policies;
 pub mod own_reports;
 pub mod own_rows;

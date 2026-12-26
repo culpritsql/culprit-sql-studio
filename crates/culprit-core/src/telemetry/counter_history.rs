@@ -11,7 +11,7 @@ use culprit_protocol::{
     DiagnosticEvidenceRef, DiagnosticOriginals, StateSnapshotDescription, capture_digest,
     counter_history::{AdjacentCounters, CounterHistoryCapture, CounterHistoryFamily},
     own_histories::{HistoryCapture, HistoryRow},
-    replication_pressure::replication_scope_complete,
+    replication_pressure::{ReplicationMemberSource, replication_scope_complete},
 };
 use std::sync::Arc;
 
@@ -182,8 +182,7 @@ impl CounterIncidentInterval<'_> {
         let Some(series) = self.series() else {
             let row = DiagnosticOriginalRow { reference, record: row };
             return replication_scope_complete(source)
-                && super::replication_trends::member_readings(source, &[row])
-                    .is_some_and(|readings| self.ends_in(&readings));
+                && source.local_member_counters(&row).is_some_and(|readings| self.ends_in(&readings));
         };
         series_of(source) == Some(series)
             && history_capture(source)

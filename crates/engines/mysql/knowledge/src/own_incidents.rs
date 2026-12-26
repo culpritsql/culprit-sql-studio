@@ -48,13 +48,8 @@ where
     Source: RowSource<Row, NativeDataset: From<MysqlCaptureDataset> + PartialEq>,
     Row: StoredRow,
 {
-    let (scope, context) = member_read(read)?;
-    let sample = row.row.sample();
-    match row.own? {
-        MysqlFact::MysqlGroupReplication(point) => scope.group(&context, point, sample.source, sample.key),
-        MysqlFact::MariadbGalera(point) => scope.galera(&context, point, sample.source, sample.key),
-        _ => None,
-    }
+    let Recorded::Scope(own) = read.recorded else { return None };
+    own.recorded_member(read.source, read.source.operational_header()?, row.row.sample(), row.own?)
 }
 
 fn thread_group<Observed, Of, Focus, Source, Row>(

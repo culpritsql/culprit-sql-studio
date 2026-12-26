@@ -1,12 +1,14 @@
 //! The same native membership rules apply to the live selection and its reopened rows.
 use super::MysqlFact;
 use crate::{
-    capture_dataset::MysqlCaptureDataset, replication_trends::ReplicationCaptureScope, resource_discovery::InstanceRead,
+    capture_dataset::MysqlCaptureDataset,
+    replication_trends::{RecordedReplicationMember, ReplicationCaptureScope},
+    resource_discovery::InstanceRead,
 };
 use culprit_model::Result;
 use culprit_protocol::{
-    ActivitySnapshotDescription, CollectionSubject, DatasetFields, NativeReadContext, StateSnapshotDescription,
-    TelemetryCollection,
+    ActivitySnapshotDescription, CollectionSubject, DatasetFields, NativeReadContext, ObservedSample,
+    StateSnapshotDescription, TelemetryCollection,
     activity::{
         ActivityBlockingFocusResult, ActivityFocusSource, ActivityLock, ActivityRequestFocus, RequestPoint,
         RequestSession,
@@ -133,6 +135,22 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
         let (target, partition) = source.target_partition();
         let context = scope.bind(target, partition, source.source_name(), source.continuity(), snapshot)?;
         Some((scope, context))
+    }
+
+    /// What a row of the capture with this scope says about the member that it's about.
+    pub fn recorded_member<'row, D: From<MysqlCaptureDataset> + PartialEq>(
+        &self,
+        source: &impl CollectionSource,
+        snapshot: &Snapshot<D>,
+        sample: ObservedSample<'_>,
+        row: &'row Self,
+    ) -> Option<RecordedReplicationMember<'row>> {
+        let (scope, context) = self.replication_capture(source, snapshot)?;
+        match row {
+            Self::MysqlGroupReplication(point) => scope.group(&context, point, sample.source, sample.key),
+            Self::MariadbGalera(point) => scope.galera(&context, point, sample.source, sample.key),
+            _ => None,
+        }
     }
 
     /// A named native scope must refuse a different row, even when both scans had the same population.

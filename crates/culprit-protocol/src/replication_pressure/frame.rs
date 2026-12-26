@@ -13,7 +13,14 @@ use culprit_model::{Counter, Result};
 pub trait ReplicationMemberSource: ReplicationSource {
     type LocalCounters;
 
-    fn local_member_counters(&self, rows: &[DiagnosticOriginalRow<'_, Self::Record>]) -> Option<Self::LocalCounters>;
+    /// The counters of this row, if it's about the member that the capture was read on.
+    fn local_member_counters(&self, row: &DiagnosticOriginalRow<'_, Self::Record>) -> Option<Self::LocalCounters>;
+}
+
+/// A server is one member of its group. If two rows say that they are this member, none of them counts.
+fn only<Found>(mut found: impl Iterator<Item = Found>) -> Option<Found> {
+    let one = found.next()?;
+    found.next().is_none().then_some(one)
 }
 
 #[derive(Clone, Debug)]
@@ -50,7 +57,7 @@ where
         let readings = ReplicationReadings::from_records(source, rows.iter().map(|row| row.record))?;
         Ok(Some(Self {
             source: source.clone(),
-            local_counters: source.local_member_counters(rows),
+            local_counters: only(rows.iter().filter_map(|row| source.local_member_counters(row))),
             readings,
             references: rows.iter().map(|row| row.reference.clone()).collect(),
             database_writable: context.database_writable,
@@ -139,4 +146,12 @@ impl<Source: ReplicationMemberSource> ReplicationHistoryFrame<Source> {
         let point = self.point(reading);
         trigger.accepts_recovery(&point).then_some(point)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn two_rows_about_the_same_member_count_as_none() {
+    assert_eq!(only([7].into_iter()), Some(7));
+    assert_eq!(only([7, 7].into_iter()), None);
+    assert_eq!(only(std::iter::empty::<u8>()), None);
 }

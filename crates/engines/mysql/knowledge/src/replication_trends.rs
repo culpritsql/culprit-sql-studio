@@ -9,7 +9,7 @@ use culprit_model::native_counters::{CounterNature, CounterUnit, NativeCounterSe
 use culprit_model::{EngineId, MeasurementScope, NativeIdentity, SourceContinuity, StateSourceCoverage, i18n::Message};
 use culprit_protocol::DatasetFields;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
-use culprit_protocol::replication_pressure::ReplicationMeasurement;
+use culprit_protocol::replication_pressure::{ReplicationGaugeSample, ReplicationMeasurement};
 use culprit_protocol::{
     CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, SourcePartition,
     StateSnapshotDescription,
@@ -165,17 +165,10 @@ impl OwnGauge for MysqlReplicationGauge {
     }
 }
 
-pub struct GaugeSample {
-    pub binding: NativeIdentity,
-    pub gauge: MysqlReplicationGauge,
-    pub subject: String,
-    pub value: u64,
-}
+pub type GaugeSample = ReplicationGaugeSample<MysqlReplicationGauge>;
 
-impl GaugeSample {
-    fn new(gauge: MysqlReplicationGauge, binding: &NativeIdentity, subject: &str, value: u64) -> Self {
-        Self { gauge, binding: binding.clone(), subject: subject.into(), value }
-    }
+fn sample(gauge: MysqlReplicationGauge, binding: &NativeIdentity, subject: &str, value: u64) -> GaugeSample {
+    GaugeSample { gauge, binding: binding.clone(), subject: subject.into(), value }
 }
 
 fn group_gauges(stats: &MysqlGroupStatistics) -> Vec<GaugeSample> {
@@ -212,10 +205,7 @@ fn gauges(
     subject: &str,
     counters: [(MysqlReplicationGauge, Option<Counter>); 2],
 ) -> Vec<GaugeSample> {
-    counters
-        .into_iter()
-        .filter_map(|(gauge, value)| Some(GaugeSample::new(gauge, binding, subject, value?.get())))
-        .collect()
+    counters.into_iter().filter_map(|(gauge, value)| Some(sample(gauge, binding, subject, value?.get()))).collect()
 }
 
 pub(crate) fn galera_member(point: &MariadbGaleraPoint) -> Option<(&str, &str)> {
@@ -486,7 +476,7 @@ pub fn channel_lag(data: &impl ChannelMeasurements) -> Option<GaugeSample> {
         binding = binding.qualified("uuid", uuid);
     }
     let lag = data.gauge("lag-seconds", ChannelUnit::Seconds, &["seconds_behind_source", "seconds_behind_master"])?;
-    Some(GaugeSample::new(MysqlReplicationGauge::ChannelLag, &binding, channel, lag))
+    Some(sample(MysqlReplicationGauge::ChannelLag, &binding, channel, lag))
 }
 
 #[cfg(test)]

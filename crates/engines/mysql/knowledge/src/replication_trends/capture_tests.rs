@@ -7,8 +7,11 @@ use crate::{
     group_replication::{MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_REPLICATION_SOURCE},
     reads::Flavor,
 };
-use culprit_model::{SharedResourceIdentity, SharedResourceKind};
-use culprit_protocol::own_rows::test_support::SavedRead;
+use culprit_model::{CaptureIdentity, SharedResourceIdentity, SharedResourceKind, plan::digest};
+use culprit_protocol::{
+    ObservedSample, ObservedSourceId, REPRESENTATION_VERSION, TelemetryStream, batch_id,
+    own_rows::test_support::SavedRead, replication_pressure::OwnMembers,
+};
 
 type Fact = MysqlFact<(), (), ()>;
 
@@ -228,4 +231,55 @@ fn a_node_that_is_on_but_said_nothing_is_no_empty_or_complete_healthy_population
     incomplete.receive_queue = None;
     assert!(incomplete.is_valid());
     assert!(!galera().accepts(node_row(incomplete)));
+}
+
+/// How many numbers of a row can grow, and whether its counters are those of the server that was read.
+fn counted(saved: &Saved, row: &Fact, source: &str, key: &str) -> (usize, bool) {
+    let source = ObservedSourceId::new(source);
+    let sample = ObservedSample::plain(&source, key, MeasurementScope::Server);
+    let capture = CaptureIdentity { observation_id: "member".into(), revision: None };
+    let stream = TelemetryStream::OperationalSamples;
+    let reference = DiagnosticEvidenceRef {
+        origin: Default::default(),
+        batch_id: batch_id(&capture.observation_id, stream).unwrap(),
+        capture,
+        manifest_sha256: digest(b"manifest").into(),
+        source_scope_id: digest(b"scope"),
+        stream,
+        native_key: NativeRecordIdentity::Operational { source: source.as_str().into(), key: key.into() },
+        record_id: digest(b"record").into(),
+        payload_sha256: digest(b"payload").into(),
+        representation_version: REPRESENTATION_VERSION,
+        row_ordinal: 0,
+    };
+    let (read, snapshot) = (&saved.read, &saved.read.snapshot);
+    assert_eq!(saved.scope.member_read(read, snapshot).is_some(), saved.bound().is_some());
+    let readings = saved.scope.member_readings(read, snapshot, sample, row, &reference);
+    (saved.scope.member_gauges(read, snapshot, sample, row).len(), readings.is_some())
+}
+
+#[test]
+fn a_row_counts_under_its_own_key_and_its_counters_only_for_the_server_that_was_read() {
+    let node = galera_point();
+    let key = node.key().unwrap();
+    let row = node_row(node);
+    assert_eq!(counted(&galera(), &row, MARIADB_GALERA_SOURCE, &key), (2, true));
+    assert_eq!(counted(&galera(), &row, MARIADB_GALERA_SOURCE, "another-key"), (0, false));
+    assert_eq!(counted(&galera(), &row, MYSQL_GROUP_STATISTICS_SOURCE, &key), (0, false));
+    assert_eq!(counted(&group(), &row, MARIADB_GALERA_SOURCE, &key), (0, false), "a group recorded no node");
+
+    let of_member = |member: &str| {
+        let mut saved = group();
+        let mut point = group_statistics();
+        let Fact::GroupReplicationScope { metadata } = &mut saved.scope else { panic!() };
+        let MysqlGroupReplicationPoint::Statistics(statistics) = &mut point else { panic!() };
+        statistics.member_id = member.into();
+        statistics.group_id = "cccccccc-0000-4000-8000-000000000003".into();
+        metadata.group_id = Some(statistics.group_id.clone());
+        let key = point.key().unwrap();
+        counted(&saved, &group_row(point), MYSQL_GROUP_STATISTICS_SOURCE, &key)
+    };
+    let another = of_member("bbbbbbbb-0000-4000-8000-000000000002");
+    assert_eq!(another, (2, false), "it falls behind as well, but another server counts it");
+    assert_eq!(of_member("aaaaaaaa-0000-4000-8000-000000000001"), (2, true));
 }

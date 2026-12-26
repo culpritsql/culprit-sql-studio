@@ -88,6 +88,7 @@ settings_reads = "A read of the settings that the engine's own checks need whole
 retries = "How often the server repeated a statement by itself."
 waits = "What the engine records about waiting that no other engine does."
 request_signals = "Troubles that only this engine sees in a request which a poll showed."
+members = "Members of a replication group, each in a capture that was read on one of them."
 
 [union_docs]
 Engine = ""
@@ -205,7 +206,7 @@ session = "session_context::MysqlSessionContext"
 settings = "settings::MysqlSettingsFormat"
 lock = "metadata_locks::MysqlMetadataLockPoint"
 over = ["Row", "SnapshotRead", "BlockingFocus"]
-answers = ["samples", "request_work", "jobs", "failures", "questions", "health", "scopes", "activity_scopes", "lock_reads"]
+answers = ["samples", "request_work", "jobs", "failures", "questions", "health", "scopes", "activity_scopes", "lock_reads", "members"]
 datasets = { dataset = "capture_dataset::MysqlCaptureDataset", question = "source_question::MysqlQuestion" }
 histories = true
 gauge = "replication_trends::MysqlReplicationGauge"

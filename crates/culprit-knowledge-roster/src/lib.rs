@@ -420,6 +420,13 @@ macro_rules! ask_engines {
             _ => $none,
         }
     };
+    // Members of a replication group, each in a capture that was read on one of them.
+    (members, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
+        match $of {
+            $($union)+::Mysql($fact) => $answer,
+            _ => $none,
+        }
+    };
 }
 
 /// Hand each engine that answers a group to the host's own `$each`: its ID, and its variant of the host's union.
@@ -1124,6 +1131,18 @@ macro_rules! engine_histories {
 
             fn changes_after(&self, before: &[&Self]) -> Vec<$incidents> {
                 match self { Self::Postgres(now) => { let before: Option<Vec<_>> = before.iter().map(|one| match one { $readings::Postgres(own) => Some(own), _ => None }).collect(); before.map_or(Vec::new(), |before| <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::incidents(now, &before).into_iter().map($incidents::Postgres).collect()) } Self::Mysql(now) => { let before: Option<Vec<_>> = before.iter().map(|one| match one { $readings::Mysql(own) => Some(own), _ => None }).collect(); before.map_or(Vec::new(), |before| <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::incidents(now, &before).into_iter().map($incidents::Mysql).collect()) } }
+            }
+        }
+
+        impl From<<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::Readings> for $readings {
+            fn from(own: <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::Readings) -> Self {
+                Self::Postgres(own)
+            }
+        }
+
+        impl From<<$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::Readings> for $readings {
+            fn from(own: <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::Readings) -> Self {
+                Self::Mysql(own)
             }
         }
 

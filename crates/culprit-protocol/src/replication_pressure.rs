@@ -9,9 +9,11 @@ use ts_rs::TS;
 
 mod frame;
 mod history;
+mod members;
 mod readings;
 pub use frame::{ReplicationHistoryFrame, ReplicationMemberSource};
 pub use history::{REPLICATION_PRESSURE_CAPTURE_COUNT, replication_history, replication_series};
+pub use members::OwnMembers;
 pub use readings::{
     ReplicationGaugeKey, ReplicationGaugeReading, ReplicationGaugeSample, ReplicationPressureConfirmation,
     ReplicationReadings,
