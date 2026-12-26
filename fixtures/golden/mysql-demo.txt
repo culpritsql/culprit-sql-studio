@@ -34,6 +34,13 @@ brief:
     - Rows examined per run: 500K
     - Rows returned per run: 20
 
+    ## Who is responsible
+
+    - Statements that may be responsible are known. None of them is confirmed.
+    - This statement may be responsible.
+    - The check found the problem in this statement.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
+
     ## Queries involved
 
     Query `04cd7be9c366fadc` — 77% of database time, 20 runs over the 2 minutes since statistics were reset, 1.7 s average:
@@ -84,6 +91,13 @@ brief:
 
     - Share of executions: 75%
     - Average duration: 0.04 ms
+
+    ## Who is responsible
+
+    - Statements that may be responsible are known. None of them is confirmed.
+    - This statement may be responsible.
+    - The check found the problem in this statement.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
 
@@ -140,6 +154,13 @@ brief:
     - Rows examined per run: 500K
     - Rows returned per run: 5
 
+    ## Who is responsible
+
+    - Statements that may be responsible are known. None of them is confirmed.
+    - This statement may be responsible.
+    - The check found the problem in this statement.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
+
     ## Queries involved
 
     Query `19bd4ff468839ea3` — 9% of database time, 60 runs over the 2 minutes since statistics were reset, 71 ms average:
@@ -192,6 +213,13 @@ brief:
     - Average duration: 2.1 ms
     - Rows examined per run: 11K
     - Rows returned per run: 1
+
+    ## Who is responsible
+
+    - Statements that may be responsible are known. None of them is confirmed.
+    - This statement may be responsible.
+    - The check found the problem in this statement.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
 
@@ -379,6 +407,13 @@ brief:
     ## Evidence
 
     - Native internal disk tables created: 20
+
+    ## Who is responsible
+
+    - Statements that may be responsible are known. None of them is confirmed.
+    - This statement may be responsible.
+    - The check found the problem in this statement.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
 

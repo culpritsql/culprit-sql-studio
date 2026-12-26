@@ -22,6 +22,12 @@ brief:
 
     Node redacted-4b4c7e0234772bc2ed7e492ecf1ed4d6d0bacb7cfe0b9ac06c4456408b4a47ec recorded TOO_MANY_PARTS for query redacted-349acd225f8ae51e27be09175eda0bc4d8a626339c2e26e377751a92399c2524 in orders. The execution took 0 ms and read 0 rows.
 
+    ## Who is responsible
+
+    - What was recorded doesn't show who or what is responsible.
+    - ClickHouse reported the condition itself. It doesn't say which query, merge or limit led to it.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
+
     ## Queries involved
 
     Query `795823348355037883` — 44% of database time, 4 runs on Nov 27 at 23:28 UTC, 251 ms average:
@@ -73,6 +79,13 @@ brief:
     - Average duration: 296 ms
     - Rows read per run: 0.8
 
+    ## Who is responsible
+
+    - Statements that may be responsible are known. None of them is confirmed.
+    - This statement may be responsible.
+    - The check found the problem in this statement.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
+
     ## Queries involved
 
     Query `18147323739976296011` — 52% of database time, 4 runs on Nov 27 at 23:28 UTC, 296 ms average:
@@ -123,6 +136,13 @@ brief:
     - Runs: 4
     - Average duration: 251 ms
     - Rows read per run: 0.8
+
+    ## Who is responsible
+
+    - Statements that may be responsible are known. None of them is confirmed.
+    - This statement may be responsible.
+    - The check found the problem in this statement.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
 

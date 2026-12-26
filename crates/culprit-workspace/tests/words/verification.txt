@@ -43,7 +43,7 @@
 <sub>Scans Sun 12:13 UTC → Sun 13:13 UTC.</sub>
 
 === pg-demo.report.json
-**1 of 13 fixed; 12 still present. 1 new finding.**
+**1 of 12 fixed; 11 still present. 1 new finding.**
 
 - ✅ Fixed: A read from orders returns 247K rows (≈ 17.4 MB) per run (was 247K rows per run)
 - ⏳ Still present: orders is read in full to find rows by customer\_id (37.7 s of database time over the 5 hours since statistics were reset (23%))
@@ -62,7 +62,6 @@
 - ⏳ Still present: order\_items has no index on order\_id, its foreign key to orders (1.0M rows unindexed)
 - ⏳ Still present: orders\_status\_idx is covered by the wider orders\_status\_created\_idx on orders (13.3 MB redundant)
 - ⏳ Still present: products\_sku\_idx duplicates products\_sku\_key on products (328 KB redundant)
-- ⏳ Still present: PostgreSQL resolved 1 deadlock since Oct 11 (1 deadlock)
 - ⏳ Still present: The check constraint wide\_touched\_positive on wide was never validated (1 untrusted)
 - ❔ Can't tell: Something unknown (was 12 ms)
   A note about it.

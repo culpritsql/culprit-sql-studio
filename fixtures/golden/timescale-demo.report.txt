@@ -34,6 +34,13 @@ brief:
     - Pages read per run: 1.4K
     - Rows returned per run: 100
 
+    ## Who is responsible
+
+    - Statements that may be responsible are known. None of them is confirmed.
+    - This statement may be responsible.
+    - The check found the problem in this statement.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
+
     ## Queries involved
 
     Query `-6927356924371546951` — 99% of database time, 100 runs over the 1 minute since statistics were reset, 7.7 ms average:

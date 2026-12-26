@@ -33,6 +33,12 @@ brief:
     - Average duration: 18 ms
     - Column: customers.email
 
+    ## Who is responsible
+
+    - What was recorded doesn't show who or what is responsible.
+    - No row that measured this statement can be shown, so its part in the work isn't confirmed.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
+
     ## Queries involved
 
     Query `7` — 54% of database time, 1.2K runs over the last 5 hours, 18 ms average:
@@ -83,6 +89,13 @@ brief:
 
     - Share of executions: 86%
     - Average duration: 0.01 ms
+
+    ## Who is responsible
+
+    - Statements that may be responsible are known. None of them is confirmed.
+    - This statement may be responsible.
+    - The check found the problem in this statement.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
 
@@ -143,6 +156,13 @@ brief:
     - Started: Oct 11, 10:45 UTC
     - Plan change: 8 → 47
 
+    ## Who is responsible
+
+    - Statements that may be responsible are known. None of them is confirmed.
+    - This statement may be responsible.
+    - The check found the problem in this statement.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
+
     ## Queries involved
 
     Query `8` — 12% of database time, 300 runs over the last 5 hours, 17 ms average:
@@ -185,8 +205,10 @@ fix: Create an index on order_id.
           ON [shop].[order_items] ([order_id])
           WITH (ONLINE = ON);
 verify:
-  1. Test the candidate index with representative parameters and load, then capture a newly compiled plan. Old stored suggestions need not disappear.
-  2. Check whether the queries listed here use the new index and compare reads and execution time under equivalent parameters and load, including index storage and write cost.
+  1. SQL Server doesn't list an index until it's built, and it shows a disabled one as disabled until its rebuild ends. Run this just before you build this one, with VIEW DATABASE STATE: it names the tables on which somebody is building an index. A row can stay for some seconds after a build was stopped. If the statement has to wait, an offline build is holding it up.
+      SELECT OBJECT_NAME(s.object_id) AS on_table, s.index_id FROM sys.dm_db_index_operational_stats(DB_ID(), NULL, NULL, NULL) AS s WHERE NOT EXISTS (SELECT * FROM sys.internal_tables AS i WHERE i.object_id = s.object_id) AND NOT EXISTS (SELECT * FROM sys.dm_db_partition_stats AS p WHERE p.object_id = s.object_id AND p.index_id = s.index_id);
+  2. Test the candidate index with representative parameters and load, then capture a newly compiled plan. Old stored suggestions need not disappear.
+  3. Check whether the queries listed here use the new index and compare reads and execution time under equivalent parameters and load, including index storage and write cost.
 caveats:
   - Missing-index suggestions are per-query and ignore the cost of maintaining the index; review overlapping suggestions together.
 queries:
@@ -229,6 +251,8 @@ brief:
 
     ## How to verify
 
+    - SQL Server doesn't list an index until it's built, and it shows a disabled one as disabled until its rebuild ends. Run this just before you build this one, with VIEW DATABASE STATE: it names the tables on which somebody is building an index. A row can stay for some seconds after a build was stopped. If the statement has to wait, an offline build is holding it up.
+    SELECT OBJECT_NAME(s.object_id) AS on_table, s.index_id FROM sys.dm_db_index_operational_stats(DB_ID(), NULL, NULL, NULL) AS s WHERE NOT EXISTS (SELECT * FROM sys.internal_tables AS i WHERE i.object_id = s.object_id) AND NOT EXISTS (SELECT * FROM sys.dm_db_partition_stats AS p WHERE p.object_id = s.object_id AND p.index_id = s.index_id);
     - Test the candidate index with representative parameters and load, then capture a newly compiled plan. Old stored suggestions need not disappear.
     - Check whether the queries listed here use the new index and compare reads and execution time under equivalent parameters and load, including index storage and write cost.
 
@@ -273,6 +297,13 @@ brief:
     - Rows returned per run: 973
     - CPU share of its time: 100%
 
+    ## Who is responsible
+
+    - Statements that may be responsible are known. None of them is confirmed.
+    - This statement may be responsible.
+    - The check found the problem in this statement.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
+
     ## Queries involved
 
     Query `10` — 14% of database time, 4.0K runs over the last 5 hours, 1.4 ms average:
@@ -312,8 +343,10 @@ fix: Create an index on shipped_at, including total.
           INCLUDE ([total])
           WITH (ONLINE = ON);
 verify:
-  1. Test the candidate index with representative parameters and load, then capture a newly compiled plan. Old stored suggestions need not disappear.
-  2. Check whether the queries listed here use the new index and compare reads and execution time under equivalent parameters and load, including index storage and write cost.
+  1. SQL Server doesn't list an index until it's built, and it shows a disabled one as disabled until its rebuild ends. Run this just before you build this one, with VIEW DATABASE STATE: it names the tables on which somebody is building an index. A row can stay for some seconds after a build was stopped. If the statement has to wait, an offline build is holding it up.
+      SELECT OBJECT_NAME(s.object_id) AS on_table, s.index_id FROM sys.dm_db_index_operational_stats(DB_ID(), NULL, NULL, NULL) AS s WHERE NOT EXISTS (SELECT * FROM sys.internal_tables AS i WHERE i.object_id = s.object_id) AND NOT EXISTS (SELECT * FROM sys.dm_db_partition_stats AS p WHERE p.object_id = s.object_id AND p.index_id = s.index_id);
+  2. Test the candidate index with representative parameters and load, then capture a newly compiled plan. Old stored suggestions need not disappear.
+  3. Check whether the queries listed here use the new index and compare reads and execution time under equivalent parameters and load, including index storage and write cost.
 caveats:
   - Missing-index suggestions are per-query and ignore the cost of maintaining the index; review overlapping suggestions together.
 queries:
@@ -357,6 +390,8 @@ brief:
 
     ## How to verify
 
+    - SQL Server doesn't list an index until it's built, and it shows a disabled one as disabled until its rebuild ends. Run this just before you build this one, with VIEW DATABASE STATE: it names the tables on which somebody is building an index. A row can stay for some seconds after a build was stopped. If the statement has to wait, an offline build is holding it up.
+    SELECT OBJECT_NAME(s.object_id) AS on_table, s.index_id FROM sys.dm_db_index_operational_stats(DB_ID(), NULL, NULL, NULL) AS s WHERE NOT EXISTS (SELECT * FROM sys.internal_tables AS i WHERE i.object_id = s.object_id) AND NOT EXISTS (SELECT * FROM sys.dm_db_partition_stats AS p WHERE p.object_id = s.object_id AND p.index_id = s.index_id);
     - Test the candidate index with representative parameters and load, then capture a newly compiled plan. Old stored suggestions need not disappear.
     - Check whether the queries listed here use the new index and compare reads and execution time under equivalent parameters and load, including index storage and write cost.
 
@@ -382,7 +417,9 @@ fix: Index the foreign key column on shop.ticket_events.
           ON [shop].[ticket_events] ([ticket_id])
           WITH (ONLINE = ON);
 verify:
-  1. Re-scan once the index exists: this finding should be gone, and a delete from shop.support_tickets then finds the rows of shop.ticket_events it checks through the index, not by scanning the table.
+  1. SQL Server doesn't list an index until it's built, and it shows a disabled one as disabled until its rebuild ends. Run this just before you build this one, with VIEW DATABASE STATE: it names the tables on which somebody is building an index. A row can stay for some seconds after a build was stopped. If the statement has to wait, an offline build is holding it up.
+      SELECT OBJECT_NAME(s.object_id) AS on_table, s.index_id FROM sys.dm_db_index_operational_stats(DB_ID(), NULL, NULL, NULL) AS s WHERE NOT EXISTS (SELECT * FROM sys.internal_tables AS i WHERE i.object_id = s.object_id) AND NOT EXISTS (SELECT * FROM sys.dm_db_partition_stats AS p WHERE p.object_id = s.object_id AND p.index_id = s.index_id);
+  2. Re-scan once the index exists: this finding should be gone, and a delete from shop.support_tickets then finds the rows of shop.ticket_events it checks through the index, not by scanning the table.
 brief:
     # ticket_events has no index on ticket_id, its foreign key to support_tickets
 
@@ -409,6 +446,8 @@ brief:
 
     ## How to verify
 
+    - SQL Server doesn't list an index until it's built, and it shows a disabled one as disabled until its rebuild ends. Run this just before you build this one, with VIEW DATABASE STATE: it names the tables on which somebody is building an index. A row can stay for some seconds after a build was stopped. If the statement has to wait, an offline build is holding it up.
+    SELECT OBJECT_NAME(s.object_id) AS on_table, s.index_id FROM sys.dm_db_index_operational_stats(DB_ID(), NULL, NULL, NULL) AS s WHERE NOT EXISTS (SELECT * FROM sys.internal_tables AS i WHERE i.object_id = s.object_id) AND NOT EXISTS (SELECT * FROM sys.dm_db_partition_stats AS p WHERE p.object_id = s.object_id AND p.index_id = s.index_id);
     - Re-scan once the index exists: this finding should be gone, and a delete from shop.support_tickets then finds the rows of shop.ticket_events it checks through the index, not by scanning the table.
 
     ## What to do in the codebase
@@ -652,6 +691,13 @@ brief:
     ## What's happening
 
     With LAST_QUERY_PLAN_STATS on, SQL Server can keep the real row counts and timings of an eligible cached query's most recent run. Complex or resource-intensive queries can then show where they actually spent their time, operator by operator, without running them again. Simple transactional queries may retain only the root operator; plans that aren't cached or have been evicted retain no last-run data. Without retained runtime data, the saved estimated plan cannot confirm a row misestimate. (Trace flag 2451 turns the same on for the whole server; if it is set, actual plans are kept already.)
+
+    ## Who is responsible
+
+    - Setting LAST_QUERY_PLAN_STATS is responsible.
+    - The check read its value from the server and found the problem in it.
+    - What is responsible is known, and it isn't a statement.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Suggested fix
 

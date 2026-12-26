@@ -40,6 +40,12 @@ brief:
     - Errors: 12
     - Recent error: 1205 lock wait timeout
 
+    ## Who is responsible
+
+    - What was recorded doesn't show who or what is responsible.
+    - The error says what failed. It doesn't say whether the statement, its values or something else on the server caused it.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
+
     ## Queries involved
 
     Query `4515abd524a46f37` — 4% of database time, 43 runs over the 2 minutes since statistics were reset, 280 ms average:
@@ -101,6 +107,13 @@ brief:
     - Rows examined per run: 1
     - Rows returned per run: 1
 
+    ## Who is responsible
+
+    - Statements that may be responsible are known. None of them is confirmed.
+    - This statement may be responsible.
+    - The check found the problem in this statement.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
+
     ## Queries involved
 
     Query `4167fe7f2c20deb7` — 40% of database time, 4 runs over the 2 minutes since statistics were reset, 28.8 s average:
@@ -149,6 +162,13 @@ brief:
     - Share of database time: 40%
     - Average duration: 14.4 s
     - Rows examined per run: 0.9
+
+    ## Who is responsible
+
+    - Statements that may be responsible are known. None of them is confirmed.
+    - This statement may be responsible.
+    - The check found the problem in this statement.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
 
@@ -199,6 +219,12 @@ brief:
 
     - Recorded lock waits: 2 min
     - Recorded lock waits per execution: 28.8 s
+
+    ## Who is responsible
+
+    - What was recorded doesn't show who or what is responsible.
+    - The database measured how long this statement waited for locks. It doesn't say who had them. If a poll saw one of these waits, its incident names the session.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
 
@@ -255,6 +281,12 @@ brief:
     - Recorded lock waits: 2 min
     - Recorded lock waits per execution: 14.4 s
 
+    ## Who is responsible
+
+    - What was recorded doesn't show who or what is responsible.
+    - The database measured how long this statement waited for locks. It doesn't say who had them. If a poll saw one of these waits, its incident names the session.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
+
     ## Queries involved
 
     Query `fc709554a9248878` — 40% of database time, 8 runs over the 2 minutes since statistics were reset, 14.4 s average:
@@ -308,6 +340,13 @@ brief:
 
     - Share of executions: 75%
     - Average duration: 0.04 ms
+
+    ## Who is responsible
+
+    - Statements that may be responsible are known. None of them is confirmed.
+    - This statement may be responsible.
+    - The check found the problem in this statement.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
 
@@ -363,6 +402,13 @@ brief:
     - Average duration: 1.7 s
     - Rows examined per run: 500K
     - Rows returned per run: 20
+
+    ## Who is responsible
+
+    - Statements that may be responsible are known. None of them is confirmed.
+    - This statement may be responsible.
+    - The check found the problem in this statement.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
 
@@ -575,6 +621,12 @@ brief:
     - Time waiting since start: 1 min 27 s
     - Average wait: 14.5 s
 
+    ## Who is responsible
+
+    - What was recorded doesn't show who or what is responsible.
+    - The database measured how long this statement waited for locks. It doesn't say who had them. If a poll saw one of these waits, its incident names the session.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
+
     ## Queries involved
 
     Query `4167fe7f2c20deb7` — 40% of database time, 4 runs over the 2 minutes since statistics were reset, 28.8 s average:
@@ -625,6 +677,13 @@ brief:
 
     - Rows per run: 20K
     - Runs: 25
+
+    ## Who is responsible
+
+    - Statements that may be responsible are known. None of them is confirmed.
+    - This statement may be responsible.
+    - The check found the problem in this statement.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
 
@@ -712,6 +771,13 @@ brief:
     ## Evidence
 
     - Native internal disk tables created: 20
+
+    ## Who is responsible
+
+    - Statements that may be responsible are known. None of them is confirmed.
+    - This statement may be responsible.
+    - The check found the problem in this statement.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
 

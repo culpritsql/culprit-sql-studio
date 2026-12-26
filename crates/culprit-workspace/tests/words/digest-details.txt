@@ -23,7 +23,7 @@
   "queries": [
     {
       "stats": "27% of database time · 6 runs over the last 5 hours · 15.0 s on average",
-      "sql": "SELECT COUNT_BIG(*) FROM shop.order_items a JOIN shop.order_items b ON a.id % ? = b.id % ? …",
+      "sql": "SELECT COUNT_BIG(*) FROM shop.order_items a JOIN shop.order_items b ON a.id % ? = b.id % ? OPTION (LOOP JOIN, MAXDOP 1)",
       "plan": null,
       "note": null
     }
@@ -139,7 +139,7 @@
   "queries": [
     {
       "stats": "27% of database time · 6 runs over the last 5 hours · 15.0 s on average",
-      "sql": "SELECT COUNT_BIG(*) FROM shop.order_items a JOIN shop.order_items b ON a.id % ? = b.id % ? …",
+      "sql": "SELECT COUNT_BIG(*) FROM shop.order_items a JOIN shop.order_items b ON a.id % ? = b.id % ? OPTION (LOOP JOIN, MAXDOP 1)",
       "plan": "Nested Loops: 94% of the plan's cost, 1.5M rows, on `Expr1003 = Expr1004`",
       "note": "A nested loop rereading its inner side thousands of times"
     }
@@ -297,7 +297,8 @@
   ],
   "caveats": [
     "Resource totals can include planning and execution work. Parallel I/O times are not an exclusive elapsed-time component, and zero timings do not establish complete historical timing coverage.",
-    "These observations identify statement resource work, without establishing memory exhaustion, an allocating operator or the cause of a slow run."
+    "These observations identify statement resource work, without establishing memory exhaustion, an allocating operator or the cause of a slow run.",
+    "Temporary files written since reset, by the whole database: 661 MB."
   ]
 }
 === pg-demo.report.json filtered-scan:public.orders(customer_id)
@@ -332,6 +333,7 @@
     "cost": "public.orders had no writes in the 6 h 59 min its counters cover, too short to say it gets none (a weekly job may not have run yet); each write it gets will also update this index."
   },
   "verify": [
+    "PostgreSQL doesn't list an index that a plain CREATE INDEX is still building. Run this just before you create one, with any login: it names the tables on which somebody is building an index. If yours is one of them, wait until that ends, and look at its indexes again.\nSELECT p.pid, l.relation::regclass AS locked, l.mode FROM pg_stat_progress_create_index p JOIN pg_locks l ON l.pid = p.pid AND l.database = p.datid WHERE l.relation IS NOT NULL;",
     "Obtain a newly compiled plan for the query and check whether orders uses the new index to read fewer rows. A scan can remain appropriate for some parameter values.",
     "pg_stat_statements keeps running totals, so a later scan's runs, share and averages for the query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there compare its time per run under equivalent load. Use the scans' read-counter changes to compare reads per new run, accounting for resets; include index storage and write cost."
   ],

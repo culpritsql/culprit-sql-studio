@@ -1,7 +1,7 @@
 reading: YugabyteDB 2026.1.2.0-b0 (YSQL PostgreSQL 15.12) · database culprit_yugabyte · scanned 2026-10-24T06:52:49.190547Z
 headline: 4 opportunities. The top ones account for 474 ms of database time over the 1 minute since statistics were reset (88%).
 top share: 88%
-findings: 5
+findings: 9
 
 === finding heavy-query:8345917977273313509
 Optional improvement · low severity · high confidence · queries
@@ -31,6 +31,13 @@ brief:
     - Share of database time: 47%
     - Average duration: 8.4 ms
     - Rows returned per run: 20
+
+    ## Who is responsible
+
+    - Statements that may be responsible are known. None of them is confirmed.
+    - This statement may be responsible.
+    - The check found the problem in this statement.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
 
@@ -140,6 +147,13 @@ brief:
     - Average duration: 3.6 ms
     - Rows returned per run: 1
 
+    ## Who is responsible
+
+    - Statements that may be responsible are known. None of them is confirmed.
+    - This statement may be responsible.
+    - The check found the problem in this statement.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
+
     ## Queries involved
 
     Query `4357247400045295631` — 20% of database time, 30 runs over the 1 minute since statistics were reset, 3.6 ms average:
@@ -191,6 +205,13 @@ brief:
     - Average duration: 5.2 ms
     - Rows returned per run: 20
 
+    ## Who is responsible
+
+    - Statements that may be responsible are known. None of them is confirmed.
+    - This statement may be responsible.
+    - The check found the problem in this statement.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
+
     ## Queries involved
 
     Query `-71879613880347319` — 10% of database time, 10 runs over the 1 minute since statistics were reset, 5.2 ms average:
@@ -210,6 +231,135 @@ brief:
     ## What to do in the codebase
 
     Find where the application sends the statements above (search for their table and column names) and apply the fix in that calling code. Where it changes SQL, use the way this project ships query changes (an ORM change or a query rewrite). After any change is live, run `culprit scan yugabyte-demo` and check `heavy-query:-71879613880347319` the way *How to verify* says.
+
+=== finding terminated-queries:sigsegv:-6463009869395451339
+Information · medium severity · high confidence · queries
+title: The query with the ID -6463009869395451339 crashed its process
+summary: The process that ran this query crashed (SIGSEGV) 2 times on 3d2d9e10555b4ae2a683a8402505e416. The last time was at 2026-10-24T03:27:54.853439Z.
+impact: ended by the server
+metrics:
+  - Times ended: 2
+fix: Correlate the event with the TServer crash report on the recorded node and check for repeated failures of the same query.
+verify:
+  1. Check a later execution of the affected workload and inspect the node for a repeat termination.
+caveats:
+  - The record names the query but not who ran it. The column userid of pg_stat_statements has every user that ran a query with this ID.
+  - The server keeps these records only for a while, so there may have been more.
+brief:
+    # The query with the ID -6463009869395451339 crashed its process
+
+    Database: **yugabyte-demo** (YugabyteDB 2026.1.2.0-b0 (YSQL PostgreSQL 15.12), database `culprit_yugabyte`, local environment). Finding `terminated-queries:sigsegv:-6463009869395451339`: Information, medium impact, high confidence. Scanned 2026-10-24T06:52:49.190547Z.
+
+    ## What's happening
+
+    The process that ran this query crashed (SIGSEGV) 2 times on 3d2d9e10555b4ae2a683a8402505e416. The last time was at 2026-10-24T03:27:54.853439Z.
+
+    ## Evidence
+
+    - Times ended: 2
+
+    ## Suggested fix
+
+    Correlate the event with the TServer crash report on the recorded node and check for repeated failures of the same query.
+
+    ## How to verify
+
+    - Check a later execution of the affected workload and inspect the node for a repeat termination.
+
+    ## Caveats
+
+    - The record names the query but not who ran it. The column userid of pg_stat_statements has every user that ran a query with this ID.
+    - The server keeps these records only for a while, so there may have been more.
+
+    ## What to do in the codebase
+
+    Information: inspect the evidence and follow its verification guidance if the workload warrants it. This observation requests no immediate database change. Use `culprit scan yugabyte-demo` for a later comparison if needed, as *How to verify* describes.
+
+=== finding terminated-queries:sigsegv:-8515961333125558347
+Information · medium severity · high confidence · queries
+title: The query with the ID -8515961333125558347 crashed its process
+summary: The process that ran this query crashed (SIGSEGV) once on 3d2d9e10555b4ae2a683a8402505e416. The last time was at 2026-10-24T03:39:25.198469Z.
+impact: ended by the server
+metrics:
+  - Times ended: 1
+fix: Correlate the event with the TServer crash report on the recorded node and check for repeated failures of the same query.
+verify:
+  1. Check a later execution of the affected workload and inspect the node for a repeat termination.
+caveats:
+  - The record names the query but not who ran it. The column userid of pg_stat_statements has every user that ran a query with this ID.
+  - The server keeps these records only for a while, so there may have been more.
+brief:
+    # The query with the ID -8515961333125558347 crashed its process
+
+    Database: **yugabyte-demo** (YugabyteDB 2026.1.2.0-b0 (YSQL PostgreSQL 15.12), database `culprit_yugabyte`, local environment). Finding `terminated-queries:sigsegv:-8515961333125558347`: Information, medium impact, high confidence. Scanned 2026-10-24T06:52:49.190547Z.
+
+    ## What's happening
+
+    The process that ran this query crashed (SIGSEGV) once on 3d2d9e10555b4ae2a683a8402505e416. The last time was at 2026-10-24T03:39:25.198469Z.
+
+    ## Evidence
+
+    - Times ended: 1
+
+    ## Suggested fix
+
+    Correlate the event with the TServer crash report on the recorded node and check for repeated failures of the same query.
+
+    ## How to verify
+
+    - Check a later execution of the affected workload and inspect the node for a repeat termination.
+
+    ## Caveats
+
+    - The record names the query but not who ran it. The column userid of pg_stat_statements has every user that ran a query with this ID.
+    - The server keeps these records only for a while, so there may have been more.
+
+    ## What to do in the codebase
+
+    Information: inspect the evidence and follow its verification guidance if the workload warrants it. This observation requests no immediate database change. Use `culprit scan yugabyte-demo` for a later comparison if needed, as *How to verify* describes.
+
+=== finding terminated-queries:sigsegv:8295111773693985883
+Information · medium severity · high confidence · queries
+title: The query with the ID 8295111773693985883 crashed its process
+summary: The process that ran this query crashed (SIGSEGV) once on 3d2d9e10555b4ae2a683a8402505e416. The last time was at 2026-10-24T03:39:24.986776Z.
+impact: ended by the server
+metrics:
+  - Times ended: 1
+fix: Correlate the event with the TServer crash report on the recorded node and check for repeated failures of the same query.
+verify:
+  1. Check a later execution of the affected workload and inspect the node for a repeat termination.
+caveats:
+  - The record names the query but not who ran it. The column userid of pg_stat_statements has every user that ran a query with this ID.
+  - The server keeps these records only for a while, so there may have been more.
+brief:
+    # The query with the ID 8295111773693985883 crashed its process
+
+    Database: **yugabyte-demo** (YugabyteDB 2026.1.2.0-b0 (YSQL PostgreSQL 15.12), database `culprit_yugabyte`, local environment). Finding `terminated-queries:sigsegv:8295111773693985883`: Information, medium impact, high confidence. Scanned 2026-10-24T06:52:49.190547Z.
+
+    ## What's happening
+
+    The process that ran this query crashed (SIGSEGV) once on 3d2d9e10555b4ae2a683a8402505e416. The last time was at 2026-10-24T03:39:24.986776Z.
+
+    ## Evidence
+
+    - Times ended: 1
+
+    ## Suggested fix
+
+    Correlate the event with the TServer crash report on the recorded node and check for repeated failures of the same query.
+
+    ## How to verify
+
+    - Check a later execution of the affected workload and inspect the node for a repeat termination.
+
+    ## Caveats
+
+    - The record names the query but not who ran it. The column userid of pg_stat_statements has every user that ran a query with this ID.
+    - The server keeps these records only for a while, so there may have been more.
+
+    ## What to do in the codebase
+
+    Information: inspect the evidence and follow its verification guidance if the workload warrants it. This observation requests no immediate database change. Use `culprit scan yugabyte-demo` for a later comparison if needed, as *How to verify* describes.
 
 === finding filtered-scan:public.orders(customer_id)
 Information · low severity · high confidence · indexes
@@ -257,6 +407,49 @@ brief:
     ## How to verify
 
     - Compare representative plans, reads, execution time and write maintenance before choosing an index. Recheck the access path as the table or call volume grows; an old plan or optimizer request does not establish current benefit.
+
+    ## What to do in the codebase
+
+    Information: inspect the evidence and follow its verification guidance if the workload warrants it. This observation requests no immediate database change. Use `culprit scan yugabyte-demo` for a later comparison if needed, as *How to verify* describes.
+
+=== finding terminated-queries:temp-file-limit:-1021371266374328930
+Information · low severity · high confidence · queries
+title: The query with the ID -1021371266374328930 keeps reaching the limit for temporary files
+summary: The server ended this query 21 times on 3d2d9e10555b4ae2a683a8402505e416, because its temporary files reached the limit in temp_file_limit. The last time was at 2026-10-24T06:47:02.747149Z.
+impact: ended by the server
+metrics:
+  - Times ended: 21
+fix: Inspect temporary work and the execution plan for the affected query. Verify a later execution completes within the temporary-file limit.
+verify:
+  1. Check a later execution of the affected workload and inspect the node for a repeat termination.
+caveats:
+  - The record names the query but not who ran it. The column userid of pg_stat_statements has every user that ran a query with this ID.
+  - The server keeps these records only for a while, so there may have been more.
+brief:
+    # The query with the ID -1021371266374328930 keeps reaching the limit for temporary files
+
+    Database: **yugabyte-demo** (YugabyteDB 2026.1.2.0-b0 (YSQL PostgreSQL 15.12), database `culprit_yugabyte`, local environment). Finding `terminated-queries:temp-file-limit:-1021371266374328930`: Information, low impact, high confidence. Scanned 2026-10-24T06:52:49.190547Z.
+
+    ## What's happening
+
+    The server ended this query 21 times on 3d2d9e10555b4ae2a683a8402505e416, because its temporary files reached the limit in temp_file_limit. The last time was at 2026-10-24T06:47:02.747149Z.
+
+    ## Evidence
+
+    - Times ended: 21
+
+    ## Suggested fix
+
+    Inspect temporary work and the execution plan for the affected query. Verify a later execution completes within the temporary-file limit.
+
+    ## How to verify
+
+    - Check a later execution of the affected workload and inspect the node for a repeat termination.
+
+    ## Caveats
+
+    - The record names the query but not who ran it. The column userid of pg_stat_statements has every user that ran a query with this ID.
+    - The server keeps these records only for a while, so there may have been more.
 
     ## What to do in the codebase
 

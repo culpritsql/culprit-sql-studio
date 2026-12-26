@@ -34,6 +34,13 @@ brief:
     - Rows examined per run: 1.0M
     - Rows returned per run: 20
 
+    ## Who is responsible
+
+    - Statements that may be responsible are known. None of them is confirmed.
+    - This statement may be responsible.
+    - The check found the problem in this statement.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
+
     ## Queries involved
 
     Query `375c64398248650e` — 89% of database time, 60 runs observed over 16 minutes of Culprit's scans on Oct 11, 15:49–16:05 UTC, 2.5 s average (share and average over the 1 minute since statistics were reset; the observed calls have their own period):
@@ -84,6 +91,13 @@ brief:
 
     - Share of executions: 75%
     - Average duration: 0.02 ms
+
+    ## Who is responsible
+
+    - Statements that may be responsible are known. None of them is confirmed.
+    - This statement may be responsible.
+    - The check found the problem in this statement.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
 
@@ -139,6 +153,13 @@ brief:
     - Average duration: 1.6 ms
     - Rows examined per run: 11K
     - Rows returned per run: 1
+
+    ## Who is responsible
+
+    - Statements that may be responsible are known. None of them is confirmed.
+    - This statement may be responsible.
+    - The check found the problem in this statement.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
 
@@ -392,6 +413,13 @@ brief:
     ## Evidence
 
     - Native internal disk tables created: 20
+
+    ## Who is responsible
+
+    - Statements that may be responsible are known. None of them is confirmed.
+    - This statement may be responsible.
+    - The check found the problem in this statement.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
 

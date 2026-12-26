@@ -32,6 +32,13 @@ brief:
     - Runs: 214
     - Bytes per run (estimated): 17.4 MB
 
+    ## Who is responsible
+
+    - Statements that may be responsible are known. None of them is confirmed.
+    - This statement may be responsible.
+    - The check found the problem in this statement.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
+
     ## Queries involved
 
     Query `9065391607317686058` — 45% of database time, 214 runs over the 5 hours since statistics were reset, 332 ms average:
@@ -66,8 +73,10 @@ fix: Test an index on customer_id as a way for the query to find matching rows w
       CREATE INDEX CONCURRENTLY ix_orders_customer_id
           ON public.orders (customer_id);
 verify:
-  1. Obtain a newly compiled plan for the query and check whether orders uses the new index to read fewer rows. A scan can remain appropriate for some parameter values.
-  2. pg_stat_statements keeps running totals, so a later scan's runs, share and averages for the query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there compare its time per run under equivalent load. Use the scans' read-counter changes to compare reads per new run, accounting for resets; include index storage and write cost.
+  1. PostgreSQL doesn't list an index that a plain CREATE INDEX is still building. Run this just before you create one, with any login: it names the tables on which somebody is building an index. If yours is one of them, wait until that ends, and look at its indexes again.
+      SELECT p.pid, l.relation::regclass AS locked, l.mode FROM pg_stat_progress_create_index p JOIN pg_locks l ON l.pid = p.pid AND l.database = p.datid WHERE l.relation IS NOT NULL;
+  2. Obtain a newly compiled plan for the query and check whether orders uses the new index to read fewer rows. A scan can remain appropriate for some parameter values.
+  3. pg_stat_statements keeps running totals, so a later scan's runs, share and averages for the query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there compare its time per run under equivalent load. Use the scans' read-counter changes to compare reads per new run, accounting for resets; include index storage and write cost.
 queries:
   - 5308963031944094559: 24% of database time · plan step 3
 brief:
@@ -106,6 +115,8 @@ brief:
 
     ## How to verify
 
+    - PostgreSQL doesn't list an index that a plain CREATE INDEX is still building. Run this just before you create one, with any login: it names the tables on which somebody is building an index. If yours is one of them, wait until that ends, and look at its indexes again.
+    SELECT p.pid, l.relation::regclass AS locked, l.mode FROM pg_stat_progress_create_index p JOIN pg_locks l ON l.pid = p.pid AND l.database = p.datid WHERE l.relation IS NOT NULL;
     - Obtain a newly compiled plan for the query and check whether orders uses the new index to read fewer rows. A scan can remain appropriate for some parameter values.
     - pg_stat_statements keeps running totals, so a later scan's runs, share and averages for the query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes pg-demo --since <ship time>`): there compare its time per run under equivalent load. Use the scans' read-counter changes to compare reads per new run, accounting for resets; include index storage and write cost.
 
@@ -141,6 +152,13 @@ brief:
 
     - Share of executions: 71%
     - Average duration: 0.02 ms
+
+    ## Who is responsible
+
+    - Statements that may be responsible are known. None of them is confirmed.
+    - This statement may be responsible.
+    - The check found the problem in this statement.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
 
@@ -180,8 +198,10 @@ fix: Test an index on product_id as a way for the query to find matching rows wi
       CREATE INDEX CONCURRENTLY ix_order_items_product_id
           ON public.order_items (product_id);
 verify:
-  1. Obtain a newly compiled plan for the query and check whether order_items uses the new index to read fewer rows. A scan can remain appropriate for some parameter values.
-  2. pg_stat_statements keeps running totals, so a later scan's runs, share and averages for the query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there compare its time per run under equivalent load. Use the scans' read-counter changes to compare reads per new run, accounting for resets; include index storage and write cost.
+  1. PostgreSQL doesn't list an index that a plain CREATE INDEX is still building. Run this just before you create one, with any login: it names the tables on which somebody is building an index. If yours is one of them, wait until that ends, and look at its indexes again.
+      SELECT p.pid, l.relation::regclass AS locked, l.mode FROM pg_stat_progress_create_index p JOIN pg_locks l ON l.pid = p.pid AND l.database = p.datid WHERE l.relation IS NOT NULL;
+  2. Obtain a newly compiled plan for the query and check whether order_items uses the new index to read fewer rows. A scan can remain appropriate for some parameter values.
+  3. pg_stat_statements keeps running totals, so a later scan's runs, share and averages for the query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there compare its time per run under equivalent load. Use the scans' read-counter changes to compare reads per new run, accounting for resets; include index storage and write cost.
 queries:
   - -3722457391793582113: 4% of database time · plan step 3
 brief:
@@ -220,6 +240,8 @@ brief:
 
     ## How to verify
 
+    - PostgreSQL doesn't list an index that a plain CREATE INDEX is still building. Run this just before you create one, with any login: it names the tables on which somebody is building an index. If yours is one of them, wait until that ends, and look at its indexes again.
+    SELECT p.pid, l.relation::regclass AS locked, l.mode FROM pg_stat_progress_create_index p JOIN pg_locks l ON l.pid = p.pid AND l.database = p.datid WHERE l.relation IS NOT NULL;
     - Obtain a newly compiled plan for the query and check whether order_items uses the new index to read fewer rows. A scan can remain appropriate for some parameter values.
     - pg_stat_statements keeps running totals, so a later scan's runs, share and averages for the query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes pg-demo --since <ship time>`): there compare its time per run under equivalent load. Use the scans' read-counter changes to compare reads per new run, accounting for resets; include index storage and write cost.
 
@@ -240,7 +262,9 @@ fix: Index the foreign key column on public.order_items.
       CREATE INDEX CONCURRENTLY ix_order_items_order_id
           ON public.order_items (order_id);
 verify:
-  1. Re-scan once the index exists: this finding should be gone, and a delete from public.orders then finds the rows of public.order_items it checks through the index, not by scanning the table.
+  1. PostgreSQL doesn't list an index that a plain CREATE INDEX is still building. Run this just before you create one, with any login: it names the tables on which somebody is building an index. If yours is one of them, wait until that ends, and look at its indexes again.
+      SELECT p.pid, l.relation::regclass AS locked, l.mode FROM pg_stat_progress_create_index p JOIN pg_locks l ON l.pid = p.pid AND l.database = p.datid WHERE l.relation IS NOT NULL;
+  2. Re-scan once the index exists: this finding should be gone, and a delete from public.orders then finds the rows of public.order_items it checks through the index, not by scanning the table.
 brief:
     # order_items has no index on order_id, its foreign key to orders
 
@@ -266,6 +290,8 @@ brief:
 
     ## How to verify
 
+    - PostgreSQL doesn't list an index that a plain CREATE INDEX is still building. Run this just before you create one, with any login: it names the tables on which somebody is building an index. If yours is one of them, wait until that ends, and look at its indexes again.
+    SELECT p.pid, l.relation::regclass AS locked, l.mode FROM pg_stat_progress_create_index p JOIN pg_locks l ON l.pid = p.pid AND l.database = p.datid WHERE l.relation IS NOT NULL;
     - Re-scan once the index exists: this finding should be gone, and a delete from public.orders then finds the rows of public.order_items it checks through the index, not by scanning the table.
 
     ## What to do in the codebase
@@ -398,6 +424,13 @@ brief:
 
     - Native temporary blocks written: 543988
 
+    ## Who is responsible
+
+    - Statements that may be responsible are known. None of them is confirmed.
+    - This statement may be responsible.
+    - The check found the problem in this statement.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
+
     ## Queries involved
 
     Query `9065391607317686058` — 45% of database time, 214 runs over the 5 hours since statistics were reset, 332 ms average:
@@ -457,6 +490,13 @@ brief:
     - Pages read per run: 15
     - Rows changed per run: 1
 
+    ## Who is responsible
+
+    - Statements that may be responsible are known. None of them is confirmed.
+    - This statement may be responsible.
+    - The check found the problem in this statement.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
+
     ## Queries involved
 
     Query `4911431806993420100` — 12% of database time, 1 run over the 5 hours since statistics were reset, which took 19.0 s:
@@ -515,6 +555,13 @@ brief:
     - Average duration: 20.0 s
     - Pages read per run: 0
     - Rows returned per run: 1
+
+    ## Who is responsible
+
+    - Statements that may be responsible are known. None of them is confirmed.
+    - This statement may be responsible.
+    - The check found the problem in this statement.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
 
