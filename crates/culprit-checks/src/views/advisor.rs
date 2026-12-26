@@ -3,11 +3,13 @@
 //! cleanups, table advice, and advisor notes.
 
 use crate::heavy_query::RewriteCatalog;
+use crate::index_changes::{IndexChange, IndexChanges};
 use crate::indexes::{catalog::CatalogReview, filter_groups::ScanGroup, foreign_keys::FK_OWN_FINDING_ROWS};
 use crate::refine::{RefinableFinding, RefinePlan, RefineTable};
 use crate::table_catalog::TableCatalogIndex;
 use crate::workload_evidence::RecordedStatements;
 use culprit_model::finding::{FindingRole, SubjectKind};
+use culprit_model::refinement::BeforeFix;
 use culprit_model::{
     Capability, LocalizedText, ServerInfo, SourceOutcome,
     i18n::{Message, ReportText},
@@ -209,12 +211,25 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
         );
         let skipped = admission::prune_and_rank(observed, self.findings, &statements, &mut candidates);
         let since = self.reading.period.say();
+        let changes = IndexChanges::observe(profile, self.server.wire(), self.catalog.taken_at);
+        for candidate in candidates.iter_mut().filter(|candidate| candidate.sql.is_some()) {
+            let change = if candidate.widens.is_some() { IndexChange::Rebuilt } else { IndexChange::New };
+            let table = observed.unique(&candidate.schema, &candidate.table);
+            match changes.as_ref().and_then(|changes| changes.before(&change, table)) {
+                Some((BeforeFix::EndIndexOperation, first)) => {
+                    candidate.reason = [first.render(), candidate.reason.to_string()].join(" ").into();
+                }
+                Some((BeforeFix::LookForBuild, look)) => candidate.verify.insert(0, look.into()),
+                None => {}
+            }
+        }
         let mut cleanups = cleanup::index_cleanups(
             self.catalog,
             self.server.wire(),
             &since,
             &candidates,
-            |schema, table| observed.unique(schema, table).and_then(|row| row.kind.as_deref()),
+            changes.as_ref(),
+            |row| observed.unique(&row.index.schema, &row.index.table),
             &links,
         );
         cleanups.retain(|row| !observed.ambiguous(&row.schema, &row.table));

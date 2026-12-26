@@ -274,7 +274,7 @@ mod tests {
             ("table_name".into(), Some(table.into())),
             ("index_name".into(), Some("by_id".into())),
             ("key_columns".into(), Some("id".into())),
-            ("usable".into(), Some("t".into())),
+            ("native_valid".into(), Some("t".into())),
             ("indisready".into(), Some("t".into())),
         ]);
         project_index(&row)

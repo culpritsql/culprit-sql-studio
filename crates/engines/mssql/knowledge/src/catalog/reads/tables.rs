@@ -11,6 +11,7 @@ use culprit_model::{Result, coverage::UnreadCount};
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
 pub mod full_text;
+pub mod index_operations;
 pub mod temporal;
 
 pub const MAX_APPLICATION_TABLES: usize = 10_000;
@@ -65,6 +66,7 @@ pub fn decode(row: &NativeRow, layout: &Layout) -> Result<MssqlTableSnapshot, Ro
         storage_configuration: storage_configuration(row)?,
         temporal_configuration: temporal::decode(row)?,
         tracked_by_cdc: optional_boolean(row, "is_tracked_by_cdc")?,
+        index_operation: index_operations::decode(row)?,
         schema: text(row, "schema_name")?,
         name: text(row, "table_name")?,
         modified_without_offset: text(row, "modified_without_offset")?,

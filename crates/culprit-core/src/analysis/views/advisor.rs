@@ -649,6 +649,11 @@ mod tests {
             advice.cleanups.iter().any(|c| c.index == "idx_orders_unfinished_build"),
             "YugabyteDB invalid indexes share IndexState::Invalid cleanup with PostgreSQL"
         );
+        r.snapshot.indexes.last_mut().unwrap().state = Some(culprit_model::IndexState::MaybeBuilding);
+        assert!(
+            !advice_for(&r).cleanups.iter().any(|c| c.index == "idx_orders_unfinished_build"),
+            "one node doesn't list the builds of the others, so nobody is told to drop it"
+        );
 
         // Two schemas sharing a table name must not bind an unqualified engine-built plan object arbitrarily.
         let mut ambiguous = r.snapshot.clone();

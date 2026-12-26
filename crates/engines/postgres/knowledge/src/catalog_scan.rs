@@ -3,7 +3,11 @@ pub mod archive;
 
 use std::collections::BTreeMap;
 
-use crate::maintenance::{OPTIONS_SQL, storage_options};
+use crate::{
+    family::index_builds::{ANSWER, IndexBuild},
+    index_builds,
+    maintenance::{OPTIONS_SQL, storage_options},
+};
 use culprit_model::catalog::{IndexStat, TableStat, TableStorage};
 
 /// Projects a PostgreSQL table `NativeCounterSet` into `TableStat`, keeping negative/uncounted row estimates as `None`.
@@ -44,6 +48,7 @@ pub fn project_table(properties: &BTreeMap<String, String>, counter: impl Fn(&st
         overflow_bytes: None,
         partition_of: optional_label("partition_of"),
         counters_since: None,
+        unfinished_index_operation: None,
     }
 }
 
@@ -142,31 +147,15 @@ fn counted_since(version_num: u32) -> String {
     ))
 }
 
-pub fn index_query(version_num: u32, timescale: bool, deparse: bool, limit: Option<usize>) -> String {
+pub fn index_query(version_num: u32, deparse: bool, limit: Option<usize>) -> String {
     let last_read = if version_num >= 160_000 { iso_micros("s.last_idx_scan") } else { "NULL::text".to_string() };
-    // An index being built or rebuilt by CREATE/REINDEX CONCURRENTLY has indisvalid = false until the build finishes;
-    // pg_stat_progress_create_index (PostgreSQL 12+) distinguishes a live build from a failed leftover.
-    let usable = if version_num >= 120_000 {
-        "(x.indisvalid AND x.indisready) OR EXISTS (SELECT 1 FROM pg_stat_progress_create_index p WHERE p.index_relid = x.indexrelid OR p.relid = x.indrelid)"
-    } else {
-        "x.indisvalid AND x.indisready"
-    };
-    let usable = if timescale && version_num >= 120_000 {
-        format!(
-            "({usable}) OR EXISTS (SELECT 1 FROM pg_stat_progress_create_index p
-           JOIN pg_class chunk ON chunk.oid = p.relid JOIN pg_namespace cn ON cn.oid = chunk.relnamespace
-           JOIN timescaledb_information.chunks tc ON tc.chunk_schema = cn.nspname AND tc.chunk_name = chunk.relname
-          WHERE tc.hypertable_schema = n.nspname AND tc.hypertable_name = t.relname)"
-        )
-    } else {
-        usable.to_string()
-    };
+    let build = index_builds::answer_sql(version_num);
     let key_expression = if deparse { "pg_get_indexdef(x.indexrelid, k, true)" } else { "NULL::text" };
     let filter = if deparse { "pg_get_expr(x.indpred, x.indrelid, true)" } else { "NULL::text" };
     let definition = if deparse { "pg_get_indexdef(x.indexrelid)" } else { "NULL::text" };
     let sql = format!(
         "SELECT n.nspname AS schema_name, t.relname AS table_name, i.relname AS index_name, am.amname AS kind,
-                x.indisunique, x.indisprimary, x.indisexclusion, x.indisready, {usable} AS usable,
+                x.indisunique, x.indisprimary, x.indisexclusion, x.indisready, {build} AS {answer},
                 (SELECT string_agg(
                     CASE WHEN x.indkey[k - 1] <> 0
                          THEN (SELECT a.attname FROM pg_attribute a WHERE a.attrelid = x.indrelid AND a.attnum = x.indkey[k - 1])
@@ -211,6 +200,7 @@ pub fn index_query(version_num: u32, timescale: bool, deparse: bool, limit: Opti
          WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
            AND n.nspname NOT LIKE 'pg\\_toast%' AND n.nspname NOT LIKE 'pg\\_temp%'
            AND t.relkind IN ('r', 'm', 'p')",
+        answer = ANSWER,
         partition_of = partition_parent("i"),
         counted_since = counted_since(version_num),
         null_place = crate::family::catalog::NULL_PLACE,
@@ -380,6 +370,7 @@ pub fn decode_index(row: &impl NativeRow, database_oid: Option<&str>) -> Result<
         "indisready",
         "native_valid",
         "native_live",
+        ANSWER,
         "table_has_children",
         "native_keys",
         "native_key_count",
@@ -432,6 +423,8 @@ pub fn project_index(row: &impl NativeRow) -> IndexStat {
             .map(|value| value.split('\u{1f}').filter(|value| !value.is_empty()).map(str::to_owned).collect())
             .unwrap_or_default()
     };
+    let build = IndexBuild::of(flag("native_valid") && flag("indisready"), row.value(ANSWER).flatten());
+    let reads = number("idx_scan").filter(|_| build.counts_reads());
     IndexStat {
         filter_facts: None,
         schema: string("schema_name"),
@@ -445,15 +438,15 @@ pub fn project_index(row: &impl NativeRow) -> IndexStat {
         is_primary_key: flag("indisprimary"),
         is_exclusion: flag("indisexclusion"),
         is_clustered: false,
-        is_disabled: !flag("usable"),
-        state: None,
+        is_disabled: build.is_disabled(),
+        state: build.state(),
         maintained: Some(flag("indisready")),
         has_statistics: None,
         size_bytes: number("estimated_bytes"),
-        reads: number("idx_scan"),
+        reads,
         writes: None,
         seeks: None,
-        scans: number("idx_scan"),
+        scans: reads,
         lookups: None,
         last_read: optional("last_read"),
         definition: optional("definition"),
@@ -461,7 +454,7 @@ pub fn project_index(row: &impl NativeRow) -> IndexStat {
         unread_days: None,
         partition_of: optional("partition_of"),
         opclasses: opclasses(optional("key_opclasses").as_deref()),
-        counters_since: number("idx_scan").and(optional("counted_since")),
+        counters_since: reads.and(optional("counted_since")),
     }
 }
 
@@ -477,7 +470,7 @@ mod index_tests {
     #[test]
     fn the_read_dates_its_counters_and_compares_keys_by_all_that_orders_them() {
         for (version, dated) in [(150_000, "'r', 'm')"), (160_000, "'r', 'm', 'i')")] {
-            let sql = index_query(version, false, true, None);
+            let sql = index_query(version, true, None);
             assert!(sql.contains(dated) && sql.contains("LIMIT 5000)"), "{version}: {sql}");
             assert_eq!(sql.contains("pg_stat_get_lastscan"), version == 160_000);
             assert!(sql.contains(
@@ -550,6 +543,8 @@ pub fn project_archived_index(
     use crate::family::retained_catalog::recorded_flag;
     let valid = recorded_flag(properties, "native_valid")?;
     let ready = recorded_flag(properties, "indisready")?;
+    let build = IndexBuild::of(valid && ready, properties.get(ANSWER).map(String::as_str));
+    let reads = counter("idx_scan").filter(|_| build.counts_reads());
     let opclasses = crate::family::catalog::archived_index_opclasses(properties, key_cols.len());
     let schema = prop("schema_name");
     let table = prop("table_name");
@@ -566,15 +561,15 @@ pub fn project_archived_index(
         is_primary_key: recorded_flag(properties, "indisprimary")?,
         is_exclusion: recorded_flag(properties, "indisexclusion")?,
         is_clustered: false,
-        is_disabled: !(valid && ready),
-        state: None,
+        is_disabled: build.is_disabled(),
+        state: build.state(),
         maintained: Some(ready),
         has_statistics: None,
         size_bytes: counter("estimated_bytes"),
-        reads: counter("idx_scan"),
+        reads,
         writes: None,
         seeks: None,
-        scans: counter("idx_scan"),
+        scans: reads,
         lookups: None,
         last_read: None,
         definition: None,

@@ -255,7 +255,7 @@ mod postgres {
                 ("indisprimary", flag("primary")),
                 ("indisexclusion", flag("exclusion")),
                 ("indisready", text("t")),
-                ("usable", text("t")),
+                ("native_valid", text("t")),
                 ("has_predicate", text("f")),
                 ("definition", text("CREATE INDEX")),
                 ("estimated_bytes", text("16777216")),

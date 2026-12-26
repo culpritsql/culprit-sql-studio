@@ -35,6 +35,7 @@ fn base_table(schema: &str, name: &str) -> TableStat {
             overflow_bytes: None,
             partition_of: None,
             counters_since: None,
+            unfinished_index_operation: None,
             kind: Some("table".into()),
             definition: None,
         },

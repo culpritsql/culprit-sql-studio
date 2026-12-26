@@ -32,7 +32,7 @@ pub async fn tables(client: &mut impl QueryRead, version_num: u32) -> Result<Siz
 }
 
 pub async fn indexes(client: &mut impl QueryRead, probe: &Probe) -> Result<Sized<IndexStat>> {
-    let sql = crate::catalog_scan::index_query(probe.version_num, probe.timescale_version.is_some(), true, None);
+    let sql = crate::catalog_scan::index_query(probe.version_num, true, None);
     let rows = query(client, &sql).await?;
     let mut indexes = rows
         .into_iter()

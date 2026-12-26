@@ -399,6 +399,8 @@ summary: PostgreSQL marks orders_note_ccnew invalid (indisvalid = false), which 
 impact: Invalid index
 metric: Writes to the table: 0
 fix: Drop the failed index concurrently so writes to public.orders stop maintaining it, or rebuild it with REINDEX INDEX CONCURRENTLY if queries still need it.
+verify: On Oct 11, 12:00 UTC, nobody was building orders_note_ccnew. Run this just before the drop, with any login. Drop it only if this still lists it as invalid, without ShareUpdateExclusiveLock or ShareLock. With one of these locks, somebody may be building it, so wait until that ends.
+SELECT x.indexrelid::regclass AS invalid_index, x.indrelid::regclass AS on_table, (SELECT array_agg(DISTINCT l.mode) FROM pg_stat_progress_create_index p JOIN pg_locks l ON l.pid = p.pid AND l.database = p.datid WHERE l.relation = x.indrelid OR l.relation IN (SELECT part.inhrelid FROM pg_inherits part WHERE part.inhparent = x.indrelid)) AS build_locks FROM pg_index x WHERE NOT (x.indisvalid AND x.indisready);
 verify: Re-scan: orders_note_ccnew is no longer listed as an invalid index on public.orders.
 caveat: Definition, to recreate if needed:
 CREATE INDEX orders_note_ccnew ON public.orders USING btree (note);"#,
@@ -450,6 +452,8 @@ metric: Size: 8388608
 metric: Writes to the table: 2000100
 fix: Drop the failed index concurrently so writes to public.orders stop maintaining it, or rebuild it with REINDEX INDEX CONCURRENTLY if queries still need it.
 cost: Frees 8.0 MB and makes writes to public.orders cheaper.
+verify: On Oct 11, 12:00 UTC, nobody was building orders_note_ccnew. Run this just before the drop, with any login. Drop it only if this still lists it as invalid, without ShareUpdateExclusiveLock or ShareLock. With one of these locks, somebody may be building it, so wait until that ends.
+SELECT x.indexrelid::regclass AS invalid_index, x.indrelid::regclass AS on_table, (SELECT array_agg(DISTINCT l.mode) FROM pg_stat_progress_create_index p JOIN pg_locks l ON l.pid = p.pid AND l.database = p.datid WHERE l.relation = x.indrelid OR l.relation IN (SELECT part.inhrelid FROM pg_inherits part WHERE part.inhparent = x.indrelid)) AS build_locks FROM pg_index x WHERE NOT (x.indisvalid AND x.indisready);
 verify: Re-scan: orders_note_ccnew is no longer listed as an invalid index on public.orders."#,
     );
 }

@@ -62,7 +62,8 @@ pub fn qualify_runtime_populations(catalog: Option<&RuntimePopulationCatalog>, s
     }
 }
 
-/// Fill one index's state and maintenance flag from the engine profile's inactive-index policy.
+/// Fill one index's state and maintenance flag from the engine profile's inactive-index policy. Only the read of the index
+/// can know about its build, so that stays.
 pub fn prepare_index_state(
     is_disabled: bool,
     state: &mut Option<IndexState>,
@@ -73,11 +74,15 @@ pub fn prepare_index_state(
     let Ok(policy) = profile.server_policy(server) else {
         return;
     };
-    *state = Some(if is_disabled { profile.inactive_index_state(policy) } else { IndexState::Active });
+    *state = Some(match *state {
+        Some(state) if state.may_be_building() => state,
+        _ if is_disabled => profile.inactive_index_state(policy),
+        _ => IndexState::Active,
+    });
     if maintained.is_none() {
         *maintained = match *state {
             Some(IndexState::Disabled) => Some(false),
-            Some(IndexState::Invalid) => None,
+            Some(IndexState::Invalid | IndexState::Building | IndexState::MaybeBuilding) => None,
             _ => Some(true),
         };
     }

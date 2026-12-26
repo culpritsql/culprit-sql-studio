@@ -47,6 +47,8 @@ pub fn row() -> NativeRow {
         ("full_text_enabled", Val::Int(0)),
         ("full_text_change_tracking", Val::Text("M".into())),
         ("full_text_last_crawl_completed", Val::Int(1)),
+        ("unfinished_index_operation", Val::Null),
+        ("unfinished_index_operation_availability", Val::Int(0)),
     ])
 }
 

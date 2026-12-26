@@ -31,6 +31,7 @@ pub mod dead_rows;
 pub mod diagnostic_incident;
 pub mod diagnostic_signal;
 pub mod facts;
+mod index_builds;
 pub mod json_columns;
 pub mod maintenance;
 mod maintenance_advice;

@@ -832,6 +832,7 @@
   "collected.memory_clerks.title": "Memory-clerk allocations",
   "collected.memory_clerks.verify": "Re-read the same native scope and each separate allocation dimension. Confirm coverage and accompanying pressure evidence before judging a change.",
   "common.bring_back.mssql": "{index} has these keys, but it is disabled, so SQL Server neither maintains nor reads it. Rebuilding it brings it back as it was; if it was set aside because nothing read it, the queries below now would.",
+  "common.bring_back.mssql_unseen": "{index} has these keys, but it is disabled, and somebody may be rebuilding it already. Rebuild it only if nobody is.",
   "common.metric.compile_memory_average": "Average compile memory",
   "common.metric.compile_memory_last": "Last compile memory",
   "common.metric.compile_memory_maximum": "Peak compile memory",

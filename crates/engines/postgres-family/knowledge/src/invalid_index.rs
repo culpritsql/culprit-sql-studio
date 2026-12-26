@@ -1,4 +1,7 @@
 //! A failed concurrent index build leaves an invalid index with its own maintenance evidence.
+//!
+//! Until the build ends, a running one looks the same. So an index whose build nobody could see gets no statement that
+//! drops it.
 use culprit_check_kit::index_findings::{
     IndexCase, IndexDecision, IndexMetric,
     links::{index_subject_key, invalid_subject_key},
@@ -86,14 +89,16 @@ impl<'a> Diagnosis for InvalidIndexCheck<'a> {
                     Severity::Low
                 };
                 let kind = table.and_then(|table| table.kind.as_deref());
+                let left = !i.may_be_building();
+                let drop = || profile.table_dialect(kind).drop_index_advice(&i.schema, &i.table, &i.name);
                 let value = InvalidIndex {
-                    drop_sql: profile.table_dialect(kind).drop_index_advice(&i.schema, &i.table, &i.name),
+                    drop_sql: left.then(drop).flatten(),
                     index: i,
                     size,
                     writes,
                     maintained,
                     severity,
-                    confidence: Confidence::High,
+                    confidence: if left { Confidence::High } else { Confidence::Medium },
                     score: severity_score(severity) + (size / (1024.0 * 1024.0 * 1024.0)).min(10.0),
                 };
                 invalid_decision(&value).finish(value)
@@ -162,10 +167,19 @@ fn word_invalid(v: &InvalidIndex<'_>) -> Words {
     let i = v.index;
     let table_name = format!("{}.{}", i.schema, i.table);
     let size = format::bytes(v.size);
-    let mut words =
-        Words { title: t!("check.unused_index.title.invalid", index = &i.name, table = &i.table), ..Words::default() };
+    let unseen = i.may_be_building();
+    let title = if unseen {
+        t!("check.invalid_index.unseen.title", index = &i.name, table = &i.table)
+    } else {
+        t!("check.unused_index.title.invalid", index = &i.name, table = &i.table)
+    };
+    let mut words = Words { title, ..Words::default() };
     words.summary = [
-        t!("check.unused_index.summary.invalid", index = &i.name),
+        if unseen {
+            t!("check.invalid_index.unseen.summary", index = &i.name)
+        } else {
+            t!("check.unused_index.summary.invalid", index = &i.name)
+        },
         t!(
             "check.unused_index.summary.invalid_never_read",
             maintained = if v.maintained { "yes" } else { "no" },
@@ -184,9 +198,13 @@ fn word_invalid(v: &InvalidIndex<'_>) -> Words {
         },
     );
     words.fix = Some(Fix {
-        summary: t!("check.unused_index.fix.invalid", table = &table_name),
+        summary: if unseen {
+            t!("check.invalid_index.unseen.fix", index = &i.name)
+        } else {
+            t!("check.unused_index.fix.invalid", table = &table_name)
+        },
         sql: v.drop_sql.clone().map(Into::into),
-        cost: (v.size > 0.0).then(|| t!("check.unused_index.fix_cost", size = &size, table = &table_name)),
+        cost: (v.size > 0.0 && !unseen).then(|| t!("check.unused_index.fix_cost", size = &size, table = &table_name)),
     });
     words.verify = vec![t!("check.unused_index.verify.invalid", index = &i.name, table = &table_name)];
     if let Some(defs) = i.definition.as_deref().map(|definition| format!("{definition};")) {

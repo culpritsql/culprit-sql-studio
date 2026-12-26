@@ -101,19 +101,24 @@ fn an_index_is_maintained_unless_it_is_disabled() {
         },
         ..profile::PROFILE
     };
-    let prepared = |profile: &'static Profile, is_disabled, maintained| {
+    let read = |profile: &'static Profile, is_disabled, state, maintained| {
         let scan = ScanFixture::of(profile).table("orders", |_| {}).index("orders", "by_day", &["day"], |index| {
-            (index.is_disabled, index.maintained) = (is_disabled, maintained);
+            (index.is_disabled, index.state, index.maintained) = (is_disabled, state, maintained);
         });
         let mut fields = scan.admit().base().fields().clone();
         let index = fields.indexes.iter_mut().find(|index| index.name == "by_day").unwrap();
         prepare_index_state(index.is_disabled, &mut index.state, &mut index.maintained, profile, &fields.server);
         (index.state.unwrap(), index.maintained)
     };
+    let prepared = |profile, is_disabled, maintained| read(profile, is_disabled, None, maintained);
     assert_eq!(prepared(&DISABLES, false, None), (IndexState::Active, Some(true)));
     assert_eq!(prepared(&DISABLES, true, None), (IndexState::Disabled, Some(false)));
     assert_eq!(prepared(&INVALIDATES, true, None), (IndexState::Invalid, None));
     assert_eq!(prepared(&DISABLES, false, Some(false)), (IndexState::Active, Some(false)), "the engine said so");
+    for (state, disabled) in [(IndexState::Building, false), (IndexState::MaybeBuilding, true)] {
+        assert_eq!(read(&INVALIDATES, disabled, Some(state), None), (state, None), "only the read knows it");
+    }
+    assert_eq!(read(&INVALIDATES, true, Some(IndexState::Active), None), (IndexState::Invalid, None));
 }
 
 /// Lock time the source counted wrong is withdrawn from the statement, and from the list a slow log gives.

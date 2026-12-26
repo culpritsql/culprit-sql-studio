@@ -126,6 +126,7 @@ impl MssqlTableSnapshot {
                 storage: None,
                 partition_of: None,
                 counters_since: None,
+                unfinished_index_operation: value.index_operation.unfinished,
             },
             native: MssqlTableExt {
                 full_text: Some(value.full_text),

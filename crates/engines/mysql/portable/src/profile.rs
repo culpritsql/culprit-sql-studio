@@ -22,7 +22,7 @@ use culprit_model::profile::{
 };
 use culprit_model::{
     Ability, Capability, CleanupEvidence, ConstraintValidation, CounterResetBasis, CoverageInput, DateCastIndexUse,
-    EngineAbilities, Fix, HistogramStrategy, IndexState, IndexVisibility, IndexWriteAccounting, LockCapture,
+    EngineAbilities, Fix, HistogramStrategy, IndexState, IndexStep, IndexVisibility, IndexWriteAccounting, LockCapture,
     LockHistory, MeasurementScope, PartitionTail, PlanCostInput, PlanCoverageWording, PlanFlavorLabel, PlanPolicy,
     PlanningStep, ProductDescriptor, Profile, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind,
     SequenceAllocationAdvice, ServerPolicyInput, SessionAction, SessionIdFormat, SettingChange, StatisticsFreshness,
@@ -400,6 +400,7 @@ static PLAN: PlanProfile = PlanProfile {
 static CATALOG: CatalogProfile = CatalogProfile {
     tables_dataset_proves_statistics_coverage: false,
     inactive_index_state,
+    before_an_index_change,
     hide_index,
     unused_index_advice,
     change_setting,
@@ -761,6 +762,13 @@ fn index_advice_sources(server: ServerPolicyInput<'_>, _: bool) -> Option<String
     } else {
         t!("core.engines.mysql.index_advice_sources.logged", server = server.name())
     })
+}
+
+/// A build that fails or is stopped leaves nothing behind, and an operation can't be paused. A hidden index is up to
+/// date, so nobody builds it again.
+fn before_an_index_change(server: ServerPolicyInput<'_>, step: IndexStep<'_>) -> Option<Message> {
+    matches!(step, IndexStep::Create)
+        .then(|| message!("core.engines.mysql.look_before_a_create", server = server.name()))
 }
 
 fn no_metadata_only_type_widening(_: &str, _: TypeParameters, _: &str, _: TypeParameters) -> bool {
@@ -1282,6 +1290,24 @@ fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (Messag
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// It lists an index when its build ends, and a login without `PROCESS` can't see who builds one.
+    #[test]
+    fn whoever_creates_an_index_can_look_for_a_build_that_isnt_listed() {
+        let said = |product: &'static ProductDescriptor, step| {
+            let (version, database) = ("8.4.6", "app");
+            let server =
+                ServerPolicyInput { product, version, edition: None, platform: None, database, capabilities: &[] };
+            before_an_index_change(server, step).map(|said| said.render())
+        };
+        for product in [&PRIMARY_PRODUCT, &MARIADB_PRODUCT] {
+            let look = said(product, IndexStep::Create).unwrap();
+            for part in [product.label, "SHOW FULL PROCESSLIST", "PROCESS privilege"] {
+                assert!(look.contains(part), "{part} is missing in {look}");
+            }
+        }
+        assert_eq!(said(&PRIMARY_PRODUCT, IndexStep::Rebuild), None, "a hidden index is up to date");
+    }
 
     #[cfg(feature = "native-profile")]
     #[test]

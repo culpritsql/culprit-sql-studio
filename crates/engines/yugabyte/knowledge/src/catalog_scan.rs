@@ -14,7 +14,10 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    family::catalog::{IndexRow, TableRow, USER_SCHEMA as USER_RELATIONS},
+    family::{
+        catalog::{IndexRow, TableRow, USER_SCHEMA as USER_RELATIONS},
+        index_builds::IndexBuild,
+    },
     row::{Columns, invalid},
 };
 
@@ -156,8 +159,14 @@ pub fn table(row: &impl NativeRow) -> Result<TableStat> {
         lob_bytes: None,
         overflow_bytes: None,
         counters_since: None,
+        unfinished_index_operation: None,
         definition: None,
     })
+}
+
+/// A build shows only on the node that runs it, and nobody asks all nodes.
+fn build_of(usable: bool) -> IndexBuild {
+    IndexBuild::of(usable, None)
 }
 
 pub fn index(row: &impl NativeRow) -> Result<IndexStat> {
@@ -180,6 +189,7 @@ pub fn index(row: &impl NativeRow) -> Result<IndexStat> {
         ready: c.flag("ready")?,
         valid: c.flag("usable")?,
     };
+    let build = build_of(native.valid && native.ready);
     Ok(IndexStat {
         schema: native.schema_name,
         table: native.table_name,
@@ -195,9 +205,9 @@ pub fn index(row: &impl NativeRow) -> Result<IndexStat> {
         is_exclusion: false,
         is_clustered: native.is_primary,
         is_unique: native.is_unique,
-        is_disabled: !native.valid,
+        is_disabled: build.is_disabled(),
         maintained: Some(native.ready),
-        state: None,
+        state: build.state(),
         has_statistics: None,
         size_bytes: None,
         reads: None,
@@ -469,6 +479,7 @@ pub fn project_archived_index(
     let unique = recorded_flag(properties, "unique")?;
     let ready = recorded_flag(properties, "ready")?;
     let valid = recorded_flag(properties, "valid")?;
+    let build = build_of(valid && ready);
     let schema = properties.get("schema_name").cloned().unwrap_or_default();
     let table = properties.get("table_name").cloned().unwrap_or_default();
     let opclasses = family_catalog::archived_index_opclasses(properties, key_cols.len());
@@ -485,8 +496,8 @@ pub fn project_archived_index(
         is_primary_key: primary,
         is_exclusion: false,
         is_clustered: primary,
-        is_disabled: !(valid && ready),
-        state: None,
+        is_disabled: build.is_disabled(),
+        state: build.state(),
         maintained: Some(ready),
         has_statistics: None,
         size_bytes: None,
@@ -541,6 +552,7 @@ fn project_archived_table(props: &BTreeMap<String, String>, estimated_rows: Opti
         storage: None,
         partition_of: props.get("partition_of").cloned(),
         counters_since: None,
+        unfinished_index_operation: None,
     })
 }
 

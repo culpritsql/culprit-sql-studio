@@ -111,6 +111,23 @@ mod tests {
         index
     }
 
+    /// Only the node that runs a build lists it, so no read of one node proves that an index is left over.
+    #[test]
+    fn an_index_that_isnt_valid_may_be_building_on_another_node() {
+        use culprit_model::IndexState::MaybeBuilding;
+        for (ready, valid, expected) in [
+            ("true", "true", (false, None)),
+            ("true", "false", (true, Some(MaybeBuilding))),
+            ("false", "false", (true, Some(MaybeBuilding))),
+        ] {
+            let mut row = recorded_index("sales");
+            row.catalog.properties.extend([("ready".into(), ready.into()), ("valid".into(), valid.into())]);
+            let mut projected = Archive::default().indexes([Some(&row)]);
+            let Some((_, Row::Index(index))) = projected.rows.pop() else { panic!("an index") };
+            assert_eq!((index.is_disabled, index.state), expected, "ready {ready}, valid {valid}");
+        }
+    }
+
     #[test]
     fn archived_indexes_require_their_recorded_key_shape_and_flags() {
         let archive = Archive::default();

@@ -16,11 +16,13 @@ use culprit_check_kit::test_support::{
     step,
 };
 use culprit_model::{
-    IndexState, MissingCapability, Profile, ResolvedServer,
+    AdviceSql, IndexState, IndexStep, MissingCapability, NewIndexSpec, Profile, ResolvedServer,
+    UnfinishedIndexOperation,
     catalog::{IndexUsageScope, TableStat},
+    dialect::{Dialect, EmptyIdentifier},
     finding::{Actionability, CatalogObjectRef, Category, Finding, FindingCause, QueryRef},
     plan::{NodeKind, PlanAutomaticIndex, PlanNode},
-    profile::CatalogProfile,
+    profile::{CatalogProfile, PlanProfile},
     reports::advice::{AdviceQuery, CandidateSource, CleanupKind, TableAdvice, TableAdviceKind},
 };
 
@@ -511,6 +513,57 @@ fn an_unread_index_says_how_often_it_was_maintained() {
     assert_eq!([Some(1.0), Some(0.0), None].map(maintained), [true, false, false]);
 }
 
+/// Its lists have no steps of a finding, so each proposal says itself what has to end or to be looked at first.
+#[test]
+fn the_advisor_says_what_comes_before_a_change_of_an_index() {
+    struct Writes;
+    impl Dialect for Writes {
+        fn quote(&self, name: &str) -> Result<String, EmptyIdentifier> {
+            PROFILE.grammar().quote_strict(name)
+        }
+        fn create_index_advice(&self, _: &NewIndexSpec<'_>) -> Option<AdviceSql> {
+            Some(AdviceSql::builder().build())
+        }
+        fn drop_index_advice(&self, _: &str, _: &str, _: &str) -> Option<AdviceSql> {
+            Some(AdviceSql::builder().build())
+        }
+    }
+    static ASKS: Profile = Profile {
+        catalog: &CatalogProfile {
+            inactive_index_state: |_| IndexState::Invalid,
+            before_an_index_change: |_, step| {
+                Some(match step {
+                    IndexStep::Create | IndexStep::Rebuild => "Look for a build.".into(),
+                    IndexStep::DropInvalid { indexes, .. } => format!("Look for {}.", indexes.join(", ")).into(),
+                    IndexStep::Change { unfinished, .. } => format!("End {} first.", unfinished.index).into(),
+                })
+            },
+            ..*PROFILE.catalog
+        },
+        plan: &PlanProfile { dialect: &Writes, ..*PROFILE.plan },
+        ..PROFILE
+    };
+    let told = |unfinished: bool| {
+        let scan = ScanFixture::of(&ASKS).table("orders", |table| {
+            let (index, started_at) = ("ix_new".to_owned(), ScanFixture::TAKEN_AT.to_owned());
+            let operation = UnfinishedIndexOperation { index, paused: true, started_at, percent_done: 40 };
+            (table.rows, table.unfinished_index_operation) = (Some(50_000.0), unfinished.then_some(operation));
+        });
+        let scan = busy(scan, "one", Some(builds(&["day"]))).index("orders", "ix_note", &["note"], |index| {
+            (index.is_disabled, index.state) = (true, Some(IndexState::Invalid));
+        });
+        let scan = scan.admit();
+        let mut advice = Case::of(&scan).advice();
+        (advice.candidates.remove(0), advice.cleanups.remove(0).reason)
+    };
+    let (new, dropped) = told(false);
+    assert_eq!(new.verify[0].as_str(), "Look for a build.");
+    assert!(dropped.ends_with(" Look for ix_note."), "{dropped}");
+    let (new, dropped) = told(true);
+    assert!(new.reason.starts_with("End ix_new first. ") && dropped.starts_with("End ix_new first. "));
+    assert!(new.verify.iter().all(|step| !step.contains("Look for a build")), "the other build is that one");
+}
+
 /// A build that never finished leaves an index that nothing reads. Culprit removes it unless it is being rebuilt.
 #[test]
 fn an_unfinished_index_is_removed_unless_a_proposal_rebuilds_it() {
@@ -522,7 +575,7 @@ fn an_unfinished_index_is_removed_unless_a_proposal_rebuilds_it() {
     let with = |profile: &'static Profile, days: f64, change: Change<'_>, optimizer: Vec<IndexCandidate>| {
         let scan = busy(ScanFixture::of(profile).table("orders", |_| {}), "one", None);
         let scan = scan.index("orders", "ix_day", &["day"], |index| {
-            index.is_disabled = true;
+            (index.is_disabled, index.state) = (true, Some(IndexState::Invalid));
             change(index);
         });
         cleanups(scan, days, optimizer)
@@ -530,6 +583,9 @@ fn an_unfinished_index_is_removed_unless_a_proposal_rebuilds_it() {
     let found = |change: Change<'_>| with(&KEEPS_INVALID, 10.0, change, Vec::new());
     assert_eq!(found(&|_| {}).len(), 1);
     assert_eq!(found(&|index| index.is_disabled = false).len(), 0);
+    for building in [IndexState::Building, IndexState::MaybeBuilding] {
+        assert_eq!(found(&|index| index.state = Some(building)).len(), 0, "{building:?}");
+    }
     assert_eq!(found(&|index| index.is_primary_key = true).len(), 0);
     assert_eq!(found(&|index| index.partition_of = Some("app.ix".into())).len(), 0);
     assert_eq!(with(&KEEPS_INVALID, 6.9, &|_| {}, Vec::new()).len(), 0, "a week hasn't passed");

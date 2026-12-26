@@ -40,8 +40,8 @@ pub fn index_notes(
                 finding,
             });
         };
-        if row.index.is_disabled {
-            note(disabled(row.index.state, row.index.maintained), IndexFinding::Invalid.link(&links, row.index));
+        if row.index.is_disabled || row.index.may_be_building() {
+            note(out_of_use(row.index.state, row.index.maintained), IndexFinding::Invalid.link(&links, row.index));
         } else if row.index.reads == Some(0.0)
             && !row.index.is_primary_key
             && row.index.partition_of.is_none()
@@ -62,11 +62,13 @@ pub fn index_notes(
     out
 }
 
-/// What a disabled index is to the optimizer and to writes.
-fn disabled(state: Option<IndexState>, maintained: Option<bool>) -> String {
+/// What an index that no query can use is to the optimizer and to writes.
+fn out_of_use(state: Option<IndexState>, maintained: Option<bool>) -> String {
     match state {
         Some(IndexState::Invisible) => t!("view.index_notes.invisible"),
         Some(IndexState::Ignored) => t!("view.index_notes.ignored"),
+        Some(IndexState::Building) => t!("view.index_notes.building"),
+        Some(IndexState::MaybeBuilding) => t!("view.index_notes.maybe_building"),
         Some(IndexState::Invalid) => match maintained {
             None => t!("view.index_notes.invalid"),
             Some(true) => t!("view.index_notes.invalid_maintained"),

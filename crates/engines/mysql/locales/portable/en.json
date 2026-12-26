@@ -12,6 +12,7 @@
   "core.engines.mysql.limitation.digests": "Statement digests keep aggregate totals, not an application's request trace, transaction boundaries or the plan of every historical execution. Culprit compares only intervals its scans or the slow log record.",
   "core.engines.mysql.limitation.innodb_status": "InnoDB status keeps only the latest deadlock. A complete incident history requires the error log; an empty or old latest report does not prove that no other deadlocks happened.",
   "core.engines.mysql.limitation.products": "MySQL and MariaDB differ in plan details, instrumentation and syntax. Runtime measurements, metadata-lock visibility and replication diagnostics depend on the product, version and permissions.",
+  "core.engines.mysql.look_before_a_create": "{server} doesn't list an index while it's being built. Just before you create this one, look in SHOW FULL PROCESSLIST for an ALTER TABLE or CREATE INDEX on the same table. That needs the PROCESS privilege; without it, {server} shows only your own sessions.",
   "core.engines.mysql.mariadb_plan_format": "EXPLAIN FORMAT=JSON or ANALYZE FORMAT=JSON",
   "core.engines.mysql.missing_costs_note": "{engine} keeps no planning time or redo bytes per statement.",
   "core.engines.mysql.plan_format": "EXPLAIN FORMAT=JSON, EXPLAIN ANALYZE or FORMAT=TREE",

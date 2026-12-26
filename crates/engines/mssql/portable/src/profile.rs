@@ -419,6 +419,7 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
 static CATALOG: CatalogProfile = CatalogProfile {
     tables_dataset_proves_statistics_coverage: false,
     inactive_index_state,
+    before_an_index_change: crate::index_builds::before_an_index_change,
     hide_index,
     unused_index_advice,
     change_setting,

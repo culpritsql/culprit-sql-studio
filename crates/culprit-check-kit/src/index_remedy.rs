@@ -200,6 +200,10 @@ pub struct IndexFix {
 }
 
 impl IndexFix {
+    fn unchanged(existing: &CatalogIndex<'_>, summary: String) -> Self {
+        Self::widen(existing, Fix { summary, sql: None, cost: None })
+    }
+
     fn widen(existing: &CatalogIndex<'_>, fix: Fix) -> Self {
         Self {
             rebuilt_row: fix.sql.as_ref().map(|_| existing.row),
@@ -289,15 +293,12 @@ fn word_remedy(
             }
             IndexFix { fix: create(&keys, shape.include, summary.join(" ")), widens: None, rebuilt_row: None }
         }
-        Remedy::Starts(existing) => IndexFix {
-            fix: Fix {
-                summary: t!("check.missing_index.fix.starts", index = &existing.definition.name),
-                sql: None,
-                cost: None,
-            },
-            widens: Some(existing.definition.name.clone()),
-            rebuilt_row: None,
-        },
+        Remedy::Starts(existing) => {
+            IndexFix::unchanged(existing, t!("check.missing_index.fix.starts", index = &existing.definition.name))
+        }
+        Remedy::Building(existing) => {
+            IndexFix::unchanged(existing, t!("check.missing_index.fix.building", index = &existing.definition.name))
+        }
     }
 }
 
@@ -312,6 +313,8 @@ enum Remedy<I> {
     Create { refused: Option<String>, note: Option<CreateNote<I>> },
     /// An index already starts with its columns.
     Starts(I),
+    /// Somebody is building one that will.
+    Building(I),
 }
 
 /// What a new index's fix says of an index already on the table.

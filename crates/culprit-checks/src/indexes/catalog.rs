@@ -93,6 +93,7 @@ impl<'a> SearchIndex<'a> {
             && keeper.index.table == self.index.table
             && keeper.index.name != self.index.name
             && !keeper.index.is_disabled
+            && !keeper.index.may_be_building()
             && !keeper.index.is_clustered
             && keeper.index.kind == self.index.kind
             && keeper.index.same_filter(self.index)
@@ -266,6 +267,7 @@ fn redundant(rows: &[SearchIndex<'_>], usage: Usage, taken_at: &str, compare_inv
             || (row.index.is_unique && !(compare_invalid && row.index.is_disabled))
             || row.index.is_clustered
             || (row.index.is_disabled && !compare_invalid)
+            || row.index.may_be_building()
             || row.index.columns.is_empty()
             || row.index.partition_of.is_some()
         {

@@ -76,7 +76,7 @@ pub(super) fn query(
             meta.replay_pause_access,
             limit,
         ),
-        Recipe::Indexes => Ok(crate::catalog_scan::index_query(meta.version, false, false, Some(limit))),
+        Recipe::Indexes => Ok(crate::catalog_scan::index_query(meta.version, false, Some(limit))),
         Recipe::Tables => Ok(crate::catalog_scan::table_query(
             meta.version,
             crate::catalog_scan::SizeRead::CatalogEstimate,

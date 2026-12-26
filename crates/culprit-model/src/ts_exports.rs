@@ -317,6 +317,7 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     SessionAction::export(&config)?;
     SessionIdFormat::export(&config)?;
     IndexState::export(&config)?;
+    crate::UnfinishedIndexOperation::export(&config)?;
     MaintenanceKind::export(&config)?;
     StatementMaintenance::export(&config)?;
     PartitionTail::export(&config)?;
@@ -455,6 +456,7 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::analysis_provenance::AnalysisProvenance::export(&config)?;
     crate::refinement::RefinementDecision::export(&config)?;
     crate::refinement::RefinementOutcome::export(&config)?;
+    crate::refinement::BeforeFix::export(&config)?;
     crate::refinement::HistoryBasis::export(&config)?;
     crate::refinement::FixWithholdingBasis::export(&config)?;
     crate::refinement::PresentationAspect::export(&config)?;

@@ -28,6 +28,7 @@ pub enum RefinementOutcome {
     EvidenceTransferred { into: String, queries: Vec<String> },
     ColumnsCovered { by: Vec<String>, columns: Vec<String> },
     Covered { by: Vec<String> },
+    BeforeFix { first: BeforeFix },
     Presentation { aspect: PresentationAspect },
 }
 
@@ -50,6 +51,18 @@ pub enum HistoryBasis {
 pub enum FixWithholdingBasis {
     StatementsStopped,
     InsufficientMeasuredWork,
+}
+
+/// What a person does before the fix.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum BeforeFix {
+    /// Until it ends, the server refuses the fix.
+    EndIndexOperation,
+    /// The list of indexes doesn't show one that somebody is building.
+    LookForBuild,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]

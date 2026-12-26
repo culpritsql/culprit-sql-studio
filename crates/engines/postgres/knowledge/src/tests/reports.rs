@@ -1,20 +1,27 @@
 //! Each check of this package needs a scan that makes it report, or it could stop reporting unnoticed.
 
+use std::sync::LazyLock;
+
 use culprit_check_kit::{
-    SharedCheck,
-    test_support::{FixtureScan, ScanFixture, assert_reports, checks_without_a_scan, findings, severity},
+    CheckDecl, CheckText, SharedCheck,
+    test_support::{
+        FixtureScan, ScanFixture, assert_reports, checks_without_a_scan, findings, findings_prepared, run, severity,
+    },
 };
 use culprit_model::{
-    Counter, Severity,
+    Counter, Finding, IndexState, Severity,
     catalog::{TableStat, TableStorage},
+    finding::{Category, Confidence},
     resources::{SignalUnit, signal_id},
     workload::{ParallelWorkerCounts, QueryCosts},
 };
+use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 
 use crate::{
     checkpoint_pressure::CheckpointPressureDiagnosis,
     checks::config::PostgresConfigDiagnosis,
     dead_rows::DeadRowsDiagnosis,
+    family::invalid_index::{InvalidIndexCheck, InvalidIndexFacts},
     hot_updates::HotUpdatesDiagnosis,
     jit_overhead::JitOverheadDiagnosis,
     multixact::{AgeReading, MultixactAgeDiagnosis},
@@ -223,4 +230,42 @@ fn statements_that_plan_for_more_than_they_get_report() {
     assert_eq!(severity(compiling(600_000.0, 1_200_000.0)), Some(Severity::Medium), "a minute a day");
     assert_eq!(severity(compiling(599_999.0, 1_000_000.0)), Some(Severity::Low));
     assert_eq!(severity(compiling(600_000.0, 1_200_001.0)), Some(Severity::Low));
+}
+
+/// The check that the host binds these findings to belongs to a package that this one can't see.
+static UNUSED_INDEX: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let words = || CheckText { title: String::new(), description: String::new() };
+    CheckDecl::new(SharedCheck::UnusedIndex, Category::Indexes, Responsibility::ItsSubject, &[], words)
+});
+
+#[test]
+fn an_index_that_may_be_building_gets_no_statement_that_drops_it() {
+    let invalid = |state, watched_a_week| {
+        let fixture = healthy()
+            .table("orders", |_| {})
+            .index("orders", "by_day", &["day"], |index| {
+                (index.is_disabled, index.state, index.size_bytes) = (true, state, Some(8.0 * MB));
+            })
+            .admit();
+        let facts = || InvalidIndexFacts {
+            catalog_available: true,
+            watched_a_week,
+            rate_days: Some(10.0),
+            covered_or_rebuilt: Vec::new(),
+        };
+        findings_prepared(&fixture, |fixture| {
+            run(fixture, &InvalidIndexCheck::bind(fixture.base(), fixture.contributed(facts()), &UNUSED_INDEX))
+        })
+    };
+    let (left, unseen) = (Some(IndexState::Invalid), Some(IndexState::MaybeBuilding));
+    assert_reports("unused-index:invalid:app.orders.by_day", Severity::Low, invalid(left, true));
+    assert_eq!(severity(invalid(left, false)), None);
+
+    let [left, unseen] = [left, unseen].map(|state| invalid(state, true).remove(0));
+    let sql = |finding: &Finding| finding.fix.as_ref().and_then(|fix| fix.sql.as_ref()).is_some();
+    assert!(sql(&left) && !sql(&unseen), "a drop waits for the build, and then takes the new index");
+    assert_eq!((left.confidence, unseen.confidence), (Confidence::High, Confidence::Medium));
+    assert!(unseen.title.contains("may still be running"), "{}", unseen.title);
+    let fix = &unseen.fix.as_ref().unwrap().summary;
+    assert!(fix.contains("on the primary") && fix.contains("pg_read_all_stats"), "{fix}");
 }

@@ -384,6 +384,7 @@ static PLAN: PlanProfile = PlanProfile {
 static CATALOG: CatalogProfile = CatalogProfile {
     tables_dataset_proves_statistics_coverage: false,
     inactive_index_state: |_| IndexState::Active,
+    before_an_index_change: |_, _| None,
     hide_index: |_, _, _, _| None,
     unused_index_advice,
     change_setting,

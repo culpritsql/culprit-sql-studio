@@ -54,6 +54,7 @@ This version is about one question: something is wrong with a database, so who i
 - **PostgreSQL and YugabyteDB settings.** The report shows the server's settings and no longer the time limits that Culprit sets for its own session.
 - **Unknown stays unknown.** Reads that failed, were cut off or weren't allowed are named as such in many more places. They no longer look like zero, "none" or an all clear.
 - **Index advisor.** It shows writes and reads a day only if the server's counters allow it. Some of these numbers were too low.
+- **Indexes that somebody is building.** On PostgreSQL, a running build no longer counts as one that failed, so nobody is told to drop it. Advice for an index says how to see a build that no list shows yet. On SQL Server, it first names an operation that is paused or still running on the table, because the server refuses to build another index there until it ends.
 - **Hidden values.** Shared reports keep the names of procedures and SQL Server's query hints. They no longer have checksums from which somebody could confirm a guessed value.
 - **ClickHouse.** Your own statements have limits of their own, and leaving one stops it on the server.
 - **SQLite.** A scan lists the rows that break a foreign key.

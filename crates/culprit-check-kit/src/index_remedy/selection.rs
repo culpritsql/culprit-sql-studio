@@ -1,7 +1,7 @@
 //! Match an access shape against the catalog and its statement evidence.
 use super::{CreateNote, ExistingIndexAdvice, FilterEvidence, Has, IndexFix, IndexShape, Remedy, word_remedy};
 use culprit_model::{
-    Fix,
+    Fix, IndexState,
     catalog::{IndexStat, missing_index_includes},
 };
 
@@ -45,6 +45,11 @@ impl<'a> CatalogIndex<'a> {
         self.concerns(shape) && self.equality_usable && shape.matches_prefix(&self.keys)
     }
 
+    /// Whether a query can use it now. One that is still being built comes later, if its build ends well.
+    fn is_ready(&self) -> bool {
+        !self.definition.is_disabled && !self.definition.may_be_building()
+    }
+
     fn needs_change(&self, include: &[String]) -> bool {
         self.definition.is_disabled
             || (!self.definition.is_clustered
@@ -55,9 +60,11 @@ impl<'a> CatalogIndex<'a> {
 /// An existing index whose leading keys already match the suggestion: the fix is to widen it (or, disabled, to bring
 /// it back), not add another. A filtered index only when every query that `asking` names fits its filter as written
 /// (`is_deleted = 0` in the query): widening an index the queries can't use wouldn't help them, and with no query to
-/// show, nothing says they can. An enabled index is preferred to a disabled one with the same keys.
+/// show, nothing says they can. Of those with the same keys, one that queries can use now comes first, then one that is
+/// being built, then a disabled one.
 fn existing_match<'a>(indexes: &'a [CatalogIndex<'_>], shape: IndexShape<'_>) -> Option<&'a CatalogIndex<'a>> {
-    indexes.iter().filter(|i| i.has_keys(shape)).filter(|i| i.filter.applies()).min_by_key(|i| i.definition.is_disabled)
+    let last = |i: &&CatalogIndex<'_>| (i.definition.is_disabled, i.definition.may_be_building());
+    indexes.iter().filter(|i| i.has_keys(shape)).filter(|i| i.filter.applies()).min_by_key(last)
 }
 
 /// A filtered index that would serve the suggestion but that [`existing_match`] and [`overlapping_index`] passed over,
@@ -71,7 +78,7 @@ fn filtered_bystander<'a>(
     if let Some(i) = indexes.iter().filter(|i| i.has_keys(shape)).find(passed_over) {
         return Some((i, Has::Keys));
     }
-    indexes.iter().filter(|i| i.concerns(shape) && !i.definition.is_disabled).filter(passed_over).find_map(|i| {
+    indexes.iter().filter(|i| i.concerns(shape) && i.is_ready()).filter(passed_over).find_map(|i| {
         let overlap = overlap(i, shape).filter(Overlap::serves)?;
         Some((i, Has::Leads(overlap.seeks)))
     })
@@ -155,7 +162,7 @@ fn lacks_only_the_range<'a>(
 ) -> Option<(&'a CatalogIndex<'a>, Overlap)> {
     indexes
         .iter()
-        .filter(|i| i.concerns(shape) && !i.definition.is_disabled)
+        .filter(|i| i.concerns(shape) && i.is_ready())
         .filter(|i| i.filter.applies())
         .filter_map(|i| {
             let o = overlap(i, shape).filter(|o| o.range_missing && o.missing.len() == 1 && o.serves())?;
@@ -164,13 +171,13 @@ fn lacks_only_the_range<'a>(
         .max_by_key(|(i, o)| o.preference(i))
 }
 
-/// The enabled index on a request's table that already finds its rows by all of its columns but one
+/// The usable index on a request's table that already finds its rows by all of its columns but one
 /// ([`Overlap::serves`]), whether or not its queries are shown to fit its filter: the one that seeks on the most,
 /// unfiltered first, then the narrowest. Said where there is nothing to create, as what the lookups have meanwhile.
 pub fn serving_index(indexes: &[CatalogIndex<'_>], shape: IndexShape<'_>) -> Option<(usize, Vec<String>)> {
     indexes
         .iter()
-        .filter(|i| i.concerns(shape) && !i.definition.is_disabled)
+        .filter(|i| i.concerns(shape) && i.is_ready())
         .filter_map(|i| Some((i, overlap(i, shape).filter(Overlap::serves)?)))
         .max_by_key(|(i, o)| o.preference(i))
         .map(|(index, overlap)| (index.row, overlap.seeks))
@@ -190,7 +197,7 @@ fn overlapping_index<'a>(
         .iter()
         .filter(|i| {
             i.concerns(shape)
-                && !i.definition.is_disabled
+                && i.is_ready()
                 && !i.definition.is_clustered
                 && !i.definition.is_primary_key
                 && !i.definition.is_unique
@@ -228,7 +235,9 @@ pub fn choose_fix(
         Remedy::Create { refused, note }
     };
     let remedy = if let Some(index) = existing_match(indexes, shape) {
-        if index.needs_change(shape.include) {
+        if index.definition.state == Some(IndexState::Building) {
+            Remedy::Building(index)
+        } else if index.needs_change(shape.include) {
             match assess(index.definition, shape.include) {
                 ExistingIndexAdvice::Applicable(fix) => Remedy::Widen(index, fix),
                 ExistingIndexAdvice::Refused(reason) => propose_index(Some(reason)),
@@ -252,6 +261,41 @@ pub fn choose_fix(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whoever creates or changes an index beside a build of the same keys ends with two of them, or waits for it.
+    #[test]
+    fn an_index_that_is_being_built_is_neither_repeated_nor_widened() {
+        let grammar = crate::test_support::profile::engine().grammar();
+        let keys = |columns: &[&str]| columns.iter().map(|column| (*column).to_owned()).collect::<Vec<_>>();
+        let (exact, wider) = (keys(&["tenant", "day"]), keys(&["tenant", "day", "state"]));
+        let shape = |equality| IndexShape { schema: "dbo", table: "invoice", equality, inequality: &[], include: &[] };
+        let built = |state| {
+            let mut index = crate::index_remedy::test_index("by_day", &["tenant", "day"], None);
+            index.state = state;
+            index
+        };
+        let choose = |indexes: &[&IndexStat], shape| {
+            let row = |(at, index)| CatalogIndex::from_observation(at, index, true, grammar, &[]);
+            let indexes: Vec<_> = indexes.iter().copied().enumerate().map(row).collect();
+            let served = serving_index(&indexes, shape).is_some();
+            let widen = |_: &IndexStat, _: &[String]| {
+                ExistingIndexAdvice::Applicable(Fix { summary: "Widen it.".into(), sql: None, cost: None })
+            };
+            let create = |_: &[String], _: &[String], summary| Fix { summary, sql: None, cost: None };
+            (served, choose_fix(&indexes, shape, 1, widen, create))
+        };
+        let (ready, building) = (built(None), built(Some(IndexState::Building)));
+
+        let (served, fix) = choose(&[&building], shape(&exact));
+        assert!(!served, "no query can use it yet");
+        assert_eq!(fix.widens.as_deref(), Some("by_day"));
+        assert_eq!(fix.fix.summary, culprit_model::t!("check.missing_index.fix.building", index = "by_day"));
+        let (served, fix) = choose(&[&building, &ready], shape(&exact));
+        assert!(served && fix.fix.summary.contains("already starts"), "{}", fix.fix.summary);
+
+        assert_eq!(choose(&[&ready], shape(&wider)).1.widens.as_deref(), Some("by_day"));
+        assert_eq!(choose(&[&building], shape(&wider)).1.widens, None);
+    }
 
     #[test]
     fn a_filtered_index_can_prevent_new_sql_only_with_matching_statement_evidence() {

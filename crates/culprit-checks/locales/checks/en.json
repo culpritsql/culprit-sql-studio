@@ -578,6 +578,7 @@
   "check.log_volume.verify.rescan": "Re-scan: its share of the {log, select, wal {WAL} other {transaction log}} and the bytes per row should drop.",
   "check.log_volume.verify.rescan_bytes": "Scan a similar workload over the same length of time. Check whether this statement writes fewer bytes of {log, select, wal {WAL} other {transaction log}}.",
   "check.log_volume.verify.rescan_rows": "Scan a similar workload again. Check whether this statement writes fewer bytes of {log, select, wal {WAL} other {transaction log}} per row changed.",
+  "check.missing_index.fix.building": "{index} will have these keys when its build ends. Wait for that before you create another one, then check whether the queries below use it.",
   "check.missing_index.fix.bystander": "{index} {has, select, keys {has these keys} other {leads with {seeks}}} but holds only the rows where {filter}{asking, select, none {, and Culprit can't show that these lookups ask for only those} one {, which the query below doesn't ask for} other {, which the queries below don't ask for}}.",
   "check.missing_index.fix.create": "Create an index on {keys}{included, select, yes {, including {include}} other {}}.",
   "check.missing_index.fix.keeps_definition": "The statement keeps its keys, their order, its filter and the columns it already includes; restate DATA_COMPRESSION, FILLFACTOR or its partition scheme in it if the index uses them.",

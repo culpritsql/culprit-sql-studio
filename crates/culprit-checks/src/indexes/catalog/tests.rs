@@ -71,6 +71,23 @@ fn of_two_equal_indexes_the_less_useful_one_goes() {
     assert_eq!(pair(|a| a.reads = Some(1.0e6), |b| b.is_primary_key = true), drops("a", "b"));
 }
 
+/// A rebuild makes a second index with the same keys, and a new wide index may never be finished.
+#[test]
+fn an_index_that_somebody_builds_neither_goes_nor_replaces_another() {
+    use culprit_model::IndexState::{Building, Invalid, MaybeBuilding};
+    let pairs = |state, disabled, rebuilt: &str, keys: &[&str]| {
+        let new = with(rebuilt, keys, |index| {
+            (index.state, index.is_disabled, index.reads) = (Some(state), disabled, None);
+        });
+        covered_on(&KEEPS_INVALID, &[index("by_day", &["day"]), new])
+    };
+    for (state, disabled) in [(Building, false), (MaybeBuilding, true)] {
+        assert_eq!(pairs(state, disabled, "by_day_new", &["day"]), [], "{state:?}");
+        assert_eq!(pairs(state, disabled, "wide", &["day", "id"]), [], "{state:?}");
+    }
+    assert_eq!(pairs(Invalid, true, "by_day_new", &["day"]), drops("by_day_new", "by_day"), "nobody was building it");
+}
+
 /// An index that does more than find rows is never the one to drop.
 #[test]
 fn an_index_with_a_job_of_its_own_is_never_one_too_many() {
@@ -312,6 +329,9 @@ fn an_index_read_a_hundredth_as_often_as_one_that_holds_its_keys_overlaps_it() {
     assert!(!read(Some(1.0), Some(999.0)));
     assert!(!read(None, Some(1_000.0)));
     assert!(!read(Some(1.0), None));
+    let building = |index: &mut IndexStat| index.state = Some(culprit_model::IndexState::Building);
+    assert!(overlaps(&[barely(|_| {}), wide(building)], MONTH).is_empty(), "nobody can read it instead yet");
+    assert!(overlaps(&[barely(building), wide(|_| {})], MONTH).is_empty(), "nobody could read it so far");
 
     let pair = [barely(|_| {}), wide(|_| {})];
     assert!(!overlaps(&pair, Usage { watched_days: Some(7.0), ..MONTH }).is_empty());

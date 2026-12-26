@@ -101,6 +101,7 @@ pub async fn tables(
                 overflow_bytes: None,
                 partition_of: None,
                 counters_since: None,
+                unfinished_index_operation: None,
             })
         })
         .collect()

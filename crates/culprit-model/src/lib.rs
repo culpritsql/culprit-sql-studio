@@ -43,6 +43,7 @@ pub mod format;
 pub mod i18n;
 pub mod identity;
 pub mod ids;
+pub mod index_change;
 pub mod index_state;
 #[cfg(not(culprit_browser_catalog))]
 pub mod interactive;
@@ -183,6 +184,7 @@ pub use identity::{
 #[cfg(not(culprit_browser_catalog))]
 pub use ids::ConnectionName;
 pub use ids::{CheckId, FindingId, MetricKey, SourceId, StoreKind};
+pub use index_change::{IndexStep, UnfinishedIndexOperation};
 pub use index_state::IndexState;
 pub use live_values::*;
 pub use measurement::{LimitedResource, MeasuredLoad, MeasurementScope};

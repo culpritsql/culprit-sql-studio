@@ -112,6 +112,7 @@ fn project_refinement(decisions: &mut [RefinementDecision], policy: SqlDisclosur
             RefinementOutcome::FixWithheld { basis } => public(basis),
             RefinementOutcome::HistoricalVerification => {}
             RefinementOutcome::Presentation { aspect } => public(aspect),
+            RefinementOutcome::BeforeFix { first } => public(first),
             RefinementOutcome::Absorbed { into } => public(into),
             RefinementOutcome::EvidenceTransferred { into, queries } => public((into, queries)),
             RefinementOutcome::ColumnsCovered { by, columns } => public((by, columns)),

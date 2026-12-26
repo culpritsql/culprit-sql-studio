@@ -2,6 +2,7 @@
 
 pub mod advice_fragments;
 pub mod failure_kind;
+pub mod index_builds;
 pub mod plan;
 
 use culprit_model::EngineId;

@@ -169,6 +169,7 @@ static CATALOG: CatalogProfile = CatalogProfile {
     is_large_value_column_type: |_| false,
     generated_column_clauses: None,
     fk_type_affinity: |_| None,
+    before_an_index_change: |_, _| None,
 };
 
 static CAPABILITIES: CapabilityProfile = CapabilityProfile {

@@ -352,7 +352,7 @@ fn a_list_with_a_limit_has_the_same_first_rows_each_time() {
     let limited = |limit| {
         [
             table_query(180_000, SizeRead::CatalogEstimate, limit),
-            index_query(180_000, false, false, limit),
+            index_query(180_000, false, limit),
             sequence_query(limit),
         ]
     };

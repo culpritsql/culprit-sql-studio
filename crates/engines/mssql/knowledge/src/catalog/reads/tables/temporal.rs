@@ -74,8 +74,9 @@ pub(super) fn expression(parts: QueryParts) -> String {
     // Promote before concatenation: the catalog-only query exceeds nvarchar(4000), even when the assignment
     // target is nvarchar(max). Otherwise SQL Server truncates the intermediate statement before execution.
     format!(
-        "CAST({} AS nvarchar(max))+{fields}+N','+{companion}+{}",
+        "CAST({} AS nvarchar(max))+{fields}+N','+{companion}+N','+{}+{}",
         crate::sql_parameter::nested_sql(&before),
+        super::index_operations::expression(),
         crate::sql_parameter::nested_sql(&parts.after_temporal)
     )
 }
@@ -117,7 +118,7 @@ mod tests {
     #[test]
     fn optional_native_names_compile_only_inside_one_bounded_table_statement_after_independent_layout_checks() {
         let query = tables::select_sql(&Layout::new(true));
-        assert_eq!(query.matches("EXEC /* culprit */ sys.sp_executesql").count(), 1);
+        assert_eq!(query.matches("EXEC /* culprit */ sys.sp_executesql @culprit_table_sql").count(), 1);
         assert!(query.contains("TOP (@P1) DB_ID() AS database_id"));
         assert!(query.contains("@P1=@P1"));
         assert!(query.contains("IF @culprit_full_text_availability=0"));

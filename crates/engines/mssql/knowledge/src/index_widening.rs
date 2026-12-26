@@ -4,9 +4,13 @@ use culprit_check_kit::index_remedy::{ExistingIndexAdvice, ExistingIndexChange};
 use culprit_model::{EngineRefusal, Fix, ResolvedServer, SqlIdent, format, t};
 
 use culprit_model::{AdviceFragment, AdviceIdentifierQuote::Engine, AdviceSql, AdviceSqlBuilder, SuggestedSql};
-use culprit_mssql_portable::{ID, PROFILE, advice_fragments as sql};
+use culprit_mssql_portable::{ID, PROFILE, advice_fragments as sql, index_builds};
 
 pub fn modify_existing_index(change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
+    if change.index.may_be_building() {
+        let found = t!("common.bring_back.mssql_unseen", index = &change.index.name);
+        return change.restore(None, [found, index_builds::look_for_a_build().render()].join(" "));
+    }
     match mssql_widening(change) {
         Ok(advice) => advice,
         Err(_) => change.separate_index(|| t!("view.plan_advice.index.definitions_unavailable")),
@@ -414,7 +418,8 @@ fn column_list<'a>(columns: impl Iterator<Item = &'a SqlIdent>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_model::{Roster, ServerInfo};
+    use culprit_check_kit::engine_policy::AnalysisPolicies;
+    use culprit_model::{IndexState, Roster, ServerInfo, catalog::IndexStat};
 
     fn granted(fix: &Fix) -> Option<String> {
         fix.sql.as_ref().map(|sql| {
@@ -492,6 +497,35 @@ mod tests {
         assert_eq!(change.action(), WideningAction::Restore);
         assert_eq!(change.added_columns().count(), 0);
         assert_eq!(granted(&change.word()).as_deref(), Some("ALTER INDEX [ix_orders] ON [sales].[orders] REBUILD;"));
+    }
+
+    /// A second rebuild would wait for the first one, and then do the same work again.
+    #[test]
+    fn a_disabled_index_that_may_be_getting_a_new_build_is_only_looked_at() {
+        let roster = Roster::new([&PROFILE], &[]).unwrap();
+        let policies = AnalysisPolicies::new([&crate::ANALYSIS_POLICY]).unwrap();
+        let advice = |state| {
+            let mut index: IndexStat = serde_json::from_value(serde_json::json!({
+                "schema": "sales", "table": "orders", "name": "ix_orders", "kind": "nonclustered",
+                "columns": ["code"], "include": [], "is_unique": false, "is_primary_key": false,
+                "is_clustered": false, "is_disabled": true
+            }))
+            .unwrap();
+            index.state = Some(state);
+            policies.modify_existing_index(
+                &server(),
+                roster.resolve(&ID).unwrap(),
+                &index,
+                &[name("total").to_string()],
+            )
+        };
+        let ExistingIndexAdvice::Applicable(looked) = advice(IndexState::MaybeBuilding) else { panic!("it exists") };
+        assert_eq!(looked.sql, None);
+        for part in ["ix_orders", "sys.dm_db_index_operational_stats", "total"] {
+            assert!(looked.summary.contains(part), "{part} is missing in {}", looked.summary);
+        }
+        let ExistingIndexAdvice::Applicable(rebuilt) = advice(IndexState::Disabled) else { panic!("it exists") };
+        assert!(rebuilt.sql.is_some());
     }
 
     #[test]

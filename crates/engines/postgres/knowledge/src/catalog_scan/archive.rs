@@ -175,6 +175,28 @@ mod tests {
         }
     }
 
+    /// A saved index says what the server knew about its build when it was read, as a live one does.
+    #[test]
+    fn a_saved_index_that_was_being_built_is_no_leftover() {
+        use culprit_model::IndexState::{Building, MaybeBuilding};
+        let read = |valid: &str, build: Option<&str>| {
+            let mut row = recorded_index();
+            row.catalog.properties.insert("native_valid".into(), valid.into());
+            row.catalog.properties.extend(build.map(|build| ("build".into(), build.into())));
+            let (scope, view) = (MeasurementScope::Database, "pg_stat_user_indexes");
+            let scans = NativeCounterSample::gauge("idx_scan", 0, CounterUnit::Count, scope, view, "idx_scan");
+            row.counters.counters.push(scans);
+            row.catalog.properties.insert("table_has_children".into(), "f".into());
+            let mut projected = Archive::default().indexes([Some(&row)]);
+            let Some((_, Row::Index(index))) = projected.rows.pop() else { panic!("an index") };
+            (index.is_disabled, index.state, index.reads)
+        };
+        assert_eq!(read("t", None), (false, None, Some(0.0)));
+        assert_eq!(read("f", Some("left")), (true, None, Some(0.0)));
+        assert_eq!(read("f", Some("running")), (false, Some(Building), None), "nothing can read it yet");
+        assert_eq!(read("f", None), (true, Some(MaybeBuilding), None), "a standby can't say");
+    }
+
     /// A finding names the keys, and whoever reads it could confirm a guess of the expression with its digest.
     #[test]
     fn expressions_among_the_keys_compare_by_a_label_and_never_show_their_digest() {

@@ -71,6 +71,7 @@ pub(super) fn core_snapshot<'a>(
     RefineSnapshot::new(
         &snapshot.server,
         &snapshot.tables,
+        snapshot.indexes.iter().map(|index| &index.base),
         &snapshot.columns,
         sizes_before,
         snapshot.taken_at.as_str(),

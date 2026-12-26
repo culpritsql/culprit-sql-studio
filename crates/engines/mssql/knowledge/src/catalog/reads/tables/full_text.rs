@@ -29,6 +29,7 @@ pub(super) fn query(window: CatalogWindow, table_query: impl Fn(&str, &str) -> s
     ));
     let unavailable = super::temporal::expression(table_query(UNAVAILABLE_COLUMNS, ""));
     let temporal = super::temporal::declarations();
+    let index_operations = super::index_operations::declarations();
     let parameters = super::temporal::parameters() + &crate::catalog::reads::indexes::configuration::parameters(false);
     let arguments = super::temporal::arguments() + &crate::catalog::reads::indexes::configuration::arguments(false);
     let configuration = crate::catalog::reads::indexes::configuration::declarations(false);
@@ -45,6 +46,7 @@ DECLARE /* culprit */ @culprit_full_text_availability int=CASE
     OR (name=N'change_tracking_state' AND system_type_id=TYPE_ID(N'char') AND max_length=1)))=6 THEN 0
  ELSE 1 END;
 {temporal}
+{index_operations}
 DECLARE /* culprit */ @culprit_index_major int=@culprit_temporal_major,
  @culprit_index_edition int=@culprit_temporal_edition,
  @culprit_index_metadata int=@culprit_temporal_metadata;

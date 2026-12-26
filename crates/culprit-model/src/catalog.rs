@@ -9,7 +9,7 @@ pub use options::{StorageParameter, TableOptions};
 mod expression;
 pub use expression::{CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES};
 
-use crate::{IndexState, dialect::grammar::strip_direction, i18n::Message};
+use crate::{IndexState, UnfinishedIndexOperation, dialect::grammar::strip_direction, i18n::Message};
 #[cfg(not(culprit_browser_catalog))]
 use crate::{i18n::MessageValue, message};
 
@@ -63,6 +63,10 @@ pub struct TableStat {
     // The table's original CREATE statement, where collected. Virtual tables must keep their module and options.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub definition: Option<String>,
+    /// `None`: there is none, or the engine doesn't list them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unfinished_index_operation: Option<UnfinishedIndexOperation>,
 }
 
 /// Ambiguity proves presence, but cannot select one row or authorize a specific action.
@@ -252,6 +256,11 @@ pub struct IndexStat {
 }
 
 impl IndexStat {
+    /// See [`IndexState::may_be_building`].
+    pub fn may_be_building(&self) -> bool {
+        self.state.is_some_and(IndexState::may_be_building)
+    }
+
     pub fn same_filter(&self, other: &Self) -> bool {
         match (&self.filter_facts, &other.filter_facts) {
             (Some(a), Some(b)) => {

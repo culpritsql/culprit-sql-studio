@@ -16,6 +16,7 @@ pub mod health;
 pub mod heavy_query;
 pub mod held_cleanup;
 pub mod history;
+mod index_changes;
 pub mod indexes;
 pub mod large_rows;
 pub mod ledger;

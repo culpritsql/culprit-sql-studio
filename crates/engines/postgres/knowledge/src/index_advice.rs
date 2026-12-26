@@ -14,8 +14,11 @@ pub fn modify_existing_index(change: &ExistingIndexChange<'_>) -> ExistingIndexA
     if !change.index.is_disabled {
         return change.separate_index(|| t!("common.widen_index.postgres", index = &change.index.name));
     }
-    use culprit_postgres_portable::advice_fragments as sql;
     let index = &change.index.name;
+    if change.index.may_be_building() {
+        return change.restore(None, t!("common.bring_back.postgres_unseen", index = index));
+    }
+    use culprit_postgres_portable::advice_fragments as sql;
     let (action, summary) = if culprit_model::version_at_least(&change.server().version, [12, 0, 0]) {
         (sql::REINDEX_CONCURRENTLY, t!("common.bring_back.postgres", index = index))
     } else {
