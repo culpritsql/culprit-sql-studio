@@ -159,6 +159,9 @@ async fn history_that_no_published_analysis_covers_is_counted_once_per_interval(
     let recovery = Recovery::capture_as(server.client.destination(), catalog.digest(), source, records, capture);
     let diagnosis = Scenario::new(&server, recovery).await;
     diagnosis.complete().await;
+    for read in polls_and_catalogs(&cases[0].reads[0].source.target) {
+        deliver(&server, &catalog, read).await;
+    }
     for read in cases.into_iter().flat_map(|case| case.reads) {
         deliver(&server, &catalog, read).await;
     }
@@ -196,6 +199,28 @@ async fn history_that_no_published_analysis_covers_is_counted_once_per_interval(
     answers_like_the_double(&server, &catalog, contract, &request).await;
 }
 
+/// The same poll with and without rows and twice at one time, and catalogs of two kinds.
+fn polls_and_catalogs(target: &culprit_protocol::CollectionTarget) -> Vec<IntervalRead> {
+    use crate::capture_fixtures::{
+        mssql_schema_catalogs::{MssqlSchemaCatalogCase, mssql_schema_catalog_evidence},
+        storage::{StorageCase, storage_evidence},
+    };
+    let polls = [StorageCase::Exact, StorageCase::Denied, StorageCase::Exact].map(storage_evidence);
+    let captures = polls.into_iter().chain(mssql_schema_catalog_evidence(MssqlSchemaCatalogCase::Exact));
+    let read = |(number, (mut source, records)): (usize, (CollectionDescription, Vec<_>))| {
+        source.target = target.clone();
+        let revision = culprit_model::CaptureRevision {
+            outbox_id: "polls".into(),
+            owner_epoch: "1".into(),
+            sequence: (number + 1).to_string(),
+        };
+        let observation_id = format!("read-of-its-own-{number}");
+        let capture = culprit_model::CaptureIdentity { observation_id, revision: Some(revision) };
+        IntervalRead { source, records, capture, published: true, loses_a_row: false }
+    };
+    captures.enumerate().map(read).collect()
+}
+
 /// The other tests of the read ask a warehouse in memory, so that one has to answer like this one.
 async fn answers_like_the_double(
     server: &Server,
@@ -203,6 +228,7 @@ async fn answers_like_the_double(
     contract: &culprit_evidence::delivery::contract::Contract,
     request: &culprit_evidence::analytical::evidence::PublishedResourceQuery,
 ) {
+    use culprit_evidence::analytical::evidence::WindowPartsQuery;
     let schema = catalog.publication();
     let columns = schema.verification_columns();
     let columns: Vec<_> = columns.iter().map(|column| (column.name.as_str(), column.kind.as_str())).collect();
@@ -218,6 +244,18 @@ async fn answers_like_the_double(
     assert!(!published.is_empty() && answer.rows[0][1].as_u64().is_some_and(|captures| captures > 0));
     let double = culprit_evidence::analytical::test_support::window_arrival(&published, request);
     assert_eq!(answer.rows, double.rows);
+    let instant = |at: &str| culprit_model::UtcInstant::parse(at).unwrap();
+    // Before anything was collected, between two reads of the archive, and long after all of them.
+    for (moments, catalogs) in
+        [(vec!["2020-01-01T11:00:00Z"], 0), (vec!["2020-01-01T11:00:00Z", "2029-01-01T00:00:00Z"], 1)]
+    {
+        let catalogs_as_of = moments.iter().map(|at| instant(at)).collect();
+        let asked = WindowPartsQuery { window: request.clone(), catalogs_as_of };
+        let named = store.window_parts(contract, &asked, 1024 * 1024).await.unwrap();
+        assert!(named.rows.len() >= 3 + catalogs, "polls and catalogs: {:?}", named.rows);
+        let double = culprit_evidence::analytical::test_support::window_parts(&published, &asked);
+        assert_eq!(named.rows, double.rows, "{moments:?}");
+    }
 }
 
 /// Five databases, each with 320 runtime and 320 wait rows an hour and six reads of every interval, for 14 days.

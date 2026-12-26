@@ -693,6 +693,8 @@ async fn window_telemetry_projects_authenticated_resource_samples_within_compati
 mod archive_size;
 mod volume;
 
+mod workload;
+
 mod missing;
 
 mod placement;
@@ -720,7 +722,7 @@ async fn open_window(
     window: [&str; 2],
 ) -> Result<WarehouseWindowReport> {
     let [from, until] = window.map(String::from);
-    let mut fixture = Fixture::capture(source, rows).await;
+    let mut fixture = Fixture::capture_collected(source, rows, [&until, &until]).await;
     let budget = EvidenceReadBudget::default();
     let cancel = CancellationToken::new();
     let resources = fixture.service.resources(&PublishedResourceRequest::default(), budget, &cancel).await.unwrap();

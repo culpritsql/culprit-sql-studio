@@ -3,7 +3,7 @@ use crate::capture_fixtures::Recovery;
 use crate::evidence::EvidenceRecoveryProvider;
 use async_trait::async_trait;
 use culprit_auth::CredentialResolver;
-use culprit_core::evidence::CommittedRange;
+use culprit_core::evidence::{CommittedRange, RangeManifest};
 use culprit_evidence::analytical::catalog::PhysicalCatalog;
 use culprit_evidence::analytical::publication;
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
@@ -436,11 +436,33 @@ impl Fixture {
         source_queries: u32,
         read_metrics: Option<ReadWorkMetrics>,
     ) -> Self {
+        Self::first(source, records, |manifest| {
+            manifest.source_queries = source_queries;
+            manifest.read_metrics = read_metrics;
+        })
+        .await
+    }
+    /// The same, collected at this time.
+    pub(in crate::evidence::tests) async fn capture_collected(
+        source: CollectionDescription,
+        records: Vec<TelemetryRecord>,
+        [from, until]: [&str; 2],
+    ) -> Self {
+        let collected = |manifest: &mut RangeManifest| {
+            (manifest.collected_from, manifest.collected_until) = (from.into(), until.into());
+        };
+        Self::first(source, records, collected).await
+    }
+    /// An archive with one capture.
+    async fn first(
+        source: CollectionDescription,
+        records: Vec<TelemetryRecord>,
+        describe: impl FnOnce(&mut RangeManifest),
+    ) -> Self {
         let objects = Arc::new(Objects::default());
         let catalog = Arc::new(PhysicalCatalog::<JsonProjection>::new().unwrap());
         let mut native = Recovery::capture("fixture:archive", catalog.digest(), source, records, 100_000);
-        native.manifest.source_queries = source_queries;
-        native.manifest.read_metrics = read_metrics;
+        describe(&mut native.manifest);
         let archive =
             Arc::new(ObjectRecoveryStore::create(objects.clone(), native.manifest.contract.clone()).await.unwrap());
         let material = archive_capture(objects.clone(), catalog.clone(), archive, native).await;
@@ -501,6 +523,18 @@ impl Fixture {
     ) -> CommittedRange {
         let native = Recovery::try_capture("fixture:archive", self.store.catalog.digest(), source, rows, sequence)
             .unwrap_or_else(|error| panic!("archive capture {sequence}: {error:?}"));
+        self.append(native).await
+    }
+    /// The same, collected at this time.
+    pub(in crate::evidence::tests) async fn append_collected(
+        &self,
+        source: CollectionDescription,
+        rows: Vec<TelemetryRecord>,
+        sequence: u64,
+        [from, until]: [&str; 2],
+    ) -> CommittedRange {
+        let mut native = Recovery::capture("fixture:archive", self.store.catalog.digest(), source, rows, sequence);
+        (native.manifest.collected_from, native.manifest.collected_until) = (from.into(), until.into());
         self.append(native).await
     }
     pub(in crate::evidence::tests) async fn append_read(

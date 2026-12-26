@@ -50,18 +50,7 @@ pub enum DatasetFields<D> {
 impl<D> DatasetFields<D> {
     /// Structural observations that can support an independent catalog analysis.
     pub fn supports_standalone_catalog(&self) -> bool {
-        matches!(
-            self,
-            Self::Tables
-                | Self::Indexes
-                | Self::Columns
-                | Self::Statistics
-                | Self::ForeignKeys
-                | Self::CheckConstraints
-                | Self::Triggers
-                | Self::Partitions
-                | Self::Sequences
-        )
+        self.is_catalog() && !matches!(self, Self::Settings | Self::Objects)
     }
 
     /// Catalogs that are read in the order of their object IDs, so that a capture can go on where one before it stopped.
@@ -258,6 +247,17 @@ impl<D> From<crate::CatalogDefinitionKind> for DatasetFields<D> {
 #[cfg(test)]
 mod tests {
     use super::{DatasetFields, DeclaredDataset};
+
+    #[test]
+    fn every_catalog_but_settings_and_objects_has_an_analysis_of_its_own() {
+        type Dataset = DatasetFields<DeclaredDataset<String>>;
+        let (alone, context): (Vec<_>, Vec<_>) =
+            Dataset::CATALOGS.into_iter().partition(DatasetFields::supports_standalone_catalog);
+        assert_eq!((alone.len(), context), (9, vec![Dataset::Settings, Dataset::Objects]));
+        for other in [Dataset::Operational, Dataset::Jobs, Dataset::declared("tables".into())] {
+            assert!(!other.is_catalog() && !other.supports_standalone_catalog(), "{other:?}");
+        }
+    }
 
     #[test]
     fn a_native_name_cannot_impersonate_a_shared_dataset() {

@@ -63,14 +63,14 @@ mod tests {
         analytical::{
             evidence::{
                 FleetResourceQuery, IncidentCandidateSelection, IncidentDiscoveryRequest, PublishedResourceClock,
-                PublishedResourceContent, PublishedResourceQuery,
+                PublishedResourceContent, PublishedResourceQuery, WindowPartsQuery,
             },
             read_store::{AnalyticalReadStore, MAX_READ_RESPONSE_BYTES},
             write_store::{AnalyticalStore, Submission, declared_columns},
         },
         delivery::contract::Contract,
     };
-    use culprit_model::Result;
+    use culprit_model::{Result, UtcInstant};
     use culprit_protocol::{IncidentDatabaseSelector, PublishedResourceRequest, WarehouseFleetRequest};
     use std::sync::{
         Arc,
@@ -137,6 +137,12 @@ mod tests {
         assert!(analyses.rows.is_empty());
         let arrival = store.window_arrival(&contract, &in_window, MAX_READ_RESPONSE_BYTES).await.unwrap();
         assert!(arrival.rows.is_empty());
+        let named = WindowPartsQuery {
+            window: in_window,
+            catalogs_as_of: vec![UtcInstant::parse("2026-11-22T11:30:00Z").unwrap()],
+        };
+        let parts = store.window_parts(&contract, &named, MAX_READ_RESPONSE_BYTES).await.unwrap();
+        assert!(parts.rows.is_empty());
 
         let incident_query = IncidentDiscoveryRequest {
             selection: IncidentCandidateSelection::Around {
@@ -160,7 +166,7 @@ mod tests {
         let fleet = store.fleet_candidates(&contract, &fleet_query, MAX_READ_RESPONSE_BYTES).await.unwrap();
         assert!(fleet.rows.is_empty());
 
-        assert_eq!(query.0.load(Ordering::SeqCst), 5);
+        assert_eq!(query.0.load(Ordering::SeqCst), 6);
     }
 
     /// Answers with these rows, whatever the question.

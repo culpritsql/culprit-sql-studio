@@ -267,6 +267,43 @@ async fn how_much_of_a_window_has_arrived_is_one_query_with_every_value_as_a_par
 }
 
 #[tokio::test]
+async fn what_else_a_window_has_is_one_query_with_every_value_as_a_parameter() {
+    let query = Arc::new(Queries::default());
+    let store = Arc::new(AdxReadStore::new(query.clone()).unwrap());
+    let contract =
+        Contract::new("pipeline".into(), "shard".into(), store.destination().into(), store.catalog().digest().into())
+            .unwrap();
+    let reader = EvidenceReader::new(store, Arc::new(ProjectionIndexes::new(Arc::new(Blobs::default()))));
+    let moment = culprit_model::UtcInstant::parse("2026-11-22T11:05:20Z").unwrap();
+    let mut asked =
+        culprit_evidence::analytical::evidence::WindowPartsQuery { window: request(), catalogs_as_of: vec![moment] };
+    assert!(reader.window_parts(&contract, &asked, budget()).await.is_err(), "one database only");
+    asked.window.database = Some(culprit_protocol::IncidentDatabaseSelector::from_key(&digest(b"database")).unwrap());
+    let nobody_said_when = {
+        let mut asked = asked.clone();
+        asked.catalogs_as_of.clear();
+        asked
+    };
+    assert!(reader.window_parts(&contract, &nobody_said_when, budget()).await.is_err());
+    let ranges = [digest(b"a catalog"), digest(b"the newest poll")];
+    query
+        .replies
+        .lock()
+        .unwrap()
+        .push_back(Reply::Rows(ranges.iter().map(|range| vec![serde_json::json!(range)]).collect()));
+    let parts = reader.window_parts(&contract, &asked, budget()).await.unwrap();
+    assert_eq!((parts.range_ids.as_slice(), parts.has_more, parts.metrics.queries), (ranges.as_slice(), false, 1));
+    let requests = query.requests.lock().unwrap();
+    let [sent] = requests.as_slice() else { panic!("one query") };
+    assert_eq!(sent.row_limit, culprit_protocol::MAX_COLLECTED_WINDOW_INPUTS + 1);
+    assert_eq!(sent.text.matches("CulpritPublishedRangesV1").count(), 1, "every part reads the bounded publications");
+    for bound in ["CollectedUntil <= pAsOf", "CollectedUntil >= pFrom ", "Dataset in (\"tables\","] {
+        assert_eq!(sent.text.matches(bound).count(), 1, "{bound}");
+    }
+    assert!(!sent.text.contains(&asked.window.recovery_store_id) && !sent.text.contains("2026-11-22"));
+}
+
+#[tokio::test]
 async fn a_window_asks_once_for_its_analyses_with_every_value_as_a_parameter() {
     let query = Arc::new(Queries::default());
     let store = Arc::new(AdxReadStore::new(query.clone()).unwrap());
