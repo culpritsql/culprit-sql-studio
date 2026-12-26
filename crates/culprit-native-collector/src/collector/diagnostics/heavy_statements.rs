@@ -97,6 +97,11 @@ fn change_incidents(
         // Only this hour breaks a rule. It would do so at every try, and nothing that is saved is damaged.
         Err(error) => return Ok(vec![refused(broken_rule(&error))]),
     };
+    // An incident that breaks one costs only itself.
+    let mut refusals = observed.refusals.into_iter().map(refused).collect::<Vec<_>>();
+    if observed.revisions.is_empty() {
+        return Ok(refusals);
+    }
     let mut update = DiagnosticUpdate {
         step_id: step_id.clone(),
         analyzed_at: analyzed,
@@ -104,7 +109,6 @@ fn change_incidents(
         revisions: observed.revisions,
         checkpoint: observed.checkpoint,
     };
-    let mut refusals = Vec::new();
     if let Some(assignment) = assignment {
         // A question that can't be planned costs only itself.
         let questions = planning::source_read::qualify(&input, assignment, &mut update)?;

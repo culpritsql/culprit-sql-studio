@@ -3618,6 +3618,9 @@ fleet` has no metrics. It reports the same event, and `samples` in it is the cou
   A rule that begins with `investigation.answer` says that a read brought something else than what was asked for, which
   is a fault in Culprit. The capture goes to quarantine for an operator, and the server waits as after a lost read. For
   the question this is a failed try, and the collector asks again.
+- `incident-not-followed`: the sample couldn't open one incident, or couldn't bring an open one up to date, which is a
+  fault in Culprit. An open incident stays as it was. Everything else in the sample is diagnosed, and the next sample
+  tries again. The event names the broken rule in `rule` and the newest incident that it hit in `incident`.
 - Any other reason is the rule that the sample broke.
 
 A question or a diagnosis can need a sample that has left the outbox. The collector then reads it from the archive. Of a

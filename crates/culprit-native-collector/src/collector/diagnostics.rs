@@ -482,11 +482,7 @@ async fn save(outbox: &mut Outbox, input: Box<DiagnosticInput>, analyzed: Result
 }
 
 fn broken_rule(error: &Error) -> DiagnosisRefusal {
-    DiagnosisRefusal::Content { rule: rule_of(error) }
-}
-
-fn rule_of(error: &Error) -> Option<String> {
-    error.diagnostic().and_then(|diagnostic| diagnostic.locator()).map(str::to_owned)
+    DiagnosisRefusal::Content { rule: DiagnosisRefusal::rule_of(error) }
 }
 
 /// A follow-up question that breaks a rule, which is a fault in Culprit. Its incident goes without the answer, and
@@ -498,7 +494,7 @@ pub(crate) fn lose_question(
     incident: &str,
     error: &Error,
 ) -> DiagnosticAnalysisIssue {
-    let rule = rule_of(error);
+    let rule = DiagnosisRefusal::rule_of(error);
     let refusal = DiagnosisRefusal::Incident { incident: incident.to_owned(), rule: rule.clone() };
     outbox.refused_diagnosis(connection, server, refusal);
     DiagnosticAnalysisIssue::NotPlanned { rule }
@@ -520,7 +516,7 @@ fn refuse(input: &DiagnosticInput, refusal: DiagnosisRefusal, at: &str) -> Resul
 /// Finish an answer that no longer fits what its question was asked about. The question stays open, and whoever asked it
 /// counts this try.
 fn drop_answer(input: &DiagnosticInput, error: &Error, at: &str) -> Result<Diagnosis> {
-    let rule = rule_of(error);
+    let rule = DiagnosisRefusal::rule_of(error);
     let refusal = DiagnosisRefusal::Answer { rule: rule.clone() };
     end_question(input, refusal, at, |episode, intent| episode.drop_answer(intent, rule, at))
 }
@@ -565,7 +561,7 @@ fn with_less(input: &DiagnosticInput, tried: Diagnosis, error: &Error) -> Result
 fn question_stays(input: &DiagnosticInput, error: &Error) -> Result<Option<DiagnosisRefusal>> {
     let refused = |intent: &DiagnosticInvestigationIntent| DiagnosisRefusal::Incident {
         incident: intent.episode_id.clone(),
-        rule: rule_of(error),
+        rule: DiagnosisRefusal::rule_of(error),
     };
     Ok(input.investigation_intent()?.map(refused))
 }

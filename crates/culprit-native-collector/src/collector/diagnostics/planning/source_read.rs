@@ -30,7 +30,7 @@ pub(in crate::collector::diagnostics) fn qualify(
             (Some(recipe), _) => recipe.id.clone(),
             (None, source) => source.unwrap_or("unknown").into(),
         },
-        rule: rule_of(error),
+        rule: DiagnosisRefusal::rule_of(error),
     };
     refused.extend(failed.iter().map(refusal));
     Ok(refused)
@@ -198,7 +198,8 @@ mod tests {
         }
         // Each of them, for each incident.
         let expected = others.iter().chain(&others).map(|question| (*question, Some("fixture.question".to_owned())));
-        let failed = failed.iter().map(|(question, error)| (*question, rule_of(error))).collect::<Vec<_>>();
+        let failed =
+            failed.iter().map(|(question, error)| (*question, DiagnosisRefusal::rule_of(error))).collect::<Vec<_>>();
         assert_eq!(failed, expected.collect::<Vec<_>>());
         assert!(ask_each(&mut episodes, |_, _| Ok(None)).is_empty());
     }

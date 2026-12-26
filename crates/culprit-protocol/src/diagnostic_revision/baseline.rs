@@ -1,7 +1,8 @@
 //! Build one diagnostic checkpoint from immutable prior episodes and a batch of native observations.
 use super::{
     DiagnosticCommit, DiagnosticReport, DiagnosticRevision, EndedStatement, EpisodeHistory, GroupReport, HistoryOf,
-    NativeAnswer, OriginalGroups, Recurrence, RevisionEpisode, RevisionSignal, StatementRecurrence, recurrence,
+    NativeAnswer, OriginalGroups, Recurrence, RevisionEpisode, RevisionSignal, StatementRecurrence,
+    history::episode_id, recurrence,
 };
 use crate::{
     DiagnosisRefusal, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef,
@@ -39,6 +40,8 @@ pub struct ObservationBatch<'a, Episode: RevisionEpisode> {
     /// What many waited for at once in the last complete read of each scope.
     recorded: Vec<RecordedCrowd>,
     revisions: Vec<DiagnosticRevision<Episode, Episode::Intent>>,
+    /// One for each incident that didn't take its step.
+    refusals: Vec<DiagnosisRefusal>,
 }
 
 impl<'a, Episode> ObservationBatch<'a, Episode>
@@ -91,6 +94,7 @@ where
             ended: previous.map(|checkpoint| checkpoint.ended.clone()).unwrap_or_default(),
             recorded: previous.map(|checkpoint| checkpoint.recorded.clone()).unwrap_or_default(),
             revisions: Vec::new(),
+            refusals: Vec::new(),
         })
     }
 
@@ -131,20 +135,46 @@ where
         signal.key().is_ok_and(|key| self.active.contains_key(&key))
     }
 
-    /// Only the admitted scope and a validated signal can select an existing episode.
+    /// Only the admitted scope and a validated signal can select an existing episode. False if the incident has nothing of
+    /// this observation: its last one is later, or it was refused.
     pub fn observe(
         &mut self,
         signal: &Episode::Signal,
         reference: &DiagnosticEvidenceRef,
         plan: impl FnOnce(&mut Episode, Option<&Episode>) -> Result<()>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let before = self.active.get(&signal.key()?).copied();
+        let id = self.incident_of(before, signal, reference)?;
         if before.is_some_and(|episode| episode.history().was_seen_after(self.at)) {
-            return Ok(());
+            return Ok(false);
         }
-        let mut next = self.observed(before, signal, reference)?;
-        plan(&mut next, before)?;
-        self.record(next)
+        let next = self.observed(before, signal, reference).and_then(|mut next| {
+            plan(&mut next, before)?;
+            Ok(next)
+        });
+        Ok(self.follow(id, next))
+    }
+
+    /// A step that breaks a rule costs only its own incident. The others of this input open, go on and end, and this one
+    /// stays as it was. It counts as observed, because nothing says that it's over.
+    fn follow(&mut self, id: String, next: Result<Episode>) -> bool {
+        let Err(error) = next.and_then(|next| self.record(next)) else { return true };
+        self.observed.insert(id.clone());
+        self.refusals.push(DiagnosisRefusal::unfollowed(id, &error));
+        false
+    }
+
+    /// The incident that this row opens or goes on with. A row of another capture is a mistake of the caller.
+    fn incident_of(
+        &self,
+        before: Option<&Episode>,
+        signal: &Episode::Signal,
+        reference: &DiagnosticEvidenceRef,
+    ) -> Result<String> {
+        if !reference.belongs_to(self.input) {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
+        before.map_or_else(|| episode_id(self.scope, signal, reference), |before| Ok(before.history().id.clone()))
     }
 
     /// An incident of [`paused`](Self::paused) goes on. `resumed` is when the hour of this observation started.
@@ -155,20 +185,18 @@ where
         reference: &DiagnosticEvidenceRef,
         plan: impl FnOnce(&mut Episode) -> Result<()>,
     ) -> Result<()> {
-        if !reference.belongs_to(self.input) {
-            return Err(culprit_model::locate_error!(invalid_page()));
-        }
+        let id = self.incident_of(Some(paused), &paused.history().signal, reference)?;
         let mut next = paused.clone();
-        next.history_mut().come_back(resumed, self.at, reference)?;
-        plan(&mut next)?;
-        self.record(next)
+        let step = next.history_mut().come_back(resumed, self.at, reference).and_then(|()| plan(&mut next));
+        self.follow(id, step.map(|()| next));
+        Ok(())
     }
 
     /// This input says something new about an incident without having seen it again.
-    pub fn amend(&mut self, episode: &Episode, change: impl FnOnce(&mut Episode)) -> Result<()> {
+    pub fn amend(&mut self, episode: &Episode, change: impl FnOnce(&mut Episode)) {
         let mut next = episode.clone();
         change(&mut next);
-        self.record(next)
+        self.follow(episode.history().id.clone(), Ok(next));
     }
 
     fn observed(
@@ -177,9 +205,6 @@ where
         signal: &Episode::Signal,
         reference: &DiagnosticEvidenceRef,
     ) -> Result<Episode> {
-        if !reference.belongs_to(self.input) {
-            return Err(culprit_model::locate_error!(invalid_page()));
-        }
         if let Some(before) = before {
             let mut next = before.clone();
             next.history_mut().observe(self.at, reference)?;
@@ -197,7 +222,7 @@ where
     }
 
     /// The inventory supplies the recovery proof. A change in the selection policy alone only records uncertainty.
-    pub fn review_absences(&mut self, assess: impl Fn(&Episode) -> Option<Absence>) -> Result<()> {
+    pub fn review_absences(&mut self, assess: impl Fn(&Episode) -> Option<Absence>) {
         let refused = self.clock_went_back();
         for episode in self.unobserved() {
             if let Some(absence) = assess(episode) {
@@ -206,18 +231,16 @@ where
                     absence.recovery.filter(|proof| !refused && episode.history().is_ended_by(proof, self.at));
                 // Without its proof, the request may still be there, so the reason that came with it doesn't hold.
                 let issue = absence.issue.filter(|_| recovery.is_some() == had_proof);
-                self.mark_absent(episode, recovery, issue)?;
+                self.follow(episode.history().id.clone(), Self::absent(episode, recovery, issue));
             }
         }
-        Ok(())
     }
 
-    fn mark_absent(
-        &mut self,
+    fn absent(
         episode: &Episode,
         recovery: Option<DiagnosticRecoveryProof>,
         issue: Option<DiagnosticAnalysisIssue>,
-    ) -> Result<()> {
+    ) -> Result<Episode> {
         let mut next = episode.clone();
         next.history_mut().mark_absent(recovery)?;
         if next.history().lifecycle == DiagnosticLifecycle::Resolved {
@@ -231,7 +254,7 @@ where
         {
             next.history_mut().issue = Some(reason);
         }
-        self.record(next)
+        Ok(next)
     }
 
     /// Reconcile fragments once per group. Only the exact original scope can settle a missing group.
@@ -259,18 +282,21 @@ where
             if before.map_or(!opens, |episode| episode.history().was_seen_after(self.at)) {
                 continue;
             }
-            let mut episode = self.observed(before, signal, report.evidence())?;
-            let history = episode.history_mut();
-            history.report = Some(report);
-            history.goes_on_in = case.or(history.goes_on_in.take());
-            self.record(episode)?;
+            let id = self.incident_of(before, signal, report.evidence())?;
+            let next = self.observed(before, signal, report.evidence()).map(|mut episode| {
+                let history = episode.history_mut();
+                history.report = Some(report);
+                history.goes_on_in = case.or(history.goes_on_in.take());
+                episode
+            });
+            self.follow(id, next);
         }
         let scope = self.scope;
         self.review_absences(|episode| {
             let history = episode.history();
             (history.signal.original_span().is_some() && history.scope.same_scope(scope))
                 .then(|| Absence { recovery: groups.recovery_proof(scope, history, &recovered), issue: None })
-        })?;
+        });
         let (scope, at) = (scope.key()?, self.at);
         let crowds = groups.crowds().map(|(source, key)| RecordedCrowd {
             scope: scope.clone(),
@@ -314,8 +340,10 @@ where
     }
 
     pub fn finish(mut self) -> Result<DiagnosticCommit<Episode, Episode::Intent>> {
-        let refusal = self.clock_went_back().then_some(DiagnosisRefusal::ClockWentBack);
-        if refusal.is_some() {
+        let clock_went_back = self.clock_went_back();
+        let mut refusals = self.refusals;
+        if clock_went_back {
+            refusals.push(DiagnosisRefusal::ClockWentBack);
             let (at, prior) = (self.at, &self.prior);
             self.revisions.retain(|revision| {
                 prior
@@ -364,7 +392,7 @@ where
             episodes,
             self.revisions,
         )?;
-        Ok(DiagnosticCommit { refusal, ..commit })
+        Ok(DiagnosticCommit { refusals, ..commit })
     }
 }
 

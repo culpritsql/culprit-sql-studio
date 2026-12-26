@@ -261,9 +261,21 @@ pub enum DiagnosisRefusal {
     Question { question: String, rule: Option<String> },
     /// The next step of one incident couldn't be planned. It keeps what was found, and the other incidents go on.
     Incident { incident: String, rule: Option<String> },
+    /// The sample couldn't open one incident, or couldn't bring it up to date. An open one stays as it was, and the other
+    /// incidents of the sample go on.
+    Unfollowed { incident: String, rule: Option<String> },
 }
 
 impl DiagnosisRefusal {
+    pub fn unfollowed(incident: String, error: &culprit_model::Error) -> Self {
+        Self::Unfollowed { incident, rule: Self::rule_of(error) }
+    }
+
+    /// The rule that this error is about.
+    pub fn rule_of(error: &culprit_model::Error) -> Option<String> {
+        error.diagnostic().and_then(|diagnostic| diagnostic.locator()).map(str::to_owned)
+    }
+
     /// A stable name for logs and metrics.
     pub fn reason(&self) -> &str {
         match self {
@@ -274,6 +286,7 @@ impl DiagnosisRefusal {
             Self::Quarantined { .. } => "capture-quarantined",
             Self::Question { question, .. } => question,
             Self::Incident { .. } => "incident-not-planned",
+            Self::Unfollowed { .. } => "incident-not-followed",
         }
     }
 
@@ -284,12 +297,13 @@ impl DiagnosisRefusal {
             | Self::Answer { rule }
             | Self::Quarantined { rule }
             | Self::Question { rule, .. }
-            | Self::Incident { rule, .. } => rule.as_deref(),
+            | Self::Incident { rule, .. }
+            | Self::Unfollowed { rule, .. } => rule.as_deref(),
             Self::ClockWentBack | Self::HistoryMissing => None,
         }
     }
 
-    /// Nothing of the sample was used. Any other refusal costs only one question or the next step of one incident.
+    /// Nothing of the sample was used. Any other refusal costs only one question or one step of one incident.
     pub fn loses_sample(&self) -> bool {
         match self {
             Self::ClockWentBack
@@ -297,7 +311,7 @@ impl DiagnosisRefusal {
             | Self::Content { .. }
             | Self::Answer { .. }
             | Self::Quarantined { .. } => true,
-            Self::Question { .. } | Self::Incident { .. } => false,
+            Self::Question { .. } | Self::Incident { .. } | Self::Unfollowed { .. } => false,
         }
     }
 
@@ -310,7 +324,8 @@ impl DiagnosisRefusal {
             | Self::Content { .. }
             | Self::Quarantined { .. }
             | Self::Question { .. }
-            | Self::Incident { .. } => false,
+            | Self::Incident { .. }
+            | Self::Unfollowed { .. } => false,
         }
     }
 

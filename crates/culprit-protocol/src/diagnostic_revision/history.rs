@@ -263,7 +263,7 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
     }
 }
 
-fn episode_id<Source: DiagnosticSource>(
+pub(super) fn episode_id<Source: DiagnosticSource>(
     scope: &DiagnosticScope<Source>,
     signal: &impl Serialize,
     evidence: &DiagnosticEvidenceRef,

@@ -710,13 +710,13 @@ fn a_clock_that_goes_back_changes_no_incident_and_the_next_sample_is_diagnosed_w
     let first = observe(&sample_at(10, 1, &["50"]), None);
     let [open] = &first.checkpoint.episodes[..] else { panic!("one incident") };
     let refused = observe(&sample_at(4, 2, &["50", "60"]), Some(&first.checkpoint));
-    assert_eq!(refused.refusal, Some(culprit_protocol::DiagnosisRefusal::ClockWentBack));
+    assert_eq!(refused.refusals, [culprit_protocol::DiagnosisRefusal::ClockWentBack]);
     let [left] = &refused.checkpoint.episodes[..] else { panic!("the refused sample opens nothing") };
     assert_eq!(left.lifecycle, DiagnosticLifecycle::Uncertain);
     assert_eq!((&left.id, &left.latest, &left.last_seen_at), (&open.id, &open.latest, &open.last_seen_at));
 
     let next = observe(&sample_at(5, 3, &["50", "60"]), Some(&refused.checkpoint));
-    assert_eq!(next.refusal, None);
+    assert_eq!(next.refusals, []);
     let of_first = |episodes: &[DiagnosticEpisode]| episodes.iter().find(|episode| episode.id == open.id).cloned();
     assert_eq!(next.checkpoint.episodes.len(), 2, "the other incident opens although the clock is behind");
     assert_eq!(of_first(&next.checkpoint.episodes).as_ref(), Some(left));

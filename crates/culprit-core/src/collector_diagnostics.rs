@@ -144,7 +144,7 @@ impl DiagnosticAnalysisInput<'_> {
         Ok(Diagnosis {
             short_waits: update.short_waits,
             refusals: update
-                .refusal
+                .refusals
                 .into_iter()
                 .chain(history_missing.then_some(DiagnosisRefusal::HistoryMissing))
                 .collect(),

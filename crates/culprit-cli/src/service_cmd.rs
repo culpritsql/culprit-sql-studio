@@ -486,7 +486,8 @@ impl ServiceReporter for Reporter<'_> {
             if let Some(rule) = refusal.rule().filter(|rule| *rule != refusal.reason()) {
                 event["rule"] = rule.into();
             }
-            if let DiagnosisRefusal::Incident { incident, .. } = refusal {
+            if let DiagnosisRefusal::Incident { incident, .. } | DiagnosisRefusal::Unfollowed { incident, .. } = refusal
+            {
                 event["incident"] = incident.as_str().into();
             }
             return self.out.event(event);
@@ -521,6 +522,13 @@ impl ServiceReporter for Reporter<'_> {
             ),
             DiagnosisRefusal::Incident { incident, .. } => culprit_model::t!(
                 "outbox.diagnosis_refused_incident",
+                connection = connection,
+                incident = incident,
+                samples = culprit_model::format::count(samples as f64),
+                rule = refusal.rule().unwrap_or("unknown")
+            ),
+            DiagnosisRefusal::Unfollowed { incident, .. } => culprit_model::t!(
+                "outbox.diagnosis_refused_unfollowed",
                 connection = connection,
                 incident = incident,
                 samples = culprit_model::format::count(samples as f64),
@@ -1244,17 +1252,22 @@ mod tests {
     }
 
     #[test]
-    fn an_incident_without_its_next_step_is_named_with_the_rule() {
+    fn an_incident_that_was_not_followed_or_lost_its_next_step_is_named_with_the_rule() {
         use super::*;
-        let refusal = DiagnosisRefusal::Incident { incident: "blocking-1".into(), rule: Some("source.rs:7".into()) };
-        let output = tempfile::tempfile().unwrap();
-        let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
-        Reporter::new(&out).diagnosis_refused("orders", &refusal, 2).unwrap();
-        let expected = serde_json::json!({
-            "kind":"diagnosis-refused","connection":"orders","reason":"incident-not-planned","samples":2,
-            "rule":"source.rs:7","incident":"blocking-1"
-        });
-        assert_eq!(read_events(output), [expected]);
+        let (incident, rule) = (String::from("blocking-1"), Some(String::from("source.rs:7")));
+        for (refusal, reason) in [
+            (DiagnosisRefusal::Incident { incident: incident.clone(), rule: rule.clone() }, "incident-not-planned"),
+            (DiagnosisRefusal::Unfollowed { incident, rule }, "incident-not-followed"),
+        ] {
+            let output = tempfile::tempfile().unwrap();
+            let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
+            Reporter::new(&out).diagnosis_refused("orders", &refusal, 2).unwrap();
+            let expected = serde_json::json!({
+                "kind":"diagnosis-refused","connection":"orders","reason":reason,"samples":2,
+                "rule":"source.rs:7","incident":"blocking-1"
+            });
+            assert_eq!(read_events(output), [expected]);
+        }
     }
 
     #[test]

@@ -43,7 +43,8 @@ pub use recurrence::{
 pub struct DiagnosticCommit<Episode, Intent, Focuses = ()> {
     pub revisions: Vec<DiagnosticRevision<Episode, Intent>>,
     pub checkpoint: crate::DiagnosticCheckpoint<Episode>,
-    pub refusal: Option<crate::DiagnosisRefusal>,
+    /// What the input didn't change, and why.
+    pub refusals: Vec<crate::DiagnosisRefusal>,
     pub focuses: Focuses,
     /// What the poll saw below the limits of an incident. It explains the hour later, and isn't a part of the step.
     pub short_waits: Vec<crate::blocking::ShortWait>,
@@ -56,8 +57,8 @@ impl<Episode, Intent, Focuses> DiagnosticCommit<Episode, Intent, Focuses> {
     }
 
     fn with<Other>(self, focuses: Other) -> DiagnosticCommit<Episode, Intent, Other> {
-        let Self { revisions, checkpoint, refusal, short_waits, .. } = self;
-        DiagnosticCommit { revisions, checkpoint, refusal, focuses, short_waits }
+        let Self { revisions, checkpoint, refusals, short_waits, .. } = self;
+        DiagnosticCommit { revisions, checkpoint, refusals, focuses, short_waits }
     }
 }
 
@@ -100,7 +101,7 @@ impl<Episode: crate::CheckpointEpisode, Intent> DiagnosticCommit<Episode, Intent
         if !checkpoint.is_valid() {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
-        Ok(Self { revisions, checkpoint, refusal: None, focuses: (), short_waits: Vec::new() })
+        Ok(Self { revisions, checkpoint, refusals: Vec::new(), focuses: (), short_waits: Vec::new() })
     }
 }
 

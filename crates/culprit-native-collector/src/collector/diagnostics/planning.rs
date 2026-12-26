@@ -161,7 +161,7 @@ pub(super) fn reason_after_poll(
 
 /// The incident goes on without the step that failed. Its history says why, and the next poll plans the step anew.
 fn leave_unplanned(episode: &mut DiagnosticEpisode, error: &Error) -> DiagnosisRefusal {
-    let rule = rule_of(error);
+    let rule = DiagnosisRefusal::rule_of(error);
     // A read that has begun still brings its result.
     let missing = DiagnosticAnalysisIssue::NotPlanned { rule: rule.clone() };
     if episode.analysis.needs_work()

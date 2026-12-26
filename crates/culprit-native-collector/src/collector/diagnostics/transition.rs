@@ -181,7 +181,8 @@ pub(super) fn lose_only_the_change(
         Err(Rejected::Failed(error)) if !is_missing(&error) => Err(error),
         // It breaks a rule, or a record that it is checked against is damaged by now.
         Err(Rejected::Rule(error) | Rejected::Failed(error)) => {
-            let refusal = DiagnosisRefusal::Incident { incident: incident.to_owned(), rule: rule_of(&error) };
+            let refusal =
+                DiagnosisRefusal::Incident { incident: incident.to_owned(), rule: DiagnosisRefusal::rule_of(&error) };
             Ok(Some((input.connection.clone(), input.source.target.clone(), refusal)))
         }
     }

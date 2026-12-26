@@ -65,7 +65,8 @@ impl<'a> HeavyStatementEvidence<'a> {
         Ok(Self { scope: source.history_scope(recorded.history.clone())?, input, recorded, rows })
     }
 
-    /// `None` if the hour changes no incident. The ledger is the one of this history, and already has the hour.
+    /// `None` if the hour changes no incident and none is refused. The ledger is the one of this history, and already has the
+    /// hour.
     pub fn observe(
         &self,
         previous: Option<&DiagnosticCheckpoint>,
@@ -123,7 +124,7 @@ impl<'a> HeavyStatementEvidence<'a> {
             }
         }
         for episode in others.into_iter().filter(|episode| !self.whole_hour(episode).is_empty()) {
-            batch.amend(episode, |episode| self.finish(episode))?;
+            batch.amend(episode, |episode| self.finish(episode));
         }
         batch.review_absences(|episode| {
             if self.scope.replaces(&episode.scope) {
@@ -146,9 +147,9 @@ impl<'a> HeavyStatementEvidence<'a> {
                 }),
             };
             Some(Absence { recovery, issue: None })
-        })?;
+        });
         let update = batch.finish()?.with_focuses(Vec::new());
-        Ok((!update.revisions.is_empty()).then_some(update))
+        Ok((!update.revisions.is_empty() || !update.refusals.is_empty()).then_some(update))
     }
 
     /// What the hour that opened this incident was in the end, if this capture is the end of it.

@@ -1,4 +1,4 @@
-use super::{HeavyStatementEvidence, MOST_ROWS, can_change_incidents};
+use super::{Baseline, HeavyStatementEvidence, MOST_ROWS, can_change_incidents, invalid, signal};
 use crate::telemetry::{
     CollectionDescription, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticObservationUpdate, DiagnosticOriginalRow,
     DiagnosticRecoveryProof, DiagnosticReport, ExportedRecord, OriginalEvidence, SourceObservation, TelemetryRecord,
@@ -14,6 +14,7 @@ use culprit_model::{
     cause::CauseSubject,
     derived_diagnosis::CollectedQueryPopulation,
     ledger::{Covered, HourPage, LedgerKey, LedgerMeasure, LedgerValue, UtcHour},
+    locate_error,
     runtime_measurement::{
         NativeDefinitionReference, NativeMeasurementKey, RuntimeMeasurement, RuntimeMetric, RuntimeMetricKey,
         RuntimeMetricUnit, StatementReferences,
@@ -26,10 +27,10 @@ use culprit_model::{
     },
 };
 use culprit_protocol::{
-    CollectionTarget, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle,
-    QueryHistoryDescription, QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry, QueryIdGeneration,
-    RecordedHour, SourcePartition,
-    diagnostic_revision::Recurrence,
+    CollectionTarget, DiagnosisRefusal, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef,
+    DiagnosticLifecycle, QueryHistoryDescription, QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry,
+    QueryIdGeneration, RecordedHour, SourcePartition,
+    diagnostic_revision::{Absence, Recurrence},
     query_definitions::NativeDefinitionIdentity,
     runtime_population::{NativeRuntimePopulation, NativeRuntimePopulationCatalog},
 };
@@ -376,6 +377,45 @@ fn an_hour_from_before_the_restore_ends_nothing_that_came_after_it() {
     let unknown =
         captured_from(QueryIdGeneration::Unknown { refusal: None }, 6, &[(query("4", ORDERS), 60_000.0)], vec![]);
     assert!(unknown.evidence().is_err());
+}
+
+#[test]
+fn an_incident_that_breaks_a_rule_costs_the_others_of_its_hour_nothing() {
+    let busy = |number| {
+        let rows = [(query("4", ORDERS), 50_000.0), (query("5", STOCK), 90_000.0)];
+        captured(number, &rows, vec![heavy(number, ORDERS, &["4"], true), heavy(number, STOCK, &["5"], true)])
+    };
+    // The step of the orders breaks a rule. For the stock there's nothing new.
+    let without_orders = |hour: &Captured, previous: Option<&DiagnosticCheckpoint>, sees_stock: bool| {
+        let scope = hour.evidence().unwrap().scope;
+        let mut batch = Baseline::admit(previous, &[], &scope, &hour.input, &hour.recorded.until, NOW).unwrap();
+        let [orders, stock] = [0, 1].map(|at| {
+            let (heavy, row) = (&hour.recorded.heavy[at], &hour.rows[at].0);
+            let mut open = previous.into_iter().flat_map(|checkpoint| &checkpoint.episodes);
+            let open = open.find(|episode| episode.signal.is_about(heavy)).map(|episode| episode.signal.clone());
+            (open.unwrap_or_else(|| signal(heavy.clone(), row)), row)
+        });
+        assert!(!batch.observe(&orders.0, orders.1, |_, _| Err(locate_error!(invalid()))).unwrap());
+        assert!(!sees_stock || batch.observe(&stock.0, stock.1, |_, _| Ok(())).unwrap());
+        batch.review_absences(|_| Some(Absence { recovery: None, issue: None }));
+        batch.finish().unwrap()
+    };
+    let hour = busy(0);
+    let both = hour.observe(None).unwrap();
+    let of_orders = |episode: &&DiagnosticEpisode| episode.signal.is_about(&hour.recorded.heavy[0]);
+    let orders = both.checkpoint.episodes.iter().find(of_orders).unwrap();
+    let is_refused = |refusals: &[DiagnosisRefusal]| matches!(refusals, [DiagnosisRefusal::Unfollowed { incident, rule: Some(_) }] if *incident == orders.id);
+
+    let update = without_orders(&hour, None, true);
+    assert!(is_refused(&update.refusals), "{:?}", update.refusals);
+    let [stock] = update.checkpoint.episodes.as_slice() else { panic!("the other one opens") };
+    assert!(stock.signal.is_about(&hour.recorded.heavy[1]) && stock.is_valid());
+
+    let update = without_orders(&busy(1), Some(&both.checkpoint), false);
+    assert!(is_refused(&update.refusals), "{:?}", update.refusals);
+    let [missed] = update.revisions.as_slice() else { panic!("only the one that nobody saw") };
+    assert_eq!((&missed.episode.id, missed.episode.lifecycle), (&stock.id, DiagnosticLifecycle::Uncertain));
+    assert_eq!(update.checkpoint.episodes.iter().find(of_orders), Some(orders), "nothing says that it's over");
 }
 
 /// The first hour opened the incident, and the hours from the third to the fifth ended it.

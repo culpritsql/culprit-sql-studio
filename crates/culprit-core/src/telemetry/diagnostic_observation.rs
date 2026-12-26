@@ -152,10 +152,11 @@ pub fn observe_diagnostic_activity<'l>(
         for waits::Seen { wait: signal, shown_by: row, waiting, counted } in cases {
             let reference = frame.references().get(&row.key).copied();
             let reference = reference.ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-            batch.observe(&signal, reference, |episode, before| {
+            let (mut lock_case, mut question) = (None, None);
+            let is_followed = batch.observe(&signal, reference, |episode, before| {
                 if matches!(episode.signal, DiagnosticSignal::LockWait { .. }) {
                     let (id, first_seen_at) = (episode.id.clone(), episode.first_seen_at.clone());
-                    lock_cases.push(LockCase { id, first_seen_at, waiting: waiting.clone(), counted });
+                    lock_case = Some(LockCase { id, first_seen_at, waiting: waiting.clone(), counted });
                 }
                 episode.count_sample(&waiting, &long, &watch);
                 if episode.signal.asks_about_others() {
@@ -168,7 +169,7 @@ pub fn observe_diagnostic_activity<'l>(
                     }
                 }
                 match episode.plan_focus(source, row, reference)? {
-                    DiagnosticFocusPlan::Ready(focus) => focuses.push((episode.id.clone(), *focus)),
+                    DiagnosticFocusPlan::Ready(focus) => question = Some((episode.id.clone(), *focus)),
                     DiagnosticFocusPlan::Unavailable(issue) if before.is_none() => {
                         episode.analysis = DiagnosticAnalysisStatus::Unresolved;
                         episode.issue = Some(issue);
@@ -180,6 +181,10 @@ pub fn observe_diagnostic_activity<'l>(
                 }
                 Ok(())
             })?;
+            if is_followed {
+                lock_cases.extend(lock_case);
+                focuses.extend(question);
+            }
         }
         speak_for(&mut watch, &lock_cases, rows.iter().map(|row| row.observation));
     }
@@ -213,7 +218,7 @@ pub fn observe_diagnostic_activity<'l>(
             recovery: gone.then(|| DiagnosticRecoveryProof::CompleteScope { capture: input.clone() }),
             issue,
         })
-    })?;
+    });
     Ok(DiagnosticObservationUpdate { short_waits: too_short, ..batch.finish()?.with_focuses(focuses) })
 }
 
