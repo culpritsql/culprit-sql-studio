@@ -6,7 +6,6 @@ pub(super) struct Postgres;
 
 impl NativeEngineSpec for Postgres {
     super::provide_policies! {
-        requests: NativeRequests,
         scan: NativeScan,
     }
 
@@ -22,6 +21,7 @@ impl NativeEngineSpec for Postgres {
         pressure: NativePressure,
         publication: NativeOperationalPublication,
         query_history: NativeQueryHistory,
+        requests: NativeRequests,
         samples: NativeSamples,
         snapshot_redaction: NativeSnapshotRedaction,
         source_scope: NativeSourceScope,
@@ -29,14 +29,6 @@ impl NativeEngineSpec for Postgres {
 
     fn settings(&self) -> Option<&dyn super::NativeSettings> {
         None
-    }
-}
-
-impl super::NativeRequests for Postgres {
-    fn observe_waits(&self, observation: crate::telemetry::RequestWaitObservation<'_>) {
-        use crate::telemetry::{DiagnosticSignal, PostgresDiagnosticSignal as Signal};
-        let point = observation.point();
-        observation.record(Signal::request(point).map(DiagnosticSignal::own), []);
     }
 }
 

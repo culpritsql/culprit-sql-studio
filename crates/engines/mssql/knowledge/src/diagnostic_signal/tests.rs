@@ -1,9 +1,9 @@
 //! Which waits of a request start an investigation, and what the request has to carry for it.
 use super::MssqlDiagnosticSignal as Signal;
-use crate::{activity::MssqlActivityPoint, test_support::page_waits};
+use crate::{activity::MssqlActivityPoint, facts::MssqlFact, test_support::page_waits};
 use culprit_check_kit::{
     incident_limit::{IncidentLimit, Trouble, WaitLimit},
-    own_signals::{GeneralQuestion, OwnSignal, SignalName},
+    own_signals::{GeneralQuestion, OwnSignal, SeesSignals, SignalName},
 };
 use culprit_model::{
     ActivityScopeBasis::{self, InstanceMember, OtherDatabase, RequestDatabase},
@@ -328,7 +328,7 @@ fn a_request_shares_the_same_trouble_before_and_after_it_reaches_a_statement() {
         request.statement_identity = statement.map(NativeIdentity::new);
         let code = crate::request_work::mssql_request_code("AB12", 7).unwrap();
         request.code = request.statement_identity.is_none().then_some(code);
-        Signal::request(&request).into_iter().chain(Signal::pages(&request)).collect::<Vec<_>>()
+        MssqlFact::<(), (), ()>::seen_in(&request)
     };
     let shared = |signals: &[Signal]| signals.iter().map(Trouble::contended).collect::<Vec<_>>();
     let classes = [Class::ExecutionGrant, Class::CompilationAdmission, Class::WorkerQueue, Class::LogRateGovernance];

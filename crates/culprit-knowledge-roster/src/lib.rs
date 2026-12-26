@@ -412,6 +412,14 @@ macro_rules! ask_engines {
             _ => $none,
         }
     };
+    // Troubles that only this engine sees in a request which a poll showed.
+    (request_signals, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
+        match $of {
+            $($union)+::Mssql($fact) => $answer,
+            $($union)+::Postgres($fact) => $answer,
+            _ => $none,
+        }
+    };
 }
 
 /// Hand each engine that answers a group to the host's own `$each`: its ID, and its variant of the host's union.
@@ -478,6 +486,12 @@ macro_rules! each_engine {
         [
             $each($crate::postgres::ID, $($union)+::Postgres),
             $each($crate::yugabyte::ID, $($union)+::Yugabyte),
+        ]
+    };
+    (request_signals, [$($union:tt)+], $each:ident) => {
+        [
+            $each($crate::mssql::ID, $($union)+::Mssql),
+            $each($crate::postgres::ID, $($union)+::Postgres),
         ]
     };
     (incidents, [$($union:tt)+], $each:ident) => {

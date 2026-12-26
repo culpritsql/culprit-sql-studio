@@ -178,7 +178,7 @@ pub(crate) use diagnostic_focus::{FocusedAnalysis, FocusedAnalysisInput};
 pub use diagnostic_observation::a_second_earlier;
 pub use diagnostic_observation::{
     DiagnosticActivityRow, DiagnosticObservationUpdate, DiagnosticOriginalEvidence, DiagnosticOriginalRow,
-    HeavyStatementEvidence, OriginalEvidence, ReplicationHistoryFrame, RequestWaitObservation, can_change_incidents,
+    HeavyStatementEvidence, OriginalEvidence, ReplicationHistoryFrame, can_change_incidents,
     observe_diagnostic_activity, observe_diagnostic_later_read, observe_diagnostic_original,
 };
 pub use diagnostics::{

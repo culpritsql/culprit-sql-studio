@@ -40,6 +40,7 @@ pub(crate) mod place;
 pub(crate) mod postgres;
 pub(crate) mod replication;
 pub(crate) mod settings;
+pub(crate) mod signals;
 mod statement_reports;
 pub(crate) mod statements;
 #[cfg(test)]

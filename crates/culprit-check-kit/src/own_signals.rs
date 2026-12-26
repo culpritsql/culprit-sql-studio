@@ -63,6 +63,13 @@ impl Unexplained<'_> {
     }
 }
 
+/// The signals of its own that an engine sees in a request which a poll showed.
+pub trait SeesSignals<Request> {
+    type Signal: OwnSignal;
+    /// In the order in which their cases open.
+    fn seen_in(request: &Request) -> Vec<Self::Signal>;
+}
+
 /// What an engine says about a signal of its own.
 pub trait OwnSignal: Trouble {
     fn is_valid(&self) -> bool;

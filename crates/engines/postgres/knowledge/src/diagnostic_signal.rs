@@ -1,8 +1,8 @@
 //! The transaction metadata mechanism is recorded by the PostgreSQL activity reader.
-use crate::{family::rights::ALL_STATS, transaction_metadata::TransactionMetadataWait};
+use crate::{facts::PostgresFact, family::rights::ALL_STATS, transaction_metadata::TransactionMetadataWait};
 use culprit_check_kit::{
     incident_limit::{IncidentLimit, Trouble, WaitLimit},
-    own_signals::{GeneralQuestion, OwnSignal, SignalName, Unexplained},
+    own_signals::{GeneralQuestion, OwnSignal, SeesSignals, SignalName, Unexplained},
 };
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, NativeIdentity,
@@ -39,7 +39,7 @@ impl PostgresDiagnosticSignal {
         TransactionMetadataWait::from_class(point.request_wait()?.class?)
     }
 
-    pub fn request<S, L>(point: &ActivityPoint<S, L>) -> Option<Self> {
+    pub(crate) fn request<S, L>(point: &ActivityPoint<S, L>) -> Option<Self> {
         let mechanism = Self::observed_wait(point)?;
         Some(Self::TransactionMetadataWait {
             key: point.key.clone(),
@@ -63,6 +63,16 @@ impl TransactionMetadataWait {
             Self::Subtransaction => message!("view.transaction_metadata.subtransaction.unanswered", right = right),
             Self::MultiXact => message!("view.transaction_metadata.multixact.unanswered", right = right),
         }
+    }
+}
+
+impl<Row, Focus, Actor, Original, Conflicts, Replay, S, L> SeesSignals<ActivityPoint<S, L>>
+    for PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay>
+{
+    type Signal = PostgresDiagnosticSignal;
+
+    fn seen_in(request: &ActivityPoint<S, L>) -> Vec<Self::Signal> {
+        PostgresDiagnosticSignal::request(request).into_iter().collect()
     }
 }
 

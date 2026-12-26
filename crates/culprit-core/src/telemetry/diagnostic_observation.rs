@@ -285,27 +285,9 @@ fn signals(
             client: row.wait_for_client(),
         });
     }
-    let native = crate::engines::native_spec_for_id(&engine);
-    native.requests().observe_waits(RequestWaitObservation { point: row, signals: &mut signals });
+    // The lock waits of a poll are read together, because a chain is one case.
+    signals.extend(crate::engines::signals::seen_in(&engine, row));
     signals
-}
-
-/// One point in the activity stream. Native readers contribute their own
-/// evidence. The lock waits of a poll are read together, because a chain is one case.
-pub struct RequestWaitObservation<'a> {
-    point: &'a ActivityObservation,
-    signals: &'a mut Vec<DiagnosticSignal>,
-}
-
-impl<'a> RequestWaitObservation<'a> {
-    pub fn point(&self) -> &'a ActivityObservation {
-        self.point
-    }
-
-    pub fn record(self, request: Option<DiagnosticSignal>, resources: impl IntoIterator<Item = DiagnosticSignal>) {
-        self.signals.extend(request);
-        self.signals.extend(resources);
-    }
 }
 
 fn invalid() -> Error {

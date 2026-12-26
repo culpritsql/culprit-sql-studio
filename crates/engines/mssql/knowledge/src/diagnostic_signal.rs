@@ -1,8 +1,8 @@
 //! Native request diagnostics and parallel task evidence for SQL Server.
-use crate::request_work::page_waits::MssqlPageTaskWait;
+use crate::{facts::MssqlFact, request_work::page_waits::MssqlPageTaskWait};
 use culprit_check_kit::{
     incident_limit::{IncidentLimit, Trouble, WaitLimit},
-    own_signals::{GeneralQuestion, OwnSignal, SignalName, Unexplained},
+    own_signals::{GeneralQuestion, OwnSignal, SeesSignals, SignalName, Unexplained},
 };
 use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
 use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity, i18n::Message};
@@ -79,7 +79,7 @@ pub enum MssqlDiagnosticSignal {
 }
 
 impl MssqlDiagnosticSignal {
-    pub fn request<S, L>(point: &ActivityPoint<S, L>) -> Option<Self> {
+    pub(crate) fn request<S, L>(point: &ActivityPoint<S, L>) -> Option<Self> {
         let class = point.request_wait()?.class?;
         let key = &point.key;
         let statement_identity = &point.statement_identity;
@@ -104,7 +104,7 @@ impl MssqlDiagnosticSignal {
         }
     }
 
-    pub fn pages<S, L>(point: &ActivityPoint<S, L>) -> impl Iterator<Item = Self> + '_ {
+    pub(crate) fn pages<S, L>(point: &ActivityPoint<S, L>) -> impl Iterator<Item = Self> + '_ {
         point
             .request_wait()
             .into_iter()
@@ -116,6 +116,15 @@ impl MssqlDiagnosticSignal {
                 code: point.code_without_a_statement().cloned(),
                 resource: resource.clone(),
             })
+    }
+}
+
+/// A request can wait for memory or a worker, and for pages besides.
+impl<Request, Source, Row, S, L> SeesSignals<ActivityPoint<S, L>> for MssqlFact<Request, Source, Row> {
+    type Signal = MssqlDiagnosticSignal;
+
+    fn seen_in(request: &ActivityPoint<S, L>) -> Vec<Self::Signal> {
+        MssqlDiagnosticSignal::request(request).into_iter().chain(MssqlDiagnosticSignal::pages(request)).collect()
     }
 }
 

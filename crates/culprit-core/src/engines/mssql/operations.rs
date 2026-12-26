@@ -9,13 +9,6 @@ impl NativeRequests for Mssql {
         culprit_mssql::query_store::page_server_reads::report::explain_request(pages)
     }
 
-    fn observe_waits(&self, observation: crate::telemetry::RequestWaitObservation<'_>) {
-        use crate::telemetry::{DiagnosticSignal, MssqlDiagnosticSignal as Signal};
-        let point = observation.point();
-        observation
-            .record(Signal::request(point).map(DiagnosticSignal::own), Signal::pages(point).map(DiagnosticSignal::own));
-    }
-
     fn reports_sql_agent_step(&self) -> bool {
         true
     }
