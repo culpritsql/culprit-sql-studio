@@ -163,20 +163,25 @@ async fn late_numbers_a_correction_and_a_late_plan_improve_the_same_case_once_ea
     assert_eq!(statement.plans.iter().map(|plan| plan.plan_id.as_str()).collect::<Vec<_>>(), ["941"]);
 }
 
-/// The same answer again under a new number would tell a person of news that there aren't.
+/// The same answer again under a new number would tell a person of news that there aren't. The collector keeps such a step
+/// to itself, so the numbers can have gaps. Each revision names the one that a reader got before it, and none is missing.
 async fn says_something_new_with_each_revision(collector: &Collector) {
-    let mut revisions = BTreeMap::<u32, Vec<Row>>::new();
+    let mut revisions = BTreeMap::<u32, (Option<u32>, Row)>::new();
     for mut row in collector.delivered().await.incidents {
         let number = string(&row, "Revision").parse().unwrap();
+        let before = row["PreviousRevision"].as_str().map(|before| before.parse().unwrap());
         // What an answer says, and how far its investigation is. Everything else is about the revision and the analysis.
         row.retain(|column, _| SAID.contains(&column.as_str()));
-        revisions.entry(number).or_default().push(row);
+        revisions.insert(number, (before, row));
     }
-    let numbers = revisions.keys().copied().collect::<Vec<_>>();
-    assert_eq!(numbers, (1..=numbers.len() as u32).collect::<Vec<_>>(), "none is missing");
-    let said = revisions.into_values().map(|mut copies| copies.pop().unwrap()).collect::<Vec<_>>();
-    let pairs = said.windows(2).enumerate().filter(|(_, two)| two[0] == two[1]);
-    let same = pairs.map(|(at, _)| (at + 1, at + 2)).collect::<Vec<_>>();
+    let named = revisions.values().map(|(before, _)| *before).collect::<Vec<_>>();
+    let mut before = revisions.keys().copied().map(Some).collect::<Vec<_>>();
+    before.insert(0, None);
+    before.pop();
+    assert_eq!(named, before, "none is missing");
+    let said = revisions.into_iter().collect::<Vec<_>>();
+    let pairs = said.windows(2).filter(|two| two[0].1.1 == two[1].1.1);
+    let same = pairs.map(|two| (two[0].0, two[1].0)).collect::<Vec<_>>();
     assert!(same.is_empty(), "these revisions say the same: {same:?}");
 }
 
