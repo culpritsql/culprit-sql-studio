@@ -448,3 +448,24 @@ fn a_running_statement_is_maintenance_by_its_kind_without_its_text() {
     );
     assert!(!ended.is_maintenance(), "the statement of an idle session has ended");
 }
+
+/// A joined list gives only the columns that it names. A server refuses the whole poll if the statement asks for another.
+#[test]
+fn a_joined_list_names_every_column_that_the_statement_takes_from_it() {
+    let statements = [Flavor::Mysql, Flavor::Mariadb].into_iter().flat_map(|flavor| {
+        [crate::activity::instrumented_query(flavor, "8.4.0", 501, true), crate::activity::live_query(flavor, true)]
+    });
+    for sql in statements {
+        let words = || sql.split(|letter: char| !(letter.is_alphanumeric() || "_.".contains(letter)));
+        for list in sql.split("JOIN (SELECT ").skip(1) {
+            let (columns, rest) = list.split_once("FROM").unwrap();
+            let alias = rest.split_once(") ").unwrap().1.split_whitespace().next().unwrap();
+            let named: Vec<_> = columns.split(',').map(str::trim).collect();
+            let taken: Vec<_> = words().filter_map(|word| word.strip_prefix(alias)?.strip_prefix('.')).collect();
+            assert!(!taken.is_empty(), "nothing takes a column from {alias}");
+            for column in taken {
+                assert!(named.contains(&column), "{alias} has no {column}: {columns}");
+            }
+        }
+    }
+}

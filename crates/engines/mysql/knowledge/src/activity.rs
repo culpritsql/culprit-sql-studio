@@ -38,7 +38,7 @@ pub const GENERATION_COLUMNS: &str = "t.THREAD_ID AS thread_id, t.TYPE AS thread
 /// While a session is inside a procedure, a function or a trigger, the server lists the statement that called it and every
 /// statement inside that still runs. The first one is the request of the client, and the others belong to it.
 const CURRENT_STATEMENT: &str =
-    "LEFT JOIN (SELECT THREAD_ID,EVENT_ID,TIMER_START,TIMER_WAIT,END_EVENT_ID,CURRENT_SCHEMA,DIGEST
+    "LEFT JOIN (SELECT THREAD_ID,EVENT_ID,TIMER_START,TIMER_WAIT,END_EVENT_ID,CURRENT_SCHEMA,DIGEST,EVENT_NAME
           FROM performance_schema.events_statements_current WHERE NESTING_EVENT_LEVEL=0 LIMIT 100000) e
           ON e.THREAD_ID=t.THREAD_ID";
 
