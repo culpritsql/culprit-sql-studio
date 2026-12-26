@@ -32,6 +32,7 @@ mod analyses;
 mod arrivals;
 mod evidence;
 mod query_store;
+mod several_analyses;
 mod source_rhythm;
 mod waits;
 struct Server {

@@ -172,6 +172,7 @@ pub fn held_back() -> (&'static str, String) {
 /// What a store copies from one published analysis, and what it writes instead.
 pub struct Row {
     pub range_id: String,
+    pub analysis_id: String,
     /// The number of the case in its analysis, from 1. The first one brings the publication along.
     pub place: usize,
     /// How many cases the analysis has.
@@ -180,7 +181,13 @@ pub struct Row {
     pub alias: &'static str,
     pub judged_source_id: String,
     pub read_ended: u32,
+    /// When the analysis was made.
+    pub recorded: u32,
+    /// The checks that could find something.
+    pub conclusive_checks: &'static [&'static str],
     pub case_id: String,
+    /// The check of the finding.
+    pub check: &'static str,
     pub revision: u32,
     pub lifecycle: &'static str,
     pub rules: Rules,
@@ -191,7 +198,7 @@ pub struct Row {
     pub has_finding: bool,
 }
 
-fn key(parts: &[&str]) -> String {
+pub fn key(parts: &[&str]) -> String {
     digest(parts.join("/").as_bytes()).to_string()
 }
 
@@ -208,15 +215,20 @@ pub fn arriving(step: usize) -> Vec<Row> {
             let of_the_analysis =
                 |other: &&Delivery| (other.read_ended, other.rules) == (delivery.read_ended, delivery.rules);
             let place = case.steps[step][..number].iter().filter(of_the_analysis).count() + 1;
+            let analysis_id = key(&["analysis", case.database, &delivery.read_ended.to_string(), rules]);
             rows.push(Row {
-                range_id: key(&["analysis", case.database, &delivery.read_ended.to_string(), rules]),
+                range_id: analysis_id.clone(),
+                analysis_id,
                 place,
                 cases: case.steps[step].iter().filter(of_the_analysis).count(),
                 resource_id: key(&["database", case.database]),
                 alias: case.database,
                 judged_source_id: key(&["scope", case.database]),
                 read_ended: delivery.read_ended,
+                recorded: delivery.read_ended,
+                conclusive_checks: &[],
                 case_id: key(&["case", case.database, delivery.case]),
+                check: delivery.case,
                 revision: delivery.revision,
                 lifecycle: if delivery.is_over { "resolved" } else { "active" },
                 rules: delivery.rules,

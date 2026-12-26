@@ -12,7 +12,7 @@ use culprit_evidence::analytical::query_helpers::operators::{HELD_BACK_INCIDENT,
 const TABLES: [&str; 3] = ["CulpritPublishedRangesV1", "CulpritIncidentsV1", "CulpritFindingsV1"];
 
 /// The copies of one published analysis, as they arrive now. `began` is the second in which the cases begin.
-fn deliver(server: &Server, template: &str, began: i64, rows: &[Row]) {
+pub(super) fn deliver(server: &Server, template: &str, began: i64, rows: &[Row]) {
     let written = |row: &Row| {
         let (rules, tables) = match row.rules {
             Rules::Current => ("", ""),
@@ -20,7 +20,7 @@ fn deliver(server: &Server, template: &str, began: i64, rows: &[Row]) {
             Rules::BeforeTheUpdate => ("rules of another version", "0000"),
         };
         format!(
-            "('{}','{}','{}','{}',{},'{}',{},'{}',{},'{rules}','{tables}','{}',{},{},{})",
+            "('{}','{}','{}','{}',{},'{}',{},'{}',{},'{rules}','{tables}','{}',{},{},{},'{}',{},'{}','{}')",
             row.range_id,
             row.resource_id,
             row.alias,
@@ -33,28 +33,35 @@ fn deliver(server: &Server, template: &str, began: i64, rows: &[Row]) {
             row.severity,
             row.is_whole,
             row.place,
-            row.cases
+            row.cases,
+            row.analysis_id,
+            began - i64::from(row.recorded) * 60,
+            row.check,
+            json!(row.conclusive_checks)
         )
     };
-    let shared = "R.1 AS RangeId,R.2 AS ResourceId,R.3 AS ConnectionAlias,Ended AS JudgedReadUntil,Ended AS CollectedFrom,Ended AS CollectedUntil,if(R.11='',P.SchemaDigest,R.11) AS SchemaDigest,if(R.11='',P.ContractId,R.11) AS ContractId";
-    let analysis = "R.1 AS AnalysisId,if(R.10='',P.RulesVersion,R.10) AS RulesVersion,R.6 AS CaseId,toFloat64(R.9) AS Score,Ended AS OriginalObservedUntil,R.13 AS InputReadComplete,R.14 AS RowOrdinal";
+    let shared = "R.1 AS RangeId,R.16 AS AnalysisId,toDateTime64(R.17,9,'UTC') AS RecordedAt,if(R.10='',P.RulesVersion,R.10) AS RulesVersion,R.2 AS ResourceId,R.3 AS ConnectionAlias,Ended AS JudgedReadUntil,Ended AS CollectedFrom,Ended AS CollectedUntil,if(R.11='',P.SchemaDigest,R.11) AS SchemaDigest,if(R.11='',P.ContractId,R.11) AS ContractId";
+    let analysis = "R.6 AS CaseId,toFloat64(R.9) AS Score,Ended AS OriginalObservedUntil,R.13 AS InputReadComplete,R.14 AS RowOrdinal";
     let first_seen = began - i64::from(BEGAN) * 60;
     let text = |seconds: &str| format!("formatDateTime(toDateTime64({seconds},9,'UTC'),'%Y-%m-%dT%H:%i:%SZ','UTC')");
     let own = [
-        r#"R.1 AS PublicationId,R.4 AS JudgedSourceId,now64(9) AS ArrivedAt,replaceAll(P.Batches,'"rows":1,',concat('"rows":',toString(R.15),',')) AS Batches"#.to_owned(),
+        r#"R.1 AS PublicationId,R.4 AS JudgedSourceId,R.19 AS ConclusiveChecks,now64(9) AS ArrivedAt,replaceAll(P.Batches,'"rows":1,',concat('"rows":',toString(R.15),',')) AS Batches"#.to_owned(),
         format!(
             "{analysis},Ended AS OriginalObservedFrom,R.6 AS EpisodeId,R.7 AS Revision,concat(R.6,toString(R.7)) AS RevisionId,R.8 AS Lifecycle,Ended AS OriginalRecordedAt,{} AS NativeFirstSeenAt,{} AS NativeLastSeenAt",
             text(&first_seen.to_string()),
             text("R.5")
         ),
         format!(
-            "{analysis},Ended-INTERVAL 1 HOUR AS OriginalObservedFrom,concat(R.1,R.6) AS FindingId,R.12 AS Severity,'needs-attention' AS Actionability,false AS Inactive"
+            "{analysis},Ended-INTERVAL 1 HOUR AS OriginalObservedFrom,concat(R.1,R.6) AS FindingId,R.18 AS CheckId,R.12 AS Severity,'needs-attention' AS Actionability,false AS Inactive"
         ),
     ];
     // The publication arrives last, as it does when the collector delivers.
     let holds: [fn(&Row) -> bool; 3] = [|row| row.place == 1, |row| row.has_incident, |row| row.has_finding];
     for ((table, own), holds) in TABLES.iter().zip(own).zip(holds).rev() {
         let rows = rows.iter().filter(|row| holds(row)).map(written).collect::<Vec<_>>().join(",");
+        if rows.is_empty() {
+            continue;
+        }
         server.send(
             &format!(
                 "INSERT INTO {table} WITH toDateTime64(R.5,9,'UTC') AS Ended SELECT P.* REPLACE({shared},{own}) FROM (SELECT * FROM {table} WHERE RangeId='{template}') AS P CROSS JOIN (SELECT arrayJoin([{rows}]) AS R) AS N"
@@ -100,7 +107,7 @@ async fn published_deadlock(server: &Server) -> String {
     scenario.range.manifest().range_id.clone()
 }
 
-async fn number(server: &Server, query: &str) -> i64 {
+pub(super) async fn number(server: &Server, query: &str) -> i64 {
     server.values(format!("SELECT {query} AS N"), BTreeMap::new(), &[("N", "Int64")]).await[0][0].as_i64().unwrap()
 }
 

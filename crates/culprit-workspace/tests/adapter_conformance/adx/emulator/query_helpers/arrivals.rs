@@ -6,6 +6,7 @@ use crate::adapter_conformance::{
         Alert, BEGAN, DeadlockRow, OVER, Row, Rules, STEPS, alarms, arriving, assert_deadlock_alarms,
         assert_new_deadlocks, assert_told, databases, deadlocks_arriving, held_back,
     },
+    several_analyses,
     source_rhythm::{
         COMPLETE, CUT_SHORT, NO_COUNTS, assert_alarms, assert_states, assert_statuses, published, written_counts,
     },
@@ -86,7 +87,7 @@ impl<'a> Copies<'a> {
 
     /// Lets the copies arrive now. `began` is the time at which the cases begin.
     fn deliver(&self, began: &str, rows: &[Row]) {
-        let names = "NRange:string,NResource:string,NAlias:string,NSource:string,NEnded:long,NCase:string,NRevision:long,NLifecycle:string,NScore:real,NRules:string,NTables:string,NSeverity:string,NWhole:bool,NPlace:long,NCases:long";
+        let names = "NRange:string,NResource:string,NAlias:string,NSource:string,NEnded:long,NCase:string,NRevision:long,NLifecycle:string,NScore:real,NRules:string,NTables:string,NSeverity:string,NWhole:bool,NPlace:long,NCases:long,NAnalysis:string,NRecorded:long,NCheck:string,NJudged:string";
         let written = |row: &Row| {
             let (rules, tables) = match row.rules {
                 Rules::Current => ("", ""),
@@ -94,7 +95,7 @@ impl<'a> Copies<'a> {
                 Rules::BeforeTheUpdate => ("rules of another version", "0000"),
             };
             format!(
-                "\"{}\",\"{}\",\"{}\",\"{}\",{},\"{}\",{},\"{}\",{}.0,\"{rules}\",\"{tables}\",\"{}\",{},{},{}",
+                "\"{}\",\"{}\",\"{}\",\"{}\",{},\"{}\",{},\"{}\",{}.0,\"{rules}\",\"{tables}\",\"{}\",{},{},{},\"{}\",{},\"{}\",{}",
                 row.range_id,
                 row.resource_id,
                 row.alias,
@@ -107,32 +108,39 @@ impl<'a> Copies<'a> {
                 row.severity,
                 row.is_whole,
                 row.place,
-                row.cases
+                row.cases,
+                row.analysis_id,
+                row.recorded,
+                row.check,
+                text(&json!(row.conclusive_checks).to_string())
             )
         };
         let ended = format!("datetime({began})-NEnded*1m");
         let shared = format!(
-            "RangeId=NRange,ResourceId=NResource,ConnectionAlias=NAlias,JudgedReadUntil={ended},CollectedFrom={ended},CollectedUntil={ended},SchemaDigest=iff(isempty(NTables),SchemaDigest,NTables),ContractId=iff(isempty(NTables),ContractId,NTables)"
+            "RangeId=NRange,AnalysisId=NAnalysis,RecordedAt=datetime({began})-NRecorded*1m,RulesVersion=iff(isempty(NRules),RulesVersion,NRules),ResourceId=NResource,ConnectionAlias=NAlias,JudgedReadUntil={ended},CollectedFrom={ended},CollectedUntil={ended},SchemaDigest=iff(isempty(NTables),SchemaDigest,NTables),ContractId=iff(isempty(NTables),ContractId,NTables)"
         );
         let analysis = format!(
-            "AnalysisId=NRange,RulesVersion=iff(isempty(NRules),RulesVersion,NRules),CaseId=NCase,Score=NScore,OriginalObservedUntil={ended},InputReadComplete=NWhole,RowOrdinal=NPlace"
+            "CaseId=NCase,Score=NScore,OriginalObservedUntil={ended},InputReadComplete=NWhole,RowOrdinal=NPlace"
         );
         let at = |time: &str| format!("format_datetime({time},\"yyyy-MM-ddTHH:mm:ssZ\")");
         let own = [
-            r#"PublicationId=NRange,HasJudgedSourceId=true,JudgedSourceId=NSource,Batches=replace_string(Batches,'"rows":1,',strcat('"rows":',tostring(NCases),','))"#.to_owned(),
+            r#"PublicationId=NRange,HasJudgedSourceId=true,JudgedSourceId=NSource,ConclusiveChecks=NJudged,Batches=replace_string(Batches,'"rows":1,',strcat('"rows":',tostring(NCases),','))"#.to_owned(),
             format!(
                 "{analysis},OriginalObservedFrom={ended},EpisodeId=NCase,Revision=todecimal(NRevision),RevisionId=strcat(NCase,tostring(NRevision)),Lifecycle=NLifecycle,OriginalRecordedAt={ended},NativeFirstSeenAt={},NativeLastSeenAt={}",
                 at(&format!("datetime({began})-{BEGAN}m")),
                 at(&ended)
             ),
             format!(
-                "{analysis},OriginalObservedFrom={ended}-1h,FindingId=strcat(NRange,NCase),Severity=NSeverity,Actionability=\"needs-attention\",Inactive=false"
+                "{analysis},OriginalObservedFrom={ended}-1h,FindingId=strcat(NRange,NCase),CheckId=NCheck,Severity=NSeverity,Actionability=\"needs-attention\",Inactive=false"
             ),
         ];
         // The publication arrives last, as it does when the collector delivers.
         let holds: [fn(&Row) -> bool; 3] = [|row| row.place == 1, |row| row.has_incident, |row| row.has_finding];
         for ((table, own), holds) in TABLES.iter().zip(own).zip(holds).rev() {
             let rows = rows.iter().filter(|row| holds(row)).map(written).collect::<Vec<_>>().join(",\n");
+            if rows.is_empty() {
+                continue;
+            }
             self.append(table, names, &rows, &format!("{shared},{own}"));
         }
     }
@@ -263,6 +271,33 @@ pub(super) async fn assert_arrivals(
     copies.deliver(&copies.now().await, &[undated]);
     emulator.management(true, ".alter table CulpritPublishedRangesV1 policy ingestiontime true");
     assert_eq!(count(emulator, &dated).await, 1);
+}
+
+/// Which findings each list has if several analyses tell of the same read or of the same cause.
+pub(super) async fn assert_counting(
+    emulator: &Emulator,
+    template: &CommittedRange,
+    description: &DerivedDiagnosisDescription,
+) {
+    let copies = Copies::new(emulator, "SeveralAnalyses", template, description);
+    let (name, began) = (copies.name, copies.now().await);
+    copies.deliver(&began, &several_analyses::published());
+    for database in several_analyses::databases() {
+        let day = format!("{},now()-1d,now(),now()", text(database));
+        let answers = format!(
+            "{name}AnswersAt({day}) | order by Rank asc | project CaseId,AnalysisId,Readings=tostring(Readings)"
+        );
+        let answers = copies.strings(answers, &["CaseId", "AnalysisId", "Readings"]).await;
+        let answers = answers.into_iter().map(|row| {
+            let [case, analysis, readings] = <[String; 3]>::try_from(row).unwrap();
+            (case, analysis, readings.parse().unwrap())
+        });
+        several_analyses::assert_counting(database, &answers.collect::<Vec<_>>());
+        for list in ["Findings", "NewHighFindings"] {
+            let listed = copies.strings(format!("{name}{list}({day}) | project CaseId"), &["CaseId"]).await;
+            several_analyses::assert_listed(database, list, listed.into_iter().flatten().collect());
+        }
+    }
 }
 
 /// The shared cases about late sources, the state of a database and the alarm.

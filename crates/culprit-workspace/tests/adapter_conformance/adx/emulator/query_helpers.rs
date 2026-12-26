@@ -458,6 +458,7 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
     analyses::assert_shown_once(emulator, catalog, &output.description).await;
     analyses::assert_found_in_their_hours(emulator, catalog, &output.description).await;
     arrivals::assert_arrivals(emulator, &first.range, &output.description).await;
+    arrivals::assert_counting(emulator, &first.range, &output.description).await;
     arrivals::assert_rhythms(emulator, &first.range, &output.description).await;
     census::assert_published_counts(emulator, &after).await;
     query_store::assert_shared_cases(emulator, catalog).await;

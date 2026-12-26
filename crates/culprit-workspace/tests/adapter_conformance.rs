@@ -5,6 +5,7 @@ mod azure;
 mod clickhouse;
 mod interval_views;
 mod s3;
+mod several_analyses;
 mod source_rhythm;
 mod store_conformance;
 
