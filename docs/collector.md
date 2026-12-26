@@ -3673,8 +3673,8 @@ The body of `/ready` names every reason, also when it answers 200, and puts the 
 | `diagnosis-returning` | 200 | The last diagnosis of some databases, or some of their captures, is only in the archive and is on its way back. The text counts them. They are read, and their new captures wait for their diagnosis. |
 | `diagnosis-stale` | 200 | An analysis starts over again and again, and the later captures of its database wait. |
 | `incident-not-followed` | 200 | An incident couldn't take a sample within the last hour, because its step breaks a rule of Culprit. The text names the connection, the kind of incident and the rule. See [what a sample can lack](#overdue-and-failing-reads). |
-| `incident-forgotten` | 200 | Within the last hour the saved incidents of a database had no room left, and one had to go while the server was being asked about it. The text names the connection and the kind of incident. See [what a sample can lack](#overdue-and-failing-reads). |
 | `incident-without-room` | 200 | Within the last hour the open incidents of a database took all the room that they may, so an incident couldn't open or stayed as it was. The text names the connection and the kind of incident. See [what a sample can lack](#overdue-and-failing-reads). |
+| `incident-forgotten` | 200 | Within the last hour the saved incidents of a database had no room left, and one had to go while the server was being asked about it. The text names the connection and the kind of incident. See [what a sample can lack](#overdue-and-failing-reads). |
 | `analysis-failed` | 200 | Analyses have failed. |
 | `analysis-waits` | 200 | Analysis waits for room in the outbox, or its last turn reached a limit. |
 | `work-failing` | 200 | Single pieces of a stage failed. The text says how many are tried again, how many were given up within a day, and names one of them with its place in the code. |

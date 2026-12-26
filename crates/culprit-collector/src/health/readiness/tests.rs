@@ -107,7 +107,7 @@ fn a_list_that_is_too_long_for_one_read_is_named_until_a_read_has_all_of_it() {
     read(CollectionStatus::Complete, Some(first));
     is(&health, true, &["list-too-long"], "the collector does its work");
     let (_, lines) = health.readiness().unwrap();
-    for word in ["catalog", "information_schema.STATISTICS", "500", "1200"] {
+    for word in ["catalog", "information_schema.STATISTICS", "500", "1.2K"] {
         assert!(lines[0].contains(word), "{lines:?}");
     }
     read(CollectionStatus::Incomplete(CollectionStop::Pressure), None);

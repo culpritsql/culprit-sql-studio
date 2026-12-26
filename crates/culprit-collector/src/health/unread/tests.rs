@@ -101,7 +101,8 @@ fn each_reason_has_a_word_of_its_own_and_none_of_them_makes_the_collector_unread
     let tried_at = no_connection(&health);
     assert_eq!(reason(&health), "no-connection");
     let Some(UnreadCause::NoConnection { tried_ms }) = health.unread().unwrap()[0].cause else { panic!("no cause") };
-    assert!(tried_ms.abs_diff(tried_at) < 30_000, "{tried_ms} {tried_at}");
+    // `reason` lets 16 minutes pass by moving everything back.
+    assert!((tried_ms + 16 * MINUTE).abs_diff(tried_at) < 30_000, "{tried_ms} {tried_at}");
     let said = &lines(&health)[0];
     let tried = format::iso_from_epoch(tried_ms as f64 / 1_000.0);
     let expected = format!(
