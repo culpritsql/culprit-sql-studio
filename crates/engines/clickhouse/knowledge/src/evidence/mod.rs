@@ -54,7 +54,7 @@ pub use plan_comparison::{
 };
 mod validation;
 mod workload;
-pub use workload::{CapturedWorkload, ClickHousePopulation, PositionedWorkload};
+pub use workload::{CapturedWorkload, ClickHousePopulation};
 mod sharing;
 pub(crate) use incident::table_argument;
 pub use incident::{CLICKHOUSE_INCIDENT_SOURCES, ClickHouseIncident};

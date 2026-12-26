@@ -62,10 +62,6 @@ where
 {
     type Condition = PostgresOriginalCondition;
 
-    fn reserves(_: &str) -> bool {
-        false
-    }
-
     fn family(_: &IncidentRead<'_, Self, Source>) -> Option<Infallible> {
         None
     }

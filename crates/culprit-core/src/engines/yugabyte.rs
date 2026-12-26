@@ -1,7 +1,6 @@
 //! YugabyteDB: PostgreSQL's SQL grammar over DocDB's distributed LSM storage.
 use super::{NativeEngineSpec, OperationalDashboard};
 use crate::facts::yugabyte::{node_resources, termination_history};
-use crate::retained_synthesis::collected_evidence::catalogs;
 
 pub(super) struct Yugabyte;
 
@@ -31,10 +30,6 @@ impl NativeEngineSpec for Yugabyte {
         scan: NativeScan,
         snapshot_redaction: NativeSnapshotRedaction,
         source_scope: NativeSourceScope,
-    }
-
-    fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
-        Box::new(culprit_yugabyte_knowledge::catalog_scan::archive::Archive::default())
     }
 
     fn settings(&self) -> Option<&dyn super::NativeSettings> {
@@ -103,31 +98,6 @@ impl super::NativeCheckEvidence for Yugabyte {
             .and_then(|workload| workload.query(query_id))
             .and_then(qualified_query_retries)
             .is_some_and(|(_, _, counts)| counts.total.is_some())
-    }
-}
-
-impl catalogs::CatalogProjection for culprit_yugabyte_knowledge::catalog_scan::archive::Archive {
-    fn scope(&self) -> culprit_protocol::synthesis_catalog::CatalogPolicy {
-        culprit_yugabyte_knowledge::catalog_scan::archive::POLICY
-    }
-
-    fn project(
-        &mut self,
-        catalog: &mut catalogs::CatalogContext,
-        native: &crate::telemetry::StateSnapshotDescription,
-        input: u16,
-        original: &crate::evidence::NativeProjection<'_>,
-    ) -> culprit_model::Result<()> {
-        let projected = self.project_dataset(
-            &native.dataset,
-            catalogs::bindings::catalog_points(original),
-            catalogs::bindings::catalog_definitions(original),
-        );
-        catalog.bind_projection(native.dataset, input, projected)
-    }
-
-    fn finish(self: Box<Self>, catalog: &mut catalogs::CatalogContext) {
-        catalog.finish_constraint_issues();
     }
 }
 

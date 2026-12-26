@@ -23,7 +23,6 @@ pub trait NativeEngineSpec: Send + Sync {
     fn requests(&self) -> &dyn NativeRequests;
 
     /// Create the native projector for one authenticated set of retained catalogs.
-    fn retained_catalog(&self) -> Box<dyn crate::retained_synthesis::collected_evidence::catalogs::CatalogProjection>;
     fn retained_settings(&self) -> &dyn NativeRetainedSettings;
     fn samples(&self) -> &dyn NativeSamples;
 
@@ -138,10 +137,6 @@ impl NativeEngineSpec for Portable {
         statements: NativeStatementCounters,
     }
 
-    fn retained_catalog(&self) -> Box<dyn crate::retained_synthesis::collected_evidence::catalogs::CatalogProjection> {
-        Box::new(crate::retained_synthesis::collected_evidence::catalogs::SettingsOnly)
-    }
-
     fn settings(&self) -> Option<&dyn NativeSettings> {
         None
     }
@@ -160,6 +155,7 @@ mod tests {
         let roster = culprit_model::Roster::new([&*profile], &[]).unwrap();
         let owner = roster.require(id).unwrap();
         assert!(crate::own_policies(&owner.id()).editor_catalog.is_none());
-        assert!(!native_spec(owner).retained_catalog().scope().requires_local_owner_without_incarnation);
+        let captures = crate::retained_synthesis::collected_evidence::captures_of(&owner.id());
+        assert!(!captures.catalog_policy().requires_local_owner_without_incarnation);
     }
 }

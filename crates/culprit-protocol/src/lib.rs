@@ -123,6 +123,7 @@ pub mod recipes;
 mod request;
 pub mod request_work;
 pub mod required_answers;
+pub mod saved_catalog;
 pub mod saved_report;
 pub mod saved_scan;
 pub mod scan_sources;

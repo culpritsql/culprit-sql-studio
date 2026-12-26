@@ -1,13 +1,13 @@
 //! Which rows a saved capture of ClickHouse may hold.
 
 use crate::{
-    evidence::{ClickHouseInvestigation, ClickHouseObservation, ClickhouseFact},
+    evidence::{ClickHouseInvestigation, ClickHouseObservation, ClickhouseFact, OperationalSource},
     reads::{ReadScope, check_operational_header, operational_point_fits},
 };
 use culprit_model::{Result, error_detail::CollectionStop, locate_error};
 use culprit_protocol::{
     CollectionDescriptionFields, DatasetFields,
-    own_rows::{FactOwner, MemberReads, OwnRows, RowFits, RowSource, RowView, RowsOf, describe},
+    own_rows::{CatalogEntry, FactOwner, MemberReads, OwnRows, RowFits, RowSource, RowView, RowsOf, describe},
 };
 use std::convert::Infallible;
 
@@ -18,6 +18,10 @@ impl FactOwner for ClickhouseFact {
 }
 
 impl<Source: RowSource<Row>, Row> OwnRows<Source, Row> for ClickhouseFact {
+    fn reserves(source: &str) -> bool {
+        OperationalSource::from_name(source).is_some()
+    }
+
     fn check_read(source: &Source, scope: Option<&Self>) -> Result<()> {
         if reads_system_tables(source) { check_operational_header(&described(source, scope)?) } else { Ok(()) }
     }
@@ -40,6 +44,11 @@ impl<Source: RowSource<Row>, Row> OwnRows<Source, Row> for ClickhouseFact {
             Self::CurrentRequestWork(_) => false,
             Self::ClickHouseInvestigationScope { .. } => false,
         }))
+    }
+
+    /// The host's own rules for a setting or a definition are enough.
+    fn entry_fits(_: &Source, _: CatalogEntry<'_>) -> Result<RowFits> {
+        Ok(RowFits::NoRule)
     }
 }
 

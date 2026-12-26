@@ -64,6 +64,7 @@ pub mod own_policies;
 mod own_proofs;
 pub mod own_reports;
 pub mod own_rows;
+mod own_saved_catalog;
 pub mod own_scans;
 mod own_schedule;
 mod own_scopes;

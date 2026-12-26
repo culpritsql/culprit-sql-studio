@@ -9,11 +9,12 @@ use crate::{
     ObservedSample, SourcePartition,
     activity::{ActivityLock, RequestSession},
     captured_snapshot::OperationalSource,
+    settings::SettingObservation,
     source_observation::CollectionSource,
 };
 use culprit_model::{
     Result, SourceId, SourceState,
-    catalog::NativeCatalogCounters,
+    catalog::{NativeCatalogCounters, NativeCatalogDefinition},
     locate_error,
     native_counters::{NativeCounterSample, NativeCounterSet},
     workload::StatementRuntimeDistribution,
@@ -65,8 +66,17 @@ pub trait LendsMut<Own>: Lends<Own> {
 pub trait RowSource<Row>: CollectionSource + OperationalSource<Row> {
     /// Whether the read recorded nothing about itself but its snapshot: no request, no question and no scope.
     fn is_bare(&self) -> bool;
+    /// The same question about a capture that may still be written, with what is known of it by then. `None` as well if
+    /// its header is wrong.
+    fn bare_read(&self) -> Option<BareRead<'_, Self::NativeDataset>>;
     /// Where and when the read ran, from whichever receipt it has.
     fn read_context(&self) -> Result<NativeReadContext>;
+}
+
+/// A read that recorded nothing but what it asked of which sources.
+pub struct BareRead<'a, Dataset> {
+    pub dataset: DatasetFields<Dataset>,
+    pub sources: Vec<&'a str>,
 }
 
 /// The capture in the engine's own terms, for a rule that takes the whole description. The caller has checked that the
@@ -175,6 +185,14 @@ pub enum RowFits {
     NoRule,
 }
 
+/// A row that isn't a sample. A read of the catalog has such rows.
+#[derive(Clone, Copy)]
+pub enum CatalogEntry<'a> {
+    Setting(&'a SettingObservation),
+    /// `None` is a definition in another form than the shared one.
+    Definition(Option<&'a NativeCatalogDefinition>),
+}
+
 impl From<bool> for RowFits {
     fn from(fits: bool) -> Self {
         if fits { Self::Yes } else { Self::No }
@@ -182,6 +200,9 @@ impl From<bool> for RowFits {
 }
 
 pub trait OwnRows<Source, Row>: FactOwner {
+    /// Whether only this engine reads from a source with this name. A capture of another engine that names it is refused.
+    fn reserves(source: &str) -> bool;
+
     /// What the engine wants of a read besides what every engine does. It is asked before any row, so that a read which
     /// found none is judged too. `scope` is what the engine recorded about the read itself.
     fn check_read(source: &Source, scope: Option<&Self>) -> Result<()>;
@@ -192,6 +213,9 @@ pub trait OwnRows<Source, Row>: FactOwner {
 
     /// Whether a read without a scope may hold the row. An error keeps the engine's own place in the code.
     fn row_fits(source: &Source, rows: RowsOf<'_, Self>, row: RowView<'_, Self, Row>) -> Result<RowFits>;
+
+    /// Whether a read may hold this setting or definition.
+    fn entry_fits(source: &Source, entry: CatalogEntry<'_>) -> Result<RowFits>;
 
     /// The one dataset that this row can come from. `None` if its stream says enough.
     fn only_from(&self) -> Option<DatasetFields<Self::Dataset>> {

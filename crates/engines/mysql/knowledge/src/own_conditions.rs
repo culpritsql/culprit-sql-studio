@@ -61,10 +61,6 @@ where
 {
     type Condition = MysqlOriginalCondition;
 
-    fn reserves(_: &str) -> bool {
-        false
-    }
-
     fn family(_: &IncidentRead<'_, Self, Source>) -> Option<Infallible> {
         None
     }

@@ -95,6 +95,7 @@ mod native_read_context;
 pub(crate) use native_read_context::tests::read_context;
 mod observation;
 mod own_rows;
+pub use own_rows::check_read;
 pub(crate) use own_rows::{MemberRules, RowRules};
 #[cfg(test)]
 pub(crate) use own_rows::{archive_admits, capture_holds, capture_holds_body};

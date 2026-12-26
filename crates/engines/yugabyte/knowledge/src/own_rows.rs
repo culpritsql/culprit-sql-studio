@@ -2,7 +2,7 @@
 
 use crate::evidence::YugabyteFact;
 use culprit_model::Result;
-use culprit_protocol::own_rows::{FactOwner, MemberReads, OwnRows, RowFits, RowSource, RowView, RowsOf};
+use culprit_protocol::own_rows::{CatalogEntry, FactOwner, MemberReads, OwnRows, RowFits, RowSource, RowView, RowsOf};
 use std::convert::Infallible;
 
 impl<Read> FactOwner for YugabyteFact<Read> {
@@ -12,6 +12,11 @@ impl<Read> FactOwner for YugabyteFact<Read> {
 }
 
 impl<Read, Source: RowSource<Row>, Row> OwnRows<Source, Row> for YugabyteFact<Read> {
+    /// Its sources have the names of the server's own views, which another engine may use too.
+    fn reserves(_: &str) -> bool {
+        false
+    }
+
     /// The host's own rules for a read are enough.
     fn check_read(_: &Source, _: Option<&Self>) -> Result<()> {
         Ok(())
@@ -36,5 +41,10 @@ impl<Read, Source: RowSource<Row>, Row> OwnRows<Source, Row> for YugabyteFact<Re
             | Self::NodeResources(_)
             | Self::MaintenanceProgressRead(_) => false,
         }))
+    }
+
+    /// The host's own rules for a setting or a definition are enough.
+    fn entry_fits(_: &Source, _: CatalogEntry<'_>) -> Result<RowFits> {
+        Ok(RowFits::NoRule)
     }
 }

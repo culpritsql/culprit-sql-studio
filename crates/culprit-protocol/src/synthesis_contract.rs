@@ -77,8 +77,6 @@ pub struct RetainedRead<Description, Record, Meaning> {
     pub claims: fn(&MeaningKey) -> Result<bool>,
     pub check_description: fn(&Description) -> Result<()>,
     pub check_record: fn(&Description, &Record) -> Result<()>,
-    /// Untagged payloads need source-level validation even when replayed independently.
-    pub plain_records: bool,
     pub meaning: Meaning,
 }
 

@@ -1,20 +1,15 @@
 //! Authenticated catalogs are acquisition-time context. They never reconstruct a historical execution schema.
 
+use super::captures_of;
 use super::{DeliveryProblem, Result, RetainedAccess};
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::{IndexStat, TableStat, telemetry::*};
-use culprit_evidence::original_projection::catalog::selection::{CatalogInputs, CatalogSelection};
+use culprit_evidence::original_projection::catalog::selection::CatalogInputs;
 use culprit_evidence::original_projection::catalog::{provenance::CatalogProvenance, rows::CatalogRows};
-use culprit_protocol::{
-    CollectionTarget, DiagnosticCaptureRef,
-    synthesis_catalog::{CatalogRole, coverage::CatalogCoverage},
-};
-pub(crate) mod bindings;
-mod mssql;
-mod projection;
-pub use projection::CatalogProjection;
-pub(crate) use projection::{SettingsOnly, project_sqlite_catalog};
+use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, synthesis_catalog::coverage::CatalogCoverage};
+mod reading;
+pub use reading::{CatalogRules, catalog_section_in};
 mod selection;
 mod settings;
 
@@ -44,10 +39,9 @@ impl CatalogContext {
         originals: &[&NativeProjection<'_>],
         engine: RetainedAccess<'_>,
     ) -> Result<Self> {
-        let projection = crate::native_spec(engine.owner()).retained_catalog();
-        let selection =
-            CatalogInputs::<NativeRange>::companions(primary, originals).select(projection.scope(), engine.roster())?;
-        Self::project_selection(selection, &engine.id(), projection)
+        let captures = captures_of(&engine.id());
+        let companions = CatalogInputs::<NativeRange>::companions(primary, originals);
+        captures.read_catalogs(companions.select(captures.catalog_policy(), engine.roster())?, &engine.id())
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -70,36 +64,11 @@ impl CatalogContext {
     ) -> Result<(Self, RetainedAccess<'r>)> {
         let inputs = CatalogInputs::<NativeRange>::standalone(primary, originals)?;
         let engine = admit()?;
-        let projection = crate::native_spec(engine.owner()).retained_catalog();
-        let selection = inputs.select(projection.scope(), engine.roster())?;
-        let context = Self::project_selection(selection, &engine.id(), projection)?;
-        Ok((context, engine))
+        let captures = captures_of(&engine.id());
+        let selection = inputs.select(captures.catalog_policy(), engine.roster())?;
+        Ok((captures.read_catalogs(selection, &engine.id())?, engine))
     }
 
-    pub(in crate::retained_synthesis) fn project_selection(
-        mut selection: CatalogSelection<'_, TelemetryRecord>,
-        owner: &culprit_model::EngineId,
-        mut projection: Box<dyn CatalogProjection>,
-    ) -> Result<Self> {
-        let primary = selection.primary();
-        let role = selection.role();
-        projection.qualify(&mut selection);
-        let selected = selection.into_parts();
-        let mut context = Self {
-            primary: Some((primary.original().clone(), primary.source().target.clone())),
-            coverage: CatalogCoverage::with_issues(selected.issues),
-            provenance: CatalogProvenance::without(selected.left_out),
-            ..Default::default()
-        };
-        for (index, original) in selected.originals {
-            context.project(index, original, owner, projection.as_mut())?;
-        }
-        projection.finish(&mut context);
-        if matches!(role, CatalogRole::Companion) && !context.inputs().is_empty() {
-            context.coverage.issue(culprit_model::derived_diagnosis::DerivedContextIssue::AcquisitionCatalogOnly);
-        }
-        Ok(context)
-    }
     pub(super) fn require_primary(&self, original: &NativeProjection<'_>) -> Result<()> {
         if self
             .primary

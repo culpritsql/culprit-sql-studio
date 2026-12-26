@@ -5,7 +5,6 @@ use culprit_protocol::collection_selection::SelectionTarget;
 
 use crate::facts::EngineFact;
 use crate::telemetry::*;
-use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot};
 
 #[cfg(test)]
 mod tests;

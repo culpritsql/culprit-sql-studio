@@ -1,15 +1,16 @@
 //! Normalize exported rows and enforce the source's admission rules.
 use super::{
-    CollectionDescription, DiagnosticCheckpointPart, FocusedSnapshotHeader, Observation, ObservationBody,
-    PagedCaptureHeader, PagedSnapshotDescription, Result, RowRules, SnapshotCaptureHeader, SourceObservation,
-    StateSnapshotDescription, TelemetryRecord, invalid_page, own_rows::require_own_dataset, require_rule,
-    unscoped_operational_row_fits,
+    CollectionDescription, DiagnosticCheckpointPart, FocusedSnapshotHeader, ObjectDefinitionFact, Observation,
+    ObservationBody, PagedCaptureHeader, PagedSnapshotDescription, Result, RowRules, SnapshotCaptureHeader,
+    SourceObservation, StateSnapshotDescription, TelemetryRecord, invalid_page,
+    own_rows::{require_entry, require_own_dataset, require_permitted_source},
+    require_rule, unscoped_operational_row_fits,
 };
 use crate::{retained_synthesis::collected_evidence::captures_of, telemetry::WaitCounterBinding};
 use culprit_model::locate_error;
 use culprit_model::{plan::DefinitionPayload, time::canonical_time};
 use culprit_protocol::source_read::ReadQuestion;
-use culprit_protocol::{TelemetryStream, activity::ActivityFrameSource};
+use culprit_protocol::{TelemetryStream, activity::ActivityFrameSource, own_rows::CatalogEntry};
 
 impl TelemetryRecord {
     pub(super) fn into_export(
@@ -42,6 +43,7 @@ impl TelemetryRecord {
         require_rule(self.definition_payloads().all(|field| field.payload.is_valid()), || {
             locate_error!(invalid_page(), "telemetry.export.definition_payloads_valid")
         })?;
+        require_permitted_source(source)?;
         crate::retained_synthesis::collected_evidence::native_operations::check_declared_row(source, self)
     }
 
@@ -104,6 +106,11 @@ impl TelemetryRecord {
             }
             Self::ObjectDefinition(row) => {
                 super::catalog::BoundPlan::bind(row, source)?;
+                let definition = match &row.fact {
+                    ObjectDefinitionFact::NativeCatalog(definition) => Some(definition.as_ref()),
+                    _ => None,
+                };
+                require_entry(source, CatalogEntry::Definition(definition))?;
             }
             Self::WaitCounter(row) => {
                 require_rule(row.fits_source(source), || {
@@ -134,6 +141,7 @@ impl TelemetryRecord {
                 require_rule(source.accepts_setting(row), || {
                     locate_error!(invalid_page(), "telemetry.export.setting_matches_source")
                 })?;
+                require_entry(source, CatalogEntry::Setting(row))?;
             }
             Self::Tuning(row) => {
                 require_rule(

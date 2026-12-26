@@ -8,7 +8,8 @@ use crate::{
     wait_policy, worker_queue,
 };
 use culprit_check_kit::own_policies::{
-    CounterPolicy, DashboardPolicy, NoReplication, OwnEngine, OwnPolicies, ReplicationPolicy, SettingPolicy,
+    CounterPolicy, DashboardPolicy, NoReplication, OwnEngine, OwnPolicies, ReplicationPolicy, SavedSetting,
+    SettingPolicy,
 };
 use culprit_check_kit::replication::LagAdvice;
 use culprit_check_kit::worker_queue::WorkerPressureWords;
@@ -52,7 +53,10 @@ pub static ENGINE: OwnEngine = OwnEngine {
             limitations: Some(replication::coverage_limitations),
             rows: None,
         }),
-        settings: SettingPolicy { plain: Some(catalog::settings::project_observation), proves: proves_finding },
+        settings: SettingPolicy {
+            plain: Some(|row| catalog::settings::project_observation(row).map(SavedSetting::Configured)),
+            proves: proves_finding,
+        },
         waits_between_statements: true,
         dashboard: Some(DashboardPolicy {
             pressure_source: Some(resource_reads::PERFORMANCE_COUNTERS.id),

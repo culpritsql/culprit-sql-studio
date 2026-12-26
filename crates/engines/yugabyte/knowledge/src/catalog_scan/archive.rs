@@ -2,12 +2,9 @@
 use super::{OriginalRelation, project_archived_index, project_archived_table};
 use crate::family::retained_catalog::Relations;
 use culprit_model::{catalog::NativeCatalogCounters, native_counters::counter_number};
-use culprit_protocol::{ProjectedCatalog as Projection, ProjectedCatalogRow as Row, synthesis_catalog::CatalogPolicy};
-
-pub const POLICY: CatalogPolicy = CatalogPolicy {
-    requires_local_owner_without_incarnation: false,
-    shares_cluster_catalog: true,
-    numbers: Some(crate::family::retained_catalog::numbers),
+use culprit_protocol::{
+    DatasetFields, ProjectedCatalog as Projection, ProjectedCatalogRow as Row, own_rows::FactOwner,
+    saved_catalog::CatalogRead,
 };
 
 #[derive(Default)]
@@ -16,20 +13,14 @@ pub struct Archive {
 }
 
 impl Archive {
-    pub fn project_dataset<'a, D>(
-        &mut self,
-        dataset: &culprit_protocol::DatasetFields<D>,
-        points: impl Iterator<Item = Option<&'a NativeCatalogCounters>>,
-        definitions: impl Iterator<Item = Option<&'a culprit_model::catalog::NativeCatalogDefinition>>,
-    ) -> Projection {
-        use culprit_protocol::DatasetFields;
-        match dataset {
-            DatasetFields::Tables => Self::tables(points),
-            DatasetFields::Indexes => self.indexes(points),
-            DatasetFields::Columns => self.relations.columns(definitions),
-            DatasetFields::ForeignKeys => crate::family::retained_catalog::foreign_keys(definitions),
+    pub fn project_dataset<Own: FactOwner>(&mut self, read: &CatalogRead<'_, Own>) -> Projection {
+        match read.dataset {
+            DatasetFields::Tables => Self::tables(read.measured()),
+            DatasetFields::Indexes => self.indexes(read.measured()),
+            DatasetFields::Columns => self.relations.columns(read.definitions()),
+            DatasetFields::ForeignKeys => crate::family::retained_catalog::foreign_keys(read.definitions()),
             DatasetFields::CheckConstraints => {
-                crate::family::retained_catalog::checks(definitions, super::project_check_constraint)
+                crate::family::retained_catalog::checks(read.definitions(), super::project_check_constraint)
             }
             _ => Projection { rows: Vec::new(), complete: false },
         }

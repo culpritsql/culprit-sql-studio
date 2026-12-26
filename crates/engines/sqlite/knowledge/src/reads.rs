@@ -4,8 +4,8 @@ use culprit_model::{DatabaseIdentity, DatabaseLocation, EngineOwners, Error, Err
 use culprit_protocol::recipes::{DeclaredReads, Questions};
 use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSources};
 use culprit_protocol::{
-    CapturedRead, CollectionBudget, CollectionSubject, CollectionTarget, DatasetFields, EngineTypes, MeaningKey,
-    RecipePurpose, SourcePartition, collection_selection::CollectionSelection,
+    CapturedRead, CollectionBudget, CollectionSubject, CollectionTarget, DatasetFields, EngineTypes, RecipePurpose,
+    SourcePartition, collection_selection::CollectionSelection,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -205,18 +205,9 @@ reads! {
     Sequences: "sqlite.sequences", 1, Investigation, SEQUENCE_SOURCE, catalog::SequenceRow, |r: &catalog::SequenceRow| crate::label(&r.table), 10_000, &[catalog::SCHEMA_CONTAINS, catalog::SEQUENCES];
 }
 
-pub fn claims(key: &MeaningKey) -> Result<bool> {
-    if !reserves_selected_source(key.source.as_str()) {
-        return Ok(false);
-    }
-    if key.owner != ID {
-        return Err(culprit_model::error_detail::DeliveryProblem::Integrity.error());
-    }
-    Ok(true)
-}
-
-fn reserves_selected_source(source: &str) -> bool {
-    READS.iter().any(|read| read.source == source)
+/// Whether one of SQLite's declared reads has a source with this name.
+pub fn has_source(name: &str) -> bool {
+    READS.iter().any(|read| read.source == name)
 }
 
 pub const CATALOG_SOURCE: Source = Source {

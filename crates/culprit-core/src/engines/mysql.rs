@@ -1,7 +1,6 @@
 //! MySQL and MariaDB, told apart by the server's product where they differ.
 
 use super::NativeEngineSpec;
-use crate::retained_synthesis::collected_evidence::catalogs;
 
 #[cfg(test)]
 mod connection_outcome_tests;
@@ -34,10 +33,6 @@ impl NativeEngineSpec for Mysql {
         snapshot_redaction: NativeSnapshotRedaction,
         source_scope: NativeSourceScope,
         statements: NativeStatementCounters,
-    }
-
-    fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
-        Box::new(culprit_mysql_knowledge::catalog::TableEngines::default())
     }
 
     fn settings(&self) -> Option<&dyn super::NativeSettings> {
@@ -88,31 +83,5 @@ impl super::NativeScan for Mysql {
             NativeFailures => mysql::error_log(snapshot).is_some() || mysql::scheduled_events(snapshot).is_some(),
             RequestMemory | PageWaitTargets | TaskSpace | MemoryFailures | SharedResources => false,
         }
-    }
-}
-
-impl catalogs::CatalogProjection for culprit_mysql_knowledge::catalog::TableEngines {
-    fn scope(&self) -> culprit_protocol::synthesis_catalog::CatalogPolicy {
-        culprit_mysql_knowledge::catalog::archive::POLICY
-    }
-
-    fn project(
-        &mut self,
-        catalog: &mut catalogs::CatalogContext,
-        native: &crate::telemetry::StateSnapshotDescription,
-        input: u16,
-        original: &crate::evidence::NativeProjection<'_>,
-    ) -> culprit_model::Result<()> {
-        let Some(database) = original.source().target.database() else {
-            catalog.record_partial_catalog_issue();
-            return Ok(());
-        };
-        let projected = self.project_dataset(
-            &native.dataset,
-            database.database.as_str(),
-            catalogs::bindings::catalog_points(original),
-            catalogs::bindings::catalog_definitions(original),
-        );
-        catalog.bind_projection(native.dataset, input, projected)
     }
 }

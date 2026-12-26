@@ -7,14 +7,21 @@ use crate::{
     Observation, ObservationBody,
     blocking::NativeLockEvidence,
     facts::{EngineFact, ask},
-    retained_synthesis::collected_evidence::own::{Host, SharedCaptures},
+    retained_synthesis::collected_evidence::{
+        captures_of,
+        own::{Host, SharedCaptures, permits_source},
+    },
 };
-use culprit_model::{Result, error_detail::CollectionStop, locate_error};
+use culprit_model::{
+    Result,
+    error_detail::{CollectionStop, DeliveryProblem},
+    locate_error,
+};
 use culprit_protocol::{
     CapturedRange, CollectionTarget, NativeReadContext, ObservedSample, SampleHistoryHeader, SourcePartition,
     own_rows::{
-        Answered, FactOwner, HostRow, HostSource, Lends, LendsMut, OwnRows, RowFits, RowSource, RowView, RowsOf,
-        SharedBody, StoredRow,
+        Answered, BareRead, CatalogEntry, FactOwner, HostRow, HostSource, Lends, LendsMut, OwnRows, RowFits, RowSource,
+        RowView, RowsOf, SharedBody, StoredRow,
     },
     saved_scan::SavedScans,
 };
@@ -24,17 +31,22 @@ impl RowSource<Observation> for CollectionDescription {
         matches!(self.observation, SourceObservation::Snapshot { header: None, scope: None, .. })
     }
 
+    fn bare_read(&self) -> Option<BareRead<'_, NativeDataset>> {
+        match &self.observation {
+            SourceObservation::Snapshot { snapshot, header: None, scope: None } if snapshot.is_valid() => {
+                let sources = snapshot.sources.iter().map(|coverage| coverage.source.as_str()).collect();
+                Some(BareRead { dataset: snapshot.dataset, sources })
+            }
+            SourceObservation::PagedSnapshot { snapshot, header: None, scope: None } if snapshot.is_valid() => {
+                let sources = snapshot.sources.iter().map(String::as_str).collect();
+                Some(BareRead { dataset: snapshot.dataset, sources })
+            }
+            _ => None,
+        }
+    }
+
     fn read_context(&self) -> Result<NativeReadContext> {
         self.source_read_context()
-    }
-}
-
-impl<Own> Lends<Own> for Observation
-where
-    EngineFact: Lends<Own>,
-{
-    fn lend(&self) -> Option<&Own> {
-        self.body.engine_fact()?.lend()
     }
 }
 
@@ -112,6 +124,8 @@ where
 
 /// An engine's answers about its rows, without the type of its facts.
 pub trait RowRules: Send + Sync {
+    /// Whether only this engine reads from a source with this name.
+    fn reserves(&self, source: &str) -> bool;
     /// What the engine wants of the read itself, before any of its rows.
     fn check_read(&self, source: &CollectionDescription) -> Result<()>;
     /// Whether a read that recorded this scope may hold the row.
@@ -122,6 +136,8 @@ pub trait RowRules: Send + Sync {
         source: &CollectionDescription,
         row: &Observation,
     ) -> Result<RowFits>;
+    /// Whether a read may hold this setting or definition.
+    fn entry_fits(&self, source: &CollectionDescription, entry: CatalogEntry<'_>) -> Result<RowFits>;
     /// Only for a question that names the rows of its answer.
     fn answer_holds(
         &self,
@@ -135,6 +151,14 @@ impl<Own> RowRules for Host<Own>
 where
     Own: SavedScans<CollectionDescription, Observation> + OwnRows<CollectionDescription, Observation>,
 {
+    fn reserves(&self, source: &str) -> bool {
+        Own::reserves(source)
+    }
+
+    fn entry_fits(&self, source: &CollectionDescription, entry: CatalogEntry<'_>) -> Result<RowFits> {
+        Own::entry_fits(source, entry)
+    }
+
     fn check_read(&self, source: &CollectionDescription) -> Result<()> {
         Own::check_read(source, self.recorded_scope(source))
     }
@@ -248,6 +272,14 @@ impl<Own: SavedScans<CollectionDescription, Observation>> Host<Own> {
 
 /// An engine that Culprit has no code for. It has shared rows only.
 impl RowRules for SharedCaptures {
+    fn reserves(&self, _: &str) -> bool {
+        false
+    }
+
+    fn entry_fits(&self, _: &CollectionDescription, _: CatalogEntry<'_>) -> Result<RowFits> {
+        Ok(RowFits::NoRule)
+    }
+
     fn check_read(&self, _: &CollectionDescription) -> Result<()> {
         Ok(())
     }
@@ -263,6 +295,25 @@ impl RowRules for SharedCaptures {
     fn answer_holds(&self, _: SourceReadQuestion, _: &CollectionDescription, _: &Observation) -> Result<bool> {
         Ok(false)
     }
+}
+
+/// The name of a source can belong to one engine alone. No other engine's capture may use it.
+pub(super) fn require_permitted_source(source: &CollectionDescription) -> Result<()> {
+    require_rule(permits_source(&source.target.engine(), &source.source), || {
+        locate_error!(DeliveryProblem::Integrity.error(), "telemetry.export.source_belongs_to_engine")
+    })
+}
+
+/// What has to hold for a capture before any of its rows.
+pub fn check_read(source: &CollectionDescription) -> Result<()> {
+    require_permitted_source(source)?;
+    captures_of(&source.target.engine()).check_read(source)
+}
+
+pub(super) fn require_entry(source: &CollectionDescription, entry: CatalogEntry<'_>) -> Result<()> {
+    require_rule(captures_of(&source.target.engine()).entry_fits(source, entry)? != RowFits::No, || {
+        locate_error!(CollectionStop::InvalidPage.error(), "telemetry.export.catalog_entry_matches")
+    })
 }
 
 /// Some facts can only come from one dataset, though their stream carries several.

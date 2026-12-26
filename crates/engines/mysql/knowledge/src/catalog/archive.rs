@@ -9,12 +9,8 @@ use culprit_model::{
     },
     native_counters::counter_number,
 };
-use culprit_protocol::{ProjectedCatalog as Projection, ProjectedCatalogRow as Row, synthesis_catalog::CatalogPolicy};
+use culprit_protocol::{ProjectedCatalog as Projection, ProjectedCatalogRow as Row};
 use std::collections::BTreeMap;
-
-/// Neither the captures nor `information_schema` have a number that a new database or table of the same name doesn't get.
-pub const POLICY: CatalogPolicy =
-    CatalogPolicy { requires_local_owner_without_incarnation: false, shares_cluster_catalog: false, numbers: None };
 
 impl Kind {
     pub(crate) fn owns(self, row: &NativeCatalogDefinition, database: &str) -> bool {
@@ -28,23 +24,16 @@ fn required<'a>(row: &'a NativeCatalogDefinition, key: &str) -> Option<&'a str> 
 }
 
 impl TableEngines {
-    pub fn project_dataset<'a, D>(
-        &mut self,
-        dataset: &culprit_protocol::DatasetFields<D>,
-        database: &str,
-        points: impl Iterator<Item = Option<&'a NativeCatalogCounters>>,
-        definitions: impl Iterator<Item = Option<&'a NativeCatalogDefinition>>,
-    ) -> Projection {
-        use culprit_protocol::DatasetFields;
-        match dataset {
-            DatasetFields::Tables => self.project_tables(database, points),
+    pub fn project_dataset<Own: FactOwner>(&mut self, database: &str, read: &CatalogRead<'_, Own>) -> Projection {
+        match read.dataset {
+            DatasetFields::Tables => self.project_tables(database, read.measured()),
             DatasetFields::Indexes => {
-                self.project_indexes(database, points.map(|row| row.map(|native| &native.catalog)))
+                self.project_indexes(database, read.measured().map(|row| row.map(|native| &native.catalog)))
             }
-            DatasetFields::Columns => columns(database, definitions),
-            DatasetFields::ForeignKeys => foreign_keys(database, definitions),
-            DatasetFields::CheckConstraints => checks(database, definitions),
-            DatasetFields::Sequences => sequences(database, points),
+            DatasetFields::Columns => columns(database, read.definitions()),
+            DatasetFields::ForeignKeys => foreign_keys(database, read.definitions()),
+            DatasetFields::CheckConstraints => checks(database, read.definitions()),
+            DatasetFields::Sequences => sequences(database, read.measured()),
             _ => Projection { rows: Vec::new(), complete: false },
         }
     }

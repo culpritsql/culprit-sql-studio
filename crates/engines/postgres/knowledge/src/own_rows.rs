@@ -6,7 +6,9 @@ use crate::{
 };
 use culprit_model::Result;
 use culprit_postgres_portable::capture::PostgresDataset;
-use culprit_protocol::own_rows::{FactOwner, MemberReads, OwnRows, RowFits, RowSource, RowView, RowsOf, StoredRow};
+use culprit_protocol::own_rows::{
+    CatalogEntry, FactOwner, MemberReads, OwnRows, RowFits, RowSource, RowView, RowsOf, StoredRow,
+};
 
 impl<Observed, Focus, Actor, Original, Conflicts, Replay> FactOwner
     for PostgresFact<Observed, Focus, Actor, Original, Conflicts, Replay>
@@ -23,6 +25,11 @@ where
     Source: RowSource<Row>,
     Row: StoredRow,
 {
+    /// Its sources have the names of the server's own views, which another engine may use too.
+    fn reserves(_: &str) -> bool {
+        false
+    }
+
     /// The host's own rules for a read are enough.
     fn check_read(_: &Source, _: Option<&Self>) -> Result<()> {
         Ok(())
@@ -71,6 +78,11 @@ where
                     && holder_database(target, partition, &dataset).is_some()
             }),
         })
+    }
+
+    /// The host's own rules for a setting or a definition are enough.
+    fn entry_fits(_: &Source, _: CatalogEntry<'_>) -> Result<RowFits> {
+        Ok(RowFits::NoRule)
     }
 }
 

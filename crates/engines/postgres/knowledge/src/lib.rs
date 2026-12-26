@@ -49,6 +49,7 @@ mod own_incidents;
 mod own_logs;
 pub mod own_policies;
 pub mod own_rows;
+mod own_saved_catalog;
 pub mod own_scans;
 mod own_schedule;
 mod own_scopes;

@@ -81,9 +81,6 @@ type Family<Own, Source, Row> = <<Own as OwnConditions<Source, Row>>::Condition 
 pub trait OwnConditions<Source, Row>: OwnRows<Source, Row> {
     type Condition: OwnCondition;
 
-    /// Whether only this engine reads from a source with this name.
-    fn reserves(source: &str) -> bool;
-
     /// The family that a capture with this dataset and record belongs to.
     fn family(read: &IncidentRead<'_, Self, Source>) -> Option<Family<Self, Source, Row>>;
 

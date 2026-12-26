@@ -34,7 +34,6 @@ type Place<'a> = (&'a str, &'a str);
 
 /// An engine's answers about its conditions, without the types of its facts.
 trait ConditionRules: Send + Sync {
-    fn reserves(&self, source: &str) -> bool;
     /// `None` if the capture can't hold any.
     fn family(&self, source: &CollectionDescription) -> Option<EngineConditionSource>;
     fn condition(
@@ -95,10 +94,6 @@ where
     EngineConditionSource: From<Family<Own>>,
     EngineCondition: From<Own::Condition>,
 {
-    fn reserves(&self, source: &str) -> bool {
-        Own::reserves(source)
-    }
-
     fn family(&self, source: &CollectionDescription) -> Option<EngineConditionSource> {
         Own::family(&read_of(source)?).map(EngineConditionSource::from)
     }
@@ -161,11 +156,6 @@ where
     EngineFact: Lends<Own>,
 {
     records.iter().map(|record| Some(view_of(record.operational()?))).collect()
-}
-
-/// Whether this engine may read from a source with this name. One that two engines claim belongs to neither.
-pub(super) fn permits_source(engine: &EngineId, source: &str) -> bool {
-    engines().iter().filter(|(_, rules)| rules.reserves(source)).all(|(owner, _)| owner == engine)
 }
 
 /// What the capture measures, or why it can't open a case. `None` if its engine finds no such trouble in it.

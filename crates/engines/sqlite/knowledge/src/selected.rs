@@ -2,9 +2,10 @@
 use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 use std::collections::BTreeMap;
 
+use culprit_check_kit::own_policies::SavedSetting;
 use culprit_model::{
     Counter, DatabaseIdentity, MeasurementScope, NativeIdentity, Result, StateSourceCoverage, UtcInstant,
-    catalog::{CatalogEvidence, CatalogExpression, NativeCatalogDefinition},
+    catalog::{CatalogEvidence, CatalogExpression, NativeCatalogDefinition, Setting},
     native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
 };
 use culprit_protocol::{
@@ -92,28 +93,24 @@ impl From<PragmaRow> for SettingObservation {
 
 /// A file pragma supplies one raw value. A saved observation must match that exact shape,
 /// including its native context and absence of separate effective or default values.
-pub fn project_retained_setting(
-    row: &SettingObservation,
-    for_checks: bool,
-) -> Result<Option<culprit_model::catalog::Setting>> {
+pub fn saved_setting(row: &SettingObservation) -> Option<SavedSetting> {
     if !row.is_valid() {
-        return Err(invalid());
+        return None;
     }
-    let pragma = FilePragma::from_name(&row.name).ok_or_else(invalid)?;
-    let raw = row.value.clone().ok_or_else(invalid)?;
-    let original = SettingObservation::from(PragmaRow { pragma, raw });
-    if *row != original {
-        return Err(invalid());
+    let pragma = FilePragma::from_name(&row.name)?;
+    let raw = row.value.clone()?;
+    if *row != SettingObservation::from(PragmaRow { pragma, raw: raw.clone() }) {
+        return None;
     }
-    let mut setting = pragma.setting(original.value.ok_or_else(invalid)?)?;
-    if row.nature == SettingNature::Measurement {
-        return if for_checks { Ok(None) } else { Err(invalid()) };
-    }
-    setting.scope = "database".into();
-    Ok(Some(setting))
+    let setting = pragma.setting(raw).ok()?;
+    Some(if row.nature == SettingNature::Measurement {
+        SavedSetting::Measured
+    } else {
+        SavedSetting::Configured(Setting { scope: "database".into(), ..setting })
+    })
 }
 
-pub fn accepts_catalog_kind(dataset: FileDataset, object_type: &str) -> bool {
+pub(crate) fn accepts_catalog_kind(dataset: FileDataset, object_type: &str) -> bool {
     match dataset {
         FileDataset::Tables => object_type == "table",
         FileDataset::Indexes => object_type == "index",
@@ -126,7 +123,7 @@ pub fn accepts_catalog_kind(dataset: FileDataset, object_type: &str) -> bool {
 }
 
 /// Only `Tables` and `Indexes` datasets carry `CatalogCounters` records, and their counter list is always empty.
-pub fn accepts_catalog_counters(dataset: FileDataset, object_type: &str, counter_count: usize) -> bool {
+pub(crate) fn accepts_catalog_counters(dataset: FileDataset, object_type: &str, counter_count: usize) -> bool {
     accepts_catalog_kind(dataset, object_type)
         && matches!(dataset, FileDataset::Tables | FileDataset::Indexes)
         && counter_count == 0
@@ -164,7 +161,7 @@ fn gauge_unit(dataset: FileDataset, identity: &str, name: &str, source: &str, fi
 }
 
 /// Validate a retained SQLite counter-set observation against this dataset's gauge rules.
-pub fn accepts_counter_set(dataset: FileDataset, point: &NativeCounterSet) -> bool {
+pub(crate) fn accepts_counter_set(dataset: FileDataset, point: &NativeCounterSet) -> bool {
     point.scope == MeasurementScope::Database
         && point.is_valid()
         && point.identity.qualifiers.is_empty()
@@ -187,39 +184,6 @@ pub fn retained_wal(point: &NativeCounterSet) -> Option<crate::file::SqliteFileH
         return None;
     }
     Some(crate::file::SqliteFileHealth { wal_bytes: Some(gauge.value.integer()? as f64), before: None })
-}
-
-pub enum RetainedSqliteRecord<'a> {
-    Setting(&'a SettingObservation),
-    ObjectDefinition { source: &'a str, object_type: Option<&'a str> },
-    CatalogCounters { source: &'a str, scope: MeasurementScope, object_type: &'a str, counter_count: usize },
-    CounterSet { source: &'a str, scope: MeasurementScope, counters: &'a NativeCounterSet },
-    Other,
-}
-
-pub fn validate_retained_record(
-    dataset: FileDataset,
-    expected_source: &str,
-    record: RetainedSqliteRecord<'_>,
-) -> Result<()> {
-    let accepted = match record {
-        RetainedSqliteRecord::Setting(row) => {
-            dataset == FileDataset::Settings && project_retained_setting(row, true).is_ok()
-        }
-        RetainedSqliteRecord::ObjectDefinition { source, object_type } => {
-            source == expected_source && object_type.is_some_and(|kind| accepts_catalog_kind(dataset, kind))
-        }
-        RetainedSqliteRecord::CatalogCounters { source, scope, object_type, counter_count } => {
-            source == expected_source
-                && scope == MeasurementScope::Database
-                && accepts_catalog_counters(dataset, object_type, counter_count)
-        }
-        RetainedSqliteRecord::CounterSet { source, scope, counters } => {
-            source == expected_source && scope == MeasurementScope::Database && accepts_counter_set(dataset, counters)
-        }
-        RetainedSqliteRecord::Other => false,
-    };
-    accepted.then_some(()).ok_or_else(invalid)
 }
 
 impl reads::Read {
@@ -588,68 +552,36 @@ mod tests {
                 FilePragma::Encoding => ("UTF-8", false),
             };
             let saved = SettingObservation::from(PragmaRow { pragma, raw: raw.into() });
-            let projection = project_retained_setting(&saved, true).unwrap();
-            if measurement {
-                assert!(projection.is_none());
-                assert!(project_retained_setting(&saved, false).is_err());
-            } else {
-                let setting = projection.unwrap();
-                assert_eq!(setting.name, pragma.name());
-                assert_eq!(setting.value, raw);
-                assert_eq!(project_retained_setting(&saved, false).unwrap(), Some(setting));
+            match saved_setting(&saved).unwrap() {
+                SavedSetting::Measured => assert!(measurement, "{raw}"),
+                SavedSetting::Configured(setting) => {
+                    assert!(!measurement, "{raw}");
+                    assert_eq!((setting.name.as_str(), setting.value.as_str()), (pragma.name(), raw));
+                    assert_eq!(setting.scope, "database");
+                }
             }
         }
     }
 
     #[test]
-    fn retained_setting_distinguishes_all_setting_natures_for_configuration_and_measurement_pragmas() {
-        for for_checks in [true, false] {
-            let config =
-                project_retained_setting(&retained("journal_mode", "wal", SettingNature::Configuration), for_checks)
-                    .unwrap()
-                    .unwrap();
-            assert_eq!(config.name, "journal_mode");
-            assert_eq!(config.value, "wal");
-            assert_eq!(config.scope, "database");
-
-            for rejected in [SettingNature::State, SettingNature::Measurement, SettingNature::Unknown] {
-                let error =
-                    project_retained_setting(&retained("journal_mode", "wal", rejected), for_checks).unwrap_err();
-                assert_eq!(
-                    culprit_protocol::CollectionStop::from_error(&error),
-                    culprit_protocol::CollectionStop::InvalidPage,
-                    "journal_mode {rejected:?} for_checks={for_checks}"
-                );
-            }
-
-            for rejected in [SettingNature::Configuration, SettingNature::State, SettingNature::Unknown] {
-                let error = project_retained_setting(&retained("page_count", "128", rejected), for_checks).unwrap_err();
-                assert_eq!(
-                    culprit_protocol::CollectionStop::from_error(&error),
-                    culprit_protocol::CollectionStop::InvalidPage,
-                    "page_count {rejected:?} for_checks={for_checks}"
-                );
-            }
-        }
-
-        assert!(
-            project_retained_setting(&retained("page_count", "128", SettingNature::Measurement), true)
-                .unwrap()
-                .is_none()
-        );
-        let error =
-            project_retained_setting(&retained("page_count", "128", SettingNature::Measurement), false).unwrap_err();
-        assert_eq!(culprit_protocol::CollectionStop::from_error(&error), culprit_protocol::CollectionStop::InvalidPage);
+    fn a_saved_setting_with_another_nature_or_origin_than_the_pragma_has_is_refused() {
+        let wrong = |name, value, natures: [SettingNature; 3]| {
+            natures.map(|nature| saved_setting(&retained(name, value, nature)))
+        };
+        let configured = [SettingNature::State, SettingNature::Measurement, SettingNature::Unknown];
+        assert_eq!(wrong("journal_mode", "wal", configured), [None, None, None]);
+        let measured = [SettingNature::Configuration, SettingNature::State, SettingNature::Unknown];
+        assert_eq!(wrong("page_count", "128", measured), [None, None, None]);
 
         let mut wrong_source = retained("journal_mode", "wal", SettingNature::Configuration);
         wrong_source.source = "other".into();
-        assert!(project_retained_setting(&wrong_source, true).is_err());
+        assert_eq!(saved_setting(&wrong_source), None);
 
         let mut with_default = retained("journal_mode", "wal", SettingNature::Configuration);
         with_default.default_source = SettingDefaultSource::NativeValue;
         with_default.default_value = Some("delete".into());
         assert!(with_default.is_valid());
-        assert!(project_retained_setting(&with_default, true).is_err());
+        assert_eq!(saved_setting(&with_default), None);
     }
 
     #[test]
@@ -666,14 +598,7 @@ mod tests {
                 _ => changed.native_is_default = Some(false),
             }
             assert!(changed.is_valid(), "{case}");
-            for for_checks in [true, false] {
-                let error = project_retained_setting(&changed, for_checks).unwrap_err();
-                assert_eq!(
-                    culprit_protocol::CollectionStop::from_error(&error),
-                    culprit_protocol::CollectionStop::InvalidPage,
-                    "{case}"
-                );
-            }
+            assert_eq!(saved_setting(&changed), None, "{case}");
         }
     }
 

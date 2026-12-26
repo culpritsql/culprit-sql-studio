@@ -2,7 +2,7 @@
 use crate::{
     LocalCaptureAnalysisKind, LocalSnapshotReport,
     local_capture_analysis::{MssqlCaptureAnalysis, MssqlSnapshotReport},
-    retained_synthesis::collected_evidence::native_operations::{CaptureRegistration, ReadProjection},
+    retained_synthesis::collected_evidence::native_operations::{CaptureRegistration, SelectedReport},
     telemetry::{CollectionDescription, TelemetryRecord},
 };
 use culprit_model::error_detail::CollectionStop;
@@ -20,8 +20,7 @@ pub(crate) const REGISTRATION: CaptureRegistration = CaptureRegistration {
         let TelemetryRecord::Operational(row) = record else { return Err(CollectionStop::InvalidPage.error()) };
         check_sample(source, row)
     },
-    plain_records: false,
-    meaning: ReadProjection::Selected {
+    meaning: SelectedReport {
         source: READ.selected.source,
         check_sample,
         kind: LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::Section(LabelledSection::SuspectPages)),

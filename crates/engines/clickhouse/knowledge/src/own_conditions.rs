@@ -1,7 +1,7 @@
 //! The troubles that ClickHouse's own tables show.
 
 use crate::{
-    evidence::{ClickHouseObservation, ClickhouseFact, OperationalSource},
+    evidence::{ClickHouseObservation, ClickhouseFact},
     health::original::{
         ClickHouseOriginalCondition, diagnostic_measurement, recorded_meaning, repeated_insert_context,
     },
@@ -93,13 +93,9 @@ impl OwnCondition for ClickhouseCondition {
 impl<Source: RowSource<Row>, Row: StoredRow> OwnConditions<Source, Row> for ClickhouseFact {
     type Condition = ClickhouseCondition;
 
-    fn reserves(source: &str) -> bool {
-        OperationalSource::from_name(source).is_some()
-    }
-
     fn family(read: &IncidentRead<'_, Self, Source>) -> Option<ClickhouseConditionFamily> {
         let is_plain = matches!((&read.recorded, &read.dataset), (Recorded::Nothing, DatasetFields::Operational));
-        (is_plain && <Self as OwnConditions<Source, Row>>::reserves(read.source.source_name()))
+        (is_plain && <Self as OwnRows<Source, Row>>::reserves(read.source.source_name()))
             .then_some(ClickhouseConditionFamily::Operational)
     }
 

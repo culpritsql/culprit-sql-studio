@@ -1,7 +1,6 @@
 //! SQL Server and Azure SQL.
 
 use super::NativeEngineSpec;
-use crate::retained_synthesis::collected_evidence::catalogs;
 
 mod analysis;
 mod catalog;
@@ -40,10 +39,6 @@ impl NativeEngineSpec for Mssql {
         retained_settings: NativeRetainedSettings,
         sections: NativeSections,
         statements: NativeStatementCounters,
-    }
-
-    fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
-        Box::new(culprit_mssql::synthesis::catalog_projection::RetainedCatalog::default())
     }
 
     fn settings(&self) -> Option<&dyn super::NativeSettings> {

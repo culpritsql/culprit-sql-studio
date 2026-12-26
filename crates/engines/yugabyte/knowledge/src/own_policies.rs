@@ -4,7 +4,7 @@ use crate::family::{self, connection_limit_words, replica_view};
 use crate::{analysis_policy, scan_sources, settings, sql_lint, statements, wait_policy};
 use culprit_check_kit::own_policies::{
     CounterPolicy, DashboardPolicy, NoReplication, OwnEngine, OwnPolicies, ReplicationPolicy, ReplicationRows,
-    SettingPolicy, is_named_after,
+    SavedSetting, SettingPolicy, is_named_after,
 };
 use culprit_check_kit::partition_tail::PartitionPolicy;
 use culprit_check_kit::replication::LagAdvice;
@@ -48,7 +48,10 @@ pub static ENGINE: OwnEngine = OwnEngine {
             limitations: None,
             rows: Some(ReplicationRows { conditions: replica_view::conditions, describe: replica_view::describe }),
         }),
-        settings: SettingPolicy { plain: Some(settings::project_observation), proves: is_named_after },
+        settings: SettingPolicy {
+            plain: Some(|row| settings::project_observation(row).map(SavedSetting::Configured)),
+            proves: is_named_after,
+        },
         waits_between_statements: false,
         dashboard: Some(DashboardPolicy {
             pressure_source: None,

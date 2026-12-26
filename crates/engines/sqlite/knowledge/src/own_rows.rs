@@ -1,8 +1,15 @@
 //! Which rows a saved capture of SQLite may hold.
 
-use crate::evidence::SqliteFact;
-use culprit_model::Result;
-use culprit_protocol::own_rows::{FactOwner, MemberReads, OwnRows, RowFits, RowView, RowsOf};
+use crate::{
+    evidence::SqliteFact,
+    invalid,
+    reads::{self, FileDataset, Read},
+    selected::{accepts_catalog_counters, accepts_catalog_kind, accepts_counter_set, saved_setting},
+};
+use culprit_model::{MeasurementScope, Result};
+use culprit_protocol::own_rows::{
+    CatalogEntry, FactOwner, MemberReads, OwnRows, RowFits, RowSource, RowView, RowsOf, SharedBody, StoredRow,
+};
 use std::convert::Infallible;
 
 impl FactOwner for SqliteFact {
@@ -11,10 +18,30 @@ impl FactOwner for SqliteFact {
     const MEMBER_READS: Option<MemberReads<Infallible>> = None;
 }
 
-impl<Source, Row> OwnRows<Source, Row> for SqliteFact {
-    /// The host's own rules for a read are enough.
-    fn check_read(_: &Source, _: Option<&Self>) -> Result<()> {
-        Ok(())
+/// The declared read that this capture came from. `None` if its source isn't one of theirs. A capture that names such a
+/// source, but isn't what the read brings, is refused.
+fn declared<Row, Source: RowSource<Row, NativeDataset: PartialEq>>(source: &Source) -> Result<Option<&'static Read>> {
+    if !reads::has_source(source.source_name()) {
+        return Ok(None);
+    }
+    let bare = source.bare_read().ok_or_else(invalid)?;
+    let read = Read::from_snapshot(&bare.dataset).ok_or_else(invalid)?;
+    let (target, partition) = source.target_partition();
+    read.validate_scope(target, partition, source.source_name(), &bare.sources)?;
+    Ok(Some(read))
+}
+
+impl<Source, Row> OwnRows<Source, Row> for SqliteFact
+where
+    Source: RowSource<Row, NativeDataset: PartialEq>,
+    Row: StoredRow,
+{
+    fn reserves(source: &str) -> bool {
+        reads::has_source(source)
+    }
+
+    fn check_read(source: &Source, _: Option<&Self>) -> Result<()> {
+        declared(source).map(drop)
     }
 
     /// SQLite's reads record no scope.
@@ -22,10 +49,116 @@ impl<Source, Row> OwnRows<Source, Row> for SqliteFact {
         Ok(false)
     }
 
-    /// What SQLite measures about its file stands in a scan, not in rows of a capture.
-    fn row_fits(_: &Source, _: RowsOf<'_, Self>, row: RowView<'_, Self, Row>) -> Result<RowFits> {
-        Ok(row.judge_own(|own| match own {
-            Self::FileHealth(_) | Self::BrokenForeignKeys(_) => false,
-        }))
+    fn row_fits(source: &Source, _: RowsOf<'_, Self>, row: RowView<'_, Self, Row>) -> Result<RowFits> {
+        let Some(read) = declared(source)? else {
+            // What SQLite measures about its file stands in a scan, not in rows of a capture.
+            return Ok(row.judge_own(|own| match own {
+                Self::FileHealth(_) | Self::BrokenForeignKeys(_) => false,
+            }));
+        };
+        let fits = match row.row.shared_body() {
+            Some(SharedBody::Counters(point)) => accepts_counter_set(read.dataset, point),
+            Some(SharedBody::Catalog(point)) => {
+                accepts_catalog_counters(read.dataset, &point.catalog.object_type, point.counters.counters.len())
+            }
+            Some(SharedBody::RuntimeDistribution(_)) | None => false,
+        };
+        Ok((fits && row.row.sample().scope == MeasurementScope::Database).into())
+    }
+
+    fn entry_fits(source: &Source, entry: CatalogEntry<'_>) -> Result<RowFits> {
+        let Some(read) = declared(source)? else { return Ok(RowFits::NoRule) };
+        Ok(match entry {
+            CatalogEntry::Setting(row) => read.dataset == FileDataset::Settings && saved_setting(row).is_some(),
+            CatalogEntry::Definition(definition) => {
+                definition.is_some_and(|definition| accepts_catalog_kind(read.dataset, &definition.object_type))
+            }
+        }
+        .into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        ID,
+        file::{FilePragma, PragmaRow},
+    };
+    use culprit_model::{DatabaseIdentity, SourceContinuity, StateSourceCoverage, catalog::NativeCatalogDefinition};
+    use culprit_protocol::{
+        SourcePartition, StateSnapshotDescription,
+        own_rows::test_support::{SavedRead, SavedRow},
+        settings::SettingObservation,
+    };
+
+    type File = SavedRead<Infallible>;
+
+    fn saved(dataset: FileDataset) -> File {
+        let mut database = DatabaseIdentity::file(ID, "orders", "/fixture/orders.db".into());
+        database.incarnation = Some("generation-1".into());
+        let read = dataset.read();
+        SavedRead {
+            target: database.into(),
+            partition: SourcePartition::Target,
+            source: read.source.into(),
+            snapshot: StateSnapshotDescription {
+                dataset: dataset.recorded(),
+                observed_from: "2026-03-01T10:00:00Z".into(),
+                observed_until: "2026-03-01T10:00:01Z".into(),
+                records: 1,
+                sources: vec![StateSourceCoverage::collected(read.source.into(), 1)],
+            },
+            continuity: SourceContinuity::Unverified,
+            bare: true,
+        }
+    }
+
+    fn check(read: &File) -> Result<()> {
+        <SqliteFact as OwnRows<File, SavedRow>>::check_read(read, None)
+    }
+
+    fn fits(read: &File, entry: CatalogEntry<'_>) -> RowFits {
+        <SqliteFact as OwnRows<File, SavedRow>>::entry_fits(read, entry).unwrap()
+    }
+
+    #[test]
+    fn a_capture_with_the_name_of_a_declared_read_is_one_or_is_refused() {
+        let whole = saved(FileDataset::Settings);
+        assert!(check(&whole).is_ok());
+        let more = SavedRead { bare: false, ..whole.clone() };
+        assert!(check(&more).is_err(), "it recorded something that no read of a file does");
+        let member = SourcePartition::InstanceLocal { member: None, epoch: None };
+        assert!(check(&SavedRead { partition: member, ..whole.clone() }).is_err());
+        let mut other = whole.clone();
+        other.snapshot.sources = saved(FileDataset::Statistics).snapshot.sources;
+        assert!(check(&other).is_err());
+        assert!(check(&SavedRead { source: "another-source".into(), ..more }).is_ok(), "the host judges that one");
+    }
+
+    #[test]
+    fn a_declared_read_holds_only_settings_and_definitions_of_its_own_dataset() {
+        let pragma = SettingObservation::from(PragmaRow { pragma: FilePragma::JournalMode, raw: "wal".into() });
+        let column = NativeCatalogDefinition {
+            identity: culprit_model::NativeIdentity::new("id"),
+            object_type: "column".into(),
+            properties: Default::default(),
+            definition: None,
+            predicate: None,
+            digests: Default::default(),
+        };
+        let setting = CatalogEntry::Setting(&pragma);
+        let definition = CatalogEntry::Definition(Some(&column));
+        for (dataset, of_a_setting, of_a_column) in [
+            (FileDataset::Settings, RowFits::Yes, RowFits::No),
+            (FileDataset::Columns, RowFits::No, RowFits::Yes),
+            (FileDataset::ForeignKeys, RowFits::No, RowFits::No),
+        ] {
+            let read = saved(dataset);
+            assert_eq!((fits(&read, setting), fits(&read, definition)), (of_a_setting, of_a_column), "{dataset:?}");
+            assert_eq!(fits(&read, CatalogEntry::Definition(None)), RowFits::No, "{dataset:?}");
+        }
+        let elsewhere = SavedRead { source: "another-source".into(), ..saved(FileDataset::Settings) };
+        assert_eq!(fits(&elsewhere, definition), RowFits::NoRule);
     }
 }

@@ -22,7 +22,7 @@ use culprit_mssql_portable::capture::{MssqlChangeCaptureFamily, MssqlQuestion};
 use culprit_protocol::{
     DatasetFields, ObservedSample,
     activity::{ActivityFocusSource, ActivityLock, RequestPoint, RequestSession},
-    own_rows::{Answered, FactOwner, MemberReads, OwnRows, RowFits, RowSource, RowView, RowsOf},
+    own_rows::{Answered, CatalogEntry, FactOwner, MemberReads, OwnRows, RowFits, RowSource, RowView, RowsOf},
 };
 use serde::Serialize;
 
@@ -42,6 +42,11 @@ where
     Source: RowSource<Row> + ScanSource<Row> + ActivityFocusSource,
     Row: ScanRow<Self> + AgentObservation + CompilerEvidence<Request = RequestPoint<Session, Lock>>,
 {
+    /// Its sources have the names of the server's own views, which another engine may use too.
+    fn reserves(_: &str) -> bool {
+        false
+    }
+
     /// The host's own rules for a read are enough.
     fn check_read(_: &Source, _: Option<&Self>) -> Result<()> {
         Ok(())
@@ -75,6 +80,11 @@ where
             return Ok(space.fits_source(source).into());
         }
         Ok(row.judge_own(|own| own.fits_ordinary_snapshot(dataset, source)))
+    }
+
+    /// The host's own rules for a setting or a definition are enough.
+    fn entry_fits(_: &Source, _: CatalogEntry<'_>) -> Result<RowFits> {
+        Ok(RowFits::NoRule)
     }
 
     fn only_from(&self) -> Option<DatasetFields<MssqlDataset>> {

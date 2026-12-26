@@ -118,7 +118,12 @@ impl<D> CatalogCoverage<D> {
 impl<D> CatalogCoverage<DatasetFields<D>> {
     /// A registered interpreter can supply these canonical sources. Native-only
     /// observations retain the outcomes from their own snapshot instead.
-    pub fn record_declared(&mut self, dataset: DatasetFields<D>, input: u16, projected: &ProjectedCatalog) {
+    pub fn record_declared<Table, Index>(
+        &mut self,
+        dataset: DatasetFields<D>,
+        input: u16,
+        projected: &ProjectedCatalog<Table, Index>,
+    ) {
         let source = match dataset {
             DatasetFields::Tables
             | DatasetFields::Indexes
@@ -257,14 +262,14 @@ mod tests {
         }
     }
 
+    fn nothing_projected(complete: bool) -> ProjectedCatalog {
+        ProjectedCatalog { rows: vec![], complete }
+    }
+
     #[test]
     fn native_statistics_cannot_gain_coverage_through_an_undeclared_canonical_projection() {
         let mut coverage = CatalogCoverage::default();
-        coverage.record_declared(
-            DatasetFields::<()>::Statistics,
-            2,
-            &ProjectedCatalog { rows: vec![], complete: true },
-        );
+        coverage.record_declared(DatasetFields::<()>::Statistics, 2, &nothing_projected(true));
         let mut outcomes = Vec::new();
         coverage.apply_to(&mut outcomes);
         assert!(outcomes.is_empty());
@@ -281,7 +286,7 @@ mod tests {
             for (input, dataset, complete) in
                 [(0, Dataset::ForeignKeys, foreign_keys), (1, Dataset::CheckConstraints, checks)]
             {
-                coverage.record_declared(dataset, input, &ProjectedCatalog { rows: vec![], complete });
+                coverage.record_declared(dataset, input, &nothing_projected(complete));
             }
             coverage.record_constraint_issues(true);
             let mut outcomes = Vec::new();
@@ -302,8 +307,7 @@ mod tests {
         for (dataset, index, complete) in
             [(Dataset::Tables, 7, true), (Dataset::Indexes, 2, false), (Dataset::Columns, 5, false)]
         {
-            let projection = ProjectedCatalog { rows: vec![], complete };
-            coverage.record_declared(dataset, index, &projection);
+            coverage.record_declared(dataset, index, &nothing_projected(complete));
         }
         let mut sources = Vec::new();
         coverage.apply_to(&mut sources);

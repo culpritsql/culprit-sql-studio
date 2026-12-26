@@ -1,11 +1,11 @@
 //! One original-input scope policy serves the queue and its source-free qualification disclosure.
 use super::{
     CollectionDescription, CollectionTarget, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticScope,
-    DiagnosticSourceKind, ProviderIncidentSource, SnapshotDataset, SourcePartition,
-    conditions::{self, permits_source},
+    DiagnosticSourceKind, ProviderIncidentSource, SnapshotDataset, SourcePartition, conditions,
 };
 use crate::NativeDiagnosticInputs;
 use crate::facts::FailureHistory;
+use crate::retained_synthesis::collected_evidence::own::permits_source;
 use crate::telemetry::{SourceObservation, recorded_history::counted_source};
 use culprit_model::{MeasurementScope, SharedResourceKind};
 use culprit_protocol::{DiagnosticInputIneligibility, QueryIdGeneration, qualify_history_reader};

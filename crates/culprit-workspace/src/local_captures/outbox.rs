@@ -394,7 +394,7 @@ fn explain_snapshot(
     match kind {
         LocalCaptureAnalysisKind::Mssql(native) => mssql::snapshot(capture, native, owner, roster),
         LocalCaptureAnalysisKind::CatalogObjects | LocalCaptureAnalysisKind::CatalogMeasurements => {
-            let section = culprit_core::retained_synthesis::collected_evidence::native_operations::catalog_section_in(
+            let section = culprit_core::retained_synthesis::collected_evidence::catalogs::catalog_section_in(
                 capture.source(),
                 capture.records(),
                 capture.is_read_complete(),

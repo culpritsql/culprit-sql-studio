@@ -5,8 +5,9 @@ use std::collections::BTreeMap;
 use culprit_model::{
     Counter, DatabaseIdentity, GenericSection, LocalizedText, Result, SectionBody, SectionCell, SectionEntry,
     SectionHeader, SectionProvenance, SectionReason, SectionSource, SectionStatus, SectionValue, SourceState,
-    StateSourceCoverage, UtcInstant, message, native_counters::NativeCounterSet,
+    StateSourceCoverage, UtcInstant, catalog::NativeCatalogDefinition, message, native_counters::NativeCounterSet,
 };
+use culprit_protocol::{own_rows::FactOwner, saved_catalog::CatalogRead};
 
 use crate::{
     catalog::{ObjectKind, SequenceRow, Stat1Row},
@@ -15,24 +16,6 @@ use crate::{
     retained_catalog::RecordedRow,
     selected::accepts_counter_set,
 };
-
-/// A stored file section can use catalog metadata or gauges. SQL bodies never enter this projection.
-pub enum CatalogRecord<'a> {
-    Object(RecordedRow<'a>),
-    Measurements(&'a NativeCounterSet),
-}
-
-impl<'a> CatalogRecord<'a> {
-    fn object(self, dataset: FileDataset) -> Result<SectionEntry> {
-        let Self::Object(record) = self else { return Err(invalid()) };
-        CatalogObject::from_record(dataset, record).map(object_entry)
-    }
-
-    fn measurements(self) -> Result<&'a NativeCounterSet> {
-        let Self::Measurements(point) = self else { return Err(invalid()) };
-        Ok(point)
-    }
-}
 
 struct CatalogObject {
     name: String,
@@ -102,20 +85,16 @@ pub(crate) fn sequence(point: &NativeCounterSet) -> Result<SequenceRow> {
 }
 
 impl Read {
-    pub fn catalog_section<'a, Native: PartialEq>(
+    /// It uses catalog metadata and gauges. SQL bodies never enter it.
+    pub(crate) fn catalog_section<Own: FactOwner>(
         &self,
-        database: &DatabaseIdentity,
-        snapshot: Option<&culprit_protocol::StateSnapshotDescription<culprit_protocol::DatasetFields<Native>>>,
-        records: impl Iterator<Item = Option<CatalogRecord<'a>>>,
-        read_complete: bool,
+        read: &CatalogRead<'_, Own>,
     ) -> Result<Option<GenericSection>> {
-        let Some(section) = CatalogSection::read(self.dataset, records)? else { return Ok(None) };
-        let snapshot = snapshot
-            .filter(|snapshot| snapshot.dataset == self.dataset.recorded() && snapshot.is_valid())
-            .ok_or_else(invalid)?;
-        let [coverage] = snapshot.sources.as_slice() else { return Err(invalid()) };
+        let Some(section) = CatalogSection::read(self.dataset, read)? else { return Ok(None) };
+        let [coverage] = read.sources else { return Err(invalid()) };
+        let database = read.target.database().ok_or_else(invalid)?;
         self.require_file(database, &coverage.source)?;
-        section.finish(database, &snapshot.observed_until, coverage, read_complete).map(Some)
+        section.finish(database, read.observed_until, coverage, read.complete).map(Some)
     }
 }
 
@@ -126,15 +105,14 @@ struct CatalogSection {
 }
 
 impl CatalogSection {
-    fn read<'a>(
-        dataset: FileDataset,
-        records: impl Iterator<Item = Option<CatalogRecord<'a>>>,
-    ) -> Result<Option<Self>> {
+    fn read<Own: FactOwner>(dataset: FileDataset, read: &CatalogRead<'_, Own>) -> Result<Option<Self>> {
         let mut body = SectionBody::default();
-        let records = records.map(|record| record.ok_or_else(invalid));
         let (id, title) = match dataset {
             FileDataset::Objects | FileDataset::Triggers => {
-                body.entries = records.map(|record| record?.object(dataset)).collect::<Result<_>>()?;
+                let object = |row: Option<&NativeCatalogDefinition>| {
+                    CatalogObject::from_record(dataset, row.ok_or_else(invalid)?.into()).map(object_entry)
+                };
+                body.entries = read.definitions().map(object).collect::<Result<_>>()?;
                 if dataset == FileDataset::Objects {
                     ("file-catalog-objects", message!("provider.sqlite.catalog_section.objects"))
                 } else {
@@ -143,15 +121,15 @@ impl CatalogSection {
             }
             FileDataset::Statistics => {
                 body.summary = Some(LocalizedText::new(message!("provider.sqlite.catalog_section.statistics_scope")));
-                body.entries = records
-                    .map(|record| statistics(record?.measurements()?).map(statistics_entry))
-                    .collect::<Result<_>>()?;
+                let estimate =
+                    |point: Option<&NativeCounterSet>| statistics(point.ok_or_else(invalid)?).map(statistics_entry);
+                body.entries = read.counters().map(estimate).collect::<Result<_>>()?;
                 ("file-catalog-statistics", message!("provider.sqlite.catalog_section.statistics"))
             }
             FileDataset::Sequences => {
-                body.entries = records
-                    .map(|record| sequence(record?.measurements()?).map(sequence_entry))
-                    .collect::<Result<_>>()?;
+                let high_water =
+                    |point: Option<&NativeCounterSet>| sequence(point.ok_or_else(invalid)?).map(sequence_entry);
+                body.entries = read.counters().map(high_water).collect::<Result<_>>()?;
                 ("file-catalog-sequences", message!("provider.sqlite.catalog_section.sequences"))
             }
             _ => return Ok(None),

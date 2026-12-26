@@ -24,6 +24,7 @@ pub mod own_checks;
 mod own_health;
 pub mod own_policies;
 pub mod own_rows;
+mod own_saved_catalog;
 pub mod own_scans;
 pub mod plan_labels;
 pub mod reads;

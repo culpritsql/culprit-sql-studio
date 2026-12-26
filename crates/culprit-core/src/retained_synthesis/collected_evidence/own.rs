@@ -1,6 +1,6 @@
 //! Write what an engine reads out of a saved capture into a scan. The engine says what belongs to which place. Nothing
 //! but this file writes there.
-use super::{Result, invalid};
+use super::{Result, catalogs::CatalogRules, invalid};
 use crate::{
     ConnectionOutcomeSnapshot, NativeIndexFacts, NativeQueryCosts, NativeSnapshotFacts, Observation, ObservationBody,
     Pressure, SnapshotDraft, WorkloadNative,
@@ -127,7 +127,7 @@ impl<'a> Beside<'a> {
 }
 
 /// An engine's saved captures, without the type of its facts.
-pub trait SavedCaptures: RowRules + MemberRules {
+pub trait SavedCaptures: RowRules + MemberRules + CatalogRules {
     /// What the checks do with this kind of capture.
     fn use_in_scan(&self, source: SavedSource<NativeDataset>, subject: CaptureSubject) -> ScanUse<()>;
     /// Whether this kind of capture names statements whose texts are in another one.
@@ -178,6 +178,11 @@ pub fn every_engine() -> impl Iterator<Item = &'static dyn SavedCaptures> {
 /// The answers of one engine about its saved captures. An engine that Culprit has no code for has shared captures only.
 pub fn captures_of(engine: &EngineId) -> &'static dyn SavedCaptures {
     ENGINES.iter().find(|(id, _)| id == engine).map_or(&SharedCaptures, |(_, captures)| &**captures)
+}
+
+/// Whether this engine may read from a source with this name. One that two engines claim belongs to neither.
+pub(crate) fn permits_source(engine: &EngineId, source: &str) -> bool {
+    ENGINES.iter().filter(|(_, captures)| captures.reserves(source)).all(|(owner, _)| owner == engine)
 }
 
 type Recorded<Own> = <Own as SavedScans<CollectionDescription, Observation>>::Recorded;
@@ -344,7 +349,7 @@ pub fn shows_kept_plans(source: &CollectionDescription) -> bool {
 
 /// What this engine declares about which of its saved catalogs are of one database. `catalog::qualify` decides with it.
 pub fn catalog_policy(engine: Engine) -> culprit_protocol::synthesis_catalog::CatalogPolicy {
-    crate::native_spec(engine).retained_catalog().scope()
+    captures_of(&engine.id()).catalog_policy()
 }
 
 /// Why no check looked for findings in this capture.
@@ -359,7 +364,7 @@ pub(crate) fn without_findings<Finding>(source: &CollectionDescription) -> Proje
 impl<Own> SavedCaptures for Host<Own>
 where
     Own: SavedScans<CollectionDescription, Observation>,
-    Self: RowRules,
+    Self: RowRules + CatalogRules,
     EngineFact: From<Own>,
     Recorded<Own>: OwnParts,
     NativeSnapshotFacts: From<<Recorded<Own> as OwnParts>::Scan>,

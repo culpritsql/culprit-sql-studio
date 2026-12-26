@@ -80,7 +80,7 @@ pub fn catalog_section_in(capture: &EvidenceCapture, roster: &Roster) -> Result<
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
     let original = capture.verified_original()?;
-    super::collected_evidence::native_operations::catalog_section_in(
+    super::collected_evidence::catalogs::catalog_section_in(
         source,
         original.records().iter().map(|record| record.row()),
         original.is_read_complete(),

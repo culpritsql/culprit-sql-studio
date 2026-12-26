@@ -8,7 +8,9 @@ use culprit_model::Result;
 use culprit_protocol::{
     DatasetFields, TelemetryCollection,
     captured_snapshot::OperationalSource,
-    own_rows::{FactOwner, MemberReads, OwnRows, RowFits, RowSource, RowView, RowsOf, SharedBody, StoredRow},
+    own_rows::{
+        CatalogEntry, FactOwner, MemberReads, OwnRows, RowFits, RowSource, RowView, RowsOf, SharedBody, StoredRow,
+    },
 };
 
 impl<Observed, Read, Focus> FactOwner for MysqlFact<Observed, Read, Focus> {
@@ -22,6 +24,11 @@ where
     Source: RowSource<Row> + OperationalSource<Row, NativeDataset: From<MysqlCaptureDataset> + PartialEq>,
     Row: StoredRow,
 {
+    /// Its sources have the names of the server's own views, which another engine may use too.
+    fn reserves(_: &str) -> bool {
+        false
+    }
+
     /// The host's own rules for a read are enough.
     fn check_read(_: &Source, _: Option<&Self>) -> Result<()> {
         Ok(())
@@ -58,6 +65,11 @@ where
         }
         // The rest of MySQL's facts come with a scope, a request or a scan.
         Ok(row.judge_own(|_| false))
+    }
+
+    /// The host's own rules for a setting or a definition are enough.
+    fn entry_fits(_: &Source, _: CatalogEntry<'_>) -> Result<RowFits> {
+        Ok(RowFits::NoRule)
     }
 }
 

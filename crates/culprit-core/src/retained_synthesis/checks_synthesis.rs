@@ -122,10 +122,10 @@ impl ChecksSynthesizer {
         culprit_evidence::original_projection::admit_originals_in(originals, roster)?;
         let engine = RetainedAccess::resolve(roster, primary.source().target.engine())?;
         let builder = self.pipeline.as_ref();
-        let projection = crate::native_spec(engine.owner()).retained_catalog();
-        let catalog = CatalogInputs::<NativeRange>::replay(&selection, projection.scope(), roster)?;
+        let captures = collected_evidence::captures_of(&engine.id());
+        let catalog = CatalogInputs::<NativeRange>::replay(&selection, captures.catalog_policy(), roster)?;
         let role = catalog.selection.role();
-        let context = CatalogContext::project_selection(catalog.selection, &engine.id(), projection)?;
+        let context = captures.read_catalogs(catalog.selection, &engine.id())?;
         let (standalone_catalog, catalogs) = match role {
             culprit_protocol::synthesis_catalog::CatalogRole::Primary => {
                 let report = collected_evidence::catalog_findings::analyze_selected(

@@ -1,7 +1,10 @@
 use super::*;
-use crate::evidence::{CLICKHOUSE_OPERATIONAL_SOURCE, ClickHouseNodeMinute};
+use crate::evidence::{CLICKHOUSE_NODE_SOURCE, CLICKHOUSE_OPERATIONAL_SOURCE, ClickHouseNodeMinute};
 use culprit_model::{DatabaseIdentity, SourceContinuity, StateSourceCoverage};
-use culprit_protocol::{SourcePartition, StateSnapshotDescription, own_rows::test_support::SavedRead};
+use culprit_protocol::{
+    SourcePartition, StateSnapshotDescription,
+    own_rows::test_support::{SavedRead, SavedRow},
+};
 
 const AT: &str = "2026-01-02T03:04:00Z";
 
@@ -61,4 +64,12 @@ fn a_read_of_the_system_tables_holds_only_rows_of_its_own_node_and_tables() {
         change(&mut saved);
         assert_eq!(holds(&saved, &own), RowFits::No, "{read}");
     }
+}
+
+#[test]
+fn both_sources_of_the_system_tables_belong_to_clickhouse_alone() {
+    let reserves = <ClickhouseFact as OwnRows<SavedRead<Infallible>, SavedRow>>::reserves;
+    assert!(reserves(CLICKHOUSE_OPERATIONAL_SOURCE));
+    assert!(reserves(CLICKHOUSE_NODE_SOURCE));
+    assert!(!reserves("settings"));
 }

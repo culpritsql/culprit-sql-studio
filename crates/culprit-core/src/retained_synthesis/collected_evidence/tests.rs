@@ -1,7 +1,7 @@
 use super::{
     AnalysisOrigin, AnalysisPolicy, DeliveryProblem, Result, RetainedAccess, Roster, analyze_catalog_originals_in,
     analyze_in, analyze_operational_original_in, analyze_original_for_findings, analyze_original_with_catalogs_in,
-    catalogs, operational, own, settings, snapshot, statement_counters,
+    captures_of, catalogs, operational, own, settings, snapshot, statement_counters,
 };
 use crate::evidence::EvidenceCapture;
 use crate::evidence::NativeProjection;
@@ -446,8 +446,7 @@ fn local_settings(target: CollectionTarget) -> CollectionDescription {
 #[test]
 fn shared_cluster_catalogs_do_not_make_settings_portable_across_nodes() {
     let engine = culprit_portable_roster::engine_ids::YUGABYTE;
-    let roster = culprit_portable_roster::builtin_roster();
-    let policy = crate::native_spec(roster.require(&engine).unwrap()).retained_catalog().scope();
+    let policy = captures_of(&engine).catalog_policy();
     let mut database =
         culprit_model::identity::DatabaseIdentity::server(engine, "orders", "cluster.example.test", 5433, None);
     let without = local_settings(database.clone().into());
@@ -473,12 +472,11 @@ fn shared_cluster_catalogs_do_not_make_settings_portable_across_nodes() {
 #[test]
 fn catalogs_of_one_address_belong_together_unless_they_name_two_server_processes() {
     use culprit_portable_roster::engine_ids::{MYSQL, POSTGRES};
-    let roster = culprit_portable_roster::builtin_roster();
     for (engine, format, version) in [
         (POSTGRES, NativeSettingsFormat::Postgres(PostgresSettingsFormat::PostgresSettings), "180000"),
         (MYSQL, NativeSettingsFormat::Mysql(MysqlSettingsFormat::MysqlGlobalVariables), "8.4.6"),
     ] {
-        let policy = crate::native_spec(roster.require(&engine).unwrap()).retained_catalog().scope();
+        let policy = captures_of(&engine).catalog_policy();
         let of = |host: &str| -> CollectionTarget {
             culprit_model::identity::DatabaseIdentity::server(engine.clone(), "orders", host, 5432, None).into()
         };
@@ -545,8 +543,7 @@ fn catalogs_of_one_address_belong_together_unless_they_name_two_server_processes
 #[test]
 fn only_the_history_acquisition_can_qualify_settings_from_a_specific_local_owner() {
     let (mut primary, _) = captures::orders_history();
-    let roster = culprit_portable_roster::builtin_roster();
-    let policy = crate::native_spec(roster.require(&primary.target.engine()).unwrap()).retained_catalog().scope();
+    let policy = captures_of(&primary.target.engine()).catalog_policy();
     let mut local = local_settings(primary.target.clone());
     let SourceObservation::QueryHistory(history) = &mut primary.observation else { unreachable!() };
     history.acquisition_owner = None;

@@ -47,11 +47,6 @@ where
 {
     type Condition = MssqlOriginalCondition;
 
-    /// Its names don't claim a source for it alone.
-    fn reserves(_: &str) -> bool {
-        false
-    }
-
     fn family(read: &IncidentRead<'_, Self, Source>) -> Option<Family> {
         Family::for_dataset(read.dataset, &crate::ID)
     }

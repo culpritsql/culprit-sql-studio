@@ -5,8 +5,6 @@ use crate::facts::singleton::snapshot_field;
 use culprit_sqlite_knowledge::evidence::SqliteFact;
 use culprit_sqlite_knowledge::{file::SqliteFileHealth, foreign_keys::BrokenForeignKeys};
 
-pub(crate) mod selected;
-
 snapshot_field!(Sqlite, SqliteFact::FileHealth(SqliteFileHealth) => file_health,
     set set_file_health(SqliteFileHealth)
 );

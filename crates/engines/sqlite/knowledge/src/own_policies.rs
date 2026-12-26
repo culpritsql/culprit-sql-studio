@@ -1,6 +1,6 @@
 //! What SQLite answers about itself, without a scan or a saved read.
 
-use crate::{analysis_policy, catalog, checks, guidance, reads, sql_lint, wait_policy};
+use crate::{analysis_policy, catalog, checks, guidance, reads, selected, sql_lint, wait_policy};
 use culprit_check_kit::own_policies::{
     CounterPolicy, DashboardPolicy, NoReplication, OwnEngine, OwnPolicies, SettingPolicy, is_named_after,
 };
@@ -26,7 +26,7 @@ pub static ENGINE: OwnEngine = OwnEngine {
         statement_error: None,
         statement_member: None,
         replication: None,
-        settings: SettingPolicy { plain: None, proves: is_named_after },
+        settings: SettingPolicy { plain: Some(selected::saved_setting), proves: is_named_after },
         waits_between_statements: false,
         dashboard: Some(DashboardPolicy {
             pressure_source: None,

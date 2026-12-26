@@ -1,19 +1,19 @@
+use culprit_model::catalog::NativeCatalogDefinition;
 use culprit_model::workload::LoggedFailure;
 use culprit_model::{
     Counter, DatabaseIdentity, EngineId, ErrorCode, Severity, SourceContinuity, StateSourceCoverage, UtcInstant,
 };
 use culprit_protocol::{
-    CapturedRead, CollectionBudget, CollectionDescriptionFields, CollectionSubject, DatasetFields, ObservationFrame,
-    Sample, SourcePartition,
+    CapturedRead, CollectionBudget, CollectionDescriptionFields, CollectionSubject, CollectionTarget, DatasetFields,
+    ObservationFrame, Sample, SourcePartition,
+    saved_catalog::{CatalogRead, SavedCatalog, SavedCatalogRow},
 };
 
 use crate::{
-    ID, catalog,
-    catalog_section::CatalogRecord,
-    checks,
+    ID, catalog, checks,
+    evidence::SqliteFact,
     file::{self, FileHealth, FilePragma, JournalMode, PragmaValue},
     reads::{self, DeclaredRead, FileDataset, FileScope, Read},
-    retained_catalog::RecordedRow,
 };
 
 mod reports;
@@ -105,20 +105,9 @@ fn sqlite_stat1_preserves_large_values_and_rejects_bad_native_rows() {
 }
 
 #[test]
-fn retained_selected_read_requires_the_registered_owner_partition_incarnation_and_coverage() {
-    use culprit_protocol::{MeaningKey, TelemetryStream};
-
-    let mut key = MeaningKey {
-        owner: ID,
-        stream: TelemetryStream::OperationalSamples,
-        dataset: "operational".into(),
-        source: reads::Operational::READ.source_id().unwrap(),
-    };
-    assert!(reads::claims(&key).unwrap());
-    key.owner = EngineId::from_static("another-owner");
-    assert!(reads::claims(&key).is_err());
-    key.source = culprit_model::SourceId::parse("another-source").unwrap();
-    assert!(!reads::claims(&key).unwrap());
+fn a_declared_read_keeps_its_sources_and_needs_its_partition_incarnation_and_coverage() {
+    assert!(reads::has_source(reads::Operational::READ.source));
+    assert!(!reads::has_source("another-source"));
 
     let database = DatabaseIdentity::file(ID, "orders", "/fixture/orders.db".into());
     let check = |database: DatabaseIdentity, partition, coverage: &[&str]| {
@@ -133,20 +122,33 @@ fn retained_selected_read_requires_the_registered_owner_partition_incarnation_an
     assert!(check(database, SourcePartition::Target, &[reads::FILE_SOURCE]).is_err());
 }
 
+/// One capture of a file's catalog.
+fn capture<'a>(
+    target: &'a CollectionTarget,
+    dataset: FileDataset,
+    sources: &'a [StateSourceCoverage],
+    rows: Vec<Option<SavedCatalogRow<'a, SqliteFact>>>,
+) -> CatalogRead<'a, SqliteFact> {
+    CatalogRead {
+        target,
+        dataset: dataset.recorded(),
+        observed_until: "2026-03-01T10:00:01Z",
+        sources,
+        rows,
+        complete: true,
+    }
+}
+
 #[test]
 fn catalog_sections_distinguish_empty_missing_and_unavailable_file_observations() {
     use culprit_model::SectionStatus;
-    use culprit_protocol::StateSnapshotDescription;
 
     let mut database = DatabaseIdentity::file(ID, "orders", "/fixture/orders.db".into());
+    let unnamed = CollectionTarget::from(database.clone());
     database.incarnation = Some("generation-1".into());
-    let read = FileDataset::Objects.read();
-    let snapshot = |coverage: StateSourceCoverage| StateSnapshotDescription {
-        dataset: read.dataset.recorded::<()>(),
-        observed_from: AT.into(),
-        observed_until: "2026-03-01T10:00:01Z".into(),
-        records: coverage.records,
-        sources: vec![coverage],
+    let target = CollectionTarget::from(database.clone());
+    let section = |target, coverage: StateSourceCoverage| {
+        SqliteFact::section(&capture(target, FileDataset::Objects, &[coverage], Vec::new()))
     };
     let source = reads::SCHEMA_SOURCE;
     let empty = StateSourceCoverage::observed(source.into(), 0, true);
@@ -154,28 +156,22 @@ fn catalog_sections_distinguish_empty_missing_and_unavailable_file_observations(
     let unavailable = StateSourceCoverage::unavailable(source.into(), ErrorCode::PermissionDenied, None);
     let absent = StateSourceCoverage::not_applicable(source.into());
     for (coverage, status, count) in [
-        (empty, SectionStatus::Empty, Some(0)),
+        (empty.clone(), SectionStatus::Empty, Some(0)),
         (unread, SectionStatus::Partial, Some(0)),
         (unavailable, SectionStatus::Unavailable, None),
         (absent, SectionStatus::NotApplicable, None),
     ] {
-        let captured = snapshot(coverage);
-        let section = read.catalog_section(&database, Some(&captured), std::iter::empty(), true).unwrap().unwrap();
+        let section = section(&target, coverage).unwrap().unwrap();
         assert_eq!(section.header.status, status);
         assert_eq!(section.header.observed_rows, count);
         assert_eq!(section.header.provenance.database.as_ref(), Some(&database));
-        assert_eq!(section.header.provenance.taken_at.as_str(), captured.observed_until);
+        assert_eq!(section.header.provenance.taken_at.as_str(), "2026-03-01T10:00:01Z");
         assert_eq!(section.header.id, "file-catalog-objects");
     }
 
-    let foreign_source = snapshot(StateSourceCoverage::observed(reads::STAT_SOURCE.into(), 0, true));
-    assert!(read.catalog_section(&database, Some(&foreign_source), std::iter::empty(), true).is_err());
-    let mut changed = snapshot(StateSourceCoverage::observed(source.into(), 0, true));
-    changed.dataset = DatasetFields::Triggers;
-    assert!(read.catalog_section(&database, Some(&changed), std::iter::empty(), true).is_err());
-    changed.dataset = read.dataset.recorded();
-    database.incarnation = None;
-    assert!(read.catalog_section(&database, Some(&changed), std::iter::empty(), true).is_err());
+    let another_source = StateSourceCoverage::observed(reads::STAT_SOURCE.into(), 0, true);
+    assert!(section(&target, another_source).unwrap().is_none());
+    assert!(section(&unnamed, empty).is_err(), "nothing says which file it was");
 }
 
 /// The title of an entry is a name in the file. It stays when a copy is shared, a value that stands in it does not.
@@ -183,21 +179,19 @@ fn catalog_sections_distinguish_empty_missing_and_unavailable_file_observations(
 fn a_shared_catalog_section_keeps_the_names_of_the_file() {
     let mut database = DatabaseIdentity::file(ID, "orders", "/fixture/orders.db".into());
     database.incarnation = Some("generation-1".into());
-    let read = FileDataset::Objects.read();
-    let snapshot = culprit_protocol::StateSnapshotDescription {
-        dataset: read.dataset.recorded::<()>(),
-        observed_from: AT.into(),
-        observed_until: "2026-03-01T10:00:01Z".into(),
-        records: 1,
-        sources: vec![StateSourceCoverage::observed(reads::SCHEMA_SOURCE.into(), 1, true)],
-    };
+    let target = CollectionTarget::from(database);
     let title = |name: &str| {
-        let identity =
-            culprit_model::NativeIdentity { id: name.into(), qualifiers: [("schema".into(), "main".into())].into() };
-        let properties = [("name".into(), name.into()), ("table_name".into(), name.into())].into();
-        let row = RecordedRow { identity: &identity, kind: "table", properties: &properties };
-        let rows = std::iter::once(Some(CatalogRecord::Object(row)));
-        let section = read.catalog_section(&database, Some(&snapshot), rows, true).unwrap().unwrap();
+        let definition = NativeCatalogDefinition {
+            identity: culprit_model::NativeIdentity::new(name).qualified("schema", "main"),
+            object_type: "table".into(),
+            properties: [("name".into(), name.into()), ("table_name".into(), name.into())].into(),
+            definition: None,
+            predicate: None,
+            digests: Default::default(),
+        };
+        let coverage = [StateSourceCoverage::observed(reads::SCHEMA_SOURCE.into(), 1, true)];
+        let rows = vec![Some(SavedCatalogRow::Definition(&definition))];
+        let section = SqliteFact::section(&capture(&target, FileDataset::Objects, &coverage, rows)).unwrap().unwrap();
         let title = &section.body.entries[0].title;
         let shared = title.source().unwrap().shared(culprit_sqlite_portable::PROFILE.grammar).unwrap().render();
         (title.text().to_owned(), shared)

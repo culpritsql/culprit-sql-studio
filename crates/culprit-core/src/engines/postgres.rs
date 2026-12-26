@@ -1,7 +1,6 @@
 //! PostgreSQL, including the managed services (RDS, Aurora, Azure, Cloud SQL).
 
 use super::NativeEngineSpec;
-use crate::retained_synthesis::collected_evidence::catalogs;
 
 pub(super) struct Postgres;
 
@@ -31,10 +30,6 @@ impl NativeEngineSpec for Postgres {
         snapshot_redaction: NativeSnapshotRedaction,
         source_scope: NativeSourceScope,
         statements: NativeStatementCounters,
-    }
-
-    fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
-        Box::new(culprit_postgres_knowledge::catalog_scan::archive::Archive::default())
     }
 
     fn settings(&self) -> Option<&dyn super::NativeSettings> {
@@ -219,31 +214,5 @@ impl<'a> crate::RetainedJobContext<'a> for PostgresTimescaleJobContext<'a> {
     ) -> culprit_model::Result<()> {
         let point = crate::retained_synthesis::checks_synthesis::explanations::operational_point(original, position)?;
         self.0.annotate_failed_run(point, answer, |index| original.reference(index))
-    }
-}
-
-impl catalogs::CatalogProjection for culprit_postgres_knowledge::catalog_scan::archive::Archive {
-    fn scope(&self) -> culprit_protocol::synthesis_catalog::CatalogPolicy {
-        culprit_postgres_knowledge::catalog_scan::archive::POLICY
-    }
-
-    fn project(
-        &mut self,
-        catalog: &mut catalogs::CatalogContext,
-        native: &crate::telemetry::StateSnapshotDescription,
-        input: u16,
-        original: &crate::evidence::NativeProjection<'_>,
-    ) -> culprit_model::Result<()> {
-        let projected = self.project_dataset(
-            &native.dataset,
-            catalogs::bindings::counter_sets(original),
-            catalogs::bindings::catalog_points(original),
-            catalogs::bindings::catalog_definitions(original),
-        );
-        catalog.bind_projection(native.dataset, input, projected)
-    }
-
-    fn finish(self: Box<Self>, catalog: &mut catalogs::CatalogContext) {
-        catalog.finish_constraint_issues();
     }
 }

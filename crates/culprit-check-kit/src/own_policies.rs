@@ -124,9 +124,17 @@ pub type DescribeSample = for<'a> fn(&NativeSample<'_>, &'a NativeReplicationSam
 #[derive(Clone, Copy)]
 pub struct SettingPolicy {
     /// Reads a setting from a capture that doesn't say in which format it is. `None` if such a capture isn't enough.
-    pub plain: Option<fn(&SettingObservation) -> Option<Setting>>,
+    pub plain: Option<fn(&SettingObservation) -> Option<SavedSetting>>,
     /// Whether a finding about this subject rests on the setting.
     pub proves: fn(&SettingObservation, &str) -> bool,
+}
+
+/// What a saved row says about a setting.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SavedSetting {
+    Configured(Setting),
+    /// A number that the server counts and shows among its settings. Nobody configured it.
+    Measured,
 }
 
 /// A finding that is about one setting and named after it.

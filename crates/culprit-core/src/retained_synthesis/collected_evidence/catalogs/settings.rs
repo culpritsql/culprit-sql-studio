@@ -1,5 +1,7 @@
 //! Bind an eligible native setting to its registered format without interpreting its display value.
 use super::CollectionDescription;
+use crate::telemetry::check_read;
+use culprit_check_kit::own_policies::SavedSetting;
 use culprit_evidence::original_projection::settings::projection::{SettingSource, SettingUse};
 use culprit_model::catalog::Setting;
 use culprit_model::derived_diagnosis::DerivedContextIssue as Issue;
@@ -27,13 +29,11 @@ impl SettingSource for CollectionDescription {
             }
             return context.project(value).map(Some).ok_or(Issue::PartialCatalog);
         }
-        if let Some(setting) =
-            super::super::native_operations::project_declared_setting(self, value, purpose == SettingUse::Advice)
-                .map_err(|_| Issue::PartialCatalog)?
-        {
-            return Ok(setting);
-        }
-        let project = crate::own_policies(&owner).settings.plain.ok_or(Issue::UnqualifiedCatalogScope)?;
-        project(value).map(Some).ok_or(Issue::PartialCatalog)
+        let read = crate::own_policies(&owner).settings.plain.ok_or(Issue::UnqualifiedCatalogScope)?;
+        check_read(self).map_err(|_| Issue::PartialCatalog)?;
+        Ok(match read(value).ok_or(Issue::PartialCatalog)? {
+            SavedSetting::Configured(setting) => Some(setting),
+            SavedSetting::Measured => None,
+        })
     }
 }

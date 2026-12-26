@@ -1,6 +1,6 @@
 //! A saved capture and a row of it, for the tests of an engine's rule. The host has its own.
 
-use super::{RowSource, SharedBody, StoredRow};
+use super::{BareRead, RowSource, SharedBody, StoredRow};
 use crate::{
     ActivitySnapshotDescription, CaptureExport, CollectionTarget, DatasetFields, ExportedRecord, NativeReadContext,
     NativeRecordIdentity, ObservedSample, ObservedSourceId, RetainedRecord, SourcePartition, StateSnapshotDescription,
@@ -59,6 +59,10 @@ where
 {
     fn is_bare(&self) -> bool {
         self.bare
+    }
+    fn bare_read(&self) -> Option<BareRead<'_, D>> {
+        let sources = self.snapshot.sources.iter().map(|coverage| coverage.source.as_str()).collect();
+        self.bare.then_some(BareRead { dataset: self.snapshot.dataset.clone(), sources })
     }
     fn read_context(&self) -> Result<NativeReadContext> {
         Ok(self.snapshot.read_context(&self.target, &self.partition, None))
