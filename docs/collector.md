@@ -1693,6 +1693,9 @@ share it wait.
   server. It stops a read only if the read adds to that resource, and the wait that follows holds up only such reads.
   Every read uses CPU and memory of the server, so these two stop every read that asks for its load. What else a read
   uses was measured on a real server. One that nobody has measured counts as using everything.
+- The measurements are from SQL Server 2022 on a server of its own, that of `mssql.blocking` with 300 sessions behind one
+  lock. No elastic pool was measured. A read that the server hasn't seen for a while first gets a plan and reads up to 56
+  pages from the disk. That isn't counted, because the next one finds both in memory.
 - A read that goes out in spite of a shortage doesn't end the wait of the others.
 - One investigation goes out during the wait for a busy CPU: what the running requests have done so far. It reads
   counters that the server keeps in memory, and somebody has to say what keeps the CPU busy.
@@ -1708,6 +1711,11 @@ These investigations say what causes a shortage, and they are asked while it las
 | Writes to the log | `mssql.blocking`, `mssql.hyperscale-log-components` | `mssql.blocking` |
 | Memory grants | No limit | `mssql.focused-request-memory` |
 | Memory of the server | No limit | No question: every read needs some of it |
+
+With a full log two of them can still miss their answer. SQL Server renews statistics of its system tables when it makes a
+plan, writes them to that log and waits about a second for each one before it goes on without. A question that still needs
+its plan then runs out of time: `mssql.worker-starvation` until its plan is there, and `mssql.blocking` for as long as
+those statistics are due. `mssql.current-request-work` answered each time.
 
 Only a read that asked for the same load and was let through ends the wait, never an activity poll and never a load that
 couldn't be measured. Then the overdue polls go first, one after the other, and the other reads follow. The first

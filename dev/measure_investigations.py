@@ -568,15 +568,19 @@ def was_refused(answer):
     return bool((answer.get("error") or {}).get("pressure"))
 
 
+# The first run of a stage compiles its statements and reads its pages again. If a column has no statistics yet, the server creates them
+# then, and that is written to the log. The second run can still meet a few pages of a system table that the first one didn't need.
+COLD = 2
+
+
 def worst(stages):
     """The dearest run of one read at one size, or nothing if it was never sent. A showplan costs time, so the stage that
     records them says nothing about time."""
     timed = [stage for name, stage in stages.items() if name != "detail" and not name.startswith("rights_")]
     seen = [*timed, *([stages["detail"]] if "detail" in stages else [])]
-    # The first run of a stage compiles its statements and reads its pages again. If a column has no statistics yet, the server creates them
-    # then, and that is written to the log.
-    cold = [run for stage in timed for run in stage["runs"][:1] if run["statements"]]
-    warm = [run for stage in timed for run in stage["runs"][1:] if run["statements"]]
+    asked = [[run for run in stage["runs"] if run["statements"]] for stage in timed]
+    cold = [run for own in asked for run in own[:COLD]]
+    warm = [run for own in asked for run in own[COLD:]]
     runs = cold + warm
     if not runs:
         return None

@@ -3,7 +3,7 @@
 //! The provider's budget and SQL templates and Workspace's registration come from the row, so no other list names the
 //! recipe. The rows have no names of their own, so none can be written and left out.
 use super::limits;
-use super::uses::Most::StatedNone;
+use super::uses::Most::{AtMost, StatedNone};
 use super::{CaptureLimit, Uses};
 use crate::activity::blocking;
 use crate::activity::reads::held::telemetry::{participants, recovery, statements};
@@ -515,7 +515,13 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[sources::CURRENT_REQUEST_MEMORY.name],
         rights: rights::STATE,
         limit: CaptureLimit::Source(request_memory::bounded_budget),
-        uses: Uses::UNMEASURED,
+        uses: Uses {
+            workers: AtMost(1),
+            data_reads: AtMost(0),
+            log_writes: AtMost(0),
+            memory_grants: AtMost(0),
+            at_high_cpu: None,
+        },
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -558,7 +564,14 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[WORKER_QUEUE.id],
         rights: rights::SERVER_STATE,
         limit: CaptureLimit::Source(resources::worker_budget),
-        uses: Uses::UNMEASURED,
+        uses: Uses {
+            workers: AtMost(1),
+            data_reads: AtMost(0),
+            // A full log can keep it from an answer: its plan needs statistics that are due and can't be written.
+            log_writes: AtMost(0),
+            memory_grants: AtMost(1_584),
+            at_high_cpu: None,
+        },
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1203,7 +1216,14 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[blocking::SOURCE],
         rights: rights::STATE,
         limit: CaptureLimit::Source(participants::blocking_budget),
-        uses: Uses::UNMEASURED,
+        uses: Uses {
+            workers: AtMost(1),
+            data_reads: AtMost(46),
+            // A full log can keep it from an answer: its plan needs statistics that are due and can't be written.
+            log_writes: AtMost(0),
+            memory_grants: AtMost(3_776),
+            at_high_cpu: None,
+        },
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1222,7 +1242,13 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[MSSQL_CURRENT_REQUEST_WORK.id],
         rights: rights::STATE,
         limit: CaptureLimit::Source(statements::request_budget),
-        uses: Uses::UNMEASURED,
+        uses: Uses {
+            workers: AtMost(1),
+            data_reads: AtMost(0),
+            log_writes: AtMost(0),
+            memory_grants: AtMost(1_440),
+            at_high_cpu: None,
+        },
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {

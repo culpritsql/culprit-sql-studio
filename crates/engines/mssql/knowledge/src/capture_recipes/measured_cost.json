@@ -1,8 +1,8 @@
-{"server": "16.", "measured_on": "", "emulated_cpu": true, "reads": {
+{"server": "16.0.4335.5 Developer Edition (64-bit)", "measured_on": "2026-12-26", "emulated_cpu": true, "reads": {
   "mssql.activity": {"not_measured": "not measured yet"},
   "mssql.agent-jobs": {"not_measured": "not measured yet"},
   "mssql.backup-history": {"not_measured": "not measured yet"},
-  "mssql.blocking": {"not_measured": "not measured yet"},
+  "mssql.blocking": {"statements": "15509e6d471a4ba8ff347148dbd5876be09412ca4bc5c674c7daa22ea82db160", "sizes": {"small": {"statements": 10, "cpu_ms": 457, "duration_ms": 553, "logical_reads": 5456, "physical_reads": 46, "cold_physical_reads": 54, "log_bytes": 0, "cold_log_bytes": 242, "tempdb_log_bytes": 51288, "bytes": 46378, "grant_kb": 3776, "asked_grant_kb": 3776, "price": 133.064, "spills": 32, "tempdb_kb": 832, "workers": 1, "locks_application_tables": false, "answered": true}}},
   "mssql.cache-entry-memory": {"not_measured": "only Azure SQL Database answers it"},
   "mssql.cached-definitions": {"not_measured": "not measured yet"},
   "mssql.cached-runtime": {"not_measured": "not measured yet"},
@@ -14,7 +14,7 @@
   "mssql.columnstore-rowgroups": {"not_measured": "not measured yet"},
   "mssql.current-execution-profile": {"not_measured": "not measured yet"},
   "mssql.current-request-memory": {"not_measured": "not measured yet"},
-  "mssql.current-request-work": {"not_measured": "not measured yet"},
+  "mssql.current-request-work": {"statements": "f684bb8de4b8940f67f5da574bbc094d098e38cb88dbf0ac5a00aacfd348c767", "sizes": {"small": {"statements": 11, "cpu_ms": 175, "duration_ms": 324, "logical_reads": 3561, "physical_reads": 0, "cold_physical_reads": 38, "log_bytes": 0, "cold_log_bytes": 0, "tempdb_log_bytes": 48400, "bytes": 4684, "grant_kb": 1440, "asked_grant_kb": 1440, "price": 0.146, "spills": 0, "tempdb_kb": 128, "workers": 1, "locks_application_tables": false, "answered": true}}},
   "mssql.database-native-failures": {"not_measured": "only Azure SQL Database answers it"},
   "mssql.database-performance-counters": {"not_measured": "not measured yet"},
   "mssql.deadlock-history": {"not_measured": "not measured yet"},
@@ -22,7 +22,7 @@
   "mssql.focused-page-task-holders": {"not_measured": "not measured yet"},
   "mssql.focused-page-wait": {"not_measured": "not measured yet"},
   "mssql.focused-page-wait-writers": {"not_measured": "not measured yet"},
-  "mssql.focused-request-memory": {"not_measured": "not measured yet"},
+  "mssql.focused-request-memory": {"statements": "b70df81986fdd4337a88054e90ac595a1818effe334c973ab2627ab542e0c0cb", "sizes": {"small": {"statements": 10, "cpu_ms": 495, "duration_ms": 719, "logical_reads": 35294, "physical_reads": 0, "cold_physical_reads": 56, "log_bytes": 0, "cold_log_bytes": 0, "tempdb_log_bytes": 20676, "bytes": 16969, "grant_kb": 0, "asked_grant_kb": 0, "price": 0, "spills": 0, "tempdb_kb": 64, "workers": 1, "locks_application_tables": false, "answered": true}}},
   "mssql.focused-shared-compiler-admission": {"not_measured": "not measured yet"},
   "mssql.focused-shared-tempdb-page-wait": {"not_measured": "not measured yet"},
   "mssql.foreign-keys": {"not_measured": "not measured yet"},
@@ -68,5 +68,5 @@
   "mssql.triggers": {"not_measured": "not measured yet"},
   "mssql.tuning": {"not_measured": "not measured yet"},
   "mssql.wait-counters": {"not_measured": "not measured yet"},
-  "mssql.worker-starvation": {"not_measured": "not measured yet"}
+  "mssql.worker-starvation": {"statements": "6828cc56babaac40f1e78b76aa6b48c1f672b387968d9fdbd716356154212433", "sizes": {"small": {"statements": 14, "cpu_ms": 192, "duration_ms": 383, "logical_reads": 6875, "physical_reads": 0, "cold_physical_reads": 56, "log_bytes": 0, "cold_log_bytes": 1646, "tempdb_log_bytes": 53792, "bytes": 97322, "grant_kb": 1584, "asked_grant_kb": 1584, "price": 2.387, "spills": 0, "tempdb_kb": 704, "workers": 1, "locks_application_tables": false, "answered": true}}}
 }}
