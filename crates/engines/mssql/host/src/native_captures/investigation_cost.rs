@@ -20,11 +20,7 @@ use culprit_mssql::{
     source_read::{
         MssqlQuestion,
         current_work::CurrentWorkSelection,
-        named_statement::{
-            NamedStatement,
-            fixture::{asked_after_answer, held_by},
-        },
-        statement_definitions::MAX_SELECTED_STATEMENTS,
+        named_statement::fixture::{asked_after_answer, held_by},
     },
 };
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -287,7 +283,7 @@ async fn question(
             Box::pin(followup(captures, &activity, MssqlQuestion::CurrentExecutionProfile)).await?
         }
         selector if *selector == SourceReadQuestion::Mssql(MssqlQuestion::StatementDefinitions).selector() => {
-            Box::pin(statement_question(captures, &activity)).await?
+            statement_question(&activity, settings)?
         }
         selector if *selector == SourceReadQuestion::ReadableSecondaryRecovery.selector() => {
             return Err(missing("this server has no readable secondary"));
@@ -451,23 +447,12 @@ async fn worker_question(
     Ok(CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) })
 }
 
-/// As many statements of the cache as one question may name.
-async fn statement_question(captures: &mut OwnedCaptures, activity: &Captured) -> Result<CollectionSelection> {
-    let runtime = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime));
-    let cancellation = CancellationToken::new();
-    let page = Box::pin(captures.capture(CollectionSelection::plain_snapshot(runtime), &cancellation)).await?;
-    let mut statements: Vec<NamedStatement> = Vec::new();
-    for record in &page.records {
-        let TelemetryRecord::Operational(row) = &record.record else { continue };
-        let Some(EngineFact::Mssql(MssqlFact::MssqlCachedRuntime(found))) = row.body.engine_fact() else { continue };
-        // A statement that was compiled again has a second row under the same handles. Whose it is changes nothing for
-        // the server.
-        let locator = CachedStatementLocator::from(&found.context);
-        if statements.len() < MAX_SELECTED_STATEMENTS && !statements.iter().any(|other| other.locator.is_same(&locator))
-        {
-            statements.push(held_by("1", locator));
-        }
-    }
+/// As many statements as one question names. The script chose those with the largest plans, and whose they are changes
+/// nothing for the server.
+fn statement_question(activity: &Captured, settings: &Settings) -> Result<CollectionSelection> {
+    let chosen = settings.0["statements"].clone();
+    let chosen: Vec<CachedStatementLocator> = serde_json::from_value(chosen).map_err(|_| missing("no statement"))?;
+    let statements = chosen.into_iter().map(|locator| held_by("1", locator)).collect();
     // A capture of the plan cache doesn't say whether the database is writable, and a question has to know that. The poll does.
     let (question, context) =
         (SourceReadQuestion::Mssql(MssqlQuestion::StatementDefinitions), activity.activity_context()?);

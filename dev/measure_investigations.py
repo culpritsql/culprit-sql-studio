@@ -47,6 +47,8 @@ RECORD = ROOT / "crates/engines/mssql/knowledge/src/capture_recipes/measured_cos
 COMPILATION = ("mssql.focused-compiler-admission", "mssql.focused-shared-compiler-admission")
 # These ask about a request that waits for memory.
 MEMORY = ("mssql.focused-request-memory",)
+# It asks for the plans of as many statements as one incident names.
+NAMING, NAMED = "mssql.statement-definitions", 5
 # What the server writes down: everything that Culprit's reader sends, and what this script sends again in its place.
 CULPRIT = "(sqlserver.client_app_name = N'culprit' OR sqlserver.client_hostname = N'again')"
 EVENTS = """
@@ -175,6 +177,12 @@ IF (SELECT COUNT(*) FROM sys.dm_exec_cached_plans) >= {size['plans']} SET @i = {
 WHILE @i < {size['plans']} BEGIN SET @i += 1;
  SET @sql = CONCAT(N'DECLARE @note varchar(200); SELECT @note = note FROM app.table_', @i % {size['tables']} + 1,
    N' AS t', @i, N' WHERE customer = 1 AND state IN (1, 2)'); EXEC (@sql); END;
+-- Generated queries have such plans: a megabyte each, with a sort. The server builds the text of a plan each time somebody asks.
+DECLARE @branches nvarchar(max) = (SELECT STRING_AGG(CAST(CONCAT(N'SELECT id, value FROM app.locked WHERE id = ', value) AS nvarchar(max)), N' UNION ALL ')
+ FROM app.series(1, 500)); SET @i = 0;
+WHILE @i < {NAMED} BEGIN SET @i += 1;
+ DECLARE @wide nvarchar(max) = CONCAT(N'DECLARE @r int; SELECT @r = COUNT(*) FROM (SELECT TOP (1000000) * FROM (', @branches,
+   N') u ORDER BY value) w /* measured wide ', @i, N' */'); EXEC (@wide); END;
 EXEC sys.sp_query_store_flush_db;
 -- A shorter length ends the running interval with the next minute, so the history read finds all of this in a finished one.
 ALTER DATABASE measured SET QUERY_STORE (INTERVAL_LENGTH_MINUTES = 1); WAITFOR DELAY '00:01:01';
@@ -430,10 +438,23 @@ FROM sys.query_store_runtime_stats_interval i JOIN sys.query_store_runtime_stats
 WHERE i.end_time <= SYSDATETIMEOFFSET() GROUP BY i.start_time, i.end_time ORDER BY COUNT(*) DESC""", database="measured").split()
 
 
+def statements(server):
+    """As many as one question names: one that waits for query memory, if there is one, and those with the largest plans. The shortage of
+    memory must not stop this either, so nothing here is sorted."""
+    of_a_request = """SELECT TOP ({}) DB_ID() AS database_id, CONVERT(varchar(130), {}.plan_handle, 1) AS plan_handle, CONVERT(varchar(130), {}.sql_handle, 1) AS sql_handle,
+ {}.statement_start_offset AS statement_start_bytes, {}.statement_end_offset AS statement_end_bytes FROM """
+    read = lambda count, alias, rows: json.loads(server.value(
+        f"SELECT ISNULL(({of_a_request.format(count, *[alias] * 4)}{rows} FOR JSON PATH), N'[]')", database="measured"))
+    waiting = read(1, "r", "sys.dm_exec_requests r WHERE r.wait_type = N'RESOURCE_SEMAPHORE' AND r.database_id = DB_ID()")
+    return waiting + read(NAMED - len(waiting), "s", "sys.dm_exec_query_stats s CROSS APPLY sys.dm_exec_sql_text(s.sql_handle) t "
+                                                     "WHERE t.text LIKE N'%/* measured wide [0-9]%'")
+
+
 def send(server, harness, reads, rounds, login="sa"):
     """Run the native test once, and return what each read answered."""
     settings = {"port": server.port, "database": "measured", "login": login, "rounds": rounds, "budget": BUDGET,
-                "reads": reads, "targets": targets(server), "window": window(server)}
+                "reads": reads, "targets": targets(server), "window": window(server),
+                "statements": statements(server) if NAMING in reads else []}
     for _ in range(3):
         done = subprocess.run([harness, TEST, "--exact", "--ignored", "--nocapture"], capture_output=True, text=True,
                               env={**os.environ, "CULPRIT_KEYCHAIN": "off", "CULPRIT_LANG": "en",
