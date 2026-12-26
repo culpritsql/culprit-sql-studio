@@ -1,6 +1,10 @@
 use crate::reads::{global, probe::Probe};
-use culprit_model::{Capability, Coverage, Result, SourceState, catalog::IndexStat};
+use culprit_model::{
+    Capability, Coverage, Result, SourceState,
+    catalog::{IndexStat, TableStat},
+};
 use culprit_protocol::text_query::NoticeRead;
+use culprit_yugabyte_portable::PARTITIONED_TABLE_KIND;
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
 mod tests;
@@ -33,6 +37,7 @@ const MAX_NODES: usize = 1000;
 pub async fn read(
     session: &mut impl NoticeRead,
     probe: &Probe,
+    tables: &[TableStat],
     indexes: &mut [IndexStat],
     coverage: &mut Coverage,
 ) -> (IndexPopulation, Option<f64>) {
@@ -103,7 +108,14 @@ pub async fn read(
     let nodes = epochs.iter().map(|epoch| epoch.node.clone()).collect::<BTreeSet<NodeId>>();
     let observations = ReadOutcome::Complete(epochs);
     let reset = common_epoch(&nodes, &nodes, &observations, &observations).map(|at| at.as_str());
-    let partial = apply_usage(rows, &nodes, indexes, reset);
+    // Only partitions have rows. So no node counts how often it read the index of the whole table, and none lacks that count.
+    let partitioned: BTreeSet<_> = tables
+        .iter()
+        .filter(|table| table.kind.as_deref() == Some(PARTITIONED_TABLE_KIND))
+        .map(|table| (table.schema.as_str(), table.name.as_str()))
+        .collect();
+    let is_counted = |index: &IndexStat| !partitioned.contains(&(index.schema.as_str(), index.table.as_str()));
+    let partial = apply_usage(rows, &nodes, indexes, reset, is_counted);
     let population = if partial {
         coverage.partial(
             &DocdbRead::IndexUsage.source(),
@@ -143,6 +155,7 @@ fn apply_usage(
     nodes: &BTreeSet<NodeId>,
     indexes: &mut [IndexStat],
     reset: Option<&str>,
+    is_counted: impl Fn(&IndexStat) -> bool,
 ) -> bool {
     use std::collections::btree_map::Entry;
     let mut usage = BTreeMap::new();
@@ -170,7 +183,7 @@ fn apply_usage(
         let key = (index.schema.clone(), index.table.clone(), index.name.clone());
         index.reads = usage.get(&key).copied().flatten().map(|count| count as f64);
         index.counters_since = index.reads.and(reset).map(str::to_string);
-        partial |= index.reads.is_none();
+        partial |= index.reads.is_none() && is_counted(index);
     }
     partial
 }

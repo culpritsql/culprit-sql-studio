@@ -99,7 +99,8 @@ pub async fn observe(
     let constraints = coverage.read_bounded(&sources::CONSTRAINTS, constraints).unwrap_or_default();
     let mut workload = workload::read(session, &probe, options.top_queries, &mut coverage, profile).await;
     let storage = catalog::details(session, &mut tables, &mut indexes, &mut coverage).await;
-    let (index_population, uptime_hours) = index_usage::read(session, &probe, &mut indexes, &mut coverage).await;
+    let (index_population, uptime_hours) =
+        index_usage::read(session, &probe, &tables, &mut indexes, &mut coverage).await;
     session.before_deadline().await;
     let node_resources = resources::collect(driver, session, &mut coverage).await;
     session.before_deadline().await;
