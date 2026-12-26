@@ -161,7 +161,6 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<DatasetFiel
 /// Only these observations nominate a waiting follow-up before a read has been enrolled.
 pub fn from_observed_wait(class: WaitClass, mechanism: Option<WaitMechanism>) -> Option<MssqlQuestion> {
     match (class, mechanism) {
-        (WaitClass::Workers, None) => Some(MssqlQuestion::WorkerStarvation),
         (WaitClass::Network, Some(WaitMechanism::ClientResultOutput)) => Some(MssqlQuestion::OutputGrantRetention),
         _ => None,
     }
@@ -332,15 +331,10 @@ mod tests {
     }
 
     #[test]
-    fn observed_queue_and_result_transfer_nominate_only_their_own_live_reads() {
-        for (class, mechanism, expected) in [
-            (WaitClass::Workers, None, MssqlQuestion::WorkerStarvation),
-            (WaitClass::Network, Some(WaitMechanism::ClientResultOutput), MssqlQuestion::OutputGrantRetention),
-        ] {
-            let question = from_observed_wait(class, mechanism).unwrap();
-            assert_eq!(question, expected);
-            assert!(definition(question).policy.needs_live_episode);
-        }
+    fn an_observed_result_transfer_nominates_only_its_own_live_read() {
+        let question = from_observed_wait(WaitClass::Network, Some(WaitMechanism::ClientResultOutput)).unwrap();
+        assert_eq!(question, MssqlQuestion::OutputGrantRetention);
+        assert!(definition(question).policy.needs_live_episode);
         assert_eq!(from_observed_wait(WaitClass::Network, None), None);
         assert_eq!(from_observed_wait(WaitClass::Memory, None), None);
     }

@@ -1,6 +1,6 @@
 //! Which waits of a request start an investigation, and what the request has to carry for it.
 use super::MssqlDiagnosticSignal as Signal;
-use crate::{activity::MssqlActivityPoint, source_read::MssqlQuestion, test_support::page_waits};
+use crate::{activity::MssqlActivityPoint, test_support::page_waits};
 use culprit_check_kit::{
     incident_limit::{IncidentLimit, Trouble, WaitLimit},
     own_signals::{GeneralQuestion, OwnSignal, SignalName},
@@ -77,17 +77,15 @@ fn each_wait_is_followed_where_its_resource_is_known() {
 }
 
 #[test]
-fn only_a_worker_wait_is_asked_about_without_an_enrolled_request() {
+fn each_shortage_asks_about_the_others_too() {
     for class in [Class::ExecutionGrant, Class::CompilationAdmission, Class::WorkerQueue, Class::LogRateGovernance] {
         let signal = Signal::request(&waiting(Some(class), RequestDatabase)).unwrap();
-        let expected = (class == Class::WorkerQueue).then_some(MssqlQuestion::WorkerStarvation);
-        assert_eq!(signal.unenrolled_wait_question(), expected, "{class:?}");
         // Memory and compilation have a report of their own. The case follows it, and not each of its other reads.
         let general = match class {
             Class::ExecutionGrant | Class::CompilationAdmission => GeneralQuestion::AboutTheRequestAndOthers,
-            // No poll shows a text, and the question about the log's components names nobody.
-            Class::LogRateGovernance => GeneralQuestion::AboutThoseInvolved,
-            _ => GeneralQuestion::Nothing,
+            // No poll shows a text. The question about the log's components names nobody, and the one about the workers
+            // reads only the texts of those who are still there.
+            _ => GeneralQuestion::AboutThoseInvolved,
         };
         assert_eq!(signal.general_question(), general, "{class:?}");
         assert_eq!(signal.contended(), Some(Contended::Shortage(class)), "what all who wait like this have in common");
@@ -158,7 +156,6 @@ fn every_page_a_request_waits_for_is_followed() {
     for signal in &followed {
         assert!(signal.is_valid() && matches!(signal.contended(), Some(Contended::Resource(_))));
         assert_eq!((signal.activity_key(), question(signal).as_str()), (&request.key, "page"));
-        assert_eq!(signal.unenrolled_wait_question(), None);
         assert_eq!(signal.general_question(), GeneralQuestion::AboutTheRequestAndOthers);
     }
 }

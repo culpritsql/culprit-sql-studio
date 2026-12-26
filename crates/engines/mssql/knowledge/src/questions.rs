@@ -22,7 +22,7 @@ asks!(MssqlDiagnosticSignal {
         "mssql.focused-shared-compiler-admission",
         "mssql.query-compilation",
     ]),
-    WorkerStarvation => Asks::Reads(&["mssql.worker-starvation"]),
+    WorkerStarvation => Asks::Reads(&["mssql.worker-starvation", "mssql.blocking"]),
 });
 
 asks!(MssqlOriginalCondition {

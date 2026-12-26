@@ -4,7 +4,7 @@ use crate::telemetry::source_read::{
     CollectionDescription, DiagnosticEpisode, DiagnosticEvidenceRef, ExportedRecord, IncidentJournal, Result,
     SourceReadStages, invalid,
 };
-use crate::telemetry::{DiagnosticOriginalRow, DiagnosticSignal, EngineSignal};
+use crate::telemetry::{DiagnosticOriginalRow, DiagnosticSignal};
 use culprit_model::waits::WaitMechanism;
 use culprit_mssql::{facts::MssqlFact, source_read::from_observed_wait};
 use culprit_mssql_portable::capture::MssqlQuestion;
@@ -18,14 +18,9 @@ impl OwnFollowups<IncidentJournal> for MssqlFact<(), (), ()> {
     type Proof = MssqlPrerequisite;
 
     fn awaited(episode: &DiagnosticEpisode) -> Option<MssqlQuestion> {
-        match &episode.signal {
-            DiagnosticSignal::ClientResultOutput { .. } => {
-                let output = WaitMechanism::ClientResultOutput;
-                from_observed_wait(output.class(), Some(output))
-            }
-            DiagnosticSignal::Engine(EngineSignal::Mssql(signal)) => signal.unenrolled_wait_question(),
-            _ => None,
-        }
+        let DiagnosticSignal::ClientResultOutput { .. } = &episode.signal else { return None };
+        let output = WaitMechanism::ClientResultOutput;
+        from_observed_wait(output.class(), Some(output))
     }
 
     fn nominate(question: MssqlQuestion, episode: &DiagnosticEpisode) -> Option<MssqlPrerequisite> {

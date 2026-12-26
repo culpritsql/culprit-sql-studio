@@ -1,4 +1,5 @@
-//! Who waits for the log rate blocks nobody, so there is no chain. The incident still asks what those involved run.
+//! Who waits for the log rate or for a worker blocks nobody, so there is no chain. The incident still asks what those
+//! involved run.
 use super::{
     ActivityObservation, CollectionDescription, DefinitionPayload, DiagnosticAnalysisIssue, DiagnosticCaptureRef,
     DiagnosticCheckpoint, DiagnosticFocus, NativeIdentity, SourceObservation, StateSourceCoverage, actor,
@@ -17,9 +18,9 @@ use culprit_protocol::activity::{
 };
 use culprit_protocol::{ActivityWaitClass, DiagnosticAnalysisStatus, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS};
 
-/// Three requests that wait for the log rate.
-fn waiting() -> Vec<ActivityObservation> {
-    let mut rows = resource_waiters(ActivityWaitClass::LogRateGovernance, 60, 3, 1_000);
+/// Three requests that wait for the same.
+fn waiting(shortage: ActivityWaitClass) -> Vec<ActivityObservation> {
+    let mut rows = resource_waiters(shortage, 60, 3, 1_000);
     for (row, statement) in rows.iter_mut().zip(["insert", "delete", "insert"]) {
         row.statement_identity = Some(NativeIdentity::new(statement));
     }
@@ -71,11 +72,13 @@ fn read(focus: &ActivityRequestFocus, chain: ChainAnswers) -> (CollectionDescrip
 }
 
 #[test]
-fn an_incident_about_the_log_rate_asks_what_each_of_them_runs() {
-    let (_, focus, chain) = asked(waiting());
-    assert_eq!(focus.original.key.session.id, "60");
-    let others = chain.members.iter().map(|one| one.key.session.id.as_str()).collect::<Vec<_>>();
-    assert_eq!(others, ["61"], "the third runs the same as the first");
+fn an_incident_about_the_log_rate_or_about_workers_asks_what_each_of_them_runs() {
+    for shortage in [ActivityWaitClass::LogRateGovernance, ActivityWaitClass::WorkerQueue] {
+        let (_, focus, chain) = asked(waiting(shortage));
+        assert_eq!(focus.original.key.session.id, "60");
+        let others = chain.members.iter().map(|one| one.key.session.id.as_str()).collect::<Vec<_>>();
+        assert_eq!(others, ["61"], "{shortage:?}: the third runs the same as the first");
+    }
 }
 
 /// Whoever has written the most can be busy with something else by now, and then waits for nothing.
@@ -94,7 +97,7 @@ fn the_question_about_the_log_rate_begins_with_whoever_wrote_the_most() {
         opened_by_user: Some(true),
         log_bytes: Some(Counter::new(8_589_934_592)),
     });
-    let (_, _, chain) = asked(waiting().into_iter().chain([writer]).collect());
+    let (_, _, chain) = asked(waiting(ActivityWaitClass::LogRateGovernance).into_iter().chain([writer]).collect());
     let others = chain.members.iter().map(|one| one.key.session.id.as_str()).collect::<Vec<_>>();
     assert_eq!(others, ["70", "61"]);
 }
@@ -102,7 +105,7 @@ fn the_question_about_the_log_rate_begins_with_whoever_wrote_the_most() {
 #[test]
 fn the_answer_about_the_log_rate_is_complete_with_the_texts_and_has_no_report() {
     use DiagnosticAnalysisStatus::{Partial, Recorded, Unresolved};
-    let (opened, focus, chain) = asked(waiting());
+    let (opened, focus, chain) = asked(waiting(ActivityWaitClass::LogRateGovernance));
     let own = ChainMember::of(&focus.original);
     let text = DefinitionPayload::from_redacted_text("INSERT orders".into());
     let texts = std::iter::once(&own)

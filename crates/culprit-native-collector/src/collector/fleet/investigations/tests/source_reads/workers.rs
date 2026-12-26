@@ -151,6 +151,33 @@ async fn request_and_sessionless_shared_originals_plan_one_bounded_question_and_
         );
     }
 }
+/// Who has the workers shows only for a moment, and the server keeps the texts for longer.
+#[tokio::test]
+async fn the_workers_are_asked_about_first_and_then_what_those_who_wait_run() {
+    let mut fixture = fixture(false, true).await;
+    let mut texts = fixture.backend.recipe.clone();
+    texts.id = "fixture.texts".into();
+    texts.selector = RecipeSelector::Focused(FocusedRecipeKind::Blocking);
+    let RecipeAdmission::Measured(cost) = &mut texts.admission else { panic!() };
+    (cost.recipe_id, cost.selector) = (texts.id.clone(), texts.selector.clone());
+    cost.scope = RecipeCostScope::Activity(fixture.backend.activity.source.diagnostic_scope().unwrap());
+    assert!(texts.is_valid(), "mock accounting is never production qualification");
+    let order = [fixture.backend.recipe.selector.clone(), texts.selector.clone()];
+    fixture.backend.additional_recipes.push(texts);
+    let mut runtime = Runtime::from_fixture(fixture).await;
+    assert!(runtime.enroll().await);
+    let [first] = runtime.fixture.journal.focused_intents().await.unwrap().try_into().unwrap();
+    let job = runtime.take_focus().await;
+    let result = runtime.execute(&job).await;
+    assert_eq!(result.event.status, CollectionStatus::Complete);
+    runtime.finish(result.outcome).await;
+    let policies = runtime.policies();
+    analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap();
+    runtime.follow_read().await;
+    let [second] = runtime.fixture.journal.focused_intents().await.unwrap().try_into().unwrap();
+    assert_eq!([first.focus.selector(), second.focus.selector()], order);
+    assert_eq!(first.episode_id, second.episode_id);
+}
 #[tokio::test]
 async fn unqualified_worker_recipes_retain_both_original_trigger_shapes_and_open_no_native_followup() {
     for shared in [false, true] {
@@ -301,7 +328,9 @@ async fn a_refusal_stays_the_reason_through_the_next_poll_and_the_end_of_its_inc
     runtime.complete_empty_baseline().await;
     let ended = answered(&runtime).await;
     assert_eq!((ended.lifecycle, state(&ended)), (DiagnosticLifecycle::Resolved, reason));
-    assert!(owed(&runtime).await.is_empty(), "it is over, so nothing is asked about it any more");
+    let question = SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation);
+    let focus = Box::new(ended.source_reads.get(question).unwrap().focus.clone());
+    assert!(!ended.needs_question(&DiagnosticFocus::SourceRead { focus }), "it is over, so nobody has the workers now");
 }
 #[tokio::test]
 async fn source_failure_cancel_and_context_change_are_persisted_without_successful_worker_answers() {

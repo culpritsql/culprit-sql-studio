@@ -1778,7 +1778,9 @@ For a long-running query the collector first asks what the query is doing. A SQL
 workers is first asked what they wait for, as described under `page-task-holders`; the general question comes next and
 is still a first follow-up. On a PostgreSQL standby the collector first asks what holds up recovery, because the server
 cancels a query that does, by default after 30 seconds (`max_standby_streaming_delay`). The general question follows at
-least 60 seconds later. If the server has cancelled the query by then, that answer is missing.
+least 60 seconds later. If the server has cancelled the query by then, that answer is missing. If a request of SQL Server
+waits for a worker, the collector first asks who has the workers, because that shows only for a moment. What those who
+wait run is the second question, and the server can still answer it when they have gone on.
 
 When SQL Server still has the plan of the running statement, the collector then asks which operators of it are at work,
 and keeps the plan with the answer. A statement whose first run hasn't ended gets this question too. SQL Server adds a
@@ -2278,6 +2280,9 @@ then of the others with the most log, and then of the ones who only wait, for up
 Server finds each text by the name that the poll recorded, so the statement may have ended by then, as long as the text
 is still in the server's memory. This question doesn't look at the sessions again. On Azure SQL Database it isn't held
 back while the log is at its limit either, because that is what the incident is about.
+
+An incident about requests that wait for a worker (`THREADPOOL`) asks the same about up to twelve different statements of
+those who waited in that poll. The question about the workers reads only the texts of those who are still there.
 
 The question about a request that waits to compile a statement (`RESOURCE_SEMAPHORE_QUERY_COMPILE`) does the same for the
 others who waited to compile in that poll. It reads their texts with the query that already read the one of the request

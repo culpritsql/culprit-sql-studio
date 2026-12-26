@@ -113,15 +113,6 @@ impl MssqlDiagnosticSignal {
                 resource: resource.clone(),
             })
     }
-
-    pub fn unenrolled_wait_question(&self) -> Option<crate::source_read::MssqlQuestion> {
-        match self {
-            Self::WorkerStarvation { .. } => {
-                crate::source_read::from_observed_wait(culprit_model::waits::WaitClass::Workers, None)
-            }
-            _ => None,
-        }
-    }
 }
 
 impl OwnSignal for MssqlDiagnosticSignal {
@@ -175,7 +166,8 @@ impl OwnSignal for MssqlDiagnosticSignal {
         match self {
             // The poll saw the request. Which task waited for which page comes from the page of tasks.
             Self::PageTaskWait { .. } => GeneralQuestion::AboutItsEvidence,
-            Self::LogRateGovernance { .. } => GeneralQuestion::AboutThoseInvolved,
+            // No poll shows a text, and the other question of these two reads none of whoever has gone on.
+            Self::LogRateGovernance { .. } | Self::WorkerStarvation { .. } => GeneralQuestion::AboutThoseInvolved,
             _ => match self.primary_questions(None)[0]
                 .map(|first| crate::focused_recipe::rules(first).recipe.whole_poll)
             {
