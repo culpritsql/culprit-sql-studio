@@ -117,7 +117,7 @@ impl Fixture {
     fn expect_analysis(&mut self) {
         let analyzer = ComponentVersion { component: "checks".into(), version: Some("1".into()), revision: None };
         let registration = SynthesisRegistration::new(analyzer, "rules", None).unwrap();
-        self.files.register_synthesis(&registration).unwrap();
+        self.files.register_synthesis(&registration, |_| Ok(())).unwrap();
     }
     fn analysis_ended(&mut self, committed: &CommittedRange) {
         let id = committed.manifest().capture.observation_id.clone();

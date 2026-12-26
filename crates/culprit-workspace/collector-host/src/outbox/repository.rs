@@ -1017,8 +1017,8 @@ pub fn held_for_diagnoses(conn: &JournalRead<'_>) -> Result<Space> {
         .query_row(
             "SELECT count(*),coalesce(sum(charged_bytes),0) FROM captures WHERE observation_id IN
              (SELECT observation_id FROM diagnostic_pins
-              WHERE substr(owner,1,length(?1))=?1 OR substr(owner,1,length(?2))=?2)",
-            [super::records::diagnostics::INPUT_OWNER, super::records::queue::JOB_OWNER],
+              WHERE substr(owner,1,length(?1))=?1 OR substr(owner,1,length(?2))=?2 OR substr(owner,1,length(?3))=?3)",
+            [super::records::diagnostics::INPUT_OWNER, queue::JOB_OWNER, queue::PLAN_OWNER],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .map_err(failed_here!())?;

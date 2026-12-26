@@ -538,7 +538,7 @@ async fn worker_admits_the_authenticated_catalog_rows_before_calling_the_analyze
 }
 
 #[tokio::test]
-async fn narrowed_worker_cannot_retire_the_installed_full_roster_job() {
+async fn a_worker_with_fewer_engines_waits_until_it_is_installed_and_the_full_one_gets_its_job_back() {
     let temporary = tempfile::tempdir().unwrap();
     let (root, mut outbox) = box_at(&temporary);
     let seen = Arc::new(Mutex::new(vec![]));
@@ -569,13 +569,13 @@ async fn narrowed_worker_cannot_retire_the_installed_full_roster_job() {
 
     drop(outbox);
     let mut outbox = Outbox::open(crate::collector::capture::test_capture_admission(), &root).unwrap();
-    let owner = OperationGuard::new(budget.timeout).unwrap();
-    let error = outbox.register_automatic_synthesis(&narrow, owner.handle(), ()).await.unwrap_err();
-    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
-    assert_eq!(counts(&outbox).await, queued);
+    install(&mut outbox, &narrow).await;
+    assert_eq!(counts(&outbox).await, queued, "it has taken the job over");
+    drop(outbox);
+    let mut outbox = Outbox::open(crate::collector::capture::test_capture_admission(), &root).unwrap();
     install(&mut outbox, &full).await;
     let SynthesisTurn::Committed { primary, queue_retired: true, .. } = turn(&outbox, &full).await else {
-        panic!("full worker should still own its original");
+        panic!("the full worker makes it");
     };
     assert_eq!(primary, expected);
     assert!(matches!(turn(&outbox, &full).await, SynthesisTurn::Idle));

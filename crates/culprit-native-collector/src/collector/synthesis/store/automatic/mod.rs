@@ -28,7 +28,8 @@ pub(crate) use points::pin_diagnostic_history;
 
 impl Outbox {
     /// Install the host's pure analyzer before its first source reservation. The durable policy and pending
-    /// work survive restart; the executable callback and source authority are never serialized.
+    /// work survive restart; the executable callback and source authority are never serialized. An analyzer with other
+    /// rules than the last one takes over the pending work.
     pub async fn register_automatic_synthesis(
         &mut self,
         automatic: &AutomaticSynthesis,
@@ -39,10 +40,12 @@ impl Outbox {
         automatic.analyzer()?;
         let registration = automatic.registration().clone();
         control.check()?;
+        let records = self.records().clone();
         self.delivery()
             .with_read_operation(control, worker_guard, move |files, control| {
                 control.check()?;
-                files.register_synthesis(&registration)?;
+                // Other rules may be faster.
+                files.register_synthesis(&registration, |tx| records.forget(tx, Stage::Synthesis))?;
                 Ok(CaptureWork::Read(()))
             })
             .await
@@ -266,7 +269,12 @@ impl Files {
         Ok(SynthesisTurn::Failed { primary: job.primary.clone(), code: error.code, rule: rule_of(error) })
     }
 
-    pub(in crate::collector) fn register_synthesis(&mut self, registration: &SynthesisRegistration) -> Result<()> {
+    /// `rules_change` joins the takeover if the queue worked by other rules until now.
+    pub(in crate::collector) fn register_synthesis(
+        &mut self,
+        registration: &SynthesisRegistration,
+        rules_change: impl FnOnce(&capture_journal::CaptureTx<'_>) -> Result<()>,
+    ) -> Result<()> {
         if self.lifecycle.native_reservation_started() || !self.local_output_mutation_ready()? {
             return Err(locate_error!(problem(OutboxProblem::RecoveryRequired)));
         }
@@ -274,7 +282,11 @@ impl Files {
         if self.journal.limits().max_captures < 2 || self.journal.limits().max_bytes <= headroom + CAPTURE_ALLOWANCE {
             return Err(locate_error!(problem(OutboxProblem::Capacity)));
         }
-        self.journal.with_accounted_tx(|tx| journal::install(tx, registration))?;
+        self.journal.with_accounted_tx(
+            |tx| {
+                if journal::install(tx, registration)? { rules_change(tx) } else { Ok(()) }
+            },
+        )?;
         self.extensions.set_synthesis_registered(true);
         Ok(())
     }

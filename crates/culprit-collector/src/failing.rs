@@ -321,6 +321,14 @@ impl Failing {
         self.stage_works(stage) || was_known
     }
 
+    /// Something else does the work of this stage from now on, so every piece gets all its tries again.
+    pub fn forget(&mut self, stage: Stage) {
+        if let Some(failures) = self.0.get_mut(&stage) {
+            failures.pieces.clear();
+            failures.begin_anew();
+        }
+    }
+
     /// One step of this stage went well, although its piece isn't done yet. Whether that changes anything. The pieces that
     /// failed keep the count of their tries, or one that always fails would begin anew with each success of another one.
     /// Once the stage works again, they wait only as long as they would have to by themselves.

@@ -1,6 +1,10 @@
 //! What the collector knows about its own work, saved beside the captures so that it outlives a restart. The writer, the
 //! analysis and whoever reports about them share it.
-use super::{Files, records::service, repository::Journal};
+use super::{
+    Files,
+    records::service,
+    repository::{CaptureTx, Journal},
+};
 use crate::collector::blocking_state::BlockingState;
 use culprit_collector::{
     ending::Ended,
@@ -101,6 +105,12 @@ impl ServiceRecords {
     pub async fn went_well(&self, stage: Stage, piece: &str) -> Result<()> {
         let is_news = self.failing.lock().went_well(stage, piece);
         if is_news { self.save(FAILING, self.failing.to_json()).await } else { Ok(()) }
+    }
+
+    /// Every piece of this stage gets all its tries again, together with the change that is the reason for it.
+    pub(crate) fn forget(&self, tx: &CaptureTx<'_>, stage: Stage) -> Result<()> {
+        self.failing.lock().forget(stage);
+        service::write(tx, FAILING, &self.failing.to_json())
     }
 
     /// One step went well, although its piece isn't done yet.

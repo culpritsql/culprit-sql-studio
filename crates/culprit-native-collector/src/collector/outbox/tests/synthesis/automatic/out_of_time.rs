@@ -1,6 +1,6 @@
 //! An analysis that has no time to end. The limit says something about the machine and nothing about the sample, so it is
 //! tried again after a while, a fixed number of times. The others don't wait for it.
-use super::*;
+use super::{failures::NewRules, *};
 use crate::collector::outbox::ServiceRecords;
 use culprit_collector::failing::Stage;
 use culprit_model::{ErrorCode, error_detail::CollectionStop};
@@ -8,7 +8,7 @@ use std::{collections::BTreeSet, time::Duration};
 use tokio::time::advance;
 
 /// The samples for which there is no time.
-type Slow = Arc<Mutex<BTreeSet<String>>>;
+pub(super) type Slow = Arc<Mutex<BTreeSet<String>>>;
 
 struct Hurried {
     ordinary: QueueAnalysis,
@@ -29,25 +29,34 @@ impl Synthesizer for Hurried {
     }
 }
 
-fn hurried() -> (Slow, AutomaticSynthesis) {
+fn analysis(slow: &Slow) -> Hurried {
+    Hurried { ordinary: QueueAnalysis { seen: Arc::default(), cancel: None }, slow: slow.clone() }
+}
+
+pub(super) fn hurried() -> (Slow, AutomaticSynthesis) {
     let slow = Slow::default();
-    let ordinary = QueueAnalysis { seen: Arc::default(), cancel: None };
-    let analyzer = Arc::new(Hurried { ordinary, slow: slow.clone() });
+    let analyzer = Arc::new(analysis(&slow));
+    (slow, AutomaticSynthesis::new(analyzer, CompletedCaptureBudget::default()).unwrap())
+}
+
+pub(super) fn hurried_by_new_rules() -> (Slow, AutomaticSynthesis) {
+    let slow = Slow::default();
+    let analyzer = Arc::new(NewRules(analysis(&slow)));
     (slow, AutomaticSynthesis::new(analyzer, CompletedCaptureBudget::default()).unwrap())
 }
 
 /// A finished sample of this connection for whose analysis there is no time.
-async fn slow_one(outbox: &mut Outbox, connection: &str, slow: &Slow) -> String {
+pub(super) async fn slow_one(outbox: &mut Outbox, connection: &str, slow: &Slow) -> String {
     let id = complete_for(outbox, connection).await.capture.observation_id;
     slow.lock().unwrap().insert(id.clone());
     id
 }
 
-fn waits(turn: &SynthesisTurn) -> bool {
+pub(super) fn waits(turn: &SynthesisTurn) -> bool {
     matches!(turn, SynthesisTurn::Deferred { reason: SynthesisDeferral::LocalBudget })
 }
 
-fn is_about(turn: &SynthesisTurn, id: &str) -> bool {
+pub(super) fn is_about(turn: &SynthesisTurn, id: &str) -> bool {
     matches!(turn, SynthesisTurn::Committed { primary, .. } if primary.capture.observation_id == id)
 }
 
@@ -56,7 +65,7 @@ fn told(records: &ServiceRecords) -> Vec<(Stage, String, bool)> {
     told.map(|work| (work.stage, work.piece.clone(), work.given_up)).collect()
 }
 
-const MINUTE: Duration = Duration::from_secs(60);
+pub(super) const MINUTE: Duration = Duration::from_secs(60);
 
 #[tokio::test(start_paused = true)]
 async fn the_analysis_is_made_later_and_the_others_dont_wait_for_it() {

@@ -64,6 +64,10 @@ original through the existing canonical reader, keeps acquisition clocks separat
 unqualified context. A fully retrieved capture does not establish complete native coverage. Zero findings retain
 the check assessments and limitations; missing evidence cannot become a healthy verdict.
 
+Another version of Culprit, or one with other engines, takes over what waits. It selects the context again and makes each
+analysis by its own rules, with all its tries. If an older version comes back, it makes only the analyses that it hasn't
+made before.
+
 Local analysis continues in delivery-only mode and while native collection is fenced. Its cumulative allowance is
 100,000 rows, 64 MiB of verified inputs and 30 seconds; each output is limited to 16 MiB. These limits govern local
 files and CPU. They do not increase a source query budget. Settled analysis failures remain separate from native

@@ -127,7 +127,7 @@ async fn backlog(outbox: &Outbox) -> crate::collector::synthesis::SynthesisBackl
 
 async fn counts(outbox: &Outbox) -> (u32, u32, u32, u32) {
     outbox.files.run(|||files|{
-        Ok(files.journal.test_conn().query_row("SELECT (SELECT count(*) FROM synthesis_jobs),(SELECT count(*) FROM synthesis_processed),(SELECT count(*) FROM synthesized_outputs),(SELECT count(*) FROM diagnostic_pins WHERE owner LIKE 'synthesis:job:%')",[],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?))).unwrap())
+        Ok(files.journal.test_conn().query_row("SELECT (SELECT count(*) FROM synthesis_jobs),(SELECT count(*) FROM synthesis_processed),(SELECT count(*) FROM synthesized_outputs),(SELECT count(DISTINCT replace(owner,'synthesis:plan:','synthesis:job:')||':'||observation_id) FROM diagnostic_pins WHERE owner LIKE 'synthesis:job:%' OR owner LIKE 'synthesis:plan:%')",[],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?))).unwrap())
     }).await.unwrap()
 }
 

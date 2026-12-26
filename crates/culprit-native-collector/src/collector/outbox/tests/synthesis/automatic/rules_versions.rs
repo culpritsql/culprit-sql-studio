@@ -1,5 +1,10 @@
 //! Which analyses an original gets over restarts and with other rules.
-use super::{failures::NewRules, *};
+use super::{
+    failures::NewRules,
+    out_of_time::{MINUTE, Slow, hurried, hurried_by_new_rules, is_about, slow_one, waits},
+    *,
+};
+use tokio::time::advance;
 
 /// Every analysis that is due, with the original it is about.
 async fn analyses_due(outbox: &mut Outbox, automatic: &AutomaticSynthesis) -> Vec<(DiagnosticCaptureRef, String)> {
@@ -94,4 +99,88 @@ async fn an_analysis_that_fails_by_new_rules_is_given_up_although_the_old_rules_
     assert!(matches!(turn(&outbox, &new).await, SynthesisTurn::Idle));
     let state = backlog(&outbox).await;
     assert_eq!((state.pending, state.failed, state.failure_watermark.total), (0, 2, 2));
+}
+
+fn ordinary() -> (AutomaticSynthesis, AutomaticSynthesis) {
+    let new = NewRules(QueueAnalysis { seen: Arc::default(), cancel: None });
+    let new = AutomaticSynthesis::new(Arc::new(new), CompletedCaptureBudget::default()).unwrap();
+    (automatic(Arc::default(), None), new)
+}
+
+/// A new version starts at any time, and then something always waits.
+#[tokio::test]
+async fn new_rules_take_over_what_waits_with_and_without_a_plan_and_make_each_analysis_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, mut outbox) = box_at(&temp);
+    let guard = OperationGuard::new(CompletedCaptureBudget::default().timeout).unwrap();
+    let handle = guard.handle();
+    let old = automatic(Arc::default(), Some(Arc::new(Mutex::new(Some(guard)))));
+    install(&mut outbox, &old).await;
+    let planned = complete(&mut outbox).await;
+    let plain = complete(&mut outbox).await;
+    assert!(outbox.delivery().synthesize_pending(&old, handle, ()).await.is_err(), "it ends after its plan");
+    drop(outbox);
+
+    let mut outbox = Outbox::open(crate::collector::capture::test_capture_admission(), &root).unwrap();
+    let (_, new) = ordinary();
+    install(&mut outbox, &new).await;
+    assert_eq!(counts(&outbox).await, (2, 0, 0, 2));
+    let made = analyses_due(&mut outbox, &new).await;
+    let originals = [&planned, &plain].map(|manifest| original(&root, manifest));
+    assert_eq!(made.iter().map(|(primary, _)| primary.clone()).collect::<Vec<_>>(), originals);
+    assert_eq!(counts(&outbox).await, (0, 2, 2, 0));
+}
+
+/// Whoever goes back to the version before loses no analysis and gets none twice.
+#[tokio::test]
+async fn the_older_version_that_comes_back_makes_only_what_it_hasnt_made() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, mut outbox) = box_at(&temp);
+    let (old, new) = ordinary();
+    install(&mut outbox, &old).await;
+    let first = complete(&mut outbox).await;
+    assert_eq!(analyses_due(&mut outbox, &old).await.len(), 1);
+    let second = complete(&mut outbox).await;
+    let [first, second] = [first, second].map(|manifest| original(&root, &manifest));
+    let mut ids = std::collections::BTreeSet::new();
+    let due: [(&AutomaticSynthesis, &[&DiagnosticCaptureRef]); 3] =
+        [(&new, &[]), (&old, &[&second]), (&new, &[&first, &second])];
+    for (rules, expected) in due {
+        drop(outbox);
+        outbox = Outbox::open(crate::collector::capture::test_capture_admission(), &root).unwrap();
+        install(&mut outbox, rules).await;
+        if expected.is_empty() {
+            continue; // It ends before it has made one.
+        }
+        let made = analyses_due(&mut outbox, rules).await;
+        assert_eq!(made.iter().map(|(primary, _)| primary).collect::<Vec<_>>(), expected);
+        ids.extend(made.into_iter().map(|(_, id)| id));
+    }
+    assert_eq!(ids.len(), 3);
+}
+
+/// The new version may be faster, so it doesn't inherit how often the old one had no time.
+#[tokio::test(start_paused = true)]
+async fn an_analysis_that_rests_gets_all_its_tries_again_from_new_rules() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, mut outbox) = box_at(&temp);
+    let (slow, old) = hurried();
+    install(&mut outbox, &old).await;
+    let late = slow_one(&mut outbox, "one", &slow).await;
+    assert!(waits(&turn(&outbox, &old).await));
+    advance(MINUTE).await;
+    assert!(waits(&turn(&outbox, &old).await));
+    assert!(matches!(turn(&outbox, &old).await, SynthesisTurn::Idle), "it rests for two minutes");
+    drop(outbox);
+
+    let mut outbox = Outbox::open(crate::collector::capture::test_capture_admission(), &root).unwrap();
+    let (slow, new): (Slow, _) = hurried_by_new_rules();
+    slow.lock().unwrap().insert(late.clone());
+    install(&mut outbox, &new).await;
+    for minutes in [1, 2, 4, 8, 8] {
+        assert!(waits(&turn(&outbox, &new).await), "it goes at once, and then after the usual pauses");
+        advance(MINUTE * minutes).await;
+    }
+    slow.lock().unwrap().clear();
+    assert!(is_about(&turn(&outbox, &new).await, &late), "the sixth try is still to come");
 }
