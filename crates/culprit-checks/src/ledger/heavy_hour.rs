@@ -247,7 +247,7 @@ pub(super) fn finished_work(ledger: &Ledger, statement: &StatementId) -> Vec<Hea
 
 /// The quiet hours that ended an incident with these kinds of work. The work that stays high for days is
 /// still the same incident, although it doesn't grow any more. An hour that nobody read says neither that it goes on
-/// nor that it is over. `hours` starts after the hour that opened it.
+/// nor that it is over. `hours` starts after the last hour in which the statement was heavy.
 pub(super) fn quiet_after(
     ledger: &Ledger,
     statement: &StatementId,

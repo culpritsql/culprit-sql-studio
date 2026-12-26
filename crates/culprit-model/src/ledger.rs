@@ -28,6 +28,12 @@ impl UtcHour {
         Self(at.datetime().timestamp().div_euclid(3600))
     }
 
+    /// The first one that has no time before this.
+    pub fn starting_from(at: &UtcInstant) -> Self {
+        let hour = Self::containing(at);
+        if hour.start().as_ref() == Some(at) { hour } else { hour.earlier(-1) }
+    }
+
     /// `None` outside the years that can be written as a time.
     pub fn start(self) -> Option<UtcInstant> {
         self.second(0)

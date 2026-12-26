@@ -9,6 +9,8 @@ fn an_hour_belongs_to_one_day_of_utc() {
     let hour = |at: &str| UtcHour::containing(&UtcInstant::parse(at).unwrap());
     assert_eq!(hour("1970-01-02T01:59:59Z"), UtcHour(25));
     assert_eq!(hour("1970-01-02T02:00:00Z"), UtcHour(26));
+    let from = |at: &str| UtcHour::starting_from(&UtcInstant::parse(at).unwrap());
+    assert_eq!((from("1970-01-02T02:00:00Z"), from("1970-01-02T02:00:00.001Z")), (UtcHour(26), UtcHour(27)));
     assert_eq!(hour("2030-05-07T00:30:00+02:00"), hour("2030-05-06T22:00:00Z"));
     assert_eq!(
         (UtcHour(25).in_day(), UtcHour(23).in_day(), UtcHour(-1).in_day()),

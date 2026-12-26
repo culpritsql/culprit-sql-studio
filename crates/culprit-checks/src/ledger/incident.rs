@@ -42,9 +42,11 @@ pub fn opening(heavy: &HeavyStatement, ledger: &Ledger) -> Option<HeavyStatement
 #[derive(Clone, Copy)]
 pub struct OpenIncident<'a> {
     pub opened: &'a HeavyStatement,
-    /// The hour in which it opened, or in which it last came back: a pause before that can't end it again.
+    /// The hour in which it opened, or in which it last came back. An hour before that says nothing about it.
     pub since: &'a UtcInstant,
-    /// How far the statement was read when it last needed that much.
+    /// How far the statement was read when it last needed that much. Only a later hour can be quiet. An hour that is
+    /// captured again can have more of what the others did, so the ledger can call it light although the incident went on
+    /// in it.
     pub last_seen_at: &'a UtcInstant,
 }
 
@@ -79,7 +81,7 @@ pub fn after_hour(incident: OpenIncident<'_>, read: &RecordedHour, ledger: &Ledg
         return if is_known { AfterHour::Known } else { AfterHour::GoesOn };
     }
     let measures = opened.work.iter().map(|work| work.measure);
-    let since_then = UtcHour(since.0 + 1)..UtcHour(hour.0 + 1);
+    let since_then = UtcHour::starting_from(last_seen_at)..UtcHour(hour.0 + 1);
     let quiet = quiet_after(ledger, &opened.statement, measures, since_then);
     quiet.map_or(AfterHour::Undecided, |quiet| AfterHour::Over { quiet })
 }

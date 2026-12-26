@@ -112,6 +112,21 @@ fn it_is_over_after_three_quiet_hours_that_were_read() {
     assert_eq!(after(&opened, 101, &[], &quiet([98, 99, 100, 101])), AfterHour::Undecided);
 }
 
+/// The first capture of hour 101 said that it goes on. A later one had more of what the others did, so the share is small.
+#[test]
+fn an_hour_in_which_it_went_on_never_counts_as_quiet() {
+    let opened = heavy(100, WAIT, true);
+    let ledger = quiet([101, 102, 103, 104]);
+    let after = |last_seen_at: UtcInstant, hour| {
+        let incident = OpenIncident { opened: &opened, since: &opened.hour, last_seen_at: &last_seen_at };
+        after_hour(incident, &read(hour, &[]), &ledger)
+    };
+    for last_seen_at in [time(101, 20), UtcHour(102).start().unwrap()] {
+        assert_eq!(after(last_seen_at.clone(), 103), AfterHour::Undecided);
+        assert_eq!(after(last_seen_at, 104), AfterHour::Over { quiet: UtcHour(102)..UtcHour(105) });
+    }
+}
+
 #[test]
 fn with_other_rules_for_texts_nobody_can_follow_it() {
     let rules = TextRules { comparison: TEXT_RULES.comparison + 1, ..TEXT_RULES };
