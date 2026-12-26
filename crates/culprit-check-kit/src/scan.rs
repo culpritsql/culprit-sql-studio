@@ -231,6 +231,10 @@ impl<'s> Scan<'s> {
         self.contributions.sampled_hours.as_deref().unwrap_or_default()
     }
 
+    pub fn is_of_a_saved_hour(&self) -> bool {
+        self.contributions.plans_of_day.is_some()
+    }
+
     /// The plans to compare for this query: those of the day for a saved hour, and otherwise its own.
     pub fn plans_to_compare(&self, query: &'s QueryStat) -> &'s [PlanVariant] {
         self.contributions

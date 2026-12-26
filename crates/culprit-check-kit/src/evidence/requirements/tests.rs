@@ -406,7 +406,7 @@ fn a_query_with_one_plan_in_its_hour_is_judged_by_the_plans_of_the_day() {
     let requirement = [Requirement::Query(QueryMeasure::PlanVariants)];
     let access = EngineAccess::admitted(profile::engine());
     let mut f = fields();
-    f.workload = Some(workload(vec![query("q1")]));
+    f.workload = Some(workload(vec![query("q1"), query("q2")]));
     let base = assemble(f);
     let plan = |id: &str, is_forced| PlanVariant {
         native_identity: None,
@@ -425,17 +425,26 @@ fn a_query_with_one_plan_in_its_hour_is_judged_by_the_plans_of_the_day() {
         logical_reads: None,
         page_server_reads: None,
     };
-    let assess = |plans| {
-        let day = PlansOfDay::from([("q1".to_owned(), plans)]);
+    let assess = |first, second| {
+        let day = PlansOfDay::from([("q1".to_owned(), first), ("q2".to_owned(), second)]);
         let beside = Beside { plans_of_day: Some(&day), ..Beside::default() };
         assess_with(&requirement, &base, access, &NoEvidenceContribution, beside)
     };
     let two = |is_forced| vec![plan("fast", Some(false)), plan("slow", is_forced)];
-    assert!(
-        matches!(assess(two(Some(false))), CheckEvidence::Queries { assessed, reason: None } if assessed == ["q1"])
-    );
-    assert!(matches!(assess(two(None)), CheckEvidence::Insufficient(_)));
-    assert!(matches!(assess(vec![plan("slow", Some(false))]), CheckEvidence::Insufficient(_)));
+    let known = || two(Some(false));
+    let one = || vec![plan("slow", Some(false))];
+    let none = "No statement has sufficiently sampled earlier and later plan variants to compare in this window.";
+    let forced = "Some statements ran with several plans, but it isn't known whether one of those is forced, so nobody \
+                  can say that their plan changed by itself.";
+    let judged = |evidence| match evidence {
+        CheckEvidence::Queries { assessed, reason } => (assessed, reason.map(|reason| reason.text().to_owned())),
+        CheckEvidence::Insufficient(reason) => (vec![], Some(reason.text().to_owned())),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(judged(assess(known(), known())), (vec!["q1".into(), "q2".into()], None));
+    assert_eq!(judged(assess(known(), two(None))), (vec!["q1".into()], Some(forced.into())));
+    assert_eq!(judged(assess(two(None), one())), (vec![], Some(forced.into())));
+    assert_eq!(judged(assess(one(), one())), (vec![], Some(none.into())));
     assert!(matches!(assess_in(&requirement, &base, access), CheckEvidence::Insufficient(_)));
 }
 

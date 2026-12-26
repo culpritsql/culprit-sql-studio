@@ -451,6 +451,8 @@ fn the_plans_of_a_day_are_compared_and_a_share_is_one_of_the_hour() {
     assert!(finding.summary.contains(said) && finding.summary.contains("(200 runs)"), "{}", finding.summary);
     let change = finding.facts.plan_change.as_ref().unwrap();
     assert_eq!((change.from.as_str(), change.to.as_str()), ("fast", "slow"));
+    let live = "Scan the primary replica now";
+    assert!(finding.fix.as_ref().unwrap().sql.is_none() && finding.caveats.iter().any(|said| said.contains(live)));
     // It cost under 1% of this hour.
     assert_eq!(severity(replaced_before(100.0, 0.011)), None);
     assert!(severity(replaced_before(100.0, 0.012)).is_some());

@@ -1993,6 +1993,7 @@ keys = [
   "evidence.deadlocks.limited_history",
   "evidence.deadlocks.none_retained",
   "evidence.families_left_out",
+  "evidence.forcing_unknown",
   "evidence.foreign_keys_unestablished",
   "evidence.incomplete_coverage",
   "evidence.index_usage_new",

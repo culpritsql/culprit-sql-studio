@@ -55,6 +55,7 @@ pub struct Regression<'a> {
     gone: Option<String>,
     correcting: bool,
     manage: Option<QueryStoreScope>,
+    is_of_a_saved_hour: bool,
 }
 
 pub struct PlanRegression<'a> {
@@ -169,6 +170,7 @@ fn evaluate<'a>(
         gone: missing_table(scan, query),
         correcting: scan.automatic_plan_correction() == Some(true),
         manage: manage.cloned(),
+        is_of_a_saved_hour: scan.is_of_a_saved_hour(),
     })
 }
 
@@ -283,7 +285,9 @@ fn words(regression: &Regression<'_>) -> Words {
     });
     f.verify = vec![t!("check.plan_regression.verify.force")];
     f.caveats.push(t!("check.plan_regression.caveat.force_failure"));
-    if regression.manage.is_none() {
+    if regression.is_of_a_saved_hour {
+        f.caveats.push(t!("check.plan_regression.caveat.saved"));
+    } else if regression.manage.is_none() {
         f.caveats.push(t!("common.query_store.primary_configuration"));
     }
     f

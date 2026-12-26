@@ -564,6 +564,7 @@
   "check.missing_index.window.last_week": "the last week",
   "check.missing_index.window_of.last_week": "the last week's",
   "check.plan_regression.caveat.force_failure": "A forced plan can fail to apply after schema changes; Query Store reports that in sys.query_store_plan.last_force_failure_reason_desc.",
+  "check.plan_regression.caveat.saved": "A saved hour doesn't say how Query Store is set up now, so there is no command here. Scan the primary replica now: if the plan is still slower, that scan offers the command.",
   "check.plan_regression.fix.force": "Force the fast plan now to stop the bleeding, then find out why the optimizer changed its mind (statistics, parameter values, schema). Unforce once the cause is fixed.",
   "check.plan_regression.fix.not_forced_yet": "It hasn't forced plan {plan} for this one so far.",
   "check.plan_regression.fix.table_gone": "{table} is no longer in the catalog, so the statement can't run as it was, and plan {plan} can't be forced onto it: a forced plan that names a table or an index that is gone fails to apply. Nothing to force; if a statement on the table that replaced it is slow, its own findings say so.",

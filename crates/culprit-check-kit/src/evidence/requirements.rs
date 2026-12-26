@@ -278,8 +278,31 @@ pub fn comparable_plans<P, C, V: EvidencePlanVariant, W>(query: &QueryStat<P, C,
     plans.iter().filter(|plan| plan.runs().executions >= enough).collect()
 }
 
-pub fn measured_plan_variants(plans: &[impl EvidencePlanVariant]) -> bool {
-    plans.len() >= 2 && plans.iter().all(|plan| plan.measured_span().is_some() && plan.forcing_is_known())
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PlansKnown {
+    Well,
+    /// They ran often enough, but nobody could read whether one of them is forced.
+    ButForcing,
+    TooLittle,
+}
+
+fn plans_known(plans: &[impl EvidencePlanVariant]) -> PlansKnown {
+    if plans.len() < 2 || plans.iter().any(|plan| plan.measured_span().is_none()) {
+        PlansKnown::TooLittle
+    } else if plans.iter().all(EvidencePlanVariant::forcing_is_known) {
+        PlansKnown::Well
+    } else {
+        PlansKnown::ButForcing
+    }
+}
+
+/// Of the day that the hour of this query belongs to, if its plans were kept.
+fn plans_of_query<P, C, V: EvidencePlanVariant, W>(
+    query: &QueryStat<P, C, V, W>,
+    plans_of_day: Option<&PlansOfDay>,
+) -> PlansKnown {
+    let of_day = plans_of_day.and_then(|day| day.get(&query.id));
+    of_day.map_or_else(|| plans_known(query.workload_plans()), |plans| plans_known(plans))
 }
 
 pub type EvidenceWorkload<S> = Workload<
@@ -772,10 +795,7 @@ fn assessed_query_ids<S: ScanEvidenceSource + ?Sized>(
             let costs: Option<&QueryCosts> = q.costs.as_ref().map(AsRef::as_ref);
             match measure {
                 QueryMeasure::Timeline => timeline_is_measured(w.timeline.as_ref(), q.trend.as_ref()),
-                QueryMeasure::PlanVariants => match plans_of_day.and_then(|day| day.get(&q.id)) {
-                    Some(plans) => measured_plan_variants(plans),
-                    None => measured_plan_variants(q.workload_plans()),
-                },
+                QueryMeasure::PlanVariants => plans_of_query(q, plans_of_day) == PlansKnown::Well,
                 QueryMeasure::Variance => variance_is_measured(q.stddev_time_ms, q.max_time_ms, q.executions),
                 QueryMeasure::ParameterSpread => {
                     comparable_plans(q).len() >= 2 || parameter_spread_is_measured(q.spread.as_ref())
@@ -1127,6 +1147,11 @@ fn query<S: ScanEvidenceSource + ?Sized>(
         Available
     } else if assessed.len() == query_count {
         Queries { assessed, reason: None }
+    } else if matches!(measure, QueryMeasure::PlanVariants)
+        && workload.queries.iter().any(|query| plans_of_query(query, plans_of_day) == PlansKnown::ButForcing)
+    {
+        let reason = message!("evidence.forcing_unknown").into();
+        if assessed.is_empty() { Insufficient(reason) } else { Queries { assessed, reason: Some(reason) } }
     } else if assessed.is_empty() && matches!(measure, QueryMeasure::PlanVariants) {
         insufficient(message!("evidence.no_plan_variants"))
     } else if assessed.is_empty() {
