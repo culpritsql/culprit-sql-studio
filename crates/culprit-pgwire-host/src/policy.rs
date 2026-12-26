@@ -52,6 +52,9 @@ pub type LostReadQuestion = for<'a> fn(
 pub struct WirePolicy {
     pub owner: EngineId,
     pub statement_suffix: Option<&'static str>,
+    /// What the setup of every session ends with, for a setting that only this engine has. It changes only that session and
+    /// returns no row. A server that doesn't know the setting or doesn't allow it has to accept the statement too.
+    pub own_setting: Option<&'static str>,
     pub entra_host_refusal: fn() -> Error,
     /// What a login needs to be let into a database.
     pub database_access: &'static [DeclaredRight],
@@ -101,6 +104,7 @@ pub(crate) fn fixture(id: EngineId) -> &'static WirePolicy {
     static PRIMARY: WirePolicy = WirePolicy {
         owner: engine_ids::POSTGRES,
         statement_suffix: None,
+        own_setting: None,
         entra_host_refusal: host_refused,
         database_access: &[DeclaredRight::everywhere("ENTER")],
         plan: PLAN,
@@ -109,6 +113,7 @@ pub(crate) fn fixture(id: EngineId) -> &'static WirePolicy {
     static SECONDARY: WirePolicy = WirePolicy {
         owner: engine_ids::YUGABYTE,
         statement_suffix: None,
+        own_setting: Some("SELECT own"),
         entra_host_refusal: host_refused,
         database_access: &[DeclaredRight::everywhere("ENTER")],
         plan: PLAN,

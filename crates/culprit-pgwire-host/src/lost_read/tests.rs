@@ -1,9 +1,14 @@
-use crate::{NativeRead, QueryRead, ReadSession, connect::loopback};
+use crate::{
+    INTERACTIVE, NativeRead, QueryRead, ReadSession,
+    connect::{loopback, loopback_of},
+    fixture::{POSTGRES, YUGABYTE},
+};
 use culprit_model::Result;
 use culprit_pgwire::scripted_server::{Reply, Server};
 use culprit_protocol::{
     CollectionBudget, SourceShutdown,
     lost_read::{EndUnknown, ReadCheck, ReadEnd, RecordedSession, RecordedSessions, SessionJournal, StatementKind},
+    text_query::MeteredQuery as _,
 };
 use culprit_read::slow_record::SlowRecord;
 use std::{
@@ -97,6 +102,29 @@ async fn a_session_is_written_down_before_its_first_read() {
 }
 
 #[tokio::test]
+async fn an_engine_adds_a_setting_of_its_own_to_the_setup_without_another_question() {
+    for (engine, own) in [(YUGABYTE, 1), (POSTGRES, 0)] {
+        let server = server(Reply::Row("session", "1".into()), Reply::Empty).await;
+        let connector = loopback_of(engine, server.port);
+        let journal = Journal::of(&server);
+        connector.journal_sessions(journal.clone());
+        let mut reader = ReadSession::new(connector.clone(), CollectionBudget::default());
+        reader.query("SELECT rows", 1).await.unwrap();
+        assert_eq!(reader.queries(), 2, "the setup and the read");
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+        let telemetry = server.log();
+        assert_eq!(telemetry.len(), 3);
+        connector.connect_settled(INTERACTIVE).await.unwrap().close(()).await.unwrap();
+        for sent in [&telemetry[..], &server.log()[telemetry.len()..]] {
+            assert!(sent[0].contains("SET statement_timeout") && sent[1].contains("who"), "{sent:?}");
+            assert_eq!(sent[0].matches("; SELECT own /* culprit */").count(), own, "{sent:?}");
+            assert!(sent[1..].iter().all(|sql| !sql.contains("SELECT own")), "{sent:?}");
+        }
+        assert_eq!(*journal.limited.lock().unwrap(), Some(true), "an interactive session names its limit too");
+    }
+}
+
+#[tokio::test]
 async fn a_slow_disk_under_the_record_costs_the_read_none_of_its_time() {
     let server = server(Reply::Row("session", "1".into()), Reply::Empty).await;
     let connector = loopback(server.port);
@@ -110,14 +138,21 @@ async fn a_slow_disk_under_the_record_costs_the_read_none_of_its_time() {
 }
 
 #[tokio::test]
-async fn a_session_that_gets_its_settings_later_has_no_limit_yet() {
-    let server = server(Reply::Row("session", "1".into()), Reply::Empty).await;
-    let connector = loopback(server.port);
-    let journal = Journal::of(&server);
-    connector.journal_sessions(journal.clone());
-    connector.connect_unconfigured().await.unwrap();
-    assert_eq!(*journal.written.lock().unwrap(), [("opening".to_owned(), 0), ("1".to_owned(), 1)]);
-    assert_eq!(*journal.limited.lock().unwrap(), Some(false), "the next statement may still change it");
+async fn an_interactive_session_that_cannot_be_set_up_or_named_runs_nothing() {
+    for (setup, who, sent) in [
+        (Reply::Refuse("42501"), Reply::Empty, 1),
+        (Reply::LoseConnection, Reply::Empty, 1),
+        (Reply::Empty, Reply::LoseConnection, 2),
+    ] {
+        let script = move |sql: &str| if sql.contains("who") { who.clone() } else { setup.clone() };
+        let server = Arc::new(Server::start(script).await);
+        let connector = loopback(server.port);
+        let journal = Journal::of(&server);
+        connector.journal_sessions(journal.clone());
+        assert!(connector.connect_settled(INTERACTIVE).await.is_err());
+        assert_eq!(server.log().len(), sent, "{:?}", server.log());
+        assert_eq!(*journal.limited.lock().unwrap(), None, "nobody could write it down");
+    }
 }
 
 #[tokio::test]

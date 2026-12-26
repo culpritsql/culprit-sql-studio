@@ -106,6 +106,7 @@ use culprit_postgres_knowledge::{
 pub(crate) static POLICY: WirePolicy = WirePolicy {
     owner: ID,
     statement_suffix: None,
+    own_setting: None,
     entra_host_refusal,
     database_access: culprit_postgres_knowledge::family::rights::DATABASE_ACCESS,
     plan: PlanPolicy {

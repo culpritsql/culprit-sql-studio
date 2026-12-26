@@ -30,7 +30,7 @@ use tokio_postgres::Client;
 use tokio_postgres::config::SslMode;
 use tokio_postgres_rustls::MakeRustlsConnect;
 
-use crate::{WirePolicy, lost_read::Setup};
+use crate::WirePolicy;
 
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const SERVER_LIMIT_GRACE: Duration = Duration::from_secs(1);
@@ -271,8 +271,10 @@ impl Connector {
         }
         // The server ends a statement at its own limit, and its answer explains more than ours would.
         let deadline = tokio::time::Instant::now() + work + SERVER_LIMIT_GRACE;
-        let wire = SettledClient::from_observed(self.connect_unconfigured().await?);
-        let setup = async { wire.client().batch_execute(&session_setup(limits)).await.map_err(map_error) };
+        let session = self.dial().await?;
+        let login = session.login_process().await;
+        let wire = SettledClient::from_observed(session);
+        let setup = self.set_up(wire.client(), login, limits);
         if let Err(refused) = wire.within(deadline, setup).await.value() {
             return Err(wire.finish(refused).await.unwrap_err());
         }
@@ -286,20 +288,32 @@ impl Connector {
     }
 
     pub async fn connect_observed(&self, limits: SessionLimits) -> Result<ObservedSession> {
-        let session = self.connect_unconfigured().await?;
-        session.client().batch_execute(&session_setup(limits)).await.map_err(map_error)?;
-        Ok(session)
-    }
-
-    /// Only the owned native reader may defer setup; it runs these commands under the same cancellation owner
-    /// as every subsequent statistics query before returning any caller-requested data.
-    pub async fn connect_unconfigured(&self) -> Result<ObservedSession> {
         let session = self.dial().await?;
-        self.write_down(session.client(), session.login_process().await, Setup::Follows).await?;
+        self.set_up(session.client(), session.login_process().await, limits).await?;
         Ok(session)
     }
 
-    /// A session that isn't written down yet, so nothing may be read on it.
+    /// Give a session its settings, so that it can say which limit it has, and write it down before its first read.
+    async fn set_up(&self, client: &WireClient, login: Option<i32>, limits: SessionLimits) -> Result<()> {
+        client.batch_execute(&self.with_own_setting(session_setup(limits))).await.map_err(map_error)?;
+        self.write_down(client, login).await
+    }
+
+    pub(crate) fn with_own_setting(&self, mut setup: String) -> String {
+        if let Some(own) = self.policy.own_setting {
+            setup.push_str("; ");
+            setup.push_str(&culprit_pgwire::rows::tagged(own));
+        }
+        setup
+    }
+
+    /// A session with the settings of its server, for test fixtures only.
+    #[cfg(any(test, feature = "native-test-support"))]
+    pub async fn connect_unconfigured(&self) -> Result<ObservedSession> {
+        self.dial().await
+    }
+
+    /// A session without its settings that isn't written down yet, so nothing may be read on it.
     pub(crate) async fn dial(&self) -> Result<ObservedSession> {
         let (config, endpoint) = self.dial_config().await?;
         self.check_profile()?;
@@ -324,10 +338,15 @@ impl Connector {
 /// A connector to a scripted server on this machine.
 #[cfg(test)]
 pub(crate) fn loopback(port: u16) -> Connector {
+    loopback_of(crate::fixture::POSTGRES, port)
+}
+
+#[cfg(test)]
+pub(crate) fn loopback_of(engine: culprit_model::EngineId, port: u16) -> Connector {
     let roster = crate::fixture::roster();
-    let owner = roster.require(&crate::fixture::POSTGRES).unwrap();
+    let owner = roster.require(&engine).unwrap();
     let spec = ConnectionSpec {
-        engine: Some(crate::fixture::POSTGRES),
+        engine: Some(engine),
         host: "127.0.0.1".into(),
         port: Some(port),
         user: Some("monitor".into()),

@@ -48,8 +48,8 @@ fn backend(alias: &str) -> String {
 }
 
 /// One row about the session that runs it. `server` is the expression that names the server over a restart, as text. A
-/// server that refuses it is asked without one. A session that isn't set up yet may run this too, so it has no operator
-/// that another schema could replace.
+/// server that refuses it is asked without one. An interactive session runs this with the search path of its database, so
+/// it has no operator that another schema could replace.
 ///
 /// `statement_timeout` doesn't always end a statement that sends rows to a client that no longer reads: PostgreSQL 15 and
 /// YugabyteDB 2026.1 still showed one as active long after it. `tcp_user_timeout` closes that connection, and the

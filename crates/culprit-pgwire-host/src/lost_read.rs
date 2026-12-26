@@ -18,29 +18,17 @@ use std::{
 /// For a statement that reads no table. The connection has a limit of its own.
 const NAME_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Whether the session already has the settings that its reads run under.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Setup {
-    Done,
-    Follows,
-}
-
 impl Connector {
     /// Name every session in this journal before its first read.
     pub fn journal_sessions(&self, journal: Arc<dyn SessionJournal>) {
         self.sessions.keep_in(journal);
     }
 
-    /// Write down who the session is, before its first read. `login` is the process ID that the login was answered with.
-    pub(crate) async fn write_down(&self, client: &impl SimpleQuery, login: Option<i32>, setup: Setup) -> Result<()> {
+    /// Write down who the session is, after it got its settings and before its first read. `login` is the process ID that
+    /// the login was answered with.
+    pub(crate) async fn write_down(&self, client: &impl SimpleQuery, login: Option<i32>) -> Result<()> {
         let Some(journal) = self.sessions.journal() else { return Ok(()) };
-        let session = self.name_of(client, login).await?;
-        let session = match setup {
-            Setup::Done => session,
-            // The limit that it reports now is replaced before the first read.
-            Setup::Follows => session.map(|session| session.with_limit(None)),
-        };
-        journal.opened(session).await
+        journal.opened(self.name_of(client, login).await?).await
     }
 
     /// `None` if the server doesn't say who the session is. It can still be read on, but nobody can ask about it later.

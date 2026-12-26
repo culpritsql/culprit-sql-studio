@@ -2,10 +2,7 @@
 pub mod application;
 mod owned;
 pub(crate) mod response;
-use crate::{
-    connect::{CONNECT_TIMEOUT, Connector, SessionLimits},
-    lost_read::Setup,
-};
+use crate::connect::{CONNECT_TIMEOUT, Connector, SessionLimits};
 pub use application::ApplicationReadScope;
 use culprit_driver_stream::{RowOutput, next_stream_batch, session::StreamingCursor};
 use culprit_model::Result;
@@ -226,10 +223,10 @@ impl ReadSession {
         }
     }
     fn setup_sql(&self) -> String {
-        match self.setup {
+        self.connector.with_own_setting(match self.setup {
             SessionSetup::Application(limits) => crate::connect::session_setup(limits),
             SessionSetup::Telemetry => telemetry_setup(&self.budget),
-        }
+        })
     }
     pub fn under_scope(mut self, scope: ApplicationReadScope) -> Self {
         self.application_scope = Some(scope);
@@ -265,7 +262,7 @@ impl ReadSession {
             let limit = self.remaining()?;
             // A caller that gives up meanwhile leaves this statement running.
             self.acquiring = true;
-            let written = self.time.limit(limit, self.connector.write_down(&session, self.login, Setup::Done)).await;
+            let written = self.time.limit(limit, self.connector.write_down(&session, self.login)).await;
             self.acquiring = false;
             let Some(written) = written else {
                 self.fence.mark_uncertain();

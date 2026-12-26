@@ -15,6 +15,7 @@ use culprit_yugabyte_knowledge::{
 pub(crate) static POLICY: WirePolicy = WirePolicy {
     owner: ID,
     statement_suffix: Some(culprit_yugabyte_knowledge::hints::PLAN_HISTORY_SKIP_COMMENT),
+    own_setting: Some(probe::LEAVE_MEMORY_UNMEASURED),
     entra_host_refusal,
     database_access: culprit_yugabyte_knowledge::family::rights::DATABASE_ACCESS,
     plan: PlanPolicy {
@@ -97,6 +98,15 @@ async fn wire_applies_owner_decoration_once_to_setup_reads_preparation_and_clean
         assert_eq!(captured.matches("__YB_STAT_PLANS_SKIP").count(), 1);
         assert!(captured.starts_with(sql.strip_suffix(culprit_pgwire::rows::TAG).unwrap_or(sql).trim_end()));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_session_switches_off_the_measurement_of_everybodys_memory_without_an_operator_or_a_row() {
+    let own = POLICY.own_setting.unwrap();
+    assert!(own.contains("'yb_enable_memory_tracking'") && own.contains("set_config(s.name,'off',false) IS NULL"));
+    // The setup asks for no rows, and an interactive session keeps the search path of its database.
+    assert!(!own.contains('=') && !own.contains(';'), "{own}");
 }
 
 #[cfg(test)]

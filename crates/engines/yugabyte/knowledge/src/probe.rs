@@ -39,6 +39,18 @@ pub const SAME_SERVER: &str = "CAST(pg_catalog.yb_get_local_tserver_uuid() AS pg
 pub fn started_sql() -> String {
     format!("SELECT {} AS started", timestamp("pg_postmaster_start_time()"))
 }
+/// Each read of `pg_stat_activity` measures the memory of every session on the node, unless the reading session has this
+/// off. Culprit reads nothing about that memory. This changes the setting for our own session and for nobody else: every
+/// login may do that (`context` says so), and YugabyteDB's connection manager gives another client of the same server
+/// process its own value back. A server that doesn't know the setting, or keeps it for administrators, has no row here, so
+/// nothing changes and nothing fails.
+///
+/// An interactive session runs this with the search path of its database, so it has no operator that another schema could
+/// replace.
+/// https://docs.yugabyte.com/stable/reference/configuration/all-flags-yb-tserver/#ysql-yb-enable-memory-tracking
+pub const LEAVE_MEMORY_UNMEASURED: &str = "SELECT 1 FROM pg_catalog.pg_settings AS s WHERE CASE \
+    WHEN pg_catalog.texteq(s.name,'yb_enable_memory_tracking') AND pg_catalog.texteq(s.context,'user') \
+    THEN pg_catalog.set_config(s.name,'off',false) IS NULL ELSE false END";
 pub const BACKEND_PID_SQL: &str = "SELECT pg_catalog.pg_backend_pid()::text AS backend";
 pub const BACKEND_TYPE_SQL: &str =
     "SELECT backend_type FROM pg_catalog.pg_stat_activity WHERE pid=pg_catalog.pg_backend_pid()";
