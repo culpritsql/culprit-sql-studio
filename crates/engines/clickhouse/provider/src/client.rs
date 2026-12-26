@@ -355,14 +355,16 @@ impl Client {
         let worker = self.endpoint.fence.start_work()?;
         let (owner, cancelled) = oneshot::channel();
         let (client, language, attempt) = (self.clone(), LanguageContext::current(), connecting.clone());
-        // Dropping the caller stops the statement on the server. This task stays until ClickHouse has answered.
+        // Dropping the caller stops the statement on the server, and so does a caller who asks for that and waits for the
+        // answer. This task stays until ClickHouse has answered.
         let task = tokio::spawn(async move {
             let (ended, reply) = language.run_async(client.settle(statement, limit, attempt, cancelled)).await;
             worker.complete(shutdown_of(ended));
             (ended, reply)
         });
-        let (ended, reply) = task.await.map_err(|_| CollectionStop::CancellationUnconfirmed.error())?;
-        drop(owner);
+        let (ended, reply) = culprit_read::until_settled(task, owner)
+            .await
+            .map_err(|_| CollectionStop::CancellationUnconfirmed.error())?;
         caller.complete(shutdown_of(ended));
         // Without a request there is an error that says why.
         if ended && connecting.may_run() {
@@ -1015,7 +1017,12 @@ mod failure_tests {
         let left = person.dispatch("SELECT 1".into(), vec![], QueryOutput::Display { rows: 1 });
         assert!(tokio::time::timeout(Duration::from_millis(200), left).await.is_err());
         assert_eq!(client.shutdown(), SourceShutdown::Quiescent, "the next statement may run");
-        tokio::task::spawn_blocking(move || closed_without_a_request(&server, 1)).await.unwrap();
+        let read = person.dispatch("SELECT 1".into(), vec![], QueryOutput::Display { rows: 1 });
+        let stopped = culprit_read::stoppable(tokio::time::sleep(Duration::from_millis(200)), read);
+        let error = tokio::time::timeout(Duration::from_secs(5), stopped).await.unwrap().unwrap_err();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::Cancelled);
+        assert_eq!(client.shutdown(), SourceShutdown::Quiescent, "the next statement may run");
+        tokio::task::spawn_blocking(move || closed_without_a_request(&server, 2)).await.unwrap();
     }
 
     #[test]

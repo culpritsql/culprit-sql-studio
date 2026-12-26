@@ -284,23 +284,28 @@ impl CulpritMcp {
                             )
                             .await
                         };
+                        // A read of a database ends on its server first. Everything else is dropped at once.
+                        let unwanted = CancellationToken::new();
+                        let work = culprit_workspace::stoppable(unwanted.cancelled(), work);
                         tokio::pin!(work);
                         let mut polled = false;
-                        tokio::select! { biased;
+                        let result = tokio::select! { biased;
                             _ = cancelled => {
-                                if polled && (controlled || tool == "run_query") {
+                                if controlled || tool == "run_query" {
                                     if let Some(cancellation) = &warehouse_cancellation { cancellation.cancel(); }
                                     if let Ok(guard) = &mut guard { drop(guard.take()); }
-                                    work.await
                                 } else {
-                                    Err(culprit_model::error_detail::CollectionStop::Cancelled.error().into())
+                                    unwanted.cancel();
                                 }
+                                if polled { work.await } else { None }
                             },
                             result=std::future::poll_fn(|cx| {
                                 polled = true;
                                 std::future::Future::poll(work.as_mut(),cx)
                             })=>result,
-                        }
+                        };
+                        let cancelled = || Err(culprit_model::error_detail::CollectionStop::Cancelled.error().into());
+                        result.unwrap_or_else(cancelled)
                     };
                     #[cfg(test)]
                     let override_result = self

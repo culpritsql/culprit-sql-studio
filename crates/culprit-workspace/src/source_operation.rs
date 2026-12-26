@@ -2,6 +2,7 @@
 use crate::{
     Provider, ProviderCall, ProviderOperationObservation,
     connection::{CachedRouteRetirement, Connections, SavedRoute},
+    operation::unless_stopped,
     store::Paths,
 };
 use culprit_admission::{SourceAdmission, SourceAdmissionScope, SourceGate, SourcePermit};
@@ -12,6 +13,7 @@ use culprit_protocol::{
     ScanRecoveryRoute, ScanRecoveryStatus, SourceAdmissionStart,
 };
 use culprit_protocol::{ConnectionTestKind, SourceShutdown};
+use culprit_read::Unanswered;
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex, Weak},
@@ -26,6 +28,7 @@ pub(crate) struct SourceOperation<'a> {
     /// Where the provider writes down its sessions, for an operation of the collector.
     #[cfg(feature = "collector")]
     sessions: Option<Arc<dyn culprit_protocol::lost_read::SessionJournal>>,
+    _unanswered: Unanswered,
 }
 pub(crate) fn admission_path(paths: &Paths) -> std::path::PathBuf {
     paths.data.join("source-admission")
@@ -267,7 +270,7 @@ impl<'a> Connections<'a> {
         roster: &Roster,
     ) -> Result<ObservedProvider<'a>> {
         let operation = self.source_operation_on(route, ProviderOperationObservation::unobserved()).await?;
-        let provider = match self.provider_at_route_in(route, roster).await {
+        let provider = match unless_stopped(self.provider_at_route_in(route, roster)).await {
             Ok(provider) => ProviderRef::Owned(provider),
             Err(error) => return operation.finish(Err(error), SourceShutdown::Quiescent).await,
         };
@@ -384,6 +387,8 @@ impl<'a> Connections<'a> {
             Some(id) => id,
             None => culprit_admission::observation_identity()?.observation_id,
         };
+        // From here on, a caller who no longer wants the read stays until it's settled.
+        let unanswered = Unanswered::begin();
         #[cfg(feature = "collector")]
         let sessions = match (&admitted, route) {
             (Some(_), OperationRoute::Saved { route, .. }) => {
@@ -411,6 +416,7 @@ impl<'a> Connections<'a> {
             native_started: false,
             #[cfg(feature = "collector")]
             sessions,
+            _unanswered: unanswered,
         })
     }
 }

@@ -96,6 +96,7 @@ This version is about one question: something is wrong with a database, so who i
 - **Temporary tables.** A read of a table called `#open` or `#update` isn't refused any more.
 - **A collector that is behind.** It only compared its last capture of the settings with the one before, so nobody learned of a change in between. Now it compares each capture. If it had no room to keep the earlier one, the report says so.
 - **One changed table.** On SQL Server, a table that somebody changed between two reads of the collector silenced the checks of all indexes in the database, also after a new index or a rebuild. Now only this table is left out until the next reads.
+- **A cancelled connection test, preview or tool call of an agent.** Culprit now asks the server to stop and waits for its answer. Before, it dropped the connection without one, and you had to confirm that nothing runs any more before the next test. Now you only have to do that if the server doesn't answer.
 
 ### Before upgrading
 

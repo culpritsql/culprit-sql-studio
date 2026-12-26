@@ -285,6 +285,17 @@ async fn a_server_that_never_answers_a_login_holds_nothing_and_gets_its_socket_c
 }
 
 #[tokio::test]
+async fn nobody_waits_for_a_login_that_a_person_has_stopped() {
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (connector, _) = recorded(silent.local_addr().unwrap().port());
+    let read = statement(connector.clone(), "SELECT 1".into(), 1, StatementKind::Read);
+    let read = culprit_read::stoppable(tokio::time::sleep(Duration::from_millis(100)), read);
+    let error = tokio::time::timeout(Duration::from_secs(5), read).await.unwrap().unwrap_err();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::Cancelled);
+    assert_eq!(connector.source_shutdown(), SourceShutdown::Quiescent, "the next one may try");
+}
+
+#[tokio::test]
 async fn a_first_statement_that_was_sent_and_never_answered_may_still_run() {
     for person in [false, true] {
         let server = crate::scripted_server::Server::start_mute().await;

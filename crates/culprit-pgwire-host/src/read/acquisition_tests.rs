@@ -440,6 +440,27 @@ async fn a_server_that_never_answers_a_login_holds_nothing_and_gets_its_socket_c
 }
 
 #[tokio::test]
+async fn nobody_waits_for_a_login_that_a_person_has_stopped() {
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let connector = crate::connect::loopback(silent.local_addr().unwrap().port());
+    for collector in [false, true] {
+        let read = async {
+            if collector {
+                return ReadSession::new(connector.clone(), CollectionBudget::default())
+                    .query("SELECT 1", 1)
+                    .await
+                    .map(drop);
+            }
+            connector.connect_settled(crate::connect::INTERACTIVE).await.map(drop)
+        };
+        let stopped = culprit_read::stoppable(tokio::time::sleep(Duration::from_millis(100)), read);
+        let error = tokio::time::timeout(Duration::from_secs(5), stopped).await.unwrap().unwrap_err();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::Cancelled);
+        assert_eq!(connector.source_shutdown(), SourceShutdown::Quiescent, "the next one may try");
+    }
+}
+
+#[tokio::test]
 async fn settings_that_were_sent_and_never_answered_may_still_run() {
     use culprit_pgwire::scripted_server::{Reply, Server};
     for (engine, person) in [engine_ids::POSTGRES, engine_ids::YUGABYTE]

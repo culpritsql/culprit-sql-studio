@@ -37,6 +37,7 @@ impl Progress {
 
 /// Connect and run `work` within `limit`, in a task that owns the session. Dropping the caller stops the statement on
 /// the server. Nobody waits for the proof then, so this provider stays closed, unless no statement had been sent yet.
+/// A caller who asks for a stop waits for the proof.
 pub(crate) async fn until_settled<T: Send + 'static>(
     pool: &Arc<Pool>,
     limit: Duration,
@@ -57,8 +58,8 @@ pub(crate) async fn until_settled<T: Send + 'static>(
         worker.complete(shutdown);
         (result, shutdown)
     });
-    let (result, shutdown) = task.await.map_err(|_| CollectionStop::CancellationUnconfirmed.error())?;
-    drop(owner);
+    let (result, shutdown) =
+        culprit_read::until_settled(task, owner).await.map_err(|_| CollectionStop::CancellationUnconfirmed.error())?;
     caller.complete(shutdown);
     result
 }

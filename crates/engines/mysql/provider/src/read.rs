@@ -282,8 +282,7 @@ impl QueryRead for ReadSession {
             prepared: true,
         };
         let owner = self.start(request, RowOutput::buffered()).await?;
-        let result = self.finish_active().await;
-        drop(owner);
+        let result = culprit_read::until_settled(self.finish_active(), owner).await;
         result.map(|mut rows| rows.pop())
     }
     async fn read(&mut self, sql: &str, parameters: Vec<Value>, row_limit: usize) -> Result<Vec<Rec>> {
@@ -295,8 +294,7 @@ impl QueryRead for ReadSession {
             prepared: false,
         };
         let owner = self.start(request, RowOutput::buffered()).await?;
-        let result = self.finish_active().await;
-        drop(owner);
+        let result = culprit_read::until_settled(self.finish_active(), owner).await;
         result
     }
     fn queries_left(&self) -> u32 {
@@ -382,7 +380,7 @@ pub(crate) async fn preview(
 
 /// Run an operation in a task that keeps its connections until the server answers or confirms that it stopped.
 /// Dropping the caller cancels the work on the server. Nobody waits for the proof then, so this provider stays closed,
-/// unless no statement had been sent yet.
+/// unless no statement had been sent yet. A caller who asks for a stop waits for the proof.
 async fn until_settled<O: owned::Operation + 'static>(
     connector: Arc<Connector>,
     operation: O,
@@ -399,8 +397,8 @@ async fn until_settled<O: owned::Operation + 'static>(
         let _permit = permit;
         language.run_async(settled_work(connector, connecting, None, operation, cancellation)).await
     });
-    let reply = task.await.map_err(|_| CollectionStop::CancellationUnconfirmed.error())?;
-    drop(owner);
+    let reply =
+        culprit_read::until_settled(task, owner).await.map_err(|_| CollectionStop::CancellationUnconfirmed.error())?;
     caller.complete(reply.shutdown);
     reply.result
 }
@@ -427,7 +425,6 @@ async fn settled_work<O: owned::Operation>(
 
 fn preview_error(error: culprit_model::Error) -> culprit_model::Error {
     match CollectionStop::from_error(&error) {
-        CollectionStop::Cancelled => culprit_model::limits::timeout_error(),
         CollectionStop::CancellationUnconfirmed => culprit_model::Error::new(
             culprit_model::ErrorCode::Timeout,
             culprit_model::t!("provider.mysql.preview.cancel_unconfirmed"),

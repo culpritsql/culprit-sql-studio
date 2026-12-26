@@ -717,23 +717,97 @@ impl culprit_workspace::Provider for MarkedScan {
 
 /// A server whose database answers every scan with `snapshot`, which is also its saved report.
 fn server_with_scan(host: &Host, mut snapshot: culprit_core::SnapshotDraft) -> (CulpritMcp, Report) {
-    use culprit_workspace::{ProviderConstructionPolicy, ProviderRegistration};
-    let engine = snapshot.server.engine.clone();
-    let roster = std::sync::Arc::new(culprit_portable_roster::builtin_roster());
-    let owner = roster.require(&engine).unwrap();
     snapshot.connection = "shop".into();
     let scanned = std::sync::Arc::new(snapshot.clone());
+    let server = server_with_provider(host, &snapshot.server.engine, move |engine| MarkedScan {
+        engine,
+        snapshot: scanned.clone(),
+    });
+    let report = save_scan(&server, snapshot);
+    (server, report)
+}
+
+fn server_with_provider<P: culprit_workspace::Provider + 'static>(
+    host: &Host,
+    engine: &culprit_model::EngineId,
+    provider: impl Fn(culprit_model::Engine) -> P + Send + Sync + 'static,
+) -> CulpritMcp {
+    use culprit_workspace::{ProviderConstructionPolicy, ProviderRegistration};
+    let roster = std::sync::Arc::new(culprit_portable_roster::builtin_roster());
+    let owner = roster.require(engine).unwrap();
     let registration = ProviderRegistration::new(
         engine.clone(),
-        std::sync::Arc::new(move |_, _| Ok(Box::new(MarkedScan { engine: owner, snapshot: scanned.clone() }))),
+        std::sync::Arc::new(move |_, _| Ok(Box::new(provider(owner)))),
         ProviderConstructionPolicy::DeferredNativeWork,
         Vec::new(),
     )
     .unwrap();
-    let ws = host.reopen(roster).with_provider(engine, registration).unwrap();
-    let server = CulpritMcp::new(std::sync::Arc::new(ws), Default::default());
-    let report = save_scan(&server, snapshot);
-    (server, report)
+    let ws = host.reopen(roster).with_provider(engine.clone(), registration).unwrap();
+    CulpritMcp::new(std::sync::Arc::new(ws), Default::default())
+}
+
+/// Its server answers for the sessions only once somebody asks it to stop.
+struct EndsWhenAsked {
+    engine: culprit_model::Engine,
+    asked: std::sync::Arc<tokio::sync::Notify>,
+    confirmed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+#[async_trait::async_trait]
+impl culprit_workspace::ProviderReads for EndsWhenAsked {
+    fn engine(&self) -> culprit_model::Engine {
+        self.engine
+    }
+    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
+        culprit_protocol::SourceShutdown::Quiescent
+    }
+    async fn probe(&self) -> Result<culprit_model::ServerInfo> {
+        unreachable!("the sessions need no probe")
+    }
+    async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
+        unreachable!("nobody asks for a scan")
+    }
+}
+
+#[async_trait::async_trait]
+impl culprit_workspace::Provider for EndsWhenAsked {
+    async fn explain(
+        &self,
+        _: &str,
+        _: culprit_model::interactive::ExplainMode,
+    ) -> Result<culprit_portable_roster::BuiltinPlan> {
+        unreachable!("nobody asks for a plan")
+    }
+    async fn live(&self) -> Result<culprit_core::LiveState> {
+        let _unanswered = culprit_workspace::Unanswered::begin();
+        self.asked.notify_one();
+        culprit_workspace::stop_asked().await;
+        tokio::task::yield_now().await;
+        self.confirmed.store(true, std::sync::atomic::Ordering::SeqCst);
+        Err(culprit_model::error_detail::CollectionStop::Cancelled.error())
+    }
+    async fn run(&self, _: &str, _: usize) -> Result<culprit_model::interactive::ResultSet> {
+        unreachable!("nobody runs a statement")
+    }
+}
+
+/// An agent gives up more often than a person. Dropping the read would leave a connection of which nobody can say whether
+/// its server still works for it.
+#[tokio::test]
+async fn an_agent_that_cancels_a_read_waits_until_the_server_has_ended_it() {
+    let host = Host::new();
+    let asked = std::sync::Arc::new(tokio::sync::Notify::new());
+    let confirmed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (begun, ended) = (asked.clone(), confirmed.clone());
+    let server = server_with_provider(&host, &disclosure_snapshot::engines()[0], move |engine| EndsWhenAsked {
+        engine,
+        asked: begun.clone(),
+        confirmed: ended.clone(),
+    });
+    let input = json!({"connection":"shop"}).as_object().unwrap().clone();
+    let cancelled = server.handle_cancellable("contract", ToolId::Live.name(), input, asked.notified()).await;
+    assert!(confirmed.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(body(&cancelled)["error"]["detail"]["collection-stopped"], "cancelled");
 }
 
 /// `scan` and `verify` publish what the provider just returned, with IDs that the other tools accept.

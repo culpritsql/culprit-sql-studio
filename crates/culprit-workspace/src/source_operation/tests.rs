@@ -54,6 +54,9 @@ struct State {
     changes_denied: AtomicBool,
     /// Statements run past their limit. The server then takes a few seconds to confirm that they stopped.
     outlasts_limit: AtomicBool,
+    /// Statements run until their caller asks for a stop.
+    runs_until_stopped: AtomicBool,
+    never_confirms_a_stop: AtomicBool,
     live_timeout: AtomicBool,
     malformed_discovery: AtomicBool,
     discovery_denied: AtomicBool,
@@ -64,6 +67,12 @@ struct State {
 struct FixtureProvider(Arc<State>);
 impl FixtureProvider {
     async fn work(&self, limit: std::time::Duration) -> Result<()> {
+        if self.0.runs_until_stopped.load(Ordering::Acquire) {
+            self.0.entered.notify_one();
+            crate::stop_asked().await;
+            self.0.uncertain.store(self.0.never_confirms_a_stop.load(Ordering::Acquire), Ordering::Release);
+            return Err(CollectionStop::Cancelled.error());
+        }
         if self.0.outlasts_limit.load(Ordering::Acquire) {
             tokio::time::sleep(limit + std::time::Duration::from_millis(5_750)).await;
             return Err(CollectionStop::TimedOut.error());
@@ -160,6 +169,7 @@ impl ProviderReads for FixtureProvider {
         Ok(vec![])
     }
     async fn probe(&self) -> Result<ServerInfo> {
+        self.work(OBSERVE_TIMEOUT).await?;
         Err(unused())
     }
     async fn stored_plan(&self, _: &str, _: &str) -> Result<Option<Plan>> {
@@ -1075,6 +1085,52 @@ async fn dropping_discovery_preserves_the_same_durable_native_debt_as_a_dropped_
     assert!(workspace.collection_admission_status().await.unwrap().source_quiescence_required);
     assert!(workspace.discover_intervals("pilot", &discovery_request()).await.is_err());
     assert_eq!(state.factories.load(Ordering::Relaxed), 1);
+}
+/// Dropped work can't say what became of its connection. Somebody who cancels a connection test or a preview stays until
+/// the server has said it.
+#[tokio::test]
+async fn only_a_stop_that_the_server_did_not_confirm_leaves_a_connection_to_acknowledge() {
+    for (confirms, test) in [(true, true), (true, false), (false, true), (false, false)] {
+        let home = tempfile::tempdir().unwrap();
+        let state = Arc::new(State::default());
+        state.runs_until_stopped.store(true, Ordering::Release);
+        state.never_confirms_a_stop.store(!confirms, Ordering::Release);
+        let ws = configured(home.path(), &state);
+        let gate = ws.source_gate_for("pilot");
+        let read = async {
+            if test {
+                let request = crate::ProbeRequest::Saved("pilot");
+                ws.observed_probe_for_target(request, None, |task| task).await.map(drop)
+            } else {
+                ws.execution().run_read("pilot", "SELECT 1", 10).await.map(drop)
+            }
+        };
+        let stopped =
+            tokio::time::timeout(std::time::Duration::from_secs(5), crate::stoppable(state.entered.notified(), read));
+        let _ = stopped.await.expect("it ends as soon as the server has answered");
+        assert_eq!(gate.is_closed(), !confirms, "test {test}");
+        let status = ws.collection_admission_status().await.unwrap();
+        assert_eq!(status.source_quiescence_required, !confirms, "test {test}");
+        state.runs_until_stopped.store(false, Ordering::Release);
+        let _ = ws.execution().run_read("pilot", "SELECT 1", 10).await;
+        assert_eq!(state.factories.load(Ordering::Relaxed), if confirms { 2 } else { 1 }, "test {test}");
+    }
+}
+/// It may wait for a scan of several minutes.
+#[tokio::test]
+async fn nobody_waits_for_the_connection_of_a_read_that_was_stopped_before_it_began() {
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    let ws = configured(home.path(), &state);
+    let gate = ws.source_gate_for("pilot");
+    let scan = gate.acquire().await.unwrap();
+    let execution = ws.execution();
+    let read = crate::stoppable(async {}, execution.run_read("pilot", "SELECT 1", 10));
+    assert!(tokio::time::timeout(std::time::Duration::from_secs(5), read).await.unwrap().is_none());
+    assert_eq!(state.factories.load(Ordering::Relaxed), 0);
+    drop(scan);
+    assert!(!gate.is_closed());
+    assert!(!ws.collection_admission_status().await.unwrap().source_quiescence_required);
 }
 #[tokio::test]
 async fn uncertain_primary_scan_stops_enrichment_and_blocks_capture_before_and_after_restart() {

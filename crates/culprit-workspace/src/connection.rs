@@ -1458,7 +1458,7 @@ impl Connections<'_> {
     ) -> Result<crate::ProviderCall<ServerInfo>> {
         observation.require_kind(culprit_protocol::provider_observation::ProviderReadKind::Probe)?;
         let mut operation = self.begin_source_operation(&route, None, observation).await?;
-        let prepared = preparation.await.and_then(|prepared| {
+        let prepared = crate::operation::unless_stopped(preparation).await.and_then(|prepared| {
             route.require_current(self)?;
             Ok(prepared)
         });

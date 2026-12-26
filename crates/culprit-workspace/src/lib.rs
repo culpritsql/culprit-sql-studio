@@ -129,6 +129,8 @@ pub use agent::{AgentAccess, ApprovalOutcome, ApprovalRequest, AuditEntry, Audit
 pub use connection::{ConnectionEdit, ConnectionRemoval};
 pub use culprit_core::analysis::{query_runtime_fragments, query_wait_fragments, source_overhead};
 pub use culprit_protocol::connection::SshConfig;
+/// A caller who no longer wants a read asks it to stop, and a provider hears of that.
+pub use culprit_read::{Unanswered, stop_asked, stoppable};
 
 pub use discover::{Cloud, DiscoveredDatabase, DiscoveryResult};
 pub use import::{ImportCandidate, ImportScan, ImportSelection, ImportSkipReason, ImportSource, SkippedImport};
@@ -696,13 +698,14 @@ impl Workspace {
             }
             operation.native_started();
             let result = async {
-                let acquisition =
-                    connections.forget_rejected(route, provider.acquire_populations(name, options).await)?;
+                let acquisition = operation::while_wanted(provider.acquire_populations(name, options)).await;
+                let acquisition = connections.forget_rejected(route, acquisition)?;
                 ensure_source_quiet(provider.as_ref())?;
                 let log = query_log.map(|path| scan::QueryLog { path, discovered: found.is_some() });
                 let authorize = || connections.require_current_route(route);
                 authorize()?;
-                scan.collect_inputs(provider.as_ref(), acquisition, name, options, log, &authorize).await
+                let inputs = scan.collect_inputs(provider.as_ref(), acquisition, name, options, log, &authorize);
+                operation::while_wanted(inputs).await
             }
             .await;
             let call = operation.finish_call(result, provider.source_shutdown()).await;

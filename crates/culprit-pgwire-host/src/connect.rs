@@ -316,6 +316,18 @@ impl Connector {
 
     /// A session without its settings that isn't written down yet, so nothing may be read on it.
     pub(crate) async fn dial(&self) -> Result<ObservedSession> {
+        tokio::select! {
+            biased;
+            session = self.dial_in_time() => session,
+            // A connection that is given up before its login has ended sends no statement.
+            () = culprit_read::stop_asked() => {
+                self.nothing_sent().await;
+                Err(CollectionStop::Cancelled.error())
+            }
+        }
+    }
+
+    async fn dial_in_time(&self) -> Result<ObservedSession> {
         let (config, endpoint) = self.dial_config().await?;
         self.check_profile()?;
         if let Some(journal) = self.sessions.journal() {

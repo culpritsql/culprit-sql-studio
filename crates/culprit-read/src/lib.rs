@@ -35,6 +35,8 @@ pub use read_time::slow_record;
 mod session;
 mod settle;
 pub use settle::{DRAIN_GRACE, Ended, STREAMING_DRAIN_GRACE, until_ended};
+mod stop;
+pub use stop::{Unanswered, stop_asked, stoppable, until_settled};
 mod snapshot;
 pub use snapshot::{PageBinding, SettingsBinding, SnapshotDomain, SnapshotSource};
 mod snapshot_pages;

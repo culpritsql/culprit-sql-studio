@@ -99,7 +99,7 @@ pub(crate) async fn preview_table(
     let LocalizedWorkspace { ws, language } = context;
     let read = async { ws.execution().preview_table(&target.select(&ws.connections())?, &options).await };
     language
-        .run_async(requests.0.run(window.label(), &request_id, read))
+        .run_async(requests.0.run_read(window.label(), &request_id, read))
         .await
         .map_err(DesktopError::for_call(asked_for))
 }

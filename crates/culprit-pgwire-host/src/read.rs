@@ -427,8 +427,7 @@ impl ReadSession {
                 owned::ReadDispatch::Simple,
             )
             .await?;
-        let result = self.finish_active().await;
-        drop(owner);
+        let result = culprit_read::until_settled(self.finish_active(), owner).await;
         match result? {
             ReadRows::Text(rows) => Ok(rows),
             ReadRows::Native(_) => Err(CollectionStop::InvalidPage.error().into()),
@@ -469,8 +468,7 @@ impl ReadSession {
             )
             .await
             .map_err(|failure| failure.error)?;
-        let result = self.finish_active().await;
-        drop(owner);
+        let result = culprit_read::until_settled(self.finish_active(), owner).await;
         result.map_err(|failure| failure.error)
     }
     fn admit(&self) -> Result<()> {

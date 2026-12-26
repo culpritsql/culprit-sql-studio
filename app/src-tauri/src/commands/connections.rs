@@ -49,7 +49,7 @@ impl ConnectionTests {
     ) -> DesktopResult<DesktopAttempt> {
         let reject = DesktopError::for_call(asked_for);
         let attempt = workspace
-            .observed_probe_for_target(request, preference_scope, |task| self.0.run(window, request_id, task))
+            .observed_probe_for_target(request, preference_scope, |task| self.0.run_read(window, request_id, task))
             .await
             .map_err(reject)?;
         DesktopAttempt::probe(attempt, asked_for, workspace.roster()).map_err(reject)

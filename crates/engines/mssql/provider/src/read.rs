@@ -399,9 +399,7 @@ impl ReadSession {
         let owner = self
             .start(sql, parameters, row_limit, self.budget.page_bytes as usize, Output::buffered(), dispatch)
             .await?;
-        let result = self.finish_active().await;
-        drop(owner);
-        result
+        culprit_read::until_settled(self.finish_active(), owner).await
     }
     pub(crate) async fn begin_stream(
         &mut self,
@@ -568,7 +566,19 @@ impl ReadSession {
         let phase = attempt.as_ref().map(|attempt| attempt.phase(culprit_protocol::ReadConnectionStage::Acquire, None));
         let before = self.time.remaining();
         let acquisition = self.pool.get_observed(self.session_setup.as_ref(), attempt.as_ref(), &connecting);
-        let result = self.time.limit(timeout, acquisition).await;
+        // The settings that were sent to a new session are answered even if nobody wants the read any more.
+        let nothing_sent = async {
+            culprit_read::stop_asked().await;
+            if connecting.may_run() {
+                std::future::pending().await
+            }
+        };
+        let mut stop = CollectionStop::TimedOut;
+        let result = tokio::select! {
+            biased;
+            result = self.time.limit(timeout, acquisition) => result,
+            () = nothing_sent => { stop = CollectionStop::Cancelled; None }
+        };
         self.acquiring = false;
         let result = match result {
             Some(Ok(client)) => {
@@ -589,8 +599,10 @@ impl ReadSession {
                 Err(self.out_of_time())
             }
             None => {
-                self.hit_limit = Some(TimeLimit::Capture);
-                Err(ReadError::Source(self.pool.give_up(&connecting, CollectionStop::TimedOut).await))
+                if stop == CollectionStop::TimedOut {
+                    self.hit_limit = Some(TimeLimit::Capture);
+                }
+                Err(ReadError::Source(self.pool.give_up(&connecting, stop).await))
             }
         };
         if let Some(phase) = phase {

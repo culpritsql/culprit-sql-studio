@@ -3,6 +3,7 @@
 
 use culprit_model::{
     error::Result,
+    error_detail::CollectionStop,
     limits::{QUERY_TIMEOUT, SETTLEMENT_ALLOWANCE, timeout_error},
 };
 use std::{future::Future, sync::Arc, time::Duration};
@@ -74,7 +75,29 @@ pub(crate) async fn statement<T>(limit: Duration, future: impl Future<Output = R
 }
 
 pub(crate) async fn within<T>(timeout: Duration, future: impl Future<Output = Result<T>>) -> Result<T> {
-    tokio::time::timeout(timeout, future).await.map_err(|_| timeout_error())?
+    while_wanted(async { tokio::time::timeout(timeout, future).await.map_err(|_| timeout_error())? }).await
+}
+
+/// A caller who asks for a stop gets the provider's own answer, for as long as a server may take to confirm it.
+pub(crate) async fn while_wanted<T>(future: impl Future<Output = Result<T>>) -> Result<T> {
+    let without_answer = async {
+        culprit_read::stop_asked().await;
+        tokio::time::sleep(SETTLEMENT_ALLOWANCE).await;
+    };
+    tokio::select! {
+        biased;
+        result = future => result,
+        () = without_answer => Err(CollectionStop::Cancelled.error()),
+    }
+}
+
+/// Work of an admitted read before anything is sent to its database. Whoever asks for a stop doesn't wait for it.
+pub(crate) async fn unless_stopped<T>(work: impl Future<Output = Result<T>>) -> Result<T> {
+    tokio::select! {
+        biased;
+        result = work => result,
+        () = culprit_read::stop_asked() => Err(CollectionStop::Cancelled.error()),
+    }
 }
 
 #[cfg(test)]
@@ -110,6 +133,38 @@ mod tests {
                 .await
                 .unwrap_err();
         assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
+    }
+
+    /// How a read ends that nobody wants any more, right from its beginning.
+    async fn unwanted(work: impl Future<Output = Result<()>>) -> CollectionStop {
+        let read = async {
+            let _unanswered = culprit_read::Unanswered::begin();
+            work.await
+        };
+        CollectionStop::from_error(&culprit_read::stoppable(async {}, read).await.unwrap().unwrap_err())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_provider_that_hears_of_a_stop_gives_its_own_answer_and_any_other_is_dropped() {
+        let hears = within(QUERY_TIMEOUT, async {
+            culprit_read::stop_asked().await;
+            Err(CollectionStop::CancellationUnconfirmed.error())
+        });
+        assert_eq!(unwanted(hears).await, CollectionStop::CancellationUnconfirmed);
+
+        let dropped = Arc::new(AtomicBool::new(false));
+        let owned = Dropped(dropped.clone());
+        let began = tokio::time::Instant::now();
+        let deaf = within(QUERY_TIMEOUT, async move {
+            let _owned = owned;
+            std::future::pending().await
+        });
+        assert_eq!(unwanted(deaf).await, CollectionStop::Cancelled);
+        assert_eq!(began.elapsed(), SETTLEMENT_ALLOWANCE);
+        assert!(dropped.load(Ordering::Acquire));
+
+        assert_eq!(unwanted(unless_stopped(std::future::pending())).await, CollectionStop::Cancelled);
+        assert_eq!(began.elapsed(), SETTLEMENT_ALLOWANCE, "nothing was sent, so nobody waits");
     }
 
     #[tokio::test]

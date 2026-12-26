@@ -69,12 +69,20 @@ async fn a_server_that_never_answers_a_login_holds_nothing_and_gets_its_socket_c
 async fn a_person_who_leaves_during_the_login_leaves_nothing_behind() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let pool = pool(&listener);
-    let left = until_settled(&pool, 100 * LIMIT, |_, _| Box::pin(std::future::pending::<Answer<()>>()));
-    assert!(tokio::time::timeout(LIMIT, left).await.is_err());
-    assert_eq!(pool.source_shutdown(), SourceShutdown::Quiescent, "the next one may try");
-    let (mut socket, _) = listener.accept().await.unwrap();
-    let closed = tokio::time::timeout(Duration::from_secs(5), socket.read_to_end(&mut Vec::new())).await;
-    closed.expect("the server can end what still waits").unwrap();
+    for asks in [false, true] {
+        let read = until_settled(&pool, 100 * LIMIT, |_, _| Box::pin(std::future::pending::<Answer<()>>()));
+        if asks {
+            let stopped = culprit_read::stoppable(tokio::time::sleep(LIMIT), read);
+            let error = tokio::time::timeout(Duration::from_secs(5), stopped).await.unwrap().unwrap_err();
+            assert_eq!(CollectionStop::from_error(&error), CollectionStop::Cancelled);
+        } else {
+            assert!(tokio::time::timeout(LIMIT, read).await.is_err());
+        }
+        assert_eq!(pool.source_shutdown(), SourceShutdown::Quiescent, "the next one may try");
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let closed = tokio::time::timeout(Duration::from_secs(5), socket.read_to_end(&mut Vec::new())).await;
+        closed.expect("the server can end what still waits").unwrap();
+    }
 }
 
 #[tokio::test]

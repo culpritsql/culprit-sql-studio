@@ -173,15 +173,21 @@ impl FileReader {
             worker.complete(shutdown);
             result
         });
-        let result = match tokio::time::timeout(remaining, &mut task).await {
+        let ended = tokio::select! {
+            biased;
+            result = &mut task => Ok(result),
+            () = culprit_read::stop_asked() => Err(CollectionStop::Cancelled),
+            () = tokio::time::sleep(remaining) => Err(CollectionStop::TimedOut),
+        };
+        let result = match ended {
             Ok(result) => result.map_err(|_| task_stopped()),
-            Err(_) => {
+            Err(stop) => {
                 cancellation.0.interrupt();
                 drop(guard);
                 match tokio::time::timeout(CLOSE_GRACE, &mut task).await {
                     Ok(Ok(_)) if self.shutdown() == SourceShutdown::Quiescent => {
                         caller.complete(SourceShutdown::Quiescent);
-                        return Err(CollectionStop::TimedOut.error());
+                        return Err(stop.error());
                     }
                     _ => return Err(CollectionStop::CancellationUnconfirmed.error()),
                 }
