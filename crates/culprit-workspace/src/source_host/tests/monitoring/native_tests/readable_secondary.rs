@@ -16,8 +16,6 @@ use culprit_protocol::{
 };
 
 const QUESTION: SourceReadQuestion = SourceReadQuestion::ReadableSecondaryRecovery;
-/// The poll, the question, then the settings and the statement counters.
-const QUERY_CEILINGS: [u32; 4] = [6, 9, 6, 6];
 #[tokio::test]
 #[ignore = "requires the explicit ownedPG18 physical pair, ~3-minute default-threshold/cooldown case and private receipt directory"]
 async fn real_physical_standby_reader_conflict_uses_normal_controller_and_gold_without_inventing_cancelled_sql() {
@@ -205,11 +203,11 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
         assert_eq!(background, ["postgres.settings", "postgres.statement-counters"], "both still run after the focus");
     }
 
-    assert_eq!(events.len(), QUERY_CEILINGS.len());
+    assert_eq!(events.len(), 4, "the poll, the question, then the two others");
     let mut normal_source_queries = 0_u32;
-    for (event, ceiling) in events.iter().zip(QUERY_CEILINGS) {
+    for event in &events {
         let value = outbox.verify(&event.capture.as_ref().unwrap().observation_id).await.unwrap();
-        assert_eq!(value.request.budget.max_queries, ceiling);
+        assert_eq!(value.request.budget.max_queries, most_queries(&event.schedule), "{}", event.schedule);
         normal_source_queries = normal_source_queries.checked_add(value.source_queries).unwrap();
         assert_eq!(value.status, CollectionStatus::Complete);
         let metrics = value.read_metrics.as_ref().unwrap();
@@ -218,8 +216,6 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
         assert_eq!(metrics.templates.iter().map(|row| row.completed_tasks).sum::<u32>(), value.source_queries);
         assert!(value.source_queries <= value.request.budget.max_queries);
     }
-    let normal_query_cap = QUERY_CEILINGS.iter().sum::<u32>();
-    assert!(normal_source_queries <= normal_query_cap, "{normal_source_queries} queries");
     let mut archive = archive::NativeArchive::create(&directory, &fixture.cancellation).await.unwrap();
     let mut revisions = Vec::new();
     for entry in archive::retained(&outbox, &fixture.cancellation).await.unwrap() {
@@ -325,12 +321,13 @@ struct RecoveryReceipt<'a> {
     incident: &'a DerivedIncident,
 }
 fn write_receipt(receipt: RecoveryReceipt<'_>) {
+    let ceilings: Vec<_> = receipt.events.iter().map(|event| most_queries(&event.schedule)).collect();
     owned::write_automatic_receipt("readable-secondary","automatic-native-recovery.json",&serde_json::json!({
         "native_timeout_metrics":receipt.timeout,"native_cancelled_caller_metrics":receipt.cancelled,
         "strict_caller_eight_metrics":receipt.short_caller,"missing_original_metrics":receipt.missing_metrics,"missing_original_queries_including_setup":receipt.missing_queries,
         "normal_enrollment":receipt.plan.summary,"events":receipt.events,
-        "normal_source_capture_count":receipt.events.len(),"normal_source_query_cap_including_setup":QUERY_CEILINGS.iter().sum::<u32>(),
-        "normal_source_query_ceilings_including_setup":QUERY_CEILINGS,"focused_event_index":1,
+        "normal_source_capture_count":receipt.events.len(),"normal_source_query_cap_including_setup":ceilings.iter().sum::<u32>(),
+        "normal_source_query_ceilings_including_setup":ceilings,"focused_event_index":1,
         "replay_conflict_started_after":"postgres.activity","relation_oracle_phase":"after-focused-before-background",
         "strict_caller_eight_phase":"after-focused-before-background","background_restores_same_journal_and_outbox":true,
         "normal_source_queries_including_setup":receipt.normal_source_queries,

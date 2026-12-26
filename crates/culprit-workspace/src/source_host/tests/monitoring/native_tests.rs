@@ -27,6 +27,7 @@ const SOURCE_CAPTURE_CAP: usize = BASELINES.len() + 2; // One blocking investiga
 fn most_queries(schedule: &str) -> u32 {
     match schedule {
         "postgres.blocking" => 25,
+        "postgres.readable-secondary-recovery" => 9,
         "postgres.statement-counters" => 7,
         _ => 6,
     }
