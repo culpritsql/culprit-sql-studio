@@ -14,6 +14,7 @@ pub mod read_store;
 pub mod receipts;
 pub mod schema;
 pub mod semantics;
+pub mod source_rhythm;
 pub mod write_store;
 
 use culprit_model::Result;

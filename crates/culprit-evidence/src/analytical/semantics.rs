@@ -44,5 +44,3 @@ impl EligibilityScope {
         }
     }
 }
-pub const NAMESPACE_QUERY_STREAMS: [TelemetryStream; 3] =
-    [TelemetryStream::DerivedIncidents, TelemetryStream::DerivedFindings, TelemetryStream::DerivedChanges];

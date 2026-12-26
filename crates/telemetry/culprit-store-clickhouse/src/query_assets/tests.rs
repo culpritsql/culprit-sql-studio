@@ -61,7 +61,7 @@ fn the_status_asks_for_its_rows_once_and_a_head_checks_only_its_incidents() {
     };
     assert_eq!((uses("Status", "StatusRows"), uses("StatusRows", "Completeness")), (1, 1));
     assert_eq!((uses("HeadBasis", "IncidentCompleteness"), uses("HeadBasis", "Completeness")), (1, 0));
-    let read = ["Headers", "IncidentRows", "FindingRows", "ChangeRows"];
+    let read = ["Headers", "IncidentBatches", "FindingBatches", "ChangeBatches"];
     assert_eq!(read.map(|rows| uses("IncidentCompleteness", rows)), [1, 1, 0, 0]);
     assert_eq!(read.map(|rows| uses("Completeness", rows)), [1; 4]);
 }
@@ -189,9 +189,9 @@ fn normal_packs_bind_human_labels_and_windows_as_typed_values_and_keep_alert_sta
     let query = &assets.examples.iter().find(|example| example.name == "evidence-availability-alert").unwrap().query;
     assert!(
         query.contains("PilotStatusNow(resource={resource:String},max_age_seconds={max_age_seconds:UInt32})")
-            && query.contains("ContextIssues")
+            && query.contains("LateSources")
     );
-    assert!(query.contains("State!='observed'") && query.contains("InputReadComplete"));
+    assert!(query.contains("NOT State IN ('observed','partial','no-longer-read')"));
 }
 
 #[test]

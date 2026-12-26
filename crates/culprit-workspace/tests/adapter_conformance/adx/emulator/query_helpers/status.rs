@@ -21,8 +21,8 @@ pub(super) async fn assert_census(emulator: &Emulator, commands: &[String], labe
     let status = matrix::copied(commands, "FriendlySmokeStatusRows", "FriendlySmokeStatusTiedHeaders");
     let input = "let Headers=materialize(FriendlySmokeCompleteness(asof));";
     assert_eq!(status.matches(input).count(), 1);
-    // Duplicate only the already-proved header input. The generated Times/Latest and census owners
-    // must preserve both latest ties rather than replacing them with an arbitrary header.
+    // Duplicate only the already-proved header input. The state is that of the database, judged from the newest analysis of
+    // each of its sources, so two analyses that end at the same moment stay one row.
     let status = status.replacen(input,
         "let Headers=materialize(FriendlySmokeCompleteness(asof) | mv-expand CulpritHeaderTie=dynamic([0,1]) | project-away CulpritHeaderTie);", 1);
     emulator.management(true, &status);
@@ -30,5 +30,5 @@ pub(super) async fn assert_census(emulator: &Emulator, commands: &[String], labe
         format!("FriendlySmokeStatusTiedHeaders(datetime({asof}),3650d) | project State,UnselectedIncidentHeads,UnavailableFirstObservations"),
         BTreeMap::new(), columns,
     ).await;
-    assert_eq!(tied, vec![row.clone(), row], "both latest headers keep the same exact selected/missing-first census");
+    assert_eq!(tied, vec![row], "one database is one row with the same exact selected/missing-first census");
 }

@@ -42,6 +42,11 @@ pub(crate) fn eligible(schema: &Schema, selection: EligibilityScope) -> String {
     let template = include_str!("sql/eligible.sql").replace("$VIEW", "$TABLE$SCOPEEligible");
     membership(&template, schema, selection, "CulpritPublished$SCOPEV1($ARGS)")
 }
+/// The rows of only the publications that a query names.
+pub(crate) fn eligible_among(schema: &Schema, view: &str, published: &str) -> String {
+    let template = include_str!("sql/eligible.sql").replace("$VIEW", view);
+    membership(&template, schema, EligibilityScope::Namespace, published)
+}
 /// How many rows each complete batch has, among the published ranges that a query names.
 pub(crate) fn complete_batches(schema: &Schema, view: &str, published: &str) -> String {
     let template = format!(

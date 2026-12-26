@@ -81,6 +81,8 @@ impl MonitoringPolicy {
     }
 }
 
+/// No schedule reads less often, and its jitter adds at most half of its period.
+pub const MAX_SCHEDULE_SECONDS: u32 = 86_400;
 pub const MAX_INTERVAL_DISCOVERY_ROWS: u32 = 128;
 pub const MAX_INTERVAL_DISCOVERY_SECONDS: u32 = 7 * 86_400;
 
@@ -327,7 +329,7 @@ impl<D: Eq> FleetInventory<D> {
 impl<D> FleetSchedule<D> {
     pub fn validate(&self) -> Result<()> {
         if !identifier(&self.id)
-            || !(MIN_ACTIVITY_POLL_SECONDS..=86_400).contains(&self.every_seconds)
+            || !(MIN_ACTIVITY_POLL_SECONDS..=MAX_SCHEDULE_SECONDS).contains(&self.every_seconds)
             || self.jitter_seconds > self.every_seconds / 2
         {
             return Err(invalid_inventory());

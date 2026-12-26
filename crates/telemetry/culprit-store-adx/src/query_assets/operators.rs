@@ -1,9 +1,13 @@
 //! ADX query models for an existing Grafana data source. All rows still enter through namespace eligibility.
-use culprit_evidence::analytical::query_helpers::{
-    QueryHelperBinding,
-    operators::{self, OperatorAlert, OperatorDeploymentAssets, OperatorPanel},
+use culprit_evidence::analytical::{
+    query_helpers::{
+        QueryHelperBinding,
+        operators::{self, OperatorAlert, OperatorDeploymentAssets, OperatorPanel, QUIET_STATES},
+    },
+    source_rhythm::LOCAL_SOURCES,
 };
 use culprit_model::Result;
+use culprit_protocol::derived_diagnosis::DERIVED_DIAGNOSIS_SOURCE;
 use serde_json::{Value, json};
 
 const PLUGIN: &str = "grafana-azure-data-explorer-datasource";
@@ -62,18 +66,33 @@ fn alert_query(n: &str, alert: OperatorAlert) -> String {
         OperatorAlert::DataUnavailable => availability_query(n),
     }
 }
+fn names(values: &[&str]) -> String {
+    values.iter().map(|value| format!("\"{value}\"")).collect::<Vec<_>>().join(",")
+}
+fn quiet() -> String {
+    format!("State in ({})", names(&QUIET_STATES))
+}
+/// The rows of a database's status that somebody has to look at.
+pub(super) fn missing_data() -> String {
+    format!("not({}) or array_length(LateSources) > 0", quiet())
+}
+/// Only what is missing raises the alarm. An analysis that judges a part of the outputs is the normal case, a source that
+/// nobody reads any more stays in the dashboard, and one that another server delivers now isn't missing.
 fn availability_query(n: &str) -> String {
     format!(
-        r#"let Published=materialize({n}Published(now()));
-let Collection=materialize({n}CollectionStatus(now(),{age}s));
-let Diagnosed={n}Headers(now()) | distinct ResourceId;
+        r#"let States=materialize({n}SourceStates(now(),{age}s) | where IsRegular);
+let Collection=States | where SourceName !in ({local});
+let Diagnosed=States | where SourceName == "{analyses}" | project ResourceId;
 union
-({n}StatusRows(now(),{age}s) | project ResourceId,SourceId,Kind="diagnosis",Value=iff(State == "observed",0.0,1.0)),
-(Collection | project ResourceId,SourceId,Kind="collection",Value=iff(State == "observed-acquisition",0.0,1.0)),
-(Collection | join kind=leftanti Diagnosed on ResourceId | project ResourceId,SourceId,Kind="diagnosis-unavailable",Value=1.0),
-(print ResourceId="",SourceId="",Kind="namespace-unavailable",Value=1.0 | where toscalar(Published | count) == 0),
-(print ResourceId="",SourceId="",Kind="acquisition-unavailable",Value=1.0 | where toscalar(Collection | count) == 0 and toscalar(Published | count) > 0)
-| summarize Value=max(Value) by ResourceId,SourceId,Kind"#,
-        age = operators::OBSERVATION_MAX_AGE_SECONDS
+({n}StatusRows(now(),{age}s) | project ResourceId,LogicalSourceId,Kind="diagnosis",Value=iff({quiet},0.0,1.0)),
+(Collection | project ResourceId,LogicalSourceId,Kind="collection",Value=iff(State == "stale",1.0,0.0)),
+(Collection | where ResourceKind == "database" and State != "no-longer-read" and isnotnull(UsualSeconds) | join kind=leftanti Diagnosed on ResourceId | project ResourceId,LogicalSourceId="",Kind="diagnosis-unavailable",Value=1.0),
+(print ResourceId="",LogicalSourceId="",Kind="namespace-unavailable",Value=1.0 | where toscalar(States | count) == 0),
+(print ResourceId="",LogicalSourceId="",Kind="acquisition-unavailable",Value=1.0 | where toscalar(Collection | count) == 0 and toscalar(States | count) > 0)
+| summarize Value=max(Value) by ResourceId,LogicalSourceId,Kind"#,
+        age = operators::OBSERVATION_MAX_AGE_SECONDS,
+        quiet = quiet(),
+        local = names(&LOCAL_SOURCES),
+        analyses = DERIVED_DIAGNOSIS_SOURCE,
     )
 }

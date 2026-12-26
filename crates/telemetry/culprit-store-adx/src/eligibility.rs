@@ -36,8 +36,31 @@ fn scope(template: &str, selection: EligibilityScope) -> String {
         .replace("$RESOURCE_MISMATCH", mismatch)
 }
 pub(crate) fn published(catalog: &SchemaCatalog, selection: EligibilityScope) -> String {
+    publications(
+        catalog,
+        selection,
+        "CulpritPublished$SCOPEV1(contract:string,store:string,$RESOURCE_ARGcaptured_from:datetime,asof:datetime) {",
+        "ContractId == contract and RecoveryStoreId == store and $RESOURCE_FILTER",
+        "captured_from",
+    )
+}
+/// The publications that a query names. Its conditions come before the comparison of whole rows, so no others are compared.
+pub(crate) fn published_where(catalog: &SchemaCatalog, opening: &str, ranges: &str, since: &str) -> String {
+    publications(catalog, EligibilityScope::Namespace, opening, ranges, since).trim_end().into()
+}
+fn publications(
+    catalog: &SchemaCatalog,
+    selection: EligibilityScope,
+    opening: &str,
+    ranges: &str,
+    since: &str,
+) -> String {
     let schema = catalog.publication();
-    scope(include_str!("kql/published.kql"), selection)
+    let template = include_str!("kql/published.kql")
+        .replace("$OPENING", opening)
+        .replace("$RANGES", ranges)
+        .replace("$SINCE", since);
+    scope(&template, selection)
         .replace("$PROJECTION", &schema.verification_projection())
         .replace("$COLUMNS", &columns(schema))
         .replace("$RESTORE", &restore(schema))

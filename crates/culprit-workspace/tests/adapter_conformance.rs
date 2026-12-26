@@ -4,6 +4,7 @@ mod azure;
 mod clickhouse;
 mod interval_views;
 mod s3;
+mod source_rhythm;
 mod store_conformance;
 
 #[path = "../../../tests/support/http.rs"]

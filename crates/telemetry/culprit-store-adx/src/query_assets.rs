@@ -5,9 +5,11 @@ use culprit_evidence::analytical::{
         QueryExample, QueryHelperAssets, QueryHelperBinding, listed, render_friendly_query, statuses_that_show_absence,
     },
     ranked_answers::SHOWN_FIRST,
-    semantics::{EligibilityScope, NAMESPACE_QUERY_STREAMS},
+    semantics::EligibilityScope,
+    source_rhythm::{self, LOCAL_SOURCES},
 };
 use culprit_model::Result;
+use culprit_protocol::{TelemetryStream, derived_diagnosis::DERIVED_DIAGNOSIS_SOURCE};
 pub(crate) fn string(value: &str) -> Result<String> {
     serde_json::to_string(value).map_err(|_| culprit_model::error_detail::DeliveryProblem::InvalidContract.error())
 }
@@ -24,12 +26,7 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         return Err(culprit_model::error_detail::DeliveryProblem::UnsupportedSchema.error());
     }
     let mut commands = vec![eligibility::published(&catalog, EligibilityScope::Namespace)];
-    for stream in NAMESPACE_QUERY_STREAMS {
-        let schema = catalog.get(stream)?;
-        commands.push(eligibility::eligible(schema, EligibilityScope::Namespace));
-        commands.push(eligibility::rows(schema, EligibilityScope::Namespace, false));
-    }
-    let deadlocks = catalog.get(culprit_protocol::TelemetryStream::DeadlockEvents)?;
+    let deadlocks = catalog.get(TelemetryStream::DeadlockEvents)?;
     commands.push(eligibility::eligible(deadlocks, EligibilityScope::Namespace));
     commands.push(eligibility::rows(deadlocks, EligibilityScope::Namespace, true));
     let analyzer = |field: &str| -> Result<String> {
@@ -43,22 +40,50 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
             string(binding.policy.analyzer.version.as_deref().unwrap_or_default())?
         ))
     };
-    let text = render_friendly_query(
-        include_str!("kql/friendly.kql"),
-        &[
-            ("$N", binding.policy.name.clone()),
-            ("$CONTRACT", string(&binding.contract_id)?),
-            ("$STORE", string(&binding.recovery_store_id)?),
-            ("$FROM", format!("datetime({})", binding.policy.history_from)),
-            ("$HEADER_ANALYZER_MATCH", analyzer("Header.analyzer")?),
-            ("$ANALYZER_MATCH", analyzer("Analyzer")?),
-            ("$RULES", string(&binding.policy.rules_version)?),
-            ("$SHOWN_FIRST", SHOWN_FIRST.into()),
-            ("$REGRESSION_CHECKS", listed(&binding.policy.regression_checks, string)?),
-            ("$CONCLUSIVE_IF_LIMITED", statuses_that_show_absence(true, string)?),
-            ("$CONCLUSIVE", statuses_that_show_absence(false, string)?),
-        ],
-    )?;
+    let n = &binding.policy.name;
+    let (contract, store) = (string(&binding.contract_id)?, string(&binding.recovery_store_id)?);
+    let history = format!("datetime({})", binding.policy.history_from);
+    let local = LOCAL_SOURCES.map(string).into_iter().collect::<Result<Vec<_>>>()?.join(",");
+    let derived = string(DERIVED_DIAGNOSIS_SOURCE)?;
+    let publications = |function: &str, ranges: &str| {
+        let ranges = format!("ContractId == {contract} and RecoveryStoreId == {store} and {ranges}");
+        eligibility::published_where(&catalog, &format!("{n}{function}(asof:datetime) {{"), &ranges, &history)
+    };
+    let rows = |stream, function: &str| -> Result<String> {
+        let command = eligibility::eligible_among(
+            catalog.get(stream)?,
+            &format!("{n}{function}(asof:datetime)"),
+            &format!("{n}AnalysisReads(asof)"),
+            &format!("ContractId == {contract} and CollectedUntil >= {history} and CollectedUntil <= asof"),
+        );
+        Ok(command.trim_end().into())
+    };
+    let newest = format!(
+        "SourceName !in ({local}) and RangeId in ({n}Reads(asof) | join kind=leftsemi ({n}Sources(asof) | project ResourceId,LogicalSourceId,IsRegular,ReadAt=LastReadAt) on ResourceId,LogicalSourceId,IsRegular,ReadAt | project RangeId)"
+    );
+    let mut values = vec![
+        ("$ANALYSIS_READS", publications("AnalysisReads", &format!("SourceName == {derived}"))),
+        ("$NEWEST_READS", publications("NewestReads", &newest)),
+        ("$INCIDENT_ROWS", rows(TelemetryStream::DerivedIncidents, "IncidentRows")?),
+        ("$FINDING_ROWS", rows(TelemetryStream::DerivedFindings, "FindingRows")?),
+        ("$CHANGE_ROWS", rows(TelemetryStream::DerivedChanges, "ChangeRows")?),
+        ("$LOCAL_SOURCES", local.clone()),
+        ("$ANALYSES", derived.clone()),
+        ("$SCHEMA", string(catalog.digest())?),
+        ("$N", n.clone()),
+        ("$CONTRACT", contract.clone()),
+        ("$STORE", store.clone()),
+        ("$FROM", history.clone()),
+        ("$HEADER_ANALYZER_MATCH", analyzer("Header.analyzer")?),
+        ("$ANALYZER_MATCH", analyzer("Analyzer")?),
+        ("$RULES", string(&binding.policy.rules_version)?),
+        ("$SHOWN_FIRST", SHOWN_FIRST.into()),
+        ("$REGRESSION_CHECKS", listed(&binding.policy.regression_checks, string)?),
+        ("$CONCLUSIVE_IF_LIMITED", statuses_that_show_absence(true, string)?),
+        ("$CONCLUSIVE", statuses_that_show_absence(false, string)?),
+    ];
+    values.extend(source_rhythm::numbers());
+    let text = render_friendly_query(include_str!("kql/friendly.kql"), &values)?;
     commands.extend(split(&text));
     commands.extend(query_store::commands(&catalog, &binding)?);
     commands.extend(answers::commands(&catalog, &binding)?);
@@ -81,9 +106,7 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         },
         QueryExample {
             name: "stale-or-unknown-evidence-alert",
-            query: format!(
-                "{name}Status(\"orders\",now(),30m) | where State != \"observed\" or not(InputReadComplete) or array_length(ContextIssues)>0"
-            ),
+            query: format!("{name}Status(\"orders\",now(),30m) | where {}", operators::missing_data()),
         },
     ];
     let window = "declare query_parameters(resource:string,window_from:datetime,window_until:datetime);\n";
@@ -107,7 +130,10 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     }
     examples.push(QueryExample {
         name: "evidence-availability-alert",
-        query: format!("declare query_parameters(resource:string,max_age:timespan);\n{name}StatusNow(resource,max_age) | where State != \"observed\" or not(InputReadComplete) or array_length(ContextIssues)>0"),
+        query: format!(
+            "declare query_parameters(resource:string,max_age:timespan);\n{name}StatusNow(resource,max_age) | where {}",
+            operators::missing_data()
+        ),
     });
     examples.push(QueryExample {
         name: "native-deadlock-window",

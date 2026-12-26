@@ -15,6 +15,7 @@ TESTS = (
     "adapter_conformance::clickhouse::functional::query_store::the_guides_example_prints_the_total_with_what_it_leaves_out",
     "adapter_conformance::clickhouse::functional::query_store::history_that_no_published_analysis_covers_is_counted_once_per_interval",
     "adapter_conformance::clickhouse::functional::query_store::a_long_window_counts_one_read_per_interval_and_prints_its_cost",
+    "adapter_conformance::clickhouse::functional::source_rhythm::only_a_source_that_is_late_by_its_own_rhythm_raises_the_alarm",
     "adapter_conformance::clickhouse::functional::waits::authenticated_wait_meanings_preserve_empty_unknown_and_missing_native_evidence",
 )
 

@@ -1,6 +1,36 @@
 CREATE OR REPLACE VIEW $NPublished SQL SECURITY INVOKER AS
 SELECT * FROM CulpritPublishedNamespaceV1(contract=$CONTRACT,store=$STORE,captured_from=$FROM,asof={asof:DateTime64(9, 'UTC')});
 
+CREATE OR REPLACE VIEW $NSources SQL SECURITY INVOKER AS
+WITH Reads AS (
+    SELECT any(ResourceId) AS Resource,any(ResourceKind) AS Kind,any(LogicalSourceId) AS Source,any(SourceId) AS Scope,any(SourceName) AS Name,any(CollectedUntil) AS ReadAt,
+        any(ifNull(InvestigationContext,'null')='null') AS Regular
+    FROM CulpritPublishedRangesV1
+    WHERE ContractId=$CONTRACT AND RecoveryStoreId=$STORE AND SchemaDigest=$SCHEMA AND CollectedUntil>=$FROM AND CollectedUntil<={asof:DateTime64(9, 'UTC')}
+    GROUP BY RangeId HAVING uniqExact(PublicationId)=1
+), Sources AS (
+    SELECT Resource,any(Kind) AS ResourceKind,Source,any(Scope) AS SourceScope,any(Name) AS SourceName,Regular,max(ReadAt) AS LastReadAt,
+        minIf(ReadAt,ReadAt>={asof:DateTime64(9, 'UTC')}-toIntervalDay($UNREAD_AFTER_DAYS)) AS FirstReadAt,
+        uniqExactIf(intDiv(toUnixTimestamp(ReadAt),$MOMENT_SECONDS),ReadAt>={asof:DateTime64(9, 'UTC')}-toIntervalDay($UNREAD_AFTER_DAYS)) AS Moments
+    FROM Reads GROUP BY Resource,Source,Regular
+)
+SELECT Resource AS ResourceId,ResourceKind,SourceScope AS SourceId,Source AS LogicalSourceId,SourceName,toBool(Regular) AS IsRegular,LastReadAt,
+    if(Moments>=$ENOUGH_MOMENTS,intDiv(dateDiff('second',FirstReadAt,LastReadAt),Moments-1),NULL) AS UsualSeconds
+FROM Sources;
+
+CREATE OR REPLACE VIEW $NSourceStates SQL SECURITY INVOKER AS
+WITH Aged AS (
+    SELECT *,dateDiff('second',LastReadAt,{asof:DateTime64(9, 'UTC')}) AS AgeSeconds,
+        greatest({max_age_seconds:UInt32},least(ifNull(UsualSeconds*$LATE_AFTER,$LONGEST_DISTANCE),$LONGEST_DISTANCE)) AS LateAfterSeconds
+    FROM $NSources(asof={asof:DateTime64(9, 'UTC')})
+), Judged AS (
+    SELECT *,max(AgeSeconds<=LateAfterSeconds) OVER (PARTITION BY ResourceId,SourceName,IsRegular) AS IsReadSomewhere FROM Aged
+)
+SELECT ResourceId,ResourceKind,SourceId,LogicalSourceId,SourceName,IsRegular,LastReadAt,UsualSeconds,LateAfterSeconds,
+    multiIf({max_age_seconds:UInt32}=0,'invalid-max-age',NOT IsRegular,'on-demand',AgeSeconds<=LateAfterSeconds,'observed-acquisition',IsReadSomewhere,'read-elsewhere',
+        AgeSeconds>$UNREAD_AFTER_DAYS*86400,'no-longer-read','stale') AS State
+FROM Judged;
+
 $ANALYSIS_READS;
 
 CREATE OR REPLACE VIEW $NHeaders SQL SECURITY INVOKER AS
@@ -175,17 +205,38 @@ WHERE has(Matches,ResourceId) AND length(Matches)=1;
 
 
 CREATE OR REPLACE VIEW $NStatusRows SQL SECURITY INVOKER AS
-WITH Headers AS (SELECT *,max(CollectedUntil) OVER (PARTITION BY ResourceId,SourceId,LogicalSourceId) AS LastAcquired
-    FROM $NCompleteness(asof={asof:DateTime64(9, 'UTC')})),
+WITH Databases AS (
+    SELECT ResourceId,anyIf(State,SourceName=$ANALYSES) AS AnalysesState,
+        groupArrayIf((SourceId,SourceName,LateAfterSeconds,State='stale'),SourceName NOT IN ($LOCAL_SOURCES) AND State IN ('observed-acquisition','stale')) AS ExpectedSources
+    FROM $NSourceStates(asof={asof:DateTime64(9, 'UTC')},max_age_seconds={max_age_seconds:UInt32}) WHERE IsRegular GROUP BY ResourceId
+), Analyses AS (
+    SELECT H.*,D.AnalysesState AS AnalysesState,D.ExpectedSources AS ExpectedSources,
+        parseDateTime64BestEffortOrNull(JSONExtractString(H.Header,'observed_until'),9,'UTC') AS ObservedAt,JSONExtractString(H.Header,'inputs',1,'capture','source_scope_id') AS JudgedSourceId,
+        dateDiff('second',ObservedAt,{asof:DateTime64(9, 'UTC')})<=arrayFirst(source->source.1=JudgedSourceId,D.ExpectedSources).3 AS IsInTime,
+        H.OutputRowsComplete AND JSONExtractBool(H.Header,'input_read_complete') AND JSONExtractString(H.Header,'output_coverage','findings','state')!='context-unavailable' AS IsWhole,
+        row_number() OVER (PARTITION BY H.ResourceId ORDER BY H.CollectedUntil DESC,ObservedAt DESC NULLS LAST,H.RangeId DESC)=1 AS IsNewest,
+        row_number() OVER (PARTITION BY H.ResourceId,JudgedSourceId ORDER BY ObservedAt DESC NULLS LAST,H.CollectedUntil DESC,H.RangeId DESC)=1 AS IsNewestOfSource,
+        maxIf(ObservedAt,JSONExtractString(H.Header,'output_coverage','changes','state')='evaluated') OVER (PARTITION BY H.ResourceId) AS ChangesJudgedAt
+    FROM $NCompleteness(asof={asof:DateTime64(9, 'UTC')}) AS H ALL INNER JOIN Databases AS D ON H.ResourceId=D.ResourceId
+), Judged AS (
+    SELECT *,groupUniqArrayIf(JudgedSourceId,IsNewestOfSource AND ifNull(IsInTime,0)) OVER (PARTITION BY ResourceId) AS InTime,
+        groupUniqArrayIf(JudgedSourceId,IsNewestOfSource AND ifNull(IsInTime,0) AND IsWhole) OVER (PARTITION BY ResourceId) AS Whole
+    FROM Analyses WHERE IsNewest OR (IsNewestOfSource AND ifNull(IsInTime,0))
+), Headers AS (
+    SELECT *,arraySort(arrayDistinct(arrayMap(source->source.2,arrayFilter(source->source.4,ExpectedSources)))) AS LateSources,
+        arraySort(arrayDistinct(arrayMap(source->source.2,arrayFilter(source->NOT source.4 AND NOT has(Whole,source.1),ExpectedSources)))) AS UnjudgedSources
+    FROM Judged WHERE IsNewest
+),
 OriginalHeads AS (SELECT ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion FROM $NIncidentRows(asof={asof:DateTime64(9, 'UTC')}) GROUP BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion),
 OriginalCounts AS (SELECT ResourceId,count() AS OriginalHeadCount FROM OriginalHeads GROUP BY ResourceId),
 SelectedCounts AS (SELECT ResourceId,count() AS SelectedHeadCount,countIf(isNull(FirstRecordedObservation)) AS UnavailableFirst FROM $NHeads(asof={asof:DateTime64(9, 'UTC')}) GROUP BY ResourceId)
-SELECT ResourceId,LogicalSourceId,multiIf({max_age_seconds:UInt32}=0,'invalid-max-age',isNull(parseDateTime64BestEffortOrNull(JSONExtractString(Header,'observed_until'),9,'UTC')),'unknown-clock',parseDateTime64BestEffortOrNull(JSONExtractString(Header,'observed_until'),9,'UTC')>{asof:DateTime64(9, 'UTC')},'clock-boundary',parseDateTime64BestEffortOrNull(JSONExtractString(Header,'observed_until'),9,'UTC')<{asof:DateTime64(9, 'UTC')}-toIntervalSecond({max_age_seconds:UInt32}),'stale',
-    NOT ($HEADER_ANALYZER_MATCH) OR JSONExtractString(Header,'rules_version')!=$RULES,'rules-unavailable',NOT OutputRowsComplete,'incomplete-output',NOT JSONExtractBool(Header,'input_read_complete') OR length(JSONExtractArrayRaw(Header,'context_issues'))>0 OR JSONExtractString(Header,'output_coverage','incidents','state')!='evaluated' OR JSONExtractString(Header,'output_coverage','findings','state')!='evaluated' OR JSONExtractString(Header,'output_coverage','changes','state')!='evaluated','partial',ifNull(O.OriginalHeadCount,0)-ifNull(S.SelectedHeadCount,0)>0,'head-interpretation-unavailable',ifNull(S.UnavailableFirst,0)>0,'first-observation-unavailable','observed') AS State,
+SELECT ResourceId,LogicalSourceId,multiIf(AnalysesState='invalid-max-age','invalid-max-age',isNull(ObservedAt),'unknown-clock',ObservedAt>{asof:DateTime64(9, 'UTC')},'clock-boundary',AnalysesState!='observed-acquisition',AnalysesState,notEmpty(ExpectedSources) AND empty(InTime),'stale',
+    NOT ($HEADER_ANALYZER_MATCH) OR JSONExtractString(Header,'rules_version')!=$RULES,'rules-unavailable',NOT OutputRowsComplete,'incomplete-output',notEmpty(LateSources) OR notEmpty(UnjudgedSources) OR NOT JSONExtractBool(Header,'input_read_complete'),'partial',ifNull(O.OriginalHeadCount,0)-ifNull(S.SelectedHeadCount,0)>0,'head-interpretation-unavailable',ifNull(S.UnavailableFirst,0)>0,'first-observation-unavailable','observed') AS State,
     Alias,DatabaseName,SourceId,CollectedFrom,CollectedUntil,JSONExtractString(Header,'observed_from') AS OriginalObservedFrom,JSONExtractString(Header,'observed_until') AS OriginalObservedUntil,
     JSONExtractBool(Header,'input_read_complete') AS InputReadComplete,OutputRowsComplete,JSONExtractRaw(Header,'output_coverage') AS OutputCoverage,
-    JSONExtractRaw(Header,'counts') AS Counts,JSONExtractRaw(Header,'context_issues') AS ContextIssues,ifNull(O.OriginalHeadCount,0)-ifNull(S.SelectedHeadCount,0) AS UnselectedIncidentHeads,ifNull(S.UnavailableFirst,0) AS UnavailableFirstObservations,'unknown' AS NativeHistoryCoverage,parseDateTime64BestEffortOrNull(JSONExtractString(Header,'recorded_at'),9,'UTC') AS InterpretationRecordedAt
-FROM Headers ALL LEFT JOIN OriginalCounts AS O USING (ResourceId) ALL LEFT JOIN SelectedCounts AS S USING (ResourceId) WHERE CollectedUntil=LastAcquired;
+    JSONExtractRaw(Header,'counts') AS Counts,JSONExtractRaw(Header,'context_issues') AS ContextIssues,ifNull(O.OriginalHeadCount,0)-ifNull(S.SelectedHeadCount,0) AS UnselectedIncidentHeads,ifNull(S.UnavailableFirst,0) AS UnavailableFirstObservations,'unknown' AS NativeHistoryCoverage,parseDateTime64BestEffortOrNull(JSONExtractString(Header,'recorded_at'),9,'UTC') AS InterpretationRecordedAt,
+    LateSources,UnjudgedSources,ChangesJudgedAt
+FROM Headers ALL LEFT JOIN OriginalCounts AS O USING (ResourceId) ALL LEFT JOIN SelectedCounts AS S USING (ResourceId);
 
 CREATE OR REPLACE VIEW $NStatus SQL SECURITY INVOKER AS
 WITH (SELECT groupArray(ResourceId) FROM $NMatches(resource={resource:String},asof={asof:DateTime64(9, 'UTC')})) AS Matches,
@@ -193,7 +244,7 @@ StatusRows AS (
     SELECT false AS IsPlaceholder,* EXCEPT (ResourceId,LogicalSourceId) FROM $NStatusRows(asof={asof:DateTime64(9, 'UTC')},max_age_seconds={max_age_seconds:UInt32}) WHERE has(Matches,ResourceId) AND length(Matches)=1
     UNION ALL SELECT true AS IsPlaceholder,multiIf(length(Matches)=0,'unknown-label',length(Matches)!=1,'ambiguous-label','no-published-analysis') AS State,
     {resource:String} AS Alias,'' AS DatabaseName,'' AS SourceId,NULL AS CollectedFrom,NULL AS CollectedUntil,'' AS OriginalObservedFrom,'' AS OriginalObservedUntil,
-    false AS InputReadComplete,false AS OutputRowsComplete,'null' AS OutputCoverage,'null' AS Counts,'[]' AS ContextIssues,0 AS UnselectedIncidentHeads,0 AS UnavailableFirstObservations,'unknown' AS NativeHistoryCoverage,NULL AS InterpretationRecordedAt
+    false AS InputReadComplete,false AS OutputRowsComplete,'null' AS OutputCoverage,'null' AS Counts,'[]' AS ContextIssues,0 AS UnselectedIncidentHeads,0 AS UnavailableFirstObservations,'unknown' AS NativeHistoryCoverage,NULL AS InterpretationRecordedAt,emptyArrayString() AS LateSources,emptyArrayString() AS UnjudgedSources,NULL AS ChangesJudgedAt
 ), Counted AS (SELECT *,count() OVER () AS AllRows FROM StatusRows)
 SELECT * EXCEPT (IsPlaceholder,AllRows) FROM Counted WHERE NOT IsPlaceholder OR AllRows=1;
 
@@ -246,16 +297,18 @@ CREATE OR REPLACE VIEW $NDeadlocksDuring SQL SECURITY INVOKER AS
 WITH (SELECT groupArray(ResourceId) FROM $NMatches(resource={resource:String},asof=now64(9,'UTC'))) AS Matches
 SELECT * FROM $NDeadlockWindow(from={window_from:DateTime64(9, 'UTC')},until={window_until:DateTime64(9, 'UTC')},asof=now64(9,'UTC')) WHERE has(Matches,ResourceId) AND length(Matches)=1;
 
+$NEWEST_READS;
+
 CREATE OR REPLACE VIEW $NCollectionStatus SQL SECURITY INVOKER AS
-WITH Rows AS (SELECT *,max(CollectedUntil) OVER (PARTITION BY ResourceId,SourceId,LogicalSourceId) AS LastAcquired
-    FROM $NPublished(asof={asof:DateTime64(9, 'UTC')}) WHERE JSONExtractString(SourceDescription,'observation','kind') NOT IN ('derived-diagnosis','diagnostic-context')),
+WITH States AS (SELECT * FROM $NSourceStates(asof={asof:DateTime64(9, 'UTC')},max_age_seconds={max_age_seconds:UInt32}) WHERE SourceName NOT IN ($LOCAL_SOURCES)),
 Names AS (SELECT ResourceId,groupUniqArray(16)(Alias) AS RetainedAliases FROM $NHeaders(asof={asof:DateTime64(9, 'UTC')}) GROUP BY ResourceId)
-SELECT ResourceId,ResourceKind,SourceId,LogicalSourceId,SourceName,Engine,RetainedAliases,CollectedFrom,CollectedUntil,
-    IntervalFrom AS NativeIntervalFrom,IntervalUntil AS NativeIntervalUntil,ObservedFrom AS NativeObservedFrom,ObservedUntil AS NativeObservedUntil,SourceContinuity,ReferenceCoverage,
-    JSONExtractRaw(SourceDescription,'observation') AS SourceCoverage,
-    multiIf({max_age_seconds:UInt32}=0,'invalid-max-age',isNull(CollectedUntil),'unknown-clock',CollectedUntil>{asof:DateTime64(9, 'UTC')},'clock-boundary',CollectedUntil<{asof:DateTime64(9, 'UTC')}-toIntervalSecond({max_age_seconds:UInt32}),'stale','observed-acquisition') AS State,
+SELECT R.ResourceId AS ResourceId,R.ResourceKind AS ResourceKind,R.SourceId AS SourceId,R.LogicalSourceId AS LogicalSourceId,R.SourceName AS SourceName,R.Engine AS Engine,N.RetainedAliases AS RetainedAliases,R.CollectedFrom AS CollectedFrom,R.CollectedUntil AS CollectedUntil,
+    R.IntervalFrom AS NativeIntervalFrom,R.IntervalUntil AS NativeIntervalUntil,R.ObservedFrom AS NativeObservedFrom,R.ObservedUntil AS NativeObservedUntil,R.SourceContinuity AS SourceContinuity,R.ReferenceCoverage AS ReferenceCoverage,
+    JSONExtractRaw(R.SourceDescription,'observation') AS SourceCoverage,S.State AS State,S.UsualSeconds AS UsualSeconds,S.LateAfterSeconds AS LateAfterSeconds,
     false AS ConfiguredFleetKnown,false AS PublicationTimeKnown
-FROM Rows ALL LEFT JOIN Names USING (ResourceId) WHERE CollectedUntil=LastAcquired;
+FROM $NNewestReads(asof={asof:DateTime64(9, 'UTC')}) AS R
+ALL INNER JOIN States AS S ON R.ResourceId=S.ResourceId AND R.LogicalSourceId=S.LogicalSourceId AND R.CollectedUntil=S.LastReadAt AND (ifNull(R.InvestigationContext,'null')='null')=S.IsRegular
+ALL LEFT JOIN Names AS N ON R.ResourceId=N.ResourceId;
 
 CREATE OR REPLACE VIEW $NFleetSummary SQL SECURITY INVOKER AS
 WITH Status AS (
@@ -285,7 +338,7 @@ Changes AS (
 )
 SELECT S.ResourceId,M.Engine,S.Alias,S.DatabaseName,toBool(S.DatabaseName!='') AS DatabaseNameKnown,M.Environment,M.EnvironmentKnown,M.SourcePartition,S.State,S.CollectedFrom,S.CollectedUntil,S.OriginalObservedFrom,S.OriginalObservedUntil,
     ifNull(I.ActiveIncidents,0) AS ActiveIncidents,ifNull(I.UncertainIncidents,0) AS UncertainIncidents,ifNull(F.HighFindings,0) AS HighFindings,ifNull(F.ActionableFindings,0) AS ActionableFindings,ifNull(C.RecentChanges,0) AS RecentChanges,
-    S.InputReadComplete,S.OutputRowsComplete,S.ContextIssues
+    S.InputReadComplete,S.OutputRowsComplete,S.ContextIssues,S.LateSources,S.UnjudgedSources,S.ChangesJudgedAt
 FROM Status AS S
 ALL LEFT JOIN Meta AS M ON S.ResourceId=M.ResourceId
 ALL LEFT JOIN Incidents AS I ON S.ResourceId=I.ResourceId

@@ -1,7 +1,7 @@
-.create function CulpritPublished$SCOPEV1(contract:string,store:string,$RESOURCE_ARGcaptured_from:datetime,asof:datetime) {
+.create function $OPENING
 CulpritPublishedRangesV1
-| where ContractId == contract and RecoveryStoreId == store and $RESOURCE_FILTER
-| where SchemaDigest == "$SCHEMA" and CollectedUntil >= captured_from and CollectedUntil <= asof
+| where $RANGES
+| where SchemaDigest == "$SCHEMA" and CollectedUntil >= $SINCE and CollectedUntil <= asof
 | project $PROJECTION
 | distinct $COLUMNS
 | summarize Variants=count(),take_any(*) by RangeId

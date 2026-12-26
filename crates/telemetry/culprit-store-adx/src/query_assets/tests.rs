@@ -1,6 +1,7 @@
-use super::{NAMESPACE_QUERY_STREAMS, configured};
+use super::configured;
 use crate::{catalog::SchemaCatalog, eligibility};
 use culprit_evidence::analytical::semantics::EligibilityScope;
+use culprit_protocol::TelemetryStream;
 
 #[path = "../../../../../tests/support/telemetry_store/query_assets.rs"]
 mod shared;
@@ -32,14 +33,17 @@ fn the_script_stops_at_the_first_command_that_fails() {
 fn namespace_membership_retains_the_published_resource_for_every_gold_family_while_scalar_scope_stays_local() {
     let assets = configured(binding()).unwrap();
     let catalog = SchemaCatalog::new().unwrap();
-    for stream in NAMESPACE_QUERY_STREAMS {
+    for (stream, function) in [
+        (TelemetryStream::DerivedIncidents, "PilotIncidentRows"),
+        (TelemetryStream::DerivedFindings, "PilotFindingRows"),
+        (TelemetryStream::DerivedChanges, "PilotChangeRows"),
+        (TelemetryStream::DeadlockEvents, "CulpritDeadlocksV1NamespaceEligible"),
+    ] {
         let schema = catalog.get(stream).unwrap();
         let namespace = assets
             .commands
             .iter()
-            .find(|command| {
-                command.starts_with(&format!(".create-or-alter function {}NamespaceEligible(", schema.table()))
-            })
+            .find(|command| command.starts_with(&format!(".create-or-alter function {function}(")))
             .unwrap();
         assert!(namespace.contains("PublishedResource=ResourceId"));
         assert!(namespace.contains("or ResourceId != PublishedResource"));
@@ -169,8 +173,8 @@ fn normal_packs_bind_human_labels_and_windows_as_typed_values_and_keep_alert_sta
         assert!(alert.contains(field), "{field}");
     }
     let query = &assets.examples.iter().find(|example| example.name == "evidence-availability-alert").unwrap().query;
-    assert!(query.contains("PilotStatusNow(resource,max_age)") && query.contains("ContextIssues"));
-    assert!(query.contains("State != \"observed\"") && query.contains("InputReadComplete"));
+    assert!(query.contains("PilotStatusNow(resource,max_age)") && query.contains("LateSources"));
+    assert!(query.contains("not(State in (\"observed\",\"partial\",\"no-longer-read\"))"));
 }
 
 #[test]
@@ -278,7 +282,7 @@ fn head_basis_applies_one_whole_resource_veto_after_original_consistency_and_raw
 }
 
 #[test]
-fn status_uses_one_compact_episode_census_without_collapsing_latest_header_ties() {
+fn status_uses_one_compact_episode_census_and_names_each_database_once() {
     let assets = configured(binding()).unwrap();
     let status = assets
         .commands
@@ -296,8 +300,8 @@ fn status_uses_one_compact_episode_census_without_collapsing_latest_header_ties(
     assert!(status.contains("SelectedInterpretation and coalesce(Missing == 0,false)"));
     assert!(status.contains("OriginalHeadCount=count(),SelectedHeadCount=countif(SelectedHead),UnavailableFirstCount=countif(SelectedHead and not(HasFirstOriginal)) by ResourceId"));
     assert!(status.contains("let Headers=materialize(PilotCompleteness(asof));"));
-    assert!(status.contains("order by ResourceId asc,SourceId asc,LogicalSourceId asc,CollectedUntil desc"));
-    assert!(status.contains("where CulpritNotLatest == 0"));
+    let newest = "order by ResourceId asc,CollectedUntil desc,ObservedAt desc,RangeId desc\n    | where ResourceId != prev(ResourceId)";
+    assert!(status.contains(newest), "two analyses that end at the same moment are still one database");
     assert!(!status.contains("arg_max"));
 }
 
@@ -353,12 +357,11 @@ fn publication_and_eligibility_are_single_pass_without_self_joins_and_alerts_mat
         published.contains("summarize Variants=count(),take_any(*) by RangeId")
             && published.contains("| where Variants == 1")
     );
-    for stream in NAMESPACE_QUERY_STREAMS {
-        let schema = SchemaCatalog::new().unwrap().get(stream).unwrap().table().to_owned();
+    for function in ["PilotIncidentRows", "PilotFindingRows", "PilotChangeRows"] {
         let eligible = assets
             .commands
             .iter()
-            .find(|command| command.starts_with(&format!(".create-or-alter function {schema}NamespaceEligible(")))
+            .find(|command| command.starts_with(&format!(".create-or-alter function {function}(")))
             .unwrap();
         assert!(!eligible.contains("materialize(") && !eligible.contains("take_any(*)"));
         assert!(!eligible.contains("join kind=leftsemi") && !eligible.contains("join kind=leftanti"));

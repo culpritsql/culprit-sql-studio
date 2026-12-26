@@ -111,7 +111,7 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
         "unpublished source headers cannot supply resource names or batch membership"
     );
     assert_eq!(
-        count(emulator, &format!("CulpritIncidentsV1NamespaceRows({contract},{store},datetime(2019),now())")).await,
+        count(emulator, "FriendlySmokeIncidentRows(now())").await,
         0,
         "landed incident rows remain unavailable before their publication"
     );

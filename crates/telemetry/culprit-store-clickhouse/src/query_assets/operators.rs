@@ -1,9 +1,13 @@
 //! ClickHouse query models use the same eligible publication and Gold views as ordinary readers.
-use culprit_evidence::analytical::query_helpers::{
-    QueryHelperBinding,
-    operators::{self, OperatorAlert, OperatorDeploymentAssets, OperatorPanel},
+use culprit_evidence::analytical::{
+    query_helpers::{
+        QueryHelperBinding,
+        operators::{self, OperatorAlert, OperatorDeploymentAssets, OperatorPanel, QUIET_STATES},
+    },
+    source_rhythm::LOCAL_SOURCES,
 };
 use culprit_model::Result;
+use culprit_protocol::derived_diagnosis::DERIVED_DIAGNOSIS_SOURCE;
 use serde_json::{Value, json};
 
 const PLUGIN: &str = "grafana-clickhouse-datasource";
@@ -68,19 +72,34 @@ fn alert_query(n: &str, alert: OperatorAlert) -> String {
         OperatorAlert::DataUnavailable => availability_query(n),
     }
 }
+fn names(values: &[&str]) -> String {
+    values.iter().map(|value| format!("'{value}'")).collect::<Vec<_>>().join(",")
+}
+fn quiet() -> String {
+    format!("State IN ({})", names(&QUIET_STATES))
+}
+/// The rows of a database's status that somebody has to look at.
+pub(super) fn missing_data() -> String {
+    format!("NOT {} OR notEmpty(LateSources)", quiet())
+}
+/// Only what is missing raises the alarm. An analysis that judges a part of the outputs is the normal case, a source that
+/// nobody reads any more stays in the dashboard, and one that another server delivers now isn't missing.
 fn availability_query(n: &str) -> String {
     format!(
-        r#"WITH Published AS (SELECT * FROM {n}Published(asof=now64(9,'UTC'))),
-Collection AS (SELECT * FROM {n}CollectionStatus(asof=now64(9,'UTC'),max_age_seconds={age})),
-Diagnosed AS (SELECT DISTINCT ResourceId FROM {n}Headers(asof=now64(9,'UTC'))),
+        r#"WITH Sources AS (SELECT * FROM {n}SourceStates(asof=now64(9,'UTC'),max_age_seconds={age}) WHERE IsRegular),
+Collection AS (SELECT * FROM Sources WHERE SourceName NOT IN ({local})),
 States AS (
-    SELECT ResourceId,SourceId,'diagnosis' AS Kind,toFloat64(State!='observed') AS Value FROM {n}StatusRows(asof=now64(9,'UTC'),max_age_seconds={age})
-    UNION ALL SELECT ResourceId,SourceId,'collection' AS Kind,toFloat64(State!='observed-acquisition') AS Value FROM Collection
-    UNION ALL SELECT ResourceId,SourceId,'diagnosis-unavailable' AS Kind,toFloat64(1) AS Value FROM Collection WHERE ResourceId NOT IN (SELECT ResourceId FROM Diagnosed)
-    UNION ALL SELECT '' AS ResourceId,'' AS SourceId,'namespace-unavailable' AS Kind,toFloat64(1) AS Value WHERE (SELECT count() FROM Published)=0
-    UNION ALL SELECT '' AS ResourceId,'' AS SourceId,'acquisition-unavailable' AS Kind,toFloat64(1) AS Value WHERE (SELECT count() FROM Collection)=0 AND (SELECT count() FROM Published)>0
+    SELECT ResourceId,LogicalSourceId,'diagnosis' AS Kind,toFloat64(NOT {quiet}) AS Value FROM {n}StatusRows(asof=now64(9,'UTC'),max_age_seconds={age})
+    UNION ALL SELECT ResourceId,LogicalSourceId,'collection' AS Kind,toFloat64(State='stale') AS Value FROM Collection
+    UNION ALL SELECT ResourceId,'' AS LogicalSourceId,'diagnosis-unavailable' AS Kind,toFloat64(1) AS Value FROM Collection
+        WHERE ResourceKind='database' AND State!='no-longer-read' AND isNotNull(UsualSeconds) AND ResourceId NOT IN (SELECT ResourceId FROM Sources WHERE SourceName='{analyses}')
+    UNION ALL SELECT '' AS ResourceId,'' AS LogicalSourceId,'namespace-unavailable' AS Kind,toFloat64(1) AS Value WHERE (SELECT count() FROM Sources)=0
+    UNION ALL SELECT '' AS ResourceId,'' AS LogicalSourceId,'acquisition-unavailable' AS Kind,toFloat64(1) AS Value WHERE (SELECT count() FROM Collection)=0 AND (SELECT count() FROM Sources)>0
 )
-SELECT ResourceId,SourceId,Kind,max(Value) AS Value FROM States GROUP BY ResourceId,SourceId,Kind"#,
-        age = operators::OBSERVATION_MAX_AGE_SECONDS
+SELECT ResourceId,LogicalSourceId,Kind,max(Value) AS Value FROM States GROUP BY ResourceId,LogicalSourceId,Kind"#,
+        age = operators::OBSERVATION_MAX_AGE_SECONDS,
+        quiet = quiet(),
+        local = names(&LOCAL_SOURCES),
+        analyses = DERIVED_DIAGNOSIS_SOURCE,
     )
 }

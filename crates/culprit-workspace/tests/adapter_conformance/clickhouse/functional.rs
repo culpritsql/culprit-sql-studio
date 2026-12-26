@@ -31,6 +31,7 @@ const PASSWORD: &str = "owned-fixture-password";
 mod analyses;
 mod evidence;
 mod query_store;
+mod source_rhythm;
 mod waits;
 struct Server {
     origin: String,

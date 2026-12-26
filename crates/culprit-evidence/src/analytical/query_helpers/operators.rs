@@ -1,5 +1,6 @@
 //! Import documents for existing Grafana installations. Adapters own their query syntax.
 use super::*;
+use crate::analytical::source_rhythm;
 use culprit_model::locate_error;
 use culprit_model::t;
 use serde_json::{Value, json};
@@ -10,6 +11,10 @@ pub const QUERY_RESULT_BYTES: u32 = 8 * 1024 * 1024;
 pub const NOTIFICATION_WINDOW_SECONDS: u32 = 5 * 60;
 pub const QUERY_TIMEOUT_SECONDS: u32 = 30;
 pub const OBSERVATION_MAX_AGE_SECONDS: u32 = 30 * 60;
+
+/// These states of the status raise no alarm. What an analysis couldn't judge stays visible in its row, and a database that
+/// nobody has read for a week isn't news.
+pub const QUIET_STATES: [&str; 3] = ["observed", "partial", "no-longer-read"];
 
 #[derive(Serialize)]
 pub struct OperatorDeploymentAssets {
@@ -69,7 +74,11 @@ impl OperatorPanel {
         let limit = culprit_model::format::count(f64::from(DASHBOARD_ROW_LIMIT));
         match self {
             Self::Resources | Self::Incidents => t!("query_helpers.operator.panel.scope_note", limit = limit),
-            Self::Collection => t!("query_helpers.operator.panel.collection_note", limit = limit),
+            Self::Collection => t!(
+                "query_helpers.operator.panel.collection_note",
+                limit = limit,
+                days = source_rhythm::UNREAD_AFTER_DAYS
+            ),
             Self::Availability => t!("query_helpers.operator.panel.availability_note", limit = limit),
             Self::History => t!("query_helpers.operator.panel.history_note", limit = limit),
             Self::Findings => t!("query_helpers.operator.panel.findings_note", limit = limit),
@@ -112,7 +121,13 @@ impl OperatorAlert {
         match self {
             Self::IncidentRecorded => t!("query_helpers.operator.alert.incident_note"),
             Self::DeadlockRecorded => t!("query_helpers.operator.alert.deadlock_note"),
-            Self::DataUnavailable => t!("query_helpers.operator.alert.coverage_note"),
+            Self::DataUnavailable => t!(
+                "query_helpers.operator.alert.coverage_note",
+                minutes = OBSERVATION_MAX_AGE_SECONDS / 60,
+                times = source_rhythm::LATE_AFTER,
+                hours = source_rhythm::LONGEST_DISTANCE_SECONDS / 3600,
+                days = source_rhythm::UNREAD_AFTER_DAYS
+            ),
         }
     }
 }
