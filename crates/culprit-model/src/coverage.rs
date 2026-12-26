@@ -1821,15 +1821,15 @@ mod tests {
         for (partial, words) in [
             (
                 first(500, 1_200, CollectionStop::TimedOut),
-                "tables was read for only 500 of the 1,200 tables, because the time of one read was over.",
+                "tables was read for only 500 of the 1.2K tables, because the time of one read was over.",
             ),
             (
                 first(0, 1_200, CollectionStop::RowLimit),
-                "tables was read for only 0 of the 1,200 tables. One read takes no more.",
+                "tables was read for only 0 of the 1.2K tables. One read takes no more.",
             ),
             (
                 list(ListedTables::Changed { changed: 13, of: 1_200, allowed: 12 }),
-                "While tables was read, 13 of the 1,200 tables were created, renamed or dropped. No check uses a list in \
+                "While tables was read, 13 of the 1.2K tables were created, renamed or dropped. No check uses a list in \
                  which more than 12 changed.",
             ),
         ] {
