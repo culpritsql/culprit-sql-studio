@@ -12,7 +12,7 @@ pub mod diagnoses;
 use crate::foreign_keys::BrokenForeignKey;
 use culprit_check_kit::Words;
 use culprit_model::{
-    CheckId, Fix, Severity, UtcInstant,
+    Fix, Severity, UtcInstant,
     catalog::{IndexStat, TableStat},
     finding::{Actionability, Subject, SubjectKind},
     format,
@@ -26,10 +26,6 @@ const FREE_SHARE_AT_LEAST: f64 = 0.25;
 const LARGE_TABLE_ROWS: f64 = 10_000.0;
 const WAL_BYTES_AT_LEAST: f64 = 64.0 * 1024.0 * 1024.0;
 const WAL_GROWTH_AT_LEAST: f64 = 16.0 * 1024.0 * 1024.0;
-
-pub fn supports_wal_finding(check: &CheckId) -> bool {
-    check == &diagnoses::WAL.id
-}
 
 fn subject(kind: SubjectKind, name: impl Into<String>) -> Subject {
     Subject { kind, name: name.into() }

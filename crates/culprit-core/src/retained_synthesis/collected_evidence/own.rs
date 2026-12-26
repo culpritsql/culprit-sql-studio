@@ -539,20 +539,22 @@ where
         catalog,
         measured: selected,
         about,
+        about_the_database,
         about_the_server,
         sampled: _, // See `add_up_samples`.
     } = parts;
-    match sources {
-        ScanSources::Explained(outcomes) => {
-            for outcome in outcomes {
-                RetainedCoverage::record(&mut snapshot.sources, outcome);
-            }
-        }
-        ScanSources::AsRead => {
-            let header = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
-            let names = rows.iter().map(|(_, row)| row.source.as_str());
-            record_sources(&mut snapshot.sources, &header.sources, names, complete)?;
-        }
+    let (as_read, explained) = match sources {
+        ScanSources::AsRead => (true, Vec::new()),
+        ScanSources::AsReadAnd(outcomes) => (true, outcomes),
+        ScanSources::Explained(outcomes) => (false, outcomes),
+    };
+    if as_read {
+        let header = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
+        let names = rows.iter().map(|(_, row)| row.source.as_str());
+        record_sources(&mut snapshot.sources, &header.sources, names, complete)?;
+    }
+    for outcome in explained {
+        RetainedCoverage::record(&mut snapshot.sources, outcome);
     }
     if let Some(base) = pressure {
         snapshot.pressure.get_or_insert_with(Pressure::default).base = base;
@@ -597,10 +599,13 @@ where
     for (subject, position) in about {
         measured.record_subject(subject, position);
     }
-    if let CollectionTarget::Shared(server) = &source.target {
-        for position in about_the_server {
-            measured.record_subject(server.native.id.clone(), position);
-        }
+    let (name, rows) = match &source.target {
+        CollectionTarget::Database(database) => (&database.database, about_the_database),
+        CollectionTarget::Shared(server) => (&server.native.id, about_the_server),
+        CollectionTarget::ConfiguredConnection(_) => return Ok(()),
+    };
+    for position in rows {
+        measured.record_subject(name.clone(), position);
     }
     Ok(())
 }

@@ -222,23 +222,6 @@ pub fn validate_retained_record(
     accepted.then_some(()).ok_or_else(invalid)
 }
 
-/// Extract at most one WAL health measurement for the matching SQLite file target.
-pub fn extract_single_wal_health<'a>(
-    snapshot_database: Option<&DatabaseIdentity>,
-    read_database: Option<&DatabaseIdentity>,
-    counter_sets: impl IntoIterator<Item = &'a NativeCounterSet>,
-) -> Result<Option<crate::file::SqliteFileHealth>> {
-    if snapshot_database != read_database {
-        return Err(invalid());
-    }
-    let mut measurements = counter_sets.into_iter().filter_map(retained_wal);
-    let health = measurements.next();
-    if measurements.next().is_some() {
-        return Err(invalid());
-    }
-    Ok(health)
-}
-
 impl reads::Read {
     pub fn capture(
         &'static self,

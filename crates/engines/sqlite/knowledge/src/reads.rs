@@ -205,14 +205,6 @@ reads! {
     Sequences: "sqlite.sequences", 1, Investigation, SEQUENCE_SOURCE, catalog::SequenceRow, |r: &catalog::SequenceRow| crate::label(&r.table), 10_000, &[catalog::SCHEMA_CONTAINS, catalog::SEQUENCES];
 }
 
-pub fn claims_operational(key: &MeaningKey) -> Result<bool> {
-    let recorded = FileDataset::Operational.recorded::<()>().qualified_name()?;
-    if key.source.as_str() != Operational::READ.source || key.dataset != recorded {
-        return Ok(false);
-    }
-    claims(key)
-}
-
 pub fn claims(key: &MeaningKey) -> Result<bool> {
     if !reserves_selected_source(key.source.as_str()) {
         return Ok(false);

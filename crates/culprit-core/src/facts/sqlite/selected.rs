@@ -7,7 +7,7 @@ use crate::{
 };
 use culprit_model::{error::Result, error_detail::CollectionStop};
 use culprit_sqlite_knowledge::{
-    reads::{self, Read},
+    reads::Read,
     selected::{self, RetainedSqliteRecord},
 };
 
@@ -83,51 +83,4 @@ pub(crate) fn catalog_section(
     });
     let database = source.target.database().ok_or_else(invalid)?;
     read.catalog_section(database, source.observation.snapshot(), records, read_complete)
-}
-
-pub(crate) struct WalProjection;
-
-impl crate::retained_synthesis::collected_evidence::native_operations::OperationalProjection for WalProjection {
-    fn populate(
-        &self,
-        read: &crate::telemetry::CapturedOperationalRead,
-        snapshot: &mut crate::SnapshotDraft,
-        roster: &culprit_model::Roster,
-    ) -> Result<()> {
-        roster.require(&read.description.target.engine())?;
-        check_description(&read.description)?;
-        let counter_sets = read.observations.iter().filter_map(|obs| match &obs.body {
-            ObservationBody::CounterSet(point) => Some(point.as_ref()),
-            _ => None,
-        });
-        let health = selected::extract_single_wal_health(
-            snapshot.identity.as_ref(),
-            read.description.target.database(),
-            counter_sets,
-        )?;
-        let mut coverage = culprit_model::coverage::Coverage::default();
-        if health.is_some() {
-            coverage.completed(&reads::WAL_SOURCE, 1);
-        }
-        crate::coverage::CoverageExt::append_to(coverage, snapshot);
-        super::set_file_health(snapshot, health)
-    }
-
-    fn includes(&self, record: &TelemetryRecord, finding: &crate::Finding) -> bool {
-        culprit_sqlite_knowledge::checks::supports_wal_finding(&finding.check)
-            && record.operational().and_then(wal_health).is_some()
-    }
-
-    fn representative(
-        &self,
-        _original: &crate::evidence::NativeProjection<'_>,
-        _finding: &crate::Finding,
-    ) -> Result<Option<culprit_protocol::derived_diagnosis::DefinedQuery>> {
-        Ok(None)
-    }
-}
-
-fn wal_health(observation: &Observation) -> Option<super::SqliteFileHealth> {
-    let ObservationBody::CounterSet(point) = &observation.body else { return None };
-    selected::retained_wal(point)
 }

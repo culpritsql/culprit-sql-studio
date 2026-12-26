@@ -234,6 +234,8 @@ impl<'a, Own, Source, Row> SavedCapture<'a, Own, Source, Row> {
 pub enum ScanSources {
     /// As the capture itself says.
     AsRead,
+    /// As the capture itself says. The checks know what it measured by these other names.
+    AsReadAnd(Vec<SourceOutcome>),
     /// As the engine explains them. A source that it leaves out keeps the state that the scan already has for it.
     Explained(Vec<SourceOutcome>),
 }
@@ -286,6 +288,8 @@ pub struct ScanParts<Own, Recorded: OwnParts> {
     pub measured: Vec<MeasuredRow>,
     /// The rows that a finding about this subject rests on, by the key of the subject.
     pub about: Vec<(String, usize)>,
+    /// The rows that a finding about the database itself rests on, for a capture of one database.
+    pub about_the_database: Vec<usize>,
     /// The rows that a finding about the server itself rests on, for a capture of a whole server.
     pub about_the_server: Vec<usize>,
     /// The host keeps these for the hours to come.
@@ -341,6 +345,7 @@ impl<Own, Recorded: OwnParts> ScanParts<Own, Recorded> {
             catalog: None,
             measured: Vec::new(),
             about: Vec::new(),
+            about_the_database: Vec::new(),
             about_the_server: Vec::new(),
             sampled: None,
         }

@@ -21,12 +21,6 @@ pub(crate) const SQLITE_FILE_READ: CaptureRegistration = CaptureRegistration {
     plain_records: true,
 };
 
-pub(crate) const SQLITE_WAL_READ: CaptureRegistration = CaptureRegistration {
-    claims: culprit_sqlite_knowledge::reads::claims_operational,
-    meaning: ReadProjection::Operational(&selected::WalProjection),
-    ..SQLITE_FILE_READ
-};
-
 impl NativeEngineSpec for Sqlite {
     super::provide_policies! {
         catalog: NativeCatalogPolicy,
