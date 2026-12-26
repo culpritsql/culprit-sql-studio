@@ -398,7 +398,7 @@ fn one_question_gives_incidents_and_findings_with_the_same_columns_and_the_worst
     let whole = definition(&assets.commands, "PilotAnswersAt");
     let given = given_columns(whole);
     assert_eq!(given[..ANSWER.len()], ANSWER);
-    assert_eq!(given[ANSWER.len()..], ["AnalysisId", "RangeId"]);
+    assert_eq!(given[ANSWER.len()..], ["ConfiguredRules", "AnalysisId", "RangeId"]);
     assert!(definition(&assets.commands, "PilotAnswers").contains("PilotAnswersAt("));
 
     let chosen = definition(&assets.commands, "PilotAnswerCases");
