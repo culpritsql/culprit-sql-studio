@@ -136,6 +136,8 @@ pub trait SavedCaptures: RowRules {
     fn needs_statements(&self, source: SavedSource<NativeDataset>, subject: CaptureSubject) -> bool;
     /// What only this engine can read out of such a capture, if a check needs it as a capability.
     fn supplies(&self, source: SavedSource<NativeDataset>) -> &'static [Source];
+    /// Why no capture brings this capability. `None` if one does.
+    fn only_live(&self, capability: Capability) -> Option<OnlyLive>;
     /// Each source of a capture that the engine reads for a scan, and what the checks do with its rows.
     fn rows(&self, source: SavedSource<NativeDataset>, subject: CaptureSubject) -> RowsBySource;
     /// How a resource history is read. `None` if no check judges this one.
@@ -198,6 +200,11 @@ fn without_a_database<Read>(about_a_database: ScanUse<Read>) -> ScanUse<Read> {
     }
 }
 
+/// What no collector reads, on any engine.
+fn never_saved(capability: Capability) -> Option<OnlyLive> {
+    (capability == Capability::QueryLog).then_some(OnlyLive::ApplicationLog)
+}
+
 /// An engine that Culprit has no code for. Only what every engine's captures share is read.
 pub(crate) struct SharedCaptures;
 
@@ -216,6 +223,10 @@ impl SavedCaptures for SharedCaptures {
 
     fn supplies(&self, _: SavedSource<NativeDataset>) -> &'static [Source] {
         &[]
+    }
+
+    fn only_live(&self, capability: Capability) -> Option<OnlyLive> {
+        never_saved(capability)
     }
 
     fn rows(&self, _: SavedSource<NativeDataset>, _: CaptureSubject) -> RowsBySource {
@@ -286,11 +297,6 @@ pub fn supplied(
     (Captured::new(kind, names.into_iter().map(SourceId::from_static)), delivered)
 }
 
-/// Why no capture brings this capability. `None` if one does.
-pub fn only_live(capability: Capability) -> Option<OnlyLive> {
-    (capability == Capability::QueryLog).then_some(OnlyLive::ApplicationLog)
-}
-
 /// What the checks do with this capture. `None` for what Culprit writes about itself.
 pub(crate) fn use_in_scan(source: &CollectionDescription) -> Option<ScanUse<()>> {
     let saved = SavedSource::of(source.observation.collection())?;
@@ -334,6 +340,10 @@ where
 
     fn supplies(&self, source: SavedSource<NativeDataset>) -> &'static [Source] {
         source.try_map_native(self.dataset).map_or(&[], Own::supplies)
+    }
+
+    fn only_live(&self, capability: Capability) -> Option<OnlyLive> {
+        never_saved(capability).or_else(|| Own::only_live(capability))
     }
 
     fn rows(&self, source: SavedSource<NativeDataset>, subject: CaptureSubject) -> RowsBySource {

@@ -38,7 +38,8 @@ use crate::{
 };
 use culprit_check_kit::storage::storage_rows;
 use culprit_model::{
-    Error, LocalizedText, POSTURE_SOURCE, Result, Source as DeclaredSource, SourceId, SourceState, StateSourceCoverage,
+    Capability, Error, LocalizedText, POSTURE_SOURCE, Result, Source as DeclaredSource, SourceId, SourceState,
+    StateSourceCoverage,
     catalog::{MissingIndex, Setting},
     coverage::read_outcome,
     derived_diagnosis::EvidenceUse,
@@ -53,7 +54,7 @@ use culprit_protocol::{
     captured_snapshot::{OperationalSource, history::HistorySource},
     query_definitions::{DefinitionSource, QueryDefinition},
     saved_scan::{
-        CaptureSubject, CopyFact, DatabaseWaits, OwnParts, RowsBySource, SavedCapture, SavedRow, SavedScans,
+        CaptureSubject, CopyFact, DatabaseWaits, OnlyLive, OwnParts, RowsBySource, SavedCapture, SavedRow, SavedScans,
         SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse,
     },
     source_observation::CollectionSource,
@@ -201,6 +202,10 @@ where
             ScanUse::Read(DatabaseAnalysis::Tuning) => &[SAVED_TUNING],
             _ => &[],
         }
+    }
+
+    fn only_live(_: Capability) -> Option<OnlyLive> {
+        None
     }
 
     fn rows(source: SavedSource<MssqlDataset>, subject: CaptureSubject) -> RowsBySource {

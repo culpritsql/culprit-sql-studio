@@ -18,7 +18,7 @@ use crate::{
 };
 use culprit_check_kit::{SharedCheck, storage::storage_rows};
 use culprit_model::{
-    Error, Result, Source as DeclaredSource, SourceOutcome, StateSourceCoverage,
+    Capability, Error, Result, Source as DeclaredSource, SourceOutcome, StateSourceCoverage,
     catalog::Setting,
     coverage::{read_outcome, sources::DEADLOCKS},
     derived_diagnosis::EvidenceUse,
@@ -32,8 +32,8 @@ use culprit_protocol::{
     DatasetFields::*,
     captured_snapshot::OperationalSource,
     saved_scan::{
-        CaptureSubject, CopyFact, CountedDeadlocks, OwnParts, RowUse, RowsBySource, SavedCapture, SavedRow, SavedScans,
-        SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse, rows_by_source,
+        CaptureSubject, CopyFact, CountedDeadlocks, OnlyLive, OwnParts, RowUse, RowsBySource, SavedCapture, SavedRow,
+        SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse, rows_by_source,
     },
 };
 use std::convert::Infallible;
@@ -150,6 +150,10 @@ where
             SavedSource::Snapshot(Operational) => &[CHECKPOINTS, COUNTED_DEADLOCKS, FILE_LATENCY, MULTIXACTS],
             _ => &[],
         }
+    }
+
+    fn only_live(capability: Capability) -> Option<OnlyLive> {
+        (capability == Capability::QueryPlans).then_some(OnlyLive::NoSavedPlans)
     }
 
     fn rows(source: SavedSource<PostgresDataset>, subject: CaptureSubject) -> RowsBySource {

@@ -46,7 +46,7 @@ pub use catalog_findings::analyze_catalog_originals_in;
 pub use operational::analyze_operational_original_in;
 pub(crate) use operational::analyze_operational_original_registered;
 pub use operational::{RetainedOperationalAnalysis, supports_operational};
-pub use own::{captures_of, is_shared, needs_statements, only_live, server_of, supplied};
+pub use own::{captures_of, is_shared, needs_statements, server_of, supplied};
 pub use settings::RetainedSettingsAnalysis;
 #[cfg(test)]
 mod tests;
@@ -319,6 +319,7 @@ fn snapshot(
     policy: &AnalysisPolicy<'_>,
     engine: RetainedAccess<'_>,
 ) -> Result<Snapshot> {
+    let captures = captures_of(&engine.owner().id());
     let RetainedCoverage { server, sources, note } = RetainedCoverage::for_analysis(
         engine.owner().id(),
         target.name(),
@@ -326,7 +327,7 @@ fn snapshot(
         gap,
         policy.pipeline.archive_placeholder_sources(engine.owner()),
         crate::native_spec(engine.owner()).scan().sources(),
-        policy.pipeline.required_capabilities(engine.roster()).into_iter().map(|one| (one, own::only_live(one))),
+        policy.pipeline.required_capabilities(engine.roster()).into_iter().map(|one| (one, captures.only_live(one))),
     )?;
     Ok(Snapshot {
         format: SNAPSHOT_FORMAT,

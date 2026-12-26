@@ -4,7 +4,7 @@ use culprit_core::{
     Observation, ObservationBody,
     analysis::Pipeline,
     facts::{EngineFact, MssqlFact},
-    retained_synthesis::collected_evidence::{captures_of, is_shared, only_live, supplied},
+    retained_synthesis::collected_evidence::{captures_of, is_shared, supplied},
     telemetry::*,
 };
 use culprit_model::{
@@ -221,10 +221,7 @@ fn what_a_check_needs_comes_with_a_capture_of_its_engine_or_says_why_not() {
     const WITHOUT_A_REASON: &[(&str, Capability, &[&str])] = &[
         ("mssql", Capability::IndexUsage, &["overlapping-index", "unused-index"]),
         ("mysql", Capability::IndexUsage, &["overlapping-index", "unused-index"]),
-        ("mysql", Capability::QueryPlans, &["filtered-scan", "plan-insights", "plan-warnings"]),
         ("postgres", Capability::IndexUsage, &["overlapping-index", "unused-index"]),
-        ("postgres", Capability::QueryPlans, &["filtered-scan", "plan-insights", "plan-warnings"]),
-        ("sqlite", Capability::QueryPlans, &["plan-insights"]),
         ("yugabyte", Capability::IndexUsage, &["overlapping-index", "unused-index"]),
         ("yugabyte", Capability::QueryPlans, &["filtered-scan", "plan-insights", "plan-warnings"]),
     ];
@@ -243,7 +240,7 @@ fn what_a_check_needs_comes_with_a_capture_of_its_engine_or_says_why_not() {
             for &capability in info.requires.iter().filter(|_| info.engines.contains(&id)) {
                 let brought =
                     captures.iter().any(|(brings, delivers)| check.reads(brings) && delivers.contains(&capability));
-                match (brought, only_live(capability)) {
+                match (brought, captures_of(&id).only_live(capability)) {
                     (true, Some(reason)) => wrong.push(format!("{} runs on {id} in spite of {reason:?}", info.id)),
                     (false, None) => {
                         without.entry((id.to_string(), capability)).or_default().insert(info.id.to_string());

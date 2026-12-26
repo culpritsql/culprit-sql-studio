@@ -3575,6 +3575,7 @@
   "collection.more_rows": "Only the first {rows} rows of {source} were read. There are more.",
   "collection.mssql_managed_instance.window": "Choose a resource-history window of at most two hours.",
   "collection.only_live.application_log": "This check reads a log of the application that you open beside a scan. No capture of the collector has one.",
+  "collection.only_live.no_saved_plans": "This check reads execution plans. The captures of this engine have none, so only a scan can run it.",
   "collection.query_store_unavailable": "Query Store is not in a readable state.",
   "collection.random_failed": "An observation identifier could not be created.",
   "collection.read_refused.read_only": "Culprit doesn't make this read by itself on a read-only server. It is approved for writable ones.",

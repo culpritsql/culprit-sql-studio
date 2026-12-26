@@ -1,9 +1,11 @@
 //! What the checks do with each saved capture of SQLite, for a scan that runs without a server.
 
-use culprit_model::{Source as DeclaredSource, derived_diagnosis::EvidenceUse};
+use culprit_model::{Capability, Source as DeclaredSource, derived_diagnosis::EvidenceUse};
 use culprit_protocol::{
     DatasetFields::*,
-    saved_scan::{CaptureSubject, RowsBySource, SavedScans, SavedSource, ScanAnswer, ScanUse, rows_by_source},
+    saved_scan::{
+        CaptureSubject, OnlyLive, RowsBySource, SavedScans, SavedSource, ScanAnswer, ScanUse, rows_by_source,
+    },
 };
 use std::convert::Infallible;
 
@@ -47,6 +49,10 @@ impl<Source: 'static, Row: 'static> SavedScans<Source, Row> for SqliteFact {
 
     fn supplies(_: SavedSource<Infallible>) -> &'static [DeclaredSource] {
         &[]
+    }
+
+    fn only_live(capability: Capability) -> Option<OnlyLive> {
+        (capability == Capability::QueryPlans).then_some(OnlyLive::NoSavedPlans)
     }
 
     fn rows(source: SavedSource<Infallible>, _: CaptureSubject) -> RowsBySource {

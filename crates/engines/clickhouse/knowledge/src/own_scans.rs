@@ -1,9 +1,11 @@
 //! What the checks do with each saved capture of ClickHouse, for a scan that runs without a server.
 
-use culprit_model::{Source as DeclaredSource, derived_diagnosis::EvidenceUse};
+use culprit_model::{Capability, Source as DeclaredSource, derived_diagnosis::EvidenceUse};
 use culprit_protocol::{
     DatasetFields::*,
-    saved_scan::{CaptureSubject, RowUse, RowsBySource, SavedScans, SavedSource, ScanAnswer, ScanUse, rows_by_source},
+    saved_scan::{
+        CaptureSubject, OnlyLive, RowUse, RowsBySource, SavedScans, SavedSource, ScanAnswer, ScanUse, rows_by_source,
+    },
 };
 use std::convert::Infallible;
 
@@ -85,6 +87,10 @@ impl<Source: 'static, Row: 'static> SavedScans<Source, Row> for ClickhouseFact {
             SavedSource::Snapshot(Operational) => &[WorkloadLog::READ.source],
             _ => &[],
         }
+    }
+
+    fn only_live(_: Capability) -> Option<OnlyLive> {
+        None
     }
 
     fn rows(source: SavedSource<Infallible>, _: CaptureSubject) -> RowsBySource {

@@ -11,7 +11,7 @@ use crate::{
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
 };
 use culprit_model::{
-    CaptureIdentity, CheckId, Result, Source as DeclaredSource, SourceOutcome, UtcInstant,
+    Capability, CaptureIdentity, CheckId, Result, Source as DeclaredSource, SourceOutcome, UtcInstant,
     catalog::{IndexStat, MissingIndex, Setting, TableStat},
     derived_diagnosis::EvidenceUse,
     finding::FindingCause,
@@ -144,12 +144,15 @@ pub enum RowUse {
 pub enum OnlyLive {
     /// It's in a log of the application, which a person opens beside a scan.
     ApplicationLog,
+    /// No capture of this engine has the plan of a statement.
+    NoSavedPlans,
 }
 
 impl OnlyLive {
     pub fn message(self) -> Message {
         match self {
             Self::ApplicationLog => message!("collection.only_live.application_log"),
+            Self::NoSavedPlans => message!("collection.only_live.no_saved_plans"),
         }
     }
 }
@@ -392,6 +395,8 @@ pub trait SavedScans<Source, Row>: FactOwner + 'static {
     /// it by. A check that needs another capability is locked for it. The host knows what the captures supply that it
     /// reads the same way for every engine.
     fn supplies(source: SavedSource<Self::Dataset>) -> &'static [DeclaredSource];
+    /// Why no capture of this engine brings a capability that one of its checks needs. `None` if one does.
+    fn only_live(capability: Capability) -> Option<OnlyLive>;
     /// Each source that this capture reads, by the declaration of the read itself, and what the checks do with its rows.
     /// Asked only for a capture that the engine reads for a scan. The others have one answer for all of their rows.
     fn rows(source: SavedSource<Self::Dataset>, subject: CaptureSubject) -> RowsBySource;

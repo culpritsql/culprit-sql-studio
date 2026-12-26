@@ -13,15 +13,16 @@ use crate::{
 };
 use culprit_check_kit::SharedCheck;
 use culprit_model::{
-    Error, ErrorCode, LocalizedText, Result, Source as DeclaredSource, SourceOutcome, SourceState, StateSourceCoverage,
-    coverage::read_outcome, derived_diagnosis::EvidenceUse, error_detail::DeliveryProblem, locate_error, message,
+    Capability, Error, ErrorCode, LocalizedText, Result, Source as DeclaredSource, SourceOutcome, SourceState,
+    StateSourceCoverage, coverage::read_outcome, derived_diagnosis::EvidenceUse, error_detail::DeliveryProblem,
+    locate_error, message,
 };
 use culprit_protocol::{
     DatasetFields::*,
     own_rows::RowSource,
     saved_scan::{
-        CaptureSubject, RowUse, RowsBySource, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanParts,
-        ScanRead, ScanSources, ScanUse, rows_by_source,
+        CaptureSubject, OnlyLive, RowUse, RowsBySource, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer,
+        ScanParts, ScanRead, ScanSources, ScanUse, rows_by_source,
     },
 };
 use culprit_yugabyte_portable::reports::{NodeResources, TerminationReason};
@@ -68,6 +69,10 @@ where
             SavedSource::Snapshot(Operational) => &[TERMINATIONS],
             _ => &[],
         }
+    }
+
+    fn only_live(_: Capability) -> Option<OnlyLive> {
+        None
     }
 
     fn rows(source: SavedSource<Infallible>, _: CaptureSubject) -> RowsBySource {
