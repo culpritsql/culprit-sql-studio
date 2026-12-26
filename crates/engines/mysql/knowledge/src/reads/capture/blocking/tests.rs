@@ -308,8 +308,15 @@ pub(in crate::reads::capture) fn row_edge(blocking: impl Into<Value>, thread: im
         ("resource", "RECORD".into()),
         ("blocking_transaction_id", 1943u64.into()),
         ("blocking_transaction_state", "RUNNING".into()),
+        ("blocking_transaction_ms", 90_000u64.into()),
+        ("waits_too", 0u64.into()),
         ("requesting_transaction_id", 1944u64.into()),
     ])
+}
+
+/// The server counts 1,001 sessions that wait for a row, and its list has 364 of them.
+fn from_a_cut_list(row: Rec) -> Rec {
+    row.with_fields(&[("row_waits_now", 1_001u64.into()), ("row_waits_listed", 364u64.into())])
 }
 
 fn waits_for_a_row(edges: impl Fn() -> Vec<Rec>, sessions: impl Fn() -> Vec<Rec>, last: Vec<Vec<Rec>>) -> Observation {
@@ -322,6 +329,59 @@ fn waits_for_a_row(edges: impl Fn() -> Vec<Rec>, sessions: impl Fn() -> Vec<Rec>
 
 fn updating() -> Rec {
     waiter().with_fields(&[("state", "updating".into())])
+}
+
+/// MySQL 8.0 left out the one for whom 1,000 sessions waited. Its lock says who it is and since when its transaction is open.
+#[test]
+fn somebody_whom_a_cut_list_lacks_is_named_by_the_lock_and_the_answer_says_that_the_list_was_cut() {
+    let cut = MissingReason::CutList { listed: 364, waiting: 1_001 };
+    let last = vec![vec![text(2, 3, "UPDATE shop.items SET price = 2")]];
+    let edges = || vec![from_a_cut_list(row_edge(2u64, 102u64))];
+    let seen = waits_for_a_row(edges, || vec![updating(), row(2, "Sleep", false)], last);
+    assert_eq!(seen.status, BlockingClosureStatus::Observed);
+    assert_eq!(seen.missing(None), [MissingPart { part: AnswerPart::Transactions, reason: cut }]);
+    let [waiter, holder] = seen.frame.rows.as_slice() else { panic!("both") };
+    assert_eq!(waiter.wait.as_ref().unwrap().owners.len(), 1);
+    assert_eq!(
+        (holder.open_transactions, holder.transaction_age_ms),
+        (Some(1), Some(culprit_model::Counter::new(90_000)))
+    );
+    assert_eq!(holder.key.transaction.as_deref(), Some("1943"));
+
+    let locks = |reason| [MissingPart { part: AnswerPart::Locks, reason }];
+    let nobody = waits_for_a_row(|| vec![from_a_cut_list(only_numbers())], || vec![updating()], vec![]);
+    assert_eq!(nobody.missing(None)[..1], locks(cut), "MariaDB can leave out the wait too");
+    let unknown = || vec![from_a_cut_list(row_edge(Value::Null, Value::Null))];
+    let unnamed = waits_for_a_row(unknown, || vec![updating()], vec![]);
+    assert_eq!(unnamed.missing(None)[..1], locks(cut));
+
+    // Session 3 waits in front, and the list lacks it too. Nobody may take it for the one that has the row.
+    let first = || {
+        row_edge(3u64, 103u64).with_fields(&[("waits_too", 1u64.into()), ("blocking_transaction_id", 1950u64.into())])
+    };
+    let queue = || vec![from_a_cut_list(row_edge(Value::Null, Value::Null)), from_a_cut_list(first())];
+    let sessions = || vec![updating(), row(3, "Query", true).with_fields(&[("state", "updating".into())])];
+    let last = vec![vec![text(3, 3, "UPDATE shop.items SET price = 3")]];
+    let queued = waits_for_a_row(queue, sessions, last);
+    assert_eq!(queued.missing(None)[..1], locks(cut));
+    let in_front = queued.frame.rows.iter().find(|row| row.key.session.id == "3").unwrap();
+    assert_eq!((in_front.waiting_on_lock, in_front.blocking_status), (Some(true), ActivityBlockingStatus::Unknown));
+    assert_eq!(in_front.wait.as_ref().unwrap().native_type.as_deref(), Some("LOCK WAIT"));
+
+    let ended = waits_for_a_row(|| vec![only_numbers()], || vec![updating()], vec![]);
+    assert_eq!(ended.missing(None), [], "it has its lock by now, and the list is whole");
+}
+
+/// What the server answers if nobody is in front of the session.
+fn only_numbers() -> Rec {
+    row_edge(Value::Null, Value::Null).with_fields(&[
+        ("session", Value::Null),
+        ("requesting_native_thread", Value::Null),
+        ("blocking_transaction_id", Value::Null),
+        ("waits_too", Value::Null),
+        ("row_waits_now", 1u64.into()),
+        ("row_waits_listed", 1u64.into()),
+    ])
 }
 
 /// MySQL 8 named the first waiter as the holder of an inserted row. One lock that the server can't assign costs no other.

@@ -220,6 +220,8 @@ fn row_edge() -> Rec {
         ("native_engine", "INNODB".into()),
         ("requesting_transaction_id", 421u64.into()),
         ("blocking_transaction_id", 420u64.into()),
+        ("blocking_transaction_ms", 90_000u64.into()),
+        ("waits_too", 0u64.into()),
     ])
 }
 /// Who holds the row when the question about it is asked.

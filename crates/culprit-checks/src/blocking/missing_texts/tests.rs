@@ -150,6 +150,14 @@ fn each_part_that_did_not_come_has_its_reason_and_the_texts_are_not_missed_twice
             "Culprit's question about the progress of the maintenance that waits here ran out of time.",
         ]
     );
+    let cut = MissingReason::CutList { listed: 364, waiting: 1_002 };
+    let said = gaps(vec![part(AnswerPart::Statements, MissingReason::NotInTime), part(AnswerPart::Locks, cut)], 0);
+    let list = "The server left out a part of its list of the open transactions, because there is a limit to its size. It has 364 of at least 1,002 that wait for a row.";
+    assert_eq!(said[1], format!("{list} So who has the lock can be missing here."));
+    let said =
+        gaps(vec![part(AnswerPart::Statements, MissingReason::NotInTime), part(AnswerPart::Transactions, cut)], 0);
+    let times = "So the time since when a session waits or its transaction is open can be missing here.";
+    assert_eq!(said[1], format!("{list} {times}"));
     let said = gaps(vec![part(AnswerPart::Locks, MissingReason::NotInTime)], 0);
     let [texts, locks] = said.as_slice() else { panic!("{said:?}") };
     assert_eq!(

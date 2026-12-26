@@ -84,6 +84,7 @@ fn about_missing_part(MissingPart { part, reason }: &MissingPart) -> Message {
         AnswerPart::ObjectName => "object",
         AnswerPart::Progress => "progress",
         AnswerPart::TransactionName => "transaction",
+        AnswerPart::Transactions => "times",
     });
     match reason {
         MissingReason::NotInTime => message!("view.blocking.missing.late", part = part),
@@ -92,6 +93,10 @@ fn about_missing_part(MissingPart { part, reason }: &MissingPart) -> Message {
         MissingReason::Refused { .. } => message!("view.blocking.missing.refused", part = part),
         MissingReason::UnclearLock => message!("view.blocking.missing.unclear"),
         MissingReason::UnlistedHolder => message!("view.blocking.missing.unlisted"),
+        MissingReason::CutList { listed, waiting } => {
+            let [listed, waiting] = [listed, waiting].map(|count| MessageValue::Count(f64::from(*count)));
+            message!("view.blocking.missing.cut", part = part, listed = listed, waiting = waiting)
+        }
     }
 }
 

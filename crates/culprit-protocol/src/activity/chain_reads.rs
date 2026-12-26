@@ -82,7 +82,7 @@ impl<Row> ChainRead<'_, Row> {
                 AnswerPart::LockTaker => says(|answer| answer.lock.is_some()),
                 AnswerPart::ObjectName => says(|answer| answer.waited_for.is_some()),
                 // They stand in the row of the session, and no answer about a chain has them.
-                AnswerPart::Progress | AnswerPart::TransactionName => false,
+                AnswerPart::Progress | AnswerPart::TransactionName | AnswerPart::Transactions => false,
             }
     }
 }

@@ -60,6 +60,29 @@ fn now_and_listed(row: &impl NativeEvidenceRow) -> Result<Option<(u64, u64)>> {
     Ok(row.unsigned(LISTED)?.map(|listed| (now, listed)))
 }
 
+/// Only so many waits can fill the list.
+const LONG_QUEUE: u64 = 1_000;
+
+/// How much of its list the server left out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cut {
+    /// So many of those who wait are in the list.
+    pub listed: u32,
+    /// So many wait.
+    pub waiting: u32,
+}
+
+impl Cut {
+    /// `None` if the list is whole, or if the read didn't ask for both numbers.
+    pub(crate) fn of(row: &impl NativeEvidenceRow) -> Result<Option<Self>> {
+        // Others begin to wait and stop between the two numbers.
+        let is_cut = |(now, listed): &(u64, u64)| *now >= LONG_QUEUE && *listed < now - now / 20;
+        let count = |count| u32::try_from(count).unwrap_or(u32::MAX);
+        let numbers = now_and_listed(row)?.filter(is_cut);
+        Ok(numbers.map(|(now, listed)| Self { listed: count(listed), waiting: count(now) }))
+    }
+}
+
 /// Waits that the server counts and doesn't list.
 ///
 /// Before 8.3, MySQL's counter can stay too high for as long as the server runs, although nobody waits (its bug 112532).
@@ -108,8 +131,6 @@ pub struct CutList {
 }
 
 impl CutList {
-    /// Only so many waits can fill the list.
-    const LONG_QUEUE: u64 = 1_000;
     const READ_EVERY: u32 = 4;
 
     /// Whether the last poll that read the list found it cut.
@@ -119,16 +140,14 @@ impl CutList {
 
     /// Whether this poll reads the list again, after the server said how many wait now.
     pub(crate) fn is_read_again(&mut self, row: &impl NativeEvidenceRow) -> Result<bool> {
-        let is_long = counted(row)?.is_some_and(|now| now >= Self::LONG_QUEUE);
+        let is_long = counted(row)?.is_some_and(|now| now >= LONG_QUEUE);
         self.again_in = if is_long { self.again_in.saturating_sub(1) } else { 0 };
         Ok(self.again_in == 0)
     }
 
     /// Whether the list of this poll is cut.
     pub(crate) fn look_at(&mut self, row: &impl NativeEvidenceRow) -> Result<bool> {
-        // Others begin to wait and stop between the two numbers.
-        let is_cut = |(now, listed): (u64, u64)| now >= Self::LONG_QUEUE && listed < now - now / 20;
-        let is_cut = now_and_listed(row)?.is_some_and(is_cut);
+        let is_cut = Cut::of(row)?.is_some();
         self.again_in = if is_cut { Self::READ_EVERY } else { 0 };
         Ok(is_cut)
     }

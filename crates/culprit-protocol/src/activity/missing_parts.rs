@@ -33,6 +33,8 @@ pub enum AnswerPart {
     Progress,
     /// Which transaction without a session has the lock.
     TransactionName,
+    /// Since when the transactions of the chain are open, and since when each of them waits.
+    Transactions,
 }
 
 /// Why a part is missing although the question went on.
@@ -51,6 +53,8 @@ pub enum MissingReason {
     UnclearLock,
     /// The request waits for a lock, and the server's list has nobody in front of it.
     UnlistedHolder,
+    /// The server left out a part of its list of the transactions. It has so many of at least so many that wait.
+    CutList { listed: u32, waiting: u32 },
 }
 
 impl MissingReason {
@@ -76,7 +80,7 @@ impl MissingReason {
             Self::NotInTime => ErrorCode::Timeout,
             Self::Refused { code } => code,
             Self::LimitReached => ErrorCode::QueryFailed,
-            Self::UnclearLock | Self::UnlistedHolder => ErrorCode::Unsupported,
+            Self::UnclearLock | Self::UnlistedHolder | Self::CutList { .. } => ErrorCode::Unsupported,
         }
     }
 

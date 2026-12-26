@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use culprit_check_kit::lock_advice::LockHolder;
 use culprit_model::{
-    NativeIdentity, Profile, Result, ServerInfo,
+    Counter, NativeIdentity, Profile, Result, ServerInfo,
     catalog::Setting,
     catalog_key,
     error::{SourceRefusal, SwitchOn},
@@ -21,6 +21,8 @@ use crate::{
     metadata_locks::conflicts::{Effect, FLUSH, Listed, MAYBE_FLUSH, OPEN, OPENED, QUEUED, waits_for_flushed_tables},
     reads::{Flavor, NativeEvidenceRow, row_enabled, row_integer, row_text},
 };
+
+mod row_holder;
 
 pub const LATEST_INNODB_STATUS_SQL: &str = "SHOW ENGINE INNODB STATUS";
 pub use crate::reads::session::VERSION_SQL;
@@ -369,18 +371,6 @@ impl RowLockList {
         }
     }
 
-    /// Who one session waits for, with the threads and transactions of both. Bind its number. In a queue it waits for everybody
-    /// ahead of it, so those who don't wait themselves come first: the answer has room for only some.
-    fn selected_sql(self, lookahead: usize) -> String {
-        let columns = ", r.trx_id AS requesting_transaction_id, wt.THREAD_ID AS requesting_native_thread,
-       bt.THREAD_ID AS blocking_native_thread, bt.PROCESSLIST_STATE AS blocker_state";
-        let threads = "
-  JOIN performance_schema.threads wt ON wt.PROCESSLIST_ID = r.trx_mysql_thread_id
-  LEFT JOIN performance_schema.threads bt ON bt.PROCESSLIST_ID = b.trx_mysql_thread_id";
-        let list = self.select(NUMBERS, columns, threads);
-        format!("{list} WHERE r.trx_mysql_thread_id=? ORDER BY b.trx_state='LOCK WAIT' LIMIT {lookahead}")
-    }
-
     /// A transaction says whose it is. The thread beside a lock on MySQL 8 is only the one that made the entry: a row that
     /// somebody inserts has none until the first other session waits for it, and that session's thread then makes the
     /// entry of the lock that it waits for.
@@ -503,12 +493,16 @@ pub struct SelectedLockEdge {
     pub owner_waits: bool,
     /// Whether it does so in `GET_LOCK()`. A server says who has the lock with a certain name.
     pub owner_in_get_lock: bool,
+    /// Whether it waits for a row, for this one or for another. Then somebody else is at the head.
+    pub owner_waits_for_a_row: bool,
     pub blocker: Blocker,
     pub waiter_thread: u64,
     /// `None` for a transaction in which no session works.
     pub owner_thread: Option<u64>,
     pub waiter_transaction: Option<String>,
     pub owner_transaction: Option<String>,
+    /// For how long the transaction in front has been open, where the server says so beside the lock.
+    pub owner_transaction_ms: Option<Counter>,
 }
 
 impl SelectedLockEdge {
@@ -566,8 +560,14 @@ pub fn selected_lock_query(
             }
             Ok(format!("{} LIMIT {lookahead}", in_front_of(flavor, Listed::of(flavor, version), waiters)))
         }
-        SelectedLockFamily::Data => Ok(RowLockList::of(flavor, version).selected_sql(lookahead)),
+        SelectedLockFamily::Data => Ok(RowLockList::of(flavor, version).selected_sql(flavor, lookahead)),
     }
+}
+
+/// Whether a row says that somebody is in front of the session. If nobody is, there can be a row with only the numbers of the
+/// list.
+pub fn has_edge(row: &impl NativeEvidenceRow) -> Result<bool> {
+    Ok(row.unsigned("session")?.is_some())
 }
 
 /// `None` if the server doesn't say who has the lock.
@@ -606,6 +606,13 @@ pub fn decode_selected_edge(
         let (kind, request) = (pair.resource.take().ok_or_else(invalid)?, pair.mode.take().ok_or_else(invalid)?);
         [pair.resource, pair.object, pair.mode] = awaited(kind, pair.object.take(), &request);
     }
+    let (owner_transaction_ms, owner_waits_for_a_row) = match family {
+        SelectedLockFamily::Metadata { .. } => (None, false),
+        SelectedLockFamily::Data => {
+            let age = row.unsigned("blocking_transaction_ms")?;
+            (age.map(Counter::new), row.unsigned("waits_too")? == Some(1))
+        }
+    };
     let state = row.native_text("blocker_state")?;
     let owner_in_get_lock = state.as_deref().is_some_and(waits_for_the_application);
     let owner_waits =
@@ -617,11 +624,13 @@ pub fn decode_selected_edge(
         proof,
         owner_waits,
         owner_in_get_lock,
+        owner_waits_for_a_row,
         blocker,
         waiter_thread,
         owner_thread,
         waiter_transaction,
         owner_transaction,
+        owner_transaction_ms,
     }))
 }
 
@@ -879,13 +888,14 @@ mod tests {
             let flavor = Flavor::of_version(version);
             assert_eq!(RowLockList::of(flavor, version), list, "{version}");
             let sql = selected_lock_query(flavor, version, SelectedLockFamily::Data, 3).unwrap();
-            let names_threads = list == RowLockList::PerformanceSchema;
-            assert_eq!(sql.contains("FROM performance_schema.data_lock_waits w"), names_threads, "{version}: {sql}");
-            assert_eq!(sql.contains("w.BLOCKING_ENGINE_TRANSACTION_ID"), names_threads, "{version}: {sql}");
-            let selected = " WHERE r.trx_mysql_thread_id=? ORDER BY b.trx_state='LOCK WAIT' LIMIT 3";
-            assert!(sql.ends_with(selected), "{version}: {sql}");
-            // The thread beside a lock can be the one of a session that waits for it.
-            assert!(!sql.contains("REQUESTING_THREAD_ID"), "{version}: {sql}");
+            let has_locks = list == RowLockList::PerformanceSchema;
+            assert_eq!(sql.contains("performance_schema.data_lock_waits w"), has_locks, "{version}: {sql}");
+            assert_eq!(sql.contains("w.BLOCKING_ENGINE_TRANSACTION_ID"), has_locks, "{version}: {sql}");
+            assert_eq!(sql.matches('?').count(), 1, "{version}: {sql}");
+            assert!(
+                sql.contains("ORDER BY waits_too LIMIT 3") && sql.ends_with("ORDER BY f.waits_too"),
+                "{version}: {sql}"
+            );
             for sql in [sql, list.sql()] {
                 assert!(!sql.contains("BLOCKING_THREAD_ID"), "{version}: {sql}");
                 assert!(!sql.contains("LOCK_DATA"), "{version}: a key's values stay on the server");
@@ -928,6 +938,8 @@ mod tests {
             ("native_lock_id", Value::Null),
             ("native_engine", Value::Null),
             ("blocker_state", Value::Null),
+            ("blocking_transaction_ms", Value::Null),
+            ("waits_too", 0u64.into()),
         ])
     }
 

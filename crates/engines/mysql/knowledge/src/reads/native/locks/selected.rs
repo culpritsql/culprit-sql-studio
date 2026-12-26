@@ -1,11 +1,12 @@
 //! One selected projection over the existing lock layouts/decoder. No sys TEMPTABLE or formatted-query work.
 pub use crate::lock_capture::{
     InFront, METADATA_INSTRUMENT_SQL, Proof, SelectedLockEdge as Edge, SelectedLockFamily as Family,
-    decode_instrument_enabled, decode_selected_edge, proofs, selected_lock_query,
+    decode_instrument_enabled, decode_selected_edge, has_edge, proofs, selected_lock_query,
 };
 use crate::reads::session::Value;
 use crate::{
     application_locks::{AwaitedLock, in_front_query},
+    innodb_transactions::gaps::Cut,
     reads::native::{self, activity::payload, metadata::Metadata},
     reads::session::QueryRead,
 };
@@ -19,6 +20,10 @@ pub struct Edges {
     pub limited: bool,
     /// Whether the list has a lock that somebody waits for, and not who has it.
     pub unnamed: bool,
+    /// Whether the session waits for a row, whoever has it.
+    pub has_row_wait: bool,
+    /// Whether InnoDB's list of the transactions was cut, so that it can lack some of them.
+    pub cut: Option<Cut>,
 }
 
 pub async fn instrumented<R: QueryRead>(reader: &mut R) -> Result<bool> {
@@ -86,11 +91,15 @@ async fn read<R: QueryRead>(
         return Err(native::invalid());
     }
     let limited = rows.len() > limit;
-    let named = rows
-        .iter()
-        .take(limit)
-        .map(|row| decode_selected_edge(row, flavor, version, family))
-        .collect::<Result<Vec<_>>>()?;
-    let unnamed = named.iter().any(Option::is_none);
-    Ok(Edges { edges: named.into_iter().flatten().collect(), limited, unnamed })
+    let (mut edges, mut unnamed, mut has_row_wait) = (Vec::new(), false, false);
+    for row in rows.iter().take(limit) {
+        if has_edge(row)? {
+            let edge = decode_selected_edge(row, flavor, version, family)?;
+            unnamed |= edge.is_none();
+            has_row_wait |= matches!(family, Family::Data);
+            edges.extend(edge);
+        }
+    }
+    let cut = rows.first().map(Cut::of).transpose()?.flatten();
+    Ok(Edges { edges, limited, unnamed, has_row_wait, cut })
 }

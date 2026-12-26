@@ -63,6 +63,7 @@ use crate::reads::{
 use crate::{
     activity::MysqlActivityPoint,
     blocking_capture::{BlockingCapture, BlockingDetail as Detail},
+    innodb_transactions::gaps::Cut,
     read_request::{BlockingRequest, blocking_session_id as session_id, native_thread},
 };
 use culprit_model::{
@@ -89,6 +90,8 @@ struct Observation {
     status: BlockingClosureStatus,
     /// Why somebody whom the answer doesn't name may have been in the way.
     unnamed: Option<MissingReason>,
+    /// Whether the transactions of some sessions are missing, because the server cut the list of them.
+    cut: Option<Cut>,
 }
 pub async fn capture<R: QueryRead>(
     reader: &mut R,
@@ -176,7 +179,8 @@ impl Observation {
     fn missing(&self, texts: Option<MissingReason>) -> Vec<MissingPart> {
         let texts = texts.map(|reason| MissingPart { part: AnswerPart::Statements, reason });
         let locks = self.unnamed.map(|reason| MissingPart { part: AnswerPart::Locks, reason });
-        locks.into_iter().chain(texts).collect()
+        let transactions = self.cut.map(|cut| MissingPart { part: AnswerPart::Transactions, reason: reason(cut) });
+        locks.into_iter().chain(transactions).chain(texts).collect()
     }
 
     /// Preserve the traversal limit and original process even when no
@@ -251,6 +255,23 @@ fn waits_for_metadata(row: &MysqlActivityPoint) -> bool {
     crate::activity::waiting_on_lock(Some(&row.state), false) == Some(true)
 }
 
+fn reason(Cut { listed, waiting }: Cut) -> MissingReason {
+    MissingReason::CutList { listed, waiting }
+}
+
+/// Why the answer may not name everybody who was in the way. In a list that was cut, whoever is missing may just have been
+/// left out.
+fn missing_holder(
+    rosters: [&edges::Roster; 2],
+    looks: [&participants::Frame; 2],
+    focus: RequestOrigin<'_>,
+) -> Option<MissingReason> {
+    let missing = unnamed(rosters, looks, focus);
+    let lists_nobody = rosters.iter().all(|roster| roster.lists_nobody());
+    let cut = rosters.iter().find_map(|roster| roster.cut()).filter(|_| missing.is_some() || lists_nobody);
+    cut.map(reason).or(missing)
+}
+
 /// Whether somebody may be in the way whom the edges don't name, and why. If the request waits before and after they were
 /// read and the list has nobody in front of it, somebody took a lock that the server didn't record. A lock whose owner the
 /// server names in only one of the two readings is gone by the other.
@@ -263,8 +284,8 @@ fn unnamed(
         return Some(MissingReason::LimitReached);
     }
     let has_unnamed = rosters.iter().all(|roster| roster.unnamed());
-    let names_somebody = rosters.iter().any(|roster| roster.names_somebody());
-    if has_unnamed && !names_somebody {
+    // Whoever only waits in front isn't the one that everybody waits for.
+    if has_unnamed && !rosters.iter().any(|roster| roster.names_a_holder()) {
         return Some(MissingReason::UnlistedHolder);
     }
     if has_unnamed || rosters.iter().any(|roster| roster.unclear()) {
@@ -304,6 +325,7 @@ async fn observe<R: QueryRead>(
             request_end: BlockingRequestState::NotRead,
             status: BlockingClosureStatus::NotRead,
             unnamed: None,
+            cut: None,
         });
     }
     if !metadata_locks && root.rows.iter().any(waits_for_metadata) {
@@ -318,7 +340,8 @@ async fn observe<R: QueryRead>(
     ordered(&root.at, &first.at)?;
     ordered(&first.at, &end.at)?;
     let request_end = participants::request_state(&end, focus);
-    let unnamed = unnamed([&before, &after], [&root, &end], focus);
+    let unnamed = missing_holder([&before, &after], [&root, &end], focus);
+    let cut = before.cut().or(after.cut());
     let (frame, status) = edges::correlate(
         root,
         first,
@@ -328,10 +351,13 @@ async fn observe<R: QueryRead>(
         focus,
         budget.max_snapshot_rows,
     )?;
+    // Whoever has an open transaction or waits for a row stands in the list, if it's whole.
+    let cut = cut.filter(|_| frame.rows.iter().any(|row| row.transaction_age_ms.is_none()));
     Ok(Observation {
         frame,
         status,
         unnamed,
+        cut,
         request_end,
         binding: FocusedRequestBinding::Matched,
         membership: FocusedRequestMembership::Observed,

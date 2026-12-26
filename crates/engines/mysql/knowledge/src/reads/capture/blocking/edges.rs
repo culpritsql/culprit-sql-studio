@@ -1,9 +1,12 @@
 //! Pair exact native edges with both selected native session points. What an owner runs or ran last is context: any
 //! statement of its transaction can have taken the lock.
 use super::*;
-use crate::lock_capture::LiveLockWait;
 use crate::metadata_locks::MysqlMetadataLockPoint;
 use crate::reads::native::locks::selected::{self, Edge, Proof};
+use crate::{
+    innodb_transactions::{LOCK_WAIT, gaps::Cut},
+    lock_capture::LiveLockWait,
+};
 use culprit_model::{NativeActivityIdentity, wait_resources::ObservedWaitResource};
 use culprit_protocol::activity::{ActivityBlockingStatus, ActivityWaitOwner};
 use culprit_protocol::activity::{ActivityWait, LockWait, bounded_context_for};
@@ -16,6 +19,8 @@ pub(super) struct Roster {
     unclear: Vec<Edge>,
     /// Whether somebody is in the way whom the server doesn't name.
     unnamed: bool,
+    has_row_wait: bool,
+    cut: Option<Cut>,
     /// Whether the question had no room to ask who else is in the way.
     cut_short: bool,
     /// The threads whose own statement said which lock they wait for.
@@ -59,6 +64,8 @@ impl Roster {
     fn add(&mut self, answer: selected::Edges, asked: &[u64]) -> Result<()> {
         self.limited |= answer.limited;
         self.unnamed |= answer.unnamed;
+        self.has_row_wait |= answer.has_row_wait;
+        self.cut = self.cut.or(answer.cut);
         let proofs = selected::proofs(&answer.edges.iter().map(Edge::front).collect::<Vec<_>>());
         for (mut edge, proof) in answer.edges.into_iter().zip(proofs) {
             if !asked.contains(&edge.waiter_thread) {
@@ -107,8 +114,13 @@ impl Roster {
     pub fn unnamed(&self) -> bool {
         self.unnamed
     }
-    pub fn names_somebody(&self) -> bool {
-        !self.edges.is_empty()
+    /// Whether InnoDB's list of the transactions was cut when these edges were read.
+    pub fn cut(&self) -> Option<Cut> {
+        self.cut
+    }
+    /// Whether the edges have somebody who doesn't wait for a row too.
+    pub fn names_a_holder(&self) -> bool {
+        self.edges.iter().any(|edge| !edge.owner_waits_for_a_row)
     }
     fn same_edges(&self, other: &Self) -> bool {
         self.edges.len() == other.edges.len()
@@ -130,9 +142,11 @@ pub(super) async fn read<R: QueryRead>(
         edges: Vec::new(),
         limited: false,
         cut_short: false,
+        by_name: BTreeSet::new(),
         unclear: Vec::new(),
         unnamed: false,
-        by_name: BTreeSet::new(),
+        has_row_wait: false,
+        cut: None,
     };
     roster.add(selected::rows(reader, meta, root, limit).await?, &[thread])?;
     if record.is_list {
@@ -210,6 +224,30 @@ impl Queued {
     }
 }
 
+/// InnoDB's list of the transactions can lack a session of the chain. In the process list it seems to work.
+fn waits_for_a_row(row: &mut MysqlActivityPoint) {
+    if row.wait.is_none() {
+        row.waiting_on_lock = Some(true);
+        wait_of(row).native_type = Some(LOCK_WAIT.into());
+    }
+}
+
+/// InnoDB's list of the transactions can lack the one in front. Its lock says that it's open, since when, and whether it
+/// waits too.
+fn add_transaction(row: &mut MysqlActivityPoint, edge: &Edge) {
+    if edge.owner_waits_for_a_row {
+        waits_for_a_row(row);
+    }
+    if row.open_transactions.is_some() || edge.owner_transaction.is_none() {
+        return;
+    }
+    row.open_transactions = Some(1);
+    row.transaction_age_ms = edge.owner_transaction_ms;
+    if row.idle {
+        row.key.transaction.clone_from(&edge.owner_transaction);
+    }
+}
+
 /// Whether this is the session with this number and thread.
 fn is(session: &NativeActivityIdentity, (id, thread): (u64, u64)) -> bool {
     session.id == id.to_string() && session.generation == thread.to_string()
@@ -259,8 +297,10 @@ pub(super) fn correlate(
         }
         let matches = |row: &&MysqlActivityPoint| is(&row.key.session, session);
         if let (Some(row), Some(_)) = (first.rows.iter().find(matches), end.rows.iter().find(matches)) {
-            if !observed.iter().any(|known| known.key == row.key) {
-                observed.push(row.clone());
+            if !observed.iter().any(|known| is(&known.key.session, session)) {
+                let mut row = row.clone();
+                add_transaction(&mut row, edge);
+                observed.push(row);
             }
         } else if status == BlockingClosureStatus::Observed {
             status = BlockingClosureStatus::LockEvidenceLimit;
@@ -292,6 +332,9 @@ pub(super) fn correlate(
         first.rows.iter().find(|row| participants::same_request(row, focus)).cloned().unwrap_or(original.clone());
     waiter.statement = original.statement;
     waiter.statement_maintenance = original.statement_maintenance;
+    if before.has_row_wait {
+        waits_for_a_row(&mut waiter);
+    }
     Queued::of(before.edges.iter().filter(|edge| is(&focus.actor.session, edge.waiter()))).show_in(&mut waiter);
     let mut rows = vec![waiter];
     rows.extend(observed);
