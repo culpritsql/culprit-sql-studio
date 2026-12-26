@@ -1,7 +1,7 @@
 //! What the rules read from a step before any of them judges it.
 
 use super::*;
-use culprit_model::plan::RelationalInputKind;
+use culprit_model::{PortablePlanRule, plan::RelationalInputKind};
 
 fn plan(kind: PlanKind, root: PlanNode) -> PortablePlan {
     PortablePlan {
