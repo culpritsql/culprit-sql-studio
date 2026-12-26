@@ -842,7 +842,7 @@ impl Harness {
                 reconcile_seconds: schedule.every_seconds,
             };
         }
-        seal(&mut outbox, activity.clone()).await;
+        capture_frame(&mut outbox, activity.clone()).await;
         let mut cost_source = fixture.source.clone();
         cost_source.target = shared.as_ref().map_or(&source.target, |frame| &frame.source.target).clone();
         let cost_record = investigation_cost_record(&cost_source);
