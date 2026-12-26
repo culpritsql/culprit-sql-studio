@@ -16,6 +16,14 @@ fn parent() -> DiagnosticCaptureRef {
     }
 }
 
+/// The warehouse's views only show incidents in a state of this list.
+#[test]
+fn every_state_of_an_incident_is_in_the_list_that_the_views_know() {
+    let every = <DiagnosticLifecycle as TS>::inline(&ts_rs::Config::default());
+    let listed: Vec<_> = DiagnosticLifecycle::ALL.map(|state| serde_json::to_string(&state).unwrap()).into();
+    assert_eq!(every.split(" | ").collect::<Vec<_>>(), listed);
+}
+
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
 struct Scope(String);
 impl DiagnosticScopeKey for Scope {

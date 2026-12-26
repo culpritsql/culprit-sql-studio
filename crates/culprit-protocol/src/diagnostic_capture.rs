@@ -31,6 +31,7 @@ pub enum DiagnosticLifecycle {
     NotFollowed,
 }
 impl DiagnosticLifecycle {
+    /// In the order of the type. The warehouse's views only show an incident whose state is in this list.
     pub const ALL: [Self; 5] =
         [Self::Active, Self::Uncertain, Self::Resolved, Self::NoLongerObserved, Self::NotFollowed];
 
