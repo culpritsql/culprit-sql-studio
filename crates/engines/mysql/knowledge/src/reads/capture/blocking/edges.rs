@@ -215,14 +215,17 @@ pub(super) fn correlate(
     }
     for row in &mut observed {
         let in_front = Queued::of(before.edges.iter().filter(|edge| is(&row.key.session, edge.waiter())));
+        // A poll doesn't call somebody blocked who waits in `GET_LOCK()`. In a chain it isn't the head either.
+        let waits_for_the_application = row.state.eq_ignore_ascii_case(crate::activity::APPLICATION_LOCK_STATE);
+        let waits = row.waiting_on_lock == Some(true) || waits_for_the_application;
         if !in_front.owners.is_empty() {
             in_front.show_in(row);
-        } else if row.waiting_on_lock == Some(true) && status == BlockingClosureStatus::Observed {
+        } else if waits && status == BlockingClosureStatus::Observed {
             status = BlockingClosureStatus::DepthLimit;
         }
         // Unlike a poll, this read always has InnoDB's transactions beside the state of the thread. Whoever waits for a
         // row or a table is seen waiting. Only for a lock of the application, a poll doesn't say so.
-        if row.wait.is_none() && !row.state.eq_ignore_ascii_case(crate::activity::APPLICATION_LOCK_STATE) {
+        if row.wait.is_none() && !waits_for_the_application {
             row.blocking_status = ActivityBlockingStatus::Known;
         }
     }

@@ -296,7 +296,7 @@ async fn an_owner_that_works_waits_for_nobody_unless_it_is_seen_waiting() {
         let owner = capture.frame.rows.iter().find(|row| row.key.session.id == "2").unwrap();
         assert!(!owner.idle && owner.key.request.is_some());
         assert_eq!(owner.blocking_status, told, "{state} {waited_ms:?}");
-        assert_eq!(capture.closure.status.is_limited(), waited_ms.is_some(), "what it waits for was never asked");
+        assert_eq!(capture.closure.status.is_limited(), told == Unknown, "nobody says what it waits for");
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }

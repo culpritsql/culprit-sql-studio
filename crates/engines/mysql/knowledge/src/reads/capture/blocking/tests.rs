@@ -167,6 +167,26 @@ fn a_blocker_that_works_waits_for_nobody_unless_it_is_seen_waiting() {
     }
 }
 
+/// The server doesn't list who has that lock, or somebody took it before the server started to list them.
+#[test]
+fn a_blocker_that_waits_in_get_lock_is_never_the_head_unless_the_list_has_whoever_is_in_front_of_it() {
+    use BlockingClosureStatus::{DepthLimit, Observed};
+    let in_get_lock = || row_with(2, "Query", true, &[("state", "User lock".into())]);
+    for (is_listed, told) in [(false, DepthLimit), (true, Observed)] {
+        let look = || {
+            let queue = edge().with_fields(&[("blocker_state", "User lock".into())]);
+            let kind = [("resource", "USER LEVEL LOCK".into())];
+            let holder = in_front((2, "EXCLUSIVE"), (3, "EXCLUSIVE"), "GRANTED").with_fields(&kind);
+            let listed = is_listed.then_some(holder).into_iter().collect();
+            let sessions = [waiter(), in_get_lock()].into_iter().chain(is_listed.then(|| row(3, "Sleep", false)));
+            [Ok(vec![]), Ok(vec![queue]), Ok(listed), Ok(sessions.collect())]
+        };
+        let texts = Ok(vec![text(2, 3, "SELECT GET_LOCK('order 4711', 30)")]);
+        let (seen, _) = observed(waiter(), true, look().into_iter().chain(look()).chain([texts]).collect()).unwrap();
+        assert_eq!((seen.status, seen.frame.rows.len()), (told, if is_listed { 3 } else { 2 }));
+    }
+}
+
 #[test]
 fn texts_that_are_late_or_refused_cost_nothing_else() {
     let denied = || Error::database(ErrorCode::PermissionDenied, Kind::Permission, Some(DatabaseCode::Number(1142)));
