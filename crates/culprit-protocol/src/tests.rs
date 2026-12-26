@@ -798,6 +798,10 @@ fn export_protocol_declarations() {
     derived_diagnosis::DerivedWaiting::export(&config).unwrap();
     derived_diagnosis::DerivedEarlierAnswer::export(&config).unwrap();
     derived_diagnosis::participants::DerivedParticipants::export(&config).unwrap();
+    derived_diagnosis::participants::DerivedHolding::export(&config).unwrap();
+    derived_diagnosis::participants::DerivedSmallHolders::export(&config).unwrap();
+    derived_diagnosis::participants::HeldAmount::export(&config).unwrap();
+    derived_diagnosis::participants::HeldUnit::export(&config).unwrap();
     derived_diagnosis::participants::DerivedParticipant::export(&config).unwrap();
     derived_diagnosis::participants::DerivedActor::export(&config).unwrap();
     derived_diagnosis::participants::DerivedSighting::export(&config).unwrap();
