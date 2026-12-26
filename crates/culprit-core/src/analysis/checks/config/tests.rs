@@ -237,7 +237,11 @@ fn registered_configuration_checks_accept_only_their_own_admitted_source() {
         let source = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
         let supported = owners.contains(&engine.id());
         assert_eq!(registration.engines.contains(&engine.id()), supported);
-        let check = crate::native_spec(source.engine()).checks().configuration(source).unwrap();
+        let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
+        let supplied = culprit_check_kit::Contributions::default();
+        let scan = inputs.scan(&supplied).unwrap();
+        let context = CheckContext::new(source, &scan).unwrap();
+        let check = super::bound(&context).unwrap();
         assert_eq!(check.is_some(), supported);
         if let Some(check) = check {
             let declaration = check.declaration();
@@ -249,7 +253,7 @@ fn registered_configuration_checks_accept_only_their_own_admitted_source() {
                 assert_eq!(declaration.applies(owner, &[]), engine.id() == owner.id());
             }
         }
-        for other in owners.iter().filter(|id| **id != engine.id()) {
+        for other in [MYSQL, POSTGRES].iter().filter(|id| **id != engine.id()) {
             let evaluator = crate::native_spec(roster.require(other).unwrap());
             assert!(
                 evaluator.checks().configuration(source).is_err(),
@@ -283,7 +287,7 @@ fn rcsi_uses_the_admitted_read_not_a_same_scan_copy_with_different_lock_hints() 
 
     let roster = culprit_portable_roster::builtin_roster();
     let source = crate::ResolvedSnapshot::resolve(&initial, &roster).unwrap();
-    let diagnosis = crate::native_spec(source.engine()).checks().configuration(source).unwrap().unwrap();
+    let diagnosis = culprit_mssql::config_check::MssqlConfigDiagnosis;
     let summary = |snapshot: &Snapshot| {
         let admitted = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
         let inputs = crate::analysis::portable::ScanInputs::new(admitted).unwrap();

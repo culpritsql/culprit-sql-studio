@@ -20,6 +20,7 @@ pub mod foreign_keys;
 pub mod guidance;
 mod own_answers;
 mod own_health;
+pub mod own_checks;
 pub mod own_policies;
 pub mod own_rows;
 pub mod own_scans;

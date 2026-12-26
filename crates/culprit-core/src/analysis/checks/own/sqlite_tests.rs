@@ -1,4 +1,4 @@
-use crate::{Finding, SnapshotDraft, source_id};
+use crate::{Finding, SnapshotDraft, analysis::checks::context::CheckContext, source_id};
 use culprit_model::finding::Actionability;
 use culprit_model::workload::LoggedFailure;
 use culprit_model::{
@@ -71,16 +71,14 @@ fn bound_file_diagnoses_reject_evidence_from_another_scan() {
     let source = snapshot("SQLITE_NOMEM", Some("2026-10-20T11:59:00Z"));
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&source.server.engine)).unwrap();
     let owner = roster.require(&source.server.engine).unwrap();
-    let logged_errors = super::bind_errors(&source).unwrap();
-    let wal = super::bind_wal(&source).unwrap();
-    let checks: [&dyn culprit_check_kit::Check; 2] = [&logged_errors, &wal];
-    assert_eq!(checks.len(), 2);
-
     let contributions = culprit_check_kit::Contributions::default();
     let pair = source.checked_pair().unwrap();
     let scan =
         culprit_check_kit::Scan::open(pair.base(), owner, &contributions, crate::engines::builtin_analysis_policies())
             .unwrap();
+    let context = CheckContext::new(crate::ResolvedSnapshot::resolve(&source, &roster).unwrap(), &scan).unwrap();
+    let checks = super::bound(&context).unwrap();
+    assert_eq!(checks.len(), 2);
     assert!(checks.iter().all(|check| check.run(&scan).is_ok()));
 
     let mut other = source.clone();

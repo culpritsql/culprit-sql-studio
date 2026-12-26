@@ -8,6 +8,7 @@ use crate::{
     facts::EngineFact,
 };
 use culprit_check_kit::{
+    Check,
     index_findings::links::CatalogLinks,
     own_checks::{CheckPlace, OwnFacts, OwnIndexAdvice},
 };
@@ -40,9 +41,13 @@ pub(crate) trait EnginePlace: Send + Sync {
         plans: CheckPlans<'_>,
         findings: &CatalogLinks<'_>,
     ) -> Result<Vec<IndexCandidate>>;
+    fn settings_check<'s>(&self, context: &CheckContext<'s>) -> Result<Option<Box<dyn Check + 's>>>;
+    /// The name of every check in the engine's list.
+    #[cfg(test)]
+    fn listed(&self) -> Vec<&'static str>;
     /// The engine's own checks, bound to one scan but not run.
     #[cfg(test)]
-    fn bound<'s>(&'static self, context: &CheckContext<'s>) -> Result<Vec<Box<dyn culprit_check_kit::Check + 's>>>;
+    fn bound<'s>(&'static self, context: &CheckContext<'s>) -> Result<Vec<Box<dyn Check + 's>>>;
 }
 
 /// Where one engine's facts stand in Core's unions.
@@ -58,6 +63,7 @@ impl<Own: OwnIndexAdvice> Place<Own> {
         OwnFacts {
             observed: snapshot.observations.iter().filter_map(|row| (self.fact)(row.body.engine_fact()?)).collect(),
             recorded: snapshot.native.as_ref().and_then(self.recorded),
+            failures: snapshot.log_failures().collect(),
         }
     }
 }
@@ -84,8 +90,18 @@ impl<Own: OwnIndexAdvice> EnginePlace for Place<Own> {
         own::engine_requests(self, context, plans, findings)
     }
 
+    fn settings_check<'s>(&self, context: &CheckContext<'s>) -> Result<Option<Box<dyn Check + 's>>> {
+        own::engine_settings_check(self, context)
+    }
+
     #[cfg(test)]
-    fn bound<'s>(&'static self, context: &CheckContext<'s>) -> Result<Vec<Box<dyn culprit_check_kit::Check + 's>>> {
+    fn listed(&self) -> Vec<&'static str> {
+        use culprit_check_kit::ListedCheck;
+        <Own::Listed as ListedCheck>::ALL.iter().map(|check| check.name()).collect()
+    }
+
+    #[cfg(test)]
+    fn bound<'s>(&'static self, context: &CheckContext<'s>) -> Result<Vec<Box<dyn Check + 's>>> {
         own::engine_bound(self, context)
     }
 }

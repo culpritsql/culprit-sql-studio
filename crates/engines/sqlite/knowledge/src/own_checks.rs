@@ -1,0 +1,56 @@
+//! The checks that only SQLite has, and what each reads. Their host goes through this list and names none of them.
+
+use crate::{
+    checks::{bind_config, diagnoses},
+    evidence::SqliteFact,
+    file::SqliteFileHealth,
+};
+use culprit_check_kit::{
+    Check, SharedCheck,
+    index_findings::links::CatalogLinks,
+    own_checks::{CatalogRead, CheckPlace, NothingShared, OwnCheck, OwnChecks, OwnEvidence, OwnFacts, OwnIndexAdvice},
+};
+use culprit_model::{Result, reports::advice::IndexCandidate};
+use std::convert::Infallible;
+
+pub type SqlitePrepared<'s> = NothingShared<'s>;
+
+impl OwnChecks for SqliteFact {
+    type Listed = crate::SqliteCheck;
+    type Recorded = Infallible;
+    type Prepared<'s> = SqlitePrepared<'s>;
+    const CHECKS: &'static [OwnCheck<Self>] = &[
+        OwnCheck {
+            declaration: &diagnoses::LOG_ERRORS,
+            place: CheckPlace::After(SharedCheck::QueryFamily),
+            observed: Some(|facts| !facts.failures.is_empty()),
+            bind: |evidence| Ok(Box::new(diagnoses::bind_logged_errors(evidence.origin(), evidence.facts().failures))),
+        },
+        OwnCheck {
+            declaration: &diagnoses::WAL,
+            place: CheckPlace::After(SharedCheck::OperationalErrors),
+            observed: Some(|facts| file_health(facts).is_some_and(|health| health.wal_bytes.is_some())),
+            bind: |evidence| Ok(Box::new(diagnoses::bind_wal(evidence.origin(), file_health(&evidence.facts())))),
+        },
+    ];
+
+    fn settings_check<'s>(evidence: &dyn OwnEvidence<'s, Self>) -> Result<Option<Box<dyn Check + 's>>> {
+        let broken = evidence.facts().observed.into_iter().find_map(SqliteFact::broken_foreign_keys);
+        Ok(Some(Box::new(bind_config(evidence.origin(), broken))))
+    }
+}
+
+/// No optimizer of SQLite asks for an index, and none of its tables refuses one.
+impl OwnIndexAdvice for SqliteFact {
+    fn permits_index_on(_: &OwnFacts<'_, Self>, _: CatalogRead<'_>, _: &str, _: &str) -> bool {
+        true
+    }
+
+    fn requested_indexes(_: &dyn OwnEvidence<'_, Self>, _: &CatalogLinks<'_>) -> Result<Vec<IndexCandidate>> {
+        Ok(Vec::new())
+    }
+}
+
+fn file_health<'s>(facts: &OwnFacts<'s, SqliteFact>) -> Option<&'s SqliteFileHealth> {
+    facts.observed.iter().find_map(|fact| fact.file_health())
+}

@@ -539,6 +539,8 @@ macro_rules! engine_places {
         #[derive(Default)]
         $vis struct $prepared<'s> {
             mssql: $crate::mssql::own_checks::MssqlPrepared<'s>,
+            sqlite: $crate::sqlite::own_checks::SqlitePrepared<'s>,
+            clickhouse: $crate::clickhouse::own_checks::ClickhousePrepared<'s>,
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may record such facts")]
@@ -550,6 +552,18 @@ macro_rules! engine_places {
                         fact: |fact: &$facts| match fact { $facts::Mssql(own) => Some(own), _ => None },
                         recorded: |fact: &$recorded| match fact { $recorded::Mssql(own) => Some(own), _ => None },
                         prepared: |prepared| &prepared.mssql,
+                    }),
+                    Box::new(Place {
+                        engine: $crate::sqlite::ID,
+                        fact: |fact: &$facts| match fact { $facts::Sqlite(own) => Some(own), _ => None },
+                        recorded: |_| None,
+                        prepared: |prepared| &prepared.sqlite,
+                    }),
+                    Box::new(Place {
+                        engine: $crate::clickhouse::ID,
+                        fact: |fact: &$facts| match fact { $facts::Clickhouse(own) => Some(own), _ => None },
+                        recorded: |_| None,
+                        prepared: |prepared| &prepared.clickhouse,
                     }),
                 ]
             }

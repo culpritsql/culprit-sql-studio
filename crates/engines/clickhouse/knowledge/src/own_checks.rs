@@ -1,0 +1,59 @@
+//! The checks that only ClickHouse has, and what each reads. Their host goes through this list and names none of them.
+
+use crate::{
+    disk_space,
+    evidence::{ClickHouseObservation, ClickhouseFact},
+    health::check,
+};
+use culprit_check_kit::{
+    Check, SharedCheck,
+    index_findings::links::CatalogLinks,
+    own_checks::{CatalogRead, CheckPlace, NothingShared, OwnCheck, OwnChecks, OwnEvidence, OwnFacts, OwnIndexAdvice},
+};
+use culprit_model::{Result, reports::advice::IndexCandidate};
+use std::convert::Infallible;
+
+pub type ClickhousePrepared<'s> = NothingShared<'s>;
+
+impl OwnChecks for ClickhouseFact {
+    type Listed = crate::ClickhouseCheck;
+    type Recorded = Infallible;
+    type Prepared<'s> = ClickhousePrepared<'s>;
+    const CHECKS: &'static [OwnCheck<Self>] = &[
+        OwnCheck {
+            declaration: &check::DECLARATION,
+            place: CheckPlace::After(SharedCheck::TempSpill),
+            observed: Some(has_observations),
+            bind: |evidence| Ok(Box::new(check::bind(evidence.origin(), observations(&evidence.facts()).collect()))),
+        },
+        OwnCheck {
+            declaration: &disk_space::DECLARATION,
+            place: CheckPlace::After(SharedCheck::TempSpill),
+            observed: Some(has_observations),
+            bind: |evidence| Ok(Box::new(disk_space::bind(evidence.origin(), observations(&evidence.facts())))),
+        },
+    ];
+
+    fn settings_check<'s>(_: &dyn OwnEvidence<'s, Self>) -> Result<Option<Box<dyn Check + 's>>> {
+        Ok(None)
+    }
+}
+
+/// A MergeTree table has no index of the kind that Culprit advises, so there's nothing to refuse or to ask for.
+impl OwnIndexAdvice for ClickhouseFact {
+    fn permits_index_on(_: &OwnFacts<'_, Self>, _: CatalogRead<'_>, _: &str, _: &str) -> bool {
+        true
+    }
+
+    fn requested_indexes(_: &dyn OwnEvidence<'_, Self>, _: &CatalogLinks<'_>) -> Result<Vec<IndexCandidate>> {
+        Ok(Vec::new())
+    }
+}
+
+fn observations<'s>(facts: &OwnFacts<'s, ClickhouseFact>) -> impl Iterator<Item = &'s ClickHouseObservation> {
+    facts.observed.iter().filter_map(|fact| fact.observation())
+}
+
+fn has_observations(facts: &OwnFacts<'_, ClickhouseFact>) -> bool {
+    observations(facts).next().is_some()
+}

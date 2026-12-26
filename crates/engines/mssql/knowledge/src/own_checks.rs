@@ -33,6 +33,7 @@ where
     Source: 'static,
     Row: 'static,
 {
+    type Listed = crate::MssqlCheck;
     type Recorded = MssqlSnapshotFacts;
     type Prepared<'s> = MssqlPrepared<'s>;
     const CHECKS: &'static [OwnCheck<Self>] = &[
@@ -60,6 +61,10 @@ where
             },
         },
     ];
+
+    fn settings_check<'s>(_: &dyn OwnEvidence<'s, Self>) -> Result<Option<Box<dyn Check + 's>>> {
+        Ok(Some(Box::new(crate::config_check::MssqlConfigDiagnosis)))
+    }
 }
 
 impl<Session, Lock, Source, Row> OwnIndexAdvice for Fact<Session, Lock, Source, Row>

@@ -62,14 +62,6 @@ impl NativeCheckEvidence for Mssql {
 }
 
 impl NativeChecks for Mssql {
-    fn configuration<'s>(
-        &self,
-        source: crate::ResolvedSnapshot<'s>,
-    ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
-        source.access().require_owner(culprit_mssql::ID)?;
-        Ok(Some(Box::new(culprit_mssql::config_check::MssqlConfigDiagnosis)))
-    }
-
     fn query_family_companion<'a>(
         &self,
         source: crate::ResolvedSnapshot<'a>,

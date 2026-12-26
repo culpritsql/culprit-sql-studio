@@ -2,6 +2,7 @@ use super::{admitted_plans, engines, permits_index_on, requested_indexes};
 use crate::{ResolvedSnapshot, SnapshotDraft, analysis::indexes::diagnosis::admitted_catalog};
 use culprit_check_kit::{Contributions, Scan, index_findings::links::CatalogLinks};
 use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES};
+use std::collections::BTreeSet;
 
 fn scanned<R>(
     snapshot: &SnapshotDraft,
@@ -49,6 +50,16 @@ fn every_own_check_has_one_place_in_the_order_and_belongs_to_its_engine() {
             assert_eq!(runs, 1, "{} has to run once", declaration.id);
             assert!(declaration.applies(owner, &[]), "{} must run on {}", declaration.id, engine.id());
         }
+    }
+}
+
+/// A check that is written and listed but left out of `CHECKS` would never run, and nothing else would say so.
+#[test]
+fn every_check_in_an_engine_s_list_runs() {
+    let runs: BTreeSet<_> = super::super::builtins().map(|check| check.declaration().id.as_str()).collect();
+    for engine in engines() {
+        let missing: Vec<_> = engine.listed().into_iter().filter(|name| !runs.contains(name)).collect();
+        assert!(missing.is_empty(), "{} lists {missing:?} but doesn't run them", engine.id());
     }
 }
 

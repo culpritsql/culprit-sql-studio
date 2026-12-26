@@ -30,12 +30,12 @@ pub(crate) const SQLITE_WAL_READ: CaptureRegistration = CaptureRegistration {
 impl NativeEngineSpec for Sqlite {
     super::provide_policies! {
         catalog: NativeCatalogPolicy,
-        checks: NativeChecks,
         history: NativeHistory,
     }
 
     super::decline_policies! {
         cached_plans: NativeCachedPlans,
+        checks: NativeChecks,
         cleanup: NativeCleanup,
         commit_pipeline: NativeCommitPipeline,
         diagnostic_inputs: NativeDiagnosticInputs,
@@ -62,18 +62,6 @@ impl NativeEngineSpec for Sqlite {
 
     fn settings(&self) -> Option<&dyn super::NativeSettings> {
         None
-    }
-}
-
-impl super::NativeChecks for Sqlite {
-    fn configuration<'s>(
-        &self,
-        source: crate::ResolvedSnapshot<'s>,
-    ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
-        source.access().require_owner(culprit_sqlite_knowledge::ID)?;
-        let snapshot = source.wire();
-        let broken = crate::facts::sqlite::broken_foreign_keys(snapshot);
-        Ok(Some(Box::new(culprit_sqlite_knowledge::checks::bind_config(snapshot.section_origin()?, broken))))
     }
 }
 

@@ -38,7 +38,6 @@ macro_rules! check {
     };
 }
 
-mod clickhouse;
 pub(crate) mod config;
 pub(crate) mod context;
 pub(crate) mod deadlocks;
@@ -55,18 +54,15 @@ pub(crate) mod posture;
 pub(crate) mod pressure;
 pub(crate) mod queries;
 pub(crate) mod signals;
-mod sqlite;
 pub mod tuning;
 #[cfg(test)]
 mod unknown_values;
 pub(crate) mod yugabyte;
 
 use culprit_check_kit::{SharedCheck as Shared, evidence::requirements::Beside};
-use culprit_clickhouse_knowledge::ClickhouseCheck as Clickhouse;
 use culprit_mssql::MssqlCheck as Mssql;
 use culprit_mysql_knowledge::MysqlCheck as Mysql;
 use culprit_postgres_knowledge::PostgresCheck as Postgres;
-use culprit_sqlite_knowledge::SqliteCheck as Sqlite;
 use culprit_yugabyte_knowledge::YugabyteCheck as Yugabyte;
 
 pub(crate) trait KitCheck: Send + Sync {
@@ -133,9 +129,7 @@ macro_rules! check_table {
                 Mssql(Mssql),
                 Mysql(Mysql),
                 Postgres(Postgres),
-                Sqlite(Sqlite),
                 Yugabyte(Yugabyte),
-                Clickhouse(Clickhouse),
             }
             let _: fn(Listed) = |check| match check {
                 $($(Listed::$owner($owner::$check) => {})+)+
@@ -162,7 +156,6 @@ check_table! {
         Shared::QueryFamily => tuning::QueryFamilyCheck,
     }
     QUERIES {
-        Sqlite::LoggedErrors => sqlite::LoggedErrorsCheck,
         Shared::RepeatedRequest => queries::repeated_request::RepeatedRequestCheck,
         Shared::HeavyQuery => queries::HeavyQueryCheck,
         Yugabyte::InternalRetries => yugabyte::internal_retries::InternalRetriesCheck,
@@ -178,8 +171,6 @@ check_table! {
         Shared::TempSpill => queries::TempSpillCheck,
     }
     MAINTENANCE {
-        Clickhouse::ClickhouseHealth => clickhouse::ColumnarHealthCheck,
-        Clickhouse::DiskSpace => clickhouse::DiskSpaceCheck,
         Shared::StaleStatistics => maintenance::StaleStatsCheck,
         Mssql::HeapTable => maintenance::HeapTableCheck,
         Postgres::DeadRows => maintenance::DeadRowsCheck,
@@ -222,7 +213,6 @@ check_table! {
         Shared::SequenceCapacity => signals::sequence_capacity::SequenceCapacityCheck,
         Shared::OperationalErrors => signals::operational_errors::OperationalErrorsCheck,
         Mysql::ClusterHealth => mysql::cluster_health::ClusterHealthCheck,
-        Sqlite::SqliteWal => sqlite::WalCheck,
         Shared::FailingQuery => signals::FailingQueryCheck,
         Shared::PlanningTime => signals::PlanningTimeCheck,
         Postgres::JitOverhead => signals::JitOverheadCheck,

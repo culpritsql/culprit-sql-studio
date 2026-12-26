@@ -22,6 +22,13 @@ impl SqliteFact {
         }
     }
 
+    pub fn broken_foreign_keys(&self) -> Option<&BrokenForeignKeys> {
+        match self {
+            Self::BrokenForeignKeys(broken) => Some(broken),
+            Self::FileHealth(_) => None,
+        }
+    }
+
     /// The row IDs of a broken key can be values of the table. The other fact has only counts and sizes of the file.
     pub fn withhold_row_ids(&mut self) {
         if let Self::BrokenForeignKeys(broken) = self {

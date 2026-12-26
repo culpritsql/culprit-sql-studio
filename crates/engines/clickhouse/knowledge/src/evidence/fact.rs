@@ -40,6 +40,13 @@ enum PublishedScope<Snapshot> {
 }
 
 impl ClickhouseFact {
+    pub fn observation(&self) -> Option<&ClickHouseObservation> {
+        match self {
+            Self::Observation(row) => Some(row),
+            Self::CurrentRequestWork(_) | Self::ClickHouseInvestigationScope { .. } => None,
+        }
+    }
+
     /// What this row adds to the trouble that it shows.
     pub fn incident_extent(&self) -> Extent {
         let Self::Observation(row) = self else { return Extent::default() };

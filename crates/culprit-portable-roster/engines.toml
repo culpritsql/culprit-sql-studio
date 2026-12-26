@@ -221,6 +221,7 @@ package = "culprit-sqlite-knowledge"
 fact = "evidence::SqliteFact"
 over = []
 answers = ["health"]
+prepared = "own_checks::SqlitePrepared"
 
 [[engines]]
 package = "culprit-clickhouse-portable"
@@ -243,3 +244,4 @@ over = []
 answers = ["samples", "request_work", "scopes", "selections"]
 conditions = { condition = "own_conditions::ClickhouseCondition", family = "own_conditions::ClickhouseConditionFamily" }
 kept = { query = "evidence::ClickHouseQueryResources" }
+prepared = "own_checks::ClickhousePrepared"

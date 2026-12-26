@@ -4,13 +4,14 @@
 //! recorded itself. Core goes through the engine's list and never asks for one certain check.
 
 use crate::{
-    Check, CheckDecl, Scan, SharedCheck, engine_policy::AnalysisPolicies, index_findings::links::CatalogLinks,
-    index_remedy::IndexCatalog,
+    Check, CheckDecl, ListedCheck, Scan, SharedCheck, engine_policy::AnalysisPolicies,
+    index_findings::links::CatalogLinks, index_remedy::IndexCatalog,
 };
 use culprit_model::{
     ResolvedServer, Result, SectionProvenance, SourceOutcome, plan::PortablePlan, reports::advice::IndexCandidate,
+    workload::LoggedFailure,
 };
-use std::sync::LazyLock;
+use std::{marker::PhantomData, sync::LazyLock};
 
 /// What a scan lends an engine's own check. Nothing here is read or compared before a check asks for it.
 pub trait OwnEvidence<'s, Own: OwnChecks> {
@@ -31,7 +32,12 @@ pub trait OwnEvidence<'s, Own: OwnChecks> {
 pub struct OwnFacts<'s, Own: OwnChecks> {
     pub observed: Vec<&'s Own>,
     pub recorded: Option<&'s Own::Recorded>,
+    /// The failed statements that it wrote to its query log.
+    pub failures: Vec<&'s LoggedFailure>,
 }
+
+/// For an engine whose checks share nothing.
+pub type NothingShared<'s> = PhantomData<&'s ()>;
 
 /// Its place in the order that checks run in. Findings that rank the same keep this order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,9 +56,14 @@ pub struct OwnCheck<Own: OwnChecks> {
 
 /// An engine's facts, and every check that only this engine has.
 pub trait OwnChecks: Sized + 'static {
+    /// The engine's list of its checks. Each of them has to run.
+    type Listed: ListedCheck;
     type Recorded: 'static;
     type Prepared<'s>: Default;
     const CHECKS: &'static [OwnCheck<Self>];
+    /// Judges the settings of this scan, for the check about settings that every engine shares. `None` is an engine
+    /// that has nothing to say about its settings.
+    fn settings_check<'s>(evidence: &dyn OwnEvidence<'s, Self>) -> Result<Option<Box<dyn Check + 's>>>;
 }
 
 /// What an engine's own catalog and optimizer say about new indexes.

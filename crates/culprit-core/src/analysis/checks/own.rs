@@ -79,6 +79,19 @@ pub(crate) fn engine_requests<Own: OwnIndexAdvice>(
     Own::requested_indexes(&Evidence { place, context, plans }, findings)
 }
 
+/// How the engine of this scan judges its settings. `None` for an engine that has nothing of its own.
+pub(crate) fn settings_check<'s>(context: &CheckContext<'s>) -> Result<Option<Box<dyn Check + 's>>> {
+    let Some(engine) = engine_of(&context.source.wire().server.engine) else { return Ok(None) };
+    engine.settings_check(context)
+}
+
+pub(crate) fn engine_settings_check<'s, Own: OwnIndexAdvice>(
+    place: &Place<Own>,
+    context: &CheckContext<'s>,
+) -> Result<Option<Box<dyn Check + 's>>> {
+    Own::settings_check(&Evidence { place, context, plans: context.source.plans() })
+}
+
 /// The engine's own checks, bound to one scan but not run.
 #[cfg(test)]
 pub(crate) fn bound<'s>(context: &CheckContext<'s>) -> Result<Vec<Box<dyn Check + 's>>> {
@@ -159,5 +172,9 @@ impl<'s, Own: OwnIndexAdvice> OwnEvidence<'s, Own> for Evidence<'_, 's, Own> {
     }
 }
 
+#[cfg(test)]
+mod clickhouse_tests;
+#[cfg(test)]
+mod sqlite_tests;
 #[cfg(test)]
 mod tests;
