@@ -146,7 +146,7 @@ async fn adverse_completed_current_work_runs_one_bounded_shared_profile_and_pres
 #[tokio::test]
 async fn an_incident_that_refuses_a_shared_answer_does_not_take_it_from_the_other_one() {
     let q = SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile);
-    let has_answer = |incident: &DiagnosticEpisode| {
+    let has_answer = move |incident: &DiagnosticEpisode| {
         let stage = incident.source_reads.get(q);
         stage.is_some_and(|stage| matches!(stage.state, SourceReadStageState::Answered { .. }))
     };

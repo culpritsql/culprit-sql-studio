@@ -222,7 +222,7 @@ async fn a_restart_gives_it_three_polls_again_and_takes_no_end_back() {
 #[tokio::test]
 async fn one_that_cannot_even_end_is_named_with_each_poll() {
     let mut polls = Polls::of(&["41", "42"]).await;
-    let id = polls.only("41", DiagnosticLifecycle::Active).await.id;
+    let id = polls.only("41", DiagnosticLifecycle::Active).await.id.clone();
     polls.refuse("41", &[DiagnosticLifecycle::NotFollowed], false).await;
     for poll in 1..=5 {
         let mut expected = unfollowed(&id);

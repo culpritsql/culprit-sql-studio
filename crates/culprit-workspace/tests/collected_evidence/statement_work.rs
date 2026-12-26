@@ -258,13 +258,8 @@ fn node_scope_and_native_source_identity_require_original_qualification_before_e
                 if matches!(changed, "user" | "database" | "top") {
                     // The native producer uses this source-owned helper before signing. Generic replay keeps
                     // opaque qualifiers; it does not reinterpret redacted identities as native OIDs/booleans.
-                    assert!(
-                        culprit_core::native_spec(crate::fixture_admission::fixture_engine(source.target.engine()))
-                            .statements()
-                            .member(&sample.identity)
-                            .is_none(),
-                        "{changed}"
-                    );
+                    let member = culprit_yugabyte_knowledge::statements::counter_member(&sample.identity);
+                    assert_eq!(member, None, "{changed}");
                     continue;
                 }
             }

@@ -1,17 +1,17 @@
 //! Follows the same deadlock from read to read: each time it's an incident, and one finding says that it comes back.
-use culprit_core::telemetry::*;
+use culprit_core::{DerivedFinding, telemetry::*};
 use culprit_model::{
-    Digest, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, finding::Severity,
+    Digest, NativeIdentity, Severity, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
     ledger::EarlierPages,
 };
 use culprit_portable_roster::engine_ids;
-use culprit_protocol::{EventHistoryDescription, SourcePartition, derived_diagnosis::DerivedFinding};
+use culprit_protocol::{EventHistoryDescription, SourcePartition};
 
 use super::operational_tests::{
     RECORDED_AT, RetainedCaptureBuffer, after, complete_deadlock_history, diagnosed, display, policy,
     sample_deadlock_record,
 };
-use super::repeated_wait_tests::keep;
+use super::{case_reading::Claimed, repeated_wait_tests::keep};
 
 /// A read of six minutes with the same deadlock, which happened at the 55th minute of this hour.
 fn read_in(hour: u32, partition: SourcePartition) -> RetainedCaptureBuffer {

@@ -8,7 +8,7 @@ use culprit_core::{
     telemetry::*,
 };
 use culprit_model::{
-    Capability, CheckEngines, Counter, DatabaseIdentity, Engine, EngineId, MeasurementScope, NativeIdentity,
+    CheckEngines, Counter, DatabaseIdentity, Engine, EngineId, MeasurementScope, NativeIdentity,
     SharedResourceIdentity, SharedResourceKind, StateSourceCoverage,
     catalog::{NativeCatalogCounters, NativeCatalogDefinition},
     check_evidence::CheckStatus,
@@ -31,7 +31,7 @@ use culprit_yugabyte_knowledge::evidence::{
     ysql_operational_source,
 };
 use culprit_yugabyte_portable::reports::{QueryTermination, TerminationReason};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use super::operational_tests::{
     RECORDED_AT, after, display, mssql_database_base, policy, seal_between, seal_operational,
