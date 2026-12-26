@@ -33,6 +33,13 @@ pub(crate) fn join(session: &str, lists: InnodbLists) -> String {
 /// InnoDB's own name for the state of a transaction that waits for a lock on a row, or on a table of InnoDB.
 pub const LOCK_WAIT: &str = "LOCK WAIT";
 
+/// Whether one session waits for a row: 1 or 0, and `NULL` if the list has no transaction of it or the server did without
+/// the list.
+pub(crate) fn waits_for_a_row_query(session: u64, lists: InnodbLists) -> String {
+    let columns = format!("MAX(trx_state='{LOCK_WAIT}') AS waits");
+    lists.select(&columns, TRANSACTIONS, Some(&format!("trx_mysql_thread_id={session}")))
+}
+
 pub(crate) fn columns() -> String {
     format!(
         "trx.trx_id AS transaction_id, trx.trx_state AS transaction_state, {} DIV 1000 AS transaction_ms,

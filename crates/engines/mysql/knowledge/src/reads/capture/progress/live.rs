@@ -1,7 +1,11 @@
 //! Existing interactive display and optional native plan inspection; no application statement is executed.
 use super::*;
 use crate::activity::{ACCESS_DENIED, WITHOUT_A_PLAN};
-use crate::reads::{acquire::native_plan::MysqlPlan, session::missing_reason};
+use crate::innodb_transactions::{self, lists::InnodbLists};
+use crate::reads::{
+    acquire::native_plan::MysqlPlan,
+    session::{ended_at_time_limit, missing_reason},
+};
 use culprit_model::{
     Counter, Error,
     error::DatabaseCode,
@@ -36,13 +40,15 @@ fn plan_refused(flavor: Flavor, error: Error) -> Result<PlanEvidence> {
         Some(DatabaseCode::Number(number)) => Some(number),
         _ => None,
     };
-    let said = error.message.clone();
+    let (said, is_late) = (error.message.clone(), ended_at_time_limit(&error));
     if !optional(&error) {
         missing_reason(error)?;
     }
     let why = match (flavor, number) {
         (_, Some(number)) if WITHOUT_A_PLAN.contains(&number) => message!("provider.mysql.progress.no_plan"),
         (Flavor::Mysql, Some(ACCESS_DENIED)) => message!("provider.mysql.progress.plan_of_another_login"),
+        // Tried on 11.8: for a statement that waits for a row, the server is silent until the wait is over.
+        (Flavor::Mariadb, _) if is_late => message!("provider.mysql.progress.no_answer"),
         _ => plan_unavailable(&said),
     };
     Ok(without_plan(flavor, why))
@@ -73,6 +79,21 @@ pub(super) fn mariadb_phase(state: Option<&str>, stage: u64, stages: u64) -> Str
     }
 }
 
+/// Whether the session is known to wait for a row or in `GET_LOCK()`. Until that's over it doesn't write its plan, and each
+/// look would wait for it until the time limit. A session that waits for a table answers at once that it has none.
+async fn waits_for_a_lock<R: QueryRead>(reader: &mut R, version: &str, session: u64, state: &str) -> Result<bool> {
+    if crate::activity::waits_for_the_application(state) {
+        return Ok(true);
+    }
+    let sql = innodb_transactions::waits_for_a_row_query(session, InnodbLists::of(Flavor::Mariadb, version));
+    match reader.read(&sql, vec![], 1).await {
+        Ok(rows) => Ok(rows.first().map(|row| row.unsigned("waits")).transpose()?.flatten() == Some(1)),
+        // Without the right PROCESS nobody knows, and the time limit has to do.
+        Err(error) if optional(&error) => Ok(false),
+        Err(error) => missing_reason(error).map(|_| false),
+    }
+}
+
 pub(super) async fn plan<R: QueryRead>(
     reader: &mut R,
     (flavor, version): (Flavor, &str),
@@ -87,6 +108,9 @@ pub(super) async fn plan<R: QueryRead>(
     }
     if !crate::activity::live_plan_supported(flavor, version) {
         return Ok(PlanEvidence { note: Some(mariadb_no_analyze().into()), ..Default::default() });
+    }
+    if flavor == Flavor::Mariadb && waits_for_a_lock(reader, version, session, &point.state).await? {
+        return Ok(without_plan(flavor, message!("provider.mysql.progress.waits_for_a_lock")));
     }
     let sql = crate::activity::live_plan_sql(flavor, session);
     // MySQL can't prepare it, and it holds nothing but a number.
