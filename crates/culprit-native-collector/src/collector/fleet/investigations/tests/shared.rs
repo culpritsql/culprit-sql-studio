@@ -217,7 +217,13 @@ async fn database_outside_scope_result_can_progress_to_a_distinct_explicit_share
     let shared_intent = only_intent(&runtime).await;
     assert!(shared_intent.shared_owner.is_some());
     assert_eq!(shared_intent.episode_id, database_intent.episode_id);
-    assert_eq!(shared_intent.focus, database_intent.focus);
+    let of_a_page = |focus: &DiagnosticFocus| match focus {
+        DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWait { focus, waiters }) => (focus.clone(), waiters.clone()),
+        other => panic!("{other:?}"),
+    };
+    let (asked_page, asked_texts) = of_a_page(&database_intent.focus);
+    assert!(asked_texts.is_some());
+    assert_eq!(of_a_page(&shared_intent.focus), (asked_page, None), "the first answer has the texts already");
     assert_ne!(shared_intent.episode_stage_key().unwrap(), database_intent.episode_stage_key().unwrap());
     assert_ne!(shared_intent.key().unwrap(), database_intent.key().unwrap());
     runtime.fixture.backend.focus_request = PageWaitRequestState::Missing;
