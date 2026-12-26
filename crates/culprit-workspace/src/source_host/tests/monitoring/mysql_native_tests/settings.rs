@@ -101,7 +101,7 @@ async fn prove(fixture: &mut BlockingFixture) {
         assert!(finding.finding.fix.as_ref().unwrap().sql.is_none());
         assert_eq!(finding.guidance, DerivedGuidance::HistoricalRequiresFreshVerification);
         // Nobody is slowed by a log that is off, so the setting is a suggestion and not the cause of anything.
-        assert_eq!(finding.finding.confidence, culprit_model::Confidence::Medium);
+        assert_eq!(finding.finding.confidence, culprit_model::finding::Confidence::Medium);
         assert_eq!(finding.case.status, DerivedAttributionStatus::Unestablished);
         assert!(finding.case.participants.is_empty());
         assert!(finding.inputs.iter().any(|reference| reference.capture_ref() == original.original));

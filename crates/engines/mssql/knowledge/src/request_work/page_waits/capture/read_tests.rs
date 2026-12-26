@@ -217,7 +217,7 @@ async fn what_the_waiters_ran_is_the_last_question_whether_the_wait_goes_on_or_n
     let row = page_wait(42, "PAGELATCH_EX", "7:1:4144");
     let lookup = with_waiters(&row).await;
     for (what, mut replies, found, queries) in [
-        ("it still waits", Vec::from(successful_replies(vec![row.clone()])), 1, 11),
+        ("it still waits", successful_replies(vec![row.clone()]), 1, 11),
         ("it is gone", after_the_wait(header(0, 4144)), 0, 6),
     ] {
         replies.push(Ok(vec![text_row(0, "UPDATE dbo.orders SET n=1"), text_row(1, "DELETE dbo.lines")]));
@@ -243,7 +243,7 @@ async fn a_late_or_refused_text_costs_only_itself_and_never_the_page() {
         (ReadError::Stopped(CollectionStop::TimedOut), Some(MissingReason::NotInTime)),
         (refusal(ErrorCode::PermissionDenied, 300), None),
     ] {
-        let mut replies = Vec::from(successful_replies(vec![row.clone()]));
+        let mut replies = successful_replies(vec![row.clone()]);
         replies.push(Err(failure));
         let mut native = reader(replies);
         let (capture, check) = native.read_page_wait_focus(&lookup, None).await.unwrap();
