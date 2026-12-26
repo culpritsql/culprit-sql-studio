@@ -71,6 +71,27 @@ async fn a_pool_that_waits_for_its_server_has_not_stopped() {
     }
 }
 
+/// The archive frees room while a read is still being refused, so the refusal is stored after the room was freed. The
+/// read starts at once, and `/ready` must not go on saying that it waits. Nothing leaves the queue here, which would hide it.
+#[tokio::test(start_paused = true)]
+async fn a_refusal_that_came_too_late_ends_with_the_next_read_that_has_room() {
+    let root = tempfile::tempdir().unwrap();
+    let inventory = one_pool();
+    let journal = FleetJournal::open(&root.path().join("state"), &inventory, "one").await.unwrap();
+    let mut outbox = outbox(&root.path().join("outbox")).await;
+    let contract = Contract::new("pipeline".into(), "one".into(), "file:test".into(), digest(b"schema")).unwrap();
+    let archive = ObjectRecoveryStore::create(FileObjects::at(&root.path().join("archive")), contract).await.unwrap();
+    let backend = Backend::new();
+    assert!(outbox.refused_for_room(&OutboxProblem::CapturesFull.error()));
+    let delivery = outbox.delivery();
+    let mut runner =
+        FleetRunner::new(&backend, &inventory, "one", &journal, &mut outbox).unwrap().with_recovery(&archive).unwrap();
+    let stop = CancellationToken::new();
+    runner.run_reporting(&stop, Some(1), |_| Ok(()), |_| panic!("no read is lost"), |_| Ok(())).await.unwrap();
+    assert_eq!(backend.reads.lock().unwrap().len(), 1);
+    assert!(delivery.refusal().is_none(), "the read had room");
+}
+
 /// The archive is away, so nothing leaves the queue, and no read finds room.
 #[tokio::test(start_paused = true)]
 async fn a_queue_that_stays_full_is_a_wait_and_not_a_stop() {

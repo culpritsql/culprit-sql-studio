@@ -226,6 +226,10 @@ impl Outbox {
     pub(crate) fn refused_for_room(&self, error: &Error) -> bool {
         self.room.refused(error)
     }
+    /// Every read that is due has room. No other work needs more than a read, so nothing waits for room any more.
+    pub(crate) fn has_room(&self) {
+        self.room.found();
+    }
     pub(crate) fn left_stale(&self, input: Option<(String, Error)>) {
         self.stale_input.send_replace(
             input.map(|(observation, moved)| (observation, crate::collector::quarantine::code_rule(&moved))),

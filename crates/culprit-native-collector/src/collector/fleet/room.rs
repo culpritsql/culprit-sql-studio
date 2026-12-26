@@ -38,6 +38,10 @@ impl Turn {
     pub fn refusal(&self) -> Option<&Error> {
         self.refusal.get()
     }
+    /// The queue was looked at and refused nobody who asked.
+    pub fn refused_nobody(&self) -> bool {
+        self.queue.is_some() && self.refusal.get().is_none()
+    }
 }
 
 impl FleetRunner<'_> {

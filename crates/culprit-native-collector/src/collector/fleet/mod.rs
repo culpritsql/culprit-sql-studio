@@ -382,6 +382,9 @@ impl<'a> FleetRunner<'a> {
             // Asking for the delay may refuse a read that has only just come due.
             let delay = next.is_none().then(|| self.next_delay(&turn));
             let read_waits = turn.refusal().is_some_and(|error| self.storage.outbox.refused_for_room(error));
+            if next.is_some() && turn.refused_nobody() {
+                self.storage.outbox.has_room();
+            }
             let Some(job) = next else {
                 let waits = self.between.is_full || read_waits;
                 let delay = delay.unwrap_or_default();
