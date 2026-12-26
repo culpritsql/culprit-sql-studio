@@ -139,7 +139,7 @@ fn captured(
                 membership,
                 subject: (membership == RequestMemoryMembership::Observed).then(|| value.identity.clone()),
                 resource: None,
-                peers: vec![],
+                peers: 0,
             }),
         ),
     };
@@ -245,7 +245,7 @@ fn with_peers(
         panic!()
     };
     result.resource = subject.resource.clone();
-    result.peers = observations.iter().map(|row| row.identity.clone()).collect();
+    result.peers = observations.len() as u32;
     observations.push(subject);
     snapshot.records = observations.len() as u32;
     snapshot.sources[0] = StateSourceCoverage::observed(source.source.clone(), snapshot.records, true);
@@ -344,7 +344,8 @@ fn the_original_subject_is_found_by_native_identity_and_every_peer_receipt_enter
     );
     assert!(revision.inputs.len() <= MAX_DIAGNOSTIC_INPUTS);
     assert!(revision.is_valid());
-    assert!(serde_json::to_vec(&source).unwrap().len() < 128 * 1024);
+    let described = |peers| serde_json::to_vec(&with_peers(focus(&baseline), peers).0).unwrap().len();
+    assert!(described(199) < described(1) + 16, "a long queue has room in the file that describes its capture");
     assert_eq!(revision.episode.lifecycle, baseline.checkpoint.episodes[0].lifecycle);
     assert_eq!(revision.episode.latest, baseline.checkpoint.episodes[0].latest);
 }

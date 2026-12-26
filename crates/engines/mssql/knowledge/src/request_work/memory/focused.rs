@@ -25,13 +25,14 @@ pub struct ActivityRequestMemoryFocusResult<Row> {
     pub subject: Option<NativeIdentity>,
     /// Resource reported by that subject in this read. A missing/masked identity cannot qualify peers.
     pub resource: Option<NativeIdentity>,
-    /// Exact native roster only; original generations, tokens and metrics remain in authenticated raw rows.
-    pub peers: Vec<NativeIdentity>,
+    /// How many others have or await memory of the same resource. The rows name them, because a long queue has no room in
+    /// the file that describes the capture.
+    pub peers: u32,
 }
 
 impl<N: RequestSession, L: ActivityLock> ActivityRequestMemoryFocusResult<RequestPoint<N, L>> {
     fn roster(&self) -> GrantRoster<'_> {
-        GrantRoster { subject: self.subject.as_ref(), resource: self.resource.as_ref(), peers: &self.peers }
+        GrantRoster { subject: self.subject.as_ref(), resource: self.resource.as_ref(), peers: self.peers }
     }
 
     pub fn point(&self) -> Option<GrantPoint<'_>> {
@@ -77,7 +78,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestMemoryFocusResult<Reques
     pub(crate) fn matches_snapshot<D>(&self, snapshot: &StateSnapshotDescription<D>) -> bool {
         self.is_valid()
             && snapshot.records as usize
-                == self.peers.len() + usize::from(self.membership == RequestMemoryMembership::Observed)
+                == self.peers as usize + usize::from(self.membership == RequestMemoryMembership::Observed)
             && snapshot.observed_from == self.observed_from
             && snapshot.observed_until == self.observed_until
     }

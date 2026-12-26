@@ -65,7 +65,7 @@ async fn the_original_generation_and_statement_are_filtered_before_sql_enrichmen
     let GrantParticipants::Observed { subject, resource, peers } = participants else { panic!() };
     assert_eq!(subject, capture.observations[0].identity);
     assert_eq!(resource, capture.observations[0].resource);
-    assert_eq!(peers, vec![capture.observations[1].identity.clone()]);
+    assert_eq!(peers, 1);
     assert!(!capture.observations[1].request.as_ref().unwrap().statement.is_available());
     assert_eq!(capture.observations[1].statement_relationship, GrantStatementRelationship::Unresolved);
     assert_eq!(reader.query_count(), 5);
@@ -157,7 +157,7 @@ async fn only_verified_same_resource_peers_survive_and_masked_resources_never_ga
         assert!(!capture.complete_scope, "unverified grants still count against population coverage");
         assert_eq!(capture.observations.len(), if masked { 1 } else { 2 });
         let GrantParticipants::Observed { resource, peers, .. } = participants else { panic!() };
-        assert_eq!(peers.len(), usize::from(!masked));
+        assert_eq!(peers, u32::from(!masked));
         assert_eq!(resource.is_none(), masked);
         assert_eq!(reader.query_count(), 5, "peer metadata uses the existing native frame");
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);

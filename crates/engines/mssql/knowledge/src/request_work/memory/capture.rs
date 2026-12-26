@@ -19,7 +19,7 @@ pub struct GrantLookup {
 }
 
 pub enum GrantParticipants {
-    Observed { subject: NativeIdentity, resource: Option<NativeIdentity>, peers: Vec<NativeIdentity> },
+    Observed { subject: NativeIdentity, resource: Option<NativeIdentity>, peers: u32 },
     NotObserved,
     Unverified,
 }
@@ -82,8 +82,8 @@ impl GrantParticipants {
             Self::Observed { subject, resource, peers } => {
                 (RequestMemoryMembership::Observed, Some(subject), resource, peers)
             }
-            Self::Unverified => (RequestMemoryMembership::Unverified, None, None, Vec::new()),
-            Self::NotObserved => (RequestMemoryMembership::NotObserved, None, None, Vec::new()),
+            Self::Unverified => (RequestMemoryMembership::Unverified, None, None, 0),
+            Self::NotObserved => (RequestMemoryMembership::NotObserved, None, None, 0),
         };
         let result = ActivityRequestMemoryFocusResult {
             focus: focus.clone(),

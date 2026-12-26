@@ -27,7 +27,7 @@ pub async fn focused_grant_round_trip_keeps_exact_original_context_and_publicati
         let grants = decoded_grants(&capture);
         assert_eq!(grants.len(), peers + 1);
         assert!(result.matches_observations(grants.iter().copied()));
-        assert_eq!(result.peers.len(), peers);
+        assert_eq!(result.peers as usize, peers);
         assert_eq!(grants.iter().filter(|grant| result.is_subject(grant)).count(), 1);
         for grant in &grants {
             assert_eq!(grant.resource, result.resource);
@@ -134,7 +134,7 @@ pub async fn an_omitted_original_or_peer_preserves_the_frozen_roster_and_explici
         let (snapshot, result) = capture.source().focused_request_memory_result().unwrap();
         assert_eq!(snapshot.records, 4);
         assert_eq!(snapshot.sources[0].state, culprit_model::SourceState::Collected);
-        assert_eq!(result.peers.len(), 3);
+        assert_eq!(result.peers, 3);
         let grants = decoded_grants(&capture);
         assert!(grants.iter().all(|row| result.accepts_observation(row)));
         assert!(!result.matches_observations(grants));

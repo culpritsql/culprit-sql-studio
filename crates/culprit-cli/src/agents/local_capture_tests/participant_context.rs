@@ -138,7 +138,7 @@ async fn focused_memory_keeps_the_exact_original_and_later_participant_clocks_in
             result.membership = RequestMemoryMembership::Unverified;
             result.subject = None;
             result.resource = None;
-            result.peers.clear();
+            result.peers = 0;
             snapshot.records = 0;
             snapshot.sources = vec![StateSourceCoverage::unavailable(
                 snapshot.sources[0].source.clone(),

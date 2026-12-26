@@ -84,7 +84,7 @@ pub(super) fn focused_frame(focus: &ActivityRequestFocus) -> Frame {
                     membership: RequestMemoryMembership::Observed,
                     subject: Some(grant.identity.clone()),
                     resource: grant.resource.clone(),
-                    peers: vec![],
+                    peers: 0,
                 },
             ),
         },

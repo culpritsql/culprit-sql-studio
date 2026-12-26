@@ -243,7 +243,7 @@ async fn bound_focused_memory_filters_subject_peers_unverified_absent_masked_and
     assert_eq!(grants.len(), 2);
     assert!(result.accepts_observation(&grants[0]));
     assert_eq!(result.subject.as_ref(), Some(&grants[0].identity));
-    assert_eq!(result.peers, vec![grants[1].identity.clone()]);
+    assert_eq!(result.peers, 1);
     assert!(!grants[1].request.as_ref().unwrap().statement.is_available());
     assert_eq!(grants[1].statement_relationship, GrantStatementRelationship::Unresolved);
     assert!(result.matches_observations(&grants));
@@ -299,7 +299,7 @@ async fn bound_focused_memory_filters_subject_peers_unverified_absent_masked_and
         let grants = extract_grants(records);
         assert_eq!(snapshot.coverage_state().unwrap(), SourceState::Partial);
         assert_eq!(grants.len(), if masked { 1 } else { 2 });
-        assert_eq!(result.peers.len(), usize::from(!masked));
+        assert_eq!(result.peers, u32::from(!masked));
         assert_eq!(result.resource.is_none(), masked);
         assert!(result.matches_observations(&grants));
     }

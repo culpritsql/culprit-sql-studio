@@ -188,7 +188,7 @@ pub fn focused_request_memory_evidence_with_peers(peers: usize) -> (CollectionDe
                 membership: RequestMemoryMembership::Observed,
                 subject: Some(grant.identity.clone()),
                 resource: grant.resource.clone(),
-                peers: vec![],
+                peers: 0,
             }),
         ),
     };
@@ -209,7 +209,7 @@ pub fn focused_request_memory_evidence_with_peers(peers: usize) -> (CollectionDe
     };
     snapshot.records = rows.len().try_into().unwrap();
     snapshot.sources[0].records = snapshot.records;
-    result.peers = rows.iter().skip(1).map(|row| grant_observation(row).identity.clone()).collect();
+    result.peers = snapshot.records - 1;
     assert!(
         source
             .matches_request(&CollectionRequest {

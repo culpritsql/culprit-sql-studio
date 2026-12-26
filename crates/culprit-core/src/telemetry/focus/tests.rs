@@ -859,7 +859,7 @@ fn sql_server_follow_ups_keep_the_request_they_started_from() {
             membership: RequestMemoryMembership::NotObserved,
             subject: None,
             resource: None,
-            peers: vec![],
+            peers: 0,
         }),
     });
     assert_eq!(memory.scope_activity_focus(), Some(&request));

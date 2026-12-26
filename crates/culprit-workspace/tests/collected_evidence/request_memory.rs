@@ -161,7 +161,7 @@ async fn authenticated_request_memory_reuses_scan_explanations_and_keeps_native_
         } = &source.observation
         {
             let raw = observations(&rows);
-            assert_eq!(focused.peers.len(), 3);
+            assert_eq!(focused.peers, 3);
             assert!(focused.matches_observations(raw.iter().copied()));
             assert_eq!(result.report.admission_resources.len(), 1);
             let resource = &result.report.admission_resources[0];
@@ -287,7 +287,7 @@ async fn a_missing_focused_subject_or_peer_remains_partial_without_completing_th
         };
         assert_eq!(snapshot.records, 4);
         assert_eq!(snapshot.sources[0].state, SourceState::Collected);
-        assert_eq!(focused.peers.len(), 3);
+        assert_eq!(focused.peers, 3);
         let native = result
             .context
             .records
