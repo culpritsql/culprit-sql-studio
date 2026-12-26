@@ -16,13 +16,16 @@ use culprit_model::{
 use std::sync::LazyLock;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(MssqlCheck::DamagedPages, Category::Maintenance, &[Requirement::Additional(&[SOURCE])], || {
-            culprit_check_kit::CheckText {
-                title: t!("check.damaged_pages.info.title"),
-                description: t!("check.damaged_pages.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        MssqlCheck::DamagedPages,
+        Category::Maintenance,
+        crate::who::DAMAGED_PAGES,
+        &[Requirement::Additional(&[SOURCE])],
+        || culprit_check_kit::CheckText {
+            title: t!("check.damaged_pages.info.title"),
+            description: t!("check.damaged_pages.info.description"),
+        },
+    );
     declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
     declaration.dashboard_slot = Some(DashboardSignalSlot::OperationalHealth);
     declaration

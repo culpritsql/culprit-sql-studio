@@ -3115,6 +3115,7 @@
   "view.worker_starvation.verify": "Compare a later qualified worker point and the original incident recovery evidence on the same native member and generation. A quiet or missing detail sample alone does not resolve the earlier incident.",
   "view.worker_starvation.worker_unverified": "Some native task/worker bindings lacked reciprocal identity, tick or state facts. These tasks are retained but do not count as assigned workers.",
   "who.mssql.compiling": "SQL Server says that a request waited for its turn to compile. It doesn't say which compilations were ahead of it.",
+  "who.mssql.damaged_pages": "Damaged pages come from the storage, the memory or the operating system. No session and no statement is responsible for them.",
   "who.mssql.escalations": "SQL Server counts how often it locked a whole table instead of its rows. It doesn't say for which statement.",
   "who.mssql.event": "The event names the request that failed. It doesn't say what caused the failure.",
   "who.mssql.hot_rows": "SQL Server counts how long statements waited for locks in this index. It doesn't say who had them. If a poll saw one of these waits, its incident names the session.",

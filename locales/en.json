@@ -15422,6 +15422,7 @@
   "who.clickhouse.replication": "The table is known. What keeps ClickHouse from finishing the work stands in its own message.",
   "who.clickhouse.waiting": "ClickHouse says how long the query waited. It doesn't say which other query had what it needed.",
   "who.mssql.compiling": "SQL Server says that a request waited for its turn to compile. It doesn't say which compilations were ahead of it.",
+  "who.mssql.damaged_pages": "Damaged pages come from the storage, the memory or the operating system. No session and no statement is responsible for them.",
   "who.mssql.escalations": "SQL Server counts how often it locked a whole table instead of its rows. It doesn't say for which statement.",
   "who.mssql.event": "The event names the request that failed. It doesn't say what caused the failure.",
   "who.mssql.hot_rows": "SQL Server counts how long statements waited for locks in this index. It doesn't say who had them. If a poll saw one of these waits, its incident names the session.",

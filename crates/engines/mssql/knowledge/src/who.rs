@@ -139,3 +139,6 @@ pub const ESCALATIONS: Responsibility = Responsibility::OneOf {
     who: &[Suspect::Statement(StatementEvidence::MeasuredWork)],
     unknown: || message!("who.mssql.escalations"),
 };
+
+/// Pages of the database can't be read any more.
+pub const DAMAGED_PAGES: Responsibility = Responsibility::Nobody { reason: || message!("who.mssql.damaged_pages") };
