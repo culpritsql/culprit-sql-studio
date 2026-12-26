@@ -25,6 +25,9 @@ pub const MAX_REDACT_PAREN_DEPTH: usize = 256;
 /// Maximum token count scanned during SQL, expression, or prose redaction before failing closed.
 pub const MAX_REDACT_TOKENS: usize = 65_536;
 
+/// How many bytes are read again of a statement that is too long for the whole of it. They say what it does and to what.
+pub const MAX_REDACT_BEGINNING_BYTES: usize = 16 * 1024;
+
 /// Resource bound reached during redaction; callers that require a redacted string fail closed to `"…"`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RedactLimit {
@@ -57,7 +60,39 @@ pub fn redact_sql_with_grammar(text: &str, grammar: &GrammarProfile) -> String {
     redact_sql_for_grammar(text, grammar)
 }
 
-/// Redact SQL statements under the grammar (S1–S8, N1–N3), failing closed to `"…"` on any resource limit.
+/// A statement without its values.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RedactedStatement {
+    pub text: String,
+    /// The text is only the beginning of a statement that is too long. An ellipsis doesn't say that, because it also stands
+    /// for a value.
+    pub is_cut: bool,
+}
+
+/// As [`redact_scanned_sql`], but a statement that exceeds a resource limit keeps its beginning.
+pub fn redact_long_sql(text: &str, grammar: &GrammarProfile, is_name: &dyn Fn(&str) -> bool) -> RedactedStatement {
+    if let Ok(run) = run_statements(text, grammar, is_name, false) {
+        return RedactedStatement { text: run.out, is_cut: false };
+    }
+    let beginning = run_statements(complete_beginning(text), grammar, is_name, false);
+    RedactedStatement { text: beginning.map_or_else(|_| "…".to_owned(), |run| run.out), is_cut: true }
+}
+
+/// The beginning of a long text up to its last space or comma. A name, number or key that the cut is in would look like a
+/// shorter one. The space or comma can be in a string, a quoted name or a comment. That is then open at the end, and
+/// [`span_is_closed_and_safe`] withholds it. A dot without its second name would withhold the whole statement.
+fn complete_beginning(text: &str) -> &str {
+    let beginning = &text[..text.floor_char_boundary(MAX_REDACT_BEGINNING_BYTES)];
+    let end = beginning.rfind(|c: char| c == ',' || c.is_ascii_whitespace()).map_or(0, |last| last + 1);
+    let complete = &beginning[..end];
+    match complete.trim_end() {
+        dotted if dotted.ends_with('.') => dotted.trim_end_matches(|c: char| c == '.' || c.is_whitespace()),
+        _ => complete,
+    }
+}
+
+/// Redact SQL statements under the grammar (S1–S8, N1–N3), failing closed to `"…"` on any resource limit. A plain text
+/// can't say that it is only the beginning of a statement. [`redact_long_sql`] can.
 pub fn redact_sql_for_grammar(text: &str, grammar: &GrammarProfile) -> String {
     redact_sql_checked(text, grammar).unwrap_or_else(|_| "…".to_owned())
 }
@@ -3364,6 +3399,43 @@ mod tests {
             run.scanner_steps,
             wide.len()
         );
+    }
+
+    #[test]
+    fn a_statement_that_is_too_long_keeps_its_beginning_and_says_so() {
+        let grammar = dual_mode_grammar();
+        let shown = |sql: &str| {
+            let shown = redact_long_sql(sql, &grammar, &|_| false);
+            (shown.text, shown.is_cut)
+        };
+        assert_eq!(shown("SELECT 1"), ("SELECT ?".into(), false));
+        let too_large = format!("SELECT a, '{}'", "x".repeat(MAX_REDACT_INPUT_BYTES));
+        assert_eq!(shown(&too_large), ("SELECT a, ".into(), true));
+        let too_deep = format!("SELECT {}1", "(".repeat(MAX_REDACT_PAREN_DEPTH + 1));
+        assert_eq!(shown(&too_deep), ("SELECT ".into(), true));
+        let deep_from_the_start = format!("SELECT {}1", "( ".repeat(MAX_REDACT_PAREN_DEPTH + 2));
+        assert_eq!(shown(&deep_from_the_start), ("…".into(), true));
+        let unknown = format!("REFRESH {}", "a, ".repeat(MAX_REDACT_TOKENS));
+        assert_eq!(shown(&unknown), ("…".into(), true));
+
+        // What comes after the beginning isn't read again, however much it is.
+        let values = |count: usize| format!("SELECT a . b FROM t WHERE c IN ({}1)", "1, ".repeat(count));
+        let (many, ten_times) = (shown(&values(MAX_REDACT_TOKENS)), shown(&values(10 * MAX_REDACT_TOKENS)));
+        assert!(many.0.starts_with("SELECT a . b FROM t WHERE c IN (?, ?, ") && many.1);
+        assert_eq!(many, ten_times);
+    }
+
+    #[test]
+    fn the_beginning_of_a_text_ends_after_a_whole_word() {
+        let up_to = |end: &str| format!("{}{end}", " ".repeat(MAX_REDACT_BEGINNING_BYTES - end.len()));
+        for (end, dropped) in
+            [("bc", 2), ("b,", 0), ("b\n", 0), ("b,cde ", 0), ("b, c.d", 3), ("b . ", 3), ("b . c", 4)]
+        {
+            let beginning = up_to(end);
+            let kept = complete_beginning(&format!("{beginning}SECRET")).len();
+            assert_eq!(kept, beginning.len() - dropped, "{end:?}");
+        }
+        assert_eq!(complete_beginning(&"é".repeat(MAX_REDACT_BEGINNING_BYTES)), "");
     }
 
     /// A quote glued to an identifier shifts the next literal's boundaries and would emit its body as a name.

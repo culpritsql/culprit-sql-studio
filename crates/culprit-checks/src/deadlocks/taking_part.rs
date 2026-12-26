@@ -161,7 +161,9 @@ impl Case<'_> {
             return None;
         }
         let missing = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
-        let text = sql.map_or(missing.clone(), |sql| DefinitionPayload::sql_with_grammar(sql, self.owner.grammar()));
+        let text = sql.map_or(missing.clone(), |sql| {
+            DefinitionPayload::sql_with_grammar(sql, self.owner.grammar()).with_cut(process.statement_is_cut)
+        });
         let mut statement = if process.is_only_batch {
             DerivedStatement { code: RequestCode::sent(text), ..DerivedStatement::new(missing) }
         } else {

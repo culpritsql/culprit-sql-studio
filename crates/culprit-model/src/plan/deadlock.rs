@@ -25,6 +25,10 @@ pub struct DeadlockProcess {
     pub session: Option<String>,
     pub victim: bool,
     pub statement: Option<String>,
+    /// Only the beginning of the statement is here, because the whole was too long to hide its values.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub statement_is_cut: bool,
     /// What the server calls every statement of this shape. Its query history has the statement that waited under the same
     /// hash, with its whole text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -992,6 +996,7 @@ fn redact_participants(
             session,
             victim,
             statement,
+            statement_is_cut,
             query_hash,
             is_only_batch,
             procedure,
@@ -1004,7 +1009,11 @@ fn redact_participants(
             log_used,
         } = process;
         public((id, session, victim, query_hash, is_only_batch, login, host, application, database, log_used));
-        *statement = statement.as_deref().map(|sql| crate::sql::redact_sql_for_grammar(sql, grammar));
+        if let Some(sql) = statement {
+            let shown = crate::sql::redact_long_sql(sql, grammar, &|_| false);
+            *statement_is_cut |= shown.is_cut;
+            *sql = shown.text;
+        }
         name(procedure);
         word(isolation, disclosure::isolation);
         word(wait_mode, disclosure::lock_mode);

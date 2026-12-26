@@ -436,7 +436,8 @@ fn is_same_statement(known: &Statement, later: &Statement) -> bool {
     };
     let codes = one.code.as_ref().zip(other.code.as_ref());
     let hashes = one.query_hash.as_ref().zip(other.query_hash.as_ref());
-    let is_named = one.identity.is_some() || codes.is_some() || hashes.is_some();
+    let is_in_one_code = codes.is_some_and(|(one, _)| one.is_identified());
+    let is_named = one.identity.is_some() || is_in_one_code || hashes.is_some();
     fits && is_named
         && one.identity == other.identity
         && hashes.is_none_or(|(one, other)| one == other)

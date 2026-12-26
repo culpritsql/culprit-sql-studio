@@ -6,8 +6,9 @@ use super::{Snapshot, SourceLabels};
 use crate::NativeSnapshotRedaction;
 use culprit_check_kit::{own_policies::OwnPolicies, partition_tail::PartitionPolicy};
 use culprit_model::Engine;
+use culprit_model::plan::shown_text;
 use culprit_model::redact::HiddenValues;
-use culprit_model::sql::redact_scanned_sql;
+use culprit_model::sql::{redact_long_sql, redact_scanned_sql};
 use culprit_portable_roster::BuiltinPlan;
 use culprit_protocol::redact::ShareRows;
 
@@ -82,6 +83,13 @@ impl<'a> SnapshotShare<'a> {
     // A snapshot's sql_mode cannot disable double-quote redaction. Other sessions may run without ANSI_QUOTES.
     fn statement(&self, text: &str) -> String {
         redact_scanned_sql(text, self.profile.grammar(), &|word| self.names.contains(word))
+    }
+
+    /// The text of a statement that is too long says so, as if its server had cut it.
+    fn query_text(&self, text: &mut String, is_cut: &mut bool) {
+        let shown = redact_long_sql(text, self.profile.grammar(), &|word| self.names.contains(word));
+        *text = shown_text(&shown.text, shown.is_cut).into_owned();
+        *is_cut |= shown.is_cut;
     }
 
     fn coverage(&mut self, shared: &mut Snapshot) {

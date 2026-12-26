@@ -175,6 +175,7 @@ pub fn parse_deadlock_node(node: Node, source: &str, at: Option<String>) -> Opti
                 victim: victims.contains(&id),
                 session: attr(p, "spid"),
                 statement: ran.text,
+                statement_is_cut: false,
                 query_hash: ran.query_hash,
                 is_only_batch: ran.is_only_batch,
                 procedure: ran.procedure,

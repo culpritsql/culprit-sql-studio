@@ -1,7 +1,7 @@
 use super::*;
 use crate::{blocking::made_up_engine::event_receipt, test_grammar::STATEMENT_GRAMMAR};
 use culprit_check_kit::test_support::profile::{ID, PROFILE};
-use culprit_model::{Profile, QueryHash, Roster};
+use culprit_model::{Profile, QueryHash, Roster, plan::deadlock::redact_processes_and_resources_in};
 
 const AT: Option<&str> = Some("2026-10-11T11:00:00Z");
 
@@ -176,6 +176,21 @@ fn both_sessions_and_both_locks_stay_however_long_the_statements_are() {
     }
     let short = of(&two_updates(AT));
     assert!(!short.shortens_texts && sql_of(&short, "62").sql.whole_text().is_some());
+}
+
+/// The values are hidden when the graph is saved. The case is made from what was saved.
+#[test]
+fn a_statement_that_is_too_long_to_be_masked_shows_its_beginning_and_says_so() {
+    let mut graph = two_updates(AT);
+    let update = format!("UPDATE shop.items SET state = 1 WHERE id IN ({}1)", "1, ".repeat(33_000));
+    graph.processes[0].statement = Some(update);
+    redact_processes_and_resources_in(&mut graph.processes, &mut graph.resources, engine().spec());
+    let saved = graph.processes.clone();
+    redact_processes_and_resources_in(&mut graph.processes, &mut graph.resources, engine().spec());
+    assert_eq!(graph.processes, saved);
+    assert_eq!([&saved[0], &saved[1]].map(|process| process.statement_is_cut), [true, false]);
+    let sql = sql_of(&of(&graph), "61").sql;
+    assert!(sql.is_cut() && sql.shown_text().unwrap().starts_with("UPDATE shop.items SET state = ? WHERE id IN (?, ?"));
 }
 
 /// Azure SQL Database often names the statement only by its hash. The batch around it isn't shown as the statement.

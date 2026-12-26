@@ -1118,7 +1118,8 @@ pub struct QueryStat<P = PortablePlan, C = QueryCosts, V = PlanVariant, W = Wait
     pub id: String,
     pub query_hash: Option<String>,
     pub text: String,
-    /// The server keeps only the beginning of a long statement. What `text` doesn't show can still be in the statement.
+    /// The server keeps only the beginning of a long statement, and a shared copy shows only that of a very long one. What
+    /// `text` doesn't show can still be in the statement.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub text_is_cut: bool,

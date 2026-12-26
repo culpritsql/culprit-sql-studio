@@ -63,8 +63,9 @@ pub enum DefinitionPayload {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         recompile_on_execution: Option<bool>,
-        /// Only the beginning of a long text, which filled the room of its source or of the case that it was saved with. So
-        /// it can look like another query, and only an ID from the source says which one it is.
+        /// Only the beginning of a long text, which filled the room of its source or of the case that it was saved with, or
+        /// was too long to hide the values in all of it. So it can look like another query, and only an ID from the source
+        /// says which one it is.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         #[ts(as = "Option<bool>", optional)]
         is_cut: bool,
@@ -98,13 +99,13 @@ impl DefinitionPayload {
         let recompile_on_execution = Self::detect_recompile_on_execution(raw, grammar);
         #[cfg(culprit_browser_catalog)]
         let recompile_on_execution = None;
-        let text = crate::sql::redact_sql_with_grammar(raw, grammar);
-        Self::available(text, recompile_on_execution)
+        let shown = crate::sql::redact_long_sql(raw, grammar, &|_| false);
+        Self::available(shown.text, recompile_on_execution).with_cut(shown.is_cut)
     }
 
     /// Re-redact an existing SQL payload idempotently while preserving an already-derived ingress fact.
     pub fn redact_for_grammar(&mut self, grammar: &crate::GrammarProfile) {
-        if let Self::Available { text, sha256, redaction_version, recompile_on_execution, .. } = self {
+        if let Self::Available { text, sha256, redaction_version, recompile_on_execution, is_cut } = self {
             if current_version(*redaction_version).is_err() {
                 *self = Self::Unavailable { reason: PayloadUnavailable::RedactionFailed };
                 return;
@@ -114,7 +115,9 @@ impl DefinitionPayload {
             if grammar.compilation_recheck_directive.is_none() {
                 *recompile_on_execution = None;
             }
-            *text = crate::sql::redact_sql_with_grammar(text, grammar);
+            let shown = crate::sql::redact_long_sql(text, grammar, &|_| false);
+            *is_cut |= shown.is_cut;
+            *text = shown.text;
             *sha256 = Digest::sha256(text.as_bytes());
         }
     }
@@ -151,10 +154,11 @@ impl DefinitionPayload {
         }
     }
 
-    /// Says that the source had no room for the whole text. A missing text stays what it is.
+    /// Says that the source had no room for the whole text. A missing text stays what it is, and so does one that is already
+    /// cut.
     pub fn with_cut(mut self, cut: bool) -> Self {
         if let Self::Available { is_cut, .. } = &mut self {
-            *is_cut = cut;
+            *is_cut |= cut;
         }
         self
     }
@@ -232,7 +236,7 @@ mod tests {
         assert!(cut.is_cut() && cut.is_valid());
         assert_ne!(cut, whole, "the same words of a whole statement are another one");
         assert_eq!(serde_json::from_str::<DefinitionPayload>(&serde_json::to_string(&cut).unwrap()).unwrap(), cut);
-        assert_eq!(cut.clone().with_cut(false), whole);
+        assert_eq!(cut.clone().with_cut(false), cut, "nothing brings back what is missing");
 
         let missing = DefinitionPayload::Unavailable { reason: super::PayloadUnavailable::Oversized };
         assert_eq!(missing.clone().with_cut(true), missing);

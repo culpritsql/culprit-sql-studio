@@ -150,6 +150,22 @@ fn ysql_literals_are_redacted_without_losing_parameters_or_subplan_references() 
 }
 
 #[test]
+fn a_shared_query_that_is_too_long_to_be_masked_shows_its_beginning_and_says_so() {
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let mut snapshot: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
+    let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
+    query.text = format!("SELECT id FROM orders WHERE id IN ({}1)", "1, ".repeat(33_000));
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
+    let again = crate::ResolvedSnapshot::resolve(&shared, &roster).unwrap();
+    for shared in [&crate::redact::redact_snapshot_in(&again).unwrap(), &shared] {
+        let query = &shared.workload.as_ref().unwrap().queries[0];
+        assert!(query.text.starts_with("SELECT id FROM orders WHERE id IN (?, ?, ") && query.text.ends_with('…'));
+        assert!(query.text_is_cut && query.whole_text().is_none());
+    }
+}
+
+#[test]
 fn retained_plan_bodies_are_redacted_with_their_parent_snapshot() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut snapshot: SnapshotDraft =

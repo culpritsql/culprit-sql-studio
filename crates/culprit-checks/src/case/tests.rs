@@ -859,6 +859,30 @@ fn a_text_that_was_read_for_this_case_takes_the_place_of_the_same_one_from_befor
     }
 }
 
+/// Nobody can tell from their beginnings whether two long batches are the same one.
+#[test]
+fn two_batches_that_begin_in_the_same_way_stay_two_unless_the_hash_joins_them() {
+    let ran = |text: &DefinitionPayload, hash: Option<&str>, at: &str| {
+        let unread = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
+        let statement = DerivedStatement {
+            code: RequestCode::sent(text.clone()),
+            query_hash: hash.map(Into::into),
+            observed_at: Some(at.into()),
+            ..DerivedStatement::new(unread)
+        };
+        case([with(head("61"), Statement::Current { statement })])
+    };
+    let count = |text: &DefinitionPayload, hash| {
+        let mut known = ran(text, hash, FIRST);
+        merged(&mut known, ran(text, hash, LATER));
+        known.participants.entries[0].statements.len()
+    };
+    let whole = sql("EXECUTE close_shop ?");
+    let beginning = whole.clone().with_cut(true);
+    let one = count(&whole, None);
+    assert_eq!((count(&beginning, None), count(&beginning, Some("5F"))), (one + 1, one));
+}
+
 /// The texts that stay in the case if each reading of the session names a statement with its ID and its text.
 fn texts_of(readings: &[(&str, &DefinitionPayload)]) -> Vec<DefinitionPayload> {
     let mut known = case([affected("61")]);

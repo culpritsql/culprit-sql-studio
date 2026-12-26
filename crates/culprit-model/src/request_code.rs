@@ -6,6 +6,9 @@ use ts_rs::TS;
 /// Room for a schema and a name of 128 characters each.
 const MAX_MODULE_NAME_BYTES: usize = 1024;
 
+/// Qualifies the digest of a masked text that isn't all of the batch.
+const MASKED_BEGINNING: &str = "masked-beginning";
+
 /// The server's handle of a batch or a procedure, or the name of a batch that its source shows without one. It is no
 /// statement: counters, plans and Query Store are kept for each
 /// statement, so this has a type of its own, and nothing there can be looked up with it.
@@ -115,8 +118,8 @@ impl RequestCode {
     /// What a session sent, from a source that has its text and not the server's handle. The masked text names it, so
     /// nobody can confirm a guess about a value with that name. `None` without a text.
     pub fn sent(text: DefinitionPayload) -> Option<Self> {
-        let digest = NativeIdentity::new(text.digest()?.as_str()).qualified("of", "masked-text");
-        let identity = CodeIdentity::new(digest);
+        let of = if text.is_cut() { MASKED_BEGINNING } else { "masked-text" };
+        let identity = CodeIdentity::new(NativeIdentity::new(text.digest()?.as_str()).qualified("of", of));
         Some(Self { identity, content: CodeContent::Batch { text }, phase: CodePhase::Unknown })
     }
 
@@ -131,6 +134,11 @@ impl RequestCode {
                         && lookup.as_ref().is_none_or(|lookup| name.is_none() && lookup.is_valid())
                 }
             }
+    }
+
+    /// Whether another code with this identity is the same one. Two long batches can begin in the same way.
+    pub fn is_identified(&self) -> bool {
+        self.identity.qualifier("of") != Some(MASKED_BEGINNING)
     }
 
     /// The procedure that this statement belongs to. A batch says nothing about its statement that the statement doesn't.
@@ -214,6 +222,9 @@ mod tests {
         assert_eq!(batch, sent("EXECUTE dbo.close_shop @shop = ?"));
         assert_ne!(batch.identity, sent("EXECUTE dbo.open_shop @shop = ?").identity);
         assert_eq!(RequestCode::sent(DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing }), None);
+        let beginning = DefinitionPayload::from_redacted_text("EXECUTE dbo.close_shop @shop = ?".into()).with_cut(true);
+        let beginning = RequestCode::sent(beginning).unwrap();
+        assert!(batch.is_identified() && !beginning.is_identified() && beginning.identity != batch.identity);
     }
 
     #[test]
