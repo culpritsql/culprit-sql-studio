@@ -87,6 +87,7 @@ This version is about one question: something is wrong with a database, so who i
 - **Alerts.** `culprit collect notify` starts a new history, so it reports open incidents and findings once more.
 - **Findings with a new ID.** Slow storage gets a new ID once. It shows up as one fixed and one new finding in your first comparison.
 - **JSON.** In the answers of `incident` and `window`, also for agents, `case` says who took part, what they ran and who is responsible. It replaces the lists of affected, culprit and candidate queries. In the answer of `waits`, `operations.multixacts`, `operations.sqlite` and `operations.cluster` become the one list `operations.health`.
+- **JSON of SQL Server scans.** In the JSON of `culprit scan`, `index_configuration` and `indexed_views` are missing if the scan has nothing about them. Until now, they were empty lists. `cdc` and `change_feed` stand beside them and no longer inside `change_capture`, also in the answer of `waits`.
 - **Browser packages.** `@culpritsql/plans` and `@culpritsql/plan-viewer` get a new minor version, because some of their types changed.
 
 ## 0.7.3
