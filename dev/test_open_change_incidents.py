@@ -13,7 +13,8 @@ from open_change_incidents import judge
 CHANGING, WAITING = "64", ["66", "67"]
 HEAD = {"key": {"session": {"id": CHANGING}}, "statement": {"state": "unavailable", "reason": "missing"},
         "code": {"content": {"kind": "batch", "text": {"state": "available", "text": "ALTER PROCEDURE dbo.PlaceOrder …"}}},
-        "held": {"mode": {"native": "Sch-M", "changes_object": True}}}
+        "held": {"mode": {"native": "Sch-M", "changes_object": True}},
+        "lock": {"kind": "last-request-changes-object"}}
 WAITER = {"key": {"session": {"id": "67"}}, "statement": {"state": "available", "text": "EXEC …"},
           "waited_for": {"name": "dbo.PlaceOrder", "kind": "procedure"}}
 
@@ -34,7 +35,7 @@ class OpenChange(unittest.TestCase):
                 bodies = [{"record": {"data": {"body": {"kind": "diagnostic-revision", "data": body}}}} for body in records]
                 (captures / name / "operations.ndjson").write_text("".join(json.dumps(body) + "\n" for body in bodies))
             (captures / "answer").mkdir()
-            result = {"answers": answers, "left_out": left_out}
+            result = {"chain": {"answers": answers, "left_out": left_out}}
             (captures / "answer/manifest.json").write_text(json.dumps(
                 {"description": {"observation": {"data": {"header": {"data": {"result": result}}}}}}))
             status = {"state": "incomplete", "reason": blocking} if blocking else {"state": "complete"}
@@ -80,6 +81,7 @@ class OpenChange(unittest.TestCase):
                 ((showing("ALTER PROCEDURE dbo.PlaceOrder @order int AS SELECT 4711"), WAITER), "shows a value"),
                 ((without(HEAD, "held"), WAITER), "changes an object"),
                 ((without(HEAD, "held", "mode", "changes_object"), WAITER), "changes an object"),
+                ((without(HEAD, "lock"), WAITER), "says None about the batch"),
                 ((HEAD, without(WAITER, "waited_for")), "name the procedure")):
             with self.subTest(problem):
                 [wrong] = self.judged([version(1, "analyzed")], answers)[1]

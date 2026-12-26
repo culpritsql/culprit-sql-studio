@@ -85,7 +85,8 @@ def unanswered(folder, incident, changing, waiting):
     capture = answered["episode"]["report"]["observation"]["capture"]["observation_id"]
     manifest = json.loads((folder / "outbox/captures" / capture / "manifest.json").read_text())
     result = manifest["description"]["observation"]["data"]["header"]["data"]["result"]
-    answers, left_out = result["answers"], result.get("left_out", 0)
+    chain = result.get("chain", {})
+    answers, left_out = chain.get("answers", []), chain.get("left_out", 0)
     head = next((answer for answer in answers if answer["key"]["session"]["id"] == changing), None)
     if head is None:
         return f"the first answer doesn't say anything about session {changing}, which holds the change"

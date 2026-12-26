@@ -153,7 +153,7 @@ impl EngineFact {
                 Self::Mssql(_) => Condition::Mssql(MssqlOriginalCondition::ExtendedEvent),
                 Self::Mysql(_) => Condition::MysqlError,
                 Self::Postgres(_) => Condition::PostgresFailure,
-                Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => return None,
+                _ => return None,
             },
         })
     }

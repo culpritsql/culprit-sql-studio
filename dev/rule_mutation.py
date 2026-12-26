@@ -83,6 +83,7 @@ REQUIRED = re.compile(r"^impl RequiredAnswers for ([A-Z][a-z]+)Fact\b[^{]*\{\n(.
 SAYS_NOTHING = ("", "None", "Ok(())", "FactShareDisposition::Keep")
 # Every answer whose nothing isn't clear from its type alone.
 NOTHING = {
+    "Extent": "Extent::default()",
     "FactShareDisposition": "FactShareDisposition::Keep",
     "crate::telemetry::TelemetryCollection": "crate::telemetry::TelemetryCollection::Snapshot(snapshot.dataset)",
 }
