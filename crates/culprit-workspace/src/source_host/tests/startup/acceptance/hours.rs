@@ -1,0 +1,143 @@
+//! What the server counted in whole hours, and what comes late.
+use super::*;
+
+/// The same statement under three IDs. The third one ran three times in seven hours.
+const FOLDERS: &str = "INSERT INTO @folders SELECT child.id FROM dbo.folders child WHERE child.parent_id = 17";
+const FOLDERS_HASH: &str = "00000000000000C3";
+const EXPANDS_FOLDERS: [Query; 3] = [
+    Query { id: 51, plan: 951, hash: FOLDERS_HASH, sql: FOLDERS },
+    Query { id: 52, plan: 952, hash: FOLDERS_HASH, sql: FOLDERS },
+    Query { id: 53, plan: 953, hash: FOLDERS_HASH, sql: FOLDERS },
+];
+/// By hour: the runs of the three, their time and the time of the whole database in milliseconds.
+const FOLDER_HOURS: [([i64; 3], i64, i64); 7] = [
+    ([9_391, 9_389, 2], 710_236, 1_246_205),
+    ([7_544, 7_544, 0], 493_746, 881_254),
+    ([6_512, 6_511, 1], 664_062, 1_031_863),
+    ([4_392, 4_392, 0], 369_220, 601_023),
+    ([3_187, 3_187, 0], 124_977, 334_106),
+    ([4_732, 4_732, 0], 143_952, 337_289),
+    ([6_334, 6_334, 0], 230_476, 538_327),
+];
+/// By hour: the runs of the update, its lock waits and those of the whole database in milliseconds.
+const LOCK_HOURS: [(i64, i64, i64); 7] = [
+    (1_014, 4_849, 4_955),
+    (975, 6_693, 6_823),
+    (723, 3_230, 3_400),
+    (999, 3_605, 3_621),
+    (1_210, 7_958, 8_588),
+    (1_713, 5_865, 5_896),
+    (1_050, 6_318, 6_367),
+];
+
+/// The statement did most of the work, and no poll ever saw it. Nobody waits, so it's no incident, but whoever asks what
+/// costs most here gets it first.
+#[tokio::test(start_paused = true)]
+async fn a_statement_with_several_ids_is_the_first_answer_with_its_share_of_seven_hours_and_a_hypothesis() {
+    let mut server = Server::new(SHOP, vec![]);
+    let hours = FOLDER_HOURS.map(|(runs, family_ms, all_ms)| {
+        let third_ms = runs[2] * 30;
+        let first_ms = (family_ms - third_ms) / 2;
+        let elapsed = [first_ms, family_ms - third_ms - first_ms, third_ms];
+        let of_the_three = (0..3).map(|at| ran(EXPANDS_FOLDERS[at].id, runs[at], elapsed[at], 0));
+        let rest = all_ms - family_ms;
+        let others = SMALLER_ONES.iter().zip([rest / 4, rest / 4, rest / 4, rest - 3 * (rest / 4)]);
+        let others = others.map(|(query, elapsed_ms)| ran(query.id, 1_000, elapsed_ms, 0));
+        of_the_three.chain(others).collect::<Vec<_>>()
+    });
+    server.hours = Some(history(3, &[&EXPANDS_FOLDERS[..], &SMALLER_ONES].concat(), hours.into()).await);
+    let until = 6 * 3_600 + UNTIL_THE_HOUR_IS_READ;
+    let collector = collected(server, until).await;
+
+    assert!(collector.delivered().await.incidents.is_empty(), "nobody waited and nothing changed");
+    let pages = collector.told_about(SHOP, 8).await;
+    let told = answers(&pages);
+    let about = |answer: &&&RankedAnswer| sql(answer).is_some_and(|sql| sql.contains("dbo.folders"));
+    let [answer] = told.iter().filter(about).collect::<Vec<_>>()[..] else { panic!("one case, not one of each ID") };
+    assert_eq!(answer.kind, DerivedAnswerKind::Finding);
+    assert_eq!(answer.case_id, told[0].case_id, "the worst comes first: {told:#?}");
+    assert_eq!(over_day(&collector, "dbo.folders", "elapsed").await, (2_736_669.0, 4_970_067.0, 7));
+}
+
+/// What the last finding about this statement says of its work since the first hour: its own, that of all, and of how
+/// many hours.
+async fn over_day(collector: &Collector, text: &str, measure: &str) -> (f64, f64, u64) {
+    let findings = collector.delivered().await.findings;
+    let about = findings.iter().filter(|row| row["Sql"].as_str().is_some_and(|sql| sql.contains(text)));
+    let shares = about.flat_map(|row| parsed(row, "SharesOverDay").as_array().unwrap().clone());
+    let last = shares.filter(|share| share["measure"]["kind"] == measure).max_by_key(|share| share["periods"].as_u64());
+    let last = last.unwrap_or_else(|| panic!("no finding says it of {text}: {findings:#?}"));
+    (last["own"].as_f64().unwrap(), last["whole"].as_f64().unwrap(), last["periods"].as_u64().unwrap())
+}
+
+/// No poll has to see a wait for this. In every hour nearly all waits for locks were in the same update. They were short,
+/// so nobody is alarmed, but whoever asks what waits here for locks gets it, with both numbers. In one hour its waits stand
+/// out and in another one its time, and it stays one case.
+#[tokio::test(start_paused = true)]
+async fn an_update_with_nearly_all_waits_for_locks_is_found_with_its_share_of_seven_hours() {
+    let mut server = Server::new(SHOP, vec![]);
+    // Beside so many runs of others, nobody asks why the update runs so often.
+    let hours = LOCK_HOURS.map(|(runs, own_ms, all_ms)| {
+        vec![ran(CLOSES_DAYS.id, runs, own_ms + 2_000, own_ms), ran(COUNTS_STOCK.id, 50_000, 60_000, all_ms - own_ms)]
+    });
+    server.hours = Some(history(3, &[CLOSES_DAYS, COUNTS_STOCK], hours.into()).await);
+    let collector = collected(server, 6 * 3_600 + UNTIL_THE_HOUR_IS_READ).await;
+
+    assert!(collector.delivered().await.incidents.is_empty(), "every hour is like the one before");
+    assert_eq!(over_day(&collector, "dbo.stock_days", "wait").await, (38_518.0, 39_650.0, 7));
+    let pages = collector.told_about(SHOP, 8).await;
+    let told = answers(&pages);
+    let about = |answer: &&&RankedAnswer| sql(answer).is_some_and(|sql| sql.contains("dbo.stock_days"));
+    let [answer] = told.iter().filter(about).collect::<Vec<_>>()[..] else { panic!("one case: {told:#?}") };
+    // It waited for others, so it isn't called responsible.
+    assert_eq!((answer.kind, role(answer)), (DerivedAnswerKind::Finding, Some(AnsweredStatementKind::Suffered)));
+}
+
+/// The answer is out before the hour closes. Then the first capture is gone from the collector, the service restarts,
+/// the hour comes, comes again with other numbers, and its plan comes last. It stays one case that keeps its statement,
+/// and each change adds one revision.
+#[tokio::test(start_paused = true)]
+async fn late_numbers_a_correction_and_a_late_plan_improve_the_same_case_once_each() {
+    let mut server = Server::new(SHOP, vec![]);
+    let members = vec![runs(71, CLOSES_DAYS), waits_for(72, 71, COUNTS_STOCK)];
+    server.chains = vec![Chain { seen_by: 1, members, holder: Holder::OneStatement, object: "dbo.stock_days" }];
+    let work = |lock_ms| {
+        let others = ran(COUNTS_STOCK.id, 100, 9_000, 106);
+        vec![ran(CLOSES_DAYS.id, 1_014, 9_000, lock_ms), others]
+    };
+    let mut hours = history(59, &[CLOSES_DAYS, COUNTS_STOCK], vec![work(4_000)]).await;
+    hours.shows_plans = false;
+    let closes = hours.first_ends;
+    server.hours = Some(hours);
+    let collector = collected(server, 150).await;
+    let left_until = |after: i64| {
+        let left = closes + chrono::TimeDelta::seconds(after) - clock::now();
+        u64::try_from(left.num_seconds()).expect("the step before this one took longer")
+    };
+
+    let first = incident(&collector, "Lock-wait").await;
+    assert_eq!(string(&first, "AttributionStatus"), "statement-confirmed");
+    assert!(lock_waits(&first).is_empty(), "the hour is still open");
+    assert!(collector.local_polls().await.is_empty(), "the collector has let go of the first capture");
+
+    works(&collector, left_until(600)).await;
+    let with_the_hour = incident(&collector, "Lock-wait").await;
+    collector.servers.lock().unwrap().get_mut(SHOP).unwrap().hours.as_mut().unwrap().hours[0] = work(4_849);
+    // Until everything of a step has arrived, a quarter of an hour goes by.
+    works(&collector, left_until(2_700)).await;
+    let corrected = incident(&collector, "Lock-wait").await;
+    collector.servers.lock().unwrap().get_mut(SHOP).unwrap().hours.as_mut().unwrap().shows_plans = true;
+    works(&collector, 3_600).await;
+    let with_the_plan = incident(&collector, "Lock-wait").await;
+
+    let all = [&first, &with_the_hour, &corrected, &with_the_plan];
+    for next in all {
+        assert_eq!(next["EpisodeId"], first["EpisodeId"], "one case");
+        assert_eq!(string(next, "AttributionStatus"), "statement-confirmed");
+        assert!(string(next, "Participants").contains("UPDATE dbo.stock_days"), "{next:?}");
+    }
+    let [open, closed, right] = [vec![], vec![(4_000.0, 4_106.0)], vec![(4_849.0, 4_955.0)]];
+    assert_eq!(all.map(lock_waits), [open, closed, right.clone(), right], "a correction replaces the numbers");
+    let revisions = all.map(|row| string(row, "Revision").parse::<u32>().unwrap());
+    assert!(revisions.is_sorted(), "{revisions:?}");
+}
