@@ -7,7 +7,6 @@ use crate::telemetry::{
 use culprit_checks::blocking::remember_texts;
 use culprit_model::error::Result;
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
-use culprit_protocol::activity::ChainRead;
 use culprit_protocol::diagnostic_revision::{FocusResult, NewAnswer};
 use culprit_protocol::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeRecordIdentity};
@@ -30,14 +29,14 @@ pub fn analyze_diagnostic_blocking(
         return Err(culprit_model::locate_error!(invalid()));
     }
     let own_rows = rows.iter().map(|row| row.observation).collect();
-    let answered = ChainRead { result, rows: own_rows, read_at: &read.observed_until, capture: input };
+    let answered = result.read(own_rows, &read.observed_until, input);
     let mut update = checkpoint.apply(
         [&result.focus.parent],
         |before| before.analysis.needs_work() && before.matches_blocking_focus(&result.focus),
         |_| {
-            let known = result.answers.iter().any(|answer| answer.is_known());
+            let known = result.chain.answers.iter().any(|answer| answer.is_known());
             let found = |found: FocusResult<DiagnosticReport>| found.with_answer(NewAnswer::of(&answered));
-            let late = result.ran_out_of_time().then(DiagnosticAnalysisIssue::not_in_time);
+            let late = result.chain.ran_out_of_time().then(DiagnosticAnalysisIssue::not_in_time);
             if result.binding == FocusedRequestBinding::Matched
                 && result.membership == FocusedRequestMembership::Observed
                 && let Some(waiter) = frame.row(&result.focus.original.key).and_then(|row| row.reference)
@@ -61,7 +60,7 @@ pub fn analyze_diagnostic_blocking(
                     None => FocusResult::analyzed(report),
                     Some(issue) => FocusResult::partial(Some(report), issue),
                 };
-                return Ok(found(if result.has_gaps_in_the_chain() { explained.with_gaps() } else { explained }));
+                return Ok(found(if result.chain.has_gaps() { explained.with_gaps() } else { explained }));
             }
             let brought = known.then_some(DiagnosticAnalysisIssue::OnlyStatements);
             Ok(match late.or(brought) {

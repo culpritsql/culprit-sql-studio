@@ -63,7 +63,7 @@ impl NewAnswer {
     /// The rows of a read show the texts of those who still took part, and its answers say the rest.
     pub fn of<N: NativeSessionDetails, L: ActivityLock>(read: &ChainRead<'_, RequestPoint<N, L>>) -> Self {
         let mut new = Self { capture: read.capture.clone(), says: Vec::new(), in_the_way: in_the_way(read) };
-        for answer in &read.result.answers {
+        for answer in &read.said.answers {
             new.say(&answer.key.session, parts_of(answer));
         }
         let is_blocker = |row: &&RequestPoint<N, L>| new.in_the_way.contains(&row.key.session);
@@ -134,8 +134,8 @@ fn in_the_way<N: NativeSessionDetails, L: ActivityLock>(
     };
     let ends = read.rows.iter().flat_map(|row| owners(row)).filter(|session| is_the_end(session));
     // Who took the lock is asked only for the end of a chain.
-    let asked = read.result.answers.iter().filter(|answer| answer.lock.is_some() || answer.held.is_some());
-    let direct = owners(&read.result.focus.original);
+    let asked = read.said.answers.iter().filter(|answer| answer.lock.is_some() || answer.held.is_some());
+    let direct = owners(&read.focus.original);
     direct.into_iter().chain(ends).chain(asked.map(|answer| answer.key.session.clone())).collect()
 }
 

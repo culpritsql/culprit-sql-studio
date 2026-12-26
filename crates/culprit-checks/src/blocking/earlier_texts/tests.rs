@@ -34,7 +34,7 @@ fn sql(text: &str) -> DefinitionPayload {
 fn read(texts: &[(&Point, &str)]) -> ActivityBlockingFocusResult<Point> {
     let rows: Vec<_> = texts.iter().map(|(row, _)| (*row).clone()).collect();
     let mut result = focus_on(&rows[0]);
-    result.answers = texts.iter().map(|(row, text)| answered(row, sql(text))).collect();
+    result.chain.answers = texts.iter().map(|(row, text)| answered(row, sql(text))).collect();
     result
 }
 
@@ -55,7 +55,7 @@ fn chain_read<'f>(
     result: &'f ActivityBlockingFocusResult<Point>,
     capture: &'f DiagnosticCaptureRef,
 ) -> ChainRead<'f, Point> {
-    ChainRead { result, rows: Vec::new(), read_at: READ_AT, capture }
+    result.read(Vec::new(), READ_AT, capture)
 }
 
 /// Session 60 waits for session 51.
@@ -99,7 +99,7 @@ fn the_read_of_the_incident_itself_counts_more_than_an_earlier_one() {
         (sql("its own"), "its own"),
         (DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing }, "earlier"),
     ] {
-        own.answers = vec![answered(&rows[0], answer)];
+        own.chain.answers = vec![answered(&rows[0], answer)];
         let reads = [chain_read(&own, &capture)];
         let taken = poll(&rows, |seen| {
             taking_part(&seen.with_answers(&reads).with_earlier(Some(earlier())), &rows[0].key, None, &ENGINE).unwrap()
@@ -132,7 +132,8 @@ fn nothing_is_remembered_without_a_text_or_after_the_server_started_again() {
     let row = runs("60", "handle:1", Some("AB"));
     let (capture, mut other) = (capture("earlier"), watch());
     let mut nothing = read(&[(&row, "")]);
-    nothing.answers = vec![answered(&row, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing })];
+    nothing.chain.answers =
+        vec![answered(&row, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing })];
     let mut watch = watch();
     remember_texts(&chain_read(&nothing, &capture), &mut watch).unwrap();
     assert!(watch.texts.is_empty());

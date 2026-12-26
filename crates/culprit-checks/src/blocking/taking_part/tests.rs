@@ -359,7 +359,7 @@ fn asked(rows: &[Point], answers: &[(&Point, &str)]) -> ActivityBlockingFocusRes
         let (statement, code) = if row.idle { (missing, Some(batch(text))) } else { (text, None) };
         ChainAnswer { statement, code, ..ChainAnswer::about(&ChainMember::of(row)) }
     };
-    result.answers = answers.iter().map(answer).collect();
+    result.chain.answers = answers.iter().map(answer).collect();
     result
 }
 
@@ -469,11 +469,11 @@ fn named(rows: &[Point], held: Option<(&str, bool)>) -> DerivedParticipants {
         kind: Some(DerivedObjectKind::Procedure),
         seen_at: "2026-11-13T11:00:02Z".into(),
     });
-    result.answers.push(ChainAnswer { waited_for, ..ChainAnswer::about(&ChainMember::of(&rows[0])) });
+    result.chain.answers.push(ChainAnswer { waited_for, ..ChainAnswer::about(&ChainMember::of(&rows[0])) });
     if let Some((native, changes_object)) = held {
         let mode = Some(HeldLockMode { native: native.into(), changes_object });
         let held = Some(HeldLock { mode, ..held_in("9001") });
-        result.answers.push(ChainAnswer { held, ..ChainAnswer::about(&ChainMember::of(end)) });
+        result.chain.answers.push(ChainAnswer { held, ..ChainAnswer::about(&ChainMember::of(end)) });
     }
     let taken = read_with(rows, &result);
     assert!(taken.is_valid());
@@ -520,8 +520,8 @@ fn judged(end: Point, lock: LockTaker) -> (DerivedParticipants, Status) {
 fn judged_for(waited_for: &str, end: Point, lock: LockTaker) -> (DerivedParticipants, Status) {
     let rows = [on_lock(behind("60", session("51"), 900), waited_for), in_transaction(end, "9001")];
     let mut result = asked(&rows, &[(&rows[1], "UPDATE orders")]);
-    result.answers[0].held = (!matches!(lock, LockTaker::Unknown { .. })).then(|| held_in("9001"));
-    result.answers[0].lock = Some(lock);
+    result.chain.answers[0].held = (!matches!(lock, LockTaker::Unknown { .. })).then(|| held_in("9001"));
+    result.chain.answers[0].lock = Some(lock);
     let mut case = WholeCase::default();
     case.merge(read_with(&rows, &result)).unwrap();
     let judged = case.judge();
@@ -597,7 +597,7 @@ fn a_head_that_goes_on_between_the_poll_and_the_read_is_named_without_a_confirme
     let mut poll = runs("first", "", "9001");
     poll[1] = without_text(poll[1].clone());
     let mut result = asked(&poll, &[(&poll[1], "UPDATE orders")]);
-    result.answers[0].lock = Some(LockTaker::Unknown { reason: DerivedUnproven::StatementChanged });
+    result.chain.answers[0].lock = Some(LockTaker::Unknown { reason: DerivedUnproven::StatementChanged });
     let first = read_with(&poll, &result);
     let next = runs("next", "DELETE orders", "9002");
     let later = seen(&next, true, |seen| {

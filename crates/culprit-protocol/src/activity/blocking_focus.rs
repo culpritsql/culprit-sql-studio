@@ -2,13 +2,13 @@
 //! An incomplete replay never makes a missing owner or a changed statement current.
 
 use super::{
-    ActivityFocusSource, ActivityIndex, ActivityKey, ActivityLock, ActivityRequestFocus, AnswerPart, AskedChain,
-    BlockingClosureDescription, BlockingClosureStatus, ChainAnswer, HeldLock, LockTaker, MissingPart, MissingReason,
-    RequestPoint, RequestSession, WorkName, all_observed,
-    chain::{are_valid, is_zero},
-    missing_parts,
+    ActivityFocusSource, ActivityIndex, ActivityKey, ActivityLock, ActivityRequestFocus, AskedChain,
+    BlockingClosureDescription, BlockingClosureStatus, ChainAnswer, ChainAnswers, ChainRead, HeldLock, LockTaker,
+    MissingPart, RequestPoint, RequestSession, WorkName, all_observed,
 };
-use crate::{ActivitySnapshotDescription, NativeReadContext, request_work::FocusedRequestOutcome};
+use crate::{
+    ActivitySnapshotDescription, DiagnosticCaptureRef, NativeReadContext, request_work::FocusedRequestOutcome,
+};
 use culprit_model::{
     ActivityScopeBasis, ObservationBounds,
     error::ErrorCode,
@@ -23,18 +23,10 @@ use ts_rs::TS;
 #[engine_owners(api = culprit_model)]
 pub struct ActivityBlockingFocusResult<Row> {
     pub focus: ActivityRequestFocus<Row>,
-    /// How many others of the chain the question had no room for. Those that it named stand in the request.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    #[ts(as = "Option<u32>", optional)]
-    pub left_out: u32,
-    /// What the server said about those whom the question named. It doesn't need the chain to be there still.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[ts(as = "Option<Vec<ChainAnswer>>", optional)]
-    pub answers: Vec<ChainAnswer>,
-    /// The parts that it asked for and didn't get. Who waited for whom doesn't depend on them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[ts(as = "Option<Vec<MissingPart>>", optional)]
-    pub missing: Vec<MissingPart>,
+    /// What the server said about the others of the chain. Who waited for whom doesn't depend on it.
+    #[serde(default, skip_serializing_if = "ChainAnswers::is_empty")]
+    #[ts(as = "Option<ChainAnswers>", optional)]
+    pub chain: ChainAnswers,
     pub binding: FocusedRequestBinding,
     pub membership: FocusedRequestMembership,
     /// Final request guard, separate from the earlier native point and from incident recovery.
@@ -61,9 +53,7 @@ impl<Row, Detail> NativeBlockingRead<Row, Detail> {
         chain: &AskedChain,
     ) -> ActivityBlockingFocusResult<RequestPoint<N, L>> {
         ActivityBlockingFocusResult {
-            answers: focus.sort_answers(chain, self.answers.clone()),
-            left_out: chain.left_out,
-            missing: self.missing.clone(),
+            chain: focus.take_answers(chain, self.answers.clone(), self.missing.clone()),
             focus,
             binding: self.outcome.binding,
             membership: self.outcome.membership,
@@ -84,14 +74,14 @@ impl<Row> ActivityBlockingFocusResult<Row> {
         self.observed_locally(context) && snapshot.coverage.error_code != Some(ErrorCode::PermissionDenied)
     }
 
-    /// Another try can still bring a part that ran out of time. One that the server refuses stays missing.
-    pub fn ran_out_of_time(&self) -> bool {
-        self.missing.iter().any(|part| part.reason == MissingReason::NotInTime)
-    }
-
-    /// Who waits for whom is always there. This is about what stands with each of them.
-    pub fn has_gaps_in_the_chain(&self) -> bool {
-        self.missing.iter().any(|one| matches!(one.part, AnswerPart::Locks | AnswerPart::Statements))
+    pub fn read<'f>(
+        &'f self,
+        rows: Vec<&'f Row>,
+        read_at: &'f str,
+        capture: &'f DiagnosticCaptureRef,
+    ) -> ChainRead<'f, Row> {
+        let saw_the_chain = self.membership == FocusedRequestMembership::Observed;
+        ChainRead { said: &self.chain, focus: &self.focus, saw_the_chain, rows, read_at, capture }
     }
 
     /// The bounded traversal finished and the request still named the original statement when rechecked.
@@ -104,8 +94,7 @@ impl<Row> ActivityBlockingFocusResult<Row> {
 impl<N: RequestSession, L: ActivityLock> ActivityBlockingFocusResult<RequestPoint<N, L>> {
     pub fn is_valid_header(&self, snapshot: &ActivitySnapshotDescription) -> bool {
         self.focus.is_blocking_focus()
-            && are_valid(&self.answers)
-            && missing_parts::are_valid(&self.missing)
+            && self.chain.is_valid()
             && snapshot.is_valid()
             && !snapshot.coverage.complete_scope
             && self.closure.is_valid()
@@ -236,7 +225,7 @@ where
             membership: self.membership,
             request_end: self.request_end,
             closure: &self.closure,
-            locks: self.answers.iter().filter_map(PublicLock::of).collect(),
+            locks: self.chain.answers.iter().filter_map(PublicLock::of).collect(),
         })
     }
 }

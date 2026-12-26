@@ -136,9 +136,7 @@ fn observed(focus: ActivityRequestFocus, end: BlockingRequestState) -> Frame {
         generation: Some(owner.key.session.generation.clone()),
     }];
     let result = ActivityBlockingFocusResult {
-        left_out: 0,
-        answers: Vec::new(),
-        missing: Vec::new(),
+        chain: Default::default(),
         binding: if focus.partition == SourcePartition::Target {
             FocusedRequestBinding::UnverifiedOriginalScope
         } else {

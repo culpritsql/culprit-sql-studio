@@ -406,6 +406,7 @@ fn export_protocol_declarations() {
     activity::ChainAnswer::export(&config).unwrap();
     activity::HeldLock::export(&config).unwrap();
     activity::HeldLockMode::export(&config).unwrap();
+    activity::ChainAnswers::export(&config).unwrap();
     activity::LockTaker::export(&config).unwrap();
     activity::LockedObject::export(&config).unwrap();
     activity::ActivitySessionContext::<()>::export(&config).unwrap();

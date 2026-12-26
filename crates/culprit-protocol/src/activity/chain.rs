@@ -7,8 +7,8 @@
 //! The rows themselves stay in the poll. A question and its answer are described in one file of limited size, so both have
 //! a limit here, and what doesn't fit is counted.
 use super::{
-    ActivityLock, ActivityRequestFocus, ActivityWaitOwner, NameLookup, NativeSessionDetails, RequestCode, RequestPoint,
-    RequestSession, RequestWork, WorkKind, WorkName,
+    ActivityLock, ActivityRequestFocus, ActivityWaitOwner, ChainAnswers, MissingPart, NameLookup, NativeSessionDetails,
+    RequestCode, RequestPoint, RequestSession, RequestWork, WorkKind, WorkName,
 };
 use crate::derived_diagnosis::{participants::DerivedUnproven, valid_derived_utc};
 use culprit_model::{
@@ -376,18 +376,23 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
     }
 
     /// The answers in the order of the question, without the texts for which there is no room.
-    pub(super) fn sort_answers(&self, chain: &AskedChain, answers: Vec<ChainAnswer>) -> Vec<ChainAnswer> {
+    pub fn take_answers(
+        &self,
+        chain: &AskedChain,
+        answers: Vec<ChainAnswer>,
+        missing: Vec<MissingPart>,
+    ) -> ChainAnswers {
         let asked: Vec<_> =
             std::iter::once(&self.original.key).chain(chain.members.iter().map(|one| &one.key)).collect();
-        room::share(answers, &asked)
+        ChainAnswers { left_out: chain.left_out, answers: room::share(answers, &asked), missing }
     }
 
     /// Every answer is about somebody in the question, and there is one for each at most.
-    pub fn is_answered_by(&self, chain: &AskedChain, answers: &[ChainAnswer]) -> bool {
+    pub fn is_answered_by(&self, chain: &AskedChain, said: &ChainAnswers) -> bool {
         let own = ChainMember::of(&self.original);
         let asked =
             |answer: &ChainAnswer| std::iter::once(&own).chain(&chain.members).any(|member| answer.is_about(member));
-        are_valid(answers) && answers.iter().all(asked)
+        chain.left_out == said.left_out && are_valid(&said.answers) && said.answers.iter().all(asked)
     }
 }
 

@@ -3,18 +3,19 @@
 //! Each of them looked at another moment. So an answer stays with the read that gave it, and two of them never become one:
 //! who took a lock is proven only for the moment of the read that saw it.
 use super::{
-    ActivityBlockingFocusResult, AnswerPart, ChainAnswer, HeldLock, LockedObject, MissingPart, NameLookup,
+    ActivityRequestFocus, AnswerPart, ChainAnswer, ChainAnswers, HeldLock, LockedObject, MissingPart, NameLookup,
     NativeSessionDetails, PreviousRequest, RequestCode, RequestPoint, WorkKind,
 };
 use crate::DiagnosticCaptureRef;
-use culprit_model::{
-    NativeActivityIdentity, identity::FocusedRequestMembership, plan::DefinitionPayload,
-    wait_resources::ObservedWaitResource,
-};
+use culprit_model::{NativeActivityIdentity, plan::DefinitionPayload, wait_resources::ObservedWaitResource};
 
 /// One follow-up, when it was taken, and its receipt.
 pub struct ChainRead<'f, Row> {
-    pub result: &'f ActivityBlockingFocusResult<Row>,
+    pub said: &'f ChainAnswers,
+    /// The request that the question was about.
+    pub focus: &'f ActivityRequestFocus<Row>,
+    /// It found the request still waiting, so it could list who waits for whom.
+    pub saw_the_chain: bool,
     /// Those who still took part. Their texts stand here and not in the answers.
     pub rows: Vec<&'f Row>,
     pub read_at: &'f str,
@@ -73,10 +74,10 @@ impl<'f> WorkText<'f> {
 impl<Row> ChainRead<'_, Row> {
     /// Whether it asked for this part and got something.
     fn brought(&self, part: AnswerPart) -> bool {
-        let says = |has: fn(&ChainAnswer) -> bool| self.result.answers.iter().any(has);
-        !self.result.missing.iter().any(|missing| missing.part == part)
+        let says = |has: fn(&ChainAnswer) -> bool| self.said.answers.iter().any(has);
+        !self.said.missing.iter().any(|missing| missing.part == part)
             && match part {
-                AnswerPart::Locks => self.result.membership == FocusedRequestMembership::Observed,
+                AnswerPart::Locks => self.saw_the_chain,
                 AnswerPart::Statements => says(|answer| WorkText::answered(answer).is_known()),
                 AnswerPart::LockTaker => says(|answer| answer.lock.is_some()),
                 AnswerPart::ObjectName => says(|answer| answer.waited_for.is_some()),
@@ -88,14 +89,14 @@ impl<'f, N: NativeSessionDetails, L> ChainRead<'f, RequestPoint<N, L>> {
     /// The answer about this row of a poll. The same session can have run something else in another poll.
     fn answer_about(&self, row: &RequestPoint<N, L>) -> Option<&'f ChainAnswer> {
         let name = Some(row.work_name()?);
-        self.result.answers.iter().find(|answer| answer.key == row.key && answer.ran == name)
+        self.said.answers.iter().find(|answer| answer.key == row.key && answer.ran == name)
     }
 
     /// The same statement has the same text, whichever session ran it.
     pub fn text_of(&self, row: &RequestPoint<N, L>) -> Option<WorkText<'f>> {
         let name = row.work_name()?;
         let is_shared = name.kind != WorkKind::LastRequest;
-        let answers = self.result.answers.iter().filter(|answer| answer.ran.as_ref() == Some(&name));
+        let answers = self.said.answers.iter().filter(|answer| answer.ran.as_ref() == Some(&name));
         let answers = answers.map(|answer| (answer.key == row.key, WorkText::answered(answer)));
         let rows = self.rows.iter().filter(|seen| seen.work_name().as_ref() == Some(&name));
         let rows = rows.map(|seen| (seen.key == row.key, WorkText::shown(seen)));
@@ -133,18 +134,18 @@ impl<'f, N: NativeSessionDetails, L> ChainReads<'f, RequestPoint<N, L>> {
 
 impl<'f, Row> ChainReads<'f, Row> {
     fn answers(self) -> impl Iterator<Item = &'f ChainAnswer> {
-        self.0.iter().flat_map(|read| &read.result.answers)
+        self.0.iter().flat_map(|read| &read.said.answers)
     }
 
     /// How many others the last question had no room for.
     pub fn left_out(self) -> u32 {
-        self.0.last().map_or(0, |read| read.result.left_out)
+        self.0.last().map_or(0, |read| read.said.left_out)
     }
 
     /// The parts that no read brought, each with the reason that the latest of them gave.
     pub fn missing(self) -> Vec<&'f MissingPart> {
         let mut missing: Vec<&'f MissingPart> = Vec::new();
-        for part in self.0.iter().flat_map(|read| &read.result.missing) {
+        for part in self.0.iter().flat_map(|read| &read.said.missing) {
             missing.retain(|known| known.part != part.part);
             missing.push(part);
         }
@@ -170,7 +171,7 @@ impl<'f, Row> ChainReads<'f, Row> {
     /// Whether one of those who had this lock changed the object itself. `None` if nobody listed the locks.
     pub fn is_being_changed(self, resource: &ObservedWaitResource) -> Option<bool> {
         self.0.iter().find_map(|read| {
-            let held = read.result.answers.iter().filter_map(|answer| answer.held.as_ref());
+            let held = read.said.answers.iter().filter_map(|answer| answer.held.as_ref());
             let modes = held.filter(|held| held.resource == *resource).filter_map(|held| held.mode.as_ref());
             modes.map(|mode| mode.changes_object).reduce(|one, other| one || other)
         })

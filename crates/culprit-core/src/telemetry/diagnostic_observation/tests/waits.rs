@@ -10,7 +10,7 @@ use culprit_model::{Counter, EngineId, plan::DefinitionPayload};
 use culprit_portable_roster::engine_ids::{MYSQL, POSTGRES, YUGABYTE};
 use culprit_protocol::{
     ActivityWaitOwner, CollectionStop, DiagnosticAnalysisStatus, UnknownWaitOwner,
-    activity::{ChainAnswer, ChainMember, ChainRead, CountedSessions},
+    activity::{ChainAnswer, ChainAnswers, ChainMember, CountedSessions},
     collector_fleet::DiagnosticAnalysisIssue,
 };
 
@@ -350,13 +350,13 @@ fn a_new_case_with_a_known_statement_says_which_read_has_its_text() {
         ..ChainAnswer::about(&ChainMember::of(&focus.original))
     };
     let (_, result, _) = crate::telemetry::blocking_fixture(true);
-    let result =
-        ActivityBlockingFocusResult { focus: focus.as_ref().clone(), left_out: 0, answers: vec![answer], ..result };
+    let chain = ChainAnswers { answers: vec![answer], ..Default::default() };
+    let result = ActivityBlockingFocusResult { focus: focus.as_ref().clone(), chain, ..result };
     let (mut before, mut capture) = (first.checkpoint.clone(), first.checkpoint.input.clone());
     capture.capture.observation_id = "texts".into();
     let watch = before.watch.as_mut().unwrap();
     let read_at = watch.at.as_str().to_owned();
-    let read = ChainRead { result: &result, rows: Vec::new(), read_at: &read_at, capture: &capture };
+    let read = result.read(Vec::new(), &read_at, &capture);
     remember_texts(&read, watch).unwrap();
     for (hash, known) in [("AB12", Some(&capture)), ("CD34", None)] {
         let next = observe(&frame(2, vec![ran("70", "52", hash), idle("52", "9002")], true), Some(&before));

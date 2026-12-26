@@ -114,9 +114,7 @@ pub(crate) fn evidence(qualified_original: bool) -> (CollectionDescription, Vec<
             coverage: StateSourceCoverage::observed("postgres-blocking".into(), 2, false),
         },
         Box::new(ActivityBlockingFocusResult {
-            left_out: 0,
-            answers: Vec::new(),
-            missing: Vec::new(),
+            chain: Default::default(),
             focus,
             binding: if qualified_original {
                 FocusedRequestBinding::Matched

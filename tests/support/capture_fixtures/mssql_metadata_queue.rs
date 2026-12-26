@@ -222,9 +222,7 @@ pub fn mssql_metadata_queue_evidence(case: MssqlMetadataQueueCase) -> (Collectio
             coverage: StateSourceCoverage::observed("mssql-blocking".into(), 3, false),
         },
         Box::new(ActivityBlockingFocusResult {
-            left_out: 0,
-            answers: Vec::new(),
-            missing: Vec::new(),
+            chain: Default::default(),
             focus,
             binding: FocusedRequestBinding::Matched,
             membership: FocusedRequestMembership::Observed,

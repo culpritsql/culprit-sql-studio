@@ -303,7 +303,7 @@ impl<'a> IncidentExplanations<'a> {
         let read = read.projection();
         let rows = read.records().iter().filter_map(|record| record.row().record.activity_observation()).collect();
         let found = read.source().observation.focused_blocking_result();
-        Ok(found.map(|(point, result)| ChainRead { result, rows, read_at: &point.observed_until, capture }))
+        Ok(found.map(|(point, result)| result.read(rows, &point.observed_until, capture)))
     }
 }
 

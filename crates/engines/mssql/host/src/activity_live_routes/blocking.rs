@@ -288,7 +288,7 @@ async fn bound_missing_or_changed_blocking_participant_and_unverified_owner_keep
             assert_eq!(result.request_end, BlockingRequestState::NotRead);
             assert_eq!(result.closure.status, BlockingClosureStatus::NotRead);
             assert!(records.is_empty());
-            let [answer] = result.answers.as_slice() else { panic!("{:?}", result.answers) };
+            let [answer] = result.chain.answers.as_slice() else { panic!("{:?}", result.chain.answers) };
             assert_eq!(answer.key, original.original.key);
             match missing {
                 None => assert!(answer.statement.is_available()),
@@ -691,7 +691,7 @@ async fn bound_settlement_mutations_denial_and_limits_preserve_explicit_metadata
                 .all(|point| !point.statement.is_available())
         );
         let (_, result) = description.observation.focused_blocking_result().unwrap();
-        assert_eq!(about(&result.answers, "42").statement, unavailable(reason));
+        assert_eq!(about(&result.chain.answers, "42").statement, unavailable(reason));
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -734,7 +734,7 @@ async fn bound_questions_about_a_chain_cost_only_their_own_answer_when_one_is_re
 
             let (_, result) = description.observation.focused_blocking_result().unwrap();
             assert_eq!(result.binding, FocusedRequestBinding::ParticipantMissing);
-            let (waited, held) = (about(&result.answers, "42"), about(&result.answers, "55"));
+            let (waited, held) = (about(&result.chain.answers, "42"), about(&result.chain.answers, "55"));
             let was_answered = |question: usize| question != lost && question < asked;
             assert_eq!(waited.statement.is_available(), was_answered(0), "{lost} {is_stop}");
             let name = waited.waited_for.as_ref().map(|object| object.name.as_str());

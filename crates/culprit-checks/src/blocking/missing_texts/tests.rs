@@ -12,7 +12,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CollectionStop,
-    activity::{ActivityBlockingFocusResult, ChainAnswer, ChainMember, LockedObject, NameLookup},
+    activity::{ActivityBlockingFocusResult, ChainAnswer, ChainAnswers, ChainMember, LockedObject, NameLookup},
 };
 use std::collections::BTreeMap;
 
@@ -82,7 +82,10 @@ fn an_answer_that_came_speaks_for_itself() {
 
 fn gaps(missing: Vec<MissingPart>, left_out: u32) -> Vec<String> {
     let named = chain(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
-    let answers = ActivityBlockingFocusResult { missing, left_out, ..focus_on(&request("60")) };
+    let answers = ActivityBlockingFocusResult {
+        chain: ChainAnswers { missing, left_out, ..Default::default() },
+        ..focus_on(&request("60"))
+    };
     let issue = stopped(CollectionStop::TimedOut);
     let capture = receipt(&request("60")).capture_ref();
     let reads = [chain_read(&answers, &[], &capture)];
@@ -127,12 +130,12 @@ fn a_locked_object_without_a_name_says_how_a_person_finds_it() {
     let [blocker, waiter]: [Point; 2] = [idle_session("51"), request("60")];
     let about = |row: &Point| ChainAnswer::about(&ChainMember::of(row));
     let mut read = focus_on(&waiter);
-    read.answers = vec![about(&blocker), about(&waiter)];
+    read.chain.answers = vec![about(&blocker), about(&waiter)];
     let nothing = read.clone();
     let lookup = NameLookup { command: "NAME OF 7".into(), permission: "SEE NAMES".into() };
-    read.answers[1].object_lookup = Some(lookup);
+    read.chain.answers[1].object_lookup = Some(lookup);
     let mut named = nothing.clone();
-    named.answers[1].waited_for = Some(LockedObject {
+    named.chain.answers[1].waited_for = Some(LockedObject {
         resource: ObservedWaitResource { kind: WaitResourceKind::DataLock, native: NativeIdentity::new("7") },
         name: "shop.orders".into(),
         index: None,

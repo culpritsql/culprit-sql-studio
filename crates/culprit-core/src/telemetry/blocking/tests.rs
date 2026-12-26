@@ -34,8 +34,8 @@ use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticCaptureRef
 use culprit_protocol::{
     MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS,
     activity::{
-        AnswerPart, AskedChain, BlockingClosureDescription, BlockingClosureStatus, ChainAnswer, ChainMember,
-        EndedRequest, HeldLock, HeldLockMode, LockTaker, MAX_BLOCKING_DEPTH, MissingPart, MissingReason,
+        AnswerPart, AskedChain, BlockingClosureDescription, BlockingClosureStatus, ChainAnswer, ChainAnswers,
+        ChainMember, EndedRequest, HeldLock, HeldLockMode, LockTaker, MAX_BLOCKING_DEPTH, MissingPart, MissingReason,
     },
     derived_diagnosis::participants::DerivedUnproven,
     diagnostic_revision::AnsweredPart,
@@ -106,9 +106,7 @@ fn fixture_from(
     ];
     let rows = vec![waiter, owner];
     let result = ActivityBlockingFocusResult {
-        left_out: 0,
-        answers: Vec::new(),
-        missing: Vec::new(),
+        chain: Default::default(),
         focus,
         binding: if qualified_parent {
             FocusedRequestBinding::Matched
@@ -752,7 +750,7 @@ fn a_chain_that_is_gone_leaves_its_statements_if_the_server_still_knew_them() {
         result.request_end = BlockingRequestState::NotRead;
         result.closure.status = BlockingClosureStatus::NotRead;
         if known {
-            result.answers = vec![ChainAnswer {
+            result.chain.answers = vec![ChainAnswer {
                 statement: DefinitionPayload::from_redacted_text("UPDATE orders SET paid = ?".into()),
                 ..ChainAnswer::about(&ChainMember::of(&asked.focus.original))
             }];
@@ -818,8 +816,8 @@ fn the_text_of_a_blocker_stays_in_the_case_when_a_later_answer_has_other_texts()
                 let statement = DefinitionPayload::from_redacted_text((*text).into());
                 ChainAnswer { statement, ..ChainAnswer::about(&ChainMember::of(&row)) }
             };
-            read.answers = texts.iter().map(about).collect();
-            read.missing = vec![late.clone()];
+            read.chain.answers = texts.iter().map(about).collect();
+            read.chain.missing = vec![late.clone()];
         })
     };
     let (first, first_input) = read(&opened, "2", &[("43", "UPDATE orders SET paid = ?")]);
@@ -844,7 +842,7 @@ fn a_part_that_ran_out_of_time_keeps_the_question_open_and_never_costs_an_answer
     let refused = MissingReason::Refused { code: ErrorCode::PermissionDenied };
     let late_issue = Some(DiagnosticAnalysisIssue::not_in_time());
     let answered = |checkpoint: &DiagnosticCheckpoint, sequence: &str, missing: Vec<MissingPart>| {
-        follow_up(checkpoint, sequence, |read, _| read.missing = missing)
+        follow_up(checkpoint, sequence, |read, _| read.chain.missing = missing)
     };
     let (_, asked, _) = fixture(true);
     let (_, opened) = original_checkpoint(&asked.focus);
@@ -886,7 +884,8 @@ fn a_question_names_each_session_of_the_same_poll_once_and_every_answer_is_about
     };
     let accepts = |members: Vec<_>, answers: Vec<_>| {
         let chain = AskedChain { members, left_out: 0 };
-        result.focus.accepts_chain(&chain) && result.focus.is_answered_by(&chain, &answers)
+        result.focus.accepts_chain(&chain)
+            && result.focus.is_answered_by(&chain, &ChainAnswers { answers, ..Default::default() })
     };
     assert!(accepts(vec![other("43"), other("44")], vec![answer("44"), answer("42")]));
     assert!(!accepts(vec![other("43"), other("43")], vec![]), "twice");
@@ -923,7 +922,8 @@ fn a_proof_from_a_later_reading_counts_only_for_the_transaction_that_the_poll_sa
             mode,
         });
         let answer = ChainAnswer { lock: Some(lock), held, ..ChainAnswer::about(head) };
-        result.focus.is_answered_by(&AskedChain::of([head.clone()]), &[answer])
+        let said = ChainAnswers { answers: vec![answer], ..Default::default() };
+        result.focus.is_answered_by(&AskedChain::of([head.clone()]), &said)
     };
     let accepts = |lock: LockTaker, transaction: Option<&str>| answers(&head, lock, transaction, None);
     let basis = culprit_model::derived_diagnosis::DerivedLockBasis::ServerListed;

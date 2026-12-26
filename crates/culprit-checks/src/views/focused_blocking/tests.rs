@@ -86,9 +86,7 @@ impl Look {
     fn read(&self, source: &Source, rows: &[Point]) -> ActivityBlockingFocusResult<Point> {
         let original = rows[0].clone();
         ActivityBlockingFocusResult {
-            left_out: 0,
-            answers: Vec::new(),
-            missing: Vec::new(),
+            chain: Default::default(),
             focus: ActivityRequestFocus {
                 parent: receipts(source, rows).remove(0),
                 target: source.target.clone(),
@@ -137,7 +135,7 @@ fn the_store_shows_what_the_server_said_about_a_lock_and_no_sql() {
     };
     let held = HeldLock { seen_at, transaction: "9001".into(), resource, mode: None };
     let head = ChainAnswer { lock: Some(said.clone()), held: Some(held.clone()), ..about(&rows[1]) };
-    read.answers = vec![about(&rows[0]), head];
+    read.chain.answers = vec![about(&rows[0]), head];
     let shown = published(&read);
     assert_eq!(shown.as_array().unwrap().len(), 1, "nobody asked about the lock of the one that waits");
     assert_eq!(shown[0]["key"], serde_json::to_value(&rows[1].key).unwrap());

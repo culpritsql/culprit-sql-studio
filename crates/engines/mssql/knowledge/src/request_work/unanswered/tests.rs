@@ -18,7 +18,7 @@ use culprit_protocol::{
     UnknownWaitOwner,
     activity::{
         ActivityBlockingFocusResult, ActivitySessionContext, ActivityWait, BlockingClosureDescription,
-        BlockingClosureStatus, ChainAnswer, ChainMember, ChainRead, CodeContent, CodeIdentity, CodePhase, HeldLock,
+        BlockingClosureStatus, ChainAnswer, ChainAnswers, ChainMember, CodeContent, CodeIdentity, CodePhase, HeldLock,
         LockTaker, LockedObject, RequestCode,
     },
     derived_diagnosis::participants::DerivedUnproven,
@@ -110,8 +110,8 @@ fn explained_with(
     let receipts = receipts(&source, rows);
     let frame = frame(&source, rows, &receipts, complete);
     let capture = receipts[0].capture_ref();
-    let read = |result| ChainRead { result, rows: Vec::new(), read_at: "2026-11-13T10:00:00Z", capture: &capture };
-    let reads = result.map(read).into_iter().collect::<Vec<_>>();
+    let reads = result.map(|result| result.read(Vec::new(), "2026-11-13T10:00:00Z", &capture));
+    let reads = reads.into_iter().collect::<Vec<_>>();
     let answers = ChainReads::from(reads.as_slice());
     let explanation: IncidentExplanation = explain(trouble, lifecycle, issue, &frame, place, request, answers).unwrap();
     let text = |message: Option<Message>| message.map(|message| message.render());
@@ -528,9 +528,7 @@ fn a_lock_wait_that_is_over_says_what_the_follow_up_still_found() {
         });
         let answers = ActivityBlockingFocusResult {
             focus: identified_request(),
-            left_out: 0,
-            answers: vec![waited, held],
-            missing: Vec::new(),
+            chain: ChainAnswers { answers: vec![waited, held], ..Default::default() },
             binding: FocusedRequestBinding::ParticipantMissing,
             membership: FocusedRequestMembership::NotObserved,
             request_end: BlockingRequestState::Missing,

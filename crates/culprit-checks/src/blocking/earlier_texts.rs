@@ -26,7 +26,7 @@ pub(super) fn text_and_receipt<'f, N: NativeSessionDetails, L>(
     row: &RequestPoint<N, L>,
 ) -> Option<(WorkText<'f>, DerivedEarlierText)> {
     let name = Name::of(row.work_name(), row.query_hash.as_deref())?;
-    let mut answers = read.result.answers.iter().filter(|answer| answer.has_text());
+    let mut answers = read.said.answers.iter().filter(|answer| answer.has_text());
     let answer = answers.find(|answer| Name::of_answer(answer).as_ref() == Some(&name))?;
     let receipt = DerivedEarlierText { read_at: read.read_at.into(), capture: read.capture.clone() };
     Some((WorkText::answered(answer), receipt))
@@ -34,10 +34,10 @@ pub(super) fn text_and_receipt<'f, N: NativeSessionDetails, L>(
 
 /// What the next polls have to know of this read. A server that has started again gives the same names to others.
 pub fn remember_texts<Row>(read: &ChainRead<'_, Row>, watch: &mut PollWatch) -> Result<()> {
-    if read.result.focus.parent.source_scope_id != watch.scope_id {
+    if read.focus.parent.source_scope_id != watch.scope_id {
         return Ok(());
     }
-    let with_text = read.result.answers.iter().filter(|answer| answer.has_text());
+    let with_text = read.said.answers.iter().filter(|answer| answer.has_text());
     let statements = with_text.filter_map(Name::of_answer).map(Name::digest).collect::<Result<_>>()?;
     let read_at = UtcInstant::parse(read.read_at)?;
     watch.remember_texts(EarlierTexts { capture: read.capture.clone(), read_at, statements });

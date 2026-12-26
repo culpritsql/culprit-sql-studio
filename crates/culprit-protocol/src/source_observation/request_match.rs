@@ -306,8 +306,7 @@ where
             &request.selection,
             CollectionSelection::Activity { focus: Some(focus), chain }
                 if focus.as_ref() == &result.focus
-                    && chain.left_out == result.left_out
-                    && focus.is_answered_by(chain, &result.answers)
+                    && focus.is_answered_by(chain, &result.chain)
         ) {
             return Err(locate_error!(invalid_page(), "telemetry.request.focused_blocking_focus_matches"));
         }

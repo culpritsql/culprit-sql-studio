@@ -84,12 +84,12 @@ fn chain_question(poll: &Captured, case: &DiagnosticEpisode) -> culprit_model::R
 /// The text of the session with the lock was the late one, and the questions after it still got their answers.
 fn assert_only_the_text_is_late(answer: &Captured) -> culprit_model::Result<()> {
     let (_, result) = answer.source()?.observation.focused_blocking_result().unwrap();
-    assert_eq!(result.missing, [MissingPart { part: AnswerPart::Statements, reason: MissingReason::NotInTime }]);
-    let head = result.answers.iter().find(|one| one.key.request.is_none()).unwrap();
+    assert_eq!(result.chain.missing, [MissingPart { part: AnswerPart::Statements, reason: MissingReason::NotInTime }]);
+    let head = result.chain.answers.iter().find(|one| one.key.request.is_none()).unwrap();
     let too_late = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotInTime };
     assert_eq!(head.statement, too_late, "{head:#?}");
     assert!(head.held.is_some(), "the proof of the lock came after the text: {head:#?}");
-    assert!(result.answers.iter().any(|one| one.waited_for.is_some()), "{:#?}", result.answers);
+    assert!(result.chain.answers.iter().any(|one| one.waited_for.is_some()), "{:#?}", result.chain.answers);
     Ok(())
 }
 

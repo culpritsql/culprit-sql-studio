@@ -239,7 +239,7 @@ async fn read_of_texts(answer: impl FnOnce(&mut ActivityObservation) -> ChainAns
     else {
         panic!("a read of blocked sessions")
     };
-    result.answers = vec![answer(&mut result.focus.original)];
+    result.chain.answers = vec![answer(&mut result.focus.original)];
     let (at, rows) = (snapshot.at.clone(), rows.into_iter().map(TelemetryRecord::from).collect());
     // Every poll here has the number 1.
     ReadOnlyFixture::capture_selected(source, rows, 2, &at, &[EvidenceFamily::ActivityObservations]).await

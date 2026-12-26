@@ -1,14 +1,17 @@
 use super::*;
 use crate::{
     DiagnosticEvidenceRef, NativeRecordIdentity, SourcePartition, TelemetryStream,
-    activity::{ActivityRequestFocus, BlockingClosureDescription, BlockingClosureStatus, LockTaker, MissingReason},
+    activity::{
+        ActivityBlockingFocusResult, ActivityRequestFocus, BlockingClosureDescription, BlockingClosureStatus,
+        LockTaker, MissingReason,
+    },
     derived_diagnosis::participants::DerivedUnproven,
 };
 use AnswerPart::{LockTaker as Taker, Locks, ObjectName, Statements};
 use culprit_model::{
     ActivityKey, CaptureIdentity, DatabaseIdentity, EngineId, NativeActivityIdentity, NativeIdentity,
     derived_diagnosis::DerivedLockBasis,
-    identity::{BlockingRequestState, FocusedRequestBinding},
+    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
     plan::PayloadUnavailable,
     wait_resources::WaitResourceKind,
 };
@@ -85,9 +88,11 @@ fn said(answers: Vec<ChainAnswer>, missing: &[(AnswerPart, MissingReason)]) -> S
             original: (),
             statement_identity: None,
         },
-        left_out: 0,
-        answers,
-        missing: missing.iter().map(|&(part, reason)| MissingPart { part, reason }).collect(),
+        chain: ChainAnswers {
+            left_out: 0,
+            answers,
+            missing: missing.iter().map(|&(part, reason)| MissingPart { part, reason }).collect(),
+        },
         binding: FocusedRequestBinding::ParticipantMissing,
         membership: FocusedRequestMembership::NotObserved,
         request_end: BlockingRequestState::NotRead,
@@ -102,8 +107,7 @@ fn said(answers: Vec<ChainAnswer>, missing: &[(AnswerPart, MissingReason)]) -> S
 
 fn reading<T>(said: &[Said], look: impl FnOnce(ChainReads<'_, ()>) -> T) -> T {
     let capture = parent().capture_ref();
-    let read = |result| ChainRead { result, rows: Vec::new(), read_at: "2026-11-13T11:00:00Z", capture: &capture };
-    let reads: Vec<_> = said.iter().map(read).collect();
+    let reads: Vec<_> = said.iter().map(|one| one.read(Vec::new(), "2026-11-13T11:00:00Z", &capture)).collect();
     look(reads.as_slice().into())
 }
 

@@ -323,16 +323,14 @@ pub(crate) fn chain_read<'f>(
     rows: &'f [Point],
     capture: &'f DiagnosticCaptureRef,
 ) -> ChainRead<'f, Point> {
-    ChainRead { result, rows: rows.iter().collect(), read_at: "2026-11-13T11:00:02Z", capture }
+    result.read(rows.iter().collect(), "2026-11-13T11:00:02Z", capture)
 }
 
 /// The settled answer to "who blocks this request?".
 pub(crate) fn focus_on(waiter: &Point) -> ActivityBlockingFocusResult<Point> {
     let context = context();
     ActivityBlockingFocusResult {
-        left_out: 0,
-        answers: Vec::new(),
-        missing: Vec::new(),
+        chain: Default::default(),
         focus: ActivityRequestFocus {
             parent: receipt(waiter),
             target: context.target,
