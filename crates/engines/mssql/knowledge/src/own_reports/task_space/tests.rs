@@ -1,3 +1,4 @@
+use super::super::tests::{granted_policy, redacted_policy};
 use super::*;
 #[path = "../../../../../../../tests/support/disclosure.rs"]
 #[allow(dead_code, reason = "Other packages use the rest of this shared file")]
@@ -35,20 +36,6 @@ fn explanation(current_request: Option<TaskSpaceCurrentRequest>) -> TaskSpaceExp
         investigation: ReportText::display_only("Inspect original evidence."),
         verify: ReportText::display_only("Measure the tested change."),
     }
-}
-
-fn granted_policy() -> SqlDisclosure {
-    struct Granted;
-    impl culprit_model::disclosure::QueryAccess for Granted {
-        fn allows_original_sql(&self, _: &culprit_model::EngineId) -> bool {
-            true
-        }
-    }
-    SqlDisclosure::at_publication(crate::test_support::engine(), &Granted)
-}
-
-fn redacted_policy() -> SqlDisclosure {
-    SqlDisclosure::redacted(crate::test_support::engine())
 }
 
 fn long_current_request() -> (TaskSpaceCurrentRequest, String) {

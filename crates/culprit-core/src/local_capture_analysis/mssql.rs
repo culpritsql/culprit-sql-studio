@@ -11,18 +11,10 @@ use culprit_mssql::catalog::indexes::indexed_views_report::IndexedViewsReport;
 use culprit_mssql::catalog::indexes::{configuration_report, indexed_views_report};
 use culprit_mssql::catalog::interpretation::{CatalogOriginal, CatalogSource};
 use culprit_mssql::labelled::labelled;
-use culprit_mssql::operations::full_text_populations::FullTextPopulationReport;
-use culprit_mssql::operations::{cdc::CdcReport, change_feed::ChangeFeedReport, table_memory::TableMemoryReport};
+use culprit_mssql::plan_cache::runtime::spills_report::CompletedSpillReport;
 use culprit_mssql::resources::performance::report::PerformanceCounterReport;
 use culprit_mssql::{
-    backup_history::BackupHistoryReport,
-    operations::{cdc, change_feed, full_text_populations, table_memory},
-};
-use culprit_mssql::{
     catalog::database_properties::DatabasePropertiesObservation, operations::current::points::CurrentPoint,
-};
-use culprit_mssql::{
-    columnstore_rowgroups::ColumnstoreRowgroupReport, plan_cache::runtime::spills_report::CompletedSpillReport,
 };
 use culprit_mssql::{
     query_store::compilation::report::CompilationReport, resources::instance::report::InstanceResourceReport,
@@ -93,18 +85,6 @@ native_analyses!(
                 Dataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu)),
             ],
         Compilation(CompilationReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::QueryCompilation))],
-        Cdc(CdcReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::Cdc))];
-            cdc(All, |rows: OperationalRows<'_>| cdc::explain_rows(rows.source, rows.observations.iter().copied(), rows.read_complete), admitted = cdc_in),
-        ChangeFeed(ChangeFeedReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::ChangeFeed))];
-            change_feed(All, |rows: OperationalRows<'_>| change_feed::explain_rows(rows.source, rows.observations.iter().copied(), rows.read_complete), admitted = change_feed_in),
-        ColumnstoreRowgroups(ColumnstoreRowgroupReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::ColumnstoreRowgroups))];
-            columnstore_rowgroups(Sole, crate::analysis::columnstore_rowgroups::explain, admitted = columnstore_rowgroups_in),
-        FullTextPopulations(FullTextPopulationReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::FullTextPopulations))];
-            full_text_populations(Sole, |rows: OperationalRows<'_>| full_text_populations::explain_rows(rows.source, rows.observations, rows.read_complete), admitted = full_text_populations_in),
-        TableMemory(TableMemoryReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::TableMemory))];
-            table_memory(Sole, |rows: OperationalRows<'_>| table_memory::explain_rows(rows.source, rows.observations, rows.read_complete), admitted = table_memory_in),
-        BackupHistory(BackupHistoryReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::BackupHistory))];
-            backup_history(Sole, crate::analysis::backup_history::explain, admitted = backup_history_in),
         RequestMemory(MemoryParticipantsReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory))],
         CompletedSpills(CompletedSpillReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime))],
     }

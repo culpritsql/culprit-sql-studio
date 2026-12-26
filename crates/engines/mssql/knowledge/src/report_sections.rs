@@ -315,3 +315,19 @@ pub fn change_feed(
         |sources, item| item.sources.iter().try_for_each(|source| sources.record(&source.source, source.state, None)),
     )
 }
+
+pub fn columnstore_rowgroups(
+    item: &crate::columnstore_rowgroups::ColumnstoreRowgroupReport,
+    section: DetailSection<'_>,
+) -> Result<SectionHeader> {
+    section.report(crate::columnstore_rowgroups::REPORT_TITLE, &item.title, |sources| sources.outcome(&item.source))
+}
+
+pub fn backup_history(
+    item: &crate::backup_history::BackupHistoryReport,
+    section: DetailSection<'_>,
+) -> Result<SectionHeader> {
+    section.report(crate::backup_history::REPORT_TITLE, &item.title, |sources| {
+        sources.outcome(&crate::backup_history::source_outcome(item)?)
+    })
+}

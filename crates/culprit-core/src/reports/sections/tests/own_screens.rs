@@ -23,8 +23,6 @@ const OWN_SCREENS: &[(&str, &str)] = &[
     ("instance_resources", "schedulers, nodes and processor use, each with its own read time"),
     ("storage", "a second block that counts the files, with its own source and limits"),
     ("performance_counters", "each entry has a second level of native details, and the ratios come below"),
-    ("table_memory", "a list of reads, one per table"),
-    ("full_text_populations", "a list of reads, each with its own entries"),
     ("database_properties", "each meaning stands beside the engine's own code and description"),
     ("managed_instance_resources", "a history of intervals with decimals, and why a value is missing"),
     ("completed_spills", "the statement of each entry"),
@@ -35,8 +33,6 @@ const OWN_SCREENS: &[(&str, &str)] = &[
     ("page_waits", "each entry is joined to its recorded request and page"),
     ("query_compilation", "the statement of each entry, and what changed since the read before"),
     ("compiler_admission", "each entry is joined to its recorded request or gateway"),
-    ("cdc", "a list of reads, each with its own entries"),
-    ("change_feed", "a list of reads, each with its own entries"),
 ];
 
 #[test]

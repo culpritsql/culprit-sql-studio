@@ -1,15 +1,17 @@
 use crate::telemetry::TelemetryRecord;
 use crate::telemetry::{CollectionDescription, SourceObservation};
 use crate::telemetry::{NativeDataset, SnapshotDataset, StateSnapshotDescription};
+use crate::{EngineReport, EngineReportKind, retained_synthesis::operational_reports::explain_rows};
 use culprit_model::SourceContinuity;
-use culprit_model::t;
 use culprit_model::{
     DatabaseIdentity, ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceState,
     StateSourceCoverage,
 };
+use culprit_model::{Result, t};
 use culprit_mssql::operations::full_text_populations::{
-    self, FullTextPopulationReport, MSSQL_FULL_TEXT_POPULATIONS_SOURCE, MssqlFullTextPopulation,
+    FullTextPopulationReport, MSSQL_FULL_TEXT_POPULATIONS_SOURCE, MssqlFullTextPopulation,
 };
+use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_mssql_portable::reports::full_text::{MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget};
@@ -153,7 +155,16 @@ fn report(case: FullTextPopulationCase, complete: bool) -> FullTextPopulationRep
             row
         })
         .collect::<Vec<_>>();
-    full_text_populations::explain_rows(&source, &observations, complete).unwrap()
+    explained(&source, observations, complete).unwrap()
+}
+pub(super) fn explained<'a>(
+    source: &CollectionDescription,
+    rows: impl IntoIterator<Item = &'a crate::Observation>,
+    complete: bool,
+) -> Result<FullTextPopulationReport> {
+    let report = explain_rows(EngineReportKind::Mssql(MssqlReportKind::FullTextPopulations), source, rows, complete)?;
+    let EngineReport::Mssql(MssqlReport::FullTextPopulations(mut reports)) = report else { panic!("another report") };
+    Ok(reports.pop().unwrap())
 }
 #[test]
 fn native_processing_stopped_aborted_and_unknown_states_remain_informational_original_observations() {
@@ -225,9 +236,9 @@ fn incomplete_body_and_duplicate_foreign_or_changed_original_points_do_not_borro
     point.target.catalog_id += 1;
     foreign.key = point.key().unwrap();
     for observations in [vec![row, row], vec![&foreign]] {
-        assert!(full_text_populations::explain_rows(&source, &observations, true).is_err());
+        assert!(explained(&source, observations, true).is_err());
     }
-    let output = full_text_populations::explain_rows(&source, &[], false).unwrap();
+    let output = explained(&source, [], false).unwrap();
     assert_eq!(output.source.state, SourceState::Unavailable);
     assert_eq!(output.native_rows, Some(1));
     assert_eq!(output.observed_rows, 0);

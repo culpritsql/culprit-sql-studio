@@ -161,12 +161,6 @@ catalog! {
     Storage => "storage", Originals(EvidenceFamily::OperationalSamples);
     WaitCounters => "wait-counters", Scoped(EvidenceFamily::WaitCounterSamples);
     Cleanup => "cleanup", Originals(EvidenceFamily::OperationalSamples);
-    Cdc => "cdc", Originals(EvidenceFamily::OperationalSamples);
-    ChangeFeed => "change-feed", Originals(EvidenceFamily::OperationalSamples);
-    ColumnstoreRowgroups => "columnstore-rowgroups", Originals(EvidenceFamily::OperationalSamples);
-    FullTextPopulations => "full-text-populations", Originals(EvidenceFamily::OperationalSamples);
-    TableMemory => "table-memory", Originals(EvidenceFamily::OperationalSamples);
-    BackupHistory => "backup-history", Originals(EvidenceFamily::OperationalSamples);
     Tuning => "tuning", Originals(EvidenceFamily::TuningObservations);
 }
 

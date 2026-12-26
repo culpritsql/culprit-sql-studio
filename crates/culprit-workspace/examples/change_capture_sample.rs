@@ -1,6 +1,5 @@
 //! Controlled presentation cases through the canonical native-history interpreters, never native qualification.
 
-use culprit_mssql::operations::{cdc, change_feed};
 use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 
 #[path = "../../../tests/support/capture_fixtures/mod.rs"]
@@ -13,6 +12,7 @@ use crate::capture_fixtures::cdc::cdc_evidence;
 use crate::capture_fixtures::change_capture::multiple_errors as change_capture_multiple_errors;
 use crate::capture_fixtures::change_feed::ChangeFeedCase;
 use crate::capture_fixtures::change_feed::change_feed_evidence;
+use crate::capture_fixtures::own_reports;
 use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::error_detail::DeliveryProblem;
@@ -56,13 +56,11 @@ fn explain(
     family: MssqlChangeCaptureFamily,
     (source, rows): (CollectionDescription, Vec<TelemetryRecord>),
 ) -> Result<serde_json::Value> {
-    let rows = rows.iter().map(|row| match row {
-        TelemetryRecord::Operational(row) => row,
-        _ => unreachable!(),
-    });
     let report = match family {
-        MssqlChangeCaptureFamily::Cdc => serde_json::to_value(cdc::explain_rows(&source, rows, true)?),
-        MssqlChangeCaptureFamily::ChangeFeed => serde_json::to_value(change_feed::explain_rows(&source, rows, true)?),
+        MssqlChangeCaptureFamily::Cdc => serde_json::to_value(own_reports::cdc::explained(&source, &rows)),
+        MssqlChangeCaptureFamily::ChangeFeed => {
+            serde_json::to_value(own_reports::change_feed::explained(&source, &rows))
+        }
     }
     .map_err(|_| DeliveryProblem::Integrity.error())?;
     Ok(serde_json::json!({"source":source,"report":report}))

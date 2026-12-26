@@ -3,9 +3,9 @@
 use super::{CapturedScanEvidence, Operational, RegisteredRead, ScanAttachment, Snapshot};
 use crate::{LocalCaptureAnalysisKind as Kind, LocalCapturedAnalysis, MssqlCapturedAnalysis as Mssql};
 use culprit_core::{
-    LocalSnapshotReport,
+    EngineReportKind, LocalSnapshotReport,
     analysis::labelled,
-    facts::mssql::{catalog::indexes, operations, resources, scan},
+    facts::mssql::{catalog::indexes, resources, scan},
     local_capture_analysis::{MssqlCaptureAnalysis as Analysis, MssqlSnapshotReport},
     telemetry::{
         CachedRuntimeRead, CapturedManagedInstanceResourceRead, CapturedOperationalRead, CapturedPoolSettingsRead,
@@ -13,7 +13,8 @@ use culprit_core::{
     },
 };
 use culprit_model::{Engine, error::Result, error_detail::DeliveryProblem};
-use culprit_mssql_portable::capture::{LabelledSection, MssqlChangeCaptureFamily};
+use culprit_mssql::own_reports::MssqlReportKind;
+use culprit_mssql_portable::capture::LabelledSection;
 use culprit_native_collector::collector::outbox::CompletedSnapshot;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::DatasetFields;
@@ -68,30 +69,6 @@ pub(in crate::scan) const INDEX_CONFIGURATION: Operational = Operational {
     engine: engine_ids::MSSQL,
     validate: |read, _| indexes::configuration_report::explain_capture::<_, NativeDataset>(read).map(drop),
     append: |snapshot, read| scan::SavedOriginals::IndexConfigurations.append(snapshot, read),
-};
-
-pub(super) const CDC: Operational = Operational {
-    engine: engine_ids::MSSQL,
-    validate: |read, _| operations::change_capture::validate_capture(read, MssqlChangeCaptureFamily::Cdc),
-    append: |snapshot, read| scan::append_change_capture(snapshot, MssqlChangeCaptureFamily::Cdc, read),
-};
-
-pub(super) const CHANGE_FEED: Operational = Operational {
-    engine: engine_ids::MSSQL,
-    validate: |read, _| operations::change_capture::validate_capture(read, MssqlChangeCaptureFamily::ChangeFeed),
-    append: |snapshot, read| scan::append_change_capture(snapshot, MssqlChangeCaptureFamily::ChangeFeed, read),
-};
-
-pub(in crate::scan) const TABLE_MEMORY: Operational = Operational {
-    engine: engine_ids::MSSQL,
-    validate: |read, _| operations::table_memory::explain_capture(read).map(drop),
-    append: |snapshot, read| scan::SavedOriginals::TableMemory.append(snapshot, read),
-};
-
-pub(in crate::scan) const FULL_TEXT_POPULATIONS: Operational = Operational {
-    engine: engine_ids::MSSQL,
-    validate: |read, _| operations::full_text_populations::explain_capture(read).map(drop),
-    append: |snapshot, read| scan::SavedOriginals::FullTextPopulations.append(snapshot, read),
 };
 
 pub(in crate::scan) const DATABASE_PERFORMANCE_COUNTERS: Operational = Operational {
@@ -189,17 +166,13 @@ impl ScanAttachment {
         Self::new(Kind::Mssql(Analysis::PerformanceCounters), |capture, owner| {
             DATABASE_PERFORMANCE_COUNTERS.local(capture, owner)
         });
-    pub const TABLE_MEMORY: Self =
-        Self::new(Kind::Mssql(Analysis::TableMemory), |capture, owner| TABLE_MEMORY.local(capture, owner));
-    pub const FULL_TEXT_POPULATIONS: Self = Self::new(Kind::Mssql(Analysis::FullTextPopulations), |capture, owner| {
-        FULL_TEXT_POPULATIONS.local(capture, owner)
-    });
+    pub const TABLE_MEMORY: Self = Self::own(EngineReportKind::Mssql(MssqlReportKind::TableMemory));
+    pub const FULL_TEXT_POPULATIONS: Self = Self::own(EngineReportKind::Mssql(MssqlReportKind::FullTextPopulations));
     pub const NUMA_NODES: Self =
         Self::new(Kind::Mssql(Analysis::InstanceResources), |capture, owner| NUMA_NODES.local(capture, owner));
-    pub const CHANGE_DATA_CAPTURE: Self =
-        Self::new(Kind::Mssql(Analysis::Cdc), |capture, owner| CDC.local(capture, owner));
-    pub const CHANGE_FEED: Self =
-        Self::new(Kind::Mssql(Analysis::ChangeFeed), |capture, owner| CHANGE_FEED.local(capture, owner));
+    pub const CHANGE_DATA_CAPTURE: Self = Self::own(EngineReportKind::Mssql(MssqlReportKind::Cdc));
+    pub const CHANGE_FEED: Self = Self::own(EngineReportKind::Mssql(MssqlReportKind::ChangeFeed));
+
     /// A saved read of labels and values. Which ones a scan takes, and when, is in the engine's table.
     pub const fn section(section: LabelledSection) -> Self {
         Self::new(Kind::Mssql(Analysis::Section(section)), section_evidence)

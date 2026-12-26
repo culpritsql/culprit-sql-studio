@@ -5,7 +5,8 @@ use culprit_model::SourceOutcome;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 #[ts(export)]
 pub struct ColumnstoreRowgroupEntry {
     pub observation_key: String,
@@ -17,7 +18,8 @@ pub struct ColumnstoreRowgroupEntry {
     pub metrics: Vec<Metric>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 #[ts(export)]
 pub struct ColumnstoreRowgroupReport<NativeContext> {
     pub context: NativeContext,
@@ -26,7 +28,7 @@ pub struct ColumnstoreRowgroupReport<NativeContext> {
     pub read_complete: bool,
     pub native_rows: u32,
     pub observed_rows: u32,
-    pub title: String,
+    pub title: culprit_model::i18n::ReportText,
     pub summary: String,
     pub limitations: Vec<String>,
     pub investigation: String,

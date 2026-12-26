@@ -43,7 +43,6 @@ pub mod performance_counters;
 mod section_tests;
 pub mod source_acquisitions;
 pub mod statement_work;
-pub mod table_memory;
 pub mod wait_counters;
 
 #[cfg(test)]
@@ -56,7 +55,6 @@ mod replication_tests;
 /// Bounded projections of the same prepared sections used in terminal and Markdown reports.
 pub fn write_prepared(response: &mut Value, report: &culprit_core::SectionSet, policy: SqlDisclosure) {
     use crate::presentation::native::{PreparedSection, prepared_sections};
-    let mut changes = json!({});
     for section in prepared_sections(report) {
         match section {
             PreparedSection::ManagedInstance(view) => {
@@ -65,18 +63,6 @@ pub fn write_prepared(response: &mut Value, report: &culprit_core::SectionSet, p
             PreparedSection::Numa(views) => {
                 response["numa_nodes"] =
                     json!(views.iter().map(|view| instance_resources::value_with(view, policy)).collect::<Vec<_>>())
-            }
-            PreparedSection::Cdc(views) => {
-                changes["cdc"] =
-                    json!(views.iter().map(|view| change_capture::value(view.into(), policy)).collect::<Vec<_>>())
-            }
-            PreparedSection::ChangeFeed(views) => {
-                changes["change_feed"] =
-                    json!(views.iter().map(|view| change_capture::value(view.into(), policy)).collect::<Vec<_>>())
-            }
-            PreparedSection::TableMemory(views) => {
-                response["table_memory"] =
-                    json!(views.iter().map(|view| table_memory::value_with(view, policy)).collect::<Vec<_>>())
             }
             PreparedSection::IndexedViews(views) => {
                 response["indexed_views"] =
@@ -94,7 +80,6 @@ pub fn write_prepared(response: &mut Value, report: &culprit_core::SectionSet, p
             | PreparedSection::PerformanceCounters(_) => {}
         }
     }
-    response["change_capture"] = changes;
 }
 
 /// Acquisition bounds and coverage accompanying a verified selected archive view.
@@ -675,5 +660,3 @@ impl<'a> LiveSample<'a> {
 mod tests;
 
 pub mod managed_instance_resources;
-
-pub mod change_capture;

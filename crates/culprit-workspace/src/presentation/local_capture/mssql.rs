@@ -15,12 +15,7 @@ use culprit_model::{error::Result, error_detail::DeliveryProblem};
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use serde_json::{Value, json};
 
-mod backup_history;
-mod change_capture;
-mod columnstore_rowgroups;
-mod full_text_populations;
 mod table_full_text;
-mod table_memory;
 mod table_temporal;
 
 use culprit_core::local_capture_analysis::{MssqlCaptureAnalysis, MssqlSnapshotReport};
@@ -32,19 +27,13 @@ pub(super) fn allows_analysis(kind: MssqlCaptureAnalysis) -> bool {
         | MssqlCaptureAnalysis::ManagedInstanceResources
         | MssqlCaptureAnalysis::IndexConfiguration
         | MssqlCaptureAnalysis::IndexedViews
-        | MssqlCaptureAnalysis::InstanceResources
-        | MssqlCaptureAnalysis::TableMemory => true,
+        | MssqlCaptureAnalysis::InstanceResources => true,
         MssqlCaptureAnalysis::WaitCounters
         | MssqlCaptureAnalysis::PerformanceCounters
         | MssqlCaptureAnalysis::DatabaseProperties
         | MssqlCaptureAnalysis::TableFullText
         | MssqlCaptureAnalysis::TableTemporal
         | MssqlCaptureAnalysis::Compilation
-        | MssqlCaptureAnalysis::Cdc
-        | MssqlCaptureAnalysis::ChangeFeed
-        | MssqlCaptureAnalysis::ColumnstoreRowgroups
-        | MssqlCaptureAnalysis::FullTextPopulations
-        | MssqlCaptureAnalysis::BackupHistory
         | MssqlCaptureAnalysis::RequestMemory
         | MssqlCaptureAnalysis::CompletedSpills => false,
     }
@@ -65,29 +54,6 @@ pub(super) fn snapshot_with(
         MssqlSnapshotReport::PerformanceCounters(report) => {
             super::requires_query_grant(policy)?;
             wire::performance_counters::value(report)
-        }
-        MssqlSnapshotReport::Cdc(report) => {
-            super::requires_query_grant(policy)?;
-            let mut value = change_capture::value(analysis, report.as_ref().into());
-            value["enabled"] = json!(report.enabled);
-            value
-        }
-        MssqlSnapshotReport::ChangeFeed(report) => {
-            super::requires_query_grant(policy)?;
-            change_capture::value(analysis, report.as_ref().into())
-        }
-        MssqlSnapshotReport::TableMemory(report) => table_memory::value_with(analysis, report, policy)?,
-        MssqlSnapshotReport::ColumnstoreRowgroups(report) => {
-            super::requires_query_grant(policy)?;
-            columnstore_rowgroups::value(analysis, report)
-        }
-        MssqlSnapshotReport::FullTextPopulations(report) => {
-            super::requires_query_grant(policy)?;
-            full_text_populations::value(analysis, report)
-        }
-        MssqlSnapshotReport::BackupHistory(report) => {
-            super::requires_query_grant(policy)?;
-            backup_history::value(analysis, report)
         }
         MssqlSnapshotReport::InstanceResources(report) => match policy {
             Some(policy) => wire::instance_resources::value_with(report, policy),

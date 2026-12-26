@@ -52,11 +52,6 @@ impl<P: EvidencePresenter> CaptureView<'_, P> {
         )
     }
 
-    pub(super) fn backup_history(&mut self) -> Result<()> {
-        let analysis = resources::backup_history_in(self.capture, self.roster)?;
-        self.output.emit(&analysis, || native::backup_history(&analysis.report))
-    }
-
     pub(super) fn tuning(&mut self) -> Result<()> {
         let analysis = resources::tuning_in(self.capture, self.roster)?;
         self.output.emit(&analysis, || native::tuning(&analysis.report))

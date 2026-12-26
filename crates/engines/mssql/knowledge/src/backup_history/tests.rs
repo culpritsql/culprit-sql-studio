@@ -222,7 +222,7 @@ fn a_backup_age_needs_a_read_that_shows_every_backup() {
         source: StateSourceCoverage::observed(SOURCE.into(), 1, false),
         source_state: SourceState::Partial,
         read_complete: true,
-        title: String::new(),
+        title: "".into(),
         summary: String::new(),
         limitations: Vec::new(),
         entries: vec![entry],

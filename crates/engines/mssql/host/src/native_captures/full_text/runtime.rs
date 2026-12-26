@@ -1,9 +1,11 @@
 //! One native runtime-positive original; no retry, synthetic status or inference from a control command.
 
 use super::*;
+use culprit_core::{EngineReport, EngineReportKind, retained_synthesis::operational_reports::explain_rows};
 use culprit_model::coverage::SourceState;
 use culprit_model::{error::Result, error_detail::CollectionStop};
-use culprit_mssql::operations::full_text_populations::{self, FullTextPopulationReport};
+use culprit_mssql::operations::full_text_populations::FullTextPopulationReport;
+use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
 use culprit_mssql_provider::native_test_support::{OwnedSourceFixture, receipt_directory, save_cost_receipt};
 
 struct Original {
@@ -88,17 +90,21 @@ pub(super) async fn run() {
 }
 
 fn report_from_capture(captured: &Captured) -> Result<FullTextPopulationReport> {
-    let rows = captured
-        .records
-        .iter()
-        .map(|record| {
-            let TelemetryRecord::Operational(row) = &record.record else {
-                return Err(invalid_data());
-            };
-            Ok(row)
-        })
-        .collect::<Result<Vec<_>>>()?;
-    full_text_populations::explain_rows(captured.source()?, &rows, true)
+    explain(captured.source()?, captured.records.iter().map(|record| &record.record))
+}
+fn explain<'a>(
+    source: &CollectionDescription,
+    records: impl Iterator<Item = &'a TelemetryRecord>,
+) -> Result<FullTextPopulationReport> {
+    let rows = records.map(|record| {
+        let TelemetryRecord::Operational(row) = record else { return Err(invalid_data()) };
+        Ok(row)
+    });
+    let kind = EngineReportKind::Mssql(MssqlReportKind::FullTextPopulations);
+    match explain_rows(kind, source, rows.collect::<Result<Vec<_>>>()?, true)? {
+        EngineReport::Mssql(MssqlReport::FullTextPopulations(mut reports)) => reports.pop().ok_or_else(invalid_data),
+        _ => Err(invalid_data()),
+    }
 }
 fn report(captured: &Captured) -> Result<FullTextPopulationReport> {
     let report = report_from_capture(captured)?;
@@ -137,14 +143,7 @@ mod tests {
     fn runtime_positive_needs_actual_full_population_rows_and_qualified_native_status() {
         for case in FullTextPopulationCase::ALL {
             let (source, records) = full_text_population_evidence(case);
-            let rows = records
-                .iter()
-                .map(|record| {
-                    let TelemetryRecord::Operational(row) = record else { panic!() };
-                    row
-                })
-                .collect::<Vec<_>>();
-            let report = culprit_mssql::operations::full_text_populations::explain_rows(&source, &rows, true).unwrap();
+            let report = explain(&source, records.iter()).unwrap();
             let native = records.iter().collect::<Vec<_>>();
             let expected = matches!(case, FullTextPopulationCase::Processing | FullTextPopulationCase::Stopped);
             assert_eq!(require_positive(&report, &native).is_ok(), expected, "{case:?}");

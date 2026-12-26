@@ -1,9 +1,13 @@
-use super::{BackupHistoryReport, CollectionDescription, OperationalRows, Result, explain};
-use crate::telemetry::{NativeDataset, SnapshotDataset, SourceObservation, StateSnapshotDescription};
-use culprit_model::{DatabaseIdentity, ErrorCode, SourceState, t};
+use crate::telemetry::{
+    CollectionDescription, NativeDataset, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+};
+use crate::{EngineReport, EngineReportKind, retained_synthesis::operational_reports::explain_rows};
+use culprit_model::{DatabaseIdentity, ErrorCode, Result, SourceState, t};
 use culprit_model::{coverage::StateSourceCoverage, identity::NativeIdentity, time::SourceContinuity};
-use culprit_mssql::backup_history::MssqlBackupHistoryObservation;
-use culprit_mssql::backup_history::SOURCE as MSSQL_BACKUP_HISTORY_SOURCE;
+use culprit_mssql::backup_history::{
+    BackupHistoryReport, MssqlBackupHistoryObservation, SOURCE as MSSQL_BACKUP_HISTORY_SOURCE,
+};
+use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::backup::{
     MssqlAzureSqlBackup, MssqlBackupHistoryProfile, MssqlBackupHistoryScope, MssqlBackupRecord, MssqlBackupType,
@@ -85,7 +89,10 @@ fn report(
     rows: &[crate::Observation],
     read_complete: bool,
 ) -> Result<BackupHistoryReport> {
-    explain(OperationalRows { source, observations: &rows.iter().collect::<Vec<_>>(), read_complete })
+    let kind = EngineReportKind::Mssql(MssqlReportKind::BackupHistory);
+    let made = explain_rows(kind, source, rows, read_complete)?;
+    let EngineReport::Mssql(MssqlReport::BackupHistory(report)) = made else { panic!("another report") };
+    Ok(*report)
 }
 #[test]
 fn retained_native_record_preserves_exact_fields_and_informational_advice_without_restore_or_io_cause_claim() {

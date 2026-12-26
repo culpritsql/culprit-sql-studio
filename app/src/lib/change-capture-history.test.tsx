@@ -1,5 +1,5 @@
-import { nativeSection } from "../test/health-report";
-import { sectionBody } from "./report-sections";
+import { ownSection } from "../test/health-report";
+import { ownReport } from "./report-sections";
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ChangeCaptureHistory, CDC_HISTORY_SOURCES, CHANGE_FEED_HISTORY_SOURCES } from "../views/mssql/ChangeCaptureHistory";
@@ -59,14 +59,14 @@ test("native partial, denied, empty and disabled histories never disappear behin
   for (const name of ["cdc_empty", "cdc_disabled", "cdc_denied", "cdc_partial"] as const) {
     const report = health();
     const history = cdcHistoryCase(name);
-    report.sections.push(nativeSection({ kind: "cdc", body: [history] }));
+    report.sections.push(ownSection({ engine: "mssql", report: { kind: "cdc", body: [history] } }));
     const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="PostgreSQL" />);
     expect(html).toContain(history.summary);expect(html).not.toContain(t("ui.health.empty"));
   }
   for (const name of ["change_feed_empty", "change_feed_denied", "change_feed_partial"] as const) {
     const report = health();
     const history = changeFeedHistoryCase(name);
-    report.sections.push(nativeSection({ kind: "change_feed", body: [history] }));
+    report.sections.push(ownSection({ engine: "mssql", report: { kind: "change_feed", body: [history] } }));
     const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="PostgreSQL" />);
     expect(html).toContain(history.summary);expect(html).not.toContain(t("ui.health.empty"));
   }
@@ -109,8 +109,8 @@ test("one unavailable family never replaces its independently observed sibling o
   const cdc = cdcHistoryCase("cdc_denied");
   const feed = changeFeedHistoryCase("change_feed_exact");
   report.sections.push(
-    nativeSection({ kind: "cdc", body: [cdc] }),
-    nativeSection({ kind: "change_feed", body: [feed] }),
+    ownSection({ engine: "mssql", report: { kind: "cdc", body: [cdc] } }),
+    ownSection({ engine: "mssql", report: { kind: "change_feed", body: [feed] } }),
   );
   const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="SQL Server" />);
   expect(html).toContain(cdc.summary);
@@ -118,6 +118,6 @@ test("one unavailable family never replaces its independently observed sibling o
   expect(html).toContain(feed.context!.observed_from);
   expect(html).toContain(feed.context!.observed_until);
   expect(html).not.toContain(t("ui.health.empty"));
-  expect(sectionBody(report, "native", "cdc")?.[0]?.source_state).toBe(cdc.source_state);
-  expect(sectionBody(report, "native", "change_feed")?.[0]?.context).toEqual(feed.context);
+  expect(ownReport(report, "mssql", "cdc")?.[0]?.source_state).toBe(cdc.source_state);
+  expect(ownReport(report, "mssql", "change_feed")?.[0]?.context).toEqual(feed.context);
 });

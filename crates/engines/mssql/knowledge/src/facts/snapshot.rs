@@ -23,12 +23,12 @@ impl<Row> OwnRow for Row where Row: HostRow + LendsMut<FactIn<Row>> + Lends<Oper
 
 /// The host's capture, as SQL Server sees it.
 pub trait OwnSource:
-    HostSource<Row: OwnRow, NativeDataset: From<MssqlDataset> + PartialEq> + Lends<FactIn<<Self as HostSource>::Row>>
+    HostSource<Row: OwnRow, NativeDataset: From<MssqlDataset> + PartialEq + Copy> + Lends<FactIn<<Self as HostSource>::Row>>
 {
 }
 
 impl<Source> OwnSource for Source where
-    Source: HostSource<Row: OwnRow, NativeDataset: From<MssqlDataset> + PartialEq> + Lends<FactIn<Source::Row>>
+    Source: HostSource<Row: OwnRow, NativeDataset: From<MssqlDataset> + PartialEq + Copy> + Lends<FactIn<Source::Row>>
 {
 }
 

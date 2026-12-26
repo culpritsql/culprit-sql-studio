@@ -1,0 +1,70 @@
+//! The reports that only SQL Server has, as a test asks for them: made from the rows of a fixture, or taken out of a
+//! finished report.
+use super::{CollectionDescription, TelemetryRecord};
+use culprit_core::{
+    EngineReport, EngineReportKind, LocalCaptureAnalysisKind, SectionSet,
+    collected_resource_analysis::CollectedResourceAnalysis,
+    evidence::EvidenceCapture,
+    retained_synthesis::{collected_resources::engine_report_in, operational_reports::explain_rows},
+};
+use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
+
+macro_rules! own_reports {
+    (@hold Vec $report:ident) => { vec![$report] };
+    (@hold Box $report:ident) => { Box::new($report) };
+    (@only Vec $held:ident) => {{
+        let [report] = $held.as_slice() else { panic!("one capture is one report") };
+        report
+    }};
+    (@only Box $held:ident) => { $held.as_ref() };
+    ($($name:ident => $kind:ident($held:ident<$report:ty>)),+ $(,)?) => {$(
+        pub mod $name {
+            use super::*;
+
+            pub const KIND: EngineReportKind = EngineReportKind::Mssql(MssqlReportKind::$kind);
+            pub const ANALYSIS: LocalCaptureAnalysisKind = LocalCaptureAnalysisKind::Engine(KIND);
+
+            pub fn finished(report: $report) -> EngineReport {
+                EngineReport::Mssql(MssqlReport::$kind(own_reports!(@hold $held report)))
+            }
+
+            /// One report of a scan has one or several captures.
+            pub fn all(report: &EngineReport) -> &$held<$report> {
+                let EngineReport::Mssql(MssqlReport::$kind(held)) = report else { panic!("another report") };
+                held
+            }
+
+            /// One saved capture is one report.
+            pub fn only(report: &EngineReport) -> &$report {
+                let held = all(report);
+                own_reports!(@only $held held)
+            }
+
+            pub fn explained(source: &CollectionDescription, records: &[TelemetryRecord]) -> $report {
+                let rows = records.iter().map(|record| {
+                    let TelemetryRecord::Operational(row) = record else { panic!("only rows of the engine") };
+                    row
+                });
+                only(&explain_rows(KIND, source, rows, true).unwrap()).clone()
+            }
+
+            /// What the engine makes of the capture in the archive.
+            pub fn replayed(capture: &EvidenceCapture) -> CollectedResourceAnalysis<EngineReport> {
+                engine_report_in(capture, &culprit_portable_roster::builtin_roster(), KIND).unwrap()
+            }
+
+            pub fn section(sections: &SectionSet) -> Option<&$held<$report>> {
+                sections.engine_reports().find(|own| own.kind() == KIND).map(all)
+            }
+        }
+    )+};
+}
+
+own_reports! {
+    backup_history => BackupHistory(Box<culprit_mssql::backup_history::BackupHistoryReport>),
+    cdc => Cdc(Vec<culprit_mssql::operations::cdc::CdcReport>),
+    change_feed => ChangeFeed(Vec<culprit_mssql::operations::change_feed::ChangeFeedReport>),
+    columnstore_rowgroups => ColumnstoreRowgroups(Box<culprit_mssql::columnstore_rowgroups::ColumnstoreRowgroupReport>),
+    full_text_populations => FullTextPopulations(Vec<culprit_mssql::operations::full_text_populations::FullTextPopulationReport>),
+    table_memory => TableMemory(Vec<culprit_mssql::operations::table_memory::TableMemoryReport>),
+}

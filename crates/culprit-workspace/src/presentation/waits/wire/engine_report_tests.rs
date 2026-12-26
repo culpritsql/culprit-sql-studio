@@ -70,6 +70,21 @@ fn regular_waits_uses_the_same_projection_and_its_existing_entry_limit() {
 }
 
 #[test]
+fn each_history_of_changes_stands_under_its_own_name_in_the_whole_answer() {
+    let mut report: Report = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/mssql-demo.report.json"
+    )))
+    .unwrap();
+    let reason = culprit_model::message!("view.change_capture.history.invalid");
+    let own = MssqlReport::ChangeFeed(vec![culprit_mssql::operations::change_feed::unavailable(&reason)]);
+    report.put_engine_fixture(own.clone());
+    let answer = render_granted_fixture_report(&report).unwrap();
+    assert_eq!(answer["change_feed"], json!([own.shown(granted_policy_for(mssql())).only().unwrap()]));
+    assert!(answer.get("cdc").is_none(), "nobody asked for it");
+}
+
+#[test]
 fn a_printed_scan_has_every_report_that_only_its_engine_makes() {
     let mut report: Report = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),

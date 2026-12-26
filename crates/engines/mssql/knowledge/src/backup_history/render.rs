@@ -1,6 +1,6 @@
 use super::*;
 use crate::facts::{MssqlFact, snapshot::SnapshotSample};
-use culprit_model::{format, t};
+use culprit_model::{format, message, t};
 
 /// One native backup roster with its original database, member and coverage.
 pub struct BackupHistoryRead<'a> {
@@ -93,7 +93,7 @@ impl<'a> BackupHistoryRead<'a> {
             source: coverage.clone(),
             source_state,
             read_complete,
-            title: t!("view.backup_history.title"),
+            title: message!("view.backup_history.title").into(),
             summary,
             limitations,
             entries,

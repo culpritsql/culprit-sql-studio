@@ -1,6 +1,7 @@
 use super::{CollectionDescription, NativeReadContext, Result, test_context};
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{SnapshotDataset, SourceObservation, StateSnapshotDescription};
+use crate::{EngineReport, EngineReportKind, retained_synthesis::operational_reports::explain_rows};
 use culprit_model::Counter;
 use culprit_model::t;
 use culprit_model::time::ResetMarker;
@@ -8,9 +9,10 @@ use culprit_model::{
     ErrorCode, SourceContinuity, SourceState, StateSourceCoverage, sections::change_capture::ChangeCaptureEntryKind,
 };
 use culprit_mssql::operations::cdc::{
-    self, CdcReport, MSSQL_CDC_ERRORS_SOURCE, MSSQL_CDC_SCANS_SOURCE, MSSQL_CDC_STATUS_SOURCE, MssqlCdcData,
-    MssqlCdcError, MssqlCdcObservation, MssqlCdcPermission, MssqlCdcScanSession, MssqlCdcStatus,
+    CdcReport, MSSQL_CDC_ERRORS_SOURCE, MSSQL_CDC_SCANS_SOURCE, MSSQL_CDC_STATUS_SOURCE, MssqlCdcData, MssqlCdcError,
+    MssqlCdcObservation, MssqlCdcPermission, MssqlCdcScanSession, MssqlCdcStatus,
 };
+use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionTarget;
 use culprit_protocol::SourcePartition;
@@ -101,7 +103,9 @@ pub(super) fn original() -> (CollectionDescription, Vec<crate::Observation>) {
     (source, rows)
 }
 fn report(source: &CollectionDescription, rows: &[crate::Observation], read_complete: bool) -> Result<CdcReport> {
-    cdc::explain_rows(source, rows, read_complete)
+    let report = explain_rows(EngineReportKind::Mssql(MssqlReportKind::Cdc), source, rows, read_complete)?;
+    let EngineReport::Mssql(MssqlReport::Cdc(mut reports)) = report else { panic!("another report") };
+    Ok(reports.pop().unwrap())
 }
 #[test]
 fn genuine_native_error_and_scan_points_keep_independent_roles_units_and_clocks() {

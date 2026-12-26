@@ -4,8 +4,6 @@ use super::*;
 use crate::reports::mssql::IndexedViewsReport;
 use crate::reports::mssql::InstanceResourceReport;
 use crate::reports::mssql::PerformanceCounterReport;
-use crate::reports::mssql::TableMemoryReport;
-use crate::reports::mssql::{CdcReport, ChangeFeedReport};
 use culprit_check_kit::own_reports::OwnReport;
 use culprit_core::{
     EngineReport, HistoricalSourceOverhead, IndexConfigurationReport, ProviderAcquisitionReport, SectionSet,
@@ -16,11 +14,8 @@ use culprit_mssql_portable::reports::managed_instance::ManagedInstanceResourceRe
 pub(crate) enum PreparedSection<'a> {
     ManagedInstance(&'a ManagedInstanceResourceReport),
     Numa(&'a [InstanceResourceReport]),
-    Cdc(&'a [CdcReport]),
-    ChangeFeed(&'a [ChangeFeedReport]),
     /// A report that only the scan's own engine has.
     Own(&'a EngineReport),
-    TableMemory(&'a [TableMemoryReport]),
     ProviderAcquisition(&'a ProviderAcquisitionReport),
     HistoricalAcquisition(&'a [HistoricalSourceOverhead]),
     IndexedViews(&'a [IndexedViewsReport]),
@@ -32,15 +27,12 @@ pub(crate) fn prepared_sections(report: &SectionSet) -> impl Iterator<Item = Pre
     [
         report.managed_instance_resources().map(PreparedSection::ManagedInstance),
         report.numa_nodes().map(PreparedSection::Numa),
-        report.cdc().map(PreparedSection::Cdc),
-        report.change_feed().map(PreparedSection::ChangeFeed),
     ]
     .into_iter()
     .flatten()
     .chain(report.engine_reports().map(PreparedSection::Own))
     .chain(
         [
-            report.table_memory().map(PreparedSection::TableMemory),
             report.provider_acquisition().map(PreparedSection::ProviderAcquisition),
             report.source_acquisitions().filter(|items| !items.is_empty()).map(PreparedSection::HistoricalAcquisition),
             report.indexed_views().filter(|items| !items.is_empty()).map(PreparedSection::IndexedViews),
@@ -59,10 +51,7 @@ pub fn scan_text(report: &SectionSet, full: bool) -> Vec<String> {
         match section {
             PreparedSection::ManagedInstance(view) => sections.push(managed_instance_resources(view)),
             PreparedSection::Numa(views) => sections.extend(views.iter().map(instance_resources)),
-            PreparedSection::Cdc(views) => sections.extend(views.iter().map(cdc)),
-            PreparedSection::ChangeFeed(views) => sections.extend(views.iter().map(change_feed)),
             PreparedSection::Own(report) => sections.extend(report.text().all()),
-            PreparedSection::TableMemory(views) => sections.extend(views.iter().map(table_memory)),
             PreparedSection::ProviderAcquisition(view) if full => sections.push(provider_acquisition(view)),
             PreparedSection::ProviderAcquisition(view) => sections.push(provider_acquisition_brief(view)),
             PreparedSection::HistoricalAcquisition(views) => sections.push(historical_source_overhead(views)),

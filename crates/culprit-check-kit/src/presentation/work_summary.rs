@@ -1,6 +1,6 @@
 //! One brief human report: what it says, how its sources ended, its first entries and its first limitation.
 use super::text;
-use culprit_model::{SourceOutcome, SourceState, t};
+use culprit_model::{Metric, SourceOutcome, SourceState, format, t};
 
 pub const OBSERVATION_DETAIL_CHARS: usize = 1024;
 
@@ -21,6 +21,14 @@ pub fn native_work_summary<'a>(
     entries: impl Iterator<Item = (&'a str, Vec<String>)>,
 ) -> String {
     render_summary(summary, |text| append_native_work_entries(text, entries))
+}
+
+/// Every measured value with its label. One without a value has nothing to say here.
+pub fn metric_lines(metrics: &[Metric]) -> impl Iterator<Item = String> + '_ {
+    metrics.iter().filter_map(|metric| {
+        let value = metric.text.as_ref()?;
+        Some(format!("{}: {}", metric.label, format::escaped_preview(value, OBSERVATION_DETAIL_CHARS).text))
+    })
 }
 
 pub fn append_native_work_entries<'a>(text: &mut String, entries: impl Iterator<Item = (&'a str, Vec<String>)>) {

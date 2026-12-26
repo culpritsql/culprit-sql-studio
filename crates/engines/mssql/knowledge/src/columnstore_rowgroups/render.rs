@@ -117,7 +117,7 @@ impl<'a> ColumnstoreRowgroupRead<'a> {
             read_complete,
             native_rows: coverage.records,
             observed_rows: points.len() as u32,
-            title: t!("view.columnstore_rowgroups.title"),
+            title: message!("view.columnstore_rowgroups.title").into(),
             summary: if matches!(state, SourceState::Collected | SourceState::Empty) {
                 t!("view.columnstore_rowgroups.summary", count = format::digits(points.len().to_string()))
             } else {

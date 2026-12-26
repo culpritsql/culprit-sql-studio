@@ -1,3 +1,4 @@
+use super::report_tests::explained;
 use crate::telemetry::{CollectionDescription, SourceObservation};
 use crate::telemetry::{
     CollectionRequest, CollectionSelection, ExportedRecord, RecipeSelector, TelemetryCollection, TelemetryRecord,
@@ -313,13 +314,13 @@ fn full_text_rows_keep_their_original_positions_even_in_a_partial_replay() {
         )
     };
     assert!(export(&source).is_err());
-    assert!(full_text_populations::explain_rows(&source, &[&row], false).is_err());
+    assert!(explained(&source, [&row], false).is_err());
 
     // A surviving second position is valid when the original capture really contained two rows.
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
     snapshot.records = 2;
     snapshot.sources[0].records = 2;
     assert!(export(&source).is_ok());
-    assert!(full_text_populations::explain_rows(&source, &[&row], false).is_ok());
-    assert!(full_text_populations::explain_rows(&source, &[&row], true).is_err());
+    assert!(explained(&source, [&row], false).is_ok());
+    assert!(explained(&source, [&row], true).is_err());
 }

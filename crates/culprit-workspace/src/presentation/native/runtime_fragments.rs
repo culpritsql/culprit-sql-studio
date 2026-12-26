@@ -1,4 +1,4 @@
-use super::{SourceQualification, Summary, append_remaining_limitations, native_metrics, native_work_summary};
+use super::{SourceQualification, Summary, append_remaining_limitations, metric_lines, native_work_summary};
 use culprit_core::query_runtime_report::QueryRuntimeFragmentReport;
 use culprit_model::{format, t};
 pub fn runtime_fragments(report: &QueryRuntimeFragmentReport) -> String {
@@ -10,12 +10,10 @@ pub fn runtime_fragments(report: &QueryRuntimeFragmentReport) -> String {
             let mut fields = entry
                 .metrics
                 .iter()
-                .flat_map(|metric| {
-                    native_metrics(&metric.statistics).map(|value| format!("{}: {}", metric.title, value))
-                })
+                .flat_map(|metric| metric_lines(&metric.statistics).map(|value| format!("{}: {}", metric.title, value)))
                 .collect::<Vec<_>>();
             if let Some(pages) = &entry.page_server_explanation {
-                fields.extend(native_metrics(&pages.metrics));
+                fields.extend(metric_lines(&pages.metrics));
             }
             (title, fields)
         })

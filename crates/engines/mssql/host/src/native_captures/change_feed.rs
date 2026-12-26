@@ -1,11 +1,10 @@
 //! Check the sealed native change-feed snapshots and the distinct coverage of each population.
 
 use culprit_core::telemetry::NativeDataset;
+use culprit_core::{EngineReport, EngineReportKind, retained_synthesis::operational_reports::explain_rows};
+use culprit_mssql::operations::change_capture::{self, ChangeCapturePoint};
 use culprit_mssql::operations::change_feed::MssqlChangeFeedData;
-use culprit_mssql::operations::{
-    change_capture::{self, ChangeCapturePoint},
-    change_feed,
-};
+use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
 
 use culprit_mssql_portable::capture::MssqlDataset;
 
@@ -73,7 +72,12 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Canc
             Ok(row)
         })
         .collect::<Result<Vec<_>>>()?;
-    let report = change_feed::explain_rows(source, rows.iter().copied(), true)?;
+    let kind = EngineReportKind::Mssql(MssqlReportKind::ChangeFeed);
+    let EngineReport::Mssql(MssqlReport::ChangeFeed(reports)) = explain_rows(kind, source, rows.iter().copied(), true)?
+    else {
+        return Err(invalid_data());
+    };
+    let [report] = reports.as_slice() else { return Err(invalid_data()) };
     // Preserve the authoritative original before asserting native availability and independent original population checks.
     save_cost_receipt(
         directory,

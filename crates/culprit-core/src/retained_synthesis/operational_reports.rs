@@ -13,6 +13,8 @@ use culprit_evidence::original_projection::{
 use culprit_model::{Engine, engine_access::EngineAccess, error::Error, locate_error};
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
 pub(super) use engine::explain_original;
+#[cfg(any(test, feature = "test-support"))]
+pub use engine::explain_rows;
 pub use engine::keep_original;
 pub(super) use mssql::task_space;
 

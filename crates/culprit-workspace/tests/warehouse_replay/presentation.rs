@@ -71,7 +71,7 @@ fn assert_representations(
         let rows = value.pointer("/context/records").is_some_and(|rows| !rows.as_array().unwrap().is_empty());
         assert_eq!(rows, matches!(archive, Some(Archive::Original(_))), "{analysis:?}");
     }
-    if matches!(analysis, Analysis::ChangeFeed | Analysis::Cdc) {
+    if ["change-feed", "cdc"].contains(&analysis.name()) {
         let bounds = &report["original_read_bounds"];
         for field in [&report["title"], &report["summary"], &bounds["from"], &bounds["until"]] {
             assert!(text.contains(field.as_str().unwrap()), "{analysis:?} omitted {field}");

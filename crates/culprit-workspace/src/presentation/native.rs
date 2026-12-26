@@ -13,6 +13,8 @@ mod completed_spills;
 #[cfg(test)]
 mod maintenance_tests;
 #[cfg(test)]
+mod own_reports_tests;
+#[cfg(test)]
 mod participants_tests;
 #[cfg(test)]
 mod task_space_tests;
@@ -55,20 +57,7 @@ mod table_full_text;
 mod table_temporal;
 pub use table_full_text::table_full_text;
 pub use table_temporal::table_temporal;
-mod backup_history;
-mod columnstore_rowgroups;
-mod full_text_populations;
-pub use full_text_populations::full_text_populations;
-mod table_memory;
-pub use backup_history::backup_history;
-pub use columnstore_rowgroups::columnstore_rowgroups;
-pub use table_memory::table_memory;
-mod cdc;
-mod change_capture;
-mod change_feed;
-pub use change_feed::change_feed;
 mod database_properties;
-pub use cdc::cdc;
 pub use database_properties::database_properties;
 mod counter_ratios;
 mod performance_counters;
@@ -85,7 +74,7 @@ use crate::presentation::statement;
 use culprit_check_kit::presentation::request_labels;
 use culprit_check_kit::presentation::work_summary::{
     OBSERVATION_DETAIL_CHARS, SourceQualification, Summary, append_native_sources, append_remaining_limitations,
-    native_work_summary, render_summary,
+    metric_lines, native_work_summary, render_summary,
 };
 pub use page_waits::page_waits;
 pub use page_writers::page_wait_writers;
@@ -317,7 +306,7 @@ pub fn compilation(report: &CompilationReport) -> String {
         },
         report.entries.iter().map(|entry| {
             let mut details = vec![entry.explanation.to_string()];
-            details.extend(native_metrics(&entry.metrics));
+            details.extend(metric_lines(&entry.metrics));
             if let Some(statement) = &entry.statement {
                 details.push(statement.explanation.to_string());
                 if let Some(sql) = &statement.preview {
@@ -469,7 +458,7 @@ pub fn maintenance_progress(report: &culprit_core::MaintenanceProgressReport) ->
         },
         report.entries.iter().map(|entry| {
             let mut details = vec![entry.phase.clone()];
-            details.extend(native_metrics(&entry.metrics));
+            details.extend(metric_lines(&entry.metrics));
             (entry.title.as_str(), details)
         }),
     )
@@ -490,22 +479,10 @@ pub fn current_request_work(
         },
         report.entries.iter().map(|entry| {
             let mut details = vec![entry.explanation.to_string()];
-            details.extend(native_metrics(&entry.metrics));
+            details.extend(metric_lines(&entry.metrics));
             (entry.title.as_str(), details)
         }),
     )
-}
-
-fn native_metrics(metrics: &[culprit_model::Metric]) -> impl Iterator<Item = String> + '_ {
-    metrics.iter().filter_map(|metric| {
-        metric.text.as_ref().map(|value| {
-            format!(
-                "{}: {}",
-                metric.label,
-                culprit_model::format::escaped_preview(value, OBSERVATION_DETAIL_CHARS).text
-            )
-        })
-    })
 }
 
 pub fn cached_plans(report: &CachedPlanReport) -> String {

@@ -1,6 +1,7 @@
 use super::*;
 use crate::capture_fixtures::group_replication::GroupReplicationCase;
 use crate::capture_fixtures::group_replication::{group_replication_evidence, group_replication_report};
+use crate::capture_fixtures::own_reports;
 use culprit_core::{EngineReport, EngineReportKind};
 use culprit_model::{error::Result, limits::OperationGuard};
 use culprit_mysql_knowledge::own_reports::{MysqlReport, MysqlReportKind};
@@ -77,15 +78,6 @@ async fn wrong_saved_connection_or_analysis_kind_cannot_attach_a_group_read() {
     .unwrap();
     let id = &fixture.manifest.capture.observation_id;
     assert!(analyze(&reader, "another-saved-connection", id, KIND).await.is_err());
-    assert!(
-        analyze(
-            &reader,
-            "local-evidence",
-            id,
-            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TableMemory)
-        )
-        .await
-        .is_err()
-    );
+    assert!(analyze(&reader, "local-evidence", id, own_reports::table_memory::ANALYSIS).await.is_err());
     assert!(analyze(&reader, "local-evidence", id, KIND).await.is_ok());
 }

@@ -2,7 +2,7 @@
 //! recorded about itself.
 
 use crate::{
-    DatasetFields, DiagnosticCaptureRef, NativeReadContext, ObservedSample,
+    DatasetFields, DiagnosticCaptureRef, NativeReadContext, ObservedSample, StateSnapshotDescription,
     captured_snapshot::{CapturedSnapshotRead, OperationalSource},
     own_rows::{FactOwner, Lends, SharedBody, StoredRow},
     source_observation::CollectionSource,
@@ -154,6 +154,20 @@ impl<Fact, Dataset> SavedRead<'_, Fact, Dataset> {
 
     pub fn is_complete(&self) -> bool {
         matches!(self.kept, Kept::Everything)
+    }
+
+    /// The header as the read recorded it, for a scope that has to fit the whole of it.
+    pub fn header(&self) -> StateSnapshotDescription<DatasetFields<Dataset>>
+    where
+        Dataset: Copy,
+    {
+        StateSnapshotDescription {
+            dataset: self.dataset,
+            observed_from: self.context.observed_from.clone(),
+            observed_until: self.context.observed_until.clone(),
+            records: self.records,
+            sources: self.sources.to_vec(),
+        }
     }
 
     /// How each source ended, in the order of the read.

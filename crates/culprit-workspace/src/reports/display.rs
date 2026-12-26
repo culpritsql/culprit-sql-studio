@@ -62,7 +62,6 @@ impl Serialize for CliSections<'_> {
         map.serialize_entry("indexed_views", sections.indexed_views().unwrap_or_default())?;
         map.serialize_entry("source_acquisitions", sections.source_acquisitions().unwrap_or_default())?;
         map.serialize_entry("performance_counters", sections.performance_counters().unwrap_or_default())?;
-        map.serialize_entry("change_capture", &ChangeCapture(sections))?;
         for section in sections.iter() {
             match section {
                 ReportSection::Generic(_) => {}
@@ -73,30 +72,13 @@ impl Serialize for CliSections<'_> {
                     other => map.serialize_entry(other.id(), &other.body())?,
                 },
                 ReportSection::Native { detail, .. } => match detail {
-                    NativeDetail::Cdc(_)
-                    | NativeDetail::ChangeFeed(_)
-                    | NativeDetail::IndexedViews(_)
+                    NativeDetail::IndexedViews(_)
                     | NativeDetail::IndexConfiguration(_)
                     | NativeDetail::PerformanceCounters(_) => {}
                     other => map.serialize_entry(other.id(), &other.body())?,
                 },
                 ReportSection::Engine { detail, .. } => map.serialize_entry(detail.id(), &ReportBody(detail))?,
             }
-        }
-        map.end()
-    }
-}
-
-struct ChangeCapture<'a>(&'a SectionSet);
-
-impl Serialize for ChangeCapture<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut map = serializer.serialize_map(None)?;
-        if let Some(reports) = self.0.cdc() {
-            map.serialize_entry("cdc", reports)?;
-        }
-        if let Some(reports) = self.0.change_feed() {
-            map.serialize_entry("change_feed", reports)?;
         }
         map.end()
     }

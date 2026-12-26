@@ -1,15 +1,13 @@
 //! Rows of change data capture and of the change feed, saved and read again.
 use crate::{
-    ObservationBody,
+    EngineReportKind, ObservationBody,
     facts::{EngineFact, MssqlFact},
+    retained_synthesis::operational_reports::explain_rows,
     telemetry::CollectionDescription,
 };
 use culprit_model::Result;
-use culprit_mssql::operations::{
-    cdc,
-    change_capture::{ChangeCaptureSample, recorded_read},
-    change_feed,
-};
+use culprit_mssql::own_reports::MssqlReportKind;
+use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 use culprit_protocol::NativeReadContext;
 
 mod cdc_point_tests;
@@ -60,9 +58,11 @@ fn raw_export_and_replay_require_a_position_inside_each_declared_change_capture_
             .find(|coverage| coverage.source == row.source.as_str())
             .unwrap();
         assert_eq!(coverage.records, 1);
-        let family = row.change_capture_point().unwrap().family();
-        let partial = recorded_read(&source, family, false).unwrap();
-        assert!(partial.validate([&row]).is_ok());
+        let kind = EngineReportKind::Mssql(match row.change_capture_point().unwrap().family() {
+            MssqlChangeCaptureFamily::Cdc => MssqlReportKind::Cdc,
+            MssqlChangeCaptureFamily::ChangeFeed => MssqlReportKind::ChangeFeed,
+        });
+        assert!(explain_rows(kind, &source, [&row], false).is_ok());
         assert!(TelemetryRecord::Operational(row.clone()).into_export(&source, engine.spec()).is_ok());
         let ObservationBody::Engine(EngineFact::Mssql(fact)) = &mut row.body else { panic!() };
         row.key = match fact {
@@ -77,16 +77,7 @@ fn raw_export_and_replay_require_a_position_inside_each_declared_change_capture_
             _ => panic!(),
         };
         assert!(row.is_valid(), "the native key and intrinsic row limit still agree");
-        assert!(partial.validate([&row]).is_err());
-        match &row.body {
-            ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlCdc(_))) => {
-                assert!(cdc::explain_rows(&source, [&row], false).is_err());
-            }
-            ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlChangeFeed(_))) => {
-                assert!(change_feed::explain_rows(&source, [&row], false).is_err());
-            }
-            _ => panic!(),
-        }
+        assert!(explain_rows(kind, &source, [&row], false).is_err());
         assert!(TelemetryRecord::Operational(row).into_export(&source, engine.spec()).is_err());
     }
 }

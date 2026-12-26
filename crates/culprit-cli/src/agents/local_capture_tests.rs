@@ -19,6 +19,7 @@ use super::*;
 use clap::Parser;
 use culprit_core::telemetry::*;
 use culprit_model::{AuthKind, coverage::SourceState};
+use culprit_mssql::own_reports::MssqlReportKind;
 use culprit_native_collector::collector::analytical::test_support::LocalCaptureFixture;
 use culprit_native_collector::collector::outbox::CompletedCaptureBudget;
 use culprit_workspace::fixture_admission::recorded::page_server_read_evidence_cases;
@@ -42,6 +43,11 @@ fn local_originals_require_one_explicit_startup_directory_and_never_per_tool_sou
     let cli = crate::Cli::try_parse_from(["culprit", "mcp"]).unwrap();
     let crate::Command::Mcp(args) = cli.command else { panic!("MCP startup") };
     assert!(args.evidence_outbox.is_none());
+}
+
+/// A report that only SQL Server has, as an agent asks for it.
+fn own(kind: MssqlReportKind) -> LocalCaptureAnalysisKind {
+    LocalCaptureAnalysisKind::Engine(culprit_core::EngineReportKind::Mssql(kind))
 }
 
 /// These cases submit original observation IDs and compare the original bounded fields.

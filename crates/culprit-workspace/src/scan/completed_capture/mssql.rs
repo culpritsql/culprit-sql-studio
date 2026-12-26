@@ -42,10 +42,8 @@ pub(super) fn attachment(kind: Analysis, dataset: Option<SnapshotDataset>) -> Re
         Analysis::CompletedSpills => {
             |capture, owner| reads::CACHED_RUNTIME.admit(owner, Box::new(capture.into_cached_runtime_read()?))
         }
-        Analysis::TableMemory => |capture, owner| reads::TABLE_MEMORY.completed(capture, owner),
         Analysis::IndexConfiguration => |capture, owner| reads::INDEX_CONFIGURATION.completed(capture, owner),
         Analysis::IndexedViews => |capture, owner| reads::INDEXED_VIEWS.completed(capture, owner),
-        Analysis::FullTextPopulations => |capture, owner| reads::FULL_TEXT_POPULATIONS.completed(capture, owner),
         _ => return Err(unsupported()),
     };
     Ok(Attachment::Snapshot { dataset, decode: Box::new(decode) })

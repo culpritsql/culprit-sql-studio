@@ -1,7 +1,7 @@
 import type { TableMemoryReport } from "../views/mssql/reports";
 import type { Report } from "../gen/Report";
 import { t } from "../lib/i18n";
-import { healthReportFixture, nativeSection } from "./health-report";
+import { healthReportFixture, ownSection } from "./health-report";
 
 /** Presentation-only native facts; Rust owns all evidence and source admission. */
 export function tableMemoryReport(index = 0): TableMemoryReport {
@@ -28,7 +28,7 @@ export function tableMemoryReport(index = 0): TableMemoryReport {
   };
 }
 export function tableMemoryHealthReport(reports: TableMemoryReport[]): Report {
-  return healthReportFixture({ sections: [nativeSection({ kind: "table_memory", body: reports })],
+  return healthReportFixture({ sections: [ownSection({ engine: "mssql", report: { kind: "table_memory", body: reports } })],
     snapshot: { id: "selected-table-presentation", server: { engine: "mssql" }, pressure: null, resources: [], sources: [] },
   });
 }

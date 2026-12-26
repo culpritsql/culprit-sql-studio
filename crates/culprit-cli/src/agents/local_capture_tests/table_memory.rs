@@ -1,7 +1,6 @@
 use super::*;
 use culprit_model::plan::digest;
 use culprit_protocol::{DiagnosticCaptureRef, TelemetryStream};
-use culprit_workspace::LocalCaptureAnalysisKind;
 use culprit_workspace::fixture_admission::cases::TableMemoryCase;
 use culprit_workspace::fixture_admission::recorded::table_memory_evidence;
 #[tokio::test]
@@ -28,12 +27,8 @@ async fn actual_local_mcp_table_memory_route_preserves_canonical_values_and_qual
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) = analyze(
-            &server,
-            &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TableMemory),
-        )
-        .await;
+        let (error, value) =
+            analyze(&server, &fixture.manifest.capture.observation_id, own(MssqlReportKind::TableMemory)).await;
         assert!(!error, "{case:?}: {value}");
         assert_eq!(value["historical_context"], true);
         assert_eq!(value["native_scope_qualified"], true);
@@ -87,15 +82,7 @@ async fn actual_local_mcp_table_memory_route_preserves_canonical_values_and_qual
         }
         assert_eq!(calls.load(Ordering::SeqCst), 0);
         assert_eq!(
-            analyze(
-                &server,
-                &fixture.manifest.capture.observation_id,
-                LocalCaptureAnalysisKind::Mssql(
-                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TableMemory
-                )
-            )
-            .await
-            .1,
+            analyze(&server, &fixture.manifest.capture.observation_id, own(MssqlReportKind::TableMemory)).await.1,
             value
         );
     }
@@ -116,26 +103,8 @@ async fn local_mcp_wrong_kind_connection_and_missing_table_memory_originals_neve
     let calls = Arc::new(AtomicUsize::new(0));
     let server = server(&fixture, calls.clone());
     let id = &fixture.manifest.capture.observation_id;
-    assert!(
-        analyze(
-            &server,
-            id,
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ColumnstoreRowgroups
-            )
-        )
-        .await
-        .0
-    );
+    assert!(analyze(&server, id, own(MssqlReportKind::ColumnstoreRowgroups)).await.0);
     std::fs::remove_file(fixture.capture_directory.join(file)).unwrap();
-    assert!(
-        analyze(
-            &server,
-            id,
-            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TableMemory)
-        )
-        .await
-        .0
-    );
+    assert!(analyze(&server, id, own(MssqlReportKind::TableMemory)).await.0);
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 }

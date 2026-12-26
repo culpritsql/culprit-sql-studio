@@ -91,6 +91,7 @@ pub mod object_definitions;
 pub mod observations;
 pub mod output_blocking;
 pub mod output_grant;
+pub mod own_reports;
 pub mod page_server_reads;
 pub mod page_task_holders;
 pub mod page_waits;

@@ -1,22 +1,19 @@
 use super::*;
 use crate::capture_fixtures::cdc::CdcCase;
 use crate::capture_fixtures::cdc::cdc_evidence;
-use crate::reports::mssql::CdcReport;
-use culprit_core::telemetry::*;
-use culprit_mssql::operations::cdc;
+use culprit_mssql::operations::cdc::CdcReport;
 fn report(case: CdcCase) -> CdcReport {
-    let (source, rows) = cdc_evidence(case);
-    let rows = rows.iter().map(|row| match row {
-        TelemetryRecord::Operational(row) => row,
-        _ => unreachable!(),
-    });
-    cdc::explain_rows(&source, rows, true).unwrap()
+    let (source, records) = cdc_evidence(case);
+    own_reports::cdc::explained(&source, &records)
+}
+fn words(report: &CdcReport) -> String {
+    text(own_reports::cdc::finished(report.clone()))
 }
 #[test]
 fn cdc_human_output_preserves_original_actions_qualifications_and_unavailable_states() {
     for case in CdcCase::ALL {
         let report = report(case);
-        let text = cdc(&report);
+        let text = words(&report);
         assert!(text.contains(&report.summary));
         for limitation in &report.limitations {
             assert!(text.contains(limitation));
@@ -43,7 +40,7 @@ fn cdc_human_native_values_are_escaped_and_entry_display_remains_bounded() {
     entry.title = culprit_model::i18n::ReportText::display_only("omitted-native-entry");
     report.entries.push(entry);
     report.entries[1].fields[0].value = Some(format!("native\n\u{1b}[31m{}", "界".repeat(200)));
-    let text = cdc(&report);
+    let text = words(&report);
     assert!(!text.contains("omitted-native-entry"));
     assert!(!text.contains('\u{1b}'));
     assert!(text.contains("\\n") && text.contains("\\u{1b}"));
@@ -54,7 +51,7 @@ fn withdrawn_cdc_has_no_fabricated_read_window_or_healthy_empty() {
     let r =
         culprit_mssql::operations::cdc::unavailable(&culprit_model::message!("view.change_capture.history.invalid"));
     assert!(r.context.is_none());
-    let text = cdc(&r);
+    let text = words(&r);
     assert!(text.contains(&r.summary));
     assert!(!text.contains("2020-01-01"));
     assert!(r.entries.is_empty() && !r.read_complete);

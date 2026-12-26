@@ -37,7 +37,6 @@ pub trait EvidencePresenter {
 mod activity;
 mod capacity;
 mod catalog;
-mod change;
 mod operations;
 mod queries;
 mod sections;
@@ -94,7 +93,6 @@ fn present_selected(
         Some(Analysis::Jobs) => view.jobs(),
         Some(Analysis::Replication) => view.replication(),
         Some(Analysis::WaitCounters) => view.wait_counters(),
-        Some(Analysis::BackupHistory) => view.backup_history(),
         Some(Analysis::Tuning) => view.tuning(),
         Some(Analysis::Cleanup) => view.cleanup(),
         Some(Analysis::IndexedViews) => view.indexed_views(),
@@ -102,17 +100,12 @@ fn present_selected(
         Some(Analysis::TableTemporal) => view.table_temporal(),
         Some(Analysis::TableFullText) => view.table_full_text(),
         Some(Analysis::DatabaseProperties) => view.database_properties(),
-        Some(Analysis::TableMemory) => view.table_memory(),
-        Some(Analysis::ColumnstoreRowgroups) => view.columnstore_rowgroups(),
-        Some(Analysis::FullTextPopulations) => view.full_text_populations(),
         Some(Analysis::Storage) => view.storage(),
         Some(Analysis::ManagedInstanceResources) => view.managed_instance_resources(),
         Some(Analysis::InstanceResources) => view.instance_resources(),
         Some(Analysis::PerformanceCounters) => view.performance_counters(),
         Some(Analysis::CounterRatios) => view.counter_ratios(),
         Some(Analysis::ConnectionOutcomes) => view.connection_outcomes(),
-        Some(Analysis::ChangeFeed) => view.change_feed(),
-        Some(Analysis::Cdc) => view.cdc(),
         Some(Analysis::Section(asked)) => view.section(asked),
         Some(Analysis::Report(asked)) => view.engine_report(asked),
     }

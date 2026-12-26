@@ -81,6 +81,23 @@ fn lend<'a>(
     SavedRead::lend(source, capture, source.recorded_scope(), rows, |row| row.body.engine_fact(), complete)
 }
 
+/// What an engine says about rows that a test holds, as if they were read from a saved capture.
+#[cfg(any(test, feature = "test-support"))]
+pub fn explain_rows<'a>(
+    kind: EngineReportKind,
+    source: &CollectionDescription,
+    rows: impl IntoIterator<Item = &'a Observation>,
+    complete: bool,
+) -> Result<EngineReport> {
+    let capture = DiagnosticCaptureRef {
+        capture: culprit_model::CaptureIdentity { observation_id: "rows-of-a-test".into(), revision: None },
+        manifest_sha256: Default::default(),
+        source_scope_id: String::new(),
+    };
+    let owner = crate::telemetry::fixture::fixture_engine(source.target.engine());
+    explain(kind, source, EngineAccess::admitted(owner), || lend(source, &capture, rows, complete))
+}
+
 fn broken(cause: Error) -> Error {
     remap_integrity(&cause, |error| locate_error!(error))
 }

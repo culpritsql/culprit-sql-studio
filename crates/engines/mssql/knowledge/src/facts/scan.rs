@@ -43,7 +43,7 @@ use culprit_mssql_portable::{
 use culprit_protocol::{
     capture_history::{OperationalReceipt, RecordedRead, SavedCapture},
     captured_snapshot::CapturedSnapshotRead,
-    own_rows::Lends,
+    own_rows::{HostRow, Lends},
     own_scan::{HostScan, LendsCatalog, LendsPlans, Place, RowOf, SavedReads, ScanFacts, ScanMeasures},
     settings::SettingObservation,
 };
@@ -172,10 +172,13 @@ pub enum SavedOriginals {
     ProcessCpu,
 }
 
-type Originals<Scan> = SavedReads<FactIn<RowOf<Scan>>, ReadIn<Scan>>;
+/// SQL Server's facts with a host's types, and the whole captures that they hold.
+type Originals<Row> = SavedReads<FactIn<Row>, CaptureOf<Row>>;
+/// A whole capture with the rows of one host.
+type CaptureOf<Row> = CapturedSnapshotRead<<Row as HostRow>::Source, Row>;
 
 impl SavedOriginals {
-    fn of<Scan: OwnScan>(self) -> Originals<Scan> {
+    fn of<Row: HostRow>(self) -> Originals<Row> {
         use MeasurementScope::{Database, Server};
         macro_rules! held_by {
             ($kind:ident, $source:expr, $scope:expr) => {
@@ -201,14 +204,16 @@ impl SavedOriginals {
     where
         ReadIn<Scan>: SavedCapture,
     {
-        self.of::<Scan>().iter(scan)
+        self.of::<RowOf<Scan>>().iter(scan)
     }
 
-    pub fn append<Scan: OwnScan>(self, scan: &mut Scan, read: Box<ReadIn<Scan>>) -> Result<()>
+    pub fn append<Row, Scan>(self, scan: &mut Scan, read: Box<CaptureOf<Row>>) -> Result<()>
     where
-        ReadIn<Scan>: SavedCapture,
+        Row: HostRow,
+        Scan: ScanFacts<FactIn<Row>>,
+        CaptureOf<Row>: SavedCapture,
     {
-        self.of::<Scan>().append(scan, read)
+        self.of::<Row>().append(scan, read)
     }
 }
 
@@ -223,7 +228,7 @@ impl SavedOriginals {
     }
 
     pub fn replace_for_test<Scan: OwnScan>(self, scan: &mut Scan, records: Vec<SavedIn<Scan>>) {
-        let kind = self.of::<Scan>();
+        let kind = self.of::<RowOf<Scan>>();
         scan.remove(&|fact| (kind.lend)(fact).is_some());
         for record in records {
             scan.add(kind.source, kind.scope, (kind.hold)(record));
@@ -235,9 +240,9 @@ pub fn change_capture_originals<Scan: OwnScan>(scan: &Scan, family: MssqlChangeC
     change_capture(scan).map_or(&[], |histories| histories.originals(family))
 }
 
-pub fn set_change_capture<Scan: OwnScan>(
+pub fn set_change_capture<Row: HostRow, Scan: ScanFacts<FactIn<Row>>>(
     scan: &mut Scan,
-    value: RecordedChangeCaptureHistories<ReadIn<Scan>>,
+    value: RecordedChangeCaptureHistories<CaptureOf<Row>>,
 ) -> Result<()> {
     let originals = |family| value.originals(family).len();
     let non_empty = change_capture_has_originals(
@@ -250,13 +255,15 @@ pub fn set_change_capture<Scan: OwnScan>(
     )
 }
 
-pub fn append_change_capture<Scan: OwnScan>(
+pub fn append_change_capture<Row, Scan>(
     scan: &mut Scan,
     family: MssqlChangeCaptureFamily,
-    read: Box<ReadIn<Scan>>,
+    read: Box<CaptureOf<Row>>,
 ) -> Result<()>
 where
-    ReadIn<Scan>: OperationalReceipt<NativeDataset: From<crate::dataset::MssqlDataset> + PartialEq>,
+    Row: HostRow,
+    Scan: ScanFacts<FactIn<Row>>,
+    CaptureOf<Row>: OperationalReceipt<NativeDataset: From<crate::dataset::MssqlDataset> + PartialEq>,
 {
     if let Some(MssqlFact::ChangeCapture(histories)) =
         scan.place_mut(culprit_protocol::scan_places!(@place MssqlFact ChangeCapture))?

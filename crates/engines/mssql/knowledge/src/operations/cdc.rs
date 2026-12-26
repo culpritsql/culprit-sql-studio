@@ -1,9 +1,8 @@
 //! CDC DMV rows are retained points. Scan IDs and process epochs do not establish a CDC reset generation.
-use super::change_capture::{self, MssqlChangeCaptureFamily, local_time, lsn};
-use crate::facts::snapshot::OwnSource;
+use super::change_capture::{local_time, lsn};
 use culprit_model::Counter;
 use culprit_model::{Result, time::ObservationBounds};
-use culprit_protocol::{CollectionStop, NativeReadContext, captured_snapshot::CapturedSnapshotRead};
+use culprit_protocol::{CollectionStop, NativeReadContext};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -180,19 +179,4 @@ impl MssqlCdcObservation {
 
 fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()
-}
-
-pub fn explain_capture<Source: OwnSource>(read: &CapturedSnapshotRead<Source, Source::Row>) -> Result<CdcReport> {
-    explain(change_capture::captured_read(read, MssqlChangeCaptureFamily::Cdc)?, &read.observations)
-}
-
-pub fn explain_rows<'a, Source: OwnSource>(
-    source: &Source,
-    rows: impl IntoIterator<Item = &'a Source::Row>,
-    read_complete: bool,
-) -> Result<CdcReport>
-where
-    Source::Row: 'a,
-{
-    explain(change_capture::recorded_read(source, MssqlChangeCaptureFamily::Cdc, read_complete)?, rows)
 }

@@ -5,16 +5,16 @@ import { openConnection, waitForReport } from "./demo";
 async function inject(page: Page, unavailable = false) {
   await waitForReport(page);
   await page.evaluate(async ({ storePath, fixturePath, unavailable, words }) => {
-    const { getState, setState, setScanId, setNative } = await import(storePath) as typeof import("./report-store");
+    const { getState, setState, setScanId, setOwn } = await import(storePath) as typeof import("./report-store");
     const { fullTextPopulationReport } = await import(fixturePath) as typeof import("../src/test/full-text-populations");
     const current = getState().report;
     if (current.status !== "ready") throw new Error("The owned demo report must be ready");
     const report = structuredClone(current.report);
     await setScanId(report, `full-text-presentation-${unavailable ? "withdrawn" : "recorded"}`);
     const original = fullTextPopulationReport();
-    setNative(report, { kind: "full_text_populations", body: [unavailable ? { ...original, original: null, native_rows: null, observed_rows: 0,
+    setOwn(report, { engine: "mssql", report: { kind: "full_text_populations", body: [unavailable ? { ...original, original: null, native_rows: null, observed_rows: 0,
       read_complete: false, entries: [], summary: words["view.full_text_populations.invalid"],
-      source: { source: original.source.source, state: "unavailable" as const, reason: { text: words["view.full_text_populations.invalid"] } } } : original] });
+      source: { source: original.source.source, state: "unavailable" as const, reason: { text: words["view.full_text_populations.invalid"] } } } : original] } });
     setState({ report: { ...current, report } });
   }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/full-text-populations.ts", unavailable, words: english });
 }

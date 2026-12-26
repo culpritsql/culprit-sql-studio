@@ -14,7 +14,7 @@ pub fn completed_spills(report: &CompletedSpillReport) -> String {
         },
         report.entries.iter().map(|entry| {
             let mut details = vec![entry.explanation.clone()];
-            details.extend(native_metrics(&entry.metrics));
+            details.extend(metric_lines(&entry.metrics));
             if let Some(sql) = &entry.statement_preview {
                 details.push(t!("evidence.cli.completed_spills.statement", sql = sql));
             }

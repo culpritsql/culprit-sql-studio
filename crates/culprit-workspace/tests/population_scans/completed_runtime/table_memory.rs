@@ -1,4 +1,5 @@
 use super::*;
+use crate::capture_fixtures::own_reports;
 use crate::capture_fixtures::table_memory::TableMemoryCase;
 use crate::capture_fixtures::table_memory::table_memory_evidence;
 use culprit_core::Report;
@@ -8,16 +9,12 @@ use culprit_protocol::provider_observation::ProviderReadKind;
 use culprit_protocol::{CollectionTarget, SourcePartition, SourceShutdown};
 use culprit_workspace::LocalSnapshotAnalysis;
 async fn analyze(captured: &Captured) -> LocalSnapshotAnalysis {
-    let result = captured
-        .analyze(LocalCaptureAnalysisKind::Mssql(
-            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TableMemory,
-        ))
-        .await;
+    let result = captured.analyze(own_reports::table_memory::ANALYSIS).await;
     let LocalCapturedAnalysis::Snapshot(result) = result else { panic!() };
     result
 }
 fn reports(report: &Report) -> &[TableMemoryReport] {
-    report.sections.table_memory().unwrap()
+    own_reports::table_memory::section(&report.sections).unwrap()
 }
 fn assert_original(report: &Report, source: &CollectionDescription) {
     let memories = culprit_mssql::facts::scan::SavedOriginals::TableMemory.copies(&report.snapshot);
@@ -45,9 +42,7 @@ async fn selected_table_memory_attaches_after_native_shutdown_and_replays_withou
                     "shop",
                     &options(),
                     CompletedCaptureScanInput {
-                        analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
-                            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TableMemory,
-                        )),
+                        analysis: CompletedCaptureAnalysis::new(own_reports::table_memory::ANALYSIS),
                         ..captured.input(&captured.outbox.delivery(), &CancellationToken::new())
                     },
                     operation,
@@ -61,23 +56,15 @@ async fn selected_table_memory_attaches_after_native_shutdown_and_replays_withou
         assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
         assert!(result.populations.iter().all(|report| {
             culprit_mssql::facts::scan::SavedOriginals::TableMemory.iter(&report.snapshot).next().is_none()
-                && report.sections.table_memory().is_none()
+                && own_reports::table_memory::section(&report.sections).is_none()
         }));
-        let expected = serde_json::to_value(result.requested.sections.table_memory()).unwrap();
+        let expected = serde_json::to_value(own_reports::table_memory::section(&result.requested.sections)).unwrap();
         let id = result.requested.snapshot.id.clone();
         drop(captured);
         let replay = workspace.reports().at("shop", &id).unwrap();
         assert_original(&replay, &source);
-        assert_eq!(serde_json::to_value(replay.sections.table_memory()).unwrap(), expected);
-        assert_eq!(
-            *culprit_workspace::reports::displayed_detail(
-                &serde_json::to_value(culprit_workspace::reports::display(&replay)).unwrap(),
-                "native",
-                "table_memory"
-            )
-            .unwrap(),
-            expected
-        );
+        assert_eq!(serde_json::to_value(own_reports::table_memory::section(&replay.sections)).unwrap(), expected);
+        assert_eq!(displayed_own(&replay, "mssql", "table_memory"), expected);
         assert_eq!(state.factories.load(Ordering::SeqCst), 1);
     }
 }
@@ -161,9 +148,7 @@ async fn wrong_saved_connection_cancelled_original_or_unconfirmed_scan_never_pub
                         "shop",
                         &options(),
                         CompletedCaptureScanInput {
-                            analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
-                                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TableMemory,
-                            )),
+                            analysis: CompletedCaptureAnalysis::new(own_reports::table_memory::ANALYSIS),
                             ..captured.input(&captured.outbox.delivery(), &cancellation)
                         },
                         operation,
@@ -199,7 +184,10 @@ async fn a_shared_scan_keeps_the_captured_read_and_what_it_says() {
     let original = captured.read(ScanAttachment::TABLE_MEMORY).await;
     let report = attach(&workspace, "shop", ScanAttachment::TABLE_MEMORY, original).await.unwrap();
     let shared = shared_replay(&workspace, &report);
-    assert_same_section(shared.sections.table_memory(), report.sections.table_memory());
+    assert_same_section(
+        own_reports::table_memory::section(&shared.sections),
+        own_reports::table_memory::section(&report.sections),
+    );
     assert_eq!(
         culprit_mssql::facts::scan::SavedOriginals::TableMemory.copies(&shared.snapshot),
         culprit_mssql::facts::scan::SavedOriginals::TableMemory.copies(&report.snapshot)

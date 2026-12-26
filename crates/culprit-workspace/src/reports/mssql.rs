@@ -10,11 +10,6 @@ pub(crate) type IndexedViewsReport =
 pub(crate) type PerformanceCounterReport =
     culprit_mssql_portable::reports::performance::PerformanceCounterReport<culprit_protocol::ObservationReadContext>;
 
-pub(crate) type CdcReport =
-    culprit_mssql_portable::reports::change_capture::CdcReport<culprit_protocol::NativeReadContext>;
-pub(crate) type ChangeFeedReport =
-    culprit_mssql_portable::reports::change_capture::ChangeFeedReport<culprit_protocol::NativeReadContext>;
-
 pub(crate) type CompilationReport =
     culprit_mssql_portable::reports::compilation::CompilationReport<culprit_protocol::DiagnosticEvidenceRef>;
 pub(crate) type CompilationExplanation =
@@ -43,12 +38,6 @@ pub(crate) type StorageReport = culprit_mssql_portable::reports::storage::Storag
     culprit_protocol::ObservationReadContext,
 >;
 
-pub(crate) type ColumnstoreRowgroupReport =
-    culprit_mssql_portable::reports::columnstore::ColumnstoreRowgroupReport<culprit_protocol::NativeReadContext>;
-
-pub(crate) type FullTextPopulationReport =
-    culprit_mssql_portable::reports::full_text::FullTextPopulationReport<culprit_protocol::NativeReadContext>;
-
 pub(crate) type CompletedSpillReport = culprit_mssql_portable::reports::statements::CompletedSpillReport<
     culprit_protocol::DiagnosticEvidenceRef,
     culprit_protocol::NativeReadContext,
@@ -57,12 +46,6 @@ pub(crate) type CompletedSpillEntry =
     culprit_mssql_portable::reports::statements::CompletedSpillEntry<culprit_protocol::DiagnosticEvidenceRef>;
 pub(crate) type CompletedSpillReference =
     culprit_mssql_portable::reports::statements::CompletedSpillReference<culprit_protocol::DiagnosticEvidenceRef>;
-
-pub(crate) type TableMemoryReport =
-    culprit_mssql_portable::reports::table_memory::TableMemoryReport<culprit_protocol::NativeReadContext>;
-
-pub(crate) type BackupHistoryReport =
-    culprit_mssql_portable::reports::backup::BackupHistoryReport<culprit_protocol::NativeReadContext>;
 
 pub(crate) type PageTaskHolderTargetCheck =
     culprit_mssql_portable::reports::page_waits::PageTaskHolderTargetCheck<culprit_protocol::NativeReadContext>;

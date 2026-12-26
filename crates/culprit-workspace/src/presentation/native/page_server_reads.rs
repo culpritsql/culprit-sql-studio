@@ -17,7 +17,7 @@ pub fn page_server_reads(report: &PageServerReadReport) -> String {
                 entry.explanation.summary.clone(),
                 t!("evidence.cli.page_server_reads.executions", count = format::digits(entry.executions.clone())),
             ];
-            details.extend(native_metrics(&entry.explanation.metrics));
+            details.extend(metric_lines(&entry.explanation.metrics));
             details.push(historical_reference(&entry.identity));
             if let PageServerReadEntryIdentity::RuntimeFragment { reference, .. } = &entry.identity
                 && let culprit_protocol::captured_snapshot::CapturedRecordReference::Informational { position } =

@@ -1,5 +1,7 @@
 use super::*;
+use culprit_core::{EngineReport, retained_synthesis::operational_reports::explain_rows};
 use culprit_model::{coverage::SourceState, plan::digest};
+use culprit_mssql::own_reports::MssqlReport;
 use culprit_mssql_portable::reports::backup::{MssqlBackupHistoryScope, MssqlBackupRecord};
 use culprit_mssql_portable::reports::columnstore::MssqlColumnstoreTarget;
 use culprit_protocol::TelemetryStream;
@@ -15,23 +17,11 @@ fn cases() -> Vec<(LocalCaptureAnalysisKind, CollectionDescription, Vec<Telemetr
         .into_iter()
         .map(|case| {
             let (source, rows) = columnstore_rowgroup_evidence(case);
-            (
-                LocalCaptureAnalysisKind::Mssql(
-                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ColumnstoreRowgroups,
-                ),
-                source,
-                rows,
-            )
+            (own(MssqlReportKind::ColumnstoreRowgroups), source, rows)
         })
         .chain(BackupHistoryCase::ALL.into_iter().map(|case| {
             let (source, rows) = backup_history_evidence(case);
-            (
-                LocalCaptureAnalysisKind::Mssql(
-                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::BackupHistory,
-                ),
-                source,
-                rows,
-            )
+            (own(MssqlReportKind::BackupHistory), source, rows)
         }))
         .collect()
 }
@@ -93,36 +83,15 @@ fn report_words(
     source: &CollectionDescription,
     rows: &[TelemetryRecord],
 ) -> (String, Vec<String>) {
-    let observations = rows
-        .iter()
-        .map(|row| match row {
-            TelemetryRecord::Operational(row) => row,
-            _ => unreachable!(),
-        })
-        .collect::<Vec<_>>();
-    match kind {
-        LocalCaptureAnalysisKind::Mssql(
-            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ColumnstoreRowgroups,
-        ) => {
-            let report =
-                culprit_core::analysis::columnstore_rowgroups::explain(culprit_core::evidence::OperationalRows {
-                    source,
-                    observations: &observations,
-                    read_complete: true,
-                })
-                .unwrap();
-            (report.summary, report.limitations)
-        }
-        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::BackupHistory) => {
-            let report = culprit_core::analysis::backup_history::explain(culprit_core::evidence::OperationalRows {
-                source,
-                observations: &observations,
-                read_complete: true,
-            })
-            .unwrap();
-            (report.summary, report.limitations)
-        }
-        _ => unreachable!(),
+    let LocalCaptureAnalysisKind::Engine(kind) = kind else { panic!("a report of the engine") };
+    let rows = rows.iter().map(|row| {
+        let TelemetryRecord::Operational(row) = row else { panic!("only rows of the engine") };
+        row
+    });
+    match explain_rows(kind, source, rows, true).unwrap() {
+        EngineReport::Mssql(MssqlReport::ColumnstoreRowgroups(report)) => (report.summary, report.limitations),
+        EngineReport::Mssql(MssqlReport::BackupHistory(report)) => (report.summary, report.limitations),
+        _ => panic!("another report"),
     }
 }
 
@@ -265,16 +234,8 @@ fn assert_private_proof_is_withheld(value: &Value) {
 
 #[tokio::test]
 async fn wrong_dataset_and_missing_originals_refuse_both_new_mcp_analyses_without_source_work() {
-    for kind in [
-        LocalCaptureAnalysisKind::Mssql(
-            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ColumnstoreRowgroups,
-        ),
-        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::BackupHistory),
-    ] {
-        let (source, rows) = if kind
-            == LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ColumnstoreRowgroups,
-            ) {
+    for kind in [own(MssqlReportKind::ColumnstoreRowgroups), own(MssqlReportKind::BackupHistory)] {
+        let (source, rows) = if kind == own(MssqlReportKind::ColumnstoreRowgroups) {
             columnstore_rowgroup_evidence(ColumnstoreRowgroupCase::States)
         } else {
             backup_history_evidence(BackupHistoryCase::MultipleRecords)
@@ -284,15 +245,10 @@ async fn wrong_dataset_and_missing_originals_refuse_both_new_mcp_analyses_withou
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
         let id = &fixture.manifest.capture.observation_id;
-        let wrong = if kind
-            == LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ColumnstoreRowgroups,
-            ) {
-            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::BackupHistory)
+        let wrong = if kind == own(MssqlReportKind::ColumnstoreRowgroups) {
+            own(MssqlReportKind::BackupHistory)
         } else {
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ColumnstoreRowgroups,
-            )
+            own(MssqlReportKind::ColumnstoreRowgroups)
         };
         let (error, value) = analyze(&server, id, wrong).await;
         assert!(error);
@@ -310,16 +266,8 @@ async fn wrong_dataset_and_missing_originals_refuse_both_new_mcp_analyses_withou
 
 #[tokio::test]
 async fn five_entry_presentation_limits_do_not_rewrite_native_counts_selection_or_backup_history_coverage() {
-    for kind in [
-        LocalCaptureAnalysisKind::Mssql(
-            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ColumnstoreRowgroups,
-        ),
-        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::BackupHistory),
-    ] {
-        let (mut source, rows) = if kind
-            == LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ColumnstoreRowgroups,
-            ) {
+    for kind in [own(MssqlReportKind::ColumnstoreRowgroups), own(MssqlReportKind::BackupHistory)] {
+        let (mut source, rows) = if kind == own(MssqlReportKind::ColumnstoreRowgroups) {
             columnstore_rowgroup_evidence(ColumnstoreRowgroupCase::States)
         } else {
             backup_history_evidence(BackupHistoryCase::MsdbNative)
@@ -388,11 +336,7 @@ async fn five_entry_presentation_limits_do_not_rewrite_native_counts_selection_o
         let entries = report["entries"].as_array().unwrap();
         assert_eq!(entries.len(), 5);
         assert_references(&fixture, &source, &rows, &manifest, entries);
-        if kind
-            == LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::BackupHistory,
-            )
-        {
+        if kind == own(MssqlReportKind::BackupHistory) {
             assert_eq!(report["source_state"], json!(SourceState::Partial));
             assert_eq!(report["native_source"]["complete_scope"], false);
         } else {

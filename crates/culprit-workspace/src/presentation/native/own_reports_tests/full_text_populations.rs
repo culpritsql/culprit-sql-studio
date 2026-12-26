@@ -1,25 +1,19 @@
 use super::*;
 use crate::capture_fixtures::full_text_populations::FullTextPopulationCase;
 use crate::capture_fixtures::full_text_populations::full_text_population_evidence;
-use crate::reports::mssql::FullTextPopulationReport;
-use culprit_core::telemetry::TelemetryRecord;
-use culprit_mssql::operations::full_text_populations;
+use culprit_mssql::operations::full_text_populations::FullTextPopulationReport;
 fn report(case: FullTextPopulationCase) -> FullTextPopulationReport {
     let (source, records) = full_text_population_evidence(case);
-    let rows = records
-        .iter()
-        .map(|row| {
-            let TelemetryRecord::Operational(row) = row else { panic!() };
-            row
-        })
-        .collect::<Vec<_>>();
-    full_text_populations::explain_rows(&source, &rows, true).unwrap()
+    own_reports::full_text_populations::explained(&source, &records)
+}
+fn words(report: &FullTextPopulationReport) -> String {
+    text(own_reports::full_text_populations::finished(report.clone()))
 }
 #[test]
 fn original_runtime_summary_keeps_native_state_local_time_qualifications_and_no_private_source_proof() {
     for case in FullTextPopulationCase::ALL {
         let report = report(case);
-        let text = full_text_populations(&report);
+        let text = words(&report);
         assert!(text.contains(report.title.as_str()));
         assert!(text.contains(&report.summary));
         for limitation in &report.limitations {
@@ -44,11 +38,11 @@ fn original_runtime_summary_keeps_native_state_local_time_qualifications_and_no_
 }
 #[test]
 fn unavailable_and_empty_outputs_remain_distinct_and_do_not_need_a_current_table_lookup() {
-    let denied = full_text_populations(&report(FullTextPopulationCase::Denied));
-    let empty = full_text_populations(&report(FullTextPopulationCase::Empty));
+    let denied = words(&report(FullTextPopulationCase::Denied));
+    let empty = words(&report(FullTextPopulationCase::Empty));
     assert_ne!(denied, empty);
     assert!(empty.contains(&culprit_model::t!("view.full_text_populations.empty")));
-    let native = full_text_populations(&report(FullTextPopulationCase::Processing));
+    let native = words(&report(FullTextPopulationCase::Processing));
     assert!(native.contains("2019-12-31T18:00:00.007"));
     assert!(!native.contains("2019-12-31T18:00:00.007Z"));
 }
@@ -59,7 +53,7 @@ fn actual_original_table_labels_use_the_shared_escaped_unicode_preview_without_a
     original.metadata.schema = Some("dbo\n\u{1b}[31m".into());
     original.metadata.table = Some(format!("<table>&{}", "界".repeat(2000)));
     let before = serde_json::to_value(&report).unwrap();
-    let text = full_text_populations(&report);
+    let text = words(&report);
     assert!(!text.contains('\u{1b}'));
     assert!(!text.contains("dbo\n"));
     assert!(text.chars().filter(|ch| *ch == '界').count() <= 1024);

@@ -7,7 +7,7 @@ use culprit_model::{
     StateSourceCoverage, UtcInstant, plan_names::SqlIdent,
 };
 use culprit_mssql_portable::{ID, plan::MssqlObjectIdentity};
-use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
+use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition, own_rows::HostRow, saved_report::OwnRead};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -16,8 +16,9 @@ use crate::{
     authority::{changed, invalid, native_clock, native_id, ordered, within},
     declared_read::{ReadRoute, ScanPolicy},
     facts::{
-        selected::{SelectedRead, selected_read},
-        snapshot::OwnSource,
+        MssqlFact,
+        selected::{SelectedRead, lent_read, selected_read},
+        snapshot::{FactIn, OwnSource},
     },
 };
 
@@ -46,10 +47,24 @@ impl ColumnstoreFrame {
     }
 }
 
+pub fn explain<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Result<ColumnstoreRowgroupReport> {
+    lent_read(read, |original| {
+        let SelectedRead::ColumnstoreRowgroups(original) = original else { return invalid() };
+        let points = read.rows.iter().map(|row| match row.own()? {
+            MssqlFact::MssqlColumnstoreRowgroup(point) => Ok((row.sample.key, point.as_ref())),
+            _ => invalid(),
+        });
+        original.explain(points, read.is_complete())
+    })
+}
+
 /// `sys.indexes.type` values for clustered (5) and nonclustered (6) columnstore indexes.
 pub const fn is_columnstore_index_type(index_type: u8) -> bool {
     matches!(index_type, 5 | 6)
 }
+
+pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
+    culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.columnstore_rowgroups.title"));
 
 pub const SOURCE: &str = crate::read_sources::catalog::COLUMNSTORE_ROWGROUPS.id;
 pub const MAX_ROWS: u32 = 128;

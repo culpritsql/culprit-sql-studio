@@ -8,7 +8,9 @@ use culprit_model::{
     SourceState, StateSourceCoverage, UtcInstant, posture::UpkeepReading,
 };
 use culprit_mssql_portable::ID;
-use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
+use culprit_protocol::{
+    CollectionStop, CollectionTarget, NativeReadContext, SourcePartition, own_rows::HostRow, saved_report::OwnRead,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -17,8 +19,9 @@ use crate::{
     authority::{changed, invalid, native_datetime, native_guid, native_id, ordered},
     declared_read::{ReadRoute, ScanPolicy},
     facts::{
-        selected::{SelectedRead, selected_read},
-        snapshot::OwnSource,
+        MssqlFact,
+        selected::{SelectedRead, lent_read, selected_read},
+        snapshot::{FactIn, OwnSource},
     },
 };
 
@@ -496,6 +499,20 @@ fn native_decimal(value: &str, max_digits: usize) -> bool {
 
 pub type BackupHistoryReport =
     culprit_mssql_portable::reports::backup::BackupHistoryReport<culprit_protocol::NativeReadContext>;
+
+pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
+    culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.backup_history.title"));
+
+pub fn explain<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Result<BackupHistoryReport> {
+    lent_read(read, |original| {
+        let SelectedRead::BackupHistory(original) = original else { return invalid() };
+        let points = read.rows.iter().map(|row| match row.own()? {
+            MssqlFact::MssqlBackupHistory(point) => Ok((row.sample.key, point.as_ref())),
+            _ => invalid(),
+        });
+        original.explain(points, read.is_complete())
+    })
+}
 
 /// A complete read of retained backup metadata is still a bounded history.
 pub fn source_outcome(report: &BackupHistoryReport) -> Result<culprit_model::SourceOutcome> {

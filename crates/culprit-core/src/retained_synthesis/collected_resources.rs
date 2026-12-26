@@ -18,10 +18,8 @@ use super::activity;
 use state::CapturedState;
 mod blocking;
 pub use crate::local_capture_analysis::mssql::{
-    backup_history, backup_history_in, cdc, cdc_in, change_feed, change_feed_in, columnstore_rowgroups,
-    columnstore_rowgroups_in, database_properties_in, full_text_populations, full_text_populations_in,
-    index_configuration, index_configuration_in, indexed_views, indexed_views_in, performance_counters_in,
-    table_full_text, table_full_text_in, table_memory, table_memory_in, table_temporal, table_temporal_in,
+    database_properties_in, index_configuration, index_configuration_in, indexed_views, indexed_views_in,
+    performance_counters_in, table_full_text, table_full_text_in, table_temporal, table_temporal_in,
 };
 pub use blocking::blocking_in;
 mod cached_plans;

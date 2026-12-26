@@ -1,7 +1,8 @@
 //! Pure original change-feed context. Errors are retained cache rows, never unique events or exclusive causes.
 use super::{MssqlChangeFeedData, MssqlChangeFeedObservation};
-use crate::operations::change_capture::{
-    ChangeCapturePoint, ChangeCaptureRead, ChangeCaptureRow, ChangeCaptureSample, digits,
+use crate::{
+    facts::snapshot::FactIn,
+    operations::change_capture::{ChangeCapturePoint, ChangeCaptureRow, digits, lent_rows},
 };
 use culprit_model::{
     ErrorCode, Result, SourceState, format,
@@ -10,21 +11,20 @@ use culprit_model::{
     sections::change_capture::{ChangeCaptureEntry, ChangeCaptureEntryKind, ChangeCaptureField},
     t,
 };
+use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
+use culprit_protocol::{own_rows::HostRow, saved_report::OwnRead};
 use std::collections::BTreeSet;
 pub type ChangeFeedReport =
     culprit_mssql_portable::reports::change_capture::ChangeFeedReport<culprit_protocol::NativeReadContext>;
 
-pub fn explain<'a, Row: ChangeCaptureSample + 'a>(
-    read: ChangeCaptureRead<'_>,
-    rows: impl IntoIterator<Item = &'a Row>,
-) -> Result<ChangeFeedReport> {
-    let (context, rows) = read.qualify(rows, |point| match point {
+pub fn explain<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Result<ChangeFeedReport> {
+    let (context, rows) = lent_rows(read, MssqlChangeCaptureFamily::ChangeFeed, |point| match point {
         ChangeCapturePoint::ChangeFeed(sample) => Some(sample),
         _ => None,
     })?;
-    let sources = read.sources;
+    let (sources, read_complete) = (read.sources, read.is_complete());
     let complete = sources.iter().all(|source| matches!(source.state, SourceState::Collected | SourceState::Empty));
-    let source_state = if !read.read_complete || !complete {
+    let source_state = if !read_complete || !complete {
         if rows.is_empty() { SourceState::Unavailable } else { SourceState::Partial }
     } else {
         SourceState::Collected
@@ -43,7 +43,7 @@ pub fn explain<'a, Row: ChangeCaptureSample + 'a>(
         t!("view.change_feed.limit.clocks"),
         t!("view.change_feed.limit.delivery"),
     ];
-    if !read.read_complete || source_state == SourceState::Partial {
+    if !read_complete || source_state == SourceState::Partial {
         limitations.push(t!("view.change_feed.limit.partial"));
     }
     for source in sources {
@@ -69,7 +69,7 @@ pub fn explain<'a, Row: ChangeCaptureSample + 'a>(
         context: Some(context),
         sources: sources.to_vec(),
         source_state,
-        read_complete: read.read_complete,
+        read_complete,
         title: super::REPORT_TITLE.display(),
         summary,
         limitations,

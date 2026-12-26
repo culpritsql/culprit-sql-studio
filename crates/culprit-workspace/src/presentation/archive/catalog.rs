@@ -33,23 +33,4 @@ impl<P: EvidencePresenter> CaptureView<'_, P> {
         let analysis = resources::database_properties_in(self.capture, self.roster)?;
         self.output.emit(&analysis, || native::database_properties(&analysis.report))
     }
-
-    pub(super) fn table_memory(&mut self) -> Result<()> {
-        let analysis = resources::table_memory_in(self.capture, self.roster)?;
-        self.redacted_section(
-            &analysis.context,
-            |policy| wire::table_memory::value(&analysis.report, policy),
-            || native::table_memory(&analysis.report),
-        )
-    }
-
-    pub(super) fn columnstore_rowgroups(&mut self) -> Result<()> {
-        let analysis = resources::columnstore_rowgroups_in(self.capture, self.roster)?;
-        self.output.emit(&analysis, || native::columnstore_rowgroups(&analysis.report))
-    }
-
-    pub(super) fn full_text_populations(&mut self) -> Result<()> {
-        let analysis = resources::full_text_populations_in(self.capture, self.roster)?;
-        self.output.emit(&analysis, || native::full_text_populations(&analysis.report))
-    }
 }

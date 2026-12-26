@@ -2,6 +2,7 @@ use super::fixture::Fixture;
 use crate::capture_fixtures::assert_operational_capture;
 use crate::capture_fixtures::columnstore_rowgroups::ColumnstoreRowgroupCase;
 use crate::capture_fixtures::columnstore_rowgroups::columnstore_rowgroup_evidence;
+use crate::capture_fixtures::own_reports;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::CaptureIdentity;
@@ -14,22 +15,10 @@ async fn selected_rowgroups_replay_original_owner_exact_quantities_and_one_canon
         let before = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         assert_operational_capture(&capture, &source, &records);
-        let analysis = culprit_workspace::collected_resources::columnstore_rowgroups(&capture).unwrap();
-        let rows = records
-            .iter()
-            .map(|row| {
-                let TelemetryRecord::Operational(row) = row else { panic!() };
-                row
-            })
-            .collect::<Vec<_>>();
-        let expected =
-            culprit_core::analysis::columnstore_rowgroups::explain(culprit_core::evidence::OperationalRows {
-                source: &source,
-                observations: &rows,
-                read_complete: true,
-            })
-            .unwrap();
-        assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(&expected).unwrap());
+        let analysis = own_reports::columnstore_rowgroups::replayed(&capture);
+        let report = own_reports::columnstore_rowgroups::only(&analysis.report);
+        let expected = own_reports::columnstore_rowgroups::explained(&source, &records);
+        assert_eq!(serde_json::to_value(report).unwrap(), serde_json::to_value(expected).unwrap());
         assert_eq!(analysis.context.source, source);
         assert_eq!(fixture.recovery_object_reads(), before);
         assert_eq!(capture.metrics().recovery_objects, 0);

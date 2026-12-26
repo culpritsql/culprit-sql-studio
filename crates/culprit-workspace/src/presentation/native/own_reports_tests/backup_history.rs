@@ -1,29 +1,19 @@
 use super::*;
 use crate::capture_fixtures::backup_history::BackupHistoryCase;
 use crate::capture_fixtures::backup_history::backup_history_evidence;
-use crate::reports::mssql::BackupHistoryReport;
-use culprit_core::telemetry::TelemetryRecord;
+use culprit_mssql::backup_history::BackupHistoryReport;
 fn report(case: BackupHistoryCase) -> BackupHistoryReport {
     let (source, records) = backup_history_evidence(case);
-    let rows = records
-        .iter()
-        .map(|row| match row {
-            TelemetryRecord::Operational(row) => row,
-            _ => unreachable!(),
-        })
-        .collect::<Vec<_>>();
-    culprit_core::analysis::backup_history::explain(culprit_core::evidence::OperationalRows {
-        source: &source,
-        observations: &rows,
-        read_complete: true,
-    })
-    .unwrap()
+    own_reports::backup_history::explained(&source, &records)
+}
+fn words(report: &BackupHistoryReport) -> String {
+    text(own_reports::backup_history::finished(report.clone()))
 }
 #[test]
 fn human_backup_text_reuses_the_canonical_retention_clocks_and_unavailable_qualifications() {
     for case in BackupHistoryCase::ALL {
         let report = report(case);
-        let text = backup_history(&report);
+        let text = words(&report);
         assert!(text.contains(&report.summary));
         for limitation in &report.limitations {
             assert!(text.contains(limitation));
@@ -48,7 +38,7 @@ fn backup_entry_bound_retains_finite_whole_report_caveats() {
     }
     extra.title = "omitted-backup-entry".into();
     report.entries.push(extra);
-    let text = backup_history(&report);
+    let text = words(&report);
     assert!(!text.contains("omitted-backup-entry"));
     for limitation in &report.limitations {
         assert!(text.contains(limitation));

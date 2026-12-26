@@ -1,8 +1,14 @@
 //! SQL Server and Azure SQL report views.
 
-pub mod backup_history;
+#[cfg(test)]
+mod backup_history {
+    mod tests;
+}
 pub mod cache_entry_memory;
-pub mod columnstore_rowgroups;
+#[cfg(test)]
+mod columnstore_rowgroups {
+    mod tests;
+}
 pub(crate) mod commit_increases;
 pub mod compilation;
 #[cfg(test)]

@@ -1,6 +1,8 @@
 //! The reports that only SQL Server has. Their host goes through these lists and names none of them.
 
+mod backup_history;
 pub mod change_capture;
+mod columnstore_rowgroups;
 pub mod compiler_admission;
 pub mod completed_spills;
 pub mod counter_ratios;
@@ -22,12 +24,19 @@ pub mod table_memory;
 mod task_space;
 
 use crate::{
+    backup_history::BackupHistoryReport,
+    columnstore_rowgroups::ColumnstoreRowgroupReport,
     facts::{
         MssqlFact,
-        scan::{OwnScan, ReadIn, SavedIn},
+        scan::{OwnScan, ReadIn, SavedIn, SavedOriginals},
         snapshot::FactIn,
     },
-    operational_sections as slot, report_sections,
+    operational_sections as slot,
+    operations::{
+        cdc::CdcReport, change_feed::ChangeFeedReport, full_text_populations::FullTextPopulationReport,
+        table_memory::TableMemoryReport,
+    },
+    report_sections,
 };
 use culprit_check_kit::own_reports::{OwnReports, Refused, ReportDecl};
 use culprit_model::{
@@ -38,8 +47,9 @@ use culprit_mssql_portable::{capture::MssqlDataset, reports::task_space::TaskSpa
 use culprit_protocol::{
     DatasetFields,
     activity::{ActivityLock, RequestPoint, RequestSession},
-    capture_history::{self, RecordedRead},
+    capture_history::{self, OperationalReceipt, RecordedRead},
     captured_snapshot::CapturedSnapshotRead,
+    own_rows::HostRow,
     own_scan::{RowOf, ScanFacts},
     saved_report::{
         Archive, Keep, LocalReport, ReadSources, ReportPlace, SavedReportDecl, SavedReports, WithoutQueryGrant,
@@ -51,6 +61,42 @@ culprit_check_kit::own_reports! {
     #[derive(culprit_model::EngineOwners)]
     #[engine_owners(api = culprit_model, fixed = crate::ID)]
     pub enum MssqlReport, kinds MssqlReportKind {
+        backup_history => BackupHistory(Box<BackupHistoryReport>) {
+            own_screen: "each entry is one backup, with the time that its own server wrote and the user who started it",
+            header: report_sections::backup_history,
+            text: backup_history::text,
+            shown: backup_history::shown,
+        },
+        cdc => Cdc(Vec<CdcReport>) {
+            own_screen: "each saved read is a history of its own, with the errors and scans that it was read from",
+            header: report_sections::cdc,
+            text: change_capture::text,
+            shown: change_capture::shown,
+        },
+        change_feed => ChangeFeed(Vec<ChangeFeedReport>) {
+            own_screen: "each saved read is a history of its own, with the errors and scans that it was read from",
+            header: report_sections::change_feed,
+            text: change_capture::text,
+            shown: change_capture::shown,
+        },
+        columnstore_rowgroups => ColumnstoreRowgroups(Box<ColumnstoreRowgroupReport>) {
+            own_screen: "each entry is one row group of the index that was asked for, with its state and its sizes",
+            header: report_sections::columnstore_rowgroups,
+            text: columnstore_rowgroups::text,
+            shown: columnstore_rowgroups::shown,
+        },
+        full_text_populations => FullTextPopulations(Vec<FullTextPopulationReport>) {
+            own_screen: "each saved read is about one index, with every filling that was running then",
+            header: report_sections::full_text_populations,
+            text: full_text_populations::text,
+            shown: full_text_populations::shown,
+        },
+        table_memory => TableMemory(Vec<TableMemoryReport>) {
+            own_screen: "each saved read is about one table, with what the server said about it",
+            header: report_sections::table_memory,
+            text: table_memory::text,
+            shown: table_memory::shown,
+        },
         task_space => TaskSpace(Box<TaskSpaceReport>) {
             own_screen: "each entry is joined to its recorded task and shows the statement",
             header: report_sections::task_space,
@@ -63,8 +109,13 @@ culprit_check_kit::own_reports! {
 /// What SQL Server makes of a scan.
 impl<Scan: OwnScan + 'static> OwnReports<Scan> for FactIn<RowOf<Scan>> {
     type Report = MssqlReport;
-    const REPORTS: &'static [ReportDecl<Scan, MssqlReport>] =
-        &[ReportDecl { slot: slot::TASK_SPACE, explain: task_space::scanned }];
+    const REPORTS: &'static [ReportDecl<Scan, MssqlReport>] = &[
+        ReportDecl { slot: slot::CDC, explain: change_capture::scanned::<CdcReport, _> },
+        ReportDecl { slot: slot::CHANGE_FEED, explain: change_capture::scanned::<ChangeFeedReport, _> },
+        ReportDecl { slot: slot::FULL_TEXT_POPULATIONS, explain: full_text_populations::scanned },
+        ReportDecl { slot: slot::TABLE_MEMORY, explain: table_memory::scanned },
+        ReportDecl { slot: slot::TASK_SPACE, explain: task_space::scanned },
+    ];
 }
 
 /// What one saved capture makes of its rows.
@@ -73,24 +124,99 @@ where
     Session: RequestSession + 'static,
     Lock: ActivityLock + 'static,
     Source: 'static,
-    Row: 'static,
+    Row: HostRow<Session = Session, Lock = Lock, Source = Source> + 'static,
+    CapturedSnapshotRead<Source, Row>: OperationalReceipt<NativeDataset: From<MssqlDataset> + PartialEq>,
 {
     type Kind = MssqlReportKind;
     type Report = MssqlReport;
     type Read = CapturedSnapshotRead<Source, Row>;
-    const SAVED: &'static [SavedReportDecl<Self>] = &[SavedReportDecl {
-        kind: MssqlReportKind::TaskSpace,
-        datasets: &[DatasetFields::Native(MssqlDataset::TaskSpace)],
-        place: ReportPlace::Database,
-        sources: ReadSources::One,
-        archive: Archive::Masked("task-space"),
-        local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Refused, json: task_space::local }),
-        explain: task_space::saved,
-    }];
+    const SAVED: &'static [SavedReportDecl<Self>] = &[
+        SavedReportDecl {
+            kind: MssqlReportKind::BackupHistory,
+            datasets: &[DatasetFields::Native(MssqlDataset::BackupHistory)],
+            place: ReportPlace::Database,
+            sources: ReadSources::One,
+            archive: Archive::Original("backup-history"),
+            local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Refused, json: backup_history::local }),
+            explain: backup_history::saved,
+        },
+        SavedReportDecl {
+            kind: MssqlReportKind::Cdc,
+            datasets: &[DatasetFields::Native(MssqlDataset::Cdc)],
+            place: ReportPlace::Database,
+            sources: ReadSources::All,
+            archive: Archive::Masked("cdc"),
+            local: Some(LocalReport {
+                without_query_grant: WithoutQueryGrant::Refused,
+                json: change_capture::local::<CdcReport, _>,
+            }),
+            explain: change_capture::saved::<CdcReport, _>,
+        },
+        SavedReportDecl {
+            kind: MssqlReportKind::ChangeFeed,
+            datasets: &[DatasetFields::Native(MssqlDataset::ChangeFeed)],
+            place: ReportPlace::Database,
+            sources: ReadSources::All,
+            archive: Archive::Masked("change-feed"),
+            local: Some(LocalReport {
+                without_query_grant: WithoutQueryGrant::Refused,
+                json: change_capture::local::<ChangeFeedReport, _>,
+            }),
+            explain: change_capture::saved::<ChangeFeedReport, _>,
+        },
+        SavedReportDecl {
+            kind: MssqlReportKind::ColumnstoreRowgroups,
+            datasets: &[DatasetFields::Native(MssqlDataset::ColumnstoreRowgroups)],
+            place: ReportPlace::Database,
+            sources: ReadSources::One,
+            archive: Archive::Original("columnstore-rowgroups"),
+            local: Some(LocalReport {
+                without_query_grant: WithoutQueryGrant::Refused,
+                json: columnstore_rowgroups::local,
+            }),
+            explain: columnstore_rowgroups::saved,
+        },
+        SavedReportDecl {
+            kind: MssqlReportKind::FullTextPopulations,
+            datasets: &[DatasetFields::Native(MssqlDataset::FullTextPopulations)],
+            place: ReportPlace::Database,
+            sources: ReadSources::One,
+            archive: Archive::Original("full-text-populations"),
+            local: Some(LocalReport {
+                without_query_grant: WithoutQueryGrant::Refused,
+                json: full_text_populations::local,
+            }),
+            explain: full_text_populations::saved,
+        },
+        SavedReportDecl {
+            kind: MssqlReportKind::TableMemory,
+            datasets: &[DatasetFields::Native(MssqlDataset::TableMemory)],
+            place: ReportPlace::Database,
+            sources: ReadSources::One,
+            archive: Archive::Masked("table-memory"),
+            local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Masked, json: table_memory::local }),
+            explain: table_memory::saved,
+        },
+        SavedReportDecl {
+            kind: MssqlReportKind::TaskSpace,
+            datasets: &[DatasetFields::Native(MssqlDataset::TaskSpace)],
+            place: ReportPlace::Database,
+            sources: ReadSources::One,
+            archive: Archive::Masked("task-space"),
+            local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Refused, json: task_space::local }),
+            explain: task_space::saved,
+        },
+    ];
 
     fn keep<Scan: ScanFacts<Self>>(kind: MssqlReportKind) -> Option<Keep<Scan, Self::Read>> {
         match kind {
-            MssqlReportKind::TaskSpace => None,
+            MssqlReportKind::Cdc => Some(change_capture::keep::<CdcReport, _, _>),
+            MssqlReportKind::ChangeFeed => Some(change_capture::keep::<ChangeFeedReport, _, _>),
+            MssqlReportKind::FullTextPopulations => {
+                Some(|scan, read| SavedOriginals::FullTextPopulations.append(scan, read))
+            }
+            MssqlReportKind::TableMemory => Some(|scan, read| SavedOriginals::TableMemory.append(scan, read)),
+            MssqlReportKind::BackupHistory | MssqlReportKind::ColumnstoreRowgroups | MssqlReportKind::TaskSpace => None,
         }
     }
 }
@@ -103,7 +229,7 @@ fn explained<R>(source: &str, reason: Message, report: Result<R>) -> Option<std:
 /// Each saved read of one kind as a report of its own. One that doesn't hold up says so itself, so none is refused.
 fn replayed<'a, Scan: OwnScan + 'a, R>(
     originals: impl IntoIterator<Item = &'a SavedIn<Scan>>,
-    explain: fn(&ReadIn<Scan>) -> Result<R>,
+    explain: impl Fn(&ReadIn<Scan>) -> Result<R>,
     unavailable: fn(&Message) -> R,
     invalid: Message,
     limited: fn(usize, usize) -> Message,
@@ -122,3 +248,6 @@ where
 fn count(rows: usize) -> MessageValue {
     MessageValue::Digits(rows.to_string())
 }
+
+#[cfg(test)]
+mod tests;

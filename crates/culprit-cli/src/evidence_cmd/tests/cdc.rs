@@ -2,7 +2,8 @@ use super::*;
 #[test]
 fn cdc_archive_selection_uses_only_original_rows_and_rejects_implicit_companions() {
     let args = analyze_args("cdc", &["--json"]);
-    assert!(args.analysis == Analysis::Cdc);
+    let family = EvidenceFamily::OperationalSamples;
+    assert!(args.analysis == Analysis::Report(culprit_workspace::evidence::ArchivedReport { name: "cdc", family }));
     args.validate_selection().unwrap();
     let request = args.common.request(args.analysis.families(), Format::Json).unwrap();
     assert_eq!(request.families, [EvidenceFamily::OperationalSamples]);

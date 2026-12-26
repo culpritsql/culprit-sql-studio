@@ -1,19 +1,21 @@
+import type { MssqlReport } from "../../gen/MssqlReport";
 import type { NativeDetail } from "../../gen/NativeDetail";
 import type { PageWaitObservation } from "./facts";
 
 // The admitted sections bind each portable record to its capture, context and evidence types.
 type NativeBody<K extends NativeDetail["kind"]> = Extract<NativeDetail, { kind: K }>["body"];
+type OwnBody<K extends MssqlReport["kind"]> = Extract<MssqlReport, { kind: K }>["body"];
 
-export type CdcReport = NativeBody<"cdc">[number];
-export type ChangeFeedReport = NativeBody<"change_feed">[number];
+export type CdcReport = OwnBody<"cdc">[number];
+export type ChangeFeedReport = OwnBody<"change_feed">[number];
 export type DatabasePropertiesReport = NativeBody<"database_properties">;
-export type FullTextPopulationReport = NativeBody<"full_text_populations">[number];
+export type FullTextPopulationReport = OwnBody<"full_text_populations">[number];
 export type IndexConfigurationReport = NativeBody<"index_configuration">[number];
 export type IndexedViewsReport = NativeBody<"indexed_views">[number];
 export type PageServerReadReport = NativeBody<"page_server_reads">;
 export type PageServerReadEntry = PageServerReadReport["entries"][number];
 export type StorageReport = NativeBody<"storage">;
-export type TableMemoryReport = NativeBody<"table_memory">[number];
+export type TableMemoryReport = OwnBody<"table_memory">[number];
 
 export type InstanceResourceReport = NativeBody<"instance_resources">;
 export type NumaNodeReport = NonNullable<InstanceResourceReport["numa_nodes"]>;

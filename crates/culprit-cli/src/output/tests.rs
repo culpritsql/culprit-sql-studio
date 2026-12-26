@@ -433,12 +433,12 @@ fn shared_prepared_json_distinguishes_an_empty_native_population_from_no_section
     report.sections = Default::default();
     let mut missing = json!({});
     culprit_workspace::presentation::waits::wire::write_prepared(&mut missing, &report.sections, policy);
-    assert!(missing.get("table_memory").is_none());
+    assert!(missing.get("numa_nodes").is_none());
 
-    report.put_native_fixture(culprit_core::NativeDetail::TableMemory(Vec::new()));
+    report.put_native_fixture(culprit_core::NativeDetail::NumaNodes(Vec::new()));
     let mut measured = json!({});
     culprit_workspace::presentation::waits::wire::write_prepared(&mut measured, &report.sections, policy);
-    assert_eq!(measured["table_memory"], json!([]));
+    assert_eq!(measured["numa_nodes"], json!([]));
 }
 
 #[test]
@@ -1181,7 +1181,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         limitations: vec![],
         entries: vec![],
     })));
-    r.put_native_fixture(culprit_core::NativeDetail::TableMemory(vec![
+    r.put_engine_fixture(culprit_mssql::own_reports::MssqlReport::TableMemory(vec![
         culprit_mssql_portable::reports::table_memory::TableMemoryReport {
             original: serde_json::from_value(json!({
                 "context": native_context("canary-tablemem-host.invalid", "canary-tablemem-db"),

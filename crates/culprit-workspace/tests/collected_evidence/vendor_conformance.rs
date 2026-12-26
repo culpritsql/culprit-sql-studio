@@ -1,7 +1,7 @@
 //! Private conformance export from the existing typed corpus through original recovery and shared projection.
 //! No provider opens, SQL, source qualification, replacement model definitions or runtime registry.
 
-use culprit_mssql::{operations::change_feed, resources::performance::PerformanceCounterInstances};
+use culprit_mssql::resources::performance::PerformanceCounterInstances;
 
 use culprit_core::evidence::Envelope;
 use culprit_core::evidence::RecoveryRecords;
@@ -293,11 +293,7 @@ fn inputs() -> Vec<(&'static str, String, CollectionDescription, Vec<TelemetryRe
 fn field_context(family: &str, source: &CollectionDescription, records: &[TelemetryRecord]) -> Option<Value> {
     match family {
         "change-feed" => {
-            let rows = records.iter().map(|record| {
-                let TelemetryRecord::Operational(row) = record else { panic!("original change-feed rows") };
-                row
-            });
-            let report = change_feed::explain_rows(source, rows, true).unwrap();
+            let report = crate::capture_fixtures::own_reports::change_feed::explained(source, records);
             Some(json!({"change_feed":report}))
         }
 

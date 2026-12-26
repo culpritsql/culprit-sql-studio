@@ -565,9 +565,8 @@ async fn standalone_incident_qualifies_execution_profile_even_without_a_report_o
 #[tokio::test]
 async fn the_same_registered_read_serves_archive_and_local_reports_even_with_no_native_rows() {
     use crate::capture_fixtures::backup_history::{BackupHistoryCase, backup_history_evidence};
-    use culprit_core::local_capture_analysis::{MssqlCaptureAnalysis, MssqlSnapshotReport};
-    use culprit_core::retained_synthesis::collected_resources;
-    use culprit_core::{LocalCaptureAnalysisKind, LocalSnapshotReport};
+    use crate::capture_fixtures::own_reports;
+    use culprit_core::{LocalSnapshotReport, retained_synthesis::collected_resources};
 
     let roster = culprit_portable_roster::builtin_roster();
     let cases = [BackupHistoryCase::MultipleRecords, BackupHistoryCase::Empty, BackupHistoryCase::PermissionDenied];
@@ -581,19 +580,19 @@ async fn the_same_registered_read_serves_archive_and_local_reports_even_with_no_
             &[EvidenceFamily::OperationalSamples],
         )
         .await;
-        let selected = collected_resources::backup_history(&archive).unwrap();
-        let kind = LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::BackupHistory);
+        let selected = own_reports::backup_history::replayed(&archive);
+        let kind = own_reports::backup_history::ANALYSIS;
         let (context, report) = collected_resources::explain_operational_in(&archive, kind, &roster).unwrap();
         assert_eq!(report.kind(), kind);
-        let LocalSnapshotReport::Mssql(MssqlSnapshotReport::BackupHistory(registered)) = report else {
-            panic!("expected the registered backup report");
-        };
-        assert_eq!(registered, selected.report);
+        let LocalSnapshotReport::Engine(registered) = report else { panic!("expected the registered backup report") };
+        let reports = [&registered, &selected.report].map(own_reports::backup_history::only);
+        assert_eq!(reports[0], reports[1]);
         assert_eq!(serde_json::to_value(context).unwrap(), serde_json::to_value(selected.context).unwrap());
 
-        let unrelated = LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::ColumnstoreRowgroups);
+        let unrelated = own_reports::columnstore_rowgroups::ANALYSIS;
         assert!(collected_resources::explain_operational_in(&archive, unrelated, &roster).is_err());
-        assert!(collected_resources::columnstore_rowgroups(&archive).is_err());
+        let unrelated = own_reports::columnstore_rowgroups::KIND;
+        assert!(collected_resources::engine_report_in(&archive, &roster, unrelated).is_err());
         let foreign =
             culprit_core::EngineReportKind::Mysql(culprit_mysql_knowledge::own_reports::MysqlReportKind::Galera);
         assert!(collected_resources::engine_report_in(&archive, &roster, foreign).is_err());

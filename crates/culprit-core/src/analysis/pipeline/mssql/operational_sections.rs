@@ -34,13 +34,6 @@ pub(in crate::analysis::pipeline) const STEPS: &[Step] = &[
     slot::COUNTER_RATIOS.bind(|report| report.scanned(own::counter_ratios::scanned, NativeDetail::CounterRatios)),
     slot::MANAGED_INSTANCE_RESOURCES
         .bind(|report| report.scanned(own::managed_instance::scanned, NativeDetail::ManagedInstanceResources)),
-    slot::TABLE_MEMORY.bind(|report| report.all_scanned(own::table_memory::scanned, NativeDetail::TableMemory)),
-    slot::FULL_TEXT_POPULATIONS
-        .bind(|report| report.all_scanned(own::full_text_populations::scanned, NativeDetail::FullTextPopulations)),
-    slot::CHANGE_CAPTURE.bind(|report| {
-        report.all_scanned(own::change_capture::cdc, NativeDetail::Cdc);
-        report.all_scanned(own::change_capture::change_feed, NativeDetail::ChangeFeed);
-    }),
     slot::DATABASE_PROPERTIES
         .bind(|report| report.scanned(own::database_properties::scanned, NativeDetail::DatabaseProperties)),
     slot::TABLE_FULL_TEXT.bind(|report| report.scanned(own::table_catalog::full_text, NativeDetail::TableFullText)),

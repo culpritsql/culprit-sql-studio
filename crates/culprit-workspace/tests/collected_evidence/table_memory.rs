@@ -1,11 +1,11 @@
 use super::fixture::Fixture;
 use crate::capture_fixtures::assert_operational_capture;
+use crate::capture_fixtures::own_reports;
 use crate::capture_fixtures::table_memory::TableMemoryCase;
 use crate::capture_fixtures::table_memory::table_memory_evidence;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::CaptureIdentity;
-use culprit_mssql::operations::table_memory;
 use culprit_protocol::SourcePartition;
 #[tokio::test]
 async fn selected_table_memory_replays_exact_native_gauges_and_one_canonical_interpretation() {
@@ -15,20 +15,14 @@ async fn selected_table_memory_replays_exact_native_gauges_and_one_canonical_int
         let before = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         assert_operational_capture(&capture, &source, &records);
-        let analysis = culprit_workspace::collected_resources::table_memory(&capture).unwrap();
-        let rows = records
-            .iter()
-            .map(|row| {
-                let TelemetryRecord::Operational(row) = row else { panic!() };
-                row
-            })
-            .collect::<Vec<_>>();
-        let expected = table_memory::explain_rows(&source, &rows, true).unwrap();
-        assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
+        let analysis = own_reports::table_memory::replayed(&capture);
+        let report = own_reports::table_memory::only(&analysis.report);
+        let expected = own_reports::table_memory::explained(&source, &records);
+        assert_eq!(serde_json::to_value(report).unwrap(), serde_json::to_value(expected).unwrap());
         assert_eq!(analysis.context.source, source);
         assert_eq!(fixture.recovery_object_reads(), before);
         assert_eq!(capture.metrics().recovery_objects, 0);
-        assert_eq!(analysis.report.observed_rows, records.len() as u32);
+        assert_eq!(report.observed_rows, records.len() as u32);
     }
 }
 #[tokio::test]

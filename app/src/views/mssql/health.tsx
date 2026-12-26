@@ -61,14 +61,14 @@ export function mssqlHealthState(report: Report) {
   const numaNodes = sectionBody(report, "native", "numa_nodes") ?? [];
   const numaRecorded = numaNodesRead(report.snapshot).length > 0 || sources.some((s) => s.source === SOURCE_IDS.MSSQL_CPU_NODES || s.source === SOURCE_IDS.MSSQL_MEMORY_NODES);
   const capture = changeCapture(report.snapshot);
-  const cdcHistory = changeCaptureHistoryState(sectionBody(report, "native", "cdc"), capture.cdc.length, CDC_HISTORY_SOURCES, sources);
-  const changeFeedHistory = changeCaptureHistoryState(sectionBody(report, "native", "change_feed"), capture.change_feed.length, CHANGE_FEED_HISTORY_SOURCES, sources);
+  const cdcHistory = changeCaptureHistoryState(ownReport(report, "mssql", "cdc"), capture.cdc.length, CDC_HISTORY_SOURCES, sources);
+  const changeFeedHistory = changeCaptureHistoryState(ownReport(report, "mssql", "change_feed"), capture.change_feed.length, CHANGE_FEED_HISTORY_SOURCES, sources);
   const indexConfiguration = sectionBody(report, "native", "index_configuration") ?? [];
   const indexedViews = sectionBody(report, "native", "indexed_views") ?? [];
-  const tableMemory = sectionBody(report, "native", "table_memory") ?? [];
+  const tableMemory = ownReport(report, "mssql", "table_memory") ?? [];
   const managedInstanceResources = sectionBody(report, "native", "managed_instance_resources");
   const managedInstanceResourcesRead = managedInstanceResourcesReadOf(report.snapshot);
-  const fullTextPopulations = sectionBody(report, "native", "full_text_populations") ?? [];
+  const fullTextPopulations = ownReport(report, "mssql", "full_text_populations") ?? [];
   const pageServerReads = sectionBody(report, "native", "page_server_reads");
   const pageServerCarrier = report.snapshot.workload?.queries.some((query) => query.plans?.some((plan) => Boolean(plan.page_server_reads))) ?? false;
   const pageServerIssue = pageServerReadIssue(sources);

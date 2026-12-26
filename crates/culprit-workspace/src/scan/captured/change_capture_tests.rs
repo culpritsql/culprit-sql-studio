@@ -12,9 +12,9 @@ use crate::capture_fixtures::cdc::CdcCase;
 use crate::capture_fixtures::cdc::cdc_evidence;
 use crate::capture_fixtures::change_feed::ChangeFeedCase;
 use crate::capture_fixtures::change_feed::change_feed_evidence;
+use crate::capture_fixtures::own_reports;
 use crate::{
-    LocalCaptureAnalysisKind, LocalCaptureReader, LocalCaptureRequest, LocalCapturedAnalysis, LocalSnapshotAnalysis,
-    OutboxCaptureReader,
+    LocalCaptureReader, LocalCaptureRequest, LocalCapturedAnalysis, LocalSnapshotAnalysis, OutboxCaptureReader,
 };
 use culprit_core::{ResolvedSnapshot, telemetry::*};
 use culprit_model::{coverage::SourceState, limits::OperationGuard};
@@ -36,12 +36,8 @@ async fn original(family: MssqlChangeCaptureFamily) -> LocalSnapshotAnalysis {
     .unwrap();
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let kind = match family {
-        MssqlChangeCaptureFamily::Cdc => {
-            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Cdc)
-        }
-        MssqlChangeCaptureFamily::ChangeFeed => {
-            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ChangeFeed)
-        }
+        MssqlChangeCaptureFamily::Cdc => own_reports::cdc::ANALYSIS,
+        MssqlChangeCaptureFamily::ChangeFeed => own_reports::change_feed::ANALYSIS,
     };
     let result = reader
         .analyze(LocalCaptureRequest {
@@ -69,9 +65,9 @@ async fn independent_original_families_replay_idempotently_after_current_databas
     saved.identity = None;
     saved.server.database = "later-unrelated-database".into();
     for read in [cdc.clone(), cdc.clone()] {
-        mssql::CDC.admit(owner, read).unwrap().attach(&mut saved).unwrap();
+        admit_own(own_reports::cdc::KIND, read, owner).unwrap().attach(&mut saved).unwrap();
     }
-    mssql::CHANGE_FEED.admit(owner, feed.clone()).unwrap().attach(&mut saved).unwrap();
+    admit_own(own_reports::change_feed::KIND, feed.clone(), owner).unwrap().attach(&mut saved).unwrap();
     assert_eq!(culprit_mssql::facts::scan::change_capture_originals(&saved, MssqlChangeCaptureFamily::Cdc).len(), 1);
     assert_eq!(
         culprit_mssql::facts::scan::change_capture_originals(&saved, MssqlChangeCaptureFamily::ChangeFeed).len(),
@@ -79,8 +75,8 @@ async fn independent_original_families_replay_idempotently_after_current_databas
     );
     let saved: Snapshot = serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
     let report = culprit_core::analysis::analyze_admitted(saved, &[], &roster, owner).unwrap();
-    let cdc_report = &report.sections.cdc().unwrap()[0];
-    let feed_report = &report.sections.change_feed().unwrap()[0];
+    let cdc_report = &own_reports::cdc::section(&report.sections).unwrap()[0];
+    let feed_report = &own_reports::change_feed::section(&report.sections).unwrap()[0];
     assert_eq!(cdc_report.context.as_ref().unwrap().target, cdc.description.target);
     assert_eq!(feed_report.context.as_ref().unwrap().partition, feed.description.partition);
     assert_eq!(
@@ -92,14 +88,14 @@ async fn independent_original_families_replay_idempotently_after_current_databas
     let displayed = serde_json::to_value(crate::reports::display(&report)).unwrap();
     assert!(displayed.get("change_capture").is_none());
     assert!(displayed["snapshot"].get("operations").is_none());
-    assert_eq!(
-        *crate::reports::displayed_detail(&displayed, "native", "cdc").unwrap(),
-        serde_json::to_value(report.sections.cdc()).unwrap()
-    );
-    assert_eq!(
-        *crate::reports::displayed_detail(&displayed, "native", "change_feed").unwrap(),
-        serde_json::to_value(report.sections.change_feed()).unwrap()
-    );
+    for (name, expected) in [
+        ("cdc", serde_json::to_value(own_reports::cdc::section(&report.sections))),
+        ("change_feed", serde_json::to_value(own_reports::change_feed::section(&report.sections))),
+    ] {
+        let mut sections = displayed["sections"].as_array().unwrap().iter();
+        let section = sections.find(|section| section["header"]["id"] == name).unwrap();
+        assert_eq!(section["detail"]["report"], serde_json::json!({"kind": name, "body": expected.unwrap()}));
+    }
     assert_eq!(
         culprit_mssql::facts::scan::change_capture_originals(&report.snapshot, MssqlChangeCaptureFamily::Cdc)[0],
         RecordedOperationalRead::Captured { read: cdc }
@@ -115,8 +111,8 @@ async fn registered_original_rejects_another_route_owner_and_another_settled_sca
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let foreign = roster.require(&engine_ids::MYSQL).unwrap();
     let read = original(MssqlChangeCaptureFamily::Cdc).await.into_read();
-    assert!(mssql::CDC.admit(foreign, read.clone()).is_err());
-    let evidence = mssql::CDC.admit(owner, read).unwrap();
+    assert!(admit_own(own_reports::cdc::KIND, read.clone(), foreign).is_err());
+    let evidence = admit_own(own_reports::cdc::KIND, read, owner).unwrap();
     let mut other = snapshot();
     other.server.engine = foreign.id();
     let before = serde_json::to_value(&other).unwrap();
@@ -129,7 +125,7 @@ async fn foreign_family_and_changed_original_receipts_never_keep_a_measured_surv
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let engine = roster.require(&engine_ids::MSSQL).unwrap();
     let read = original(MssqlChangeCaptureFamily::Cdc).await.into_read();
-    assert!(mssql::CHANGE_FEED.admit(engine, read.clone()).is_err());
+    assert!(admit_own(own_reports::change_feed::KIND, read.clone(), engine).is_err());
     let mut owner = RecordedChangeCaptureHistories::default();
     assert!(owner.append(MssqlChangeCaptureFamily::ChangeFeed, read.clone()).is_err());
     assert!(owner.originals(MssqlChangeCaptureFamily::Cdc).is_empty());
@@ -138,10 +134,10 @@ async fn foreign_family_and_changed_original_receipts_never_keep_a_measured_surv
     owner.append(MssqlChangeCaptureFamily::Cdc, read.clone()).unwrap();
     assert_eq!(owner.originals(MssqlChangeCaptureFamily::Cdc).len(), 1);
     let mut saved = snapshot();
-    mssql::CDC.admit(engine, read.clone()).unwrap().attach(&mut saved).unwrap();
+    admit_own(own_reports::cdc::KIND, read.clone(), engine).unwrap().attach(&mut saved).unwrap();
     let mut changed = read.clone();
     changed.read_complete = false;
-    assert!(mssql::CDC.admit(engine, changed.clone()).unwrap().attach(&mut saved).is_err());
+    assert!(admit_own(own_reports::cdc::KIND, changed.clone(), engine).unwrap().attach(&mut saved).is_err());
     // Imported raw histories remain inspectable even when a file bypasses the append owner.
     let mut imported = serde_json::to_value(&saved).unwrap();
     imported["observations"]
@@ -160,7 +156,7 @@ async fn foreign_family_and_changed_original_receipts_never_keep_a_measured_surv
         culprit_mssql::facts::scan::change_capture_originals(&report.snapshot, MssqlChangeCaptureFamily::Cdc),
         raw
     );
-    let cdc = &report.sections.cdc().unwrap()[0];
+    let cdc = &own_reports::cdc::section(&report.sections).unwrap()[0];
     assert_eq!(cdc.source_state, SourceState::Unavailable);
     assert!(cdc.context.is_none() && cdc.entries.is_empty());
 }
@@ -169,10 +165,11 @@ async fn a_shared_scan_keeps_both_change_capture_histories() {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let mut saved = snapshot();
-    for (family, rule) in
-        [(MssqlChangeCaptureFamily::Cdc, mssql::CDC), (MssqlChangeCaptureFamily::ChangeFeed, mssql::CHANGE_FEED)]
-    {
-        rule.admit(owner, original(family).await.into_read()).unwrap().attach(&mut saved).unwrap();
+    for (family, kind) in [
+        (MssqlChangeCaptureFamily::Cdc, own_reports::cdc::KIND),
+        (MssqlChangeCaptureFamily::ChangeFeed, own_reports::change_feed::KIND),
+    ] {
+        admit_own(kind, original(family).await.into_read(), owner).unwrap().attach(&mut saved).unwrap();
     }
     let shared =
         culprit_core::redact::redact_snapshot_in(&ResolvedSnapshot::open(&saved, &roster, owner).unwrap()).unwrap();
@@ -183,10 +180,9 @@ async fn a_shared_scan_keeps_both_change_capture_histories() {
     }
     let original = culprit_core::analysis::analyze_admitted(saved, &[], &roster, owner).unwrap();
     let shared = culprit_core::analysis::analyze_admitted(shared, &[], &roster, owner).unwrap();
-    for (shared, original) in [
-        (serde_json::to_value(shared.sections.cdc()), serde_json::to_value(original.sections.cdc())),
-        (serde_json::to_value(shared.sections.change_feed()), serde_json::to_value(original.sections.change_feed())),
-    ] {
-        assert_eq!(shared.unwrap(), original.unwrap());
-    }
+    let histories = |report: &culprit_core::Report| {
+        let cdc = serde_json::to_value(own_reports::cdc::section(&report.sections)).unwrap();
+        (cdc, serde_json::to_value(own_reports::change_feed::section(&report.sections)).unwrap())
+    };
+    assert_eq!(histories(&shared), histories(&original));
 }

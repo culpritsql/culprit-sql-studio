@@ -4,12 +4,12 @@ import { openConnection, waitForReport } from "./demo";
 
 async function setHistory(page: Page, withdrawn = false) {
   await page.evaluate(async ({ storePath, fixturePath, withdrawn }) => {
-    const { getState, setState, setNative } = await import(storePath) as typeof import("./report-store");
+    const { getState, setState, setOwn } = await import(storePath) as typeof import("./report-store");
     const { cdcHistoryCase, changeFeedHistoryCase } = await import(fixturePath) as typeof import("../src/test/change-capture");
     const current = getState().report;if (current.status !== "ready") throw new Error("A settled report is required");
     const report = structuredClone(current.report);
-    setNative(report, { kind: "cdc", body: [cdcHistoryCase(withdrawn ? "withdrawn" : "cdc_exact")] });
-    setNative(report, { kind: "change_feed", body: withdrawn ? [] : [changeFeedHistoryCase("change_feed_many")] });
+    setOwn(report, { engine: "mssql", report: { kind: "cdc", body: [cdcHistoryCase(withdrawn ? "withdrawn" : "cdc_exact")] } });
+    setOwn(report, { engine: "mssql", report: { kind: "change_feed", body: withdrawn ? [] : [changeFeedHistoryCase("change_feed_many")] } });
     setState({ report: { ...current, report } });
   }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/change-capture.ts", withdrawn });
 }
