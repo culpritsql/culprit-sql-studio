@@ -34,6 +34,8 @@ pub(crate) enum ReadTrigger<'a> {
         statement: &'a NativeIdentity,
     },
     CurrentWork(&'a DiagnosticEvidenceRef),
+    /// A request has run for long, and nobody has seen yet what it's at work on.
+    UnseenWork,
     /// Those that used up what others waited for, as this row of the answer and the others beside it say.
     Statements {
         observation: &'a DiagnosticEvidenceRef,
@@ -72,7 +74,8 @@ impl<'a> ReadTrigger<'a> {
             FollowupCause::ClientOutput { key, statement } => Some(Self::ClientOutput { key, statement: statement? }),
             FollowupCause::CurrentWork(observation) => Some(Self::CurrentWork(observation)),
             FollowupCause::FailedRuns { query, query_ids } => Some(Self::History { query, query_ids }),
-            FollowupCause::LockWait(_) | FollowupCause::UnseenWork(_) => None,
+            FollowupCause::UnseenWork(_) => Some(Self::UnseenWork),
+            FollowupCause::LockWait(_) => None,
         }
     }
 
@@ -161,6 +164,8 @@ impl<'a> ReadTrigger<'a> {
                     observation, ..
                 }),
             ) => observation.as_ref() == actual,
+            // The question stays right if a later look finds another run at work. The host compares the request.
+            (Self::UnseenWork | Self::CurrentWork(_), MssqlPrerequisite::ObservedEndedRequest { .. }) => true,
             _ => false,
         }
     }
@@ -197,12 +202,19 @@ impl<Row> MssqlPrerequisite<Row> {
             Self::ObservedCleanupBoundary { .. } | Self::ObservedCurrentRequestPlan { .. } => {
                 basis.source_scope_id == first.source_scope_id && basis.native_key == first.native_key
             }
-            Self::ObservedCurrentExecutionRequest(proof) => basis == &proof.request.parent,
+            // The poll that showed it can be a later one, with another run of the same work.
+            Self::ObservedCurrentExecutionRequest(CurrentExecutionPrerequisite { request, .. })
+            | Self::ObservedEndedRequest { request, .. } => basis == &request.parent,
             _ => basis == first,
         }
     }
 
+    /// The request that has to be the one of the incident.
     pub fn recorded_execution_request(&self) -> Option<&ActivityRequestFocus<Row>> {
-        self.execution().map(|proof| proof.request.as_ref())
+        match self {
+            Self::ObservedCurrentExecutionRequest(CurrentExecutionPrerequisite { request, .. })
+            | Self::ObservedEndedRequest { request, .. } => Some(request),
+            _ => None,
+        }
     }
 }

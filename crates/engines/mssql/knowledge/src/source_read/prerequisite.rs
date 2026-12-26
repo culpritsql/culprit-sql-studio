@@ -103,6 +103,11 @@ pub enum MssqlPrerequisite<Row> {
     ObservedAllocation {
         statement: Box<NamedStatement>,
     },
+    /// The one at which a poll saw a request that had run for long. A moment later the request was no longer there.
+    ObservedEndedRequest {
+        request: Box<ActivityRequestFocus<Row>>,
+        statement: Box<NamedStatement>,
+    },
 }
 
 impl<N: RequestSession, L: ActivityLock> MssqlPrerequisite<RequestPoint<N, L>> {
@@ -161,7 +166,7 @@ impl<N: RequestSession, L: ActivityLock> MssqlPrerequisite<RequestPoint<N, L>> {
             Self::ObservedCurrentExecutionRequest(proof) => {
                 proof.request.is_about(original) && &proof.request.parent == basis
             }
-            Self::ObservedClientOutputWait { request } => {
+            Self::ObservedClientOutputWait { request } | Self::ObservedEndedRequest { request, .. } => {
                 &request.target == target && request.matches_parent(source, original, basis)
             }
             Self::ObservedCurrentRequestPlan { .. } => {
@@ -202,6 +207,11 @@ impl<N: RequestSession, L: ActivityLock> MssqlPrerequisite<RequestPoint<N, L>> {
                 Self::ObservedAllocation { statement } => {
                     NamedStatement::are_askable(std::slice::from_ref(statement.as_ref()))
                 }
+                Self::ObservedEndedRequest { request, statement } => {
+                    request.is_valid()
+                        && request.target.engine() == crate::ID
+                        && NamedStatement::are_askable(std::slice::from_ref(statement.as_ref()))
+                }
                 Self::ObservedCleanupBoundary { session, transaction } => {
                     session.is_valid()
                         && transaction.is_valid()
@@ -224,7 +234,9 @@ impl<Row> MssqlPrerequisite<Row> {
             Self::ObservedCurrentExecutionRequest(_) => MssqlQuestion::CurrentExecutionProfile,
             Self::ObservedCurrentRequestPlan { .. } => MssqlQuestion::RelationalInputContext,
             Self::ObservedCleanupBoundary { .. } => MssqlQuestion::TemporarySpaceContributors,
-            Self::AnsweredStatements { .. } | Self::ObservedAllocation { .. } => MssqlQuestion::StatementDefinitions,
+            Self::AnsweredStatements { .. } | Self::ObservedAllocation { .. } | Self::ObservedEndedRequest { .. } => {
+                MssqlQuestion::StatementDefinitions
+            }
         }
     }
     pub fn observation(&self) -> Option<&DiagnosticEvidenceRef> {
@@ -251,7 +263,7 @@ impl<Row> MssqlPrerequisite<Row> {
             Self::AnsweredStatements { observation, .. } => {
                 basis.is_for_stream(TelemetryStream::ActivityObservations) && observation.capture != basis.capture
             }
-            Self::ObservedClientOutputWait { request } => {
+            Self::ObservedClientOutputWait { request } | Self::ObservedEndedRequest { request, .. } => {
                 basis.is_for_stream(TelemetryStream::ActivityObservations)
                     && request.parent == *basis
                     && request.target == *target
@@ -272,7 +284,9 @@ impl<Row> MssqlPrerequisite<Row> {
     pub fn statements(&self) -> Option<&[NamedStatement]> {
         match self {
             Self::AnsweredStatements { statements, .. } => Some(statements),
-            Self::ObservedAllocation { statement } => Some(std::slice::from_ref(statement.as_ref())),
+            Self::ObservedAllocation { statement } | Self::ObservedEndedRequest { statement, .. } => {
+                Some(std::slice::from_ref(statement.as_ref()))
+            }
             _ => None,
         }
     }

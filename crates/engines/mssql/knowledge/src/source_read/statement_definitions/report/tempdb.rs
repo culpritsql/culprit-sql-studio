@@ -1,5 +1,5 @@
 //! Who kept space in tempdb, and what in the plan puts rows there.
-use super::most_important;
+use super::{Advice, most_important, rows_are_expected};
 use crate::source_read::named_statement::TemporaryShare;
 use culprit_model::{
     Counter,
@@ -24,6 +24,16 @@ pub fn who(share: &TemporaryShare) -> Message {
             user = bytes(user)
         ),
     }
+}
+
+/// `None` if the plan names no step to look at.
+pub fn advice(need: &ResourceNeed) -> Option<Advice> {
+    let is_named = !(need.in_memory.is_empty() && need.in_tempdb.is_empty() && need.fills.is_empty());
+    is_named.then(|| Advice {
+        action: message!("view.statement_plans.space.action"),
+        verify: Some(message!("view.statement_plans.space.verify")),
+        limit: Some(rows_are_expected()),
+    })
 }
 
 /// Only what fits the kind of space that the task kept.

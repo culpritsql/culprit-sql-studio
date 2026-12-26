@@ -1,9 +1,9 @@
-//! Who had the resource that ran short, and what in the plan of the statement asks for it. A plan says what the server
-//! expected, so no sentence here says that an estimate was wrong.
+//! Who had the resource that ran short, or who ran for long, and what the plan of the statement says about it. A plan says
+//! what the server expected, so no sentence here says that an estimate was wrong.
 use super::{SelectedStatement, StatementDefinitionsAnswer};
 use crate::{
     facts::MssqlFact, plan_cache::definitions::MssqlStatementPlan, query_store::statement_report::why_unavailable,
-    source_read::named_statement::StatementShare,
+    request_policy::compare_plans, source_read::named_statement::StatementShare,
 };
 use culprit_model::{
     Result, SourceState,
@@ -12,11 +12,12 @@ use culprit_model::{
     locate_error, message,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
-use culprit_mssql_portable::plan::{KeepingStep, ResourceNeed, resource_need};
+use culprit_mssql_portable::plan::{KeepingStep, parse, resource_need};
 use culprit_protocol::{CollectionStop, DiagnosticEvidenceRef, derived_diagnosis::explanation::IncidentExplanation};
 
 mod memory;
 mod tempdb;
+mod time;
 
 /// The largest ones explain the most. More of them hide it.
 const MOST_SHOWN_STEPS: usize = 3;
@@ -29,6 +30,7 @@ fn who(had: &StatementShare) -> Vec<Message> {
     match had {
         StatementShare::QueryMemory { holding, waiting } => memory::who(holding, waiting),
         StatementShare::TemporarySpace(share) => vec![tempdb::who(share)],
+        StatementShare::Time(ended) => vec![time::who(ended)],
     }
 }
 
@@ -56,56 +58,68 @@ fn most_important(steps: &[KeepingStep]) -> Option<(Message, Option<usize>)> {
     (!shown.is_empty()).then(|| (Message::list(shown), others))
 }
 
-/// The words about a plan, and what it needs if it could be read.
-fn plan(found: &MssqlStatementPlan, had: &StatementShare) -> (Vec<Message>, Option<ResourceNeed>) {
-    let needed = match &found.plan.payload {
-        DefinitionPayload::Available { text, .. } => resource_need(text),
-        DefinitionPayload::Unavailable { .. } => None,
-    };
-    let mut words = match (&found.plan.payload, &needed, had) {
-        (DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing }, ..) => {
-            vec![message!("view.statement_plans.gone")]
-        }
-        (DefinitionPayload::Unavailable { reason }, ..) => {
-            vec![message!("view.statement_plans.unavailable", reason = why_unavailable(*reason))]
-        }
-        (DefinitionPayload::Available { .. }, None, _) => vec![message!("view.statement_plans.unreadable")],
-        (_, Some(needed), StatementShare::QueryMemory { .. }) => memory::need(needed),
-        (_, Some(needed), StatementShare::TemporarySpace(share)) => tempdb::need(share, needed),
-    };
-    if matches!(had, StatementShare::QueryMemory { .. }) {
-        words.extend(found.finished_runs.as_ref().and_then(memory::earlier));
-    }
-    (words, needed)
-}
-
 struct Advice {
     action: Message,
     /// How to see that it helped. Only a plan that names its steps can show that.
     verify: Option<Message>,
+    /// What the plan leaves open about these steps.
+    limit: Option<Message>,
 }
 
-/// What a person can do about the steps that the words name.
-fn advice(had: &StatementShare, need: &ResourceNeed) -> Vec<Advice> {
-    let mut advice = Vec::new();
-    match had {
+/// The words about a plan, and what a person can do about the steps that they name.
+fn plan(found: &MssqlStatementPlan, had: &StatementShare) -> (Vec<Message>, Vec<Advice>) {
+    let read = match &found.plan.payload {
+        DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing } => {
+            Err(message!("view.statement_plans.gone"))
+        }
+        DefinitionPayload::Unavailable { reason } => {
+            Err(message!("view.statement_plans.unavailable", reason = why_unavailable(*reason)))
+        }
+        DefinitionPayload::Available { text, .. } => {
+            about_the_steps(text, had).ok_or_else(|| message!("view.statement_plans.unreadable"))
+        }
+    };
+    let (mut words, mut advice) = read.unwrap_or_else(|why| (vec![why], Vec::new()));
+    let finished = found.finished_runs.as_ref();
+    // The server drops its count of the runs together with the plan.
+    let is_gone = matches!(found.plan.payload, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing });
+    words.extend(match had {
+        StatementShare::QueryMemory { .. } => finished.and_then(memory::earlier),
+        StatementShare::TemporarySpace(_) => None,
+        StatementShare::Time(ended) => (!is_gone || finished.is_some()).then(|| time::how_it_ended(ended, finished)),
+    });
+    advice.extend(without_a_plan(had));
+    (words, advice)
+}
+
+/// What to do also if nobody knows the steps.
+fn without_a_plan(had: &StatementShare) -> Option<Advice> {
+    let action = matches!(had, StatementShare::Time(_)).then(compare_plans)?;
+    Some(Advice { action, verify: None, limit: None })
+}
+
+/// `None` if nobody can read the plan.
+fn about_the_steps(text: &str, had: &StatementShare) -> Option<(Vec<Message>, Vec<Advice>)> {
+    Some(match had {
         StatementShare::QueryMemory { .. } => {
-            if need.compresses_into.is_some() {
-                advice.push(Advice { action: message!("view.statement_plans.action.columns"), verify: None });
-            }
-            if !need.in_memory.is_empty() {
-                let verify = Some(message!("view.statement_plans.verify"));
-                advice.push(Advice { action: message!("view.statement_plans.action"), verify });
-            }
+            let needed = resource_need(text)?;
+            (memory::need(&needed), memory::advice(&needed))
         }
-        StatementShare::TemporarySpace(_) => {
-            if !(need.in_memory.is_empty() && need.in_tempdb.is_empty() && need.fills.is_empty()) {
-                let verify = Some(message!("view.statement_plans.space.verify"));
-                advice.push(Advice { action: message!("view.statement_plans.space.action"), verify });
-            }
+        StatementShare::TemporarySpace(share) => {
+            let needed = resource_need(text)?;
+            (tempdb::need(share, &needed), tempdb::advice(&needed).into_iter().collect())
         }
-    }
-    advice
+        StatementShare::Time(_) => {
+            let plan = parse(text).ok()?.plan;
+            let work = time::expected_work(&plan);
+            (work.iter().cloned().collect(), work.map(|_| time::advice()).into_iter().collect())
+        }
+    })
+}
+
+/// The rows of the steps that a person looks at.
+fn rows_are_expected() -> Message {
+    message!("view.statement_plans.limit")
 }
 
 impl StatementDefinitionsAnswer {
@@ -144,27 +158,31 @@ impl StatementDefinitionsAnswer {
             let had = &statement.named.had;
             let mut words = who(had);
             words.extend(self.without_plan(statement));
-            if let Some((_, found)) = plans.iter().find(|(receipt, _)| statement.plan.as_ref() == Some(*receipt)) {
-                let (about_the_plan, needed) = plan(found, had);
-                words.extend(about_the_plan);
-                for new in needed.iter().flat_map(|needed| advice(had, needed)) {
-                    // Several statements can need the same.
-                    if !given.iter().any(|earlier| earlier.action == new.action) {
-                        given.push(new);
-                    }
+            let found = plans.iter().find(|(receipt, _)| statement.plan.as_ref() == Some(*receipt));
+            let (about_the_plan, advice) = match found {
+                Some((_, found)) => plan(found, had),
+                None => (Vec::new(), without_a_plan(had).into_iter().collect()),
+            };
+            words.extend(about_the_plan);
+            for new in advice {
+                // Several statements can need the same.
+                if !given.iter().any(|earlier| earlier.action == new.action) {
+                    given.push(new);
                 }
             }
             incident.claim(DerivedClaimKind::Observed, Message::paragraph(words));
-            if matches!(had, StatementShare::TemporarySpace(_)) {
-                incident.add_limitation(message!("view.statement_plans.space.limit"));
+            match had {
+                StatementShare::QueryMemory { .. } => {}
+                StatementShare::TemporarySpace(_) => {
+                    incident.add_limitation(message!("view.statement_plans.space.limit"));
+                }
+                StatementShare::Time(_) => incident.add_limitation(message!("view.statement_plans.time.limit")),
             }
         }
-        for Advice { action, verify } in given {
+        for Advice { action, verify, limit } in given {
             incident.append_action_message(action);
-            if let Some(verify) = verify {
-                incident.append_verify_message(verify);
-                incident.add_limitation(message!("view.statement_plans.limit"));
-            }
+            verify.into_iter().for_each(|verify| incident.append_verify_message(verify));
+            limit.into_iter().for_each(|limit| incident.add_limitation(limit));
         }
         incident
     }

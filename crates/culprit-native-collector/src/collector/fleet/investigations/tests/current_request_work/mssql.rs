@@ -106,6 +106,7 @@ async fn unobserved_mssql_request_is_persisted_as_unknown_evidence_without_endin
     assert_eq!(runtime.native_calls(), calls);
 }
 
+pub(in crate::collector::fleet::investigations::tests) mod ended;
 pub(in crate::collector::fleet::investigations::tests) mod execution_profiles;
 mod profile_preference;
 pub(in crate::collector::fleet::investigations::tests) mod relational_inputs;

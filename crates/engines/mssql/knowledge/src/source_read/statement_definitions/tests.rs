@@ -1,7 +1,7 @@
 use super::*;
 use crate::activity::MssqlActivityPoint;
 use crate::plan_cache::{definitions::MssqlStatementPlan, reads::statement_plans::fixture};
-use crate::source_read::named_statement::{MemoryRequests, StatementShare, fixture::asked_after_answer};
+use crate::source_read::named_statement::{EndedRun, MemoryRequests, StatementShare, fixture::asked_after_answer};
 use crate::test_support::{
     page_waits::reference, request_memory::context, statement::locator as statement, task_space::keeping,
     workers::request,
@@ -28,6 +28,14 @@ pub(super) fn named(start: u32, held: u64, waited: u64) -> NamedStatement {
 /// `internal` and `user` gibibytes that a task of session 42 kept in tempdb.
 pub(super) fn kept(internal: u64, user: u64) -> NamedStatement {
     NamedStatement::of_task::<MssqlActivityPoint>(&keeping(user, internal)).unwrap()
+}
+
+/// Session 42 had run for 12 s when the poll saw it at this statement, and then it was gone.
+pub(super) fn over() -> NamedStatement {
+    let mut request = request::<MssqlActivityPoint>("42").key;
+    request.request.as_mut().unwrap().generation = "2020-01-01T10:00:00.0000000".into();
+    let had = StatementShare::Time(EndedRun { request, ran_for_ms: Counter::new(12_000) });
+    NamedStatement { locator: statement(0), had }
 }
 
 fn asked(starts: &[u32]) -> Prerequisite {

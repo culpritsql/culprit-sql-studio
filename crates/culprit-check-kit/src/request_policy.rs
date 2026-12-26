@@ -1,5 +1,5 @@
 //! What an engine says of the requests that a poll of its sessions shows.
-use culprit_model::i18n::Message;
+use culprit_model::{Counter, i18n::Message};
 
 /// The words are said beside the shared ones while nobody knows why a request takes so long. The shared rule decides when.
 #[derive(Clone, Copy)]
@@ -21,6 +21,10 @@ pub struct LongRequest<'a> {
     pub session: &'a str,
     /// The server still compiles it, so it has no plan yet.
     pub is_compiling: bool,
+    /// How long it had run when the poll saw it. `None` if the server didn't say.
+    pub ran_for_ms: Option<Counter>,
+    /// The poll saw it run, and the closer look after it no longer found it on the server.
+    pub closer_look_found_it_gone: bool,
 }
 
 #[derive(Clone, Copy)]

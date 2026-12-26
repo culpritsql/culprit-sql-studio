@@ -173,9 +173,10 @@ fn questions_about(cause: &FollowupCause<'_>) -> CauseQuestions<MssqlQuestion> {
             CauseQuestions::Asks(&[MssqlQuestion::CurrentExecutionProfile, MssqlQuestion::RelationalInputContext])
         }
         FollowupCause::FailedRuns { .. } => CauseQuestions::Asks(&[MssqlQuestion::CompilationHistory]),
-        // The general question about a lock names everybody who takes part. The one about a long request says what it's at work
-        // on, once it finds one.
-        FollowupCause::LockWait(_) | FollowupCause::UnseenWork(_) => CauseQuestions::NoQuestion,
+        // The plan of a request that is over can still be in the cache.
+        FollowupCause::UnseenWork(_) => CauseQuestions::Asks(&[MssqlQuestion::StatementDefinitions]),
+        // The general question about a lock names everybody who takes part.
+        FollowupCause::LockWait(_) => CauseQuestions::NoQuestion,
     }
 }
 

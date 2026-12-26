@@ -4,6 +4,7 @@ use super::{
     prerequisite::MssqlPrerequisite, prerequisite::selection::ReadTrigger, questions_about,
 };
 use crate::{
+    activity::session_context::MssqlSessionContext,
     diagnostic_report::MssqlDiagnosticReport,
     diagnostic_signal::{MssqlDiagnosticSignal, original::MssqlOriginalCondition},
     facts::MssqlFact,
@@ -84,8 +85,9 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
     }
 }
 
-impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, L>, Source, Row>
+impl<N, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, L>, Source, Row>
 where
+    N: RequestSession + Lends<MssqlSessionContext>,
     RequestPoint<N, L>: Clone + PartialEq,
     Self: 'static,
 {
@@ -191,6 +193,12 @@ where
         justified.then_some(Some(found)).ok_or_else(|| locate_error!(invalid()))
     }
 
+    /// Whether the statement is still the one at which the recorded request was.
+    fn names_its_statement(proof: &Proof<N, L>) -> bool {
+        let MssqlPrerequisite::ObservedEndedRequest { request, statement } = proof else { return true };
+        NamedStatement::of_request(request).is_some_and(|named| named == **statement)
+    }
+
     /// The row of a task that keeps too much of tempdb, if the plan of its statement can be asked for.
     fn allocation_proof<Host: LendsFollowups<Self, N, L>>(
         incident: &Host::Incident,
@@ -208,9 +216,9 @@ where
     }
 }
 
-impl<Host, N: RequestSession, L: ActivityLock, Source, Row> OwnFollowups<Host>
-    for MssqlFact<RequestPoint<N, L>, Source, Row>
+impl<Host, N, L: ActivityLock, Source, Row> OwnFollowups<Host> for MssqlFact<RequestPoint<N, L>, Source, Row>
 where
+    N: RequestSession + Lends<MssqlSessionContext>,
     Host: LendsFollowups<Self, N, L>,
     RequestPoint<N, L>: Clone + PartialEq,
     Self: 'static,
@@ -247,11 +255,15 @@ where
     }
 
     fn from_asked(
-        _: MssqlQuestion,
+        question: MssqlQuestion,
         _: &Host::Incident,
-        _: &ActivityRequestFocus<Host::Activity>,
+        asked: &ActivityRequestFocus<Host::Activity>,
     ) -> Result<Option<Nomination<Self::Proof>>> {
-        Ok(None)
+        let named = NamedStatement::of_request(asked).filter(|_| question == MssqlQuestion::StatementDefinitions);
+        Ok(named.map(|named| {
+            let proof = |request| MssqlPrerequisite::ObservedEndedRequest { request, statement: Box::new(named) };
+            Nomination::of_request(asked.clone(), proof)
+        }))
     }
 
     fn asked(proof: &Self::Proof) -> MssqlQuestion {
@@ -317,6 +329,7 @@ where
     fn fits_incident(proof: &Self::Proof, basis: &DiagnosticEvidenceRef, incident: &Host::Incident) -> bool {
         let request = proof.recorded_execution_request();
         proof.matches_episode_basis(basis, incident.first())
+            && Self::names_its_statement(proof)
             && request.is_none_or(|request| FollowupIncident::<Host>::is_about(incident, request))
             && Self::trigger::<Host>(incident).is_some_and(|trigger| trigger.accepts(proof))
     }

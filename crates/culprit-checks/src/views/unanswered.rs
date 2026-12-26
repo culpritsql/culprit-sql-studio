@@ -22,6 +22,7 @@ use culprit_protocol::{
         RequestPoint, SessionKind,
     },
     blocking::{WaitNode, WaitPlace, WaitPosition},
+    collector_fleet::DiagnosticAnalysisIssue,
     derived_diagnosis::explanation::IncidentExplanation,
     wait_semantics::WaitRules,
 };
@@ -359,8 +360,15 @@ impl Unanswered<'_> {
             Sought::Own { action, .. } => Some(action),
             Sought::Lock => self.locks().map(|locks| (locks.holders)(session)),
             Sought::Turn | Sought::End => {
-                let is_compiling = matches!(sought, Sought::End) && is_compiling(request);
-                self.requests.map(|own| (own.long_request)(LongRequest { session, is_compiling }))
+                let ran_long = matches!(sought, Sought::End);
+                let long = LongRequest {
+                    session,
+                    is_compiling: ran_long && is_compiling(request),
+                    ran_for_ms: request.elapsed_ms,
+                    closer_look_found_it_gone: ran_long
+                        && self.case.issue == Some(&DiagnosticAnalysisIssue::NativeContextGone),
+                };
+                self.requests.map(|own| (own.long_request)(long))
             }
         }
     }

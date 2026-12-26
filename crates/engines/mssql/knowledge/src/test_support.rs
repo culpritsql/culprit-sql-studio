@@ -8,6 +8,7 @@ pub mod cpu_pools;
 pub mod database_followup;
 pub mod indexed_views;
 pub mod log_rates;
+pub mod long_request;
 pub mod managed_instance;
 pub mod memory_failures;
 #[cfg(test)]

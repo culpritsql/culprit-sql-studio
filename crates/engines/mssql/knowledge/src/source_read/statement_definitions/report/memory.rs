@@ -1,5 +1,5 @@
 //! Who had query memory, who waited for it, and what in the plan asks for it.
-use super::{most_important, size};
+use super::{Advice, most_important, rows_are_expected, size};
 use crate::{plan_cache::definitions::FinishedRuns, source_read::named_statement::MemoryRequests};
 use culprit_model::{
     Counter,
@@ -32,6 +32,22 @@ pub fn need(need: &ResourceNeed) -> Vec<Message> {
         words.push(message!("view.statement_plans.needs_columns", table = table));
     }
     words
+}
+
+pub fn advice(need: &ResourceNeed) -> Vec<Advice> {
+    let mut advice = Vec::new();
+    if need.compresses_into.is_some() {
+        let action = message!("view.statement_plans.action.columns");
+        advice.push(Advice { action, verify: None, limit: None });
+    }
+    if !need.in_memory.is_empty() {
+        advice.push(Advice {
+            action: message!("view.statement_plans.action"),
+            verify: Some(message!("view.statement_plans.verify")),
+            limit: Some(rows_are_expected()),
+        });
+    }
+    advice
 }
 
 fn steps(need: &ResourceNeed) -> Vec<Message> {

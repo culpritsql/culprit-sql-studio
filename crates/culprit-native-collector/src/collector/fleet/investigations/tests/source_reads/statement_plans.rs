@@ -95,7 +95,10 @@ pub(in crate::collector::fleet::investigations) async fn keeping_tempdb() -> Har
 }
 
 /// The question about the plans, measured on this server.
-fn recipe(fixture: &Harness, context: &NativeReadContext) -> RecipeDescriptor {
+pub(in crate::collector::fleet::investigations::tests) fn recipe(
+    fixture: &Harness,
+    context: &NativeReadContext,
+) -> RecipeDescriptor {
     let mut plans = fixture.backend.recipe.clone();
     plans.id = "fixture.statement-definitions".into();
     plans.selector = QUESTION.selector();

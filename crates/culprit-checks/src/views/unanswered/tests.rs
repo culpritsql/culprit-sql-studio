@@ -26,6 +26,8 @@ const WORDS: RequestPolicy = RequestPolicy {
     long_request: |request| {
         if request.is_compiling {
             message!("view.request_code.compiling")
+        } else if request.closer_look_found_it_gone && request.ran_for_ms.is_some_and(|ran| ran.get() < 10_000) {
+            message!("view.incident_history.issue", reason = MessageValue::keyword("gone"))
         } else {
             message!("view.maintenance_progress.limit.cause")
         }
@@ -339,6 +341,26 @@ fn a_long_request_that_is_still_compiling_gets_advice_about_compiling() {
         waiting.code = Some(RequestCode { identity, content: CodeContent::Unknown, phase });
         let action = words_alone(LONG_RUNNING, &waiting).action.unwrap();
         assert_eq!(action, words, "{phase:?}");
+    }
+}
+
+/// An engine can have a reason why it knows less about a request that ended soon.
+#[test]
+fn an_engine_learns_how_long_a_request_that_is_over_had_run() {
+    let (gone, late) = (DiagnosticAnalysisIssue::NativeContextGone, DiagnosticAnalysisIssue::not_in_time());
+    let ended_soon = message!("view.incident_history.issue", reason = MessageValue::keyword("gone")).render();
+    for (condition, ran, issue, words) in [
+        (ActivityCondition::LongRunning, 6_000, Some(&gone), ended_soon),
+        (ActivityCondition::LongRunning, 12_000, Some(&gone), long_request()),
+        (ActivityCondition::LongRunning, 6_000, Some(&late), long_request()),
+        (ActivityCondition::LongRunning, 6_000, None, long_request()),
+        (ActivityCondition::Blocked, 6_000, Some(&gone), long_request()),
+    ] {
+        let mut row = running("61");
+        row.elapsed_ms = Some(Counter::new(ran));
+        let trouble = Trouble::Condition(condition);
+        let said = explained(trouble, &row, (DiagnosticLifecycle::Active, issue), &Found::default(), true);
+        assert_eq!(said.action.unwrap(), words, "{condition:?} {ran} {issue:?}");
     }
 }
 

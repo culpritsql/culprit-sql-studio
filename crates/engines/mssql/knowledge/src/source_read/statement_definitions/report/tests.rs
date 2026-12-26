@@ -1,7 +1,14 @@
-use super::super::tests::{answer_with, kept, named, plan};
+use super::super::tests::{answer_with, kept, named, over, plan};
 use super::*;
-use crate::{plan_cache::definitions::FinishedRuns, source_read::named_statement::NamedStatement};
+use crate::{
+    plan_cache::{
+        definitions::{FinishedRuns, LastRun},
+        reads::statement_plans::fixture::PLAN,
+    },
+    source_read::named_statement::NamedStatement,
+};
 use culprit_model::{Counter, i18n::ReportText};
+use culprit_mssql_portable::plan::ResourceNeed;
 
 /// What the case says about each statement, with the numbers of the server.
 fn words(held: u64, waited: u64, found: Option<MssqlStatementPlan>, state: SourceState) -> String {
@@ -178,4 +185,105 @@ fn the_history_of_an_incident_names_who_had_the_memory() {
     let (answer, _) = answer_with(vec![named(0, 1024, 0)], vec![plan(0, 0)], SourceState::Collected);
     let words: Vec<_> = answer.incident_history_words().map(|words| ReportText::from(words).to_string()).collect();
     assert_eq!(words, ["Session 56 had 1.0 MB of query memory reserved."]);
+}
+
+/// The case about a request that was gone, with this plan and the last run that the server counted.
+fn about_time(change: impl FnOnce(&mut MssqlStatementPlan)) -> IncidentExplanation {
+    let mut found = plan(0, 0);
+    let DefinitionPayload::Available { text, .. } = &mut found.plan.payload else { panic!("the plan was read") };
+    *text = text
+        .replace(r#"NodeId="0""#, r#"NodeId="0" EstimatedTotalSubtreeCost="10""#)
+        .replace(r#"NodeId="1""#, r#"NodeId="1" EstimatedTotalSubtreeCost="8""#);
+    change(&mut found);
+    let (answer, rows) = answer_with(vec![over()], vec![found], SourceState::Collected);
+    let rows: Vec<_> = rows.iter().map(|(receipt, plan)| (receipt, plan)).collect();
+    answer.explanation(&rows)
+}
+
+fn only_claim(case: &IncidentExplanation) -> String {
+    let [(DerivedClaimKind::Observed, said)] = case.claims.as_slice() else { panic!("{case:?}") };
+    said.render()
+}
+
+fn counted(began: &str) -> Option<FinishedRuns> {
+    let last = LastRun {
+        began_without_offset: began.into(),
+        elapsed_us: Counter::new(14_000_000),
+        cpu_us: Some(Counter::new(13_000_000)),
+        logical_reads: Some(Counter::new(900)),
+        reads: Some(Counter::new(1)),
+        rows_returned: Some(Counter::new(1)),
+    };
+    let runs = Counter::new(1);
+    Some(FinishedRuns { runs, most_reserved_kibibytes: None, most_used_kibibytes: None, last: Some(last) })
+}
+
+const OVER: &str = "The request of session 42 had run for 12 s and was at this statement. When Culprit looked closer, the \
+                    request was no longer there.";
+
+/// Nobody knows why it ended, so no word may say it.
+#[test]
+fn a_request_that_is_over_shows_where_the_server_expected_the_work_and_never_says_that_it_was_cancelled() {
+    let case = about_time(|_| ());
+    assert_eq!(
+        only_claim(&case),
+        format!(
+            "{OVER} In the plan of this statement, the server expected the most work from Table Scan (node 1) on dbo.items, \
+             80% of the expected cost and Sort (node 0), 20% of the expected cost. SQL Server counts a run only when it ends \
+             by itself, and it has counted none with this plan since the request began. So this run didn't end by itself, or \
+             the server has dropped its numbers."
+        )
+    );
+    let limits = rendered(&case.limitations);
+    assert!(limits.iter().any(|limit| limit.contains("only what the server expected")), "{limits:?}");
+    assert!(limits.iter().any(|limit| limit.contains("an earlier statement of the same batch")), "{limits:?}");
+    let action = case.action.as_ref().unwrap().render();
+    assert!(action.starts_with("Look first at the step") && action.ends_with(&compare_plans().render()), "{action}");
+    let everything = format!("{} {} {action}", only_claim(&case), limits.join(" ")).to_lowercase();
+    for word in ["cancel", "timeout", "gave up", "aborted", "killed"] {
+        assert!(!everything.contains(word), "{word}: {everything}");
+    }
+}
+
+/// The decoder already hides the values of a plan. The words wouldn't show one either if it didn't.
+#[test]
+fn no_value_of_the_query_is_in_the_words_about_its_steps() {
+    let raw = PLAN.replace(r#"NodeId="1""#, r#"NodeId="1" EstimatedTotalSubtreeCost="8""#);
+    assert!(raw.contains("private-value"));
+    let (words, _) = about_the_steps(&raw, &over().had).unwrap();
+    let words = rendered(&words).join(" ");
+    assert!(words.contains("Table Scan (node 1)") && !words.contains("private-value"), "{words}");
+}
+
+#[test]
+fn the_numbers_of_a_run_are_shown_only_if_it_began_with_the_request() {
+    let own = only_claim(&about_time(|plan| plan.finished_runs = counted("2020-01-01T10:00:00.0300000")));
+    let numbers = "A run with this plan began together with this request and ended by itself. Its numbers: 14 s in total, \
+                   13 s of CPU time, 900 pages read, 1 of them from disk and 1 row returned.";
+    assert!(own.ends_with(numbers), "{own}");
+
+    // Session 43 ran the same statement at the same time, and the server keeps the numbers of the run that began last.
+    let other = only_claim(&about_time(|plan| plan.finished_runs = counted("2020-01-01T10:00:02.0000000")));
+    assert!(other.ends_with("Its numbers can belong to another request, so they aren't shown."), "{other}");
+    assert!(!other.contains("900"), "{other}");
+}
+
+/// The count of the runs went together with the plan, so its absence proves nothing.
+#[test]
+fn a_plan_that_is_gone_says_nothing_about_how_the_run_ended() {
+    let gone = |plan: &mut MssqlStatementPlan| {
+        plan.plan.payload = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
+    };
+    let case = about_time(gone);
+    let expected = "The server had already removed the plan of this statement when Culprit asked for it, so nobody knows its \
+                    steps.";
+    assert_eq!(only_claim(&case), format!("{OVER} {expected}"));
+    assert_eq!(case.action.unwrap().render(), compare_plans().render(), "Query Store can still have it");
+}
+
+#[test]
+fn the_history_of_an_incident_names_the_request_that_is_over() {
+    let (answer, _) = answer_with(vec![over()], vec![plan(0, 0)], SourceState::Collected);
+    let words: Vec<_> = answer.incident_history_words().map(|words| ReportText::from(words).to_string()).collect();
+    assert_eq!(words, [OVER]);
 }

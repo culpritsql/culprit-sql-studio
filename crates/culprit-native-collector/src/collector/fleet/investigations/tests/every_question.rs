@@ -1,7 +1,7 @@
 //! Every question that this release declares, as its incident comes to ask it.
 use super::{
     current_request_work::{
-        mssql::{execution_profiles, relational_inputs},
+        mssql::{ended, execution_profiles, relational_inputs},
         readable_secondary_recovery,
     },
     runtime::Runtime,
@@ -56,7 +56,8 @@ async fn incidents_that_ask(question: SourceReadQuestion) -> Vec<Runtime> {
             }
             MssqlQuestion::StatementDefinitions => {
                 let keeps_tempdb = boxed(|| async { from(statement_plans::keeping_tempdb().await).await }).await;
-                return vec![boxed(statement_plans::answered_memory).await, keeps_tempdb];
+                let is_over = boxed(|| ended::gone(Some("CCDD"))).await;
+                return vec![boxed(statement_plans::answered_memory).await, keeps_tempdb, is_over];
             }
         },
     }]

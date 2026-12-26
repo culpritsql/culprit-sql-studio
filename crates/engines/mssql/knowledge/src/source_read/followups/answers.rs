@@ -1,6 +1,7 @@
 //! Read SQL Server's answers from their verified rows, and compare a saved one with the rows that are left.
 use super::{super::MssqlAnswer, LendsFollowups, Proof, invalid};
 use crate::{
+    activity::session_context::MssqlSessionContext,
     facts::MssqlFact,
     plan_cache::definitions::{MssqlStatementPlan, scope},
     request_work::{
@@ -27,14 +28,16 @@ use culprit_protocol::{
     DiagnosticEvidenceRef, ExportedRecord,
     activity::{ActivityLock, RequestPoint, RequestSession},
     own_followups::{AnswerFact, FollowupCapture, FollowupRecord, FreshRead, Nomination, OwnAnswers, VerifiedRead},
+    own_rows::Lends,
     source_observation::CollectionSource,
 };
 
 type GrantRow<'a, N, L> = AnswerFact<'a, ExecutionGrantObservation<RequestPoint<N, L>>>;
 type TaskRow<'a, N, L> = AnswerFact<'a, TaskSpaceObservation<RequestPoint<N, L>>>;
 
-impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, L>, Source, Row>
+impl<N, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, L>, Source, Row>
 where
+    N: RequestSession + Lends<MssqlSessionContext>,
     RequestPoint<N, L>: Clone + PartialEq,
     Self: 'static,
 {
@@ -166,9 +169,9 @@ where
     }
 }
 
-impl<Host, N: RequestSession, L: ActivityLock, Source, Row> OwnAnswers<Host>
-    for MssqlFact<RequestPoint<N, L>, Source, Row>
+impl<Host, N, L: ActivityLock, Source, Row> OwnAnswers<Host> for MssqlFact<RequestPoint<N, L>, Source, Row>
 where
+    N: RequestSession + Lends<MssqlSessionContext>,
     Host: LendsFollowups<Self, N, L>,
     RequestPoint<N, L>: Clone + PartialEq,
     Self: 'static,

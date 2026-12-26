@@ -1,13 +1,22 @@
 //! A statement that an incident names, with what its requests had of the resource that ran short.
 use super::statement_definitions::admits_selection;
 use crate::{
-    plan_cache::runtime::CachedStatementLocator,
+    activity::session_context::MssqlSessionContext,
+    plan_cache::{
+        definitions::{FinishedRuns, LastRun},
+        runtime::CachedStatementLocator,
+    },
     request_work::{
         participant::RequestObservation,
         task_space::{TaskRequestContext, TaskSpaceObservation},
     },
 };
-use culprit_model::{ActivityKey, Counter, NativeIdentity};
+use chrono::TimeDelta;
+use culprit_model::{ActivityKey, Counter, NativeIdentity, time::parse_local_time};
+use culprit_protocol::{
+    activity::{ActivityRequestFocus, NativeSessionDetails, RequestPoint},
+    own_rows::Lends,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -29,6 +38,8 @@ pub enum StatementShare {
     /// What one task of a request still kept in tempdb. The server counts it for the whole request, so an earlier
     /// statement of the same batch can have used a part of it.
     TemporarySpace(TemporaryShare),
+    /// The time of a request that was no longer at this statement when Culprit looked closer.
+    Time(EndedRun),
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
@@ -40,6 +51,16 @@ pub struct TemporaryShare {
     pub internal_bytes: Counter,
     /// For temporary tables and table variables.
     pub user_bytes: Counter,
+}
+
+/// A request as a poll saw it at this statement.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct EndedRun {
+    pub request: ActivityKey,
+    /// Of the whole request, so an earlier statement of the same batch can have taken a part of it.
+    pub ran_for_ms: Counter,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
@@ -58,6 +79,46 @@ impl TemporaryShare {
     fn bytes(&self) -> u64 {
         self.internal_bytes.get().saturating_add(self.user_bytes.get())
     }
+}
+
+/// What the server's count of the runs with this plan says about the run of the request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunOfRequest<'a> {
+    /// The server counts a run when it ends by itself. None of those that it counted began after the request.
+    NotCounted,
+    /// It began when the request did, and it was still at work when the poll saw the request.
+    Counted(&'a LastRun),
+    /// It can be hidden behind a run that began later, or be none of them.
+    Unknown,
+}
+
+/// On SQL Server 2022 a run began together with its request, or 30 ms after it if the server had to compile the plan first.
+/// One that began later than this isn't taken for the request's own: its numbers stay out of the answer.
+const RUN_BEGINS_WITHIN: TimeDelta = TimeDelta::milliseconds(100);
+
+impl EndedRun {
+    /// Of all runs that have ended, the server keeps the times of the one that began last, even if another one ended after
+    /// it. So a run of somebody else can stand there. Both clocks are the server's own.
+    pub fn run_in<'a>(&self, finished: Option<&'a FinishedRuns>) -> RunOfRequest<'a> {
+        let Some(finished) = finished else { return RunOfRequest::NotCounted };
+        let request = self.request.request.as_ref().and_then(|request| parse_local_time(&request.generation));
+        let last = finished.last.as_ref().and_then(|last| Some((last, parse_local_time(&last.began_without_offset)?)));
+        let Some((request, (last, began))) = request.zip(last) else { return RunOfRequest::Unknown };
+        if began < request {
+            return RunOfRequest::NotCounted;
+        }
+        let ended = began.checked_add_signed(micros(last.elapsed_us.get()));
+        let seen = request.checked_add_signed(micros(self.ran_for_ms.get().saturating_mul(1000)));
+        let was_at_work = ended.zip(seen).is_some_and(|(ended, seen)| ended >= seen);
+        match began - request <= RUN_BEGINS_WITHIN && was_at_work {
+            true => RunOfRequest::Counted(last),
+            false => RunOfRequest::Unknown,
+        }
+    }
+}
+
+fn micros(count: u64) -> TimeDelta {
+    TimeDelta::microseconds(i64::try_from(count).unwrap_or(i64::MAX))
 }
 
 impl MemoryRequests {
@@ -83,6 +144,7 @@ impl NamedStatement {
             StatementShare::TemporarySpace(share) => {
                 share.request.is_valid() && share.request.request.is_some() && share.bytes() > 0
             }
+            StatementShare::Time(ended) => ended.request.is_valid() && ended.request.request.is_some(),
         }
     }
 
@@ -99,6 +161,21 @@ impl NamedStatement {
                 internal_bytes: Counter::new(internal),
                 user_bytes: Counter::new(user),
             }),
+        })
+    }
+
+    /// The statement at which a poll saw a request. `None` if the poll didn't keep the name of its plan, because the request
+    /// hadn't run for long yet, or if the server had none.
+    pub fn of_request<N, L>(asked: &ActivityRequestFocus<RequestPoint<N, L>>) -> Option<Self>
+    where
+        N: NativeSessionDetails + Lends<MssqlSessionContext>,
+    {
+        let original = &asked.original;
+        let session = original.session_context.as_ref()?.native.as_ref()?.lend()?;
+        let plan = session.request.as_ref()?.plan_handle.clone()?;
+        Some(Self {
+            locator: CachedStatementLocator::of(asked.statement_identity.as_ref()?, plan)?,
+            had: StatementShare::Time(EndedRun { request: original.key.clone(), ran_for_ms: original.elapsed_ms? }),
         })
     }
 
