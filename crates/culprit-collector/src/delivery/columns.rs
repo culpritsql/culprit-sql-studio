@@ -2,12 +2,12 @@
 //! answers with other columns. It would take the rows without them, and rows that can't be read back as they were written
 //! are given up for good.
 use super::driver::DeliveryPolicy;
-use super::operation::retry_delay_ms;
+use super::operation::{MAX_BACKOFF_MS, retry_delay_ms};
 use super::recovery::unreachable;
 use super::sink::TelemetrySink;
 use super::worker::Report;
 use culprit_evidence::{
-    analytical::answer::has_other_columns,
+    analytical::answer::{has_other_columns, may_lack_columns},
     delivery::{range::RangeDomain, sign_in::SignIn},
 };
 use culprit_model::{Error, Result, error::ErrorCode, error_detail::DeliveryProblem, locate_error, t};
@@ -68,7 +68,7 @@ impl Obstacles {
 }
 
 /// Asks until the warehouse has answered once that it lacks nothing. After a restart it asks again, and also after an
-/// answer with other columns.
+/// answer with other columns or a refusal that a dropped column could explain.
 #[derive(Default)]
 pub(super) struct ColumnCheck {
     asking: tokio::sync::Mutex<Asking>,
@@ -78,6 +78,8 @@ pub(super) struct ColumnCheck {
 struct Asking {
     /// Nothing is sent before. The question is about every table, so only its answer sets this.
     complete: bool,
+    /// When the warehouse last showed every column. A refusal soon after has another reason.
+    shown_at: Option<Instant>,
     failures: u32,
     not_before: Option<Instant>,
 }
@@ -106,6 +108,7 @@ impl ColumnCheck {
                     *self.obstacles.known() = Known { columns, ..Default::default() };
                     let Some(error) = error else {
                         asking.complete = true;
+                        asking.shown_at = Some(Instant::now());
                         return true;
                     };
                     error
@@ -142,12 +145,21 @@ impl ColumnCheck {
                     let failures = asking.failures.saturating_add(1);
                     let delay = retry_delay_ms("columns", failures, policy.retry_delay_ms, error);
                     let not_before = Some(Instant::now() + Duration::from_millis(delay.unsigned_abs()));
-                    *asking = Asking { complete: false, failures, not_before };
+                    *asking = Asking { complete: false, failures, not_before, ..Default::default() };
                     let text = t!("collector.ready.columns_differ", reason = error.message.as_str());
                     self.obstacles.known().columns = Some(text);
                 }
             }
-            Err(error) => self.obstacles.failed(error),
+            Err(error) => {
+                self.obstacles.failed(error);
+                if may_lack_columns(error) {
+                    let mut asking = self.asking.lock().await;
+                    if asking.shown_at.is_some_and(|at| at.elapsed() >= Duration::from_millis(MAX_BACKOFF_MS.into())) {
+                        // Whoever sends next asks first.
+                        *asking = Asking { failures: asking.failures, ..Default::default() };
+                    }
+                }
+            }
         }
     }
 }

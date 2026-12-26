@@ -213,6 +213,7 @@ async fn a_write_that_never_began_is_an_error_with_its_reason() {
         (403, 516, None, DatabaseFailure::Permission),
         (403, 497, Some(""), DatabaseFailure::Permission),
         (404, 60, Some(""), DatabaseFailure::MissingObject),
+        (404, 16, Some(""), DatabaseFailure::MissingObject),
         (404, 115, Some(""), DatabaseFailure::Other),
         (400, 117, Some(""), DatabaseFailure::Other),
     ] {

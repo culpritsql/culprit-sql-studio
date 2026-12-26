@@ -1,5 +1,6 @@
 //! What an answer of the warehouse means once it could be read. Every store decides it here, so the same answer has the
 //! same effect.
+use culprit_model::error::{DatabaseFailure, FailureClass, HttpFailure};
 use culprit_model::{Error, ErrorDetail, Result, error_detail::DeliveryProblem, locate_error, message};
 use std::collections::BTreeSet;
 
@@ -45,6 +46,16 @@ fn other_columns(lacking: Vec<String>) -> Error {
 }
 pub fn has_other_columns(error: &Error) -> bool {
     error.detail == Some(ErrorDetail::Delivery(DeliveryProblem::OtherColumns))
+}
+/// The warehouse refused the request itself, neither whoever sent it nor its number. A column that somebody dropped or
+/// changed is one reason, and the refusal doesn't say which it was. Only the question about the columns does.
+pub fn may_lack_columns(error: &Error) -> bool {
+    use DatabaseFailure::{MissingObject, Other};
+    let class = error.diagnostic().and_then(|diagnostic| diagnostic.class.as_ref());
+    matches!(
+        class,
+        Some(FailureClass::Http(HttpFailure::Other) | FailureClass::Database { kind: MissingObject | Other, .. })
+    )
 }
 
 #[cfg(test)]

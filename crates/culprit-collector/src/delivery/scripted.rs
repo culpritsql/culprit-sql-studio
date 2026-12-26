@@ -347,7 +347,8 @@ pub struct ScriptedWarehouse {
     pub silent: AtomicBool,
     /// Ranges with rows in a table where somebody changed the type of a column.
     pub changed: Mutex<BTreeSet<String>>,
-    /// What its tables lack. None means that it doesn't answer the question.
+    /// What its tables lack. It refuses to take rows then, without a reason. None means that it doesn't answer the
+    /// question.
     pub missing: Mutex<Option<Vec<String>>>,
     /// How often it was asked for rows.
     pub row_reads: AtomicUsize,
@@ -459,6 +460,10 @@ impl TelemetrySink<FixtureDomain> for ScriptedWarehouse {
         _: &str,
     ) -> Result<Submission> {
         let (id, now) = (&range.manifest().range_id, self.clock());
+        if self.missing.lock().unwrap().as_ref().is_some_and(|missing| !missing.is_empty()) {
+            self.refusals.fetch_add(1, Ordering::SeqCst);
+            return Err(DeliveryProblem::Transport.error().with_class(FailureClass::Http(HttpFailure::Other)));
+        }
         self.sent.lock().unwrap().entry(id.clone()).or_default().push(now);
         self.answer(id).await?;
         Ok(Submission::Accepted)

@@ -288,6 +288,46 @@ async fn nothing_is_sent_before_the_warehouse_has_answered_once_that_it_has_ever
     assert_eq!((backlog.pending, backlog.quarantined), (0, 0), "the wait costs no attempts");
 }
 
+/// The refusal doesn't say what is wrong, so nobody would learn that a column is gone until every range is given up.
+#[tokio::test(start_paused = true)]
+async fn a_column_that_is_dropped_while_the_collector_runs_pauses_sending_and_is_named() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let outbox = ScriptedOutbox::new(&store);
+    let ranges = captures(1..=60);
+    let (before, after) = ranges.split_at(20);
+    let warehouse = ScriptedWarehouse::arriving_after(0);
+    let mut machine = Machine::new(root.path());
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    let obstacles = worker.obstacles();
+    let sent = || ranges.iter().filter(|range| !warehouse.sent(&range.range_id).is_empty()).count();
+    let refusals = || warehouse.refusals.load(Ordering::SeqCst);
+    let script = async {
+        outbox.finish(before.to_vec());
+        sleep(secs(600)).await;
+        assert_eq!((sent(), refusals()), (before.len(), 0));
+        *warehouse.missing.lock().unwrap() = Some(vec!["Findings.Count".into()]);
+        outbox.finish(after.to_vec());
+        sleep(secs(30)).await;
+        let refused = refusals();
+        assert!((1..=PLACES).contains(&refused), "each place learns it at most once: {refused}");
+        for minute in 1..=30 {
+            let text = obstacles.columns().unwrap_or_else(|| panic!("no reason after {minute} minutes"));
+            assert!(text.contains("Findings.Count"), "{text}");
+            sleep(secs(60)).await;
+        }
+        assert_eq!((sent(), refusals()), (before.len(), refused), "it asks for the column and sends nothing");
+        assert!(outbox.is_empty(), "the archive goes on");
+        *warehouse.missing.lock().unwrap() = Some(vec![]);
+        sleep(secs(900)).await;
+        assert_eq!((sent(), obstacles.columns()), (ranges.len(), None));
+    };
+    run(&mut worker, script).await.0.unwrap();
+    drop(worker);
+    let backlog = machine.analytical.health_reader().backlog().await.unwrap();
+    assert_eq!((backlog.pending, backlog.quarantined), (0, 0));
+}
+
 /// Every range would be given up in turn, or the process would end, although one table explains all of them. What still
 /// arrives in the other tables doesn't say that this one was corrected.
 #[tokio::test(start_paused = true)]

@@ -155,7 +155,7 @@ fn refused_before_writing(headers: &ureq::http::HeaderMap, id: &str) -> Option<F
     }
     let kind = match code {
         164 | 192..=194 | 497 | 516 => DatabaseFailure::Permission,
-        60 | 81 => DatabaseFailure::MissingObject,
+        16 | 47 | 60 | 81 => DatabaseFailure::MissingObject,
         _ => DatabaseFailure::Other,
     };
     Some(FailureClass::Database { kind, code: Some(DatabaseCode::Number(code)) })
