@@ -12,8 +12,8 @@ use culprit_protocol::{
     CollectionTarget, DiagnosticEvidenceRef, DiagnosticOriginalRow, ExportedRecord,
     activity::{ActivityLock, RequestPoint, RequestSession},
     own_followups::{
-        AnswersQuestion, FollowupHost, FollowupIncident, FollowupRecord, FreshRead, Nomination, OwnAnswers,
-        OwnFollowups, ShowsSignal, VerifiedRead,
+        AnswersQuestion, CauseQuestions, FollowupCause, FollowupHost, FollowupIncident, FollowupRecord, FreshRead,
+        Nomination, OwnAnswers, OwnFollowups, ShowsSignal, VerifiedRead,
     },
     own_rows::Lends,
     source_observation::CollectionSource,
@@ -95,8 +95,14 @@ where
 {
     type Proof = Proof<N, L>;
 
-    fn awaited(_: &Host::Incident) -> Option<PostgresQuestion> {
-        None
+    /// Its one question is about a wait that only PostgreSQL has.
+    fn questions_about(cause: &FollowupCause<'_>) -> CauseQuestions<PostgresQuestion> {
+        match cause {
+            FollowupCause::LockWait(_)
+            | FollowupCause::ClientOutput { .. }
+            | FollowupCause::CurrentWork(_)
+            | FollowupCause::FailedRuns { .. } => CauseQuestions::NoQuestion,
+        }
     }
 
     fn nominate(_: PostgresQuestion, incident: &Host::Incident) -> Option<Self::Proof> {

@@ -6,6 +6,7 @@ use culprit_model::{
 use culprit_protocol::{
     DatasetFields,
     own_datasets::OwnQuestions,
+    own_followups::{CauseQuestions, FollowupCause},
     source_read::{
         QuestionDefinition, ReadAuthority, ReadPolicy, ReadSource, SharedReadAuthority, SnapshotQuestion, SnapshotRows,
     },
@@ -28,7 +29,6 @@ pub mod workers;
 use crate::{dataset::MssqlDataset, facts::MssqlFact};
 use culprit_model::{
     EngineId, OwnerVisitor, OwnerWalkResult, Result, SharedResourceIdentity, SharedResourceKind, locate_error,
-    waits::{WaitClass, WaitMechanism},
 };
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
 use serde::{Deserialize, Serialize};
@@ -162,11 +162,16 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<DatasetFiel
     }
 }
 
-/// Only these observations nominate a waiting follow-up before a read has been enrolled.
-pub fn from_observed_wait(class: WaitClass, mechanism: Option<WaitMechanism>) -> Option<MssqlQuestion> {
-    match (class, mechanism) {
-        (WaitClass::Network, Some(WaitMechanism::ClientResultOutput)) => Some(MssqlQuestion::OutputGrantRetention),
-        _ => None,
+/// What SQL Server can ask about a trouble that every engine can have.
+pub fn questions_about(cause: &FollowupCause<'_>) -> CauseQuestions<MssqlQuestion> {
+    match cause {
+        FollowupCause::ClientOutput { .. } => CauseQuestions::Asks(&[MssqlQuestion::OutputGrantRetention]),
+        FollowupCause::CurrentWork(_) => {
+            CauseQuestions::Asks(&[MssqlQuestion::CurrentExecutionProfile, MssqlQuestion::RelationalInputContext])
+        }
+        FollowupCause::FailedRuns { .. } => CauseQuestions::Asks(&[MssqlQuestion::CompilationHistory]),
+        // The general question about a lock names everybody who takes part.
+        FollowupCause::LockWait(_) => CauseQuestions::NoQuestion,
     }
 }
 
@@ -244,6 +249,7 @@ impl SharedReadAuthority for SharedResourceReadScope {
 mod tests {
     use super::*;
     use crate::authority::fixture;
+    use culprit_model::{ActivityKey, NativeActivityIdentity};
 
     type Facts = MssqlFact<(), (), ()>;
 
@@ -356,12 +362,14 @@ mod tests {
     }
 
     #[test]
-    fn an_observed_result_transfer_nominates_only_its_own_live_read() {
-        let question = from_observed_wait(WaitClass::Network, Some(WaitMechanism::ClientResultOutput)).unwrap();
+    fn a_client_that_takes_no_result_is_explained_by_a_question_which_needs_the_live_request() {
+        let session = NativeActivityIdentity { id: "51".into(), generation: "2020-01-01T10:00:00.003".into() };
+        let key = ActivityKey { session, request: None, transaction: None };
+        let cause = FollowupCause::ClientOutput { key: &key, statement: None };
+        let question = questions_about(&cause).first().unwrap();
         assert_eq!(question, MssqlQuestion::OutputGrantRetention);
         assert!(definition(question).policy.needs_live_episode);
-        assert_eq!(from_observed_wait(WaitClass::Network, None), None);
-        assert_eq!(from_observed_wait(WaitClass::Memory, None), None);
+        assert_eq!(questions_about(&FollowupCause::LockWait(&key)), CauseQuestions::NoQuestion);
     }
 
     #[test]

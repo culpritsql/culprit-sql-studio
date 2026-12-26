@@ -983,13 +983,19 @@ macro_rules! engine_followups {
         }
 
         impl $questions {
-            /// The question that the signal of an incident calls for, before anybody has enrolled it.
-            fn awaited(incident: &<$host as ::culprit_protocol::own_followups::FollowupHost>::Incident, engine: &::culprit_model::EngineId) -> Option<Self> {
-                $(if let Some(()) = <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::awaited(incident) { return Some(Self::$question) })*
-                if *engine == $crate::mssql::ID { return <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::awaited(incident).map(Self::Mssql) }
-                if *engine == $crate::postgres::ID { return <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::awaited(incident).map(Self::Postgres) }
-                if *engine == $crate::mysql::ID { return <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::awaited(incident).map(Self::Mysql) }
+            /// The question of this engine that explains a trouble about which the host has none. `None` if the engine has
+            /// none either.
+            fn explaining(cause: &::culprit_protocol::own_followups::FollowupCause<'_>, engine: &::culprit_model::EngineId) -> Option<Self> {
+                $(if let Some(()) = <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::questions_about(cause).first() { return Some(Self::$question) })*
+                if *engine == $crate::mssql::ID { return <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::questions_about(cause).first().map(Self::Mssql) }
+                if *engine == $crate::postgres::ID { return <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::questions_about(cause).first().map(Self::Postgres) }
+                if *engine == $crate::mysql::ID { return <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::questions_about(cause).first().map(Self::Mysql) }
                 None
+            }
+
+            /// Whether its owner has this question about such a trouble.
+            fn is_asked_about(self, cause: &::culprit_protocol::own_followups::FollowupCause<'_>) -> bool {
+                match self { $(Self::$question => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::questions_about(cause).includes(()),)* Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::questions_about(cause).includes(own), Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::questions_about(cause).includes(own), Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::questions_about(cause).includes(own), }
             }
 
             fn nominate(self, incident: &<$host as ::culprit_protocol::own_followups::FollowupHost>::Incident) -> Option<$proofs> {

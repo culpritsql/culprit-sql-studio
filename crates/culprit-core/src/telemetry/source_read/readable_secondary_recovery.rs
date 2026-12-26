@@ -13,8 +13,8 @@ pub use culprit_protocol::secondary_recovery::ReadableSecondaryRecoveryAnswer;
 use culprit_protocol::{
     ActivityCondition, CollectionTarget, DiagnosticCaptureRef, NativeReadContext, TelemetryStream,
     own_followups::{
-        FollowupRecord, FreshRead, Nomination, OwnAnswers, OwnFollowups, ReadResponse, RecordedAnswer, RecordedProof,
-        StartsFrom,
+        CauseQuestions, FollowupCause, FollowupRecord, FreshRead, Nomination, OwnAnswers, OwnFollowups, ReadResponse,
+        RecordedAnswer, RecordedProof, StartsFrom,
     },
     secondary_recovery::{SecondaryReader, SecondaryRecovery},
     source_read::{FollowupOrigin, SeenWork},
@@ -27,8 +27,13 @@ fn is_long_running(episode: &DiagnosticEpisode) -> bool {
 impl OwnFollowups<IncidentJournal> for SecondaryRecovery {
     type Proof = SecondaryReader<ActivityObservation>;
 
-    fn awaited(_: &DiagnosticEpisode) -> Option<()> {
-        None
+    fn questions_about(cause: &FollowupCause<'_>) -> CauseQuestions<()> {
+        match cause {
+            FollowupCause::CurrentWork(_) => CauseQuestions::Asks(&[()]),
+            FollowupCause::LockWait(_) | FollowupCause::ClientOutput { .. } | FollowupCause::FailedRuns { .. } => {
+                CauseQuestions::NoQuestion
+            }
+        }
     }
 
     fn nominate((): (), _: &DiagnosticEpisode) -> Option<Self::Proof> {

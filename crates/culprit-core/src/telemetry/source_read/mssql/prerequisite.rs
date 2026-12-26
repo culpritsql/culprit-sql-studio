@@ -7,7 +7,7 @@ use crate::telemetry::{
 };
 use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::{query_store::failure, source_read::prerequisite::selection::ReadTrigger};
-use culprit_protocol::{ActivityCondition, CollectionTarget, DiagnosticEvidenceRef, QueryIdGeneration};
+use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, own_followups::FollowupIncident};
 
 impl SourceReadPrerequisite {
     pub fn compilation_admission(&self) -> Option<&DiagnosticEvidenceRef> {
@@ -17,6 +17,9 @@ impl SourceReadPrerequisite {
 
 impl DiagnosticEpisode {
     pub(super) fn mssql_read_trigger(&self) -> Option<ReadTrigger<'_>> {
+        if let Some(cause) = self.cause() {
+            return ReadTrigger::from_cause(cause);
+        }
         match (&self.signal, &self.report) {
             (DiagnosticSignal::Engine(EngineSignal::Mssql(wait)), None) => ReadTrigger::from_wait(wait, None),
             (
@@ -32,26 +35,6 @@ impl DiagnosticEpisode {
                 },
                 Some(DiagnosticReport::OriginalObservation { .. }),
             ) => ReadTrigger::from_original(condition),
-            (
-                DiagnosticSignal::OriginalObservation {
-                    condition: DiagnosticOriginalCondition::HeavyStatement { opened },
-                    ..
-                },
-                Some(DiagnosticReport::OriginalObservation { .. }),
-            ) if opened.is_about_failures() => Some(ReadTrigger::History {
-                query: opened.queries.first()?,
-                query_ids: QueryIdGeneration::of_scope(&self.scope),
-            }),
-            // Other engines have this wait too, and only SQL Server's has a question about memory.
-            (DiagnosticSignal::ClientResultOutput { key, statement_identity: Some(statement), .. }, None)
-                if self.scope.target.engine() == culprit_mssql::ID =>
-            {
-                Some(ReadTrigger::ClientOutput { key, statement })
-            }
-            (
-                DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. },
-                Some(DiagnosticReport::CurrentRequestWork { observation }),
-            ) => Some(ReadTrigger::CurrentWork(observation)),
             _ => None,
         }
     }

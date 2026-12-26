@@ -15,7 +15,7 @@ impl DiagnosticEpisode {
     }
 
     fn followup(&self, question: SourceReadQuestion) -> Option<(FollowupOrigin<'_>, &DiagnosticEvidenceRef)> {
-        let origin = question.origin(self)?;
+        let origin = self.has_question(question).then(|| question.origin(self))??;
         Some((origin, self.read_progress().followup_receipt(question, origin)?))
     }
 }

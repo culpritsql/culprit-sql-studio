@@ -13,14 +13,16 @@
 
 use crate::{
     CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticOriginalRow, ExportedRecord,
-    NativeReadContext, ResponseRows, RetainedRecord,
+    NativeReadContext, QueryIdGeneration, ResponseRows, RetainedRecord,
     activity::{ActivityFocusSource, ActivityRequestFocus},
     invalid_page,
     own_datasets::OwnQuestions,
     own_rows::Lends,
     source_read::{FollowupOrigin, SnapshotReceipts},
 };
-use culprit_model::{ActivityKey, EngineId, EngineOwners, Result, SourceState, i18n::Message};
+use culprit_model::{
+    ActivityKey, EngineId, EngineOwners, NativeIdentity, NativeQueryIdentity, Result, SourceState, i18n::Message,
+};
 
 /// The host's types that a follow-up is bound to.
 pub trait FollowupHost: Sized + 'static {
@@ -70,8 +72,8 @@ pub trait FollowupIncident<Host: FollowupHost> {
     /// The row that opened it.
     fn first(&self) -> &DiagnosticEvidenceRef;
 
-    /// The request that waits for a lock, if the incident is about one.
-    fn lock_wait(&self) -> Option<&ActivityKey>;
+    /// `None` as long as nobody can ask more about it, and for a trouble that only one engine has.
+    fn cause(&self) -> Option<FollowupCause<'_>>;
 
     /// Whether nothing has answered its general question yet.
     fn is_unanswered(&self) -> bool;
@@ -85,6 +87,42 @@ pub trait FollowupIncident<Host: FollowupHost> {
         source: &Host::Capture,
         row: (&DiagnosticEvidenceRef, &ExportedRecord<Host::Record>),
     ) -> Result<Option<ActivityRequestFocus<Host::Activity>>>;
+}
+
+/// The troubles that every engine can have, with what a further question about one can start from. An engine names each of
+/// them, so a new one makes every engine decide.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FollowupCause<'a> {
+    /// A request waits for a lock.
+    LockWait(&'a ActivityKey),
+    /// The client of a request doesn't take the result. The statement is there if the poll knew it.
+    ClientOutput { key: &'a ActivityKey, statement: Option<&'a NativeIdentity> },
+    /// A request has run for long, and this row shows what it's at work on.
+    CurrentWork(&'a DiagnosticEvidenceRef),
+    /// Many more runs of a query fail than usual. Its ID means this query only in that history.
+    FailedRuns { query: &'a NativeQueryIdentity, query_ids: QueryIdGeneration },
+}
+
+/// What an engine still has to ask about a trouble that every engine can have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CauseQuestions<Question: 'static> {
+    /// If the host has no general question about it, the first one explains the incident.
+    Asks(&'static [Question]),
+    /// The engine knows nothing more that it could read about it.
+    NoQuestion,
+}
+
+impl<Question: Copy + PartialEq> CauseQuestions<Question> {
+    pub fn first(self) -> Option<Question> {
+        match self {
+            Self::Asks(questions) => questions.first().copied(),
+            Self::NoQuestion => None,
+        }
+    }
+
+    pub fn includes(self, question: Question) -> bool {
+        matches!(self, Self::Asks(questions) if questions.contains(&question))
+    }
 }
 
 /// Which row of its incident a question starts from.
@@ -294,8 +332,8 @@ impl<Proof> Nomination<Proof> {
 pub trait OwnFollowups<Host: FollowupHost>: OwnQuestions {
     type Proof: RecordedProof<Host>;
 
-    /// The question that the signal of an incident calls for, before anybody has enrolled it.
-    fn awaited(incident: &Host::Incident) -> Option<Self::Question>;
+    /// What this engine can ask about a trouble that every engine can have. The host asks about it only what is named here.
+    fn questions_about(cause: &FollowupCause<'_>) -> CauseQuestions<Self::Question>;
 
     /// The proof, if what the incident recorded is enough for one.
     fn nominate(question: Self::Question, incident: &Host::Incident) -> Option<Self::Proof>;

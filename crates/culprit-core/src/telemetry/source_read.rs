@@ -1,16 +1,17 @@
 //! Finite source questions keep logical data identity separate from the qualified execution/cost owner.
 use super::{
-    ActivityObservation, ActivityRequestFocus, CollectionDescription, Deserialize, DiagnosticEpisode, DiagnosticSignal,
-    EngineSignal, Error, ExportedRecord, ObjectDefinitionFact, RequestFocusPolicy, Result, Serialize,
-    SourceObservation, TS, TelemetryRecord,
+    ActivityCondition, ActivityObservation, ActivityRequestFocus, CollectionDescription, Deserialize,
+    DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal, EngineSignal, Error,
+    ExportedRecord, ObjectDefinitionFact, RequestFocusPolicy, Result, Serialize, SourceObservation, TS,
+    TelemetryRecord,
 };
 use crate::facts::EngineFact;
-use culprit_model::{ActivityKey, SourceState, error_detail::CollectionStop, i18n::Message};
+use culprit_model::{SourceState, error_detail::CollectionStop, i18n::Message};
 use culprit_protocol::{
-    CollectionTarget, DiagnosticEvidenceRef, NativeReadContext,
+    CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, QueryIdGeneration,
     own_followups::{
-        AnswersQuestion, AskedSessions, FollowupCapture, FollowupHost, FollowupIncident, FollowupRecord, ShowsSignal,
-        StartsFrom,
+        AnswersQuestion, AskedSessions, FollowupCapture, FollowupCause, FollowupHost, FollowupIncident, FollowupRecord,
+        ShowsSignal, StartsFrom,
     },
     own_rows::Lends,
     secondary_recovery::SecondaryRecovery,
@@ -117,8 +118,28 @@ impl FollowupIncident<IncidentJournal> for DiagnosticEpisode {
         &self.first
     }
 
-    fn lock_wait(&self) -> Option<&ActivityKey> {
-        if let DiagnosticSignal::LockWait { key, .. } = &self.signal { Some(key) } else { None }
+    fn cause(&self) -> Option<FollowupCause<'_>> {
+        Some(match (&self.signal, &self.report) {
+            (DiagnosticSignal::LockWait { key, .. }, _) => FollowupCause::LockWait(key),
+            (DiagnosticSignal::ClientResultOutput { key, statement_identity, .. }, _) => {
+                FollowupCause::ClientOutput { key, statement: statement_identity.as_ref() }
+            }
+            (
+                DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. },
+                Some(DiagnosticReport::CurrentRequestWork { observation }),
+            ) => FollowupCause::CurrentWork(observation),
+            (
+                DiagnosticSignal::OriginalObservation {
+                    condition: DiagnosticOriginalCondition::HeavyStatement { opened },
+                    ..
+                },
+                Some(DiagnosticReport::OriginalObservation { .. }),
+            ) if opened.is_about_failures() => FollowupCause::FailedRuns {
+                query: opened.queries.first()?,
+                query_ids: QueryIdGeneration::of_scope(&self.scope),
+            },
+            _ => return None,
+        })
     }
 
     fn is_unanswered(&self) -> bool {

@@ -10,6 +10,7 @@ use culprit_model::{ActivityKey, NativeActivityIdentity, NativeIdentity, NativeQ
 use culprit_protocol::{
     DiagnosticEvidenceRef, QueryIdGeneration,
     activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
+    own_followups::FollowupCause,
     source_read::FollowupOrigin,
 };
 
@@ -41,6 +42,15 @@ impl<'a> ReadTrigger<'a> {
             (MssqlDiagnosticSignal::WorkerStarvation { .. }, None) => Some(Self::WorkerQueue),
             (MssqlDiagnosticSignal::LogRateGovernance { .. }, None) => Some(Self::LogRate),
             _ => None,
+        }
+    }
+
+    pub fn from_cause(cause: FollowupCause<'a>) -> Option<Self> {
+        match cause {
+            FollowupCause::ClientOutput { key, statement } => Some(Self::ClientOutput { key, statement: statement? }),
+            FollowupCause::CurrentWork(observation) => Some(Self::CurrentWork(observation)),
+            FollowupCause::FailedRuns { query, query_ids } => Some(Self::History { query, query_ids }),
+            FollowupCause::LockWait(_) => None,
         }
     }
 

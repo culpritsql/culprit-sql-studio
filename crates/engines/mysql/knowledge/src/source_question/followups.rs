@@ -7,8 +7,8 @@ use culprit_protocol::{
     NativeReadContext, TelemetryStream,
     activity::{ActivityBlockingFocusResult, ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
     own_followups::{
-        FollowupHost, FollowupIncident, FollowupRecord, Nomination, OwnFollowups, ReadResponse, RecordedAnswer,
-        RecordedProof, StartsFrom,
+        CauseQuestions, FollowupCause, FollowupHost, FollowupIncident, FollowupRecord, Nomination, OwnFollowups,
+        ReadResponse, RecordedAnswer, RecordedProof, StartsFrom,
     },
     own_rows::Lends,
     source_read::{FollowupOrigin, SeenWork},
@@ -24,8 +24,13 @@ where
 {
     type Proof = Proof<N, L>;
 
-    fn awaited(_: &Host::Incident) -> Option<MysqlQuestion> {
-        None
+    fn questions_about(cause: &FollowupCause<'_>) -> CauseQuestions<MysqlQuestion> {
+        match cause {
+            FollowupCause::LockWait(_) => CauseQuestions::Asks(&[MysqlQuestion::MetadataLockContext]),
+            FollowupCause::ClientOutput { .. } | FollowupCause::CurrentWork(_) | FollowupCause::FailedRuns { .. } => {
+                CauseQuestions::NoQuestion
+            }
+        }
     }
 
     fn nominate(_: MysqlQuestion, _: &Host::Incident) -> Option<Self::Proof> {
@@ -33,7 +38,7 @@ where
     }
 
     fn origin(_: MysqlQuestion, incident: &Host::Incident) -> Option<FollowupOrigin<'_>> {
-        incident.lock_wait().map(|_| FollowupOrigin::First)
+        matches!(incident.cause()?, FollowupCause::LockWait(_)).then_some(FollowupOrigin::First)
     }
 
     fn from_input(
@@ -76,7 +81,7 @@ where
     fn fits_incident(proof: &Self::Proof, basis: &DiagnosticEvidenceRef, incident: &Host::Incident) -> bool {
         let request = proof.request();
         basis == incident.first()
-            && incident.lock_wait() == Some(&request.original.key)
+            && incident.cause() == Some(FollowupCause::LockWait(&request.original.key))
             && request.is_metadata_lock_focus()
             && incident.is_about(request)
     }

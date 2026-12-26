@@ -1,15 +1,16 @@
 //! An engine that exists only here asks the same question twice, and the second time needs its first answer. It's written
 //! as an engine's knowledge is: for every host that lends it its own facts and signals, and without naming one.
 use super::activity_fixture::{Point, Record, Source, receipts, running, source};
-use culprit_model::{ActivityKey, Result, error_detail::CollectionStop, i18n::Message};
+use culprit_model::{Result, error_detail::CollectionStop, i18n::Message};
 use culprit_protocol::{
     CaptureExport, CollectionTarget, DatasetFields, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticOriginalRow,
     ExportedRecord, NativeReadContext,
     activity::ActivityRequestFocus,
     own_datasets::OwnQuestions,
     own_followups::{
-        FollowupCapture, FollowupHost, FollowupIncident, FollowupRecord, FreshRead, Nomination, OwnAnswers,
-        OwnFollowups, ReadResponse, RecordedAnswer, RecordedProof, ShowsSignal, StartsFrom, VerifiedRead,
+        CauseQuestions, FollowupCapture, FollowupCause, FollowupHost, FollowupIncident, FollowupRecord, FreshRead,
+        Nomination, OwnAnswers, OwnFollowups, ReadResponse, RecordedAnswer, RecordedProof, ShowsSignal, StartsFrom,
+        VerifiedRead,
     },
     own_rows::{FactOwner, Lends, MemberReads},
     secondary_recovery::SecondaryRecovery,
@@ -132,8 +133,13 @@ where
 {
     type Proof = Proof;
 
-    fn awaited(_: &Host::Incident) -> Option<()> {
-        None
+    fn questions_about(cause: &FollowupCause<'_>) -> CauseQuestions<()> {
+        match cause {
+            FollowupCause::ClientOutput { .. } => CauseQuestions::Asks(&[()]),
+            FollowupCause::LockWait(_) | FollowupCause::CurrentWork(_) | FollowupCause::FailedRuns { .. } => {
+                CauseQuestions::NoQuestion
+            }
+        }
     }
 
     fn nominate((): (), incident: &Host::Incident) -> Option<Proof> {
@@ -291,7 +297,7 @@ impl FollowupIncident<Journal> for Incident {
         &self.first
     }
 
-    fn lock_wait(&self) -> Option<&ActivityKey> {
+    fn cause(&self) -> Option<FollowupCause<'_>> {
         None
     }
 

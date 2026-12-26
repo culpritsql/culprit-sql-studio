@@ -1,26 +1,23 @@
 //! When SQL Server's questions are due, and what justifies them.
 use super::{MssqlPrerequisite, TelemetryRecord};
 use crate::facts::{EngineFact, MssqlFact};
+use crate::telemetry::DiagnosticOriginalRow;
 use crate::telemetry::source_read::{
     CollectionDescription, DiagnosticEpisode, DiagnosticEvidenceRef, ExportedRecord, IncidentJournal, Result, invalid,
 };
-use crate::telemetry::{DiagnosticOriginalRow, DiagnosticSignal};
-use culprit_model::waits::WaitMechanism;
-use culprit_mssql::source_read::from_observed_wait;
+use culprit_mssql::source_read::questions_about;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     CollectionTarget,
-    own_followups::{Nomination, OwnFollowups},
+    own_followups::{CauseQuestions, FollowupCause, Nomination, OwnFollowups},
     source_read::FollowupOrigin,
 };
 
 impl OwnFollowups<IncidentJournal> for MssqlFact {
     type Proof = MssqlPrerequisite;
 
-    fn awaited(episode: &DiagnosticEpisode) -> Option<MssqlQuestion> {
-        let DiagnosticSignal::ClientResultOutput { .. } = &episode.signal else { return None };
-        let output = WaitMechanism::ClientResultOutput;
-        from_observed_wait(output.class(), Some(output))
+    fn questions_about(cause: &FollowupCause<'_>) -> CauseQuestions<MssqlQuestion> {
+        questions_about(cause)
     }
 
     fn nominate(question: MssqlQuestion, episode: &DiagnosticEpisode) -> Option<MssqlPrerequisite> {

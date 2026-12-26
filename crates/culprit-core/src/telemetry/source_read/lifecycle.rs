@@ -8,8 +8,8 @@ use crate::telemetry::{
 };
 use culprit_check_kit::own_signals::{GeneralQuestion, OwnSignal};
 use culprit_protocol::DiagnosticCaptureRef;
-use culprit_protocol::own_followups::StartsFrom;
-use culprit_protocol::source_read::{EpisodeQuestion, ReadProgress};
+use culprit_protocol::own_followups::{FollowupIncident, StartsFrom};
+use culprit_protocol::source_read::{EpisodeQuestion, ReadProgress, ReadQuestion};
 use culprit_protocol::{
     ActivityCondition,
     collector_fleet::{DiagnosticAnalysisIssue, MissingIdentity},
@@ -25,11 +25,18 @@ impl DiagnosticEpisode {
         Ok(self.enrolled_or_nominated(question))
     }
 
+    /// Whether the engine of the incident names this question among those that it has about such a trouble. About a trouble
+    /// of its own, the question itself says it.
+    pub(super) fn has_question(&self, question: SourceReadQuestion) -> bool {
+        question.accepts_engine(&self.scope.target.engine())
+            && self.cause().is_none_or(|cause| question.is_asked_about(&cause))
+    }
+
     fn enrolled_or_nominated(&self, question: SourceReadQuestion) -> Option<SourceReadFocus> {
         if let Some(stage) = self.source_reads.latest(question) {
             return Some(stage.focus.clone());
         }
-        let prerequisite = question.nominate(self)?;
+        let prerequisite = self.has_question(question).then(|| question.nominate(self))??;
         let latest = prerequisite.own().starts_from() == StartsFrom::Latest;
         Some(SourceReadFocus {
             basis: Box::new(if latest { self.latest.clone() } else { self.first.clone() }),
@@ -40,11 +47,14 @@ impl DiagnosticEpisode {
     }
 
     pub(super) fn read_progress(&self) -> ReadProgress<'_, SourceReadFocus, SourceReadAnswer> {
-        let awaited = || SourceReadQuestion::awaited(self, &self.scope.target.engine()).map(EpisodeQuestion::Followup);
         let question = match &self.signal {
             signal if signal.has_primary_question() => EpisodeQuestion::Primary,
-            DiagnosticSignal::ClientResultOutput { .. } => awaited().unwrap_or(EpisodeQuestion::Unsupported),
-            _ => awaited().unwrap_or(EpisodeQuestion::Observation),
+            // The row in which a poll saw it says no more, so its engine has to ask.
+            DiagnosticSignal::ClientResultOutput { .. } => self
+                .cause()
+                .and_then(|cause| SourceReadQuestion::explaining(&cause, &self.scope.target.engine()))
+                .map_or(EpisodeQuestion::Unsupported, EpisodeQuestion::Followup),
+            _ => EpisodeQuestion::Observation,
         };
         ReadProgress { question, episode: self }
     }
