@@ -1,0 +1,85 @@
+use super::{
+    super::{HourOfWork, HoursBefore, tests::*},
+    *,
+};
+use culprit_model::{
+    ledger::{Covered, HourPage},
+    workload::{family::WorkExtent, share::HourCompared},
+};
+
+fn id() -> StatementId {
+    with_text("INSERT INTO visits")
+}
+
+fn failed(hour: i64, failures: f64, all: f64) -> HourPage {
+    let (failed, runs) = failed_and_runs(&id());
+    let measured = [failed.measure, runs.measure].into();
+    HourPage { measured, ..at(hour, page(1, Covered::whole(), &[(failed, sum(failures)), (runs, sum(all))])) }
+}
+
+fn ledger(pages: Vec<HourPage>, last: i64) -> Ledger {
+    open(pages, LIMIT.window(UtcHour(last)))
+}
+
+/// After three hours in which `before` of 1,000 runs failed.
+fn judge(before: f64, last: HourPage) -> HeavyHourState {
+    let pages = (96..99).map(|hour| failed(hour, before, 1_000.0)).chain([last]).collect();
+    judge_failures(&ledger(pages, 99), &id())
+}
+
+#[test]
+fn a_statement_that_fails_far_more_often_than_before_is_an_incident() {
+    let state = judge(20.0, failed(99, 40.0, 1_000.0));
+    let expected = HourOfWork { own_ms: 40.0, whole_ms: 1_000.0, extent: WorkExtent::Exact };
+    let HeavyHourState::Heavy { work, earlier } = &state else { panic!("{state:?}") };
+    assert_eq!((*work, earlier.compared, earlier.highest), (expected, HourCompared::Unusual, 20.0));
+    assert!(state.is_incident());
+    // A statement that never failed takes a whole day of hours, because the missing ones can have had failures too.
+    assert!(!judge(0.0, failed(99, 40.0, 1_000.0)).is_incident());
+    let day = (75..99).map(|hour| failed(hour, 0.0, 1_000.0)).chain([failed(99, 40.0, 1_000.0)]);
+    assert!(judge_failures(&ledger(day.collect(), 99), &id()).is_incident());
+    // Not twice as many as before, and as many as always.
+    assert!(!judge(20.0, failed(99, 39.0, 1_000.0)).is_incident());
+    assert!(!judge(20.0, failed(99, 20.0, 1_000.0)).is_incident());
+}
+
+/// The limit of one hour is the one that each read of the history had.
+#[test]
+fn both_the_number_and_the_part_of_the_runs_count() {
+    for (failures, runs, is_enough) in [(5.0, 500.0, true), (5.0, 501.0, false), (4.0, 4.0, false), (5.0, 5.0, true)] {
+        assert_eq!(judge(1.0, failed(99, failures, runs)).is_incident(), is_enough, "{failures} of {runs}");
+        assert_eq!(FailureLimit::STATEMENT.is_reached_by(failures, runs), is_enough, "{failures} of {runs}");
+    }
+}
+
+#[test]
+fn without_three_earlier_hours_nobody_knows_whether_it_always_fails() {
+    let last = || failed(99, 40.0, 1_000.0);
+    let compared = |pages| match judge_failures(&ledger(pages, 99), &id()) {
+        HeavyHourState::Heavy { earlier, .. } => earlier.compared,
+        state => panic!("{state:?}"),
+    };
+    let fails = |hour| failed(hour, 1.0, 1_000.0);
+    assert_eq!(compared(vec![fails(97), fails(98), last()]), HourCompared::TooFewHours);
+    assert_eq!(compared(vec![fails(96), fails(97), fails(98), last()]), HourCompared::Unusual);
+    // An hour in which nobody counted the failures says nothing about them.
+    let mut uncounted = failed(98, 0.0, 1_000.0);
+    uncounted.measured.remove(&LedgerMeasure::Failures);
+    assert_eq!(compared(vec![fails(96), fails(97), uncounted.clone(), last()]), HourCompared::TooFewHours);
+    assert_eq!(judge_failures(&ledger(vec![uncounted], 98), &id()), HeavyHourState::Unknown);
+}
+
+#[test]
+fn failures_are_over_after_three_quiet_hours() {
+    let hours = |quiet: &[i64], last: i64| {
+        let pages = (100..=last).filter(|hour| *hour != 102).map(|hour| {
+            let failures = if quiet.contains(&hour) { 1.0 } else { 40.0 };
+            failed(hour, failures, 1_000.0)
+        });
+        let window = HoursBefore { before: UtcHour(last + 1), hours: 24 };
+        failures_over_since(&open(pages.collect(), window), &id(), UtcHour(100)..UtcHour(last + 1))
+    };
+    assert_eq!(hours(&[100, 101, 103], 103), Some(UtcHour(100)), "nobody read the hour in between");
+    assert_eq!(hours(&[100, 101], 103), None);
+    assert_eq!(hours(&[100, 103, 104, 105], 105), Some(UtcHour(103)));
+}

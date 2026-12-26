@@ -12,6 +12,7 @@ use culprit_model::{
 use std::collections::{BTreeMap, BTreeSet};
 
 mod compared;
+mod failing_hour;
 mod growth;
 mod heavy_hour;
 mod incident;
@@ -26,6 +27,7 @@ mod schedule;
 
 pub use compared::compare;
 pub(crate) use compared::{call_pattern_of, of_window};
+pub use failing_hour::{failures_over_since, judge_failures};
 pub use growth::Growth;
 pub use heavy_hour::{HEAVY_HOUR_MS, HeavyHour, HeavyHourState, HourOfWork, incident_measures};
 pub use incident::{AfterHour, COMES_BACK_WITHIN, after_hour, comes_back, hours_to_follow, is_normal_by_now, opening};

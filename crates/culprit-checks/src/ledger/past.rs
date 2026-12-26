@@ -4,19 +4,16 @@
 //! which hours they were. So a second analysis of the same hour finds the same ones, whatever became of the incident.
 use super::{
     HeavyHour, Ledger,
-    heavy_hour::{QuietHours, Weight, incident_measures, own_key, whole_key},
+    heavy_hour::{QuietHours, Weight, incident_measures},
     schedule::{is_same_schedule, run_since, started_the_day_before},
 };
 use culprit_model::{
-    ledger::{NotRead, Reading, UtcHour},
-    workload::{
-        family::StatementId,
-        share::{EarlierHours, HourCompared, WorkMeasure},
-    },
+    ledger::{LedgerKey, LedgerMeasure, NotRead, Reading, UtcHour},
+    workload::share::{EarlierHours, HourCompared},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-/// One kind of work of one statement.
+/// One number of one statement.
 pub(super) struct Past {
     limit: HeavyHour,
     /// One hour after the other. The last one is the hour that is judged.
@@ -33,16 +30,16 @@ struct WorkedHour {
 }
 
 impl Past {
-    pub fn of(limit: HeavyHour, ledger: &Ledger, statement: &StatementId, measure: WorkMeasure) -> Self {
-        let (own, whole) = (own_key(statement, measure), whole_key(measure));
-        let read = ledger.hours_with_older(&own).zip(ledger.hours_with_older(&whole));
+    /// `own` is the number of the statement, and `whole` is what it's a part of.
+    pub fn of(limit: HeavyHour, ledger: &Ledger, own: &LedgerKey, whole: &LedgerKey) -> Self {
+        let read = ledger.hours_with_older(own).zip(ledger.hours_with_older(whole));
         let hours: Vec<_> =
             read.map(|((hour, own), (_, whole))| WorkedHour { hour, own, whole, in_incident: false }).collect();
-        let older = ledger.older.amounts.get(&own).into_iter().flatten().copied();
+        let older = ledger.older.amounts.get(own).into_iter().flatten().copied();
         let proven = hours.iter().filter_map(|worked| Some((worked.hour, worked.own.proven()?)));
         let amounts = older.chain(proven).filter(|(_, amount)| *amount > 0.0).collect();
         let mut past = Self { limit, hours, amounts };
-        if incident_measures().any(|one| one == measure) {
+        if opens_incidents(own.measure) {
             past.find_incidents();
         }
         past
@@ -126,5 +123,18 @@ impl Past {
         let now = own.proven().unwrap_or(0.0);
         let before = self.amounts.range(..hour);
         before.filter(|(_, amount)| self.limit.growth.is_like(now, **amount)).map(|(&hour, _)| hour).collect()
+    }
+}
+
+fn opens_incidents(measure: LedgerMeasure) -> bool {
+    match measure {
+        LedgerMeasure::Work(work) => incident_measures().any(|one| one == work),
+        LedgerMeasure::Failures => true,
+        LedgerMeasure::LongestRun
+        | LedgerMeasure::WaitingAtOnce
+        | LedgerMeasure::Used
+        | LedgerMeasure::SecondsRead
+        | LedgerMeasure::SecondsNearLimit
+        | LedgerMeasure::SecondsAtLimit => false,
     }
 }

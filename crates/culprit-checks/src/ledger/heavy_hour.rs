@@ -86,7 +86,7 @@ impl HeavyHour {
             Weight::Light => return HeavyHourState::Light,
             Weight::Unknown => return HeavyHourState::Unknown,
         };
-        let earlier = Past::of(self, ledger, statement, measure).earlier();
+        let earlier = Past::of(self, ledger, &own_key(statement, measure), &whole_key(measure)).earlier();
         earlier.map_or(HeavyHourState::Unknown, |earlier| HeavyHourState::Heavy { work, earlier })
     }
 
@@ -95,7 +95,7 @@ impl HeavyHour {
     /// part of it is lost, only that it's far more is certain.
     pub fn compare(self, ledger: &Ledger, statement: &StatementId, measure: WorkMeasure) -> Option<ComparedStatement> {
         let Reading::Read { rest, .. } = last_hour(ledger, &own_key(statement, measure))? else { return None };
-        let earlier = Past::of(self, ledger, statement, measure).earlier()?;
+        let earlier = Past::of(self, ledger, &own_key(statement, measure), &whole_key(measure)).earlier()?;
         if rest == Rest::ToCome || (rest == Rest::Lost && earlier.compared != HourCompared::Unusual) {
             return None;
         }
