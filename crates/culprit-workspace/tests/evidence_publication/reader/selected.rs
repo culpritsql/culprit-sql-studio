@@ -14,16 +14,12 @@ use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_model::ErrorDetail;
 use culprit_model::Result;
-use culprit_model::SourceContinuity;
 use culprit_model::{
-    deadlock::{DeadlockPattern, DeadlockProcess},
     error_detail::{CollectionStop, DeliveryProblem},
     plan::digest,
 };
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
-use culprit_protocol::{
-    DeadlockEvent, DiagnosticEvidenceRef, EventHistoryDescription, SourcePartition, TelemetryStream,
-};
+use culprit_protocol::{DiagnosticEvidenceRef, TelemetryStream};
 use serde_json::{Map, Value};
 use std::sync::{
     Arc, Mutex,
@@ -375,7 +371,7 @@ async fn a_deadlock_is_read_by_its_reference_like_every_other_row() {
     for (statement, is_whole) in
         [("UPDATE dbo.Orders SET total = ?".to_owned(), true), ("x".repeat(20_000), true), ("x".repeat(200_000), false)]
     {
-        let (source, row) = deadlock(statement);
+        let (source, row) = crate::capture_fixtures::deadlocks::deadlock(statement);
         let fixture = Fixture::new(source, vec![row.clone()]).await;
         let asked = [fixture.reference(TelemetryStream::DeadlockEvents, 1)];
         let public = fixture.read(&asked, EvidenceReadBudget::default()).await.unwrap();
@@ -387,39 +383,4 @@ async fn a_deadlock_is_read_by_its_reference_like_every_other_row() {
         let found = read.selected(&asked[0]).unwrap().expect("the table and the archive have it");
         assert_eq!(serde_json::to_value(&found.row().record).unwrap(), serde_json::to_value(&row).unwrap());
     }
-}
-
-fn deadlock(statement: String) -> (CollectionDescription, TelemetryRecord) {
-    let (base, _) = crate::capture_fixtures::cleanup::cleanup_evidence(
-        crate::capture_fixtures::cleanup::CleanupCase::LocalLoggedGenerator,
-    );
-    let (from, until) = ("2020-01-01T11:55:00Z", "2020-01-01T11:56:00Z");
-    let source = CollectionDescription {
-        target: base.target,
-        partition: SourcePartition::Target,
-        source: culprit_model::coverage::sources::DEADLOCKS.into(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::event_history(EventHistoryDescription {
-            from: from.into(),
-            until: until.into(),
-            observed_at: "2020-01-01T12:00:00Z".into(),
-            retained_from: Some(from.into()),
-            history_complete: true,
-            read_until: None,
-            next: None,
-            unavailable_error: None,
-        }),
-    };
-    let process = DeadlockProcess { id: "p1".into(), victim: true, statement: Some(statement), ..Default::default() };
-    let event = DeadlockEvent {
-        position: digest(b"native position"),
-        file_id: digest(b"native file"),
-        file_offset: "0".into(),
-        graph_ordinal: 0,
-        at: "2020-01-01T11:55:30Z".into(),
-        processes: vec![process],
-        resources: vec![],
-        pattern: DeadlockPattern::Cycle,
-    };
-    (source, TelemetryRecord::Deadlock(event))
 }

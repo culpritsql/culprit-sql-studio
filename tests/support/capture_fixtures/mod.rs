@@ -51,6 +51,7 @@ pub mod counter_ratios;
 pub mod current_execution_profile;
 pub mod current_request_work;
 pub mod database_properties;
+pub mod deadlocks;
 pub mod derived_diagnoses;
 pub mod diagnostic_originals;
 pub mod diagnostics;
