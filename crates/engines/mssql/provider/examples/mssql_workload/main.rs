@@ -16,10 +16,10 @@ use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 
 type Db = Client<Compat<TcpStream>>;
 
-async fn connect(config: Config) -> Db {
-    let tcp = TcpStream::connect(config.get_addr()).await.expect("tcp connect");
-    tcp.set_nodelay(true).expect("nodelay");
-    Client::connect(config, tcp.compat_write()).await.expect("login")
+async fn connect(config: Config) -> tiberius::Result<Db> {
+    let tcp = TcpStream::connect(config.get_addr()).await?;
+    tcp.set_nodelay(true)?;
+    Client::connect(config, tcp.compat_write()).await
 }
 
 /// Setup reads carry Culprit's own marker so scans leave them out of the workload.
@@ -52,7 +52,7 @@ async fn main() {
         let count = count.parse().expect("a number of sessions");
         return sessions::hold(config, application, count, mode == "loop", sql).await;
     }
-    let mut db = connect(config).await;
+    let mut db = connect(config).await.expect("login");
 
     let customers: Vec<i32> =
         column(&mut db, "SELECT /* culprit */ TOP (2000) id FROM shop.customers ORDER BY NEWID()").await;

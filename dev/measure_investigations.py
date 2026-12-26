@@ -335,7 +335,7 @@ FIRSTS = 5
 STATISTICS_DUE = """SET NOCOUNT ON; DECLARE @k int = 0, @sql nvarchar(max);
 WHILE @k < 1500 BEGIN SET @k += 1; SET @sql = CONCAT(N'CREATE TABLE app.passing_', @k, N'(id int PRIMARY KEY, a int NOT NULL DEFAULT 1, b int NOT NULL DEFAULT 2, c int UNIQUE);
  DROP TABLE app.passing_', @k, N';'); EXEC (@sql); END;"""
-STATES = ("calm", "statistics_due", "cpu_60", "cpu_85", "cpu_100", "no_free_workers", "query_memory_full", "log_full")
+STATES = ("calm", "statistics_due", "blocked_300", "blocked_600", "blocked_1000", "cpu_60", "cpu_85", "cpu_100", "no_free_workers", "query_memory_full", "log_full")
 
 
 @contextmanager
@@ -346,6 +346,15 @@ def shortage(server, program, state):
             pace(server, int(state[4:]))
             yield
         pace(server)
+    elif state.startswith("blocked_"):
+        # All behind one lock. Each of them holds a worker with 2 MB of stack.
+        count = int(state.removeprefix("blocked_"))
+        server.sql(workers(count + 512))
+        try:
+            with Load(server, program, [("measured blocked", 25, "once", "UPDATE app.locked SET value = @n WHERE id = 1")] * (count // 25)):
+                yield
+        finally:
+            server.sql(workers(0))
     elif state == "no_free_workers":
         # Some never give their worker back, as in a chain of locks. The others give the next one a turn.
         held = ("measured held", 60, "once", "UPDATE app.locked SET value = @n WHERE id = 1")
