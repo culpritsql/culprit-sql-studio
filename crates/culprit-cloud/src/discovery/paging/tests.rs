@@ -208,7 +208,7 @@ async fn aws_databases_without_an_address_are_named_when_the_search_asks_for_the
         ]);
         let result = aws_with(&fake, &region(), &terms, deadline(), DiscoveryScope::Preview(&roster)).await.unwrap();
         assert_eq!(result.items.iter().map(|row| row.server.as_str()).collect::<Vec<_>>(), found, "{terms:?}");
-        let named = |databases: &&str| t!("engine.discover.no_address", databases = databases);
+        let named = |databases: &&str| t!("engine.discover.no_address", databases = *databases);
         assert_eq!(result.warnings, warnings.iter().map(named).collect::<Vec<_>>(), "{terms:?}");
         assert_eq!(result.has_more, !warnings.is_empty(), "{terms:?}");
         let refused = result.require_complete_inventory().err();
