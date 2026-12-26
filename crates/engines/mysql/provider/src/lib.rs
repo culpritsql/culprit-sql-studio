@@ -15,10 +15,7 @@ pub use culprit_mysql_knowledge::reads::capture::recipes::DECLARED_READS;
 use culprit_mysql_knowledge::reads::native;
 #[cfg(feature = "native-test-support")]
 pub mod native_test_support;
-#[cfg(all(test, not(feature = "native-test-support")))]
-#[path = "native_test_support/scheduled_events.rs"]
-pub mod scheduled_events_fixture;
-#[cfg(any(test, feature = "native-test-support"))]
+#[cfg(feature = "native-test-support")]
 fn fixture_owner_nonce(owner: &str) -> bool {
     owner.len() == 24 && owner.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
