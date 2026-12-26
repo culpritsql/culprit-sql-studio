@@ -430,7 +430,7 @@ impl Files {
             if intent.is_some_and(|intent| !intent.permits_result_episode(&revision.episode)) && !took_over {
                 return Err(rule_broken!());
             }
-            self.validate_revision_inputs(&mut originals, &current_rows, prior, revision, intent)?;
+            self.validate_revision_inputs(&mut originals, &current, &current_rows, prior, revision, intent)?;
             if revision.episode.query_history != prior.and_then(|prior| prior.query_history.clone()) {
                 // Nothing else changes in such a step, so the rest is as true as it was.
                 let is_this_read = revision.episode.query_history.as_ref() == Some(&current.parent)
@@ -547,6 +547,7 @@ impl Files {
     fn validate_revision_inputs(
         &mut self,
         originals: &mut CommitOriginals,
+        input: &DiagnosticInput,
         current: &HashSet<&DiagnosticEvidenceRef>,
         prior: Option<&DiagnosticEpisode>,
         revision: &DiagnosticRevision,
@@ -563,11 +564,22 @@ impl Files {
             known.extend(RevisionEvidence::episode_links(previous)?.into_iter().filter_map(|link| link.record()));
         }
         let shared_intent = revision.investigation.as_ref().map(|event| event.intent.as_ref()).or(intent);
+        let links = RevisionEvidence::episode_links(&revision.episode)?;
+        let accepts = |capture: &DiagnosticCaptureRef, source: &CollectionDescription| {
+            let mut of_capture = links.iter().filter(|link| link.target.capture_ref() == *capture);
+            of_capture.all(|link| revision.episode.accepts_link(link, source))
+        };
+        if !accepts(&input.parent, &input.source) {
+            return Err(rule_broken!());
+        }
         for reference in &revision.inputs {
             if current.contains(reference) || known.contains(reference) {
                 continue;
             }
             let (source, row) = originals.reference(self, reference)?;
+            if !accepts(&reference.capture_ref(), source) {
+                return Err(rule_broken!());
+            }
             let shared_owner = shared_intent.is_some_and(|intent| {
                 intent.matches_episode(&revision.episode)
                     && intent.shared_owner.as_deref() == Some(reference)

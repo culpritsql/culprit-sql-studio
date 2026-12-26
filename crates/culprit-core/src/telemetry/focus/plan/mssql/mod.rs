@@ -191,7 +191,7 @@ impl DiagnosticEpisode {
             if !own || self.scope != frame.source().diagnostic_scope()? {
                 return Err(integrity());
             }
-        } else if self.scope != source.scope_like(&self.scope)? {
+        } else if !source.gave_scope(&self.scope)? {
             return Err(integrity());
         }
         Ok(())

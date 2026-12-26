@@ -4,6 +4,7 @@ use crate::collector::{
     diagnostics::{DiagnosticPolicies, Planted, analyze_pending, follow_hour},
     ledger::SavedPages,
     outbox::records::diagnostics as waiting,
+    synthesis::SynthesisCapture,
 };
 use culprit_checks::{
     ledger::{Ledger, hours_to_follow, scope},
@@ -145,30 +146,34 @@ impl Synthesizer for HeavyAnalysis {
         if !self.heavy.contains(&(hour.0 - hour_of(&source()).0)) {
             recorded.heavy.clear();
         }
-        let elapsed = LedgerMeasure::Work(WorkMeasure::Elapsed);
-        let whole = LedgerKey { subject: CauseSubject::Database, by: None, measure: elapsed };
-        let page = HourPage {
-            scope: original.source().target.telemetry_id()?,
-            source: original.source().source.clone(),
-            hour: UtcHour::containing(&recorded.hour),
-            epoch: "first".into(),
-            text_rules: Some(TEXT_RULES),
-            read_at: UtcInstant::parse(original.collected_until()).unwrap(),
-            input: Digest::json(original.original()).unwrap(),
-            covered: Covered::whole(),
-            skipped: false,
-            measured: [elapsed].into(),
-            entries: [(whole, LedgerValue::Sum { amount: 1_000_000.0, extent: WorkExtent::Exact })].into(),
-            left_out: Default::default(),
-            partly_listed: Default::default(),
-            large_so_far: Default::default(),
-            matching_calls: Default::default(),
-            plans: Default::default(),
-            followed: Default::default(),
-        };
-        let hour = AnalyzedHour { page, next: None, recorded: Some(recorded) };
-        Ok(Synthesis { hours: vec![hour], ..self.queue.synthesize(input)? })
+        Ok(Synthesis { hours: vec![analyzed_as(original, recorded)?], ..self.queue.synthesize(input)? })
     }
+}
+
+/// The analysis of a capture says this about its hour, and that its database worked as long as in every other one.
+pub(super) fn analyzed_as(original: &SynthesisCapture, recorded: RecordedHour) -> Result<AnalyzedHour> {
+    let elapsed = LedgerMeasure::Work(WorkMeasure::Elapsed);
+    let whole = LedgerKey { subject: CauseSubject::Database, by: None, measure: elapsed };
+    let page = HourPage {
+        scope: scope(&original.source().target.telemetry_id()?, &recorded.history)?.expect("a known history"),
+        source: original.source().source.clone(),
+        hour: UtcHour::containing(&recorded.hour),
+        epoch: "first".into(),
+        text_rules: Some(TEXT_RULES),
+        read_at: UtcInstant::parse(original.collected_until()).unwrap(),
+        input: Digest::json(original.original()).unwrap(),
+        covered: Covered::whole(),
+        skipped: false,
+        measured: [elapsed].into(),
+        entries: [(whole, LedgerValue::Sum { amount: 1_000_000.0, extent: WorkExtent::Exact })].into(),
+        left_out: Default::default(),
+        partly_listed: Default::default(),
+        large_so_far: Default::default(),
+        matching_calls: Default::default(),
+        plans: Default::default(),
+        followed: Default::default(),
+    };
+    Ok(AnalyzedHour { page, next: None, recorded: Some(recorded) })
 }
 
 /// A queue with one hour that is read and analyzed, but not yet diagnosed.
@@ -218,7 +223,11 @@ pub(super) async fn diagnose(outbox: &mut Outbox) {
 }
 
 async fn incidents(outbox: &Outbox) -> Vec<DiagnosticEpisode> {
-    let checkpoint = outbox.diagnostic_checkpoint(&source().target, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
+    incidents_of(outbox, &source().target).await
+}
+
+pub(super) async fn incidents_of(outbox: &Outbox, target: &CollectionTarget) -> Vec<DiagnosticEpisode> {
+    let checkpoint = outbox.diagnostic_checkpoint(target, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
     checkpoint.map(|checkpoint| checkpoint.episodes).unwrap_or_default()
 }
 

@@ -380,7 +380,7 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
     /// The original, most recent and peak captures are positive evidence. None can double as recovery.
     pub fn accepts_recovery(&self, proof: &DiagnosticRecoveryProof) -> bool {
         if !self.scope.partition.is_qualified()
-            || !proof.qualifies(&self.first)
+            || !proof.qualifies(&self.scope, &self.first)
             || proof.capture().capture == self.latest.capture
             || self.peak.as_ref().is_some_and(|peak| proof.capture().capture == peak.capture)
         {

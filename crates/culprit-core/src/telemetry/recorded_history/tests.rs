@@ -1,6 +1,6 @@
 use super::{
-    CollectedQueryPopulation, CollectionDescription, Observation, ObservationBody, SnapshotDataset, SourcePartition,
-    TelemetryRecord, UtcInstant,
+    CapturedHistory, CollectedQueryPopulation, CollectionDescription, Observation, ObservationBody, SnapshotDataset,
+    SourcePartition, TelemetryRecord, UtcInstant,
 };
 use crate::telemetry::{SourceObservation, StateSnapshotDescription};
 use culprit_model::{DatabaseIdentity, NativeIdentity, SourceContinuity, StateSourceCoverage};
@@ -73,13 +73,14 @@ fn an_incident_of_counters_goes_on_after_a_restart_and_ends_with_the_cluster() {
 #[test]
 fn a_read_can_only_have_reached_its_own_time_or_the_end_of_the_hour_before() {
     let source = read();
+    let own = CapturedHistory::new(&source, source.counted_history().unwrap().population).unwrap();
     for (at, expected) in
         [("10:02:00", true), ("10:02:01", true), ("10:00:00", true), ("10:01:00", false), ("10:03:00", false)]
     {
-        assert_eq!(source.read_hour_until(&time(at)), expected, "{at}");
+        assert_eq!(own.read_until(&time(at)), expected, "{at}");
     }
-    assert!(!source.read_hour_until(&time("09:00:00")));
-    assert!(source.read_past(&time("10:00:00")) && !source.read_past(&time("10:03:00")));
+    assert!(!own.read_until(&time("09:00:00")));
+    assert!(own.read_past(&time("10:00:00")) && !own.read_past(&time("10:03:00")));
 }
 
 #[test]
@@ -122,7 +123,9 @@ fn the_digests_of_a_server_have_the_same_kind_of_hours() {
     let scope =
         |source: &CollectionDescription| source.history_scope(source.counted_history().unwrap().population).unwrap();
     assert!(scope(&digests("first start")).same_scope(&scope(&digests("second start"))));
-    assert!(digests("first start").read_hour_until(&time("10:00:00")));
+    let first = digests("first start");
+    let own = CapturedHistory::new(&first, first.counted_history().unwrap().population).unwrap();
+    assert!(own.read_until(&time("10:00:00")));
     let other_capture = CollectionDescription { source: "mysql-operational".into(), ..digests("first start") };
     assert_eq!(other_capture.counted_history(), None);
 }

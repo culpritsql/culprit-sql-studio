@@ -3,6 +3,8 @@ pub mod analytical;
 mod answers;
 pub mod capture;
 mod collection_files;
+#[cfg(test)]
+mod counted_hours;
 pub mod delivery;
 pub mod diagnostics;
 pub mod fleet;

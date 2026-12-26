@@ -21,6 +21,7 @@ use culprit_protocol::{
 };
 use std::path::Path;
 
+mod counted_hours;
 mod page_writers;
 mod task_holders;
 

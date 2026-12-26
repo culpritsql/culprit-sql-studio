@@ -6,7 +6,7 @@ use super::{
     Result, TelemetryRecord, invalid,
 };
 use crate::engines::native_spec_for_id;
-use crate::telemetry::{DiagnosticOriginalCondition, DiagnosticReport, DiagnosticScope};
+use crate::telemetry::{DiagnosticOriginalCondition, DiagnosticReport, recorded_history::CapturedHistory};
 use culprit_checks::ledger::{
     AfterHour, Ledger, OpenIncident, after_hour, comes_back, is_known_beside, opening, whole_hour,
 };
@@ -32,7 +32,7 @@ const MOST_ROWS: usize = 16;
 
 /// One hour of a query history, or a part of it, with the statements that needed a large part of it.
 pub struct HeavyStatementEvidence<'a> {
-    scope: DiagnosticScope,
+    history: CapturedHistory<'a>,
     input: &'a DiagnosticCaptureRef,
     recorded: &'a RecordedHour,
     rows: Vec<StatementRows>,
@@ -49,20 +49,21 @@ struct StatementRows {
 impl<'a> HeavyStatementEvidence<'a> {
     /// The caller has authenticated the capture, and knows that its analysis said this about the hour.
     pub fn new(
-        source: &CollectionDescription,
+        source: &'a CollectionDescription,
         input: &'a DiagnosticCaptureRef,
         rows: &[DiagnosticOriginalRow<'_>],
         recorded: &'a RecordedHour,
     ) -> Result<Self> {
         DiagnosticOriginals::new(source, input, rows)?;
         let rows = rows_of_each(source.query_history(), rows, recorded, source.measurement_rules())?;
+        let history = CapturedHistory::new(source, recorded.history.clone())?;
         if !recorded.is_valid()
-            || !source.read_hour_until(&recorded.until)
+            || !history.read_until(&recorded.until)
             || rows.iter().any(|rows| rows.measured.is_empty())
         {
             return Err(locate_error!(invalid()));
         }
-        Ok(Self { scope: source.history_scope(recorded.history.clone())?, input, recorded, rows })
+        Ok(Self { history, input, recorded, rows })
     }
 
     /// `None` if the hour changes no incident and none is refused. The ledger is the one of this history, and already has the
@@ -73,7 +74,8 @@ impl<'a> HeavyStatementEvidence<'a> {
         ledger: &Ledger,
         analyzed_at: &str,
     ) -> Result<Option<DiagnosticObservationUpdate>> {
-        let mut batch = Baseline::admit(previous, &[], &self.scope, self.input, &self.recorded.until, analyzed_at)?;
+        let mut batch =
+            Baseline::admit(previous, &[], self.history.scope(), self.input, &self.recorded.until, analyzed_at)?;
         // An hour that was read late can't change what is known of the ones after it.
         if batch.ongoing().any(|episode| episode.last_seen_at > self.recorded.until) {
             return Ok(None);
@@ -127,7 +129,7 @@ impl<'a> HeavyStatementEvidence<'a> {
             batch.amend(episode, |episode| self.finish(episode));
         }
         batch.review_absences(|episode| {
-            if self.scope.replaces(&episode.scope) {
+            if self.history.scope().replaces(&episode.scope) {
                 // An hour from before the restore can be read after it.
                 return (episode.last_seen_at <= self.recorded.until).then(|| Absence {
                     recovery: Some(DiagnosticRecoveryProof::HistoryReplaced {
@@ -181,7 +183,7 @@ impl<'a> HeavyStatementEvidence<'a> {
     }
 
     fn statement(&self, episode: &DiagnosticEpisode) -> Option<(&HeavyStatement, &StatementRows)> {
-        if episode.scope != self.scope || !episode.is_valid() {
+        if !self.history.shows(&episode.scope) || !episode.is_valid() {
             return None;
         }
         let mut heavy = self.recorded.heavy.iter().zip(&self.rows);
@@ -224,30 +226,19 @@ impl OriginalEvidence for HeavyStatementEvidence<'_> {
     }
 
     fn confirms_recovery(&self, episode: &DiagnosticEpisode, proof: &DiagnosticRecoveryProof) -> bool {
-        let (capture, is_of_capture) = match proof {
-            DiagnosticRecoveryProof::QuietHours { capture, since, until } => {
-                (capture, since < until && *until <= self.recorded.until && episode.scope == self.scope)
-            }
-            DiagnosticRecoveryProof::HistoryReplaced { capture, at } => {
-                (capture, *at == self.recorded.until && self.scope.replaces(&episode.scope))
-            }
-            _ => return false,
+        let is_of_hour = match proof {
+            DiagnosticRecoveryProof::QuietHours { until, .. } => *until <= self.recorded.until,
+            DiagnosticRecoveryProof::HistoryReplaced { at, .. } => *at == self.recorded.until,
+            _ => false,
         };
-        capture == self.input && is_of_capture && episode.accepts_recovery(proof)
+        is_of_hour
+            && proof.capture() == self.input
+            && self.history.ends(&episode.scope, proof)
+            && episode.accepts_recovery(proof)
     }
 
     fn confirms_whole_hour(&self, episode: &DiagnosticEpisode) -> bool {
-        episode.scope == self.scope && self.whole_hour(episode) == episode.whole_hour
-    }
-}
-
-impl DiagnosticEpisode {
-    /// Whether the incident of a statement was last seen in this capture. Its rows are checked one by one, and which
-    /// statement they belong to was known to the analysis of the whole capture.
-    pub fn was_last_seen_in(&self, source: &CollectionDescription) -> bool {
-        self.signal.heavy_statement().is_some()
-            && source.scope_like(&self.scope).is_ok_and(|scope| scope.same_scope(&self.scope))
-            && source.read_hour_until(&self.last_seen_at)
+        self.history.shows(&episode.scope) && self.whole_hour(episode) == episode.whole_hour
     }
 }
 

@@ -387,7 +387,7 @@ fn an_incident_that_breaks_a_rule_costs_the_others_of_its_hour_nothing() {
     };
     // The step of the orders breaks a rule. For the stock there's nothing new.
     let without_orders = |hour: &Captured, previous: Option<&DiagnosticCheckpoint>, sees_stock: bool| {
-        let scope = hour.evidence().unwrap().scope;
+        let scope = hour.evidence().unwrap().history.scope().clone();
         let mut batch = Baseline::admit(previous, &[], &scope, &hour.input, &hour.recorded.until, NOW).unwrap();
         let [orders, stock] = [0, 1].map(|at| {
             let (heavy, row) = (&hour.recorded.heavy[at], &hour.rows[at].0);

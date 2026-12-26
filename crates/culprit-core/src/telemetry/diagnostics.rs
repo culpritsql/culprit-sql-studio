@@ -122,17 +122,9 @@ impl DiagnosticEpisode {
         {
             return false;
         }
-        if let DiagnosticRecoveryProof::QuietHours { until, .. } = proof {
-            return intent.is_none()
-                && source.read_past(until)
-                && source.scope_like(&self.scope).is_ok_and(|scope| scope.same_scope(&self.scope))
-                && self.accepts_recovery_receipt(proof);
-        }
-        if let DiagnosticRecoveryProof::HistoryReplaced { at, .. } = proof {
-            return intent.is_none()
-                && source.read_hour_until(at)
-                && source.scope_like(&self.scope).is_ok_and(|scope| scope.replaces(&self.scope))
-                && self.accepts_recovery_receipt(proof);
+        if matches!(proof, DiagnosticRecoveryProof::QuietHours { .. } | DiagnosticRecoveryProof::HistoryReplaced { .. })
+        {
+            return intent.is_none() && self.can_end_in(source, proof) && self.accepts_recovery_receipt(proof);
         }
         if matches!(self.signal, DiagnosticSignal::OriginalObservation { .. }) {
             return intent.is_none_or(|intent| intent.shared_owner.is_none())

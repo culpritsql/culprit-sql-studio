@@ -76,6 +76,13 @@ impl explanations::IncidentExplanations<'_> {
         episode: &DiagnosticEpisode,
         links: Vec<DiagnosticAncestryReference<'_>>,
     ) -> Result<()> {
+        for link in &links {
+            if let Some(linked) = self.originals.capture(&link.target.capture_ref())?
+                && !episode.accepts_link(link, linked.projection().source())
+            {
+                return Err(locate_error!(invalid()));
+            }
+        }
         self.validate_links(episode, links)?;
         // A complete-scope recovery can legitimately have no rows. Its actual
         // native coverage and clock must still be able to settle this episode.
@@ -141,10 +148,7 @@ fn contributes_to_episode(
         let primary = (original.source(), &original.records()[position].row().record);
         return Ok(episode.report_matches_prerequisite(primary, (source, &row.record)));
     }
-    let expected = scope.key()?;
-    if primary.is_some()
-        || source.scope_like(scope).and_then(|original| original.key()).is_ok_and(|key| key == expected)
-    {
+    if primary.is_some() || source.is_in_scope(scope) {
         return Ok(true);
     }
     for (focus, answer) in episode.source_reads.answers() {

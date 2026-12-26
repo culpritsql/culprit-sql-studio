@@ -412,7 +412,7 @@ impl DiagnosticEpisode {
         };
         condition.accepts_identity(&row.native_identity())
             && (condition.groups_originals() || native_key == &row.native_identity())
-            && source.scope_like(&self.scope).is_ok_and(|scope| scope.same_scope(&self.scope))
+            && source.is_in_scope(&self.scope)
             && match condition {
                 DiagnosticOriginalCondition::Provider { incident } => incident.matches_point(source, row),
                 // Which statement a row belongs to is known to the analysis of the whole hour.

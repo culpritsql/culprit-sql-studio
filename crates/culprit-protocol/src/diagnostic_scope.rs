@@ -83,6 +83,16 @@ pub struct DiagnosticScope<Source> {
     pub native_epoch: Option<String>,
 }
 impl<Source> DiagnosticScope<Source> {
+    /// Whether one incident can name captures with these two scope IDs. As with one ID, this alone proves nothing about a
+    /// scope that outlives a run.
+    pub(crate) fn spans_receipts(&self, first: &str, other: &str) -> bool {
+        first == other || self.outlives_a_run()
+    }
+
+    fn outlives_a_run(&self) -> bool {
+        matches!(self.population, DiagnosticPopulation::CountedHistory { .. })
+    }
+
     /// The question retains its resource and generation even when its route changes.
     pub fn matches_participant<Row>(&self, focus: &crate::activity::ActivityRequestFocus<Row>) -> bool {
         self.source == focus.source
@@ -126,19 +136,11 @@ impl<Source: DiagnosticSource> DiagnosticScope<Source> {
             partition => capture_digest(&(partition, native)),
         }
     }
-    /// Whether the question can come from a capture with this scope ID. Where the scope outlives a run of the server, the
-    /// ID can't show it: whoever opens the capture compares its description with this scope.
-    pub fn accepts_receipt(&self, id: &str) -> bool {
+    /// Whether an incident with this scope can name a capture with this scope ID. Where the scope outlives a run of the
+    /// server, any ID can be right, and only the description of the capture says whether it is. That's why nobody outside
+    /// of the protocol can ask this.
+    pub(crate) fn accepts_receipt(&self, id: &str) -> bool {
         self.is_valid() && (self.outlives_a_run() || self.receipt_scope_id().is_ok_and(|own| own == id))
-    }
-
-    /// Whether one incident can have been seen in captures with these two scope IDs.
-    pub fn spans_receipts(&self, first: &str, other: &str) -> bool {
-        first == other || self.outlives_a_run()
-    }
-
-    fn outlives_a_run(&self) -> bool {
-        matches!(self.population, DiagnosticPopulation::CountedHistory { .. })
     }
 
     /// Recreate the plain capture namespace from the original question. Focused results are independent inputs. The

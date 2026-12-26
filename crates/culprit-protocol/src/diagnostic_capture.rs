@@ -11,6 +11,7 @@ use crate::{
     blocking::{PollWatch, RecordedCrowd},
     capture_digest,
     diagnostic_revision::{EndedStatement, RevisionEvidence, are_valid},
+    diagnostic_scope::DiagnosticScope,
     invalid_page,
     replication_pressure::ReplicationPressurePoint,
 };
@@ -162,29 +163,27 @@ impl DiagnosticRecoveryProof {
             _ => None,
         }
     }
-    /// A positive observation cannot also witness its own disappearance, even under a different manifest.
-    pub fn qualifies(&self, original: &DiagnosticEvidenceRef) -> bool {
+    /// A positive observation cannot also witness its own disappearance, even under a different manifest. Hours can end an
+    /// incident in a later run of the server than the one that it was seen in. Everything else is about one run.
+    pub(crate) fn qualifies<Source>(&self, scope: &DiagnosticScope<Source>, original: &DiagnosticEvidenceRef) -> bool {
         let capture = self.capture();
         if !original.is_valid() || !capture.is_valid() || capture.capture == original.capture {
             return false;
         }
+        let is_same_run = capture.source_scope_id == original.source_scope_id;
+        let is_of_hours = || scope.spans_receipts(&original.source_scope_id, &capture.source_scope_id);
         match self {
-            Self::CompleteScope { .. } | Self::HistoryReplaced { .. } => {
-                capture.source_scope_id == original.source_scope_id
-            }
-            Self::QuietHours { since, until, .. } => {
-                capture.source_scope_id == original.source_scope_id && since < until
-            }
+            Self::CompleteScope { .. } => is_same_run,
+            Self::HistoryReplaced { .. } => is_of_hours(),
+            Self::QuietHours { since, until, .. } => is_of_hours() && since < until,
             Self::ObservedHealthySubject { observation, .. } => {
-                capture.source_scope_id == original.source_scope_id
+                is_same_run
                     && observation.is_valid()
                     && observation.belongs_to(capture)
                     && observation.native_key == original.native_key
             }
             Self::ReplicationGaugeReturned { point, .. } => {
-                capture.source_scope_id == original.source_scope_id
-                    && point.reference.is_valid()
-                    && point.reference.belongs_to(capture)
+                is_same_run && point.reference.is_valid() && point.reference.belongs_to(capture)
             }
         }
     }

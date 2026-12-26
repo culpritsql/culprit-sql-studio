@@ -235,6 +235,12 @@ or a replica has its own, and an incident goes on when its server restarts. A se
 no hours. MariaDB says it in `server_uid`, which came with 10.5.26, 10.6.19, 10.11.9, 11.1.6, 11.2.5, 11.4.3, 11.5.2 and
 11.6.1.
 
+The first read after a restart has nothing that it can be compared with, so the time before it counts for no hour. Each
+read says itself which server it's from, and Culprit compares that wherever it opens the read again: before it opens,
+continues or ends an incident, before it archives one, and before it explains one. If another server answers at the same
+address, its hours never continue the incident of the first one, also if its database has the same name. If a new
+PostgreSQL cluster takes the place of the old one, the queries have new IDs, and the incidents of the old one end.
+
 Each node of YugabyteDB counts only what ran on itself, so each one has its own hours too. If the address of a connection
 leads to several servers, one statement can be heavy on more than one of them. It then has one incident, because it needs
 only one correction. If that incident is over and another server still has so much of the statement, the next hour opens

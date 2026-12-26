@@ -1,9 +1,10 @@
 //! The counters that a server keeps itself have the same incidents. Each of their captures names the run of the server that
 //! it read, and an incident goes on in the next one.
 use super::{Captured, ORDERS, heavy, hour_of_day, query, reopened};
+use crate::telemetry::DiagnosticRecoveryProof;
 use crate::{
     ObservationBody,
-    telemetry::{ExportedRecord, OriginalEvidence, SourceObservation, TelemetryRecord},
+    telemetry::{DiagnosticEpisode, ExportedRecord, OriginalEvidence, SourceObservation, TelemetryRecord},
     test_support::captures,
 };
 use culprit_model::{
@@ -32,7 +33,7 @@ fn servers() -> [[SharedResourceIdentity; 2]; 5] {
     ]
 }
 
-/// What this server had counted for the statement of the orders at the end of the hour.
+/// What this server had counted for the statement of the orders at the end of the hour. Only the first two were busy.
 fn counted_by(server: &SharedResourceIdentity, run: &str, number: i64) -> Captured {
     let (mut source, mut rows) = captures::statement_work();
     rows.truncate(1);
@@ -68,7 +69,7 @@ fn counted_by(server: &SharedResourceIdentity, run: &str, number: i64) -> Captur
     let exported = ExportedRecord::new_in(&source, &input.capture, record.clone(), engine).unwrap();
     let reference = DiagnosticEvidenceRef::from_export(&source, &input.manifest_sha256, &exported, 0).unwrap();
     let history = source.counted_history().unwrap().population;
-    let heavy = vec![heavy(number, ORDERS, &["4"], true)];
+    let heavy = (number < 2).then(|| heavy(number, ORDERS, &["4"], true)).into_iter().collect();
     let recorded = RecordedHour { heavy, ..RecordedHour::new(history, hour_of_day(number).start().unwrap(), at) };
     Captured { source, input, rows: vec![(reference, record)], recorded }
 }
@@ -94,6 +95,58 @@ fn an_incident_of_counters_opens_and_goes_on_after_the_server_was_restarted() {
         for hour in [&first, &second] {
             assert!(after.original_observation_matches(&hour.source, &hour.rows[0].1), "{}", server.engine);
         }
+    }
+}
+
+#[test]
+fn an_incident_of_counters_ends_after_quiet_hours_of_a_later_run() {
+    for [server, other] in servers() {
+        let opened = counted_by(&server, "first start", 0).observe(None).unwrap();
+        let last = counted_by(&server, "second start", 4);
+        let ended = last.observe(Some(&reopened(&opened.checkpoint))).unwrap();
+        let [revision] = ended.revisions.as_slice() else { panic!("the same incident on {}", server.engine) };
+        let over = &revision.episode;
+        assert_eq!((over.lifecycle, over.is_valid()), (DiagnosticLifecycle::Resolved, true), "{}", server.engine);
+        assert!(revision.check_predecessor(Some(&opened.revisions[0].episode)).is_ok());
+        let proof = over.recovery.clone().unwrap();
+        assert!(last.evidence().unwrap().confirms_recovery(over, &proof));
+        assert!(over.matches_recovery_header(&proof, &last.source, &last.input, None));
+
+        // The same hours of the other server say nothing about this one, whatever the proof names.
+        let foreign = counted_by(&other, "second start", 4);
+        let DiagnosticRecoveryProof::QuietHours { since, until, .. } = proof else { panic!("quiet hours") };
+        let proof = DiagnosticRecoveryProof::QuietHours { capture: foreign.input.clone(), since, until };
+        let mut forged = over.clone();
+        forged.recovery = Some(proof.clone());
+        assert!(forged.is_valid(), "by itself, nothing is wrong with it");
+        assert!(!foreign.evidence().unwrap().confirms_recovery(&forged, &proof), "{other:?}");
+        assert!(!forged.matches_recovery_header(&proof, &foreign.source, &foreign.input, None), "{other:?}");
+    }
+}
+
+/// Everybody who opens what an incident refers to asks this for each reference.
+#[test]
+fn a_capture_is_only_accepted_in_the_role_that_its_own_description_allows() {
+    use culprit_protocol::{DiagnosticAncestryReference, DiagnosticAncestryRole as Role, DiagnosticAncestryTarget};
+    for [server, other] in servers() {
+        let (first, foreign) = (counted_by(&server, "first start", 0), counted_by(&other, "first start", 0));
+        let opened = first.observe(None).unwrap().revisions.remove(0).episode;
+        let last = counted_by(&server, "second start", 4);
+        let ended = last.observe(Some(&reopened(&first.observe(None).unwrap().checkpoint))).unwrap();
+        let over = &ended.revisions[0].episode;
+        for role in [Role::FirstObservation, Role::LatestObservation, Role::PeakObservation, Role::ReportedEvidence] {
+            let link = |row| DiagnosticAncestryReference { role, target: DiagnosticAncestryTarget::Record(row) };
+            assert!(opened.accepts_link(&link(&first.rows[0].0), &first.source), "{role:?}");
+            assert!(!opened.accepts_link(&link(&foreign.rows[0].0), &foreign.source), "{role:?} {other:?}");
+        }
+        let link = DiagnosticAncestryReference {
+            role: Role::Recovery,
+            target: DiagnosticAncestryTarget::Capture(&last.input),
+        };
+        assert!(over.accepts_link(&link, &last.source));
+        assert!(!over.accepts_link(&link, &counted_by(&other, "second start", 4).source));
+        // Its first capture didn't read the last hour.
+        assert!(!over.accepts_link(&link, &first.source));
     }
 }
 

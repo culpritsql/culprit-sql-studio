@@ -376,7 +376,7 @@ impl<'a> StagedDiagnostics<'a> {
         let ranges = rows.values().map(|row| range_id(&row.reference.capture)).collect::<Result<BTreeSet<_>>>()?;
         self.load_side_by_side(ranges, range_id(&description.parent.capture)?).await?;
         let (manifests, shared_references) = (&self.manifests, &self.shared_references);
-        for (reference_key, ReferencedRow { reference, episodes }) in rows {
+        for (reference_key, ReferencedRow { reference, episodes, links }) in rows {
             let referenced = ManifestUse::Reference.cached(manifests, &range_id(&reference.capture)?)?;
             validate_reference_target(
                 &referenced.source.target,
@@ -386,6 +386,9 @@ impl<'a> StagedDiagnostics<'a> {
                 &reference_key,
             )?;
             verify_reference(referenced, reference)?;
+            if !links.iter().all(|(episode, link)| episode.accepts_link(link, &referenced.source)) {
+                return Err(locate_error!(invalid(), "delivery.staged_diagnostics.reference_belongs_to_incident"));
+            }
         }
         Ok(())
     }
@@ -541,6 +544,8 @@ async fn reopen_recovery(
 struct ReferencedRow<'a> {
     reference: &'a DiagnosticEvidenceRef,
     episodes: BTreeSet<&'a str>,
+    /// Everything that the row is in these incidents.
+    links: Vec<(&'a DiagnosticEpisode, DiagnosticAncestryReference<'a>)>,
 }
 
 fn exact_references<'a>(
@@ -548,19 +553,24 @@ fn exact_references<'a>(
     checkpoint: &'a DiagnosticCheckpoint,
 ) -> Result<BTreeMap<String, ReferencedRow<'a>>> {
     let mut rows = BTreeMap::new();
-    let mut include = |id: &'a str, links: Vec<DiagnosticAncestryReference<'a>>| -> Result<()> {
-        for reference in links.into_iter().filter_map(|link| link.record()) {
-            let row =
-                rows.entry(reference.key()?).or_insert_with(|| ReferencedRow { reference, episodes: BTreeSet::new() });
-            row.episodes.insert(id);
+    let mut include = |episode: &'a DiagnosticEpisode, links: Vec<DiagnosticAncestryReference<'a>>| -> Result<()> {
+        for link in links {
+            let Some(reference) = link.record() else { continue };
+            let row = rows.entry(reference.key()?).or_insert_with(|| ReferencedRow {
+                reference,
+                episodes: BTreeSet::new(),
+                links: Vec::new(),
+            });
+            row.episodes.insert(episode.id.as_str());
+            row.links.push((episode, link));
         }
         Ok(())
     };
     for revision in &references.diagnostic_revisions {
-        include(&revision.episode.id, revision.referenced_evidence()?)?;
+        include(&revision.episode, revision.referenced_evidence()?)?;
     }
     for episode in &checkpoint.episodes {
-        include(&episode.id, RevisionEvidence::episode_links(episode)?)?;
+        include(episode, RevisionEvidence::episode_links(episode)?)?;
     }
     Ok(rows)
 }
