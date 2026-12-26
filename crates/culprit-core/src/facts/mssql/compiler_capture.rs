@@ -2,7 +2,7 @@
 
 use culprit_mssql_portable::capture::MssqlDataset;
 
-use super::{CaptureBinding, MssqlFact, bind_activity_point, bind_compiler_gateway};
+use super::{CaptureBinding, MssqlFact, bind_activity_point};
 use crate::{
     read_adapter::FrozenObservation,
     telemetry::{NativeDataset, SnapshotInput, *},
@@ -13,6 +13,15 @@ use culprit_mssql::request_work::compiler::{CompilerLookup, CompilerRead, Compil
 
 fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
+}
+
+pub fn bind_compiler_gateway(sample: culprit_mssql::request_work::compiler::GatewaySample) -> crate::Observation {
+    let (key, counters) = sample.into_parts();
+    crate::Observation::sample(
+        crate::source_id::COMPILATION_GATEWAYS,
+        key,
+        crate::ObservationBody::CounterSet(Box::new(counters)),
+    )
 }
 
 impl CaptureBinding for CompilerLookup {

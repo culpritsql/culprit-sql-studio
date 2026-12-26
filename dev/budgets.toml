@@ -76,7 +76,7 @@ one-engine-settings = 150
 # it names an engine or sits in a file named after one. The goal is 0. A package that isn't listed has none.
 [limits.engine-lines]
 "crates/culprit-cloud" = 0
-"crates/culprit-core" = 16800
+"crates/culprit-core" = 16400
 "crates/culprit-native-collector" = 37
 "crates/culprit-workspace" = 1591
 
@@ -97,8 +97,8 @@ one-engine-settings = 150
 "collect_page_wait_targets" = 10
 "collect_session_memory" = 10
 "collect_task_space" = 10
-"configured_log_rates" = 5
-"instance_resources" = 56
+"configured_log_rates" = 4
+"instance_resources" = 55
 
 # Places that take the value out of a `Secret` or copy one, for each package. A package that isn't listed has none. Only
 # where a value was taken out can it be printed or written, so read each new place.

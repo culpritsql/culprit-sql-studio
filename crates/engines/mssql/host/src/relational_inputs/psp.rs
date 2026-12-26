@@ -267,7 +267,7 @@ fn snapshot(server: ServerInfo, workload: culprit_mssql::scan_workload::Workload
     let pair = snapshot.checked_pair().unwrap();
     let mut fields = pair.base().fields().clone();
     let mut native = pair.native().clone();
-    fields.workload = native.record_mssql_workload(Some(workload)).unwrap();
+    (fields.workload, native.workload) = crate::snapshot::split_workload(Some(workload)).unwrap();
     let base = culprit_model::SnapshotBase::assemble(fields, Default::default()).unwrap();
     Box::new(culprit_core::Snapshot::from_parts(base, native).unwrap().into_draft().unwrap())
 }

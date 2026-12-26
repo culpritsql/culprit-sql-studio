@@ -1,11 +1,12 @@
-use crate::{PopulationAcquisition, PopulationSnapshots, Snapshot, SnapshotDraft as SavedSnapshot, SnapshotNative};
-use culprit_model::{SnapshotBase, waits::WaitClass, workload::RuntimePopulationCatalog};
+use super::{SharedScan, project_with_limit, split_workload};
+use culprit_core::{PopulationAcquisition, PopulationSnapshots, Snapshot, SnapshotDraft as SavedSnapshot};
 use culprit_model::{
-    SourceId, WorkloadKind,
+    Result, SourceId, WorkloadKind,
     coverage::{Coverage, SourceOutcome, SourceState},
     error_detail::CollectionStop,
     snapshot_options::SnapshotOptions,
 };
+use culprit_model::{SnapshotBase, waits::WaitClass, workload::RuntimePopulationCatalog};
 use culprit_mssql::{
     query_store::{QUERY_STORE, replicas::Catalog as ReplicaCatalog},
     row::{NativeRow, Val},
@@ -77,6 +78,16 @@ fn failed_population_workloads(with_plan_cache: bool) -> (RuntimePopulationCatal
     (catalog.clone(), PopulationWorkloads { requested, populations, catalog: Some(catalog) })
 }
 
+fn populations_within(
+    shared: &Snapshot,
+    workloads: PopulationWorkloads,
+    options: &SnapshotOptions,
+    limit: usize,
+) -> Result<PopulationAcquisition> {
+    let shared = SharedScan { base: shared.base().fields().clone(), native: shared.native().clone() };
+    project_with_limit(shared, workloads, options, limit)
+}
+
 fn compose_populations(acquisition: PopulationAcquisition, options: &SnapshotOptions) -> PopulationSnapshots {
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
@@ -96,10 +107,7 @@ fn an_output_limit_preserves_every_selector_but_never_leaves_omitted_catalog_dat
     let options = SnapshotOptions::default();
     let common = serialized_size(&shared, MAX_POPULATION_SNAPSHOT_BYTES).unwrap();
     let limit = common * 2;
-    let batch = compose_populations(
-        PopulationAcquisition::from_mssql_fixture_workloads(&shared, workloads, &options, limit).unwrap(),
-        &options,
-    );
+    let batch = compose_populations(populations_within(&shared, workloads, &options, limit).unwrap(), &options);
     assert_eq!(batch.requested.tables[0].name, shared_name, "the requested native capture retains its shared facts");
     assert_eq!(batch.populations.len(), 2);
     assert!(serialized_size(&batch, limit).unwrap() <= limit);
@@ -128,13 +136,7 @@ fn a_missing_native_workload_still_retains_catalog_and_independent_default_cache
     let shared = shared();
     let options = SnapshotOptions::default();
     let batch = compose_populations(
-        PopulationAcquisition::from_mssql_fixture_workloads(
-            &shared,
-            workloads,
-            &options,
-            MAX_POPULATION_SNAPSHOT_BYTES,
-        )
-        .unwrap(),
+        populations_within(&shared, workloads, &options, MAX_POPULATION_SNAPSHOT_BYTES).unwrap(),
         &options,
     );
     assert_eq!(batch.catalog.as_ref(), Some(&catalog));
@@ -156,13 +158,12 @@ fn recorded_mssql_workload_round_trips_identically_through_snapshot_native() {
     let saved: Box<SavedSnapshot> =
         serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
     let expected = saved.workload.unwrap();
-    let mut native = SnapshotNative::empty(engine_ids::MSSQL);
-    let portable = native.record_mssql_workload(Some(workload)).unwrap();
+    let (portable, native) = split_workload(Some(workload)).unwrap();
     let saved = shared();
     let mut base = saved.base().fields().clone();
     base.workload = portable;
     let mut bound_native = saved.native().clone();
-    bound_native.workload = native.workload;
+    bound_native.workload = native;
     let snapshot =
         Snapshot::from_parts(SnapshotBase::assemble(base, Coverage::default()).unwrap(), bound_native).unwrap();
     let round_trip = snapshot.into_draft().unwrap().workload.unwrap();

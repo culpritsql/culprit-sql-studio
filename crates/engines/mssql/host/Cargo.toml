@@ -19,6 +19,7 @@ test-support = []
 async-trait.workspace = true
 culprit-core.workspace = true
 culprit-model = { path = "../../../culprit-model", default-features = false, features = ["native-profile"] }
+culprit-mssql.workspace = true
 culprit-mssql-portable = { path = "../portable", default-features = false, features = ["native-profile", "plan-codecs"] }
 culprit-mssql-provider.workspace = true
 culprit-portable-roster = { path = "../../../culprit-portable-roster", default-features = false, features = ["native-profile", "plan-codecs"] }
@@ -33,7 +34,6 @@ culprit-checks.workspace = true
 culprit-collector.workspace = true
 culprit-core = { workspace = true, features = ["test-support"] }
 culprit-evidence.workspace = true
-culprit-mssql.workspace = true
 culprit-mssql-provider = { workspace = true, features = ["native-test-support"] }
 # The tests of a scheduled read and those against a real server collect through the same journal as the service.
 culprit-native-collector = { workspace = true, features = ["test-support"] }

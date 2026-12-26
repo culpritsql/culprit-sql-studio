@@ -1,57 +1,8 @@
-//! Install the owner-projected catalog into the concrete snapshot, retaining native extensions.
+//! Read a catalog row of SQL Server as the snapshot shows it, with its native part.
 use crate::{IndexStat, TableStat};
 use culprit_mssql::catalog::tables::MssqlTableSnapshot;
 
-use culprit_mssql::catalog::projection::{CatalogRows, ProjectedIndex, ProjectedTable};
-
-impl crate::SnapshotNative {
-    /// Keep each native catalog companion at the position of its original portable row.
-    pub fn record_mssql_catalog(&mut self, base: &mut culprit_model::SnapshotBaseFields, catalog: CatalogRows) {
-        self.tables.clear();
-        base.tables = catalog
-            .tables
-            .into_iter()
-            .enumerate()
-            .map(|(position, table)| {
-                self.tables.insert(
-                    position,
-                    crate::TableNative {
-                        schema: table.row.schema.clone(),
-                        name: table.row.name.clone(),
-                        facts: table.native.into(),
-                    },
-                );
-                table.row
-            })
-            .collect();
-
-        self.indexes.clear();
-        base.indexes = catalog
-            .indexes
-            .into_iter()
-            .enumerate()
-            .map(|(position, index)| {
-                if let Some(facts) = index.native {
-                    self.indexes.insert(
-                        position,
-                        crate::IndexNative {
-                            schema: index.row.schema.clone(),
-                            table: index.row.table.clone(),
-                            name: index.row.name.clone(),
-                            facts: facts.into(),
-                        },
-                    );
-                }
-                index.row
-            })
-            .collect();
-        base.columns = catalog.columns;
-        base.foreign_keys = catalog.foreign_keys;
-        base.statistics = catalog.statistics;
-        base.missing_indexes = catalog.missing_indexes;
-        base.constraints = catalog.constraints;
-    }
-}
+use culprit_mssql::catalog::projection::{ProjectedIndex, ProjectedTable};
 
 impl From<ProjectedTable> for TableStat {
     fn from(table: ProjectedTable) -> Self {

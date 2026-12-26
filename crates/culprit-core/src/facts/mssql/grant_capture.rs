@@ -2,7 +2,7 @@
 
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
-use super::{CaptureBinding, bind_execution_grant};
+use super::CaptureBinding;
 use crate::{
     read_adapter::FrozenObservation,
     telemetry::{NativeDataset, SnapshotInput, *},
@@ -18,6 +18,12 @@ const QUESTION: SourceReadQuestion = SourceReadQuestion::Mssql(MssqlQuestion::Ou
 
 fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
+}
+
+pub fn bind_execution_grant(
+    grant: culprit_mssql::request_work::memory::NativeExecutionGrant,
+) -> ExecutionGrantObservation {
+    grant.map_request(super::bind_activity_point)
 }
 
 impl CaptureBinding for GrantRequest {

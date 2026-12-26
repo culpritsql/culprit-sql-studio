@@ -24,11 +24,13 @@ pub use task_capture::bind_task_space_snapshot;
 mod capture_binding;
 pub use capture_binding::CaptureBinding;
 mod compiler_capture;
+pub use compiler_capture::bind_compiler_gateway;
 mod current_work_capture;
 mod execution_capture;
 mod recovery_capture;
 pub use current_work_capture::bind_current_work;
 mod grant_capture;
+pub use grant_capture::bind_execution_grant;
 mod query_store_history;
 mod query_store_source;
 #[cfg(test)]
@@ -67,7 +69,6 @@ mod live;
 pub use live::bind_live;
 mod replication;
 pub use investigations::{PageWaitTargetCapture, focused_request_memory};
-mod populations;
 mod retained_history_source;
 pub use retained_history_source::{DeadlockHistoryBinding, ResourceHistoryBinding, deadlock_record_size};
 mod change_capture;
@@ -78,11 +79,8 @@ pub use extended_events_capture::bind_extended_events;
 mod managed_instance_capture;
 pub use managed_instance_capture::prepare_managed_instance_capture;
 mod resource_history;
-pub use resource_history::{bind_resource_discovery, bind_resource_header, bind_resource_sample};
-mod scan;
-pub use scan::{
-    bind_compiler_gateway, bind_database_property, bind_execution_grant, bind_performance_counters, bind_pressure,
-    bind_statement_grants, database_resource_measurement,
+pub use resource_history::{
+    bind_resource_discovery, bind_resource_header, bind_resource_measurement, bind_resource_sample,
 };
 mod snapshot;
 mod storage;

@@ -3,8 +3,6 @@ use culprit_model::{Engine, ResolvedServer, Roster, error::Result};
 
 use super::Snapshot;
 
-mod mssql;
-
 /// A finished scan from an engine's adapter. It holds facts of its own engine only. The host still opens it against the
 /// engine and the roster chosen for the operation, before anything else joins it.
 pub struct SnapshotAcquisition(Box<Snapshot>);

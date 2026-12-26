@@ -2,7 +2,7 @@
 use crate::telemetry::{NativeResourceReplicaRole, ResourceMeasurement};
 use culprit_mssql::resources::history::{ResourceHistorySample, ResourceMeasurementFields};
 
-pub(super) fn wrap_resource_measurement(fields: ResourceMeasurementFields) -> ResourceMeasurement {
+pub fn bind_resource_measurement(fields: ResourceMeasurementFields) -> ResourceMeasurement {
     ResourceMeasurement {
         data_io_accounting: fields.data_io_accounting,
         at: fields.at,
@@ -13,7 +13,7 @@ pub(super) fn wrap_resource_measurement(fields: ResourceMeasurementFields) -> Re
 }
 
 pub fn bind_resource_sample(sample: ResourceHistorySample) -> ResourceMeasurement {
-    wrap_resource_measurement(sample.into_measurement_fields())
+    bind_resource_measurement(sample.into_measurement_fields())
 }
 
 pub fn bind_resource_header(

@@ -47,6 +47,16 @@ pub fn bind_file_io(rows: Vec<FileIoCounters>) -> Vec<Observation> {
         .collect()
 }
 
+fn bind_database_property(
+    point: culprit_mssql::catalog::database_properties::DatabasePropertiesObservation,
+) -> Result<Observation> {
+    Ok(Observation::sample(
+        culprit_mssql::catalog::database_properties::DATABASE_PROPERTIES_SOURCE,
+        point.key()?,
+        ObservationBody::Engine(super::MssqlFact::DatabaseProperties(Box::new(point)).into()),
+    ))
+}
+
 pub fn bind_operational_batch(batch: culprit_mssql::operations::current::OperationalBatch) -> Result<Vec<Observation>> {
     use culprit_mssql::operations::current::OperationalPopulation as Population;
     let source = batch.source;
@@ -65,7 +75,7 @@ pub fn bind_operational_batch(batch: culprit_mssql::operations::current::Operati
             point.key()?,
             super::MssqlFact::MssqlInstanceResources(point).into(),
         )],
-        Population::DatabaseProperties(point) => vec![super::bind_database_property(*point)?],
+        Population::DatabaseProperties(point) => vec![bind_database_property(*point)?],
         Population::ConfiguredLogRates(point) => vec![Observation::engine_sample(
             source,
             point.key()?,

@@ -27,6 +27,7 @@ mod saved;
 mod scan;
 #[cfg(all(test, debug_assertions))]
 mod scripted;
+mod snapshot;
 #[cfg(all(test, debug_assertions))]
 mod telemetry_routes;
 use culprit_core::{
@@ -156,11 +157,11 @@ impl ProviderReads for MssqlBinding {
     }
     async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
         let input = self.0.read_snapshot(connection, options).await?;
-        SnapshotAcquisition::from_mssql_readings(input, options)
+        snapshot::bind(input, options)
     }
     async fn acquire_populations(&self, connection: &str, options: &SnapshotOptions) -> Result<PopulationAcquisition> {
         let input = self.0.read_populations(connection, options).await?;
-        PopulationAcquisition::from_mssql_readings(input, options)
+        snapshot::bind_populations(input, options)
     }
     async fn lock_waits(&self) -> Result<Vec<LockWait>> {
         self.0

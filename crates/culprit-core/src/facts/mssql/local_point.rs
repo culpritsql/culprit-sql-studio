@@ -22,12 +22,20 @@ impl CaptureBinding for LocalPoint {
     }
 }
 
+fn bind_performance_counters(
+    read: culprit_mssql::resources::performance::PerformanceRead,
+) -> Result<Vec<crate::Observation>> {
+    read.into_counter_sets()
+        .map(|sample| crate::Observation::from_counters(crate::source_id::PERFORMANCE_COUNTERS, sample))
+        .collect()
+}
+
 fn bind_frame(frame: LocalPointFrame, request: &CollectionRequest) -> Result<FrozenObservation> {
     let context = frame.context;
     let native_database = Box::new(frame.native_database);
     let database_writable = context.database_writable.ok_or_else(culprit_mssql::row::invalid_data)?;
     let records = match frame.sample {
-        Some(LocalPointSample::DatabasePerformanceCounters(read)) => super::bind_performance_counters(read)?,
+        Some(LocalPointSample::DatabasePerformanceCounters(read)) => bind_performance_counters(read)?,
         Some(LocalPointSample::SuspectPages(row)) => vec![suspect_page_observation(row)],
         None => vec![],
     }

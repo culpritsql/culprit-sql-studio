@@ -153,10 +153,8 @@ async fn suspect_pages_scan_and_selected_replay_agree_on_positive_zero_and_denia
         let acquisition =
             suspect_pages_scan::operational_scan_acquisition("2020-01-01T06:00:02Z", description.target.clone(), batch)
                 .await;
-        let snapshot = SnapshotAcquisition::from_mssql_readings(acquisition, &SnapshotOptions::default())
-            .unwrap()
-            .compose(owner, &roster)
-            .unwrap();
+        let snapshot =
+            crate::snapshot::bind(acquisition, &SnapshotOptions::default()).unwrap().compose(owner, &roster).unwrap();
         let scan = snapshot.mssql_suspect_pages().unwrap();
         assert_eq!(scan.rows, retained.rows);
         assert_eq!(scan.rows.len(), usize::from(native_error == 0));

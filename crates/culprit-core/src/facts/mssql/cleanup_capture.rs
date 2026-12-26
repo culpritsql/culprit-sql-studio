@@ -1,9 +1,8 @@
 //! Bind the independent SQL Server cleanup sources to their retained record keys.
-use crate::{Observation, ObservationBody, source_id, telemetry::CleanupSnapshot};
+use crate::{Observation, ObservationBody, source_id};
 use culprit_mssql::{
     cleanup::capture::{
-        CLEANUP_CAPTURE_SOURCE, CLEANUP_HORIZON_OBSERVATION_KEY, CleanupSample,
-        PERSISTENT_VERSION_STORE_OBSERVATION_KEY,
+        CLEANUP_CAPTURE_SOURCE, CLEANUP_HORIZON_OBSERVATION_KEY, PERSISTENT_VERSION_STORE_OBSERVATION_KEY,
     },
     operations::{persistent_versions::MssqlPersistentVersionStore, transactions::MssqlCleanupHorizon},
 };
@@ -24,15 +23,6 @@ pub fn bind_persistent_versions(sample: MssqlPersistentVersionStore) -> Observat
 }
 pub fn bind_version_store(sample: culprit_model::native_counters::NativeCounterSample) -> Observation {
     Observation::sample(source_id::VERSION_STORE, sample.key.clone(), ObservationBody::CounterSample(sample))
-}
-pub(super) fn bind_sample<T>(sample: CleanupSample<T>, bind: fn(T) -> Observation) -> CleanupSnapshot {
-    let observation = bind(sample.value);
-    CleanupSnapshot {
-        source: observation.source.to_string(),
-        observed_from: sample.observed_from,
-        observed_until: sample.observed_until,
-        observations: vec![observation],
-    }
 }
 
 pub fn bind_cleanup_row(row: culprit_mssql::cleanup::capture::CleanupRow) -> Observation {
