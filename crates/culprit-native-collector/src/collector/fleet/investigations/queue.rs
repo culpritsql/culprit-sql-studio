@@ -686,8 +686,9 @@ async fn was_answered(outbox: &Outbox, intent: &DiagnosticInvestigationIntent, j
     outbox.records().went_well(Stage::Questions, &planning::saved_piece(&job.target, intent)?).await
 }
 
-/// A page that many wait for is still waited for when one read about it came too late. The journal keeps such a question
-/// open, so that it is asked again when its incident raises it. Without the incident nobody does.
+/// A page that many wait for is still waited for when one read about it came too late, and work that runs too long comes
+/// back. The journal keeps such a question open, so that it is asked again when its incident raises it. Without the
+/// incident nobody does.
 async fn came_too_late(
     outbox: &Outbox,
     intent: &DiagnosticInvestigationIntent,

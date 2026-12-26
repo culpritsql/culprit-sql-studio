@@ -2,8 +2,8 @@
 use crate::telemetry::{ActivityFrameEvidence, ActivityObservation, DiagnosticEpisode, DiagnosticSignal};
 use culprit_check_kit::incident_limit::Trouble;
 use culprit_checks::blocking::{
-    Candidate, OpenCase, SharedWait, WaitCase, Waiting, Waits, asks_again, is_same_trouble, may_ask_again, seen_again,
-    shared_waits, too_long_again, worth_opening,
+    Candidate, OpenCase, OpenRuns, SameWork, SharedWait, WaitCase, Waiting, Waits, asks_about_another_run, asks_again,
+    is_same_trouble, may_ask_again, same_work, seen_again, shared_waits, too_long_again, worth_opening,
 };
 use culprit_protocol::{
     DiagnosticAnalysisStatus, NativeRecordIdentity,
@@ -36,14 +36,16 @@ pub(super) fn behind_sessions<'a, 'e>(
     waits.cases(ongoing.filter_map(open_case)).into_iter().map(signal).collect()
 }
 
-/// One case for everybody who waits for the same resource. It goes on with the signal that opened it. Every other signal
-/// is about its own request.
+/// One case for everybody who waits for the same resource, and one for all runs of the same work that take too long. It
+/// goes on with the signal that opened it. Every other signal is about its own request.
 pub(super) fn of_requests<'a>(
     signals: Vec<(DiagnosticSignal, &'a ActivityObservation)>,
+    long: &[LongRequest],
     ongoing: &[&DiagnosticEpisode],
 ) -> Vec<Seen<'a>> {
-    let (contended, own): (Vec<_>, Vec<_>) =
+    let (contended, others): (Vec<_>, Vec<_>) =
         signals.into_iter().partition(|(signal, _)| signal.contended_resource().is_some());
+    let (slow, own): (Vec<_>, Vec<_>) = others.into_iter().partition(|(signal, _)| signal.is_only_slow());
     let shared = shared_waits(contended, DiagnosticSignal::contended_resource).into_iter().map(|shared| {
         let goes_on = |episode: &&&DiagnosticEpisode| {
             let resource = shared.wait.contended_resource();
@@ -55,7 +57,25 @@ pub(super) fn of_requests<'a>(
     own.into_iter()
         .map(|(signal, row)| Seen { wait: signal, shown_by: row, waiting: vec![row] })
         .chain(shared)
+        .chain(slow_work(slow, long, ongoing))
         .collect()
+}
+
+fn slow_work<'a>(
+    signals: Vec<(DiagnosticSignal, &'a ActivityObservation)>,
+    long: &[LongRequest],
+    ongoing: &[&DiagnosticEpisode],
+) -> Vec<Seen<'a>> {
+    let rows: Vec<_> = signals.iter().map(|(_, row)| *row).collect();
+    let open = ongoing.iter().filter(|episode| episode.signal.is_only_slow()).filter_map(|episode| {
+        Some(OpenRuns { id: *episode, request: episode.signal.activity_key()?, case: episode.long_runs() })
+    });
+    let seen = |work: SameWork<'a, &DiagnosticEpisode, ActivityObservation>| {
+        let own = || signals.iter().find(|(_, row)| row.key == work.longest.key).map(|(signal, _)| signal.clone());
+        let wait = work.continues.map(|episode| episode.signal.clone()).or_else(own)?;
+        Some(Seen { wait, shown_by: work.longest, waiting: work.runs })
+    };
+    same_work(&rows, long, open).into_iter().filter_map(seen).collect()
 }
 
 /// The points of a follow-up read that have an incident or are worth one. The read isn't one of the polls, so it can't
@@ -77,7 +97,11 @@ impl DiagnosticEpisode {
     /// One more poll saw somebody wait for the resource of this case, or a request that this case is about take too long.
     pub(super) fn count_sample(&mut self, seen: &[&ActivityObservation], long: &[LongRequest], watch: &PollWatch) {
         if self.signal.is_only_slow() {
-            self.recurrence = Some(Recurrence::Runs(too_long_again(self.long_runs(), seen, long, watch)));
+            let case = too_long_again(self.long_runs(), seen, long, watch);
+            if asks_about_another_run(self.long_runs(), &case, self.report.is_some(), self.issue.as_ref()) {
+                (self.analysis, self.issue) = (DiagnosticAnalysisStatus::Pending, None);
+            }
+            self.recurrence = Some(Recurrence::Runs(case));
             return;
         }
         let Some(resource) = self.signal.contended_resource() else { return };
@@ -91,8 +115,8 @@ impl DiagnosticEpisode {
 
     /// Whether a later poll can raise its general question once more, although a read for it has ended.
     pub fn may_ask_again(&self) -> bool {
-        self.seen_waits().is_some()
-            && may_ask_again(self.report.is_some(), self.analysis.needs_work(), self.issue.as_ref())
+        let comes_back = self.seen_waits().is_some() || self.long_runs().is_some_and(|runs| !runs.keys.is_empty());
+        comes_back && may_ask_again(self.report.is_some(), self.analysis.needs_work(), self.issue.as_ref())
     }
 }
 

@@ -196,9 +196,7 @@ impl DiagnosticEpisode {
     }
     /// Stage validation reuses the native-origin comparisons without recursively validating the episode.
     pub(in crate::telemetry) fn matches_recorded_request_origin(&self, focus: &ActivityRequestFocus) -> bool {
-        focus.is_valid()
-            && self.signal.can_be_shown_by(&focus.original.key)
-            && self.history().matches_request_source(focus)
+        focus.is_valid() && self.can_be_shown_by(&focus.original.key) && self.history().matches_request_source(focus)
     }
     pub fn goes_on(&self) -> bool {
         self.history().goes_on(self.has_owed_question())

@@ -34,6 +34,7 @@ mod compiler_admission;
 mod current_request_work;
 mod investigations;
 mod limits;
+mod long_runs;
 mod page_writers;
 mod partitions;
 mod planning;

@@ -105,7 +105,7 @@ pub fn seen_again(
     match case {
         Some(case) => WaitRecurrence {
             samples: case.samples.saturating_add(1),
-            polls: case.polls.saturating_add(since(case, watch).polls),
+            polls: case.polls.saturating_add(since(&case.last, watch).polls),
             most_waiting: case.most_waiting.max(waiters),
             last: watch.reached,
             ..case.clone()
@@ -123,7 +123,7 @@ pub fn seen_again(
 
 /// Whether the polls covered a quiet time since they last saw the wait.
 pub fn is_over(case: &WaitRecurrence, watch: &PollWatch) -> bool {
-    since(case, watch).covered_ms.get() >= QUIET_MS
+    since(&case.last, watch).covered_ms.get() >= QUIET_MS
 }
 
 /// Whether to ask once more what an earlier question came too late for, when this poll saw the wait again. A page that is
@@ -138,7 +138,7 @@ pub fn may_ask_again(has_answer: bool, is_open: bool, issue: Option<&DiagnosticA
     !has_answer && (is_open || came_too_late(issue))
 }
 
-fn came_too_late(issue: Option<&DiagnosticAnalysisIssue>) -> bool {
+pub(super) fn came_too_late(issue: Option<&DiagnosticAnalysisIssue>) -> bool {
     matches!(issue, Some(DiagnosticAnalysisIssue::NativeContextGone))
 }
 
@@ -160,10 +160,10 @@ pub fn how_often(case: &WaitRecurrence) -> Vec<Message> {
 
 const NOTHING: WatchMark = WatchMark { polls: 0, covered_ms: Counter::new(0) };
 
-/// What the polls covered since the last one that saw the wait. They count anew when another server took over between
+/// What the polls covered since the last one that saw the trouble. They count anew when another server took over between
 /// them, and then all of it came later.
-fn since(case: &WaitRecurrence, watch: &PollWatch) -> WatchMark {
-    let (last, now) = (&case.last, &watch.reached);
+pub(super) fn since(last: &WatchMark, watch: &PollWatch) -> WatchMark {
+    let now = &watch.reached;
     let last = if last.polls < now.polls && last.covered_ms <= now.covered_ms { last } else { &NOTHING };
     WatchMark { polls: now.polls - last.polls, covered_ms: Counter::new(now.covered_ms.get() - last.covered_ms.get()) }
 }

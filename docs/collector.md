@@ -2176,6 +2176,10 @@ the limit of 5 minutes. A run far above all others can be a problem, so it isn't
 took about as long. So a job that takes a minute each hour and 40 minutes each night opens an incident in the first two
 nights at most. The incident says what it was compared with, or that no earlier run is known.
 
+All runs of the same work that take too long are one incident. It lists the last 32 of them with their session, their time
+and when a poll last saw them, and counts the others. It's over after the polls have covered an hour without such a run. A
+request that nobody can recognize has an incident of its own, which ends with the request.
+
 Culprit asks its own records only, and once for each request. What they know depends on what the server measures:
 
 - PostgreSQL, YugabyteDB, MySQL and MariaDB measure one statement. Culprit recognizes it by its query ID or digest.

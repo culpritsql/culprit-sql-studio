@@ -26,7 +26,8 @@ pub use culprit_mssql::diagnostic_signal::MssqlDiagnosticSignal;
 use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
 pub use culprit_postgres_knowledge::diagnostic_signal::PostgresDiagnosticSignal;
 use culprit_protocol::{
-    ActivityCondition, CollectionTarget, NativeReadContext, NativeRecordIdentity, SourcePartition, blocking::WaitHead,
+    ActivityCondition, CollectionTarget, NativeReadContext, NativeRecordIdentity, SourcePartition,
+    blocking::{LongRuns, WaitHead},
     collector_fleet::ActivityPolicy,
 };
 use std::borrow::Cow;
@@ -328,7 +329,7 @@ impl DiagnosticSignal {
     }
     /// Whether a request can show that the trouble goes on. Behind a known session, or for something that many wait for,
     /// it can be any that waits.
-    pub(crate) fn can_be_shown_by(&self, request: &ActivityKey) -> bool {
+    fn can_be_shown_by(&self, request: &ActivityKey) -> bool {
         match self {
             Self::LockWait { head: Some(_), .. } => request.request.is_some(),
             _ if self.contended_resource().is_some() => request.request.is_some(),
@@ -337,7 +338,7 @@ impl DiagnosticSignal {
     }
     /// Only a complete poll can show that nobody waits behind the session any more, or that the request is gone. If nobody
     /// knows the session, the request itself has to stop waiting.
-    pub(super) fn has_ended(&self, frame: &super::ActivityFrameEvidence<'_>, waits: &LockWaits<'_>) -> bool {
+    fn has_ended(&self, frame: &super::ActivityFrameEvidence<'_>, waits: &LockWaits<'_>) -> bool {
         if let Some(resource) = self.contended_resource() {
             return nobody_waits_for(frame.index(), frame.sees_every_session(), resource);
         }
@@ -382,6 +383,31 @@ impl DiagnosticSignal {
 pub struct DiagnosticEpisode(
     pub(crate) EpisodeHistory<DiagnosticSourceKind, DiagnosticSignal, DiagnosticReport, SourceReadStages>,
 );
+
+impl DiagnosticEpisode {
+    /// See [`DiagnosticSignal::can_be_shown_by`]. A case about work that takes too long goes on with every run of it.
+    pub(crate) fn can_be_shown_by(&self, request: &ActivityKey) -> bool {
+        self.repeated_runs().is_some() && request.request.is_some() || self.signal.can_be_shown_by(request)
+    }
+
+    pub(super) fn has_ended(&self, frame: &super::ActivityFrameEvidence<'_>, waits: &LockWaits<'_>) -> bool {
+        match self.repeated_runs() {
+            Some(case) => case.runs.iter().all(|run| frame.proves_absence(&run.request)),
+            None => self.signal.has_ended(frame, waits),
+        }
+    }
+
+    /// `None` as well for a case about one request that nobody can recognize.
+    fn repeated_runs(&self) -> Option<&LongRuns> {
+        self.long_runs().filter(|case| !case.keys.is_empty())
+    }
+
+    fn matches_reference(&self, reference: &DiagnosticEvidenceRef) -> bool {
+        self.signal.matches_reference(reference)
+            || self.repeated_runs().is_some()
+                && matches!(&reference.native_key, NativeRecordIdentity::Activity(key) if self.can_be_shown_by(key))
+    }
+}
 
 impl std::ops::Deref for DiagnosticEpisode {
     type Target = EpisodeHistory<DiagnosticSourceKind, DiagnosticSignal, DiagnosticReport, SourceReadStages>;

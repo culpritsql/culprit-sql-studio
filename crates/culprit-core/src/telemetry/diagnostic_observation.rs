@@ -8,7 +8,7 @@ use super::{
 use crate::telemetry::DiagnosticRevision;
 use culprit_checks::blocking::{
     RunLimits, earlier_texts, is_long_at_work, is_over, known_limit_ms, long_requests, longest_of_each,
-    running_limit_ms, waits_for_lock, watch_pauses, watched, worth_a_case,
+    running_limit_ms, runs_are_over, waits_for_lock, watch_pauses, watched, worth_a_case,
 };
 use culprit_model::{ActivityKey, ActivityScopeBasis, error_detail::CollectionStop, waits::WaitMechanism};
 use culprit_protocol::diagnostic_revision::RevisionSignal;
@@ -131,7 +131,7 @@ pub fn observe_diagnostic_activity<'l>(
             });
             of_requests.extend(signals.into_iter().map(|signal| (signal, row)));
         }
-        cases.extend(waits::of_requests(of_requests, &batch.ongoing().collect::<Vec<_>>()));
+        cases.extend(waits::of_requests(of_requests, &long, &batch.ongoing().collect::<Vec<_>>()));
         let cases =
             worth_a_case(cases, |signal| batch.is_ongoing(signal), frame.sees_every_session(), before, &mut watch);
         for waits::Seen { wait: signal, shown_by: row, waiting } in cases {
@@ -167,9 +167,11 @@ pub fn observe_diagnostic_activity<'l>(
             return None;
         }
         // Only a missing actor in a complete native inventory can prove recovery.
-        let gone = episode.scope.same_scope(&scope) && episode.signal.has_ended(&frame, &waits);
+        let gone = episode.scope.same_scope(&scope) && episode.has_ended(&frame, &waits);
         // A wait that comes and goes isn't over because one poll missed it.
-        if gone && !clock_went_back && episode.seen_waits().is_some_and(|case| !is_over(case, &watch)) {
+        let is_still_open = episode.seen_waits().is_some_and(|case| !is_over(case, &watch))
+            || episode.long_runs().is_some_and(|case| !runs_are_over(case, &watch));
+        if gone && !clock_went_back && is_still_open {
             return None;
         }
         let issue = if gone {

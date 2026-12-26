@@ -29,7 +29,7 @@ fn waiter(id: &str, owner: Option<ActivityWaitOwner>, waited_ms: u64) -> Activit
     row
 }
 
-fn behind(id: &str, owner: &str) -> ActivityObservation {
+pub(super) fn behind(id: &str, owner: &str) -> ActivityObservation {
     waiter(id, Some(session(owner)), 1_000)
 }
 

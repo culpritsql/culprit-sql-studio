@@ -282,3 +282,117 @@ fn an_incident_says_what_it_was_compared_with() {
     );
     assert_eq!(said(None), ["The activity polls saw it run for 43 min. No earlier run is known."]);
 }
+
+/// The first poll that sees these requests.
+fn long(rows: &[Point]) -> (Vec<LongRequest>, PollWatch) {
+    let at = UtcInstant::parse("2026-11-13T00:50:00Z").unwrap();
+    let mut watch = watched(None, &"a".repeat(64), &at, true);
+    let long = long_requests(rows, true, None, (&ActivityPolicy::default()).into(), &mut watch);
+    (long, watch)
+}
+
+fn sessions(work: &SameWork<'_, u8, Point>) -> (Option<u8>, Vec<String>) {
+    (work.continues, work.runs.iter().map(|row| row.key.session.id.clone()).collect())
+}
+
+#[test]
+fn runs_of_the_same_statement_are_one_case_and_a_request_without_a_key_stays_alone() {
+    let rows =
+        [runs("60", "0A", 9), runs("61", "0B", 30), runs("62", "0A", 20), runs("63", "00", 8), runs("64", "00", 7)];
+    let (long, _) = long(&rows);
+    let work = same_work(&rows.iter().collect::<Vec<_>>(), &long, std::iter::empty::<OpenRuns<'_, u8>>());
+    let mut found: Vec<_> = work.iter().map(|work| sessions(work).1.join(" ")).collect();
+    found.sort();
+    assert_eq!(found, ["61", "62 60", "63", "64"]);
+    assert!(work.iter().all(|work| work.longest.key == work.runs[0].key));
+}
+
+#[test]
+fn a_case_goes_on_with_another_run_and_two_cases_never_share_one() {
+    let first = runs("60", "0A", 9);
+    let (seen, watch) = long(std::slice::from_ref(&first));
+    let case = too_long_again(None, &[&first], &seen, &watch);
+    let unknown = runs("70", "00", 9);
+    let (seen, watch) = long(std::slice::from_ref(&unknown));
+    let alone = too_long_again(None, &[&unknown], &seen, &watch);
+    let open = || {
+        [(1, &first, &case), (2, &unknown, &alone)].map(|(id, row, case)| OpenRuns {
+            id,
+            request: &row.key,
+            case: Some(case),
+        })
+    };
+    let rows = [runs("61", "0A", 9), runs("71", "00", 9), runs("70", "00", 10)];
+    let (seen, _) = long(&rows);
+    let work = same_work(&rows.iter().collect::<Vec<_>>(), &seen, open());
+    let mut found: Vec<_> = work.iter().map(sessions).collect();
+    found.sort();
+    assert_eq!(found, [(None, vec!["71".to_string()]), (Some(1), vec!["61".into()]), (Some(2), vec!["70".into()])]);
+}
+
+/// A request can run two things that were cases of their own until then.
+#[test]
+fn a_request_that_belongs_to_two_open_cases_goes_on_with_one_of_them() {
+    let rows = [runs("60", "0A", 9), runs("61", "0B", 9)];
+    let (seen, watch) = long(&rows);
+    let cases = rows.each_ref().map(|row| too_long_again(None, &[row], &seen, &watch));
+    let both = [LongRequest {
+        request: runs("62", "0A", 9).key,
+        keys: vec![statement("0A"), statement("0B")],
+        ..seen[0].clone()
+    }];
+    let row = runs("62", "0A", 9);
+    let open = [1_u8, 2].into_iter().zip(&rows).zip(&cases);
+    let open = open.map(|((id, row), case)| OpenRuns { id, request: &row.key, case: Some(case) });
+    let work = same_work(&[&row], &both, open);
+    assert_eq!(work.iter().map(sessions).collect::<Vec<_>>(), [(Some(1), vec!["62".to_string()])]);
+}
+
+#[test]
+fn a_case_is_over_after_an_hour_without_a_run_that_takes_too_long() {
+    let row = runs("60", "0A", 9);
+    let (seen, watch) = long(std::slice::from_ref(&row));
+    let case = too_long_again(None, &[&row], &seen, &watch);
+    let after = |minutes: u64| {
+        let reached = culprit_protocol::blocking::WatchMark {
+            polls: watch.reached.polls + 1,
+            covered_ms: Counter::new(watch.reached.covered_ms.get() + minutes * MINUTE),
+        };
+        runs_are_over(&case, &PollWatch { reached, ..watch.clone() })
+    };
+    assert_eq!([0, 59, 60].map(after), [false, false, true]);
+    let nobody_knows_it = LongRuns { keys: vec![], ..case.clone() };
+    assert!(runs_are_over(&nobody_knows_it, &watch));
+}
+
+#[test]
+fn a_question_that_came_too_late_is_asked_again_about_the_second_run_and_not_about_the_third() {
+    let case = |count: u32| {
+        let row = runs("60", "0A", 9);
+        let (seen, watch) = long(std::slice::from_ref(&row));
+        LongRuns { left_out: count - 1, ..too_long_again(None, &[&row], &seen, &watch) }
+    };
+    let late = Some(&DiagnosticAnalysisIssue::NativeContextGone);
+    let asks =
+        |count, has_answer, issue| asks_about_another_run(Some(&case(count - 1)), &case(count), has_answer, issue);
+    assert_eq!([2, 3, 4, 5].map(|count| asks(count, false, late)), [true, false, true, false]);
+    assert!(!asks(2, true, late), "it has an answer");
+    assert!(!asks(2, false, None), "the first question is still open");
+    assert!(!asks_about_another_run(Some(&case(2)), &case(2), false, late), "the same run in the next poll");
+    assert!(!asks_about_another_run(None, &case(1), false, late));
+}
+
+#[test]
+fn a_case_says_how_many_runs_took_too_long() {
+    let rows = [runs("60", "0A", 9), runs("61", "0A", 43)];
+    let (seen, watch) = long(&rows);
+    let case = too_long_again(None, &rows.iter().collect::<Vec<_>>(), &seen, &watch);
+    let said: Vec<_> = how_long(&case).iter().map(Message::render).collect();
+    assert_eq!(
+        said,
+        [
+            "The activity polls saw it run for 43 min. No earlier run is known.",
+            "The polls saw 2 runs of the same work that took too long.",
+        ]
+    );
+}

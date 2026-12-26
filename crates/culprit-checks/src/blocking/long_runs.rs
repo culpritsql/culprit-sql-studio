@@ -3,7 +3,7 @@
 //! The polls remember a request once it has run for a minute. When it's gone, the longest time that they saw is one that a
 //! later run can be compared with.
 use super::{
-    recurring::{POLL_COVERS_MS, QUIET_MS},
+    recurring::{POLL_COVERS_MS, QUIET_MS, came_too_late, since},
     waits::{waited_ms, waits_for_lock},
 };
 use crate::ledger::{KNOWN_RUN_LEAST_MS, began_in};
@@ -20,7 +20,7 @@ use culprit_protocol::{
         LongRequest, LongRun, LongRuns, MAX_LISTED_RUNS, MAX_LONG_REQUESTS, MAX_RUN_KEYS, PollWatch, UsualRun,
         UsualRunOf,
     },
-    collector_fleet::ActivityPolicy,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,6 +31,9 @@ pub struct EarlierRuns {
     pub key: RunKey,
     pub began: UtcHour,
 }
+
+/// After so long without a run that takes too long, the case is over.
+const NO_LONG_RUN_FOR_MS: u64 = 60 * 60 * 1_000;
 
 /// What the time of a request is compared with.
 #[derive(Clone, Copy)]
@@ -89,9 +92,9 @@ pub fn long_requests<'a, S: ActivitySession + 'a, L: 'a>(
 ) -> Vec<LongRequest> {
     let before = before.filter(|last| last.scope_id == watch.scope_id);
     let known = before.map(|last| last.long.as_slice()).unwrap_or_default();
-    let since =
+    let elapsed_since =
         |at: &UtcInstant| u64::try_from((watch.at.datetime() - at.datetime()).num_milliseconds()).unwrap_or_default();
-    let gap = before.map_or(0, |last| since(&last.at).min(POLL_COVERS_MS));
+    let gap = before.map_or(0, |last| elapsed_since(&last.at).min(POLL_COVERS_MS));
     let pauses = |request: &ActivityKey| watch.pausing.iter().any(|one| one.request == *request);
     let rows: Vec<_> = rows.into_iter().filter(|row| row.key.request.is_some()).collect();
     let seen = rows.iter().filter(|row| runs_for_long(row) && !pauses(&row.key)).filter_map(|row| {
@@ -125,7 +128,7 @@ pub fn long_requests<'a, S: ActivitySession + 'a, L: 'a>(
         })
     });
     let is_unlisted = |one: &&LongRequest| {
-        !sees_every_session && since(&one.seen_at) < QUIET_MS && rows.iter().all(|row| row.key != one.request)
+        !sees_every_session && elapsed_since(&one.seen_at) < QUIET_MS && rows.iter().all(|row| row.key != one.request)
     };
     let mut long: Vec<_> = seen.chain(known.iter().filter(is_unlisted).cloned()).collect();
     long.sort_by_key(|one| Reverse(one.longest_ms));
@@ -151,6 +154,85 @@ pub fn running_limit_ms<S, L>(row: &ActivityPoint<S, L>, policy: &ActivityPolicy
 
 pub fn known_limit_ms(request: &ActivityKey, long: &[LongRequest]) -> Option<u32> {
     Some(find(long, request)?.usual.as_ref()?.limit_ms)
+}
+
+/// A case about requests that take too long, that was open before this poll.
+pub struct OpenRuns<'c, Id> {
+    pub id: Id,
+    /// The request that it was opened with.
+    pub request: &'c ActivityKey,
+    pub case: Option<&'c LongRuns>,
+}
+
+/// Requests of one poll that take too long and do the same work, the longest first.
+pub struct SameWork<'a, Id, Row> {
+    pub continues: Option<Id>,
+    pub longest: &'a Row,
+    pub runs: Vec<&'a Row>,
+}
+
+/// One case for all runs of the same work, so that a job that takes too long each hour isn't a new case each time. A request
+/// that nobody can recognize has a case of its own.
+pub fn same_work<'a, 'c, Id: Copy, S, L>(
+    rows: &[&'a ActivityPoint<S, L>],
+    long: &[LongRequest],
+    open: impl IntoIterator<Item = OpenRuns<'c, Id>>,
+) -> Vec<SameWork<'a, Id, ActivityPoint<S, L>>> {
+    struct Group<'k, 'a, Id, Row> {
+        continues: Option<Id>,
+        keys: BTreeSet<&'k RunKey>,
+        requests: BTreeSet<&'k ActivityKey>,
+        runs: Vec<&'a Row>,
+    }
+    let mut groups: Vec<Group<'_, 'a, Id, ActivityPoint<S, L>>> = Vec::new();
+    for one in open {
+        let runs = one.case.map(|case| case.runs.as_slice()).unwrap_or_default();
+        groups.push(Group {
+            continues: Some(one.id),
+            keys: one.case.map(|case| case.keys.iter().collect()).unwrap_or_default(),
+            requests: runs.iter().map(|run| &run.request).chain([one.request]).collect(),
+            runs: vec![],
+        });
+    }
+    let mut rows = rows.to_vec();
+    rows.sort_by_key(|row| (Reverse(row.elapsed_ms), &row.key));
+    for row in rows {
+        let keys: BTreeSet<_> = find(long, &row.key).map(|one| one.keys.iter().collect()).unwrap_or_default();
+        let (same, others): (Vec<_>, Vec<_>) =
+            groups.into_iter().partition(|group| group.requests.contains(&row.key) || !group.keys.is_disjoint(&keys));
+        // An open case comes before a new one, so it's the first of them.
+        let new = Group { continues: None, keys, requests: [&row.key].into(), runs: vec![row] };
+        let joined = same.into_iter().chain([new]).reduce(|mut one, other| {
+            one.keys.extend(other.keys);
+            one.requests.extend(other.requests);
+            one.runs.extend(other.runs);
+            one
+        });
+        groups = joined.into_iter().chain(others).collect();
+        groups.sort_by_key(|group| group.continues.is_none());
+    }
+    let with_runs = |mut group: Group<'_, 'a, Id, ActivityPoint<S, L>>| {
+        group.runs.sort_by_key(|row| (Reverse(row.elapsed_ms), &row.key));
+        Some(SameWork { continues: group.continues, longest: group.runs.first().copied()?, runs: group.runs })
+    };
+    groups.into_iter().filter_map(with_runs).collect()
+}
+
+/// Whether the polls covered an hour since they last saw a run take too long. A case about a request that nobody can
+/// recognize is over with that request.
+pub fn runs_are_over(case: &LongRuns, watch: &PollWatch) -> bool {
+    case.keys.is_empty() || since(&case.last, watch).covered_ms.get() >= NO_LONG_RUN_FOR_MS
+}
+
+/// Whether to ask about a run what the question about an earlier one came too late for.
+pub fn asks_about_another_run(
+    before: Option<&LongRuns>,
+    now: &LongRuns,
+    has_answer: bool,
+    issue: Option<&DiagnosticAnalysisIssue>,
+) -> bool {
+    let is_another = before.is_some_and(|before| before.count() < now.count());
+    is_another && !has_answer && came_too_late(issue) && now.count().is_power_of_two()
 }
 
 /// The case with one more poll that saw these requests take too long. Without a case it's the first poll of a new one.
@@ -206,7 +288,9 @@ pub fn how_long(case: &LongRuns) -> Vec<Message> {
             }
         }
     };
-    vec![said]
+    let count = MessageValue::Count(f64::from(case.count()));
+    let several = (case.count() > 1).then(|| message!("view.long_runs.several", runs = count));
+    [said].into_iter().chain(several).collect()
 }
 
 fn runs_for_long<S, L>(row: &ActivityPoint<S, L>) -> bool {

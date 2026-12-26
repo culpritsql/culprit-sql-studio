@@ -28,8 +28,8 @@ pub(crate) use focus::focused_root;
 pub use graph::analyze_graph_in;
 pub(crate) use last_request::lock_start;
 pub use long_runs::{
-    EarlierRuns, RunLimits, ended_runs, how_long, known_limit_ms, long_requests, running_limit_ms, runs_to_look_up,
-    too_long_again,
+    EarlierRuns, OpenRuns, RunLimits, SameWork, asks_about_another_run, ended_runs, how_long, known_limit_ms,
+    long_requests, running_limit_ms, runs_are_over, runs_to_look_up, same_work, too_long_again,
 };
 pub use missing_texts::about_gaps;
 pub use output::output_blocking;

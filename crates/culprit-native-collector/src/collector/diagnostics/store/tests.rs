@@ -20,6 +20,7 @@ mod canonical_rows;
 mod events;
 mod failing;
 mod focus;
+mod long_runs;
 #[cfg(feature = "analytical-delivery")]
 mod lower_limits;
 mod page_writers;

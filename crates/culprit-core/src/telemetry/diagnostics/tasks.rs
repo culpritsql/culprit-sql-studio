@@ -65,8 +65,13 @@ impl DiagnosticEpisode {
             return false;
         }
         // Others can carry the case on, but its signal names the one that opened it.
-        if let DiagnosticSignal::LockWait { key, head: Some(_) } = &self.signal
-            && !matches!(&self.first.native_key, NativeRecordIdentity::Activity(first) if first == key)
+        let opened_by = match &self.signal {
+            DiagnosticSignal::LockWait { key, head: Some(_) } => Some(key),
+            signal if signal.is_only_slow() => signal.activity_key(),
+            _ => None,
+        };
+        if opened_by
+            .is_some_and(|key| !matches!(&self.first.native_key, NativeRecordIdentity::Activity(first) if first == key))
         {
             return false;
         }
@@ -83,7 +88,7 @@ impl DiagnosticEpisode {
         } else {
             &self.first
         };
-        history.validates_observations(origin, |reference| self.signal.matches_reference(reference))
+        history.validates_observations(origin, |reference| self.matches_reference(reference))
     }
 
     /// Each reopened prerequisite can independently contradict the saved task,
