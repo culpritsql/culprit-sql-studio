@@ -102,8 +102,8 @@ async fn published(halves: &[u32], every_ms: Option<u32>) -> Vec<Said> {
         let (source, rows) = saved(half as i64 * WINDOW, samples, every_ms);
         let capture = seal_operational(source, rows).await;
         let original = capture.verified_original().unwrap();
-        let originals = [&original];
-        let replayed = policy.replay(&originals, RECORDED_AT, &display(), vec![], after(&kept));
+        let (originals, display) = ([&original], display());
+        let replayed = policy.replay(&originals, RECORDED_AT, &display, vec![], after(&kept));
         let (output, hours) = replayed.map(|replayed| (replayed.diagnosis, replayed.hours)).unwrap();
         keep(&mut kept, hours);
         output.validate().unwrap();
