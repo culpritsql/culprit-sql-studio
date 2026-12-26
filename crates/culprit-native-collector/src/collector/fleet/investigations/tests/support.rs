@@ -553,8 +553,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                 }
                 CollectionSelection::Snapshot {
                     dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
-                    input:
-                        Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(focus), partition: None }),
+                    input: Some(SnapshotInput::Focused { focus, partition: None }),
                 } => {
                     let intent = admission
                         .investigation

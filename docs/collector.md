@@ -2276,6 +2276,10 @@ others who waited to compile in that poll. It reads their texts with the query t
 itself, so they cost no query more as long as that request still waits. If it has gone on, this is the only thing that
 the question can still bring.
 
+The question about a request that waits for query memory (`RESOURCE_SEMAPHORE`) names those who had the most of it in that
+poll, and then the others who waited. Their texts come with the same query as the text of the request itself, also if
+they have ended by then.
+
 ## Session and request census
 
 SQL Server Activity retains selected-database user sessions, including idle and dormant rows, together with their

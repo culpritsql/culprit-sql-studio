@@ -60,7 +60,7 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.current-request-work", 3),
             ("mssql.current-execution-profile", 5),
             ("mssql.current-request-memory", 8),
-            ("mssql.focused-request-memory", 8),
+            ("mssql.focused-request-memory", 9),
             ("mssql.cache-entry-memory", 3),
             ("mssql.task-space", 7),
             ("mssql.worker-starvation", 2),

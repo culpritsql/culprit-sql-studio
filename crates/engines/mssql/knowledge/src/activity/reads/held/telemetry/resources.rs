@@ -140,12 +140,12 @@ impl HeldRequest for GrantRequest {
     type Frame = GrantRead;
     type Proof = GrantProof;
     async fn observe<S: SqlServerSession>(&self, reader: &mut ActivityReader<S>) -> Result<(Self::Frame, Self::Proof)> {
-        let (captured, participants) = match &self.0 {
+        let (captured, participants, texts) = match &self.0 {
             Some(lookup) => {
-                let (capture, selected) = Box::pin(reader.capture_grant_participants(lookup)).await?;
-                (capture, Some(selected))
+                let (capture, selected, texts) = Box::pin(reader.capture_grant_participants(lookup)).await?;
+                (capture, Some(selected), texts)
             }
-            None => (reader.capture_memory().await?, None),
+            None => (reader.capture_memory().await?, None, None),
         };
         let observed_from =
             if participants.is_some() { captured.owner.activity.at.clone() } else { captured.context.at.clone() };
@@ -165,6 +165,7 @@ impl HeldRequest for GrantRequest {
                 participants,
                 grants: captured.observations,
                 unread_counts: captured.unread_counts,
+                texts,
             },
             proof,
         ))

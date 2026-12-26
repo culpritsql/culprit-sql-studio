@@ -1,25 +1,29 @@
 use super::{
     ActivityBlockingStatus, ActivityObservation, CaptureIdentity, CaptureRevision, CollectionDescription,
-    DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode,
-    DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticObservationUpdate, DiagnosticSignal, ExportedRecord,
-    MeasurementScope, NativeIdentity, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, observe,
+    DefinitionPayload, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint,
+    DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticObservationUpdate, DiagnosticSignal,
+    ExportedRecord, MeasurementScope, NativeIdentity, SnapshotDataset, SourceContinuity, SourceObservation,
+    SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest,
+    limits::resource_waiters, observe,
 };
 use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{
-    ActivityRequestFocus, ActivityRequestMemoryFocusResult, DiagnosticFocus, DiagnosticOriginalRow, DiagnosticReport,
-    ExecutionGrantObservation, MAX_DIAGNOSTIC_INPUTS, analyze_diagnostic_memory,
+    ActivityFrameEvidence, ActivityRequestFocus, ActivityRequestMemoryFocusResult, DiagnosticFocus,
+    DiagnosticOriginalRow, DiagnosticReport, ExecutionGrantObservation, MAX_DIAGNOSTIC_INPUTS, MssqlDiagnosticFocus,
+    SessionNativeContext, activity::tests::native_session_context, analyze_diagnostic_memory,
 };
 use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_model::Counter;
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
+use culprit_mssql::activity::session_context::MssqlRequestExecution;
 use culprit_mssql::request_work::memory::{ExecutionGrantQueue, ExecutionGrantState, RequestGrantAssociation};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_mssql_portable::reports::focus::{FocusSourceState, RequestMemoryMembership};
 use culprit_protocol::ActivityWaitClass;
+use culprit_protocol::activity::{ChainAnswer, ChainMember};
 use culprit_protocol::collector_fleet::MissingIdentity;
 
 fn memory_actor() -> ActivityObservation {
@@ -70,7 +74,8 @@ pub(super) fn memory_frame(
 }
 
 fn focus(update: &DiagnosticObservationUpdate) -> ActivityRequestFocus {
-    let DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::RequestMemory { focus }) = &update.focuses[0].1
+    let DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::RequestMemory { focus, .. }) =
+        &update.focuses[0].1
     else {
         panic!()
     };
@@ -140,6 +145,7 @@ fn captured(
                 subject: (membership == RequestMemoryMembership::Observed).then(|| value.identity.clone()),
                 resource: None,
                 peers: 0,
+                others: None,
             }),
         ),
     };
@@ -565,4 +571,69 @@ fn memory_and_compilation_waits_still_need_the_statement_that_asked() {
             "{class:?}"
         );
     }
+}
+
+/// Whoever has much of the memory waits for nothing, and those who wait have often ended before anybody asks.
+#[test]
+fn an_incident_about_memory_knows_what_those_ran_who_had_it_and_who_awaited_it() {
+    let mut rows = resource_waiters(ActivityWaitClass::ExecutionGrant, 60, 3, 1_000);
+    for (row, statement) in rows.iter_mut().zip(["report", "import", "report"]) {
+        row.statement_identity = Some(NativeIdentity::new(statement));
+    }
+    let mut holder = memory_actor();
+    native_session_context(&mut holder, "running", "2020-01-01T07:00:00.1533333");
+    holder.key.session.id = "70".into();
+    holder.statement_identity = Some(NativeIdentity::new("rebuild"));
+    holder.wait = None;
+    let native = holder.session_context.as_mut().and_then(|session| session.native.as_deref_mut());
+    let Some(SessionNativeContext::Mssql(native)) = native else { panic!("a session of SQL Server") };
+    native.request = Some(MssqlRequestExecution {
+        transaction_id: None,
+        nest_level: None,
+        statement_handle: None,
+        statement_context: None,
+        plan_hash: None,
+        reserved_memory_bytes: Some(Counter::new(8_589_934_592)),
+    });
+    rows.push(holder);
+    let poll = memory_frame(1, rows, true);
+    let opened = observe(&poll, None).checkpoint;
+    let question = |checkpoint: &DiagnosticCheckpoint| {
+        let [episode] = checkpoint.episodes.as_slice() else { panic!("one shortage, one incident") };
+        let rows = poll.2.iter().map(|(reference, row)| (reference, row));
+        let all = ActivityFrameEvidence::from_capture(&poll.0, &poll.1, rows).unwrap();
+        let DiagnosticFocusPlan::Ready(question) = episode.plan_original_population_focus(&all).unwrap() else {
+            panic!("it still asks about the memory")
+        };
+        assert!(question.is_valid());
+        let selection = question.activity_selection().unwrap();
+        assert_eq!(DiagnosticFocus::from_selection(&selection).as_ref(), Some(&*question));
+        let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::RequestMemory { focus, others }) = *question else {
+            panic!("a question about memory")
+        };
+        (*focus, others)
+    };
+    let (focus, asked) = question(&opened);
+    let asked = asked.expect("nobody knows their statements yet");
+    let others = asked.members.iter().map(|one| one.key.session.id.as_str()).collect::<Vec<_>>();
+    assert_eq!(others, ["70", "61"], "who has the memory comes first, and the third runs the same as the first");
+
+    let text = DefinitionPayload::from_redacted_text("SELECT orders".into());
+    let own = ChainMember::of(&focus.original);
+    let said = std::iter::once(&own).chain(&asked.members);
+    let said = said.map(|one| ChainAnswer { statement: text.clone(), ..ChainAnswer::about(one) }).collect();
+    let (mut source, input, _) = captured(focus.clone(), RequestMemoryMembership::NotObserved);
+    let SourceObservation::Snapshot {
+        scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedRequestMemoryScope { result })),
+        ..
+    } = &mut source.observation
+    else {
+        panic!("a read about memory")
+    };
+    result.others = Some(focus.take_answers(&asked, said, vec![]));
+    let update = analyze_diagnostic_memory(&source, &input, &[], &opened, "2020-01-01T01:00:00Z", None).unwrap();
+    let episode = &update.checkpoint.episodes[0];
+    assert_eq!((episode.answers.len(), episode.report.is_none()), (1, true));
+    assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Unresolved, "nobody has seen the grants");
+    assert_eq!(question(&update.checkpoint).1, None, "one read of the texts is enough");
 }

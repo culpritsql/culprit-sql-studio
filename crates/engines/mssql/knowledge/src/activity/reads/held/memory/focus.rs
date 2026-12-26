@@ -1,13 +1,16 @@
 //! Select original native grant participants before any guarded SQL enrichment.
 use super::*;
-use crate::request_work::memory::capture::{GrantLookup, GrantParticipants};
+use crate::request_work::{
+    asked_texts::AskedTexts,
+    memory::capture::{GrantLookup, GrantParticipants},
+};
 use culprit_protocol::request_work::RequestOrigin;
 
 impl<R: SqlServerSession> ActivityReader<R> {
     pub async fn capture_grant_participants(
         &mut self,
         lookup: &GrantLookup,
-    ) -> Result<(MemoryCapture, GrantParticipants)> {
+    ) -> Result<(MemoryCapture, GrantParticipants, Option<AskedTexts>)> {
         let origin = lookup.origin.as_origin();
         if super::super::RequestLocator::of(origin.work()).is_none() {
             return Err(invalid_data());
@@ -22,8 +25,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
         } else {
             BTreeSet::new()
         };
-        self.enrich_memory_for(&mut frame, &original).await?;
-        Ok((frame.finish()?, participants))
+        let texts = self.read_asked_texts(&mut frame.activity, &original, lookup.ran.as_deref()).await?;
+        Ok((frame.finish()?, participants, texts))
     }
 }
 fn select(frame: &mut MemoryFrame, origin: RequestOrigin<'_>) -> Result<GrantParticipants> {

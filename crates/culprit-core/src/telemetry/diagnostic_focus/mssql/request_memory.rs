@@ -50,9 +50,10 @@ pub fn analyze_diagnostic_memory(
 ) -> Result<DiagnosticFocusUpdate> {
     let checkpoint = focused_checkpoint(source, input, previous, analyzed_at, intent)?;
     let (result, receipts) = source.request_memory_input(input, rows)?;
-    checkpoint.apply(
+    let update = checkpoint.apply(
         [&result.focus.parent],
         |before| before.analysis.needs_work() && before.matches_request_memory_focus(&result.focus),
-        |before| result.grant_analysis(receipts.as_ref(), &before.latest),
-    )
+        |before| result.memory_analysis(input, receipts.as_ref(), &before.latest),
+    )?;
+    super::super::blocking::with_texts_remembered(update, result.read(input).as_ref())
 }

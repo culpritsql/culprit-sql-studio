@@ -38,14 +38,14 @@ impl CaptureBinding for GrantRequest {
                 input,
             } => match input {
                 None => None,
-                Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(focus), partition: None }) => {
-                    Some(GrantLookup::for_request(focus, None)?)
+                Some(SnapshotInput::Focused { focus, partition: None }) => {
+                    Some(GrantLookup::for_request(focus.participant(), focus.others(), None)?)
                 }
                 _ => return Err(invalid()),
             },
             CollectionSelection::SourceRead { .. } => {
                 let (focus, scope) = request.selection.local_read(QUESTION)?;
-                Some(GrantLookup::for_request(focus.output_request().ok_or_else(invalid)?, Some(scope))?)
+                Some(GrantLookup::for_request(focus.output_request().ok_or_else(invalid)?, None, Some(scope))?)
             }
             _ => return Err(invalid()),
         };
@@ -54,7 +54,7 @@ impl CaptureBinding for GrantRequest {
 
     fn bind(read: GrantRead, request: &CollectionRequest) -> Result<FrozenObservation> {
         let coverage = read.coverage()?;
-        let GrantRead { context, participants, grants, .. } = read;
+        let GrantRead { context, participants, grants, texts, .. } = read;
         let description = match &request.selection {
             CollectionSelection::Snapshot {
                 dataset: dataset @ SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
@@ -63,12 +63,9 @@ impl CaptureBinding for GrantRequest {
                 let snapshot = StateSnapshotDescription::single_source(*dataset, &context, coverage)?;
                 let observation = match (input, participants) {
                     (None, None) => SourceObservation::plain_snapshot(snapshot),
-                    (
-                        Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(parent), .. }),
-                        Some(participants),
-                    ) => {
-                        let result = participants.bind(parent, &context, &grants)?;
-                        super::focused_request_memory(snapshot, Box::new(result))
+                    (Some(SnapshotInput::Focused { focus, .. }), Some(participants)) => {
+                        let result = participants.bind(focus.participant(), &context, &grants)?;
+                        super::focused_request_memory(snapshot, Box::new(result.with_texts(texts, focus.others())))
                     }
                     _ => return Err(invalid()),
                 };

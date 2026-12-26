@@ -46,13 +46,7 @@ impl DiagnosticEpisode {
                 .plan_page_wait_focus(source, original, reference)?
                 .bind(|focus| DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWait { focus, waiters: None })));
         }
-        let about: fn(_) -> _ = match signal {
-            MssqlDiagnosticSignal::RequestMemory { .. } => |focus| MssqlDiagnosticFocus::RequestMemory { focus },
-            MssqlDiagnosticSignal::CompilationAdmission { .. } => {
-                |focus| MssqlDiagnosticFocus::CompilationAdmission { focus, waiters: None }
-            }
-            _ => return Ok(DiagnosticFocusPlan::NotRequired),
-        };
+        let Some(about) = signal.question_about_request() else { return Ok(DiagnosticFocusPlan::NotRequired) };
         let focus = match self.original_request_focus(source, original, reference)? {
             Ok(focus) => focus,
             Err(part) => return Ok(part.into()),

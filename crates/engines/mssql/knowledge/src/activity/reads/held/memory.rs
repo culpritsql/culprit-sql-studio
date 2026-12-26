@@ -24,7 +24,7 @@ use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::coverage::UnreadCount;
 use culprit_model::plan::DefinitionPayload;
-use culprit_model::{ActivityKey, MeasurementScope, NativeIdentity, Result, SharedResourceKind};
+use culprit_model::{MeasurementScope, NativeIdentity, Result, SharedResourceKind};
 use culprit_protocol::activity::ActivityDetailStatus;
 use culprit_protocol::{CollectionStop, NativeReadContext};
 use std::collections::{BTreeMap, BTreeSet};
@@ -185,15 +185,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
     }
     pub async fn enrich_memory(&mut self, frame: &mut MemoryFrame) -> Result<ActivityDetailStatus> {
         let selected = frame.activity.keys();
-        self.enrich_memory_for(frame, &selected).await
-    }
-    async fn enrich_memory_for(
-        &mut self,
-        frame: &mut MemoryFrame,
-        selected: &BTreeSet<ActivityKey>,
-    ) -> Result<ActivityDetailStatus> {
         let limit = self.options.budget.max_sql_bytes.min(16 * 1024);
-        self.enrich(&mut frame.activity, selected, false, limit).await
+        self.enrich(&mut frame.activity, &selected, false, limit).await
     }
     pub async fn verify_memory_context(&mut self, initial: &crate::local_source::Context) -> Result<NativeReadContext> {
         let (current, native_context) = crate::local_source::read_again(

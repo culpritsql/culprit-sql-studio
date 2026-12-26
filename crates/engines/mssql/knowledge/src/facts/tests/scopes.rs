@@ -366,6 +366,7 @@ fn request_memory(focus: &ActivityRequestFocus<MssqlActivityPoint>) -> (Fact, He
             subject: None,
             resource: None,
             peers: 0,
+            others: None,
         }),
     };
     let own = header(scope.snapshot_dataset().unwrap(), (from, until), "request memory", 0);

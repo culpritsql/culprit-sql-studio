@@ -1,7 +1,8 @@
 //! A SQL Server follow-up must retain its original request, its native wait and the statement it recorded, if any.
 use super::MssqlDiagnosticSignal;
 use crate::{
-    diagnostic_report::MssqlDiagnosticReport, focused_recipe::MssqlFocusedRecipeKind,
+    diagnostic_report::MssqlDiagnosticReport,
+    focused_recipe::{MssqlFocusedRecipeKind, diagnostic::MssqlDiagnosticFocus},
     request_work::participant::MssqlRequestFocus,
 };
 use culprit_check_kit::incident_limit::Trouble;
@@ -16,6 +17,8 @@ use culprit_protocol::{
 /// general question about a long-running request, and that one follows in any case.
 pub const BEFORE_CURRENT_WORK: MssqlFocusedRecipeKind = MssqlFocusedRecipeKind::PageWaitTasks;
 
+type QuestionAboutRequest<Row> = fn(Box<ActivityRequestFocus<Row>>) -> MssqlDiagnosticFocus<Row>;
+
 impl MssqlDiagnosticSignal {
     /// Once the page is known, prefer investigating its writers before repeating the wait lookup.
     pub fn primary_questions(&self, report: Option<&MssqlDiagnosticReport>) -> [Option<MssqlFocusedRecipeKind>; 2] {
@@ -29,6 +32,17 @@ impl MssqlDiagnosticSignal {
             }
             Self::PageWait { .. } => [Some(Recipe::PageWait), None],
             Self::WorkerStarvation { .. } | Self::LogRateGovernance { .. } => [None, None],
+        }
+    }
+
+    /// The engine's own question about a request of a poll, before anybody else is named in it. `None` if the trigger asks
+    /// no such question.
+    pub fn question_about_request<Row>(&self) -> Option<QuestionAboutRequest<Row>> {
+        use MssqlDiagnosticFocus as Question;
+        match self {
+            Self::RequestMemory { .. } => Some(|focus| Question::RequestMemory { focus, others: None }),
+            Self::CompilationAdmission { .. } => Some(|focus| Question::CompilationAdmission { focus, waiters: None }),
+            _ => None,
         }
     }
 

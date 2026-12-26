@@ -860,6 +860,7 @@ fn sql_server_follow_ups_keep_the_request_they_started_from() {
             subject: None,
             resource: None,
             peers: 0,
+            others: None,
         }),
     });
     assert_eq!(memory.scope_activity_focus(), Some(&request));

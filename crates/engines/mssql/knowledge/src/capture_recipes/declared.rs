@@ -488,7 +488,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.focused-request-memory",
-        version: 8,
+        version: 9,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Focused(MssqlFocusedRecipeKind::RequestMemory),
         subjects: &[RecipeSubject::Database],

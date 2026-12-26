@@ -74,12 +74,13 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
                 focus: SnapshotSelectionFocus::Wait { focus: focus.clone(), waiters: waiters.clone() },
                 partition: partition.cloned(),
             },
-            MssqlDiagnosticFocus::CompilationAdmission { focus, waiters: Some(others) } => SnapshotInput::Focused {
+            MssqlDiagnosticFocus::CompilationAdmission { focus, waiters: Some(others) }
+            | MssqlDiagnosticFocus::RequestMemory { focus, others: Some(others) } => SnapshotInput::Focused {
                 focus: SnapshotSelectionFocus::RequestAmongOthers { focus: focus.clone(), others: others.clone() },
                 partition: partition.cloned(),
             },
             MssqlDiagnosticFocus::CompilationAdmission { focus, waiters: None }
-            | MssqlDiagnosticFocus::RequestMemory { focus } => SnapshotInput::Focused {
+            | MssqlDiagnosticFocus::RequestMemory { focus, others: None } => SnapshotInput::Focused {
                 focus: SnapshotSelectionFocus::Request(focus.clone()),
                 partition: partition.cloned(),
             },
@@ -113,7 +114,7 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
     {
         match self {
             Self::FocusedRequestMemoryScope { result } => {
-                Some(MssqlDiagnosticFocus::RequestMemory { focus: Box::new(result.focus.clone()) })
+                Some(MssqlDiagnosticFocus::RequestMemory { focus: Box::new(result.focus.clone()), others: None })
             }
             Self::FocusedCompilationAdmissionScope { result } => {
                 let focus = Box::new(result.focus.clone());

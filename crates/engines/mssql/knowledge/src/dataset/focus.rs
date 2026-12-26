@@ -12,7 +12,10 @@ use culprit_protocol::{
 };
 
 pub enum FocusedSelection<'a, Row> {
-    RequestMemory(&'a ActivityRequestFocus<Row>),
+    RequestMemory {
+        focus: &'a ActivityRequestFocus<Row>,
+        others: Option<&'a AskedChain>,
+    },
     CompilationAdmission {
         focus: &'a ActivityRequestFocus<Row>,
         waiters: Option<&'a AskedChain>,
@@ -32,9 +35,14 @@ impl<'a, Row> FocusedSelection<'a, Row> {
         partition: Option<&'a SourcePartition>,
     ) -> Option<Self> {
         match (dataset, focus, partition) {
-            (MssqlDataset::CurrentRequestMemory, SnapshotSelectionFocus::Request(request), None) => {
-                Some(Self::RequestMemory(request))
+            (MssqlDataset::CurrentRequestMemory, SnapshotSelectionFocus::Request(focus), None) => {
+                Some(Self::RequestMemory { focus, others: None })
             }
+            (
+                MssqlDataset::CurrentRequestMemory,
+                SnapshotSelectionFocus::RequestAmongOthers { focus, others },
+                None,
+            ) => Some(Self::RequestMemory { focus, others: Some(others) }),
             (MssqlDataset::CompilerAdmission, SnapshotSelectionFocus::Request(focus), partition) => {
                 Some(Self::CompilationAdmission { focus, waiters: None, partition })
             }
@@ -52,7 +60,7 @@ impl<'a, Row> FocusedSelection<'a, Row> {
 
     pub fn recipe(&self) -> MssqlFocusedRecipeKind {
         match self {
-            Self::RequestMemory(_) => MssqlFocusedRecipeKind::RequestMemory,
+            Self::RequestMemory { .. } => MssqlFocusedRecipeKind::RequestMemory,
             Self::CompilationAdmission { .. } => MssqlFocusedRecipeKind::CompilationAdmission,
             Self::PageWait { .. } => MssqlFocusedRecipeKind::PageWait,
         }
@@ -62,9 +70,9 @@ impl<'a, Row> FocusedSelection<'a, Row> {
 impl<N: RequestSession, L: ActivityLock> FocusedSelection<'_, RequestPoint<N, L>> {
     pub fn validate(&self, subject: &CollectionSubject) -> Result<()> {
         let valid = match *self {
-            Self::RequestMemory(request) => {
+            Self::RequestMemory { focus, others } => {
                 subject.require_database()?;
-                request.is_request_memory_focus()
+                focus.is_request_memory_focus() && others.is_none_or(|others| focus.accepts_chain(others))
             }
             Self::CompilationAdmission { focus, waiters, partition } => {
                 if let Some(partition) = partition {

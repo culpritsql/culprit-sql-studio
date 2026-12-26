@@ -79,12 +79,12 @@ fn largest_answer(focus: &DiagnosticFocus) -> usize {
         DiagnosticFocus::Blocking { .. } => MAX_ANSWER_BYTES,
         DiagnosticFocus::CurrentRequestWork { .. } | DiagnosticFocus::RecordedExecution { .. } => identities(2),
         DiagnosticFocus::Mssql(focus) => match focus {
-            // The page stands in the rows of the capture. This is what the waiters ran.
+            // The page or the memory stands in the rows of the capture. This is what everybody ran whom the question names.
             MssqlDiagnosticFocus::PageWait { .. } => MAX_ANSWER_BYTES,
+            MssqlDiagnosticFocus::RequestMemory { .. } => MAX_ANSWER_BYTES + identities(2),
             MssqlDiagnosticFocus::PageWaitWriters { .. }
             | MssqlDiagnosticFocus::PageTaskHolders { .. }
-            | MssqlDiagnosticFocus::PageWaitTasks { .. }
-            | MssqlDiagnosticFocus::RequestMemory { .. } => identities(4),
+            | MssqlDiagnosticFocus::PageWaitTasks { .. } => identities(4),
             MssqlDiagnosticFocus::CompilationAdmission { .. } => {
                 MAX_ANSWER_BYTES + identities(MAX_FOCUSED_COMPILER_GATEWAYS)
             }
@@ -236,7 +236,10 @@ async fn the_largest_question_of_every_kind_fits_into_the_file_of_its_capture() 
         }),
         DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitWriters { focus: Box::new(writers) }),
         DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageTaskHolders { focus: Box::new(holders) }),
-        DiagnosticFocus::Mssql(MssqlDiagnosticFocus::RequestMemory { focus: request() }),
+        DiagnosticFocus::Mssql(MssqlDiagnosticFocus::RequestMemory {
+            focus: request(),
+            others: Some(everybody.clone()),
+        }),
         DiagnosticFocus::Mssql(MssqlDiagnosticFocus::CompilationAdmission {
             focus: request(),
             waiters: Some(everybody),

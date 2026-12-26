@@ -2,10 +2,11 @@
 //!
 //! A session runs its next statement while somebody looks at it. The handle still stands for the one that the poll saw.
 use super::super::{ActivityFrame, ActivityReader, ActivityRecord, RequestLocator, SqlServerSession};
-use crate::request_work::{mssql_module, mssql_request_code};
+use crate::request_work::{asked_texts::AskedTexts, mssql_module, mssql_request_code};
 use crate::statement_texts::{StatementText, WantedText, statement_texts};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{ActivityKey, NativeIdentity, Result};
+use culprit_protocol::CollectionStop;
 use culprit_protocol::activity::{
     ChainAnswer, ChainMember, CodeContent, CodeIdentity, CodePhase, MissingReason, RequestCode, RequestWork,
 };
@@ -136,9 +137,27 @@ impl<R: SqlServerSession> ActivityReader<R> {
         Ok((needed.map(|(_, answer)| answer).collect(), failed))
     }
 
+    /// What everybody ran whom a question names, and the rows in `shown`. SQL Server can name the statements of those who
+    /// have gone on as well. It's one query for all of them. `None` if the question names nobody.
+    pub(in crate::activity::reads::held) async fn read_asked_texts(
+        &mut self,
+        frame: &mut ActivityFrame,
+        shown: &BTreeSet<ActivityKey>,
+        ran: Option<&[RecordedWork]>,
+    ) -> Result<Option<AskedTexts>> {
+        let connection = self.connection_generation();
+        let (answers, failed) = self.read_every_text(frame, shown, ran.unwrap_or_default()).await?;
+        // The rest of the question and the last look at the server need the same session.
+        if failed == Some(MissingReason::NotInTime) && !self.still_holds(connection) {
+            return Err(CollectionStop::TimedOut.error());
+        }
+        let answers = answers.into_iter().map(|(_, answer)| answer).collect();
+        Ok(ran.map(|_| AskedTexts::new(answers, failed)))
+    }
+
     /// The same with an answer for everything that the poll had recorded. It's one query, and none if there is nothing to
     /// ask for.
-    pub(in crate::activity::reads::held) async fn read_every_text<'r>(
+    async fn read_every_text<'r>(
         &mut self,
         frame: &mut ActivityFrame,
         shown: &BTreeSet<ActivityKey>,

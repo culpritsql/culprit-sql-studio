@@ -189,6 +189,7 @@ pub fn focused_request_memory_evidence_with_peers(peers: usize) -> (CollectionDe
                 subject: Some(grant.identity.clone()),
                 resource: grant.resource.clone(),
                 peers: 0,
+                others: None,
             }),
         ),
     };

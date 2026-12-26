@@ -33,7 +33,8 @@ use culprit_protocol::{
 use std::sync::atomic::Ordering;
 use tokio_util::sync::CancellationToken;
 
-pub(super) fn focused_frame(focus: &ActivityRequestFocus) -> Frame {
+pub(super) fn focused_frame(selected: &SnapshotSelectionFocus) -> Frame {
+    let focus = selected.participant();
     let (_, mut records) =
         request_memory_evidence(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }, true);
     let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
@@ -85,6 +86,8 @@ pub(super) fn focused_frame(focus: &ActivityRequestFocus) -> Frame {
                     subject: Some(grant.identity.clone()),
                     resource: grant.resource.clone(),
                     peers: 0,
+                    // The server has forgotten what they ran.
+                    others: selected.others().map(|asked| focus.take_answers(asked, vec![], vec![])),
                 },
             ),
         },

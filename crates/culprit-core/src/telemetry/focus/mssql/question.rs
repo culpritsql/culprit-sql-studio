@@ -60,7 +60,7 @@ impl DiagnosticEpisode {
             MssqlDiagnosticFocus::PageWait { focus, .. } => self.matches_page_wait_focus(focus),
             MssqlDiagnosticFocus::PageWaitWriters { focus } => self.matches_page_wait_writer_focus(focus),
             MssqlDiagnosticFocus::PageTaskHolders { focus } => self.matches_page_task_holder_focus(focus),
-            MssqlDiagnosticFocus::RequestMemory { focus } => self.matches_request_memory_focus(focus),
+            MssqlDiagnosticFocus::RequestMemory { focus, .. } => self.matches_request_memory_focus(focus),
             MssqlDiagnosticFocus::CompilationAdmission { focus, .. } => self.matches_compilation_admission_focus(focus),
 
             MssqlDiagnosticFocus::PageWaitTasks { focus, original_context, .. } => {

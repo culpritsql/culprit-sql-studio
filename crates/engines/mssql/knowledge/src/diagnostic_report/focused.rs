@@ -55,8 +55,19 @@ impl<N: RequestSession, L: ActivityLock> ActivityCompilationAdmissionFocusResult
     }
 }
 
-impl<Row> ActivityRequestMemoryFocusResult<Row> {
-    pub fn grant_analysis(
+impl<N: RequestSession, L: ActivityLock> ActivityRequestMemoryFocusResult<RequestPoint<N, L>> {
+    /// What this capture says about the memory, and what everybody ran who had or awaited it.
+    pub fn memory_analysis(
+        &self,
+        capture: &DiagnosticCaptureRef,
+        receipts: Option<&GrantReceipts<'_>>,
+        latest: &DiagnosticEvidenceRef,
+    ) -> Result<FocusResult<MssqlDiagnosticReport>> {
+        let found = self.grant_analysis(receipts, latest)?;
+        Ok(self.read(capture).iter().fold(found, |found, read| found.with_answer(NewAnswer::of(read))))
+    }
+
+    fn grant_analysis(
         &self,
         receipts: Option<&GrantReceipts<'_>>,
         latest: &DiagnosticEvidenceRef,

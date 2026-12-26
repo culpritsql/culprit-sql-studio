@@ -415,11 +415,8 @@ impl<'a> IncidentExplanations<'a> {
         let Some(capture) = capture else { return Ok(None) };
         let Some(read) = self.originals.capture(capture)? else { return Ok(None) };
         let read = read.projection();
-        if let Some(page) = read.source().focused_page_wait() {
-            return Ok(page.read(capture));
-        }
-        if let Some(compiling) = read.source().focused_compilation_admission() {
-            return Ok(compiling.read(capture));
+        if let Some(said) = read.source().investigation_snapshot().and_then(|fact| fact.asked_texts(capture)) {
+            return Ok(Some(said));
         }
         let rows = read.records().iter().filter_map(|record| record.row().record.activity_observation()).collect();
         let found = read.source().observation.focused_blocking_result();
