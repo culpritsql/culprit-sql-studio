@@ -1,12 +1,14 @@
 //! MySQL compares its status counters between two captures and its statements over three, and the counters of a group's
-//! member between two reads of its replication.
+//! member between two reads of its replication. Three of these reads show who is missing from a group.
 use crate::{
     diagnostic_incident::MysqlDiagnosticIncident,
     digest_history::{DigestOriginal, MysqlDigestFrame, MysqlDigestRegression, is_capture_origin},
     facts::MysqlFact,
     incidents::MysqlIncidentFamily,
-    member_history::{ReplicationMemberInterval, ReplicationMemberReading},
+    member_history::ReplicationMemberInterval,
+    member_loss::GroupMemberLoss,
     operational_history::{OperationalChange, OperationalReadings},
+    own_members::MemberReadings,
 };
 use culprit_model::Result;
 use culprit_protocol::{
@@ -45,8 +47,15 @@ pub type Readings = MysqlReadings;
 pub enum MysqlReadings {
     Operational(OperationalReadings),
     Digests(Box<MysqlDigestFrame>),
-    /// The member of a replication group that the capture was read on.
-    Member(Box<ReplicationMemberReading>),
+    /// The member of a replication group that the capture was read on, and who else is in it.
+    Member(Box<MemberReadings>),
+}
+
+impl MysqlReadings {
+    fn member(&self) -> Option<&MemberReadings> {
+        let Self::Member(readings) = self else { return None };
+        Some(readings)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -54,6 +63,7 @@ pub enum MysqlChange<'a> {
     Operational(OperationalChange<'a>),
     Digest(&'a MysqlDigestRegression),
     Member(&'a ReplicationMemberInterval),
+    MemberGone(&'a GroupMemberLoss),
 }
 
 fn digests<'a>(row: &HistoryRow<'a>) -> impl Iterator<Item = DigestOriginal<'a>> {
@@ -111,11 +121,10 @@ impl OwnHistories for MysqlFact<(), (), ()> {
                 .into_iter()
                 .map(|regression| MysqlDiagnosticIncident::MysqlDigestRegression { regression: Box::new(regression) })
                 .collect(),
-            (MysqlReadings::Member(now), [MysqlReadings::Member(before)]) => now
-                .intervals_since(before)
-                .into_iter()
-                .map(|interval| MysqlDiagnosticIncident::ReplicationMemberChange { interval: Box::new(interval) })
-                .collect(),
+            (MysqlReadings::Member(now), before) => {
+                let before: Option<Vec<_>> = before.iter().map(|readings| readings.member()).collect();
+                before.map_or_else(Vec::new, |before| now.incidents(&before))
+            }
             _ => Vec::new(),
         }
     }
@@ -123,6 +132,7 @@ impl OwnHistories for MysqlFact<(), (), ()> {
     fn change(incident: &MysqlDiagnosticIncident) -> Option<MysqlChange<'_>> {
         match incident {
             MysqlDiagnosticIncident::ReplicationMemberChange { interval } => Some(MysqlChange::Member(interval)),
+            MysqlDiagnosticIncident::GroupMemberGone { loss } => Some(MysqlChange::MemberGone(loss)),
             MysqlDiagnosticIncident::MysqlDigestRegression { regression } => Some(MysqlChange::Digest(regression)),
             other => other.operational_change().map(MysqlChange::Operational),
         }
@@ -132,7 +142,7 @@ impl OwnHistories for MysqlFact<(), (), ()> {
         match change {
             MysqlChange::Operational(_) => Some(MysqlSeries::Operational),
             MysqlChange::Digest(_) => Some(MysqlSeries::Digests),
-            MysqlChange::Member(_) => None,
+            MysqlChange::Member(_) | MysqlChange::MemberGone(_) => None,
         }
     }
 
@@ -143,6 +153,7 @@ impl OwnHistories for MysqlFact<(), (), ()> {
                 CounterEvidence::regression(&change.start.reference, &change.middle.reference, &change.end.reference)
             }
             MysqlChange::Member(change) => CounterEvidence::pair(&change.before.reference, &change.after.reference),
+            MysqlChange::MemberGone(loss) => loss.evidence(),
         }
     }
 
@@ -152,7 +163,7 @@ impl OwnHistories for MysqlFact<(), (), ()> {
             MysqlChange::Member(change) => {
                 Moment::between(&change.before.observed_from, &change.after.observed_until).map(Some)
             }
-            MysqlChange::Digest(_) => Ok(None),
+            MysqlChange::Digest(_) | MysqlChange::MemberGone(_) => Ok(None),
         }
     }
 
@@ -185,7 +196,16 @@ impl OwnHistories for MysqlFact<(), (), ()> {
                 [MysqlReadings::Digests(start), MysqlReadings::Digests(middle)],
             ) => now.authenticates(start, middle, change),
             (MysqlChange::Member(change), MysqlReadings::Member(now), [MysqlReadings::Member(before)]) => {
-                now.matches_interval(before, change)
+                let counters = now.counters.as_ref().zip(before.counters.as_ref());
+                counters.is_some_and(|(now, before)| now.matches_interval(before, change))
+            }
+            (
+                MysqlChange::MemberGone(loss),
+                MysqlReadings::Member(now),
+                [MysqlReadings::Member(had), MysqlReadings::Member(first)],
+            ) => {
+                let lists = now.list.as_ref().zip(had.list.as_ref()).zip(first.list.as_ref());
+                lists.is_some_and(|((now, had), first)| now.losses(had, first).contains(loss))
             }
             _ => false,
         }
@@ -195,7 +215,12 @@ impl OwnHistories for MysqlFact<(), (), ()> {
         match (change, now) {
             (MysqlChange::Operational(change), MysqlReadings::Operational(now)) => now.contains_after(change),
             (MysqlChange::Digest(change), MysqlReadings::Digests(now)) => now.contains_after(change),
-            (MysqlChange::Member(change), MysqlReadings::Member(now)) => now.contains_interval(change),
+            (MysqlChange::Member(change), MysqlReadings::Member(now)) => {
+                now.counters.as_ref().is_some_and(|now| now.contains_interval(change))
+            }
+            (MysqlChange::MemberGone(loss), MysqlReadings::Member(now)) => {
+                now.list.as_ref().is_some_and(|list| list.ends(loss))
+            }
             _ => false,
         }
     }
@@ -209,7 +234,7 @@ impl OwnHistories for MysqlFact<(), (), ()> {
                 .acquisition
                 .is_some_and(|context| digests(row).any(|digest| change.confirms_after(context, &digest))),
             // A member's row needs the capture of its whole replication, so the host takes the readings from it.
-            MysqlChange::Member(_) => false,
+            MysqlChange::Member(_) | MysqlChange::MemberGone(_) => false,
         }
     }
 }

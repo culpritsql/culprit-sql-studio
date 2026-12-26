@@ -21,6 +21,11 @@
       "common.bring_back.mariadb": "977386b680ff0394a48a86c653e7cf1610c8e53e581b35e3f7f2f7fe5799424c",
       "common.bring_back.mysql": "2651340b15384dfa8d5a5fa426cefeba012da900384aacb3197ef1c0a2b915e4",
       "core.waits.category.rows.meaning": "96acbb634c37e76c349d9f21df7cbdc5cbe3f2a3d6b3d7c219365082491793f1",
+      "incident.mysql.group.gone": "ad4cebc896de02b2d9b53826c4f0b4795f2bb27a544e9d1c0d60fd498872beca",
+      "incident.mysql.group.gone.cause": "6434c17dcf18276d0eef04685bede30dde2a114b51fe3e77ea780702a8178379",
+      "incident.mysql.group.gone.count": "fcd1eac1485ff2cc508d938965ead39f063c747bec85775848590c6660764e3e",
+      "incident.mysql.group.gone.end": "63f5a4aef51c9af656fc0857bbb41c55792afe7e9f1e557365bc84301a787496",
+      "incident.mysql.group.gone.next": "457c1f90af99c3e8931c5d58281ece11482015023b8ca3b46026f4c5431c2ab8",
       "incident.mysql.group.left_out": "8ebb6833b11434dd879a837924983bd3a26d8657c9616574c34128c035f47fa9",
       "incident.mysql.group.whole_again": "5a02e24b7cdf6791fea44846b0e1b8978b13e8fce8d204ba9d8598c40c612732",
       "incident.unanswered.mysql.all_sessions": "be9a7e0678f790b406306b59f7c9fe98dd36dbe399b009268853de457b440119",
@@ -87,7 +92,8 @@
       "view.waits.source.performance_schema_days_ago": "7f1aae17c9cf608c18d679bde12573a9f621a5ca07ac2b1d5d9197152a678432",
       "view.waits.source.performance_schema_hours_ago": "21e77504df6f14839b5ca2366858861e510a8e4d6130cb96925cd83eb33a62e5",
       "view.waits.source.performance_schema_minutes_ago": "a40e5db6f99d7efc99b81f8a3c6b0504e04cf65a387de97e6b419808ce4f3d4f",
-      "view.waits.source.slow_log_last": "018cfc4428ddb024a35b2e0a1fd90a624f323921e7bd040fbe768363a94ea324"
+      "view.waits.source.slow_log_last": "018cfc4428ddb024a35b2e0a1fd90a624f323921e7bd040fbe768363a94ea324",
+      "who.mysql.member_gone": "79630bb2c2de6ea7fb4b4c2378a965e83440e53d0aa7486daa048fe4bbd1182c"
     }
   },
   "check.cluster_health.info.title": "Состояние узла Galera или группы репликации",
@@ -110,6 +116,11 @@
   "common.bring_back.mariadb": "Индекс {index} уже содержит эти ключи, но оптимизатору указано игнорировать его. Разрешить его использование снова можно мгновенно; если индекс отключили из-за того, что к нему ничто не обращалось, то перечисленные ниже запросы теперь будут его использовать.",
   "common.bring_back.mysql": "Индекс {index} уже содержит эти ключи, но он невидим для оптимизатора. Сделать его снова видимым можно мгновенно; если индекс скрыли из-за того, что к нему ничто не обращалось, то перечисленные ниже запросы теперь будут его использовать.",
   "core.waits.category.rows.meaning": "Время внутри InnoDB при чтении и изменении строк. Инструмент табличного ввода-вывода MySQL учитывает и строки, прочитанные из памяти, поэтому показатель отражает работу движка хранения, а не только диска.",
+  "incident.mysql.group.gone": "Участника {member} нет в его группе с какого-то момента между {from} и {until}",
+  "incident.mysql.group.gone.cause": "В двух полных списках подряд этого участника уже нет. По ним не видно, произошёл ли сбой, пропало ли соединение или его остановили.",
+  "incident.mysql.group.gone.count": "Вместе с этим участником в группе было участников: {members}. В последнем списке в сети: {online}.",
+  "incident.mysql.group.gone.end": "Группа по-прежнему работает без {member}. Инцидент закончится, как только {member} вернётся или число участников в сети снова достигнет {members}.",
+  "incident.mysql.group.gone.next": "Проверьте, работает ли MySQL на сервере участника {member}. Его журнал ошибок и журнал участника, который ещё в группе, показывают, что произошло за это время. Снова запустите его или добавьте другого участника.",
   "incident.mysql.group.left_out": "Этот сервер больше не показывает {member} среди участников своей группы. Группа исключает участника, до которого не может достучаться, и дальше работает без него. Снова запустите {member} или добавьте другого участника.",
   "incident.mysql.group.whole_again": "Инцидент закончится, как только число участников группы в сети снова достигнет {members}.",
   "incident.unanswered.mysql.all_sessions": "Сеансы других имён входа видит только имя входа с привилегией PROCESS.",
@@ -176,5 +187,6 @@
   "view.waits.source.performance_schema_days_ago": "Итоги performance_schema с момента запуска {server} {n, plural, one {{count} день} few {{count} дня} many {{count} дней} other {{count} дня}} назад",
   "view.waits.source.performance_schema_hours_ago": "Итоги performance_schema с момента запуска {server} {n, plural, one {{count} час} few {{count} часа} many {{count} часов} other {{count} часа}} назад",
   "view.waits.source.performance_schema_minutes_ago": "Итоги performance_schema с момента запуска {server} {n, plural, one {{count} минуту} few {{count} минуты} many {{count} минут} other {{count} минуты}} назад",
-  "view.waits.source.slow_log_last": "Время блокировок по инструкциям из журнала медленных запросов, {window}"
+  "view.waits.source.slow_log_last": "Время блокировок по инструкциям из журнала медленных запросов, {window}",
+  "who.mysql.member_gone": "Пока никто не знает, почему участника нет. Возможно, произошёл сбой, пропало соединение или его остановили. Это видно в журналах ошибок серверов."
 }

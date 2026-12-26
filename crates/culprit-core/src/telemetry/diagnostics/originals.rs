@@ -274,6 +274,7 @@ impl DiagnosticOriginalCondition {
         self.group_namespace().is_some()
             || self.recovery_policy().is_named_by_its_subject() && self.happens_to().is_some()
             || self.replication_pressure().is_some()
+            || self.counter_interval().is_some_and(|change| change.evidence().is_missing())
             || matches!(self, Self::HeavyStatement { .. })
     }
 

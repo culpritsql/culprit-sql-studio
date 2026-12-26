@@ -2,6 +2,13 @@
 use super::{ReplicationGaugeSample, ReplicationMeasurement};
 use crate::{DiagnosticEvidenceRef, NativeReadContext, ObservedSample, StateSnapshotDescription};
 
+/// One row of a capture that was read on a member. The host has checked its receipt.
+pub struct MemberRow<'a, Fact> {
+    pub reference: &'a DiagnosticEvidenceRef,
+    pub sample: ObservedSample<'a>,
+    pub fact: &'a Fact,
+}
+
 /// What an engine's own facts say about the members of its groups. `self` is what the capture recorded about itself. An
 /// engine without such groups doesn't answer, and none of its captures has a member.
 pub trait OwnMembers<Source, Dataset>: Sized {
@@ -20,13 +27,12 @@ pub trait OwnMembers<Source, Dataset>: Sized {
         row: &Self,
     ) -> Vec<ReplicationGaugeSample<Self::Gauge>>;
 
-    /// The counters of a row, if it's about the very member that the capture was read on.
+    /// What the rows say that only the next captures can judge: the counters of the very member that the capture was read
+    /// on, and who else is in its group. `rows` can be a part of the capture, and then nobody is missing from it.
     fn member_readings(
         &self,
         source: &Source,
         snapshot: &StateSnapshotDescription<Dataset>,
-        sample: ObservedSample<'_>,
-        row: &Self,
-        reference: &DiagnosticEvidenceRef,
+        rows: &[MemberRow<'_, Self>],
     ) -> Option<Self::Readings>;
 }

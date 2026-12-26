@@ -22,6 +22,7 @@ use crate::{
     },
     incidents::{self, GaleraFailure, GroupMemberFailure},
     member_history::{self, ReplicationMemberReading},
+    member_loss::ListedMember,
 };
 
 pub const CHANNEL_CAPTURE: &str = "mysql-replication-channels";
@@ -230,7 +231,12 @@ pub struct RecordedReplicationMember<'a> {
 }
 
 enum ReplicationMemberPoint<'a> {
-    Group { point: &'a MysqlGroupReplicationPoint, local_statistics: bool, members: Option<u32> },
+    /// `is_own` says that it's the server that the capture was read on.
+    Group {
+        point: &'a MysqlGroupReplicationPoint,
+        is_own: bool,
+        members: Option<u32>,
+    },
     Galera(&'a MariadbGaleraPoint),
 }
 
@@ -320,10 +326,9 @@ impl ReplicationCaptureScope<'_> {
         (point.source() == source && self.accepts_group_point(context, point)).then(|| RecordedReplicationMember {
             point: ReplicationMemberPoint::Group {
                 point,
-                local_statistics: matches!((&context.target, point),
-                        (CollectionTarget::Shared(observer), MysqlGroupReplicationPoint::Statistics(stats))
-                            if observer.native.id == stats.member_id
-                                && observer.namespace.qualifiers.get("server_uuid") == Some(&stats.member_id)),
+                is_own: matches!(&context.target, CollectionTarget::Shared(observer)
+                    if observer.native.id == point.member_id()
+                        && observer.namespace.qualifiers.get("server_uuid") == Some(&observer.native.id)),
                 members: self.listed_members(),
             },
             canonical_key: point.key().as_deref().is_ok_and(|expected| key == expected),
@@ -365,12 +370,23 @@ impl<'a> RecordedReplicationMember<'a> {
         match self.point {
             ReplicationMemberPoint::Group {
                 point: MysqlGroupReplicationPoint::Statistics(stats),
-                local_statistics: true,
+                is_own: true,
                 ..
             } => member_history::group_reading(stats, reference),
             ReplicationMemberPoint::Galera(point) => member_history::galera_reading(point, reference),
             ReplicationMemberPoint::Group { .. } => None,
         }
+    }
+
+    /// The member in the list of its group.
+    pub fn listed(&self, reference: &DiagnosticEvidenceRef) -> Option<ListedMember> {
+        let ReplicationMemberPoint::Group { point: MysqlGroupReplicationPoint::Member(member), is_own, members } =
+            self.point
+        else {
+            return None;
+        };
+        let row = || ListedMember { reference: reference.clone(), member: (**member).clone(), is_own, members };
+        self.canonical_key.then(row)
     }
 
     pub fn failure(&self) -> Option<ReplicationMemberFailure<'a>> {

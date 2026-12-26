@@ -129,6 +129,11 @@
       "common.bring_back.mariadb": "977386b680ff0394a48a86c653e7cf1610c8e53e581b35e3f7f2f7fe5799424c",
       "common.bring_back.mysql": "2651340b15384dfa8d5a5fa426cefeba012da900384aacb3197ef1c0a2b915e4",
       "core.waits.category.rows.meaning": "96acbb634c37e76c349d9f21df7cbdc5cbe3f2a3d6b3d7c219365082491793f1",
+      "incident.mysql.group.gone": "ad4cebc896de02b2d9b53826c4f0b4795f2bb27a544e9d1c0d60fd498872beca",
+      "incident.mysql.group.gone.cause": "6434c17dcf18276d0eef04685bede30dde2a114b51fe3e77ea780702a8178379",
+      "incident.mysql.group.gone.count": "fcd1eac1485ff2cc508d938965ead39f063c747bec85775848590c6660764e3e",
+      "incident.mysql.group.gone.end": "63f5a4aef51c9af656fc0857bbb41c55792afe7e9f1e557365bc84301a787496",
+      "incident.mysql.group.gone.next": "457c1f90af99c3e8931c5d58281ece11482015023b8ca3b46026f4c5431c2ab8",
       "incident.mysql.group.left_out": "8ebb6833b11434dd879a837924983bd3a26d8657c9616574c34128c035f47fa9",
       "incident.mysql.group.whole_again": "5a02e24b7cdf6791fea44846b0e1b8978b13e8fce8d204ba9d8598c40c612732",
       "incident.unanswered.mysql.all_sessions": "be9a7e0678f790b406306b59f7c9fe98dd36dbe399b009268853de457b440119",
@@ -415,7 +420,8 @@
       "view.waits.source.performance_schema_days_ago": "7f1aae17c9cf608c18d679bde12573a9f621a5ca07ac2b1d5d9197152a678432",
       "view.waits.source.performance_schema_hours_ago": "21e77504df6f14839b5ca2366858861e510a8e4d6130cb96925cd83eb33a62e5",
       "view.waits.source.performance_schema_minutes_ago": "a40e5db6f99d7efc99b81f8a3c6b0504e04cf65a387de97e6b419808ce4f3d4f",
-      "view.waits.source.slow_log_last": "018cfc4428ddb024a35b2e0a1fd90a624f323921e7bd040fbe768363a94ea324"
+      "view.waits.source.slow_log_last": "018cfc4428ddb024a35b2e0a1fd90a624f323921e7bd040fbe768363a94ea324",
+      "who.mysql.member_gone": "79630bb2c2de6ea7fb4b4c2378a965e83440e53d0aa7486daa048fe4bbd1182c"
     }
   },
   "check.cluster_health.fix": "Revisa con el responsable del clúster la pertenencia al clúster, los registros de los nodos y la transferencia de estado. Comprueba la red y la capacidad, y dirige el tráfico solo a los nodos adecuados. No hagas bootstrap de un componente, ni desactives el control de flujo ni fuerces el quórum solo por esta observación.",
@@ -546,6 +552,11 @@
   "common.bring_back.mariadb": "{index} tiene estas claves, pero se le indica al optimizador que lo ignore. Permitir que vuelva a usar el índice es inmediato; si se apartó porque nada lo leía, las consultas de abajo ahora lo leerían.",
   "common.bring_back.mysql": "{index} tiene estas claves, pero es invisible para el optimizador. Volver a hacerlo visible es inmediato; si se apartó porque nada lo leía, las consultas de abajo ahora lo leerían.",
   "core.waits.category.rows.meaning": "Tiempo dentro de InnoDB obteniendo y cambiando filas. El instrumento de E/S de tablas de MySQL también cuenta las filas servidas desde memoria, así que esto es trabajo del motor de almacenamiento, no solo de disco.",
+  "incident.mysql.group.gone": "El miembro {member} falta en su grupo desde un momento entre {from} y {until}",
+  "incident.mysql.group.gone.cause": "Dos listas completas seguidas ya no incluyen al miembro. No muestran si falló, perdió la conexión o alguien lo detuvo.",
+  "incident.mysql.group.gone.count": "El grupo tenía {members} miembros contando este. En línea en la última lista: {online}.",
+  "incident.mysql.group.gone.end": "El grupo sigue funcionando sin {member}. El incidente termina en cuanto {member} vuelve o hay de nuevo {members} miembros en línea.",
+  "incident.mysql.group.gone.next": "Compruebe si MySQL se ejecuta en el servidor de {member}. Su registro de errores y el de un miembro que sigue ahí muestran qué ocurrió en ese tiempo. Vuelva a iniciarlo o agregue otro miembro.",
   "incident.mysql.group.left_out": "Este servidor ya no incluye a {member} como miembro de su grupo. Un grupo quita al miembro que no puede alcanzar y sigue funcionando sin él. Vuelva a iniciar {member} o agregue otro miembro.",
   "incident.mysql.group.whole_again": "El incidente termina en cuanto el grupo vuelve a tener {members} miembros en línea.",
   "incident.unanswered.mysql.all_sessions": "Solo un inicio de sesión con el privilegio PROCESS ve las sesiones de otros inicios de sesión.",
@@ -832,5 +843,6 @@
   "view.waits.source.performance_schema_days_ago": "totales de performance_schema desde que {server} se inició hace {n, plural, one {{count} día} other {{count} días}}",
   "view.waits.source.performance_schema_hours_ago": "totales de performance_schema desde que {server} se inició hace {n, plural, one {{count} hora} other {{count} horas}}",
   "view.waits.source.performance_schema_minutes_ago": "totales de performance_schema desde que {server} se inició hace {n, plural, one {{count} minuto} other {{count} minutos}}",
-  "view.waits.source.slow_log_last": "Tiempo de bloqueo por instrucción del registro de consultas lentas, {window}"
+  "view.waits.source.slow_log_last": "Tiempo de bloqueo por instrucción del registro de consultas lentas, {window}",
+  "who.mysql.member_gone": "Todavía nadie sabe por qué falta el miembro. Puede haber fallado, haber perdido la conexión o haber sido detenido. Los registros de errores de los servidores lo muestran."
 }

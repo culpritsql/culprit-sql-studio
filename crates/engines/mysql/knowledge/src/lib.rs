@@ -103,6 +103,7 @@ pub mod innodb_waits;
 
 pub mod lock_capture;
 pub mod member_history;
+pub mod member_loss;
 pub mod metadata_locks;
 
 pub mod failure_advice;

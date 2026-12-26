@@ -77,3 +77,67 @@ fn a_server_that_only_lists_itself_does_not_know_how_many_there_were() {
     let still = next.checkpoint.episodes.iter().find(|open| open.id == episode.id).unwrap();
     assert_eq!(still.lifecycle, DiagnosticLifecycle::Uncertain, "the others being online doesn't bring it back");
 }
+
+/// The server that makes the lists.
+const OWN: &str = "bbbbbbbb-0000-4000-8000-000000000002";
+const ALL: &[(&str, &str)] = &[(OWN, "ONLINE"), ("b", "ONLINE"), ("c", "ONLINE")];
+const WITHOUT_B: &[(&str, &str)] = &[(OWN, "ONLINE"), ("c", "ONLINE")];
+const WITHOUT_C: &[(&str, &str)] = &[(OWN, "ONLINE"), ("b", "ONLINE")];
+
+/// What the collector says after each of these lists, and what the archive reads again.
+async fn incidents_after(lists: &[&[(&str, &str)]]) -> Vec<Vec<DiagnosticEpisode>> {
+    let mut history = sealed_history::SealedHistory::new().await;
+    let mut said = Vec::new();
+    for (index, members) in lists.iter().enumerate() {
+        let capture = history.capture(listed(index as u32, members)).await;
+        let revisions = history.analyze_and_replay(&capture).await;
+        for revision in &revisions {
+            let rows = revision.episode.signal.counter_interval().unwrap().evidence();
+            assert!(rows.prerequisites().all(|row| revision.inputs.contains(row)), "the archive keeps all three lists");
+        }
+        said.push(revisions.into_iter().map(|revision| revision.episode).collect());
+    }
+    said
+}
+
+/// Most reads come too late to see that a member failed. They only see that the group doesn't list it any more.
+#[tokio::test]
+async fn a_member_that_two_lists_in_a_row_lack_opens_one_incident_that_ends_when_it_is_back() {
+    let [first, second, opened, still, back] =
+        incidents_after(&[ALL, WITHOUT_C, WITHOUT_C, WITHOUT_C, ALL]).await.try_into().unwrap();
+    assert!(first.is_empty() && second.is_empty(), "one list without it is not enough");
+
+    let [opened] = opened.as_slice() else { panic!("one incident, not {opened:?}") };
+    assert_eq!(opened.lifecycle, DiagnosticLifecycle::Active);
+    let DiagnosticSignal::OriginalObservation { condition, native_key } = &opened.signal else { panic!() };
+    let evidence = opened.signal.counter_interval().unwrap().evidence();
+    assert_eq!(native_key, &evidence.baseline().unwrap().native_key, "it's about the member, not about who looked");
+    assert_ne!(native_key, &opened.first.native_key);
+    let title = condition.investigation_label().render();
+    assert!(title.starts_with("Member c has been missing from its group since a time between"), "{title}");
+
+    let [still] = still.as_slice() else { panic!("the same incident, not {still:?}") };
+    assert_eq!((&still.id, still.lifecycle), (&opened.id, DiagnosticLifecycle::Uncertain));
+    let said = open_end(still).iter().map(|said| said.render()).collect::<Vec<_>>();
+    assert!(said[0].starts_with("Its group still runs without c."), "{said:?}");
+
+    let [back] = back.as_slice() else { panic!("the same incident, not {back:?}") };
+    assert_eq!((&back.id, back.lifecycle), (&opened.id, DiagnosticLifecycle::Resolved));
+}
+
+/// During an upgrade the servers restart one after the other.
+#[tokio::test]
+async fn a_rolling_restart_opens_nothing() {
+    let copies: &[(&str, &str)] = &[(OWN, "ONLINE"), ("b", "ONLINE"), ("c", "RECOVERING")];
+    for said in incidents_after(&[ALL, WITHOUT_B, WITHOUT_C, copies, ALL]).await {
+        assert!(said.is_empty(), "{said:?}");
+    }
+}
+
+/// A new member has another ID. The incident is over when the group is whole again.
+#[tokio::test]
+async fn another_member_in_its_place_ends_the_incident() {
+    let replaced: &[(&str, &str)] = &[(OWN, "ONLINE"), ("b", "ONLINE"), ("d", "ONLINE")];
+    let said = incidents_after(&[ALL, WITHOUT_C, WITHOUT_C, replaced]).await;
+    assert_eq!(said[3][0].lifecycle, DiagnosticLifecycle::Resolved);
+}

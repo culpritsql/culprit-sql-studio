@@ -6,7 +6,7 @@ use super::{
 use crate::facts::ask;
 use crate::telemetry::{DiagnosticOriginalRow, ProviderIncidentSource, counter_history::CounterReadings};
 use culprit_protocol::replication_pressure::{
-    OwnMembers, ReplicationGaugeSample, ReplicationHeader, ReplicationMemberSource, ReplicationSource,
+    MemberRow, OwnMembers, ReplicationGaugeSample, ReplicationHeader, ReplicationMemberSource, ReplicationSource,
 };
 use culprit_protocol::{NativeReadContext, TelemetryStream, own_rows::Lends};
 mod channels;
@@ -93,15 +93,21 @@ impl ReplicationSource for CollectionDescription {
 }
 
 impl ReplicationMemberSource for CollectionDescription {
-    type LocalCounters = CounterReadings;
+    type MemberReadings = CounterReadings;
 
-    fn local_member_counters(&self, row: &DiagnosticOriginalRow<'_>) -> Option<CounterReadings> {
+    fn member_readings(&self, rows: &[DiagnosticOriginalRow<'_>]) -> Option<CounterReadings> {
         let (scope, snapshot) = self.recorded_scope().zip(self.observation.snapshot())?;
-        let (reference, row) = (row.reference, row.record.operational()?);
         ask!(
             members,
             scope,
-            |own| own.member_readings(self, snapshot, row.observed_sample(), row.lend()?, reference).map(Into::into),
+            |own| {
+                let of_engine = |row: &DiagnosticOriginalRow<'_>| {
+                    let read = row.record.operational()?;
+                    Some(MemberRow { reference: row.reference, sample: read.observed_sample(), fact: read.lend()? })
+                };
+                let rows: Vec<_> = rows.iter().filter_map(of_engine).collect();
+                own.member_readings(self, snapshot, &rows).map(Into::into)
+            },
             None
         )
     }

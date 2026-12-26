@@ -9,25 +9,19 @@ use crate::{
 };
 use culprit_model::{Counter, Result};
 
-/// Optional local-member counter reading captured alongside replication gauges.
+/// What a capture says about a replication group besides its gauges.
 pub trait ReplicationMemberSource: ReplicationSource {
-    type LocalCounters;
+    type MemberReadings;
 
-    /// The counters of this row, if it's about the member that the capture was read on.
-    fn local_member_counters(&self, row: &DiagnosticOriginalRow<'_, Self::Record>) -> Option<Self::LocalCounters>;
-}
-
-/// A server is one member of its group. If two rows say that they are this member, none of them counts.
-fn only<Found>(mut found: impl Iterator<Item = Found>) -> Option<Found> {
-    let one = found.next()?;
-    found.next().is_none().then_some(one)
+    /// What these rows say about the member that the capture was read on, and about the others of its group.
+    fn member_readings(&self, rows: &[DiagnosticOriginalRow<'_, Self::Record>]) -> Option<Self::MemberReadings>;
 }
 
 #[derive(Clone, Debug)]
 pub struct ReplicationHistoryFrame<Source: ReplicationMemberSource> {
     source: Source,
     readings: ReplicationReadings<Source::Gauge>,
-    local_counters: Option<Source::LocalCounters>,
+    member_readings: Option<Source::MemberReadings>,
     references: Vec<DiagnosticEvidenceRef>,
     database_writable: Option<bool>,
 }
@@ -57,7 +51,7 @@ where
         let readings = ReplicationReadings::from_records(source, rows.iter().map(|row| row.record))?;
         Ok(Some(Self {
             source: source.clone(),
-            local_counters: only(rows.iter().filter_map(|row| source.local_member_counters(row))),
+            member_readings: source.member_readings(rows),
             readings,
             references: rows.iter().map(|row| row.reference.clone()).collect(),
             database_writable: context.database_writable,
@@ -66,8 +60,8 @@ where
 }
 
 impl<Source: ReplicationMemberSource> ReplicationHistoryFrame<Source> {
-    pub fn local_counters(&self) -> Option<&Source::LocalCounters> {
-        self.local_counters.as_ref()
+    pub fn member_readings(&self) -> Option<&Source::MemberReadings> {
+        self.member_readings.as_ref()
     }
 
     fn point(&self, reading: &ReplicationGaugeReading) -> ReplicationPressurePoint {
@@ -83,9 +77,10 @@ impl<Source: ReplicationMemberSource> ReplicationHistoryFrame<Source> {
         Ok(history.preceding.into_iter().map(|i| &candidates[i]).collect())
     }
 
-    pub fn precedes(&self, before: &Self) -> Result<bool> {
-        let selection = replication_history(&self.source, [(0, &before.source)])?;
-        Ok(selection.preceding == [0])
+    /// Whether these are the captures right before this one, the oldest first.
+    pub fn directly_follows(&self, before: &[&Self]) -> Result<bool> {
+        let history = replication_history(&self.source, before.iter().enumerate().map(|(i, one)| (i, &one.source)))?;
+        Ok(history.preceding.iter().copied().eq((0..before.len()).rev()))
     }
 
     pub fn confirmed_from(&self, preceding: &[&Self]) -> Result<Vec<ReplicationPressureTrigger<Source::Gauge>>> {
@@ -127,8 +122,7 @@ impl<Source: ReplicationMemberSource> ReplicationHistoryFrame<Source> {
         increase: &Self,
         trigger: &ReplicationPressureTrigger<Source::Gauge>,
     ) -> Result<bool> {
-        let history = replication_history(&self.source, [(0, &baseline.source), (1, &increase.source)])?;
-        Ok(history.preceding == [1, 0]
+        Ok(self.directly_follows(&[baseline, increase])?
             && trigger.is_valid()
             && [baseline, increase, self]
                 .into_iter()
@@ -146,12 +140,4 @@ impl<Source: ReplicationMemberSource> ReplicationHistoryFrame<Source> {
         let point = self.point(reading);
         trigger.accepts_recovery(&point).then_some(point)
     }
-}
-
-#[cfg(test)]
-#[test]
-fn two_rows_about_the_same_member_count_as_none() {
-    assert_eq!(only([7].into_iter()), Some(7));
-    assert_eq!(only([7, 7].into_iter()), None);
-    assert_eq!(only(std::iter::empty::<u8>()), None);
 }

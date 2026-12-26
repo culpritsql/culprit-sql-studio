@@ -116,7 +116,7 @@ impl DiagnosticOriginalEvidence {
             }
         }
         let preceding = frame.preceding(predecessors)?;
-        let member_incidents = super::replication_pressure::member_incidents(frame, preceding.first().copied());
+        let member_incidents = super::replication_pressure::member_incidents(frame, &preceding);
         for trigger in frame.confirmed_from(&preceding)? {
             let reference = trigger.confirmation.reference.clone();
             let incident = ProviderIncident::ReplicationPressure { trigger: Box::new(trigger) };
@@ -172,8 +172,8 @@ impl DiagnosticOriginalEvidence {
             let opens_a_case = incident.opens_an_incident();
             let condition = DiagnosticOriginalCondition::Provider { incident };
             let change = condition.counter_interval().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-            let (rows, happened) = (counter_history::both_rows(change.evidence()), change.happened()?);
-            let native_key = rows.observation.native_key.clone();
+            let (evidence, happened) = (change.evidence(), change.happened()?);
+            let (rows, native_key) = (counter_history::both_rows(evidence), evidence.subject().native_key.clone());
             let signal = DiagnosticSignal::OriginalObservation { condition, native_key };
             self.groups.record_change(signal, rows, happened, opens_a_case)?;
         }

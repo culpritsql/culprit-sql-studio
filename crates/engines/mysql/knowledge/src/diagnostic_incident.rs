@@ -6,6 +6,7 @@ use crate::{
     innodb_purge::InnodbPurgeBacklog,
     innodb_waits::InnodbWaitInterval,
     member_history::{ReplicationMemberCondition, ReplicationMemberIdentity, ReplicationMemberInterval},
+    member_loss::GroupMemberLoss,
     replication_trends::ReplicationMemberFailure,
     thread_pool,
 };
@@ -65,6 +66,10 @@ pub enum MysqlDiagnosticIncident {
         #[ts(optional)]
         members: Option<u32>,
     },
+    /// The group has taken it off its list, or it left the group itself. Nobody saw which of them happened.
+    GroupMemberGone {
+        loss: Box<GroupMemberLoss>,
+    },
 }
 
 impl OwnIncident for MysqlDiagnosticIncident {
@@ -85,7 +90,9 @@ impl OwnIncident for MysqlDiagnosticIncident {
                 ReplicationMemberIdentity::MysqlGroup { .. } => MysqlIncidentFamily::Group,
             },
             Self::GaleraNonPrimary | Self::GaleraDisconnected => MysqlIncidentFamily::Galera,
-            Self::GroupMemberError { .. } | Self::GroupMemberUnreachable { .. } => MysqlIncidentFamily::Group,
+            Self::GroupMemberError { .. } | Self::GroupMemberUnreachable { .. } | Self::GroupMemberGone { .. } => {
+                MysqlIncidentFamily::Group
+            }
         }
     }
 
@@ -139,6 +146,7 @@ impl LimitedIncident for MysqlDiagnosticIncident {
             Self::GroupMemberUnreachable { .. } | Self::GroupMemberError { .. } => {
                 IncidentLimit::Once("the group has one member less")
             }
+            Self::GroupMemberGone { .. } => IncidentLimit::Decided("two lists in a row lack it"),
         }
     }
 
@@ -170,6 +178,7 @@ impl NativeIncident for MysqlDiagnosticIncident {
             Self::GroupMemberError { member, members } | Self::GroupMemberUnreachable { member, members } => {
                 valid_key(member) && members.is_none_or(|members| members > 1)
             }
+            Self::GroupMemberGone { loss } => loss.is_valid(),
         }
     }
 
@@ -191,7 +200,7 @@ impl NativeIncident for MysqlDiagnosticIncident {
             Self::GaleraNonPrimary | Self::GaleraDisconnected => {
                 identity.is_operational_from(crate::galera::MARIADB_GALERA_SOURCE)
             }
-            Self::GroupMemberError { .. } | Self::GroupMemberUnreachable { .. } => {
+            Self::GroupMemberError { .. } | Self::GroupMemberUnreachable { .. } | Self::GroupMemberGone { .. } => {
                 identity.is_operational_from(crate::group_replication::MYSQL_GROUP_MEMBERS_SOURCE)
             }
         }
@@ -201,6 +210,7 @@ impl NativeIncident for MysqlDiagnosticIncident {
     fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool {
         match self {
             Self::MysqlDigestRegression { regression } => &regression.end.reference.native_key == identity,
+            Self::GroupMemberGone { loss } => &loss.still_missing.reference.native_key == identity,
             // None of these says enough to name its row. The key of a member, for example, has the name of the group.
             Self::AutoIncrementBoundary { .. }
             | Self::ThreadPoolGroupStalled { .. }
@@ -240,6 +250,7 @@ impl NativeIncident for MysqlDiagnosticIncident {
                 Some(vec![interval.condition.name(), interval.after.member.name()])
             }
             Self::GroupMemberUnreachable { member, .. } | Self::GroupMemberError { member, .. } => Some(vec![member]),
+            Self::GroupMemberGone { loss } => Some(vec![&loss.member]),
             Self::ChannelStopped(_)
             | Self::ThreadPoolGroupStalled { .. }
             | Self::GaleraNonPrimary
@@ -251,6 +262,7 @@ impl NativeIncident for MysqlDiagnosticIncident {
     fn whole_at(&self) -> Option<u32> {
         match self {
             Self::GroupMemberUnreachable { members, .. } | Self::GroupMemberError { members, .. } => *members,
+            Self::GroupMemberGone { loss } => Some(loss.members),
             _ => None,
         }
     }
@@ -260,6 +272,7 @@ impl NativeIncident for MysqlDiagnosticIncident {
             Self::GroupMemberUnreachable { member, members } | Self::GroupMemberError { member, members } => {
                 crate::incidents::member_left_out(member, *members)
             }
+            Self::GroupMemberGone { loss } => vec![loss.end()],
             _ => Vec::new(),
         }
     }
@@ -272,7 +285,8 @@ impl NativeIncident for MysqlDiagnosticIncident {
             | Self::GaleraNonPrimary
             | Self::GaleraDisconnected
             | Self::GroupMemberUnreachable { .. }
-            | Self::GroupMemberError { .. } => IncidentRecovery::CompleteScope(AfterRestart::GoesOn),
+            | Self::GroupMemberError { .. }
+            | Self::GroupMemberGone { .. } => IncidentRecovery::CompleteScope(AfterRestart::GoesOn),
             // The server only counts these, so each is something that happened between two reads. Nothing else tells of it.
             Self::ConnectionRefusals { .. } | Self::InnodbWaits { .. } | Self::ReplicationMemberChange { .. } => {
                 IncidentRecovery::Moment(OldMoment::OnlyInAnIncident)
@@ -289,6 +303,7 @@ impl NativeIncident for MysqlDiagnosticIncident {
         match self {
             Self::MysqlDigestRegression { regression } => regression.recorded_details(),
             Self::ReplicationMemberChange { interval } => interval.recorded_details(),
+            Self::GroupMemberGone { loss } => loss.recorded_details(),
             _ => Vec::new(),
         }
     }
@@ -312,6 +327,7 @@ impl NativeIncident for MysqlDiagnosticIncident {
             | Self::GaleraDisconnected
             | Self::GroupMemberUnreachable { .. }
             | Self::GroupMemberError { .. } => crate::who::CLUSTER,
+            Self::GroupMemberGone { .. } => crate::who::MEMBER_GONE,
         }
     }
 
@@ -331,6 +347,7 @@ impl NativeIncident for MysqlDiagnosticIncident {
             Self::GaleraDisconnected => GaleraFailure::Disconnected.title(),
             Self::GroupMemberUnreachable { member, .. } => GroupMemberFailure::Unreachable.title(member),
             Self::GroupMemberError { member, .. } => GroupMemberFailure::Error.title(member),
+            Self::GroupMemberGone { loss } => loss.title(),
         }
     }
 
@@ -349,6 +366,7 @@ impl NativeIncident for MysqlDiagnosticIncident {
             Self::GaleraNonPrimary | Self::GaleraDisconnected => GaleraFailure::guidance(),
             Self::GroupMemberUnreachable { .. } => GroupMemberFailure::Unreachable.guidance(),
             Self::GroupMemberError { .. } => GroupMemberFailure::Error.guidance(),
+            Self::GroupMemberGone { loss } => loss.guidance(),
         }
     }
 
@@ -364,7 +382,9 @@ impl NativeIncident for MysqlDiagnosticIncident {
             Self::InnodbPurgeBacklog { crossing } => crossing.verification(),
             Self::ConnectionRefusals { interval } => interval.verification(),
             Self::ReplicationMemberChange { interval } => interval.verification(),
-            Self::GroupMemberError { .. } | Self::GroupMemberUnreachable { .. } => GroupMemberFailure::verification(),
+            Self::GroupMemberError { .. } | Self::GroupMemberUnreachable { .. } | Self::GroupMemberGone { .. } => {
+                GroupMemberFailure::verification()
+            }
             Self::GaleraNonPrimary | Self::GaleraDisconnected => GaleraFailure::verification(),
         }
     }

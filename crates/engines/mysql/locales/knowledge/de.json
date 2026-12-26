@@ -130,6 +130,11 @@
       "common.bring_back.mariadb": "977386b680ff0394a48a86c653e7cf1610c8e53e581b35e3f7f2f7fe5799424c",
       "common.bring_back.mysql": "2651340b15384dfa8d5a5fa426cefeba012da900384aacb3197ef1c0a2b915e4",
       "core.waits.category.rows.meaning": "96acbb634c37e76c349d9f21df7cbdc5cbe3f2a3d6b3d7c219365082491793f1",
+      "incident.mysql.group.gone": "ad4cebc896de02b2d9b53826c4f0b4795f2bb27a544e9d1c0d60fd498872beca",
+      "incident.mysql.group.gone.cause": "6434c17dcf18276d0eef04685bede30dde2a114b51fe3e77ea780702a8178379",
+      "incident.mysql.group.gone.count": "fcd1eac1485ff2cc508d938965ead39f063c747bec85775848590c6660764e3e",
+      "incident.mysql.group.gone.end": "63f5a4aef51c9af656fc0857bbb41c55792afe7e9f1e557365bc84301a787496",
+      "incident.mysql.group.gone.next": "457c1f90af99c3e8931c5d58281ece11482015023b8ca3b46026f4c5431c2ab8",
       "incident.mysql.group.left_out": "8ebb6833b11434dd879a837924983bd3a26d8657c9616574c34128c035f47fa9",
       "incident.mysql.group.whole_again": "5a02e24b7cdf6791fea44846b0e1b8978b13e8fce8d204ba9d8598c40c612732",
       "incident.unanswered.mysql.all_sessions": "be9a7e0678f790b406306b59f7c9fe98dd36dbe399b009268853de457b440119",
@@ -416,7 +421,8 @@
       "view.waits.source.performance_schema_days_ago": "7f1aae17c9cf608c18d679bde12573a9f621a5ca07ac2b1d5d9197152a678432",
       "view.waits.source.performance_schema_hours_ago": "21e77504df6f14839b5ca2366858861e510a8e4d6130cb96925cd83eb33a62e5",
       "view.waits.source.performance_schema_minutes_ago": "a40e5db6f99d7efc99b81f8a3c6b0504e04cf65a387de97e6b419808ce4f3d4f",
-      "view.waits.source.slow_log_last": "018cfc4428ddb024a35b2e0a1fd90a624f323921e7bd040fbe768363a94ea324"
+      "view.waits.source.slow_log_last": "018cfc4428ddb024a35b2e0a1fd90a624f323921e7bd040fbe768363a94ea324",
+      "who.mysql.member_gone": "79630bb2c2de6ea7fb4b4c2378a965e83440e53d0aa7486daa048fe4bbd1182c"
     }
   },
   "check.audit_log.mysql": "Schalten Sie das Audit-Plugin des Servers ein und leiten Sie das Log in dauerhaften Speicher. Auf Amazon RDS exportieren Sie das Audit-Log nach CloudWatch.",
@@ -548,6 +554,11 @@
   "common.bring_back.mariadb": "{index} hat diese Schlüssel, aber der Optimierer ist angewiesen, den Index zu ignorieren. Ihn wieder zuzulassen wirkt sofort; wurde er beiseitegelegt, weil ihn nichts gelesen hat, würden ihn die Abfragen unten jetzt lesen.",
   "common.bring_back.mysql": "{index} hat diese Schlüssel, ist für den Optimierer aber unsichtbar. Ihn wieder sichtbar zu machen wirkt sofort; wurde er beiseitegelegt, weil ihn nichts gelesen hat, würden ihn die Abfragen unten jetzt lesen.",
   "core.waits.category.rows.meaning": "Zeit in InnoDB beim Abrufen und Ändern von Zeilen. Das Table-I/O-Instrument von MySQL zählt auch aus dem Arbeitsspeicher gelieferte Zeilen, daher ist dies Arbeit der Storage-Engine, nicht nur des Datenträgers.",
+  "incident.mysql.group.gone": "Das Mitglied {member} fehlt in seiner Gruppe seit einem Zeitpunkt zwischen {from} und {until}",
+  "incident.mysql.group.gone.cause": "Zwei vollständige Listen hintereinander enthalten das Mitglied nicht mehr. Sie zeigen nicht, ob es abgestürzt ist, die Verbindung verloren hat oder angehalten wurde.",
+  "incident.mysql.group.gone.count": "Die Gruppe hatte mit diesem Mitglied {members} Mitglieder. In der letzten Liste online: {online}.",
+  "incident.mysql.group.gone.end": "Die Gruppe läuft weiter ohne {member}. Der Vorfall ist vorbei, sobald {member} zurück ist oder wieder {members} Mitglieder online sind.",
+  "incident.mysql.group.gone.next": "Sehen Sie nach, ob MySQL auf dem Server von {member} läuft. Sein Fehlerprotokoll und das eines Mitglieds, das noch da ist, zeigen, was in dieser Zeit geschehen ist. Starten Sie es wieder, oder fügen Sie ein anderes Mitglied hinzu.",
   "incident.mysql.group.left_out": "Dieser Server führt {member} nicht mehr als Mitglied seiner Gruppe auf. Eine Gruppe nimmt ein Mitglied heraus, das sie nicht erreicht, und läuft dann ohne es weiter. Starten Sie {member} wieder, oder fügen Sie ein anderes Mitglied hinzu.",
   "incident.mysql.group.whole_again": "Der Vorfall ist vorbei, sobald in der Gruppe wieder {members} Mitglieder online sind.",
   "incident.unanswered.mysql.all_sessions": "Nur ein Login mit dem Recht PROCESS sieht die Sitzungen anderer Logins.",
@@ -834,5 +845,6 @@
   "view.waits.source.performance_schema_days_ago": "performance_schema-Summen seit dem Start von {server} vor {n, plural, one {{count} Tag} other {{count} Tagen}}",
   "view.waits.source.performance_schema_hours_ago": "performance_schema-Summen seit dem Start von {server} vor {n, plural, one {{count} Stunde} other {{count} Stunden}}",
   "view.waits.source.performance_schema_minutes_ago": "performance_schema-Summen seit dem Start von {server} vor {n, plural, one {{count} Minute} other {{count} Minuten}}",
-  "view.waits.source.slow_log_last": "Sperrwartezeit pro Anweisung aus dem Slow Query Log, {window}"
+  "view.waits.source.slow_log_last": "Sperrwartezeit pro Anweisung aus dem Slow Query Log, {window}",
+  "who.mysql.member_gone": "Noch weiß niemand, warum das Mitglied fehlt. Es kann abgestürzt sein, die Verbindung verloren haben oder angehalten worden sein. Die Fehlerprotokolle der Server zeigen es."
 }

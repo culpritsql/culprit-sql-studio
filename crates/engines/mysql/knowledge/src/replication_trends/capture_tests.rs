@@ -10,7 +10,8 @@ use crate::{
 use culprit_model::{CaptureIdentity, CaptureRevision, SharedResourceIdentity, SharedResourceKind, plan::digest};
 use culprit_protocol::{
     ObservedSample, ObservedSourceId, REPRESENTATION_VERSION, TelemetryStream, batch_id,
-    own_rows::test_support::SavedRead, replication_pressure::OwnMembers,
+    own_rows::test_support::SavedRead,
+    replication_pressure::{MemberRow, OwnMembers},
 };
 
 type Fact = MysqlFact<(), (), ()>;
@@ -256,7 +257,8 @@ fn counted(saved: &Saved, row: &Fact, source: &str, key: &str) -> (usize, bool) 
     assert!(reference.is_valid(), "or no row has counters");
     let (read, snapshot) = (&saved.read, &saved.read.snapshot);
     assert_eq!(saved.scope.member_read(read, snapshot).is_some(), saved.bound().is_some());
-    let readings = saved.scope.member_readings(read, snapshot, sample, row, &reference);
+    let readings =
+        saved.scope.member_readings(read, snapshot, &[MemberRow { reference: &reference, sample, fact: row }]);
     (saved.scope.member_gauges(read, snapshot, sample, row).len(), readings.is_some())
 }
 

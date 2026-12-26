@@ -66,3 +66,6 @@ pub const THREAD_POOL: Responsibility = Responsibility::OneOf {
 
 /// A member lost the cluster.
 pub const CLUSTER: Responsibility = Responsibility::Nobody { reason: || message!("who.mysql.cluster") };
+
+/// A member is missing from its group, and nobody saw why.
+pub const MEMBER_GONE: Responsibility = Responsibility::Nobody { reason: || message!("who.mysql.member_gone") };

@@ -104,6 +104,7 @@ enum CounterSupport<'a> {
     Pair,
     Baseline(&'a DiagnosticEvidenceRef),
     ResetClock(&'a DiagnosticEvidenceRef),
+    LastSeen(&'a DiagnosticEvidenceRef),
 }
 
 impl<'a> CounterEvidence<'a> {
@@ -119,6 +120,29 @@ impl<'a> CounterEvidence<'a> {
         Self { before: middle, after: end, support: CounterSupport::Baseline(start) }
     }
 
+    /// Something is missing from two captures in a row. `last_seen` is its row in the capture before them. The other two
+    /// have none about it, so their rows only show who looked.
+    pub fn missing(
+        last_seen: &'a DiagnosticEvidenceRef,
+        first: &'a DiagnosticEvidenceRef,
+        second: &'a DiagnosticEvidenceRef,
+    ) -> Self {
+        Self { before: first, after: second, support: CounterSupport::LastSeen(last_seen) }
+    }
+
+    /// The row of what the change is about. A later capture shows under the same key whether it's over.
+    pub fn subject(self) -> &'a DiagnosticEvidenceRef {
+        match self.support {
+            CounterSupport::LastSeen(row) => row,
+            CounterSupport::Pair | CounterSupport::Baseline(_) | CounterSupport::ResetClock(_) => self.after,
+        }
+    }
+
+    /// Whether its last row is about something else, because there is none about the subject any more.
+    pub fn is_missing(self) -> bool {
+        matches!(self.support, CounterSupport::LastSeen(_))
+    }
+
     pub fn with_reset_clock(
         before: &'a DiagnosticEvidenceRef,
         after: &'a DiagnosticEvidenceRef,
@@ -127,9 +151,10 @@ impl<'a> CounterEvidence<'a> {
         Self { before, after, support: CounterSupport::ResetClock(clock) }
     }
 
+    /// The row of the first of three captures.
     pub fn baseline(self) -> Option<&'a DiagnosticEvidenceRef> {
         match self.support {
-            CounterSupport::Baseline(start) => Some(start),
+            CounterSupport::Baseline(start) | CounterSupport::LastSeen(start) => Some(start),
             CounterSupport::Pair | CounterSupport::ResetClock(_) => None,
         }
     }
@@ -137,7 +162,9 @@ impl<'a> CounterEvidence<'a> {
     pub fn prerequisites(self) -> impl Iterator<Item = &'a DiagnosticEvidenceRef> {
         let support = match self.support {
             CounterSupport::Pair => None,
-            CounterSupport::Baseline(row) | CounterSupport::ResetClock(row) => Some(row),
+            CounterSupport::Baseline(row) | CounterSupport::ResetClock(row) | CounterSupport::LastSeen(row) => {
+                Some(row)
+            }
         };
         std::iter::once(self.before).chain(support)
     }
@@ -279,14 +306,14 @@ impl<ScopeSource, T: AdjacentCounterReadings> AdjacentCounters<ScopeSource, T> {
 #[cfg(test)]
 mod tests {
     use super::{
-        AdjacentCounterReadings, AdjacentCounters, CounterHistory, HistoryBoundary, HistoryWindow,
-        StateSnapshotDescription,
+        AdjacentCounterReadings, AdjacentCounters, CounterEvidence, CounterHistory, DiagnosticEvidenceRef,
+        HistoryBoundary, HistoryWindow, NativeRecordIdentity, StateSnapshotDescription,
     };
     use crate::{
-        SourcePartition, TelemetryRange,
+        REPRESENTATION_VERSION, SourcePartition, TelemetryRange, TelemetryStream, batch_id,
         diagnostic_scope::{DiagnosticPopulation, DiagnosticScope},
     };
-    use culprit_model::{DatabaseIdentity, EngineId, MeasurementScope};
+    use culprit_model::{CaptureIdentity, DatabaseIdentity, EngineId, MeasurementScope, plan::digest};
     use std::sync::Arc;
 
     fn sample(start: &str, end: &str) -> StateSnapshotDescription<()> {
@@ -319,6 +346,37 @@ mod tests {
                 expected.is_none(),
                 "{next}"
             );
+        }
+    }
+
+    fn row(read: &str) -> DiagnosticEvidenceRef {
+        let capture = CaptureIdentity { observation_id: read.into(), revision: None };
+        DiagnosticEvidenceRef {
+            origin: Default::default(),
+            batch_id: batch_id(read, TelemetryStream::OperationalSamples).unwrap(),
+            capture,
+            manifest_sha256: digest(b"manifest").into(),
+            source_scope_id: digest(b"scope"),
+            stream: TelemetryStream::OperationalSamples,
+            native_key: NativeRecordIdentity::Operational { source: "members".into(), key: read.into() },
+            record_id: digest(b"record").into(),
+            payload_sha256: digest(b"payload").into(),
+            representation_version: REPRESENTATION_VERSION,
+            row_ordinal: 0,
+        }
+    }
+
+    /// Two captures show that something is gone, but only the one before them has a row about it.
+    #[test]
+    fn what_is_missing_is_named_by_its_last_row_and_a_change_by_its_newest_one() {
+        let [start, middle, end] = ["start", "middle", "end"].map(row);
+        let gone = CounterEvidence::missing(&start, &middle, &end);
+        assert!(gone.is_missing());
+        assert_eq!((gone.subject(), gone.before, gone.after), (&start, &middle, &end));
+        assert_eq!(gone.baseline(), Some(&start), "whoever checks it has to read the first capture as well");
+        assert_eq!(gone.prerequisites().collect::<Vec<_>>(), [&middle, &start]);
+        for change in [CounterEvidence::pair(&middle, &end), CounterEvidence::regression(&start, &middle, &end)] {
+            assert_eq!((change.subject(), change.is_missing()), (&end, false));
         }
     }
 

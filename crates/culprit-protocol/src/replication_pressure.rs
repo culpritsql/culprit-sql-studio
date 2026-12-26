@@ -13,7 +13,7 @@ mod members;
 mod readings;
 pub use frame::{ReplicationHistoryFrame, ReplicationMemberSource};
 pub use history::{REPLICATION_PRESSURE_CAPTURE_COUNT, replication_history, replication_series};
-pub use members::OwnMembers;
+pub use members::{MemberRow, OwnMembers};
 pub use readings::{
     ReplicationGaugeKey, ReplicationGaugeReading, ReplicationGaugeSample, ReplicationPressureConfirmation,
     ReplicationReadings,

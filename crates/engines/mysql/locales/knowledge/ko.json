@@ -21,6 +21,11 @@
       "common.bring_back.mariadb": "977386b680ff0394a48a86c653e7cf1610c8e53e581b35e3f7f2f7fe5799424c",
       "common.bring_back.mysql": "2651340b15384dfa8d5a5fa426cefeba012da900384aacb3197ef1c0a2b915e4",
       "core.waits.category.rows.meaning": "96acbb634c37e76c349d9f21df7cbdc5cbe3f2a3d6b3d7c219365082491793f1",
+      "incident.mysql.group.gone": "ad4cebc896de02b2d9b53826c4f0b4795f2bb27a544e9d1c0d60fd498872beca",
+      "incident.mysql.group.gone.cause": "6434c17dcf18276d0eef04685bede30dde2a114b51fe3e77ea780702a8178379",
+      "incident.mysql.group.gone.count": "fcd1eac1485ff2cc508d938965ead39f063c747bec85775848590c6660764e3e",
+      "incident.mysql.group.gone.end": "63f5a4aef51c9af656fc0857bbb41c55792afe7e9f1e557365bc84301a787496",
+      "incident.mysql.group.gone.next": "457c1f90af99c3e8931c5d58281ece11482015023b8ca3b46026f4c5431c2ab8",
       "incident.mysql.group.left_out": "8ebb6833b11434dd879a837924983bd3a26d8657c9616574c34128c035f47fa9",
       "incident.mysql.group.whole_again": "5a02e24b7cdf6791fea44846b0e1b8978b13e8fce8d204ba9d8598c40c612732",
       "incident.unanswered.mysql.all_sessions": "be9a7e0678f790b406306b59f7c9fe98dd36dbe399b009268853de457b440119",
@@ -87,7 +92,8 @@
       "view.waits.source.performance_schema_days_ago": "7f1aae17c9cf608c18d679bde12573a9f621a5ca07ac2b1d5d9197152a678432",
       "view.waits.source.performance_schema_hours_ago": "21e77504df6f14839b5ca2366858861e510a8e4d6130cb96925cd83eb33a62e5",
       "view.waits.source.performance_schema_minutes_ago": "a40e5db6f99d7efc99b81f8a3c6b0504e04cf65a387de97e6b419808ce4f3d4f",
-      "view.waits.source.slow_log_last": "018cfc4428ddb024a35b2e0a1fd90a624f323921e7bd040fbe768363a94ea324"
+      "view.waits.source.slow_log_last": "018cfc4428ddb024a35b2e0a1fd90a624f323921e7bd040fbe768363a94ea324",
+      "who.mysql.member_gone": "79630bb2c2de6ea7fb4b4c2378a965e83440e53d0aa7486daa048fe4bbd1182c"
     }
   },
   "check.cluster_health.info.title": "Galera 노드 또는 복제 그룹의 상태",
@@ -110,6 +116,11 @@
   "common.bring_back.mariadb": "{index}에 이 키들이 이미 있지만 옵티마이저가 이를 무시하도록 설정되어 있습니다. 인덱스를 다시 사용하도록 전환하는 작업은 즉시 완료됩니다. 읽는 쿼리가 없어 비활성화해 두었던 것이라면, 이제 아래 쿼리들이 이 인덱스를 사용하게 됩니다.",
   "common.bring_back.mysql": "{index}에 이 키들이 이미 있지만 옵티마이저에 보이지 않도록(invisible) 설정되어 있습니다. 다시 보이도록(visible) 전환하는 작업은 즉시 완료됩니다. 읽는 쿼리가 없어 숨겨 두었던 것이라면, 이제 아래 쿼리들이 이 인덱스를 사용하게 됩니다.",
   "core.waits.category.rows.meaning": "InnoDB 내부에서 행을 가져오고 변경하는 데 걸린 시간입니다. MySQL의 테이블 I/O 계측은 메모리에서 제공된 행도 함께 집계하므로 디스크뿐만 아니라 스토리지 엔진 작업 전체를 나타냅니다.",
+  "incident.mysql.group.gone": "구성원 {member}이(가) {from}과(와) {until} 사이의 어느 시점부터 그룹에 없습니다",
+  "incident.mysql.group.gone.cause": "연속으로 읽은 전체 목록 두 개에 이 구성원이 더 이상 없습니다. 비정상 종료되었는지, 연결이 끊겼는지, 누군가 중지했는지는 목록에 나타나지 않습니다.",
+  "incident.mysql.group.gone.count": "이 구성원을 포함하여 그룹의 구성원 수는 {members}이었습니다. 마지막 목록에서 온라인: {online}.",
+  "incident.mysql.group.gone.end": "그룹이 {member} 없이 계속 실행되고 있습니다. {member}이(가) 돌아오거나 온라인 구성원 수가 다시 {members}이(가) 되면 이 인시던트가 끝납니다.",
+  "incident.mysql.group.gone.next": "{member}의 서버에서 MySQL이 실행 중인지 확인하세요. 해당 서버의 오류 로그와 아직 그룹에 있는 구성원의 로그에 이 시간에 일어난 일이 나옵니다. 다시 시작하거나 다른 구성원을 추가하세요.",
   "incident.mysql.group.left_out": "이 서버의 그룹 구성원 목록에 {member}이(가) 더 이상 없습니다. 그룹은 연결할 수 없는 구성원을 빼고 그 구성원 없이 계속 실행됩니다. {member}을(를) 다시 시작하거나 다른 구성원을 추가하세요.",
   "incident.mysql.group.whole_again": "그룹의 온라인 구성원 수가 다시 {members}이(가) 되면 이 인시던트가 끝납니다.",
   "incident.unanswered.mysql.all_sessions": "PROCESS 권한이 있는 로그인만 다른 로그인의 세션을 볼 수 있습니다.",
@@ -176,5 +187,6 @@
   "view.waits.source.performance_schema_days_ago": "{n, plural, other {{count}일}} 전 {server} 시작 이후 performance_schema 합계",
   "view.waits.source.performance_schema_hours_ago": "{n, plural, other {{count}시간}} 전 {server} 시작 이후 performance_schema 합계",
   "view.waits.source.performance_schema_minutes_ago": "{n, plural, other {{count}분}} 전 {server} 시작 이후 performance_schema 합계",
-  "view.waits.source.slow_log_last": "슬로우 쿼리 로그의 구문별 잠금 시간, {window}"
+  "view.waits.source.slow_log_last": "슬로우 쿼리 로그의 구문별 잠금 시간, {window}",
+  "who.mysql.member_gone": "이 구성원이 왜 없는지 아직 알 수 없습니다. 비정상 종료되었거나, 연결이 끊겼거나, 중지되었을 수 있습니다. 서버의 오류 로그에 나옵니다."
 }

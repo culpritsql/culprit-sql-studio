@@ -157,29 +157,30 @@ impl CounterIncidentInterval<'_> {
         if baseline.is_some() != self.evidence().baseline().is_some() {
             return Ok(false);
         }
+        let before = baseline.into_iter().chain([earlier]);
         if self.series().is_none() {
-            return Ok(self
-                .members(earlier, later)?
-                .is_some_and(|[before, after]| self.lies_between(after, &[before])));
+            let read = Self::members(&before.collect::<Vec<_>>(), later)?;
+            return Ok(read.is_some_and(|(before, after)| self.lies_between(after, &before)));
         }
-        let before = baseline.into_iter().chain([earlier]).map(DiagnosticOriginalEvidence::counter_frame);
+        let before = before.map(DiagnosticOriginalEvidence::counter_frame);
         let Some((after, before)) = later.counter_frame().zip(before.collect::<Option<Vec<_>>>()) else {
             return Ok(false);
         };
         Ok(after.following(&before).is_some_and(|before| self.lies_between(after.readings(), &before)))
     }
 
-    /// What two captures that follow each other have of the member of a replication group.
+    /// What captures that follow each other say about the members of a replication group. `before` has the oldest first.
     fn members<'c>(
-        self,
-        earlier: &'c DiagnosticOriginalEvidence,
+        before: &[&'c DiagnosticOriginalEvidence],
         later: &'c DiagnosticOriginalEvidence,
-    ) -> Result<Option<[&'c CounterReadings; 2]>> {
-        let Some((after, before)) = later.replication_frame().zip(earlier.replication_frame()) else { return Ok(None) };
-        if !after.precedes(before)? {
+    ) -> Result<Option<(Vec<&'c CounterReadings>, &'c CounterReadings)>> {
+        let frames = before.iter().map(|one| one.replication_frame()).collect::<Option<Vec<_>>>();
+        let Some((after, before)) = later.replication_frame().zip(frames) else { return Ok(None) };
+        if !after.directly_follows(&before)? {
             return Ok(None);
         }
-        Ok(before.local_counters().zip(after.local_counters()).map(|(before, after)| [before, after]))
+        let before = before.into_iter().map(|frame| frame.member_readings()).collect::<Option<Vec<_>>>();
+        Ok(before.zip(after.member_readings()))
     }
 
     /// The readings of two captures that follow each other, the earlier ones first. `None` if they can't be compared.
@@ -189,7 +190,7 @@ impl CounterIncidentInterval<'_> {
         later: &'c DiagnosticOriginalEvidence,
     ) -> Result<Option<[&'c CounterReadings; 2]>> {
         if self.series().is_none() {
-            return self.members(earlier, later);
+            return Ok(Self::members(&[earlier], later)?.map(|(before, after)| [before[0], after]));
         }
         let Some((after, before)) = later.counter_frame().zip(earlier.counter_frame()) else { return Ok(None) };
         Ok(after.directly_before([before]).map(|before| [before, after.readings()]))
@@ -206,9 +207,9 @@ impl CounterIncidentInterval<'_> {
     pub(super) fn matches_after(self, source: &CollectionDescription, row: &TelemetryRecord) -> bool {
         let reference = self.evidence().after;
         let Some(series) = self.series() else {
-            let row = DiagnosticOriginalRow { reference, record: row };
+            let row = [DiagnosticOriginalRow { reference, record: row }];
             return replication_scope_complete(source)
-                && source.local_member_counters(&row).is_some_and(|readings| self.ends_in(&readings));
+                && source.member_readings(&row).is_some_and(|readings| self.ends_in(&readings));
         };
         series_of(source) == Some(series)
             && history_capture(source)
