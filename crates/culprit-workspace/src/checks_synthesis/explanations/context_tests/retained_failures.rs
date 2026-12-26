@@ -87,12 +87,12 @@ async fn retained_oom_originals_project_memory_failure_mechanisms_to_gold_withou
         let basis = retained(source, records, sequence).await;
         let expected = crate::collected_resources::memory_failures(&basis).unwrap().report;
         let episodes = observe_all(&basis, "2020-01-01T12:00:02Z");
-        assert_eq!(episodes.len(), 2);
+        assert_eq!(episodes.len(), 1, "both rows are of the same moment");
         let revisions = history_many(episodes, sequence + 1).await;
 
         let output = project(&[&revisions, &basis], vec![]).unwrap();
         output.validate().unwrap();
-        assert_eq!(output.incidents.len(), 2);
+        assert_eq!(output.incidents.len(), 1);
         for incident in &output.incidents {
             let told = [
                 incident.victim_summary.as_str(),
@@ -122,7 +122,8 @@ async fn retained_oom_originals_project_memory_failure_mechanisms_to_gold_withou
 #[tokio::test]
 async fn retained_native_failures_across_mssql_postgres_and_mysql_project_to_gold_without_false_timeout_or_ownership() {
     for (sequence, case, expected_count, names_the_failed) in [
-        (941_010u64, Case::MysqlError, 3usize, false),
+        // Three entries of the same time with the same code.
+        (941_010u64, Case::MysqlError, 1usize, false),
         (941_020u64, Case::PostgresFailure, 2usize, true),
         (941_030u64, Case::MssqlExtendedEvent, 2usize, true),
         (941_040u64, Case::MssqlDatabaseExtendedEvent, 2usize, true),
