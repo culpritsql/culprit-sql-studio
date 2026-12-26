@@ -1,4 +1,4 @@
-//! Owner contributions to the index, plan and query check slots.
+//! Owner contributions to the plan and query check slots.
 
 pub trait NativeChecks: Send + Sync {
     /// Statistic references recorded in a compiled native plan, if this engine retains them.

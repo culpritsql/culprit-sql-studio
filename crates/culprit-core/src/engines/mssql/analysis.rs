@@ -6,25 +6,15 @@ use culprit_mssql::facts::scan;
 use culprit_mssql_portable::capture::LabelledSection;
 
 impl NativeScan for Mssql {
-    fn has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::SnapshotDraft) -> bool {
-        use crate::SnapshotOptIn::*;
-        match opt_in {
-            RequestMemory => scan::request_memory(snapshot).is_some(),
-            PageWaitTargets => scan::page_waits(snapshot).is_some(),
-            TaskSpace => scan::task_space(snapshot).is_some(),
-            MemoryFailures => scan::memory_failures(snapshot).is_some(),
-            NativeFailures => scan::extended_events(snapshot).is_some() || scan::agent_jobs(snapshot).is_some(),
-            SharedResources => {
-                let answers = |source: &str| SharedResources.sources_of(&culprit_mssql::ID).contains(&source);
-                scan::instance_resources(snapshot).is_some_and(|read| answers(&read.source.source) && read.is_valid())
-                    || scan::saved_section(snapshot, LabelledSection::MemoryClerks).is_some_and(|read| {
-                        read.description.target.engine() == snapshot.server.engine
-                            && crate::analysis::labelled::captured_coverage(LabelledSection::MemoryClerks, read)
-                                .is_ok_and(|coverage| answers(&coverage.source))
-                    })
-            }
-            SessionMemory => false,
-        }
+    fn has_shared_resources(&self, snapshot: &crate::SnapshotDraft) -> bool {
+        let answers =
+            |source: &str| crate::SnapshotOptIn::SharedResources.sources_of(&culprit_mssql::ID).contains(&source);
+        scan::instance_resources(snapshot).is_some_and(|read| answers(&read.source.source) && read.is_valid())
+            || scan::saved_section(snapshot, LabelledSection::MemoryClerks).is_some_and(|read| {
+                read.description.target.engine() == snapshot.server.engine
+                    && crate::analysis::labelled::captured_coverage(LabelledSection::MemoryClerks, read)
+                        .is_ok_and(|coverage| answers(&coverage.source))
+            })
     }
 }
 

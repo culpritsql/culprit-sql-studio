@@ -32,12 +32,10 @@ mod inputs;
 #[cfg(test)]
 mod lookup_observer;
 pub(crate) mod mssql;
-pub(crate) mod mysql;
 mod native;
 pub(crate) mod own_catalog;
 mod own_policies;
 pub(crate) mod place;
-pub(crate) mod postgres;
 pub(crate) mod replication;
 pub(crate) mod settings;
 pub(crate) mod signals;

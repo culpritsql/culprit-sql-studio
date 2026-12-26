@@ -34,11 +34,8 @@ async fn acquire_pair(handler: scripted::ScanHandler, opt_in: SnapshotOptIn) -> 
 }
 
 fn assert_opt_in_contract(opt_in: SnapshotOptIn, default: &Snapshot, opted_in: &Snapshot) {
-    let roster = culprit_portable_roster::builtin_roster();
-    let owner = roster.require(&engine_ids::MSSQL).unwrap();
-    let scan = culprit_core::native_spec(owner).scan();
-    assert!(!scan.has_evidence(opt_in, default), "{opt_in:?} leaked into default scan");
-    assert!(scan.has_evidence(opt_in, opted_in), "{opt_in:?} produced no composed evidence");
+    assert!(!opt_in.has_evidence(default), "{opt_in:?} leaked into default scan");
+    assert!(opt_in.has_evidence(opted_in), "{opt_in:?} produced no composed evidence");
 
     let mut changed = opted_in
         .sources

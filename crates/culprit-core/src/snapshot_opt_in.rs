@@ -66,13 +66,29 @@ impl SnapshotOptIn {
 
     /// A matching source outcome or an engine-owned typed assessment answers an explicit request.
     pub fn is_assessed_in(self, snapshot: &Snapshot, engine: culprit_model::Engine) -> bool {
-        let engine = engine.id();
-        let declared = self.sources_of(&engine);
+        let declared = self.sources_of(&engine.id());
         snapshot
             .sources
             .iter()
             .any(|outcome| outcome.source == self.fallback_source() || declared.contains(&outcome.source.as_str()))
-            || crate::engines::native_spec_for_id(&engine).scan().has_evidence(self, snapshot)
+            || self.has_evidence(snapshot)
+    }
+
+    /// Whether the scan holds what the option asked for, although it may record no outcome of a read.
+    pub fn has_evidence(self, snapshot: &Snapshot) -> bool {
+        let engine = &snapshot.server.engine;
+        match self {
+            // Whoever brings them into a scan may name their source. They stand in the scan's place for them.
+            Self::NativeFailures => {
+                [snapshot.native_failures_fact(), snapshot.jobs_fact()].iter().any(|fact| matches!(fact, Ok(Some(_))))
+            }
+            Self::SharedResources => crate::engines::native_spec_for_id(engine).scan().has_shared_resources(snapshot),
+            Self::RequestMemory
+            | Self::SessionMemory
+            | Self::PageWaitTargets
+            | Self::TaskSpace
+            | Self::MemoryFailures => matches!(snapshot.fact_read_from(self.sources_of(engine)), Ok(Some(_))),
+        }
     }
 }
 

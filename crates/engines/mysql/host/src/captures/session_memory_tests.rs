@@ -1,4 +1,4 @@
-use culprit_core::telemetry::TelemetryRecord;
+use culprit_core::{SnapshotOptIn, telemetry::TelemetryRecord};
 use culprit_model::{NativeActivityIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_mysql_knowledge::session_memory::{SessionMemoryContext, SessionMemoryObservation, SessionMemorySnapshot};
 
@@ -244,6 +244,25 @@ fn an_operational_wrapper_cannot_substitute_another_source_for_the_native_sessio
         culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::SessionMemory(Box::new(value))),
     );
     assert!(!row.is_valid());
+}
+
+#[test]
+fn a_read_of_session_memory_answers_its_own_option_and_no_other() {
+    let mut scan: culprit_core::SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../../fixtures/mysql-demo.json")).unwrap();
+    let answered = |scan: &culprit_core::SnapshotDraft| -> Vec<_> {
+        SnapshotOptIn::ALL.iter().copied().filter(|option| option.has_evidence(scan)).collect()
+    };
+    culprit_core::facts::mysql::scan::set_session_memory(&mut scan, None).unwrap();
+    let before = answered(&scan);
+    assert!(!before.contains(&SnapshotOptIn::SessionMemory));
+    culprit_core::facts::mysql::scan::set_session_memory(&mut scan, Some(snapshot())).unwrap();
+    let mut after = answered(&scan);
+    after.retain(|option| !before.contains(option));
+    assert_eq!(after, [SnapshotOptIn::SessionMemory]);
+    // A row that claims another source is no answer.
+    scan.observations.last_mut().unwrap().source = "elsewhere".into();
+    assert!(!SnapshotOptIn::SessionMemory.has_evidence(&scan));
 }
 
 #[test]

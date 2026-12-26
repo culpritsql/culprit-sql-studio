@@ -7,6 +7,8 @@ use culprit_model::{Capability, EngineId, PartitionTail};
 use culprit_mysql_knowledge::activity::wait_category as mysql_wait_category;
 use culprit_yugabyte_knowledge::statements::node_member as ysql_node_member;
 
+mod connection_outcomes;
+
 #[test]
 fn recorded_capability_labels_match_english_defaults() {
     for (capability, label) in [
