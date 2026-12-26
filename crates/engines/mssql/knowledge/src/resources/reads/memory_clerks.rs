@@ -10,7 +10,7 @@
 //! https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-os-memory-clerks-transact-sql
 //! https://learn.microsoft.com/azure/azure-sql/database-watcher-data
 //!
-//! The result cap bounds transport/materialization, not server work: GROUP BY visits the native clerk metadata.
+//! The result cap bounds transport/materialization, not server work: the server visits every native clerk.
 //! Qualify that cost under load before enabling a production profile. There is no memory-object traversal or DBCC.
 use crate::row::NativeRow;
 use crate::row::{invalid_data, optional_text};
@@ -87,23 +87,25 @@ pub const FIELDS: &[Field] = &[
     },
 ];
 
+/// The clerks go into a small table with the key of their groups. So the server reads them in that order, and neither sorts
+/// nor hashes: both would take query memory, for which this read would have to wait while memory is short.
 pub fn query() -> String {
     let fields = FIELDS.iter().map(Field::projection).collect::<Vec<_>>().join(",");
-    let columns = FIELDS
-        .iter()
-        .filter(|field| !matches!(field.aggregation, Aggregation::Count))
-        .map(Field::column)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>()
-        .join(",");
+    let columns: BTreeSet<_> = FIELDS.iter().filter(|field| !field.counts_rows()).map(Field::column).collect();
+    let declared = columns.iter().map(|column| format!("{column} bigint NULL")).collect::<Vec<_>>().join(",");
+    let columns = columns.into_iter().collect::<Vec<_>>().join(",");
     // Binary keys preserve case/trailing spaces and make grouping independent of the member database's collation.
-    format!("WITH native_clerks AS (SELECT /* culprit */
-        CONVERT(varbinary(120),{TYPE_COLUMN}) AS type_key,CONVERT(varbinary(512),{NAME_COLUMN}) AS name_key,
-        {NODE_COLUMN},{columns} FROM {NATIVE_OBJECT})
-        SELECT TOP (@P1) CONVERT(nvarchar(60),type_key) AS {TYPE_COLUMN},CONVERT(nvarchar(256),name_key) AS {NAME_COLUMN},
-        {NODE_COLUMN},{fields} FROM native_clerks GROUP BY type_key,name_key,{NODE_COLUMN}
-        ORDER BY type_key,name_key,{NODE_COLUMN} OPTION(MAXDOP 1)")
+    format!(
+        "DECLARE /* culprit */ @every bigint=9223372036854775807;
+DECLARE @clerks TABLE(type_key varbinary(120) NOT NULL,name_key varbinary(512) NOT NULL,{NODE_COLUMN} smallint NOT NULL,
+ clerk int IDENTITY,{declared},PRIMARY KEY(type_key,name_key,{NODE_COLUMN},clerk));
+INSERT @clerks(type_key,name_key,{NODE_COLUMN},{columns})
+SELECT TOP (@every) CONVERT(varbinary(120),{TYPE_COLUMN}),CONVERT(varbinary(512),{NAME_COLUMN}),{NODE_COLUMN},{columns}
+FROM {NATIVE_OBJECT} OPTION(MAXDOP 1,OPTIMIZE FOR(@every=1));
+SELECT TOP (@P1) CONVERT(nvarchar(60),type_key) AS {TYPE_COLUMN},CONVERT(nvarchar(256),name_key) AS {NAME_COLUMN},
+ {NODE_COLUMN},{fields} FROM @clerks GROUP BY type_key,name_key,{NODE_COLUMN}
+ORDER BY type_key,name_key,{NODE_COLUMN} OPTION(MAXDOP 1)"
+    )
 }
 
 /// The caller owns the borrowed reader through confirmed completion/cancellation; this function never retries.
