@@ -6,6 +6,7 @@ import type { MssqlPrerequisite } from "./MssqlPrerequisite";
 import type { MysqlPrerequisite } from "./MysqlPrerequisite";
 import type { NativeLockEvidence } from "./NativeLockEvidence";
 import type { PostgresPrerequisite } from "./PostgresPrerequisite";
+import type { SecondaryReader } from "./SecondaryReader";
 import type { SessionNativeContext } from "./SessionNativeContext";
 
 /**
