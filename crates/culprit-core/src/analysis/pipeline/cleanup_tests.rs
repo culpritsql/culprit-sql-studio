@@ -300,7 +300,7 @@ fn invalid_native_wrappers_withhold_only_their_explanation_and_preserve_raw_fact
             outcome(culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id, SourceState::Collected),
             outcome(source_id::OPEN_TRANSACTIONS, SourceState::Collected),
         ];
-        let raw: Vec<_> = culprit_mssql::facts::scan::cleanups(&snapshot).cloned().collect();
+        let raw: Vec<_> = culprit_mssql::facts::scan::cleanups(&*snapshot).cloned().collect();
         let report = analyze(snapshot);
         let explained = report.sections.cleanup().unwrap();
         assert_eq!(explained.entries.len(), 1, "{defect}");

@@ -5,7 +5,7 @@ use crate::{
 };
 use culprit_check_kit::own_schedule::{ReportScope, ScheduleReport};
 use culprit_checks::views::jobs::{ExecutionTime, RecordedRuns, place_executions};
-use culprit_model::reports::jobs::MAX_JOB_EXECUTION_ENTRIES;
+use culprit_model::reports::jobs::{MAX_JOB_EXECUTION_ENTRIES, OwnRunTime as _};
 use culprit_model::{Error, Result, SourceState, coverage::source_outcome, locate_error, message, t};
 mod shared;
 

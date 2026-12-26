@@ -1,7 +1,5 @@
 //! SQL Server and Azure SQL report views.
 
-pub(super) use crate::telemetry::StorageRead;
-
 pub mod backup_history;
 pub mod cache_entry_memory;
 pub mod columnstore_rowgroups;

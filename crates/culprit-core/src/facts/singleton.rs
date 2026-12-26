@@ -325,7 +325,7 @@ macro_rules! snapshot_field {
 
         pub fn $get(snapshot: &Snapshot) -> Option<&$ty> {
             match snapshot.singleton($get::SELECT).ok()?? {
-                EngineFact::$owner($fact::$variant(value)) => Some(value),
+                $crate::facts::EngineFact::$owner($fact::$variant(value)) => Some(value),
                 _ => None,
             }
         }
@@ -334,7 +334,7 @@ macro_rules! snapshot_field {
             $(#[$edit_attr])*
             pub fn $edit(snapshot: &mut Snapshot) -> Option<&mut $ty> {
                 match snapshot.singleton_mut($get::SELECT).ok()?? {
-                    EngineFact::$owner($fact::$variant(value)) => Some(value),
+                    $crate::facts::EngineFact::$owner($fact::$variant(value)) => Some(value),
                     _ => None,
                 }
             }
@@ -343,7 +343,7 @@ macro_rules! snapshot_field {
         $(
             pub fn $take(snapshot: &mut Snapshot) -> Option<Box<$ty>> {
                 match snapshot.take_singleton($get::SELECT).ok()?? {
-                    EngineFact::$owner($fact::$variant(value)) => Some(value),
+                    $crate::facts::EngineFact::$owner($fact::$variant(value)) => Some(value),
                     _ => None,
                 }
             }
@@ -360,7 +360,7 @@ macro_rules! snapshot_field {
         )?
     };
     (@select $owner:ident, $fact:ident::$variant:ident) => {
-        |fact| matches!(fact, super::EngineFact::$owner(super::$fact::$variant(_)))
+        |fact| matches!(fact, $crate::facts::EngineFact::$owner(super::$fact::$variant(_)))
     };
     (@select $owner:ident, $fact:ident::$variant:ident, $($select:ident)::+) => {
         super::$($select)::+

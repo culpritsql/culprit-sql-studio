@@ -197,7 +197,7 @@ impl DiagnosticEpisode {
     ) -> Result<()> {
         let is_its_own = if self.signal.seen_by_read().is_some() {
             let poll = poll.ok_or_else(|| culprit_model::locate_error!(DeliveryProblem::Integrity.error()))?;
-            let own = plan_from_later_row(source, record, reference, poll)?;
+            let own = plan_from_later_row::<DiagnosticSignal>(source, record, reference, poll)?;
             self.is_valid()
                 && matches!(own, FocusPlan::Ready(own) if *own == self.signal)
                 && self.scope == poll.source().diagnostic_scope()?

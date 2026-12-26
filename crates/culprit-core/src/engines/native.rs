@@ -136,8 +136,6 @@ impl NativeEngineSpec for Portable {
 
 #[cfg(test)]
 mod tests {
-    use super::native_spec;
-
     #[test]
     fn a_custom_owner_has_no_native_catalog() {
         let roster = culprit_portable_roster::builtin_roster();

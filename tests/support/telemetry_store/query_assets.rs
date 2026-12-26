@@ -404,7 +404,7 @@ fn operator_queries_have_one_numeric_alert_value_stable_native_labels_and_explic
     assert!(held_back.query.contains("PilotHeldBackIncidents(") && held_back.query.contains(&NEWS_HOURS.to_string()));
     let shown =
         [definition(&assets.commands, "PilotStatusRows"), definition(&assets.commands, "PilotCollectionStatus")];
-    for asks in shown.into_iter().chain([availability]) {
+    for asks in shown.map(String::as_str).into_iter().chain([availability]) {
         assert!(asks.contains("PilotSourceStates("), "the tables and the alarm know a late read by one rule");
     }
     let rule = definition(&assets.commands, "PilotSourceStates");

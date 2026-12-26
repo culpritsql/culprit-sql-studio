@@ -240,7 +240,7 @@ fn registered_configuration_checks_accept_only_their_own_admitted_source() {
         let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
         let supplied = culprit_check_kit::Contributions::default();
         let scan = inputs.scan(&supplied).unwrap();
-        let context = CheckContext::new(source, &scan).unwrap();
+        let context = super::CheckContext::new(source, &scan).unwrap();
         let check = super::bound(&context).unwrap();
         assert_eq!(check.is_some(), supported);
         if let Some(check) = check {
@@ -287,6 +287,7 @@ fn rcsi_uses_the_admitted_read_not_a_same_scan_copy_with_different_lock_hints() 
 
     let roster = culprit_portable_roster::builtin_roster();
     let source = crate::ResolvedSnapshot::resolve(&initial, &roster).unwrap();
+    use culprit_check_kit::Check as _;
     let diagnosis = culprit_mssql::config_check::MssqlConfigDiagnosis;
     let summary = |snapshot: &Snapshot| {
         let admitted = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();

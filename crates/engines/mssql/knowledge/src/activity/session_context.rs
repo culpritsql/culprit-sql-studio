@@ -13,7 +13,6 @@ use ts_rs::TS;
 pub mod census;
 
 const MAX_NATIVE_DATABASE_NAME_BYTES: usize = 512;
-const MAX_HANDLE_BYTES: usize = 64;
 const PLAN_HASH_BYTES: usize = 8;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

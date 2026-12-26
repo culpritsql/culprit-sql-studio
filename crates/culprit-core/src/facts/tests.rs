@@ -175,7 +175,6 @@ fn replacing_a_snapshot_entry_collapses_duplicates_without_touching_other_observ
     snapshot.observations.push(first);
     assert!(snapshot.checked_pair().is_err());
     assert!(file_health(&snapshot).is_none());
-    assert!(super::sqlite::file_health_mut(&mut snapshot).is_none());
 
     set_file_health(&mut snapshot, Some(health(512.0))).unwrap();
     assert_eq!(file_health(&snapshot), Some(&health(512.0)));

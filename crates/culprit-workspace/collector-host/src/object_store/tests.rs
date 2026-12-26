@@ -63,7 +63,7 @@ fn incident(manifest: &RangeManifest<FixtureDomain>, number: usize) -> OriginalH
             stream,
             native_key: NativeRecordIdentity::Operational { source: "deadlocks".into(), key: "one".into() },
             batch_id,
-            record_id: digest(b"row"),
+            record_id: digest(b"row").into(),
             payload_sha256: digest(b"payload").into(),
             representation_version: REPRESENTATION_VERSION,
             row_ordinal: number as u32,

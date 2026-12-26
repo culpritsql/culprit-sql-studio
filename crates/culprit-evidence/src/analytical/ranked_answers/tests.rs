@@ -258,7 +258,7 @@ fn a_page_is_cut_only_after_the_other_pages_were_counted() {
     let read: Vec<_> =
         (0..=MOST_ANSWERS).map(|at| reading(Kind::Finding, &format!("{at:02}"), 90.0, [20, 21])).collect();
     let last = format!("{MOST_ANSWERS:02}");
-    let answered: Vec<_> = read.iter().map(|Reading { answer, .. }| {
+    let answered = read.iter().map(|Reading { answer, .. }| {
         let seen_until = if answer.case_id == last { at(29) } else { answer.seen_until.clone() };
         let (kind, case_id, seen_from) = (answer.kind, answer.case_id.clone(), answer.seen_from.clone());
         (answer.analysis_id.clone(), CountedCase { kind, case_id, seen_from, seen_until, readings: 1 })

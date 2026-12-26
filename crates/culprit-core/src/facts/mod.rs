@@ -18,7 +18,6 @@ pub mod mssql;
 pub mod mysql;
 mod observation;
 pub mod postgres;
-pub mod recorded;
 mod request_work;
 pub(crate) use request_work::RequestWorkRules;
 mod singleton;

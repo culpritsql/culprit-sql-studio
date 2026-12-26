@@ -3,6 +3,7 @@ use crate::telemetry::EngineDiagnosis;
 use crate::telemetry::EngineFocus;
 use crate::telemetry::MssqlPageTaskHolder;
 use crate::telemetry::NativeDataset;
+use crate::telemetry::SourceReadQuestion;
 use crate::telemetry::{
     DiagnosticActivityRow, DiagnosticCheckpoint, DiagnosticFocus, DiagnosticObservationUpdate, DiagnosticOriginalRow,
     DiagnosticRecoveryProof, DiagnosticReport, DiagnosticSignal, ExportedRecord, SourceObservation,

@@ -77,8 +77,7 @@ fn other_rules_take_over_what_waits_and_let_go_only_what_the_old_plan_held() {
     queue.write(|tx| pins::pin(tx, &pins::derived_owner(&planned), &parent));
     queue.enrolls(2, "one");
     queue.write(|tx| pins::unpin_owner(tx, &pins::derived_owner(&planned)));
-    let job = job(2, "one");
-    queue.write(|tx| store_plan(tx, &job, "{}", &[capture(3), capture(4)]));
+    queue.write(|tx| store_plan(tx, &job(2, "one"), "{}", &[capture(3), capture(4)]));
     assert_eq!(queue.held(&plan_owner(&planned)), [parent.clone(), beside]);
 
     assert!(queue.installs("two"));
