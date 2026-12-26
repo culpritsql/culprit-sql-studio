@@ -20,7 +20,7 @@ pub(super) fn activity(read: &Registration, version: u32) -> Result<Vec<String>>
         backend_activity::poll_sql(version, read.limit.max_snapshot_rows as usize + 1),
         backend_activity::poll_blockers_sql(version, crate::reads::activity::MAX_BLOCKERS),
     ]);
-    if version >= crate::reads::activity::NAMED_STATEMENTS {
+    if family::statement_texts::sessions_name_statements(version) {
         statements.push(family::statement_texts::sql());
     }
     Ok(statements)

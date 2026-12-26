@@ -325,14 +325,9 @@ impl PageObservation {
 
     /// The SQL that sessions have shown of the statements that lead this read. The caller asks after the last rows.
     pub async fn known_statements(&mut self, seen: &dyn SeenStatements) -> Option<PageRow> {
-        let leading = self.statements.as_ref()?.leading().cloned().collect();
-        match statement_texts::known(seen, &self.metadata.database.clone().into(), leading).await {
-            Ok(known) => (!known.is_empty()).then_some(PageRow::ShownStatements(known)),
-            Err(unread) => {
-                self.unread_texts = Some(unread);
-                None
-            }
-        }
+        let (read, database) = (self.statements.as_ref()?, self.metadata.database.clone().into());
+        let known = statement_texts::known_of(read, seen, &database, &mut self.unread_texts).await?;
+        Some(PageRow::ShownStatements(known))
     }
 
     /// The records of these rows. `last` says that no more rows follow.

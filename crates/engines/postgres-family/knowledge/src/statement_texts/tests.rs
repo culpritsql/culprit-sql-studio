@@ -329,6 +329,11 @@ async fn a_text_of_another_user_says_whose_it_is() {
 }
 
 #[test]
+fn sessions_name_their_statements_from_release_14_on() {
+    assert!(sessions_name_statements(140_000) && !sessions_name_statements(139_999));
+}
+
+#[test]
 fn the_question_stays_within_its_limits() {
     let sql = sql();
     for part in [

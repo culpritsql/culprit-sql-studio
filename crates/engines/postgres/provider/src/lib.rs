@@ -61,7 +61,8 @@ use culprit_postgres_knowledge::backend_activity::LiveSessions;
 pub use culprit_postgres_knowledge::statements::workload::{leading_keyword, plannable};
 use culprit_protocol::{SessionActionOutcome, SessionActionTarget};
 use culprit_protocol::{SourceShutdown, connection::ConnectionSpec, query_definitions::seen::SeenStatements};
-use std::sync::{Arc, Mutex, PoisonError};
+use culprit_read::LastRead;
+use std::sync::Arc;
 
 /// Identity of this crate's collector and native-plan parser, including a build revision when supplied.
 pub fn component_version() -> ComponentVersion {
@@ -85,7 +86,8 @@ pub struct PostgresProvider {
     executor: SqlExecutor,
     environment: Environment,
     last_statements: capture::LastStatements,
-    seen: Mutex<Option<Arc<dyn SeenStatements>>>,
+    /// What the reads before have learned, wherever the host keeps it.
+    seen: LastRead<dyn SeenStatements>,
 }
 
 impl PostgresProvider {
@@ -115,7 +117,7 @@ impl PostgresProvider {
             connector,
             environment: spec.environment,
             last_statements: Default::default(),
-            seen: Mutex::default(),
+            seen: Default::default(),
         })
     }
 
@@ -137,11 +139,11 @@ impl PostgresProvider {
     }
 
     pub fn remember_statements(&self, seen: Arc<dyn SeenStatements>) {
-        *self.seen.lock().unwrap_or_else(PoisonError::into_inner) = Some(seen);
+        self.seen.set(seen);
     }
 
     pub(crate) fn seen_statements(&self) -> Option<Arc<dyn SeenStatements>> {
-        self.seen.lock().unwrap_or_else(PoisonError::into_inner).clone()
+        self.seen.get()
     }
 
     pub async fn lost_read(

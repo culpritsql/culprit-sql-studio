@@ -2,9 +2,9 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// All reads of one provider share it. A new provider starts without one.
-pub struct LastRead<T>(Arc<Mutex<Option<Arc<T>>>>);
+pub struct LastRead<T: ?Sized>(Arc<Mutex<Option<Arc<T>>>>);
 
-impl<T> LastRead<T> {
+impl<T: ?Sized> LastRead<T> {
     pub fn get(&self) -> Option<Arc<T>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
@@ -14,13 +14,13 @@ impl<T> LastRead<T> {
     }
 }
 
-impl<T> Default for LastRead<T> {
+impl<T: ?Sized> Default for LastRead<T> {
     fn default() -> Self {
         Self(Arc::default())
     }
 }
 
-impl<T> Clone for LastRead<T> {
+impl<T: ?Sized> Clone for LastRead<T> {
     fn clone(&self) -> Self {
         Self(Arc::clone(&self.0))
     }

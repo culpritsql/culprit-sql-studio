@@ -318,7 +318,7 @@ pub const DATED_LOCK_WAITS: u32 = 140_000;
 /// PostgreSQL joins all users once, so looking up each name would save nothing.
 pub fn view_columns(version: u32) -> crate::family::activity::ViewColumns {
     crate::family::activity::ViewColumns {
-        query_id: version >= 140_000,
+        query_id: crate::family::statement_texts::sessions_name_statements(version),
         user_names: crate::family::activity::UserNames::InView,
     }
 }

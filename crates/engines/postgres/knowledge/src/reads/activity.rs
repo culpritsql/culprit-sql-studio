@@ -1,8 +1,8 @@
 //! One held PostgreSQL session brackets the unfiltered client population with metadata and member probes.
 mod blockers;
 
+pub(super) use blockers::MAX_BLOCKERS;
 pub use blockers::Polled;
-pub(super) use blockers::{MAX_BLOCKERS, NAMED_STATEMENTS};
 
 use super::{
     native::{

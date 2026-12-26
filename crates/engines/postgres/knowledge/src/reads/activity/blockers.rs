@@ -37,9 +37,6 @@ const MAX_ASKED: usize = 12;
 /// One wait can't have more owners in a poll.
 pub(in crate::reads) const MAX_BLOCKERS: usize = 64;
 
-/// The first release that names the statement of a session as `pg_stat_statements` does.
-pub(in crate::reads) const NAMED_STATEMENTS: u32 = 140_000;
-
 /// A poll after its closing check, with what its last question needs to know.
 pub struct Polled {
     pub frame: ActivityFrame<BackendPoint>,
@@ -81,7 +78,7 @@ impl Polled {
                 Ok(None) => (),
                 Err(error) => self.frame.snapshot.coverage.unread_blockers = Some(UnreadAnswer::because_of(&error)),
             }
-        } else if let Some(seen) = seen.filter(|_| self.version >= NAMED_STATEMENTS) {
+        } else if let Some(seen) = seen.filter(|_| statement_texts::sessions_name_statements(self.version)) {
             statement_texts::learn(reader, seen, PROFILE.grammar(), &mut self.frame).await;
         }
         self.frame

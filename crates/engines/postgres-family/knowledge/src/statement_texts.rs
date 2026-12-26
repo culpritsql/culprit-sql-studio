@@ -9,7 +9,8 @@
 //! seen while it runs or while the transaction waits for its client.
 //! <https://www.postgresql.org/docs/current/monitoring-stats.html#MONITORING-PG-STAT-ACTIVITY-VIEW>
 use crate::{
-    activity_point::BackendPoint, read_sql::iso_micros, session_text::TextColumns, statements::NativeStatementText,
+    activity_point::BackendPoint, read_sql::iso_micros, session_text::TextColumns, statement_history::StatementRead,
+    statements::NativeStatementText,
 };
 use culprit_model::{
     ActivityScopeBasis, ErrorDetail, GrammarProfile, NativeQueryIdentity, Result, UtcInstant,
@@ -115,9 +116,30 @@ pub(crate) fn is_of_another_user(context: &BTreeMap<String, String>) -> bool {
     context.contains_key(USER_OF_THE_TEXT)
 }
 
-/// What is known of the statements that lead a read of the counters. The first ones come first, and a text that doesn't
-/// fit stays out. If the store fails, the counters are worth the same, and the read says why it has no SQL for them.
-pub async fn known(
+/// Whether the sessions of this release of PostgreSQL name their statement as `pg_stat_statements` does.
+pub fn sessions_name_statements(version: u32) -> bool {
+    version >= 140_000
+}
+
+/// The SQL that sessions have shown of the statements that lead this read. The caller asks after the last rows. If the
+/// store fails, the counters are worth the same, and `unread` says why they have no SQL.
+pub async fn known_of(
+    read: &StatementRead,
+    seen: &dyn SeenStatements,
+    database: &CollectionTarget,
+    unread: &mut Option<UnreadAnswer>,
+) -> Option<Vec<KnownStatement>> {
+    match known(seen, database, read.leading().cloned().collect()).await {
+        Ok(known) => Some(known).filter(|known| !known.is_empty()),
+        Err(why) => {
+            *unread = Some(why);
+            None
+        }
+    }
+}
+
+/// The first ones come first, and a text that doesn't fit stays out.
+async fn known(
     seen: &dyn SeenStatements,
     database: &CollectionTarget,
     leading: Vec<NativeQueryIdentity>,
