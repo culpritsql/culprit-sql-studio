@@ -14,9 +14,11 @@ pub(crate) use store::{Judged, Rejected, rule_broken};
 #[cfg(test)]
 pub(crate) use store::{Plant, Planted};
 mod transition;
+mod whole_input;
 #[cfg(test)]
 pub(crate) use transition::set_analysis;
 pub(crate) use transition::{defer_question, leave_unasked, record_investigation};
+use whole_input::whole_input;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod test_support;
