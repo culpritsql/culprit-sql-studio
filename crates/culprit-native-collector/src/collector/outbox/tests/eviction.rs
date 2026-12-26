@@ -239,7 +239,11 @@ async fn retire_a_released_baseline(lost: bool) {
     assert_eq!(left, [(&first.capture.observation_id, OutboxCaptureState::Quarantined)]);
     let told = delivery.take_quarantined();
     let told = told.iter().map(|(id, rule)| (id, rule.as_ref().unwrap().as_str())).collect::<Vec<_>>();
-    assert_eq!(told, [(&first.capture.observation_id, ONLY_COPY)], "once, although it stays");
+    assert_eq!(
+        told,
+        [(&first.capture.observation_id, culprit_collector::quarantine::ONLY_COPY)],
+        "once, although it stays"
+    );
 }
 
 #[tokio::test]

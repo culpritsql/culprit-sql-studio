@@ -367,10 +367,7 @@ impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
                 },
                 // It stays for an operator. The next captures don't wait for it.
                 Err(error) if is_lost(&error) => {
-                    let only_copy =
-                        culprit_model::locate_error!(DeliveryProblem::Integrity.error(), "delivery.archive.only_copy");
-                    let rule = crate::quarantine::code_rule(&only_copy);
-                    self.outbox.quarantine_archive(observation, rule).await?;
+                    self.outbox.quarantine_archive(observation, crate::quarantine::only_copy()).await?;
                     evicted = true;
                     continue;
                 }

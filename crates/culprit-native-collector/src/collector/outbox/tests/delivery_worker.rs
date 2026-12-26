@@ -290,7 +290,7 @@ async fn a_capture_that_the_archive_has_as_another_range_is_set_aside_without_a_
     result.unwrap();
     assert_eq!((status.held().quarantined, status.ready), (1, 0));
     let rules: Vec<_> = status.quarantine_rules.by_rule.keys().map(|rule| rule.as_str()).collect();
-    assert_eq!(rules, [culprit_collector::delivery::recovery::ONLY_COPY]);
+    assert_eq!(rules, [culprit_collector::quarantine::ONLY_COPY]);
 }
 
 #[tokio::test]

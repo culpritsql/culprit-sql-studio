@@ -63,7 +63,9 @@ pub(crate) use runtime::OutboxBeside;
 pub use runtime::{CaptureLease, CapturePublication, Outbox, OutboxDelivery};
 pub(crate) use runtime::{RefusedDiagnoses, RefusedSamples};
 mod service_records;
-pub use culprit_collector::{failing::sentence as failed_work_sentence, health::unread_sentences};
+pub use culprit_collector::{
+    failing::sentence as failed_work_sentence, health::unread_sentences, quarantine::is_only_copy,
+};
 pub use service_records::ServiceRecords;
 #[cfg(test)]
 pub(crate) use service_records::pass;

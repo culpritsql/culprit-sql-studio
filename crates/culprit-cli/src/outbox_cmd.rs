@@ -1,10 +1,9 @@
 use crate::output::{Format, Out};
 use clap::Subcommand;
 use culprit_model::error::Result;
-use culprit_native_collector::collector::delivery::recovery::ONLY_COPY;
 use culprit_native_collector::collector::{
     fleet::settle_outbox,
-    outbox::{Outbox, failed_work_sentence, unread_sentences},
+    outbox::{Outbox, failed_work_sentence, is_only_copy, unread_sentences},
 };
 use culprit_protocol::{
     DiscardedQuarantine, OutboxCaptureState, OutboxEntry, OutboxLimits, OutboxRecovery, OutboxStatus, QuarantineCounts,
@@ -182,7 +181,7 @@ pub(crate) fn discard_refusal(quarantined: &DiscardedQuarantine) -> String {
         since = quarantined.quarantined_at.as_deref().unwrap_or_default(),
         rule = rule_text(quarantined.quarantine_rule.as_ref())
     );
-    if quarantined.quarantine_rule.as_ref().is_some_and(|rule| rule.as_str() == ONLY_COPY) {
+    if is_only_copy(quarantined.quarantine_rule.as_ref()) {
         text.push(' ');
         text.push_str(&culprit_model::t!("outbox.cli.discard_only_copy", observation = observation));
     }

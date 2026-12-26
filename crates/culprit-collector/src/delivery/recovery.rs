@@ -32,9 +32,6 @@ pub fn is_lost(error: &culprit_model::Error) -> bool {
     matches!(error.detail, Some(culprit_model::ErrorDetail::Delivery(Integrity | InvalidContract | NotReady)))
 }
 
-/// The rule under which a capture is quarantined whose copy in the archive is lost. The queue has the only one.
-pub const ONLY_COPY: &str = "delivery.archive.only_copy";
-
 /// The object is lost, or it is intact but more than its reader may take at once. A diagnosis has to do without either.
 pub fn is_unusable(error: &culprit_model::Error) -> bool {
     is_lost(error) || error.detail == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Capacity))
