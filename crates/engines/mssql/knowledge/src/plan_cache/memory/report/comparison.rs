@@ -6,6 +6,7 @@ use super::{
     CacheEntryRetainedChange, Entry, Metric, MssqlCacheEntryMemory, Result, SourceOutcome, SourceState, entry_words,
     format, invalid, key, known_keys, same_cache_keys_except, same_native_statement, set_options, t,
 };
+use crate::plan_cache::runtime::{CachedStatementContext, CachedStatementIdentity};
 
 pub(super) fn compare(
     previous: &CacheEntryPopulation<'_>,
@@ -139,8 +140,15 @@ fn same_incarnation(left: &MssqlCacheEntryMemory, right: &MssqlCacheEntryMemory)
                 && right
                     .statements
                     .iter()
-                    .any(|right| right.statement == left.statement && right.context == left.context)
+                    .any(|right| right.statement == left.statement && same_context(&left.context, &right.context))
         })
+}
+
+/// The number of a statement counts the ones before it in its read that look like it. It changes when one of those leaves
+/// the cache.
+fn same_context(left: &CachedStatementContext, right: &CachedStatementContext) -> bool {
+    let identity = CachedStatementIdentity { twin: left.identity.twin, ..right.identity.clone() };
+    *left == CachedStatementContext { identity, ..right.clone() }
 }
 
 fn selected_bytes(entries: &[Entry<'_>]) -> Result<String> {

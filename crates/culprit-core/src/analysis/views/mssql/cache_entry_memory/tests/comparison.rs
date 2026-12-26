@@ -92,6 +92,20 @@ fn additionally_observed_set_context_and_retained_bytes_keep_lookup_deltas_and_w
     }
 }
 
+/// Both look the same without their handles, so the second one gets another number as soon as the first one is gone.
+#[test]
+fn an_entry_is_still_the_same_one_after_another_that_looks_like_it_left_the_cache() {
+    let (_, both) = pair();
+    let kept = both.rows[1].clone();
+    let before = Frame::new(both.rows, "2020-01-01T06:00:02Z");
+    let after = Frame::new(vec![kept], "2020-01-01T06:00:04Z");
+    let comparison = after.run(&before).comparison.unwrap();
+    assert_eq!((comparison.entries_before, comparison.entries_after), (2, 1));
+    let [retained] = &comparison.retained_entries[..] else { panic!("{:?}", comparison.retained_entries.len()) };
+    assert_eq!(retained.baseline_observation_key, before.rows[1].key);
+    assert_eq!(retained.observation_key, after.rows[0].key);
+}
+
 #[test]
 fn additional_context_selection_is_deterministic_under_both_original_row_orders() {
     let (before, mut after) = pair();
