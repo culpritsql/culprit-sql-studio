@@ -800,6 +800,7 @@ fn export_protocol_declarations() {
     derived_diagnosis::DerivedClaim::export(&config).unwrap();
     derived_diagnosis::DerivedConfidence::export(&config).unwrap();
     derived_diagnosis::DerivedImpact::export(&config).unwrap();
+    derived_diagnosis::DerivedMachines::export(&config).unwrap();
     derived_diagnosis::DerivedWaiting::export(&config).unwrap();
     derived_diagnosis::DerivedEarlierAnswer::export(&config).unwrap();
     derived_diagnosis::participants::DerivedParticipants::export(&config).unwrap();
