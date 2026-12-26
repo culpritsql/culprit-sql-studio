@@ -39,10 +39,10 @@ name-lookups = 36
 one-engine-code = 69
 # Functions of Core's native traits that one engine answers itself while every other keeps the default. The default is
 # silent, so a new engine isn't told about the question. Why these stay:
-# - NativeSamples, NativeSourceScope, NativeSettings, NativeDiagnosticInputs, NativeOperationalPublication,
-#   NativeQueryHistory, NativeIncidentReports: whether a stored row may be used and
-#   what it adds. The default refuses the row or adds nothing. One default lets a row through, and an engine with
-#   incident rows of its own has to answer it: validate_dataset.
+# - NativeSourceScope, NativeSettings, NativeDiagnosticInputs, NativeOperationalPublication, NativeQueryHistory,
+#   NativeIncidentReports: whether a stored row may be used and what it adds. The default refuses the row or adds
+#   nothing. One default lets a row through, and an engine with incident rows of its own has to answer it:
+#   validate_dataset.
 # - NativeSnapshotRedaction: the default withholds the value.
 # - NativeChecks, NativeCheckEvidence, NativePressure, NativeCommitPipeline, NativeRequests: a reading that only one
 #   engine offers today, such as SQL Server's worker queue or its plan cache. Without it the report has one part less.
@@ -85,9 +85,9 @@ one-engine-settings = 174
 # it names an engine or sits in a file named after one. The goal is 0. A package that isn't listed has none.
 [limits.engine-lines]
 "crates/culprit-cloud" = 0
-"crates/culprit-core" = 2961
+"crates/culprit-core" = 2895
 "crates/culprit-native-collector" = 0
-"crates/culprit-workspace" = 726
+"crates/culprit-workspace" = 691
 
 # Packages of an engine in the manifest of a shared package. At 0 the compiler refuses such code by itself.
 [limits.engine-packages]
