@@ -312,9 +312,10 @@ Rows
 .create-or-alter function $NHeldBackIncidents(asof:datetime) {
 let Rows=materialize($NIncidentRows(asof));
 Rows
-| order by Revision asc,RecordedAt asc,AnalysisId asc
-| extend CulpritRow=row_number()
-| summarize LastRecordedAt=max(OriginalRecordedAt),arg_max(Revision,ConnectionAlias),arg_min(CulpritRow,Title) by ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion
+| order by ResourceId asc,TargetId asc,OriginalScopeId asc,OriginalSource asc,EpisodeId asc,ControllerVersion asc,Revision asc,RecordedAt asc nulls last,AnalysisId asc,RangeId asc,RowOrdinal asc
+| extend IsEarliest=ResourceId != prev(ResourceId) or TargetId != prev(TargetId) or OriginalScopeId != prev(OriginalScopeId) or OriginalSource != prev(OriginalSource) or EpisodeId != prev(EpisodeId) or ControllerVersion != prev(ControllerVersion),
+    IsNewest=ResourceId != next(ResourceId) or TargetId != next(TargetId) or OriginalScopeId != next(OriginalScopeId) or OriginalSource != next(OriginalSource) or EpisodeId != next(EpisodeId) or ControllerVersion != next(ControllerVersion)
+| summarize LastRecordedAt=max(OriginalRecordedAt),Title=take_anyif(Title,IsEarliest),ConnectionAlias=take_anyif(ConnectionAlias,IsNewest) by ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion
 | join kind=leftouter ($NOriginalRevisionCensus(Rows) | where Revision == todecimal(1) | project ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,IsClear=OriginalValid) on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion
 | where not(coalesce(IsClear,false))
 | project ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,ConnectionAlias,Incident=Title,Reason=iff(isnull(IsClear),"first-revision-missing","first-revision-unclear"),LastRecordedAt
@@ -501,8 +502,9 @@ let New=Copies
     | where ArrivedAt >= window_from and EventAt >= ArrivedAt-$NEWS_HOURS*1h;
 Found
 | join kind=inner New on ResourceId,SourceId,EventPosition,EventAt
-| summarize arg_max(CollectedUntil,ArrivedAt,Pattern,ProcessCount,VictimCount) by ResourceId,SourceId,EventPosition,EventAt
-| project-away CollectedUntil
+| order by ResourceId asc,SourceId asc,EventPosition asc,EventAt asc,CollectedUntil desc,RangeId asc,RowOrdinal asc
+| where ResourceId != prev(ResourceId) or SourceId != prev(SourceId) or EventPosition != prev(EventPosition) or EventAt != prev(EventAt)
+| project ResourceId,SourceId,EventPosition,EventAt,ArrivedAt,Pattern,ProcessCount,VictimCount
 }
 
 .create-or-alter function $NDeadlocksDuring(resource:string,window_from:datetime,window_until:datetime) {

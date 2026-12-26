@@ -220,9 +220,12 @@ FROM Shown AS H ALL INNER JOIN New AS B ON H.ResourceId=B.NewResource AND H.Targ
 
 CREATE OR REPLACE VIEW $NHeldBackIncidents SQL SECURITY INVOKER AS
 WITH Firsts AS (
-    SELECT *,Revision=toDecimal128(1,0) AND RevisionId!='' AND isNotNull(OriginalRecordedAt) AND Lifecycle IN ($LIFECYCLES) AND OriginalReference NOT IN ('','null','{}') AS IsFirst FROM $NIncidentRows(asof={asof:DateTime64(9, 'UTC')})
+    SELECT *,Revision=toDecimal128(1,0) AND RevisionId!='' AND isNotNull(OriginalRecordedAt) AND Lifecycle IN ($LIFECYCLES) AND OriginalReference NOT IN ('','null','{}') AS IsFirst,
+        first_value(Title) OVER (PARTITION BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion ORDER BY Revision ASC,RecordedAt ASC NULLS LAST,AnalysisId ASC,RangeId ASC,RowOrdinal ASC) AS EarliestTitle,
+        first_value(ConnectionAlias) OVER (PARTITION BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion ORDER BY Revision DESC,RecordedAt DESC NULLS FIRST,AnalysisId DESC,RangeId DESC,RowOrdinal DESC) AS NewestAlias
+    FROM $NIncidentRows(asof={asof:DateTime64(9, 'UTC')})
 )
-SELECT ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,argMax(F.ConnectionAlias,(F.Revision,F.RangeId)) AS ConnectionAlias,argMin(F.Title,(F.Revision,F.RecordedAt,F.AnalysisId)) AS Incident,
+SELECT ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,any(NewestAlias) AS ConnectionAlias,any(EarliestTitle) AS Incident,
     if(countIf(F.Revision=toDecimal128(1,0))=0,'first-revision-missing','first-revision-unclear') AS Reason,max(OriginalRecordedAt) AS LastRecordedAt
 FROM Firsts AS F GROUP BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion
 HAVING countIf(IsFirst)=0 OR uniqExactIf((RevisionId,OriginalRecordedAt,Lifecycle,OriginalReference),Revision=toDecimal128(1,0))>1;
