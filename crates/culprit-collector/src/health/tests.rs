@@ -1000,7 +1000,7 @@ fn the_latest_delay_of_a_first_follow_up_is_shown_for_its_recipe_until_the_next_
 fn the_time_of_all_work_is_added_up_by_its_parts() {
     let health = health();
     let reached = WorkTimes {
-        rested: Some(PoolRest { ms: 13_000, reason: RestReason::Cpu }),
+        rested: Some(PoolRest { ms: 13_000, postponed_ms: 7, reason: RestReason::Cpu }),
         waited_ms: 100,
         analysis_ms: 20,
         prepared_ms: 3,

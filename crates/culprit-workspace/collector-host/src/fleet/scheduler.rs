@@ -290,6 +290,8 @@ struct ResourceAdmission {
     batch_reason: RestReason,
     focus_due: Duration,
     poll_due: Duration,
+    /// The rest after the last question. No other one puts it off. Not saved: after a restart, it's all of `batch_due`.
+    question_rests_until: Duration,
     /// No early retry of a failed read starts before.
     retry_due: Duration,
     pressure: Pressure,
@@ -308,6 +310,8 @@ struct Admission {
     key: WorkKey,
     /// How long only its pool's rest kept it from starting.
     rested: Option<PoolRest>,
+    /// What was left of that rest at its start. The pool rests for as long after it, on top of what it asks for itself.
+    postponed: Duration,
     /// Since when it could have started.
     ready: Duration,
     started: Duration,
@@ -546,10 +550,13 @@ impl<N: Clone + Eq> Scheduler<N> {
             .map(|(index, _)| index);
         let follow_up = follow_up.filter(|_| scheduled.is_none()).map(|(key, _)| key.clone());
         let next_sequence = self.sequence.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
+        let mut postponed = Duration::ZERO;
         let (rested, ready, work) = if let Some(key) = follow_up {
             let question = self.focused.get(&key);
             let ready = question.map_or(now, |pending| self.focus_ready_at(pending));
-            let rested = question.and_then(|pending| self.rest_before_question(pending));
+            let pool = question.and_then(|pending| self.resources.get(&pending.job.resource));
+            postponed = pool.map_or(Duration::ZERO, |pool| pool.batch_due.saturating_sub(now));
+            let rested = question.and_then(|pending| self.rest_before_question(pending, postponed));
             let pending = self.focused.get_mut(&key).ok_or_else(|| locate_error!(state_failed()))?;
             pending.turn = self.sequence;
             pending.status = FocusStatus::Admitted;
@@ -577,7 +584,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             })
             .map(|pending| native_reservation(&pending.job.budget))
             .max();
-        self.active = Some(Admission { key: work.key(), rested, ready, started: now, waiting_focus });
+        self.active = Some(Admission { key: work.key(), rested, postponed, ready, started: now, waiting_focus });
         Ok(Some(work))
     }
     pub fn finish(&mut self, now: Duration, outcome: Outcome) -> Result<()> {
@@ -619,7 +626,8 @@ impl<N: Clone + Eq> Scheduler<N> {
     pub fn waited(&self) -> Duration {
         self.active.as_ref().map_or(Duration::ZERO, |work| work.started.saturating_sub(work.ready))
     }
-    /// How long the pool of the work that was just taken still had to rest, when nothing else kept that work waiting.
+    /// How long the pool of the work that was just taken still had to rest, when nothing else kept that work waiting, and
+    /// how much of its rest comes only after that work.
     pub fn rested(&self) -> Option<PoolRest> {
         self.active.as_ref()?.rested
     }
@@ -807,15 +815,19 @@ impl<N: Clone + Eq> Scheduler<N> {
             let slow_server = if matches!(outcome, OutcomeKind::Stopped) { RESOURCE_GAP } else { Duration::ZERO };
             let batch_delay = poll_delay.max(slow_server).max(spacing.batch);
             let focus_delay = batch_delay.max(spacing.focus);
-            resource.focus_due =
-                resource.focus_due.max(now.checked_add(focus_delay).ok_or_else(|| locate_error!(state_failed()))?);
-            let delay = focus_delay.max(spacing.heavy);
-            let due = now.checked_add(delay).ok_or_else(|| locate_error!(state_failed()))?;
-            resource.due = resource.due.max(due);
-            let batch_due = now.checked_add(batch_delay).ok_or_else(|| locate_error!(state_failed()))?;
+            let after = |delay: Duration| {
+                let rest = delay.checked_add(spacing.postponed);
+                rest.and_then(|rest| now.checked_add(rest)).ok_or_else(|| locate_error!(state_failed()))
+            };
+            resource.focus_due = resource.focus_due.max(after(focus_delay)?);
+            resource.due = resource.due.max(after(focus_delay.max(spacing.heavy))?);
+            let batch_due = after(batch_delay)?;
             if batch_due > resource.batch_due {
-                let is_measured = spacing.batch > poll_delay.max(slow_server);
-                resource.batch_reason = if is_measured { spacing.reason } else { RestReason::Pause };
+                // The longer part of the rest names the reason.
+                if batch_delay >= spacing.postponed {
+                    let is_measured = spacing.batch > poll_delay.max(slow_server);
+                    resource.batch_reason = if is_measured { spacing.reason } else { RestReason::Pause };
+                }
                 resource.batch_due = batch_due;
             }
         }
@@ -843,17 +855,22 @@ impl<N: Clone + Eq> Scheduler<N> {
     }
     fn rest_before(&self, pending: &ScheduledJob<N>) -> Option<PoolRest> {
         let pool = self.resources.get(&pending.job.resource)?;
-        pool.rest_between(self.held_until(pending), self.pool_ready_for(pending))
+        pool.rest_between(self.held_until(pending), self.pool_ready_for(pending), Duration::ZERO)
     }
 }
 
 impl ResourceAdmission {
-    /// The rest that work found in this pool which could have started without it.
-    fn rest_between(&self, held_until: Duration, rests_until: Duration) -> Option<PoolRest> {
-        let rest = rests_until.checked_sub(held_until).filter(|rest| !rest.is_zero())?;
+    /// The rest that work found in this pool which could have started without it, and what this work puts off.
+    fn rest_between(&self, held_until: Duration, rests_until: Duration, postponed: Duration) -> Option<PoolRest> {
+        let rest = rests_until.saturating_sub(held_until);
+        if rest.is_zero() && postponed.is_zero() {
+            return None;
+        }
         // The other deadlines are later only because of a fixed pause.
-        let reason = if rests_until == self.batch_due { self.batch_reason } else { RestReason::Pause };
-        Some(PoolRest { ms: u64::try_from(rest.as_millis()).unwrap_or(u64::MAX), reason })
+        let is_batch = rests_until == self.batch_due || !postponed.is_zero();
+        let millis = |rest: Duration| u64::try_from(rest.as_millis()).unwrap_or(u64::MAX);
+        let reason = if is_batch { self.batch_reason } else { RestReason::Pause };
+        Some(PoolRest { ms: millis(rest), postponed_ms: millis(postponed), reason })
     }
 }
 

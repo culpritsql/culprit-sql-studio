@@ -1006,6 +1006,7 @@ mod full_pool;
 mod live_requests;
 mod lock_waits;
 mod poll_gaps;
+mod postponed_rests;
 mod pressure;
 mod rest_before;
 mod restarts;

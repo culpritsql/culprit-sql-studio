@@ -376,7 +376,7 @@ impl<N: Clone + Eq> Scheduler<N> {
     }
 
     /// While a read or a question is about to go before the polls, they don't extend the rest before it. Otherwise costly
-    /// polls could put it off for ever.
+    /// polls could put it off for ever. A question that follows its poll doesn't wait for that rest.
     pub(super) fn is_taking_turn(&self, resource: &str, now: Duration) -> bool {
         let Some(pool) = self.resources.get(resource) else { return false };
         let last = pool.last_reads;
@@ -386,9 +386,7 @@ impl<N: Clone + Eq> Scheduler<N> {
                 && pool.pressure.rests_until(&pending.job.target) <= now
                 && !self.holds(resource, &pending.job.target)
         });
-        let goes_first = |pending: &FocusedAdmission| {
-            self.follows_its_poll(pending) || last.question_goes_first_at(pending).is_some_and(|at| at <= now)
-        };
+        let goes_first = |pending: &FocusedAdmission| last.question_goes_first_at(pending).is_some_and(|at| at <= now);
         questions.any(goes_first)
             || self
                 .jobs

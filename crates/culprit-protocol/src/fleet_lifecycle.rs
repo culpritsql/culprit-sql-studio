@@ -116,7 +116,8 @@ pub struct FleetCollectionEvent {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[ts(export)]
 pub struct WorkTimes {
-    /// From when it was due until its pool had rested. Left out if the pool didn't rest any more by then.
+    /// From when it was due until its pool had rested, or until it started although the rest wasn't over. Left out if the
+    /// pool didn't rest any more by then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub rested: Option<PoolRest>,
@@ -161,12 +162,17 @@ impl WorkTimes {
     }
 }
 
-/// How long the pool still had to rest after an earlier read.
+/// The rest that a pool owed after an earlier read when this work was due.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[ts(export)]
 pub struct PoolRest {
+    /// How long this work waited for it.
     #[ts(type = "number")]
     pub ms: u64,
+    /// So much was left when this work started. The pool rests for as long after it, on top of the rest that it asks for
+    /// itself. Only the first question about what a poll has just found starts before the rest is over.
+    #[ts(type = "number")]
+    pub postponed_ms: u64,
     pub reason: RestReason,
 }
 

@@ -347,7 +347,9 @@ impl ResourceState {
         maximum: Duration,
     ) -> Result<ResourceDeadlines> {
         let ResourceDelays { observed_at, poll_ms, batch_ms, batch_reason, focus_ms, heavy_ms, retry_ms } = self.delays;
-        if poll_ms > batch_ms || batch_ms > focus_ms || focus_ms > heavy_ms || (pending && poll_ms != heavy_ms) {
+        // Nobody knows how a read ended that was interrupted, so the polls wait for a whole gap too.
+        let is_failure = poll_ms >= u64::from(MIN_RESOURCE_GAP_SECONDS) * 1_000;
+        if poll_ms > batch_ms || batch_ms > focus_ms || focus_ms > heavy_ms || (pending && !is_failure) {
             return Err(locate_error!(state_failed()));
         }
         let restore = |remaining_ms| Delay { observed_at, remaining_ms }.restore(clock, now, wall, maximum, pending);

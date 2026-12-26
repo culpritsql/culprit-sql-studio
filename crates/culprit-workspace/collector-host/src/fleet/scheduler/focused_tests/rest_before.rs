@@ -52,7 +52,7 @@ fn the_longest_rest_that_a_read_asks_for_names_the_reason() {
         (1, ReadCost { logical_reads: Some(50_000), ..nothing() }, (10, RestReason::LogicalReads)),
         (1, ReadCost { cpu_ms: Some(10_000), ..nothing() }, (60, RestReason::Cpu)),
     ] {
-        let spacing = Spacing::focused(&budget, seconds(took), cost);
+        let spacing = Spacing::focused(&budget, seconds(took), cost, Duration::ZERO);
         assert_eq!((spacing.batch, spacing.reason), (seconds(rest.0), rest.1), "{cost:?}");
     }
 }

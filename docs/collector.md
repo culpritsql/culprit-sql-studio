@@ -1755,7 +1755,11 @@ As a rule of thumb, polls every 60 seconds leave time for four databases in a po
 CPU. The other reads then come within about twice their period, query history within about three times its own, and every
 hour gets its SQL and plans. With five databases some hours miss a part of them. This comes from simulated days, with
 read times from an elastic pool where they were measured and one second for every other read.
-An investigation still waits for a read that is already running and for the rest its pool needs.
+An investigation still waits for a read that is already running and for the rest its pool needs. Only the first question
+about a lock wait that a poll has just found doesn't wait for all of it. A poll for which the server has no cached plan,
+for example after a failover, asks for ten seconds of rest and more, and the lock wait can be over by then. So the
+question starts two seconds after the poll, and what is left of the rest is added to the one after the question. The
+other reads of the pool start no earlier than otherwise. The next question of the pool waits for the whole rest.
 Admission reserves the full execution and shutdown time and protects long-running jobs.
 On a healthy pool, the next short background read waits for the largest charge from the previous read.
 The charges are elapsed time, 100 ms per statement, one second per 8 MiB, and, where measured, one second
@@ -3610,8 +3614,8 @@ event of each piece of work has the same numbers in `times`:
 
 - `rested`: from when it was due until its pool had rested after an earlier read. It's left out if the pool didn't have
   to rest any more. The event says in `reason` what made the rest this long: `pause` for the fixed pause, or `duration`,
-  `statements`, `bytes`, `cpu` or `logical-reads` for what that read used most of. After a cold start of the server, a
-  poll can use so much CPU time that the first question waits for several seconds.
+  `statements`, `bytes`, `cpu` or `logical-reads` for what that read used most of. `postponed_ms` is the part of the rest
+  that comes only after this piece of work. It's above 0 only for the first question about a new lock wait.
 - `waited`: from when it could have started until its turn.
 - `analysis`: what the collector did before that turn, since the last read: the analysis of earlier captures and the
   search for follow-up questions.

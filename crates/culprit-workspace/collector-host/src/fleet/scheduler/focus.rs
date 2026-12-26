@@ -355,18 +355,22 @@ impl<N: Clone + Eq> Scheduler<N> {
             .max(pool.map_or(Duration::ZERO, |state| state.pressure.rests_until(&pending.job.target)))
             .max(family.map_or(Duration::ZERO, |family| if first { family.first_due } else { family.due }))
     }
+    /// What a poll has just found can be over in seconds, and a poll without cached plans asks for a rest of ten and more.
+    /// So the first question about it only waits as long as another poll would, and the pool rests for the rest of the
+    /// time after it.
     fn pool_ready_for_question(&self, pending: &FocusedAdmission) -> Duration {
         self.resources.get(&pending.job.resource).map_or(Duration::ZERO, |state| {
             match ScheduleClass::bounded(&pending.job.budget) {
+                true if self.follows_its_poll(pending) => state.poll_due.max(state.question_rests_until),
                 true if self.may_hurry(pending) => state.batch_due,
                 true => state.focus_due,
                 false => state.due,
             }
         })
     }
-    pub(super) fn rest_before_question(&self, pending: &FocusedAdmission) -> Option<PoolRest> {
+    pub(super) fn rest_before_question(&self, pending: &FocusedAdmission, postponed: Duration) -> Option<PoolRest> {
         let pool = self.resources.get(&pending.job.resource)?;
-        pool.rest_between(self.question_held_until(pending), self.pool_ready_for_question(pending))
+        pool.rest_between(self.question_held_until(pending), self.pool_ready_for_question(pending), postponed)
     }
     pub(super) fn focus_completion(
         &self,
@@ -437,17 +441,19 @@ impl<N: Clone + Eq> Scheduler<N> {
             family.due = family.due.max(pending.due);
             family.first_due = after(cadence::FIRST_FOLLOWUP_REST)?;
         }
+        let postponed = self.active.as_ref().map_or(Duration::ZERO, |work| work.postponed);
         let mut resource = self.resource_completion(
             &pending.job.resource,
             now,
             kind,
-            cadence::Spacing::focused(&pending.job.budget, self.elapsed(now)?, cost),
+            cadence::Spacing::focused(&pending.job.budget, self.elapsed(now)?, cost, postponed),
             native_reservation(&pending.job.budget),
             false,
         )?;
         // A refused question has had its turn as well, or it would go before every poll that waited for the same load.
         if !kind.sent_nothing() {
             resource.last_reads.asked(now.saturating_sub(self.elapsed(now)?));
+            resource.question_rests_until = resource.batch_due;
         }
         if reached || matches!(kind, OutcomeKind::Pressure) {
             resource.refused_question = !reached;

@@ -82,18 +82,20 @@ pub(super) struct Spacing {
     pub reason: RestReason,
     pub focus: Duration,
     pub heavy: Duration,
+    /// What was left of the rest before it when it started. It's added to each of these.
+    pub postponed: Duration,
 }
 
 impl Spacing {
     pub fn periodic<N>(schedule: &FleetSchedule<N>, elapsed: Duration, cost: ReadCost) -> Self {
         let (batch, reason) = measured_rest(&schedule.budget, elapsed, cost);
         let heavy = batch.max(ScheduleClass::for_schedule(schedule).after_focus());
-        Self { batch, reason, focus: batch, heavy }
+        Self { batch, reason, focus: batch, heavy, postponed: Duration::ZERO }
     }
 
-    pub fn focused(budget: &CollectionBudget, elapsed: Duration, cost: ReadCost) -> Self {
+    pub fn focused(budget: &CollectionBudget, elapsed: Duration, cost: ReadCost, postponed: Duration) -> Self {
         let (batch, reason) = measured_rest(budget, elapsed, cost);
-        Self { batch, reason, focus: RESOURCE_GAP, heavy: RESOURCE_GAP }
+        Self { batch, reason, focus: RESOURCE_GAP, heavy: RESOURCE_GAP, postponed }
     }
 }
 

@@ -96,17 +96,21 @@ impl<N: Clone + Eq> Scheduler<N> {
     }
 
     /// Whether this question asks about a lock wait that the last poll of its database found, and no other one has asked
-    /// since then. It may go before the polls that are due if all of them still start in time. Not while a load may still
-    /// be too high: each refusal puts the next look at the load off, and a deadlock poll has to get through in between.
+    /// since then. It doesn't wait for the whole rest after that poll, and it may go before the polls that are due if all
+    /// of them still start in time. Not while a load may still be too high: each refusal puts the next look at the load
+    /// off, and a deadlock poll has to get through in between.
     pub(super) fn follows_its_poll(&self, question: &FocusedAdmission) -> bool {
+        let is_first = question.live().is_some_and(|live| live.before_polls) && self.may_hurry(question);
+        if !is_first {
+            return false;
+        }
         let target = &question.job.target;
         let polls = self.jobs.iter().filter(|pending| {
             pending.job.target == *target
                 && matches!(pending.job.schedule.collection, ScheduledCollection::Activity { .. })
         });
         let polled = polls.filter_map(|pending| pending.last_start).max();
-        let is_first = question.live().is_some_and(|live| live.before_polls) && self.may_hurry(question);
-        is_first && polled > self.asked_before_polls.get(target).copied()
+        polled > self.asked_before_polls.get(target).copied()
     }
 
     /// When the first poll is due that hasn't had a turn since the last read of another kind or the last question started.

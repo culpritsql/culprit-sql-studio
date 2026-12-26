@@ -142,7 +142,7 @@ fn settled_reads_pay_at_least_the_rest_reserved_for_their_budget() {
         assert_eq!(ScheduleClass::minimum_rest(&schedule.budget), minimum);
         for (elapsed, expected) in [(seconds(1), minimum), (seconds(5), measured), (seconds(90), RESOURCE_GAP)] {
             let periodic = cadence::Spacing::periodic(schedule, elapsed, ReadCost::default());
-            let focused = cadence::Spacing::focused(&schedule.budget, elapsed, ReadCost::default());
+            let focused = cadence::Spacing::focused(&schedule.budget, elapsed, ReadCost::default(), Duration::ZERO);
             assert_eq!(periodic.batch, expected);
             assert_eq!(focused.batch, expected);
             assert_eq!(focused.focus, RESOURCE_GAP);
