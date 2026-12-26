@@ -1,4 +1,9 @@
-//! A node-qualified YSQL metadata baseline. SQL text and lock RPCs have separate acquisition.
+//! A node-qualified YSQL metadata baseline. SQL text has a separate acquisition, and `blockers` asks for the locks.
+mod blockers;
+mod lock_waits;
+
+pub use blockers::{LastAnswer, Polled};
+
 use super::{
     native::{self, metadata},
     recipes::Registration,
@@ -10,24 +15,22 @@ use culprit_protocol::{
     activity::{ActivityFrame, ActivityPopulation, ActivitySnapshotDescription, CountedSessions},
 };
 
-use crate::{
-    activity::local,
-    family::{activity_point::BackendPoint, rights::ALL_STATS},
-    probe::Probe,
-};
+use crate::{activity::local, family::rights::ALL_STATS, probe::Probe};
 
-/// Three metadata reads at either bound, one local frame and the session's own setup, within a short deadline.
+/// Three metadata reads at either bound, one local frame, the session's own setup, the lock view and the session history,
+/// within a short deadline.
 pub(super) const LIMIT: CollectionBudget = CollectionBudget {
     max_snapshot_rows: 500,
     page_rows: 500,
-    max_queries: 8,
+    max_queries: 10,
     statement_timeout_ms: 1_000,
     total_timeout_ms: 5_000,
     ..CollectionBudget::upper_limits()
 };
 
 pub(super) fn statements(read: &Registration, _: &Probe) -> Result<Vec<String>> {
-    Ok(vec![crate::activity::selected_query(read.limit.max_snapshot_rows as usize + 1)])
+    let poll = crate::activity::selected_query(read.limit.max_snapshot_rows as usize + 1);
+    Ok(vec![poll, lock_waits::lock_waits_sql(), lock_waits::samples_sql()])
 }
 
 pub async fn capture<R: NoticeRead>(
@@ -35,7 +38,7 @@ pub async fn capture<R: NoticeRead>(
     host: &str,
     port: u16,
     budget: &CollectionBudget,
-) -> Result<ActivityFrame<BackendPoint>> {
+) -> Result<Polled> {
     let before = metadata::read(reader, host, port).await?;
     let notices = reader.notices();
     let sql = crate::activity::selected_query(budget.max_snapshot_rows as usize + 1);
@@ -87,5 +90,5 @@ pub async fn capture<R: NoticeRead>(
     if !snapshot.is_valid() {
         return Err(CollectionStop::SourceChanged.error());
     }
-    Ok(ActivityFrame { context, snapshot, rows: observations })
+    Ok(Polled { frame: ActivityFrame { context, snapshot, rows: observations }, node: before.node })
 }

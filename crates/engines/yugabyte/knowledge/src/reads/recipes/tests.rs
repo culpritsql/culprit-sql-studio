@@ -70,6 +70,7 @@ impl Session {
                 vec![row(&[("start", Some(BACKEND)), ("end", Some(NOW)), ("all_stats", allowed), ("allowed", allowed)])]
             }
             _ if sql.contains("pg_stat_activity") && !sql.contains("pg_stat_progress") => vec![actor()],
+            _ if sql.contains("yb_lock_status") => vec![nameless_wait()],
             _ => vec![],
         }
     }
@@ -92,7 +93,24 @@ fn actor() -> Row {
         ("database_oid", Some("42")),
         ("database", Some("shop")),
         ("state", Some("active")),
+        ("wait_event_type", Some("RPCWait")),
+        ("wait_event", Some("TableWrite")),
         ("elapsed_ms", Some("2000")),
+    ])
+}
+
+/// Only the history can say whether this is the session above.
+fn nameless_wait() -> Row {
+    row(&[
+        ("observed_at", Some(NOW)),
+        ("settings", Some("3")),
+        ("transactions", Some("2")),
+        ("tablet", Some("a994aa242378432")),
+        ("blocker", Some("271eb7d968894163b4f92f6cdc82cd89")),
+        ("kind", Some("relation")),
+        ("statements", Some("1")),
+        ("longest_ms", Some("1500")),
+        ("shortest_ms", Some("1500")),
     ])
 }
 
@@ -114,7 +132,12 @@ fn servers() -> [Row; 3] {
 
 async fn run(route: Route, session: &mut Session, budget: CollectionBudget) -> Result<()> {
     match route {
-        Route::Activity => activity::capture(session, HOST, PORT, &budget).await.map(drop),
+        Route::Activity => {
+            let poll = activity::capture(session, HOST, PORT, &budget).await?;
+            let (frame, _) = poll.with_blockers(session, None).await?;
+            assert_eq!(frame.snapshot.coverage.unread_blockers, None);
+            Ok(())
+        }
         Route::MaintenanceProgress => {
             let selected: BackendPoint = local::qualify(
                 ActivityRow::decode(&actor(), "42", culprit_yugabyte_portable::PROFILE.grammar())?.unwrap(),
@@ -200,9 +223,8 @@ async fn every_read_sends_exactly_the_statements_of_its_row() {
 #[test]
 fn only_activity_and_progress_use_short_telemetry_deadlines() {
     for read in REGISTRATIONS {
-        let queries = match read.route {
-            Route::Activity => 8,
-            Route::MaintenanceProgress => 10,
+        match read.route {
+            Route::Activity | Route::MaintenanceProgress => (),
             Route::Operational | Route::Snapshot(_) => {
                 let rows = match read.route {
                     Route::Snapshot(PageRead::Statements) => MAX_LISTED,
@@ -216,7 +238,7 @@ fn only_activity_and_progress_use_short_telemetry_deadlines() {
             }
         };
         read.limit.validate().unwrap();
-        assert_eq!(read.limit.max_queries, queries);
+        assert_eq!(read.limit.max_queries, 10);
         assert_eq!((read.limit.statement_timeout_ms, read.limit.total_timeout_ms), (1_000, 5_000));
     }
 }
@@ -250,6 +272,7 @@ async fn a_history_that_shows_only_the_login_s_own_work_says_so() {
 /// What opens the server's own views and functions, beside those of PostgreSQL.
 const OWN: &[(&str, &str)] = &[
     ("yb_active_session_history", "pg_read_all_stats"),
+    ("yb_lock_status", "yb_db_admin"),
     ("yb_pg_stat_plans", "pg_read_all_stats"),
     ("yb_servers_metrics", "yb_db_admin"),
     ("yb_terminated_queries", "pg_read_all_stats"),

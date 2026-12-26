@@ -9,7 +9,9 @@ use culprit_model::{
 use culprit_model::{Environment, MeasurementScope};
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::connection::ConnectionSpec;
-use culprit_protocol::{ActivityBlockingStatus, ActivityPopulation, CollectionBudget, SourceShutdown};
+use culprit_protocol::{
+    ActivityBlockingStatus, ActivityPopulation, ActivityWaitOwner, CollectionBudget, SourceShutdown,
+};
 use culprit_provider_contract::{ProviderReads, TelemetryProvider, TelemetryRequest};
 use culprit_yugabyte_provider::YugabyteProvider;
 
@@ -239,6 +241,8 @@ async fn operational_sources_keep_sampling_and_retained_history_distinct_and_hea
         "{:?}",
         completed.observation
     );
+    // The first poll asks for the locks, so that a wait from before a restart is seen to end.
+    capture_source(&provider, CollectionSelection::plain_activity()).await;
     let (activity, rows, metrics) = capture_source(&provider, CollectionSelection::plain_activity()).await;
     assert!(activity.observation.covers_request());
     assert!(rows.iter().all(|row| matches!(row, TelemetryRecord::Activity(_))));
@@ -250,30 +254,38 @@ async fn operational_sources_keep_sampling_and_retained_history_distinct_and_hea
     assert!(!templates.contains("yb_lock_status"));
     assert!(!templates.contains("a.query ELSE"));
 }
+/// One waiter has a transaction, so the lock view names it. The other one has none, so only the session history does.
 #[tokio::test]
 #[ignore = "requires the owned YugabyteDB fixture"]
-async fn node_baseline_preserves_idle_and_waiting_context_without_docdb_lock_or_sql_reads() {
-    use culprit_pgwire::rows::tagged;
-    use culprit_pgwire_host::INTERACTIVE;
+async fn a_poll_names_who_holds_a_lock_and_counts_who_waits_for_it() {
     let provider = binding(&spec()).unwrap();
-    let owner = culprit_yugabyte_provider::native_test_connector(&spec(), provider.0.engine())
-        .unwrap()
-        .connect_unsettled_for_test(INTERACTIVE)
+    let session = async |name: &str| {
+        let client = culprit_yugabyte_provider::native_test_connector(&spec(), provider.0.engine())
+            .unwrap()
+            .connect_unsettled_for_test(culprit_pgwire_host::INTERACTIVE)
+            .await
+            .unwrap();
+        client.batch_execute(&format!("SET application_name='{name}'")).await.unwrap();
+        client
+    };
+    let owner = session("culprit_telemetry_owner").await;
+    owner
+        .batch_execute(
+            "DROP TABLE IF EXISTS public.hot_row; CREATE TABLE public.hot_row(id int PRIMARY KEY, value int)",
+        )
         .await
         .unwrap();
-    owner.batch_execute(&tagged("SET application_name='culprit_telemetry_owner'; BEGIN READ WRITE; UPDATE public.orders SET total=total WHERE id=42")).await.unwrap();
-    let waiter = culprit_yugabyte_provider::native_test_connector(&spec(), provider.0.engine())
-        .unwrap()
-        .connect_unsettled_for_test(INTERACTIVE)
-        .await
-        .unwrap();
-    waiter.batch_execute(&tagged("SET application_name='culprit_telemetry_waiter'; BEGIN READ WRITE")).await.unwrap();
-    let wait = tokio::spawn(async move {
-        let result = waiter.batch_execute(&tagged("UPDATE public.orders SET total=total WHERE id=42")).await;
-        let _ = waiter.batch_execute(&tagged("ROLLBACK")).await;
+    owner.batch_execute("INSERT INTO public.hot_row VALUES (1,0)").await.unwrap();
+    owner.batch_execute("BEGIN READ WRITE; UPDATE public.hot_row SET value=1 WHERE id=1").await.unwrap();
+    let (waiter, writer) = (session("culprit_telemetry_waiter").await, session("culprit_telemetry_writer").await);
+    let waits = tokio::spawn(async move {
+        let result = waiter.batch_execute("BEGIN READ WRITE; UPDATE public.hot_row SET value=2 WHERE id=1").await;
+        let _ = waiter.batch_execute("ROLLBACK").await;
         result
     });
-    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    let writes =
+        tokio::spawn(async move { writer.batch_execute("UPDATE public.hot_row SET value=3 WHERE id=1").await });
+    tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
     let request = CollectionRequest {
         subject: culprit_protocol::CollectionSubject::Database,
         selection: CollectionSelection::plain_activity(),
@@ -282,8 +294,10 @@ async fn node_baseline_preserves_idle_and_waiting_context_without_docdb_lock_or_
     // Describe freezes metadata only. Always release fixture transactions before inspecting its result.
     let mut source = provider.telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
     let result = source.describe().await;
-    owner.batch_execute(&tagged("ROLLBACK")).await.unwrap();
-    wait.await.unwrap().unwrap();
+    owner.batch_execute("ROLLBACK").await.unwrap();
+    waits.await.unwrap().unwrap();
+    writes.await.unwrap().unwrap();
+    owner.batch_execute("DROP TABLE public.hot_row").await.unwrap();
     let initial = result.unwrap();
     let mut records = vec![];
     for stream in request.collection().source_streams() {
@@ -302,20 +316,38 @@ async fn node_baseline_preserves_idle_and_waiting_context_without_docdb_lock_or_
         }
     }
     let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
-    assert!(
-        completed.observation.covers_request(),
-        "the base request frame is complete; uncertainty is declared per request"
-    );
-    assert!(records.iter().any(|record|matches!(record,TelemetryRecord::Activity(row) if row.idle && row.client.as_ref().and_then(|c|c.application.as_deref())==Some("culprit_telemetry_owner"))),"{records:?}");
-    assert!(records.iter().all(|record| matches!(record, TelemetryRecord::Activity(_))), "{records:?}");
-    assert!(
-        records.iter().any(|record| matches!(record, TelemetryRecord::Activity(row)
-        if !row.idle && row.blocking_status == ActivityBlockingStatus::Unknown
-        && row.client.as_ref().and_then(|client| client.application.as_deref()) == Some("culprit_telemetry_waiter"))),
-        "{records:?}"
-    );
+    assert!(completed.observation.covers_request(), "{:?}", completed.observation);
+    let of = |name: &str| {
+        let rows = records.iter().map(|record| match record {
+            TelemetryRecord::Activity(row) => &**row,
+            other => panic!("a poll has only sessions: {other:?}"),
+        });
+        let is_named = |row: &&ActivityObservation| {
+            row.client.as_ref().and_then(|client| client.application.as_deref()) == Some(name)
+        };
+        rows.into_iter().find(is_named).unwrap_or_else(|| panic!("no {name} in {records:?}"))
+    };
+    let holder = of("culprit_telemetry_owner");
+    assert!(holder.idle);
+    let counted = holder.counted_waiters().unwrap();
+    assert_eq!(counted.at_least, 2);
+    assert!(counted.longest_ms.unwrap().get() >= 1_500, "{counted:?}");
+    let named = ActivityWaitOwner::Session {
+        id: holder.key.session.id.clone(),
+        generation: Some(holder.key.session.generation.clone()),
+    };
+    for (name, status) in [
+        ("culprit_telemetry_waiter", ActivityBlockingStatus::Known),
+        ("culprit_telemetry_writer", ActivityBlockingStatus::Concluded),
+    ] {
+        let row = of(name);
+        assert_eq!((row.waiting_on_lock, row.blocking_status), (Some(true), status), "{row:?}");
+        let wait = row.wait.as_ref().unwrap();
+        assert_eq!(wait.owners, [named.clone()], "{name}");
+        assert_eq!(wait.resources.as_ref().unwrap()[0].object.as_deref(), Some("public.hot_row"));
+    }
     let templates = serde_json::to_string(&source.read_metrics()).unwrap();
-    assert!(!templates.contains("yb_lock_status") && !templates.contains("a.query ELSE"));
+    assert!(!templates.contains("a.query ELSE"), "a poll reads no text of a running statement");
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 

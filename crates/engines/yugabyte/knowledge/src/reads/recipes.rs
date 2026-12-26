@@ -74,14 +74,15 @@ macro_rules! reads {
 
 const PAGES: CollectionBudget = CollectionBudget::upper_limits();
 
-/// What other logins ran on the node, and the CPU and memory of the hosts. Each right opens its own part.
-const HISTORY_AND_HOSTS: &[DeclaredRight] = &[DeclaredRight::everywhere("pg_read_all_stats + yb_db_admin")];
+/// What other logins do on the node, and what only an administrator of the cluster sees: the CPU and memory of the hosts, or
+/// who waits for whom. Each right opens its own part.
+const STATS_AND_CLUSTER: &[DeclaredRight] = &[DeclaredRight::everywhere("pg_read_all_stats + yb_db_admin")];
 
 // Recipe ID and version, purpose, read, budget, rights, statements.
 reads! {
-    "yugabyte.activity", 6, Baseline, [Route::Activity], activity::LIMIT, ALL_STATS, activity::statements;
+    "yugabyte.activity", 7, Baseline, [Route::Activity], activity::LIMIT, STATS_AND_CLUSTER, activity::statements;
     "yugabyte.maintenance-progress", 2, Investigation, [Route::MaintenanceProgress], progress::LIMIT, ALL_STATS, progress::statements;
-    "yugabyte.operational", 2, Baseline, [Route::Operational], PAGES, HISTORY_AND_HOSTS, operational::statements;
+    "yugabyte.operational", 2, Baseline, [Route::Operational], PAGES, STATS_AND_CLUSTER, operational::statements;
     "yugabyte.statement-counters", 4, Baseline, [Route::Snapshot(Statements)], paged::STATEMENTS_LIMIT, ALL_STATS, paged::statements;
     "yugabyte.statement-definitions", 1, Investigation, [Route::Snapshot(Definitions)], PAGES, ALL_STATS, paged::statements;
     "yugabyte.retained-plans", 1, Investigation, [Route::Snapshot(Plans)], PAGES, ALL_STATS, paged::statements;

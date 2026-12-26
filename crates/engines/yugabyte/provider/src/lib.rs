@@ -65,6 +65,7 @@ pub struct YugabyteProvider {
     execution: SqlExecutor,
     environment: Environment,
     last_statements: paged::LastStatements,
+    last_blockers: telemetry::activity::LastBlockers,
 }
 
 impl YugabyteProvider {
@@ -87,6 +88,7 @@ impl YugabyteProvider {
             connector,
             environment: spec.environment,
             last_statements: Default::default(),
+            last_blockers: Default::default(),
         })
     }
 
@@ -253,7 +255,7 @@ impl YugabyteProvider {
         PageReader::new(self.connector.clone(), read, budget, self.last_statements.clone())
     }
     pub fn read_activity(&self, budget: &culprit_protocol::CollectionBudget) -> ActivityReader {
-        ActivityReader::new(self.connector.clone(), budget)
+        ActivityReader::new(self.connector.clone(), budget, self.last_blockers.clone())
     }
     pub fn read_progress(
         &self,

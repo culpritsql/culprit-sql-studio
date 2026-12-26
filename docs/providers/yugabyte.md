@@ -21,14 +21,15 @@ culprit conn add shop-priv --env prod --ssh ops@bastion.example.com --url 'yugab
 
 ## Permissions and setup
 
-Grant `pg_read_all_stats` for full statement, plan-cache and ASH visibility across roles, and optionally `yb_db_admin` if you want host CPU/memory and TServer memory-tracker metrics:
+Grant `pg_read_all_stats` for full statement, plan-cache and ASH visibility across roles, and optionally `yb_db_admin` if you want to see who holds the lock that a session waits for, and host CPU/memory and TServer memory-tracker metrics:
 
 ```sql
 CREATE ROLE culprit_reader WITH LOGIN PASSWORD '<strong-password>';
 GRANT CONNECT ON DATABASE shop TO culprit_reader;
 GRANT pg_read_all_stats TO culprit_reader;
 
--- Optional: enables yb_servers_metrics() shared node CPU & TServer memory limits
+-- Optional: enables yb_lock_status() for who waits for whom, and yb_servers_metrics() for
+-- shared node CPU & TServer memory limits
 GRANT yb_db_admin TO culprit_reader;
 ```
 
@@ -63,12 +64,16 @@ Retained `yb_pg_stat_plans` entries keep their own independent cache lifetime an
 | Capability | YugabyteDB source and behavior |
 |---|---|
 | Live sessions & locks | Current-database sessions paired with `yb_lock_status` contention evidence (capped at 1,000 sessions / 2,000 waits); session IDs are node-qualified (`<32-hex-node-uuid>/<pid>/<backend_start>`) |
+| Who waits for whom | When a transaction or a write has lasted a second, the collector's poll asks `yb_lock_status` for the waits of the whole cluster (needs `yb_db_admin`). It names the session that holds the lock, counts everybody who waits for it, and opens one incident for all of them |
 | Recorded activity (ASH) | Reads [native Active Session History](https://docs.yugabyte.com/stable/launch-and-manage/monitor-and-alert/active-session-history-monitor/) inverse-sampling weights, wait components, observation nodes and query IDs (up to 10,000 samples / 8 MiB) |
 | Sampled storage waits | The scheduled collector opens an incident when the same local YSQL request is sampled waiting for a table read or write at three distinct instants spanning at least five seconds. The investigation shows the sample times, statement ID and originating node. It identifies a transaction conflict when the TServer reports conflict resolution for that request at three matching instants spanning at least five seconds. |
 | Unexpected terminations | Reads [`yb_terminated_queries`](https://docs.yugabyte.com/stable/explore/observability/yb-pg-stat-get-queries/) for backend crashes (`SIGKILL` / `SIGSEGV`) and temp-file limit aborts (up to 1,000 rows, 10s deadline; SQL/PIDs omitted) |
 | Shared node resources | Calls `yb_servers_metrics()` (when granted `yb_db_admin`) for per-node CPU user/system fractions, host RAM and TServer root memory-tracker soft/hard limits |
 | Live command progress | Tracks [index backfill](https://docs.yugabyte.com/stable/explore/ysql-language-features/indexes-constraints/index-backfill/) rows, `ANALYZE` phases and active `IN PROGRESS` `COPY` counters after verifying current SQL and backend identity |
 
+- **Waiting without a transaction**: A statement that changes a single row can run without a transaction, so `yb_lock_status` counts it and can't name it. The session history of the node that leads this part of the table says which session waits there. If everybody who waits there waits for the same transaction, Culprit names it as the blocker and says that this is concluded. If the view and the history are more than two seconds apart or don't agree, the blocker stays unknown.
+- **"At least" counts the cluster, names come from one node**: Each node records only waits in the parts of the tables that it leads, and lists only its own sessions. So an incident can count more waiting requests than it names. A blocker on another node is shown with its transaction and that node. YugabyteDB has views over all nodes behind `yb_enable_global_views`, which is off by default and which only a superuser can turn on.
+- **A session with two transactions**: A session that holds an advisory lock for as long as it is connected has a second transaction for it, and `pg_stat_activity` shows only one of the two. If somebody waits for the other one, Culprit shows the transaction and says that no session of the node shows it as its own.
 - **ASH weight discipline**: ASH weights measure sampled active task presence—not elapsed query duration, exclusive wait share or host CPU %.
 - **Request attribution** uses the native root request and originating node identifiers when the local ASH source exposes both. The collector reads them in its existing bounded activity query. A gap between samples has unknown activity, and the identity of a conflicting transaction's owner requires separate lock evidence.
 - **Distributed deadlocks**: Live `yb_lock_status` shows active lock waits, whereas retrospective distributed deadlocks surface as `40P01` errors in application / `yb-tserver` logs rather than PostgreSQL's heap deadlock counter.

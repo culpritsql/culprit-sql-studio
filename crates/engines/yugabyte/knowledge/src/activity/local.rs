@@ -44,7 +44,12 @@ pub async fn acquire<R: NativeRow, F: Future<Output = Result<Vec<R>>>>(
     let rows = captured
         .rows
         .into_iter()
-        .map(|(_, actor)| actor.map(|actor| qualify(actor, node)).transpose())
+        .map(|(row, actor)| {
+            let Some(actor) = actor else { return Ok(None) };
+            let mut point = qualify(actor, node)?;
+            point.session_context.transaction = row.value("transaction_id").flatten().and_then(super::node_id);
+            Ok(Some(point))
+        })
         .collect::<Result<Vec<_>>>()?;
     ActivityIndex::new(rows.iter().flatten())?;
     Ok(LocalParticipants {
