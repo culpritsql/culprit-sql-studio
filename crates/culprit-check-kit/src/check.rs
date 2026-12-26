@@ -382,8 +382,8 @@ pub trait Diagnosis: Send + Sync {
     }
     /// Every case, the worst first. Leave none out because there are many: [`Diagnosis::list`] does that.
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>>;
-    /// The list this case competes for, if a report has room for the worst only. The kit cuts the list and keeps the
-    /// IDs of the others, so that nobody takes them for fixed.
+    /// The list this case competes for, if a report has room for the worst only. The kit cuts the list, keeps the IDs of
+    /// the others, so that nobody takes them for fixed, and says in each listed finding how many there are.
     fn list(&self, _: &Self::Case<'_>) -> Option<WorstCases> {
         None
     }
@@ -406,8 +406,14 @@ pub fn run_diagnosis_with<D: Diagnosis, Receipt>(
         return Ok(found);
     }
     found.limits = fullest(diagnosis.limits(scan)?);
+    let decisions = diagnosis.decide(scan)?;
+    let mut cases = BTreeMap::new();
+    for list in decisions.iter().filter_map(|decision| diagnosis.list(&decision.case)) {
+        *cases.entry(list.of).or_insert(0) += 1;
+    }
     let mut places = BTreeMap::new();
-    for decision in diagnosis.decide(scan)? {
+    for decision in decisions {
+        let mut cut = None;
         if let Some(WorstCases { most, of }) = diagnosis.list(&decision.case) {
             let taken = places.entry(of).or_insert(0);
             if *taken == most {
@@ -415,18 +421,41 @@ pub fn run_diagnosis_with<D: Diagnosis, Receipt>(
                 continue;
             }
             *taken += 1;
+            cut = Some(CutList { listed: most, found: cases[of] }).filter(|list| list.found > list.listed);
         }
         let anchor = receipt(&decision.case);
-        found.listed.push((word_decision(diagnosis, scan, decision)?, anchor));
+        found.listed.push((word_listed(diagnosis, scan, decision, cut)?, anchor));
     }
     Ok(found)
+}
+
+/// A list that had no room for all the cases of its check.
+#[derive(Clone, Copy)]
+struct CutList {
+    listed: usize,
+    found: usize,
+}
+
+impl CutList {
+    fn said(self) -> String {
+        t!("check.list.worst_of", listed = self.listed.to_string(), found = self.found.to_string())
+    }
 }
 
 /// Render one decision from an admitted scan with the same checks as a complete diagnosis run.
 pub fn word_decision<'s, D: Diagnosis>(
     diagnosis: &D,
     scan: &Scan<'s>,
+    decision: Decision<D::Case<'s>>,
+) -> Result<Finding> {
+    word_listed(diagnosis, scan, decision, None)
+}
+
+fn word_listed<'s, D: Diagnosis>(
+    diagnosis: &D,
+    scan: &Scan<'s>,
     mut decision: Decision<D::Case<'s>>,
+    cut: Option<CutList>,
 ) -> Result<Finding> {
     let id = FindingId::new(diagnosis.finding_family(&decision.case), &decision.subject_key)?;
     let verdict = diagnosis.verdict(&decision.case);
@@ -442,6 +471,7 @@ pub fn word_decision<'s, D: Diagnosis>(
         if let Some(server) = whole_server.filter(|_| diagnosis.declaration().judges == Judges::WholeServerToo) {
             words.summary = [words.summary, every_database_of(server)].join(" ");
         }
+        words.caveats.extend(cut.map(CutList::said));
         build_finding(diagnosis.declaration(), id.clone(), &decision, verdict, words)
     };
     let mut finding = word()?;

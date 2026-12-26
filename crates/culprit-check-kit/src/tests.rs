@@ -230,9 +230,10 @@ crate::check_list! {
     }
 }
 
-/// A list has room for the worst cases only. The others keep their IDs, so nobody takes them for fixed.
+/// A list has room for the worst cases only. The others keep their IDs, so nobody takes them for fixed, and each listed
+/// finding says how many there are, so nobody takes the list for all of them.
 #[test]
-fn the_cases_that_a_list_has_no_room_for_keep_their_ids() {
+fn a_cut_list_keeps_the_ids_of_the_others_and_says_how_many_there_are() {
     let fixture = ScanFixture::healthy().admit();
     let slots = Contributions::default();
     let scan = Scan::open(fixture.base(), profile::engine(), &slots, &AnalysisPolicies::default()).unwrap();
@@ -246,12 +247,21 @@ fn the_cases_that_a_list_has_no_room_for_keep_their_ids() {
             });
         let found =
             external_consumer::Detector { declaration, cases, visits: Mutex::new(Vec::new()) }.run(&scan).unwrap();
+        let said: Vec<_> = found.listed.iter().map(|finding| finding.caveats.clone()).collect();
+        let recipes = found.listed.iter().map(|finding| finding.facts.messages.other.len()).collect::<Vec<_>>();
         let listed: Vec<_> = found.listed.into_iter().map(|finding| finding.id.to_string()).collect();
-        (listed, found.unlisted.into_iter().map(|id| id.to_string()).collect::<Vec<_>>())
+        (listed, found.unlisted.into_iter().map(|id| id.to_string()).collect::<Vec<_>>(), said, recipes)
     };
     let ids = |names: &[&str]| names.iter().map(|name| format!("alternate-example:{name}")).collect::<Vec<_>>();
-    assert_eq!(run(2), (ids(&["orders", "orders1"]), ids(&[])));
-    assert_eq!(run(4), (ids(&["orders", "orders1"]), ids(&["orders2", "orders3"])));
+    let (listed, unlisted, said, recipes) = run(2);
+    assert_eq!((listed, unlisted), (ids(&["orders", "orders1"]), ids(&[])));
+    assert_eq!(said, [Vec::<String>::new(), Vec::new()], "the list had room for all of them");
+    let (listed, unlisted, said, of_a_cut_list) = run(4);
+    assert_eq!((listed, unlisted), (ids(&["orders", "orders1"]), ids(&["orders2", "orders3"])));
+    let sentence = "This is one of the 2 worst of 4 that this check found. The others aren't listed.";
+    assert_eq!(said, [[sentence], [sentence]]);
+    let with_the_sentence: Vec<_> = recipes.iter().map(|others| others + 1).collect();
+    assert_eq!(of_a_cut_list, with_the_sentence, "without its recipe the sentence gets lost when a report is shared");
 }
 
 #[test]

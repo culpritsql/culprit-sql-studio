@@ -1636,6 +1636,7 @@
   "check.last_page_insert.title": "Page-latch waits on {index}",
   "check.last_page_insert.verify.compare": "After fixing the confirmed cause, compare completed statements per second and their time under comparable load. Compare the increase in page-latch wait time over equal intervals; cumulative totals need not stop growing.",
   "check.last_page_insert.verify.page": "Confirm that current PAGELATCH wait resources map to this index; distinguish them from PAGEIOLATCH storage waits and PFS/GAM/SGAM allocation pages.",
+  "check.list.worst_of": "This is one of the {listed} worst of {found} that this check found. The others aren't listed.",
   "check.lock_escalations.ago.hours": "{hours} hours",
   "check.lock_escalations.ago.minute": "a minute",
   "check.lock_escalations.ago.minutes": "{minutes} minutes",

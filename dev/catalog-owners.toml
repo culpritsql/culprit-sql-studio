@@ -1427,6 +1427,7 @@ prefixes = [
   "check.large_rows.info.",
   "check.large_rows.metric.",
   "check.large_rows.verify.",
+  "check.list.",
   "check.lock_time.",
   "check.log_volume.info.",
   "check.log_volume.metric.",
