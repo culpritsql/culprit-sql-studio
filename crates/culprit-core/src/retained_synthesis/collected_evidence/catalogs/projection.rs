@@ -6,16 +6,13 @@ use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::invalid;
 use culprit_evidence::original_projection::settings::projection::{self as settings, SettingUse};
 use culprit_model::{EngineId, derived_diagnosis::DerivedContextIssue as Issue, locate_error};
+use culprit_protocol::synthesis_catalog::CatalogPolicy;
 
 /// Native joins are scoped to one admitted catalog selection. The completed
 /// catalog only retains the material used by checks and its original provenance.
 pub trait CatalogProjection {
-    fn scope(&self) -> culprit_evidence::original_projection::catalog::CatalogPolicy {
-        culprit_evidence::original_projection::catalog::CatalogPolicy {
-            requires_local_owner_without_incarnation: false,
-            shares_cluster_catalog: false,
-        }
-    }
+    /// Which captures belong together. The collector asks before it reads them, and the analysis once more.
+    fn scope(&self) -> CatalogPolicy;
 
     fn qualify(&self, _selection: &mut super::CatalogSelection<'_, TelemetryRecord>) {}
 
@@ -33,6 +30,10 @@ pub trait CatalogProjection {
 pub(crate) struct SettingsOnly;
 
 impl CatalogProjection for SettingsOnly {
+    fn scope(&self) -> CatalogPolicy {
+        CatalogPolicy { requires_local_owner_without_incarnation: false, shares_cluster_catalog: false, numbers: None }
+    }
+
     fn project(
         &mut self,
         catalog: &mut CatalogContext,

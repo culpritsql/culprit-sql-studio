@@ -1,4 +1,4 @@
-//! A setting from one client session cannot establish a database or server observation.
+//! What a session or its login chose cannot establish a database or server observation.
 //! Keep raw observations available even when their scope precludes advice or historical comparison.
 use super::{Configurations, ReadByBoth};
 use crate::original_projection::{
@@ -32,10 +32,14 @@ pub fn project(
     owner: &EngineId,
     purpose: SettingUse,
 ) -> Result<Option<Setting>, Issue> {
+    // A session can choose its own value, so the one that we got is no advice about all of them. But if the server's
+    // configuration gave it to us and it changes, somebody changed the server.
+    let is_no_advice = value.scope == MeasurementScope::Session && purpose == SettingUse::Advice;
     if &source.target().engine() != owner
         || !value.is_valid()
         || value.nature == SettingNature::Unknown
-        || matches!(value.scope, MeasurementScope::Session | MeasurementScope::Unknown)
+        || value.scope == MeasurementScope::Unknown
+        || is_no_advice
     {
         return Err(Issue::PartialCatalog);
     }

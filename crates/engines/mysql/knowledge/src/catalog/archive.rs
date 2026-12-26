@@ -9,8 +9,12 @@ use culprit_model::{
     },
     native_counters::counter_number,
 };
-use culprit_protocol::{ProjectedCatalog as Projection, ProjectedCatalogRow as Row};
+use culprit_protocol::{ProjectedCatalog as Projection, ProjectedCatalogRow as Row, synthesis_catalog::CatalogPolicy};
 use std::collections::BTreeMap;
+
+/// Neither the captures nor `information_schema` have a number that a new database or table of the same name doesn't get.
+pub const POLICY: CatalogPolicy =
+    CatalogPolicy { requires_local_owner_without_incarnation: false, shares_cluster_catalog: false, numbers: None };
 
 impl Kind {
     pub(crate) fn owns(self, row: &NativeCatalogDefinition, database: &str) -> bool {

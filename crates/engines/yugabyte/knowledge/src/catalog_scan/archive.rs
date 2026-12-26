@@ -2,7 +2,13 @@
 use super::{OriginalRelation, project_archived_index, project_archived_table};
 use crate::family::retained_catalog::Relations;
 use culprit_model::{catalog::NativeCatalogCounters, native_counters::counter_number};
-use culprit_protocol::{ProjectedCatalog as Projection, ProjectedCatalogRow as Row};
+use culprit_protocol::{ProjectedCatalog as Projection, ProjectedCatalogRow as Row, synthesis_catalog::CatalogPolicy};
+
+pub const POLICY: CatalogPolicy = CatalogPolicy {
+    requires_local_owner_without_incarnation: false,
+    shares_cluster_catalog: true,
+    numbers: Some(crate::family::retained_catalog::numbers),
+};
 
 #[derive(Default)]
 pub struct Archive {

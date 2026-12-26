@@ -235,11 +235,8 @@ impl super::NativeReplication for Yugabyte {
 }
 
 impl catalogs::CatalogProjection for culprit_yugabyte_knowledge::catalog_scan::archive::Archive {
-    fn scope(&self) -> culprit_evidence::original_projection::catalog::CatalogPolicy {
-        culprit_evidence::original_projection::catalog::CatalogPolicy {
-            requires_local_owner_without_incarnation: false,
-            shares_cluster_catalog: true,
-        }
+    fn scope(&self) -> culprit_protocol::synthesis_catalog::CatalogPolicy {
+        culprit_yugabyte_knowledge::catalog_scan::archive::POLICY
     }
 
     fn project(

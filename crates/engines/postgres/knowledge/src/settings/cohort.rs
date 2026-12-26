@@ -84,10 +84,11 @@ fn configuration_for_role(
 
 /// Project the observed native value independently of catalog completeness and action authority.
 pub fn project(row: &SettingObservation) -> Option<Setting> {
-    if !row.is_valid()
-        || row.nature != SettingNature::Configuration
-        || !matches!(row.scope, MeasurementScope::Server | MeasurementScope::Session)
-    {
+    // A report also shows what our own session or login chose. That is a state, and no configuration of the server.
+    let is_ours = row.scope == MeasurementScope::Session && row.nature == SettingNature::State;
+    let is_configured = matches!(row.scope, MeasurementScope::Server | MeasurementScope::Session)
+        && row.nature == SettingNature::Configuration;
+    if !row.is_valid() || !(is_ours || is_configured) {
         return None;
     }
     crate::family::settings::project(

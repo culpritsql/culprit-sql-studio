@@ -32,11 +32,8 @@ fn facts<'a>(original: &'a NativeProjection<'a>) -> impl Iterator<Item = Option<
 }
 
 impl CatalogProjection for RetainedCatalog {
-    fn scope(&self) -> culprit_evidence::original_projection::catalog::CatalogPolicy {
-        culprit_evidence::original_projection::catalog::CatalogPolicy {
-            requires_local_owner_without_incarnation: true,
-            shares_cluster_catalog: false,
-        }
+    fn scope(&self) -> culprit_protocol::synthesis_catalog::CatalogPolicy {
+        culprit_mssql::synthesis::catalog_projection::POLICY
     }
 
     fn qualify(&self, selection: &mut CatalogSelection<'_, TelemetryRecord>) {

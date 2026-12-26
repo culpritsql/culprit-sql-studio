@@ -1,6 +1,9 @@
 //! Select native catalog observations at the acquisition cutoff. Native scope
 //! qualification comes from the source owner and never follows from the clock alone.
 pub mod coverage;
+mod policy;
+
+pub use policy::{CatalogPolicy, SavedNumbers, SavedObject, TableNumber};
 
 use chrono::{DateTime, Utc};
 use culprit_model::{
@@ -172,6 +175,13 @@ where
             },
             Self::Sequence(sequence) => CatalogObjectRef::Sequence { name: sequence.name.clone() },
         }
+    }
+
+    /// Whether the row is about one of these tables, given by schema and name. A foreign key is about two.
+    pub fn is_about(&self, tables: &std::collections::BTreeSet<(String, String)>) -> bool {
+        let named = |schema: &str, table: &str| tables.contains(&(schema.to_owned(), table.to_owned()));
+        self.object_reference().table().is_some_and(|(schema, table)| named(schema, table))
+            || matches!(self, Self::ForeignKey(key) if named(&key.ref_schema, &key.ref_table))
     }
 }
 

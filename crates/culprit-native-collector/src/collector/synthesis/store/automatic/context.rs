@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::collector::outbox::repository::JournalRead;
+use culprit_core::retained_synthesis::collected_evidence::catalog_policy;
 use culprit_model::locate_error;
 use culprit_model::time::canonical_time;
 use culprit_model::{Engine, Roster};
@@ -217,7 +218,7 @@ impl Files {
             .collect::<Vec<_>>();
         let exact_ancestry = selection.context.len();
         let mut hints = Vec::new();
-        let (mut unknown_scope, mut dropped) = (false, false);
+        let (mut unqualified, mut dropped) = (false, false);
         let mut point_hints = Vec::new();
         let mut point_issues = Vec::new();
         for anchor in anchors {
@@ -238,25 +239,23 @@ impl Files {
                     point_hints.push((hint, binding));
                 }
             }
-            match self.journal.with_conn(|conn| catalog::select(conn, anchor))? {
-                catalog::CatalogSelection::UnknownScope => unknown_scope = true,
-                catalog::CatalogSelection::Known { catalogs, dropped: gone } => {
-                    dropped |= gone;
-                    for hint in catalogs {
-                        if hints.len() >= MAX_CANDIDATES {
-                            break;
-                        }
-                        if !hints.iter().any(|before: &catalog::CatalogHint| before.capture == hint.capture) {
-                            hints.push(hint);
-                        }
-                    }
+            let policy = catalog_policy(admitted);
+            let found = self.journal.with_conn(|conn| catalog::select(conn, anchor, &policy))?;
+            dropped |= found.dropped;
+            unqualified |= found.unqualified;
+            for hint in found.catalogs {
+                if hints.len() >= MAX_CANDIDATES {
+                    break;
+                }
+                if !hints.iter().any(|before: &catalog::CatalogHint| before.capture == hint.capture) {
+                    hints.push(hint);
                 }
             }
         }
         for issue in point_issues {
             selection.issue(issue);
         }
-        if unknown_scope {
+        if unqualified {
             selection.issue(SynthesisContextIssue::UnqualifiedCatalogScope);
         }
         let retained = point_hints
@@ -351,14 +350,15 @@ impl Files {
             if !linked && !plan.catalogs.contains(&key) && point.is_none() {
                 return Err(locate_error!(integrity()));
             }
-            if plan.catalogs.contains(&key)
-                && !std::iter::once(&primary).chain(&context).any(|anchor| {
+            if plan.catalogs.contains(&key) {
+                let policy = catalog_policy(self.admit_original(capture, roster)?);
+                if !std::iter::once(&primary).chain(&context).any(|anchor| {
                     anchor.original() != capture.original()
                         && !matches!(anchor.source().observation, SourceObservation::Diagnostics(_))
-                        && catalog::matches_anchor(capture, anchor)
-                })
-            {
-                return Err(locate_error!(integrity()));
+                        && catalog::matches_anchor(capture, anchor, &policy)
+                }) {
+                    return Err(locate_error!(integrity()));
+                }
             }
             if let Some(point) = point {
                 let anchor = frozen_anchor(point, &primary, &context)?;

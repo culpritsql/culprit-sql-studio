@@ -26,12 +26,13 @@ impl SettingRow {
     pub fn into_observation(self, node: Option<&str>) -> Result<SettingObservation> {
         let scope = self.scope(if node.is_some() { MeasurementScope::Node } else { MeasurementScope::Server });
         let native_is_default = self.is_default();
+        let is_own_choice = scope == MeasurementScope::Session && !self.is_configured();
         let observation = SettingObservation {
             source: SOURCE.into(),
             namespace: namespace(node),
             name: self.name,
             scope,
-            nature: SettingNature::Configuration,
+            nature: if is_own_choice { SettingNature::State } else { SettingNature::Configuration },
             value: None,
             value_in_use: self.setting,
             value_for_secondary: None,
@@ -56,6 +57,15 @@ impl SettingRow {
             "user" | "superuser" | "backend" | "superuser-backend" => MeasurementScope::Session,
             _ => server_scope,
         }
+    }
+
+    /// Whether the server took the value from its own configuration or from that of the database, by its own words. Each
+    /// session that chooses nothing gets the same one. `user` and `database user` are only about the login that asked.
+    fn is_configured(&self) -> bool {
+        matches!(
+            self.source.as_deref(),
+            Some("default" | "configuration file" | "command line" | "environment variable" | "global" | "database")
+        )
     }
 
     /// Another value than the built-in one is never the default. The same one can still stand in a file.
@@ -156,6 +166,10 @@ pub fn namespace(node: Option<&str>) -> String {
     }
 }
 
+fn names_a_node(namespace: &str) -> bool {
+    namespace.strip_prefix(NAMESPACE).and_then(|rest| rest.strip_prefix('@')).is_some_and(|node| !node.is_empty())
+}
+
 /// Scope and units in a recorded setting carry meaning independently of driver or access path.
 pub fn project(
     namespace: &str,
@@ -167,12 +181,8 @@ pub fn project(
 ) -> Option<Setting> {
     let scope = match scope {
         MeasurementScope::Server if namespace == NAMESPACE => "server",
-        MeasurementScope::Session if namespace == NAMESPACE => "session",
-        MeasurementScope::Node
-            if namespace.strip_prefix(NAMESPACE)?.strip_prefix('@').is_some_and(|id| !id.is_empty()) =>
-        {
-            "node"
-        }
+        MeasurementScope::Session if namespace == NAMESPACE || names_a_node(namespace) => "session",
+        MeasurementScope::Node if names_a_node(namespace) => "node",
         _ => return None,
     };
     Some(Setting {
@@ -333,6 +343,33 @@ mod tests {
             assert_eq!((other.native_source.as_deref(), other.native_is_default), (Some(source), Some(is_default)));
             assert_eq!(other.scope, MeasurementScope::Server);
         }
+    }
+
+    /// Only the server's own words count. `reset_val` of a value that our session set has none of them if nobody chose it for
+    /// the login, and then it can also come from the client.
+    #[test]
+    fn a_value_is_configured_if_every_session_gets_it_that_chooses_none() {
+        for (source, reset_source, expected) in [
+            ("default", None, true),
+            ("configuration file", None, true),
+            ("command line", None, true),
+            ("environment variable", None, true),
+            ("global", None, true),
+            ("database", None, true),
+            ("user", None, false),
+            ("database user", None, false),
+            ("client", None, false),
+            ("session", None, false),
+            ("session", Some("database"), true),
+            ("session", Some("user"), false),
+        ] {
+            let row = answer(source, reset_source, "4096", "user");
+            assert_eq!(row.scope, MeasurementScope::Session);
+            let is_configured = row.nature == SettingNature::Configuration;
+            assert_eq!(is_configured, expected, "{source}, {reset_source:?}");
+        }
+        // No session can change this one, so the value is the server's wherever it came from.
+        assert_eq!(answer("session", None, "4096", "sighup").nature, SettingNature::Configuration);
     }
 
     #[test]

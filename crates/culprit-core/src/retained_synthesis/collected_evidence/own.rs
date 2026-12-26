@@ -321,6 +321,11 @@ pub fn needs_statements(source: &CollectionDescription) -> bool {
     saved.is_some_and(|(saved, subject)| captures.needs_statements(saved, subject))
 }
 
+/// What this engine declares about which of its saved catalogs are of one database. `catalog::qualify` decides with it.
+pub fn catalog_policy(engine: Engine) -> culprit_protocol::synthesis_catalog::CatalogPolicy {
+    crate::native_spec(engine).retained_catalog().scope()
+}
+
 /// Why no check looked for findings in this capture.
 pub(crate) fn without_findings<Finding>(source: &CollectionDescription) -> ProjectedFindings<Finding> {
     match use_in_scan(source) {

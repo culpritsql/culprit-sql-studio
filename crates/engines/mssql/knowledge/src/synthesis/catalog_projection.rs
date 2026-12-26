@@ -19,9 +19,15 @@ use culprit_model::{
 };
 use culprit_mssql_portable::reports::catalog::{MssqlIndexParentKind, MssqlIndexUsage};
 use culprit_protocol::{
-    DatasetFields, ProjectedCatalog, ProjectedCatalogRow, synthesis_catalog::coverage::CatalogCoverage,
+    DatasetFields, ProjectedCatalog, ProjectedCatalogRow,
+    synthesis_catalog::{CatalogPolicy, coverage::CatalogCoverage},
 };
 use std::collections::BTreeMap;
+
+/// The epoch of a local capture holds the GUID of the database and of its recovery fork, so a database that was dropped and
+/// created again never matches. Each row brings its own numbers, and `MssqlFact::coherent_catalog` compares them.
+pub const POLICY: CatalogPolicy =
+    CatalogPolicy { requires_local_owner_without_incarnation: true, shares_cluster_catalog: false, numbers: None };
 
 impl From<&ProjectedTable> for CatalogObjectRef {
     fn from(table: &ProjectedTable) -> Self {

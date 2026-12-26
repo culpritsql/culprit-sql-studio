@@ -60,15 +60,13 @@ pub fn project_node(
         .collect())
 }
 
-/// Only a native node-level observation describes a shared server setting. A session override does not.
+/// What this node is configured with. What a session or its login chose for itself is not part of that.
 pub fn project_observation(
     row: &culprit_protocol::settings::SettingObservation,
 ) -> Option<culprit_model::catalog::Setting> {
+    use culprit_model::MeasurementScope::{Node, Session};
     use culprit_protocol::settings::SettingNature;
-    if !row.is_valid()
-        || row.nature != SettingNature::Configuration
-        || row.scope != culprit_model::MeasurementScope::Node
-    {
+    if !row.is_valid() || row.nature != SettingNature::Configuration || !matches!(row.scope, Node | Session) {
         return None;
     }
     crate::family::settings::project(
@@ -79,4 +77,30 @@ pub fn project_observation(
         row.unit.as_deref(),
         row.default_value.as_deref(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `yb_enable_cbo` can be set by any session, but only the node's configuration changes it for all of them.
+    #[test]
+    fn a_node_is_configured_with_what_its_own_configuration_says_and_not_with_the_choice_of_a_login() {
+        let projected = |context: &str, source: &str| {
+            let row = crate::family::settings::SettingRow {
+                name: "yb_enable_cbo".into(),
+                setting: Some("on".into()),
+                unit: None,
+                boot_value: None,
+                source: Some(source.into()),
+                context: context.into(),
+                pending_restart: false,
+            };
+            project_observation(&row.into_observation(Some("node-1")).unwrap()).map(|setting| setting.scope)
+        };
+        assert_eq!(projected("postmaster", "configuration file").as_deref(), Some("node"));
+        assert_eq!(projected("user", "configuration file").as_deref(), Some("session"));
+        assert_eq!(projected("user", "user"), None);
+        assert_eq!(projected("user", "client"), None);
+    }
 }

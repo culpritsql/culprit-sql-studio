@@ -1,6 +1,9 @@
 //! A competing original can change the result even when a tie leaves no selected head.
 //! Authenticate every eligible candidate before the ranking is allowed to supply context.
-use super::{CatalogPolicy, CatalogSource};
+use super::{
+    CatalogRow, CatalogSource, qualify,
+    subjects::{Subjects, numbers_in},
+};
 use crate::{
     analytical::evidence::EvidenceDomain,
     original_projection::{
@@ -13,11 +16,13 @@ use crate::{
 };
 use culprit_model::{Result, Roster, derived_diagnosis::DerivedContextIssue as Issue, locate_error};
 use culprit_protocol::{
-    CatalogHeads, DatasetFields, RetainedRecord, StateSnapshotDescription, settings::SettingObservation,
-    synthesis_catalog::CatalogRole,
+    CatalogHeads, DatasetFields, RetainedRecord, StateSnapshotDescription,
+    settings::SettingObservation,
+    synthesis_catalog::{CatalogPolicy, CatalogRole, SavedNumbers, SavedObject},
 };
+use std::{cmp::Reverse, collections::BTreeSet};
 
-type Original<'a, Row> = &'a OriginalProjection<'a, Row>;
+pub(super) type Original<'a, Row> = &'a OriginalProjection<'a, Row>;
 
 struct Candidate<'a, Row: RetainedRecord, Dataset> {
     input: usize,
@@ -40,6 +45,7 @@ pub struct CatalogInputs<'a, D: EvidenceDomain> {
 impl<'a, D: EvidenceDomain> CatalogInputs<'a, D>
 where
     D::Source: CatalogSource,
+    D::Row: CatalogRow,
 {
     pub fn companions(primary: Original<'a, D::Row>, originals: &'a [Original<'a, D::Row>]) -> Self {
         Self { primary, originals, role: CatalogRole::Companion }
@@ -112,7 +118,7 @@ where
             } else {
                 Self::authenticate(primary)?;
             }
-            settings.consider(0, primary, header, policy.qualify(primary.source(), primary.source()))?;
+            settings.consider(0, primary, header, qualify(&policy, primary.source(), primary.source()))?;
         }
         let selection = inputs.rank(policy, roster, Some(&mut settings))?;
         Ok(ReplayCatalog { selection, changes: settings.finish()?, primary_settings })
@@ -141,7 +147,7 @@ where
             if matches!(self.role, CatalogRole::Primary) {
                 roster.admit_value(source)?;
             }
-            let scope = policy.qualify(self.primary.source(), source);
+            let scope = qualify(&policy, self.primary.source(), source);
             let eligible =
                 heads.consider(original, header.dataset, input, original.collected_until(), scope.is_some())?;
             if eligible && matches!(self.role, CatalogRole::Companion) {
@@ -157,7 +163,13 @@ where
         // Native index definitions can refer to the column context. Bind them last,
         // retaining the original input numbers for all projected references.
         heads.sort_by_key(|head| (head.dataset == DatasetFields::Indexes, head.input));
-        let mut selected = CatalogSelection { primary: self.primary, role: self.role, originals: Vec::new(), issues };
+        let mut selected = CatalogSelection {
+            primary: self.primary,
+            role: self.role,
+            originals: Vec::new(),
+            issues,
+            replaced: BTreeSet::new(),
+        };
         for head in heads {
             let original = head.original;
             admit_records_in(original.source(), original.records().iter().map(|row| row.row()), roster)?;
@@ -166,6 +178,9 @@ where
             } else {
                 selected.partial();
             }
+        }
+        if let Some(numbers) = policy.numbers {
+            selected.keep_one_subject(numbers);
         }
         Ok(selected)
     }
@@ -178,6 +193,8 @@ pub struct CatalogSelection<'a, Row: RetainedRecord> {
     role: CatalogRole,
     originals: Vec<(u16, Original<'a, Row>)>,
     issues: Vec<Issue>,
+    /// Tables that are not the same ones in all captures, by schema and name.
+    replaced: BTreeSet<(String, String)>,
 }
 
 impl<'a, Row: RetainedRecord> CatalogSelection<'a, Row>
@@ -218,10 +235,51 @@ where
         self.originals.retain(|(_, original)| {
             original.source().snapshot().is_some_and(|header| header.dataset == DatasetFields::Settings)
         });
-        self.issues.push(Issue::ChangedCatalogSubject);
+        self.changed_subject();
     }
 
-    pub fn into_parts(self) -> (Vec<(u16, Original<'a, Row>)>, Vec<Issue>) {
-        (self.originals, self.issues)
+    fn changed_subject(&mut self) {
+        if !self.issues.contains(&Issue::ChangedCatalogSubject) {
+            self.issues.push(Issue::ChangedCatalogSubject);
+        }
     }
+
+    pub fn into_parts(self) -> SelectedCatalogs<'a, Row> {
+        SelectedCatalogs { originals: self.originals, issues: self.issues, replaced: self.replaced }
+    }
+}
+
+impl<'a, Row: RetainedRecord + CatalogRow> CatalogSelection<'a, Row>
+where
+    Row::Source: CatalogSource,
+{
+    /// The names stay the same when a database or a table is dropped and created again. The primary says which database it
+    /// is, or else the newest capture. One table that was created again costs the others nothing.
+    fn keep_one_subject(&mut self, read: fn(SavedObject<'a>) -> SavedNumbers<'a>) {
+        let primary = self.primary;
+        let mut subjects = Subjects::default();
+        subjects.is_of_this_database(numbers_in(primary, read));
+        let ended = |original: Original<'a, Row>| culprit_model::parse_utc_instant(original.collected_until()).ok();
+        let mut newest_first = self.originals.iter().map(|(_, original)| *original).collect::<Vec<_>>();
+        newest_first.sort_by_key(|original| Reverse(ended(original)));
+        let mut others = Vec::new();
+        for original in newest_first {
+            if original.capture() == primary.capture() || subjects.is_of_this_database(numbers_in(original, read)) {
+                subjects.add_tables(numbers_in(original, read));
+            } else {
+                others.push(original.capture());
+            }
+        }
+        self.replaced = subjects.replaced();
+        if !others.is_empty() || !self.replaced.is_empty() {
+            self.originals.retain(|(_, original)| !others.contains(&original.capture()));
+            self.changed_subject();
+        }
+    }
+}
+
+pub struct SelectedCatalogs<'a, Row: RetainedRecord> {
+    pub originals: Vec<(u16, Original<'a, Row>)>,
+    pub issues: Vec<Issue>,
+    pub replaced: BTreeSet<(String, String)>,
 }

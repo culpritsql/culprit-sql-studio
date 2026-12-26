@@ -84,13 +84,14 @@ impl CatalogContext {
         let primary = selection.primary();
         let role = selection.role();
         projection.qualify(&mut selection);
-        let (heads, issues) = selection.into_parts();
+        let selected = selection.into_parts();
         let mut context = Self {
             primary: Some((primary.original().clone(), primary.source().target.clone())),
-            coverage: CatalogCoverage::with_issues(issues),
+            coverage: CatalogCoverage::with_issues(selected.issues),
+            provenance: CatalogProvenance::without(selected.replaced),
             ..Default::default()
         };
-        for (index, original) in heads {
+        for (index, original) in selected.originals {
             context.project(index, original, owner, projection.as_mut())?;
         }
         projection.finish(&mut context);

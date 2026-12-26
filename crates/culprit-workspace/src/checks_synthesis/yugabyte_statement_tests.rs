@@ -2,12 +2,7 @@
 //! read that didn't say which node it asked looked complete and never became a report.
 use super::*;
 use crate::TelemetryRequest;
-use culprit_model::{derived_diagnosis::DerivedOutputCoverage, limits::OperationGuard};
-use culprit_native_collector::collector::{
-    analytical::test_support::LocalCaptureFixture,
-    outbox::CompletedCaptureBudget,
-    synthesis::{AutomaticSynthesis, SynthesisTurn},
-};
+use culprit_model::derived_diagnosis::DerivedOutputCoverage;
 use culprit_pgwire::scripted_server::{Reply, Server};
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, connection::ConnectionSpec};
@@ -73,26 +68,6 @@ impl Node {
     }
 }
 
-/// Keeps the reports that the collector publishes.
-struct Published {
-    checks: ChecksSynthesizer,
-    reports: Arc<Mutex<Vec<DerivedDiagnosis>>>,
-}
-
-impl Synthesizer for Published {
-    fn analyzer(&self) -> ComponentVersion {
-        self.checks.analyzer()
-    }
-    fn rules_version(&self) -> &str {
-        self.checks.rules_version()
-    }
-    fn synthesize(&self, input: &SynthesisInput) -> Result<Synthesis> {
-        let synthesis = self.checks.synthesize(input)?;
-        self.reports.lock().unwrap().push(synthesis.diagnosis.clone());
-        Ok(synthesis)
-    }
-}
-
 /// The report of the last of these reads.
 async fn report(reads: &[(SnapshotDataset, Node)]) -> DerivedDiagnosis {
     let now = Arc::new(Mutex::new(reads[0].1));
@@ -109,11 +84,7 @@ async fn report(reads: &[(SnapshotDataset, Node)]) -> DerivedDiagnosis {
     })
     .unwrap();
 
-    let reports = Arc::new(Mutex::new(Vec::new()));
-    let checks = super::operational_tests::policy();
-    let published = Arc::new(Published { checks, reports: reports.clone() });
-    let automatic = AutomaticSynthesis::new(published, CompletedCaptureBudget::default()).unwrap();
-    let mut kept: Option<LocalCaptureFixture> = None;
+    let mut captures = Vec::new();
     for (dataset, node) in reads {
         *now.lock().unwrap() = *node;
         let request = CollectionRequest {
@@ -131,23 +102,9 @@ async fn report(reads: &[(SnapshotDataset, Node)]) -> DerivedDiagnosis {
         };
         let completed = initial.completed(source.finish().await.unwrap()).unwrap().expect("the node didn't change");
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        match &mut kept {
-            Some(kept) => drop(Box::pin(kept.append_original(completed, records)).await),
-            None => {
-                let first = LocalCaptureFixture::with_automatic_synthesis(completed, records, &automatic);
-                kept = Some(Box::pin(first).await);
-            }
-        }
+        captures.push((completed, records));
     }
-
-    let outbox = kept.unwrap().outbox.take().unwrap();
-    loop {
-        let guard = OperationGuard::new(CompletedCaptureBudget::default().timeout).unwrap();
-        let turn = outbox.delivery().synthesize_pending(&automatic, guard.handle(), ()).await.unwrap();
-        let SynthesisTurn::Committed { queue_retired, .. } = turn else { break };
-        assert!(queue_retired);
-    }
-    reports.lock().unwrap().pop().expect("the last read became a report")
+    published_reports::reports(captures).await.pop().expect("the last read became a report")
 }
 
 const fn at(clock: &'static str, calls: u64, busy_ms: f64) -> Node {

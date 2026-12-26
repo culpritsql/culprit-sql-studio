@@ -8,8 +8,14 @@ use culprit_model::{
     catalog::{IndexStat, NativeCatalogCounters, StatisticsInfo},
     native_counters::{NativeCounterSet, counter_number},
 };
-use culprit_protocol::{ProjectedCatalog as Projection, ProjectedCatalogRow as Row};
+use culprit_protocol::{ProjectedCatalog as Projection, ProjectedCatalogRow as Row, synthesis_catalog::CatalogPolicy};
 use std::collections::BTreeMap;
+
+pub const POLICY: CatalogPolicy = CatalogPolicy {
+    requires_local_owner_without_incarnation: false,
+    shares_cluster_catalog: false,
+    numbers: Some(crate::family::retained_catalog::numbers),
+};
 
 #[derive(Default)]
 pub struct Archive {

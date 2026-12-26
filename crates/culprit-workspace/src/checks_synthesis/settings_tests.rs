@@ -679,6 +679,8 @@ async fn the_saved_settings_of_an_azure_sql_database_are_judged_as_its_own() {
     assert!(judged(records).await.is_empty());
 }
 
+#[cfg(feature = "collector")]
+mod compared;
 mod global_variables;
 
 mod server_version_pins;

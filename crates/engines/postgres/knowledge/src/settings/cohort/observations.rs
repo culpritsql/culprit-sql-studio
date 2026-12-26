@@ -43,6 +43,11 @@ fn missing_values_native_scopes_and_defaults_do_not_become_empty_or_global_confi
     value.scope = MeasurementScope::Session;
     assert_eq!(project(&value).unwrap().scope, "session");
     assert_eq!(configuration_for_role(&value, Some(true)).unwrap_err(), PostgresSettingsAdviceLimit::SessionValue);
+    value.nature = SettingNature::State;
+    assert_eq!(project(&value).unwrap().scope, "session", "a report shows what the session chose too");
+    value.scope = MeasurementScope::Server;
+    assert!(project(&value).is_none(), "a server chooses nothing itself");
+    value.nature = SettingNature::Configuration;
     value.scope = MeasurementScope::Database;
     assert!(project(&value).is_none());
     value.scope = MeasurementScope::Server;

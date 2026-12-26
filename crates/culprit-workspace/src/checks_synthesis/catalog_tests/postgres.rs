@@ -23,11 +23,25 @@ pub(super) fn snapshot(dataset: SnapshotDataset, src_name: &str, records: u32) -
     }
 }
 
+/// A table and the object IDs that the server gave it and its database.
+#[derive(Clone, Copy)]
+pub(super) struct Relation {
+    pub database: &'static str,
+    pub oid: &'static str,
+    pub name: &'static str,
+}
+
+const USERS: Relation = Relation { database: "16384", oid: "50000", name: "users" };
+
 pub(super) fn table() -> TelemetryRecord {
+    table_of(USERS)
+}
+
+pub(super) fn table_of(relation: Relation) -> TelemetryRecord {
     let table = NativeCounterSet {
         ratios: vec![],
         ratio_gaps: vec![],
-        identity: NativeIdentity::new("50000").qualified("database_oid", "16384"),
+        identity: NativeIdentity::new(relation.oid).qualified("database_oid", relation.database),
         scope: MeasurementScope::Database,
         counters: vec![NativeCounterSample::gauge(
             "rows",
@@ -39,7 +53,7 @@ pub(super) fn table() -> TelemetryRecord {
         )],
         properties: std::collections::BTreeMap::from([
             ("schema_name".into(), "public".into()),
-            ("table_name".into(), "users".into()),
+            ("table_name".into(), relation.name.into()),
             ("relation_kind".into(), "r".into()),
             ("has_pk".into(), "true".into()),
             ("size_basis".into(), "catalog-estimate".into()),
@@ -53,12 +67,16 @@ pub(super) fn table() -> TelemetryRecord {
 }
 
 pub(super) fn column(name: &str, ord: &str) -> TelemetryRecord {
+    column_of(USERS, name, ord)
+}
+
+pub(super) fn column_of(relation: Relation, name: &str, ord: &str) -> TelemetryRecord {
     let raw = CatalogRow {
-        native_id: format!("50000:{ord}"),
+        native_id: format!("{}:{ord}", relation.oid),
         properties: std::collections::BTreeMap::from([
-            ("relation_oid".into(), "50000".into()),
+            ("relation_oid".into(), relation.oid.into()),
             ("schema_name".into(), "public".into()),
-            ("table_name".into(), "users".into()),
+            ("table_name".into(), relation.name.into()),
             ("column_name".into(), name.into()),
             ("data_type".into(), "text".into()),
             ("nullable".into(), "false".into()),
@@ -68,7 +86,7 @@ pub(super) fn column(name: &str, ord: &str) -> TelemetryRecord {
         has_definition: false,
         digests: Default::default(),
     };
-    let def = raw.bind(COLUMNS, "16384").unwrap();
+    let def = raw.bind(COLUMNS, relation.database).unwrap();
     TelemetryRecord::ObjectDefinition(
         ObjectDefinitionRecord::new(COLUMNS.source().into(), ObjectDefinitionFact::NativeCatalog(Box::new(def)))
             .unwrap(),
@@ -83,10 +101,22 @@ pub(super) fn index(
     key_opc: Option<&str>,
     expr_md5: Option<&str>,
 ) -> TelemetryRecord {
-    let id = NativeIdentity::new(oid).qualified("table_oid", "50000").qualified("database_oid", "16384");
+    index_of(USERS, oid, name, keys, opc_oids, key_opc, expr_md5)
+}
+
+pub(super) fn index_of(
+    relation: Relation,
+    oid: &str,
+    name: &str,
+    keys: &str,
+    opc_oids: &str,
+    key_opc: Option<&str>,
+    expr_md5: Option<&str>,
+) -> TelemetryRecord {
+    let id = NativeIdentity::new(oid).qualified("table_oid", relation.oid).qualified("database_oid", relation.database);
     let mut props = std::collections::BTreeMap::from([
         ("schema_name".into(), "public".into()),
-        ("table_name".into(), "users".into()),
+        ("table_name".into(), relation.name.into()),
         ("index_name".into(), name.into()),
         ("kind".into(), "btree".into()),
         ("indisunique".into(), "false".into()),

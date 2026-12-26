@@ -320,6 +320,10 @@ impl super::NativeSettings for Mysql {
 }
 
 impl catalogs::CatalogProjection for culprit_mysql_knowledge::catalog::TableEngines {
+    fn scope(&self) -> culprit_protocol::synthesis_catalog::CatalogPolicy {
+        culprit_mysql_knowledge::catalog::archive::POLICY
+    }
+
     fn project(
         &mut self,
         catalog: &mut catalogs::CatalogContext,

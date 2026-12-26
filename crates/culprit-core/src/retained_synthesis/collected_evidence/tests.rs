@@ -8,6 +8,7 @@ use crate::evidence::NativeProjection;
 use crate::telemetry::*;
 use crate::{SnapshotDraft as Snapshot, source_id};
 use culprit_evidence::analytical::evidence::*;
+use culprit_evidence::original_projection::catalog::{places, qualify};
 use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_evidence::original_projection::state::complete_catalog;
 use culprit_model::EngineId;
@@ -30,7 +31,7 @@ use culprit_mssql::{
 };
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::EvidenceGap;
-use culprit_protocol::{CollectionTarget, SourcePartition, TelemetryStream};
+use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition, TelemetryStream};
 use std::sync::Arc;
 
 use crate::test_support::captures::{self, ReadOnlyFixture};
@@ -446,18 +447,96 @@ fn shared_cluster_catalogs_do_not_make_settings_portable_across_nodes() {
     let policy = crate::native_spec(roster.require(&engine).unwrap()).retained_catalog().scope();
     let mut database =
         culprit_model::identity::DatabaseIdentity::server(engine, "orders", "cluster.example.test", 5433, None);
+    let without = local_settings(database.clone().into());
+    let tables = snapshot_source(without.target.clone(), "tables", SnapshotDataset::Tables, 0);
+    assert!(qualify(&policy, &without, &tables).is_some(), "the address says which cluster it is");
+    assert!(places(&without).contains(&tables.partition));
     database.incarnation = Some("orders-owner".into());
     let primary = local_settings(database.into());
     let tables = snapshot_source(primary.target.clone(), "tables", SnapshotDataset::Tables, 0);
     let global_settings = snapshot_source(primary.target.clone(), "settings", SnapshotDataset::Settings, 0);
-    assert!(policy.qualify(&primary, &tables).is_some());
-    assert!(policy.qualify(&primary, &global_settings).is_none());
-    assert!(policy.qualify(&primary, &primary).is_some());
+    assert!(qualify(&policy, &primary, &tables).is_some());
+    assert!(qualify(&policy, &primary, &global_settings).is_none());
+    assert!(qualify(&policy, &primary, &primary).is_some());
     let mut other = primary.clone();
     let SourcePartition::InstanceLocal { epoch, .. } = &mut other.partition else { unreachable!() };
     *epoch = Some("generation-2".into());
     assert!(other.partition_is_consistent());
-    assert!(policy.qualify(&primary, &other).is_none());
+    assert!(qualify(&policy, &primary, &other).is_none());
+}
+
+/// The address says which database it is where the engine gives it no incarnation. A read that names its server process
+/// is no worse than one that doesn't.
+#[test]
+fn catalogs_of_one_address_belong_together_unless_they_name_two_server_processes() {
+    use culprit_portable_roster::engine_ids::{MYSQL, POSTGRES};
+    let roster = culprit_portable_roster::builtin_roster();
+    for (engine, format, version) in [
+        (POSTGRES, NativeSettingsFormat::PostgresSettings, "180000"),
+        (MYSQL, NativeSettingsFormat::MysqlGlobalVariables, "8.4.6"),
+    ] {
+        let policy = crate::native_spec(roster.require(&engine).unwrap()).retained_catalog().scope();
+        let of = |host: &str| -> CollectionTarget {
+            culprit_model::identity::DatabaseIdentity::server(engine.clone(), "orders", host, 5432, None).into()
+        };
+        let here = of("orders.example.test");
+        let tables = snapshot_source(here.clone(), "tables", SnapshotDataset::Tables, 0);
+        let indexes = snapshot_source(here.clone(), "indexes", SnapshotDataset::Indexes, 0);
+        assert!(qualify(&policy, &tables, &indexes).is_some(), "{engine}");
+        let elsewhere = snapshot_source(of("other.example.test"), "indexes", SnapshotDataset::Indexes, 0);
+        assert!(qualify(&policy, &tables, &elsewhere).is_none(), "{engine}");
+
+        let process_of = |server: &str, epoch: &str| SourcePartition::InstanceLocal {
+            member: Some(SharedResourceIdentity {
+                engine: engine.clone(),
+                kind: SharedResourceKind::Instance,
+                namespace: NativeIdentity::new("orders-server"),
+                native: NativeIdentity::new(server),
+            }),
+            epoch: Some(epoch.into()),
+        };
+        let process = |epoch: &str| process_of("orders-member", epoch);
+        let settings_in = |partition: SourcePartition| {
+            let mut source = snapshot_source(here.clone(), "settings", SnapshotDataset::Settings, 0);
+            let SourceObservation::Snapshot { snapshot, .. } = source.observation else { panic!() };
+            let execution = NativeReadContext {
+                target: here.clone(),
+                partition,
+                observed_from: snapshot.observed_from.clone(),
+                observed_until: snapshot.observed_until.clone(),
+                database_writable: Some(true),
+            };
+            let context = NativeSettingsContext { format, version: version.into() };
+            source.observation = SourceObservation::snapshot_acquisition(snapshot, execution, Some(context));
+            assert!(source.partition_is_consistent(), "{engine}");
+            source
+        };
+        let settings_of = |epoch: &str| settings_in(process(epoch));
+        let settings = settings_of("first");
+        assert!(qualify(&policy, &tables, &settings).is_some(), "{engine}: only one of them names its process");
+        assert!(qualify(&policy, &settings, &tables).is_some(), "{engine}");
+        assert!(qualify(&policy, &settings, &settings_of("first")).is_some(), "{engine}");
+        let restarted = settings_of("second");
+        assert!(qualify(&policy, &settings, &restarted).is_some(), "{engine}: many settings only change that way");
+        let other_server = settings_in(process_of("another-member", "first"));
+        assert!(qualify(&policy, &settings, &other_server).is_none(), "{engine}: it took over the address");
+
+        // What one process counted is about the tables of the database, and never about another process.
+        let mut counted = tables.clone();
+        counted.partition = process("first");
+        assert!(qualify(&policy, &counted, &indexes).is_some(), "{engine}");
+        assert!(qualify(&policy, &indexes, &counted).is_none(), "{engine}");
+        assert!(qualify(&policy, &counted, &restarted).is_none(), "{engine}: the settings of a process that ended");
+        let unnamed = snapshot_source(here.clone(), "settings", SnapshotDataset::Settings, 0);
+        assert!(qualify(&policy, &counted, &unnamed).is_none(), "{engine}: nobody knows whose settings these are");
+
+        // The collector looks for them where they are filed.
+        assert_eq!(places(&tables), [SourcePartition::Target], "{engine}");
+        assert_eq!(places(&settings), [SourcePartition::Target, process("first")], "{engine}");
+        assert_eq!(places(&counted), [process("first"), SourcePartition::Target], "{engine}");
+        counted.partition = SourcePartition::InstanceLocal { member: None, epoch: None };
+        assert!(places(&counted).is_empty(), "{engine}: nobody knows which process this was");
+    }
 }
 
 #[test]
@@ -468,16 +547,16 @@ fn only_the_history_acquisition_can_qualify_settings_from_a_specific_local_owner
     let mut local = local_settings(primary.target.clone());
     let SourceObservation::QueryHistory(history) = &mut primary.observation else { unreachable!() };
     history.acquisition_owner = None;
-    assert!(policy.qualify(&primary, &local).is_none());
+    assert!(qualify(&policy, &primary, &local).is_none());
     let SourceObservation::QueryHistory(history) = &mut primary.observation else { unreachable!() };
     let mut acquisition = local.snapshot_read_context().unwrap();
     acquisition.database_writable = Some(true);
     history.acquisition_owner = Some(Box::new(acquisition));
-    assert!(policy.qualify(&primary, &local).is_some());
+    assert!(qualify(&policy, &primary, &local).is_some());
     let SourcePartition::InstanceLocal { member: Some(node), .. } = &mut local.partition else { unreachable!() };
     node.native = NativeIdentity::new("node-2");
     assert!(local.partition_is_consistent());
-    assert!(policy.qualify(&primary, &local).is_none());
+    assert!(qualify(&policy, &primary, &local).is_none());
 }
 
 #[tokio::test]
@@ -1983,7 +2062,7 @@ async fn session_settings_cannot_grant_catalog_coverage_or_an_interval_across_ca
     use crate::retained_synthesis::checks_synthesis::{BUILTIN_RULES_VERSION, ChecksSynthesizer};
     use culprit_evidence::original_projection::SelectedOriginals;
     use culprit_model::{MeasurementScope, derived_diagnosis::DerivedContextIssue};
-    use culprit_protocol::SynthesisProjection;
+    use culprit_protocol::{SynthesisProjection, settings::SettingNature};
 
     let (source, rows) = captures::orders_history();
     let target = source.target.clone();
@@ -1995,18 +2074,25 @@ async fn session_settings_cannot_grant_catalog_coverage_or_an_interval_across_ca
     let analyzer = ChecksSynthesizer::new(pipeline.clone(), BUILTIN_RULES_VERSION).unwrap();
     let roster = culprit_portable_roster::builtin_roster();
 
-    for scope in [MeasurementScope::Server, MeasurementScope::Session] {
+    // What the configuration gave to a session is no advice about the others, but it changes with the configuration. What
+    // the session chose itself is neither.
+    for (scope, nature, is_compared) in [
+        (MeasurementScope::Server, SettingNature::Configuration, true),
+        (MeasurementScope::Session, SettingNature::Configuration, true),
+        (MeasurementScope::Session, SettingNature::State, false),
+    ] {
         let work_mem = |value: &str| {
             let (source, mut rows) = captures::settings();
             let [TelemetryRecord::Setting(setting)] = rows.as_mut_slice() else { panic!("one native setting") };
             setting.name = "work_mem".into();
             setting.scope = scope;
+            setting.nature = nature;
             setting.value_in_use = Some(value.into());
             setting.default_value = Some("4096".into());
             setting.unit = Some("kB".into());
             setting.native_context = Some("user".into());
-            if scope == MeasurementScope::Session {
-                setting.native_source = Some("session".into());
+            if nature == SettingNature::State {
+                setting.native_source = None;
             }
             (source, rows)
         };
@@ -2025,9 +2111,10 @@ async fn session_settings_cannot_grant_catalog_coverage_or_an_interval_across_ca
         assert_eq!(observations[0].value_in_use.as_deref(), Some("8192"));
         let server = scope == MeasurementScope::Server;
         assert_eq!(snapshot.setting("work_mem").is_some(), server);
-        assert_eq!((context.settings_complete(), changes.len()), (server, usize::from(server)), "{scope:?}");
-        if !server {
-            assert!(context.issues().contains(&DerivedContextIssue::PartialCatalog));
+        let expected = (server, usize::from(is_compared));
+        assert_eq!((context.settings_complete(), changes.len()), expected, "{scope:?}, {nature:?}");
+        assert_eq!(context.issues().contains(&DerivedContextIssue::PartialCatalog), !server);
+        if !is_compared {
             assert!(plan.context_issues().contains(&DerivedContextIssue::PartialCatalog));
         }
     }

@@ -401,6 +401,10 @@ impl<'a> crate::RetainedJobContext<'a> for PostgresTimescaleJobContext<'a> {
 }
 
 impl catalogs::CatalogProjection for culprit_postgres_knowledge::catalog_scan::archive::Archive {
+    fn scope(&self) -> culprit_protocol::synthesis_catalog::CatalogPolicy {
+        culprit_postgres_knowledge::catalog_scan::archive::POLICY
+    }
+
     fn project(
         &mut self,
         catalog: &mut catalogs::CatalogContext,

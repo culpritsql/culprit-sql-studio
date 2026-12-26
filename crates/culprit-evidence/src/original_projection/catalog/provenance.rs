@@ -17,9 +17,15 @@ struct Input {
 pub struct CatalogProvenance {
     inputs: BTreeMap<u16, Input>,
     objects: BTreeMap<CatalogObjectRef, Vec<(u16, usize)>>,
+    /// Tables that are not the same ones in all captures. Nothing is said about them.
+    replaced: BTreeSet<(String, String)>,
 }
 
 impl CatalogProvenance {
+    pub fn without(replaced: BTreeSet<(String, String)>) -> Self {
+        Self { replaced, ..Self::default() }
+    }
+
     pub fn bind<Row: RetainedRecord>(&mut self, input: u16, original: &OriginalProjection<'_, Row>) -> Result<()> {
         let Entry::Vacant(slot) = self.inputs.entry(input) else {
             return Err(locate_error!(invalid()));
@@ -51,6 +57,9 @@ impl CatalogProvenance {
             return Err(locate_error!(invalid()));
         }
         for (positions, row) in projected.rows {
+            if !self.replaced.is_empty() && row.is_about(&self.replaced) {
+                continue;
+            }
             self.record(row.object_reference(), input, positions);
             rows.insert(row);
         }

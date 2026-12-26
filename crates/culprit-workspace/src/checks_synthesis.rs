@@ -139,6 +139,8 @@ mod job_execution_tests;
 mod metadata_queue_tests;
 #[cfg(test)]
 mod operational_tests;
+#[cfg(all(test, feature = "collector"))]
+mod published_reports;
 #[cfg(test)]
 mod repeated_wait_tests;
 #[cfg(test)]

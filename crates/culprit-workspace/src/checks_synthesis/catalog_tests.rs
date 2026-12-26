@@ -36,10 +36,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 mod fixture;
 mod local_owner;
+mod mysql;
 mod postgres;
 mod saved_state;
 mod schema;
+#[cfg(feature = "collector")]
+mod selected;
 mod unread_indexes;
+mod yugabyte;
 use fixture::*;
 
 #[tokio::test]
@@ -968,154 +972,15 @@ async fn standalone_mssql_postgres_and_mysql_catalog_captures_synthesize_schema_
 
     // 3. Standalone MySQL catalog sweep (`Indexes` + `Tables` + `Columns` + `ForeignKeys`) synthesizes
     //    `duplicate-index` without requiring performance_schema statement digests.
-    let mysql_db = DatabaseIdentity::server(engine_ids::MYSQL, "shop", "mysql.internal", 3306, None);
-    let mysql_snap = |dataset: SnapshotDataset, src_name: &str, records: u32| CollectionDescription {
-        target: CollectionTarget::Database(mysql_db.clone()),
-        partition: SourcePartition::Target,
-        source: src_name.into(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset,
-            observed_from: "2020-01-01T10:00:00Z".into(),
-            observed_until: "2020-01-01T10:00:01Z".into(),
-            records,
-            sources: vec![StateSourceCoverage::collected(src_name.into(), records)],
-        }),
+    let [tables, columns, keys, indexes] = mysql::audit_events();
+    let samples = [EvidenceFamily::OperationalSamples, EvidenceFamily::ObjectDefinitions];
+    let saved = async |(source, rows): mysql::Saved, sequence, at, nth: usize| {
+        capture(source, rows, sequence, at, samples[nth]).await
     };
-    let mysql_table_id = NativeIdentity::new("[\"audit_events\"]").qualified("schema", "shop");
-    let mysql_table = NativeCatalogCounters {
-        catalog: NativeCatalogDefinition {
-            identity: mysql_table_id.clone(),
-            object_type: "table".into(),
-            properties: std::collections::BTreeMap::from([
-                ("name".into(), "audit_events".into()),
-                ("engine".into(), "InnoDB".into()),
-                ("table_type".into(), "BASE TABLE".into()),
-                ("has_pk".into(), "1".into()),
-            ]),
-            definition: None,
-            predicate: None,
-            digests: Default::default(),
-        },
-        counters: NativeCounterSet {
-            ratios: vec![],
-            ratio_gaps: vec![],
-            identity: mysql_table_id,
-            scope: MeasurementScope::Database,
-            counters: vec![NativeCounterSample::gauge(
-                "row_estimate",
-                250_000,
-                CounterUnit::Count,
-                MeasurementScope::Database,
-                "information_schema.tables",
-                "row_estimate",
-            )],
-            properties: std::collections::BTreeMap::from([("object_type".into(), "table".into())]),
-        },
-    };
-    let mysql_tbl_cap = capture(
-        mysql_snap(SnapshotDataset::Tables, "information_schema.tables", 1),
-        vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
-            "information_schema.tables",
-            mysql_table.catalog.key().unwrap(),
-            culprit_core::ObservationBody::CatalogCounters(Box::new(mysql_table)),
-        ))],
-        241,
-        "2020-01-01T10:00:00Z",
-        EvidenceFamily::OperationalSamples,
-    )
-    .await;
-
-    let mysql_col = |name: &str, ord: &str| {
-        let def = NativeCatalogDefinition {
-            identity: NativeIdentity::new(format!("[\"audit_events\",\"{name}\"]")).qualified("schema", "shop"),
-            object_type: "column".into(),
-            properties: std::collections::BTreeMap::from([
-                ("table_name".into(), "audit_events".into()),
-                ("name".into(), name.into()),
-                ("data_type".into(), "bigint".into()),
-                ("nullable".into(), "NO".into()),
-                ("extra".into(), String::new()),
-                ("ordinal".into(), ord.into()),
-            ]),
-            definition: None,
-            predicate: None,
-            digests: Default::default(),
-        };
-        TelemetryRecord::ObjectDefinition(
-            ObjectDefinitionRecord::new(
-                "information_schema.columns".into(),
-                ObjectDefinitionFact::NativeCatalog(Box::new(def)),
-            )
-            .unwrap(),
-        )
-    };
-    let mysql_col_cap = capture(
-        mysql_snap(SnapshotDataset::Columns, "information_schema.columns", 2),
-        vec![mysql_col("customer_id", "1"), mysql_col("created_at", "2")],
-        242,
-        "2020-01-01T10:00:00Z",
-        EvidenceFamily::ObjectDefinitions,
-    )
-    .await;
-
-    let mysql_fk_cap = capture(
-        mysql_snap(SnapshotDataset::ForeignKeys, "information_schema.key_column_usage", 0),
-        vec![],
-        243,
-        "2020-01-01T10:00:00Z",
-        EvidenceFamily::ObjectDefinitions,
-    )
-    .await;
-
-    let mysql_idx_part = |idx_name: &str, seq: &str, col: &str| {
-        let id =
-            NativeIdentity::new(format!("[\"audit_events\",\"{idx_name}\",\"{seq}\"]")).qualified("schema", "shop");
-        let rec = NativeCatalogCounters {
-            catalog: NativeCatalogDefinition {
-                identity: id.clone(),
-                object_type: "index-column".into(),
-                properties: std::collections::BTreeMap::from([
-                    ("table_name".into(), "audit_events".into()),
-                    ("index_name".into(), idx_name.into()),
-                    ("non_unique".into(), "1".into()),
-                    ("seq".into(), seq.into()),
-                    ("column_name".into(), col.into()),
-                    ("collation".into(), "A".into()),
-                    ("index_type".into(), "BTREE".into()),
-                    ("visible".into(), "YES".into()),
-                ]),
-                definition: None,
-                predicate: None,
-                digests: Default::default(),
-            },
-            counters: NativeCounterSet {
-                ratios: vec![],
-                ratio_gaps: vec![],
-                identity: id,
-                scope: MeasurementScope::Database,
-                counters: vec![],
-                properties: std::collections::BTreeMap::from([("object_type".into(), "index-column".into())]),
-            },
-        };
-        TelemetryRecord::Operational(culprit_core::Observation::sample(
-            "information_schema.statistics",
-            rec.catalog.key().unwrap(),
-            culprit_core::ObservationBody::CatalogCounters(Box::new(rec)),
-        ))
-    };
-    let mysql_idx_cap = capture(
-        mysql_snap(SnapshotDataset::Indexes, "information_schema.statistics", 3),
-        vec![
-            mysql_idx_part("ix_customer", "1", "customer_id"),
-            mysql_idx_part("ix_customer_created", "1", "customer_id"),
-            mysql_idx_part("ix_customer_created", "2", "created_at"),
-        ],
-        244,
-        "2020-01-01T10:01:00Z",
-        EvidenceFamily::OperationalSamples,
-    )
-    .await;
+    let mysql_tbl_cap = saved(tables, 241, "2020-01-01T10:00:00Z", 0).await;
+    let mysql_col_cap = saved(columns, 242, "2020-01-01T10:00:00Z", 1).await;
+    let mysql_fk_cap = saved(keys, 243, "2020-01-01T10:00:00Z", 1).await;
+    let mysql_idx_cap = saved(indexes, 244, "2020-01-01T10:01:00Z", 0).await;
 
     let mysql_gold = policy()
         .synthesize_captures(
@@ -1476,76 +1341,10 @@ async fn mysql_archive_preserves_mixed_collations_delete_rules_functional_indexe
 #[tokio::test]
 async fn yugabyte_archive_projects_docdb_tables_indexes_and_deduplicates_unvalidated_constraints() {
     use culprit_core::telemetry::*;
-    use culprit_model::{
-        catalog::{NativeCatalogCounters, NativeCatalogDefinition},
-        coverage::StateSourceCoverage,
-        identity::NativeIdentity,
-        native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
-        runtime_measurement::MeasurementValue,
-        time::SourceContinuity,
-    };
-    use culprit_protocol::{CollectionTarget, SourcePartition};
-    let db = DatabaseIdentity::server(engine_ids::YUGABYTE, "shop", "yb.example.invalid", 5433, None);
-    let yb_snap = |dataset: SnapshotDataset, src: &str, records: u32| CollectionDescription {
-        target: CollectionTarget::Database(db.clone()),
-        partition: SourcePartition::Target,
-        source: src.into(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset,
-            observed_from: "2020-01-01T10:00:00Z".into(),
-            observed_until: "2020-01-01T10:00:01Z".into(),
-            records,
-            sources: vec![StateSourceCoverage::collected(src.into(), records)],
-        }),
-    };
-
-    let tbl_id = NativeIdentity::new("60000").qualified("database_oid", "16384").qualified("node", "yb-1:5433");
-    let tbl_rec = NativeCatalogCounters {
-        catalog: NativeCatalogDefinition {
-            identity: tbl_id.clone(),
-            object_type: "docdb-table".into(),
-            properties: std::collections::BTreeMap::from([
-                ("schema_name".into(), "public".into()),
-                ("name".into(), "orders".into()),
-                ("kind".into(), "r".into()),
-                ("has_pk".into(), "true".into()),
-            ]),
-            definition: None,
-            predicate: None,
-            digests: Default::default(),
-        },
-        counters: NativeCounterSet {
-            ratios: vec![],
-            ratio_gaps: vec![],
-            identity: tbl_id,
-            scope: MeasurementScope::Node,
-            counters: vec![NativeCounterSample {
-                value: MeasurementValue::Real(250_000.0),
-                ..NativeCounterSample::gauge(
-                    "estimated-rows",
-                    0,
-                    CounterUnit::Count,
-                    MeasurementScope::Node,
-                    "pg_class",
-                    "reltuples",
-                )
-            }],
-            properties: std::collections::BTreeMap::from([("object_type".into(), "docdb-table".into())]),
-        },
-    };
-    let tbl_cap = capture(
-        yb_snap(SnapshotDataset::Tables, "pg_class", 1),
-        vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
-            "pg_class",
-            tbl_rec.catalog.key().unwrap(),
-            culprit_core::ObservationBody::CatalogCounters(Box::new(tbl_rec)),
-        ))],
-        330,
-        "2020-01-01T10:00:00Z",
-        EvidenceFamily::OperationalSamples,
-    )
-    .await;
+    let yb_snap = yugabyte::snapshot;
+    let (table_source, table_row) = yugabyte::table("16384");
+    let tbl_cap =
+        capture(table_source, table_row, 330, "2020-01-01T10:00:00Z", EvidenceFamily::OperationalSamples).await;
 
     let yb_col = |name: &str, dtype: &str, ord: &str| {
         let def = NativeCatalogDefinition {
@@ -1666,32 +1465,8 @@ async fn yugabyte_archive_projects_docdb_tables_indexes_and_deduplicates_unvalid
     )
     .await;
 
-    let ck_def = NativeCatalogDefinition {
-        identity: NativeIdentity::new("60010").qualified("database_oid", "16384").qualified("node", "yb-1:5433"),
-        object_type: "constraint".into(),
-        properties: std::collections::BTreeMap::from([
-            ("name".into(), "orders_account_fk".into()),
-            ("schema_name".into(), "public".into()),
-            ("table_name".into(), "orders".into()),
-            ("constraint_type".into(), "f".into()),
-            ("validated".into(), "false".into()),
-            ("inheritance_child".into(), "true".into()),
-        ]),
-        definition: None,
-        predicate: None,
-        digests: Default::default(),
-    };
-    let ck_cap = capture(
-        yb_snap(SnapshotDataset::CheckConstraints, "pg_constraint", 1),
-        vec![TelemetryRecord::ObjectDefinition(
-            ObjectDefinitionRecord::new("pg_constraint".into(), ObjectDefinitionFact::NativeCatalog(Box::new(ck_def)))
-                .unwrap(),
-        )],
-        334,
-        "2020-01-01T10:00:00Z",
-        EvidenceFamily::ObjectDefinitions,
-    )
-    .await;
+    let (check_source, check_row) = yugabyte::check_constraint("16384");
+    let ck_cap = capture(check_source, check_row, 334, "2020-01-01T10:00:00Z", EvidenceFamily::ObjectDefinitions).await;
 
     let idx_orig = idx_cap.verified_original().unwrap();
     let tbl_orig = tbl_cap.verified_original().unwrap();
@@ -1791,7 +1566,7 @@ async fn postgres_setting(
         source: "pg_settings".into(),
         namespace: "pg_catalog.pg_settings".into(),
         name: "work_mem".into(),
-        scope: MeasurementScope::Server,
+        scope: MeasurementScope::Session,
         nature: SettingNature::Configuration,
         value: None,
         value_in_use: Some(work_mem_kb.into()),

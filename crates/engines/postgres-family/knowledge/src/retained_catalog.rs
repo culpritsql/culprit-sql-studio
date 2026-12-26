@@ -8,7 +8,10 @@ use culprit_model::{
     plan::DefinitionPayload,
     redact::HiddenValues,
 };
-use culprit_protocol::{ProjectedCatalog as Projection, ProjectedCatalogRow as Row};
+use culprit_protocol::{
+    ProjectedCatalog as Projection, ProjectedCatalogRow as Row,
+    synthesis_catalog::{SavedNumbers, SavedObject, TableNumber},
+};
 use std::collections::BTreeMap;
 
 type AttributeNames = BTreeMap<(String, u32), String>;
@@ -48,6 +51,23 @@ pub fn recorded_flag(properties: &BTreeMap<String, String>, name: &str) -> Optio
         "t" | "true" => Some(true),
         "f" | "false" => Some(false),
         _ => None,
+    }
+}
+
+/// The OIDs in a saved row. Rows of settings and of replication have none, and neither has a capture without rows.
+pub fn numbers<'a>(row: SavedObject<'a>) -> SavedNumbers<'a> {
+    let qualifier = |name: &str| row.qualifiers.get(name).map(String::as_str);
+    let property = |name: &str| row.properties?.get(name).map(String::as_str);
+    let table = |schema: &str, name: Option<&'a str>, number: Option<&'a str>| {
+        Some(TableNumber { schema: property(schema)?, name: name?, number: number? })
+    };
+    // What has no table of its own is a table, or else its ID begins with the number of its table.
+    let of_the_row = || row.id.split(':').next().filter(|id| id.parse::<u32>().is_ok());
+    let own = qualifier("table_oid").or_else(|| property("relation_oid")).or_else(of_the_row);
+    SavedNumbers {
+        database: qualifier("database_oid").or_else(|| qualifier("dbid")),
+        table: table("schema_name", property("table_name").or_else(|| property("name")), own),
+        referenced: table("ref_schema", property("ref_table"), property("ref_relation_oid")),
     }
 }
 
@@ -180,6 +200,38 @@ mod tests {
             predicate: None,
             digests: Default::default(),
         }
+    }
+
+    #[test]
+    fn every_saved_row_says_the_number_of_its_database_and_of_its_table_wherever_the_engine_wrote_it() {
+        let read = |id: &str, qualifiers: &[(&str, &str)], properties: &[(&str, &str)]| {
+            let texts = |pairs: &[(&str, &str)]| -> std::collections::BTreeMap<String, String> {
+                pairs.iter().map(|(key, value)| (key.to_string(), value.to_string())).collect()
+            };
+            let (qualifiers, properties) = (texts(qualifiers), texts(properties));
+            let row = super::SavedObject { id, qualifiers: &qualifiers, properties: Some(&properties) };
+            let numbers = super::numbers(row);
+            let said = |table: Option<super::TableNumber<'_>>| {
+                table.map(|table| format!("{}.{} {}", table.schema, table.name, table.number))
+            };
+            (numbers.database.map(str::to_owned), said(numbers.table), said(numbers.referenced))
+        };
+        let database = ("database_oid", "16384");
+        let in_sales = |rest: &[(&'static str, &'static str)]| [&[("schema_name", "sales")][..], rest].concat();
+        let table = (Some("16384".to_owned()), Some("sales.invoice 42".to_owned()), None);
+        assert_eq!(read("42", &[database], &in_sales(&[("table_name", "invoice")])), table);
+        assert_eq!(read("42", &[database], &in_sales(&[("name", "invoice")])), table);
+        assert_eq!(read("7", &[database, ("table_oid", "42")], &in_sales(&[("table_name", "invoice")])), table);
+        let index = in_sales(&[("name", "by_total"), ("table_name", "invoice"), ("relation_oid", "42")]);
+        assert_eq!(read("7", &[database], &index), table);
+        assert_eq!(read("42:1:false", &[database], &in_sales(&[("table_name", "invoice")])), table, "statistics");
+        let parent = [("ref_schema", "crm"), ("ref_table", "customer"), ("ref_relation_oid", "5")];
+        let (_, own, referenced) = read("9", &[database], &[&index[..], &parent[..]].concat());
+        assert_eq!((own, referenced), (table.1, Some("crm.customer 5".into())));
+        assert_eq!(read("orders", &[], &in_sales(&[("table_name", "invoice")])), (None, None, None), "not a number");
+        let sequence = read("8", &[database], &[("name", "sales.invoice_id"), ("table_name", "sales.invoice")]);
+        assert_eq!(sequence, (Some("16384".into()), None, None));
+        assert_eq!(read("-77", &[("dbid", "16384"), ("userid", "10")], &[]).0.as_deref(), Some("16384"));
     }
 
     #[test]
