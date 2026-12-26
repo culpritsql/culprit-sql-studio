@@ -444,6 +444,8 @@ fn a_log_feed_whose_connection_is_wrong_is_set_aside() {
         ScheduledCollection::Snapshot { dataset: SnapshotDataset::NativeFailures };
     config.file_feeds = vec![file_feeds::FileFeedConfig { target: "b-target".into(), ..fixture.feed.config.clone() }];
     let causes = [
+        // A host refuses a connection here if it can't work with the engine.
+        (Wrong::SignIn, "b is wrong"),
         (Wrong::Declaration, "b is wrong"),
         (Wrong::Engine, "The log files are from postgres, but this saved connection leads to mysql."),
     ];

@@ -61,7 +61,7 @@ impl Fixture {
             target: "primary".into(),
             stream: "server-log".into(),
             inventory: dir.path().join("rotation.json"),
-            decoder: Decoder::Postgres(postgres::Format::Json),
+            decoder: Decoder::named(&culprit_portable_roster::engine_ids::POSTGRES, "json").unwrap(),
         };
         let feed = BoundFeed {
             config,

@@ -1,6 +1,6 @@
-use super::{LogEvidence, LogInput, inputs};
+use super::{FollowedLog, LogEvidence, LogInput, inputs};
 use culprit_model::plan::NativeLogLimits;
-use culprit_protocol::own_logs::SuppliedLog;
+use culprit_protocol::own_logs::{LogPage, SuppliedLog};
 use std::collections::BTreeSet;
 
 fn read(input: &LogInput, from: &str, now: fn() -> String) -> LogEvidence {
@@ -35,5 +35,15 @@ fn no_two_formats_share_a_name_an_option_or_an_extension() {
     assert_eq!(extensions().collect::<BTreeSet<_>>().len(), extensions().count());
     for input in inputs() {
         assert!(culprit_model::SourceId::parse(input.names.source).is_ok(), "{}", input.names.source);
+    }
+}
+
+#[test]
+fn every_log_that_can_be_followed_reads_a_page_without_a_record() {
+    let page = LogPage { bytes: b"", limits: NativeLogLimits::default(), last: false, epoch: "2026-01-10T01:00:00Z" };
+    assert!(FollowedLog::all().next().is_some());
+    for log in FollowedLog::all() {
+        let read = log.read(&page, "native-failures").unwrap();
+        assert_eq!((read.records.len(), read.bytes), (0, 0), "{} {}", log.engine(), log.format());
     }
 }

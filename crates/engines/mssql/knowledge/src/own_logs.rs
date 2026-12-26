@@ -1,14 +1,18 @@
 //! The Extended Events files that a person can supply.
 
 use crate::{facts::MssqlFact, native_failures::extended_events::decode_supplied};
-use culprit_mssql_portable::plan::{EVENT_XEL, EVENT_XML, ExtendedEventsFormat, MssqlExtendedEventObservation};
+use culprit_mssql_portable::plan::{EVENT_XEL, EVENT_XML, ExtendedEventsFormat};
 use culprit_protocol::own_logs::{LogFormat, LogNames, OwnLogs};
 
 #[cfg(test)]
 mod tests;
 
-impl<Request, Source, Row, Job: 'static> OwnLogs<Job> for MssqlFact<Request, Source, Row> {
-    const FORMATS: &'static [LogFormat<MssqlExtendedEventObservation, Job>] = &[
+impl<Request, Source, Row, Job> OwnLogs<Job> for MssqlFact<Request, Source, Row>
+where
+    Self: 'static,
+    Job: 'static,
+{
+    const FORMATS: &'static [LogFormat<Self, Job>] = &[
         LogFormat {
             names: LogNames {
                 format: "mssql-extended-events-xel",
@@ -17,6 +21,7 @@ impl<Request, Source, Row, Job: 'static> OwnLogs<Job> for MssqlFact<Request, Sou
                 source: "supplied-mssql-event-xel",
             },
             read: |log| decode_supplied(log, ExtendedEventsFormat::Xel),
+            follow: None,
         },
         LogFormat {
             names: LogNames {
@@ -26,6 +31,7 @@ impl<Request, Source, Row, Job: 'static> OwnLogs<Job> for MssqlFact<Request, Sou
                 source: "supplied-mssql-event-xml",
             },
             read: |log| decode_supplied(log, ExtendedEventsFormat::Xml),
+            follow: None,
         },
     ];
 }

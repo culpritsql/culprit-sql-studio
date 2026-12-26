@@ -1,10 +1,10 @@
 //! The log formats of every engine, behind the types of its own facts.
 //!
-//! The generated list names the engines that read a supplied log. Core puts the records of a file into the engine's own
-//! fact and checks it, and names none of them.
-use crate::{JobExecutionIdentity, facts::EngineFact};
-use culprit_model::{EngineId, native_failures::NativeFailureBatch};
-use culprit_protocol::own_logs::{LogFormat, LogNames, LogRecords, OwnLogs, SuppliedLog};
+//! The generated list names the engines that read a log file. Core puts the records of a file into the engine's own fact,
+//! and names none of them.
+use crate::{JobExecutionIdentity, Observation, facts::EngineFact, telemetry::TelemetryRecord};
+use culprit_model::{EngineId, Result, native_failures::NativeFailureBatch};
+use culprit_protocol::own_logs::{LogFormat, LogNames, LogPage, LogRecords, OwnLogs, PageRows, SuppliedLog};
 use std::sync::LazyLock;
 
 #[cfg(test)]
@@ -24,12 +24,14 @@ pub fn inputs() -> &'static [LogInput] {
 pub type LogEvidence = LogRecords<Option<EngineFact>, JobExecutionIdentity>;
 
 type Read = dyn Fn(&SuppliedLog<'_>, String, fn() -> String) -> LogEvidence + Send + Sync;
+type Follow = dyn Fn(&LogPage<'_>, &str) -> Result<PageRecords> + Send + Sync;
 
 /// One format of one engine's log.
 pub struct LogInput {
     pub engine: EngineId,
     pub names: LogNames,
     read: Box<Read>,
+    follow: Option<Box<Follow>>,
 }
 
 impl LogInput {
@@ -39,11 +41,44 @@ impl LogInput {
     }
 }
 
+/// A format whose log a collector can read page by page while the server writes it.
+#[derive(Clone, Copy)]
+pub struct FollowedLog {
+    input: &'static LogInput,
+    read: &'static Follow,
+}
+
+/// What a page holds as rows of a capture.
+pub struct PageRecords {
+    pub records: Vec<TelemetryRecord>,
+    /// The bytes of the page that these records take.
+    pub bytes: usize,
+}
+
+impl FollowedLog {
+    pub fn all() -> impl Iterator<Item = Self> {
+        inputs().iter().filter_map(|input| Some(Self { input, read: input.follow.as_deref()? }))
+    }
+
+    pub fn engine(self) -> &'static EngineId {
+        &self.input.engine
+    }
+
+    pub fn format(self) -> &'static str {
+        self.input.names.option
+    }
+
+    /// `source` is the one that the rows name.
+    pub fn read(self, page: &LogPage<'_>, source: &str) -> Result<PageRecords> {
+        (self.read)(page, source)
+    }
+}
+
 fn inputs_of<Own>(engine: EngineId, fact: fn(Own) -> EngineFact) -> Vec<LogInput>
 where
     Own: OwnLogs<JobExecutionIdentity> + 'static,
 {
-    let input = |format: &'static LogFormat<Own::Event, JobExecutionIdentity>| LogInput {
+    let input = |format: &'static LogFormat<Own, JobExecutionIdentity>| LogInput {
         engine: engine.clone(),
         names: format.names,
         read: Box::new(move |log, observed_from, now| {
@@ -56,6 +91,15 @@ where
                     observations,
                 }));
                 fact.is_valid_native_failures_read().then_some(fact)
+            })
+        }),
+        follow: format.follow.map(|follow| -> Box<Follow> {
+            Box::new(move |page, source| {
+                let PageRows { rows, bytes } = follow(page)?;
+                let record = |(key, own): (String, Own)| {
+                    TelemetryRecord::Operational(Observation::engine_sample(source, key, fact(own)))
+                };
+                Ok(PageRecords { records: rows.into_iter().map(record).collect(), bytes })
             })
         }),
     };

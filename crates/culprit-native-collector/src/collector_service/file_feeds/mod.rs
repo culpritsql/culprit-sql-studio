@@ -11,11 +11,11 @@ use culprit_protocol::{
     CollectionBudget, CollectionSubject, CollectionTarget, FileFeedRange, SourcePartition, SourceWorkState,
     collector_fleet::MonitoringPolicy, connection_control::CollectorCaptureOutcome,
 };
+mod decoder;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixture;
-mod postgres;
 mod segments;
-#[cfg(all(test, feature = "postgres"))]
+#[cfg(test)]
 mod tests;
 use super::{
     CollectorConfig, SavedSource, SourceHost, SourcePublication, SourceWorkers,
@@ -25,14 +25,15 @@ use crate::collector::{
     fleet::{FleetCaptureOutcome, FleetSourceAdmission},
     outbox::Outbox,
 };
-use culprit_core::telemetry::BuiltinCaptureFiles;
-use culprit_core::telemetry::*;
-use culprit_model::{EngineId, Error, error::Result, plan::NativeLogLimits};
+use culprit_core::{source_id::NATIVE_FAILURES, telemetry::*};
+use culprit_model::{Error, error::Result, plan::NativeLogLimits};
 use culprit_protocol::connection_control::AttemptPurpose;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, PathBuf};
 use tokio_util::sync::CancellationToken;
+
+pub use decoder::Decoder;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -43,43 +44,11 @@ pub struct FileFeedConfig {
     pub decoder: Decoder,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "engine", content = "format", rename_all = "kebab-case", deny_unknown_fields)]
-pub enum Decoder {
-    Postgres(postgres::Format),
-}
-
-struct DecodedPage {
-    records: Vec<TelemetryRecord>,
-    bytes: usize,
-}
-
-struct SourceSpec {
-    engine: EngineId,
-    kind: SharedResourceKind,
-    enabled: bool,
-    dataset: SnapshotDataset,
-    row_source: &'static str,
-}
-
-impl Decoder {
-    fn source(self) -> &'static SourceSpec {
-        match self {
-            Self::Postgres(_) => &postgres::SOURCE,
-        }
-    }
-    fn decode(self, bytes: &[u8], eof: bool, limits: NativeLogLimits, epoch: &str) -> Result<DecodedPage> {
-        match self {
-            Self::Postgres(format) => postgres::decode(format, bytes, eof, limits, epoch),
-        }
-    }
-}
+/// What a feed collects, whichever engine writes the log.
+const DATASET: SnapshotDataset = SnapshotDataset::NativeFailures;
+const COLLECTION: TelemetryCollection = TelemetryCollection::Snapshot(DATASET);
 
 impl FileFeedConfig {
-    fn collection(&self) -> TelemetryCollection {
-        TelemetryCollection::Snapshot(self.decoder.source().dataset)
-    }
-
     fn id(&self, resource: &SharedResourceIdentity) -> Result<String> {
         Ok(digest(
             &serde_json::to_vec(&("file-stream-v1", resource, &self.stream, self.decoder)).map_err(|_| invalid())?,
@@ -91,15 +60,14 @@ impl FileFeedConfig {
         let CollectionSubject::Shared { resource } = &target.subject else {
             return Err(invalid());
         };
-        if !self.decoder.source().enabled
-            || !self.inventory.is_absolute()
+        if !self.inventory.is_absolute()
             || self.inventory.file_name().is_none()
             || self.inventory.components().any(|part| matches!(part, Component::ParentDir))
             || !label(&self.stream)
             || !resource.is_valid()
-            || resource.engine != self.decoder.source().engine
-            || resource.kind != self.decoder.source().kind
-            || target.schedules.iter().filter(|s| s.collection.collection() == self.collection()).count() != 1
+            || resource.engine != *self.decoder.engine()
+            || resource.kind != SharedResourceKind::Instance
+            || target.schedules.iter().filter(|s| s.collection.collection() == COLLECTION).count() != 1
         {
             return Err(invalid());
         }
@@ -112,7 +80,7 @@ pub(super) fn validate_assignments(config: &CollectorConfig) -> Result<()> {
     let mut streams = BTreeSet::new();
     for feed in &config.file_feeds {
         let (target, resource) = feed.target(config)?;
-        let route = collection_key(&target.connection, &target.subject, feed.collection())?;
+        let route = collection_key(&target.connection, &target.subject, COLLECTION)?;
         if !routes.insert(route) || !streams.insert(feed.id(resource)?) {
             return Err(invalid());
         }
@@ -131,10 +99,8 @@ pub(super) fn file_only_route(config: &CollectorConfig, connection: &str) -> boo
         .filter(|target| target.connection == connection && target.shard == config.shard)
         .all(|target| {
             target.schedules.iter().all(|schedule| {
-                config
-                    .file_feeds
-                    .iter()
-                    .any(|feed| feed.target == target.id && feed.collection() == schedule.collection.collection())
+                schedule.collection.collection() == COLLECTION
+                    && config.file_feeds.iter().any(|feed| feed.target == target.id)
             })
         })
 }
@@ -193,7 +159,7 @@ impl Assignments {
             if file_only_route(config, &target.connection) {
                 assignments.file_only.insert(target.connection.clone());
             }
-            let key = collection_key(&target.connection, &target.subject, feed.collection())?;
+            let key = collection_key(&target.connection, &target.subject, COLLECTION)?;
             assignments.feeds.insert(key, BoundFeed { config: feed.clone(), resource: resource.clone(), route, id });
         }
         Ok(assignments)
@@ -232,7 +198,7 @@ impl Assignments {
         }
         let key = collection_key(connection, &request.subject, request.collection()).ok()?;
         let feed = self.feeds.get(&key)?;
-        if request.selection != CollectionSelection::plain_snapshot(feed.config.decoder.source().dataset) {
+        if request.selection != CollectionSelection::plain_snapshot(DATASET) {
             return None;
         }
         let mut source_work = SourceWorkState::NotStarted;
@@ -333,7 +299,6 @@ impl BoundFeed {
         count: usize,
     ) -> Result<CollectionDescription> {
         let count = u32::try_from(count).map_err(|_| invalid())?;
-        let spec = self.config.decoder.source();
         Ok(CollectionDescription {
             source: range.source_id(),
             target: CollectionTarget::Shared(self.resource.clone()),
@@ -344,11 +309,11 @@ impl BoundFeed {
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::Snapshot {
                 snapshot: StateSnapshotDescription {
-                    dataset: spec.dataset,
+                    dataset: DATASET,
                     records: count,
                     observed_from: started.to_rfc3339(),
                     observed_until: culprit_collector::clock::now().to_rfc3339(),
-                    sources: vec![StateSourceCoverage::collected(spec.row_source.into(), count)],
+                    sources: vec![StateSourceCoverage::collected(NATIVE_FAILURES.into(), count)],
                 },
                 header: Some(SnapshotCaptureHeader::FileFeed(Box::new(range))),
                 scope: None,

@@ -1297,7 +1297,7 @@ def main():
                 postgres_log_rotation.capture(database, Path(directory))
             for crate, selection in args.test or [("culprit-native-collector", postgres_log_rotation.TEST)]:
                 run_tests(database.commands, crate, selection, {"CULPRIT_POSTGRES_ROTATED_LOGS": directory},
-                          test_features=("analytical-delivery", "postgres"))
+                          test_features=("analytical-delivery",))
         count += 1
     if "postgres-short-blocker" in args.fixtures:
         fixture = next(f for f in FIXTURES if f.name == "postgres")

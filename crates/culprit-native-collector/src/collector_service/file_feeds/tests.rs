@@ -9,7 +9,7 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity},
     plan::{DefinitionPayload, PayloadUnavailable, digest},
 };
-use culprit_protocol::{CollectionSubject, FileFeedPosition, SourceWorkState};
+use culprit_protocol::{CollectionSubject, FileFeedPosition, SourceWorkState, own_logs::LogPage};
 use std::fs;
 use std::io::Write;
 
@@ -31,12 +31,9 @@ fn failure_replay_requires_the_original_file_feed_member_and_complete_record_ran
         },
     };
     let source = fixture.feed.description(range, &fixture.epoch, culprit_collector::clock::now(), 1).unwrap();
-    let page = fixture
-        .feed
-        .config
-        .decoder
-        .decode(record.as_bytes(), true, limits(&fixture.request.budget), &fixture.epoch)
-        .unwrap();
+    let limits = limits(&fixture.request.budget);
+    let page = LogPage { bytes: record.as_bytes(), limits, last: true, epoch: &fixture.epoch };
+    let page = fixture.feed.config.decoder.read(&page).unwrap();
     let [TelemetryRecord::Operational(point)] = page.records.as_slice() else { panic!() };
     let read = NativeFailureRead::bind(&source).expect("the complete declared file range is a native read");
     assert!(read.restore([point]).is_ok());
@@ -62,6 +59,26 @@ fn failure_replay_requires_the_original_file_feed_member_and_complete_record_ran
     *header = Some(SnapshotCaptureHeader::LocalResource { database_writable: true });
     for invalid in [renamed, unqualified, wrong_member, truncated, different_read] {
         assert!(NativeFailureRead::bind(&invalid).is_none());
+    }
+}
+
+/// The ID of a feed is a checksum of this form. In another form, the collector would read every log from its start again.
+#[test]
+fn a_decoder_keeps_its_saved_form_and_names_a_log_that_can_be_followed() {
+    for format in ["json", "csv13", "csv"] {
+        let saved = format!(r#"{{"engine":"postgres","format":"{format}"}}"#);
+        let decoder: Decoder = serde_json::from_str(&saved).unwrap();
+        assert_eq!(serde_json::to_string(&decoder).unwrap(), saved);
+    }
+    for refused in [
+        r#"{"engine":"postgres","format":"xml"}"#,
+        r#"{"engine":"mysql","format":"json"}"#,
+        // SQL Server's event files can only be read whole.
+        r#"{"engine":"mssql","format":"mssql-xe-xel"}"#,
+        r#"{"engine":"postgres"}"#,
+        r#"{"engine":"postgres","format":"json","layout":"csv"}"#,
+    ] {
+        assert!(serde_json::from_str::<Decoder>(refused).is_err(), "{refused}");
     }
 }
 
@@ -204,16 +221,16 @@ async fn real_postgres_rotation_preserves_each_native_sqlstate_once_per_format()
         epoch: String,
     }
     let source: NativeSource = serde_json::from_slice(&fs::read(root.join("source.json")).unwrap()).unwrap();
-    for (extension, format) in [("json", postgres::Format::Json), ("csv", postgres::Format::Csv)] {
+    for format in ["json", "csv"] {
         let mut fixture = Fixture::new();
         fixture.epoch.clone_from(&source.epoch);
         fixture.feed.resource.clone_from(&source.resource);
         fixture.request.subject = CollectionSubject::Shared { resource: source.resource.clone() };
-        fixture.feed.config.decoder = Decoder::Postgres(format);
+        fixture.feed.config.decoder = Decoder::named(&source.resource.engine, format).unwrap();
         fixture.feed.id = fixture.feed.config.id(&source.resource).unwrap();
         let mut segments = vec![];
         for (sequence, name) in [(0, "first"), (1, "second")] {
-            let from = root.join(format!("{name}.{extension}"));
+            let from = root.join(format!("{name}.{format}"));
             let count = fs::copy(from, fixture.path(name)).unwrap();
             segments.push((sequence, name, Some(count)));
         }

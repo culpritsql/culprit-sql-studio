@@ -1,5 +1,6 @@
 use super::*;
 use culprit_model::plan::NativeLogLimits;
+use culprit_mssql_portable::plan::MssqlExtendedEventObservation;
 use culprit_protocol::own_logs::{LogRecords, SuppliedLog};
 
 type Own = MssqlFact<(), (), ()>;

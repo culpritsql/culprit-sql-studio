@@ -1,31 +1,35 @@
-//! What an engine reads out of a log file that a person supplies.
+//! What an engine reads out of its log files.
 //!
 //! The host opens the file, keeps to the limits, holds the checksum and the clock, and builds the report. The engine
-//! names the formats that it can read and decodes their records. A supplied file proves neither which server wrote it
-//! nor that its log is complete.
+//! names the formats that it can read and decodes their records. A file that a person supplies proves neither which
+//! server wrote it nor that its log is complete. A collector that follows a log knows its server and reads one page
+//! after the other.
 
 use crate::own_failures::OwnFailures;
 use culprit_model::{
+    Result,
     events::ChangeEvent,
     plan::{ImportedEventDeadlock, ImportedEventLocation, NativeLogIssue, NativeLogLimits, NativeLogProblem},
 };
 
-/// An engine whose failures can also come from a supplied log. `Job` is how the host refers to a job.
-pub trait OwnLogs<Job: 'static>: OwnFailures {
-    const FORMATS: &'static [LogFormat<Self::Event, Job>];
+/// An engine whose failures can also come from a log file. `Job` is how the host refers to a job.
+pub trait OwnLogs<Job: 'static>: OwnFailures + 'static {
+    const FORMATS: &'static [LogFormat<Self, Job>];
 }
 
 /// One format of an engine's log, and how the engine reads it.
-pub struct LogFormat<Row, Job> {
+pub struct LogFormat<Own: OwnFailures, Job> {
     pub names: LogNames,
-    pub read: fn(&SuppliedLog<'_>) -> LogRecords<Vec<Row>, Job>,
+    pub read: fn(&SuppliedLog<'_>) -> LogRecords<Vec<Own::Event>, Job>,
+    /// Reads the next page of a log that the server still writes. `None` for a format that can only be read whole.
+    pub follow: Option<fn(&LogPage<'_>) -> Result<PageRows<Own>>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LogNames {
     /// The name in a saved analysis.
     pub format: &'static str,
-    /// What a person types to choose it.
+    /// What a person types to choose it, and what the configuration of a collector calls it.
     pub option: &'static str,
     /// The file extension that stands for this format and no other. Without one, a person has to choose the format.
     pub extension: Option<&'static str>,
@@ -41,6 +45,24 @@ pub struct SuppliedLog<'a> {
     pub complete: bool,
     /// The checksum of `bytes`.
     pub artifact: &'a str,
+}
+
+/// What the host read next of a log that it follows.
+pub struct LogPage<'a> {
+    pub bytes: &'a [u8],
+    pub limits: NativeLogLimits,
+    /// The file ends with `bytes`. Otherwise their last record may be cut off.
+    pub last: bool,
+    /// When the server started that wrote the file, in RFC 3339.
+    pub epoch: &'a str,
+}
+
+/// The complete records of a page, up to the first one that the engine couldn't read.
+pub struct PageRows<Own> {
+    /// Each row under its own key.
+    pub rows: Vec<(String, Own)>,
+    /// The bytes of the page that these records take. The next page starts behind them.
+    pub bytes: usize,
 }
 
 pub struct LogRecords<Rows, Job> {

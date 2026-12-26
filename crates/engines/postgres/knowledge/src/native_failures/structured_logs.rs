@@ -16,7 +16,7 @@ pub use culprit_model::plan::{NativeLogIssue, NativeLogLimits, NativeLogProblem}
 pub use record::{PostgresFailureKind, PostgresLogRecord};
 
 pub use super::log::{PostgresLogFailureObservation, PostgresLogFormat};
-use culprit_protocol::own_logs::{LogRecords, SuppliedLog};
+use culprit_protocol::own_logs::{LogPage, LogRecords, SuppliedLog};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParsedLogBatch {
@@ -161,21 +161,19 @@ pub fn decode_supplied<Job>(
     }
 }
 
-/// Decode one file-feed page of PostgreSQL structured logs, handling EOF `InvalidUtf8` fallback, cursor rewind on the
-/// first issue, and whole-second rotation-epoch verification (`CollectionStop::SourceChanged`).
-pub fn decode_feed_page(
+/// The failures of a page and the bytes that its records take, up to the first record that can't be read. A record from
+/// before the server's start means that the file is another one.
+pub(crate) fn decode_page(
+    page: &LogPage<'_>,
     format: PostgresLogFormat,
-    bytes: &[u8],
-    eof: bool,
-    limits: NativeLogLimits,
-    epoch_rfc3339: &str,
 ) -> culprit_model::error::Result<(Vec<PostgresLogFailureObservation>, usize)> {
     use culprit_model::error_detail::CollectionStop;
 
+    let LogPage { bytes, limits, last, epoch } = *page;
     let invalid = || CollectionStop::InvalidPage.error();
-    let started = culprit_model::parse_utc_instant(epoch_rfc3339).map_err(|_| invalid())?;
+    let started = culprit_model::parse_utc_instant(epoch).map_err(|_| invalid())?;
     let parse_with = |limits| {
-        if eof {
+        if last {
             match parse_sealed_page(bytes, format, limits) {
                 Err(NativeLogProblem::InvalidUtf8) => parse_prefix(bytes, format, limits),
                 page => page,

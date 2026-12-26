@@ -8,8 +8,6 @@ use culprit_postgres_knowledge::{
 
 use culprit_postgres_knowledge::native_failures::log::PostgresLogFailuresSnapshot;
 
-use culprit_postgres_portable::capture::PostgresLogFormat;
-
 use culprit_model::{native_counters::NativeCounterSet, replication::NativeReplicationSample};
 
 use crate::facts::EngineFact;
@@ -179,34 +177,6 @@ impl From<crate::telemetry::PostgresReadableSecondaryRecoveryPoint> for EngineFa
     fn from(point: crate::telemetry::PostgresReadableSecondaryRecoveryPoint) -> Self {
         PostgresFact::ReadableSecondaryRecovery(Box::new(point)).into()
     }
-}
-
-/// Decode one file-feed page of PostgreSQL structured logs into operational telemetry records (`Issue 5`).
-pub fn decode_postgres_log_feed_page(
-    format: PostgresLogFormat,
-    bytes: &[u8],
-    eof: bool,
-    limits: culprit_model::plan::NativeLogLimits,
-    epoch_rfc3339: &str,
-    row_source: &str,
-) -> culprit_model::error::Result<(Vec<TelemetryRecord>, usize)> {
-    let (observations, consumed) = culprit_postgres_knowledge::native_failures::structured_logs::decode_feed_page(
-        format,
-        bytes,
-        eof,
-        limits,
-        epoch_rfc3339,
-    )?;
-    let mut records = Vec::with_capacity(observations.len());
-    for row in observations {
-        let key = row.key()?;
-        records.push(TelemetryRecord::Operational(Observation::sample(
-            row_source,
-            key,
-            ObservationBody::Engine(EngineFact::Postgres(PostgresFact::PostgresLog(Box::new(row)))),
-        )));
-    }
-    Ok((records, consumed))
 }
 
 impl crate::TableStat {
