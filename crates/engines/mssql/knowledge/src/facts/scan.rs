@@ -244,7 +244,10 @@ pub fn set_change_capture<Scan: OwnScan>(
         originals(MssqlChangeCaptureFamily::Cdc),
         originals(MssqlChangeCaptureFamily::ChangeFeed),
     );
-    scan.fill(places!(@place ChangeCapture), non_empty.then(|| MssqlFact::ChangeCapture(Box::new(value))))
+    scan.fill(
+        culprit_protocol::scan_places!(@place MssqlFact ChangeCapture),
+        non_empty.then(|| MssqlFact::ChangeCapture(Box::new(value))),
+    )
 }
 
 pub fn append_change_capture<Scan: OwnScan>(
@@ -255,7 +258,9 @@ pub fn append_change_capture<Scan: OwnScan>(
 where
     ReadIn<Scan>: OperationalReceipt<NativeDataset: From<crate::dataset::MssqlDataset> + PartialEq>,
 {
-    if let Some(MssqlFact::ChangeCapture(histories)) = scan.place_mut(places!(@place ChangeCapture))? {
+    if let Some(MssqlFact::ChangeCapture(histories)) =
+        scan.place_mut(culprit_protocol::scan_places!(@place MssqlFact ChangeCapture))?
+    {
         return histories.append(family, read);
     }
     let mut histories = RecordedChangeCaptureHistories::default();

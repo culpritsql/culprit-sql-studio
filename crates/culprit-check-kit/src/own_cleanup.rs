@@ -107,7 +107,8 @@ pub trait ReadsCleanup<Scan: HostScan>: OwnCleanup + Clone {
     /// Refuse a saved capture that can't answer alone, because of where it ran or of what its rows are.
     fn check_saved<'a>(source: &Scan::Source, rows: impl Iterator<Item = &'a RowOf<Scan>>) -> Result<()>
     where
-        RowOf<Scan>: 'a;
+        RowOf<Scan>: 'a,
+        Scan::Source: 'a;
 
     /// Whether the report is about this source of a capture that can answer.
     fn reports(source: &str) -> bool;

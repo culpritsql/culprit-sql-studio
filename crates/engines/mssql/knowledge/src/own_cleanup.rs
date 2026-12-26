@@ -94,6 +94,7 @@ where
     fn check_saved<'a>(source: &Scan::Source, rows: impl Iterator<Item = &'a RowOf<Scan>>) -> Result<()>
     where
         RowOf<Scan>: 'a,
+        Scan::Source: 'a,
     {
         let is_cleanup = source.operational_header().is_some_and(|read| matches!(read.dataset, DatasetFields::Cleanup));
         if is_cleanup && *source.target_partition().1 == SourcePartition::Target {

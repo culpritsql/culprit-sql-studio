@@ -84,6 +84,7 @@ where
     fn check_saved<'a>(source: &Scan::Source, rows: impl Iterator<Item = &'a RowOf<Scan>>) -> Result<()>
     where
         RowOf<Scan>: 'a,
+        Scan::Source: 'a,
     {
         let (target, partition) = source.target_partition();
         let read = source.operational_header().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
