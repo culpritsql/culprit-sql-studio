@@ -59,7 +59,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
         check_family: None,
         saved_product: None,
         #[cfg(feature = "native-profile")]
-        external_history_hint: Some(key!("cli.connections.sqlite_history")),
+        external_history_hint: Some(key!("core.engines.sqlite.no_history")),
         #[cfg(not(feature = "native-profile"))]
         external_history_hint: None,
         url_schemes: &[],
@@ -211,7 +211,7 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     evidence_presentation: EvidenceValues {
         storage_about: key!("ui.beyond_time.storage.about"),
         health_empty: key!("ui.health.empty_sqlite"),
-        generic_plan_context: key!("ui.plan_surface.generic_sqlite"),
+        generic_plan_context: key!("core.engines.sqlite.generic_plan"),
         statistics_freshness: StatisticsFreshness::Unavailable,
         statistics_absence_known: false,
         windowed_history: None,
@@ -376,7 +376,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
     many_keys_phrase,
     bulk_insert_phrase: TextSpec { key: catalog_key!("queries.bulk_insert.sqlite"), args: &[] },
     sequence_allocation_advice,
-    deadlocks_keep_latest_only: false,
+    undated_latest_deadlock: None,
     unstable_query_guidance: UnstableQueryGuidance {
         verify_log_key: key!("check.unstable_query.verify.server_log"),
         storage_wait_key: key!("check.unstable_query.wait.storage_commit"),

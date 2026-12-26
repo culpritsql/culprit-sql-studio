@@ -654,7 +654,8 @@ pub struct ReportingProfile {
     pub many_keys_phrase: fn(&str) -> String,
     pub bulk_insert_phrase: TextSpec,
     pub sequence_allocation_advice: fn(ServerPolicyInput<'_>) -> SequenceAllocationAdvice,
-    pub deadlocks_keep_latest_only: bool,
+    /// Set where the server keeps only its latest deadlock, however old: what to do about one without a time.
+    pub undated_latest_deadlock: Option<CatalogKey<'static>>,
     pub unstable_query_guidance: UnstableQueryGuidance,
     pub replica_lag_kind: ReplicaLagKind,
     /// Table writes and modifications since analyze are unavailable when the provider marks the member as a replica.
@@ -1593,8 +1594,8 @@ impl Profile {
         (self.reporting.sequence_allocation_advice)(server)
     }
 
-    pub fn deadlocks_keep_latest_only(&self) -> bool {
-        self.reporting.deadlocks_keep_latest_only
+    pub fn undated_latest_deadlock(&self) -> Option<CatalogKey<'static>> {
+        self.reporting.undated_latest_deadlock
     }
 
     pub fn unstable_query_guidance(&self) -> UnstableQueryGuidance {

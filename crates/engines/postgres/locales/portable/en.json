@@ -11,6 +11,7 @@
   "core.blocking.advice.prepared.postgres": "There is no session to end: a transaction was prepared for a two-phase commit. It keeps its locks until somebody ends it, even after a restart. pg_prepared_xacts lists each one with its name, its age and who prepared it. Find out from the application that prepared it how it was to end, then run COMMIT PREPARED or ROLLBACK PREPARED with its name.",
   "core.engines.pg_stat_statements.runtime_note": "{engine} keeps one fastest, average, slowest and spread per statement: enough to see a long tail, not which values caused it.",
   "core.engines.postgres.accepts": "A postgres:// or JDBC URL, libpq's key=value pairs, an Npgsql connection string, or host:port/database.",
+  "core.engines.postgres.cache_hit": "Reads served by PostgreSQL's shared_buffers; misses may be served by the operating system cache. The ratio alone does not establish slow storage or a memory shortage.",
   "core.engines.postgres.change_setting": "Set {name} to {value} and reload the configuration (settings marked as needing a restart take effect after one).",
   "core.engines.postgres.database_setting": "Set {name} to {value} for this database only, as its owner: sessions that connect after the change use it, and other databases on the server keep theirs.",
   "core.engines.postgres.drop_index.hypertable": "TimescaleDB can't drop an index of a hypertable concurrently: nobody can read or write the hypertable until it's done. Schedule the drop for a maintenance window.",

@@ -16,12 +16,14 @@ use culprit_model::finding::{
     Actionability, Category, Confidence, DashboardSignalSlot, FindingFacts, StatementQuote, Subject, SubjectKind,
 };
 use culprit_model::format::friendly_date;
-use culprit_model::i18n::Message;
+use culprit_model::i18n::{CatalogKey, Message};
 use culprit_model::plan::deadlock::{
     Deadlock, DeadlockGroup, DeadlockPattern, DeadlockProcess, DeadlockReport, RepeatedDeadlock,
 };
 use culprit_model::time::RATE_MIN_HOURS;
-use culprit_model::{Digest, Fix, LocalizedText, MetricKey, Profile, Result, Severity, Unit, UtcInstant, format, t};
+use culprit_model::{
+    Digest, Fix, LocalizedText, MetricKey, Profile, Result, Severity, Unit, UtcInstant, catalog_key, format, t,
+};
 
 /// What the deadlock report establishes about this database, or about the databases of a server.
 pub enum DeadlockCase<'s> {
@@ -44,8 +46,10 @@ pub struct Pattern<'s> {
     undated: usize,
     /// Who deadlocked in the latest one.
     who: Participants,
-    /// InnoDB keeps only its most recent deadlock: one says it happened at least once, never how many times.
+    /// The server keeps only its most recent deadlock: one says it happened at least once, never how many times.
     latest_only: bool,
+    /// What to say about one without a time.
+    undated_caveat: CatalogKey<'static>,
     /// Retention is a source fact, independent of whether the source supplied an explanation.
     recent_only: bool,
     note: Option<&'s LocalizedText>,
@@ -151,9 +155,10 @@ fn cases<'s>(
             dated: n,
             undated: list.len() - own,
             who,
-            // InnoDB keeps only its most recent deadlock: one in its report says the pattern happened at least once,
+            // One in the report of a server that keeps only its latest says that the pattern happened at least once,
             // and when it last did, never how many times. Several reads say more.
-            latest_only: profile.deadlocks_keep_latest_only() && n <= own,
+            latest_only: profile.undated_latest_deadlock().is_some() && n <= own,
+            undated_caveat: profile.undated_latest_deadlock().unwrap_or(catalog_key!("check.deadlocks.caveat.undated")),
             recent_only: report.recent_only,
             note,
             since_hours,
@@ -375,14 +380,14 @@ fn pattern_words(p: &Pattern<'_>) -> Words {
     let said = said.into_iter().filter(|(text, _)| !text.is_empty());
     let summary = said.map(|(text, recipe)| graph_words(text, recipe.as_ref())).collect::<Vec<_>>().join(" ");
     let mut words = Words { title, summary, ..Words::default() };
-    // What InnoDB keeps is the latest one: a floor, as the title says ("at least once"), never a count.
+    // What such a server keeps is the latest one: a floor, as the title says ("at least once"), never a count.
     words.impact_label = if latest_only {
         t!("check.deadlocks.impact_at_least", n = all, count = format::digits(all.to_string()))
     } else {
         t!("check.deadlocks.impact", n = all, count = format::digits(all.to_string()))
     };
     if dated == 0 {
-        words.caveats.push(t!("check.deadlocks.caveat.undated"));
+        words.caveats.push(culprit_model::i18n::t(p.undated_caveat, &[]));
     }
     words.metric_labels = vec![
         if latest_only {

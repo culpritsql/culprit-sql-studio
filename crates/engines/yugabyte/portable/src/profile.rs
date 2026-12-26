@@ -493,7 +493,7 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
     many_keys_phrase: family::many_keys_phrase,
     bulk_insert_phrase: family::BULK_INSERT_PHRASE,
     sequence_allocation_advice: family::sequence_allocation_advice,
-    deadlocks_keep_latest_only: false,
+    undated_latest_deadlock: None,
     unstable_query_guidance: UnstableQueryGuidance {
         verify_log_key: key!("check.unstable_query.verify.server_log"),
         storage_wait_key: key!("check.unstable_query.wait.storage_commit"),

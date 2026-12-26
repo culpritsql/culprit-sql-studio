@@ -358,8 +358,7 @@
       "support.since.reset": "572c539057f7f2c7931afe2229b099f392b6a1c3b4c0541a7efac1719c1d236e",
       "support.since.restart": "001f15f93eab56c1726d966520b81cc422fa2999d56a8dcb95040717a93abbda",
       "support.since.unknown": "b50229ee773c3ac9c264af71847ba4098ee5b12a69530ce1155aeeacd873554d",
-      "support.times": "e301332bee22da017cc76a865dd5a40ed8b39e5923dfb25e0595cc877735c5cc",
-      "support.window.query_store_intervals": "78bbe0dca3c11877f41981f42a0456fec7e336c1fce2f58c85d38ab698b8f3c2"
+      "support.times": "e301332bee22da017cc76a865dd5a40ed8b39e5923dfb25e0595cc877735c5cc"
     }
   },
   "check.audit_disabled.info.title": "데이터베이스 감사 비활성화됨",
@@ -719,6 +718,5 @@
   "support.since.reset": "통계가 마지막으로 초기화된 이후",
   "support.since.restart": "서버가 마지막으로 재시작된 이후",
   "support.since.unknown": "기록된 카운터 기준",
-  "support.times": "{n, plural, =1 {1회} other {{count}회}}",
-  "support.window.query_store_intervals": "{window} (Query Store는 전체 구간 단위로 보관하므로 실제로는 {covered} 범위를 포함함)"
+  "support.times": "{n, plural, =1 {1회} other {{count}회}}"
 }

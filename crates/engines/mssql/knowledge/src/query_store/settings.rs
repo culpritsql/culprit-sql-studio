@@ -79,7 +79,7 @@ pub fn storage_warning(settings: &[Setting]) -> Option<Message> {
     let value = |name| Setting::named(settings, name).map(|row| row.value.as_str());
     let (used, max) =
         high_storage_usage(value(SIZE_MB)?.parse().ok(), value(MAX_SIZE_MB)?.parse().ok(), value(CLEANUP_MODE))?;
-    Some(message!("view.dashboard.statistics.query_store_full", share = MessageValue::Percent(used / max)))
+    Some(message!("core.engines.mssql.query_store.full", share = MessageValue::Percent(used / max)))
 }
 
 fn high_storage_usage(used_mb: Option<f64>, max_mb: Option<f64>, cleanup_mode: Option<&str>) -> Option<(f64, f64)> {
@@ -214,7 +214,7 @@ mod tests {
         let used = setting(SIZE_MB, "900");
         assert_eq!(
             storage_warning(&[used.clone(), maximum.clone()]),
-            Some(message!("view.dashboard.statistics.query_store_full", share = MessageValue::Percent(0.9)))
+            Some(message!("core.engines.mssql.query_store.full", share = MessageValue::Percent(0.9)))
         );
         assert!(storage_warning(&[setting(SIZE_MB, "899"), maximum.clone()]).is_none());
         assert!(storage_warning(&[used.clone(), setting(MAX_SIZE_MB, "0")]).is_none());

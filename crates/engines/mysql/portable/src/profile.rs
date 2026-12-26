@@ -544,7 +544,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
     many_keys_phrase,
     bulk_insert_phrase: TextSpec { key: catalog_key!("queries.bulk_insert.mysql"), args: &[] },
     sequence_allocation_advice,
-    deadlocks_keep_latest_only: true,
+    undated_latest_deadlock: Some(key!("core.engines.mysql.undated_deadlock")),
     unstable_query_guidance: UnstableQueryGuidance {
         verify_log_key: key!("check.unstable_query.verify.slow_query_log"),
         storage_wait_key: key!("check.unstable_query.wait.storage_commit"),

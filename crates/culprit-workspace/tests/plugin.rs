@@ -1556,7 +1556,7 @@ async fn provider_defaults_preserve_canonical_refusals_and_hints() {
     check(
         provider.explain_hypothetical("SELECT 1", &[]).await,
         "PostgreSQL does not support virtual index planning (--with-index)",
-        Some("Virtual index planning is supported on PostgreSQL when the `hypopg` extension is installed."),
+        None,
     );
     check(
         provider.preview("SELECT 1", 1).await,

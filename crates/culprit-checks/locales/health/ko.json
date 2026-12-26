@@ -2,8 +2,6 @@
   "_meta": {
     "source_hashes": {
       "health.cleanup_holder": "a65632201411decd1c5f9bda0f959682d072c45c087d82ac49ba9b459a65714d",
-      "health.explain.buffer_pool_hit": "0ce1694907d89135b655d96f99585c24d455185790f91762c6f891d1526693e8",
-      "health.explain.cache_hit": "666a9d2a1bc63df8e29fe123ca61f7748019f18325a15a2dc1f81ea93e54bf8a",
       "health.explain.checkpoints_requested": "79dc6cf99a90ac9c7998d75a6015f8413799c7460d9b9b75d945202bea7ae1ac",
       "health.explain.compiles_per_batch": "26c4a2465d2b3cebb8d2b0da35841e73c3a767cd7b1b2ec4deb1d23afb1f8b1a",
       "health.explain.deadlocks": "a78598a9a7fa6eeb9b249e6fd234c5628df69b54b3c5ba112ac27605de12d1ff",
@@ -11,7 +9,6 @@
       "health.explain.max_used_connections": "0339f346bf794e6513cece90b859bba89bd2ebd13562ba6b176a406f1df7bc8f",
       "health.explain.new_connections": "485e04ee63bfc57b9ef5739e01ac9e0a372f44a949e2745cf6728eca991f15ba",
       "health.explain.page_life": "d8b97a23c8ba7dfc367e6da3821a60bc5b1b3d3e83a955cf2be2df89fd7a2930",
-      "health.explain.pooled_reuse": "54697649c9aae6b9f26a69e67f21637baef08c60b236a845af648078b0a54ec7",
       "health.explain.rollbacks": "1c63a8505bafec2b7044f13c9d90c267f2f7a062b95ad8443b7a6c584eb27872",
       "health.explain.row_lock_avg": "7857a41139f214f09dba4f3887dc95cc457ad3bc5e488146ed2b82f5acae3b5e",
       "health.explain.session_length": "d6104b659349c73bf88d4ae2c29c0073b2a4e347ca7c06414386094d738b4164",
@@ -39,8 +36,6 @@
     }
   },
   "health.cleanup_holder": "스캔 시점에 정리(cleanup) 보유 세션이 관측되었으나, 이번 스캔만으로는 장기 보유 정리 진단 항목이 뒷받침되지 않습니다.",
-  "health.explain.buffer_pool_hit": "전체 서버에서 InnoDB 버퍼 풀이 처리한 읽기 비중입니다. 미스 비율만으로는 이 데이터베이스의 메모리 부족을 단정할 수 없습니다.",
-  "health.explain.cache_hit": "PostgreSQL의 shared_buffers가 처리한 읽기 비중이며, 미스는 운영체제 캐시에서 처리될 수 있습니다. 이 비율만으로는 느린 스토리지나 메모리 부족을 단정할 수 없습니다.",
   "health.explain.checkpoints_requested": "요청된 체크포인트에는 WAL로 트리거된 체크포인트, 수동 CHECKPOINT, 백업 및 CREATE DATABASE가 포함됩니다. 이 서버 공유 누적 비율만으로는 원인을 특정하거나 현재 쓰기 부하를 단정할 수 없습니다.",
   "health.explain.compiles_per_batch": "서버 전체의 배치 대비 신규 실행 계획 컴파일 비율입니다. 컴파일 자체는 정상 동작이며, 이 비율만으로는 현재 데이터베이스의 부하를 단정할 수 없습니다.",
   "health.explain.deadlocks": "통계 집계 기간 동안의 누적 횟수이며 현재 발생 중인 교착 상태가 아닙니다. 교착 상태 진단 항목은 기록된 횟수와 기간을 함께 사용합니다.",
@@ -48,7 +43,6 @@
   "health.explain.max_used_connections": "카운터 집계 시작 이후 가장 바빴던 시점의 연결 수를 현재 한도와 비교한 값입니다. 이것만으로 현재 연결 부족을 단정할 수 없습니다.",
   "health.explain.new_connections": "신규 연결의 누적 발생 빈도입니다. 사용량이 많은 애플리케이션은 연결 풀을 사용하면서도 새 연결을 열 수 있으므로, 이 빈도만으로는 풀링 미사용을 입증할 수 없습니다.",
   "health.explain.page_life": "스캔 시점의 서버 캐시 카운터입니다. 모든 환경에 통용되는 정상 초(s) 기준은 없으며 캐시 크기, 워크로드 및 측정된 I/O를 함께 봐야 합니다.",
-  "health.explain.pooled_reuse": "서버 전체에서 신규 로그인 대비 SQL Server에 기록된 연결 재설정(reset) 비율입니다. 일부 연결 풀은 재설정 없이 연결을 재사용하므로, 이것만으로 애플리케이션의 연결 풀링 여부를 입증할 수 없습니다.",
   "health.explain.rollbacks": "롤백은 애플리케이션의 의도된 동작일 수 있습니다. 이 누적 비중만으로는 요청 실패를 단정할 수 없습니다.",
   "health.explain.row_lock_avg": "서버 전체에 기록된 행 잠금 대기의 평균이며 현재 진행 중인 대기가 아닙니다. 잠금 진단 항목은 총 대기량도 함께 확인합니다.",
   "health.explain.session_length": "통계 기간 동안의 평균 세션 유지 시간입니다. 세션 유지 시간만으로는 연결 오버헤드나 요청 지연 시간을 측정할 수 없습니다.",

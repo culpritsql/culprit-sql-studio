@@ -263,7 +263,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
     many_keys_phrase: |_| unreachable!(),
     bulk_insert_phrase: TextSpec { key: FIXTURE_KEY, args: &[] },
     sequence_allocation_advice: |_| unreachable!(),
-    deadlocks_keep_latest_only: false,
+    undated_latest_deadlock: None,
     unstable_query_guidance: UnstableQueryGuidance {
         verify_log_key: KEY_TEXT,
         storage_wait_key: KEY_TEXT,

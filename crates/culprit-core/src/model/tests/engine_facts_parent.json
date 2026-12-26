@@ -777,7 +777,7 @@
     "evidence_presentation": {
       "storage_about": "ui.beyond_time.storage.about",
       "health_empty": "ui.health.empty_sqlite",
-      "generic_plan_context": "ui.plan_surface.generic_sqlite",
+      "generic_plan_context": "core.engines.sqlite.generic_plan",
       "statistics_freshness": "unavailable",
       "statistics_absence_known": false,
       "windowed_history": null,

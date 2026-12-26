@@ -266,8 +266,7 @@ pub trait Provider: ProviderReads {
         Err(Error::new(
             ErrorCode::Unsupported,
             message!("provider.virtual_index.unsupported", engine = self.engine().label()),
-        )
-        .with_hint(message!("provider.virtual_index.hint")))
+        ))
     }
 
     async fn live(&self) -> Result<LiveState>;

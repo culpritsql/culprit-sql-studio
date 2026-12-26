@@ -247,10 +247,10 @@ impl NativeIncident for PostgresDiagnosticIncident {
                 crate::incident_history::sequence_capacity_title(sequence, *remaining_steps)
             }
             Self::ChecksumFailure { at } => {
-                message!("incident.native.checksum", at = MessageValue::Timestamp(at.to_string()))
+                message!("core.engines.postgres.checksum_failed", at = MessageValue::Timestamp(at.to_string()))
             }
             Self::ArchiveFailure { at, wal } => {
-                message!("incident.native.archive", at = MessageValue::Timestamp(at.to_string()), wal = wal)
+                message!("core.engines.postgres.archive_failed", at = MessageValue::Timestamp(at.to_string()), wal = wal)
             }
             Self::PostgresCleanupHorizon { pin } => pin.title(),
             Self::PostgresReplicationErrors { interval } => interval.title(),

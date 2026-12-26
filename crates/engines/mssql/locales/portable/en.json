@@ -39,6 +39,7 @@
   "core.engines.mssql.limitation.query_store": "Query Store records aggregate executions and plan history, not an application's request trace or every parameter value. Caller identity and transaction boundaries need application telemetry.",
   "core.engines.mssql.look_for_a_build": "SQL Server doesn't list an index until it's built, and it shows a disabled one as disabled until its rebuild ends. Run this just before you build this one, with VIEW DATABASE STATE: it names the tables on which somebody is building an index. A row can stay for some seconds after a build was stopped. If the statement has to wait, an offline build is holding it up.\n{sql}",
   "core.engines.mssql.plan_format": ".sqlplan or showplan XML (SSMS, Query Store)",
+  "core.engines.mssql.pooled_reuse": "SQL Server's recorded connection resets compared with new logins, across the server. Some pools reuse a connection without resetting it, so this does not prove whether the application pools connections.",
   "core.engines.mssql.refresh_statistics.cost": "Reads a sample of the table; run it outside peak hours on very large tables.",
   "core.engines.mssql.refresh_statistics.summary": "Update the statistics now; if this table changes fast, schedule the update in a maintenance job.",
   "core.engines.mssql.runtime_cache_note": "The plan cache keeps the fastest and slowest run of each cached plan since it was cached, not their spread: Query Store would add it.",

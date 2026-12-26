@@ -61,8 +61,9 @@ fn deadlock_group_keys_distinguish_delimiters_and_the_unnamed_group() {
     assert!(keys.contains("cycle:shop.a+shop.b"));
 }
 
+const LATEST: CatalogKey<'static> = catalog_key!("check.deadlocks.tables.unknown");
 static KEEPS_THE_LATEST: Profile =
-    Profile { reporting: &ReportingProfile { deadlocks_keep_latest_only: true, ..*PROFILE.reporting }, ..PROFILE };
+    Profile { reporting: &ReportingProfile { undated_latest_deadlock: Some(LATEST), ..*PROFILE.reporting }, ..PROFILE };
 
 const AT: Option<&str> = Some("2026-10-11T11:00:00Z");
 
@@ -139,7 +140,9 @@ fn a_deadlock_without_a_time_is_counted_apart() {
     let undated = reported(vec![graph(None, &["a", "b"])]);
     assert_eq!(undated.confidence, Confidence::Medium);
     assert!(undated.title.contains("at an unknown time"), "{}", undated.title);
-    assert_eq!(undated.caveats.len(), 1);
+    assert_eq!(undated.caveats, ["When it happened is unknown, so it may be from long ago."]);
+    let kept = reported_by(&KEEPS_THE_LATEST, |report| report.deadlocks = vec![graph(None, &["a", "b"])]);
+    assert_eq!(kept.caveats, [culprit_model::i18n::t(LATEST, &[])], "a server that keeps one says what to do about it");
     let both = reported(vec![graph(AT, &["a", "b"]), graph(None, &["a", "b"])]);
     assert!(both.title.contains("once in the last day, and 1 more at an unknown time"), "{}", both.title);
     assert_eq!((both.metrics[0].value, both.impact.label.as_str()), (2.0, "2 deadlocks"));

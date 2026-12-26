@@ -248,6 +248,8 @@
   "common.bring_back.postgres_unseen": "{index} has these keys, but it is invalid, and its build may still be running on the primary. Look at pg_stat_progress_create_index there first, and rebuild the index only if nobody is building it.",
   "common.new_index.postgres_partitioned": "The table is partitioned, so each partition gets its own part, which is then attached to the whole index. Run the statements one after the other, outside a transaction. Others can read and write meanwhile. A statement that needs a lock gives up if it waits 2 seconds for it. In that case, run all of them again: a part that exists already is only attached.",
   "common.widen_index.postgres": "PostgreSQL can't add included columns to {index} in place; a new index has to be built.",
+  "core.engines.postgres.archive_failed": "PostgreSQL could not archive WAL file {wal} at {at}.",
+  "core.engines.postgres.checksum_failed": "PostgreSQL recorded a page checksum failure at {at}.",
   "evidence.postgres.settings_acquisition_unavailable": "Primary maintenance was not assessed: this settings read did not confirm the database, server member and primary or standby role.",
   "incident.native.sequence.boundary": "The allocation high-water mark for {name} reached the effective sequence boundary.",
   "incident.native.sequence.near_boundary": "From the allocation high-water mark for {name}, {n, plural, one {only {count} step remains} other {only {count} steps remain}} before the effective sequence limit.",

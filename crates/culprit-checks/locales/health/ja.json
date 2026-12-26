@@ -2,8 +2,6 @@
   "_meta": {
     "source_hashes": {
       "health.cleanup_holder": "a65632201411decd1c5f9bda0f959682d072c45c087d82ac49ba9b459a65714d",
-      "health.explain.buffer_pool_hit": "0ce1694907d89135b655d96f99585c24d455185790f91762c6f891d1526693e8",
-      "health.explain.cache_hit": "666a9d2a1bc63df8e29fe123ca61f7748019f18325a15a2dc1f81ea93e54bf8a",
       "health.explain.checkpoints_requested": "79dc6cf99a90ac9c7998d75a6015f8413799c7460d9b9b75d945202bea7ae1ac",
       "health.explain.compiles_per_batch": "26c4a2465d2b3cebb8d2b0da35841e73c3a767cd7b1b2ec4deb1d23afb1f8b1a",
       "health.explain.deadlocks": "a78598a9a7fa6eeb9b249e6fd234c5628df69b54b3c5ba112ac27605de12d1ff",
@@ -11,7 +9,6 @@
       "health.explain.max_used_connections": "0339f346bf794e6513cece90b859bba89bd2ebd13562ba6b176a406f1df7bc8f",
       "health.explain.new_connections": "485e04ee63bfc57b9ef5739e01ac9e0a372f44a949e2745cf6728eca991f15ba",
       "health.explain.page_life": "d8b97a23c8ba7dfc367e6da3821a60bc5b1b3d3e83a955cf2be2df89fd7a2930",
-      "health.explain.pooled_reuse": "54697649c9aae6b9f26a69e67f21637baef08c60b236a845af648078b0a54ec7",
       "health.explain.rollbacks": "1c63a8505bafec2b7044f13c9d90c267f2f7a062b95ad8443b7a6c584eb27872",
       "health.explain.row_lock_avg": "7857a41139f214f09dba4f3887dc95cc457ad3bc5e488146ed2b82f5acae3b5e",
       "health.explain.session_length": "d6104b659349c73bf88d4ae2c29c0073b2a4e347ca7c06414386094d738b4164",
@@ -39,8 +36,6 @@
     }
   },
   "health.cleanup_holder": "スキャン時点でクリーンアップ保持者が観測されましたが、このスキャンからは長時間のクリーンアップ保持に関する検出項目は裏付けられません。",
-  "health.explain.buffer_pool_hit": "サーバー全体で InnoDB バッファープールから返された読み取りの割合です。ミス率だけでは、このデータベースのメモリ不足は断定できません。",
-  "health.explain.cache_hit": "PostgreSQL の shared_buffers から返された読み取りです。ミス分も OS キャッシュから返されている場合があります。この割合だけでは低速なストレージやメモリ不足は断定できません。",
   "health.explain.checkpoints_requested": "要求されたチェックポイントには、WAL トリガーによるチェックポイント、手動の CHECKPOINT、バックアップ、および CREATE DATABASE が含まれます。このサーバー共有の累積比率だけでは原因や現在の書き込み負荷は特定できません。",
   "health.explain.compiles_per_batch": "サーバー全体でのバッチ数に対する新規プランコンパイルの比率です。コンパイル自体は正常な動作であり、この比率だけではこのデータベースの負荷は断定できません。",
   "health.explain.deadlocks": "統計期間中の累積件数であり、現在発生しているデッドロックではありません。デッドロックの検出項目では記録された件数と期間を使用します。",
@@ -48,7 +43,6 @@
   "health.explain.max_used_connections": "カウンター開始以降で最も接続が多かった時点の値を現在の上限と比較したものです。現在の接続不足を示すものではありません。",
   "health.explain.new_connections": "新規接続の累積レートです。高負荷なアプリケーションではコネクションプールを使用していても新規接続を開くことがあるため、レートだけではプール未使用とは証明できません。",
   "health.explain.page_life": "スキャン時点のサーバーキャッシュカウンターです。健全と言える一律の秒数はなく、キャッシュサイズ、ワークロード、および実測 I/O が重要です。",
-  "health.explain.pooled_reuse": "サーバー全体で記録された新規ログインに対する SQL Server の接続リセット数の比率です。リセットせずに接続を再利用するプールもあるため、これだけではアプリケーションが接続をプールしているかは証明できません。",
   "health.explain.rollbacks": "ロールバックはアプリケーションの意図的な動作である場合があります。この累積割合だけではリクエスト失敗とは断定できません。",
   "health.explain.row_lock_avg": "サーバー全体で記録された行ロック待機の平均であり、現在の待機ではありません。ロックの検出項目では待機量の合計も考慮します。",
   "health.explain.session_length": "統計期間中の平均セッション継続時間です。セッション時間だけでは接続オーバーヘッドやリクエストレイテンシは測れません。",

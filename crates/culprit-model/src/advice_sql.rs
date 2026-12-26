@@ -2075,7 +2075,7 @@ pub(crate) mod tests {
             many_keys_phrase: |_| unreachable!(),
             bulk_insert_phrase: TextSpec { key: KEY, args: &[] },
             sequence_allocation_advice: |_| unreachable!(),
-            deadlocks_keep_latest_only: false,
+            undated_latest_deadlock: None,
             unstable_query_guidance: UnstableQueryGuidance {
                 verify_log_key: "",
                 storage_wait_key: "",

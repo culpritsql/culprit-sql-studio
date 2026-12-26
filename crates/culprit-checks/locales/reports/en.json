@@ -941,7 +941,6 @@
   "view.dashboard.statistics.no_history_because": "No query history: {reason}",
   "view.dashboard.statistics.no_history_detail": "Culprit checks its tables, indexes and settings, and plans any statement you give it.",
   "view.dashboard.statistics.off": "off",
-  "view.dashboard.statistics.query_store_full": "Query Store is {share} full; it stops recording when it fills.",
   "view.dashboard.statistics.source_covers": "{n, plural, one {{source} covers {window}: {count} query, {planned} with plans.} other {{source} covers {window}: {count} queries, {planned} with plans.}}",
   "view.dashboard.statistics.thin": "{source} covers only {window}, so the numbers are thin until it has seen more.",
   "view.dashboard.statistics.thin_log": "Only {window}, so the numbers are thin: a longer log tells more.",

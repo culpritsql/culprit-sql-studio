@@ -5,7 +5,7 @@ use culprit_model::resources::{SignalRule, signal_id};
 
 /// MySQL/MariaDB-declared pressure signal rules used by portable health normalization.
 pub(super) const SIGNAL_RULES: &[SignalRule] = &[
-    SignalRule::explain(signal_id::BUFFER_POOL_HIT, catalog_key!("health.explain.buffer_pool_hit")),
+    SignalRule::explain(signal_id::BUFFER_POOL_HIT, catalog_key!("core.engines.mysql.buffer_pool_hit")),
     SignalRule::explain(signal_id::TMP_DISK_TABLES, catalog_key!("health.explain.tmp_disk_tables")),
     SignalRule::explain(signal_id::ROW_LOCK_AVG, catalog_key!("health.explain.row_lock_avg")),
     SignalRule::explain(signal_id::MAX_USED_CONNECTIONS, catalog_key!("health.explain.max_used_connections")),
