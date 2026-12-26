@@ -12,7 +12,10 @@ mod status;
 use super::*;
 
 use crate::adapter_conformance::store_conformance::{assert_the_read_begins_with_the_worst, worst_first};
-use culprit_evidence::analytical::query_helpers::{QueryHelperBinding, QueryHelperPolicy};
+use culprit_evidence::analytical::{
+    indexes::ProjectionIndexes,
+    query_helpers::{QueryHelperBinding, QueryHelperPolicy},
+};
 fn binding(range: &CommittedRange, analyzer: culprit_model::ComponentVersion, rules: String) -> QueryHelperBinding {
     QueryHelperBinding::new(
         QueryHelperPolicy {

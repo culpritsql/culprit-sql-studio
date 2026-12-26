@@ -18,7 +18,7 @@ use culprit_evidence::analytical::indexes::ProjectionIndexes;
 use culprit_evidence::analytical::publication;
 use culprit_evidence::analytical::test_support::Blobs;
 use culprit_evidence::analytical::test_support::retained::Fault;
-use culprit_evidence::delivery::recovery::reopen;
+use culprit_evidence::delivery::recovery::{RangeProof, reopen};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
