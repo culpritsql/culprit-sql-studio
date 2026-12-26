@@ -35,7 +35,7 @@ use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle, TelemetryRange,
     activity::ChainRead,
     derived_diagnosis::{participants::DerivedParticipants, responsibility::Responsibility},
-    diagnostic_revision::{Recurrence, RevisionEvidence},
+    diagnostic_revision::{Recurrence, RevisionEpisode, RevisionEvidence},
     reports::incident_history_report::IncidentHistoryEvidence,
 };
 

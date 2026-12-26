@@ -1073,7 +1073,7 @@ fn every_engine_decides_what_it_asks_about_a_trouble_that_all_of_them_can_have()
             assert_eq!(question.is_asked_about(&cause), asked.contains(&question), "{question:?} about {cause:?}");
         }
     }
-    let explaining = |engine| SourceReadQuestion::explaining(&client, engine);
-    assert_eq!(explaining(&engine_ids::MSSQL), Some(Mssql(MssqlQuestion::OutputGrantRetention)));
-    assert_eq!(explaining(&engine_ids::POSTGRES), None);
+    let explaining = |engine| SourceReadQuestion::explaining(&client, &engine);
+    assert_eq!(explaining(engine_ids::MSSQL), Some(Mssql(MssqlQuestion::OutputGrantRetention)));
+    assert_eq!(explaining(engine_ids::POSTGRES), None);
 }

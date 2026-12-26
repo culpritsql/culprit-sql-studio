@@ -13,18 +13,6 @@ macro_rules! provide_policies {
 }
 use provide_policies;
 
-/// What this engine has nothing of its own for. Shared code then treats it like an engine Culprit has no code for.
-macro_rules! decline_policies {
-    ($($selector:ident: $policy:ident),+ $(,)?) => {
-        $(
-            fn $selector(&self) -> &dyn $crate::engines::$policy {
-                &$crate::engines::native::Portable
-            }
-        )+
-    };
-}
-use decline_policies;
-
 pub(crate) mod cleanup;
 pub(crate) mod counter_sets;
 pub(crate) mod evidence;

@@ -35,10 +35,21 @@ static OWN: OwnEngine = OwnEngine {
 
 struct Seventh;
 
+/// What the seventh engine has nothing of its own for. Shared code then treats it like an engine without any code here.
+macro_rules! decline_policies {
+    ($($selector:ident: $policy:ident),+ $(,)?) => {
+        $(
+            fn $selector(&self) -> &dyn crate::engines::$policy {
+                &crate::engines::native::Portable
+            }
+        )+
+    };
+}
+
 impl NativeEngineSpec for Seventh {
     crate::engines::provide_policies! { requests: NativeRequests }
 
-    crate::engines::decline_policies! {
+    decline_policies! {
         cached_plans: NativeCachedPlans,
         checks: NativeChecks,
         commit_pipeline: NativeCommitPipeline,
