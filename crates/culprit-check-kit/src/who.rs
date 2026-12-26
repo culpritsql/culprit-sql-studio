@@ -29,6 +29,27 @@ pub const LOCK_TIME: Responsibility = Responsibility::OneOf {
     unknown: || message!("view.case.who.lock_time"),
 };
 
+/// The waits of a whole day were added up. Nothing says who had what the others waited for.
+pub const DAY_OF_WAITS: Responsibility = Responsibility::OneOf {
+    who: &[
+        Suspect::Statement(StatementEvidence::StatementTransaction),
+        Suspect::Session(Role::HeadBlocker),
+        Suspect::Session(Role::Holder),
+    ],
+    unknown: || message!("view.case.who.day_of_waits"),
+};
+
+/// Many sessions wait for the same thing in several hours of a day.
+pub const REPEATED_WAIT: Responsibility = Responsibility::OneOf {
+    who: &[
+        Suspect::Statement(StatementEvidence::StatementTransaction),
+        Suspect::Statement(StatementEvidence::RunningTask),
+        Suspect::Session(Role::HeadBlocker),
+        Suspect::Session(Role::Holder),
+    ],
+    unknown: || message!("view.case.who.repeated_wait"),
+};
+
 /// Everybody in it held what another one needed.
 pub const DEADLOCK: Responsibility = Responsibility::OneOf {
     who: &[Suspect::Session(Role::IntermediateBlocker)],
@@ -55,6 +76,18 @@ pub const CLIENT: Responsibility =
 pub const MEASURED_STATEMENT: Responsibility = Responsibility::OneOf {
     who: &[Suspect::Statement(StatementEvidence::MeasuredWork)],
     unknown: || message!("view.case.who.measured_statement"),
+};
+
+/// One statement, or all of them together, takes more time from week to week.
+pub const GROWING_WORK: Responsibility = Responsibility::OneOf {
+    who: &[Suspect::Statement(StatementEvidence::MeasuredWork)],
+    unknown: || message!("view.case.who.growing_work"),
+};
+
+/// The sessions of a statement were active in many samples. Nobody measured how long it ran.
+pub const SAMPLED_STATEMENT: Responsibility = Responsibility::OneOf {
+    who: &[Suspect::Statement(StatementEvidence::MeasuredWork)],
+    unknown: || message!("view.case.who.sampled_statement"),
 };
 
 /// A statement failed.

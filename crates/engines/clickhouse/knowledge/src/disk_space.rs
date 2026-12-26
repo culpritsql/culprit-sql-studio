@@ -32,6 +32,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         ClickhouseCheck::DiskSpace,
         Category::Maintenance,
+        crate::who::DISK,
         &[Requirement::Additional(&[CLICKHOUSE_DISK_SPACE])],
         || CheckText { title: t!("provider.clickhouse.disk.check"), description: t!("provider.clickhouse.disk.about") },
     );

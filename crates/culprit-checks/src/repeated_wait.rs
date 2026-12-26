@@ -21,13 +21,16 @@ use culprit_model::{
 const LEAST_HOURS: u16 = 3;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(SharedCheck::RepeatedWait, Category::Queries, &[Requirement::RepeatedWaits], || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.repeated_wait.info.title"),
-                description: culprit_model::t!("check.repeated_wait.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        SharedCheck::RepeatedWait,
+        Category::Queries,
+        culprit_check_kit::who::REPEATED_WAIT,
+        &[Requirement::RepeatedWaits],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.repeated_wait.info.title"),
+            description: culprit_model::t!("check.repeated_wait.info.description"),
+        },
+    );
     declaration.applicability = Applicability::OptIn;
     declaration.needs_hours = Some(SavedHours::RepeatedWaits);
     declaration

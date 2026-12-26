@@ -24,6 +24,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         SharedCheck::GrowingWork,
         Category::Queries,
+        culprit_check_kit::who::GROWING_WORK,
         &[Requirement::Query(QueryMeasure::GrowingWork)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.growing_work.info.title"),

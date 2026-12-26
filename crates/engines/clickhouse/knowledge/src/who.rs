@@ -28,6 +28,16 @@ pub const PARTS: Responsibility = Responsibility::OneOf {
     unknown: || message!("who.clickhouse.parts"),
 };
 
+/// A disk is nearly full.
+pub const DISK: Responsibility = Responsibility::OneOf {
+    who: &[
+        Suspect::Statement(StatementEvidence::MeasuredWork),
+        Suspect::Part(DerivedPartKind::Maintenance, PartEvidence::EngineReported),
+        Suspect::Part(DerivedPartKind::Setting, PartEvidence::FoundByCheck),
+    ],
+    unknown: || message!("who.clickhouse.disk"),
+};
+
 /// A query ended with an error.
 pub const FAILED_QUERY: Responsibility = Responsibility::OneOf {
     who: &[

@@ -147,6 +147,7 @@
   "view.current_request_work.clickhouse.written_bytes": "Bytes written",
   "view.current_request_work.clickhouse.written_rows": "Rows written",
   "who.clickhouse.cluster": "A server couldn't reach another one or Keeper. No query of this database does that. Look at the network and the log of the server.",
+  "who.clickhouse.disk": "The disk and its use are known. Which tables or inserts fill it isn't confirmed.",
   "who.clickhouse.failed": "The error names the query that failed. Whether other work on the node used what it lacked isn't confirmed.",
   "who.clickhouse.health": "ClickHouse reported the condition itself. It doesn't say which query, merge or limit led to it.",
   "who.clickhouse.node": "The counters of the node show this. They don't say which statement or merge used the most.",

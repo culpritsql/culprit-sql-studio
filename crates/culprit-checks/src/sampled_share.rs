@@ -15,13 +15,16 @@ use culprit_model::{
 };
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(SharedCheck::SampledShare, Category::Queries, &[Requirement::SampledHours], || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.sampled_share.info.title"),
-                description: culprit_model::t!("check.sampled_share.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        SharedCheck::SampledShare,
+        Category::Queries,
+        culprit_check_kit::who::SAMPLED_STATEMENT,
+        &[Requirement::SampledHours],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.sampled_share.info.title"),
+            description: culprit_model::t!("check.sampled_share.info.description"),
+        },
+    );
     declaration.applicability = Applicability::OptIn;
     declaration.needs_hours = Some(SavedHours::SampledHours);
     declaration

@@ -28,6 +28,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         YugabyteCheck::TerminatedQueries,
         Category::Queries,
+        crate::who::ENDED_QUERY,
         &[Requirement::Source(TERMINATIONS.name)],
         || CheckText {
             title: t!("check.terminated_queries.info.title"),

@@ -32,6 +32,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         SharedCheck::ContentionShare,
         Category::Queries,
+        culprit_check_kit::who::DAY_OF_WAITS,
         &[Requirement::Query(QueryMeasure::ContendedTime)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.contention_share.info.title"),

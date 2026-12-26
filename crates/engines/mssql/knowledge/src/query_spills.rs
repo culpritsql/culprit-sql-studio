@@ -38,6 +38,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         MssqlCheck::QuerySpills,
         Category::Queries,
+        culprit_check_kit::who::MEASURED_STATEMENT,
         &[
             Requirement::Source(CACHED_RUNTIME_READ_SOURCE),
             Requirement::Incomplete(key!("evidence.query_spills_cached")),
