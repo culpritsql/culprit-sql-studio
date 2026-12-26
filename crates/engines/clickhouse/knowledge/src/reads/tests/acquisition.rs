@@ -170,8 +170,8 @@ fn a_recipe_declares_exactly_the_statements_that_its_captures_send() {
                 vec![recorded(Some("events"), None), recorded(None, Some(insert(1_767_322_800_000_000)))]
             }
             RecipeKind::NodeHealth => vec![CaptureSelection::Node(fixture().node_identity())],
-            // A question about one request sends what the poll sends, with other parameters.
-            RecipeKind::Activity | RecipeKind::CurrentRequestWork => vec![CaptureSelection::Activity(None)],
+            RecipeKind::Activity => vec![CaptureSelection::Activity(None)],
+            RecipeKind::CurrentRequestWork => vec![CaptureSelection::Activity(Some(Box::new(one_request())))],
         };
         let sent = Sent::default().0;
         for selection in selections {
@@ -255,28 +255,90 @@ fn final_activity_verification_cannot_drop_the_observed_node_or_restart_witness(
         assert_eq!(fixture().target("localhost", 8123), final_owner.target("localhost", 8123));
         let script = Script::new([
             identity_reply(fixture()),
-            ExpectedQuery::new(
-                Activity::READ.statements[0],
-                vec![("focused", "0".into()), ("owner", "".into()), ("request", "".into()), ("row_limit", "2".into())],
-                Vec::<String>::new(),
-            ),
+            processes_reply(),
+            policy_reply(&[EVERYBODY]),
             identity_reply(fixture()),
             identity_reply(final_owner),
         ]);
-        let mut reader = CaptureReader::new(
-            || Ok(script),
-            "localhost".into(),
-            8123,
-            CaptureSelection::Activity(None),
-            &smallest_capture_budget(),
-        )
-        .unwrap();
+        let mut reader = poll_reader(script);
         let Capture::Activity(activity) = complete(reader.observe()).unwrap() else { panic!("activity") };
         assert!(activity.context().partition.is_qualified());
         assert_eq!(complete(reader.verify()).unwrap(), valid);
         assert!(complete(reader.verify()).is_err());
-        assert_eq!(reader.query_count(), smallest_capture_budget().max_queries);
+        assert_eq!(reader.query_count(), smallest_poll_budget().max_queries);
     }
+}
+
+fn smallest_poll_budget() -> CollectionBudget {
+    CollectionBudget { max_queries: IDENTITY_READS + 2, ..smallest_capture_budget() }
+}
+
+fn poll_reader(script: Script) -> CaptureReader<Script> {
+    let selection = CaptureSelection::Activity(None);
+    CaptureReader::new(|| Ok(script), "localhost".into(), 8123, selection, &smallest_poll_budget()).unwrap()
+}
+
+fn processes_reply() -> ExpectedQuery {
+    let parameters =
+        vec![("focused", "0".into()), ("owner", "".into()), ("request", "".into()), ("row_limit", "2".into())];
+    ExpectedQuery::new(Activity::READ.statements[0], parameters, Vec::<String>::new())
+}
+
+fn policy_reply(plans: &[&str]) -> ExpectedQuery {
+    let rows = plans.iter().map(|plan| serde_json::json!({ "explain": plan })).collect::<Vec<_>>();
+    ExpectedQuery::new(PROCESS_POLICY_SQL, vec![], rows)
+}
+
+/// A question about the request of [`process`].
+fn one_request() -> ActivityFocus {
+    let clocks = ActivityClocks::read(&fixture(), &fixture()).unwrap();
+    let request = process().activity(clocks.processes, UNTIL).unwrap();
+    let epoch = clocks.server_witness(None).unwrap();
+    ActivityFocus {
+        target: fixture().target("localhost", 8123).into(),
+        partition: SourcePartition::InstanceLocal {
+            member: Some(fixture().node_identity()),
+            epoch: Some(epoch.clone()),
+        },
+        actor: request.actor.clone(),
+        scope: ActivityScopeBasis::SessionDatabase,
+        statement_identity: Some(request.statement_identity.clone()),
+        epoch,
+    }
+}
+
+/// The plans of ClickHouse 26.8 for a login without a row policy and for one that sees only its own requests.
+const EVERYBODY: &str =
+    r#"[{"Plan": {"Node Type": "Expression", "Plans": [{"Node Type": "ReadFromSystemOneBlock"}]}}]"#;
+const ONLY_ITS_OWN: &str = r#"[{"Plan": {"Node Type": "Expression", "Plans": [{"Node Type": "Filter",
+    "Description": "Row-level security filter", "Plans": [{"Node Type": "ReadFromSystemOneBlock"}]}]}}]"#;
+
+/// A request that is missing in a poll has ended only if the poll has the requests of every login.
+#[test]
+fn a_poll_is_complete_unless_a_row_policy_can_hide_requests_from_the_login() {
+    type Frame = culprit_protocol::activity::ActivityFrame<culprit_protocol::activity::RequestPoint<(), ()>>;
+    let coverage = |policy: ExpectedQuery| {
+        let replies = [identity_reply(fixture()), processes_reply(), policy, identity_reply(fixture())];
+        let Capture::Activity(poll) = complete(poll_reader(Script::new(replies)).observe()).unwrap() else {
+            panic!("a poll")
+        };
+        let frame: Frame = poll.activity();
+        frame.snapshot.coverage
+    };
+    let all = coverage(policy_reply(&[EVERYBODY]));
+    assert!(all.fully_observed() && all.failure().is_none(), "{all:?}");
+
+    let hidden = coverage(policy_reply(&[ONLY_ITS_OWN]));
+    assert!(!hidden.fully_observed());
+    let right = MissingRight::Named { rights: vec!["ROW POLICY ON system.processes USING 1".into()] };
+    assert_eq!(hidden.failure().unwrap().missing_right, Some(right));
+
+    for unknown in [policy_reply(&[]), policy_reply(&["Expression"]), policy_reply(&[EVERYBODY, EVERYBODY])] {
+        let unknown = coverage(unknown);
+        assert!(!unknown.fully_observed() && unknown.failure().is_none(), "{unknown:?}");
+    }
+    let refused = ExpectedQuery { response: b"{}".to_vec(), ..policy_reply(&[]) };
+    assert!(!coverage(refused).fully_observed(), "the poll keeps its rows");
 }
 
 #[test]

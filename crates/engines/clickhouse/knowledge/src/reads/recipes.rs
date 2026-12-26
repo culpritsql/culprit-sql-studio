@@ -60,7 +60,10 @@ impl Recipe {
 
     /// Include identity probes and all conditional queries this bounded recipe can send.
     pub fn templates(&self) -> impl Iterator<Item = &'static str> {
-        std::iter::once(super::IDENTITY_SQL).chain(self.reads().flat_map(|read| read.statements.iter().copied()))
+        // One request that a poll has shown is visible, so only the poll asks who isn't.
+        let policy = (self.kind == RecipeKind::Activity).then_some(super::PROCESS_POLICY_SQL);
+        let reads = self.reads().flat_map(|read| read.statements.iter().copied());
+        std::iter::once(super::IDENTITY_SQL).chain(reads).chain(policy)
     }
 }
 
@@ -99,7 +102,7 @@ pub fn recipes() -> impl ExactSizeIterator<Item = Recipe> {
                 // Within the limits of a poll that looks for incidents each minute.
                 budget.statement_timeout_ms = 1_000;
                 budget.total_timeout_ms = 5_000;
-                budget.max_queries = IDENTITY_READS + 1;
+                budget.max_queries = IDENTITY_READS + 2;
                 budget.max_snapshot_rows = MAX_ROWS_PER_SOURCE;
                 ("clickhouse.activity", 1, rights::PROCESSES)
             }

@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use culprit_model::{
     EngineId, Error, ErrorCode, MissingRight, Roster, SourceContinuity, SourceOutcome, SourceState,
     StateSourceCoverage, UtcInstant,
-    identity::FocusedRequestBinding,
+    identity::{ActivityScopeBasis, FocusedRequestBinding},
     plan::{DefinitionPayload, PayloadUnavailable},
 };
 use culprit_protocol::{
@@ -145,10 +145,10 @@ fn inventory_and_recipes_are_derived_from_the_same_reads() {
     assert!(READS.iter().all(|read| read.source_id().is_ok() && read.budget().validate().is_ok()));
     let recipes: Vec<_> = recipes().collect();
     assert!(recipes.iter().flat_map(Recipe::templates).all(|sql| sql.starts_with("/* culprit */")));
-    for recipe in &recipes[2..4] {
-        assert_eq!(recipe.templates().collect::<Vec<_>>(), [IDENTITY_SQL, Activity::READ.statements[0]]);
-        assert_ne!(Activity::READ.statements[0], LiveProcesses::READ.statements[0]);
-    }
+    let [poll, question] = [2, 3].map(|at: usize| recipes[at].templates().collect::<Vec<_>>());
+    assert_eq!(poll, [IDENTITY_SQL, Activity::READ.statements[0], PROCESS_POLICY_SQL]);
+    assert_eq!(question, [IDENTITY_SQL, Activity::READ.statements[0]]);
+    assert_ne!(Activity::READ.statements[0], LiveProcesses::READ.statements[0]);
     assert_eq!(
         recipes.iter().map(|recipe| (recipe.id, recipe.version, recipe.budget.max_snapshot_rows)).collect::<Vec<_>>(),
         [
@@ -476,16 +476,13 @@ fn a_positive_fault_is_reported_despite_partial_coverage() {
     assert_eq!(health::operational_dashboard(&[], &covered, None, "ClickHouse").0.status, TileStatus::Info);
 }
 
-#[test]
-fn activity_witness_cannot_bind_a_reused_request_or_restarted_node() {
-    let before = fixture();
-    let after = Identity { observed_at: "2026-01-02 03:04:01.000000".into(), uptime_s: 501, ..before.clone() };
-    let clocks = ActivityClocks::read(&before, &after).unwrap();
-    assert_eq!(clocks.server_started_at(), UtcInstant::parse("2026-01-02T02:55:40Z").ok(), "500 seconds before");
-    let process = ProcessRow {
+/// A request that has run for 45 seconds on the server of [`fixture`].
+fn process() -> ProcessRow {
+    let Identity { node, database, .. } = fixture();
+    ProcessRow {
         maintenance: String::new(),
-        node: before.node.clone(),
-        database: before.database.clone(),
+        node,
+        database,
         user: "reader".into(),
         query_id: "query".into(),
         elapsed_us: 45_000_000,
@@ -496,7 +493,16 @@ fn activity_witness_cannot_bind_a_reused_request_or_restarted_node() {
         memory_bytes: None,
         cpu_us: Some(0),
         slept_us: None,
-    };
+    }
+}
+
+#[test]
+fn activity_witness_cannot_bind_a_reused_request_or_restarted_node() {
+    let before = fixture();
+    let after = Identity { observed_at: "2026-01-02 03:04:01.000000".into(), uptime_s: 501, ..before.clone() };
+    let clocks = ActivityClocks::read(&before, &after).unwrap();
+    assert_eq!(clocks.server_started_at(), UtcInstant::parse("2026-01-02T02:55:40Z").ok(), "500 seconds before");
+    let process = process();
     let point = process.activity(clocks.processes, UNTIL).unwrap();
     assert!(point.is_valid());
     let old_key = culprit_model::plan::digest(

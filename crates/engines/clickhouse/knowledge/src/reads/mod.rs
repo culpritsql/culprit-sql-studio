@@ -58,6 +58,10 @@ pub const PLAN_AVAILABILITY_SQL: &str = concat!(
     ") AS owner"
 );
 
+/// Everybody who may read `system.processes` sees the requests of all logins, unless a row policy hides them. Only the
+/// plan says that without a further right: with such a policy it has a filter that nobody asked for.
+pub const PROCESS_POLICY_SQL: &str = "/* culprit */ EXPLAIN PLAN json=1 SELECT user FROM system.processes";
+
 /// Render the estimate command for a statement already admitted by the host.
 pub fn explain_statement(statement: &str) -> String {
     format!("EXPLAIN PLAN json=1, indexes=1 {statement}")

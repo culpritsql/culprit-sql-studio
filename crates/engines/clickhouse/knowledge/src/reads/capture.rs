@@ -65,6 +65,7 @@ impl<S: Session> CaptureReader<S> {
         // Identity at both ends of capture plus final recheck count against the native query budget.
         let required = match &selection {
             CaptureSelection::Operational(Some(focus)) => reads::required_queries(focus),
+            CaptureSelection::Activity(None) => IDENTITY_READS + 2,
             _ => IDENTITY_READS + 1,
         };
         if budget.max_queries < required {

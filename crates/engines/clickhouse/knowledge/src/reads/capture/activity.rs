@@ -2,10 +2,10 @@
 use super::*;
 use crate::{
     evidence::{self, ActivityClocks, CURRENT_REQUEST_WORK},
-    reads::ProcessRow,
+    reads::{PROCESS_POLICY_SQL, ProcessRow, recipes::rights},
 };
 use culprit_model::{
-    NativeIdentity, StatementMaintenance,
+    NativeIdentity, SourceFailure, StatementMaintenance,
     identity::{ActivityKey, ActivityScopeBasis, FocusedRequestBinding, FocusedRequestMembership},
 };
 use culprit_protocol::{
@@ -29,7 +29,31 @@ pub struct ActivityFrame {
     clocks: ActivityClocks,
     rows: Vec<ProcessRow>,
     capped: bool,
+    /// Why nobody can say that the poll has the requests of every login. `None` if it has them.
+    hidden: Option<Hidden>,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Hidden {
+    /// A row policy hides requests from this login.
+    ByPolicy,
+    /// The server didn't say whether one does.
+    NotKnown,
+}
+
+#[derive(serde::Deserialize)]
+struct ProcessPlan {
+    explain: String,
+}
+
+impl Hidden {
+    /// `plan` is the answer to [`PROCESS_POLICY_SQL`]. A policy that hides nothing leaves no filter in it.
+    fn in_plan(plan: &str) -> Option<Self> {
+        let Ok(parsed) = culprit_clickhouse_portable::plan::parse(plan) else { return Some(Self::NotKnown) };
+        parsed.plan.nodes().iter().any(|node| node.op == "Filter").then_some(Self::ByPolicy)
+    }
+}
+
 pub(super) fn partition(identity: &Identity, epoch: Option<String>) -> SourcePartition {
     SourcePartition::InstanceLocal { member: Some(identity.node_identity()), epoch }
 }
@@ -75,6 +99,8 @@ impl<S: Session> CaptureReader<S> {
         if rows.iter().any(|row| !row.matches_owner(before)) {
             return Err(CollectionStop::SourceChanged.error());
         }
+        // One request that a poll has shown is visible.
+        let hidden = if focus.is_none() { self.hidden_processes().await? } else { None };
         let after = self.owner().await?;
         if after.target(&self.host, self.port) != target {
             return Err(CollectionStop::SourceChanged.error());
@@ -91,7 +117,22 @@ impl<S: Session> CaptureReader<S> {
         };
         let capped = rows.len() > limit as usize;
         rows.truncate(limit as usize);
-        Ok(ActivityFrame { context, clocks, epoch, rows, capped })
+        Ok(ActivityFrame { context, clocks, epoch, rows, capped, hidden })
+    }
+
+    async fn hidden_processes(&mut self) -> Result<Option<Hidden>> {
+        self.charge_query()?;
+        match self.client.rows::<ProcessPlan>(PROCESS_POLICY_SQL, vec![]).await {
+            Ok(rows) => Ok(match rows.as_slice() {
+                [row] => Hidden::in_plan(&row.explain),
+                _ => Some(Hidden::NotKnown),
+            }),
+            // The poll has its rows. It only can't say that these are all.
+            Err(error) => match Availability::settled_failure(self.client.shutdown(), &error, &reads::Activity::READ) {
+                Some(_) => Ok(Some(Hidden::NotKnown)),
+                None => Err(error),
+            },
+        }
     }
 }
 
@@ -113,9 +154,13 @@ impl ActivityFrame {
             })
             .collect();
         let observations = rows.len() as u32;
-        // The native reader can omit other users. Absence cannot establish recovery.
-        let mut coverage = StateSourceCoverage::observed(CURRENT_REQUEST_WORK.source().into(), observations, false)
-            .with_server_start(self.clocks.server_started_at());
+        // Only a poll that has the requests of every login can show that one of them has ended.
+        let is_complete = self.hidden.is_none() && !self.capped;
+        let hidden = (self.hidden == Some(Hidden::ByPolicy)).then(|| SourceFailure::missing(rights::EVERY_PROCESS));
+        let source = CURRENT_REQUEST_WORK.source().into();
+        let mut coverage = StateSourceCoverage::observed(source, observations, is_complete)
+            .with_server_start(self.clocks.server_started_at())
+            .with_failure(hidden);
         if self.capped {
             coverage.stopped = Some(CollectionStop::RowLimit);
         }

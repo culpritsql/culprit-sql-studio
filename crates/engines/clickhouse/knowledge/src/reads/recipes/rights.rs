@@ -14,6 +14,8 @@ pub const RECORDED_EXECUTION: &[DeclaredRight] = &[DeclaredRight::everywhere(
 )];
 /// What runs now.
 pub const PROCESSES: &[DeclaredRight] = &[DeclaredRight::everywhere("SELECT ON system.databases + processes")];
+/// What a login needs besides if a row policy hides requests from it.
+pub const EVERY_PROCESS: &[DeclaredRight] = &[DeclaredRight::everywhere("ROW POLICY ON system.processes USING 1")];
 /// What the server recorded about itself in the last minutes.
 pub const NODE_HEALTH: &[DeclaredRight] =
     &[DeclaredRight::everywhere("SELECT ON system.asynchronous_metric_log + databases + metric_log")];
