@@ -1,7 +1,7 @@
 //! An idle workspace may still lack room for a whole step. Check both the serial
 //! source deadline and the rest required before the next read on the same resource.
 use super::{
-    BTreeMap, CollectionBudget, Duration, FleetSchedule, FocusStatus, FocusedAdmission, FocusedJob, NextBatch,
+    BTreeMap, CollectionBudget, Duration, FleetSchedule, FocusStatus, FocusedAdmission, FocusedJob, Moment, NextBatch,
     RESOURCE_GAP, ScheduleClass, ScheduledCollection, ScheduledJob, Scheduler, native_reservation, poll_gaps,
 };
 use std::cmp::Ordering;
@@ -39,8 +39,9 @@ fn longest_wait(every_seconds: u32) -> Duration {
 /// What a server is about to drop is lost if nobody reads it in time. A read of that goes before everything but the polls
 /// and one first question, and the one that loses data first before the others.
 ///
-/// Any other read is late after a while. A restart makes nearly all of them late, so they stay behind the costliest
-/// queries. The one that is late by the most of its own periods is the first, so that none waits for ever.
+/// Any other read is late after a while, and a restart keeps that. So nearly all of them can be late after one, and they
+/// stay behind the costliest queries. The one that is late by the most of its own periods is the first, so that none
+/// waits for ever.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Rank {
     Rest,
@@ -52,21 +53,17 @@ pub(super) enum Rank {
     Overdue,
 }
 
-/// When a pool last read query history, and when anything else but a poll. Before the first one, when this run began.
-/// Also when it was last asked about an incident in this run.
+/// When a pool last read query history, and when anything else but a poll. Before the first one, when the first run
+/// began. Also when it was last asked about an incident in this run.
 #[derive(Clone, Copy, Default)]
 pub(super) struct LastReads {
-    pub(super) query_history: Duration,
-    pub(super) others: Duration,
-    question: Option<Duration>,
+    pub(super) query_history: Moment,
+    pub(super) others: Moment,
+    pub(super) question: Option<Duration>,
 }
 
 impl LastReads {
-    pub(super) fn none_since(start: Duration) -> Self {
-        Self { query_history: start, others: start, question: None }
-    }
-
-    fn slot<N>(&mut self, schedule: &FleetSchedule<N>) -> Option<&mut Duration> {
+    fn slot<N>(&mut self, schedule: &FleetSchedule<N>) -> Option<&mut Moment> {
         if ScheduleClass::for_schedule(schedule) == ScheduleClass::Incident {
             return None;
         }
@@ -78,7 +75,7 @@ impl LastReads {
 
     pub(super) fn record<N>(&mut self, schedule: &FleetSchedule<N>, at: Duration) {
         if let Some(last) = self.slot(schedule) {
-            *last = at;
+            *last = at.into();
         }
     }
 
@@ -99,14 +96,14 @@ impl LastReads {
     }
 
     fn owes_turn_at<N>(mut self, schedule: &FleetSchedule<N>) -> Option<Duration> {
-        self.slot(schedule).map(|last| last.saturating_add(OWED_AFTER))
+        self.slot(schedule).map(|last| last.plus(OWED_AFTER))
     }
 
     /// From when on a read doesn't wait for an opening. A longer read could cost each poll more than one turn, so it
     /// always waits for one.
     fn goes_before_polls_at<N>(mut self, schedule: &FleetSchedule<N>) -> Option<Duration> {
         let last = self.slot(schedule).filter(|_| ScheduleClass::short_batch(schedule))?;
-        Some(last.saturating_add(TAKEN_AFTER))
+        Some(last.plus(TAKEN_AFTER))
     }
 }
 
@@ -235,12 +232,12 @@ impl PeriodicDeadlines<'_> {
             .then_with(|| match rank {
                 Rank::Poll => right.latest_start(right.due).cmp(&left.latest_start(left.due)),
                 Rank::Expiring => right.loses_at.cmp(&left.loses_at),
-                Rank::Owed | Rank::Overdue => right.in_line_since().cmp(&left.in_line_since()),
+                Rank::Owed | Rank::Overdue => left.in_line_for(now).cmp(&right.in_line_for(now)),
                 Rank::Late => left.periods_late(now).total_cmp(&right.periods_late(now)),
                 _ => left.priority(now).cmp(&right.priority(now)),
             })
             .then_with(|| last(right).cmp(&last(left)))
-            .then_with(|| right.in_line_since().cmp(&left.in_line_since()))
+            .then_with(|| left.in_line_for(now).cmp(&right.in_line_for(now)))
             .then_with(|| right.turn.cmp(&left.turn))
     }
 }
@@ -261,7 +258,8 @@ impl<N> ScheduledJob<N> {
         let schedule = &self.job.schedule;
         let short =
             ScheduleClass::for_schedule(schedule) == ScheduleClass::Background && ScheduleClass::short_batch(schedule);
-        short.then(|| self.due.saturating_add(longest_wait(schedule.every_seconds)))
+        let was_due = Moment::ago(self.late_by, self.due);
+        short.then(|| was_due.plus(longest_wait(schedule.every_seconds)).max(self.due))
     }
 
     /// A refused read stays due, but the others that wait for the same load have their turn before its next one. Perhaps
@@ -270,8 +268,14 @@ impl<N> ScheduledJob<N> {
         self.due.max(self.refused_at)
     }
 
+    /// With the time that it had waited when this run began, unless it had its turn since then.
+    fn in_line_for(&self, now: Duration) -> Duration {
+        let earlier = if self.refused_at > self.due { Duration::ZERO } else { self.late_by };
+        now.saturating_sub(self.in_line_since()).saturating_add(earlier)
+    }
+
     fn periods_late(&self, now: Duration) -> f64 {
-        now.saturating_sub(self.in_line_since()).as_secs_f64() / f64::from(self.job.schedule.every_seconds)
+        self.in_line_for(now).as_secs_f64() / f64::from(self.job.schedule.every_seconds)
     }
 
     /// Reserve a turn for each source at startup and for the counters that precede plan batches.
@@ -279,7 +283,7 @@ impl<N> ScheduledJob<N> {
     fn priority(&self, now: Duration) -> (Duration, u128) {
         let schedule = &self.job.schedule;
         let regular = u64::from(schedule.every_seconds);
-        let overdue = now.saturating_sub(self.in_line_since());
+        let overdue = self.in_line_for(now);
         let history = matches!(schedule.collection, ScheduledCollection::QueryHistory { .. });
         let short = ScheduleClass::short_batch(schedule);
         let waiting = if short && (self.awaiting_first_attempt || (history && !self.is_continuing())) {

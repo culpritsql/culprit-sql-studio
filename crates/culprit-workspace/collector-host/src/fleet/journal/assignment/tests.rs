@@ -81,7 +81,8 @@ async fn a_target_that_joins_is_read_first_and_every_other_one_keeps_its_rest_an
         let directory = root.path().join("fleet");
         let before = inventory(&[("first", "pool"), ("second", "other")]);
         let journal = Journal::open(&directory, &before, "one").await.unwrap();
-        let wall = Utc::now();
+        // The collector was away for a day.
+        let wall = Utc::now() - DAY;
         let mut scheduler = start(&journal, &before, wall).await;
         assert_eq!(begin(&journal, &mut scheduler, Duration::ZERO, wall).await, "first");
         if !interrupted {
@@ -95,6 +96,7 @@ async fn a_target_that_joins_is_read_first_and_every_other_one_keeps_its_rest_an
         let grown = journal.scheduler().await.unwrap().unwrap();
         assert_eq!((grown.jobs.len(), grown.resources.len(), grown.families.len()), (4, 3, 4));
         assert_eq!(grown.clock.sequence, saved.clock.sequence + 2);
+        assert_eq!(grown.clock.wall, saved.clock.wall, "the time without a collector makes no read late");
         assert_eq!(matches!(grown.clock.pending_job, Some(WorkKey::Scheduled { .. })), interrupted);
         for (key, job) in &saved.jobs {
             let (now, then) = (&grown.jobs[key], job);

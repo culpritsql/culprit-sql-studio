@@ -1,7 +1,7 @@
 //! Durable admission stores remaining monotonic delays, anchored to a bounded wall clock for restart only.
 
 use super::*;
-use crate::fleet::admission_state::ResourceDeadlines;
+use crate::fleet::admission_state::{ResourceDeadlines, WaitedReads};
 use chrono::{DateTime, Utc};
 
 fn job_state<N>(job: &ScheduledJob<N>, now: Duration, wall: DateTime<Utc>) -> Result<JobState> {
@@ -14,7 +14,23 @@ fn job_state<N>(job: &ScheduledJob<N>, now: Duration, wall: DateTime<Utc>) -> Re
         early_by_ms: job.early_by.as_millis().try_into().map_err(|_| locate_error!(state_failed()))?,
         turn: job.turn,
         has_load_check: job.has_load_check,
+        took_ms: job
+            .took
+            .map(|took| took.as_millis().try_into())
+            .transpose()
+            .map_err(|_| locate_error!(state_failed()))?,
     })
+}
+impl LastReads {
+    fn waited(&self, now: Duration) -> Result<WaitedReads> {
+        let age = |last: Moment| last.age(now).as_millis().try_into().map_err(|_| locate_error!(state_failed()));
+        Ok(WaitedReads { query_history_ms: age(self.query_history)?, others_ms: age(self.others)? })
+    }
+    /// The time without a collector doesn't count, because the polls waited as well.
+    pub(super) fn restore(waited: &WaitedReads, now: Duration) -> Self {
+        let last = |waited_ms| Moment::ago(Duration::from_millis(waited_ms), now);
+        Self { query_history: last(waited.query_history_ms), others: last(waited.others_ms), ..Self::default() }
+    }
 }
 fn resource_state(resource: &ResourceAdmission, now: Duration, wall: DateTime<Utc>) -> Result<ResourceState> {
     let deadlines = ResourceDeadlines {
@@ -27,6 +43,7 @@ fn resource_state(resource: &ResourceAdmission, now: Duration, wall: DateTime<Ut
     Ok(ResourceState {
         delays: deadlines.checkpoint(now, wall)?,
         rests: resource.pressure.state(now)?,
+        waited: resource.last_reads.waited(now)?,
         attempts: resource.attempts,
         max_reservation_ms: resource
             .max_reservation

@@ -1007,6 +1007,7 @@ mod live_requests;
 mod lock_waits;
 mod poll_gaps;
 mod pressure;
+mod restarts;
 
 #[test]
 fn three_bounded_followups_fit_the_five_database_shard_beside_polls_and_cold_history() {

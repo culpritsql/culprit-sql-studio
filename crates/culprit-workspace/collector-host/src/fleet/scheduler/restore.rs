@@ -88,12 +88,14 @@ impl<N: Clone + Eq> Scheduler<N> {
                 maximum_job_delay(&pending.job),
                 catalog::grace(&pending.job.schedule),
             )?;
+            pending.late_by = saved.delay.late_by(&state.clock);
             pending.attempts = saved.attempts;
             pending.failures = saved.failures;
             pending.early_by = early_by;
             pending.continuation = saved.continuation;
             pending.turn = saved.turn;
             pending.has_load_check = saved.has_load_check;
+            pending.took = saved.took_ms.map(Duration::from_millis);
             resource_limits
                 .get_mut(&pending.job.resource)
                 .ok_or_else(|| locate_error!(state_failed()))?
@@ -276,7 +278,7 @@ fn restore_resources<N>(
                     })?,
                     attempts: saved.attempts,
                     max_reservation,
-                    last_reads: LastReads::none_since(now),
+                    last_reads: LastReads::restore(&saved.waited, now),
                     refused_question: false,
                 },
             ))

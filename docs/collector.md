@@ -1603,14 +1603,16 @@ but nothing else, query history and the other reads each had a turn at least eve
 Except for polls and investigations, a read waits for an opening between the polls that is seven seconds longer than its
 time limit. Once it has waited for half its period, or for 10 minutes, it is late and needs less: it starts where every
 poll behind it still starts within one and a quarter of its period, which is 75 seconds for a poll of each minute. For
-this the collector uses the longest time that the read took since the last start, and a quarter more. Until it has
-completed once, its whole time limit counts. The costliest queries of an hour use such a place at once.
+this the collector uses the longest time that the read took since the last start, and a quarter more. After a start it
+begins with the time of the last complete read. Before the first one, the whole time limit counts. The costliest queries
+of an hour use such a place at once.
 A read that finds no such place within 10 minutes, or 2 for query history, starts anyway. Then each poll that is due gets
 its turn before another read does that, so a poll waits for one such read at most.
 When a pool has read no query history for 8 minutes and some is due, the read that has waited longest gets the next
 place that leaves the polls in time. After 10 minutes, and once it has been due for 2, it goes before the polls. So its
 turn comes after about ten minutes, plus the polls that are due. The other reads, such as tables, indexes or settings,
-have the same promise with a clock of their own. These clocks start again with the collector.
+have the same promise with a clock of their own. A restart keeps these clocks and how late each read is. The time without
+a collector doesn't count.
 Some views of a server keep their samples only for a while, for example an hour of resource usage for an Azure SQL
 database and 40 minutes for an elastic pool. Once the oldest samples that nobody has read would be gone within two of its
 periods, a read of them goes before everything but the polls and one first follow-up. The read that would lose samples
@@ -1738,8 +1740,8 @@ other pool, which are due every 60 seconds.
 Five seconds for each write is a broken disk, not a slow one. The question still starts. A wait that has ended by then
 leaves only what its polls saw.
 
-The last row comes from five databases in three pools. One of them has a read of 17 seconds. The first time after a start
-nobody knows how long a read takes, so it counts with its whole time limit. If it finds no place between the polls for
+The last row comes from five databases in three pools. One of them has a read of 17 seconds. Before a read has completed
+once, nobody knows how long it takes, so it counts with its whole time limit. If it finds no place between the polls for
 that, it starts in the middle of them, and those behind it come late once.
 
 ### SQL Server catalogs in pages

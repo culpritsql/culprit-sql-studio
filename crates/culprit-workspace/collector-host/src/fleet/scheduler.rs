@@ -18,6 +18,7 @@ mod deadlines;
 mod early_retry;
 mod expiring;
 mod focus;
+mod moment;
 mod poll_gaps;
 mod pressure;
 mod restore;
@@ -32,6 +33,7 @@ pub(super) use checkpoint::native_reservation;
 use deadlines::{LastReads, PeriodicDeadlines, Rank};
 pub use focus::{FocusEnrollment, FocusedRuntimeState, Work, focused_job};
 use focus::{FocusFamilyAdmission, FocusedAdmission};
+use moment::Moment;
 pub use pressure::LoadCheck;
 use pressure::{AskedRead, Pressure};
 
@@ -70,6 +72,8 @@ pub enum HistoryLane {
 struct ScheduledJob<N> {
     job: Job<N>,
     due: Duration,
+    /// How long it had been due already when this run began. Its next renewal ends that.
+    late_by: Duration,
     /// Like readiness, the first attempt is local to this run. Durable attempts still own backoff.
     awaiting_first_attempt: bool,
     /// A failed batch is still the next one.
@@ -87,6 +91,8 @@ struct ScheduledJob<N> {
     refused_at: Duration,
     longest: Duration,
     is_measured: bool,
+    /// How long its last complete read held the slot. The next run begins with that.
+    took: Option<Duration>,
     /// How many of its last admissions in a row expired before it could start.
     expired: u32,
     has_load_check: bool,
@@ -288,8 +294,7 @@ struct ResourceAdmission {
     attempts: u64,
     max_reservation: Duration,
     last_reads: LastReads,
-    /// Whether it was at its limit for the last question, and no other read but polls has had a turn since. Not saved,
-    /// like the times of the last reads.
+    /// Whether it was at its limit for the last question, and no other read but polls has had a turn since. Not saved.
     refused_question: bool,
 }
 /// A read that could start now, if there is room for it.
@@ -390,6 +395,7 @@ impl<N: Clone + Eq> Scheduler<N> {
                         jobs.push(ScheduledJob {
                             job,
                             due,
+                            late_by: Duration::ZERO,
                             awaiting_first_attempt: true,
                             continuation: None,
                             protected_deadline,
@@ -401,6 +407,7 @@ impl<N: Clone + Eq> Scheduler<N> {
                             refused_at: Duration::ZERO,
                             longest: Duration::ZERO,
                             is_measured: false,
+                            took: None,
                             expired: 0,
                             has_load_check,
                             loses_at: None,
@@ -643,6 +650,7 @@ impl<N: Clone + Eq> Scheduler<N> {
                 pending.early_by = usual - delay;
             }
             pending.due = now.saturating_add(delay);
+            pending.late_by = Duration::ZERO;
         }
         pending.expired =
             if matches!(kind, OutcomeKind::AdmissionExpired) { pending.expired.saturating_add(1) } else { 0 };

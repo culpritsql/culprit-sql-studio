@@ -57,16 +57,19 @@ impl<N> ScheduledJob<N> {
             self.longest = self.longest.max(elapsed);
             self.is_measured |= expired || matches!(kind, OutcomeKind::Complete);
         }
+        if matches!(kind, OutcomeKind::Complete) {
+            self.took = Some(elapsed);
+        }
     }
 
-    /// How long it holds the slot, as far as this run knows. Right after a start nobody knows that, so it counts as the
-    /// longest that it may take.
+    /// How long it holds the slot. Until a read is complete, nobody knows that, so it counts as the longest that it may
+    /// take.
     pub(super) fn expected(&self) -> Duration {
         likely(self.longest(), &self.job.schedule.budget)
     }
 
     fn longest(&self) -> Option<Duration> {
-        self.is_measured.then_some(self.longest)
+        self.is_measured.then_some(self.longest).or(self.took.map(|took| took.max(self.longest)))
     }
 
     /// The latest start that leaves no gap. A poll that is ready only after that waits for its pool, not for the slot.

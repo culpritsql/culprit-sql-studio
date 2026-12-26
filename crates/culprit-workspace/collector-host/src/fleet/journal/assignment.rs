@@ -71,8 +71,8 @@ impl<D: ScheduleDomain> Files<D> {
         let transaction = self.connection.unchecked_transaction().map_err(failed)?;
         write(&transaction, inventory, shard)?;
         if let Some(state) = self.scheduler()? {
-            let wall = state.clock.wall.max(culprit_collector::clock::now());
-            let first = Scheduler::new(inventory, shard)?.initial_state(Duration::ZERO, wall)?;
+            // The clock stays where the last run left it. Otherwise the reads would be late by the time without a collector.
+            let first = Scheduler::new(inventory, shard)?.initial_state(Duration::ZERO, state.clock.wall)?;
             scheduler::add_first_rows(&transaction, state, first)?;
         }
         transaction.commit().map_err(failed)

@@ -439,9 +439,10 @@ fn a_read_that_may_still_run_stops_even_the_activity_polls_of_a_busy_pool() {
 /// that much.
 #[test]
 fn a_rest_alone_brings_no_read_before_the_polls_that_waited_as_well() {
-    let mut resource = ResourceAdmission { last_reads: LastReads::none_since(seconds(100)), ..Default::default() };
+    let mut resource = ResourceAdmission::default();
     let history = pools::history();
-    let last = |resource: &ResourceAdmission| resource.last_reads.query_history;
+    resource.last_reads.record(&history, seconds(100));
+    let last = |resource: &ResourceAdmission| resource.last_reads.query_history.plus(Duration::ZERO);
     // The rest of one database doesn't stop the others.
     resource.learn(OutcomeKind::Pressure, &refused_by(Some(Database)), background("0"), seconds(200));
     resource.learn(OutcomeKind::Complete, &passed(&[Database, Server]), background("0"), seconds(300));

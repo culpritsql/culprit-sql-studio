@@ -195,6 +195,11 @@ impl Delay {
         now.checked_add(Duration::from_millis(self.remaining_ms).saturating_sub(elapsed))
             .ok_or_else(|| locate_error!(state_failed()))
     }
+    /// How long it had been over when the schedule was last saved. The time without a collector doesn't count.
+    pub fn late_by(&self, clock: &ScheduleClock) -> Duration {
+        let passed = (clock.wall - self.observed_at).to_std().unwrap_or_default();
+        passed.saturating_sub(Duration::from_millis(self.remaining_ms))
+    }
 }
 /// What the next batch of an unfinished query-history interval reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -216,6 +221,8 @@ pub struct JobState {
     pub turn: u64,
     /// Whether the source of this read checks its load first, as far as its last answer shows.
     pub has_load_check: bool,
+    /// How long its last complete read took. The next run finds a place for it between the polls with that.
+    pub took_ms: Option<u64>,
 }
 impl JobState {
     pub fn restore_deadlines(
@@ -246,9 +253,18 @@ impl JobState {
 #[serde(deny_unknown_fields)]
 pub struct ResourceState {
     pub delays: ResourceDelays,
+    pub waited: WaitedReads,
     pub rests: Vec<RestState>,
     pub attempts: u64,
     pub max_reservation_ms: u64,
+}
+
+/// How long ago a pool last read query history, and anything else but a poll. It owes both a turn from time to time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WaitedReads {
+    pub query_history_ms: u64,
+    pub others_ms: u64,
 }
 
 /// A load that was too high for a read.

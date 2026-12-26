@@ -113,6 +113,9 @@ struct Runs {
     reads: usize,
     /// The longest time from one start of a poll to its next one in the same run.
     longest_gap: u64,
+    /// The longest time from one start of each other schedule to its next one, over all runs. A schedule of a database
+    /// that never had a turn counts from the beginning.
+    longest_waits: BTreeMap<String, u64>,
 }
 
 /// The collector ends every four minutes, for example because its host does, and is back after five seconds.
@@ -123,7 +126,11 @@ fn short_runs(runs: u64, is_known: bool) -> Runs {
     let samples = scheduler.periodic_jobs().filter(|job| job.schedule.id == "samples");
     let mut read_until = samples.map(|job| (job.key.clone(), 0)).collect::<BTreeMap<_, u64>>();
     let mut batches = BTreeMap::<String, u32>::new();
-    let mut seen = Runs { lost: 0, reads: 0, longest_gap: 0 };
+    let mut started = scheduler
+        .periodic_jobs()
+        .map(|job| (job.key.clone(), (job.schedule.id.clone(), 0)))
+        .collect::<BTreeMap<_, _>>();
+    let mut seen = Runs { lost: 0, reads: 0, longest_gap: 0, longest_waits: BTreeMap::new() };
     for run in 0..runs {
         let start = run * (RUN + 5);
         if run > 0 {
@@ -146,6 +153,10 @@ fn short_runs(runs: u64, is_known: bool) -> Runs {
                 break;
             }
             let Work::Scheduled(job) = reserve(&mut scheduler, &mut state, now) else { panic!("nobody asked") };
+            let (schedule, last) = started.get_mut(&job.key).unwrap();
+            let longest = seen.longest_waits.entry(schedule.clone()).or_default();
+            *longest = (now - *last).max(*longest);
+            *last = now;
             let (takes, outcome) = match job.schedule.collection {
                 ScheduledCollection::QueryHistory { .. } => {
                     let batch = batches.entry(job.key.clone()).or_default();
@@ -177,6 +188,10 @@ fn short_runs(runs: u64, is_known: bool) -> Runs {
     }
     let end = runs * (RUN + 5);
     seen.lost += read_until.values().filter(|until| **until + HOUR < end).count();
+    for (schedule, last) in started.into_values() {
+        let longest = seen.longest_waits.entry(schedule).or_default();
+        *longest = (end - last).max(*longest);
+    }
     seen
 }
 
@@ -185,6 +200,7 @@ fn a_collector_that_never_runs_for_long_loses_no_samples_and_reads_no_poll_later
     let (before, after) = (short_runs(110, false), short_runs(110, true));
     println!("lost {} of {}, then {} of {}", before.lost, before.reads, after.lost, after.reads);
     println!("longest gaps {} s, then {} s", before.longest_gap, after.longest_gap);
+    println!("longest waits {:?}, then {:?}", before.longest_waits, after.longest_waits);
     assert_eq!(after.lost, 0);
     assert!(after.longest_gap <= before.longest_gap.max(75), "{} s", after.longest_gap);
 }

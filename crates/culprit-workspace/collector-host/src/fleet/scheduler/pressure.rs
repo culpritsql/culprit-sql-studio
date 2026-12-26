@@ -8,8 +8,9 @@
 //! server refuses an activity poll itself, because its pool is full, the others wait for the next try as well.
 use super::deadlines::OWED_AFTER;
 use super::{
-    BTreeMap, Delay, Duration, LastReads, MAX_FAILURE_DELAY, MIN_RESOURCE_GAP_SECONDS, OutcomeKind, RESOURCE_GAP,
-    ResourceAdmission, Result, ScheduleClass, ScheduledCollection, ScheduledJob, Scheduler, failure_delay,
+    BTreeMap, Delay, Duration, LastReads, MAX_FAILURE_DELAY, MIN_RESOURCE_GAP_SECONDS, Moment, OutcomeKind,
+    RESOURCE_GAP, ResourceAdmission, Result, ScheduleClass, ScheduledCollection, ScheduledJob, Scheduler,
+    failure_delay,
 };
 use crate::fleet::admission_state::{Load, RestState};
 use culprit_model::MeasurementScope;
@@ -237,8 +238,8 @@ impl LastReads {
     /// them only if it had waited too long without the rest.
     fn rested(&mut self, since: Duration, now: Duration) {
         for last in [&mut self.query_history, &mut self.others] {
-            let at_most = since.saturating_sub(*last).max(OWED_AFTER);
-            *last = (*last).max(now.saturating_sub(at_most));
+            let at_most = last.age(since).max(OWED_AFTER);
+            *last = Moment::ago(last.age(now).min(at_most), now);
         }
     }
 }
