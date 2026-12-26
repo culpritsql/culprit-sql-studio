@@ -115,6 +115,15 @@ impl<Source> DiagnosticScope<Source> {
             && self.partition.same_member(&focus.partition)
             && self.target.same_resource(&focus.target)
     }
+
+    /// The same scope in the run of the server that this request was seen in. Whether it's the same server is for the
+    /// caller to check.
+    pub fn in_the_run_of<Row>(&self, focus: &crate::activity::ActivityRequestFocus<Row>) -> Self
+    where
+        Source: Clone,
+    {
+        Self { partition: focus.partition.clone(), native_epoch: Some(focus.epoch.clone()), ..self.clone() }
+    }
 }
 impl<Source: DiagnosticSource> DiagnosticScope<Source> {
     pub fn is_valid(&self) -> bool {

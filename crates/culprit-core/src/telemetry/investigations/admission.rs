@@ -15,11 +15,14 @@ impl DiagnosticInvestigationIntent {
         component: &ComponentVersion,
         caller_budget: &CollectionBudget,
     ) -> Result<Self> {
-        let qualification = RecipeExecutionAdmission::for_scope(
-            recipe,
-            RecipeCostScope::from_diagnostic(&episode.scope, &recipe.selector),
-            caller_budget,
-        )?;
+        // An incident that outlived a restart keeps the scope of the run that opened it. The question goes to the run whose
+        // poll it starts from, and `matches_episode` decides whether that one can be asked.
+        let scope = match focus.activity_participant() {
+            Some(asked) => episode.scope.in_the_run_of(asked),
+            None => episode.scope.clone(),
+        };
+        let scope = RecipeCostScope::from_diagnostic(&scope, &recipe.selector);
+        let qualification = RecipeExecutionAdmission::for_scope(recipe, scope, caller_budget)?;
         Self::admitted(episode, recipe, focus, None, qualification, component, caller_budget)
     }
 

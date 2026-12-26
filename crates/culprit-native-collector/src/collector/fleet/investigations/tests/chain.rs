@@ -160,7 +160,7 @@ async fn the_next_run_of_a_server_is_asked_who_waits_for_a_transaction_that_outl
     runtime.next_baseline(vec![waiter]).await;
     assert_eq!(incident(&runtime).await.id, opened.id);
 
-    assert!(runtime.enroll().await);
+    assert!(runtime.enroll().await, "{:?}", runtime.only_issue().await);
     let intents = runtime.fixture.journal.focused_intents().await.unwrap();
     let [question] = intents.as_slice() else { panic!("one question") };
     assert_eq!(question.focus.activity_participant().unwrap().epoch, "another-start");
