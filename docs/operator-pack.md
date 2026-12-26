@@ -86,16 +86,29 @@ The three examples are deliberately different:
 - **Native deadlock event:** the native UTC event timestamp falls in the last five minutes. Exact native event/source
   identity is the instance key. This is an event notification, not a continuing-outage assertion. Aging out of the
   window, missing data or query failure is not native recovery.
-- **Evidence availability:** original selected-input clocks, output membership/evaluation, current-rule availability,
-  and independently published source acquisition clocks are checked separately. A namespace without publications,
-  an acquisition-only resource without Gold, or Gold without retained source acquisitions is unavailable. `observed`
-  and `observed-acquisition` are limited positive observations, never healthy database/full-fleet verdicts. Detailed
-  coverage stays in the tables; a failed or absent collector not represented in publications cannot be enumerated.
+- **Evidence availability:** something that Culprit should have is missing. The label `Kind` says what:
+
+  | `Kind` | What is missing |
+  |---|---|
+  | `collection` | A read of a database is late |
+  | `diagnosis` | The analyses of a database stopped, or they don't fit this installation: another version of the rules wrote them, or rows are missing |
+  | `diagnosis-unavailable` | A database is read regularly and has never been analyzed |
+  | `acquisition-unavailable` | Only Culprit's own diagnosis output is published, and no read of a database |
+  | `namespace-unavailable` | Nothing at all is published |
+
+A read is late after three times the usual distance between two of its reads, and never before the age that you pass
+(30 minutes in the examples). Culprit takes the usual distance from the last 7 days. Until it is known, a read is late
+after 36 hours, the longest time that a schedule can leave between two reads. So a source that delivered once and then
+stopped raises the alarm too, only later. If another server of the same database delivers the same source, nothing is late.
+
+After 7 days without a read, the alarm ends. The table of source acquisitions keeps the row, with `no-longer-read` and the
+time of the last read. The alarm doesn't look at analyses that could judge only a part: `partial` in `Status` shows those.
+A collector that never published anything can't be listed, and no alarm says that a database is down.
 
 The event rules treat an empty query as no selected event; the separate availability rule treats missing data as
 alerting. All execution errors remain errors. Results are numeric tables with one value and unique stable string
 labels, consumed directly by a threshold; see [Grafana tabular alerts](https://grafana.com/docs/grafana/latest/alerting/examples/table-data/).
-The examples use one-minute evaluation, five-minute event windows and a thirty-minute age policy. Adjust those only
+The examples use one-minute evaluation, five-minute event windows and an age of at least 30 minutes. Adjust those only
 after observing source cadences and end-to-end publication behavior. Late delivery outside an original event/record
 window can be missed; an arrival clock is not substituted to manufacture novelty. Restore/restart/notification
 routing also needs the alert system's existing deduplication policy; this is not an exactly-once acknowledgement log.

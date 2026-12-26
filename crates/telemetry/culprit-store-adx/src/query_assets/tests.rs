@@ -137,7 +137,7 @@ fn normal_resource_windows_delegate_to_the_existing_published_gold_owners_withou
         .find(|command| command.starts_with(".create-or-alter function PilotStatusRows("))
         .unwrap();
     assert!(status.contains("InterpretationRecordedAt=todatetime(Header.recorded_at)"));
-    assert!(status.contains("Header.observed_until") && status.contains("stale"));
+    assert!(status.contains("JudgedReadUntil") && status.contains("stale"));
 }
 
 #[test]
@@ -300,7 +300,7 @@ fn status_uses_one_compact_episode_census_and_names_each_database_once() {
     assert!(status.contains("SelectedInterpretation and coalesce(Missing == 0,false)"));
     assert!(status.contains("OriginalHeadCount=count(),SelectedHeadCount=countif(SelectedHead),UnavailableFirstCount=countif(SelectedHead and not(HasFirstOriginal)) by ResourceId"));
     assert!(status.contains("let Headers=materialize(PilotCompleteness(asof));"));
-    let newest = "order by ResourceId asc,CollectedUntil desc,ObservedAt desc,RangeId desc\n    | where ResourceId != prev(ResourceId)";
+    let newest = "order by ResourceId asc,CollectedUntil desc,JudgedReadUntil desc,RangeId desc\n    | where ResourceId != prev(ResourceId)";
     assert!(status.contains(newest), "two analyses that end at the same moment are still one database");
     assert!(!status.contains("arg_max"));
 }

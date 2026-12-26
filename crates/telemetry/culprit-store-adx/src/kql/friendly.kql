@@ -33,7 +33,8 @@ $ANALYSIS_READS
 .create-or-alter function $NHeaders(asof:datetime) {
 $NAnalysisReads(asof)
 | extend Header=SourceDescription.observation.data
-| extend Alias=tostring(Header.display.connection_alias), DatabaseName=tostring(Header.display.database_name), Environment=tostring(Header.display.environment)
+| extend Alias=tostring(Header.display.connection_alias), DatabaseName=tostring(Header.display.database_name), Environment=tostring(Header.display.environment),
+    JudgedSourceId=tostring(Header.inputs[0].capture.source_scope_id), JudgedReadUntil=todatetime(Header.observed_until)
 }
 
 .create-or-alter function $NResources(asof:datetime) {
@@ -268,20 +269,18 @@ $NNewIncidentWindow(window_from,window_until,asof) | join kind=leftsemi Matches 
 let Headers=materialize($NCompleteness(asof));
 let States=materialize($NSourceStates(asof,max_age) | where IsRegular);
 let Newest=Headers
-    | extend JudgedSourceId=tostring(Header.inputs[0].capture.source_scope_id),ObservedAt=todatetime(Header.observed_until)
-    | project ResourceId,JudgedSourceId,ObservedAt,CollectedUntil,RangeId,IsWhole=OutputRowsComplete and tobool(Header.input_read_complete) and tostring(Header.output_coverage.findings.state) != "context-unavailable"
-    | order by ResourceId asc,JudgedSourceId asc,ObservedAt desc,CollectedUntil desc,RangeId desc
+    | project ResourceId,JudgedSourceId,JudgedReadUntil,CollectedUntil,RangeId,IsWhole=OutputRowsComplete and tobool(Header.input_read_complete) and tostring(Header.output_coverage.findings.state) != "context-unavailable"
+    | order by ResourceId asc,JudgedSourceId asc,JudgedReadUntil desc,CollectedUntil desc,RangeId desc
     | where ResourceId != prev(ResourceId) or JudgedSourceId != prev(JudgedSourceId);
 let Judged=States
     | where State in ("observed-acquisition","stale") and SourceName !in ($LOCAL_SOURCES)
     | project ResourceId,JudgedSourceId=SourceId,SourceName,LateAfterSeconds,IsLate=State == "stale"
     | join kind=leftouter Newest on ResourceId,JudgedSourceId
-    | extend IsInTime=coalesce(datetime_diff("second",asof,ObservedAt) <= LateAfterSeconds,false)
+    | extend IsInTime=coalesce(datetime_diff("second",asof,JudgedReadUntil) <= LateAfterSeconds,false)
     | summarize ExpectedSources=count(),InTime=countif(IsInTime),LateSources=array_sort_asc(make_set_if(SourceName,IsLate)),UnjudgedSources=array_sort_asc(make_set_if(SourceName,not(IsLate) and not(IsInTime and coalesce(IsWhole,false)))) by ResourceId;
-let Changes=Headers | where tostring(Header.output_coverage.changes.state) == "evaluated" | summarize ChangesJudgedAt=max(todatetime(Header.observed_until)) by ResourceId;
+let Changes=Headers | where tostring(Header.output_coverage.changes.state) == "evaluated" | summarize ChangesJudgedAt=max(JudgedReadUntil) by ResourceId;
 let Latest=Headers
-    | extend ObservedAt=todatetime(Header.observed_until)
-    | order by ResourceId asc,CollectedUntil desc,ObservedAt desc,RangeId desc
+    | order by ResourceId asc,CollectedUntil desc,JudgedReadUntil desc,RangeId desc
     | where ResourceId != prev(ResourceId)
     | join kind=inner (States | where SourceName == $ANALYSES | project ResourceId,AnalysesState=State) on ResourceId
     | join kind=leftouter Judged on ResourceId
@@ -295,7 +294,7 @@ Latest
 | join kind=leftouter Counts on ResourceId
 | extend UnselectedHeads=coalesce(OriginalHeadCount,0)-coalesce(SelectedHeadCount,0),UnavailableFirst=coalesce(UnavailableFirstCount,0)
 | project ResourceId,SourceId,LogicalSourceId,Alias,DatabaseName,DatabaseNameKnown=isnotnull(Header.display.database_name),CollectedFrom,CollectedUntil,OriginalObservedFrom=todatetime(Header.observed_from),OriginalObservedUntil=todatetime(Header.observed_until),
-    State=case(max_age <= 0s,"invalid-max-age",isnull(ObservedAt),"unknown-clock",ObservedAt > asof,"clock-boundary",AnalysesState != "observed-acquisition",AnalysesState,coalesce(ExpectedSources,0) > 0 and InTime == 0,"stale",not($HEADER_ANALYZER_MATCH) or tostring(Header.rules_version) != $RULES,"rules-unavailable",not(OutputRowsComplete),"incomplete-output",coalesce(array_length(LateSources),0) > 0 or coalesce(array_length(UnjudgedSources),0) > 0 or not(tobool(Header.input_read_complete)),"partial",UnselectedHeads > 0,"head-interpretation-unavailable",UnavailableFirst > 0,"first-observation-unavailable","observed"),
+    State=case(max_age <= 0s,"invalid-max-age",isnull(JudgedReadUntil),"unknown-clock",JudgedReadUntil > asof,"clock-boundary",AnalysesState != "observed-acquisition",AnalysesState,coalesce(ExpectedSources,0) > 0 and InTime == 0,"stale",not($HEADER_ANALYZER_MATCH) or tostring(Header.rules_version) != $RULES,"rules-unavailable",not(OutputRowsComplete),"incomplete-output",coalesce(array_length(LateSources),0) > 0 or coalesce(array_length(UnjudgedSources),0) > 0 or not(tobool(Header.input_read_complete)),"partial",UnselectedHeads > 0,"head-interpretation-unavailable",UnavailableFirst > 0,"first-observation-unavailable","observed"),
     InputReadComplete=tobool(Header.input_read_complete),OutputRowsComplete,OutputCoverage=Header.output_coverage,Counts=Header.counts,ContextIssues=Header.context_issues,InterpretationRecordedAt=todatetime(Header.recorded_at),UnselectedIncidentHeads=UnselectedHeads,UnavailableFirstObservations=UnavailableFirst,NativeHistoryCoverage="unknown",LateSources=coalesce(LateSources,dynamic([])),UnjudgedSources=coalesce(UnjudgedSources,dynamic([])),ChangesJudgedAt
 }
 

@@ -149,7 +149,7 @@ fn normal_resource_windows_delegate_to_the_existing_published_gold_owners_withou
         .find(|command| command.starts_with("CREATE OR REPLACE VIEW PilotStatusRows SQL SECURITY INVOKER AS"))
         .unwrap();
     assert!(status.contains("JSONExtractString(Header,'recorded_at'),9,'UTC') AS InterpretationRecordedAt"));
-    assert!(status.contains("Header,'observed_until'"));
+    assert!(status.contains("H.JudgedReadUntil"));
     let fallback = assets
         .commands
         .iter()

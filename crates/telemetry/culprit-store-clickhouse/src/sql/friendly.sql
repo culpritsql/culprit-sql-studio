@@ -36,7 +36,8 @@ $ANALYSIS_READS;
 CREATE OR REPLACE VIEW $NHeaders SQL SECURITY INVOKER AS
 SELECT *,JSONExtractRaw(SourceDescription,'observation','data') AS Header,
     JSONExtractString(Header,'display','connection_alias') AS Alias,JSONExtractString(Header,'display','database_name') AS DatabaseName,
-    JSONExtractString(Header,'display','environment') AS Environment
+    JSONExtractString(Header,'display','environment') AS Environment,JSONExtractString(Header,'inputs',1,'capture','source_scope_id') AS JudgedSourceId,
+    parseDateTime64BestEffortOrNull(JSONExtractString(Header,'observed_until'),9,'UTC') AS JudgedReadUntil
 FROM $NAnalysisReads(asof={asof:DateTime64(9, 'UTC')});
 
 CREATE OR REPLACE VIEW $NMatches SQL SECURITY INVOKER AS
@@ -211,12 +212,11 @@ WITH Databases AS (
     FROM $NSourceStates(asof={asof:DateTime64(9, 'UTC')},max_age_seconds={max_age_seconds:UInt32}) WHERE IsRegular GROUP BY ResourceId
 ), Analyses AS (
     SELECT H.*,D.AnalysesState AS AnalysesState,D.ExpectedSources AS ExpectedSources,
-        parseDateTime64BestEffortOrNull(JSONExtractString(H.Header,'observed_until'),9,'UTC') AS ObservedAt,JSONExtractString(H.Header,'inputs',1,'capture','source_scope_id') AS JudgedSourceId,
-        dateDiff('second',ObservedAt,{asof:DateTime64(9, 'UTC')})<=arrayFirst(source->source.1=JudgedSourceId,D.ExpectedSources).3 AS IsInTime,
+        dateDiff('second',H.JudgedReadUntil,{asof:DateTime64(9, 'UTC')})<=arrayFirst(source->source.1=H.JudgedSourceId,D.ExpectedSources).3 AS IsInTime,
         H.OutputRowsComplete AND JSONExtractBool(H.Header,'input_read_complete') AND JSONExtractString(H.Header,'output_coverage','findings','state')!='context-unavailable' AS IsWhole,
-        row_number() OVER (PARTITION BY H.ResourceId ORDER BY H.CollectedUntil DESC,ObservedAt DESC NULLS LAST,H.RangeId DESC)=1 AS IsNewest,
-        row_number() OVER (PARTITION BY H.ResourceId,JudgedSourceId ORDER BY ObservedAt DESC NULLS LAST,H.CollectedUntil DESC,H.RangeId DESC)=1 AS IsNewestOfSource,
-        maxIf(ObservedAt,JSONExtractString(H.Header,'output_coverage','changes','state')='evaluated') OVER (PARTITION BY H.ResourceId) AS ChangesJudgedAt
+        row_number() OVER (PARTITION BY H.ResourceId ORDER BY H.CollectedUntil DESC,H.JudgedReadUntil DESC NULLS LAST,H.RangeId DESC)=1 AS IsNewest,
+        row_number() OVER (PARTITION BY H.ResourceId,H.JudgedSourceId ORDER BY H.JudgedReadUntil DESC NULLS LAST,H.CollectedUntil DESC,H.RangeId DESC)=1 AS IsNewestOfSource,
+        maxIf(H.JudgedReadUntil,JSONExtractString(H.Header,'output_coverage','changes','state')='evaluated') OVER (PARTITION BY H.ResourceId) AS ChangesJudgedAt
     FROM $NCompleteness(asof={asof:DateTime64(9, 'UTC')}) AS H ALL INNER JOIN Databases AS D ON H.ResourceId=D.ResourceId
 ), Judged AS (
     SELECT *,groupUniqArrayIf(JudgedSourceId,IsNewestOfSource AND ifNull(IsInTime,0)) OVER (PARTITION BY ResourceId) AS InTime,
@@ -230,7 +230,7 @@ WITH Databases AS (
 OriginalHeads AS (SELECT ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion FROM $NIncidentRows(asof={asof:DateTime64(9, 'UTC')}) GROUP BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion),
 OriginalCounts AS (SELECT ResourceId,count() AS OriginalHeadCount FROM OriginalHeads GROUP BY ResourceId),
 SelectedCounts AS (SELECT ResourceId,count() AS SelectedHeadCount,countIf(isNull(FirstRecordedObservation)) AS UnavailableFirst FROM $NHeads(asof={asof:DateTime64(9, 'UTC')}) GROUP BY ResourceId)
-SELECT ResourceId,LogicalSourceId,multiIf(AnalysesState='invalid-max-age','invalid-max-age',isNull(ObservedAt),'unknown-clock',ObservedAt>{asof:DateTime64(9, 'UTC')},'clock-boundary',AnalysesState!='observed-acquisition',AnalysesState,notEmpty(ExpectedSources) AND empty(InTime),'stale',
+SELECT ResourceId,LogicalSourceId,multiIf(AnalysesState='invalid-max-age','invalid-max-age',isNull(JudgedReadUntil),'unknown-clock',JudgedReadUntil>{asof:DateTime64(9, 'UTC')},'clock-boundary',AnalysesState!='observed-acquisition',AnalysesState,notEmpty(ExpectedSources) AND empty(InTime),'stale',
     NOT ($HEADER_ANALYZER_MATCH) OR JSONExtractString(Header,'rules_version')!=$RULES,'rules-unavailable',NOT OutputRowsComplete,'incomplete-output',notEmpty(LateSources) OR notEmpty(UnjudgedSources) OR NOT JSONExtractBool(Header,'input_read_complete'),'partial',ifNull(O.OriginalHeadCount,0)-ifNull(S.SelectedHeadCount,0)>0,'head-interpretation-unavailable',ifNull(S.UnavailableFirst,0)>0,'first-observation-unavailable','observed') AS State,
     Alias,DatabaseName,SourceId,CollectedFrom,CollectedUntil,JSONExtractString(Header,'observed_from') AS OriginalObservedFrom,JSONExtractString(Header,'observed_until') AS OriginalObservedUntil,
     JSONExtractBool(Header,'input_read_complete') AS InputReadComplete,OutputRowsComplete,JSONExtractRaw(Header,'output_coverage') AS OutputCoverage,

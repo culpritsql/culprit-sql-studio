@@ -6,6 +6,7 @@ use culprit_evidence::{
     analytical::{
         query_helpers::QueryHelperBinding,
         ranked_answers::{MOST_ANSWERS, NEWEST_FIRST, OPEN_WITHOUT_NEWS_DAYS, WORST_FIRST},
+        source_rhythm,
     },
     delivery::contract::Contract,
 };
@@ -252,7 +253,11 @@ fn operator_namespace_queries_keep_exact_source_populations_and_do_not_promote_e
     ] {
         assert!(collection.contains(identity), "{identity}");
     }
-    assert!(collection.contains("derived-diagnosis") && collection.contains("diagnostic-context"));
+    let newest = definition(&assets.commands, "PilotNewestReads");
+    for local in source_rhythm::LOCAL_SOURCES {
+        assert!(newest.contains(local), "what Culprit writes itself is no read of a database: {local}");
+    }
+    assert!(collection.contains("PilotNewestReads("));
     assert!(!collection.contains("Header.recorded_at") && !collection.contains("'recorded_at'"));
     let status = definition(&assets.commands, "PilotStatusRows");
     assert!(
@@ -268,6 +273,8 @@ fn operator_namespace_queries_keep_exact_source_populations_and_do_not_promote_e
     ] {
         assert!(status.contains(state));
     }
+    let headers = definition(&assets.commands, "PilotHeaders");
+    assert!(headers.contains("observed_until") && status.contains("JudgedReadUntil"), "one place says what was judged");
     let native = definition(&assets.commands, "CulpritDeadlocksV1NamespaceRows");
     assert!(native.contains("HeadEpoch") && native.contains("HeadSequence") && native.contains("HeadVersion"));
     let events = definition(&assets.commands, "PilotDeadlockWindow");
@@ -312,8 +319,18 @@ fn operator_queries_have_one_numeric_alert_value_stable_native_labels_and_explic
     let native = rules[1]["data"][0]["model"][STORE.query].as_str().unwrap();
     assert!(native.contains("DeadlockWindow(") && native.contains("EventPosition") && !native.contains("VictimCount"));
     let availability = rules[2]["data"][0]["model"][STORE.query].as_str().unwrap();
-    for state in ["namespace-unavailable", "acquisition-unavailable", "diagnosis-unavailable", "observed-acquisition"] {
+    for state in ["namespace-unavailable", "acquisition-unavailable", "diagnosis-unavailable", "stale"] {
         assert!(availability.contains(state));
+    }
+    let shown =
+        [definition(&assets.commands, "PilotStatusRows"), definition(&assets.commands, "PilotCollectionStatus")];
+    for asks in shown.into_iter().chain([availability]) {
+        assert!(asks.contains("PilotSourceStates("), "the tables and the alarm know a late read by one rule");
+    }
+    let rule = definition(&assets.commands, "PilotSourceStates");
+    for number in [source_rhythm::LATE_AFTER, source_rhythm::LONGEST_DISTANCE_SECONDS, source_rhythm::UNREAD_AFTER_DAYS]
+    {
+        assert!(rule.contains(&number.to_string()), "{number}");
     }
     for rule in rules {
         let query = rule["data"][0]["model"][STORE.query].as_str().unwrap();

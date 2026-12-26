@@ -208,7 +208,7 @@ In an existing alert system, use a positive row count as a recorded-incident not
 state using `TargetId, OriginalScopeId, OriginalSource, EpisodeId, ControllerVersion`. Do not reset this key for a
 new interpretation, rule version or revision. This is not proof of a new outage or its onset, and missing publication
 time does not become freshness. Replayed/backfilled old first observations stay old, and only active heads
-are reported. The separate evidence-availability pack calls `StatusNow` and preserves stale, partial,
+are reported. The separate evidence-availability pack calls `StatusNow` and raises an alarm for late reads and for stale,
 ambiguous, missing-rule and missing-publication states. A query failure also requires availability handling; no rows
 alone means neither health nor recovery. No alert runtime, acknowledgement store or automatic remediation is added.
 
@@ -346,18 +346,37 @@ Run a separate evidence-availability alert:
 
 ```kusto
 PilotStatus("Orders production", now(), 30m)
-| where State != "observed" or not(InputReadComplete) or array_length(ContextIssues) > 0
+| where State !in ("observed","partial","no-longer-read") or array_length(LateSources) > 0
 ```
 
 ```sql
 SELECT * FROM PilotStatus(resource='Orders production', asof=now64(9), max_age_seconds=1800)
-WHERE State!='observed' OR NOT InputReadComplete OR length(JSONExtractArrayRaw(ContextIssues))>0;
+WHERE State NOT IN ('observed','partial','no-longer-read') OR notEmpty(LateSources);
 ```
 
-Status distinguishes unknown/ambiguous labels, no published analysis, stale original input acquisition bounds, missing configured rules,
-incomplete output membership, partial inputs/context/evaluation, and an unavailable current interpretation.
-Freshness uses the original header’s selected-input UTC bound, never output ingestion or reanalysis time. It does not establish native workload freshness across independently clocked inputs. `observed` means the selected published interpretation was observed; it is not native health or complete fleet
-coverage. OutputCoverage, per-family Counts, ContextIssues and independent acquisition bounds remain visible even
+It raises an alarm if something that Culprit should have is missing. [The operator pack](operator-pack.md) says when a
+read is late, and has the same alarm for all databases.
+
+`Status` gives one row for each database, and `State` is one of these:
+
+| `State` | What it means |
+|---|---|
+| `observed` | Every read that this database regularly has was judged in time, and none was cut short |
+| `partial` | Something is missing: `LateSources` names the reads that are late, `UnjudgedSources` those that no analysis has judged in time or as a whole |
+| `stale` | No read of this database was judged in time |
+| `no-longer-read` | Nobody has read this database for more than 7 days |
+| `no-published-analysis` | The database has no analysis |
+| `rules-unavailable` | The newest analysis is from other rules than those of this installation |
+| `incomplete-output` | Rows of the newest analysis are missing |
+| `head-interpretation-unavailable`, `first-observation-unavailable` | An incident can't be shown, or its first record is missing |
+| `unknown-label`, `ambiguous-label` | The name fits no database, or more than one |
+| `unknown-clock`, `clock-boundary`, `invalid-max-age` | A time is missing or lies after `asof`, or the age that you passed isn't above zero |
+
+`ChangesJudgedAt` says when changes were last judged. A list without changes says something only up to then.
+
+Each read counts by the time at which the database was read, not by the time of the analysis or of its arrival, so an old
+read that is analyzed again never looks new. `observed` doesn't mean that the database is healthy, or that the whole
+fleet is covered. `OutputCoverage`, `Counts`, `ContextIssues` and the bounds of the reads stay visible even
 when all output counts are zero. No rows from a finding/incident query is never a healthy verdict. Pipeline outages,
 permission failures and retention gaps require their own availability handling. Ingestion/batching latency and
 warehouse read/alert cost need deployment-specific validation; these examples assert no production SLO.
