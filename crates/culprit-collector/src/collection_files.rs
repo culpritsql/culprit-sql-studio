@@ -10,7 +10,7 @@ use culprit_model::{Error, Result, error::ErrorDiagnostic, t};
 use culprit_protocol::collector_outbox::CaptureReferences;
 use culprit_protocol::{
     CaptureArtifact, CaptureFileAdmission, CaptureFileDomain, CaptureFileManifest, CollectedFile, CollectionStatus,
-    EXPORT_FORMAT_VERSION, ExportedRecord, NativeRecordIdentity, ReferenceCoverage, RetainedRecord,
+    EXPORT_FORMAT_VERSION, ExportedRecord, NativeRecordIdentity, ReferenceCoverage, RetainedRecord, write_in_manifest,
 };
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -472,7 +472,11 @@ where
             manifest: &self.manifest,
             local_saved_binding: self.local_saved_binding.as_ref(),
         };
-        durable_fs::json_bytes(&manifest, MAX_MANIFEST_BYTES).map_err(|_| locate_error!(file_error()))
+        let mut file = durable_fs::LimitedBuffer::new(MAX_MANIFEST_BYTES);
+        write_in_manifest(&mut file, &manifest)
+            .and_then(|()| file.write_all(b"\n"))
+            .map_err(|_| locate_error!(file_error()))?;
+        Ok(file.into_bytes())
     }
     fn publish_manifest(&self, bytes: &[u8]) -> Result<()> {
         let path = self.directory.join("manifest.json");

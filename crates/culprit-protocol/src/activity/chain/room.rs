@@ -3,6 +3,7 @@
 //! That file has a limit, because the collector reads all of it before it trusts anything. The question about a chain
 //! stands in it once and its answers once, so each of them gets a share that leaves enough for the rest.
 use super::{ChainAnswer, RequestCode};
+use crate::custody::write_in_manifest;
 use culprit_model::{
     ActivityKey,
     plan::{DefinitionPayload, PayloadUnavailable},
@@ -14,28 +15,24 @@ pub const MAX_CHAIN_BYTES: usize = 24 * 1024;
 /// For what the server said about all of them, with their texts. With the longest names it still has room for the text of
 /// the request itself and of the one in front of it.
 pub const MAX_ANSWER_BYTES: usize = 44 * 1024;
-/// How deep the file nests a member of a question, and an answer.
-const MEMBER_DEPTH: usize = 5;
-const ANSWER_DEPTH: usize = 8;
 
-/// What is left of a share, counted as the file is written: indented by two for each level.
+/// What is left of a share, counted as the file is written.
 pub(super) struct Room {
     left: usize,
-    depth: usize,
 }
 
 impl Room {
     pub(super) const fn for_chain() -> Self {
-        Self { left: MAX_CHAIN_BYTES, depth: MEMBER_DEPTH }
+        Self { left: MAX_CHAIN_BYTES }
     }
 
     const fn for_answers() -> Self {
-        Self { left: MAX_ANSWER_BYTES, depth: ANSWER_DEPTH }
+        Self { left: MAX_ANSWER_BYTES }
     }
 
     pub(super) fn takes(&mut self, value: &impl Serialize) -> bool {
         // What can't be written has no room.
-        let left = self.size_of(value).and_then(|size| self.left.checked_sub(size));
+        let left = Self::size_of(value).and_then(|size| self.left.checked_sub(size));
         self.left = left.unwrap_or(self.left);
         left.is_some()
     }
@@ -44,10 +41,10 @@ impl Room {
         values.iter().all(|value| self.takes(value))
     }
 
-    fn size_of(&self, value: &impl Serialize) -> Option<usize> {
-        let text = serde_json::to_vec_pretty(value).ok()?;
-        let lines = 1 + text.iter().filter(|byte| **byte == b'\n').count();
-        Some(text.len() + lines * 2 * self.depth + ",\n".len())
+    fn size_of(value: &impl Serialize) -> Option<usize> {
+        let mut text = Vec::new();
+        write_in_manifest(&mut text, value).ok()?;
+        Some(text.len() + ",".len())
     }
 }
 

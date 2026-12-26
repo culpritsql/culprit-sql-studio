@@ -440,7 +440,8 @@ async fn sealed_capture_and_native_rows_round_trip_through_protocol_without_chan
             manifest: &lowered.manifest,
             local_saved_binding: lowered.local_saved_binding.as_ref(),
         };
-        let mut serialized = serde_json::to_vec_pretty(&sealed).unwrap();
+        let mut serialized = Vec::new();
+        culprit_protocol::write_in_manifest(&mut serialized, &sealed).unwrap();
         serialized.push(b'\n');
         assert_eq!(serialized, bytes);
         for file in &manifest.files {

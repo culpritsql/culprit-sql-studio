@@ -5,6 +5,7 @@ use culprit_model::{
     parse_utc_instant, valid_digest,
 };
 use serde::{Deserialize, Serialize};
+use std::io::{self, ErrorKind, Write};
 use ts_rs::TS;
 
 pub(crate) mod canonical;
@@ -20,6 +21,12 @@ pub use saved_manifest::SavedInvestigation;
 
 pub const EXPORT_FORMAT_VERSION: u32 = 97;
 pub const REPRESENTATION_VERSION: u32 = 8;
+
+/// Writes a value as it stands in the file that describes a capture. The limit of that file counts every byte, so it is one
+/// line without indentation. Whoever counts the room of a part takes the same function.
+pub fn write_in_manifest(file: impl Write, value: &impl Serialize) -> io::Result<()> {
+    serde_json::to_writer(file, value).map_err(|_| ErrorKind::InvalidData.into())
+}
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "state", content = "reason", rename_all = "kebab-case")]
