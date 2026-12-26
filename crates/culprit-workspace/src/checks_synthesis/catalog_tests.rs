@@ -553,7 +553,7 @@ async fn null_denied_partial_ambiguous_or_changed_scope_settings_do_not_mean_no_
                 else {
                     panic!()
                 };
-                header.sources[0] = header.sources[0].clone().with_part(Some(SourcePart::FirstRows));
+                header.sources[0] = header.sources[0].clone().with_part(Some(SourcePart::FirstRows { of: None }));
             }
             "ambiguous" => (source, rows) = in_two_groups((source, rows)),
             "scope" => {
@@ -612,7 +612,7 @@ async fn a_group_of_settings_that_was_not_read_does_not_hide_a_change_in_another
     for (case, group, left_out) in [
         ("read", level(), false),
         ("denied", denied, true),
-        ("cut", level().with_part(Some(SourcePart::FirstRows)), true),
+        ("cut", level().with_part(Some(SourcePart::FirstRows { of: None })), true),
     ] {
         let after = read("2020-01-01T11:00:00Z", 7061, "8", group, "150").await;
         let after = after.verified_original().unwrap();

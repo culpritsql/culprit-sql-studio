@@ -915,8 +915,10 @@ pub enum SourcePart {
     /// The list of the entries ended at its own row limit, so there are at least this many.
     CostliestOfMore(CostliestPart),
     FailureKinds(FailureKindsPart),
-    /// The first rows up to a row limit. The source has more, and the server didn't say how many.
-    FirstRows,
+    /// The first rows up to a row limit. The source has more. `of` is how many it has, if the server said so.
+    FirstRows {
+        of: Option<u64>,
+    },
     /// The first rows up to a limit of bytes. The next one had no room any more.
     FirstBytes,
     /// One statement read this source together with others and ended at its limit of rows. A row that it left out can
@@ -936,7 +938,7 @@ impl SourcePart {
             | Self::Costliest(_)
             | Self::CostliestOfMore(_)
             | Self::FailureKinds(_)
-            | Self::FirstRows
+            | Self::FirstRows { .. }
             | Self::FirstBytes
             | Self::UnknownRest => true,
             Self::FullList { calls, costliest } => costliest.is_some() || calls.leaves_something_out(),
@@ -1223,6 +1225,10 @@ pub struct StateSourceCoverage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub server_started_at: Option<UtcInstant>,
+    /// How many rows the source has. Set when the capture has only the first ones and the server counted all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub all_rows: Option<u64>,
 }
 impl StateSourceCoverage {
     /// Many servers only say for how long they have run, so that two reads would calculate two times that are a little
@@ -1304,6 +1310,7 @@ impl StateSourceCoverage {
             Some(SourcePart::FailureKinds(part)) => Some(part),
             _ => None,
         };
+        self.all_rows = None;
         (self.part, self.costliest, self.calls_without_entry) = match part {
             Some(SourcePart::Catalog(part)) => (Some(part), None, None),
             Some(SourcePart::Costliest(part)) => (None, Some(part), None),
@@ -1312,8 +1319,9 @@ impl StateSourceCoverage {
                 (None, Some(part), None)
             }
             Some(SourcePart::FullList { calls, costliest }) => (None, costliest, Some(calls)),
-            Some(SourcePart::FirstRows) => {
+            Some(SourcePart::FirstRows { of }) => {
                 self.stopped = Some(CollectionStop::RowLimit);
+                self.all_rows = of;
                 (None, None, None)
             }
             Some(SourcePart::FirstBytes) => {
@@ -1384,10 +1392,11 @@ impl StateSourceCoverage {
         }
         let is_limit = |stop: &CollectionStop| matches!(stop, CollectionStop::RowLimit | CollectionStop::ByteLimit);
         let stop = self.stopped.filter(|stop| self.state == SourceState::Partial && is_limit(stop))?;
-        Some(if self.records == 0 {
-            stop.message()
-        } else {
-            crate::message!("collection.more_rows", rows = self.records as usize, source = self.source.as_str())
+        let (source, rows) = (self.source.as_str(), self.records as usize);
+        Some(match self.all_rows {
+            _ if rows == 0 => stop.message(),
+            Some(all) => crate::message!("collection.more_rows_of", rows = rows, all = all as usize, source = source),
+            None => crate::message!("collection.more_rows", rows = rows, source = source),
         })
     }
 
@@ -1441,6 +1450,7 @@ impl StateSourceCoverage {
             unread_texts: None,
             unknown_rest: false,
             server_started_at: None,
+            all_rows: None,
         }
     }
     pub fn unavailable(source: String, failure: impl Into<SourceFailure>, stopped: Option<CollectionStop>) -> Self {
@@ -1467,6 +1477,7 @@ impl StateSourceCoverage {
             unread_texts: None,
             unknown_rest: false,
             server_started_at: None,
+            all_rows: None,
         }
     }
     pub fn not_applicable(source: String) -> Self {
@@ -1492,6 +1503,7 @@ impl StateSourceCoverage {
             unread_texts: None,
             unknown_rest: false,
             server_started_at: None,
+            all_rows: None,
         }
     }
     /// A stopped source may have produced no rows. A partial read can supply a point only
@@ -1544,6 +1556,7 @@ impl StateSourceCoverage {
                 .flatten()
                 .all(|unread| self.records > 0 && unread.is_valid())
             && (!self.unknown_rest || self.state == SourceState::Partial)
+            && self.all_rows.is_none_or(|all| self.state == SourceState::Partial && all > self.records.into())
     }
 
     fn unread_counts_are_valid(&self) -> bool {
@@ -1647,13 +1660,16 @@ mod tests {
 
     #[test]
     fn a_source_with_only_its_first_rows_says_so_and_proves_no_absence() {
-        let (many, none) = (
+        let (many, of, none) = (
             "Only the first 500 rows of tables were read. There are more.",
+            "Only the first 500 of the 1200 rows of tables were read. One read takes no more.",
             "The telemetry source stopped before the read completed.",
         );
         for (rows, words, part, stop) in [
-            (500, many, SourcePart::FirstRows, CollectionStop::RowLimit),
-            (0, none, SourcePart::FirstRows, CollectionStop::RowLimit),
+            (500, many, SourcePart::FirstRows { of: None }, CollectionStop::RowLimit),
+            (500, of, SourcePart::FirstRows { of: Some(1_200) }, CollectionStop::RowLimit),
+            (0, none, SourcePart::FirstRows { of: None }, CollectionStop::RowLimit),
+            (0, none, SourcePart::FirstRows { of: Some(1_200) }, CollectionStop::RowLimit),
             (500, many, SourcePart::FirstBytes, CollectionStop::ByteLimit),
             (0, none, SourcePart::FirstBytes, CollectionStop::ByteLimit),
         ] {
@@ -1670,6 +1686,12 @@ mod tests {
             let said = outcome.reason_text().unwrap();
             assert!(said.contains(words) && said.contains(&*hidden), "{said}");
         }
+        for all in [499, 500] {
+            let part = Some(SourcePart::FirstRows { of: Some(all) });
+            assert!(!StateSourceCoverage::observed("tables".into(), 500, true).with_part(part).is_valid(), "{all}");
+        }
+        let whole = StateSourceCoverage::collected("tables".into(), 500);
+        assert!(!StateSourceCoverage { all_rows: Some(1_200), ..whole }.is_valid());
     }
 
     #[test]

@@ -380,7 +380,11 @@ impl PageObservation {
         let cut = self.is_cut();
         let complete_scope = visible && !cut;
         // One statement reads all sources of a recipe, so a row that it left out can belong to any of them.
-        let part = cut.then_some(if sources.len() == 1 { SourcePart::FirstRows } else { SourcePart::UnknownRest });
+        let part = cut.then_some(if sources.len() == 1 {
+            SourcePart::FirstRows { of: None }
+        } else {
+            SourcePart::UnknownRest
+        });
         Ok(SnapshotRecheck {
             settings_context: self.acquisition.as_ref().and_then(|_| self.request.settings(after.version)),
             execution,

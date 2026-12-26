@@ -79,7 +79,7 @@ impl Room {
     /// Which of these limits this is over.
     fn over(self, limit: Self) -> Option<SourcePart> {
         if self.rows > limit.rows {
-            Some(SourcePart::FirstRows)
+            Some(SourcePart::FirstRows { of: None })
         } else {
             (self.bytes > limit.bytes).then_some(SourcePart::FirstBytes)
         }

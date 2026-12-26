@@ -3587,6 +3587,7 @@
   "collection.invalid_subject": "The requested collection subject has an invalid native identity.",
   "collection.manifest_failed": "The collection manifest could not be written.",
   "collection.more_rows": "Only the first {rows} rows of {source} were read. There are more.",
+  "collection.more_rows_of": "Only the first {rows} of the {all} rows of {source} were read. One read takes no more.",
   "collection.mssql_managed_instance.window": "Choose a resource-history window of at most two hours.",
   "collection.no_connection": "The server didn't accept a connection in time, so no statement was sent to it.",
   "collection.no_connection.signing_in": "{address} answered, but didn't finish the sign-in within {waited}. No statement was sent to it.",

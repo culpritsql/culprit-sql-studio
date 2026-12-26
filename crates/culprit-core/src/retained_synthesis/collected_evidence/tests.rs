@@ -2016,7 +2016,8 @@ async fn a_matching_catalog_total_does_not_establish_the_declared_source_populat
     // Settings, tables and SQL texts are only compared with, or taken from, a capture that has all of them.
     let mut cut = input.source.clone();
     let SourceObservation::Snapshot { snapshot, .. } = &mut cut.observation else { panic!("snapshot") };
-    snapshot.sources[0] = snapshot.sources[0].clone().with_part(Some(culprit_model::coverage::SourcePart::FirstRows));
+    snapshot.sources[0] =
+        snapshot.sources[0].clone().with_part(Some(culprit_model::coverage::SourcePart::FirstRows { of: None }));
     assert!(snapshot.is_valid());
     input.source = &cut;
     assert!(!complete_catalog(&input));

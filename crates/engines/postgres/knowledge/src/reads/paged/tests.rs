@@ -338,7 +338,7 @@ async fn a_statement_that_left_out_rows_leaves_no_source_complete() {
         told.collect::<Vec<_>>()
     };
     assert_eq!(scopes(Recipe::Tables, 2).await, [(true, None)]);
-    assert_eq!(scopes(Recipe::Tables, 3).await, [(false, Some(SourcePart::FirstRows))]);
+    assert_eq!(scopes(Recipe::Tables, 3).await, [(false, Some(SourcePart::FirstRows { of: None }))]);
     for (rows, all) in [(2, (true, None)), (3, (false, Some(SourcePart::UnknownRest)))] {
         let told = scopes(Recipe::Operational, rows).await;
         assert!(told.len() > 1 && told.iter().all(|scope| *scope == all), "{told:?}");

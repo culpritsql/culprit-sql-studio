@@ -323,7 +323,7 @@ mod tests {
         use culprit_model::{ErrorCode, coverage::SourcePart};
         let read = |name: &str| StateSourceCoverage::collected(name.into(), 2);
         let denied = |name: &str| StateSourceCoverage::unavailable(name.into(), ErrorCode::PermissionDenied, None);
-        let cut = read("server").with_part(Some(SourcePart::FirstRows));
+        let cut = read("server").with_part(Some(SourcePart::FirstRows { of: None }));
         let absent = StateSourceCoverage::not_applicable("server".into());
         let whole = [read("database"), read("server")];
         for (case, other, both, left_out) in [

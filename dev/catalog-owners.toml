@@ -3467,6 +3467,7 @@ keys = [
   "collection.costliest_part.at_least",
   "collection.invalid_source",
   "collection.more_rows",
+  "collection.more_rows_of",
   "collection.no_connection",
   "collection.question_rests",
   "collection.refused_column",

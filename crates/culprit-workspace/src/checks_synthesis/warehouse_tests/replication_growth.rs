@@ -260,7 +260,7 @@ fn a_replication_capture_that_was_cut_is_not_compared_with_the_one_before() {
     let (mut source, _) = galera_sample(Queued, 2, 110);
     assert!(qualified_context(&source).is_some());
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!("a snapshot") };
-    snapshot.sources[0] = snapshot.sources[0].clone().with_part(Some(SourcePart::FirstRows));
+    snapshot.sources[0] = snapshot.sources[0].clone().with_part(Some(SourcePart::FirstRows { of: None }));
     assert!(snapshot.is_valid());
     assert!(!replication_scope_complete(&source) && qualified_context(&source).is_none());
 }

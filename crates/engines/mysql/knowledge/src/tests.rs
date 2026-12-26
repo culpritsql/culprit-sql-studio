@@ -444,7 +444,7 @@ fn a_capture_that_was_cut_is_not_compared_with_the_one_before() {
     use crate::digest_history::{MYSQL_DIGEST_SOURCE, reads_digests};
     use culprit_model::coverage::{CostliestPart, SourcePart};
     let whole = |source: &str| StateSourceCoverage::collected(source.into(), 5);
-    let cut = |source: &str| whole(source).with_part(Some(SourcePart::FirstRows));
+    let cut = |source: &str| whole(source).with_part(Some(SourcePart::FirstRows { of: None }));
     for source in [operations::GLOBAL_STATUS, operations::INNODB_METRICS] {
         assert!(operations::complete_counter_source(&[whole(source)], source));
         assert!(!operations::complete_counter_source(&[cut(source)], source));

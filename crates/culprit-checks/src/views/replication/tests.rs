@@ -106,7 +106,7 @@ fn a_source_says_what_became_of_its_rows() {
     assert_eq!(told(collected(), 2, true), (SourceState::Collected, None));
     assert_eq!(told(collected(), 1, true), (SourceState::Partial, lost.clone()));
     assert_eq!(told(collected(), 2, false), (SourceState::Partial, lost));
-    let first = collected().with_part(Some(culprit_model::coverage::SourcePart::FirstRows));
+    let first = collected().with_part(Some(culprit_model::coverage::SourcePart::FirstRows { of: None }));
     let more = "Only the first 2 rows of replicas were read. There are more.";
     assert_eq!(told(first, 2, true), (SourceState::Partial, Some(more.into())));
     let denied = StateSourceCoverage::unavailable("replicas".into(), ErrorCode::PermissionDenied, None);

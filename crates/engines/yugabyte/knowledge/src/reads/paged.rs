@@ -291,7 +291,7 @@ impl PageCapture {
                 complete,
                 failure: None,
                 unread_counts: Vec::new(),
-                part: cut.then_some(SourcePart::FirstRows),
+                part: cut.then_some(SourcePart::FirstRows { of: None }),
                 unread_texts: self.unread_texts.clone(),
             }],
         })

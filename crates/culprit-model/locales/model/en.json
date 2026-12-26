@@ -23,6 +23,7 @@
   "collection.failure_kinds.enough": "{kinds, plural, one {# of those left out is frequent enough for an incident too. None was opened for it.} other {# of those left out are frequent enough for an incident too. None was opened for them.}}",
   "collection.invalid_source": "The telemetry source returned missing, invalid or unsupported fields.",
   "collection.more_rows": "Only the first {rows} rows of {source} were read. There are more.",
+  "collection.more_rows_of": "Only the first {rows} of the {all} rows of {source} were read. One read takes no more.",
   "collection.no_connection": "The server didn't accept a connection in time, so no statement was sent to it.",
   "collection.no_connection.signing_in": "{address} answered, but didn't finish the sign-in within {waited}. No statement was sent to it.",
   "collection.no_connection.signing_in_hint": "The server can be reached, so it is probably too busy, or something that it runs for every sign-in hangs, for example a trigger. Check whether other applications can still sign in.",
