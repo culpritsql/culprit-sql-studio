@@ -322,7 +322,11 @@ fn an_analysis_whose_earlier_entry_had_to_go_says_so_and_no_other_one_does() {
 
     queue.analyzed(&settings[1]);
     queue.retain("shop", "settings", KIB, 4);
-    assert_eq!(missed(&queue), [0; 5], "nobody asks for it any more");
+    assert_eq!(missed(&queue), [0, 0, 1, 0, 0], "the third still waits, and now the second had to go");
+
+    queue.analyzed(&settings[2]);
+    queue.retain("shop", "settings", KIB, 5);
+    assert_eq!(missed(&queue), [0; 5], "nobody asks for them any more");
 }
 
 /// The newest settings leave, and the next ones have nothing to be compared with.
