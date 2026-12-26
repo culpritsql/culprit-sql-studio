@@ -1,7 +1,13 @@
 //! A statement that an incident names, with what its requests had of the resource that ran short.
 use super::statement_definitions::admits_selection;
-use crate::plan_cache::runtime::CachedStatementLocator;
-use culprit_model::{ActivityKey, Counter};
+use crate::{
+    plan_cache::runtime::CachedStatementLocator,
+    request_work::{
+        participant::RequestObservation,
+        task_space::{TaskRequestContext, TaskSpaceObservation},
+    },
+};
+use culprit_model::{ActivityKey, Counter, NativeIdentity};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -13,13 +19,27 @@ pub struct NamedStatement {
     pub had: StatementShare,
 }
 
-/// All of it was counted by one read of the server.
+/// One read of the server counted all of it.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[serde(tag = "resource", rename_all = "kebab-case", deny_unknown_fields)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub enum StatementShare {
     /// Query memory that the server had reserved for its requests, and how much others of them waited for.
     QueryMemory { holding: MemoryRequests, waiting: MemoryRequests },
+    /// What one task of a request still kept in tempdb. The server counts it for the whole request, so an earlier
+    /// statement of the same batch can have used a part of it.
+    TemporarySpace(TemporaryShare),
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct TemporaryShare {
+    pub request: ActivityKey,
+    /// For sorts, hash joins, spools and other work of the server.
+    pub internal_bytes: Counter,
+    /// For temporary tables and table variables.
+    pub user_bytes: Counter,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
@@ -32,6 +52,12 @@ pub struct MemoryRequests {
     /// The one with the most.
     #[ts(optional = nullable)]
     pub largest: Option<ActivityKey>,
+}
+
+impl TemporaryShare {
+    fn bytes(&self) -> u64 {
+        self.internal_bytes.get().saturating_add(self.user_bytes.get())
+    }
 }
 
 impl MemoryRequests {
@@ -50,8 +76,37 @@ impl MemoryRequests {
 
 impl NamedStatement {
     fn has_a_share(&self) -> bool {
-        let StatementShare::QueryMemory { holding, waiting } = &self.had;
-        holding.is_valid() && waiting.is_valid() && holding.requests + waiting.requests > 0
+        match &self.had {
+            StatementShare::QueryMemory { holding, waiting } => {
+                holding.is_valid() && waiting.is_valid() && holding.requests + waiting.requests > 0
+            }
+            StatementShare::TemporarySpace(share) => {
+                share.request.is_valid() && share.request.request.is_some() && share.bytes() > 0
+            }
+        }
+    }
+
+    /// The statement that a task worked on both before and after its space was counted.
+    pub fn of_task<Request: RequestObservation>(task: &TaskSpaceObservation<Request>) -> Option<Self> {
+        let is_checked = task.request_context() == TaskRequestContext::CheckedAtBounds;
+        let request = task.request.as_ref().filter(|request| is_checked && request.has_established_session())?;
+        let statement = task.statement_identity.as_ref().filter(|own| request.statement_identity() == Some(own))?;
+        let (user, internal) = task.retained_objects()?;
+        Some(Self {
+            locator: CachedStatementLocator::observed(statement, task.plan_identity.as_ref()?)?,
+            had: StatementShare::TemporarySpace(TemporaryShare {
+                request: request.key().clone(),
+                internal_bytes: Counter::new(internal),
+                user_bytes: Counter::new(user),
+            }),
+        })
+    }
+
+    /// Whether this request kept the space while it worked on this statement.
+    pub(super) fn is_kept_by(&self, request: &ActivityKey, statement: &NativeIdentity) -> bool {
+        let StatementShare::TemporarySpace(share) = &self.had else { return false };
+        let own = CachedStatementLocator::of(statement, self.locator.plan_handle.clone());
+        share.request == *request && own.is_some_and(|own| own.is_same(&self.locator))
     }
 
     /// One question can be about all of them.
@@ -87,3 +142,6 @@ pub mod fixture {
         NamedStatement { locator, had: StatementShare::QueryMemory { holding, waiting: MemoryRequests::NONE } }
     }
 }
+
+#[cfg(test)]
+mod tests;

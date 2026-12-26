@@ -55,8 +55,10 @@ impl Place {
             DiagnosticPopulation::CountedHistory { .. } => return None,
             DiagnosticPopulation::Source { source, .. } => match source {
                 DiagnosticSourceKind::Engine(EngineConditionSource::Mssql(family)) => match family {
-                    IncidentFamily::WorkerQueues | IncidentFamily::Cleanup => Self::DatabaseRead,
-                    IncidentFamily::MemoryFailures | IncidentFamily::TaskSpace => return None,
+                    IncidentFamily::WorkerQueues | IncidentFamily::Cleanup | IncidentFamily::TaskSpace => {
+                        Self::DatabaseRead
+                    }
+                    IncidentFamily::MemoryFailures => return None,
                 },
                 DiagnosticSourceKind::Engine(EngineConditionSource::Clickhouse(family)) => match family {
                     ClickhouseConditionFamily::Operational => Self::EndedQueries,

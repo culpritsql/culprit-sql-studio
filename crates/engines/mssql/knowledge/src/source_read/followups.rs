@@ -1,7 +1,7 @@
 //! When SQL Server's questions are due, and what justifies them.
 use super::{
-    MssqlQuestion, current_work::CurrentWorkSelection, prerequisite::MssqlPrerequisite,
-    prerequisite::selection::ReadTrigger, questions_about,
+    MssqlQuestion, current_work::CurrentWorkSelection, named_statement::NamedStatement,
+    prerequisite::MssqlPrerequisite, prerequisite::selection::ReadTrigger, questions_about,
 };
 use crate::{
     diagnostic_report::MssqlDiagnosticReport,
@@ -14,6 +14,7 @@ use crate::{
     request_work::{
         memory::ExecutionGrantObservation,
         participant::{MssqlRequestFocus, is_about_original},
+        task_space::TaskSpaceObservation,
     },
 };
 use culprit_model::{Result, locate_error};
@@ -76,6 +77,10 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
 
     fn cleanup(&self) -> Option<&MssqlCleanupHorizon> {
         if let Self::MssqlCleanupHorizon(horizon) = self { Some(horizon) } else { None }
+    }
+
+    fn task_space(&self) -> Option<&TaskSpaceObservation<Request>> {
+        if let Self::TaskSpace(task) = self { Some(task) } else { None }
     }
 }
 
@@ -185,6 +190,22 @@ where
         let justified = Self::trigger::<Host>(incident).is_some_and(|trigger| trigger.accepts(&found.proof));
         justified.then_some(Some(found)).ok_or_else(|| locate_error!(invalid()))
     }
+
+    /// The row of a task that keeps too much of tempdb, if the plan of its statement can be asked for.
+    fn allocation_proof<Host: LendsFollowups<Self, N, L>>(
+        incident: &Host::Incident,
+        source: &Host::Capture,
+        (reference, row): (&DiagnosticEvidenceRef, &ExportedRecord<Host::Record>),
+    ) -> Result<Option<Nomination<Proof<N, L>>>> {
+        let task = Self::of_record::<Host>(&row.record).and_then(Self::task_space);
+        let Some(named) = task.and_then(NamedStatement::of_task) else { return Ok(None) };
+        let proof = MssqlPrerequisite::ObservedAllocation { statement: Box::new(named) };
+        if !Self::trigger::<Host>(incident).is_some_and(|trigger| trigger.accepts(&proof)) {
+            return Err(locate_error!(invalid()));
+        }
+        reference.validate_export(source, row)?;
+        Ok(Some(Nomination { basis: reference.clone(), target: incident.scope().target.clone(), proof }))
+    }
 }
 
 impl<Host, N: RequestSession, L: ActivityLock, Source, Row> OwnFollowups<Host>
@@ -217,6 +238,9 @@ where
     ) -> Result<Option<Nomination<Self::Proof>>> {
         match origin {
             FollowupOrigin::Report(_) => Self::work_proof::<Host>(question, incident, source, row),
+            FollowupOrigin::First if question == MssqlQuestion::StatementDefinitions => {
+                Self::allocation_proof::<Host>(incident, source, row)
+            }
             FollowupOrigin::First => Self::client_proof::<Host>(incident, source, row),
             FollowupOrigin::Continuation => Err(locate_error!(invalid())),
         }
@@ -241,7 +265,12 @@ where
             return source.incident_history().is_some()
                 && failure.is_some_and(|failure| proof.matches_failure(&failure));
         }
-        let cleanup = Self::of_record::<Host>(record).and_then(Self::cleanup);
+        let own = Self::of_record::<Host>(record);
+        if let Some(task) = own.and_then(Self::task_space) {
+            let MssqlPrerequisite::ObservedAllocation { statement } = proof else { return false };
+            return NamedStatement::of_task(task).is_some_and(|named| named == **statement);
+        }
+        let cleanup = own.and_then(Self::cleanup);
         let boundary = cleanup.and_then(|horizon| horizon.oldest_confirmed.as_deref());
         let condition = source.own_condition(record);
         condition

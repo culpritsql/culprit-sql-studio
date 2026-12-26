@@ -99,6 +99,10 @@ pub enum MssqlPrerequisite<Row> {
         observation: Box<DiagnosticEvidenceRef>,
         statements: Vec<NamedStatement>,
     },
+    /// The one that keeps too much of tempdb, as the row of the incident itself names it.
+    ObservedAllocation {
+        statement: Box<NamedStatement>,
+    },
 }
 
 impl<N: RequestSession, L: ActivityLock> MssqlPrerequisite<RequestPoint<N, L>> {
@@ -175,7 +179,9 @@ impl<N: RequestSession, L: ActivityLock> MssqlPrerequisite<RequestPoint<N, L>> {
             }
             // The statement of the basis itself, or of a request that has what it waits for.
             Self::AnsweredStatements { .. } => local_request(),
-            Self::ObservedQueryHistoryFailure { .. } | Self::ObservedCleanupBoundary { .. } => false,
+            Self::ObservedQueryHistoryFailure { .. }
+            | Self::ObservedCleanupBoundary { .. }
+            | Self::ObservedAllocation { .. } => false,
         }
     }
 
@@ -192,6 +198,9 @@ impl<N: RequestSession, L: ActivityLock> MssqlPrerequisite<RequestPoint<N, L>> {
                 }
                 Self::AnsweredStatements { observation, statements } => {
                     is_grant_receipt(observation) && NamedStatement::are_askable(statements)
+                }
+                Self::ObservedAllocation { statement } => {
+                    NamedStatement::are_askable(std::slice::from_ref(statement.as_ref()))
                 }
                 Self::ObservedCleanupBoundary { session, transaction } => {
                     session.is_valid()
@@ -215,7 +224,7 @@ impl<Row> MssqlPrerequisite<Row> {
             Self::ObservedCurrentExecutionRequest(_) => MssqlQuestion::CurrentExecutionProfile,
             Self::ObservedCurrentRequestPlan { .. } => MssqlQuestion::RelationalInputContext,
             Self::ObservedCleanupBoundary { .. } => MssqlQuestion::TemporarySpaceContributors,
-            Self::AnsweredStatements { .. } => MssqlQuestion::StatementDefinitions,
+            Self::AnsweredStatements { .. } | Self::ObservedAllocation { .. } => MssqlQuestion::StatementDefinitions,
         }
     }
     pub fn observation(&self) -> Option<&DiagnosticEvidenceRef> {
@@ -252,24 +261,30 @@ impl<Row> MssqlPrerequisite<Row> {
                 basis.is_for_stream(TelemetryStream::ActivityObservations)
                     || basis.is_for_stream(TelemetryStream::OperationalSamples)
             }
-            Self::ObservedCleanupBoundary { .. } => basis.is_for_stream(TelemetryStream::OperationalSamples),
+            Self::ObservedCleanupBoundary { .. } | Self::ObservedAllocation { .. } => {
+                basis.is_for_stream(TelemetryStream::OperationalSamples)
+            }
             _ => basis.is_for_stream(TelemetryStream::ActivityObservations),
         }
     }
 
     /// The statements whose texts and plans this question asks for.
     pub fn statements(&self) -> Option<&[NamedStatement]> {
-        if let Self::AnsweredStatements { statements, .. } = self { Some(statements) } else { None }
+        match self {
+            Self::AnsweredStatements { statements, .. } => Some(statements),
+            Self::ObservedAllocation { statement } => Some(std::slice::from_ref(statement.as_ref())),
+            _ => None,
+        }
     }
 
     /// What the plan cache is asked for.
     pub fn cache_selection(&self) -> Option<CacheSelection> {
         match self {
             Self::ObservedCurrentRequestPlan { context, .. } => Some(CacheSelection::Plan(context.clone())),
-            Self::AnsweredStatements { statements, .. } => {
-                Some(CacheSelection::Statements(statements.iter().map(|named| named.locator.clone()).collect()))
+            _ => {
+                let locators = self.statements()?.iter().map(|named| named.locator.clone());
+                Some(CacheSelection::Statements(locators.collect()))
             }
-            _ => None,
         }
     }
 

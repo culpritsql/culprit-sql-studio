@@ -36,7 +36,7 @@ fn only_a_step_with_a_share_of_the_memory_asked_for_it() {
     assert_eq!(need.desired_kibibytes, Some(492_440));
     let both = vec!["dbo.small", "dbo.large"];
     assert_eq!(
-        need.steps.iter().map(named).collect::<Vec<_>>(),
+        need.in_memory.iter().map(named).collect::<Vec<_>>(),
         [
             // It sorts what it reads, whatever it returns.
             (2, "TopN Sort", 8e6, both.clone()),
@@ -62,18 +62,37 @@ fn an_insert_into_a_table_stored_by_columns_needs_memory_that_the_plan_leaves_ou
         need
     };
     let need = write("Insert", "ColumnStore");
-    assert_eq!((need.compresses_into.as_deref(), need.steps.len()), (Some("dbo.facts"), 0));
+    assert_eq!((need.compresses_into.as_deref(), need.in_memory.len()), (Some("dbo.facts"), 0));
     assert_eq!(write("Insert", "RowStore").compresses_into, None);
     assert_eq!(write("Update", "ColumnStore").compresses_into, None, "the plan counts the memory of an update");
+}
+
+/// As SQL Server 2022 writes the plan of a `SELECT INTO` with a window over a sort.
+#[test]
+fn a_spool_keeps_what_it_reads_and_a_second_reader_of_it_keeps_nothing() {
+    let segment = relop(8, ("Segment", "Segment"), "60000", false, &scan(9, "sales", "60000"));
+    let first = relop(7, ("Table Spool", "Lazy Spool"), "7", false, &segment);
+    let second = relop(21, ("Table Spool", "Lazy Spool"), "8500", false, "");
+    let counted = relop(30, ("Row Count Spool", "Lazy Spool"), "1", false, &scan(31, "flags", "1"));
+    let sort = relop(5, ("Sort", "TopN Sort"), "20000", true, &(first + &second + &counted));
+    let into = r##"<Object Table="[#kept]" Storage="RowStore"/>"##.to_owned();
+    let need = resource_need(&plan(&relop(1, ("Table Insert", "Insert"), "20000", false, &(into + &sort)))).unwrap();
+    assert_eq!(need.in_tempdb.iter().map(named).collect::<Vec<_>>(), [(7, "Table Spool", 60_000.0, vec!["dbo.sales"])]);
+    assert_eq!(need.in_memory.iter().map(|step| step.node).collect::<Vec<_>>(), [5]);
+    assert_eq!(need.fills, ["#kept"]);
+    let permanent = scan(1, "sales", "7");
+    let object = r#"<Object Database="[app]" Schema="[dbo]" Table="[archive]"/>"#.to_owned();
+    let insert = relop(0, ("Table Insert", "Insert"), "7", false, &(object + &permanent));
+    assert!(resource_need(&plan(&insert)).unwrap().fills.is_empty());
 }
 
 #[test]
 fn a_plan_that_needs_no_memory_has_no_step_and_what_is_no_plan_has_no_answer() {
     let need = resource_need(&plan(&scan(0, "items", "10"))).unwrap();
-    assert!(need.steps.is_empty());
+    assert!(need.in_memory.is_empty());
     let many = (1..5).map(|at| scan(at, &format!("t{at}"), "1")).collect::<String>();
     let of_many = resource_need(&plan(&relop(0, ("Sort", "Sort"), "4", true, &many))).unwrap();
-    assert_eq!(named(&of_many.steps[0]), (0, "Sort", 1.0, vec![]), "a list of many tables helps nobody");
+    assert_eq!(named(&of_many.in_memory[0]), (0, "Sort", 1.0, vec![]), "a list of many tables helps nobody");
     for no_plan in ["", "<a", "<ShowPlanXML/>", r#"<StmtSimple StatementText="WAITFOR"/>"#] {
         assert_eq!(resource_need(no_plan), None, "{no_plan}");
     }

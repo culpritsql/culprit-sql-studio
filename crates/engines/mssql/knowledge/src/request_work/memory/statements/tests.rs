@@ -32,7 +32,7 @@ fn waits(session: &str, start: u32, kibibytes: u64) -> Grant {
 /// Where each statement begins, how much its requests hold, and how much others of them wait for.
 fn found(subject: &Grant, grants: &[Grant]) -> Vec<(u32, u64, u64)> {
     let share = |statement: &NamedStatement| {
-        let StatementShare::QueryMemory { holding, waiting } = &statement.had;
+        let StatementShare::QueryMemory { holding, waiting } = &statement.had else { panic!() };
         (statement.locator.statement_start_bytes, holding.kibibytes.get(), waiting.kibibytes.get())
     };
     named(subject, grants.iter()).iter().map(share).collect()
@@ -51,7 +51,7 @@ fn the_waiting_statement_comes_first_and_then_whoever_took_most_of_the_memory() 
 fn a_statement_says_which_of_its_requests_has_the_most() {
     let all = [waits("60", 0, 64), held("56", 40, 300), held("57", 40, 500), waits("61", 40, 32)];
     let named = named(&all[0], all.iter());
-    let StatementShare::QueryMemory { holding, waiting } = &named[1].had;
+    let StatementShare::QueryMemory { holding, waiting } = &named[1].had else { panic!() };
     let session = |requests: &MemoryRequests| requests.largest.as_ref().map(|key| key.session.id.clone()).unwrap();
     assert_eq!((holding.requests, holding.kibibytes.get(), session(holding)), (2, 800, "57".into()));
     assert_eq!((waiting.requests, waiting.kibibytes.get(), session(waiting)), (1, 32, "61".into()));

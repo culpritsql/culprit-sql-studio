@@ -18,7 +18,7 @@ use crate::resources::managed_instance::{MssqlManagedInstanceResourceHistory, Ms
 use crate::source_read::SharedResourceReadScope;
 use crate::source_read::execution_profile::{CurrentExecutionProfileAnswer, CurrentExecutionProfileReport};
 use crate::source_read::log_rate::{LogRateAnswer, LogRateLimit};
-use crate::source_read::named_statement::{MemoryRequests, NamedStatement, StatementShare};
+use crate::source_read::named_statement::{MemoryRequests, NamedStatement, StatementShare, TemporaryShare};
 use crate::source_read::output_grant::OutputGrantRetentionAnswer;
 use crate::source_read::query_compilation::{QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection};
 use crate::source_read::recent_compilations::{RecentCompilation, RecentCompilationsAnswer};
@@ -327,6 +327,7 @@ fn export_engine_declarations() {
     MemoryRequests::export(&config).unwrap();
     NamedStatement::export(&config).unwrap();
     StatementShare::export(&config).unwrap();
+    TemporaryShare::export(&config).unwrap();
     StatementDefinitionsAnswer::export(&config).unwrap();
     LogRateAnswer::export(&config).unwrap();
     LogRateLimit::export(&config).unwrap();

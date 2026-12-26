@@ -39,6 +39,11 @@ pub(crate) enum ReadTrigger<'a> {
         observation: &'a DiagnosticEvidenceRef,
         statements: &'a [NamedStatement],
     },
+    /// The one of a request that keeps too much of tempdb.
+    Allocation {
+        request: &'a ActivityKey,
+        statement: &'a NativeIdentity,
+    },
 }
 
 impl<'a> ReadTrigger<'a> {
@@ -77,14 +82,18 @@ impl<'a> ReadTrigger<'a> {
                 Some(Self::Cleanup { session, transaction })
             }
             MssqlOriginalCondition::WorkerQueue => Some(Self::WorkerQueue),
+            MssqlOriginalCondition::TemporarySpace { request, statement_identity } => {
+                Some(Self::Allocation { request, statement: statement_identity })
+            }
             _ => None,
         }
     }
 
-    /// The output and current-work questions require a separately authenticated activity or work row.
+    /// The incident doesn't keep all that these questions need, so they take the rest from an authenticated row.
     pub fn followup(self, question: MssqlQuestion) -> Option<FollowupOrigin<'a>> {
         match (self, question) {
-            (Self::ClientOutput { .. }, MssqlQuestion::OutputGrantRetention) => Some(FollowupOrigin::First),
+            (Self::ClientOutput { .. }, MssqlQuestion::OutputGrantRetention)
+            | (Self::Allocation { .. }, MssqlQuestion::StatementDefinitions) => Some(FollowupOrigin::First),
             (
                 Self::CurrentWork(observation),
                 MssqlQuestion::RelationalInputContext | MssqlQuestion::CurrentExecutionProfile,
@@ -139,6 +148,9 @@ impl<'a> ReadTrigger<'a> {
                 Self::Statements { observation: named_by, statements: original },
                 MssqlPrerequisite::AnsweredStatements { observation, statements },
             ) => named_by == observation.as_ref() && original == statements,
+            (Self::Allocation { request, statement: kept }, MssqlPrerequisite::ObservedAllocation { statement }) => {
+                statement.is_kept_by(request, kept)
+            }
             (Self::ClientOutput { key, statement }, MssqlPrerequisite::ObservedClientOutputWait { request }) => {
                 request.original.key == *key && request.statement_identity.as_ref() == Some(statement)
             }

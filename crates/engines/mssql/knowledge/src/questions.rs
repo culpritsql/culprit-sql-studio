@@ -30,7 +30,7 @@ asks!(MssqlOriginalCondition {
     WorkerQueue => Asks::Reads(&["mssql.worker-starvation"]),
     ExtendedEvent => Asks::OwnReport,
     CleanupBoundary => Asks::Reads(&["mssql.task-space"]),
-    TemporarySpace => Asks::OwnReport,
+    TemporarySpace => Asks::Reads(&["mssql.statement-definitions"]),
 });
 
 asks!(MssqlDiagnosticIncident {

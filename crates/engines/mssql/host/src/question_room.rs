@@ -119,6 +119,7 @@ fn largest_answer(focus: &DiagnosticFocus) -> usize {
         },
         // What it found is in the rows of the capture. Only the statements stand in the answer again, each with its row.
         DiagnosticFocus::SourceRead { focus } => match &focus.prerequisite {
+            // Of a statement that keeps too much of tempdb there is only one.
             SourceReadPrerequisite::Mssql(MssqlPrerequisite::AnsweredStatements { statements, .. }) => {
                 written(statements) + identities(5 + 2 * statements.len())
             }
@@ -139,6 +140,7 @@ fn requests_taken_along(earlier: &MssqlPrerequisite) -> usize {
         | MssqlPrerequisite::ObservedQueryHistoryFailure { .. }
         | MssqlPrerequisite::ObservedWorkerQueue
         | MssqlPrerequisite::AnsweredStatements { .. }
+        | MssqlPrerequisite::ObservedAllocation { .. }
         | MssqlPrerequisite::ObservedCurrentRequestPlan { .. } => 0,
     }
 }

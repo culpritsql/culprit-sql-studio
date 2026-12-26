@@ -2,7 +2,7 @@ use super::*;
 use crate::activity::MssqlActivityPoint;
 use crate::plan_cache::{definitions::MssqlStatementPlan, reads::statement_plans::fixture};
 use crate::source_read::named_statement::{MemoryRequests, StatementShare, fixture::asked_after_answer};
-use crate::test_support::{page_waits::reference, request_memory::context, workers::request};
+use crate::test_support::{page_waits::reference, request_memory::context, task_space::keeping, workers::request};
 use culprit_model::Counter;
 use culprit_mssql_portable::capture::MssqlQuestion;
 
@@ -32,6 +32,11 @@ pub(super) fn named(start: u32, held: u64, waited: u64) -> NamedStatement {
     };
     let had = StatementShare::QueryMemory { holding: share("56", held), waiting: share("60", waited) };
     NamedStatement { locator: statement(start), had }
+}
+
+/// `internal` and `user` gibibytes that a task of session 42 kept in tempdb.
+pub(super) fn kept(internal: u64, user: u64) -> NamedStatement {
+    NamedStatement::of_task::<MssqlActivityPoint>(&keeping(user, internal)).unwrap()
 }
 
 fn asked(starts: &[u32]) -> Prerequisite {
@@ -90,7 +95,13 @@ pub(super) fn answer_with(
     state: SourceState,
 ) -> (StatementDefinitionsAnswer, Rows) {
     let rows = rows(&plans);
-    let answer = answered(&asked_after_answer(statements), &rows, state).unwrap();
+    let question = match statements.as_slice() {
+        [NamedStatement { had: StatementShare::TemporarySpace(_), .. }] => {
+            Prerequisite::ObservedAllocation { statement: Box::new(statements[0].clone()) }
+        }
+        _ => asked_after_answer(statements),
+    };
+    let answer = answered(&question, &rows, state).unwrap();
     (answer, rows)
 }
 

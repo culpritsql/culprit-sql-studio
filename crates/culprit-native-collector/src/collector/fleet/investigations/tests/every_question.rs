@@ -47,7 +47,10 @@ async fn incidents_that_ask(question: SourceReadQuestion) -> Vec<Runtime> {
             MssqlQuestion::OutputGrantRetention => {
                 boxed(|| async { from(output_grants::fixture(true).await).await }).await
             }
-            MssqlQuestion::StatementDefinitions => boxed(statement_plans::answered_memory).await,
+            MssqlQuestion::StatementDefinitions => {
+                let keeps_tempdb = boxed(|| async { from(statement_plans::keeping_tempdb().await).await }).await;
+                return vec![boxed(statement_plans::answered_memory).await, keeps_tempdb];
+            }
         },
     }]
 }

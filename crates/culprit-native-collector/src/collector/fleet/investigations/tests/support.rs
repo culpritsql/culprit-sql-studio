@@ -433,8 +433,12 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                     });
                     Frame { source, records: Vec::new() }
                 }
-                CollectionSelection::Snapshot { dataset: SnapshotDataset::Cleanup, input: None }
-                    if self.activity.source.observation.collection() == request.collection() =>
+                CollectionSelection::Snapshot {
+                    dataset:
+                        SnapshotDataset::Cleanup
+                        | SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace)),
+                    input: None,
+                } if self.activity.source.observation.collection() == request.collection() =>
                 {
                     assert!(admission.investigation.is_none());
                     self.activity.clone()

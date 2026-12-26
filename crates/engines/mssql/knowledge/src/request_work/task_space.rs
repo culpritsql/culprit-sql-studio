@@ -197,6 +197,13 @@ impl<Request: RequestObservation> TaskSpaceObservation<Request> {
         self.allocation().remaining_pages()?.checked_mul(u64::from(self.bytes_per_page))
     }
 
+    /// The same bytes: those of temporary tables and table variables, and those that the server needs for its own work.
+    pub(crate) fn retained_objects(&self) -> Option<(u64, u64)> {
+        let (user, internal) = self.allocation().remaining_objects()?;
+        let bytes = |pages: u64| pages.checked_mul(u64::from(self.bytes_per_page));
+        bytes(user).zip(bytes(internal))
+    }
+
     /// Attribute positive retained pages only to an independently checked request with generation authority.
     pub fn retaining_task_request<'a, Session, Lock>(
         &'a self,

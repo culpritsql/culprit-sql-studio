@@ -27,7 +27,11 @@ fn starts(question: MssqlQuestion) -> &'static [Start] {
         MssqlQuestion::CompilationHistory => &[Poll, QueryHistory],
         MssqlQuestion::TemporarySpaceContributors => &[Snapshot(Dataset::Cleanup)],
         MssqlQuestion::WorkerStarvation => &[Poll, Snapshot(Dataset::Operational)],
-        MssqlQuestion::StatementDefinitions => &[Poll, Snapshot(Dataset::Native(MssqlDataset::CachedRuntime))],
+        MssqlQuestion::StatementDefinitions => &[
+            Poll,
+            Snapshot(Dataset::Native(MssqlDataset::CachedRuntime)),
+            Snapshot(Dataset::Native(MssqlDataset::TaskSpace)),
+        ],
         MssqlQuestion::HyperscaleLogComponents
         | MssqlQuestion::RelationalInputContext
         | MssqlQuestion::CurrentExecutionProfile

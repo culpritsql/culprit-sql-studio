@@ -45,6 +45,7 @@ mod query_compilation;
 mod relational_input;
 mod single_source;
 mod starts;
+mod tempdb_statements;
 mod temporary;
 mod transaction_metadata;
 

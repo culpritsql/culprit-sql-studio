@@ -1,6 +1,7 @@
-use super::super::tests::{answer_with, named, plan};
+use super::super::tests::{answer_with, kept, named, plan};
 use super::*;
-use culprit_model::i18n::ReportText;
+use crate::{plan_cache::definitions::FinishedRuns, source_read::named_statement::NamedStatement};
+use culprit_model::{Counter, i18n::ReportText};
 
 /// What the case says about each statement, with the numbers of the server.
 fn words(held: u64, waited: u64, found: Option<MssqlStatementPlan>, state: SourceState) -> String {
@@ -9,6 +10,22 @@ fn words(held: u64, waited: u64, found: Option<MssqlStatementPlan>, state: Sourc
     let explanation = answer.explanation(&rows);
     let [(DerivedClaimKind::Observed, said)] = explanation.claims.as_slice() else { panic!("{explanation:?}") };
     said.render()
+}
+
+fn rendered(words: &[Message]) -> Vec<String> {
+    words.iter().map(Message::render).collect()
+}
+
+/// A plan with as many sorts, the largest first.
+fn needs(desired_kibibytes: Option<u64>, sorts: u32) -> ResourceNeed {
+    let sort = |node| KeepingStep { node, name: "Sort".into(), rows: 5000.0, row_bytes: 1, tables: Vec::new() };
+    ResourceNeed {
+        desired_kibibytes,
+        in_memory: (0..sorts).map(sort).collect(),
+        in_tempdb: Vec::new(),
+        fills: Vec::new(),
+        compresses_into: None,
+    }
 }
 
 #[test]
@@ -46,17 +63,15 @@ fn an_expected_number_of_rows_is_never_called_wrong() {
 #[test]
 fn a_plan_that_has_left_the_cache_takes_nothing_back() {
     let gone = "Session 56 had 1.0 MB of query memory reserved. The server had already removed the plan of this \
-                statement when Culprit asked for it, so nobody knows which step of it needs memory.";
+                statement when Culprit asked for it, so nobody knows which of its steps needed that much.";
     assert_eq!(words(1024, 0, None, SourceState::Empty), gone);
     let mut without_body = plan(0, 0);
     without_body.plan.payload = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
     assert_eq!(words(1024, 0, Some(without_body), SourceState::Collected), gone);
     let unfinished = words(1024, 0, None, SourceState::Partial);
-    assert!(
-        unfinished.ends_with(
-            "The read of the plans didn't finish, so nobody knows which step of this statement needs memory."
-        )
-    );
+    assert!(unfinished.ends_with(
+        "The read of the plans didn't finish, so nobody knows which step of this statement needed that much."
+    ));
     let mut large = plan(0, 0);
     large.plan.payload = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized };
     let large = words(1024, 0, Some(large), SourceState::Collected);
@@ -78,16 +93,13 @@ fn the_runs_that_have_ended_say_what_they_used() {
 
 #[test]
 fn a_plan_without_a_sort_doesnt_explain_the_memory() {
-    let step =
-        |node, bytes: f64| KeepingStep { node, name: "Sort".into(), rows: bytes, row_bytes: 1, tables: Vec::new() };
-    let said = |need: &ResourceNeed| super::need(need).iter().map(Message::render).collect::<Vec<_>>().join(" ");
-    let need = |desired_kibibytes, steps| ResourceNeed { desired_kibibytes, steps, compresses_into: None };
-    let none = need(None, Vec::new());
-    assert!(said(&none).starts_with("The plan of this statement asks for no query memory. Another statement"));
-    let unnamed = need(Some(2048), Vec::new());
-    assert!(said(&unnamed).contains("asks for 2.0 MB of query memory, but names no sort"), "{}", said(&unnamed));
-    let many = need(None, (0..5).map(|at| step(at, 5000.0)).collect());
-    let many = said(&many);
+    let said = |need: &ResourceNeed| rendered(&memory::need(need)).join(" ");
+    assert!(
+        said(&needs(None, 0)).starts_with("The plan of this statement asks for no query memory. Another statement")
+    );
+    let unnamed = said(&needs(Some(2048), 0));
+    assert!(unnamed.contains("asks for 2.0 MB of query memory, but names no sort"), "{unnamed}");
+    let many = said(&needs(None, 5));
     assert!(many.contains("Sort (node 2)") && !many.contains("Sort (node 3)"), "{many}");
     assert!(many.ends_with("2 more steps have less to keep."), "{many}");
 }
@@ -97,14 +109,68 @@ fn a_plan_without_a_sort_doesnt_explain_the_memory() {
 fn an_insert_into_a_table_stored_by_columns_says_what_its_plan_leaves_out() {
     let columns = "This statement inserts into dbo.facts, which is stored by columns. SQL Server reserves memory to \
                    compress the new rows, and the plan doesn't say how much.";
-    let said = |steps| {
-        let need = ResourceNeed { desired_kibibytes: Some(0), steps, compresses_into: Some("dbo.facts".into()) };
-        super::need(&need).iter().map(Message::render).collect::<Vec<_>>()
+    let said = |sorts| {
+        let need = ResourceNeed { compresses_into: Some("dbo.facts".into()), ..needs(Some(0), sorts) };
+        rendered(&memory::need(&need))
     };
-    assert_eq!(said(Vec::new()), [columns]);
-    let sort = KeepingStep { node: 1, name: "Sort".into(), rows: 10.0, row_bytes: 1, tables: Vec::new() };
-    let both = said(vec![sort]);
-    assert!(both[0].contains("Sort (node 1)") && both[1] == columns, "{both:?}");
+    assert_eq!(said(0), [columns]);
+    let both = said(1);
+    assert!(both[0].contains("Sort (node 0)") && both[1] == columns, "{both:?}");
+}
+
+#[test]
+fn space_in_tempdb_is_explained_only_by_steps_that_use_this_kind_of_it() {
+    let step =
+        |node, name: &str| KeepingStep { node, name: name.into(), rows: 4e6, row_bytes: 200, tables: Vec::new() };
+    let need = ResourceNeed {
+        in_tempdb: vec![step(7, "Table Spool")],
+        in_memory: vec![step(5, "Sort")],
+        fills: vec!["#kept".into()],
+        ..needs(Some(1024), 0)
+    };
+    let said = |named: &NamedStatement, need: &ResourceNeed| {
+        let StatementShare::TemporarySpace(share) = &named.had else { panic!() };
+        rendered(&tempdb::need(share, need))
+    };
+    let spool = "The plan of this statement keeps rows in tempdb for Table Spool (node 7), with about 4.0M expected rows \
+                 of 200 B each.";
+    let spill = "If their memory isn't enough, these steps go on in tempdb: Sort (node 5), with about 4.0M expected rows \
+                 of 200 B each.";
+    let fills = "This statement writes rows into #kept, and these rows are in tempdb.";
+    assert_eq!(said(&kept(2, 1), &need), [spool, spill, fills]);
+    assert_eq!(said(&kept(2, 0), &need), [spool, spill]);
+    assert_eq!(said(&kept(0, 1), &need), [fills]);
+    let unexplained = "The plan of this statement names no step that would explain this space in tempdb. An earlier \
+                       statement of the same batch can have used it.";
+    assert_eq!(said(&kept(2, 1), &needs(None, 0)), [unexplained]);
+}
+
+#[test]
+fn the_case_names_who_kept_the_space_and_says_that_an_earlier_statement_can_have_used_it() {
+    let (answer, rows) = answer_with(vec![kept(2, 0)], vec![plan(0, 0)], SourceState::Collected);
+    let rows: Vec<_> = rows.iter().map(|(receipt, plan)| (receipt, plan)).collect();
+    let explanation = answer.explanation(&rows);
+    let [(DerivedClaimKind::Observed, said)] = explanation.claims.as_slice() else { panic!("{explanation:?}") };
+    assert_eq!(
+        said.render(),
+        "One task of session 42 kept 2.0 GB of tempdb for sorts, hash joins, spools or other work of the server. If their \
+         memory isn't enough, these steps go on in tempdb: Sort (node 0) over dbo.items, with about 120K expected rows of \
+         411 B each."
+    );
+    let limits = rendered(&explanation.limitations);
+    assert!(limits.iter().any(|limit| limit.contains("an earlier statement of the same batch")), "{limits:?}");
+    let action = explanation.action.unwrap().render();
+    assert!(action.starts_with("Look first at the step") && !action.contains("MAX_GRANT_PERCENT"), "{action}");
+}
+
+/// Five statements can need the same advice.
+#[test]
+fn an_advice_is_given_once() {
+    let (answer, rows) =
+        answer_with(vec![named(0, 1024, 0), named(40, 2048, 0)], vec![plan(0, 0), plan(1, 40)], SourceState::Collected);
+    let rows: Vec<_> = rows.iter().map(|(receipt, plan)| (receipt, plan)).collect();
+    let action = answer.explanation(&rows).action.unwrap().render();
+    assert_eq!(action.matches("MAX_GRANT_PERCENT").count(), 1, "{action}");
 }
 
 /// Without the rows, a saved incident still says who had how much.

@@ -34,11 +34,17 @@ impl RetainedTaskAllocation<'_> {
 
     /// Allocated and not given back yet. `None` if the server left one of the counters out.
     pub fn remaining_pages(&self) -> Option<u64> {
+        let (user, internal) = self.remaining_objects()?;
+        user.checked_add(internal)
+    }
+
+    /// The pages of temporary tables and table variables, and those that the server needs for its own work.
+    pub fn remaining_objects(&self) -> Option<(u64, u64)> {
         fn remaining(allocated: Option<Counter>, released: Option<Counter>) -> Option<u64> {
             allocated?.get().checked_sub(released?.get())
         }
 
-        remaining(self.user_allocated, self.user_released)?
-            .checked_add(remaining(self.internal_allocated, self.internal_released)?)
+        remaining(self.user_allocated, self.user_released)
+            .zip(remaining(self.internal_allocated, self.internal_released))
     }
 }

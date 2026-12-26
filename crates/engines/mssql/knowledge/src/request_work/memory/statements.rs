@@ -32,26 +32,25 @@ pub(super) fn named<'r, Request: RequestObservation + 'r>(
     let mut grants = grants.collect::<Vec<_>>();
     // The identity decides between equals, so the same rows in another order name the same statements.
     grants.sort_by_key(|grant| (Reverse(grant.amount().map(Counter::get)), &grant.identity));
-    let mut named: Vec<NamedStatement> = Vec::new();
+    let mut named: Vec<(CachedStatementLocator, MemoryRequests, MemoryRequests)> = Vec::new();
     for grant in grants {
         let (Some(locator), Some(request)) = (grant.statement(), &grant.request) else { continue };
-        let at = named.iter().position(|earlier| earlier.locator.is_same(&locator)).unwrap_or_else(|| {
-            let had = StatementShare::QueryMemory { holding: MemoryRequests::NONE, waiting: MemoryRequests::NONE };
-            named.push(NamedStatement { locator, had });
+        let at = named.iter().position(|(earlier, ..)| earlier.is_same(&locator)).unwrap_or_else(|| {
+            named.push((locator, MemoryRequests::NONE, MemoryRequests::NONE));
             named.len() - 1
         });
-        let StatementShare::QueryMemory { holding, waiting } = &mut named[at].had;
+        let (_, holding, waiting) = &mut named[at];
         let share = if grant.has_positive_reservation() { holding } else { waiting };
         share.add(request.key(), grant.amount());
     }
     let own = subject.statement();
-    named.sort_by_key(|statement| {
-        let StatementShare::QueryMemory { holding, waiting } = &statement.had;
-        let is_own = own.as_ref().is_some_and(|own| own.is_same(&statement.locator));
+    named.sort_by_key(|(locator, holding, waiting)| {
+        let is_own = own.as_ref().is_some_and(|own| own.is_same(locator));
         (!is_own, Reverse(holding.kibibytes.get()), Reverse(waiting.kibibytes.get()))
     });
-    named.truncate(MAX_SELECTED_STATEMENTS);
-    named
+    let statement =
+        |(locator, holding, waiting)| NamedStatement { locator, had: StatementShare::QueryMemory { holding, waiting } };
+    named.into_iter().take(MAX_SELECTED_STATEMENTS).map(statement).collect()
 }
 
 #[cfg(test)]
