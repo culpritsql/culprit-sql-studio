@@ -145,18 +145,19 @@ fn a_kind_of_wait_without_all_its_numbers_withholds_the_waits_of_a_report_but_no
         unread: unread.to_vec(),
     };
     let missing = UnreadWork { measure: lock, rows: 1, known: 7.0 };
-    let totals = |unread| {
+    let one_missing = [missing];
+    let totals = |unread: &[UnreadWork]| {
         let row = fragment("normal 1", 1, 1.0);
         let totals = CapturedTotals::from_measurements(&interval(), [&row], RULES, |_| Ok(None)).unwrap().unwrap();
         totals.with_waits(Some(waits(unread)))
     };
-    let work = totals(&[missing]).work().unwrap();
+    let work = totals(&one_missing).work().unwrap();
     assert_eq!((work.amount(lock), work.at_least(lock)), (None, Some(missing)));
     assert_eq!(work.amount(WorkMeasure::Wait { class: WaitClass::Io }), Some(5.0));
     let of_report = |totals: &CapturedTotals| totals.denominator().unwrap().recorded.waits;
     assert_eq!(of_report(&totals(&[])), Some(waits(&[]).recorded));
-    assert_eq!(of_report(&totals(&[missing])), None);
-    for (mut one, other) in [(totals(&[missing]), totals(&[])), (totals(&[]), totals(&[missing]))] {
+    assert_eq!(of_report(&totals(&one_missing)), None);
+    for (mut one, other) in [(totals(&one_missing), totals(&[])), (totals(&[]), totals(&one_missing))] {
         one.merge_disjoint(other).unwrap();
         assert_eq!(of_report(&one), None);
         assert_eq!(one.work().unwrap().at_least(lock), Some(UnreadWork { known: 14.0, ..missing }));
@@ -333,7 +334,7 @@ fn a_share_of_several_hours_comes_from_their_sums() {
 
 #[test]
 fn one_hour_with_unknown_waits_makes_only_the_waits_unknown() {
-    let hour = |recorded| {
+    let hour = |recorded: Option<RecordedWaits>| {
         CapturedTotals::from_measurements(&interval(), [&fragment("hour", 1, 10.0)], RULES, |_| Ok(None))
             .unwrap()
             .unwrap()

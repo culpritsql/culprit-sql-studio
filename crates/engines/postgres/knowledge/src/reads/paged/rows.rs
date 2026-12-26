@@ -108,7 +108,7 @@ pub(super) fn statements(
         .into_iter()
         .map(|record| match record {
             StatementRecord::Listed(block) => PageRow::StatementCounters(Box::new(block)),
-            StatementRecord::All(all) => PageRow::StatementPopulation(Box::new(all)),
+            StatementRecord::All(all) => PageRow::StatementPopulation(all),
         })
         .collect())
 }

@@ -66,6 +66,9 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
     }
 }
 
+/// The scope of a read about pages, and the row about a request that it couldn't follow.
+type ScopeAndCheck<Request, Source, Row> = (MssqlFact<Request, Source, Row>, Option<PageWaitObservation<Request>>);
+
 impl<N: RequestSession, L: ActivityLock> PageSelection<'_, RequestPoint<N, L>> {
     pub fn population(self, subject: &CollectionSubject) -> Result<PagePopulation> {
         match self {
@@ -83,7 +86,7 @@ impl<N: RequestSession, L: ActivityLock> PageSelection<'_, RequestPoint<N, L>> {
         self,
         context: &NativeReadContext,
         check: Option<PageWaitFocusCheck>,
-    ) -> Result<(MssqlFact<RequestPoint<N, L>, Source, Row>, Option<PageWaitObservation<RequestPoint<N, L>>>)>
+    ) -> Result<ScopeAndCheck<RequestPoint<N, L>, Source, Row>>
     where
         N: Clone,
         L: Clone,

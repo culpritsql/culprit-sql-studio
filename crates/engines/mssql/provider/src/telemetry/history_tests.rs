@@ -270,7 +270,7 @@ async fn query_history_freezes_native_wait_semantics_without_an_additional_read(
                 HistoryRow::Fragment {
                     measurement: QueryStoreFragment::QueryWaits(WaitMeasurement { category, total, .. }),
                     ..
-                } if category == "3" && total.integer() == Some(20)
+                } if category == "3" && total.as_ref().and_then(|total| total.integer()) == Some(20)
             ));
             assert_eq!(reader.query_count(), 9, "one pressure read and one bounded retained-history page");
         }

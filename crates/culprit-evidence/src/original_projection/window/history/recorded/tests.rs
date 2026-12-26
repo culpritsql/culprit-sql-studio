@@ -6,7 +6,7 @@ use culprit_model::{
         MeasurementValue, NativeDefinitionReference, NativeMeasurementKey, RuntimeMetric, RuntimeMetricKey,
         RuntimeMetricUnit,
     },
-    workload::family::WorkExtent,
+    workload::{RecordedWaits, family::WorkExtent},
 };
 use std::convert::Infallible;
 

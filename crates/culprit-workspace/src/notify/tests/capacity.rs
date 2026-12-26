@@ -32,7 +32,7 @@ fn regression_batch(count: usize) -> AlertBatchInput {
             environment: None,
             title: "Slow query".into(),
             summary: String::new(),
-            statement: None,
+            query_sql: None,
             developer_action: None,
             verification: None,
             proximity_marks: vec![],

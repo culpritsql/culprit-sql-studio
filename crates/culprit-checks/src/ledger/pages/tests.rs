@@ -112,7 +112,7 @@ fn only_an_hour_that_is_over_is_cut_down_to_its_main_statements() {
         let mut page = of(minute, from);
         page.measured = [AT_ONCE].into();
         page.entries =
-            page.entries.into_iter().map(|(key, _)| (LedgerKey { measure: AT_ONCE, ..key }, highest(1.0))).collect();
+            page.entries.into_keys().map(|key| (LedgerKey { measure: AT_ONCE, ..key }, highest(1.0))).collect();
         page
     };
     let mut hour = of(1, 0);
