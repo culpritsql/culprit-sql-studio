@@ -10,7 +10,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CollectionStop,
-    activity::{AskedWait, ChainAnswer, ChainMember, HeldLock, HeldLockMode, LockTaker},
+    activity::{AskedWait, ChainAnswer, ChainMember, HeldLock, HeldLockMode, LockTaker, MissingReason},
     derived_diagnosis::participants::DerivedUnproven,
 };
 
@@ -134,27 +134,21 @@ impl ChainEnd {
 }
 
 impl<R: SqlServerSession> ActivityReader<R> {
-    /// One query for every end of the chain, and none if nothing of them can be asked about. Returns why nothing more can
-    /// be asked.
+    /// One query for every end of the chain, and none if nothing of them can be asked about, or if the session has
+    /// `gone`. Returns why the answers are missing.
     pub(super) async fn find_lock_takers(
         &mut self,
         ends: &[ChainEnd],
-        stopped: Option<CollectionStop>,
+        gone: Option<MissingReason>,
         answers: &mut Vec<ChainAnswer>,
-    ) -> Result<Option<CollectionStop>> {
+    ) -> Result<Option<MissingReason>> {
         let heads = ends.iter().filter_map(|end| end.head.clone().ok()).collect::<Vec<_>>();
-        let not_read = |stop| proof::LockTakers::unread(heads.len(), UnknownTaker::ReadFailed(stop));
-        let (found, stopped) = match stopped {
-            Some(stop) => (not_read(stop), Some(stop)),
-            None => match lock_takers(&mut self.io, &heads).await {
-                Ok(found) => (found, None),
-                // SQL Server confirmed that it stopped, so what was read before still holds.
-                Err(error) if CollectionStop::from_error(&error) == CollectionStop::TimedOut => {
-                    (not_read(CollectionStop::TimedOut), Some(CollectionStop::TimedOut))
-                }
-                Err(error) => return Err(error),
-            },
+        let found = match gone {
+            // It goes only with a statement that ran out of time.
+            Some(_) => proof::LockTakers::unread(heads.len(), UnknownTaker::ReadFailed(CollectionStop::TimedOut)),
+            None => lock_takers(&mut self.io, &heads).await?,
         };
+        let failed = found.failed.or(gone.filter(|_| !heads.is_empty()));
         let read_at = found.read_at;
         let mut found = found.takers.into_iter().zip(found.held);
         for end in ends {
@@ -167,7 +161,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             answer.held = read_at.as_deref().filter(|_| has_lock).and_then(|at| end.held(at, mode));
             answer.lock = Some(end.answer(taker));
         }
-        Ok(stopped)
+        Ok(failed)
     }
 }
 

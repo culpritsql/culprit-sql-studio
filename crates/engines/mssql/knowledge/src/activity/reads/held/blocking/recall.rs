@@ -5,11 +5,11 @@ use super::super::{ActivityFrame, ActivityReader, ActivityRecord, RequestLocator
 use crate::request_work::{mssql_module, mssql_request_code};
 use crate::statement_texts::{StatementText, WantedText, statement_texts};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
-use culprit_model::{NativeIdentity, Result};
-use culprit_protocol::CollectionStop;
+use culprit_model::{ActivityKey, NativeIdentity, Result};
 use culprit_protocol::activity::{
-    ChainAnswer, ChainMember, CodeContent, CodeIdentity, CodePhase, RequestCode, RequestWork,
+    ChainAnswer, ChainMember, CodeContent, CodeIdentity, CodePhase, MissingReason, RequestCode, RequestWork,
 };
+use std::collections::BTreeSet;
 
 /// Enough for 4,096 characters of a statement. An incident shows no more.
 const LARGEST_TEXT: u32 = 8 * 1024;
@@ -122,27 +122,34 @@ fn code_of(identity: CodeIdentity) -> RequestCode {
 }
 
 impl<R: SqlServerSession> ActivityReader<R> {
-    /// One query for all of them, and none if the rows of this read already show what the poll saw. After a stop the
-    /// connection is gone, so nothing more can be asked.
-    pub(super) async fn recall(
+    /// One query for the texts of the rows in `shown` and of what the poll had recorded, and none if there is nothing to
+    /// ask for. Whatever a row shows by itself needs no other answer. Returns why the texts are missing.
+    pub(super) async fn read_texts(
         &mut self,
+        frame: &mut ActivityFrame,
+        shown: &BTreeSet<ActivityKey>,
         recorded: &[RecordedWork],
-        frame: &ActivityFrame,
-    ) -> Result<(Vec<ChainAnswer>, Option<CollectionStop>)> {
-        let shown = |work: &&RecordedWork| !frame.records.iter().any(|row| work.is_shown_by(row));
-        let asked = recorded.iter().filter(shown).filter_map(|work| Some((work, work.wanted()?))).collect::<Vec<_>>();
-        let wanted = asked.iter().map(|(_, wanted)| wanted.clone()).collect::<Vec<_>>();
-        let (texts, stopped) = match statement_texts(&mut self.io, &wanted).await {
-            Ok(found) => (found.texts, None),
-            // SQL Server confirmed that it stopped, so what was read before still holds.
-            Err(error) if CollectionStop::from_error(&error) == CollectionStop::TimedOut => (
-                vec![StatementText::missing(PayloadUnavailable::NotInTime); asked.len()],
-                Some(CollectionStop::TimedOut),
-            ),
-            Err(error) => return Err(error),
-        };
-        let answers = asked.into_iter().zip(texts).map(|((work, _), text)| work.answered(text));
-        Ok((answers.collect(), stopped))
+    ) -> Result<(Vec<ChainAnswer>, Option<MissingReason>)> {
+        let of_rows = self.wanted_texts(frame, shown, false, self.options.budget.max_sql_bytes)?;
+        let (rows, mut wanted): (Vec<_>, Vec<_>) = of_rows.into_iter().unzip();
+        let mut asked = Vec::new();
+        for work in recorded {
+            let Some(text) = work.wanted() else { continue };
+            let known = wanted[..rows.len()].iter().position(|of_row| of_row.covers(&text));
+            asked.push((work, known.unwrap_or(wanted.len())));
+            if known.is_none() {
+                wanted.push(text);
+            }
+        }
+        let read = statement_texts(&mut self.io, &wanted).await?;
+        for (&row, text) in rows.iter().zip(&read.texts) {
+            frame.records[row].take_text(text.clone());
+        }
+        let answers = asked
+            .into_iter()
+            .filter(|(work, _)| !frame.records.iter().any(|row| work.is_shown_by(row)))
+            .map(|(work, at)| work.answered(read.texts[at].clone()));
+        Ok((answers.collect(), read.failed))
     }
 }
 

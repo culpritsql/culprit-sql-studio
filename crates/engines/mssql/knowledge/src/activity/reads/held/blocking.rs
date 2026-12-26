@@ -4,12 +4,13 @@ use super::participants::RequestState;
 use super::{ActivityFrame, ActivityReader, ActivityRecord, RequestLocator, SqlServerSession, participants};
 use crate::activity::reads::ActivityContext;
 use crate::platform::BLOCKING_RELEASES;
+use crate::session::missing_reason;
 use culprit_model::error::SourceRefusal;
 use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership};
 use culprit_model::{ActivityKey, NativeActivityIdentity, ObservationBounds, Result, StateSourceCoverage};
 use culprit_protocol::activity::{
-    ActivityWaitOwner, BlockingClosureDescription, BlockingClosureStatus, BlockingContextSelection, ChainAnswer,
-    ChainMember, MAX_ACTIVITY_LOCK_RESOURCES, MAX_BLOCKING_DEPTH, RequestWork,
+    ActivityWaitOwner, AnswerPart, BlockingClosureDescription, BlockingClosureStatus, BlockingContextSelection,
+    ChainAnswer, ChainMember, MAX_ACTIVITY_LOCK_RESOURCES, MAX_BLOCKING_DEPTH, MissingPart, MissingReason, RequestWork,
 };
 use culprit_protocol::{CollectionBudget, CollectionStop, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS};
 use std::collections::BTreeSet;
@@ -51,6 +52,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let selected = BlockingSelection::from_frame(&pending.baseline.frame, focus, &self.options.budget)?;
         selected.restrict(&mut pending);
         let origin = focus.origin.as_origin();
+        let mut missing = Vec::new();
         let lock_snapshot = if shows_schema_locks
             && origin.work() != RequestWork::Unnamed
             && selected.observed()
@@ -58,21 +60,13 @@ impl<R: SqlServerSession> ActivityReader<R> {
             && metadata_locks::selected(&pending.baseline.frame, origin.actor)
             && let Some(limit) = metadata_locks::snapshot_limit(&pending.baseline.frame, &self.options.budget)
         {
-            let observed = metadata_locks::read(self, &pending.baseline.frame, limit).await?;
-            self.require_blocking_connection(connection_generation)?;
-            Some(observed)
+            self.lock_list(&pending.baseline.frame, limit, &mut missing).await?
         } else {
             None
         };
-        if selected.observed() && selected.context.closure.status != BlockingClosureStatus::NotRead {
-            let limit = self.options.budget.max_sql_bytes;
-            // Current SQL only. The same enrichment guards generations/locators; idle previous batches stay uncollected.
-            self.enrich(&mut pending.baseline.frame, &selected.context.keys, false, limit).await?;
-            self.require_blocking_connection(connection_generation)?;
-        }
-        if let Some(first) = lock_snapshot {
-            let last = metadata_locks::read(self, &pending.baseline.frame, first.limit).await?;
-            self.require_blocking_connection(connection_generation)?;
+        if let Some(first) = lock_snapshot
+            && let Some(last) = self.lock_list(&pending.baseline.frame, first.limit, &mut missing).await?
+        {
             metadata_locks::attach(&mut pending.baseline.frame, &first, &last)?;
         }
         let check = if selected.observed() {
@@ -81,20 +75,62 @@ impl<R: SqlServerSession> ActivityReader<R> {
             FinalRequestCheck { state: BlockingRequestState::NotRead, at: None }
         };
         self.require_blocking_connection(connection_generation)?;
-        let completed = pending.finish(self).await?;
-        // The sessions may be gone or may run something else by now. What the poll saw is still known by its name. This
-        // comes last, so that a text that takes too long costs nothing else.
-        let answers = self.answer_about_the_chain(focus, &completed.frame).await?;
-        finish_observation(completed, focus, selected, check, answers)
+        let mut completed = pending.finish(self).await?;
+        require_the_same_source(&completed, focus, &check)?;
+        // Who waited for whom is complete and checked from here on. Everything after it only adds a part.
+        let is_shown = selected.observed() && selected.context.closure.status != BlockingClosureStatus::NotRead;
+        let shown = if is_shown { selected.context.keys.clone() } else { BTreeSet::new() };
+        let answers = self.answer_about_the_chain(focus, &mut completed.frame, &shown, &mut missing).await?;
+        Ok(finish_observation(completed, selected, check, (answers, missing)))
     }
+    /// One of the two lists of locks that have to agree, or a note that they are missing.
+    async fn lock_list(
+        &mut self,
+        frame: &ActivityFrame,
+        limit: u32,
+        missing: &mut Vec<MissingPart>,
+    ) -> Result<Option<metadata_locks::data::Snapshot>> {
+        let connection = self.connection_generation();
+        let list = metadata_locks::read(self, frame, limit).await;
+        // The rest of the chain has to come from the same session.
+        if self.connection_generation() != connection {
+            list?;
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        match list {
+            Ok(list) => Ok(Some(list)),
+            Err(error) => {
+                missing.push(MissingPart { part: AnswerPart::Locks, reason: missing_reason(error)? });
+                Ok(None)
+            }
+        }
+    }
+    /// The sessions may be gone or may run something else by now. What the poll saw is still known by its name.
+    ///
+    /// One query for each part, the texts first. A part that is refused or takes too long costs nothing else.
     async fn answer_about_the_chain(
         &mut self,
         focus: &BlockingLookup,
-        frame: &ActivityFrame,
+        frame: &mut ActivityFrame,
+        shown: &BTreeSet<ActivityKey>,
+        missing: &mut Vec<MissingPart>,
     ) -> Result<Vec<ChainAnswer>> {
-        let (mut answers, stopped) = self.recall(&focus.recorded, frame).await?;
-        let stopped = self.find_lock_takers(&focus.ends, stopped, &mut answers).await?;
-        self.name_locked_objects(&focus.locks, stopped.is_some(), &mut answers).await?;
+        let connection = self.connection_generation();
+        // Without the session that read the chain, nobody knows whether another one reaches the same server.
+        let gone = |reader: &Self, failed: Option<MissingReason>| {
+            failed.filter(|_| reader.connection_generation() != connection)
+        };
+        let mut note = |part, failed: Option<MissingReason>| {
+            missing.extend(failed.map(|reason| MissingPart { part, reason }));
+        };
+        let (mut answers, failed) = self.read_texts(frame, shown, &focus.recorded).await?;
+        note(AnswerPart::Statements, failed);
+        let gone_before = gone(self, failed);
+        let failed = self.find_lock_takers(&focus.ends, gone_before, &mut answers).await?;
+        note(AnswerPart::LockTaker, failed);
+        let gone_before = gone_before.or(gone(self, failed));
+        let failed = self.name_locked_objects(&focus.locks, gone_before, &mut answers).await?;
+        note(AnswerPart::ObjectName, failed);
         Ok(answers)
     }
     fn require_blocking_connection(&self, original: Option<u64>) -> Result<()> {
@@ -171,13 +207,11 @@ impl BlockingSelection {
         }
     }
 }
-fn finish_observation(
-    completed: CompletedActivityFrame,
+fn require_the_same_source(
+    completed: &CompletedActivityFrame,
     focus: &BlockingLookup,
-    selected: BlockingSelection,
-    check: FinalRequestCheck,
-    answers: Vec<ChainAnswer>,
-) -> Result<BlockingRead> {
+    check: &FinalRequestCheck,
+) -> Result<()> {
     let context = completed.action_context.as_ref().ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
     if !focus.origin.as_origin().matches_scope(context)
         || check.at.as_deref().is_some_and(|at| {
@@ -187,9 +221,17 @@ fn finish_observation(
     {
         return Err(CollectionStop::SourceChanged.error());
     }
+    Ok(())
+}
+fn finish_observation(
+    completed: CompletedActivityFrame,
+    selected: BlockingSelection,
+    check: FinalRequestCheck,
+    (answers, missing): (Vec<ChainAnswer>, Vec<MissingPart>),
+) -> BlockingRead {
     let membership =
         if selected.observed() { FocusedRequestMembership::Observed } else { FocusedRequestMembership::NotObserved };
-    Ok(BlockingRead {
+    BlockingRead {
         frame: culprit_protocol::activity::ActivityFrame {
             context: completed.context,
             snapshot: completed.snapshot,
@@ -199,8 +241,9 @@ fn finish_observation(
         request_end: check.state,
         closure: selected.context.closure,
         answers,
+        missing,
         detail: (),
-    })
+    }
 }
 /// What the read can add to the census of requests.
 pub(super) enum BlockingScope {
@@ -274,5 +317,7 @@ fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()
 }
 
+#[cfg(test)]
+mod parts_tests;
 #[cfg(test)]
 mod tests;

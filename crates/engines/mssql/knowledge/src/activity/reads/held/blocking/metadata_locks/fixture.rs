@@ -138,9 +138,9 @@ pub fn replies(first: Vec<NativeRow>, last: Vec<NativeRow>) -> Vec<ReadResult<Ve
     let mut replies = bound();
     replies.push(Ok(actors()));
     replies.push(Ok(first));
-    replies.push(Ok(vec![details(0, "SELECT id FROM dbo.orders")]));
     replies.push(Ok(last));
     replies.push(Ok(vec![participant(0, &actors()[0])]));
     replies.extend(bound());
+    replies.push(Ok(vec![details(0, "SELECT id FROM dbo.orders")]));
     replies
 }

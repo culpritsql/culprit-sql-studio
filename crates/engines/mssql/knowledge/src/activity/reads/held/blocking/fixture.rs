@@ -42,13 +42,13 @@ pub fn bound() -> Vec<ReadResult<Vec<NativeRow>>> {
 pub fn replies(rows: Vec<NativeRow>, observed: bool, enrich: bool) -> Vec<ReadResult<Vec<NativeRow>>> {
     let mut result = bound();
     result.push(Ok(if rows.is_empty() { vec![replace(&authority(3), &[("replica_id", Val::Null)])] } else { rows }));
-    if enrich {
-        result.push(Ok(vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")]));
-    }
     if observed {
         result.push(Ok(vec![crate::activity::reads::held::page_targets::fixture::participant(0, &waiter())]));
     }
     result.extend(bound());
+    if enrich {
+        result.push(Ok(vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")]));
+    }
     result
 }
 

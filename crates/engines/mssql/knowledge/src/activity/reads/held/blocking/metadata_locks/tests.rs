@@ -11,8 +11,7 @@ use crate::activity::reads::held::fixture::without_statement;
 use crate::activity::reads::held::page_targets::fixture::participant;
 use crate::row::Val;
 use crate::session::ReadError;
-use crate::session::scripted::{FakeRead, refusal};
-use culprit_model::ErrorCode;
+use crate::session::scripted::FakeRead;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 
 fn object_points<'a>(rows: &'a [MssqlActivityPoint], session: &str) -> Vec<&'a MssqlObjectLockPoint> {
@@ -88,7 +87,7 @@ async fn selected_schema_wait_pays_two_same_reader_snapshots_and_proves_the_full
 #[tokio::test]
 async fn another_edition_names_the_blocker_and_isnt_asked_for_its_schema_locks() {
     let mut values = replies(endpoint(entries()), endpoint(entries()));
-    for snapshot in [6, 4] {
+    for snapshot in [5, 4] {
         drop(values.remove(snapshot));
     }
     let server = (2, 16, None);
@@ -113,7 +112,7 @@ async fn a_request_that_waits_before_its_first_statement_still_finds_its_blocker
         locks[1] = fields(&locks[1], &checked);
         let mut values = replies(locks.clone(), locks);
         values[3].as_mut().unwrap()[0] = now;
-        values[7] = Ok(vec![check]);
+        values[6] = Ok(vec![check]);
         let mut current = reader(values, CollectionBudget::default());
         let read = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
         assert_eq!(read.outcome.binding, FocusedRequestBinding::Matched);
@@ -181,7 +180,7 @@ async fn an_intent_shared_victim_reaches_the_schema_wait_in_its_existing_native_
     let mut values = replies(first, last);
     let Ok(rows) = &mut values[3] else { panic!() };
     rows[0] = fields(&rows[0], &[("wait_type", Val::Text("LCK_M_IS".into()))]);
-    let Ok(final_check) = &mut values[7] else { panic!() };
+    let Ok(final_check) = &mut values[6] else { panic!() };
     final_check[0] = fields(&final_check[0], &[("checked_wait_type", Val::Text("LCK_M_IS".into()))]);
     let mut current = reader(values, CollectionBudget::default());
     let observed = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
@@ -220,9 +219,9 @@ async fn permission_denial_and_a_native_prefix_remain_original_gaps_instead_of_h
 }
 
 #[tokio::test]
-async fn every_new_native_error_stops_before_enrichment_or_final_projection_and_preserves_unconfirmed_shutdown() {
+async fn a_list_of_locks_whose_stop_nobody_confirms_ends_the_read_and_stays_unconfirmed() {
     let lookup = crate::activity::reads::held::blocking::fixture::native_lookup().await;
-    for position in [4, 6] {
+    for position in [4, 5] {
         let mut values = replies(endpoint(entries()), endpoint(entries()));
         values[position] = Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
         let mut current = reader(values, CollectionBudget::default());
@@ -254,7 +253,7 @@ async fn ordinary_blocking_and_a_tighter_native_evidence_budget_preserve_existin
     assert!(object_points(&observed.frame.rows, "42").is_empty());
     assert_eq!(ordinary.close().await, SourceShutdown::Quiescent);
     let mut values = replies(endpoint(entries()), endpoint(entries()));
-    drop(values.remove(6).expect("scripted final metadata endpoint"));
+    drop(values.remove(5).expect("scripted final metadata endpoint"));
     drop(values.remove(4).expect("scripted initial metadata endpoint"));
     let budget = CollectionBudget { max_snapshot_rows: 3, ..Default::default() };
     let mut limited = reader(values, budget);
@@ -266,14 +265,10 @@ async fn ordinary_blocking_and_a_tighter_native_evidence_budget_preserve_existin
 }
 
 #[tokio::test]
-async fn a_lost_original_lease_fences_every_subsequent_selected_dispatch_instead_of_reopening_after_optional_enrichment()
- {
+async fn a_lost_original_lease_fences_every_subsequent_selected_dispatch() {
     let lookup = crate::activity::reads::held::blocking::fixture::native_lookup().await;
-    for retired_after in [5, 6, 7, 8] {
-        let mut values = replies(endpoint(entries()), endpoint(entries()));
-        if retired_after == 6 {
-            values[5] = Err(refusal(ErrorCode::PermissionDenied, 300));
-        }
+    for retired_after in [5, 6, 7] {
+        let values = replies(endpoint(entries()), endpoint(entries()));
         let io = FakeRead::new(values).with_generation(1).change_generation_at(retired_after);
         let mut current = ActivityReader::new(
             io,
@@ -290,7 +285,7 @@ async fn a_lost_original_lease_fences_every_subsequent_selected_dispatch_instead
         assert_eq!(current.close().await, SourceShutdown::Quiescent);
     }
     let mut values = replies(endpoint(entries()), endpoint(entries()));
-    values[5] = Ok(Vec::new()); // Completed same-lease payload-shape failure: independent native edges still stand.
+    values[10] = Ok(Vec::new()); // The texts are missing, and everything else still stands.
     let io = FakeRead::new(values).with_generation(1);
     let mut current = ActivityReader::new(
         io,

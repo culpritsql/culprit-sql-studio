@@ -14,18 +14,20 @@ use culprit_protocol::{CollectionBudget, NativeReadContext, activity::ActivityFr
 
 const MAX_BASELINE_ROWS: u32 = 500;
 pub const MAX_BASELINE_READER_QUERIES: u32 = 7;
-/// Two local authority checks, activity and current statements, and one participant recheck.
-const CLOSURE_QUERIES: u32 = 9;
+/// Two local authority checks, the activity, and one participant recheck.
+const CLOSURE_QUERIES: u32 = 8;
 /// Two additional endpoint snapshots for a selected schema-lock victim.
 const SCHEMA_LOCK_QUERIES: u32 = 2;
-/// The texts of what the poll had seen, which are read twice if somebody begins to change a procedure in between, who
-/// took the lock, and what the locked object is called.
+/// The texts of the chain, which are read twice if somebody begins to change a procedure in between, who took the lock,
+/// and what the locked object is called.
 const CHAIN_QUERIES: u32 = 4;
+/// If one of them runs out of time, the driver asks for the state of the session before the next one.
+const AFTER_A_STOP_QUERIES: u32 = 1;
 /// What a follow-up sends at most while the request still waits for a lock on rows or pages.
-pub const MAX_ROW_LOCK_QUERIES: u32 = CLOSURE_QUERIES + CHAIN_QUERIES;
+pub const MAX_ROW_LOCK_QUERIES: u32 = CLOSURE_QUERIES + CHAIN_QUERIES + AFTER_A_STOP_QUERIES;
 /// What it sends at most if the request is gone. The poll had named the chain, so its questions are still asked.
-pub const MAX_ENDED_WAIT_QUERIES: u32 = MAX_BASELINE_READER_QUERIES + CHAIN_QUERIES;
-pub const MAX_BLOCKING_READER_QUERIES: u32 = CLOSURE_QUERIES + SCHEMA_LOCK_QUERIES + CHAIN_QUERIES;
+pub const MAX_ENDED_WAIT_QUERIES: u32 = MAX_BASELINE_READER_QUERIES + CHAIN_QUERIES + AFTER_A_STOP_QUERIES;
+pub const MAX_BLOCKING_READER_QUERIES: u32 = MAX_ROW_LOCK_QUERIES + SCHEMA_LOCK_QUERIES;
 
 pub fn census_budget(requested: &CollectionBudget) -> CollectionBudget {
     let mut bounded = requested.clone();

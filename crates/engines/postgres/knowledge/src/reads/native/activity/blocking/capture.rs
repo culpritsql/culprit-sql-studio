@@ -140,6 +140,7 @@ pub async fn capture<R: culprit_protocol::text_query::MeteredQuery>(
     };
     Ok(BlockingRead {
         answers: Vec::new(),
+        missing: Vec::new(),
         frame: ActivityFrame { context, snapshot, rows: observations },
         outcome: FocusedRequestOutcome { binding, membership },
         request_end,

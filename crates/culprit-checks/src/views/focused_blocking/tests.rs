@@ -72,6 +72,7 @@ impl Look {
         let result = ActivityBlockingFocusResult {
             left_out: 0,
             answers: Vec::new(),
+            missing: Vec::new(),
             focus: ActivityRequestFocus {
                 parent: receipts(&source, rows).remove(0),
                 target: source.target.clone(),

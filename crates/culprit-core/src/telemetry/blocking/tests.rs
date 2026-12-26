@@ -107,6 +107,7 @@ fn fixture_from(
     let result = ActivityBlockingFocusResult {
         left_out: 0,
         answers: Vec::new(),
+        missing: Vec::new(),
         focus,
         binding: if qualified_parent {
             FocusedRequestBinding::Matched

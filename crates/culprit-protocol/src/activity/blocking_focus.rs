@@ -3,9 +3,10 @@
 
 use super::{
     ActivityFocusSource, ActivityIndex, ActivityLock, ActivityRequestFocus, AskedChain, BlockingClosureDescription,
-    BlockingClosureStatus, ChainAnswer, LockedObject, NativeSessionDetails, RequestPoint, RequestSession, WorkKind,
-    all_observed,
+    BlockingClosureStatus, ChainAnswer, LockedObject, MissingPart, NativeSessionDetails, RequestPoint, RequestSession,
+    WorkKind, all_observed,
     chain::{are_valid, is_zero},
+    missing_parts,
 };
 use crate::{ActivitySnapshotDescription, NativeReadContext, request_work::FocusedRequestOutcome};
 use culprit_model::{
@@ -31,6 +32,10 @@ pub struct ActivityBlockingFocusResult<Row> {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<ChainAnswer>>", optional)]
     pub answers: Vec<ChainAnswer>,
+    /// The parts that it asked for and didn't get. Who waited for whom doesn't depend on them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<MissingPart>>", optional)]
+    pub missing: Vec<MissingPart>,
     pub binding: FocusedRequestBinding,
     pub membership: FocusedRequestMembership,
     /// Final request guard, separate from the earlier native point and from incident recovery.
@@ -46,6 +51,7 @@ pub struct NativeBlockingRead<Row, Detail = ()> {
     pub request_end: BlockingRequestState,
     pub closure: BlockingClosureDescription,
     pub answers: Vec<ChainAnswer>,
+    pub missing: Vec<MissingPart>,
     pub detail: Detail,
 }
 
@@ -58,6 +64,7 @@ impl<Row, Detail> NativeBlockingRead<Row, Detail> {
         ActivityBlockingFocusResult {
             answers: focus.sort_answers(chain, self.answers.clone()),
             left_out: chain.left_out,
+            missing: self.missing.clone(),
             focus,
             binding: self.outcome.binding,
             membership: self.outcome.membership,
@@ -123,6 +130,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityBlockingFocusResult<RequestPoin
     pub fn is_valid_header(&self, snapshot: &ActivitySnapshotDescription) -> bool {
         self.focus.is_blocking_focus()
             && are_valid(&self.answers)
+            && missing_parts::are_valid(&self.missing)
             && snapshot.is_valid()
             && !snapshot.coverage.complete_scope
             && self.closure.is_valid()

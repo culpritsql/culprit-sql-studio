@@ -159,7 +159,7 @@ impl SqlServerSession for RoutedRead {
         self.queries += 1;
         self.held.before_query(None)?;
         let (result, shutdown) = (self.handler)(sql, &parameters, row_limit);
-        self.held.after_query(&result);
+        self.held.after_query(&result, None);
         if shutdown == Some(SourceShutdown::Unconfirmed) {
             self.shutdown = SourceShutdown::Unconfirmed;
         }

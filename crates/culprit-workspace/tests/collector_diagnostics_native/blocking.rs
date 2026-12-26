@@ -138,6 +138,7 @@ fn observed(focus: ActivityRequestFocus, end: BlockingRequestState) -> Frame {
     let result = ActivityBlockingFocusResult {
         left_out: 0,
         answers: Vec::new(),
+        missing: Vec::new(),
         binding: if focus.partition == SourcePartition::Target {
             FocusedRequestBinding::UnverifiedOriginalScope
         } else {

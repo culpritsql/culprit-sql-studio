@@ -5,15 +5,12 @@
 use super::super::{ActivityReader, SqlServerSession};
 use crate::changing_modules::{alone, name_in_this_database};
 use crate::row::{NativeRow, integer, invalid_data, optional_text, text};
-use crate::session::{ReadError, stops_remaining_reads};
+use crate::session::{ReadError, missing_reason};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::{
     Result, derived_diagnosis::DerivedObjectKind, time::canonical_time, wait_resources::ObservedWaitResource,
 };
-use culprit_protocol::{
-    CollectionStop,
-    activity::{ChainAnswer, ChainMember, LockedObject},
-};
+use culprit_protocol::activity::{ChainAnswer, ChainMember, LockedObject, MissingReason};
 use std::collections::BTreeSet;
 
 /// The numbers in the name of a lock that say which object it is on.
@@ -124,26 +121,23 @@ fn named(row: &NativeRow, resource: &ObservedWaitResource) -> Result<LockedObjec
 }
 
 impl<R: SqlServerSession> ActivityReader<R> {
-    /// One query for all of them, each object once, and none if nobody waited for a lock with a name. After a stop the
-    /// connection is gone, so nothing more can be asked. A name that is missing costs nothing else.
+    /// One query for all of them, each object once, and none if nobody waited for a lock with a name, or if the session
+    /// has `gone`. Returns why the names are missing.
     pub(super) async fn name_locked_objects(
         &mut self,
         wanted: &[WantedName],
-        stopped: bool,
+        gone: Option<MissingReason>,
         answers: &mut Vec<ChainAnswer>,
-    ) -> Result<()> {
+    ) -> Result<Option<MissingReason>> {
         let asked = wanted.iter().map(|lock| lock.numbers).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>();
-        if asked.is_empty() || stopped {
-            return Ok(());
+        if asked.is_empty() || gone.is_some() {
+            return Ok(gone.filter(|_| !asked.is_empty()));
         }
         let selectors = asked.iter().enumerate().map(|(at, lock)| lock.selector(at)).collect::<String>();
         let parameters = vec![SqlParameter::Text(format!("<locks>{selectors}</locks>"))];
         let rows = match self.io.query(&query(), parameters, asked.len()).await.map_err(ReadError::into_error) {
             Ok(rows) => rows,
-            // SQL Server confirmed that it stopped, so what was read before still holds.
-            Err(error) if CollectionStop::from_error(&error) == CollectionStop::TimedOut => return Ok(()),
-            Err(error) if stops_remaining_reads(&error) => return Err(error),
-            Err(_) => return Ok(()),
+            Err(error) => return missing_reason(error).map(Some),
         };
         for row in &rows {
             let Some(numbers) = ordinal(row).ok().and_then(|ordinal| asked.get(ordinal)) else { continue };
@@ -153,7 +147,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 }
             }
         }
-        Ok(())
+        Ok(None)
     }
 }
 

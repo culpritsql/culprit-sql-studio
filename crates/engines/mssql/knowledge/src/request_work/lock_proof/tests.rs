@@ -2,7 +2,7 @@ use super::*;
 use crate::request_work::mssql_request_statement_identity;
 use crate::row::Val;
 use crate::session::scripted::{FakeRead, refusal};
-use culprit_model::NativeActivityIdentity;
+use culprit_model::{ErrorCode, NativeActivityIdentity};
 use culprit_protocol::CollectionStop;
 use serde_json::{Value, json};
 
@@ -391,7 +391,7 @@ async fn one_query_asks_about_all_heads_and_about_each_session_once() {
 }
 
 #[tokio::test]
-async fn a_read_that_fails_says_why_and_only_a_stopped_read_stops_the_poll() {
+async fn a_read_that_fails_says_why_and_ends_the_question_only_if_nobody_knows_what_still_runs() {
     let heads = [head(&recorded("1c")).unwrap()];
     for (error, reason) in [
         (refusal(ErrorCode::PermissionDenied, 300), UnknownTaker::RightMissing),
@@ -401,6 +401,10 @@ async fn a_read_that_fails_says_why_and_only_a_stopped_read_stops_the_poll() {
         assert_eq!(lock_takers(&mut reader, &heads).await.unwrap().takers, [LockTaker::Unknown(reason)]);
     }
     let mut reader = FakeRead::new(vec![Err(ReadError::Stopped(CollectionStop::TimedOut))]);
+    let late = lock_takers(&mut reader, &heads).await.unwrap();
+    assert_eq!(late.failed, Some(MissingReason::NotInTime));
+    assert_eq!(late.takers, [LockTaker::Unknown(UnknownTaker::ReadFailed(CollectionStop::TimedOut))]);
+    let mut reader = FakeRead::new(vec![Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed))]);
     assert!(lock_takers(&mut reader, &heads).await.is_err());
 }
 

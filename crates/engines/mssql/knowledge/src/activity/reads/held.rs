@@ -36,7 +36,7 @@ use crate::activity::MssqlActivityPoint;
 use crate::statement_texts::{StatementText, WantedText, statement_texts};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{ActivityKey, Error, ErrorCode, Result, StateSourceCoverage};
-use culprit_protocol::activity::{ActivityDetailStatus, ActivityWaitOwner, CodeContent, RequestCode};
+use culprit_protocol::activity::{ActivityDetailStatus, ActivityWaitOwner, CodeContent, MissingReason, RequestCode};
 use culprit_protocol::activity::{ActivityFrameParticipant, ActivityIndex as NativeActivityIndex};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use std::collections::BTreeSet;
@@ -401,32 +401,45 @@ impl<R: SqlServerSession> ActivityReader<R> {
         previous_batches: bool,
         max_sql_bytes: u32,
     ) -> Result<ActivityDetailStatus> {
-        let targets: Vec<_> = frame
-            .records
-            .iter()
-            .enumerate()
-            .filter(|(_, record)| selected.contains(&record.facts.key))
-            .filter(|(_, record)| {
-                record.current_locator.is_some() || previous_batches && record.previous_locator.is_some()
-            })
-            .map(|(index, _)| index)
-            .collect();
+        let targets = self.wanted_texts(frame, selected, previous_batches, max_sql_bytes)?;
         if targets.is_empty() {
             return Ok(ActivityDetailStatus::NotNeeded);
         }
-        let cap =
-            (self.options.budget.page_bytes / (targets.len() as u32)).saturating_sub(DETAIL_METADATA_ALLOWANCE) / 3;
-        let cap = cap.min(max_sql_bytes).min(self.options.budget.max_sql_bytes);
-        let wanted = targets.iter().map(|&index| frame.records[index].wanted_text(cap));
-        let wanted = wanted.collect::<Option<Vec<_>>>().ok_or_else(invalid_data)?;
+        let (rows, wanted): (Vec<_>, Vec<_>) = targets.into_iter().unzip();
+        let connection = self.connection_generation();
         let read = statement_texts(&mut self.io, &wanted).await?;
-        for (index, answer) in targets.into_iter().zip(read.texts) {
+        // The rest of the read has to come from the same session.
+        if self.connection_generation() != connection {
+            let is_late = read.failed == Some(MissingReason::NotInTime);
+            return Err(if is_late { CollectionStop::TimedOut } else { CollectionStop::SourceChanged }.error());
+        }
+        for (index, answer) in rows.into_iter().zip(read.texts) {
             frame.records[index].take_text(answer);
         }
         Ok(match read.failed {
-            Some(code) => ActivityDetailStatus::Unavailable { code },
+            Some(reason) => ActivityDetailStatus::Unavailable { code: reason.code() },
             None => ActivityDetailStatus::Collected,
         })
+    }
+
+    /// The texts that these rows need, each with the position of its row.
+    fn wanted_texts(
+        &self,
+        frame: &ActivityFrame,
+        selected: &BTreeSet<ActivityKey>,
+        previous_batches: bool,
+        max_sql_bytes: u32,
+    ) -> Result<Vec<(usize, WantedText)>> {
+        let needs_a_text = |record: &ActivityRecord| {
+            selected.contains(&record.facts.key)
+                && (record.current_locator.is_some() || previous_batches && record.previous_locator.is_some())
+        };
+        let targets = frame.records.iter().enumerate().filter(|(_, record)| needs_a_text(record)).collect::<Vec<_>>();
+        let share = self.options.budget.page_bytes / (targets.len().max(1) as u32);
+        let cap = share.saturating_sub(DETAIL_METADATA_ALLOWANCE) / 3;
+        let cap = cap.min(max_sql_bytes).min(self.options.budget.max_sql_bytes);
+        let wanted = targets.into_iter().map(|(index, record)| Some((index, record.wanted_text(cap)?)));
+        wanted.collect::<Option<Vec<_>>>().ok_or_else(invalid_data)
     }
 }
 

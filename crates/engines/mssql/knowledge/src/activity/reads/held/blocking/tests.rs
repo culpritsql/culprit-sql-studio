@@ -21,14 +21,14 @@ async fn the_exact_original_and_owner_use_one_frame_guarded_current_sql_and_fina
     assert!(!read.frame.snapshot.coverage.complete_scope);
     assert_eq!(read.frame.snapshot.observations, 2);
     assert_eq!(current.query_count(), 9, "nine reader dispatches plus the real session SET make the declared ten");
-    let [crate::sql_parameter::SqlParameter::Text(selectors), ..] = current.session().calls[4].parameters.as_slice()
+    let [crate::sql_parameter::SqlParameter::Text(selectors), ..] = current.session().calls[8].parameters.as_slice()
     else {
         panic!()
     };
     assert!(selectors.contains(&format!("handle=\"{}\"", "AB".repeat(64))));
     assert_eq!(selectors.matches("<text ").count(), 1, "idle-owner previous batches are uncollected");
     assert_eq!(current.session().calls[4].limit, 1);
-    assert_eq!(current.session().calls[5].limit, 1);
+    assert_eq!(current.session().calls[8].limit, 1);
     assert_eq!(read.frame.rows.len(), 2);
     let waiter_row = read.frame.rows.iter().find(|row| row.key.session.id == "42").unwrap();
     let owner_row = read.frame.rows.iter().find(|row| row.key.session.id == "55").unwrap();
@@ -156,14 +156,13 @@ async fn unknown_original_role_and_foreign_scope_are_not_promoted() {
 async fn changed_final_source_or_unconfirmed_work_is_not_repaired_by_equal_cached_context_or_close() {
     let lookup = native_lookup().await;
     let mut values = replies(vec![waiter(), owner()], true, true);
-    let last = values.last_mut().unwrap();
-    *last = Ok(vec![replace(
+    values[7] = Ok(vec![replace(
         &authority(3),
         &[("replica_id", Val::Null), ("recovery_fork_guid", Val::Text("another-fork".into()))],
     )]);
     let mut current = reader(values, CollectionBudget::default());
     assert!(current.capture_focused_blocking_with_profile(&lookup, None).await.is_err());
-    assert_eq!(current.query_count(), 9);
+    assert_eq!(current.query_count(), 8);
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
     for position in 0..9 {
         let mut values = replies(vec![waiter(), owner()], true, true);
@@ -182,14 +181,14 @@ async fn a_final_participant_clock_must_follow_the_frame_and_precede_the_final_n
     let lookup = native_lookup().await;
     for at in ["2020-01-01T05:59:59Z", "2020-01-01T06:00:01Z"] {
         let mut values = replies(vec![waiter(), owner()], true, true);
-        values[5] = Ok(vec![replace(
+        values[4] = Ok(vec![replace(
             &crate::activity::reads::held::page_targets::fixture::participant(0, &waiter()),
             &[("observed_at", Val::Text(at.into()))],
         )]);
         let mut current = reader(values, CollectionBudget::default());
         let error = current.capture_focused_blocking_with_profile(&lookup, None).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
-        assert_eq!(current.query_count(), 9);
+        assert_eq!(current.query_count(), 8);
         assert_eq!(current.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -218,7 +217,7 @@ async fn the_final_request_guard_preserves_changed_missing_and_unknown_as_distin
         (("checked_sql_handle", Val::Null), None),
     ] {
         let mut values = replies(vec![waiter(), owner()], true, true);
-        values[5] = Ok(vec![replace(
+        values[4] = Ok(vec![replace(
             &crate::activity::reads::held::page_targets::fixture::participant(0, &waiter()),
             &[change],
         )]);
@@ -271,9 +270,9 @@ fn with_next_command(row: &NativeRow) -> NativeRow {
 fn awaiting_replies(checked: &NativeRow) -> Vec<ReadResult<Vec<NativeRow>>> {
     let mut values = bound();
     values.push(Ok(vec![awaiting_waiter(), working_owner()]));
-    values.push(Ok(vec![details(0, "UPDATE dbo.orders SET value=1 WHERE id=42")]));
     values.push(Ok(vec![participant(0, checked)]));
     values.extend(bound());
+    values.push(Ok(vec![details(0, "UPDATE dbo.orders SET value=1 WHERE id=42")]));
     values
 }
 

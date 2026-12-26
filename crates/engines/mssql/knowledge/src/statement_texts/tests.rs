@@ -1,6 +1,7 @@
 use super::*;
 use crate::row::Val;
 use crate::session::scripted::{FakeRead, refusal};
+use culprit_model::ErrorCode;
 use culprit_protocol::CollectionStop;
 
 const MODULE: &str = "03000500E1A3B20E";
@@ -196,9 +197,15 @@ async fn a_refused_read_names_the_right_and_a_lost_session_ends_the_series() {
     let answer = statement_texts(&mut reader, &wanted).await.unwrap();
     assert_eq!(
         (answer.texts[0].text.clone(), answer.failed),
-        (Err(PayloadUnavailable::Restricted), Some(ErrorCode::PermissionDenied))
+        (Err(PayloadUnavailable::Restricted), Some(MissingReason::Refused { code: ErrorCode::PermissionDenied }))
     );
-    for stop in [CollectionStop::TimedOut, CollectionStop::CancellationUnconfirmed, CollectionStop::QueryLimit] {
+    let mut reader = FakeRead::new(vec![Err(ReadError::Stopped(CollectionStop::TimedOut))]);
+    let late = statement_texts(&mut reader, &wanted).await.unwrap();
+    assert_eq!(
+        (late.texts[0].text.clone(), late.failed),
+        (Err(PayloadUnavailable::NotInTime), Some(MissingReason::NotInTime))
+    );
+    for stop in [CollectionStop::CancellationUnconfirmed, CollectionStop::QueryLimit] {
         let mut reader = FakeRead::new(vec![Err(ReadError::Stopped(stop))]);
         assert!(read(&mut reader, &wanted).await.is_err(), "{stop:?}");
         assert_eq!(reader.calls.len(), 1);

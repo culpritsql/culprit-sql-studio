@@ -285,6 +285,7 @@ pub(crate) fn focus_on(waiter: &Point) -> ActivityBlockingFocusResult<Point> {
     ActivityBlockingFocusResult {
         left_out: 0,
         answers: Vec::new(),
+        missing: Vec::new(),
         focus: ActivityRequestFocus {
             parent: receipt(waiter),
             target: context.target,

@@ -186,6 +186,7 @@ impl Observation {
         }
         Ok(BlockingCapture {
             answers: Vec::new(),
+            missing: Vec::new(),
             detail,
             frame: ActivityFrame { context, snapshot, rows: self.frame.rows },
             outcome: culprit_protocol::request_work::FocusedRequestOutcome {

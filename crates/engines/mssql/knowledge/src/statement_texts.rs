@@ -8,12 +8,12 @@ use crate::activity::reads::visibility::MISSING_RIGHT_ERRORS;
 use crate::changing_modules;
 use crate::request_work::{decode_statement_identity, mssql_module_of_handle, mssql_text_identity};
 use crate::row::{NativeRow, integer, invalid_data, optional_boolean, optional_integer, optional_text};
-use crate::session::{LOCK_WAIT_AFTER_A_GUARD_MS, ReadError, SqlServerSession, is_lock_timeout, stops_remaining_reads};
+use crate::session::{LOCK_WAIT_AFTER_A_GUARD_MS, ReadError, SqlServerSession, is_lock_timeout, missing_reason};
 use crate::sql_parameter::SqlParameter;
 use crate::sql_time::native_time;
 use culprit_model::plan::PayloadUnavailable;
-use culprit_model::{ErrorCode, NativeActivityIdentity, NativeIdentity, Result};
-use culprit_protocol::activity::CodeIdentity;
+use culprit_model::{NativeActivityIdentity, NativeIdentity, Result};
+use culprit_protocol::activity::{CodeIdentity, MissingReason};
 use std::collections::BTreeMap;
 
 #[cfg(test)]
@@ -70,6 +70,12 @@ impl WantedText {
         Self::batch(code, 0)
     }
 
+    /// Whether the answer to this one is also the answer to the other.
+    pub(crate) fn covers(&self, other: &Self) -> bool {
+        let Self { source, start, end, largest } = self;
+        (source, start, end) == (&other.source, &other.start, &other.end) && *largest >= other.largest
+    }
+
     fn selector(&self, ordinal: usize) -> String {
         let Self { source, start, end, largest } = self;
         let source = match source {
@@ -106,8 +112,8 @@ impl StatementText {
 pub struct StatementTexts {
     /// One for each wanted text, in the same order.
     pub texts: Vec<StatementText>,
-    /// Why SQL Server answered for none of them. The session can go on.
-    pub failed: Option<ErrorCode>,
+    /// Why there is no answer for any of them.
+    pub failed: Option<MissingReason>,
 }
 
 /// A session that is still idle after the same request. `t` is a row of `@text`.
@@ -171,7 +177,7 @@ SET LOCK_TIMEOUT {LOCK_WAIT_AFTER_A_GUARD_MS}"#,
     )
 }
 
-/// One query for all of them, and one answer for each, in the same order. An error means that the session can't go on.
+/// One query for all of them, and one answer for each, in the same order. An error ends the whole question.
 /// The texts can hold customer data. The caller masks them before anything keeps them.
 pub async fn statement_texts<R: SqlServerSession>(reader: &mut R, wanted: &[WantedText]) -> Result<StatementTexts> {
     let mut asked = BTreeMap::new();
@@ -204,12 +210,17 @@ async fn ask<R: SqlServerSession>(reader: &mut R, asked: &BTreeMap<&WantedText, 
     }
     let rows = match result {
         Ok(rows) => rows,
-        Err(error) if stops_remaining_reads(&error) => return Err(error),
         Err(error) => {
-            let right = error.code == ErrorCode::PermissionDenied;
-            let reason = if right { PayloadUnavailable::Restricted } else { PayloadUnavailable::SourceUnavailable };
-            let texts = vec![StatementText::missing(reason); asked.len()];
-            return Ok(StatementTexts { texts, failed: Some(error.code) });
+            let failed = missing_reason(error)?;
+            let reason = match failed {
+                MissingReason::NotInTime => PayloadUnavailable::NotInTime,
+                _ if failed.lacks_a_right() => PayloadUnavailable::Restricted,
+                MissingReason::Refused { .. } => PayloadUnavailable::SourceUnavailable,
+            };
+            return Ok(StatementTexts {
+                texts: vec![StatementText::missing(reason); asked.len()],
+                failed: Some(failed),
+            });
         }
     };
     let mut answers = vec![StatementText::missing(PayloadUnavailable::SourceUnavailable); asked.len()];

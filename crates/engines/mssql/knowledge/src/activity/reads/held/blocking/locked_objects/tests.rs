@@ -9,10 +9,10 @@ use crate::activity::reads::held::telemetry::participants::{
 use crate::request_work::lock_proof::tests::{recorded, row};
 use crate::row::{Val, replace};
 use crate::session::ReadResult;
-use crate::session::scripted::refusal;
+use crate::session::scripted::{Pinned, refusal};
 use culprit_model::identity::FocusedRequestBinding::{Matched, ParticipantMissing};
 use culprit_model::{Error, ErrorCode};
-use culprit_protocol::{CollectionBudget, SourceShutdown};
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use serde_json::json;
 
 const PROCEDURE: &str = "OBJECT: 5:245575913:0 ";
@@ -151,8 +151,9 @@ async fn nobody_asks_for_names_without_a_lock_that_has_one() {
     let (none, one) = (wanted(&page), wanted(&procedure));
     assert_eq!((none.len(), one.len()), (0, 1));
     let mut answers = Vec::new();
-    reader.name_locked_objects(&none, false, &mut answers).await.unwrap();
-    reader.name_locked_objects(&one, true, &mut answers).await.unwrap();
+    reader.name_locked_objects(&none, None, &mut answers).await.unwrap();
+    let gone = Some(MissingReason::NotInTime);
+    assert_eq!(reader.name_locked_objects(&one, gone, &mut answers).await.unwrap(), gone);
     assert!(answers.is_empty());
     assert_eq!((reader.close().await, reader.query_count()), (SourceShutdown::Quiescent, 0));
 }
@@ -165,10 +166,12 @@ async fn a_follow_up_that_needs_every_question_sends_exactly_as_many_queries_as_
     let mut schema = schema_locks::actors();
     schema[1] = replace(&schema[1], &[("wait_resource", Val::Text(PROCEDURE.into()))]);
     let locks = || schema_locks::endpoint(schema_locks::entries());
+    let mut schema_replies = schema_locks::replies(locks(), locks());
+    drop(schema_replies.pop());
     for (sessions, mut values, most, binding) in [
         (rows.clone(), replies(vec![], false, false), MAX_ENDED_WAIT_QUERIES, ParticipantMissing),
-        (rows.clone(), replies(rows, true, true), MAX_ROW_LOCK_QUERIES, Matched),
-        (schema, schema_locks::replies(locks(), locks()), MAX_BLOCKING_READER_QUERIES, Matched),
+        (rows.clone(), replies(rows, true, false), MAX_ROW_LOCK_QUERIES, Matched),
+        (schema, schema_replies, MAX_BLOCKING_READER_QUERIES, Matched),
     ] {
         let asked = asked(sessions.clone()).await;
         let lookup = BlockingLookup {
@@ -177,13 +180,14 @@ async fn a_follow_up_that_needs_every_question_sends_exactly_as_many_queries_as_
             locks: asked.iter().filter_map(WantedName::of).collect(),
             ..lookup_of(sessions[0].clone()).await
         };
-        // Somebody begins to change a procedure while the texts are read, so they are read again.
+        // Somebody begins to change a procedure while the texts are read, so they are read again. That takes too long, and
+        // the driver asks whether a transaction is open before it goes on.
         values.push(Err(refusal(ErrorCode::Timeout, 1222)));
-        values.push(Ok(vec![]));
+        values.push(Err(ReadError::Stopped(CollectionStop::TimedOut)));
         values.push(Ok(vec![row(0, &recorded("8v"))]));
         values.push(Ok(vec![name(0, "dbo.close_day", None, "P ")]));
-        let mut current =
-            reader(values, CollectionBudget::default()).map_fixture_session(|session| session.with_query_limit(most));
+        let mut current = reader(values, CollectionBudget::default())
+            .map_fixture_session(|session| session.with_binding(Pinned).with_query_limit(most));
         let read = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
         assert_eq!((read.outcome.binding, current.query_count()), (binding, most));
         assert_eq!(current.close().await, SourceShutdown::Quiescent);

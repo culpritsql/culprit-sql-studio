@@ -116,6 +116,7 @@ pub(crate) fn evidence(qualified_original: bool) -> (CollectionDescription, Vec<
         Box::new(ActivityBlockingFocusResult {
             left_out: 0,
             answers: Vec::new(),
+            missing: Vec::new(),
             focus,
             binding: if qualified_original {
                 FocusedRequestBinding::Matched

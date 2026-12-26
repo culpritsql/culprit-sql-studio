@@ -1,5 +1,5 @@
 //! What a question can still ask after a time limit, on a scripted SQL Server socket.
-use super::super::refusal_tests::{AT_ONCE, Asked, NEVER, Reply, answer, reader, reader_within, read, session};
+use super::super::refusal_tests::{AT_ONCE, Asked, NEVER, Reply, answer, read, reader, reader_within, session};
 use super::super::{ReadSession, SqlServerSession, TimeLimit};
 use super::AfterStop;
 use crate::scripted_tds::DONE;
@@ -41,8 +41,13 @@ fn still_proves_its_session(reader: &ReadSession, profile: &NativeProfileGuard) 
 
 #[tokio::test]
 async fn a_statement_that_is_too_slow_costs_only_its_own_answer() {
-    let replies =
-        vec![Reply::Whole(answer(1)), Reply::Never, open_transactions(0), Reply::Whole(answer(1)), Reply::Whole(answer(1))];
+    let replies = vec![
+        Reply::Whole(answer(1)),
+        Reply::Never,
+        open_transactions(0),
+        Reply::Whole(answer(1)),
+        Reply::Whole(answer(1)),
+    ];
     let (mut reader, profile, server) = question(replies, AT_ONCE).await;
     assert_eq!(read(&mut reader, 1).await.unwrap(), 1);
     is_too_late(&mut reader).await;

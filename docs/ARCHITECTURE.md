@@ -411,7 +411,10 @@ time establish neither. Latest local heads include the member, while exact nativ
 An unknown local member retains partial capture-scoped points, without stable definition/history identities,
 latest-head replacement or durable incident continuity. Another member's baseline cannot revise an existing episode.
 Focused follow-up binds both the original partition and native database updateability, including changes of role
-without a process restart. Diagnostic manifests privately bind every original episode scope; both analytical stores
+without a process restart. On every engine, a follow-up completes and checks its main answer before anything optional
+runs, so a later query that times out or is refused costs only its own part. What an error costs is decided by
+[`MissingReason`](../crates/culprit-protocol/src/activity/missing_parts.rs); an engine only says which errors its server
+can go on after. Diagnostic manifests privately bind every original episode scope; both analytical stores
 publish opaque scope references and restore them only from that authenticated manifest before receipt verification.
 
 Execution populations are separate from connected compute. `RuntimePopulationCatalog` carries source-owned native

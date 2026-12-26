@@ -13,10 +13,10 @@ use crate::activity::locks::MssqlObjectLockMode;
 use crate::row::{
     NativeRow, boolean, integer, invalid_data, only, optional_boolean, optional_integer, optional_text, text,
 };
-use crate::session::{ReadError, SqlServerSession, stops_remaining_reads};
+use crate::session::{ReadError, SqlServerSession, missing_reason};
 use crate::sql_parameter::SqlParameter;
-use culprit_model::{ActivityKey, ErrorCode, NativeIdentity, Result, time::canonical_time};
-use culprit_protocol::CollectionStop;
+use culprit_model::{ActivityKey, NativeIdentity, Result, time::canonical_time};
+use culprit_protocol::{CollectionStop, activity::MissingReason};
 use serde::Deserialize;
 use std::collections::BTreeSet;
 
@@ -38,12 +38,14 @@ pub struct LockTakers {
     pub list: LockList,
     /// When SQL Server gave these answers, by its own clock. `None` if it gave none.
     pub read_at: Option<String>,
+    /// Why there is no answer for any of them.
+    pub failed: Option<MissingReason>,
 }
 
 impl LockTakers {
     pub fn unread(heads: usize, reason: UnknownTaker) -> Self {
         let takers = vec![LockTaker::Unknown(reason); heads];
-        Self { takers, held: vec![None; heads], list: LockList::Unknown, read_at: None }
+        Self { takers, held: vec![None; heads], list: LockList::Unknown, read_at: None, failed: None }
     }
 }
 
@@ -304,7 +306,7 @@ fn numbers<const COUNT: usize>(text: &str) -> Option<[i64; COUNT]> {
     numbers.collect::<Option<Vec<i64>>>()?.try_into().ok()
 }
 
-/// Ask once for all heads. An error means that the session can't go on.
+/// Ask once for all heads. An error ends the whole question.
 pub async fn lock_takers<R: SqlServerSession>(reader: &mut R, heads: &[LockHead]) -> Result<LockTakers> {
     let mut found = LockTakers::unread(heads.len(), UnknownTaker::NotAsked);
     let mut sessions = BTreeSet::new();
@@ -320,11 +322,12 @@ pub async fn lock_takers<R: SqlServerSession>(reader: &mut R, heads: &[LockHead]
     ];
     let rows = match reader.query(&sql::query(), parameters, asked.len() + 1).await.map_err(ReadError::into_error) {
         Ok(rows) => rows,
-        Err(error) if stops_remaining_reads(&error) => return Err(error),
         Err(error) => {
-            let right = error.code == ErrorCode::PermissionDenied;
             let stop = CollectionStop::from_error(&error);
-            let reason = if right { UnknownTaker::RightMissing } else { UnknownTaker::ReadFailed(stop) };
+            let failed = missing_reason(error)?;
+            let reason =
+                if failed.lacks_a_right() { UnknownTaker::RightMissing } else { UnknownTaker::ReadFailed(stop) };
+            found.failed = Some(failed);
             asked.iter().for_each(|index| found.takers[*index] = LockTaker::Unknown(reason.clone()));
             return Ok(found);
         }

@@ -7,7 +7,7 @@ use crate::{
     sql_parameter::SqlParameter,
 };
 use culprit_model::{Error, ErrorCode, ErrorDetail, Result, error::ReadStep, time::canonical_time};
-use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject};
+use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, activity::MissingReason};
 use std::time::Duration;
 
 #[cfg(any(test, feature = "native-test-support"))]
@@ -184,6 +184,11 @@ pub fn stops_remaining_reads(error: &Error) -> bool {
                     | CollectionStop::SourceChanged
             ))
         )
+}
+
+/// What an error of one query costs the question that it belongs to.
+pub fn missing_reason(error: Error) -> Result<MissingReason> {
+    MissingReason::of(error, |error| !stops_remaining_reads(error))
 }
 
 pub fn source_failure(source: String, error: Error) -> Result<culprit_model::StateSourceCoverage> {

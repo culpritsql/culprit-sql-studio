@@ -7,7 +7,7 @@ use crate::session::scripted::FakeRead;
 use crate::session::{ReadError, ReadResult};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::identity::FocusedRequestBinding;
-use culprit_protocol::{CollectionBudget, SourceShutdown};
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 
 async fn asking_about(sessions: Vec<NativeRow>) -> BlockingLookup {
     let recorded = asked(sessions.clone()).await.iter().filter_map(RecordedWork::of).collect();

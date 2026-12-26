@@ -26,6 +26,8 @@ mod blocking;
 mod blocking_focus;
 pub use blocking::{LockWait, MAX_ACTIVITY_LOCK_RESOURCES, NativeBlockingOwnerContext, NativeRelationLockEdge};
 pub use blocking_focus::{ActivityBlockingFocusResult, NativeBlockingRead};
+mod missing_parts;
+pub use missing_parts::{AnswerPart, MissingPart, MissingReason};
 mod chain;
 pub use chain::{
     AskedChain, AskedWait, ChainAnswer, ChainMember, EndedRequest, HeldLock, HeldLockMode, LockTaker, LockedObject,
