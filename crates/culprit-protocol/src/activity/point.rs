@@ -809,7 +809,10 @@ mod tests {
         };
         let of_batch = NativeIdentity::new("statement");
         let counters = ActivityCounters::default();
-        let valid = |running: bool, statement_identity, code, statement: &DefinitionPayload| {
+        let valid = |running: bool,
+                     statement_identity: Option<&NativeIdentity>,
+                     code: Option<&RequestCode>,
+                     statement: &DefinitionPayload| {
             let mut key = key("2026-01-01T00:00:00");
             key.request =
                 running.then(|| NativeActivityIdentity { id: "0".into(), generation: "2026-01-01T00:00:01".into() });
