@@ -109,7 +109,7 @@ fn activity_inputs_and_direct_references_use_verified_originals_when_same_length
             assert!(fired.load(Ordering::SeqCst), "the actual post-hash journal boundary must be exercised");
             stop_rewriting(&mut files);
             let error = files.diagnostic_input(&capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap_err();
-            assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::Integrity)));
+            assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::MissingCapture)));
             assert_eq!(files.journal.capture(&capture.observation_id).unwrap().state, OutboxCaptureState::Quarantined);
         }
     }
@@ -157,7 +157,7 @@ fn a_shared_owner_never_resigns_a_changed_counter_under_the_original_manifest_re
     assert_eq!(actual.payload_sha256().unwrap(), original.payload_sha256().unwrap());
     assert_ne!(actual.payload_sha256().unwrap(), changed.payload_sha256().unwrap());
     stop_rewriting(&mut files);
-    assert!(files.diagnostic_owner(&capture).is_err());
+    assert!(files.diagnostic_owner(&capture).unwrap().is_none(), "a changed counter names no owner");
     assert_eq!(files.journal.capture(&capture.observation_id).unwrap().state, OutboxCaptureState::Quarantined);
 }
 

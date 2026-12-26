@@ -60,7 +60,7 @@ fn actual_original_parent_future_keeps_its_large_native_body_boxed_across_output
         size_of::<OriginalBasis>()
     );
     assert!(parent.0 <= MAX_PARENT_FUTURE_BYTES, "actual original-parent future: {}", parent.0);
-    assert_eq!(parent.1, size_of::<Result<Option<Box<OriginalBasis>>>>());
+    assert_eq!(parent.1, size_of::<Judged<Option<Box<OriginalBasis>>>>());
     assert!(parent.1 <= MAX_PARENT_OUTPUT_BYTES, "the native original cannot be copied through Poll outputs");
     assert!(size_of::<OriginalBasis>() > MAX_PARENT_OUTPUT_BYTES, "the output guard must cover the actual large body");
 }
