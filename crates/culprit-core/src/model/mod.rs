@@ -11,7 +11,9 @@ mod snapshot_pair;
 mod tests;
 mod workload;
 
-pub use native_facts::{NativeIndexFacts, NativeQueryCosts, NativeSnapshotFacts, NativeTableFacts};
+pub use native_facts::{
+    NativeIndexFacts, NativeQueryCosts, NativeSnapshotFacts, NativeStatementRetries, NativeTableFacts,
+};
 pub use snapshot_pair::{IndexNative, Snapshot, SnapshotAcquisition, SnapshotNative, TableNative};
 
 pub use workload::{

@@ -125,9 +125,13 @@ mod tests {
         for session in [
             "42".to_string(),
             format!("{node}/0/2026-10-23T21:00:00Z"),
+            format!("{node}/-1/2026-10-23T21:00:00Z"),
             format!("{node}/2147483648/2026-10-23T21:00:00Z"),
             format!("{node}/42/2026-02-31T21:00:00Z"),
             format!("{node}/42/2026-10-23T21:00:00Z/extra"),
+            format!("{node}/42/2026-10-23T21:00:00Z'; SELECT 1;--"),
+            "x/42/2026-10-23T21:00:00Z".into(),
+            "x/".repeat(1000),
         ] {
             assert!(PROFILE.validate_session_id(&session).is_err(), "{session}");
             assert!(Yugabyte.end_session_advice(&session).is_none());

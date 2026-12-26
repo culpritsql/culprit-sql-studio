@@ -44,13 +44,14 @@ pub use engines::{
     NativeCommitPipeline, NativeDiagnosticInputs, NativeDigest, NativeDigestIndexes, NativeEngineSpec, NativeHistory,
     NativeIncidentReports, NativeOperationalPublication, NativePageSummarizer, NativePressure, NativeQueryHistory,
     NativeRequests, NativeSamples, NativeScan, NativeSettings, NativeSnapshotRedaction,
-    NativeSourceScope, NativeStatementCounters, SharingGap, native_spec,
+    NativeSourceScope, SharingGap, native_spec,
     own_policies,
 };
 pub use engines::{ResolvedReport, ResolvedSnapshot};
 pub use finding::{Finding, Report};
 pub use model::{
-    IndexNative, IndexStat, LiveState, NativeIndexFacts, NativeQueryCosts, NativeSnapshotFacts, NativeTableFacts,
+    IndexNative, IndexStat, LiveState, NativeIndexFacts, NativeQueryCosts, NativeSnapshotFacts,
+    NativeStatementRetries, NativeTableFacts,
     PlanAttachment, PlanHistory, PlanVariant, QueryNative, QueryStat, ResourceSample, SNAPSHOT_FORMAT, Snapshot,
     SnapshotAcquisition, SnapshotDeclaration, SnapshotDraft, SnapshotNative, TableNative, TableStat, WaitStat,
     Workload, WorkloadNative, WorkloadPlanSlot,
@@ -131,13 +132,12 @@ pub use crate::reports::retained_failure_report::RetainedFailureReport;
 pub use crate::reports::source_overhead_report::{
     CollectedSourceOverheadAnalysis, SourceOverheadCaptureSummary, SourceOverheadEvidence, SourceOverheadReport,
 };
-pub use culprit_yugabyte_knowledge::retries::StatementRetryCounts;
 pub type StatementOutcomeCounts =
-    culprit_model::reports::statement_outcomes::StatementOutcomeCounts<StatementRetryCounts>;
+    culprit_model::reports::statement_outcomes::StatementOutcomeCounts<NativeStatementRetries>;
 pub type StatementWorkEntry =
-    culprit_protocol::reports::statement_work_report::StatementWorkEntry<StatementRetryCounts>;
+    culprit_protocol::reports::statement_work_report::StatementWorkEntry<NativeStatementRetries>;
 pub type StatementWorkReport =
-    culprit_protocol::reports::statement_work_report::StatementWorkReport<StatementRetryCounts>;
+    culprit_protocol::reports::statement_work_report::StatementWorkReport<NativeStatementRetries>;
 pub use crate::reports::{
     blocking_report, cached_plan_report, jobs_report, maintenance_blocking_report, maintenance_progress_report,
     page_server_read_report, page_wait_report, query_runtime_report, query_wait_report, retained_failure_report,

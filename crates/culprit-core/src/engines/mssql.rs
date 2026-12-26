@@ -34,7 +34,6 @@ impl NativeEngineSpec for Mssql {
     }
 
     super::decline_policies! {
-        statements: NativeStatementCounters,
     }
 
     fn settings(&self) -> Option<&dyn super::NativeSettings> {

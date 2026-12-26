@@ -44,6 +44,14 @@ culprit_knowledge_roster::engine_kept!(
     #[ts(export)]
     pub enum NativeQueryCosts
 );
+culprit_knowledge_roster::engine_kept!(
+    retries,
+    /// How often a server repeated a statement by itself. Only one engine counts it, so the numbers stand alone.
+    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+    #[serde(untagged)]
+    #[ts(export)]
+    pub enum NativeStatementRetries
+);
 
 /// Lend an engine its own facts. `None` if there are none, or if they are another engine's.
 macro_rules! lends_own {

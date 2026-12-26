@@ -54,7 +54,6 @@ impl NativeEngineSpec for Seventh {
         scan: NativeScan,
         snapshot_redaction: NativeSnapshotRedaction,
         source_scope: NativeSourceScope,
-        statements: NativeStatementCounters,
     }
 
     fn settings(&self) -> Option<&dyn crate::NativeSettings> {

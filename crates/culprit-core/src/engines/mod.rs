@@ -41,11 +41,11 @@ pub(crate) mod postgres;
 pub(crate) mod replication;
 pub(crate) mod settings;
 mod statement_reports;
+pub(crate) mod statements;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod value_admission_tests;
-pub(crate) mod yugabyte;
 
 pub(crate) use culprit_portable_roster::PlanView;
 pub use inputs::{ResolvedReport, ResolvedSnapshot};
@@ -54,7 +54,7 @@ pub use native::{
     NativeCommitPipeline, NativeDiagnosticInputs, NativeDigest, NativeDigestIndexes, NativeEngineSpec, NativeHistory,
     NativeIncidentReports, NativeOperationalPublication, NativePageSummarizer, NativePressure, NativeQueryHistory,
     NativeRequests, NativeSamples, NativeScan, NativeSettings, NativeSnapshotRedaction,
-    NativeSourceScope, NativeStatementCounters, SharingGap, native_spec,
+    NativeSourceScope, SharingGap, native_spec,
 };
 pub(crate) use native::{native_spec_for_id, recorded_capability_label};
 pub use own_policies::own_policies;

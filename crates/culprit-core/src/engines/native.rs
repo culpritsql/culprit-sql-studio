@@ -29,7 +29,6 @@ pub trait NativeEngineSpec: Send + Sync {
     fn settings(&self) -> Option<&dyn NativeSettings>;
     fn snapshot_redaction(&self) -> &dyn NativeSnapshotRedaction;
     fn source_scope(&self) -> &dyn NativeSourceScope;
-    fn statements(&self) -> &dyn NativeStatementCounters;
 }
 
 mod cached_plans;
@@ -50,7 +49,6 @@ mod scan;
 mod settings;
 mod snapshot_redaction;
 mod source_scope;
-mod statements;
 pub use cached_plans::NativeCachedPlans;
 pub use checks::NativeChecks;
 pub use commit_pipeline::{CommitLogIncreases, NativeCommitPipeline};
@@ -68,7 +66,6 @@ pub use scan::NativeScan;
 pub use settings::NativeSettings;
 pub use snapshot_redaction::{NativeSnapshotRedaction, SharingGap};
 pub use source_scope::NativeSourceScope;
-pub use statements::NativeStatementCounters;
 
 pub(super) fn analysis_policies() -> &'static culprit_check_kit::engine_policy::AnalysisPolicies {
     &registry::builtin().policies
@@ -117,7 +114,6 @@ impl NativeEngineSpec for Portable {
         scan: NativeScan,
         snapshot_redaction: NativeSnapshotRedaction,
         source_scope: NativeSourceScope,
-        statements: NativeStatementCounters,
     }
 
     fn settings(&self) -> Option<&dyn NativeSettings> {

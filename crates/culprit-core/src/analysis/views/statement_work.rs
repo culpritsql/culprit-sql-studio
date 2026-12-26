@@ -1,4 +1,4 @@
-//! The admitted owner interprets native retries. All other statement measurements are portable.
+//! What a server counted about its statements. The engine adds what only it counts.
 use crate::{StatementWorkReport, telemetry::StatementCounterSnapshot};
 use culprit_model::{Error, Result, engine_access::EngineAccess, locate_error, t};
 use culprit_protocol::StatementCounterRead;
@@ -29,8 +29,8 @@ fn explain_read(read: &StatementCounterRead<'_>, engine: EngineAccess) -> Result
     if let Some(context) = read.context() {
         engine.require_owner(context.target.engine())?;
     }
-    let statements = crate::native_spec(engine.resolved()).statements();
-    culprit_checks::views::statement_work::explain(read, |point| statements.retries(point))
+    let owner = engine.resolved().id();
+    culprit_checks::views::statement_work::explain(read, |point| crate::engines::statements::retries(&owner, point))
 }
 
 #[cfg(test)]

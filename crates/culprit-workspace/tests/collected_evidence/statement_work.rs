@@ -2,6 +2,7 @@ use super::fixture::Fixture;
 use crate::capture_fixtures::statement_work::node_statement_work_evidence_cases;
 use crate::capture_fixtures::statement_work::statement_outcome_evidence_cases;
 use crate::capture_fixtures::statement_work::statement_work_evidence_cases;
+use culprit_check_kit::own_statement_counts::OwnStatementCounts;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
@@ -16,8 +17,9 @@ use culprit_model::{
     MeasurementScope, coverage::SourceState, engine_access::EngineAccess, error::ErrorDetail, time::ResetMarker,
 };
 use culprit_portable_roster::engine_ids;
-use culprit_protocol::{CollectionTarget, SourcePartition, StatementCounter, TelemetryStream};
+use culprit_protocol::{CollectionTarget, SourcePartition, StatementCounter, TelemetryStream, own_rows::Lends};
 use culprit_workspace::collected_resources;
+use culprit_yugabyte_knowledge::retries::StatementRetryCounts;
 
 fn observations(rows: &[TelemetryRecord]) -> Vec<&culprit_core::Observation> {
     rows.iter()
@@ -315,23 +317,19 @@ async fn archived_statement_retries_preserve_the_exact_node_population_and_separ
             total: MeasurementValue::count(count),
         });
     }
-    let native_engine = crate::fixture_admission::fixture_engine(engine_ids::YUGABYTE);
-    let retry_data = |engine, source: &str, sample: &culprit_protocol::StatementCounterSample| {
+    let retry_data = |source: &str, sample: &culprit_protocol::StatementCounterSample| {
         let source = culprit_protocol::ObservedSourceId::new(source);
         let key = sample.key().unwrap();
         let envelope = culprit_protocol::ObservedSample::plain(&source, &key, sample.scope);
         let point = culprit_protocol::StatementPoint::bind(envelope, sample).unwrap();
-        culprit_core::native_spec(engine).statements().retries(&point)
+        let counts = StatementRetryCounts::counted(&point)?;
+        let metrics = counts.metrics();
+        Some((counts, metrics))
     };
-    assert!(retry_data(native_engine, "foreign-statement-source", sample).is_none());
-    for engine in
-        culprit_portable_roster::builtin_roster().engines().filter(|engine| engine.id() != engine_ids::YUGABYTE)
-    {
-        assert!(retry_data(engine, &native_source, sample).is_none());
-    }
+    assert!(retry_data("foreign-statement-source", sample).is_none());
     let mut foreign = sample.as_ref().clone();
     foreign.identity.qualifiers.insert("node".into(), "fedcba9876543210fedcba9876543210".into());
-    assert!(retry_data(native_engine, &native_source, &foreign).is_none());
+    assert!(retry_data(&native_source, &foreign).is_none());
     let mut mixed = sample.as_ref().clone();
     mixed.totals.retain(|c| !matches!(&c.key, RuntimeMetricKey::Native(k) if k == "ysql.total_retries"));
     for counter in &mut mixed.totals {
@@ -342,7 +340,7 @@ async fn archived_statement_retries_preserve_the_exact_node_population_and_separ
             counter.total = MeasurementValue::count(9_007_199_254_740_993);
         }
     }
-    let (counts, metrics) = retry_data(native_engine, &native_source, &mixed).unwrap();
+    let (counts, metrics) = retry_data(&native_source, &mixed).unwrap();
     assert_eq!(metrics.len(), 1);
     assert_eq!(
         (counts.total, counts.conflicts, counts.read_restarts),
@@ -354,7 +352,7 @@ async fn archived_statement_retries_preserve_the_exact_node_population_and_separ
     let report = collected_resources::statement_work_in(&capture, &roster).unwrap().report;
     let entry = report.entries.iter().find(|entry| entry.identity == query).unwrap();
     assert_eq!(entry.reset, ResetMarker::Unknown);
-    let counts = entry.outcomes.retries.as_ref().unwrap();
+    let counts: &StatementRetryCounts = entry.outcomes.retries.as_ref().unwrap().lend().unwrap();
     assert_eq!(
         (counts.total, counts.conflicts, counts.read_restarts),
         (

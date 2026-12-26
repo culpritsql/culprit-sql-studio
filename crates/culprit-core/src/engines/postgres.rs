@@ -25,7 +25,6 @@ impl NativeEngineSpec for Postgres {
         samples: NativeSamples,
         snapshot_redaction: NativeSnapshotRedaction,
         source_scope: NativeSourceScope,
-        statements: NativeStatementCounters,
     }
 
     fn settings(&self) -> Option<&dyn super::NativeSettings> {
