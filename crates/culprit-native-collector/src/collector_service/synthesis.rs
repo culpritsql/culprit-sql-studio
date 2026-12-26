@@ -27,7 +27,7 @@ pub async fn install(
     automatic: &AutomaticSynthesis,
     cancellation: &CancellationToken,
 ) -> Result<()> {
-    let guard = OperationGuard::new(ANALYSIS_BUDGET.timeout)?;
+    let guard = OperationGuard::until_dropped();
     let registration = outbox.register_automatic_synthesis(automatic, guard.handle(), ());
     match settle(cancellation, guard, registration).await {
         Err(error) if cancelled(&error, cancellation) => Ok(()),
@@ -64,7 +64,7 @@ async fn turn(
     health: &CollectorHealth,
     reporter: &dyn ServiceReporter,
 ) -> Result<bool> {
-    let guard = OperationGuard::new(ANALYSIS_BUDGET.timeout)?;
+    let guard = OperationGuard::until_dropped();
     let work = delivery.synthesize_pending(automatic, guard.handle(), ());
     let turn = match settle(cancellation, guard, work).await {
         Err(error) if cancelled(&error, cancellation) => return Ok(false),
@@ -79,7 +79,7 @@ async fn turn(
     if cancellation.is_cancelled() {
         return Ok(false);
     }
-    let guard = OperationGuard::new(ANALYSIS_BUDGET.timeout)?;
+    let guard = OperationGuard::until_dropped();
     let backlog = delivery.synthesis_backlog(guard.handle(), ());
     match settle(cancellation, guard, backlog).await {
         Err(error) if cancelled(&error, cancellation) => Ok(false),
