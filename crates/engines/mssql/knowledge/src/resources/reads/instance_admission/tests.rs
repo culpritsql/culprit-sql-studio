@@ -21,11 +21,14 @@ async fn healthy_native_instance_point_uses_one_read_without_azure_percentages_o
         "sys.dm_os_sys_memory",
         "sys.dm_exec_query_memory_grants",
         "sys.dm_io_pending_io_requests",
-        "sys.dm_os_waiting_tasks",
+        "sys.dm_os_workers",
+        "sys.dm_os_sys_info",
     ] {
         assert_eq!(sql.matches(native).count(), 1, "one bounded population per native DMV");
     }
     for forbidden in [
+        // Costs seconds while a thousand sessions wait for one lock.
+        "sys.dm_os_waiting_tasks",
         "sys.dm_db_resource_stats",
         "io_pending_ms_ticks",
         "sys.dm_exec_sql_text",
@@ -286,10 +289,7 @@ async fn denied_missing_and_all_lifecycle_stops_remain_fail_closed_without_follo
 fn native_population_caps_precede_all_classification_and_aggregation() {
     let query = instance_pressure_sql();
     let filters = query.matches("WHERE").count();
-    assert_eq!(
-        filters, 1,
-        "a filter can scan any number of other rows before TOP, and only waiting tasks have a bound"
-    );
+    assert_eq!(filters, 1, "a filter can scan any number of other rows before TOP, and only the workers have a bound");
     for raw_population in [
         "FROM (SELECT TOP(1025) status,is_online,runnable_tasks_count,work_queue_count,failed_to_create_worker FROM sys.dm_os_schedulers) native",
         "FROM (SELECT TOP(257) grant_time FROM sys.dm_exec_query_memory_grants) native",
@@ -357,18 +357,20 @@ async fn unknown_metadata_in_an_unmatched_native_task_prefix_is_still_unavailabl
 }
 
 /// Hundreds of tasks wait for a lock or for a worker during just the incidents that somebody has to explain. They aren't
-/// judged, so they must not take the places of those that are.
+/// judged, so they must not take the places of those that are. An idle worker still names the last wait of its last task.
 #[test]
 fn only_a_task_whose_wait_is_judged_or_unknown_takes_a_place_among_the_waiting_ones() {
     let query = instance_pressure_sql();
-    let (_, from) =
-        query.split_once("(SELECT TOP(257) wait_type,wait_duration_ms FROM sys.dm_os_waiting_tasks").unwrap();
+    let (_, from) = query.split_once("FROM sys.dm_os_workers worker CROSS JOIN sys.dm_os_sys_info clock").unwrap();
     let (taken, rest) = from.split_once(") native").unwrap();
     let judged = |text: &str| text.split_once("wait_type IN(").unwrap().1.split_once(')').unwrap().0.to_owned();
     let taken_waits = judged(taken);
     assert_eq!(
         taken.split_whitespace().collect::<Vec<_>>().join(" "),
-        format!("WHERE wait_type IS NULL OR LEN(wait_type)=0 OR wait_type IN({taken_waits})")
+        format!(
+            "WHERE worker.task_address IS NOT NULL AND worker.state=N'SUSPENDED' AND (worker.last_wait_type IS NULL \
+             OR LEN(worker.last_wait_type)=0 OR worker.last_wait_type IN({taken_waits}))"
+        )
     );
     assert_eq!(judged(rest), taken_waits, "what is judged is what is read");
     for wait in
@@ -376,6 +378,20 @@ fn only_a_task_whose_wait_is_judged_or_unknown_takes_a_place_among_the_waiting_o
     {
         assert!(taken_waits.contains(&format!("N'{wait}'")), "{wait}");
     }
+}
+
+/// The clock is read before some of the workers. A negative time would count as unknown, and nothing would be read then.
+/// Only a worker that doesn't say when its wait began is unknown.
+#[test]
+fn a_wait_that_begins_after_the_clock_was_read_has_lasted_for_no_time() {
+    let query = instance_pressure_sql();
+    let (_, from) = query.split_once("worker.last_wait_type AS wait_type,").unwrap();
+    let (duration, _) = from.split_once(" AS wait_duration_ms").unwrap();
+    assert_eq!(
+        duration.split_whitespace().collect::<Vec<_>>().join(" "),
+        "CASE WHEN worker.wait_started_ms_ticks BETWEEN 1 AND clock.ms_ticks \
+         THEN clock.ms_ticks-worker.wait_started_ms_ticks WHEN worker.wait_started_ms_ticks IS NOT NULL THEN 0 END"
+    );
 }
 
 /// 300 tasks that wait for a lock aren't in the census, so the load is known. As many that wait for I/O don't fit, and
