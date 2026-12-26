@@ -7,7 +7,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DatasetFields,
-    saved_catalog::{CatalogRead, CatalogSources, ProjectedCatalogOf, SavedCatalog, TableOption},
+    saved_catalog::{CatalogRead, CatalogSources, ChangedInBetween, ProjectedCatalogOf, SavedCatalog, TableOption},
     synthesis_catalog::{CatalogPolicy, coverage::CatalogCoverage},
 };
 
@@ -29,9 +29,9 @@ impl<Observed, Focus, Actor, Original, Conflicts, Replay> SavedCatalog
         true
     }
 
-    /// Its captures don't say when a table changed last.
-    fn saw_the_same_tables(_: &[CatalogRead<'_, Self>]) -> bool {
-        true
+    /// Its captures don't say when a table changed last. The numbers of its tables are compared for `POLICY`.
+    fn changed_in_between(_: &[CatalogRead<'_, Self>]) -> ChangedInBetween {
+        ChangedInBetween::Nothing
     }
 
     fn project(reading: &mut Archive, read: &CatalogRead<'_, Self>) -> Result<Option<ProjectedCatalogOf<Self>>> {
@@ -57,17 +57,15 @@ impl<Observed, Focus, Actor, Original, Conflicts, Replay> SavedCatalog
 mod tests {
     use super::*;
     use culprit_model::{SourceState, coverage::sources};
-    use culprit_protocol::ProjectedCatalog;
 
     #[test]
     fn both_captures_of_the_constraints_together_say_whether_the_server_trusts_them_all() {
-        let whole = ProjectedCatalog::<TableStat, IndexStat> { rows: Vec::new(), complete: true };
         let mut coverage = CatalogCoverage::<DatasetFields<()>>::default();
         for (input, dataset) in [(0, DatasetFields::ForeignKeys), (1, DatasetFields::CheckConstraints)] {
             let mut before = Vec::new();
             coverage.apply_to(&mut before);
             assert!(before.iter().all(|row| row.source != sources::CONSTRAINTS));
-            coverage.record_declared(dataset, input, &whole);
+            coverage.record_declared(dataset, input, true, true);
         }
         assert!(PostgresFact::<(), (), (), (), (), ()>::finish(Archive::default(), &mut coverage, true).is_empty());
         let mut after = Vec::new();

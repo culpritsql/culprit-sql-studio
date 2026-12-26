@@ -11,7 +11,9 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DatasetFields,
-    saved_catalog::{CatalogRead, CatalogSources, ProjectedCatalogOf, SavedCatalog, SavedCatalogRow, TableOption},
+    saved_catalog::{
+        CatalogRead, CatalogSources, ChangedInBetween, ProjectedCatalogOf, SavedCatalog, SavedCatalogRow, TableOption,
+    },
     synthesis_catalog::{CatalogPolicy, coverage::CatalogCoverage},
 };
 
@@ -36,8 +38,8 @@ impl SavedCatalog for SqliteFact {
     }
 
     /// Its captures don't say when a table changed last.
-    fn saw_the_same_tables(_: &[CatalogRead<'_, Self>]) -> bool {
-        true
+    fn changed_in_between(_: &[CatalogRead<'_, Self>]) -> ChangedInBetween {
+        ChangedInBetween::Nothing
     }
 
     fn project((): &mut (), read: &CatalogRead<'_, Self>) -> Result<Option<ProjectedCatalogOf<Self>>> {

@@ -1,6 +1,5 @@
 //! Retained catalog coverage records measured datasets separately from their supplied inputs.
 //! Only a registered canonical projection can add a source to a check snapshot.
-use super::ProjectedCatalog;
 use crate::{DatasetFields, StateSnapshotDescription};
 use culprit_model::{
     Capability, LocalizedText, Result, SourceId,
@@ -118,12 +117,7 @@ impl<D> CatalogCoverage<D> {
 impl<D> CatalogCoverage<DatasetFields<D>> {
     /// A registered interpreter can supply these canonical sources. Native-only
     /// observations retain the outcomes from their own snapshot instead.
-    pub fn record_declared<Table, Index>(
-        &mut self,
-        dataset: DatasetFields<D>,
-        input: u16,
-        projected: &ProjectedCatalog<Table, Index>,
-    ) {
+    pub fn record_declared(&mut self, dataset: DatasetFields<D>, input: u16, complete: bool, empty: bool) {
         let source = match dataset {
             DatasetFields::Tables
             | DatasetFields::Indexes
@@ -133,8 +127,8 @@ impl<D> CatalogCoverage<DatasetFields<D>> {
             | DatasetFields::Sequences => canonical_sources(&dataset)[0],
             _ => return self.record(dataset, input, false),
         };
-        self.set_canonical(SourceId::from_static(source), projected.rows.is_empty(), projected.complete);
-        self.record(dataset, input, projected.complete);
+        self.set_canonical(SourceId::from_static(source), empty, complete);
+        self.record(dataset, input, complete);
     }
 }
 
@@ -262,14 +256,10 @@ mod tests {
         }
     }
 
-    fn nothing_projected(complete: bool) -> ProjectedCatalog {
-        ProjectedCatalog { rows: vec![], complete }
-    }
-
     #[test]
     fn native_statistics_cannot_gain_coverage_through_an_undeclared_canonical_projection() {
         let mut coverage = CatalogCoverage::default();
-        coverage.record_declared(DatasetFields::<()>::Statistics, 2, &nothing_projected(true));
+        coverage.record_declared(DatasetFields::<()>::Statistics, 2, true, true);
         let mut outcomes = Vec::new();
         coverage.apply_to(&mut outcomes);
         assert!(outcomes.is_empty());
@@ -286,7 +276,7 @@ mod tests {
             for (input, dataset, complete) in
                 [(0, Dataset::ForeignKeys, foreign_keys), (1, Dataset::CheckConstraints, checks)]
             {
-                coverage.record_declared(dataset, input, &nothing_projected(complete));
+                coverage.record_declared(dataset, input, complete, true);
             }
             coverage.record_constraint_issues(true);
             let mut outcomes = Vec::new();
@@ -307,7 +297,7 @@ mod tests {
         for (dataset, index, complete) in
             [(Dataset::Tables, 7, true), (Dataset::Indexes, 2, false), (Dataset::Columns, 5, false)]
         {
-            coverage.record_declared(dataset, index, &nothing_projected(complete));
+            coverage.record_declared(dataset, index, complete, true);
         }
         let mut sources = Vec::new();
         coverage.apply_to(&mut sources);

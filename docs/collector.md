@@ -3621,6 +3621,13 @@ analysis gives the reason `catalog-dropped`. If a database has none of a kind an
 `culprit_collector_outbox_dropped_context{connection}` has the same number until the next one is saved. If that
 goes on, raise `limits`.
 
+Tables, columns, indexes and keys are captured one after the other, and somebody can change a table in between. On SQL
+Server, PostgreSQL and YugabyteDB each table has a number, so an analysis notices one that got another name, one that was
+created again under the same name, and a new one whose columns weren't captured yet. SQL Server also says when a table was
+changed last, so there it notices a dropped table and another index or column, too. The analysis says nothing about these
+tables until all captures agree about them again, and gives the reason `changed-catalog-subject`. All other tables are
+judged as usual. The other engines have no such numbers, so Culprit can't notice it there.
+
 Each check is published with the capture that brings its evidence. The tables, indexes, constraints and settings beside
 it explain what the checks find. A check that is only about them, such as `unused-index` or `config`, waits for the
 capture that has them. So an activity poll doesn't publish the same constraint again every minute.

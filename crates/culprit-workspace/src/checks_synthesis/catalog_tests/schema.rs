@@ -22,7 +22,10 @@ async fn schemas(primary: &NativeProjection<'_>, case: Case) -> Vec<EvidenceCapt
     }
     originals
 }
-fn project(primary: &NativeProjection<'_>, originals: &[&NativeProjection<'_>]) -> (CatalogContext, SnapshotDraft) {
+pub(super) fn project(
+    primary: &NativeProjection<'_>,
+    originals: &[&NativeProjection<'_>],
+) -> (CatalogContext, SnapshotDraft) {
     let context =
         CatalogContext::from_originals_in(primary, originals, crate::fixture_admission::fixture_roster()).unwrap();
     let mut snapshot = crate::collected_evidence::settings_snapshot_in(
@@ -255,8 +258,81 @@ async fn contradictory_parent_generation_or_object_kind_withdraws_schema_while_s
         let (context, snapshot) = project(&primary, &originals);
         assert!(context.issues().contains(&DerivedContextIssue::ChangedCatalogSubject), "{case:?}");
         assert!(snapshot.tables.is_empty() && snapshot.foreign_keys.is_empty() && snapshot.constraints.is_empty());
+        assert_eq!(state(&snapshot, source_id::CONSTRAINTS), SourceState::Collected, "never that there are none");
         assert_eq!(snapshot.setting("MAXDOP").unwrap().value, "8");
     }
+}
+
+/// Before, one table that somebody changed between two captures silenced every check of the database's indexes.
+#[tokio::test]
+async fn one_changed_table_costs_only_itself_and_the_others_keep_their_own_options() {
+    use culprit_core::{
+        Observation, ObservationBody,
+        facts::{EngineFact, MssqlFact},
+    };
+    let query = query().await;
+    let primary = query.verified_original().unwrap();
+    let mut changed = native_table();
+    changed.modified_without_offset = "2020-01-01T09:30:00.007".into();
+    let mut invoices = native_table();
+    (invoices.identity.object_id, invoices.name) = (invoices.identity.object_id + 1000, "Invoices".into());
+
+    // The changed table comes first, so what follows it is no longer where it was.
+    let (tables, _) = table_rows(&primary, "2020-01-01T10:00:00Z", false);
+    let row = |table: MssqlTableSnapshot| {
+        let key = table.identity.key().unwrap();
+        let body = ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlTable(Box::new(table))));
+        TelemetryRecord::Operational(Observation::sample(source_id::TABLES, key, body))
+    };
+    let of_tables = vec![row(changed), row(invoices.clone())];
+
+    let (indexes, mut of_indexes) = index_rows(&primary, "2020-01-01T10:01:00Z", false, false);
+    of_indexes.truncate(1);
+    let mut other = of_indexes[0].clone();
+    let TelemetryRecord::Operational(row) = &mut other else { panic!() };
+    let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlIndex(index))) = &mut row.body else { panic!() };
+    (index.parent_object, index.parent_name) = (invoices.identity.clone(), invoices.name.clone());
+    row.key = index.key().unwrap();
+    of_indexes.push(other);
+
+    let schema = crate::capture_fixtures::mssql_schema_catalogs::mssql_schema_catalog_evidence(Case::Exact);
+    let is_triggers =
+        |source: &CollectionDescription| source.observation.snapshot_dataset() == Some(SnapshotDataset::Triggers);
+    let (mut triggers, of_triggers) = schema.into_iter().find(|(source, _)| is_triggers(source)).unwrap();
+    triggers.target = primary.source().target.clone();
+    let [TelemetryRecord::ObjectDefinition(row)] = of_triggers.as_slice() else { panic!() };
+    let ObjectDefinitionFact::Engine(EngineFact::Mssql(MssqlFact::MssqlDmlTrigger(trigger))) = &row.fact else {
+        panic!()
+    };
+    let mut trigger = trigger.clone();
+    (trigger.parent, trigger.parent_name) = (invoices.identity, invoices.name);
+    let trigger = ObjectDefinitionFact::Engine(EngineFact::Mssql(MssqlFact::MssqlDmlTrigger(trigger)));
+    let trigger = ObjectDefinitionRecord::new(row.source.clone(), trigger).unwrap();
+    let of_triggers = vec![TelemetryRecord::ObjectDefinition(trigger)];
+
+    let mut captures = Vec::new();
+    for (sequence, at, family, mut source, rows) in [
+        (160, "2020-01-01T10:00:00Z", EvidenceFamily::OperationalSamples, tables, of_tables),
+        (161, "2020-01-01T10:01:00Z", EvidenceFamily::OperationalSamples, indexes, of_indexes),
+        (162, "2020-01-01T10:10:00Z", EvidenceFamily::ObjectDefinitions, triggers, of_triggers),
+    ] {
+        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+        snapshot.records = rows.len() as u32;
+        snapshot.sources = vec![StateSourceCoverage::collected(snapshot.sources[0].source.clone(), rows.len() as u32)];
+        captures.push(capture(source, rows, sequence, at, family).await);
+    }
+    let captures = captures.iter().map(|capture| capture.verified_original().unwrap()).collect::<Vec<_>>();
+    let mut originals = vec![&primary];
+    originals.extend(&captures);
+    let (context, snapshot) = project(&primary, &originals);
+    let issues = context.issues();
+    assert!(issues.contains(&DerivedContextIssue::ChangedCatalogSubject), "{issues:?}");
+    assert!(!issues.contains(&DerivedContextIssue::PartialCatalog), "every other table was read: {issues:?}");
+    assert_eq!(context.inputs().len(), 3);
+    let tables = snapshot.tables.iter().map(|table| table.name.as_str()).collect::<Vec<_>>();
+    let indexes = snapshot.indexes.iter().map(|index| index.table.as_str()).collect::<Vec<_>>();
+    assert_eq!((tables, indexes), (vec!["Invoices"], vec!["Invoices"]));
+    assert!(options(&snapshot).iter().any(|option| option == "trigger=Audit:Documents:IU"), "{:?}", options(&snapshot));
 }
 
 #[tokio::test]

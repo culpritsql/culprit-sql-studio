@@ -14,6 +14,7 @@ use culprit_model::{
     coverage::StateSourceCoverage,
     native_counters::NativeCounterSet,
 };
+use std::collections::BTreeSet;
 
 /// Under which names the checks learn that a read of the catalog is complete.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -78,6 +79,16 @@ impl<'a, Own: FactOwner> CatalogRead<'a, Own> {
     }
 }
 
+/// What somebody changed between the captures, as their rows show it.
+pub enum ChangedInBetween {
+    /// Nothing that the rows show.
+    Nothing,
+    /// In each capture, the positions of the rows about something that was changed. Nothing is said about them.
+    Rows(Vec<BTreeSet<usize>>),
+    /// The captures are about different databases, so none of them belongs to another.
+    Database,
+}
+
 /// An option of a table that another capture knows, with the position of the table among all that were read. `None` is an
 /// option of a table that nobody read.
 pub type TableOption = Option<(usize, String)>;
@@ -96,8 +107,8 @@ pub trait SavedCatalog<Own: FactOwner = Self> {
 
     /// Whether a capture of the partitions has every partition of its tables.
     fn has_every_partition(partitions: &CatalogRead<'_, Own>) -> bool;
-    /// Whether these captures saw the same tables. If not, somebody changed one in between.
-    fn saw_the_same_tables(reads: &[CatalogRead<'_, Own>]) -> bool;
+    /// What isn't the same in all of these captures. The host doesn't hand in such a row, and keeps all the others.
+    fn changed_in_between(reads: &[CatalogRead<'_, Own>]) -> ChangedInBetween;
     /// `None` if no check knows what this capture is about.
     fn project(
         reading: &mut Self::Reading,
@@ -127,8 +138,8 @@ impl<Own: FactOwner> SavedCatalog<Own> for NoSavedCatalog {
         false
     }
 
-    fn saw_the_same_tables(_: &[CatalogRead<'_, Own>]) -> bool {
-        true
+    fn changed_in_between(_: &[CatalogRead<'_, Own>]) -> ChangedInBetween {
+        ChangedInBetween::Nothing
     }
 
     fn project((): &mut (), _: &CatalogRead<'_, Own>) -> Result<Option<ProjectedCatalog<TableStat, IndexStat>>> {

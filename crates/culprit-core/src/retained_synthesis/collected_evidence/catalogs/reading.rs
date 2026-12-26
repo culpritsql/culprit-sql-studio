@@ -12,7 +12,10 @@ use crate::{
 };
 use culprit_evidence::original_projection::{
     admit_records_in,
-    catalog::{CatalogRow, provenance::CatalogProvenance, selection::CatalogSelection},
+    catalog::{
+        CatalogRow,
+        selection::{CatalogSelection, SelectedCatalog},
+    },
     settings::projection::{self as settings, SettingUse},
     validate_native_records,
 };
@@ -22,7 +25,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     StatementCounterSample,
-    saved_catalog::{CatalogRead, CatalogSources, SavedCatalog, SavedCatalogRow},
+    saved_catalog::{CatalogRead, CatalogSources, ChangedInBetween, SavedCatalog, SavedCatalogRow},
     saved_scan::SavedScans,
     synthesis_catalog::{CatalogPolicy, CatalogRole, SavedObject, coverage::CatalogCoverage},
 };
@@ -47,8 +50,9 @@ pub trait CatalogRules {
 
 /// What only one engine can do with the selected captures.
 trait ReadsCatalogs {
-    fn read(&mut self, context: &mut CatalogContext, input: u16, original: &NativeProjection<'_>) -> Result<()>;
-    fn finish(self, context: &mut CatalogContext);
+    fn read(&mut self, context: &mut CatalogContext, selected: &SelectedCatalog<'_, TelemetryRecord>) -> Result<()>;
+    /// `whole` says that no row was left out.
+    fn finish(self, context: &mut CatalogContext, whole: bool);
 }
 
 impl CatalogContext {
@@ -63,18 +67,17 @@ impl CatalogContext {
         let mut context = Self {
             primary: Some((primary.original().clone(), primary.source().target.clone())),
             coverage: CatalogCoverage::with_issues(selected.issues),
-            provenance: CatalogProvenance::without(selected.left_out),
             ..Default::default()
         };
-        for (input, original) in selected.originals {
-            if original.source().observation.snapshot_dataset() == Some(SnapshotDataset::Settings) {
-                context.read_settings(input, original, owner)?;
+        for selected in &selected.originals {
+            if selected.original.source().observation.snapshot_dataset() == Some(SnapshotDataset::Settings) {
+                context.read_settings(selected.input, selected.original, owner)?;
             } else {
-                context.provenance.bind(input, original)?;
-                engine.read(&mut context, input, original)?;
+                context.provenance.bind(selected)?;
+                engine.read(&mut context, selected)?;
             }
         }
-        engine.finish(&mut context);
+        engine.finish(&mut context, selected.originals.iter().all(SelectedCatalog::is_whole));
         if matches!(role, CatalogRole::Companion) && !context.inputs().is_empty() {
             context.coverage.issue(Issue::AcquisitionCatalogOnly);
         }
@@ -153,6 +156,12 @@ impl<Own: SavedScans<CollectionDescription, Observation>> Host<Own> {
         self.catalog_read(original.source(), original.records().iter().map(|row| &row.row().record), true)
     }
 
+    fn kept<'a>(&self, selected: &SelectedCatalog<'a, TelemetryRecord>) -> Result<CatalogRead<'a, Own>> {
+        let records = selected.original.records();
+        let kept = selected.kept().map(|position| &records[position].row().record);
+        self.catalog_read(selected.original.source(), kept, selected.is_whole())
+    }
+
     fn catalog_row<'a>(&self, record: &'a TelemetryRecord) -> Option<SavedCatalogRow<'a, Own>> {
         match record {
             TelemetryRecord::Operational(Observation { body, .. }) => match body {
@@ -187,10 +196,11 @@ where
     IndexStat: From<Index<Own>>,
     for<'a> CatalogObjectRef: From<&'a Table<Own>> + From<&'a Index<Own>>,
 {
-    fn read(&mut self, context: &mut CatalogContext, input: u16, original: &NativeProjection<'_>) -> Result<()> {
-        check_read(original.source())?;
-        let native = original.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
-        let Some(mut projected) = Catalog::<Own>::project(&mut self.left, &self.host.selected(original)?)? else {
+    fn read(&mut self, context: &mut CatalogContext, selected: &SelectedCatalog<'_, TelemetryRecord>) -> Result<()> {
+        let (input, source) = (selected.input, selected.original.source());
+        check_read(source)?;
+        let native = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
+        let Some(projected) = Catalog::<Own>::project(&mut self.left, &self.host.kept(selected)?)? else {
             context.coverage.issue(Issue::PartialCatalog);
             return Ok(());
         };
@@ -200,16 +210,17 @@ where
                 context.coverage.record_native(native, input, complete)?;
             }
             CatalogSources::Shared => {
-                projected.complete |= context.provenance.refused_only_left_out(input, &projected);
-                context.coverage.record_declared(native.dataset, input, &projected);
+                let empty = projected.rows.is_empty() && selected.is_whole();
+                context.coverage.record_declared(native.dataset, input, projected.complete, empty);
                 context.provenance.append(input, projected, &mut context.rows)?;
             }
         }
         Ok(())
     }
 
-    fn finish(self, context: &mut CatalogContext) {
-        let options = Catalog::<Own>::finish(self.left, &mut context.coverage, context.rows.constraints.is_empty());
+    fn finish(self, context: &mut CatalogContext, whole: bool) {
+        let all_trusted = whole && context.rows.constraints.is_empty();
+        let options = Catalog::<Own>::finish(self.left, &mut context.coverage, all_trusted);
         for option in options {
             let table = option.and_then(|(at, option)| Some((context.rows.tables.get_mut(at)?, option)));
             if let Some((table, option)) = table {
@@ -240,14 +251,18 @@ where
         selection.require_complete_partitions(|original| {
             self.selected(original).is_ok_and(|partitions| Catalog::<Own>::has_every_partition(&partitions))
         });
-        let catalogs = selection
+        let (inputs, catalogs): (Vec<_>, Vec<_>) = selection
             .originals()
             .iter()
             .filter(|(_, original)| original.source().observation.snapshot_dataset() != Some(SnapshotDataset::Settings))
-            .map(|&(_, original)| self.selected(original))
-            .collect::<Result<Vec<_>>>()?;
-        if !Catalog::<Own>::saw_the_same_tables(&catalogs) {
-            selection.withhold_changed_relations();
+            .map(|&(input, original)| Ok((input, self.selected(original)?)))
+            .collect::<Result<Vec<_>>>()?
+            .into_iter()
+            .unzip();
+        match Catalog::<Own>::changed_in_between(&catalogs) {
+            ChangedInBetween::Nothing => {}
+            ChangedInBetween::Rows(rows) => selection.leave_out(inputs.into_iter().zip(rows)),
+            ChangedInBetween::Database => selection.withhold_catalogs(),
         }
         CatalogContext::of(selection, owner, Reading { host: self, left: Default::default() })
     }
@@ -266,12 +281,12 @@ where
 struct Unread;
 
 impl ReadsCatalogs for Unread {
-    fn read(&mut self, context: &mut CatalogContext, _: u16, _: &NativeProjection<'_>) -> Result<()> {
+    fn read(&mut self, context: &mut CatalogContext, _: &SelectedCatalog<'_, TelemetryRecord>) -> Result<()> {
         context.coverage.issue(Issue::PartialCatalog);
         Ok(())
     }
 
-    fn finish(self, _: &mut CatalogContext) {}
+    fn finish(self, _: &mut CatalogContext, _: bool) {}
 }
 
 impl CatalogRules for SharedCaptures {

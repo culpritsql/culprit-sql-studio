@@ -7,7 +7,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DatasetFields,
-    saved_catalog::{CatalogRead, CatalogSources, ProjectedCatalogOf, SavedCatalog, TableOption},
+    saved_catalog::{CatalogRead, CatalogSources, ChangedInBetween, ProjectedCatalogOf, SavedCatalog, TableOption},
     synthesis_catalog::{CatalogPolicy, coverage::CatalogCoverage},
 };
 
@@ -27,8 +27,8 @@ impl<Observed, Read, Focus> SavedCatalog for MysqlFact<Observed, Read, Focus> {
     }
 
     /// Its captures don't say when a table changed last.
-    fn saw_the_same_tables(_: &[CatalogRead<'_, Self>]) -> bool {
-        true
+    fn changed_in_between(_: &[CatalogRead<'_, Self>]) -> ChangedInBetween {
+        ChangedInBetween::Nothing
     }
 
     /// The names in it are those of one database. A capture of a whole server doesn't say which.

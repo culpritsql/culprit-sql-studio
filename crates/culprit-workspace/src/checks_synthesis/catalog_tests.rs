@@ -707,13 +707,9 @@ async fn identical_native_ticks_with_different_precision_join_but_one_changed_ti
         row.key = table.identity.key().unwrap();
         let table = capture(source, rows, 71, "2020-01-01T10:00:00Z", EvidenceFamily::OperationalSamples).await;
         let table = table.verified_original().unwrap();
-        let context = CatalogContext::from_originals_in(
-            &primary,
-            &[&primary, &table, &index],
-            crate::fixture_admission::fixture_roster(),
-        )
-        .unwrap();
-        assert_eq!(!context.inputs().is_empty(), expected);
+        let (context, snapshot) = schema::project(&primary, &[&primary, &table, &index]);
+        assert_eq!(!context.issues().contains(&DerivedContextIssue::ChangedCatalogSubject), expected);
+        assert_eq!((snapshot.tables.len(), snapshot.indexes.len()), if expected { (1, 1) } else { (0, 0) });
     }
     let (source, mut rows) = column_rows(&primary, "2020-01-01T10:02:00Z");
     let TelemetryRecord::ObjectDefinition(row) = &rows[0] else { panic!() };
@@ -736,14 +732,9 @@ async fn identical_native_ticks_with_different_precision_join_but_one_changed_ti
     );
     let columns = capture(source, rows, 72, "2020-01-01T10:02:00Z", EvidenceFamily::ObjectDefinitions).await;
     let columns = columns.verified_original().unwrap();
-    let context = CatalogContext::from_originals_in(
-        &primary,
-        &[&primary, &columns, &index],
-        crate::fixture_admission::fixture_roster(),
-    )
-    .unwrap();
-    assert!(context.inputs().is_empty());
+    let (context, snapshot) = schema::project(&primary, &[&primary, &columns, &index]);
     assert!(context.issues().contains(&DerivedContextIssue::ChangedCatalogSubject));
+    assert!(snapshot.columns.is_empty() && snapshot.indexes.is_empty());
 }
 
 #[cfg(feature = "collector")]

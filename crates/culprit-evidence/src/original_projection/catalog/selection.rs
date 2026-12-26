@@ -240,7 +240,17 @@ where
         }
     }
 
-    pub fn withhold_changed_relations(&mut self) {
+    /// The engine found these rows, by their positions in each of the `originals`. Nothing is said about them, and the
+    /// others stay.
+    pub fn leave_out(&mut self, rows: impl IntoIterator<Item = (u16, BTreeSet<usize>)>) {
+        for (input, rows) in rows.into_iter().filter(|(_, rows)| !rows.is_empty()) {
+            self.left_out.entry(input).or_default().extend(rows);
+            self.changed_subject();
+        }
+    }
+
+    /// The captures are about different databases.
+    pub fn withhold_catalogs(&mut self) {
         self.originals.retain(|(_, original)| {
             original.source().snapshot().is_some_and(|header| header.dataset == DatasetFields::Settings)
         });
@@ -254,7 +264,13 @@ where
     }
 
     pub fn into_parts(self) -> SelectedCatalogs<'a, Row> {
-        SelectedCatalogs { originals: self.originals, issues: self.issues, left_out: self.left_out }
+        let mut left_out = self.left_out;
+        let selected = |(input, original)| SelectedCatalog {
+            input,
+            original,
+            left_out: left_out.remove(&input).unwrap_or_default(),
+        };
+        SelectedCatalogs { originals: self.originals.into_iter().map(selected).collect(), issues: self.issues }
     }
 }
 
@@ -284,23 +300,48 @@ where
             }
         }
         let changed = subjects.changed();
-        if !others.is_empty() || !changed.is_empty() {
+        if !others.is_empty() {
             self.originals.retain(|(_, original)| !others.contains(&original.capture()));
             self.changed_subject();
         }
         if !changed.is_empty() {
+            self.changed_subject();
             let is_left_out = |row: &'a Row| row.saved_object().map(read).is_some_and(|row| changed.has(row));
             let rows_of = |original: Original<'a, Row>| {
                 let rows = original.records().iter().enumerate();
                 rows.filter(|(_, row)| is_left_out(&row.row().record)).map(|(position, _)| position).collect()
             };
-            self.left_out = self.originals.iter().map(|(input, original)| (*input, rows_of(original))).collect();
+            let rows = self.originals.iter().map(|(input, original)| (*input, rows_of(original))).collect::<Vec<_>>();
+            self.leave_out(rows);
         }
     }
 }
 
 pub struct SelectedCatalogs<'a, Row: RetainedRecord> {
-    pub originals: Vec<(u16, Original<'a, Row>)>,
+    pub originals: Vec<SelectedCatalog<'a, Row>>,
     pub issues: Vec<Issue>,
-    pub left_out: BTreeMap<u16, BTreeSet<usize>>,
+}
+
+/// A capture whose rows about anything that was changed before the next capture are left out.
+pub struct SelectedCatalog<'a, Row: RetainedRecord> {
+    pub input: u16,
+    pub original: Original<'a, Row>,
+    left_out: BTreeSet<usize>,
+}
+
+impl<'a, Row: RetainedRecord> SelectedCatalog<'a, Row> {
+    #[cfg(test)]
+    pub(super) fn whole(input: u16, original: Original<'a, Row>) -> Self {
+        Self { input, original, left_out: BTreeSet::new() }
+    }
+
+    /// The positions of the rows that are kept, in the order of the capture.
+    pub fn kept(&self) -> impl Iterator<Item = usize> {
+        (0..self.original.records().len()).filter(|position| !self.left_out.contains(position))
+    }
+
+    /// If not, a list that seems to be empty can be about what was left out.
+    pub fn is_whole(&self) -> bool {
+        self.left_out.is_empty()
+    }
 }

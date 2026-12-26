@@ -84,7 +84,7 @@ pub(super) fn source(
     set_native_clock(&mut source, at);
     source
 }
-fn native_table() -> MssqlTableSnapshot {
+pub(super) fn native_table() -> MssqlTableSnapshot {
     let (_, rows) = crate::capture_fixtures::table_full_text::table_full_text_evidence(
         crate::capture_fixtures::table_full_text::TableFullTextCase::Enabled,
     );

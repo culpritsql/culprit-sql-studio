@@ -1,57 +1,41 @@
 //! A finding names typed catalog objects. Only their projected native positions can
 //! supply receipts. A display subject, category or sibling object never supplies one.
 use super::super::{OriginalProjection, finding::FindingLinks, invalid};
-use super::rows::CatalogRows;
+use super::{rows::CatalogRows, selection::SelectedCatalog};
 use culprit_model::{Result, finding::CatalogObjectRef, locate_error};
 use culprit_protocol::{DiagnosticCaptureRef, ProjectedCatalog, RetainedRecord};
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
-/// Each admitted catalog has one stream. Positions index the projection input,
-/// whereas ordinals order its original rows independently of delivery order.
+/// Each admitted catalog has one stream. Positions index the rows of the original,
+/// whereas ordinals order them independently of delivery order.
 struct Input {
     capture: DiagnosticCaptureRef,
     ordinals: Vec<u32>,
+    /// Where the rows that the engine projects are in the original. It gets no row that is left out.
+    kept: Vec<usize>,
 }
 
 #[derive(Default)]
 pub struct CatalogProvenance {
     inputs: BTreeMap<u16, Input>,
     objects: BTreeMap<CatalogObjectRef, Vec<(u16, usize)>>,
-    /// In each input, the rows about tables that are not the same ones in all captures. Nothing is said about them.
-    left_out: BTreeMap<u16, BTreeSet<usize>>,
 }
 
 impl CatalogProvenance {
-    pub fn without(left_out: BTreeMap<u16, BTreeSet<usize>>) -> Self {
-        Self { left_out, ..Self::default() }
-    }
-
-    fn is_left_out(&self, input: u16, position: usize) -> bool {
-        self.left_out.get(&input).is_some_and(|rows| rows.contains(&position))
-    }
-
-    /// Whether the projection only refused rows that are left out anyway. An index of a table that was created again has
-    /// keys that nobody can name, and that says nothing about the other tables.
-    pub fn refused_only_left_out<T, I>(&self, input: u16, projected: &ProjectedCatalog<T, I>) -> bool {
-        let read: BTreeSet<_> = projected.rows.iter().flat_map(|(positions, _)| positions).collect();
-        let Some(bound) = self.inputs.get(&input) else { return false };
-        let mut refused = (0..bound.ordinals.len()).filter(|position| !read.contains(position)).peekable();
-        refused.peek().is_some() && refused.all(|position| self.is_left_out(input, position))
-    }
-
-    pub fn bind<Row: RetainedRecord>(&mut self, input: u16, original: &OriginalProjection<'_, Row>) -> Result<()> {
-        let Entry::Vacant(slot) = self.inputs.entry(input) else {
+    pub fn bind<Row: RetainedRecord>(&mut self, selected: &SelectedCatalog<'_, Row>) -> Result<()> {
+        let Entry::Vacant(slot) = self.inputs.entry(selected.input) else {
             return Err(locate_error!(invalid()));
         };
         slot.insert(Input {
-            capture: original.original().clone(),
-            ordinals: original.records().iter().map(|row| row.row_ordinal()).collect(),
+            capture: selected.original.original().clone(),
+            ordinals: selected.original.records().iter().map(|row| row.row_ordinal()).collect(),
+            kept: selected.kept().collect(),
         });
         Ok(())
     }
 
     /// Validate the entire projection before any object enters the check inputs.
-    /// A native row may establish several objects, or several rows one object.
+    /// A native row may establish several objects, or several rows one object. The projection counts the kept rows.
     pub fn append<Table, Index, T, I>(
         &mut self,
         input: u16,
@@ -63,16 +47,14 @@ impl CatalogProvenance {
         I: Into<Index>,
         for<'a> CatalogObjectRef: From<&'a T> + From<&'a I>,
     {
-        let bound = self.inputs.get(&input).ok_or_else(|| locate_error!(invalid()))?;
-        if projected.rows.iter().any(|(positions, _)| {
-            positions.is_empty() || positions.iter().any(|&position| position >= bound.ordinals.len())
-        }) {
-            return Err(locate_error!(invalid()));
-        }
-        for (positions, row) in projected.rows {
-            if positions.iter().any(|position| self.is_left_out(input, *position)) {
-                continue;
-            }
+        let kept = &self.inputs.get(&input).ok_or_else(|| locate_error!(invalid()))?.kept;
+        let in_the_original = |(positions, row): (Vec<usize>, _)| {
+            let positions = positions.into_iter().map(|position| kept.get(position).copied());
+            let positions = positions.collect::<Option<Vec<_>>>().filter(|positions| !positions.is_empty());
+            positions.map(|positions| (positions, row)).ok_or_else(|| locate_error!(invalid()))
+        };
+        let located = projected.rows.into_iter().map(in_the_original).collect::<Result<Vec<_>>>()?;
+        for (positions, row) in located {
             self.record(row.object_reference(), input, positions);
             rows.insert(row);
         }
@@ -159,9 +141,10 @@ mod tests {
     #[test]
     fn merged_constraint_issues_preserve_both_sources_and_do_not_promote_a_name_to_an_issue() {
         let mut provenance = admitted(vec![0]);
-        provenance
-            .inputs
-            .insert(1, Input { capture: receipt("checks", "owner", "epoch", "2"), ordinals: vec![2, 0, 1] });
+        provenance.inputs.insert(
+            1,
+            Input { capture: receipt("checks", "owner", "epoch", "2"), ordinals: vec![2, 0, 1], kept: vec![0, 1, 2] },
+        );
         let mut rows = CatalogRows::<TableStat, IndexStat>::default();
         let fk = constraint(ConstraintKind::ForeignKey, false, true);
         let object = fk.object_reference();
@@ -191,26 +174,21 @@ mod tests {
         assert_eq!(positions(name_only), [(1, 0, 1)]);
     }
 
+    /// The engine never sees the second row, so it counts the third one as its second.
     #[test]
-    fn rows_that_are_left_out_say_nothing_and_make_no_projection_incomplete() {
-        let mut provenance = admitted(vec![0, 1, 2]);
-        provenance.left_out = BTreeMap::from([(0, BTreeSet::from([0, 1]))]);
-        let of_rows = |positions: &[usize]| ProjectedCatalog {
-            complete: false,
-            rows: positions.iter().map(|at| (vec![*at], constraint(ConstraintKind::Check, false, false))).collect(),
-        };
-        for (read, expected) in [(&[2][..], true), (&[1, 2], true), (&[0, 1], false), (&[], false)] {
-            assert_eq!(provenance.refused_only_left_out(0, &of_rows(read)), expected, "{read:?}");
-        }
-        assert!(
-            !provenance.refused_only_left_out(0, &of_rows(&[0, 1, 2])),
-            "no row was refused, so something else was"
-        );
+    fn an_object_links_to_its_own_row_when_another_one_before_it_is_left_out() {
+        let mut provenance = admitted(vec![7, 8, 9]);
+        provenance.inputs.get_mut(&0).unwrap().kept = vec![0, 2];
         let mut rows = CatalogRows::<TableStat, IndexStat>::default();
-        provenance.append(0, of_rows(&[1]), &mut rows).unwrap();
-        assert!(rows.constraints.is_empty() && provenance.objects.is_empty());
-        provenance.append(0, of_rows(&[2]), &mut rows).unwrap();
-        assert_eq!(rows.constraints.len(), 1);
+        let project = |position| {
+            let row = constraint(ConstraintKind::Check, false, false);
+            (row.object_reference(), ProjectedCatalog { complete: true, rows: vec![(vec![position], row)] })
+        };
+        let (object, projected) = project(1);
+        assert!(provenance.append(0, projected, &mut rows).unwrap());
+        assert_eq!(provenance.rows_of(0, &object).collect::<Vec<_>>(), [2]);
+        assert_eq!(provenance.positions(&[object]).unwrap().into_keys().collect::<Vec<_>>(), [(0, 9, 2)]);
+        assert!(provenance.append(0, project(2).1, &mut rows).is_err(), "the engine got two rows");
     }
 
     #[test]
@@ -234,7 +212,8 @@ mod tests {
 
     fn admitted(ordinals: Vec<u32>) -> CatalogProvenance {
         let capture = receipt("catalog", "owner", "epoch", "1");
-        CatalogProvenance { inputs: BTreeMap::from([(0, Input { capture, ordinals })]), ..Default::default() }
+        let kept = (0..ordinals.len()).collect();
+        CatalogProvenance { inputs: BTreeMap::from([(0, Input { capture, ordinals, kept })]), ..Default::default() }
     }
 
     #[test]
@@ -242,7 +221,7 @@ mod tests {
         let (first, second) = (fixture(1), fixture(2));
         let table = CatalogObjectRef::Table { schema: "sales".into(), table: "orders".into() };
         let mut provenance = CatalogProvenance::default();
-        provenance.bind(0, &captured(&first, 4)).unwrap();
+        provenance.bind(&SelectedCatalog::whole(0, &captured(&first, 4))).unwrap();
         provenance.record(table.clone(), 0, [0]);
         let links = |original| provenance.references(&[&original], std::slice::from_ref(&table));
         let (named, unlinked) = links(captured(&first, 4)).unwrap().finish();
