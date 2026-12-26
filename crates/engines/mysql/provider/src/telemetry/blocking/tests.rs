@@ -4,7 +4,10 @@ use crate::{native::activity::test_support as actor, read::test_support::Read};
 #[cfg(test)]
 use culprit_model::{Counter, plan::DefinitionPayload};
 #[cfg(test)]
-use culprit_protocol::{CollectionReadFields, activity::ActivityWaitOwner, activity::PreviousRequest};
+use culprit_protocol::{
+    CollectionReadFields,
+    activity::{ActivityBlockingStatus, ActivityWaitOwner, PreviousRequest},
+};
 use culprit_protocol::{LocalResourceReadScope, activity::ActivityFrame};
 #[cfg(test)]
 use culprit_read::FrozenStream;
@@ -244,8 +247,30 @@ async fn an_update_that_waits_for_a_row_names_the_idle_session_with_its_transact
     assert_eq!((wait.native_type.as_deref(), wait.elapsed_ms), (Some("LOCK WAIT"), Some(Counter::new(40_000))));
     assert!(matches!(wait.owners.as_slice(), [ActivityWaitOwner::Session { id, .. }] if id == "2"));
     assert_eq!(wait.resources.as_ref().unwrap()[0].object.as_deref(), Some("shop.items"));
+    assert_eq!(holder.blocking_status, ActivityBlockingStatus::Known, "it was seen, and it waits for nobody");
     assert_idle_holder(holder);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+/// Only then the answer may call it the end of the chain.
+#[cfg(test)]
+#[tokio::test]
+async fn an_owner_that_works_waits_for_nobody_unless_it_is_seen_waiting() {
+    for (waited_ms, told) in [(None, ActivityBlockingStatus::Known), (Some(5_000), ActivityBlockingStatus::Unknown)] {
+        let (_, mut reader) = row_lock(false).await;
+        for participants in [8, 11] {
+            let rows = reader.io.replies[participants].as_mut().unwrap();
+            let working = actor::row_with(2, "Query", true, &[]);
+            let working = actor::in_transaction(working, 420, 90_000, waited_ms);
+            let at = rows[0].native_text("observed_at").unwrap().unwrap();
+            rows[1] = working.with_fields(&[("observed_at", at.into())]);
+        }
+        let capture = observe_blocking(&mut reader).await.unwrap();
+        let owner = capture.frame.rows.iter().find(|row| row.key.session.id == "2").unwrap();
+        assert!(!owner.idle && owner.key.request.is_some());
+        assert_eq!(owner.blocking_status, told, "{waited_ms:?}");
+        assert_eq!(capture.closure.status.is_limited(), waited_ms.is_some(), "what it waits for was never asked");
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
 }
 #[cfg(test)]
 #[tokio::test]

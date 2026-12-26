@@ -120,6 +120,11 @@ fn only_a_complete_read_shows_that_a_chain_ends() {
     };
     assert_eq!(blocker(|_| ()), WaitPosition::End);
     assert_eq!(blocker(|row| row.blocking_status = ActivityBlockingStatus::Unknown), WaitPosition::LastKnown);
+    let mut idle = idle_session("51");
+    idle.blocking_status = ActivityBlockingStatus::Unknown;
+    let rows = [waiting("60", 1, vec![session("51")]), idle];
+    assert_eq!(position(&only(&rows), "51"), WaitPosition::End, "it runs nothing, so it waits for nobody");
+    assert_eq!(position(&all(&rows, false)[0], "51"), WaitPosition::LastKnown);
     assert_eq!(
         blocker(|row| {
             row.key.request = None;

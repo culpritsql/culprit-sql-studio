@@ -315,10 +315,9 @@ fn has_no_session(party: &ActivityWaitOwner) -> bool {
 }
 
 fn is_known_to_wait_for_nobody<S: ActivitySession, L: ActivityLock>(row: &ActivityPoint<S, L>) -> bool {
-    row.blocking_status == ActivityBlockingStatus::Known
-        && !waits_for_lock(row)
-        && (row.idle || row.key.request.is_some())
-        && others(row).next().is_none()
+    // Only a statement waits, so a session that runs none has nobody to wait for, whatever the read says about it.
+    let is_told = row.idle || row.blocking_status == ActivityBlockingStatus::Known && row.key.request.is_some();
+    is_told && !waits_for_lock(row) && others(row).next().is_none()
 }
 
 /// Numbers everybody, and remembers who belongs together.

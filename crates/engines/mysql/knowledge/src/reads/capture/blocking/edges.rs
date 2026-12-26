@@ -3,7 +3,7 @@
 use super::*;
 use crate::reads::native::locks::selected::{self, Edge, Family};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
-use culprit_protocol::activity::ActivityWaitOwner;
+use culprit_protocol::activity::{ActivityBlockingStatus, ActivityWaitOwner};
 use culprit_protocol::activity::{ActivityWait, LockWait, bounded_context_for};
 use std::collections::BTreeSet;
 
@@ -129,6 +129,11 @@ pub(super) fn correlate(
             }
             if row.waiting_on_lock == Some(true) && status == BlockingClosureStatus::Observed {
                 status = BlockingClosureStatus::DepthLimit;
+            }
+            // Unlike a poll, this read always has InnoDB's transactions beside the state of the thread. Whoever waits for a
+            // row or a table is seen waiting.
+            if row.wait.is_none() {
+                row.blocking_status = ActivityBlockingStatus::Known;
             }
             if !observed.iter().any(|known: &MysqlActivityPoint| known.key == row.key) {
                 observed.push(row);
