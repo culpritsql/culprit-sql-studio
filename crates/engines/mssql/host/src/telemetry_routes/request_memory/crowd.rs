@@ -68,7 +68,11 @@ async fn both_memory_questions_are_answered_with_300_and_with_more_than_5_000_re
             assert_eq!(coverage.costliest, Some(CostliestPart { read: 200, of }));
             assert!(left_out(coverage).unwrap().render().starts_with(words));
             let asked = &trace.calls()[5];
-            assert!(asked.sql.contains("CHARINDEX(CONCAT(',',mg.session_id,':',mg.request_id,','),@P2)>0"));
+            assert!(
+                asked
+                    .sql
+                    .contains("CONCAT(',',mg.session_id,':',mg.request_id,',') COLLATE Latin1_General_100_BIN2,@P2)>0")
+            );
         }
     }
 }

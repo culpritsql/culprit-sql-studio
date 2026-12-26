@@ -38,7 +38,10 @@ pub fn observation(
 ) -> String {
     let chosen = match described {
         Described::Everybody => "",
-        Described::Chosen => "\n  AND CHARINDEX(CONCAT(',',mg.session_id,':',mg.request_id,','),@P2)>0",
+        // Without the binary collation, SQL Server compares by the rules of a language, which took four times the CPU.
+        Described::Chosen => {
+            "\n  AND CHARINDEX(CONCAT(',',mg.session_id,':',mg.request_id,',') COLLATE Latin1_General_100_BIN2,@P2)>0"
+        }
     };
     let rows = format!(
         r#"SELECT {request},
