@@ -7,6 +7,8 @@ pub(super) struct QueryParts {
     pub before_temporal: String,
     pub after_temporal: String,
     pub companion_expression: String,
+    /// What the statement has to read before its rows, as an expression for its text.
+    pub companion_rows: String,
 }
 #[derive(Clone, Copy)]
 struct Column {
@@ -74,7 +76,8 @@ pub(super) fn expression(parts: QueryParts) -> String {
     // Promote before concatenation: the catalog-only query exceeds nvarchar(4000), even when the assignment
     // target is nvarchar(max). Otherwise SQL Server truncates the intermediate statement before execution.
     format!(
-        "CAST({} AS nvarchar(max))+{fields}+N','+{companion}+N','+{}+{}",
+        "{}+CAST({} AS nvarchar(max))+{fields}+N','+{companion}+N','+{}+{}",
+        parts.companion_rows,
         crate::sql_parameter::nested_sql(&before),
         super::index_operations::expression(),
         crate::sql_parameter::nested_sql(&parts.after_temporal)

@@ -18,10 +18,7 @@ const UNAVAILABLE_COLUMNS: &str = r#"CAST(NULL AS int) AS full_text_object_id,CA
 /// Both branches come from the SAME table projection. Only the selected branch compiles/executes.
 /// Fixed catalog-layout and permission checks do not dispatch a second read or retry an unavailable source.
 pub(super) fn query(window: CatalogWindow, table_query: impl Fn(&str, &str) -> super::temporal::QueryParts) -> String {
-    let (keys, key_arguments) = match window {
-        CatalogWindow::FromStart => ("", ""),
-        CatalogWindow::Seek => (",@P2 int,@culprit_last int", ",@P2=@P2,@culprit_last=@culprit_last"),
-    };
+    let (keys, key_arguments) = window.range();
     let (page, verification) = (window.declaration(TABLE_PAGE), window.verification());
     let joined = super::temporal::expression(table_query(
         COLUMNS,
@@ -29,7 +26,7 @@ pub(super) fn query(window: CatalogWindow, table_query: impl Fn(&str, &str) -> s
     ));
     let unavailable = super::temporal::expression(table_query(UNAVAILABLE_COLUMNS, ""));
     let temporal = super::temporal::declarations();
-    let index_operations = super::index_operations::declarations();
+    let index_operations = super::index_operations::declarations(window);
     let parameters = super::temporal::parameters() + &crate::catalog::reads::indexes::configuration::parameters(false);
     let arguments = super::temporal::arguments() + &crate::catalog::reads::indexes::configuration::arguments(false);
     let configuration = crate::catalog::reads::indexes::configuration::declarations(false);
@@ -46,12 +43,12 @@ DECLARE /* culprit */ @culprit_full_text_availability int=CASE
     OR (name=N'change_tracking_state' AND system_type_id=TYPE_ID(N'char') AND max_length=1)))=6 THEN 0
  ELSE 1 END;
 {temporal}
-{index_operations}
+{page}{index_operations}
 DECLARE /* culprit */ @culprit_index_major int=@culprit_temporal_major,
  @culprit_index_edition int=@culprit_temporal_edition,
  @culprit_index_metadata int=@culprit_temporal_metadata;
 {configuration}
-{page}DECLARE /* culprit */ @culprit_table_sql nvarchar(max);
+DECLARE /* culprit */ @culprit_table_sql nvarchar(max);
 IF @culprit_full_text_availability=0
  SET /* culprit */ @culprit_table_sql={joined};
 ELSE

@@ -21,6 +21,7 @@ pub(super) fn query(parts: QueryParts, window: CatalogWindow) -> String {
         CatalogWindow::Seek => (",@P2 int,@P3 int,@culprit_last int", ",@P2=@P2,@P3=@P3,@culprit_last=@culprit_last"),
     };
     let (page, verification) = (window.declaration(&index_page()), window.verification());
+    let partitions = super::configuration::partitions(true, window);
     let configuration = super::configuration::columns_expression(true, "o");
     let configuration_declarations = super::configuration::declarations(true);
     let configuration_parameters = super::configuration::parameters(true);
@@ -41,7 +42,8 @@ pub(super) fn query(parts: QueryParts, window: CatalogWindow) -> String {
  @culprit_index_metadata int=HAS_PERMS_BY_NAME(DB_NAME(),N'DATABASE',N'VIEW DEFINITION');
 {capabilities}
 {configuration_declarations}
-{page}DECLARE /* culprit */ @culprit_index_sql nvarchar(max)=CAST({before} AS nvarchar(max))
+{page}DECLARE /* culprit */ @culprit_index_sql nvarchar(max)={partitions}
+ +CAST({before} AS nvarchar(max))
  +{configuration}+N','
  +CASE WHEN @culprit_compression=0 THEN N'i.compression_delay' ELSE N'CAST(NULL AS int)' END
  +N' AS compression_delay,@culprit_compression AS compression_availability,@culprit_ordering AS ordering_availability,@culprit_clustering AS clustering_availability,'

@@ -43,6 +43,7 @@ fn table_query(
     temporal::QueryParts {
         before_temporal,
         companion_expression: crate::catalog::reads::indexes::configuration::columns_expression(false, "t"),
+        companion_rows: crate::catalog::reads::indexes::configuration::partitions(false, window),
         after_temporal,
     }
 }

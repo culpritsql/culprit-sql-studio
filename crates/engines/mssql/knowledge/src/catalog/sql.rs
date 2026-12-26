@@ -33,7 +33,16 @@ FROM (SELECT TOP (@P1) {rows}) AS page OPTION(MAXDOP 1);
         }
     }
 
-    fn objects(self, keyword: &str, object: &str) -> String {
+    /// The parameters and the arguments that a nested statement needs for [`Self::objects`].
+    pub(crate) fn range(self) -> (&'static str, &'static str) {
+        match self {
+            Self::FromStart => ("", ""),
+            Self::Seek => (",@P2 int,@culprit_last int", ",@P2=@P2,@culprit_last=@culprit_last"),
+        }
+    }
+
+    /// Without its own limit, a view about all objects of the database is read for each page.
+    pub(crate) fn objects(self, keyword: &str, object: &str) -> String {
         match self {
             Self::FromStart => String::new(),
             Self::Seek => format!(" {keyword} {object} BETWEEN @P2 AND @culprit_last"),
@@ -400,6 +409,9 @@ pub(crate) fn indexes(
 ) -> (String, String, String) {
     let predicate = window.predicate("i.object_id", "i.index_id") + &window.objects("AND", "i.object_id");
     let summed = window.objects("WHERE", "object_id");
+    // The server often takes a page for a few indexes, and then it would read all its tables again for each of them.
+    let (parents, native_tables) =
+        (window.objects("AND", "o.object_id"), window.objects("AND", "native_table.object_id"));
     let relation = partition_storage(with_dmvs);
     let page_bytes = PAGE_BYTES;
     let measurable = if with_dmvs {
@@ -453,8 +465,8 @@ SELECT TOP (@P1) DB_ID() AS database_id,o.object_id,
   WHERE ic.object_id=i.object_id AND ic.index_id=i.index_id ORDER BY ic.index_column_id FOR JSON PATH,INCLUDE_NULL_VALUES),N'[]') AS index_columns,
  CASE WHEN {measurable} THEN CONVERT(varchar(40),p.reserved_bytes) END AS reserved_bytes,
  {usage_fields}
-FROM sys.indexes i JOIN sys.objects o ON o.object_id=i.object_id
-LEFT JOIN sys.tables native_table ON native_table.object_id=o.object_id AND o.type='U'
+FROM sys.indexes i INNER MERGE JOIN sys.objects o ON o.object_id=i.object_id{parents}
+LEFT MERGE JOIN sys.tables native_table ON native_table.object_id=i.object_id{native_tables}
 JOIN sys.schemas s ON s.schema_id=o.schema_id {usage_join}
 LEFT MERGE JOIN totals p ON p.object_id=i.object_id AND p.index_id=i.index_id
 WHERE {INDEX_SCOPE} {predicate}

@@ -1,5 +1,6 @@
 //! The index operation of a table that can be paused and hasn't ended. SQL Server 2017 added the view that lists them. It
 //! keeps the statement too, which can hold values of the table, so this read never asks for that.
+use crate::catalog::sql::CatalogWindow;
 use crate::catalog::tables::MssqlTableIndexOperation;
 use crate::row::{NativeRow, invalid_data, optional_text};
 use crate::sql_parameter::nested_sql;
@@ -13,12 +14,18 @@ CONVERT(varchar(19),DATEADD(MINUTE,-DATEPART(TZOFFSET,SYSDATETIMEOFFSET()),r.sta
 FROM sys.index_resumable_operations r WHERE r.object_id=t.object_id ORDER BY r.state DESC,r.index_id \
 FOR JSON PATH,WITHOUT_ARRAY_WRAPPER)";
 /// The tables that have one. The view is slow to ask, and with 4,000 tables asking it for each took 13 seconds.
-const TABLES: &str = "SELECT /* culprit */ @tables=STRING_AGG(CONVERT(nvarchar(max),o.object_id),N',') \
-FROM (SELECT DISTINCT r.object_id FROM sys.index_resumable_operations r) o";
+fn tables(window: CatalogWindow) -> String {
+    format!(
+        "SELECT /* culprit */ @tables=STRING_AGG(CONVERT(nvarchar(max),o.object_id),N',') \
+FROM (SELECT DISTINCT r.object_id FROM sys.index_resumable_operations r{}) o OPTION(MAXDOP 1)",
+        window.objects("WHERE", "r.object_id")
+    )
+}
 
 /// The view's name reaches the server's compiler only where the server has it, and the question for one table only if the
 /// view lists something.
-pub(super) fn declarations() -> String {
+pub(super) fn declarations(window: CatalogWindow) -> String {
+    let (keys, arguments) = window.range();
     format!(
         "DECLARE /* culprit */ @culprit_index_operations int=CASE
  WHEN OBJECT_ID(N'{CATALOG}') IS NULL THEN 1
@@ -27,11 +34,11 @@ pub(super) fn declarations() -> String {
  ELSE 0 END;
 DECLARE /* culprit */ @culprit_index_operation_tables nvarchar(max);
 IF @culprit_index_operations=0
- EXEC /* culprit */ sys.sp_executesql {tables},N'@tables nvarchar(max) OUTPUT',@tables=@culprit_index_operation_tables OUTPUT;
+ EXEC /* culprit */ sys.sp_executesql {tables},N'@tables nvarchar(max) OUTPUT{keys}',@tables=@culprit_index_operation_tables OUTPUT{arguments};
 DECLARE /* culprit */ @culprit_index_operation nvarchar(max)=CASE WHEN @culprit_index_operation_tables IS NULL
  THEN N'CAST(NULL AS nvarchar(max))'
  ELSE N'CASE WHEN t.object_id IN('+@culprit_index_operation_tables+N') THEN {OPERATION} END' END;",
-        tables = nested_sql(TABLES)
+        tables = nested_sql(&tables(window))
     )
 }
 
