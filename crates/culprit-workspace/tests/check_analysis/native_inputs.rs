@@ -1,9 +1,5 @@
 //! Small native controls for the demo snapshots used by these integration tests.
-use culprit_core::{
-    SnapshotDraft,
-    facts::{EngineFact, PostgresFact, postgres},
-    telemetry::StatementGrantSnapshot,
-};
+use culprit_core::{SnapshotDraft, facts::postgres, telemetry::StatementGrantSnapshot};
 use culprit_model::{coverage::SourceOutcome, resources::OpenTransaction};
 use culprit_mssql::facts::scan::edit_statement_grants;
 use culprit_postgres_knowledge::{
@@ -54,8 +50,5 @@ pub(super) fn autovacuum_settings(snapshot: &mut SnapshotDraft) {
         })
         .collect();
     assert!(read.is_valid());
-    snapshot
-        .observations
-        .retain(|row| !matches!(row.body.engine_fact(), Some(EngineFact::Postgres(PostgresFact::SettingsRead(_)))));
-    snapshot.observations.push(read.into());
+    postgres::scan::set_settings(snapshot, Some(Box::new(read))).unwrap();
 }

@@ -1162,8 +1162,10 @@ fn waits_consumers_receive_the_measured_value_without_display_rounding() {
 
 #[test]
 fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_measurements() {
-    use crate::reports::mssql::{PageWaitExplanation, PageWaitReport};
-    use culprit_core::telemetry::*;
+    use crate::{
+        capture_fixtures::own_reports,
+        reports::mssql::{PageWaitExplanation, PageWaitReport},
+    };
     use culprit_model::{
         ActivityKey, Metric, NativeActivityIdentity,
         cleanup_report::{CleanupBoundary, CleanupExplanation, CleanupMechanism, CleanupReference, CleanupReport},

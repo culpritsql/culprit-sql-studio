@@ -7,7 +7,12 @@ use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 #[cfg(feature = "collector")]
 use culprit_model::derived_diagnosis::DerivedInputRole;
-use culprit_model::{Capability, coverage::SourceState, derived_diagnosis::DerivedContextIssue};
+use culprit_model::{
+    Capability,
+    coverage::{SourceState, sources},
+    derived_diagnosis::DerivedContextIssue,
+};
+use culprit_mssql::catalog::tables::MssqlTableSnapshot;
 
 async fn schemas(primary: &NativeProjection<'_>, case: Case) -> Vec<EvidenceCapture> {
     let mut originals = Vec::new();
@@ -270,7 +275,7 @@ fn table_record(table: culprit_mssql::catalog::tables::MssqlTableSnapshot) -> Te
     };
     let key = table.identity.key().unwrap();
     let body = ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlTable(Box::new(table))));
-    TelemetryRecord::Operational(Observation::sample(culprit_model::coverage::sources::TABLES, key, body))
+    TelemetryRecord::Operational(Observation::sample(sources::TABLES, key, body))
 }
 
 /// A capture that read exactly these rows and nothing less.

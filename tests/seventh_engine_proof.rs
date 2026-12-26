@@ -312,8 +312,12 @@ mod evidence {
     use super::*;
 
     const SCAN_ID: &str = "00000000-0000-0000-0000-000000000007";
-    const SOURCE: Source =
-        Source { name: "fixture count", reads: catalog_key!("engine.query_log.source.reads"), delivers: &[] };
+    const SOURCE: Source = Source {
+        name: "fixture count",
+        reads: catalog_key!("engine.query_log.source.reads"),
+        delivers: &[],
+        needs: &[],
+    };
     const MEASUREMENT: &str = "rows_read";
     culprit_check_kit::check_list! {
         /// The checks that only this engine needs. Core doesn't know it, so it has no row for them.
@@ -510,6 +514,7 @@ mod evidence {
                 scan_request: None,
                 notes: Vec::new(),
                 sources: Vec::new(),
+                closed: Vec::new(),
             },
             coverage,
         )

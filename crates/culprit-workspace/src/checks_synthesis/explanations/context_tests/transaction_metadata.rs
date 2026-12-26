@@ -216,11 +216,12 @@ async fn an_unanswered_request_of_postgresql_says_who_it_was_what_it_did_and_whe
             statement_identity: actor.statement_identity.clone(),
             mechanism: TransactionMetadataWait::Subtransaction,
         })));
+    let originals = [&original];
+    let explanations = IncidentExplanations::new(&originals);
     for (episode, waited, look_for) in [
         (long, "had been running the same request", "pg_stat_statements"),
         (own, "to find out to which transaction a subtransaction belongs", "savepoints"),
     ] {
-        let explanations = IncidentExplanations::new(&[&original]);
         let judged = explanations.for_episode_in(&episode, crate::fixture_admission::fixture_roster()).unwrap();
         let said = judged.explanation;
         let victim = said.victim_summary.unwrap().render();

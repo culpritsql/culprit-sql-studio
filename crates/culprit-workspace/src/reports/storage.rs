@@ -787,7 +787,7 @@ mod tests {
                 for roster in [&full, &restricted] {
                     assert!(
                         matches!(
-                            replay_input(value.clone(), Some(roster), ReplayPurpose::SelectRoute),
+                            analysis_input(value.clone(), Some(roster), ReplayPurpose::SelectRoute),
                             Err(SavedInputError::Decode(_))
                         ),
                         "{path}"

@@ -1,6 +1,7 @@
 use super::fixture::Fixture;
+use culprit_core::telemetry::SourceObservation;
 use culprit_mssql::catalog::database_properties::DatabasePropertiesRead;
-use culprit_protocol::{SourceObservation, TelemetryStream};
+use culprit_protocol::TelemetryStream;
 
 use crate::capture_fixtures::{database_properties::DatabasePropertiesCase, own_reports, storage::StorageCase};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
@@ -28,11 +29,10 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
         assert_eq!(serde_json::to_value(report).unwrap(), serde_json::to_value(expected).unwrap());
         assert_eq!(fixture.recovery_object_reads(), opened);
         if case == DatabasePropertiesCase::Exact {
-            assert_eq!(analysis.report.fields.len(), 37);
-            assert_eq!(analysis.report.native_database_id.as_deref(), Some("5"));
+            assert_eq!(report.fields.len(), 37);
+            assert_eq!(report.native_database_id.as_deref(), Some("5"));
             assert_eq!(
-                analysis
-                    .report
+                report
                     .fields
                     .iter()
                     .find(|field| field.key == "target_recovery_time_seconds")
@@ -49,22 +49,14 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
                 ("catalog_created_without_offset", point.catalog_created_without_offset.clone()),
             ] {
                 assert_eq!(
-                    analysis.report.fields.iter().find(|field| field.key == key).unwrap().value,
+                    report.fields.iter().find(|field| field.key == key).unwrap().value,
                     expected,
                     "{case:?}/{key}"
                 );
             }
+            assert!(report.limitations.contains(&culprit_model::t!("view.database_properties.limit.catalog_origin")));
             assert!(
-                analysis
-                    .report
-                    .limitations
-                    .contains(&culprit_model::t!("view.database_properties.limit.catalog_origin"))
-            );
-            assert!(
-                analysis
-                    .report
-                    .limitations
-                    .contains(&culprit_model::t!("view.database_properties.limit.local_replica_role"))
+                report.limitations.contains(&culprit_model::t!("view.database_properties.limit.local_replica_role"))
             );
             for (name, native, enabled_case, enabled_wording) in [
                 ("encrypted", point.encrypted, DatabasePropertiesCase::Encrypted, true),
@@ -83,7 +75,7 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
             ] {
                 let expected = (case != DatabasePropertiesCase::UnknownValues).then_some(case == enabled_case);
                 assert_eq!(native, expected, "{name}");
-                let property = analysis.report.fields.iter().find(|field| field.key == name).unwrap();
+                let property = report.fields.iter().find(|field| field.key == name).unwrap();
                 let displayed = expected.map(|value| match (enabled_wording, value) {
                     (true, true) => culprit_model::t!("view.database_properties.enabled"),
                     (true, false) => culprit_model::t!("view.database_properties.disabled"),
@@ -92,7 +84,7 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
                 });
                 assert_eq!(property.value, displayed, "{name}");
             }
-            let containment = analysis.report.fields.iter().find(|field| field.key == "containment").unwrap();
+            let containment = report.fields.iter().find(|field| field.key == "containment").unwrap();
             assert_eq!(
                 point.containment.code,
                 match case {
@@ -112,9 +104,7 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
                     _ => Some(culprit_model::t!("view.database_properties.state.not_contained")),
                 }
             );
-            assert!(
-                analysis.report.limitations.contains(&culprit_model::t!("view.database_properties.limit.features"))
-            );
+            assert!(report.limitations.contains(&culprit_model::t!("view.database_properties.limit.features")));
             let expected_auto_shrink = match case {
                 DatabasePropertiesCase::AutoShrinkEnabled => Some(true),
                 DatabasePropertiesCase::UnknownValues => None,
@@ -127,7 +117,7 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
                 _ => Some(false),
             };
             assert_eq!(point.broker_enabled, broker_enabled);
-            let broker = analysis.report.fields.iter().find(|field| field.key == "broker_enabled").unwrap();
+            let broker = report.fields.iter().find(|field| field.key == "broker_enabled").unwrap();
             assert_eq!(
                 broker.value,
                 broker_enabled.map(|value| if value {
@@ -154,13 +144,13 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
                     _ => Some(0),
                 }
             );
-            let delayed = analysis.report.fields.iter().find(|field| field.key == "delayed_durability").unwrap();
+            let delayed = report.fields.iter().find(|field| field.key == "delayed_durability").unwrap();
             assert_eq!(delayed.native_description, point.delayed_durability.description);
             if matches!(case, DatabasePropertiesCase::UnknownValues | DatabasePropertiesCase::UnknownCodes) {
                 assert!(delayed.value.is_none());
             }
 
-            let auto_shrink = analysis.report.fields.iter().find(|field| field.key == "auto_shrink").unwrap();
+            let auto_shrink = report.fields.iter().find(|field| field.key == "auto_shrink").unwrap();
             assert_eq!(
                 auto_shrink.value,
                 expected_auto_shrink.map(|enabled| if enabled {
@@ -175,8 +165,7 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
                 _ => Some("2019-12-28T23:10:00.003"),
             };
             assert_eq!(point.last_good_checkdb_without_offset.as_deref(), expected_native);
-            let field =
-                analysis.report.fields.iter().find(|field| field.key == "last_good_checkdb_without_offset").unwrap();
+            let field = report.fields.iter().find(|field| field.key == "last_good_checkdb_without_offset").unwrap();
             let expected_display = match case {
                 DatabasePropertiesCase::UnknownValues => None,
                 DatabasePropertiesCase::NoRecordedCheckDb => {
@@ -185,11 +174,11 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
                 _ => expected_native.map(str::to_owned),
             };
             assert_eq!(field.value, expected_display);
-            assert!(analysis.report.limitations.contains(&culprit_model::t!("core.engines.mssql.integrity_history")));
-            assert_eq!(analysis.report.observed_at.as_deref(), Some("2020-01-01T12:00:00.0000001Z"));
+            assert!(report.limitations.contains(&culprit_model::t!("core.engines.mssql.integrity_history")));
+            assert_eq!(report.observed_at.as_deref(), Some("2020-01-01T12:00:00.0000001Z"));
         }
         if case == DatabasePropertiesCase::UnknownCodes {
-            let state = analysis.report.fields.iter().find(|field| field.key == "catalog_state").unwrap();
+            let state = report.fields.iter().find(|field| field.key == "catalog_state").unwrap();
             assert!(state.value.is_none());
             assert_eq!(state.native_code.as_deref(), Some("255"));
             assert_eq!(state.native_description.as_deref(), Some("ONLINE"));
