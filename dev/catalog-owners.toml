@@ -892,6 +892,7 @@ keys = [
   "common.bring_back.postgres_incomplete_first",
   "common.bring_back.postgres_incomplete_foreign",
   "common.bring_back.postgres_incomplete_unnoticed",
+  "common.bring_back.postgres_incomplete_untold",
   "common.bring_back.postgres_not_concurrently",
   "common.bring_back.postgres_unseen",
   "common.widen_index.postgres",

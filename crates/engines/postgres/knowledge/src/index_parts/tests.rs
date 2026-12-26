@@ -32,7 +32,7 @@ fn sql(index: &IndexStat) -> Option<AdviceSql> {
 }
 
 fn words(index: &IndexStat) -> String {
-    how_to_finish(index, index.missing_parts.as_ref().unwrap())
+    how_to_finish(index, index.missing_parts.as_ref())
 }
 
 fn statements(index: &IndexStat, disclosure: AdviceDisclosure) -> Vec<String> {

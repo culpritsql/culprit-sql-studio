@@ -5,7 +5,7 @@
 //!
 //! The index of a partitioned table is invalid, too, until every partition has its part. Then nothing has failed, and a
 //! drop would take the parts that exist with it. If only a foreign table lacks one, nobody can change that, and queries
-//! use the others: no finding.
+//! use the others: no finding. If nobody read what it lacks, that is all that can be said, and still nothing drops it.
 use culprit_check_kit::index_findings::{
     IndexCase, IndexDecision, IndexMetric,
     links::{index_subject_key, invalid_subject_key},
@@ -89,26 +89,30 @@ impl<'a> Diagnosis for InvalidIndexCheck<'a> {
                 let writes = i.writes.or_else(|| table.and_then(culprit_check_kit::index_findings::table_row_writes));
                 let writes_a_day = writes.zip(facts.rate_days).map(|(writes, days)| writes / days);
                 let maintained = i.maintained != Some(false);
+                let kind = table.and_then(|table| table.kind.as_deref());
+                let is_told = |missing: &MissingIndexParts| missing.count > 0 || missing.attach_again.is_some();
+                let way = match i.state {
+                    Some(IndexState::Incomplete) if i.missing_parts.as_ref().is_some_and(is_told) => Way::Finish,
+                    Some(IndexState::Incomplete) => Way::Untold,
+                    _ if i.is_unfinished() => Way::Look,
+                    _ => Way::Drop(profile.table_dialect(kind).drop_index_advice(&i.schema, &i.table, &i.name)),
+                };
                 let severity = if maintained
+                    && !matches!(way, Way::Untold)
                     && (size >= 1024.0 * 1024.0 * 1024.0 || writes_a_day.is_some_and(|w| w >= 100_000.0))
                 {
                     Severity::Medium
                 } else {
                     Severity::Low
                 };
-                let kind = table.and_then(|table| table.kind.as_deref());
-                let way = match i.state {
-                    Some(IndexState::Incomplete) if i.missing_parts.is_some() => Way::Finish,
-                    _ if i.is_unfinished() => Way::Look,
-                    _ => Way::Drop(profile.table_dialect(kind).drop_index_advice(&i.schema, &i.table, &i.name)),
-                };
+                let unsure = matches!(way, Way::Look | Way::Untold);
                 let value = InvalidIndex {
                     index: i,
                     size,
                     writes,
                     maintained,
                     severity,
-                    confidence: if matches!(way, Way::Look) { Confidence::Medium } else { Confidence::High },
+                    confidence: if unsure { Confidence::Medium } else { Confidence::High },
                     way,
                     score: severity_score(severity) + (size / (1024.0 * 1024.0 * 1024.0)).min(10.0),
                 };
@@ -145,6 +149,8 @@ enum Way {
     Look,
     /// Partitions of its table have no part of it yet.
     Finish,
+    /// Partitions of its table can lack their part of it, and nobody read which. It may be in use all the same.
+    Untold,
 }
 
 /// An index that the server calls invalid, and that nothing else accounts for.
@@ -237,6 +243,12 @@ fn word_invalid(v: &InvalidIndex<'_>, wording: &Wording<'_>) -> Words {
             };
             Words { title, summary, fix: wording.bring_back(i), ..Words::default() }
         }
+        Way::Untold => Words {
+            title: t!("check.invalid_index.untold.title", index = index, table = table),
+            summary: t!("check.invalid_index.untold.summary", index = index, table = &table_name),
+            fix: wording.bring_back(i),
+            ..Words::default()
+        },
     };
     let impact = if sized {
         t!("check.unused_index.impact.invalid", size = &size)
@@ -245,7 +257,7 @@ fn word_invalid(v: &InvalidIndex<'_>, wording: &Wording<'_>) -> Words {
     };
     set_label(&mut words, impact);
     words.verify = vec![t!("check.unused_index.verify.invalid", index = index, table = &table_name)];
-    let goes = !matches!(v.way, Way::Finish);
+    let goes = !matches!(v.way, Way::Finish | Way::Untold);
     if let Some(defs) = i.definition.as_deref().filter(|_| goes).map(|definition| format!("{definition};")) {
         words.caveats.push(t!("check.unused_index.caveat.definition", definition = defs));
     }

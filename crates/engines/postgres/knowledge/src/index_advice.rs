@@ -18,8 +18,9 @@ pub fn modify_existing_index(change: &ExistingIndexChange<'_>) -> ExistingIndexA
     }
     let index = &change.index.name;
     let version = &change.server().version;
-    if let (Some(IndexState::Incomplete), Some(missing)) = (change.index.state, &change.index.missing_parts) {
-        let sql = index_parts::finish(change.index, missing, version);
+    if change.index.state == Some(IndexState::Incomplete) {
+        let missing = change.index.missing_parts.as_ref();
+        let sql = missing.and_then(|missing| index_parts::finish(change.index, missing, version));
         return change.restore(sql.map(Into::into), index_parts::how_to_finish(change.index, missing));
     }
     if change.index.is_unfinished() {

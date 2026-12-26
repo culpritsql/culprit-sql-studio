@@ -142,9 +142,12 @@ pub fn finish(index: &IndexStat, missing: &MissingIndexParts, server_version: &s
     Some(all.build()).filter(|sql| !sql.parts().is_empty())
 }
 
-/// What to do about the missing parts, in words. The statements of [`finish`] do it as far as they can.
-pub fn how_to_finish(index: &IndexStat, missing: &MissingIndexParts) -> String {
+/// What to do about the missing parts, in words. The statements of [`finish`] do it as far as they can. If nobody read
+/// what is missing, the index can be in use all the same.
+pub fn how_to_finish(index: &IndexStat, missing: Option<&MissingIndexParts>) -> String {
     let (name, columns) = (&index.name, format::list(&index.columns));
+    let untold = || t!("common.bring_back.postgres_incomplete_untold", index = name, columns = columns);
+    let Some(missing) = missing else { return untold() };
     let (n, tables) = (missing.count, partitions(missing, &index.schema));
     let mut sentences = Vec::new();
     if missing.count > 0 && missing.of_a_constraint {
@@ -163,8 +166,10 @@ pub fn how_to_finish(index: &IndexStat, missing: &MissingIndexParts) -> String {
             n = n,
             tables = tables
         ));
-    } else if missing.foreign.is_none() {
+    } else if missing.attach_again.is_some() {
         sentences.push(t!("common.bring_back.postgres_incomplete_unnoticed", index = name, columns = columns));
+    } else if missing.foreign.is_none() {
+        sentences.push(untold());
     }
     let awaited: Vec<String> = missing.listed.iter().filter_map(|part| Some(part.awaited()?.name.clone())).collect();
     if !awaited.is_empty() {

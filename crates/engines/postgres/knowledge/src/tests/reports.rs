@@ -327,6 +327,20 @@ fn an_index_that_only_a_foreign_table_lacks_is_no_finding() {
     assert!(incomplete_index(MissingIndexParts { foreign, ..Default::default() }, false).is_empty());
 }
 
+/// It can be the index of the test before, which every query uses. The parts that it has go with it if somebody drops it.
+#[test]
+fn an_index_whose_missing_parts_nobody_read_is_never_dropped() {
+    for unread in [None, Some(MissingIndexParts::default())] {
+        let found = incomplete_index(unread, false);
+        let [finding] = &found[..] else { panic!("one finding, not {}", found.len()) };
+        assert_eq!((finding.severity, finding.confidence), (Severity::Low, Confidence::Medium));
+        assert!(finding.title.contains("doesn't say what it lacks"), "{}", finding.title);
+        let fix = finding.fix.as_ref().unwrap();
+        assert!(fix.sql.is_none() && fix.summary.contains("Don't drop by_day"), "{}", fix.summary);
+        assert!(!finding.caveats.iter().any(|caveat| caveat.contains("to recreate")), "{:?}", finding.caveats);
+    }
+}
+
 fn no_part_on(table: &str) -> MissingIndexPart {
     MissingIndexPart {
         schema: "app".into(),
@@ -343,14 +357,16 @@ fn fix_of(finding: &Finding) -> (&str, String) {
     (&fix.summary, sql.unwrap())
 }
 
-fn incomplete_index(missing: MissingIndexParts, key: bool) -> Vec<Finding> {
+/// An index that is large enough to matter.
+fn incomplete_index(missing: impl Into<Option<MissingIndexParts>>, key: bool) -> Vec<Finding> {
     let fixture = healthy()
         .table("events", |_| {})
         .index("events", "by_day", &["day"], |index| {
             (index.is_disabled, index.state) = (true, Some(IndexState::Incomplete));
+            index.size_bytes = Some(2_048.0 * MB);
             (index.is_unique, index.is_primary_key) = (key, key);
             index.definition = Some("CREATE INDEX by_day ON ONLY app.events USING btree (day)".into());
-            index.missing_parts = Some(missing);
+            index.missing_parts = missing.into();
         })
         .admit()
         .with_policies(AnalysisPolicies::new([&crate::analysis_policy::ANALYSIS_POLICY]).unwrap());
