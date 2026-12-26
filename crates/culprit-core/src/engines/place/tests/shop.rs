@@ -3,9 +3,12 @@
 use super::super::Place;
 use crate::{NativeIndexFacts, NativeQueryCosts, facts::EngineFact};
 use culprit_check_kit::{
-    Check, CheckDecl, SharedCheck,
+    Check, CheckDecl, Findings, Scan, SharedCheck,
     index_findings::links::CatalogLinks,
-    own_checks::{CatalogRead, NothingShared, OwnCheck, OwnChecks, OwnEvidence, OwnFacts, OwnIndexAdvice},
+    own_checks::{
+        BesideShared, CatalogRead, NothingShared, OwnCheck, OwnChecks, OwnEvidence, OwnFacts, OwnIndexAdvice,
+    },
+    workload_family,
 };
 use culprit_model::{DatabaseIdentity, EngineId, Result, ServerInfo, reports::advice::IndexCandidate};
 use culprit_portable_roster::AnyNativePlan;
@@ -31,6 +34,14 @@ impl OwnChecks for Shop {
     type Planned = YugabytePlanFacts;
     type Prepared<'s> = NothingShared<'s>;
     const CHECKS: &'static [OwnCheck<Self>] = &[];
+    const BESIDE: &'static [BesideShared<Self>] = &[
+        BesideShared { check: SharedCheck::Config, bind: |shared, _| Ok(Some(Box::new(Prices(shared)))) },
+        BesideShared { check: SharedCheck::Config, bind: |_, _| Ok(None) },
+        BesideShared {
+            check: SharedCheck::Deadlocks,
+            bind: |_, _| Ok(Some(Box::new(Prices(&workload_family::DECLARATION)))),
+        },
+    ];
 
     fn is_about(&self, server: &ServerInfo, _: Option<&DatabaseIdentity>) -> bool {
         server.database == self.database
@@ -39,13 +50,18 @@ impl OwnChecks for Shop {
     fn settings_check<'s>(_: &dyn OwnEvidence<'s, Self>) -> Result<Option<Box<dyn Check + 's>>> {
         Ok(None)
     }
+}
 
-    fn beside<'s>(
-        _: SharedCheck,
-        _: &'static CheckDecl,
-        _: &dyn OwnEvidence<'s, Self>,
-    ) -> Result<Option<Box<dyn Check + 's>>> {
-        Ok(None)
+/// What the shop finds about its prices, under the name that it's given.
+struct Prices(&'static CheckDecl);
+
+impl Check for Prices {
+    fn declaration(&self) -> &CheckDecl {
+        self.0
+    }
+
+    fn run(&self, _: &Scan<'_>) -> Result<Findings> {
+        Ok(Findings::default())
     }
 }
 

@@ -16,9 +16,12 @@ use crate::{
     xid_age::{self, XidAgeDiagnosis},
 };
 use culprit_check_kit::{
-    Check, CheckDecl, Contributed, SharedCheck,
+    Check, Contributed, SharedCheck,
     index_findings::links::CatalogLinks,
-    own_checks::{CatalogRead, CheckPlace, NothingShared, OwnCheck, OwnChecks, OwnEvidence, OwnFacts, OwnIndexAdvice},
+    own_checks::{
+        BesideShared, CatalogRead, CheckPlace, NothingShared, OwnCheck, OwnChecks, OwnEvidence, OwnFacts,
+        OwnIndexAdvice,
+    },
     own_dashboard::{DashboardFacts, OwnDashboard, OwnTiles},
     own_history::{Comparison, OwnHistory},
 };
@@ -94,6 +97,8 @@ where
             },
         },
     ];
+    const BESIDE: &'static [BesideShared<Self>] =
+        &[BesideShared { check: SharedCheck::UnusedIndex, bind: beside_unused }];
 
     /// The scan itself reads all of them. The read of the settings also names its target, and the advice says so when
     /// that is another database.
@@ -104,17 +109,6 @@ where
     fn settings_check<'s>(evidence: &dyn OwnEvidence<'s, Self>) -> Result<Option<Box<dyn Check + 's>>> {
         let advice = settings_advice(evidence);
         Ok(Some(Box::new(PostgresConfigDiagnosis::bind(Contributed::new(evidence.origin(), Some(advice))))))
-    }
-
-    fn beside<'s>(
-        check: SharedCheck,
-        shared: &'static CheckDecl,
-        evidence: &dyn OwnEvidence<'s, Self>,
-    ) -> Result<Option<Box<dyn Check + 's>>> {
-        match check {
-            SharedCheck::UnusedIndex => beside_unused(shared, evidence),
-            _ => Ok(None),
-        }
     }
 }
 

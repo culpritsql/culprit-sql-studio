@@ -3,12 +3,28 @@ pub(crate) mod shop;
 use super::Place;
 use crate::{
     QueryCosts,
-    analysis::{postgres_settings_fixture::set_multixacts, waits::snapshot_with},
+    analysis::{
+        checks::{own::engine_beside, test_context},
+        postgres_settings_fixture::set_multixacts,
+        waits::snapshot_with,
+    },
 };
+use culprit_check_kit::{SharedCheck, settings::CONFIGURATION};
 use culprit_model::Counter;
 use culprit_portable_roster::engine_ids::YUGABYTE;
 use culprit_postgres_knowledge::maintenance::FreezeAge;
 use culprit_yugabyte_knowledge::{catalog_scan::DocdbIndex, statement_metrics::DocdbStatementMetrics};
+
+#[test]
+fn what_an_engine_adds_to_a_shared_check_runs_under_that_check_s_name() {
+    let snapshot = snapshot_with(YUGABYTE);
+    test_context(&snapshot, |context| {
+        let adds = |check| engine_beside(&shop::place(), check, &CONFIGURATION, context).map(|found| found.len());
+        assert_eq!(adds(SharedCheck::Config).unwrap(), 1, "The second entry has nothing for this scan");
+        assert_eq!(adds(SharedCheck::StaleStatistics).unwrap(), 0, "The shop adds nothing to this check");
+        assert!(adds(SharedCheck::Deadlocks).is_err(), "The entry answers under the name of another check");
+    });
+}
 
 #[test]
 fn a_check_reads_what_its_engine_measured_about_this_one_statement() {

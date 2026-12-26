@@ -1,17 +1,16 @@
-//! The shared rule for statements that are sent with their values in them, with what only the engine of the scan finds
-//! beside it.
+//! The shared rule for statements that differ only in their values. What only one engine finds beside it is in that
+//! engine's own list.
 
 use crate::Finding;
-use crate::analysis::checks::{context::CheckContext, own::WithOwn};
-use culprit_check_kit::{SharedCheck, workload_family::DECLARATION};
+use crate::analysis::checks::context::CheckContext;
+use culprit_check_kit::workload_family::DECLARATION;
 use culprit_checks::query_family::QueryFamilyDiagnosis;
 
 check!(QueryFamilyCheck: DECLARATION, kit = run);
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    let policy = context.source.policies().statements_for(context.source.engine()).family;
-    let shared = QueryFamilyDiagnosis::new(policy);
-    context.evaluate(&WithOwn::bind(SharedCheck::QueryFamily, &DECLARATION, shared, context)?)
+    let source = context.source;
+    context.evaluate(&QueryFamilyDiagnosis::new(source.policies().statements_for(source.engine()).family))
 }
 
 #[cfg(test)]

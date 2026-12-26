@@ -288,7 +288,7 @@ mod tests {
         let overlap = CatalogCheck::bind(admitted.clone(), CatalogRule::Overlapping);
         let over_indexed = CatalogCheck::bind(admitted.clone(), CatalogRule::OverIndexed);
         let filtered = indexes::filtered_scan::bind_filtered(resolved, scans);
-        let unused = indexes::unused_index::bind_unused(&context).unwrap();
+        let unused = CatalogCheck::bind(admitted.clone(), CatalogRule::Unused);
         let foreign_key = indexes::unindexed_fk::bind_foreign_keys(resolved, admitted.clone());
         let full_scans = culprit_checks::indexes::scan_heavy::ScanHeavyCheck::bind(scans);
         let context = crate::analysis::checks::context::CheckContext::new(resolved, &scan).unwrap();

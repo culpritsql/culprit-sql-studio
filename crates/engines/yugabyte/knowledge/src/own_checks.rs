@@ -10,9 +10,12 @@ use crate::{
     terminated_queries::{self, TerminatedQueriesDiagnosis},
 };
 use culprit_check_kit::{
-    Check, CheckDecl, SharedCheck,
+    Check, SharedCheck,
     index_findings::links::CatalogLinks,
-    own_checks::{CatalogRead, CheckPlace, NothingShared, OwnCheck, OwnChecks, OwnEvidence, OwnFacts, OwnIndexAdvice},
+    own_checks::{
+        BesideShared, CatalogRead, CheckPlace, NothingShared, OwnCheck, OwnChecks, OwnEvidence, OwnFacts,
+        OwnIndexAdvice,
+    },
     own_dashboard::{DashboardFacts, OwnDashboard, OwnTiles},
     own_history::{Comparison, OwnHistory},
 };
@@ -50,6 +53,8 @@ impl<Read: 'static> OwnChecks for YugabyteFact<Read> {
             },
         },
     ];
+    const BESIDE: &'static [BesideShared<Self>] =
+        &[BesideShared { check: SharedCheck::UnusedIndex, bind: beside_unused }];
 
     /// The scan itself reads all of them.
     fn is_about(&self, _: &ServerInfo, _: Option<&DatabaseIdentity>) -> bool {
@@ -59,17 +64,6 @@ impl<Read: 'static> OwnChecks for YugabyteFact<Read> {
     /// No check judges YugabyteDB's settings yet.
     fn settings_check<'s>(_: &dyn OwnEvidence<'s, Self>) -> Result<Option<Box<dyn Check + 's>>> {
         Ok(None)
-    }
-
-    fn beside<'s>(
-        check: SharedCheck,
-        shared: &'static CheckDecl,
-        evidence: &dyn OwnEvidence<'s, Self>,
-    ) -> Result<Option<Box<dyn Check + 's>>> {
-        match check {
-            SharedCheck::UnusedIndex => beside_unused(shared, evidence),
-            _ => Ok(None),
-        }
     }
 }
 

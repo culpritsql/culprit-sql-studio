@@ -6,16 +6,18 @@ use crate::{
     engines::place::{Place, engine_of, engines},
 };
 use culprit_check_kit::{
-    Check, CheckDecl, Contributions, Findings, Scan, SharedCheck,
+    Check, CheckDecl, Contributions, Scan, SharedCheck,
     engine_policy::AnalysisPolicies,
     index_findings::links::CatalogLinks,
     index_remedy::IndexCatalog,
-    own_checks::{CatalogRead, CheckPlace, IndexUse, OwnCheck, OwnEvidence, OwnFacts, OwnIndexAdvice, in_order},
+    own_checks::{
+        BoundCheck, CatalogRead, CheckPlace, IndexUse, OwnCheck, OwnEvidence, OwnFacts, OwnIndexAdvice, in_order,
+    },
     statement_handle::{AppStatement, admitted_plans, app_statements},
 };
 use culprit_model::{
-    CheckPlans, ResolvedServer, Result, SectionProvenance, plan::PortablePlan, reports::advice::IndexCandidate,
-    resources::SpaceUsage,
+    CheckPlans, EngineRefusal, ResolvedServer, Result, SectionProvenance, plan::PortablePlan,
+    reports::advice::IndexCandidate, resources::SpaceUsage,
 };
 use std::sync::LazyLock;
 
@@ -23,13 +25,41 @@ static CHECKS: LazyLock<Vec<(CheckPlace, Box<dyn KitCheck>)>> =
     LazyLock::new(|| engines().flat_map(|engine| engine.checks()).collect());
 
 /// Core's table with each engine's own checks in the places that they chose.
-pub(super) fn ordered(table: impl Iterator<Item = BuiltinCheck>) -> Vec<BuiltinCheck> {
-    let own: Vec<(CheckPlace, BuiltinCheck)> = CHECKS.iter().map(|(place, check)| (*place, &**check)).collect();
+pub(super) fn ordered(table: impl Iterator<Item = BuiltinCheck>) -> Vec<Slot> {
+    let own: Vec<(CheckPlace, Slot)> =
+        CHECKS.iter().map(|(place, check)| (*place, Slot { check: &**check, shared: None })).collect();
     let listed = |check: BuiltinCheck| {
         let name = check.declaration().id.as_str();
         SharedCheck::ALL.iter().copied().find(|listed| listed.name() == name)
     };
-    in_order(table.map(|check| (listed(check), check)), &own)
+    in_order(table.map(|check| (listed(check), Slot { check, shared: listed(check) })), &own)
+}
+
+/// One check of the order. A check that every engine shares brings along what the engine of the scan finds beside it.
+#[derive(Clone, Copy)]
+pub(super) struct Slot {
+    check: BuiltinCheck,
+    shared: Option<SharedCheck>,
+}
+
+impl KitCheck for Slot {
+    fn declaration(&self) -> &'static CheckDecl {
+        self.check.declaration()
+    }
+
+    fn observed(&self, snapshot: &SnapshotDraft) -> Option<bool> {
+        self.check.observed(snapshot)
+    }
+
+    fn diagnose(&self, context: &CheckContext<'_>) -> Result<Vec<Finding>> {
+        let mut findings = self.check.diagnose(context)?;
+        if let Some(shared) = self.shared {
+            for own in beside(shared, self.declaration(), context)? {
+                findings.extend(context.evaluate(&*own)?);
+            }
+        }
+        Ok(findings)
+    }
 }
 
 /// Whether the engine's own catalog lets an index on this table be advised. An engine that recorded nothing about it
@@ -90,44 +120,13 @@ pub(crate) fn engine_settings_check<'s, Own: OwnIndexAdvice>(
     Own::settings_check(&Evidence { place, context, plans: context.source.plans() })
 }
 
-/// A check that every engine shares, with what only the engine of this scan finds beside it.
-pub(crate) struct WithOwn<'s, Shared> {
-    shared: Shared,
-    own: Option<Box<dyn Check + 's>>,
-}
-
-impl<'s, Shared: Check> WithOwn<'s, Shared> {
-    pub(crate) fn bind(
-        check: SharedCheck,
-        declaration: &'static CheckDecl,
-        shared: Shared,
-        context: &CheckContext<'s>,
-    ) -> Result<Self> {
-        Ok(Self { shared, own: beside(check, declaration, context)? })
-    }
-}
-
-impl<Shared: Check> Check for WithOwn<'_, Shared> {
-    fn declaration(&self) -> &CheckDecl {
-        self.shared.declaration()
-    }
-
-    fn run(&self, scan: &Scan<'_>) -> Result<Findings> {
-        let mut findings = self.shared.run(scan)?;
-        if let Some(own) = &self.own {
-            findings.extend(own.run(scan)?);
-        }
-        Ok(findings)
-    }
-}
-
-/// `None` for an engine that has nothing of its own.
+/// What the engine of this scan finds beside a check that every engine shares.
 fn beside<'s>(
     check: SharedCheck,
     shared: &'static CheckDecl,
     context: &CheckContext<'s>,
-) -> Result<Option<Box<dyn Check + 's>>> {
-    let Some(engine) = engine_of(&context.source.wire().server.engine) else { return Ok(None) };
+) -> Result<Vec<BoundCheck<'s>>> {
+    let Some(engine) = engine_of(&context.source.wire().server.engine) else { return Ok(Vec::new()) };
     engine.beside(check, shared, context)
 }
 
@@ -136,8 +135,18 @@ pub(crate) fn engine_beside<'s, Own: OwnIndexAdvice>(
     check: SharedCheck,
     shared: &'static CheckDecl,
     context: &CheckContext<'s>,
-) -> Result<Option<Box<dyn Check + 's>>> {
-    Own::beside(check, shared, &Evidence { place, context, plans: context.source.plans() })
+) -> Result<Vec<BoundCheck<'s>>> {
+    let evidence = Evidence { place, context, plans: context.source.plans() };
+    let mut found = Vec::new();
+    for own in Own::BESIDE.iter().filter(|own| own.check == check) {
+        let Some(bound) = (own.bind)(shared, &evidence)? else { continue };
+        // Under a name of its own, nobody could tell which check a finding belongs to.
+        if !std::ptr::eq(bound.declaration(), shared) {
+            return Err(EngineRefusal::InvalidSource.into());
+        }
+        found.push(bound);
+    }
+    Ok(found)
 }
 
 /// The engine's own checks, bound to one scan but not run.

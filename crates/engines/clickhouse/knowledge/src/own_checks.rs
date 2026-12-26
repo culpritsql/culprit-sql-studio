@@ -6,9 +6,12 @@ use crate::{
     health::{check, operational_dashboard},
 };
 use culprit_check_kit::{
-    Check, CheckDecl, SharedCheck,
+    Check, SharedCheck,
     index_findings::links::CatalogLinks,
-    own_checks::{CatalogRead, CheckPlace, NothingShared, OwnCheck, OwnChecks, OwnEvidence, OwnFacts, OwnIndexAdvice},
+    own_checks::{
+        BesideShared, CatalogRead, CheckPlace, NothingShared, OwnCheck, OwnChecks, OwnEvidence, OwnFacts,
+        OwnIndexAdvice,
+    },
     own_dashboard::{DashboardFacts, OwnDashboard, OwnTiles},
     own_history::{Comparison, OwnHistory},
 };
@@ -42,6 +45,7 @@ impl OwnChecks for ClickhouseFact {
             bind: |evidence| Ok(Box::new(disk_space::bind(evidence.origin(), observations(&evidence.facts())))),
         },
     ];
+    const BESIDE: &'static [BesideShared<Self>] = &[];
 
     /// The scan itself reads all of them.
     fn is_about(&self, _: &ServerInfo, _: Option<&DatabaseIdentity>) -> bool {
@@ -49,14 +53,6 @@ impl OwnChecks for ClickhouseFact {
     }
 
     fn settings_check<'s>(_: &dyn OwnEvidence<'s, Self>) -> Result<Option<Box<dyn Check + 's>>> {
-        Ok(None)
-    }
-
-    fn beside<'s>(
-        _: SharedCheck,
-        _: &'static CheckDecl,
-        _: &dyn OwnEvidence<'s, Self>,
-    ) -> Result<Option<Box<dyn Check + 's>>> {
         Ok(None)
     }
 }

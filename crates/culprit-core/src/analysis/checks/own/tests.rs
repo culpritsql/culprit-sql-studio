@@ -1,7 +1,7 @@
 use super::{CheckContext, Evidence, admitted_plans, beside, engines, permits_index_on, requested_indexes};
 use crate::{
     ResolvedSnapshot, SnapshotDraft,
-    analysis::{indexes::diagnosis::admitted_catalog, waits::snapshot_with},
+    analysis::{checks::test_own_run, indexes::diagnosis::admitted_catalog, waits::snapshot_with},
     engines::place::tests::shop::{self, Shop},
 };
 use culprit_check_kit::{
@@ -10,7 +10,9 @@ use culprit_check_kit::{
 use culprit_model::{
     FileKind, IndexState,
     resources::{FileScope, SpaceUsage},
+    workload::QueryFamily,
 };
+use culprit_mssql::plan_cache::PlanCacheUse;
 use culprit_portable_roster::{
     AnyNativePlan,
     engine_ids::{MSSQL, POSTGRES, YUGABYTE},
@@ -85,6 +87,29 @@ fn an_engine_without_requests_of_its_own_neither_objects_nor_asks() {
     scanned(&snapshot, |source, _| assert!(requested_indexes(source, source.plans(), &links).unwrap().is_empty()));
 }
 
+#[test]
+fn what_only_the_engine_finds_follows_the_shared_findings_of_the_same_check() {
+    let mut snapshot = crate::analysis::waits::snapshot_with(MSSQL);
+    snapshot.query_families = vec![QueryFamily {
+        key: "orders-by-state".into(),
+        sample: "SELECT id FROM orders WHERE state IN ('open', 'held')".into(),
+        variants: 22.0,
+        executions: 30.0,
+        total_time_ms: 100.0,
+        cached_bytes: None,
+        query_ids: Vec::new(),
+    }];
+    snapshot.mssql_mut().unwrap().plan_cache = Some(PlanCacheUse {
+        single_use_plans: 10_000.0,
+        total_plans: 12_000.0,
+        single_use_bytes: 512.0 * 1024.0 * 1024.0,
+        total_bytes: 768.0 * 1024.0 * 1024.0,
+    });
+    let found = test_own_run(&culprit_check_kit::workload_family::DECLARATION, &snapshot);
+    let ids: Vec<_> = found.iter().map(|finding| finding.id.as_str()).collect();
+    assert_eq!(ids, ["query-family:orders-by-state", "query-family:plan-cache"]);
+}
+
 /// Only a server that keeps an index after its build failed has something to add to the check for unused indexes. The
 /// other shared checks stand alone on every engine.
 #[test]
@@ -96,7 +121,7 @@ fn an_engine_adds_its_own_findings_to_a_shared_check_and_leaves_the_others_alone
             let supplied = Contributions::default();
             let scan = Scan::open(base, source.engine(), &supplied, source.policies()).unwrap();
             let context = CheckContext::new(source, &scan).unwrap();
-            let adds = |check| beside(check, unused, &context).unwrap().is_some();
+            let adds = |check| !beside(check, unused, &context).unwrap().is_empty();
             let profile = source.engine().spec();
             let policy = profile.server_policy(&snapshot.server).unwrap();
             let keeps_failed_builds = profile.inactive_index_state(policy) == IndexState::Invalid;

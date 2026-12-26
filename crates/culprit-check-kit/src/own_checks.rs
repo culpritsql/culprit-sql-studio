@@ -103,7 +103,18 @@ pub struct OwnCheck<Own: OwnChecks> {
     pub place: CheckPlace,
     /// Whether the scan has what the check is about, where a finished read alone doesn't say so.
     pub observed: Option<fn(&OwnFacts<'_, Own>) -> bool>,
-    pub bind: for<'s> fn(&dyn OwnEvidence<'s, Own>) -> Result<Box<dyn Check + 's>>,
+    pub bind: for<'s> fn(&dyn OwnEvidence<'s, Own>) -> Result<BoundCheck<'s>>,
+}
+
+/// A check with the evidence of one scan.
+pub type BoundCheck<'s> = Box<dyn Check + 's>;
+
+/// What only this engine finds beside a check that every engine shares.
+pub struct BesideShared<Own: OwnChecks> {
+    pub check: SharedCheck,
+    /// Its findings follow those of the shared check and belong to it, so it runs under the declaration that it gets
+    /// here. `None` for a scan that has nothing for it.
+    pub bind: for<'s> fn(&'static CheckDecl, &dyn OwnEvidence<'s, Own>) -> Result<Option<BoundCheck<'s>>>,
 }
 
 /// An engine's facts, and every check that only this engine has.
@@ -119,20 +130,14 @@ pub trait OwnChecks: Sized + 'static {
     type Planned: 'static;
     type Prepared<'s>: Default;
     const CHECKS: &'static [OwnCheck<Self>];
+    /// What it adds to checks that every engine shares. The host runs each entry behind its check.
+    const BESIDE: &'static [BesideShared<Self>];
     /// Whether this fact is about the scanned database. A capture that was attached to a scan names its own target, and
     /// [`culprit_protocol::CollectionTarget`] compares the two. What the scan read itself is always about it.
     fn is_about(&self, server: &ServerInfo, scanned: Option<&DatabaseIdentity>) -> bool;
     /// Judges the settings of this scan, for the check about settings that every engine shares. `None` is an engine
     /// that has nothing to say about its settings.
     fn settings_check<'s>(evidence: &dyn OwnEvidence<'s, Self>) -> Result<Option<Box<dyn Check + 's>>>;
-    /// What only this engine finds beside a check that every engine shares. Its findings follow those of the shared
-    /// check and belong to it, so it runs under `shared`, that check's declaration. `None` if the engine has nothing to
-    /// add to this check.
-    fn beside<'s>(
-        check: SharedCheck,
-        shared: &'static CheckDecl,
-        evidence: &dyn OwnEvidence<'s, Self>,
-    ) -> Result<Option<Box<dyn Check + 's>>>;
 }
 
 /// What an engine's own catalog and optimizer say about new indexes.

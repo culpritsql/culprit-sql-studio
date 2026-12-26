@@ -11,7 +11,7 @@ use crate::{
 use culprit_check_kit::{
     Check, CheckDecl, SharedCheck,
     index_findings::links::CatalogLinks,
-    own_checks::{CheckPlace, OwnFacts, OwnIndexAdvice},
+    own_checks::{BoundCheck, CheckPlace, OwnFacts, OwnIndexAdvice},
     own_dashboard::{DashboardFacts, OwnDashboard, OwnTiles},
     own_history::OwnHistory,
 };
@@ -55,7 +55,7 @@ pub(crate) trait EnginePlace: Send + Sync {
         check: SharedCheck,
         shared: &'static CheckDecl,
         context: &CheckContext<'s>,
-    ) -> Result<Option<Box<dyn Check + 's>>>;
+    ) -> Result<Vec<BoundCheck<'s>>>;
     /// Whether an earlier scan can give one of the engine's own facts its start.
     fn compares(&self, snapshot: &SnapshotDraft) -> bool;
     fn compare(&self, previous: &SnapshotDraft, current: &mut SnapshotDraft, scan: &ScanReference);
@@ -135,7 +135,7 @@ where
         check: SharedCheck,
         shared: &'static CheckDecl,
         context: &CheckContext<'s>,
-    ) -> Result<Option<Box<dyn Check + 's>>> {
+    ) -> Result<Vec<BoundCheck<'s>>> {
         own::engine_beside(self, check, shared, context)
     }
 

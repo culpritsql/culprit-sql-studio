@@ -43,9 +43,9 @@ use crate::{
     },
 };
 use culprit_check_kit::{
-    Check, CheckDecl, Contributed, SharedCheck,
+    Check, Contributed, SharedCheck,
     index_findings::links::CatalogLinks,
-    own_checks::{CatalogRead, CheckPlace, OwnCheck, OwnChecks, OwnEvidence, OwnFacts, OwnIndexAdvice},
+    own_checks::{BesideShared, CatalogRead, CheckPlace, OwnCheck, OwnChecks, OwnEvidence, OwnFacts, OwnIndexAdvice},
     own_dashboard::{DashboardFacts, OwnDashboard, OwnTiles},
     own_history::{Comparison, OwnHistory},
 };
@@ -236,6 +236,14 @@ impl<Row: OwnRow<Source: StatementSource> + 'static> OwnChecks for FactIn<Row> {
             bind: |_| Ok(Box::new(LastActualPlans)),
         },
     ];
+    const BESIDE: &'static [BesideShared<Self>] = &[BesideShared {
+        check: SharedCheck::QueryFamily,
+        bind: |shared, evidence| {
+            let cache = evidence.facts().recorded.and_then(|recorded| recorded.plan_cache.as_ref());
+            let bound = cache.map(|cache| PlanCacheCheck::bind(Contributed::new(evidence.origin(), cache), shared));
+            Ok(bound.map(|check| Box::new(check) as Box<dyn Check>))
+        },
+    }];
 
     fn is_about(&self, server: &ServerInfo, scanned: Option<&DatabaseIdentity>) -> bool {
         match self {
@@ -253,20 +261,6 @@ impl<Row: OwnRow<Source: StatementSource> + 'static> OwnChecks for FactIn<Row> {
 
     fn settings_check<'s>(_: &dyn OwnEvidence<'s, Self>) -> Result<Option<Box<dyn Check + 's>>> {
         Ok(Some(Box::new(crate::config_check::MssqlConfigDiagnosis)))
-    }
-
-    fn beside<'s>(
-        check: SharedCheck,
-        shared: &'static CheckDecl,
-        evidence: &dyn OwnEvidence<'s, Self>,
-    ) -> Result<Option<Box<dyn Check + 's>>> {
-        if check != SharedCheck::QueryFamily {
-            return Ok(None);
-        }
-        let Some(cache) = evidence.facts().recorded.and_then(|recorded| recorded.plan_cache.as_ref()) else {
-            return Ok(None);
-        };
-        Ok(Some(Box::new(PlanCacheCheck::bind(Contributed::new(evidence.origin(), cache), shared))))
     }
 }
 

@@ -95,12 +95,21 @@ pub(crate) trait KitCheck: Send + Sync {
 
 #[cfg(test)]
 pub(crate) fn test_kit_run(check: &dyn KitCheck, snapshot: &crate::SnapshotDraft) -> Vec<crate::Finding> {
+    test_context(snapshot, |context| check.diagnose(context).unwrap())
+}
+
+/// What a check of the pipeline is given for this scan.
+#[cfg(test)]
+pub(crate) fn test_context<R>(
+    snapshot: &crate::SnapshotDraft,
+    read: impl FnOnce(&context::CheckContext<'_>) -> R,
+) -> R {
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
     let source = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
     let inputs = super::portable::ScanInputs::new(source).unwrap();
     let supplied = culprit_check_kit::Contributions::default();
     let scan = inputs.scan(&supplied).unwrap();
-    check.diagnose(&context::CheckContext::new(source, &scan).unwrap()).unwrap()
+    read(&context::CheckContext::new(source, &scan).unwrap())
 }
 
 /// Runs one check of an engine's own list.
@@ -124,13 +133,13 @@ macro_rules! check_table {
     ($($area:ident { $($owner:ident::$check:ident => $registered:path,)+ })+) => {
         $(pub(crate) const $area: &[BuiltinCheck] = &[$(&$registered,)+];)+
 
-        static ORDER: std::sync::LazyLock<Vec<BuiltinCheck>> =
+        static ORDER: std::sync::LazyLock<Vec<own::Slot>> =
             std::sync::LazyLock::new(|| own::ordered([$($area,)+].into_iter().flatten().copied()));
 
         /// Every area's checks, in the order they run, and each engine's own ones in the place that it chose. Findings
         /// that rank the same keep this order.
         pub(crate) fn builtins() -> impl Iterator<Item = BuiltinCheck> {
-            ORDER.iter().copied()
+            ORDER.iter().map(|slot| slot as BuiltinCheck)
         }
 
         const _: () = {
