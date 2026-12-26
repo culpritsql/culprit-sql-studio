@@ -2,6 +2,7 @@
 use super::super::*;
 use crate::{
     CollectionTarget, DatasetFields, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, SourcePartition,
+    derived_diagnosis::responsibility::Responsibility,
     diagnostic_revision::{
         DiagnosticInvestigationOutcome, DiagnosticReferences, FocusIntent, HistoryOf, OriginalSpan, RecoveryBasis,
         ReportOrigin, RevisionEvidence, RevisionReport, RevisionSignal,
@@ -56,6 +57,9 @@ impl ReplicationMeasurement for Never {
         match self {}
     }
     fn verification(self) -> Message {
+        match self {}
+    }
+    fn responsible(self) -> Responsibility {
         match self {}
     }
 }
@@ -202,9 +206,6 @@ impl RevisionSignal for Signal {
     fn key(&self) -> Result<String> {
         Ok("waits".into())
     }
-    fn continues(&self, _: &Self) -> bool {
-        false
-    }
     fn statement(&self) -> Option<&StatementId> {
         None
     }
@@ -293,7 +294,7 @@ impl RevisionEpisode for Episode {
         &mut self.0
     }
     fn accepts_read_transition(&self, next: &Self) -> bool {
-        let progress = |episode| ReadProgress { question: EpisodeQuestion::Primary, episode };
+        let progress = |episode| ReadProgress::<Asked, Never> { question: EpisodeQuestion::Primary, episode };
         progress(self).accepts_transition(&progress(next))
     }
     fn has_reusable_context(&self, _: &Asked) -> bool {

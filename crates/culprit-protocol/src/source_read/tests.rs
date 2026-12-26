@@ -10,9 +10,9 @@ use DiagnosticLifecycle::{Active, NoLongerObserved, Resolved, Uncertain};
 use culprit_model::{ErrorCode, MeasurementScope, UtcInstant};
 
 mod episode;
-use episode::{Asked, Episode, Question, Report, Signal, database, evidence};
+use episode::{Asked, Episode, Never, Question, Report, Signal, database, evidence};
 
-type State = SourceReadStageState<episode::Never>;
+type State = SourceReadStageState<Never>;
 
 fn at(minute: u32) -> UtcInstant {
     UtcInstant::parse(&format!("2026-10-01T10:{minute:02}:00Z")).unwrap()
@@ -185,7 +185,7 @@ fn nothing_is_asked_about_an_unobserved_incident_and_a_part_is_all_that_anybody_
     let owes = |lifecycle, analysis, report: bool, question| {
         let report = report.then(|| Report(evidence("report")));
         let history = HistoryOf::<Episode> { lifecycle, analysis, report, ..incident(Signal::Waits) };
-        ReadProgress { question, episode: &Episode(history) }.has_owed_question()
+        ReadProgress::<Asked, Never> { question, episode: &Episode(history) }.has_owed_question()
     };
     for question in [EpisodeQuestion::Primary, EpisodeQuestion::Observation] {
         assert!(owes(Active, Status::Partial, true, question));
