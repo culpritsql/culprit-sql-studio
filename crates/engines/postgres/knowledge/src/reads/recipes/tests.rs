@@ -26,7 +26,7 @@ use crate::{
     retention::{self, RetentionCoverage},
     statements::shipped_catalog,
 };
-use culprit_model::{ActivityKey, NativeIdentity};
+use culprit_model::{ActivityKey, NativeIdentity, error::SourceRefusal};
 use culprit_protocol::{
     CollectionSubject, CollectionTarget, LocalResourceReadScope, NativeReadContext,
     query_definitions::seen::{SeenStatement, SeenStatements},

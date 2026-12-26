@@ -3,6 +3,7 @@ from pathlib import Path
 import re
 
 from boundary_rust import mask_tokens, rust_string_literals, without_doc_attributes
+from driver_safety_inputs import TRANSPORTS
 
 
 WIRE = (Path("crates/culprit-pgwire"), Path("crates/culprit-pgwire-host"))
@@ -12,6 +13,8 @@ PROVIDERS = tuple(Path("crates/engines") / engine / "provider" for engine in ("p
 # A single result-free advisory-lock cleanup call also belongs to the wire session.
 CLEANUP = "SELECT pg_catalog.pg_advisory_unlock_all()"
 CURSOR_STARTS = {"select", "values"}
+# An approval signs the versions of the drivers. Some of these packages have PostgreSQL in their own name.
+DRIVERS = {name for _, names in TRANSPORTS["culprit-pgwire-host"][1:] for name in names}
 NATIVE_SQL = re.compile(
     r"(?<![.\w])(?:select|show|explain|values|insert|delete|update|merge|create|alter|drop|truncate|"
     r"grant|revoke|vacuum|analyze|call|copy|where|join|union|order\s+by|group\s+by)\b(?=[\s(]|$)"
@@ -66,7 +69,7 @@ def verify_source(path, code, shared):
         reject(match.start(), "native result column selection belongs to Knowledge")
 
     for offset, text in rust_string_literals(code):
-        if shared and WIRE_LABEL.search(text):
+        if shared and WIRE_LABEL.search(text) and not (path.name == "drivers.rs" and text in DRIVERS):
             reject(offset, "engine-specific labels, extensions and hints belong to the selected owner")
         if shared and path.name == "trust.rs" and text == CLEANUP:
             continue

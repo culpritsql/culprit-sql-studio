@@ -5602,36 +5602,35 @@ class SemanticBoundaryTests(unittest.TestCase):
             {"name": "rustls", "version": "0.1"},
             {"name": "ring", "version": "0.2"},
         ]
-        original = inputs.driver_source(lock, "clickhouse")
+        original = inputs.driver_source(lock, "culprit-clickhouse-provider")
         lock[1]["version"] = "2.1"
-        self.assertEqual(inputs.driver_source(lock, "clickhouse"), original)
+        self.assertEqual(inputs.driver_source(lock, "culprit-clickhouse-provider"), original)
         lock[3]["version"] = "1.1"
-        self.assertNotEqual(inputs.driver_source(lock, "clickhouse"), original)
+        self.assertNotEqual(inputs.driver_source(lock, "culprit-clickhouse-provider"), original)
         lock[0]["dependencies"] = ["ureq", "ring"]
         with self.assertRaisesRegex(RuntimeError, "ambiguous locked dependency on ureq"):
-            inputs.driver_source(lock, "clickhouse")
+            inputs.driver_source(lock, "culprit-clickhouse-provider")
 
     def test_declared_drivers_follow_the_native_transport_chain(self):
         inputs = BOUNDARIES.driver_safety_inputs
-        for engine, (direct, *dependencies) in inputs.TRANSPORTS.items():
-            package = f"culprit-{engine}-provider"
+        for package, (direct, *dependencies) in inputs.TRANSPORTS.items():
             edges = dict([(package, direct), *dependencies])
             names = {package, *(name for children in edges.values() for name in children)}
             lock = [{"name": name, "version": "1.0", "dependencies": list(edges.get(name, []))}
                     for name in sorted(names)]
-            with self.subTest(engine=engine):
-                initial = inputs.driver_source(lock, engine)
+            with self.subTest(package=package):
+                initial = inputs.driver_source(lock, package)
                 self.assertNotIn(package, initial)
-                self.assertEqual(inputs.driver_source(list(reversed(lock)), engine), initial)
+                self.assertEqual(inputs.driver_source(list(reversed(lock)), package), initial)
                 for driver in lock:
                     name = driver["name"]
                     driver["version"] = "2.0"
-                    changed = inputs.driver_source(lock, engine)
+                    changed = inputs.driver_source(lock, package)
                     self.assertEqual(initial == changed, name.startswith("culprit-"), name)
                     driver["version"] = "1.0"
                 lock.append({"name": package})
                 with self.assertRaisesRegex(RuntimeError, "expected exactly one"):
-                    inputs.driver_source(lock, engine)
+                    inputs.driver_source(lock, package)
 
     def test_read_fingerprint_resolves_the_selected_package_source_and_refuses_missing_edges(self):
         inputs = BOUNDARIES.driver_safety_inputs

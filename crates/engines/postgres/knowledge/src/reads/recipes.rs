@@ -6,11 +6,7 @@ use crate::paged_capture::PageRead::{
     self, Catalog, Cleanup, Definitions, Indexes, InstanceOperational, Operational, Replication, Sequences, Settings,
     Statements, Tables,
 };
-use culprit_model::{
-    Result,
-    SharedResourceKind::Instance,
-    error::{DeclaredRight, SourceRefusal},
-};
+use culprit_model::{Result, SharedResourceKind::Instance, error::DeclaredRight};
 use culprit_protocol::{
     CatalogDefinitionKind as Kind, CollectionBudget, RecipePurpose,
     recipes::{
@@ -48,15 +44,7 @@ pub fn approved(recipe: &str) -> Releases {
 
 /// Refuse a server of another release than the approval covers. Without an approval every supported one is read.
 pub(super) fn check_release(approved: Option<Releases>, version: u32) -> Result<()> {
-    let major = version / 10_000;
-    match approved {
-        Some(approved) if !approved.contains(&major) => {
-            let approved: Vec<_> = approved.iter().map(|major| format!("PostgreSQL {major}")).collect();
-            let approved: Vec<_> = approved.iter().map(String::as_str).collect();
-            Err(SourceRefusal::unapproved_release(&format!("PostgreSQL {major}"), &approved).into_error())
-        }
-        _ => Ok(()),
-    }
+    crate::family::approved_release::check_release("PostgreSQL", approved, &(version / 10_000))
 }
 
 /// A capture gives up early, so a slow server keeps its capacity for its own work.

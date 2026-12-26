@@ -11,6 +11,7 @@ pub mod policy;
 pub mod read;
 pub mod results;
 pub mod rows;
+pub mod safety;
 pub mod trust;
 
 pub use connect::{COLLECTOR, Connector, EXECUTION, INTERACTIVE, SessionLimits, map_error, sql_state};

@@ -223,7 +223,7 @@ impl ReadSession {
         }
     }
     fn setup_sql(&self) -> String {
-        self.connector.with_own_setting(match self.setup {
+        self.connector.policy().with_own_setting(match self.setup {
             SessionSetup::Application(limits) => crate::connect::session_setup(limits),
             SessionSetup::Telemetry => telemetry_setup(&self.budget),
         })

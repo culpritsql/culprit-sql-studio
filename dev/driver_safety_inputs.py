@@ -7,21 +7,21 @@ from pathlib import Path
 # cannot change an approved read. Local adapters connect the edges but their own
 # versions are already covered by the provider's component identity.
 TRANSPORTS = {
-    "clickhouse": (
+    "culprit-clickhouse-provider": (
         ("ureq", "ring"),
         ("ureq", ("ureq-proto", "rustls")),
     ),
-    "mysql": (
+    "culprit-mysql-provider": (
         ("mysql_async",),
         ("mysql_async", ("mysql_common", "rustls", "tokio-rustls")),
     ),
-    "postgres": (
+    "culprit-pgwire-host": (
         ("culprit-pgwire",),
         ("culprit-pgwire", ("tokio-postgres", "tokio-postgres-rustls", "rustls")),
         ("tokio-postgres", ("postgres-protocol", "postgres-types")),
         ("tokio-postgres-rustls", ("tokio-rustls",)),
     ),
-    "mssql": (
+    "culprit-mssql-provider": (
         ("tiberius",),
         ("tiberius", ("tokio-rustls",)),
         ("tokio-rustls", ("rustls",)),
@@ -33,8 +33,9 @@ def provider(engine):
     return Path("crates/engines") / engine / "provider"
 
 
-def output(engine):
-    return provider(engine) / "src/safety/drivers.rs"
+def output(package):
+    engine = package.removeprefix("culprit-").removesuffix("-provider")
+    return (provider(engine) if package.endswith("-provider") else Path("crates") / package) / "src/safety/drivers.rs"
 
 
 def dependency(lock, package, name):
@@ -52,12 +53,11 @@ def dependency(lock, package, name):
     return driver
 
 
-def driver_source(lock, engine):
-    package = f"culprit-{engine}-provider"
+def driver_source(lock, package):
     roots = [entry for entry in lock if entry["name"] == package]
     if len(roots) != 1:
         raise RuntimeError(f"expected exactly one {package} package in Cargo.lock")
-    first, *edges = TRANSPORTS[engine]
+    first, *edges = TRANSPORTS[package]
     resolved = {package: roots[0]}
     for parent, drivers in [(package, first), *edges]:
         for name in drivers:
@@ -76,7 +76,7 @@ def driver_source(lock, engine):
 
 def synchronize(root, *, write=False):
     lock = tomllib.loads((root / "Cargo.lock").read_text())["package"]
-    expected = {output(engine): driver_source(lock, engine) for engine in TRANSPORTS}
+    expected = {output(package): driver_source(lock, package) for package in TRANSPORTS}
     for path, source in expected.items():
         file = root / path
         if file.is_file() and file.read_text() == source:

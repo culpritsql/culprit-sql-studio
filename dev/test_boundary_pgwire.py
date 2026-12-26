@@ -69,6 +69,7 @@ class PgwireBoundaryTests(unittest.TestCase):
             ('use culprit_yugabyte_knowledge as native;', "wire policy"),
             ('fn owner() { EngineId::from_static("future") }', "wire policy"),
             ('const TIP: &str = "provider.postgres.error.no_plan";', "selected owner"),
+            ('const DRIVERS: &[&str] = &["tokio-postgres"];', "selected owner"),
             ('const DECORATE: &str = "/*+ Set(yb_enable_optimizer_statistics on) */";', "selected owner"),
             ('fn setup() { execute("SELECT hypopg_reset()"); }', "selected owner"),
             ('fn observe() { row.text("schema"); }', "column selection"),
@@ -95,9 +96,10 @@ class PgwireBoundaryTests(unittest.TestCase):
             ('fn grade_signal(level: f64) { level > 0.8 }', "native decoding"),
         ))
 
-    def test_only_the_shared_lock_release_and_common_plan_column_are_allowed(self):
+    def test_only_the_lock_release_the_plan_column_and_the_names_of_drivers_are_allowed(self):
         package = WIRE[1]
-        self.write(package, "mod trust; mod generic;")
+        self.write(package, "mod trust; mod generic; mod drivers;")
+        self.write(package, 'const DRIVERS: &[&str] = &["tokio-postgres", "postgres-types"];', "src/drivers.rs")
         self.write(package, 'fn end() { send("SELECT pg_catalog.pg_advisory_unlock_all()"); }', "src/trust.rs")
         self.write(package, 'fn plan() { row.text("QUERY PLAN"); }', "src/generic.rs")
         self.check()

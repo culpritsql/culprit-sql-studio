@@ -62,6 +62,17 @@ pub struct WirePolicy {
     pub lost_read: LostReadPolicy,
 }
 
+impl WirePolicy {
+    /// What the server gets as the setup of a session: the shared part, then the setting of its own engine.
+    pub(crate) fn with_own_setting(&self, mut setup: String) -> String {
+        if let Some(own) = self.own_setting {
+            setup.push_str("; ");
+            setup.push_str(&culprit_pgwire::rows::tagged(own));
+        }
+        setup
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn fixture(id: EngineId) -> &'static WirePolicy {
     use crate::fixture as engine_ids;

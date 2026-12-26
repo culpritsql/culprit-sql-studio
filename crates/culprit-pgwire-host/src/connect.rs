@@ -297,16 +297,8 @@ impl Connector {
 
     /// Give a session its settings, so that it can say which limit it has, and write it down before its first read.
     async fn set_up(&self, client: &WireClient, login: Option<i32>, limits: SessionLimits) -> Result<()> {
-        client.batch_execute(&self.with_own_setting(session_setup(limits))).await.map_err(map_error)?;
+        client.batch_execute(&self.policy.with_own_setting(session_setup(limits))).await.map_err(map_error)?;
         self.write_down(client, login).await
-    }
-
-    pub(crate) fn with_own_setting(&self, mut setup: String) -> String {
-        if let Some(own) = self.policy.own_setting {
-            setup.push_str("; ");
-            setup.push_str(&culprit_pgwire::rows::tagged(own));
-        }
-        setup
     }
 
     /// A session with the settings of its server, for test fixtures only.
