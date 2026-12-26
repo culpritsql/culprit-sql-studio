@@ -1,10 +1,15 @@
 //! What an engine's hashes and keys say about a recorded query. Only its Knowledge knows their names and meaning.
 use culprit_model::workload::family::{FamilyDifference, RecordedQuery};
+use culprit_protocol::CountedSource;
 use std::collections::BTreeMap;
 
 pub trait RecordedStatements: Send + Sync {
     /// `None` when nobody can say which other queries this one belongs to, such as when its hash is missing.
     fn identify<'q>(&self, query: &RecordedQuery<'q>) -> Option<StatementIdentity<'q>>;
+
+    /// The read of its counters whose hours can be ranked. `None` for an engine with a history of its own, and for one
+    /// whose counters nobody ranks by the hour yet.
+    fn counted_source(&self) -> Option<&'static CountedSource>;
 }
 
 pub struct StatementIdentity<'q> {

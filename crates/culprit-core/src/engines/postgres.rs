@@ -133,17 +133,15 @@ impl super::NativeStatementCounters for Postgres {
         originals: &[&'a crate::evidence::NativeProjection<'a>],
         rank: super::RankStatements<'_>,
     ) -> culprit_model::Result<Option<crate::RetainedStatements>> {
-        use culprit_postgres_knowledge::synthesis::statement_counters::{CounterPoint, Population};
+        use culprit_postgres_knowledge::synthesis::statement_counters::CounterPoint;
         let Some(point) = counters.capture().and_then(CounterPoint::guarded) else { return Ok(None) };
         let Some(selected) = counters.definitions::<crate::evidence::NativeRange>(originals)? else {
             return Ok(None);
         };
         let preceding = selected.preceding().and_then(|roster| roster.capture()).and_then(CounterPoint::guarded);
-        let Population { workload, limitations, partial, evidence } =
-            point.project(selected.entries(), preceding, |identity| counters.entry_id(identity), rank)?;
-        let query_evidence = selected.bind(evidence)?;
-        let workload = crate::WorkloadNative::default().join(workload)?;
-        Ok(Some(crate::RetainedStatements { workload, limitations, partial, query_evidence }))
+        let found = point.project(selected.entries(), preceding, |identity| counters.entry_id(identity), rank)?;
+        let coverage = (found.limitations, found.partial);
+        crate::RetainedStatements::join(found.workload, coverage, selected.bind(found.evidence)?).map(Some)
     }
 }
 

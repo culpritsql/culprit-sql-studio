@@ -126,6 +126,7 @@ fn recorded_in(hour: UtcHour, query: NativeQueryIdentity) -> RecordedHour {
     RecordedHour {
         history: CollectedQueryPopulation::Unpartitioned,
         hour: heavy.hour.clone(),
+        until: hour.end().unwrap(),
         heavy: vec![heavy],
         finished: vec![],
     }

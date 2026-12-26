@@ -1106,6 +1106,7 @@ name = "culprit-check-kit"
 version = "0.7.3"
 dependencies = [
  "culprit-model",
+ "culprit-protocol",
  "serde",
  "serde_json",
  "ts-rs",

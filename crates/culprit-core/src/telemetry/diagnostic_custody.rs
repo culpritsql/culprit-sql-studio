@@ -136,11 +136,12 @@ pub fn source_read_result_focus<'a>(
     Ok(Some(focus.as_ref()))
 }
 
-/// Query Store returns every query, statement and plan of its interval, which can be many megabytes. A diagnosis can only
+/// Such a capture has every query, statement and plan of its interval, which can be many megabytes. A diagnosis can only
 /// need the row of a failed query again, so it takes no other row back from the archive. The incident of a statement that
 /// needed much of an hour is decided while the capture is still here, and it asks nothing about its rows later.
 pub fn takes_back_incident_rows_only(source: &CollectionDescription) -> bool {
-    diagnostic_original_source_kind(source) == Some(DiagnosticSourceKind::QueryHistory)
+    let kind = diagnostic_original_source_kind(source);
+    matches!(kind, Some(DiagnosticSourceKind::QueryHistory | DiagnosticSourceKind::StatementCounters))
 }
 
 pub fn takes_back(source: &CollectionDescription, row: &TelemetryRecord) -> bool {

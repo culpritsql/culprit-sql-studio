@@ -18,6 +18,7 @@ serde.workspace = true
 serde_json.workspace = true
 ts-rs.workspace = true
 culprit-model = { path = "../culprit-model", default-features = false }
+culprit-protocol = { path = "../culprit-protocol", default-features = false }
 
 [dev-dependencies]
 culprit-model = { path = "../culprit-model", default-features = false, features = ["native-profile", "test-support"] }

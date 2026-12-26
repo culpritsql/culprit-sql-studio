@@ -23,6 +23,10 @@ impl RecordedStatements for OneQueryPerStatement {
             level: if query.context.contains_key("called") { CallLevel::Nested } else { CallLevel::TopLevel },
         })
     }
+
+    fn counted_source(&self) -> Option<&'static culprit_protocol::CountedSource> {
+        None
+    }
 }
 
 struct Query {

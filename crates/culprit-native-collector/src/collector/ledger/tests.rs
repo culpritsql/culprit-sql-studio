@@ -150,7 +150,7 @@ fn an_interval_is_compared_with_every_history_of_its_own_database() {
     let page = |scope: String, hours: i64| HourPage { scope, ..whole(own.earlier(hours).0, 1.0) };
     let scopes = [database.clone(), format!("{database}/secondary"), format!("{database}2")];
     write(&mut journal, scopes.iter().flat_map(|scope| [0, 24, 25].map(|hours| page(scope.clone(), hours))).collect());
-    let pages = journal.with_conn(|conn| to_compare(conn, &source)).unwrap();
+    let pages = journal.with_conn(|conn| to_compare(conn, &source, &[])).unwrap();
     let found: BTreeSet<_> = pages.hours.into_iter().map(|page| (page.scope, own.0 - page.hour.0)).collect();
     let expected = scopes[..2].iter().flat_map(|scope| [0, 24].map(|hours| (scope.clone(), hours)));
     assert_eq!(found, expected.collect());
@@ -221,7 +221,7 @@ fn a_statement_is_still_the_same_one_after_a_restart() {
         drop(first);
 
         let reopened = Journal::open(&root.path().join("journal.sqlite3"), &"a".repeat(32), true).unwrap();
-        let saved = reopened.with_conn(|conn| to_compare(conn, &source)).unwrap();
+        let saved = reopened.with_conn(|conn| to_compare(conn, &source, &[])).unwrap();
         let (mut ranked, mut page) = read_of(&source, after.clone(), &interval);
         rules::compare(&mut ranked, &mut page, &saved).unwrap();
         assert_eq!(ranked.followed_as(after), FollowedAs::Statement { id: before.clone() });
@@ -268,7 +268,7 @@ fn a_resource_history_goes_on_from_its_own_hour_and_the_one_before_it() {
     let scope = source.target.telemetry_id().unwrap();
     let of_the_database = |hour| HourPage { scope: scope.clone(), ..whole(hour, 1.0) };
     write(&mut journal, vec![of_the_database(498), of_the_database(499), of_the_database(500), whole(500, 1.0)]);
-    let mut found = journal.with_conn(|conn| to_compare(conn, &source)).unwrap();
+    let mut found = journal.with_conn(|conn| to_compare(conn, &source, &[])).unwrap();
     found.hours.sort_by_key(|page| page.hour);
     assert!(found.older.is_empty());
     assert_eq!(found.hours, [of_the_database(499), of_the_database(500)]);

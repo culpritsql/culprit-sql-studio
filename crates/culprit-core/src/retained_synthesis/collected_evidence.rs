@@ -211,13 +211,7 @@ fn finish_population(
         prepared;
     let runtime_totals = totals.as_ref().map(CapturedTotals::report);
     let mut hour = hour_of(capture, &population, workload.as_ref())?;
-    let ranked = workload.as_mut().and_then(|workload| workload.contributors.as_mut());
-    if let (Some(ranked), Some(hour), Some(earlier)) = (ranked, &mut hour, policy.earlier) {
-        let ledger::ComparedHour { heavy, finished } = ledger::compare(ranked, &mut hour.page, earlier)?;
-        if let Some(recorded) = &mut hour.recorded {
-            (recorded.heavy, recorded.finished) = (heavy, finished);
-        }
-    }
+    compare(workload.as_mut(), hour.as_mut(), policy.earlier)?;
     let mut snapshot = snapshot(capture, &capture.source().target, workload, partial, policy, engine)?;
     policy.catalogs.apply(&mut snapshot);
     let mut limitations = report_limitations(
@@ -260,21 +254,41 @@ fn hour_of(
 ) -> Result<Option<AnalyzedHour>> {
     let Some(ranked) = workload.and_then(|workload| workload.contributors.as_ref()) else { return Ok(None) };
     let source = capture.source();
-    let Some(history) = source.query_history() else { return Ok(None) };
+    let ([period], Some(recorded)) = (ranked.whole.as_slice(), source.recorded_in(population)) else {
+        return Ok(None);
+    };
     let Some(scope) = ledger::scope(&source.target.telemetry_id()?, population)? else { return Ok(None) };
     let read = ledger::ReadInterval {
         scope,
         source: source.source.clone(),
-        query_ids: history.query_ids.clone(),
-        recording: history.recording,
+        query_ids: recorded.query_ids,
+        recording: recorded.recording,
         read_at: UtcInstant::parse(capture.collected_until()).map_err(|_| locate_error!(invalid()))?,
         input: Digest::json(capture.original()).map_err(|_| locate_error!(invalid()))?,
     };
     let Some(page) = ledger::page_of(read, ranked)? else { return Ok(None) };
     let Some(hour) = page.hour.start() else { return Ok(None) };
-    let recorded = RecordedHour { history: population.clone(), hour, heavy: Vec::new(), finished: Vec::new() };
-    let next = ledger::next_page_of(&page, &history.interval);
+    let read = UtcInstant::parse(&period.interval.until).map_err(|_| locate_error!(invalid()))?;
+    let until = page.hour.end().map_or(read.clone(), |end| read.min(end));
+    let recorded = RecordedHour { history: population.clone(), hour, until, heavy: Vec::new(), finished: Vec::new() };
+    let next = ledger::next_page_of(&page, &period.interval);
     Ok(Some(AnalyzedHour { page, next, recorded: Some(recorded) }))
+}
+
+/// Says of each statement what it did in earlier hours, and which ones needed far more now.
+fn compare(
+    workload: Option<&mut Workload>,
+    hour: Option<&mut AnalyzedHour>,
+    earlier: Option<&EarlierPages>,
+) -> Result<()> {
+    let ranked = workload.and_then(|workload| workload.contributors.as_mut());
+    if let (Some(ranked), Some(hour), Some(earlier)) = (ranked, hour, earlier) {
+        let ledger::ComparedHour { heavy, finished } = ledger::compare(ranked, &mut hour.page, earlier)?;
+        if let Some(recorded) = &mut hour.recorded {
+            (recorded.heavy, recorded.finished) = (heavy, finished);
+        }
+    }
+    Ok(())
 }
 
 fn snapshot(

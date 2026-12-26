@@ -3,7 +3,11 @@ use super::{
     family::{MAX_FAMILY_MEMBERS, StatementId, WorkExtent},
     share::{EarlierHours, HourCompared, WorkMeasure},
 };
-use crate::{NativeQueryIdentity, Unit, UtcInstant, derived_diagnosis::CollectedQueryPopulation, ledger::TextRules};
+use crate::{
+    NativeQueryIdentity, Unit, UtcInstant,
+    derived_diagnosis::CollectedQueryPopulation,
+    ledger::{TextRules, UtcHour},
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
@@ -16,10 +20,22 @@ pub struct RecordedHour {
     pub history: CollectedQueryPopulation,
     /// When the hour started.
     pub hour: UtcInstant,
+    /// How far it was read. At most up to its end.
+    pub until: UtcInstant,
     /// The statements that needed a large part of it, also if that is normal for them.
     pub heavy: Vec<HeavyStatement>,
     /// The hour is over with this capture. These had a large part of it at some time before that.
     pub finished: Vec<FinishedHour>,
+}
+
+impl RecordedHour {
+    pub fn is_valid(&self) -> bool {
+        let hour = UtcHour::containing(&self.hour);
+        hour.start().as_ref() == Some(&self.hour)
+            && self.hour < self.until
+            && hour.end().is_some_and(|end| self.until <= end)
+            && self.finished.iter().all(FinishedHour::is_valid)
+    }
 }
 
 /// What a statement had of an hour in the end.

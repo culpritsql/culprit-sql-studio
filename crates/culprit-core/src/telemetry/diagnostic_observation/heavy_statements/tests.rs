@@ -180,8 +180,13 @@ fn captured_part(
         (reference, record)
     });
     let rows = rows.collect();
-    let recorded =
-        RecordedHour { history: CollectedQueryPopulation::Unpartitioned, hour: at(number), heavy, finished: vec![] };
+    let recorded = RecordedHour {
+        history: CollectedQueryPopulation::Unpartitioned,
+        hour: at(number),
+        until: minute(number, until.min(60)),
+        heavy,
+        finished: vec![],
+    };
     Captured { source, input, rows, recorded }
 }
 
@@ -528,6 +533,9 @@ fn a_statement_without_rows_in_the_capture_is_refused() {
     let mut moved = opened();
     moved.recorded.hour = hour_of_day(1).start().unwrap();
     assert!(moved.evidence().is_err());
+    let mut shorter = opened();
+    shorter.recorded.until = minute(0, 40);
+    assert!(shorter.evidence().is_err(), "the capture has more of the hour");
 }
 
 #[test]

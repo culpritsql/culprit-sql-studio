@@ -2,10 +2,10 @@
 
 mod statement_counters;
 pub use statement_counters::{
-    CountedStatements, EarlierTotals, MAX_BLOCK_STATEMENTS, StatementCapture, StatementContribution, StatementCounter,
-    StatementCounterBlock, StatementCounterRead, StatementCounterRow, StatementCounterSample, StatementCounterSnapshot,
-    StatementDistribution, StatementObservation, StatementPoint, StatementPopulation, StatementQueryMetrics,
-    StatementsSince, UnlistedStatements,
+    CountedHistory, CountedSource, CountedStatements, EarlierTotals, MAX_BLOCK_STATEMENTS, StatementCapture,
+    StatementContribution, StatementCounter, StatementCounterBlock, StatementCounterRead, StatementCounterRow,
+    StatementCounterSample, StatementCounterSnapshot, StatementDistribution, StatementObservation, StatementPoint,
+    StatementPopulation, StatementQueryMetrics, StatementsSince, UnlistedStatements,
 };
 mod sample_history;
 pub use sample_history::{SampleHistoryDescription, SampleHistoryHeader};

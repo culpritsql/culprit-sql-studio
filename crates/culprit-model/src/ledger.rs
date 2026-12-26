@@ -38,6 +38,11 @@ impl UtcHour {
         UtcInstant::from_datetime(chrono::DateTime::from_timestamp(seconds, 0)?).ok()
     }
 
+    /// When the next one starts.
+    pub fn end(self) -> Option<UtcInstant> {
+        Self(self.0.checked_add(1)?).start()
+    }
+
     pub fn earlier(self, hours: i64) -> Self {
         Self(self.0 - hours)
     }

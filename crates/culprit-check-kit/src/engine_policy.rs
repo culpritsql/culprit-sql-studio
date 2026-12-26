@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use culprit_model::finding::BriefRules;
 use culprit_model::plan::{PlanRuleId, PortablePlan};
 use culprit_model::{Engine, EngineId, GrammarProfile, PlanPolicy, RosterBuildError};
+use culprit_protocol::CountedSource;
 
 use crate::SharedCheck;
 use crate::connection_churn::ConnectionChurnRule;
@@ -225,6 +226,10 @@ impl AnalysisPolicies {
 
     pub fn recorded_statements(&self, engine: Engine) -> Option<&'static dyn RecordedStatements> {
         self.entries.get(engine.id().as_str())?.recorded_statements
+    }
+
+    pub fn counted_source(&self, engine: &EngineId) -> Option<&'static CountedSource> {
+        self.entries.get(engine.as_str())?.recorded_statements?.counted_source()
     }
 
     pub fn large_value_advice(&self, engine: Engine) -> Option<&'static NativeTableAdvice> {

@@ -179,6 +179,10 @@ mod tests {
                 level: CallLevel::NotRecorded,
             })
         }
+
+        fn counted_source(&self) -> Option<&'static culprit_protocol::CountedSource> {
+            None
+        }
     }
 
     struct Ranks(crate::analysis::Pipeline);

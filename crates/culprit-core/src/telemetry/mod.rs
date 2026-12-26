@@ -136,6 +136,7 @@ pub use readable_secondary_recovery::{
     ReadableSecondaryRecoveryReport, recovery_source_read,
 };
 mod recipes;
+mod recorded_history;
 mod replication;
 mod replication_snapshot;
 mod replication_trends;

@@ -5,7 +5,7 @@ use crate::collector::outbox::{
     repository::{CaptureTx, JournalRead},
 };
 use culprit_checks::ledger::{self as rules, DAYS_KEPT, DaysBefore, HoursBefore, LedgerPages, PageSize, Saving, Taken};
-use culprit_core::telemetry::CollectionDescription;
+use culprit_core::telemetry::{CollectionDescription, ExportedRecord};
 use culprit_model::{
     Result,
     ledger::{DayPage, EarlierPages, HourPage, UtcDay, UtcHour},
@@ -29,12 +29,16 @@ impl LedgerPages for SavedPages<'_> {
 }
 
 /// What is known of the hours that this original is compared with or continues, from each history of its database.
-pub(crate) fn to_compare(conn: &JournalRead<'_>, source: &CollectionDescription) -> Result<EarlierPages> {
+pub(crate) fn to_compare(
+    conn: &JournalRead<'_>,
+    source: &CollectionDescription,
+    rows: &[ExportedRecord],
+) -> Result<EarlierPages> {
     let database = source.target.telemetry_id()?;
     let scopes = saved::scope_names(conn)?;
     let mut own = scopes.iter().map(String::as_str).filter(|scope| rules::is_history_of(&database, scope));
-    if let Some(history) = source.query_history() {
-        return rules::read_earlier(&SavedPages(conn), own, &history.interval);
+    if let Some(from) = source.recorded_from(rows.iter().map(|row| &row.record)) {
+        return rules::read_earlier(&SavedPages(conn), own, UtcHour::containing(&from));
     }
     let samples = source.observation.samples();
     let Some(window) = samples.and_then(|read| rules::hours_for_limits(read.from(), read.until())) else {

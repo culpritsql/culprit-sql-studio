@@ -16,6 +16,18 @@ pub struct RetainedStatements {
     pub query_evidence: culprit_evidence::original_projection::finding::StatementEvidence,
 }
 
+impl RetainedStatements {
+    /// Counters have no evidence that only their engine knows.
+    pub(crate) fn join(
+        workload: Option<culprit_model::workload::Workload>,
+        (limitations, partial): (Vec<culprit_model::derived_diagnosis::CollectedAnalysisLimitation>, bool),
+        query_evidence: culprit_evidence::original_projection::finding::StatementEvidence,
+    ) -> culprit_model::Result<Self> {
+        let workload = crate::WorkloadNative::default().join(workload)?;
+        Ok(Self { workload, limitations, partial, query_evidence })
+    }
+}
+
 pub trait NativeStatementCounters: Send + Sync {
     /// Source-owned native statement qualifiers may identify a compute member. A scope label, endpoint or query
     /// identifier alone cannot supply that identity; the enclosing read must independently qualify its epoch.

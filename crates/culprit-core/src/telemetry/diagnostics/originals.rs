@@ -7,13 +7,11 @@ use super::{
 };
 use crate::telemetry::NativeDataset;
 use culprit_check_kit::incident_limit::{IncidentLimit, LimitedIncident};
-use culprit_checks::{ledger::hour_of, work_share::incident};
+use culprit_checks::work_share::incident;
 use culprit_model::{
     Digest,
-    derived_diagnosis::CollectedQueryPopulation,
     i18n::{Message, MessageValue},
     ids::valid_evidence_key,
-    ledger::UtcHour,
     message,
     time::ObservationBounds,
     workload::heavy::HeavyStatement,
@@ -50,6 +48,7 @@ pub enum DiagnosticSourceKind {
     QueryHistory,
     WorkerQueues,
     Deadlocks,
+    StatementCounters,
 }
 impl DiagnosticSourceKind {
     fn admission_owner(&self) -> Option<culprit_model::EngineId> {
@@ -58,7 +57,7 @@ impl DiagnosticSourceKind {
             Self::MemoryFailures | Self::Cleanup | Self::TaskSpace | Self::QueryHistory | Self::WorkerQueues => {
                 Some(crate::engines::admission_ids::MSSQL)
             }
-            Self::Provider(_) | Self::NativeFailures | Self::Deadlocks => None,
+            Self::Provider(_) | Self::NativeFailures | Self::Deadlocks | Self::StatementCounters => None,
         }
     }
 
@@ -102,6 +101,7 @@ impl culprit_protocol::diagnostic_scope::DiagnosticSource for DiagnosticSourceKi
             | Self::NativeFailures
             | Self::Cleanup
             | Self::TaskSpace
+            | Self::StatementCounters
             | Self::WorkerQueues => DiagnosticPeriod::Current,
         }
     }
@@ -231,7 +231,10 @@ impl DiagnosticOriginalCondition {
         match (self, key) {
             (Self::Provider { incident }, key) => incident.native().accepts_identity(key),
             (Self::DeadlockEvent, NativeRecordIdentity::Deadlock { .. })
-            | (Self::HeavyStatement { .. }, NativeRecordIdentity::Runtime(_)) => true,
+            | (
+                Self::HeavyStatement { .. },
+                NativeRecordIdentity::Runtime(_) | NativeRecordIdentity::Operational { .. },
+            ) => true,
             (
                 Self::ClickHouse(_) | Self::MysqlError | Self::PostgresFailure | Self::RepeatedFailure { .. },
                 NativeRecordIdentity::Operational { .. },
@@ -337,7 +340,7 @@ impl DiagnosticOriginalCondition {
 pub fn diagnostic_original_source_kind(source: &CollectionDescription) -> Option<DiagnosticSourceKind> {
     diagnostic_original_input_qualification(Some(source)).source()
 }
-pub(super) fn scope(source: &CollectionDescription) -> Result<DiagnosticScope> {
+pub(in crate::telemetry) fn scope(source: &CollectionDescription) -> Result<DiagnosticScope> {
     let (kind, measurement_scope) =
         qualification::qualify(source).map_err(|_| culprit_model::locate_error!(invalid()))?;
     let scope = DiagnosticScope {
@@ -354,35 +357,6 @@ pub(super) fn scope(source: &CollectionDescription) -> Result<DiagnosticScope> {
         .map(str::to_owned),
     };
     scope.is_valid().then_some(scope).ok_or_else(|| culprit_model::locate_error!(invalid()))
-}
-impl CollectionDescription {
-    /// Every hour of one query history shares this scope, so an incident can last longer than one of them.
-    pub(crate) fn history_scope(&self, history: CollectedQueryPopulation) -> Result<DiagnosticScope> {
-        let DiagnosticScope { target, partition, source, measurement_scope, native_epoch, .. } = scope(self)?;
-        let population = DiagnosticPopulation::QueryHistory { history };
-        let scope = DiagnosticScope { target, partition, source, population, measurement_scope, native_epoch };
-        let is_valid = self.query_history().is_some() && scope.is_valid();
-        is_valid.then_some(scope).ok_or_else(|| culprit_model::locate_error!(invalid()))
-    }
-
-    /// The scope of this capture for an incident of the given one.
-    pub(crate) fn scope_like(&self, scope: &DiagnosticScope) -> Result<DiagnosticScope> {
-        match &scope.population {
-            DiagnosticPopulation::QueryHistory { history } => self.history_scope(history.clone()),
-            DiagnosticPopulation::Activity { .. } | DiagnosticPopulation::Source { .. } => self.diagnostic_scope(),
-        }
-    }
-
-    /// The hour that the recorded statements are from. `None` if they aren't all from the same one.
-    pub(in crate::telemetry) fn recorded_hour(&self) -> Option<UtcHour> {
-        hour_of(&self.query_history()?.interval)
-    }
-
-    /// How far that hour was read.
-    pub(in crate::telemetry) fn recorded_until(&self) -> Option<UtcInstant> {
-        let end = UtcHour(self.recorded_hour()?.0 + 1).start()?;
-        Some(UtcInstant::parse(&self.query_history()?.interval.until).ok()?.min(end))
-    }
 }
 impl DiagnosticSignal {
     /// What opened the incident of a statement.

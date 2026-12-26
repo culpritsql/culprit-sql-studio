@@ -146,8 +146,8 @@ impl Files {
         // The queue analyzes the originals in their order, and what it keeps of them is saved only with their results. So a
         // second attempt starts from the same hours and answers and gives the same result.
         let (hours, answers) = self.journal.with_conn(|conn| {
-            let primary = input.primary();
-            Ok((ledger::to_compare(conn, primary.source())?, answers::about(conn, primary.records())?))
+            let (source, rows) = (input.primary().source(), input.primary().records());
+            Ok((ledger::to_compare(conn, source, rows)?, answers::about(conn, rows)?))
         })?;
         let input = input.with_earlier_hours(hours).with_earlier_answers(answers);
         let analyzer = synthesizer.analyzer();

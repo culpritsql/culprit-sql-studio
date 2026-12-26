@@ -89,13 +89,14 @@ impl Replayed {
         let mut recorded = RecordedHour {
             history: CollectedQueryPopulation::Unpartitioned,
             hour: hour.start().unwrap(),
+            until: until.clone(),
             heavy: vec![],
             finished: vec![],
         };
         let was_large = || self.hours.last().is_some_and(|page| page.hour == hour && !page.large_so_far.is_empty());
         if minutes > 0.0 || was_large() {
             let saved = Saved(self.hours.clone(), self.days.clone());
-            let earlier = read_earlier(&saved, ["database-1"], &interval).unwrap();
+            let earlier = read_earlier(&saved, ["database-1"], hour).unwrap();
             let said = compare(&mut ranked, &mut page, &earlier).unwrap();
             (recorded.heavy, recorded.finished) = (said.heavy, said.finished);
             assert!(ranked.is_valid());

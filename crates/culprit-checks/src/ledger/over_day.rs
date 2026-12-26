@@ -4,7 +4,7 @@ use super::{
     heavy_hour::{own_key, whole_key},
 };
 use culprit_model::{
-    ledger::{LedgerKey, Reading, UtcHour},
+    ledger::{LedgerKey, Reading},
     workload::{
         family::{StatementId, WorkExtent},
         share::{RecordedShare, ShareOf, WorkMeasure},
@@ -40,7 +40,7 @@ pub(super) fn share_over_day(
         whole,
         whole_extent,
         from: first.start()?.to_string(),
-        until: UtcHour(last.0 + 1).start()?.to_string(),
+        until: last.end()?.to_string(),
         periods: u32::try_from(read.len()).ok()?,
         expected_periods: u32::try_from(last.0 - first.0 + 1).ok()?,
         calls: read.iter().map(|(.., calls)| Some(calls.exact()?.size())).sum(),

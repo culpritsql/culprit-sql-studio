@@ -776,12 +776,13 @@ async fn scoped_query_and_operational_replay_require_the_catalogs_exact_target()
         &[&counters],
         &pipeline,
         &catalogs::CatalogContext::default(),
+        None,
         &roster,
     )
     .unwrap();
     assert!(matches!(output, statement_counters::StatementCounterOutcome::CounterOnly { .. }));
     let Err(error) =
-        statement_counters::analyze_statement_counters_in(&counters, &[&counters], &pipeline, &foreign, &roster)
+        statement_counters::analyze_statement_counters_in(&counters, &[&counters], &pipeline, &foreign, None, &roster)
     else {
         panic!("counter-only replay accepted a foreign catalog");
     };
@@ -1351,8 +1352,9 @@ async fn counter_only_replay_still_requires_the_issued_scope_positions_and_diges
     let pipeline = culprit_core::analysis::Pipeline::builtin();
     let roster = culprit_portable_roster::builtin_roster();
     let catalogs = catalogs::CatalogContext::default();
-    let analyze =
-        |input: &NativeProjection<'_>| analyze_statement_counters_in(input, &[input], &pipeline, &catalogs, &roster);
+    let analyze = |input: &NativeProjection<'_>| {
+        analyze_statement_counters_in(input, &[input], &pipeline, &catalogs, None, &roster)
+    };
     let valid = || original.clone();
     let StatementCounterOutcome::CounterOnly { limitations } = analyze(&valid()).unwrap() else { panic!() };
     assert!(limitations.contains(&CollectedAnalysisLimit::MissingQueryDefinition));

@@ -17,7 +17,6 @@ use culprit_model::{
     ActivityKey, UtcInstant,
     error_detail::CollectionStop,
     identity::{FocusedRequestBinding, NativeIdentity},
-    ledger::UtcHour,
     wait_resources::ObservedWaitResource,
 };
 
@@ -37,13 +36,13 @@ mod participants;
 pub use mssql::ReportActivityEvidence;
 mod originals;
 mod tasks;
-pub(super) use originals::OriginalCaptureClassifier;
 pub use originals::{
     DiagnosticInputQualification, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticSourceKind,
     OriginalIncidentDetail, OriginalObservationVerdict, ProviderIncident, ProviderIncidentSource,
     diagnostic_original_input_qualification, diagnostic_original_observed_until, diagnostic_original_source_kind,
     mysql_purged_gtids_from_observation, original_revision,
 };
+pub(super) use originals::{OriginalCaptureClassifier, scope as qualified_scope};
 
 pub use culprit_protocol::DiagnosticRecoveryProof;
 pub use culprit_protocol::MAX_DIAGNOSTIC_INPUTS;
@@ -145,16 +144,14 @@ impl DiagnosticEpisode {
             return false;
         }
         if let DiagnosticRecoveryProof::QuietHours { until, .. } = proof {
-            let ended = source.recorded_hour().and_then(|hour| UtcHour(hour.0 + 1).start());
             return intent.is_none()
-                && ended.as_ref() == Some(until)
+                && source.read_past(until)
                 && source.scope_like(&self.scope).is_ok_and(|scope| scope.same_scope(&self.scope))
                 && self.accepts_recovery_receipt(proof);
         }
         if let DiagnosticRecoveryProof::HistoryReplaced { at, .. } = proof {
-            let ended = source.recorded_hour().and_then(|hour| UtcHour(hour.0 + 1).start());
             return intent.is_none()
-                && ended.as_ref() == Some(at)
+                && source.read_hour_until(at)
                 && source.scope_like(&self.scope).is_ok_and(|scope| scope.replaces(&self.scope))
                 && self.accepts_recovery_receipt(proof);
         }

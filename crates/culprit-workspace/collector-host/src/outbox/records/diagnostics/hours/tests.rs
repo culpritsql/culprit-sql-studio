@@ -3,7 +3,7 @@ use crate::outbox::{
     fixture::{FixtureCaptures, journal},
     repository::CaptureJournal,
 };
-use culprit_model::{NativeIdentity, UtcInstant, derived_diagnosis::CollectedQueryPopulation};
+use culprit_model::{NativeIdentity, UtcInstant, derived_diagnosis::CollectedQueryPopulation, ledger::UtcHour};
 
 const VERSION: u32 = 7;
 
@@ -35,7 +35,8 @@ fn enrolled(root: &std::path::Path, inputs: &[Input<'_>]) -> CaptureJournal<Fixt
 
 fn hour(at: &str) -> RecordedHour {
     let hour = UtcInstant::parse(at).unwrap();
-    RecordedHour { history: CollectedQueryPopulation::Unpartitioned, hour, heavy: vec![], finished: vec![] }
+    let until = UtcHour::containing(&hour).end().unwrap();
+    RecordedHour { history: CollectedQueryPopulation::Unpartitioned, hour, until, heavy: vec![], finished: vec![] }
 }
 
 fn on_replica(of: RecordedHour) -> RecordedHour {

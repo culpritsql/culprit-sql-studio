@@ -2,7 +2,7 @@
 use super::{DAYS_KEPT, DAYS_WITH_HOURS, DaysBefore, HeavyHour, HoursBefore, LedgerPages, pages::followed_entries};
 use crate::query_family::recorded::TEXT_RULES;
 use culprit_model::{
-    Result, TelemetryInterval, UtcInstant,
+    Result,
     ledger::{EarlierPages, HourPage, LedgerKey, LedgerMeasure, LedgerValue, OlderHours, TextRules, UtcHour},
     workload::family::{FollowedAs, StatementId, WorkExtent},
 };
@@ -15,11 +15,9 @@ use std::{
 pub fn read_earlier<'a>(
     saved: &dyn LedgerPages,
     scopes: impl IntoIterator<Item = &'a str>,
-    interval: &TelemetryInterval,
+    hour: UtcHour,
 ) -> Result<EarlierPages> {
     let mut earlier = EarlierPages::default();
-    let Ok(from) = UtcInstant::parse(&interval.from) else { return Ok(earlier) };
-    let hour = UtcHour::containing(&from);
     let window = HeavyHour::LIMIT.window(hour);
     let older_than = window.before.earlier(window.hours.into());
     for scope in scopes {

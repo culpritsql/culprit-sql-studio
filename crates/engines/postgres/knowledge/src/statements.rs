@@ -14,12 +14,16 @@ use crate::scan::pressure::statements_io_column;
 use culprit_model::{
     Counter, Error, ErrorCode, MeasurementScope, NativeQueryIdentity, ObservationBounds, Profile, ResetMarker, Result,
     UtcInstant,
+    derived_diagnosis::CollectedQueryPopulation,
     native_counters::{MeasurementValue, exact_count},
     runtime_measurement::{RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit, StatementCounter},
     time::canonical_time,
     workload::{ParallelWorkerCounts, QueryCosts, StatementTemporaryWork},
 };
-use culprit_protocol::{CollectionStop, NativeRow, StatementCounterSample, StatementDistribution};
+use culprit_protocol::{
+    CollectionStop, CountedHistory, CountedSource, DiagnosticInputIneligibility, NativeRow, QueryIdGeneration,
+    SourcePartition, StatementCounterSample, StatementDistribution,
+};
 use std::ops::RangeInclusive;
 
 pub const PG_WORKERS_REQUESTED: &str = "postgres.parallel-workers-requested";
@@ -37,6 +41,23 @@ const ENTRY_START: &str = "stats_since";
 /// to make room.
 const ALL_RESET: &str = "all_reset";
 const REMOVALS: &str = "removals";
+
+pub static HOURS: CountedSource =
+    CountedSource { name: crate::paged_capture::POSTGRES_STATEMENT_COUNTERS_SOURCE, history };
+
+/// The control file of a cluster has an ID, and a cluster that is set up again gets another one. Only within one of them
+/// does the ID of a statement stay the same, because it's made from the tables' numbers. Its address says which of its
+/// servers counted, so that the work of a standby isn't added to the one of its primary.
+fn history(partition: &SourcePartition) -> Result<CountedHistory, DiagnosticInputIneligibility> {
+    let member = match partition {
+        SourcePartition::InstanceLocal { member: Some(member), .. } if member.is_valid() => member,
+        _ => return Err(DiagnosticInputIneligibility::DatabaseReadOwnerUnavailable),
+    };
+    Ok(CountedHistory {
+        population: CollectedQueryPopulation::Population { identity: member.native.clone() },
+        query_ids: QueryIdGeneration::Known { id: member.namespace.id.clone() },
+    })
+}
 
 struct MetricSpec {
     column: &'static str,
@@ -1092,5 +1113,15 @@ mod tests {
             operational.contains("QuotedRelation::qualified(") && !operational.contains("FROM {namespace}.{name}"),
             "operational::branch must build its relation via QuotedRelation"
         );
+    }
+
+    #[test]
+    fn only_a_known_server_has_a_history() {
+        let member = crate::instance::endpoint("10.0.0.1", "5432", "-42").unwrap();
+        let of = |member| history(&SourcePartition::InstanceLocal { member, epoch: Some("start".into()) });
+        let known = of(Some(member.clone())).unwrap();
+        assert_eq!(known.query_ids, QueryIdGeneration::Known { id: "-42".into() });
+        assert_eq!(known.population, CollectedQueryPopulation::Population { identity: member.native });
+        assert_eq!((of(None), history(&SourcePartition::Target)), (None, None));
     }
 }

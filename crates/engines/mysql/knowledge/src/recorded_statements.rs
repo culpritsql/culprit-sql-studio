@@ -22,6 +22,10 @@ impl RecordedStatements for DigestStatements {
             level: CallLevel::NotRecorded,
         })
     }
+
+    fn counted_source(&self) -> Option<&'static culprit_protocol::CountedSource> {
+        None
+    }
 }
 
 #[cfg(test)]

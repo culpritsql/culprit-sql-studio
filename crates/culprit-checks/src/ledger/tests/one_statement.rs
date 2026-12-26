@@ -114,7 +114,7 @@ impl Collector {
             input: Digest::sha256(format!("{} {minute}", hour.0).as_bytes()),
         };
         let mut page = page_of(read, &ranked).unwrap().unwrap();
-        let earlier = read_earlier(&Saved(self.pages.clone(), vec![]), ["database-1"], &interval).unwrap();
+        let earlier = read_earlier(&Saved(self.pages.clone(), vec![]), ["database-1"], hour).unwrap();
         let heavy = compare(&mut ranked, &mut page, &earlier).unwrap().heavy;
         assert!(ranked.is_valid() && page.is_valid());
         match self.pages.iter_mut().find(|page| page.hour == hour) {
@@ -129,9 +129,10 @@ impl Collector {
     fn follow(&mut self, hour: UtcHour, heavy: Vec<HeavyStatement>) {
         let ledger = open(self.pages.clone(), hours_to_follow(hour));
         let (history, finished) = (CollectedQueryPopulation::Unpartitioned, vec![]);
-        let read = RecordedHour { history, hour: hour.start().unwrap(), heavy, finished };
+        let [start, until] = [hour.start(), hour.end()].map(Option::unwrap);
+        let read = RecordedHour { history, hour: start, until, heavy, finished };
         let after = |opened: &HeavyStatement| {
-            let last_seen_at = &UtcHour(UtcHour::containing(&opened.hour).0 + 1).start().unwrap();
+            let last_seen_at = &UtcHour::containing(&opened.hour).end().unwrap();
             after_hour(OpenIncident { opened, since: &opened.hour, last_seen_at }, &read, &ledger)
         };
         self.after = self.incidents.iter().map(after).collect();

@@ -1,22 +1,22 @@
 use super::{super::tests::*, *};
 use crate::ledger::day;
-use culprit_model::ledger::{Covered, HourPage, LedgerValue};
+use culprit_model::{
+    UtcInstant,
+    ledger::{Covered, HourPage, LedgerValue},
+};
 use std::cell::RefCell;
 
-const FROM: &str = "1970-02-10T05:20:00Z";
-
-fn interval() -> TelemetryInterval {
-    TelemetryInterval { native_id: "71".into(), from: FROM.into(), until: "1970-02-10T05:40:00Z".into() }
+fn own() -> UtcHour {
+    UtcHour::containing(&UtcInstant::parse("1970-02-10T05:20:00Z").unwrap())
 }
 
 /// So many hours before the interval.
 fn before(hours: i64, amount: f64) -> HourPage {
-    let own = UtcHour::containing(&UtcInstant::parse(FROM).unwrap());
-    at(own.earlier(hours).0, page(1, Covered::whole(), &[(key("a", LOCKS), sum(amount))]))
+    at(own().earlier(hours).0, page(1, Covered::whole(), &[(key("a", LOCKS), sum(amount))]))
 }
 
 fn read(hours: Vec<HourPage>, days: Vec<culprit_model::ledger::DayPage>) -> EarlierPages {
-    read_earlier(&Saved(hours, days), ["database-1"], &interval()).unwrap()
+    read_earlier(&Saved(hours, days), ["database-1"], own()).unwrap()
 }
 
 /// How many hours before the interval, and how much.
@@ -94,13 +94,6 @@ fn what_was_read_before_a_new_start_stays_apart() {
     assert_eq!(epochs, [("first", 1), ("zero", 1)]);
 }
 
-#[test]
-fn an_interval_without_a_time_is_compared_with_nothing() {
-    let interval = TelemetryInterval { from: "yesterday".into(), ..interval() };
-    let read = read_earlier(&Saved(vec![before(1, 1.0)], vec![]), ["database-1"], &interval).unwrap();
-    assert_eq!(read, EarlierPages::default());
-}
-
 struct Counted {
     largest: RefCell<u16>,
 }
@@ -119,6 +112,6 @@ impl LedgerPages for Counted {
 #[test]
 fn no_more_than_a_day_of_pages_is_in_memory_at_once() {
     let saved = Counted { largest: RefCell::new(0) };
-    read_earlier(&saved, ["database-1"], &interval()).unwrap();
+    read_earlier(&saved, ["database-1"], own()).unwrap();
     assert_eq!(saved.largest.into_inner(), 25);
 }

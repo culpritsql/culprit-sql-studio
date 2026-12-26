@@ -29,6 +29,10 @@ impl RecordedStatements for QueryIds {
             _ => StatementHash::OfText { hash, schema: None },
         })
     }
+
+    fn counted_source(&self) -> Option<&'static culprit_protocol::CountedSource> {
+        Some(&crate::statements::HOURS)
+    }
 }
 
 #[cfg(test)]

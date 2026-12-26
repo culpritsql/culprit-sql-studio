@@ -61,6 +61,7 @@ impl Synthesizer for HourAnalysis {
         let recorded = RecordedHour {
             history: CollectedQueryPopulation::Unpartitioned,
             hour: page.hour.start().unwrap(),
+            until: page.hour.end().unwrap(),
             heavy: vec![],
             finished: vec![],
         };

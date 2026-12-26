@@ -13,6 +13,8 @@ mod block;
 pub use block::{MAX_BLOCK_STATEMENTS, StatementCounterBlock};
 mod earlier;
 pub use earlier::EarlierTotals;
+mod history;
+pub use history::{CountedHistory, CountedSource};
 mod population;
 pub use population::{StatementPopulation, StatementsSince, UnlistedStatements};
 mod query_metrics;

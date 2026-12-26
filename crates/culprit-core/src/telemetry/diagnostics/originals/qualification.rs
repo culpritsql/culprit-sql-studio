@@ -4,7 +4,7 @@ use super::{
     DiagnosticSourceKind, ProviderIncidentSource, SnapshotDataset, SourcePartition,
 };
 use crate::facts::FailureHistory;
-use crate::telemetry::SourceObservation;
+use crate::telemetry::{SourceObservation, recorded_history::counted_source};
 use crate::{NativeDiagnosticInputs, QualifiedDiagnosticInput};
 use culprit_model::{MeasurementScope, SharedResourceKind};
 use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
@@ -72,6 +72,10 @@ fn qualify_snapshot(source: &CollectionDescription) -> QualifiedDiagnosticInput 
         && FailureHistory::for_engine(&target.engine()).is_some()
     {
         failure_scope(target, partition, &source.source)
+    } else if snapshot.dataset == SnapshotDataset::StatementCounters
+        && let Some(counted) = counted_source(target, &source.source)
+    {
+        (counted.history)(partition).map(|_| (DiagnosticSourceKind::StatementCounters, MeasurementScope::Database))
     } else {
         <dyn NativeDiagnosticInputs>::for_target(target, |owner| owner.snapshot(source))
             .ok_or(DiagnosticInputIneligibility::UnsupportedSource)?
@@ -80,6 +84,20 @@ fn qualify_snapshot(source: &CollectionDescription) -> QualifiedDiagnosticInput 
         return Err(DiagnosticInputIneligibility::InvalidSource);
     }
     input
+}
+
+/// Whether the hours of this history belong to one database, so that an incident can go on from one to the next.
+fn qualify_hours(scope: &DiagnosticScope) -> Result<(), DiagnosticInputIneligibility> {
+    let DiagnosticScope { target, partition, source, .. } = scope;
+    let query_ids = QueryIdGeneration::of_scope(scope);
+    if counted_source(target, source).is_none() {
+        return <dyn NativeDiagnosticInputs>::for_target(target, |owner| {
+            owner.query_history_namespace(source, target, partition, &query_ids)
+        });
+    }
+    // The history itself names the server that counts.
+    let is_known = *partition == SourcePartition::Target && query_ids.owner(target).is_some();
+    is_known.then_some(()).ok_or(DiagnosticInputIneligibility::HistoricalNamespaceUnavailable)
 }
 
 fn deadlock_scope(target: &CollectionTarget, partition: &SourcePartition) -> QualifiedDiagnosticInput {
@@ -129,10 +147,7 @@ impl DiagnosticOriginalCondition {
         }
         let source = match (&scope.population, self) {
             (DiagnosticPopulation::QueryHistory { .. }, Self::HeavyStatement { .. }) => {
-                let namespace = <dyn NativeDiagnosticInputs>::for_target(target, |owner| {
-                    owner.query_history_namespace(&scope.source, target, partition, &QueryIdGeneration::of_scope(scope))
-                });
-                return namespace.is_ok() && scope.measurement_scope == MeasurementScope::Database;
+                return qualify_hours(scope).is_ok() && scope.measurement_scope == MeasurementScope::Database;
             }
             (DiagnosticPopulation::Source { source, .. }, _) => source,
             _ => return false,

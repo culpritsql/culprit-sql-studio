@@ -5,7 +5,9 @@ use super::{
     DiagnosticObservationUpdate, DiagnosticOriginalRow, DiagnosticRecoveryProof, DiagnosticSignal, OriginalEvidence,
     Result, TelemetryRecord, invalid,
 };
-use crate::telemetry::{DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticReport, DiagnosticScope};
+use crate::telemetry::{
+    DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticReport, DiagnosticScope, Observation, ObservationBody,
+};
 use culprit_checks::ledger::{AfterHour, Ledger, OpenIncident, after_hour, comes_back, opening, whole_hour};
 use culprit_model::{
     UtcInstant,
@@ -17,7 +19,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticOriginals,
-    QueryExecutionPopulation, QueryHistoryDescription,
+    QueryExecutionPopulation, QueryHistoryDescription, StatementCounterSample,
     diagnostic_revision::{Absence, ObservationBatch},
 };
 use std::collections::{BTreeMap, HashMap};
@@ -30,8 +32,6 @@ pub struct HeavyStatementEvidence<'a> {
     scope: DiagnosticScope,
     input: &'a DiagnosticCaptureRef,
     recorded: &'a RecordedHour,
-    /// How far the hour was read.
-    at: UtcInstant,
     /// Of each statement, the row that took the most time first.
     rows: Vec<Vec<DiagnosticEvidenceRef>>,
 }
@@ -45,17 +45,15 @@ impl<'a> HeavyStatementEvidence<'a> {
         recorded: &'a RecordedHour,
     ) -> Result<Self> {
         DiagnosticOriginals::new(source, input, rows)?;
-        let hour = source.recorded_hour().filter(|hour| hour.start().as_ref() == Some(&recorded.hour));
-        let at = hour.and_then(|_| source.recorded_until()).ok_or_else(|| locate_error!(invalid()))?;
-        let history = source.query_history().ok_or_else(|| locate_error!(invalid()))?;
-        let rows = rows_of_each(history, rows, recorded)?;
-        if recorded.heavy.iter().any(|statement| !statement.is_valid() || statement.hour != recorded.hour)
-            || recorded.finished.iter().any(|statement| !statement.is_valid())
+        let rows = rows_of_each(source.query_history(), rows, recorded)?;
+        if !recorded.is_valid()
+            || !source.read_hour_until(&recorded.until)
+            || recorded.heavy.iter().any(|statement| !statement.is_valid() || statement.hour != recorded.hour)
             || rows.iter().any(Vec::is_empty)
         {
             return Err(locate_error!(invalid()));
         }
-        Ok(Self { scope: source.history_scope(recorded.history.clone())?, input, recorded, at, rows })
+        Ok(Self { scope: source.history_scope(recorded.history.clone())?, input, recorded, rows })
     }
 
     /// `None` if the hour changes no incident. The ledger is the one of this history, and already has the hour.
@@ -65,9 +63,9 @@ impl<'a> HeavyStatementEvidence<'a> {
         ledger: &Ledger,
         analyzed_at: &str,
     ) -> Result<Option<DiagnosticObservationUpdate>> {
-        let mut batch = Baseline::admit(previous, &[], &self.scope, self.input, &self.at, analyzed_at)?;
+        let mut batch = Baseline::admit(previous, &[], &self.scope, self.input, &self.recorded.until, analyzed_at)?;
         // An hour that was read late can't change what is known of the ones after it.
-        if batch.ongoing().any(|episode| episode.last_seen_at > self.at) {
+        if batch.ongoing().any(|episode| episode.last_seen_at > self.recorded.until) {
             return Ok(None);
         }
         let mut after = BTreeMap::new();
@@ -115,10 +113,10 @@ impl<'a> HeavyStatementEvidence<'a> {
         batch.review_absences(|episode| {
             if self.scope.replaces(&episode.scope) {
                 // An hour from before the restore can be read after it.
-                return (episode.last_seen_at <= self.at).then(|| Absence {
+                return (episode.last_seen_at <= self.recorded.until).then(|| Absence {
                     recovery: Some(DiagnosticRecoveryProof::HistoryReplaced {
                         capture: self.input.clone(),
-                        at: self.at.clone(),
+                        at: self.recorded.until.clone(),
                     }),
                     issue: None,
                 });
@@ -185,7 +183,7 @@ enum Paused<'a> {
 
 impl OriginalEvidence for HeavyStatementEvidence<'_> {
     fn starts_episode(&self, episode: &DiagnosticEpisode) -> Result<bool> {
-        Ok(episode.first_seen_at == self.at
+        Ok(episode.first_seen_at == self.recorded.until
             && self.statement(episode).is_some_and(|(heavy, rows)| {
                 rows[0] == episode.first
                     && episode.signal.heavy_statement().is_some_and(|opened| {
@@ -208,10 +206,10 @@ impl OriginalEvidence for HeavyStatementEvidence<'_> {
     fn confirms_recovery(&self, episode: &DiagnosticEpisode, proof: &DiagnosticRecoveryProof) -> bool {
         let (capture, is_of_capture) = match proof {
             DiagnosticRecoveryProof::QuietHours { capture, since, until } => {
-                (capture, since < until && *until <= self.at && episode.scope == self.scope)
+                (capture, since < until && *until <= self.recorded.until && episode.scope == self.scope)
             }
             DiagnosticRecoveryProof::HistoryReplaced { capture, at } => {
-                (capture, *at == self.at && self.scope.replaces(&episode.scope))
+                (capture, *at == self.recorded.until && self.scope.replaces(&episode.scope))
             }
             _ => return false,
         };
@@ -229,7 +227,7 @@ impl DiagnosticEpisode {
     pub fn was_last_seen_in(&self, source: &CollectionDescription) -> bool {
         self.signal.heavy_statement().is_some()
             && source.scope_like(&self.scope).is_ok_and(|scope| scope.same_scope(&self.scope))
-            && source.recorded_until().as_ref() == Some(&self.last_seen_at)
+            && source.read_hour_until(&self.last_seen_at)
     }
 }
 
@@ -252,7 +250,7 @@ fn signal(opened: HeavyStatement, first: &DiagnosticEvidenceRef) -> DiagnosticSi
 
 /// The rows of this history, for each statement of the hour.
 fn rows_of_each(
-    history: &QueryHistoryDescription,
+    history: Option<&QueryHistoryDescription>,
     rows: &[DiagnosticOriginalRow<'_>],
     recorded: &RecordedHour,
 ) -> Result<Vec<Vec<DiagnosticEvidenceRef>>> {
@@ -264,23 +262,37 @@ fn rows_of_each(
     }
     let mut found = vec![Vec::new(); recorded.heavy.len()];
     for row in rows {
-        let TelemetryRecord::QueryRuntime(runtime) = row.record else { continue };
-        let Some(query) = runtime.key.references.query.as_ref().map(|query| &query.native) else { continue };
-        let Some(named) = statements.get(query.id.as_str()) else { continue };
-        let is_of_history = match history.population_binding.resolve(&runtime.key.native.qualifiers)? {
-            QueryExecutionPopulation::Unknown => false,
-            QueryExecutionPopulation::Unpartitioned => recorded.history == CollectedQueryPopulation::Unpartitioned,
-            QueryExecutionPopulation::Population(of) => {
-                matches!(&recorded.history, CollectedQueryPopulation::Population { identity } if identity == of)
+        let measured = match (row.record, history) {
+            (TelemetryRecord::QueryRuntime(runtime), Some(history)) if is_of(history, runtime, recorded)? => {
+                let query = runtime.key.references.query.as_ref().map(|query| &query.native);
+                query.map(|query| (query.id.as_str(), &query.qualifiers, time(runtime)))
             }
+            (
+                TelemetryRecord::Operational(Observation { body: ObservationBody::StatementCounters(sample), .. }),
+                None,
+            ) => Some((sample.identity.query_id.as_str(), &sample.identity.qualifiers, counted_time(sample))),
+            _ => None,
         };
-        if is_of_history {
-            for (index, _) in named.iter().filter(|(_, qualifiers)| **qualifiers == query.qualifiers) {
-                found[*index].push((time(runtime), row.reference));
-            }
+        let Some((query, own, time)) = measured else { continue };
+        for (index, _) in statements.get(query).into_iter().flatten().filter(|(_, qualifiers)| **qualifiers == *own) {
+            found[*index].push((time, row.reference));
         }
     }
     Ok(found.into_iter().map(costliest).collect())
+}
+
+fn is_of(
+    history: &QueryHistoryDescription,
+    runtime: &crate::telemetry::RuntimeMeasurement,
+    recorded: &RecordedHour,
+) -> Result<bool> {
+    Ok(match history.population_binding.resolve(&runtime.key.native.qualifiers)? {
+        QueryExecutionPopulation::Unknown => false,
+        QueryExecutionPopulation::Unpartitioned => recorded.history == CollectedQueryPopulation::Unpartitioned,
+        QueryExecutionPopulation::Population(of) => {
+            matches!(&recorded.history, CollectedQueryPopulation::Population { identity } if identity == of)
+        }
+    })
 }
 
 fn costliest(mut rows: Vec<(f64, &DiagnosticEvidenceRef)>) -> Vec<DiagnosticEvidenceRef> {
@@ -293,6 +305,12 @@ fn costliest(mut rows: Vec<(f64, &DiagnosticEvidenceRef)>) -> Vec<DiagnosticEvid
 fn time<Pages>(row: &RuntimeMeasurement<Pages>) -> f64 {
     let average = row.metric(&RuntimeMetricKey::Duration).and_then(|duration| duration.average);
     average.unwrap_or(0.0) * row.executions.get() as f64
+}
+
+/// Since the server began to count. It only decides which entry of the same statement comes first.
+fn counted_time(sample: &StatementCounterSample) -> f64 {
+    let duration = sample.totals.iter().find(|counter| counter.key == RuntimeMetricKey::Duration);
+    duration.and_then(|duration| duration.total.exact_real()).unwrap_or(0.0)
 }
 
 #[cfg(test)]

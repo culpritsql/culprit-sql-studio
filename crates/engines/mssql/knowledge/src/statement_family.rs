@@ -45,6 +45,10 @@ impl RecordedStatements for QueryStoreStatements {
             level: CallLevel::NotRecorded,
         })
     }
+
+    fn counted_source(&self) -> Option<&'static culprit_protocol::CountedSource> {
+        None
+    }
 }
 
 pub fn sample_split(text: &str) -> SampleSplit {

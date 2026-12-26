@@ -36,6 +36,10 @@ impl RecordedStatements for MadeUpEngine {
             },
         })
     }
+
+    fn counted_source(&self) -> Option<&'static culprit_protocol::CountedSource> {
+        None
+    }
 }
 
 struct Definition {
@@ -330,6 +334,10 @@ impl RecordedStatements for WithoutHashes {
     fn identify<'q>(&self, query: &RecordedQuery<'q>) -> Option<StatementIdentity<'q>> {
         let hash = StatementHash::NotKept { schema: query.context.get("schema")? };
         Some(StatementIdentity { hash, text_key: TextKey::NotKept, ..ENGINE.identify(query)? })
+    }
+
+    fn counted_source(&self) -> Option<&'static culprit_protocol::CountedSource> {
+        None
     }
 }
 

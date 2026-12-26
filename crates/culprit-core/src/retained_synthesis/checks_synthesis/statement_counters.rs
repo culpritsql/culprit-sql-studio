@@ -20,20 +20,25 @@ pub(super) fn project(
     catalogs: &CatalogContext,
     context: &mut FindingContext<'_>,
 ) -> Result<()> {
+    let roster = context.engine.roster();
     let outcome =
-        analyze_statement_counters_in(primary, originals, context.pipeline, catalogs, context.engine.roster())?;
+        analyze_statement_counters_in(primary, originals, context.pipeline, catalogs, context.earlier, roster)?;
     match outcome {
         StatementCounterOutcome::CounterOnly { limitations } => context.record_counter_gap(limitations),
-        StatementCounterOutcome::Evaluated(evaluated) => context.project(
-            DerivedFindingScope::StatementCounters,
-            &evaluated.report,
-            &evaluated.limitations,
-            catalogs.inputs(),
-            |finding| {
-                let found = evaluated.query_evidence.finding(&finding.queries)?;
-                let links = catalogs.provenance.complete_links(originals, &finding.facts.catalog_refs, found.links)?;
-                Ok(FindingEvidence { links, ..found })
-            },
-        ),
+        StatementCounterOutcome::Evaluated(evaluated) => {
+            context.hours.extend(evaluated.hour);
+            context.project(
+                DerivedFindingScope::StatementCounters,
+                &evaluated.report,
+                &evaluated.limitations,
+                catalogs.inputs(),
+                |finding| {
+                    let found = evaluated.query_evidence.finding(&finding.queries)?;
+                    let links =
+                        catalogs.provenance.complete_links(originals, &finding.facts.catalog_refs, found.links)?;
+                    Ok(FindingEvidence { links, ..found })
+                },
+            )
+        }
     }
 }
