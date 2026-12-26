@@ -146,7 +146,7 @@ pub fn finish(index: &IndexStat, missing: &MissingIndexParts, server_version: &s
 /// what is missing, the index can be in use all the same.
 pub fn how_to_finish(index: &IndexStat, missing: Option<&MissingIndexParts>) -> String {
     let (name, columns) = (&index.name, format::list(&index.columns));
-    let untold = || t!("common.bring_back.postgres_incomplete_untold", index = name, columns = columns);
+    let untold = || t!("common.bring_back.postgres_incomplete_untold", index = name, columns = &columns);
     let Some(missing) = missing else { return untold() };
     let (n, tables) = (missing.count, partitions(missing, &index.schema));
     let mut sentences = Vec::new();
