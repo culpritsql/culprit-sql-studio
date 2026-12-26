@@ -10,6 +10,7 @@ use crate::{
     operations::transactions::MssqlCleanupHorizon,
     plan_cache::definitions::scope::OriginalDefinitions,
     query_store::{RuntimeMeasurement, compilation::MssqlQueryCompilation, failure},
+    read_sources::query_store::QUERY_COMPILATION,
     request_work::{
         memory::ExecutionGrantObservation,
         participant::{MssqlRequestFocus, is_about_original},
