@@ -66,9 +66,7 @@ fn accepts(registration: &Registration, request: &CollectionRequest) -> bool {
     selector(registration.route).matches(request) && RecipeSubject::Database.accepts(&request.subject)
 }
 fn bounded_request(registration: &Registration, request: &CollectionRequest) -> CollectionRequest {
-    let mut request = request.clone();
-    request.budget = request.budget.intersection(&registration.limit);
-    request
+    request.within(&registration.limit)
 }
 
 pub(crate) fn declarations() -> Vec<RecipeDescriptor> {

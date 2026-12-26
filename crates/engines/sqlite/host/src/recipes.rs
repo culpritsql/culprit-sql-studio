@@ -27,9 +27,7 @@ pub(super) fn select(request: &CollectionRequest) -> Result<&'static Read> {
 }
 
 pub(super) fn bounded_request(request: &CollectionRequest, read: &Read) -> CollectionRequest {
-    let mut bounded = request.clone();
-    bounded.budget = bounded.budget.intersection(&descriptor(read).budget);
-    bounded
+    request.within(&descriptor(read).budget)
 }
 
 #[cfg(test)]

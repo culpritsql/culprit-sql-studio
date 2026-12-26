@@ -59,9 +59,7 @@ impl Registration {
             && self.read.subjects.iter().any(|subject| subject.accepts(&request.subject))
     }
     fn bounded_request(&self, request: &CollectionRequest) -> CollectionRequest {
-        let mut request = request.clone();
-        request.budget = request.budget.intersection(&declared_budget(self.read));
-        request
+        request.within(&declared_budget(self.read))
     }
 }
 
