@@ -1400,8 +1400,9 @@ impl StateSourceCoverage {
         // Rows of an unknown server already say which right would show it.
         let right = self.missing_right.as_ref().filter(|_| placed).and_then(MissingRight::message);
         let counts = self.unread_counts_message();
+        let late = self.not_in_time_message();
         let of_sessions = [waits, blockers, transactions, texts, unplaced];
-        let of_rows = [rest, part, costliest, failure_kinds, without_entry, log, counts, refused, right];
+        let of_rows = [rest, part, costliest, failure_kinds, without_entry, log, counts, refused, right, late];
         let known = of_rows.into_iter().chain(of_sessions);
         let messages = known.flatten().collect::<Vec<_>>();
         (!messages.is_empty()).then(|| crate::i18n::Message::paragraph(messages))
@@ -1440,6 +1441,11 @@ impl StateSourceCoverage {
         })
     }
 
+    fn not_in_time_message(&self) -> Option<crate::i18n::Message> {
+        let limit = crate::format::duration(f64::from(self.time_limit_ms?));
+        Some(crate::message!("collection.not_in_time", source = self.source.as_str(), limit = limit))
+    }
+
     /// The refused answer says the most, then the right that somebody can grant. A recorded stop is more specific than the
     /// error accompanying it.
     pub fn failure_message(
@@ -1448,13 +1454,9 @@ impl StateSourceCoverage {
     ) -> Option<crate::i18n::Message> {
         let refused = self.refused.as_ref().map(RefusedAnswer::message);
         let right = || self.missing_right.as_ref().and_then(MissingRight::message);
-        let not_in_time = |limit| {
-            let limit = crate::format::duration(f64::from(limit));
-            crate::message!("collection.not_in_time", source = self.source.as_str(), limit = limit)
-        };
         refused
             .or_else(right)
-            .or_else(|| self.time_limit_ms.map(not_in_time))
+            .or_else(|| self.not_in_time_message())
             .or_else(|| self.stopped.map(CollectionStop::message))
             .or_else(|| self.error_code.map(on_error))
     }
@@ -1670,8 +1672,8 @@ mod tests {
     fn a_source_with_only_its_first_rows_says_so_and_proves_no_absence() {
         let (many, of, in_time, none) = (
             "Only the first 500 rows of tables were read. There are more.",
-            "Only the first 500 of the 1200 rows of tables were read. One read takes no more.",
-            "Only 500 of the 1200 rows of tables were read, because the time of one read was over. It begins with the largest.",
+            "Only the first 500 of the 1,200 rows of tables were read. One read takes no more.",
+            "Only 500 of the 1,200 rows of tables were read, because the time of one read was over. It begins with the largest.",
             "The telemetry source stopped before the read completed.",
         );
         for (rows, words, part, stop) in [
