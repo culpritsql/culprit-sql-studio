@@ -51,7 +51,7 @@ fn holders_say_together_how_far_cleanup_can_go() {
     let data = all.retained.boundaries.iter().find(|boundary| boundary.horizon == CleanupHorizon::Data).unwrap();
     assert!(data.complete);
     let [oldest] = data.oldest_observed.as_slice() else { panic!("{:?}", data.oldest_observed) };
-    assert_eq!(oldest.identity.as_ref().unwrap().id, "far");
+    assert_eq!(oldest.identity.as_ref().unwrap().qualifiers["native_id"], "far");
     let alone = explain(&[&holders[0]]).unwrap();
     assert!(alone.retained.boundaries.is_empty() && alone.retained.coverage_unknown);
     assert!(explain(&[&coverage, &coverage]).is_err(), "one read has one coverage");

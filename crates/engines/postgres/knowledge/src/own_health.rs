@@ -25,7 +25,7 @@ mod tests {
     fn only_the_age_of_the_multixacts_is_about_health() {
         let oldest = FreezeAge { subject: "app".into(), age: 1000.0, freeze_max_age: None };
         let said = Fact::MultixactFreezeAge(oldest).health_text().unwrap();
-        assert_eq!(said, "app: 1,000 MultiXact IDs old when scanned (independent of ordinary XID age).");
+        assert_eq!(said, "app: 1.0K MultiXact IDs old when scanned (independent of ordinary XID age).");
         assert!(Fact::ReadableSecondaryRecoveryScope.health_text().is_none());
     }
 }
