@@ -222,7 +222,7 @@ fn a_kind_of_lock_that_nobody_tried_is_said_to_be_unknown() {
     let (seen, failed) = observed(waiter(), true, look().into_iter().chain(look()).chain([texts]).collect()).unwrap();
     assert_eq!(seen.status, BlockingClosureStatus::LockEvidenceLimit);
     let unknown = MissingPart { part: AnswerPart::Locks, reason: MissingReason::UnclearLock };
-    assert_eq!(seen.missing(failed), [unknown.clone()]);
+    assert_eq!(seen.missing(failed), std::slice::from_ref(&unknown));
     let late = MissingPart { part: AnswerPart::Statements, reason: MissingReason::NotInTime };
     assert_eq!(seen.missing(Some(MissingReason::NotInTime)), [unknown, late]);
     assert_eq!(seen.frame.rows.len(), 2, "the one that is known to be in the way is named");

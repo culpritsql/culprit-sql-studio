@@ -20,6 +20,9 @@ use culprit_protocol::{
     own_focus::{BuildsOn, BuiltFrom, FocusedQuestion, LaterRow, Provable},
 };
 
+/// A row that a later read of SQL Server found.
+type OwnLaterRow<'a, N, L, Source, Row> = LaterRow<'a, Source, MssqlFact<RequestPoint<N, L>, Source, Row>>;
+
 /// What a question, or a read for it, says about earlier captures.
 enum Basis<'a, Request> {
     /// A request of a poll. The others of that poll say who blocked it.
@@ -59,7 +62,7 @@ where
     fn is_shown_by<Source, Row>(
         &self,
         poll: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>,
-        row: Option<&LaterRow<'_, Source, MssqlFact<RequestPoint<N, L>, Source, Row>>>,
+        row: Option<&OwnLaterRow<'_, N, L, Source, Row>>,
     ) -> Result<bool>
     where
         Source: PageCapture<RequestPoint<N, L>>,
@@ -109,7 +112,7 @@ where
 /// A read for one request finds only the page of that request. A read for a whole poll finds the pages of everybody in
 /// that poll.
 fn was_found_for<N: RequestSession, L: ActivityLock, Source: PageCapture<RequestPoint<N, L>>, Row>(
-    row: &LaterRow<'_, Source, MssqlFact<RequestPoint<N, L>, Source, Row>>,
+    row: &OwnLaterRow<'_, N, L, Source, Row>,
     page: &PageWaitObservation<RequestPoint<N, L>>,
     waiter: &ActivityRequestFocus<RequestPoint<N, L>>,
 ) -> bool
@@ -188,7 +191,7 @@ where
     fn is_proven_by(
         &self,
         poll: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>,
-        row: Option<&LaterRow<'_, Source, MssqlFact<RequestPoint<N, L>, Source, Row>>>,
+        row: Option<&OwnLaterRow<'_, N, L, Source, Row>>,
     ) -> Result<bool> {
         match self.basis() {
             Some(basis) if self.is_valid() => basis.is_shown_by(poll, row),

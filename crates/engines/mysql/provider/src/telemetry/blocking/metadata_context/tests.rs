@@ -2,9 +2,10 @@ use super::*;
 use crate::native::activity::test_support as actor;
 use crate::native::locks::metadata_context::tests::{endpoint, ticket};
 use crate::read::test_support::Read;
+#[cfg(test)]
+use crate::telemetry::blocking::tests::behind_an_alter;
 use crate::telemetry::blocking::tests::{
-    Fixture, behind_an_alter, gate, holder, member, metadata_request_on as request, observe_blocking,
-    reader as blocking_reader,
+    Fixture, gate, holder, member, metadata_request_on as request, observe_blocking, reader as blocking_reader,
 };
 #[cfg(feature = "native-test-support")]
 use culprit_mysql_knowledge::{activity::MysqlActivityPoint, blocking_capture::BlockingCapture};

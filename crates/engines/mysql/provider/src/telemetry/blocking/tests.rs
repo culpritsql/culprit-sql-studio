@@ -111,6 +111,7 @@ pub(super) fn gate(at: &str) -> Rec {
     )
 }
 /// The request waits behind the `ALTER`, and that one for the transaction that somebody left open.
+#[cfg(test)]
 pub(super) fn behind_an_alter(reader: &mut Reader<Read>, tables: [usize; 2]) {
     for index in tables.into_iter().rev() {
         let alter = metadata_edge().with_fields(&[

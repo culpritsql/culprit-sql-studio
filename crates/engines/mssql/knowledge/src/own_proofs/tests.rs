@@ -146,7 +146,8 @@ fn possible_writers_are_read_only_after_the_poll_and_the_page_that_name_them() {
     }
 
     let mut alone = poll.clone();
-    (alone.rows.pop(), alone.receipts.pop());
+    alone.rows.pop();
+    alone.receipts.pop();
     alone.source = ActivitySource::read(&writer().1, SEEN_AT, 1);
     assert!(!shown(&alone, Some(&read)), "the poll has no session 43");
 
