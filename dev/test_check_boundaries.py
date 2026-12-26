@@ -1407,11 +1407,14 @@ class FinalArchitectureTests(unittest.TestCase):
             ("culprit-cli", host, f"culprit-cli directly depends on {host}"),
             ("culprit-workspace", "culprit-sqlite-provider", "culprit-workspace directly depends on culprit-sqlite-provider"),
             ("culprit-native-collector", contract, f"culprit-native-collector directly depends on {contract}"),
+            ("culprit-app", host, r"culprit-app \[dev-dependencies.planted\]: only the tests of"),
+            ("culprit-mcp", host, r"culprit-mcp \[dev-dependencies.planted\]: only the tests of"),
         )
         for package, dependency, message in planted:
-            entries = workspace.packages[package]["dev-dependencies" if package == host else "dependencies"]
+            developing = package in {host, "culprit-app", "culprit-mcp"}
+            entries = workspace.packages[package].setdefault("dev-dependencies" if developing else "dependencies", {})
             BOUNDARIES.verify_host_packages(workspace)
-            entries["planted"] = {"package": dependency}
+            entries["planted"] = {"package": dependency, "features": ["test-support"] if package == "culprit-app" else []}
             with self.subTest(package=package, dependency=dependency), self.assertRaisesRegex(RuntimeError, message):
                 BOUNDARIES.verify_host_packages(workspace)
                 BOUNDARIES.verify_direct_owner_dependencies(workspace, rules)
@@ -2522,21 +2525,22 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 self.assertIn(relative, sites[0])
                 path.unlink()
 
-    def test_only_dev_dependencies_can_enable_the_process_fixture(self):
-        inherited = {"runner": {"package": "culprit-process"}}
-        for manifest in (
-            {"workspace": {"dependencies": {"culprit-process": {"features": ["test-support"]}}}},
-            {"dependencies": {"runner": {"workspace": True, "features": ["test-support"]}}},
-            {"dependencies": {"runner": {"workspace": True}}, "features": {"launch": ["runner/test-support"]}},
-            {"dependencies": {"runner": {"workspace": True}}, "features": {"launch": ["runner?/test-support"]}},
-        ):
-            with self.subTest(manifest=manifest):
-                with self.assertRaisesRegex(RuntimeError, r"process test-support is reserved"):
-                    BOUNDARIES.verify_process_fixture_features(manifest, "Cargo.toml", inherited)
-        with self.assertRaisesRegex(RuntimeError, r"culprit-core cannot depend on"):
-            BOUNDARIES.verify_process_fixture_features(
-                {"dev-dependencies": {"runner": {"workspace": True}}}, "crates/culprit-core/Cargo.toml", inherited
-            )
+    def test_only_dev_dependencies_can_enable_test_support(self):
+        for name in ("culprit-process", "culprit-sqlite-host"):
+            inherited = {"runner": {"package": name}}
+            for manifest in (
+                {"workspace": {"dependencies": {name: {"features": ["test-support"]}}}},
+                {"dependencies": {"runner": {"workspace": True, "features": ["test-support"]}}},
+                {"dependencies": {"runner": {"workspace": True}}, "features": {"launch": ["runner/test-support"]}},
+                {"dependencies": {"runner": {"workspace": True}}, "features": {"launch": ["runner?/test-support"]}},
+                {"package": {"name": name}, "features": {"default": ["test-support"]}},
+            ):
+                with self.subTest(manifest=manifest), self.assertRaisesRegex(RuntimeError, r"test-support is reserved"):
+                    BOUNDARIES.verify_test_support(manifest, "Cargo.toml", inherited)
+            with self.assertRaisesRegex(RuntimeError, r"culprit-core cannot depend on"):
+                BOUNDARIES.verify_test_support(
+                    {"dev-dependencies": {"runner": {"workspace": True}}}, "crates/culprit-core/Cargo.toml", inherited
+                )
 
     def test_process_spawn_compiler_and_manifest_bypasses_fail_closed(self):
         self.assertIn("culprit-process", BOUNDARIES.default_rules()["culprit-core"])

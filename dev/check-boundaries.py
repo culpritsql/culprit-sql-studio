@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from boundary_archive import verify_archive_http, verify_archive_presentation
-from boundary_cargo import MODEL_PACKAGE, dependency_entries, resolved_dependency_entries
+from boundary_cargo import MODEL_PACKAGE, dependency_entries, resolve_spec, resolved_dependency_entries
 from boundary_native import verify_native_spec_boundary
 from boundary_portable import (
     PROFILE_MODULE, PROFILE_PORTABLE_INPUTS, PROFILE_RECORDS, PROFILE_SURFACE_TYPES, profile_model_names,
@@ -429,6 +429,7 @@ NATIVE_APPLICATIONS = frozenset({"culprit-app", "culprit-cli", "culprit-mcp"})
 
 
 PROVIDER_CONTRACT = "culprit-provider-contract"  # The traits that an engine's adapter implements, and their data.
+HOST_TESTERS = {"culprit-workspace", "culprit-mcp"}  # Their tests bind a driver that they built themselves.
 
 
 def host_packages(workspace):
@@ -483,6 +484,11 @@ def verify_direct_owner_dependencies(workspace, knowledge_rules):
                 owner = dependency.get("package", alias)
                 if owner in allowed_consumers and consumer not in allowed_consumers[owner]:
                     raise RuntimeError(f"{consumer} directly depends on {owner} outside its composition boundary")
+        for site, kind, alias, declaration in dependency_entries(workspace.packages[consumer]):
+            spec = resolve_spec(workspace.workspace, alias, declaration, f"{consumer}: {site}")
+            if kind == "dev-dependencies" and spec.get("package", alias) in hosts and (
+                    consumer not in HOST_TESTERS or set(spec.get("features", [])) != {"test-support"}):
+                raise RuntimeError(f"{consumer} [{site}]: only the tests of {sorted(HOST_TESTERS)} may name a host, for its test-support")
     # Core binds SQL Server's plans, but only their owner parses the XML.
     if "culprit-core" in workspace.packages:
         for alias, declarations in workspace.dependencies("culprit-core", include_dev=True).items():
@@ -2711,8 +2717,10 @@ def raw_process_spawn_sites(root, rust):
     return sites
 
 
-def verify_process_fixture_features(manifest, relative, inherited):
-    """The test launcher can only be enabled by development dependencies."""
+def verify_test_support(manifest, relative, inherited):
+    """Only a dev-dependency can enable the test launcher, or the way past the usual start of an engine's host package."""
+    guarded = {"culprit-process", *(f"culprit-{owner.tag}-host" for owner in BUILTIN_MANIFEST.owners if owner.host)}
+    toggles = {"test-support"} if manifest.get("package", {}).get("name") in guarded else set()
     workspace = manifest.get("workspace", {}).get("dependencies", {})
     entries = [(f"workspace.dependencies.{alias}", "workspace", alias, spec) for alias, spec in workspace.items()]
     entries.extend(dependency_entries(manifest))
@@ -2720,16 +2728,16 @@ def verify_process_fixture_features(manifest, relative, inherited):
         spec = declaration if isinstance(declaration, dict) else {}
         shared = inherited.get(alias) if spec.get("workspace") else None
         name = shared.get("package", alias) if isinstance(shared, dict) else spec.get("package", alias)
-        if name != "culprit-process":
+        if name not in guarded:
             continue
         if relative == "crates/culprit-core/Cargo.toml":
             raise RuntimeError(f"{relative} [{site}]: culprit-core cannot depend on {name!r}")
         if section != "dev-dependencies" and "test-support" in spec.get("features", []):
-            raise RuntimeError(f"{relative} [{site}]: process test-support is reserved for dev-dependencies")
-        toggles = {f"{alias}/test-support", f"{alias}?/test-support"}
-        for feature, activation in manifest.get("features", {}).items():
-            if toggles.intersection(activation):
-                raise RuntimeError(f"{relative} [features.{feature}]: process test-support is reserved for dev-dependencies")
+            raise RuntimeError(f"{relative} [{site}]: {name} test-support is reserved for dev-dependencies")
+        toggles |= {f"{alias}/test-support", f"{alias}?/test-support"}
+    for feature, activation in manifest.get("features", {}).items():
+        if toggles.intersection(activation):
+            raise RuntimeError(f"{relative} [features.{feature}]: test-support is reserved for dev-dependencies")
 
 
 def verify_process_spawn_boundary(root, rust):
@@ -2759,7 +2767,7 @@ def verify_process_spawn_boundary(root, rust):
             continue
         rel = manifest_path.relative_to(root).as_posix()
         manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
-        verify_process_fixture_features(manifest, rel, inherited)
+        verify_test_support(manifest, rel, inherited)
         for site, _, alias, spec in dependency_entries(manifest):
             pkg = spec.get("package", alias) if isinstance(spec, dict) else alias
             if pkg in PROCESS_HELPER_CRATES:
