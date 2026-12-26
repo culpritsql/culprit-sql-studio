@@ -730,6 +730,31 @@ const TVP_CONTRACT_FIX: &str = "Check r.email in TVP @Rows against the compared 
 const TVP_CONTRACT_VERIFY: &str = "Inspect a fresh plan for the same statement with representative TVP inputs. Check the conversion warning and \
      access path, compare estimates with actual rows and measured work, and verify unchanged results and comparison semantics.";
 
+/// Two texts with one query ID differ only in a value. Whoever sees the ID of the finding can't tell which value it was.
+#[test]
+fn the_id_of_a_conversion_says_nothing_about_a_value_in_its_query() {
+    use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
+    let tvp = RelationalInput {
+        kind: RelationalInputKind::TableValuedParameter,
+        provenance: RelationalInputProvenance::NativeParameterMetadata,
+    };
+    let id = |value: &str| {
+        let mut snapshot = tvp_conversion_snapshot(Some(tvp));
+        let query = snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|query| query.id == "7").unwrap();
+        query.text = format!("SELECT r.email FROM @Rows r WHERE r.email=@needle AND r.note='{value}'");
+        let statement = query.text.clone();
+        crate::check_analysis::plan_fixture::edit(query.plan.as_mut().unwrap(), |plan| {
+            plan.statement = Some(statement)
+        });
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
+        let mut ids = report.findings.iter().map(|finding| finding.id.to_string());
+        ids.find(|id| id.starts_with("plan-warnings:implicit-conversion:tvp:")).unwrap()
+    };
+    assert_eq!(id("one"), id("another"));
+}
+
 #[test]
 fn a_local_or_unresolved_input_conversion_keeps_existing_scalar_conversion_english() {
     use culprit_model::plan::facts::{

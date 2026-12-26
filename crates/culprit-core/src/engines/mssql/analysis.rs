@@ -88,7 +88,6 @@ impl NativeChecks for Mssql {
         culprit_mssql::plan_warnings::read(
             plan.wire(),
             &query.id,
-            &query.text,
             query.parameters.as_deref(),
             insights,
             statistics,
