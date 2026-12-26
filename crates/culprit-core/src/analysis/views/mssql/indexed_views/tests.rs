@@ -10,7 +10,7 @@ use culprit_model::{
     coverage::{SourceOutcome, SourceState},
     t,
 };
-use culprit_mssql::catalog::indexes::indexed_views_report::{IndexedViewsReport, current};
+use culprit_mssql::catalog::indexes::indexed_views_report::{self, IndexedViewsReport};
 use culprit_mssql::catalog::indexes::{MssqlIndexSnapshot, MssqlIndexedViewCatalog};
 use culprit_mssql::catalog::interpretation::{CatalogOriginal, CatalogSource};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
@@ -32,7 +32,7 @@ fn explain(
 
 fn explain_snapshot(snapshot: &Snapshot) -> culprit_model::Result<Option<IndexedViewsReport>> {
     culprit_mssql::facts::scan::indexed_views(snapshot)
-        .map(|catalog| current(&snapshot.server.engine, &snapshot.sources, catalog))
+        .map(|catalog| indexed_views_report::current(&snapshot.server.engine, &snapshot.sources, catalog))
         .transpose()
 }
 

@@ -96,6 +96,7 @@ pub fn explain_rows<'a>(
         source_scope_id: String::new(),
     };
     let owner = crate::telemetry::fixture::fixture_engine(source.target.engine());
+    let rows: Vec<_> = rows.into_iter().collect();
     explain(kind, source, EngineAccess::admitted(owner), |only| lend(source, &capture, rows, complete, only))
 }
 

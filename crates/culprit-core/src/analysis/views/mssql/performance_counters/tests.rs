@@ -32,7 +32,7 @@ use std::collections::BTreeMap;
 
 fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<PerformanceCounterReport>> {
     let access = crate::analysis::test_engine_access(snapshot);
-    owner::snapshot(access.resolved().spec(), snapshot.counters(), &snapshot.sources)
+    owner::snapshot(access.resolved().spec(), ScanMeasures::counters(snapshot), &snapshot.sources)
 }
 
 fn captured(

@@ -25,7 +25,7 @@ fn schedulers(snapshot: &Snapshot) -> Result<Option<SchedulerReport>> {
         engine: &snapshot.server.engine,
         sources: &snapshot.sources,
         aggregate: None,
-        counters: snapshot.counters(),
+        counters: ScanMeasures::counters(snapshot),
     }
     .schedulers()
 }

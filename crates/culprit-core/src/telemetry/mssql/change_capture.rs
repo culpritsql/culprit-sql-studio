@@ -58,7 +58,8 @@ fn raw_export_and_replay_require_a_position_inside_each_declared_change_capture_
             .find(|coverage| coverage.source == row.source.as_str())
             .unwrap();
         assert_eq!(coverage.records, 1);
-        let kind = EngineReportKind::Mssql(match row.change_capture_point().unwrap().family() {
+        let ObservationBody::Engine(EngineFact::Mssql(fact)) = &row.body else { panic!() };
+        let kind = EngineReportKind::Mssql(match fact.change_capture_point().unwrap().family() {
             MssqlChangeCaptureFamily::Cdc => MssqlReportKind::Cdc,
             MssqlChangeCaptureFamily::ChangeFeed => MssqlReportKind::ChangeFeed,
         });
