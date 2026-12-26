@@ -222,18 +222,14 @@ fn what_no_longer_fits_is_counted() {
 }
 
 #[test]
-fn a_recorded_read_confirms_only_the_same_crowd_of_the_same_source_for_a_quarter_of_an_hour() {
-    let at = |minute: u32| UtcInstant::parse(&format!("2026-11-13T11:{minute:02}:00Z")).unwrap();
-    let mut watch = watched(None, &"a".repeat(64), &at(0), true);
-    watch.remember_recorded("queues", vec![WaitCrowd { trouble: "workers".into(), at: at(10) }]);
-    let seen = |watch: &PollWatch, scope, trouble, minute| was_recorded_before(watch, scope, trouble, &at(minute));
-    assert!(seen(&watch, "queues", "workers", 15) && seen(&watch, "queues", "workers", 24));
-    assert!(!seen(&watch, "queues", "workers", 25), "too long ago to be the same shortage");
-    assert!(!seen(&watch, "queues", "workers", 10), "the same read again is no second one");
-    assert!(!seen(&watch, "queues", "memory", 15) && !seen(&watch, "others", "workers", 15));
-
-    let next = watched(Some(&watch), &"a".repeat(64), &at(11), true);
-    assert!(next.is_valid() && seen(&next, "queues", "workers", 15), "a poll in between sees other waits");
-    let elsewhere = watched(Some(&watch), &"b".repeat(64), &at(11), true);
-    assert!(!seen(&elsewhere, "queues", "workers", 15), "another server");
+fn a_recorded_read_confirms_only_the_same_crowd_of_the_same_source_for_an_hour() {
+    let at = |hour: u32, minute: u32| UtcInstant::parse(&format!("2026-11-13T{hour}:{minute:02}:00Z")).unwrap();
+    let crowd = WaitCrowd { trouble: "workers".into(), at: at(11, 10) };
+    let recorded = [RecordedCrowd { scope: "queues".into(), crowd }];
+    let seen = |scope, trouble, hour, minute| was_recorded_before(&recorded, scope, trouble, &at(hour, minute));
+    assert!(seen("queues", "workers", 11, 15), "the usual time until the next read");
+    assert!(seen("queues", "workers", 12, 9), "a collector with many databases reads less often");
+    assert!(!seen("queues", "workers", 12, 10), "too long ago to be the same shortage");
+    assert!(!seen("queues", "workers", 11, 10), "the same read again is no second one");
+    assert!(!seen("queues", "memory", 11, 15) && !seen("others", "workers", 11, 15));
 }

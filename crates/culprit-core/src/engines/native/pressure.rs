@@ -25,8 +25,10 @@ pub trait NativePressure: Send + Sync {
         culprit_checks::worker_pressure::WordsPolicy::NEUTRAL
     }
 
-    fn has_positive_worker_queue(&self, _row: &crate::Observation) -> bool {
-        false
+    /// How many tasks this row shows waiting for a worker, and for how long if the server measures that. `None` if it
+    /// shows none.
+    fn waiting_for_a_worker(&self, _row: &crate::Observation) -> Option<culprit_check_kit::incident_limit::Extent> {
+        None
     }
 
     /// Only the native source owner defines connection-counter populations and optional same-read clocks.

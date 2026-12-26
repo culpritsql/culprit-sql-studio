@@ -73,12 +73,15 @@ impl<'a> OriginalCaptureClassifier<'a> {
 
     /// How far a trouble goes in all rows of the read that show it.
     pub(in crate::telemetry) fn extent(&self, rows: &[&TelemetryRecord]) -> Extent {
+        let owner = crate::engines::native_spec_for_id(&self.source.target.engine()).pressure();
         rows.iter().filter_map(|row| row.operational()).fold(Extent::default(), |all, row| {
-            // The body of these two is a plain set of counters, which has no engine.
+            // The body of these can be a plain set of counters, which has no engine.
             let storage = || row.storage_wait_extent(self.source);
             let group = || row.recorded_thread_group(self.source.observation.snapshot()?);
             let engine = || row.body.engine_fact().map_or_else(Extent::default, EngineFact::incident_extent);
-            all.and(storage().or_else(|| Some(Extent::times(group()?.queued))).unwrap_or_else(engine))
+            let measured =
+                storage().or_else(|| Some(Extent::times(group()?.queued))).or_else(|| owner.waiting_for_a_worker(row));
+            all.and(measured.unwrap_or_else(engine))
         })
     }
 

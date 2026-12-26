@@ -6,7 +6,7 @@ use super::{
 use crate::{
     DiagnosisRefusal, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef,
     DiagnosticLifecycle, DiagnosticRecoveryProof,
-    blocking::{CaseLink, EndedCase, PollWatch, SampledWait, WaitCrowd},
+    blocking::{CaseLink, EndedCase, PollWatch, RecordedCrowd, SampledWait, WaitCrowd},
     collector_fleet::DiagnosticAnalysisIssue,
     diagnostic_scope::DiagnosticScope,
     invalid_page,

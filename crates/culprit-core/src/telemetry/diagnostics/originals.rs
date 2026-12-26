@@ -283,13 +283,10 @@ impl DiagnosticOriginalCondition {
     fn group_namespace(&self) -> Option<&'static str> {
         match self {
             Self::ClickHouse(condition) => condition.group_namespace(),
+            Self::Mssql(condition) => condition.group_namespace(),
             Self::Provider { incident } => incident.native().group_namespace(),
             Self::RepeatedFailure { .. } => Some("diagnostic-repeated-failure-v1"),
-            Self::Mssql(_)
-            | Self::MysqlError
-            | Self::PostgresFailure
-            | Self::DeadlockEvent
-            | Self::HeavyStatement { .. } => None,
+            Self::MysqlError | Self::PostgresFailure | Self::DeadlockEvent | Self::HeavyStatement { .. } => None,
         }
     }
 
@@ -356,7 +353,8 @@ impl DiagnosticOriginalCondition {
             (DiagnosticSourceKind::WorkerQueues, TelemetryRecord::Operational(row))
                 if crate::engines::native_spec_for_id(&source.target.engine())
                     .pressure()
-                    .has_positive_worker_queue(row) =>
+                    .waiting_for_a_worker(row)
+                    .is_some() =>
             {
                 Self::Mssql(MssqlOriginalCondition::WorkerQueue)
             }

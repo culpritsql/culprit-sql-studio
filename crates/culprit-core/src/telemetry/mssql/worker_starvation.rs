@@ -1,5 +1,6 @@
 //! The worker point over the host's own request rows.
 use crate::telemetry::ActivityObservation;
+use culprit_check_kit::incident_limit::Extent;
 
 pub type MssqlWorkerRequest = culprit_mssql::request_work::workers::MssqlWorkerRequest<ActivityObservation>;
 pub type MssqlWorkerStarvationPoint =
@@ -8,18 +9,18 @@ pub type MssqlWorkerStarvationPoint =
 impl crate::Observation {
     /// Closed native descriptor validation precedes the positive condition. Counter names, totals on another
     /// population, missing/NULL fields and a task count cannot become worker queue pressure.
-    pub(crate) fn mssql_has_positive_worker_queue(&self) -> bool {
+    pub(crate) fn mssql_waiting_for_a_worker(&self) -> Option<Extent> {
         if !self.is_valid() {
-            return false;
+            return None;
         }
         match &self.body {
             crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::Queue(queue))) => {
-                queue.has_waiting_workers(self.source.as_str())
+                queue.waiting_for_a_worker(self.source.as_str())
             }
             crate::ObservationBody::CounterSet(sample) if self.source == crate::source_id::SCHEDULERS => {
-                culprit_mssql::resources::schedulers::positive_worker_queue(sample)
+                culprit_mssql::resources::schedulers::waiting_for_a_worker(sample)
             }
-            _ => false,
+            _ => None,
         }
     }
 }

@@ -157,7 +157,10 @@ pub fn worth_a_case<'a, Wait: Trouble, S, L>(
 ) -> Sorted<SharedWait<'a, Wait, ActivityPoint<S, L>>> {
     let before = before.filter(|last| last.scope_id == watch.scope_id && last.at < watch.at);
     let crowds = before.filter(|_| sees_every_waiter).map(|last| last.short.crowds.iter()).into_iter().flatten();
-    let crowds = crowds.filter(|crowd| is_shortly_before(crowd, &watch.at, QUIET_MS)).map(|crowd| crowd.trouble.as_str()).collect();
+    let crowds = crowds
+        .filter(|crowd| is_shortly_before(crowd, &watch.at, QUIET_MS))
+        .map(|crowd| crowd.trouble.as_str())
+        .collect();
     let candidates = seen.iter().map(|one| Candidate {
         wait: &one.wait,
         waiting: Waiting::all(&one.waiting, one.counted, before),
@@ -181,7 +184,8 @@ pub fn worth_a_case<'a, Wait: Trouble, S, L>(
 
 /// Whether `crowd` was seen before `at`, and less than `within_ms` before it.
 fn is_shortly_before(crowd: &WaitCrowd, at: &UtcInstant, within_ms: u64) -> bool {
-    u64::try_from((at.datetime() - crowd.at.datetime()).num_milliseconds()).is_ok_and(|age| (1..within_ms).contains(&age))
+    u64::try_from((at.datetime() - crowd.at.datetime()).num_milliseconds())
+        .is_ok_and(|age| (1..within_ms).contains(&age))
 }
 
 /// Whether the last recorded read of `scope` showed this crowd too. The polls see other waits, so they neither confirm nor

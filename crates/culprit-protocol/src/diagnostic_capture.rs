@@ -8,7 +8,7 @@ use ts_rs::TS;
 use crate::{
     CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_DIAGNOSTIC_EPISODES, NativeReadContext,
     SourcePartition,
-    blocking::PollWatch,
+    blocking::{PollWatch, RecordedCrowd},
     capture_digest,
     diagnostic_revision::{EndedStatement, RevisionEvidence, are_valid},
     invalid_page,

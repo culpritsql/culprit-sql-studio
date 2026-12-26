@@ -1,6 +1,8 @@
 //! Current queue gauges require native request-level database attribution.
+use culprit_check_kit::incident_limit::Extent;
 use culprit_model::Counter;
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,18 +51,20 @@ pub struct QueueSample {
     pub minimum_wait_ms: u32,
 }
 impl QueueSample {
-    /// Whether a task waits for a worker of the server that this database runs on.
-    pub fn has_waiting_workers(&self, source: &str) -> bool {
-        self.kind == QueueKind::WorkerTasks && source == self.kind.source_id() && self.everybody() > 0
+    /// How many tasks wait for a worker of the server that this database runs on, and for how long. `None` if nobody does.
+    pub fn waiting_for_a_worker(&self, source: &str) -> Option<Extent> {
+        let is_known = self.kind == QueueKind::WorkerTasks && source == self.kind.source_id();
+        let lasts = self.longest_of_everybody_ms().map(|longest| Duration::from_millis(longest.get()));
+        (is_known && self.everybody() > 0).then(|| Extent { count: Some(self.everybody()), ..Extent::lasting(lasts) })
     }
 
     /// All members, whether their database is known or not. They wait for the same thing.
-    pub fn everybody(&self) -> u64 {
+    pub(crate) fn everybody(&self) -> u64 {
         self.count.get().saturating_add(self.unattributed_count.get())
     }
 
     /// `None` if the queue is empty or nobody measured it.
-    pub fn longest_of_everybody_ms(&self) -> Option<Counter> {
+    pub(crate) fn longest_of_everybody_ms(&self) -> Option<Counter> {
         self.longest_wait_ms.max(self.unattributed_longest_wait_ms)
     }
 
@@ -102,13 +106,14 @@ mod tests {
             ((0, None), (3, None), 3, None),
         ] {
             let queue = workers(known, unknown);
-            assert!(queue.is_valid() && queue.has_waiting_workers(source));
-            assert_eq!(queue.everybody(), everybody);
-            assert_eq!(queue.longest_of_everybody_ms(), longest.map(Counter::new));
+            assert!(queue.is_valid());
+            let lasts = longest.map(Duration::from_millis);
+            let all = Extent { count: Some(everybody), ..Extent::lasting(lasts) };
+            assert_eq!(queue.waiting_for_a_worker(source), Some(all));
         }
-        assert!(!workers((0, None), (0, None)).has_waiting_workers(source));
+        assert_eq!(workers((0, None), (0, None)).waiting_for_a_worker(source), None);
         let memory = QueueSample { kind: QueueKind::MemoryGrants, ..workers((0, None), (3, Some(400))) };
-        assert!(!memory.has_waiting_workers(memory.kind.source_id()));
+        assert_eq!(memory.waiting_for_a_worker(memory.kind.source_id()), None);
         for wrong in [workers((0, None), (0, Some(400))), workers((0, None), (3, Some(99)))] {
             assert!(!wrong.is_valid(), "{wrong:?}");
         }

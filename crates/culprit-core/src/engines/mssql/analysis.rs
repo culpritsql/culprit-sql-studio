@@ -208,8 +208,8 @@ impl NativePressure for Mssql {
         }
     }
 
-    fn has_positive_worker_queue(&self, row: &crate::Observation) -> bool {
-        row.mssql_has_positive_worker_queue()
+    fn waiting_for_a_worker(&self, row: &crate::Observation) -> Option<culprit_check_kit::incident_limit::Extent> {
+        row.mssql_waiting_for_a_worker()
     }
 }
 

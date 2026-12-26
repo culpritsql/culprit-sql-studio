@@ -78,6 +78,11 @@ impl MssqlOriginalCondition {
         }
     }
 
+    /// The rows of one read that show the same trouble together. A scheduler has only a part of the server's queue.
+    pub fn group_namespace(&self) -> Option<&'static str> {
+        matches!(self, Self::WorkerQueue).then_some("mssql-worker-queue-v1")
+    }
+
     pub fn has_current_lifecycle(&self) -> bool {
         matches!(self, Self::CleanupBoundary { .. })
     }
@@ -104,11 +109,6 @@ impl<Request: RequestObservation, Source, Row> crate::facts::MssqlFact<Request, 
                     .map(|age| Duration::from_secs(age.get())),
             ),
             Self::TaskSpace(task) => Extent::of_bytes(task.retained_bytes()),
-            Self::Queue(queue) => {
-                let longest = queue.longest_of_everybody_ms();
-                let lasts = longest.map(|longest| Duration::from_millis(longest.get()));
-                Extent { count: Some(queue.everybody()), ..Extent::lasting(lasts) }
-            }
             _ => Extent::default(),
         }
     }

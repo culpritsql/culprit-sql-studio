@@ -281,6 +281,7 @@ fn invalid() -> Error {
 mod tests {
     use std::collections::BTreeMap;
 
+    use culprit_check_kit::incident_limit::Extent;
     use culprit_model::{
         ErrorCode, NativeIdentity, SharedResourceIdentity,
         native_counters::{MeasurementValue, NativeCounterSample},
@@ -383,25 +384,29 @@ mod tests {
 
     #[test]
     fn only_a_visible_online_scheduler_with_a_positive_typed_worker_queue_can_trigger_followup() {
-        use crate::resources::schedulers::positive_worker_queue;
+        use crate::resources::schedulers::waiting_for_a_worker;
 
         let mut row = sample(0);
         row.properties.insert("is_online".into(), "1".into());
-        assert!(!positive_worker_queue(&row), "the scheduler is hidden");
+        assert!(waiting_for_a_worker(&row).is_none(), "the scheduler is hidden");
         row.properties.insert("status".into(), "VISIBLE ONLINE".into());
-        assert!(positive_worker_queue(&row));
+        assert_eq!(
+            waiting_for_a_worker(&row),
+            Some(Extent::times(9_007_199_254_740_993)),
+            "and nobody measured a time"
+        );
         row.properties.insert("is_online".into(), "0".into());
-        assert!(!positive_worker_queue(&row), "the online flag is required");
+        assert!(waiting_for_a_worker(&row).is_none(), "the online flag is required");
 
         row.properties.insert("is_online".into(), "1".into());
         row.counters.iter_mut().find(|c| c.key == "work_queue_count").unwrap().value = MeasurementValue::count(0);
-        assert!(!positive_worker_queue(&row));
+        assert!(waiting_for_a_worker(&row).is_none());
         row.counters.retain(|c| c.key != "work_queue_count");
-        assert!(!positive_worker_queue(&row), "an undeclared gap is malformed");
+        assert!(waiting_for_a_worker(&row).is_none(), "an undeclared gap is malformed");
         row.properties.insert("native_null_columns".into(), r#"["work_queue_count"]"#.into());
-        assert!(!positive_worker_queue(&row), "native null supplies no positive count");
+        assert!(waiting_for_a_worker(&row).is_none(), "native null supplies no positive count");
         row.properties.insert("work_queue_count".into(), "2".into());
-        assert!(!positive_worker_queue(&row), "text cannot replace a counter");
+        assert!(waiting_for_a_worker(&row).is_none(), "text cannot replace a counter");
     }
 
     #[test]
