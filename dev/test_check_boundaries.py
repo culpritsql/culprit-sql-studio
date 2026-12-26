@@ -5708,6 +5708,32 @@ class SemanticBoundaryTests(unittest.TestCase):
                     self.assertIn("lib.rs:1", str(error.exception))
                     self.assertIn("native.rs:1", str(error.exception))
 
+    def test_no_production_code_decides_by_the_name_or_the_text_of_an_error(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "crates/demo/src/lib.rs"
+            source.parent.mkdir(parents=True)
+            (root / "crates/demo/Cargo.toml").write_text('[package]\nname = "demo"\n')
+            valid = (
+                'fn refuse() { locate_error!(error, "demo.refusal"); }\n'
+                'fn show() { let shown = diagnostic.locator().map(str::to_owned); known.locator().is_some() }\n'
+                '#[cfg(test)] mod tests { fn t() { assert!(found.locator() == Some("demo.refusal")); } }\n'
+            )
+            source.write_text(valid)
+            BOUNDARIES.verify_error_locators(root)
+            for decision in (
+                'error.diagnostic().and_then(|found| found.locator()) == Some(OTHER)',
+                'match error.diagnostic()?.locator()? { _ => None }',
+                'found.code_rule().is_some_and(|rule| rule.as_str() == OTHER)',
+                'found.locator().is_some_and(|name| name.starts_with(OTHER))',
+                'rule.as_str() == "demo.refusal"',
+                'error.message.contains("gone")',
+            ):
+                with self.subTest(decision=decision):
+                    source.write_text(f"{valid}fn decide() {{ {decision} }}\n")
+                    with self.assertRaisesRegex(RuntimeError, r"error .*lib.rs:4 .*give the error a type"):
+                        BOUNDARIES.verify_error_locators(root)
+
     def test_error_locator_rejects_runtime_values_outside_core(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

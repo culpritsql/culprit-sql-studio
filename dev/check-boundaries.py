@@ -4310,6 +4310,37 @@ def explicit_error_locators(rel, body, syntax):
             yield literal, left
 
 
+LOCATOR_DECISION = re.compile(
+    r"\bmatch\b[^;{]*\.\s*(?:locator|code_rule)\s*\(\s*\)|"
+    r"\.\s*(?:locator|code_rule)\s*\(\s*\)[^;{,]*?(?:[!=]=|\.\s*(?:starts_with|ends_with|contains|eq)\b)|"
+    r"\b(?:error|err|failure|cause|problem)\s*\.\s*message\s*\.\s*(?:starts_with|ends_with|contains)\b"
+)
+# The saved rule is all that is left of the reason why a capture was quarantined. The other one reads a cloud's answer.
+RULE_READER = "crates/culprit-collector/src/quarantine.rs"
+FOREIGN_TEXT_READER = "crates/culprit-cloud/src/metrics/azure.rs"
+
+
+def verify_no_decision_by_name(root, rust, names):
+    """What an error means is its type. The name of its place and its text are for people, and both may change."""
+    for path in sorted(rust.modules):
+        rel = path.relative_to(root)
+        body = rust.read(path).code
+        syntax = mask_tokens(body, literals=True)
+        decision = LOCATOR_DECISION.search(syntax)
+        if decision and rel.as_posix() != FOREIGN_TEXT_READER:
+            site = location(rel, body, decision.start(), "")
+            raise RuntimeError(f"decision by the name or the text of an error at {site}; give the error a type")
+        if not names or rel.as_posix() == RULE_READER:
+            continue
+        calls = [(call.start(), after_balanced(syntax, call.end(), TOKEN_GROUP_END[call[1]], call[1]))
+                 for call in LOCATE_ERROR.finditer(syntax)]
+        for literal in RUST_TOKENS.finditer(body):
+            named = literal[0].strip('"') in names
+            if named and not any(start < literal.start() < end for start, end in calls):
+                site = location(rel, body, literal.start(), literal[0])
+                raise RuntimeError(f"name of an error outside locate_error! at {site}; give the error a type")
+
+
 def verify_unique_production_error_locators(root, rust):
     # Load production targets and their external modules. The source walk keeps possible
     # feature branches and masks test-only items without shifting source line numbers.
@@ -4331,6 +4362,7 @@ def verify_unique_production_error_locators(root, rust):
             if name in seen:
                 raise RuntimeError(f"duplicate production error locator {name!r} at {site}; first used at {seen[name]}")
             seen[name] = site
+    verify_no_decision_by_name(root, rust, seen)
 
 
 def verify_named_rule_constructor(root):
