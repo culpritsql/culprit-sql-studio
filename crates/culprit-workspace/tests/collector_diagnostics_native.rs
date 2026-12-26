@@ -297,7 +297,8 @@ impl Harness {
         for poll in 0..8 {
             let capture = self.capture(baseline(from + poll * 120, vec![])).await;
             assert_eq!(self.work(1).await, 1);
-            if self.checkpoint().await.episodes.is_empty() {
+            let is_over = |one: &DiagnosticEpisode| one.lifecycle == DiagnosticLifecycle::Resolved;
+            if self.checkpoint().await.episodes.iter().all(is_over) {
                 return capture;
             }
         }

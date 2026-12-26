@@ -70,8 +70,7 @@ async fn recovery_and_restart_keep_deferred_analysis_and_the_original_native_rec
     harness.capture(baseline(0, vec![waits_for_the_log])).await;
     assert_eq!(harness.work(1).await, 1);
     let first = harness.checkpoint().await.episodes.remove(0);
-    let recovered = harness.capture(baseline(10, vec![])).await;
-    assert_eq!(harness.work(1).await, 1);
+    let recovered = harness.stay_quiet(120).await;
     let checkpoint = harness.checkpoint().await;
     let episode = &checkpoint.episodes[0];
     assert_eq!(episode.lifecycle, DiagnosticLifecycle::Resolved);
