@@ -187,7 +187,7 @@ fn an_input_that_comes_back_late_goes_before_the_reads_that_came_after_it() {
     let unnumbered = [None, Some(CaptureRevision { sequence: "4294967296".into(), ..numbered(1, 1) })];
     for revision in unnumbered {
         let refused = diagnostics::place(revision.as_ref()).unwrap_err();
-        assert_eq!(refused.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_eq!(refused.detail, Some(ErrorDetail::Outbox(OutboxProblem::Integrity)));
     }
 }
 
