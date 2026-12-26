@@ -3,6 +3,7 @@ use crate::telemetry::{
     CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
 
+#[allow(dead_code, reason = "The tests of the collector and of Workspace also use a second node")]
 #[path = "../../../../tests/support/capture_fixtures/yugabyte_nodes.rs"]
 pub(crate) mod yugabyte_nodes;
 
