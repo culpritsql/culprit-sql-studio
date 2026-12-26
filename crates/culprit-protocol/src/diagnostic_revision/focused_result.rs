@@ -1,7 +1,7 @@
 //! A focused explanation can change only disposition and report. It cannot rewrite the original symptom, peak, native
 //! clocks or other owed questions, and it says nothing about whether the trouble goes on. The polls do.
 use super::kept_answers::{NewAnswer, keep};
-use crate::{DiagnosticAnalysisStatus, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue};
+use crate::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 use culprit_model::identity::FocusedRequestBinding;
 
 #[derive(Debug, PartialEq)]
@@ -69,7 +69,7 @@ impl<Report> FocusResult<Report> {
         }
         // Another try wouldn't find it either once the wait is over.
         let gone = is_late || matches!(state.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
-        if gone && state.lifecycle == DiagnosticLifecycle::Resolved && !state.brought_something() {
+        if gone && state.lifecycle.has_ended() && !state.brought_something() {
             state.analysis = DiagnosticAnalysisStatus::Unresolved;
         }
     }

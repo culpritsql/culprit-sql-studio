@@ -4,7 +4,6 @@ use super::{
     DerivedCase, DerivedFinding, DerivedIncident, RecordedFinding,
     participants::{DerivedHistoryMatch, DerivedParticipantStatement, DerivedStatement},
 };
-use crate::DiagnosticLifecycle;
 use culprit_model::{
     NativePlanIdentity, NativeQueryIdentity, UtcInstant,
     derived_diagnosis::{AnsweredStatementKind, DerivedAttributionStatus},
@@ -163,7 +162,7 @@ impl DerivedIncident {
             confidence: case.confidence.level,
             score: case.impact.score,
             action: Some(self.developer_action.clone()),
-            is_open: self.entry.lifecycle != DiagnosticLifecycle::Resolved,
+            is_open: !self.entry.lifecycle.has_ended(),
             seen_from: self.entry.first_seen_at.clone(),
             seen_until: self.entry.last_seen_at.clone(),
             readings: 1,

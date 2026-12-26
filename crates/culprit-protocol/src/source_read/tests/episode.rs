@@ -1,0 +1,302 @@
+//! An incident of an engine that asks two follow-up questions of its own.
+use super::super::*;
+use crate::{
+    CollectionTarget, DatasetFields, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, SourcePartition,
+    diagnostic_revision::{
+        DiagnosticInvestigationOutcome, DiagnosticReferences, FocusIntent, HistoryOf, OriginalSpan, RecoveryBasis,
+        ReportOrigin, RevisionEvidence, RevisionReport, RevisionSignal,
+    },
+    diagnostic_scope::{DiagnosticPeriod, DiagnosticSource},
+    replication_pressure::ReplicationMeasurement,
+};
+use culprit_model::{
+    DatabaseIdentity, EngineId, i18n::Message, identity::SharedResourceIdentity, workload::family::StatementId,
+};
+
+const ENGINE: EngineId = EngineId::from_static("primary");
+
+pub(super) fn database() -> CollectionTarget {
+    DatabaseIdentity::server(ENGINE, "orders", "db.invalid", 1000, None).into()
+}
+/// The row of this observation.
+pub(super) fn evidence(observation: &str) -> DiagnosticEvidenceRef {
+    serde_json::from_value(serde_json::json!({
+        "capture": { "observation_id": observation }, "manifest_sha256": "", "source_scope_id": "",
+        "stream": "operational-samples", "native_key": { "kind": "query-definition", "data": "task" },
+        "batch_id": "", "record_id": "", "payload_sha256": "", "representation_version": 1, "row_ordinal": 0,
+    }))
+    .unwrap()
+}
+
+/// What this engine never records.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(super) enum Never {}
+
+impl DiagnosticSource for Never {
+    fn period(&self) -> DiagnosticPeriod {
+        match *self {}
+    }
+}
+impl DiagnosticReferences for Never {
+    fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
+        std::iter::empty()
+    }
+}
+impl ReplicationMeasurement for Never {
+    fn accepts_identity(self, _: &NativeRecordIdentity) -> bool {
+        match self {}
+    }
+    fn accepts_empty_subject(self) -> bool {
+        match self {}
+    }
+    fn minimum_growth(self) -> u64 {
+        match self {}
+    }
+    fn change(self, _: &str, _: u64, _: u64) -> Message {
+        match self {}
+    }
+    fn verification(self) -> Message {
+        match self {}
+    }
+}
+impl SharedReadAuthority for Never {
+    fn accepts_target(_: &SharedResourceIdentity) -> bool {
+        false
+    }
+    fn from_context(_: &NativeReadContext) -> Result<Self> {
+        unreachable!()
+    }
+    fn is_valid(&self) -> bool {
+        match *self {}
+    }
+    fn target(&self) -> &SharedResourceIdentity {
+        match *self {}
+    }
+    fn partition(&self) -> &SourcePartition {
+        match *self {}
+    }
+}
+impl ReadAnswer for Never {
+    fn capture(&self) -> &DiagnosticCaptureRef {
+        match *self {}
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(super) enum Question {
+    /// About work that has to go on.
+    Live,
+    /// About what the server has recorded.
+    Recorded,
+}
+
+impl ReadQuestion for Question {
+    type Dataset = DatasetFields<Never>;
+    type SharedAuthority = Never;
+    fn admission_owner(&self) -> Option<EngineId> {
+        Some(ENGINE)
+    }
+    fn contract(self) -> QuestionDefinition<Self::Dataset> {
+        QuestionDefinition::Activity(ReadPolicy {
+            order: self as usize,
+            authority: ReadAuthority::Local,
+            source: ReadSource::Collection,
+            needs_live_episode: self == Self::Live,
+            prompt: None,
+            missing_right: None,
+        })
+    }
+    fn admit_before(self) -> Option<Self> {
+        None
+    }
+}
+
+/// A question together with the row that led to it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub(super) struct Asked(Question, DiagnosticEvidenceRef, CollectionTarget);
+
+impl Asked {
+    pub(super) fn new(question: Question) -> Self {
+        Self(question, evidence("first"), database())
+    }
+}
+impl DiagnosticReferences for Asked {
+    fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
+        std::iter::once(&self.1)
+    }
+}
+impl SelectedRead for Asked {
+    type Dataset = Never;
+    type Question = Question;
+    type Scope = Never;
+    fn question(&self) -> Question {
+        self.0
+    }
+    fn basis(&self) -> &DiagnosticEvidenceRef {
+        &self.1
+    }
+    fn target(&self) -> &CollectionTarget {
+        &self.2
+    }
+    fn is_valid(&self) -> bool {
+        true
+    }
+    fn selection_key(&self) -> Result<String> {
+        Ok(format!("{:?}", self.0))
+    }
+    fn matches_activity_scope(&self, scope: &Never) -> bool {
+        match *scope {}
+    }
+}
+impl ReadFocus<Never> for Asked {
+    type Episode = Episode;
+    const STAGE_LIMIT: usize = 2;
+    fn observation_ordinal(&self) -> ObservationOrdinal {
+        ObservationOrdinal::Initial
+    }
+    fn stage_key(&self, episode_id: &str) -> Result<String> {
+        Ok(format!("{episode_id}/{:?}", self.0))
+    }
+    fn follows(&self, _: &SourceReadStages<Self, Never>) -> bool {
+        true
+    }
+    fn accepts_answer(&self, answer: &Never) -> bool {
+        match *answer {}
+    }
+    fn shares_answer(&self, _: &Self, answer: &Never) -> bool {
+        match *answer {}
+    }
+    fn matches_prerequisite(&self, _: &Episode) -> bool {
+        true
+    }
+    fn requires_latest_original(&self) -> bool {
+        false
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub(super) enum Signal {
+    Waits,
+    /// Every capture is an incident of its own.
+    OneCapture,
+}
+impl DiagnosticReferences for Signal {
+    fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
+        std::iter::empty()
+    }
+}
+impl RevisionSignal for Signal {
+    type Gauge = Never;
+    fn recovery_basis(&self) -> RecoveryBasis<'_, Never> {
+        match self {
+            Self::Waits => RecoveryBasis::Population,
+            Self::OneCapture => RecoveryBasis::PointOnly,
+        }
+    }
+    fn original_identity(&self) -> Option<&NativeRecordIdentity> {
+        None
+    }
+    fn original_span(&self) -> Option<OriginalSpan<'_>> {
+        None
+    }
+    fn key(&self) -> Result<String> {
+        Ok("waits".into())
+    }
+    fn continues(&self, _: &Self) -> bool {
+        false
+    }
+    fn statement(&self) -> Option<&StatementId> {
+        None
+    }
+}
+
+/// The analysis has its own evidence.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub(super) struct Report(pub(super) DiagnosticEvidenceRef);
+
+impl DiagnosticReferences for Report {
+    fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
+        std::iter::once(&self.0)
+    }
+}
+impl RevisionReport<Signal> for Report {
+    fn evidence(&self) -> &DiagnosticEvidenceRef {
+        &self.0
+    }
+    fn origin_for(&self, _: &Signal) -> Option<ReportOrigin> {
+        Some(ReportOrigin::Analysis)
+    }
+}
+
+/// Nothing is asked with it here.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub(super) enum Intent {}
+
+impl DiagnosticReferences for Intent {
+    fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
+        std::iter::empty()
+    }
+}
+impl FocusIntent for Intent {
+    type Episode = Episode;
+    fn is_valid(&self) -> bool {
+        match *self {}
+    }
+    fn target(&self) -> &CollectionTarget {
+        match *self {}
+    }
+    fn accepts_episode(&self, _: &Episode) -> bool {
+        match *self {}
+    }
+    fn accepts_outcome(&self, _: &Episode, _: &DiagnosticInvestigationOutcome) -> bool {
+        match *self {}
+    }
+    fn shared_owner(&self) -> Option<&DiagnosticEvidenceRef> {
+        match *self {}
+    }
+    fn recorded_recipe(&self) -> (&str, u32) {
+        match *self {}
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(transparent)]
+pub(super) struct Episode(pub(super) HistoryOf<Self>);
+
+impl crate::CheckpointEpisode for Episode {
+    const CONTROLLER_VERSION: u32 = 1;
+    fn checkpoint_identity(&self) -> Option<(&str, &CollectionTarget)> {
+        Some((&self.0.id, &self.0.scope.target))
+    }
+    fn visit_checkpoint_originals<'a>(&'a self, _: &mut RevisionEvidence<'a>) -> Result<()> {
+        Ok(())
+    }
+}
+impl RevisionEpisode for Episode {
+    type Intent = Intent;
+    const MAX_INPUTS: usize = 8;
+    type Source = Never;
+    type Signal = Signal;
+    type Report = Report;
+    type Focus = Asked;
+    type Answer = Never;
+    fn is_valid(&self) -> bool {
+        true
+    }
+    fn from_history(history: HistoryOf<Self>) -> Result<Self> {
+        Ok(Self(history))
+    }
+    fn history(&self) -> &HistoryOf<Self> {
+        &self.0
+    }
+    fn history_mut(&mut self) -> &mut HistoryOf<Self> {
+        &mut self.0
+    }
+    fn accepts_read_transition(&self, next: &Self) -> bool {
+        let progress = |episode| ReadProgress { question: EpisodeQuestion::Primary, episode };
+        progress(self).accepts_transition(&progress(next))
+    }
+    fn has_reusable_context(&self, _: &Asked) -> bool {
+        false
+    }
+}

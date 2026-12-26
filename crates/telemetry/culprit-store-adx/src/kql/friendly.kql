@@ -82,7 +82,7 @@ Rows | where isnotnull(RecordedAt) and isnotnull(Revision)
 
 .create-or-alter function $NOriginalRevisionCensus(Rows:(ResourceId:string,TargetId:string,OriginalScopeId:string,OriginalSource:string,EpisodeId:string,ControllerVersion:long,Revision:decimal,RevisionId:string,OriginalRecordedAt:datetime,Lifecycle:string,OriginalReference:dynamic)) {
 Rows | extend OriginalReference=tostring(OriginalReference)
-| extend OriginalSignature=$NOriginalSignature(RevisionId,OriginalRecordedAt,Lifecycle,OriginalReference),OriginalKnown=isnotempty(RevisionId) and isnotnull(OriginalRecordedAt) and Lifecycle in ("active","resolved","uncertain") and isnotnull(OriginalReference) and isnotempty(OriginalReference) and OriginalReference !in ("null","{}")
+| extend OriginalSignature=$NOriginalSignature(RevisionId,OriginalRecordedAt,Lifecycle,OriginalReference),OriginalKnown=isnotempty(RevisionId) and isnotnull(OriginalRecordedAt) and Lifecycle in ("active","resolved","uncertain","no-longer-observed") and isnotnull(OriginalReference) and isnotempty(OriginalReference) and OriginalReference !in ("null","{}")
 | summarize OriginalSignatures=make_set(OriginalSignature,2),UnknownOriginals=countif(not(OriginalKnown)),UnknownSignatures=countif(isempty(OriginalSignature)),OriginalRecordedAt=take_any(OriginalRecordedAt) by ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision
 | project ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision,OriginalRecordedAt,OriginalValid=array_length(OriginalSignatures) == 1 and UnknownOriginals == 0 and UnknownSignatures == 0
 }

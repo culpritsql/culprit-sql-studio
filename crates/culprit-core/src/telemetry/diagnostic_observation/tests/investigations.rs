@@ -877,3 +877,35 @@ fn a_result_that_cannot_be_used_ends_its_question_without_an_answer() {
     assert_eq!(lost.lifecycle, DiagnosticLifecycle::Uncertain);
     assert!(lost.lose_history(&intent, at).unwrap().is_none());
 }
+
+/// The collector writes this without a sample, so the saved incident alone has to prove it.
+#[test]
+fn an_incident_of_a_database_that_nobody_reads_ends_once_and_claims_nothing() {
+    let (scenario, at) = (scenario(), "2020-01-01T01:00:00Z");
+    let ended = scenario.episode.stop_observing(at).unwrap().unwrap();
+    assert!(ended.is_valid() && ended.inputs.is_empty());
+    let episode = &ended.episode;
+    assert_eq!((episode.lifecycle, &episode.recovery), (DiagnosticLifecycle::NoLongerObserved, &None));
+    let unread = DiagnosticAnalysisIssue::SourceUnavailable { code: None, stopped: None };
+    assert_eq!((episode.analysis, &episode.issue), (DiagnosticAnalysisStatus::Unresolved, &Some(unread)));
+    assert_eq!((&episode.last_seen_at, &episode.latest), (&scenario.episode.last_seen_at, &scenario.episode.latest));
+    assert!(scenario.episode.retained_in_checkpoint() && !episode.retained_in_checkpoint());
+    assert!(episode.stop_observing(at).unwrap().is_none(), "it ends once");
+
+    assert!(scenario.episode.ends_unobserved_with(&ended));
+    let answered = scenario.episode.lose_history(&scenario.intent(), at).unwrap().unwrap();
+    assert!(!scenario.episode.ends_unobserved_with(&answered), "this one says more");
+    let mut claims_more = ended.clone();
+    claims_more.episode.lifecycle = DiagnosticLifecycle::Uncertain;
+    assert!(!scenario.episode.ends_unobserved_with(&claims_more));
+
+    // A read that is on its way keeps its incident until its answer is there, or until the next look.
+    let mut reading = scenario.episode.clone();
+    reading.analysis = DiagnosticAnalysisStatus::Collecting;
+    let ended = reading.stop_observing(at).unwrap().unwrap().episode;
+    assert_eq!(
+        (ended.lifecycle, ended.analysis),
+        (DiagnosticLifecycle::NoLongerObserved, DiagnosticAnalysisStatus::Collecting)
+    );
+    assert!(ended.retained_in_checkpoint());
+}

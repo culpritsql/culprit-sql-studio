@@ -23,6 +23,14 @@ pub enum DiagnosticLifecycle {
     Active,
     Uncertain,
     Resolved,
+    /// Nobody reads its database any more. Whether the trouble is over isn't known, and nobody will find out.
+    NoLongerObserved,
+}
+impl DiagnosticLifecycle {
+    /// Nothing that is read later belongs to this incident. Only quiet hours can turn out to be a pause.
+    pub fn has_ended(self) -> bool {
+        matches!(self, Self::Resolved | Self::NoLongerObserved)
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]

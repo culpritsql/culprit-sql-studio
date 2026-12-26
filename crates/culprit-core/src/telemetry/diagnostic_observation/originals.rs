@@ -12,8 +12,8 @@ use crate::telemetry::{
 };
 use culprit_check_kit::incident_limit::LimitedIncident;
 use culprit_checks::blocking::was_recorded_before;
+use culprit_protocol::DiagnosticOriginals;
 use culprit_protocol::diagnostic_revision::{GroupExtent, OriginalGroups, OriginalState, RevisionEpisode};
-use culprit_protocol::{DiagnosticLifecycle, DiagnosticOriginals};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -99,7 +99,7 @@ impl DiagnosticOriginalEvidence {
         let mut owned = BTreeSet::new();
         for episode in previous.into_iter().flat_map(|checkpoint| &checkpoint.episodes) {
             let Some(trigger) = episode.signal.replication_pressure() else { continue };
-            if episode.scope != *self.scope || episode.lifecycle == DiagnosticLifecycle::Resolved {
+            if episode.scope != *self.scope || episode.lifecycle.has_ended() {
                 continue;
             }
             let key = episode.signal.key()?;

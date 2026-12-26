@@ -69,7 +69,7 @@ where
         for episode in previous.into_iter().flat_map(|checkpoint| &checkpoint.episodes).chain(historical) {
             let history = episode.history();
             if prior.insert(history.id.as_str(), episode).is_some()
-                || history.lifecycle != DiagnosticLifecycle::Resolved
+                || !history.lifecycle.has_ended()
                     && history.scope.same_scope(scope)
                     && active.insert(history.signal.key()?, episode).is_some()
             {
@@ -273,8 +273,7 @@ where
         self.prior
             .iter()
             .filter_map(|(id, episode)| {
-                (!self.observed.contains(*id) && episode.history().lifecycle != DiagnosticLifecycle::Resolved)
-                    .then_some(*episode)
+                (!self.observed.contains(*id) && !episode.history().lifecycle.has_ended()).then_some(*episode)
             })
             .collect()
     }

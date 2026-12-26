@@ -186,7 +186,7 @@ fn observed_lifecycle(signal: &impl RevisionSignal) -> DiagnosticLifecycle {
 impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stages> {
     /// The server's clock can go back. A sample with an earlier time can't extend the incident.
     pub(super) fn was_seen_after(&self, at: &UtcInstant) -> bool {
-        self.lifecycle != DiagnosticLifecycle::Resolved && self.last_seen_at > *at
+        !self.lifecycle.has_ended() && self.last_seen_at > *at
     }
 
     /// A complete scope without the participant ends the incident even while the server's clock is behind, because the
@@ -201,7 +201,7 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
     }
 
     pub fn observe(&mut self, at: &UtcInstant, reference: &DiagnosticEvidenceRef) -> culprit_model::Result<()> {
-        if self.lifecycle == DiagnosticLifecycle::Resolved
+        if self.lifecycle.has_ended()
             || self.last_seen_at > *at
             || self.latest == *reference && self.last_seen_at != *at
         {
@@ -232,7 +232,7 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
     /// Recovery is permanent, except that quiet hours can be a pause. A later recurrence of anything else needs an
     /// independent opening receipt.
     pub fn mark_absent(&mut self, recovery: Option<DiagnosticRecoveryProof>) -> culprit_model::Result<()> {
-        if self.lifecycle == DiagnosticLifecycle::Resolved {
+        if self.lifecycle.has_ended() {
             return Err(culprit_model::locate_error!(crate::invalid_page()));
         }
         self.lifecycle =
@@ -243,7 +243,7 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
 
     /// It isn't over yet, or a question about it still needs its answer.
     pub fn goes_on(&self, owes_question: bool) -> bool {
-        owes_question || !self.signal.is_capture_point() && self.lifecycle != DiagnosticLifecycle::Resolved
+        owes_question || !self.signal.is_capture_point() && !self.lifecycle.has_ended()
     }
 
     /// One that ended with quiet hours stays for a while, because it can come back.
@@ -358,8 +358,9 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
     pub fn recovery_is_consistent(&self) -> bool {
         match (self.lifecycle, &self.recovery) {
             (DiagnosticLifecycle::Resolved, Some(proof)) => self.accepts_recovery(proof),
-            (DiagnosticLifecycle::Active | DiagnosticLifecycle::Uncertain, None) => true,
-            _ => false,
+            (DiagnosticLifecycle::Resolved, None) => false,
+            (_, None) => true,
+            (_, Some(_)) => false,
         }
     }
 
@@ -453,12 +454,11 @@ impl<Source: PartialEq, Signal: PartialEq, Report, Stages> EpisodeHistory<Source
         }
         // Later analysis can settle a pending question. A recurrence needs its own opening receipt, unless the quiet hours
         // were a pause.
-        if self.lifecycle == DiagnosticLifecycle::Resolved
+        let shows_nothing_new = self.latest == next.latest && self.peak == next.peak;
+        if self.lifecycle.has_ended()
             && !came_back
-            && (next.lifecycle != DiagnosticLifecycle::Resolved
-                || self.recovery != next.recovery
-                || self.latest != next.latest
-                || self.peak != next.peak)
+            && (next.lifecycle != self.lifecycle || self.recovery != next.recovery || !shows_nothing_new)
+            || next.lifecycle == DiagnosticLifecycle::NoLongerObserved && !shows_nothing_new
         {
             return Err(TransitionViolation::Recovery);
         }

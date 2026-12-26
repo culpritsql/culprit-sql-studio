@@ -83,7 +83,7 @@ fn consistent_original(rows: &[&Row], revision: Option<u64>) -> bool {
 fn known_original(row: &Row) -> bool {
     !row.original_id.is_empty()
         && row.original_at.is_some()
-        && matches!(row.lifecycle, "active" | "resolved" | "uncertain")
+        && matches!(row.lifecycle, "active" | "resolved" | "uncertain" | "no-longer-observed")
         && !matches!(reference_text(row.reference).as_str(), "" | "null" | "{}")
 }
 fn reference_text(input: &str) -> String {

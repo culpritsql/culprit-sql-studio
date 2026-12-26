@@ -323,6 +323,10 @@ fn recorded_reasons<E: ReportedEpisode>(
     predecessor_selected: bool,
 ) -> Vec<Message> {
     let episode = revision.episode.history();
+    if episode.lifecycle == DiagnosticLifecycle::NoLongerObserved {
+        let last = MessageValue::Timestamp(episode.last_seen_at.to_string());
+        reasons.push(message!("view.incident_history.no_longer_observed", last = last));
+    }
     if let Some(issue) = &episode.issue {
         reasons.push(issue_message(issue));
     }
@@ -380,6 +384,7 @@ fn lifecycle(value: DiagnosticLifecycle) -> &'static str {
         DiagnosticLifecycle::Active => "active",
         DiagnosticLifecycle::Uncertain => "uncertain",
         DiagnosticLifecycle::Resolved => "resolved",
+        DiagnosticLifecycle::NoLongerObserved => "no-longer-observed",
     }
 }
 fn analysis(value: DiagnosticAnalysisStatus) -> &'static str {

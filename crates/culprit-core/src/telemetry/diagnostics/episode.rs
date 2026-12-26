@@ -9,7 +9,6 @@ use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_check_kit::incident_limit::Trouble;
 use culprit_model::{UtcInstant, i18n::Message, workload::family::StatementId};
 use culprit_protocol::DiagnosticEvidenceRef;
-use culprit_protocol::DiagnosticLifecycle;
 use culprit_protocol::NativeRecordIdentity;
 use culprit_protocol::diagnostic_revision::{
     EpisodeHistory, OriginalSpan, RecoveryBasis, Recurrence, ReportOrigin, RevisionEpisode, RevisionEvidence,
@@ -121,7 +120,7 @@ impl DiagnosticEpisode {
 
     /// Of an open incident that nobody has fixed for so long that it became normal.
     pub fn normal_by_now(&self) -> Option<Message> {
-        let since = self.heavy_since().filter(|_| self.lifecycle != DiagnosticLifecycle::Resolved)?;
+        let since = self.heavy_since().filter(|_| !self.lifecycle.has_ended())?;
         culprit_checks::work_share::incident::normal_by_now(self.signal.heavy_statement()?, since, &self.last_seen_at)
     }
 

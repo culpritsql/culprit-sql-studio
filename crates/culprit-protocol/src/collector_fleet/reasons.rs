@@ -38,6 +38,12 @@ impl DiagnosticAnalysisIssue {
         }
     }
 
+    /// This reason for a question that nobody asks any more. What the server refused before stays the reason, because
+    /// somebody can still change that.
+    pub(crate) fn unless_refused(&self, before: Option<&Self>) -> Self {
+        before.filter(|before| before.may_be_asked_again() && !before.is_tried_again()).unwrap_or(self).clone()
+    }
+
     /// Whether the collector itself asks again after a pause. The reason changes once it gives up.
     pub fn is_tried_again(&self) -> bool {
         matches!(self, Self::NotPlanned { .. })

@@ -3,7 +3,7 @@ $PUBLISHED_READS;
 CREATE OR REPLACE VIEW $NAnswerCases SQL SECURITY INVOKER AS
 WITH Found AS (
     SELECT 'incident' AS Kind,CaseId,Score,Revision,parseDateTime64BestEffort(NativeFirstSeenAt,9,'UTC') AS StartedAt,parseDateTime64BestEffort(NativeLastSeenAt,9,'UTC') AS EndedAt,
-        Lifecycle!='resolved' AS GoesOn,RangeId,BatchId,RowOrdinal
+        Lifecycle NOT IN ('resolved','no-longer-observed') AS GoesOn,RangeId,BatchId,RowOrdinal
     FROM CulpritIncidentsV1
     WHERE ContractId=$CONTRACT AND CollectedUntil<=$ASOF AND RangeId IN (SELECT RangeId FROM $NAnswerReads($ARGS)) AND StartedAt<$WINDOW_UNTIL
     UNION ALL

@@ -315,7 +315,7 @@ fn project_derived<D: ArchiveDomain>(
         match entry.lifecycle {
             DiagnosticLifecycle::Active => active_incidents = active_incidents.saturating_add(1),
             DiagnosticLifecycle::Uncertain => uncertain_incidents = uncertain_incidents.saturating_add(1),
-            DiagnosticLifecycle::Resolved => {}
+            DiagnosticLifecycle::Resolved | DiagnosticLifecycle::NoLongerObserved => {}
         }
     }
 

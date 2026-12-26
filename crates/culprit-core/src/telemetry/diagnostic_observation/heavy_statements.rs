@@ -19,9 +19,8 @@ use culprit_model::{
     workload::heavy::{HeavyStatement, HeavyWork},
 };
 use culprit_protocol::{
-    CountedStatements, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticOriginals,
-    QueryExecutionPopulation, QueryHistoryDescription, RecordedHour, RecordedText, StatementCounterSample,
-    StatementObservation, StatementPoint,
+    CountedStatements, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticOriginals, QueryExecutionPopulation,
+    QueryHistoryDescription, RecordedHour, RecordedText, StatementCounterSample, StatementObservation, StatementPoint,
     diagnostic_revision::{Absence, ObservationBatch},
 };
 use std::collections::{BTreeMap, HashMap};
@@ -273,7 +272,7 @@ fn counted(record: &TelemetryRecord) -> Vec<StatementPoint<'_>> {
 pub fn can_change_incidents(previous: Option<&DiagnosticCheckpoint>, recorded: &RecordedHour, ledger: &Ledger) -> bool {
     let mut open = previous.into_iter().flat_map(|checkpoint| &checkpoint.episodes);
     let is_of_history = |episode: &DiagnosticEpisode| {
-        episode.lifecycle != DiagnosticLifecycle::Resolved
+        !episode.lifecycle.has_ended()
             && matches!(&episode.scope.population, DiagnosticPopulation::QueryHistory { history } if *history == recorded.history)
     };
     open.any(is_of_history) || recorded.heavy.iter().any(|heavy| opening(heavy, ledger).is_some())

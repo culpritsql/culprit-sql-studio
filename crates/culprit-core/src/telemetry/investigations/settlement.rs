@@ -7,7 +7,7 @@ use crate::telemetry::{
 use culprit_protocol::{
     DiagnosticAnalysisStatus as Status, DiagnosticCaptureRef, DiagnosticLifecycle, SourceWorkState,
     collector_fleet::{DiagnosticAnalysisIssue as Issue, DiagnosticAttemptReceipt},
-    diagnostic_revision::{primary_investigation_progress, record_investigation_attempt},
+    diagnostic_revision::{RevisionEpisode, primary_investigation_progress, record_investigation_attempt},
 };
 
 impl DiagnosticInvestigationIntent {
@@ -152,6 +152,20 @@ impl DiagnosticEpisode {
             next.lifecycle = DiagnosticLifecycle::Uncertain;
         }
         DiagnosticRevision::with_inputs(Some(self), next, at, &[])
+    }
+
+    /// Nobody reads its database any more, so nobody can say what became of the trouble. None if there is nothing left to
+    /// end. A question that is being read right now keeps its place, and the next call ends it if it got no answer.
+    pub fn stop_observing(&self, at: &str) -> Result<Option<DiagnosticRevision>> {
+        let mut next = self.clone();
+        let unread = Issue::SourceUnavailable { code: None, stopped: None };
+        next.history_mut().stop_observing(self.states_general_question(), &unread)?;
+        DiagnosticRevision::between(Some(self), next, at)
+    }
+
+    /// Whether this revision says nothing but that nobody reads the database any more.
+    pub fn ends_unobserved_with(&self, revision: &DiagnosticRevision) -> bool {
+        self.stop_observing(revision.analyzed_at.as_str()).is_ok_and(|ended| ended.as_ref() == Some(revision))
     }
 
     /// None when the question has ended before.

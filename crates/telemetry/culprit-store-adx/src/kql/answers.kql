@@ -12,7 +12,7 @@ CulpritPublishedV1($CONTRACT,$STORE,Matched,max_of($FROM,window_from-$OPEN_FOR),
 let Reads=materialize($NAnswerReads($ARGS) | project RangeId);
 let Incidents=CulpritIncidentsV1
     | where ContractId == $CONTRACT and CollectedUntil <= asof and RangeId in (Reads)
-    | project Kind="incident",CaseId,Score,Revision=todecimal(Revision),StartedAt=todatetime(NativeFirstSeenAt),EndedAt=todatetime(NativeLastSeenAt),IsOpen=Lifecycle != "resolved",RangeId,BatchId,RowOrdinal
+    | project Kind="incident",CaseId,Score,Revision=todecimal(Revision),StartedAt=todatetime(NativeFirstSeenAt),EndedAt=todatetime(NativeLastSeenAt),IsOpen=Lifecycle !in ("resolved","no-longer-observed"),RangeId,BatchId,RowOrdinal
     | where StartedAt < window_until;
 let Findings=CulpritFindingsV1
     | where ContractId == $CONTRACT and CollectedUntil <= asof and RangeId in (Reads)

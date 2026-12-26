@@ -1,0 +1,198 @@
+//! An incident whose database nobody reads any more.
+use super::*;
+use crate::{
+    ActivityPopulation, DiagnosticAnalysisStatus as Status, SourcePartition,
+    collector_fleet::DiagnosticAnalysisIssue as Issue,
+    diagnostic_revision::{DiagnosticRevision, EpisodeHistory, HistoryOf, TransitionViolation},
+    diagnostic_scope::{DiagnosticPopulation, DiagnosticScope},
+};
+use DiagnosticLifecycle::{Active, NoLongerObserved, Resolved, Uncertain};
+use culprit_model::{ErrorCode, MeasurementScope, UtcInstant};
+
+mod episode;
+use episode::{Asked, Episode, Question, Report, Signal, database, evidence};
+
+type State = SourceReadStageState<episode::Never>;
+
+fn at(minute: u32) -> UtcInstant {
+    UtcInstant::parse(&format!("2026-10-01T10:{minute:02}:00Z")).unwrap()
+}
+fn incident(signal: Signal) -> HistoryOf<Episode> {
+    let scope = DiagnosticScope {
+        target: database(),
+        partition: SourcePartition::Target,
+        source: "waits".into(),
+        population: DiagnosticPopulation::Activity { population: ActivityPopulation::ClientBackends },
+        measurement_scope: MeasurementScope::Server,
+        native_epoch: None,
+    };
+    EpisodeHistory::start(scope, signal, at(0), evidence("first")).unwrap()
+}
+fn asking(states: [State; 2]) -> HistoryOf<Episode> {
+    let focuses = [Question::Live, Question::Recorded].map(Asked::new);
+    let stages = focuses.into_iter().zip(states).map(|(focus, state)| SourceReadStage::new(focus, state));
+    HistoryOf::<Episode> {
+        source_reads: SourceReadStages::from_stages(stages.collect()).unwrap(),
+        ..incident(Signal::Waits)
+    }
+}
+/// Why the questions of a database that nobody reads have no answer.
+fn unread() -> Issue {
+    Issue::SourceUnavailable { code: None, stopped: None }
+}
+fn denied() -> Issue {
+    Issue::SourceUnavailable { code: Some(ErrorCode::PermissionDenied), stopped: None }
+}
+fn unobserved(before: &HistoryOf<Episode>) -> HistoryOf<Episode> {
+    let mut after = before.clone();
+    after.stop_observing(true, &unread()).unwrap();
+    after
+}
+fn accepts(before: &HistoryOf<Episode>, after: &HistoryOf<Episode>) -> bool {
+    Episode(before.clone()).accepts_read_transition(&Episode(after.clone()))
+}
+
+#[test]
+fn an_incident_that_nobody_observes_ends_without_a_word_about_its_trouble() {
+    let going_on = incident(Signal::Waits);
+    assert_eq!(going_on.lifecycle, Active);
+    for before in [Active, Uncertain].map(|lifecycle| HistoryOf::<Episode> { lifecycle, ..going_on.clone() }) {
+        assert!(before.goes_on(false) && !before.lifecycle.has_ended());
+        let ended = unobserved(&before);
+        assert_eq!((ended.lifecycle, &ended.recovery), (NoLongerObserved, &None), "nothing proves that it is over");
+        assert!(ended.lifecycle.has_ended() && !ended.goes_on(false));
+        assert!(ended.recovery_is_consistent());
+        assert_eq!((&ended.last_seen_at, &ended.latest), (&before.last_seen_at, &before.latest));
+        assert_eq!(unobserved(&ended), ended, "it ends once");
+    }
+    let resolved = HistoryOf::<Episode> { lifecycle: Resolved, analysis: Status::Analyzed, ..going_on.clone() };
+    assert!(resolved.lifecycle.has_ended() && !resolved.recovery_is_consistent(), "this one needs a proof");
+    assert_eq!(unobserved(&resolved), resolved, "it was over before");
+
+    let ended = unobserved(&incident(Signal::OneCapture));
+    assert_eq!((ended.lifecycle, ended.analysis), (Uncertain, Status::Unresolved), "only its question ends");
+}
+
+/// Somebody who reads the database again finds a new incident, because nobody saw what happened in between.
+#[test]
+fn an_incident_that_nobody_observed_never_goes_on() {
+    let before = incident(Signal::Waits);
+    let ended = unobserved(&before);
+    let next = |change: &dyn Fn(&mut HistoryOf<Episode>), from: &HistoryOf<Episode>| {
+        let mut next = from.clone();
+        next.revision = from.revision.checked_next().unwrap();
+        change(&mut next);
+        let revision = DiagnosticRevision {
+            id: String::new(),
+            controller_version: 1,
+            episode: Episode(next),
+            previous_revision: Some(from.revision),
+            inputs: vec![],
+            analyzed_at: at(2),
+            investigation: None,
+        };
+        revision.check_predecessor(Some(&Episode(from.clone())))
+    };
+    assert_eq!(next(&|next| next.lifecycle = NoLongerObserved, &before), Ok(()));
+    let with_a_sample = |next: &mut HistoryOf<Episode>| {
+        next.lifecycle = NoLongerObserved;
+        next.latest = evidence("second");
+        next.last_seen_at = at(1);
+    };
+    assert_eq!(next(&with_a_sample, &before), Err(TransitionViolation::Recovery), "a sample means that somebody reads");
+
+    assert_eq!(next(&|_| (), &ended), Ok(()));
+    for again in [Active, Uncertain, Resolved] {
+        assert_eq!(next(&|next| next.lifecycle = again, &ended), Err(TransitionViolation::Recovery), "{again:?}");
+    }
+    assert!(ended.clone().observe(&at(1), &evidence("second")).is_err());
+    assert!(ended.clone().mark_absent(None).is_err());
+    assert!(before.clone().observe(&at(1), &evidence("second")).is_ok() && before.clone().mark_absent(None).is_ok());
+}
+
+#[test]
+fn the_general_question_of_an_unobserved_incident_ends_with_the_best_reason() {
+    let start = incident(Signal::Waits);
+    let report = Some(Report(evidence("report")));
+    let after = |analysis, issue: Option<Issue>, report, asks_in_general| {
+        let mut history = HistoryOf::<Episode> { analysis, issue, report, ..start.clone() };
+        history.stop_observing(asks_in_general, &unread()).unwrap();
+        (history.analysis, history.issue)
+    };
+    let own = || Some(Issue::Capacity);
+    assert_eq!(after(Status::Pending, None, None, true), (Status::Unresolved, Some(unread())));
+    assert_eq!(after(Status::Deferred, own(), None, true), (Status::Unresolved, Some(unread())), "it only waited");
+    assert_eq!(after(Status::Deferred, Some(denied()), None, true), (Status::Unresolved, Some(denied())));
+    assert_eq!(after(Status::Partial, own(), None, true), (Status::Unresolved, own()));
+    assert_eq!(after(Status::Partial, None, None, true), (Status::Unresolved, Some(unread())));
+    assert_eq!(after(Status::Partial, own(), report.clone(), true), (Status::Partial, own()), "a part is an answer");
+    assert_eq!(after(Status::Analyzed, None, report, true), (Status::Analyzed, None));
+    assert_eq!(after(Status::Collecting, None, None, true), (Status::Collecting, None), "its read is on the way");
+    assert_eq!(after(Status::Pending, None, None, false), (Status::Pending, None), "it never asks this");
+}
+
+#[test]
+fn both_kinds_of_questions_end_in_one_step_and_a_running_read_keeps_its_place() {
+    let not_planned = Issue::NotPlanned { rule: None };
+    for (before, after) in [
+        (State::Pending, State::Stopped { issue: unread() }),
+        (State::Deferred { issue: Issue::Capacity }, State::Stopped { issue: unread() }),
+        (State::Refused { issue: denied() }, State::Stopped { issue: denied() }),
+        (State::Refused { issue: not_planned }, State::Stopped { issue: unread() }),
+        (State::Collecting, State::Collecting),
+        (State::Stopped { issue: Issue::Capacity }, State::Stopped { issue: Issue::Capacity }),
+    ] {
+        let before = asking([State::Pending, before]);
+        let ended = unobserved(&before);
+        let states = ended.source_reads.iter().map(|stage| stage.state.clone()).collect::<Vec<_>>();
+        assert_eq!(states, [State::Stopped { issue: unread() }, after]);
+        assert_eq!(ended.analysis, Status::Unresolved);
+        assert!(accepts(&before, &ended));
+        assert!(ended.source_reads.iter().all(|stage| !stage.needs_admission()));
+    }
+}
+
+/// Only the end of all questions may change the general one and the follow-ups at once.
+#[test]
+fn no_other_change_ends_both_kinds_of_questions_in_one_step() {
+    let before = asking([State::Pending, State::Pending]);
+    let ended = unobserved(&before);
+    let changed = |change: &dyn Fn(&mut HistoryOf<Episode>)| {
+        let mut after = ended.clone();
+        change(&mut after);
+        accepts(&before, &after)
+    };
+    assert!(changed(&|_| ()));
+    let stop_only = |state: State| {
+        let stopped = State::Stopped { issue: unread() };
+        asking([stopped, state]).source_reads
+    };
+    assert!(!changed(&|after| after.source_reads = stop_only(State::Pending)), "one is still open");
+    assert!(!changed(&|after| after.source_reads = stop_only(State::Collecting)), "one was asked");
+    assert!(!changed(&|after| after.analysis = Status::Analyzed), "nobody answered it");
+    assert!(!changed(&|after| after.report = Some(Report(evidence("report")))));
+    assert!(changed(&|after| (after.analysis, after.issue) = (Status::Pending, None)), "it may not ask this at all");
+    let collecting = HistoryOf::<Episode> { analysis: Status::Collecting, ..before.clone() };
+    assert!(!accepts(&collecting, &ended), "its read is on the way");
+}
+
+#[test]
+fn nothing_is_asked_about_an_unobserved_incident_and_a_part_is_all_that_anybody_will_know() {
+    for question in [Question::Live, Question::Recorded] {
+        let allowed = [Active, Uncertain, Resolved, NoLongerObserved].map(|state| question.can_start_during(state));
+        assert_eq!(allowed, [true, true, question == Question::Recorded, false], "{question:?}");
+    }
+    let owes = |lifecycle, analysis, report: bool, question| {
+        let report = report.then(|| Report(evidence("report")));
+        let history = HistoryOf::<Episode> { lifecycle, analysis, report, ..incident(Signal::Waits) };
+        ReadProgress { question, episode: &Episode(history) }.has_owed_question()
+    };
+    for question in [EpisodeQuestion::Primary, EpisodeQuestion::Observation] {
+        assert!(owes(Active, Status::Partial, true, question));
+        for ended in [Resolved, NoLongerObserved] {
+            assert!(!owes(ended, Status::Partial, true, question), "{ended:?}");
+            assert!(owes(ended, Status::Partial, false, question), "{ended:?}");
+            assert!(owes(ended, Status::Pending, true, question), "{ended:?}");
+        }
+    }
+}
