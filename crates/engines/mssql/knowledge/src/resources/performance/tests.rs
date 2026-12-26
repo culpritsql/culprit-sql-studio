@@ -20,6 +20,21 @@ fn counter_queries_keep_default_scope_separate_from_governed_reads() {
     );
 }
 
+/// This read also runs while query memory is short, and then it must not wait for some itself.
+#[test]
+fn groups_and_pools_are_looked_up_by_name_without_query_memory() {
+    for read in [CounterRead::Instance, CounterRead::Pool] {
+        let sql = counter_query(read);
+        assert!(!sql.contains("HASH JOIN") && sql.ends_with("OPTION(FORCE ORDER,LOOP JOIN,MAXDOP 1)"), "{sql}");
+        for key in ["PRIMARY KEY(name_key,group_id)", "PRIMARY KEY(name_key,pool_id)"] {
+            assert_eq!(sql.matches(key).count(), 1, "{key}");
+        }
+        // For more rows the server would sort what it inserts.
+        assert_eq!(sql.matches("OPTIMIZE FOR(@every=1)").count(), sql.matches("INSERT @").count());
+    }
+    assert!(!counter_query(CounterRead::Shared).contains("@groups"), "it needs no names");
+}
+
 #[test]
 fn fixed_inventory_fits_the_native_row_ceiling() {
     let profile = &PROFILE;

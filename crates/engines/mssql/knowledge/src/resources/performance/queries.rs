@@ -11,17 +11,22 @@ pub enum CounterRead {
 
 pub fn counter_query(read: CounterRead) -> String {
     match read {
-        CounterRead::Shared => query(&shared_relation(), "", ""),
-        CounterRead::Instance => query(&governed_relation(), &governor_columns(), ""),
-        CounterRead::Pool => query(
-            &governed_relation(),
-            &governor_columns(),
-            ",CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),N'Updateability')) AS updateability",
-        ),
+        CounterRead::Shared => query(&shared_relation(), "", "", "MAXDOP 1"),
+        CounterRead::Instance => governed_query(""),
+        CounterRead::Pool => {
+            governed_query(",CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),N'Updateability')) AS updateability")
+        }
     }
 }
 
-fn query(relation: &str, extra: &str, native_context: &str) -> String {
+/// The server looks up the group and the pool of each counter by name. To hash or sort them for that would take query
+/// memory, for which this read would have to wait while memory is short. So both lists go into small tables with a key.
+fn governed_query(native_context: &str) -> String {
+    let counters = query(&governed_relation(), &governor_columns(), native_context, "FORCE ORDER,LOOP JOIN,MAXDOP 1");
+    format!("{GOVERNOR_NAMES}{counters}")
+}
+
+fn query(relation: &str, extra: &str, native_context: &str, hints: &str) -> String {
     format!(
         "DECLARE @counter_observed_at datetime2(7)=SYSUTCDATETIME();
 /* culprit */ SELECT {COUNTER_COLUMNS},
@@ -29,17 +34,28 @@ CONVERT(nvarchar(40),@counter_observed_at,127)+N'Z' AS counter_observed_at,
 CONVERT(int,SERVERPROPERTY(N'EngineEdition')) AS engine_edition,
 CONVERT(nvarchar(128),DATABASEPROPERTYEX(DB_NAME(),N'Edition')) AS database_edition,
 CONVERT(nvarchar(128),DATABASEPROPERTYEX(DB_NAME(),N'ReplicaID')) AS replica_id{native_context}{extra}
-{relation} OPTION(MAXDOP 1)"
+{relation} OPTION({hints})"
     )
 }
 
+const GOVERNOR_NAMES: &str = r#"DECLARE /* culprit */ @every bigint=9223372036854775807;
+DECLARE @groups TABLE(name_key varbinary(256) NOT NULL,group_id int NOT NULL,pool_id int NULL,name nvarchar(128) NULL,
+ statistics_start_time datetime NULL,PRIMARY KEY(name_key,group_id));
+DECLARE @pools TABLE(name_key varbinary(256) NOT NULL,pool_id int NOT NULL,name nvarchar(128) NULL,
+ statistics_start_time datetime NULL,PRIMARY KEY(name_key,pool_id));
+INSERT @groups SELECT TOP (@every) CONVERT(varbinary(256),name),group_id,pool_id,name,statistics_start_time
+ FROM sys.dm_resource_governor_workload_groups OPTION(MAXDOP 1,OPTIMIZE FOR(@every=1));
+INSERT @pools SELECT TOP (@every) CONVERT(varbinary(256),name),pool_id,name,statistics_start_time
+ FROM sys.dm_resource_governor_resource_pools OPTION(MAXDOP 1,OPTIMIZE FOR(@every=1));
+"#;
+
 const GOVERNOR_JOINS: &str = r#"CROSS JOIN sys.dm_os_sys_info AS i
- LEFT HASH JOIN sys.dm_resource_governor_workload_groups AS w
+ LEFT JOIN @groups AS w
   ON RIGHT(RTRIM(c.object_name),LEN(N':Workload Group Stats'))=N':Workload Group Stats'
-   AND CONVERT(varbinary(256),RTRIM(c.instance_name))=CONVERT(varbinary(256),w.name)
- LEFT HASH JOIN sys.dm_resource_governor_resource_pools AS p
+   AND CONVERT(varbinary(256),RTRIM(c.instance_name))=w.name_key
+ LEFT JOIN @pools AS p
   ON RIGHT(RTRIM(c.object_name),LEN(N':Resource Pool Stats'))=N':Resource Pool Stats'
-   AND CONVERT(varbinary(256),RTRIM(c.instance_name))=CONVERT(varbinary(256),p.name)"#;
+   AND CONVERT(varbinary(256),RTRIM(c.instance_name))=p.name_key"#;
 
 fn governor_columns() -> String {
     format!(
