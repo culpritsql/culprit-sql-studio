@@ -1,13 +1,13 @@
 use super::*;
-use culprit_check_kit::test_support::{ScanFixture, findings};
-use culprit_model::{LocalizedText, finding::Finding, wait_resources::SharedThing};
+use culprit_check_kit::test_support::{ScanFixture, assert_reports, findings};
+use culprit_model::{LocalizedText, finding::Finding, message, wait_resources::SharedThing};
 
 fn wait(hours: u16, mostly: Option<(&str, u16)>) -> RepeatedWait {
     RepeatedWait {
         thing: SharedThing {
             subject: CauseSubject::Shared { resource: "2:1:122".into() },
-            name: LocalizedText::engine("page 122"),
-            about: Some(LocalizedText::engine("It lists the parts.")),
+            name: LocalizedText::new(message!("core.blocking.lock.any_on", object = "page 122")),
+            about: Some(LocalizedText::new(message!("check.operational_errors.summary.shared"))),
             advice: None,
             of_the_server: true,
         },
@@ -26,13 +26,13 @@ fn found(waits: impl IntoIterator<Item = RepeatedWait>) -> Vec<Finding> {
 fn three_hours_make_a_warning_that_names_the_thing_and_who_waited_most() {
     let findings = found([wait(3, Some(("orders-api", 2)))]);
     let [finding] = findings.as_slice() else { panic!("{findings:#?}") };
-    assert_eq!((finding.id.as_str(), finding.severity), ("repeated-wait:2:1:122", Severity::Low));
-    assert_eq!(finding.title, "Many sessions waited for page 122 at once in 3 of the last 24 hours");
+    assert_reports("repeated-wait:2:1:122", Severity::Low, vec![finding.clone()]);
+    assert_eq!(finding.title, "Many sessions waited for a lock on page 122 at once in 3 of the last 24 hours");
     for said in [
         "Up to 9 sessions waited",
         "In 2 of these hours, most of them came from orders-api.",
         "belongs to the whole server",
-        "It lists the parts.",
+        "It is context for the whole server",
     ] {
         assert!(finding.summary.contains(said), "{said}: {}", finding.summary);
     }
@@ -51,9 +51,9 @@ fn three_hours_make_a_warning_that_names_the_thing_and_who_waited_most() {
 #[test]
 fn what_is_known_to_help_comes_before_a_search_for_the_reason() {
     let mut own = wait(4, Some(("orders-api", 3)));
-    own.thing.advice = Some(LocalizedText::engine("Split the list."));
+    own.thing.advice = Some(LocalizedText::new(message!("check.heavy_query.fix.storage.unnecessary")));
     let [finding] = found([own]).try_into().unwrap();
-    assert_eq!(finding.fix.unwrap().summary, "Split the list.");
+    assert_eq!(finding.fix.unwrap().summary, "Check whether it reads unnecessary rows or columns.");
 }
 
 #[test]

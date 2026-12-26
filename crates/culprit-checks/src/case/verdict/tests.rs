@@ -20,7 +20,8 @@ use culprit_model::{
 use culprit_protocol::activity::CountedWaiters;
 use culprit_protocol::derived_diagnosis::{
     participants::{
-        DerivedPartProof, DerivedParticipant, DerivedSharedWait, DerivedSightingWait, DerivedUnproven, DerivedWaitCount,
+        DerivedPartProof, DerivedParticipant, DerivedParticipantStatement as Statement, DerivedSharedWait,
+        DerivedSightingWait, DerivedUnproven, DerivedWaitCount,
     },
     responsibility::Responsibility,
 };
@@ -262,7 +263,9 @@ fn what_nobody_declared_confirms_nothing() {
     assert_eq!(proven.clone().judge(who::LOCK_HOLDER).verdict.status, Status::StatementConfirmed);
     let judged = proven.judge(ONLY_WORK);
     assert_eq!(judged.verdict.status, Status::ActorOnly);
-    assert_eq!(judged.participants.entries[0].statements.len(), 1, "what it ran is still shown");
+    let [now, proven] = judged.participants.entries[0].statements.as_slice() else { panic!("{judged:?}") };
+    assert!(matches!(now, Statement::Current { .. }));
+    assert!(matches!(proven, Statement::Previous { .. }), "what it ran is still shown");
     let mut limit = case([affected("75")]);
     limit.blame(part(DerivedPartKind::ServiceLimit, DerivedPartProof::ReachedLimit)).unwrap();
     assert_eq!(limit.clone().judge(who::STORAGE).verdict.status, Status::PartConfirmed);

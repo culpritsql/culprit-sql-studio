@@ -197,7 +197,8 @@ fn the_words_count_samples_and_claim_nothing_about_the_time_between_them() {
         words(case),
         [
             "The activity poll saw this wait in 4 of 40 samples. The largest number of requests that waited for it at the \
-             same moment was 2."
+             same moment was 2.",
+            "In all of these samples together, 8 requests waited for it.",
         ]
     );
     polls.every_minute(40..60, |minute| if minute == 59 { Seen(1) } else { Quiet });

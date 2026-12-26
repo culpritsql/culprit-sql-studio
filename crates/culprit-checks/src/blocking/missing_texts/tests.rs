@@ -111,7 +111,7 @@ fn each_part_that_did_not_come_has_its_reason_and_the_texts_are_not_missed_twice
     assert_eq!(
         said,
         [
-            "The chain is longer than one question can ask about. Sessions left out: 2.",
+            "More sessions took part than one question can ask about. Sessions left out: 2.",
             "Culprit's question about the SQL of these statements ran out of time.",
             "The server doesn't let Culprit's login see which statement took the lock.",
             "The server refused Culprit's question about the name of what was locked.",

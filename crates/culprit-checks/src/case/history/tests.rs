@@ -34,6 +34,7 @@ fn ambiguous() -> History {
 /// One session that ran these statements.
 fn case(statements: &[(&str, Option<History>)]) -> DerivedParticipants {
     let mut session = DerivedParticipant::new(None, DerivedWhen::Unknown, [Role::Holder]);
+    session.evidence = vec![receipt("1")];
     for (id, history) in statements {
         let support = DerivedStatementSupport::WritesBlockedObject;
         session.statements.push(crate::case::tests::supported_by(id, support, history.clone()));

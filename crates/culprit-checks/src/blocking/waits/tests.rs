@@ -204,8 +204,9 @@ fn a_head_with_another_transaction_is_another_head() {
     let rows = [waiting("60", 1, vec![session("51")]), in_transaction(request("51"), "9001")];
     assert_eq!(only(&rows).heads(), [&first], "a running session keeps the name of its transaction");
     let reused = ActivityWaitOwner::Session { id: "51".into(), generation: None };
-    let nameless = WaitHead { owner: reused, transaction: None };
-    assert!(first.is_valid() && !nameless.is_valid());
+    let numbered = WaitHead { owner: reused, transaction: None };
+    assert!(first.is_valid() && numbered.is_valid());
+    assert!(!WaitHead { transaction: Some("9001".into()), ..numbered }.is_valid(), "whose transaction would it be");
     assert!(!WaitHead { transaction: Some(String::new()), ..first }.is_valid());
 }
 

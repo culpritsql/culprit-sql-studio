@@ -29,6 +29,7 @@ use culprit_protocol::{
             DerivedHistoryMatch, DerivedPartProof, DerivedParticipantStatement as Statement, DerivedStatementIdentity,
             DerivedStatementProof, DerivedStatementSupport, DerivedWhen,
         },
+        responsibility::Responsibility,
     },
 };
 
@@ -338,6 +339,10 @@ fn a_statement_that_a_finding_about_something_else_names_is_shown_and_not_blamed
         let Statement::Suffered { statement } = known else { panic!("{known:?}") };
         assert_eq!(statement.sql, counted("41").sql);
         assert_eq!(case.participants.entries[0].evidence, [counted("41").reference], "only the row that has its text");
+        let of_its_subject = Responsibility::ItsSubject;
+        let case =
+            of_finding(&finding, &finding.facts, Some(counted("41")), Some(measured()), &hour(), of_its_subject, &[])
+                .unwrap();
         assert!(case.confidence.reasons.is_empty(), "nobody asked who is responsible");
     }
 }

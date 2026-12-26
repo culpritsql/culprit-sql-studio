@@ -117,7 +117,7 @@ fn a_late_copy_says_by_how_much_and_why() {
     };
     let time = late(ReplicaRole::Replica, Some(120.0));
     assert!(time.title.starts_with("The replica copy is 2 min behind"), "{}", time.title);
-    assert!(late(ReplicaRole::Replica, None).title.contains("2.0 FAR_BEHIND of log behind"));
+    assert!(late(ReplicaRole::Replica, None).title.contains("2.0 GB of log behind"));
     assert!(late(ReplicaRole::ThisServer, None).title.starts_with("This server is"));
     let delayed = |profile| {
         let mut copy = Replica::new("copy", ReplicaRole::Replica);
@@ -203,7 +203,7 @@ fn an_unused_slot_matters_from_a_gigabyte() {
 fn a_slot_says_what_limits_the_log_it_keeps() {
     let said = |change: fn(&mut Replica)| only(slot(FAR_BEHIND, change)).summary;
     let known = |slot: &mut Replica| slot.wal_status = Some("reserved".into());
-    assert!(said(|slot| slot.safe_wal_bytes = Some(5.0 * FAR_BEHIND)).contains("WAL safety margin is 5.0 FAR_BEHIND"));
+    assert!(said(|slot| slot.safe_wal_bytes = Some(5.0 * FAR_BEHIND)).contains("WAL safety margin is 5.0 GB"));
     assert!(said(known).contains("no configured WAL retention limit"));
     assert!(!said(|_| ()).contains("no configured WAL retention limit"), "the status wasn't read");
     assert!(said(|slot| slot.sync = Some("logical".into())).contains("logical slot"));

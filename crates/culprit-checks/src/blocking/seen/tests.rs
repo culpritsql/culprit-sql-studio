@@ -115,8 +115,9 @@ fn of_a_counted_poll(rows: &[Point], counted: Option<CountedWaiters>) -> Vec<Sho
     short_waits(&seen, &waits, &capture(POLL), &UtcInstant::parse(POLL).unwrap(), &ENGINE).unwrap()
 }
 
+/// The request that a kept wait is about comes first. Everybody else who waits for the same session is in it too.
 fn who_waited(short: &[ShortWait]) -> Vec<&str> {
-    short.iter().map(|one| one.wait.taken.edges[0].waiter.as_str()).collect()
+    short.iter().map(|one| one.wait.taken.entries[0].id()).collect()
 }
 
 #[test]

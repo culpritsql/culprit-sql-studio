@@ -83,6 +83,8 @@ fn rows() -> Vec<Point> {
     waits_on(&mut middle, vec![session_owner(&head)]);
     let mut waiter = request("75");
     waiter.client = client("shop");
+    // The collector gets it without its values. The screen takes them out itself.
+    waiter.statement = DefinitionPayload::from_redacted_text("SELECT ?".into());
     waits_on(&mut waiter, vec![session_owner(&middle)]);
     vec![head, middle, waiter]
 }

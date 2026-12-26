@@ -206,18 +206,18 @@ fn an_entry_gives_the_reasons_it_has() {
 /// Nobody saw this trouble end, so no sentence may say that it is over.
 #[test]
 fn an_incident_that_nobody_observes_says_when_it_was_last_seen_and_not_that_it_is_over() {
-    let told = |lifecycle| {
-        let revision = after(&opened(), |history| history.lifecycle = lifecycle);
-        let entry = imported(&revision, true).entries.remove(0);
+    let told = |revision: &episode::Revision| {
+        let entry = imported(revision, true).entries.remove(0);
         let last = MessageValue::Timestamp(entry.last_seen_at.to_string());
         let reason = message!("view.incident_history.no_longer_observed", last = last);
         (entry.phase.to_string(), entry.reasons.contains(&reason.into()))
     };
-    let (phase, says_why) = told(DiagnosticLifecycle::NoLongerObserved);
+    let now = |lifecycle| after(&opened(), |history| history.lifecycle = lifecycle);
+    let (phase, says_why) = told(&now(DiagnosticLifecycle::NoLongerObserved));
     let expected = "Its database is no longer read, so nobody knows whether the trouble is over.";
     assert!(phase.starts_with(expected) && says_why, "{phase}");
-    for other in [DiagnosticLifecycle::Active, DiagnosticLifecycle::Uncertain] {
-        assert!(!told(other).1, "{other:?}");
+    for other in [opened(), now(DiagnosticLifecycle::Uncertain)] {
+        assert!(!told(&other).1, "{other:?}");
     }
 }
 

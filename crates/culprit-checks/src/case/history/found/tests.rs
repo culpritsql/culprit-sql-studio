@@ -2,7 +2,7 @@ use super::*;
 use crate::blocking::made_up_engine::{receipt, request};
 use culprit_check_kit::recorded_statement::{RecordedPlan, StatementIdentity};
 use culprit_model::{
-    NativeIdentity, NativePlanIdentity, NativeQueryIdentity,
+    NativeIdentity, NativePlanIdentity, NativeQueryIdentity, UtcInstant,
     derived_diagnosis::DerivedParticipantRole as Role,
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     workload::{StatementOrigin, family::RecordedQuery},
@@ -30,7 +30,7 @@ impl RecordedStatements for Labels {
     }
 
     fn find(&self, seen: &SeenRunning<'_>, recorded: &[RecordedName<'_>], complete: bool) -> FoundQueries {
-        assert_eq!((seen.at.canonical().as_str(), seen.database), (SEEN_AT, "shop"));
+        assert_eq!((seen.at, seen.database), (&UtcInstant::parse(SEEN_AT).unwrap(), "shop"));
         let number = seen.code.map(|code| code.id.as_str());
         let has_label = |one: &RecordedName<'_>| one.context.get(LABEL).map(String::as_str) == seen.query_hash;
         let labelled: Vec<_> = (0..recorded.len()).filter(|&place| has_label(&recorded[place])).collect();

@@ -1,5 +1,5 @@
 use super::*;
-use culprit_check_kit::test_support::{ScanFixture, findings};
+use culprit_check_kit::test_support::{ScanFixture, assert_reports, findings};
 use culprit_model::{
     finding::Finding,
     workload::{family::RecordedWork, share::LongestWaiter},
@@ -37,7 +37,7 @@ fn a_day_in_which_statements_waited_for_each_other_names_what_waited_longest() {
     let latches = wait(WaitClass::Latch, 2.0, Some((unknown(), 2.0)));
     let findings = found(22, 23.0, vec![latches, locks]);
     let [finding] = findings.as_slice() else { panic!("{findings:#?}") };
-    assert_eq!((finding.id.as_str(), finding.severity), ("contention-share:day", Severity::Medium));
+    assert_reports("contention-share:day", Severity::Medium, vec![finding.clone()]);
     assert_eq!(finding.title, "Statements spent 30% of the last 24 hours' run time waiting for each other");
     for said in [
         "ran for 23 min and waited for each other for 7 min of it",

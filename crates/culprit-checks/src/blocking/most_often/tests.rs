@@ -2,7 +2,7 @@ use super::*;
 use crate::blocking::made_up_engine::{Point, focus_on, index, receipt, request, waits_on};
 use culprit_model::{
     NativeIdentity,
-    plan::DefinitionPayload,
+    plan::{DefinitionPayload, PayloadUnavailable},
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
 use culprit_protocol::activity::{ChainAnswer, ChainMember, CodeIdentity, CodePhase, RequestCode};
@@ -19,14 +19,20 @@ fn waits_for_page(id: u32, code: &str) -> Point {
     waits_on(&mut row, vec![]);
     row.wait.as_mut().unwrap().identified_resources = vec![page("2:1:122")];
     row.code = Some(module(code, None));
+    row.statement_identity = Some(statement_of(code));
     row
+}
+
+/// The handle of the procedure, and where in it the statement is.
+fn statement_of(code: &str) -> NativeIdentity {
+    NativeIdentity { qualifiers: [("offset".into(), "12".into())].into(), ..NativeIdentity::new(code) }
 }
 
 fn module(object: &str, name: Option<&str>) -> RequestCode {
     RequestCode {
         identity: CodeIdentity::new(NativeIdentity::new(object)),
         content: CodeContent::module(NativeIdentity::new(object), name.map(Into::into), None),
-        phase: CodePhase::Ended,
+        phase: CodePhase::Running,
     }
 }
 
@@ -61,7 +67,7 @@ fn the_three_procedures_that_waited_most_are_named_with_their_share_of_the_poll(
     let rows = sessions(&[("1", 1), ("2", 5), ("3", 3), ("4", 2)]);
     let names = [("1", "shop.a"), ("2", "shop.b"), ("3", "shop.c"), ("4", "shop.d")];
     let expected =
-        "When the incident started, the wait hit shop.b, shop.c, and shop.d most often: 10 of 11 recorded requests.";
+        "When the incident started, the wait hit shop.b, shop.c and shop.d most often: 10 of 11 recorded requests.";
     assert_eq!(said(&rows, &names, true).as_deref(), Some(expected));
 }
 
@@ -75,7 +81,9 @@ fn a_share_is_a_lower_limit_if_somebody_is_not_known() {
     assert!(is_lower_limit(said(&rows, &both[..1], true)), "the question had no room for the other procedure");
     let mut batch = module("2", None);
     batch.content = CodeContent::Batch { text: DefinitionPayload::from_redacted_text("SELECT 1".into()) };
-    rows[3].code = Some(batch);
+    rows[3].code = Some(RequestCode { phase: CodePhase::Ended, ..batch });
+    rows[3].statement_identity = None;
+    rows[3].statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
     assert!(!is_lower_limit(said(&rows, &both[..1], true)), "a batch isn't a procedure without a name");
     rows[3].code = None;
     assert!(is_lower_limit(said(&rows, &both[..1], true)), "that statement can stand in one of them");
