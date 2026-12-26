@@ -62,6 +62,15 @@ fn text(digest: &str) -> StatementId {
     StatementId::HashAndText { hash: "0A".into(), schema: Some("sales".into()), text_digest: digest.into() }
 }
 
+/// Two of the same millisecond are two.
+fn event(nanosecond: u32, incident: Option<&str>) -> (Digest, SeenEvent) {
+    let at = UtcInstant::parse(&format!("2027-01-15T08:59:59.1230000{nanosecond}Z")).unwrap();
+    (
+        Digest::sha256(&nanosecond.to_le_bytes()),
+        SeenEvent { at, incident: incident.map(|name| Digest::sha256(name.as_bytes())) },
+    )
+}
+
 fn hour() -> HourPage {
     let key =
         |name, by: Option<&str>, measure| LedgerKey { subject: application(name), by: by.map(application), measure };
@@ -114,6 +123,7 @@ fn hour() -> HourPage {
         // Neither of the other two has a number here.
         followed: [(statement(), FollowedAs::Statement { id: text("one") }), (text("two"), FollowedAs::OneOfSeveral)]
             .into(),
+        events: BTreeMap::new(),
     }
 }
 
@@ -124,6 +134,28 @@ fn an_hour_comes_back_as_it_was_saved() {
         let saved = write_hour(&page, |subject| dictionary.number(subject)).unwrap();
         assert_eq!(read_hour(place(500_000), &saved, &dictionary.subjects()).unwrap(), page);
     }
+}
+
+#[test]
+fn the_events_of_an_hour_come_back_as_they_were_saved() {
+    let highest = LedgerKey { subject: application("web"), by: None, measure: LedgerMeasure::WaitingAtOnce };
+    let page = HourPage {
+        measured: [highest.measure].into(),
+        entries: [(highest, LedgerValue::Highest { value: 2.0 })].into(),
+        left_out: BTreeMap::new(),
+        partly_listed: BTreeSet::new(),
+        large_so_far: BTreeSet::new(),
+        matching_calls: BTreeMap::new(),
+        followed: BTreeMap::new(),
+        events: [(application("web"), [event(12, Some("case-1")), event(13, None)].into())].into(),
+        ..hour()
+    };
+    let mut dictionary = Dictionary::default();
+    let saved = write_hour(&page, |subject| dictionary.number(subject)).unwrap();
+    let read = read_hour(place(500_000), &saved, &dictionary.subjects()).unwrap();
+    assert_eq!(read, page);
+    let times = read.events.values().flatten().map(|(_, event)| event.at.as_str().to_owned());
+    assert_eq!(times.collect::<std::collections::BTreeSet<_>>().len(), 2, "to the last digit");
 }
 
 #[test]

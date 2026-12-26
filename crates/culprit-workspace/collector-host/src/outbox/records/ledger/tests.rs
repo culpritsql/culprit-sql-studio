@@ -51,6 +51,7 @@ fn page(scope: &str, hour: i64, entries: Vec<(LedgerKey, f64)>) -> HourPage {
         matching_calls: BTreeMap::new(),
         plans: BTreeMap::new(),
         followed: BTreeMap::new(),
+        events: BTreeMap::new(),
     }
 }
 

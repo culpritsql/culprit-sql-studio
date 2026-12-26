@@ -2,7 +2,7 @@
 use super::{HoursBefore, ReadInterval, take};
 use culprit_model::{
     UtcInstant,
-    ledger::{Covered, HourPage, LedgerKey, LedgerMeasure, LedgerValue, UtcHour},
+    ledger::{Covered, HourPage, LedgerKey, LedgerMeasure, LedgerValue, SeenEvents, UtcHour},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -27,6 +27,7 @@ pub(super) fn page(
     read: &ReadInterval,
     seen: SeenIn<'_>,
     entries: BTreeMap<LedgerKey, LedgerValue>,
+    events: SeenEvents,
 ) -> HourPage {
     HourPage {
         scope: seen.scope.to_owned(),
@@ -46,6 +47,7 @@ pub(super) fn page(
         matching_calls: BTreeMap::new(),
         plans: BTreeMap::new(),
         followed: BTreeMap::new(),
+        events,
     }
 }
 

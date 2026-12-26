@@ -57,6 +57,7 @@ impl Synthesizer for HourAnalysis {
             matching_calls: BTreeMap::new(),
             plans: BTreeMap::new(),
             followed: BTreeMap::new(),
+            events: BTreeMap::new(),
         };
         let [start, end] = [page.hour.start(), page.hour.end()].map(Option::unwrap);
         let recorded = RecordedHour::new(CollectedQueryPopulation::Unpartitioned, start, end);

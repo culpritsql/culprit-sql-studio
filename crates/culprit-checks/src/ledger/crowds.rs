@@ -80,7 +80,7 @@ fn page(
         epoch: format!("{WAITING_AT_ONCE}/{}", started.unwrap_or("unknown")),
     };
     let entries = crowds.iter().flat_map(|crowd| entries(crowd)).collect();
-    Ok(again::page(read, seen, entries))
+    Ok(again::page(read, seen, entries, BTreeMap::new()))
 }
 
 fn new_hours(page: &HourPage, at: &UtcInstant, crowds: &[&SeenCrowd], saved: &[HourPage]) -> Vec<RepeatedWait> {

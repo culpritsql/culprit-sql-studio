@@ -1,6 +1,9 @@
 use super::{super::tests::*, *};
 use crate::query_family::recorded::TEXT_RULES;
-use culprit_model::ledger::Covered;
+use culprit_model::{
+    UtcInstant,
+    ledger::{Covered, SeenEvent, UtcHour},
+};
 
 fn locks(minute: u32, covered: Covered, amount: f64) -> HourPage {
     page(minute, covered, &[(key("a", LOCKS), sum(amount))])
@@ -238,4 +241,57 @@ fn queries_match_in_an_hour_only_if_they_do_in_each_of_its_parts() {
     let mut not_counted = of(2, 600, 0.0, &[]);
     not_counted.measured.remove(&CALLS);
     assert_eq!(both(not_counted), None);
+}
+
+/// The deadlocks of an hour, each with its second, and the incident that tells it.
+fn deadlocks(minute: u32, covered: Covered, seconds: &[(u32, Option<&str>)]) -> HourPage {
+    let event = |&(second, incident): &(u32, Option<&str>)| {
+        let at = UtcInstant::from_millis(UtcHour(100).0 * 3_600_000 + i64::from(second) * 1_000).unwrap();
+        let incident = incident.map(|name| Digest::sha256(name.as_bytes()));
+        (Digest::sha256(&second.to_le_bytes()), SeenEvent { at, incident })
+    };
+    HourPage {
+        measured: [AT_ONCE].into(),
+        events: [(thing("rows"), seconds.iter().map(event).collect())].into(),
+        ..page(minute, covered, &[(key("rows", AT_ONCE), highest(2.0 + f64::from(minute)))])
+    }
+}
+
+#[test]
+fn an_event_counts_once_whatever_was_read_before() {
+    let of = |page: &HourPage| page.events.values().map(BTreeMap::len).sum::<usize>();
+    let mut hour = deadlocks(5, part(10, 21), &[(10, None), (20, None)]);
+    // A part that is known can have one that nobody saw, and so can one that overlaps it.
+    assert_eq!(take(&mut hour, deadlocks(6, part(15, 16), &[(15, None)])), Taken::Added);
+    assert_eq!(take(&mut hour, deadlocks(4, part(20, 40), &[(20, None), (30, None)])), Taken::Added);
+    assert_eq!((of(&hour), hour.covered.parts()), (4, &[(10, 40)][..]));
+    assert_eq!(hour.entries.values().map(|value| value.size()).collect::<Vec<_>>(), [8.0], "the most of all three");
+    let before = hour.clone();
+    assert_eq!(
+        take(&mut hour, deadlocks(3, Covered::whole(), &[(10, None), (15, None), (30, None)])),
+        Taken::Unchanged
+    );
+    assert_eq!(hour, before);
+    assert!(hour.is_valid());
+}
+
+#[test]
+fn an_event_keeps_the_first_incident_that_told_it() {
+    let incident = |page: &HourPage| page.events.values().flat_map(BTreeMap::values).next().unwrap().incident.clone();
+    let mut hour = deadlocks(1, part(10, 11), &[(10, None)]);
+    for (name, taken) in [("first", Taken::Added), ("second", Taken::Unchanged)] {
+        assert_eq!(take(&mut hour, deadlocks(1, part(10, 12), &[(10, Some(name))])), taken);
+        assert_eq!(incident(&hour), Some(Digest::sha256(b"first")));
+    }
+}
+
+#[test]
+fn events_go_with_their_subject_and_with_their_day() {
+    let mut hour = deadlocks(1, part(10, 11), &[(10, None)]);
+    let mut thinned = hour.clone();
+    keep_largest(&mut thinned, 0);
+    assert!(thinned.events.is_empty() && thinned.is_valid());
+    assert!(crate::ledger::has_details(&hour));
+    crate::ledger::forget_details(&mut hour, &[]);
+    assert!(hour.events.is_empty() && hour.entries.len() == 1 && hour.is_valid());
 }

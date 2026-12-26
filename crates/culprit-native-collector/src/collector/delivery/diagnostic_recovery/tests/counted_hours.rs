@@ -151,6 +151,7 @@ fn ledger(until: i64) -> Ledger {
         matching_calls: Default::default(),
         plans: Default::default(),
         followed: Default::default(),
+        events: Default::default(),
     };
     Ledger::of((2..=until).map(page), hours_to_follow(hour(until)))
 }

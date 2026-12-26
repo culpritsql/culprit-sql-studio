@@ -40,6 +40,9 @@ pub fn take(page: &mut HourPage, part: HourPage) -> Taken {
     if part.input == page.input {
         return Taken::Unchanged;
     }
+    if part.epoch == page.epoch && !(page.events.is_empty() && part.events.is_empty()) {
+        return add_events(page, part, later);
+    }
     if part.epoch != page.epoch || part.covered.contains(&page.covered) {
         if !later {
             return Taken::Unchanged;
@@ -59,6 +62,43 @@ pub fn take(page: &mut HourPage, part: HourPage) -> Taken {
     // While the hour goes on, each of them can still become one of the main ones.
     if page.is_over() && page.measured.iter().any(|measure| matches!(measure, LedgerMeasure::Work(_))) {
         keep_largest(page, MOST_WORKERS);
+    }
+    Taken::Added
+}
+
+/// Each event has a name, so nobody has to know which part of the hour somebody has read before.
+fn add_events(page: &mut HourPage, part: HourPage, later: bool) -> Taken {
+    let mut has_changed = false;
+    for (key, value) in part.entries {
+        let known = page.entries.get(&key).copied();
+        let both = known.map_or(value, |known| combine(known, value, later));
+        has_changed |= known != Some(both);
+        page.entries.insert(key, both);
+    }
+    for (subject, events) in part.events {
+        let known = page.events.entry(subject).or_default();
+        for (id, event) in events {
+            match known.entry(id) {
+                Entry::Vacant(place) => {
+                    place.insert(event);
+                    has_changed = true;
+                }
+                // The incident goes on under the name that it got first.
+                Entry::Occupied(mut known) if known.get().incident.is_none() && event.incident.is_some() => {
+                    known.insert(event);
+                    has_changed = true;
+                }
+                Entry::Occupied(_) => {}
+            }
+        }
+    }
+    if !has_changed {
+        return Taken::Unchanged;
+    }
+    page.covered.add(&part.covered);
+    page.skipped |= part.skipped;
+    if later {
+        (page.read_at, page.input) = (part.read_at, part.input);
     }
     Taken::Added
 }

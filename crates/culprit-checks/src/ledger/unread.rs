@@ -137,6 +137,7 @@ fn page(read: ReadInterval, entries: BTreeMap<LedgerKey, LedgerValue>) -> Result
         matching_calls: BTreeMap::new(),
         plans: BTreeMap::new(),
         followed: BTreeMap::new(),
+        events: BTreeMap::new(),
     })
 }
 

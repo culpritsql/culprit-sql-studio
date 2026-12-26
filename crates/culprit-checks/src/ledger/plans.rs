@@ -83,7 +83,7 @@ pub(super) fn join(known: &mut PlansOfQueries, others: PlansOfQueries) {
 
 /// Of an hour that is now a day old, only the plans stay that another one has replaced since then. A plan that got slower
 /// is compared with them until the page goes. `hours` are the ones after it.
-pub fn keep_replaced_plans(page: &mut HourPage, hours: &[HourPage]) {
+pub(super) fn keep_replaced_plans(page: &mut HourPage, hours: &[HourPage]) {
     let mut since = page.plans.clone();
     for hour in hours.iter().filter(|hour| hour.hour > page.hour && is_same_history(hour, page)) {
         join(&mut since, plans_of(hour, &page.plans));
@@ -180,12 +180,6 @@ fn variant<P, C, V, W>(query: &QueryStat<P, C, V, W>, id: &Digest, plan: &PlanIn
         logical_reads: plan.logical_reads,
         page_server_reads: None,
     }
-}
-
-/// Of the hours before this one, a later hour is only compared with the plans that were replaced.
-pub fn first_hour_with_plans(newest: UtcHour) -> UtcHour {
-    let window = HeavyHour::LIMIT.window(newest);
-    window.before.earlier(window.hours.into())
 }
 
 #[cfg(test)]

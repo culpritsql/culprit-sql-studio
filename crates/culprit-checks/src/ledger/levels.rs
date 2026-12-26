@@ -45,6 +45,7 @@ pub fn page_of_levels(read: ReadInterval, limits: &[LimitReading]) -> Result<Opt
         matching_calls: BTreeMap::new(),
         plans: BTreeMap::new(),
         followed: BTreeMap::new(),
+        events: BTreeMap::new(),
     }))
 }
 

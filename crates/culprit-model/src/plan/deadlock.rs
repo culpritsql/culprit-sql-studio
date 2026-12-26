@@ -94,7 +94,7 @@ pub enum DeadlockPattern {
 }
 
 /// The graph pattern and its exact, ordered object names identify one diagnosed group.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, crate::EngineOwners)]
 #[serde(deny_unknown_fields)]
 #[engine_owners(api = crate)]
 pub struct DeadlockGroup {

@@ -48,6 +48,7 @@ fn part(hour: i64, covered: Covered, failed: &[(&str, f64)]) -> HourPage {
         matching_calls: BTreeMap::new(),
         plans: BTreeMap::new(),
         followed: BTreeMap::new(),
+        events: BTreeMap::new(),
     }
 }
 

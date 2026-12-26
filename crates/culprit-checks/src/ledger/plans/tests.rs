@@ -220,7 +220,7 @@ fn a_slower_plan_is_compared_with_the_one_before_it_for_days() {
             assert_eq!(fast.last_seen.as_deref(), Some(iso(change - 1, 59).as_str()));
         }
         pages.push(page);
-        let first = first_hour_with_plans(UtcHour(hour));
+        let first = first_hour_with_details(UtcHour(hour));
         let hours = pages.clone();
         for page in pages.iter_mut().filter(|page| page.hour < first) {
             // The collector asks once for each hour.

@@ -81,6 +81,7 @@ pub(super) fn keep_largest(page: &mut HourPage, keep: usize) {
     let entries = &page.entries;
     page.partly_listed.retain(|key| entries.contains_key(key));
     page.large_so_far.retain(|key| entries.contains_key(key));
+    page.events.retain(|subject, _| !gone.contains(subject));
     keep_counted_matches(page);
 }
 

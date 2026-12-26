@@ -1,5 +1,5 @@
 //! What somebody would have to change. It doesn't depend on the check, the hour or the session that found it.
-use crate::{Digest, Result, request_code::CodeIdentity, workload::family::StatementId};
+use crate::{Digest, Result, plan::deadlock::DeadlockGroup, request_code::CodeIdentity, workload::family::StatementId};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -31,6 +31,10 @@ pub enum CauseSubject {
     Shared {
         resource: String,
     },
+    /// Statements that lock the same tables in a way that ends in a deadlock.
+    Deadlock {
+        group: DeadlockGroup,
+    },
     /// What can become full. `of` names the file, the sequence or the tier.
     Limit {
         limit: String,
@@ -57,7 +61,8 @@ impl CauseSubject {
     pub fn is_valid(&self) -> bool {
         let named = |names: &[&str]| names.iter().all(|name| !name.is_empty());
         match self {
-            Self::Database | Self::Statement { .. } | Self::Request { .. } => true,
+            // Not every graph names its tables.
+            Self::Database | Self::Statement { .. } | Self::Request { .. } | Self::Deadlock { .. } => true,
             Self::Code { id } => id.is_valid(),
             Self::Object { schema, name, part } => named(&[schema, name, part.as_deref().unwrap_or("-")]),
             Self::Shared { resource } => named(&[resource]),

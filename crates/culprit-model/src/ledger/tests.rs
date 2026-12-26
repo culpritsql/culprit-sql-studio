@@ -96,6 +96,7 @@ fn page() -> HourPage {
         matching_calls: BTreeMap::new(),
         plans: BTreeMap::new(),
         followed: BTreeMap::new(),
+        events: BTreeMap::new(),
     }
 }
 
@@ -267,4 +268,30 @@ fn a_part_of_an_hour_has_its_first_and_last_time() {
     let times = (part.from.as_str(), part.until.as_str(), part.seconds);
     assert_eq!(times, ("2030-05-06T04:10:00Z", "2030-05-06T04:25:00Z", 600));
     assert_eq!((Covered::whole().part_of(hour), Covered::default().part_of(hour)), (None, None));
+}
+
+#[test]
+fn an_event_is_of_the_hour_and_of_a_subject_that_the_hour_has() {
+    let shop = key("shop", None).subject;
+    let with = |subject: &CauseSubject, at: &str, measure| {
+        valid(|page| {
+            let event = SeenEvent { at: UtcInstant::parse(at).unwrap(), incident: None };
+            page.events = [(subject.clone(), [(Digest::sha256(b"one"), event)].into())].into();
+            page.measured = [measure].into();
+            page.left_out.clear();
+            page.partly_listed.clear();
+            page.large_so_far.clear();
+            let entry = LedgerKey { measure, ..key("shop", None) };
+            let value = match measure.combined() {
+                Combined::Highest => LedgerValue::Highest { value: 2.0 },
+                _ => sum(2.0),
+            };
+            page.entries = [(entry, value)].into();
+        })
+    };
+    let inside = page().hour.start().unwrap().as_str().to_owned();
+    assert!(with(&shop, &inside, LedgerMeasure::WaitingAtOnce));
+    assert!(!with(&shop, "2001-01-01T00:00:00Z", LedgerMeasure::WaitingAtOnce));
+    assert!(!with(&key("web", None).subject, &inside, LedgerMeasure::WaitingAtOnce));
+    assert!(!with(&shop, &inside, LedgerMeasure::Failures), "the same event again would add up");
 }

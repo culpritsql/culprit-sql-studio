@@ -1,5 +1,5 @@
 use super::*;
-use crate::NativeIdentity;
+use crate::{NativeIdentity, plan::deadlock::DeadlockPattern};
 
 fn table(name: &str) -> CauseSubject {
     CauseSubject::Object { schema: "sales".into(), name: name.into(), part: None }
@@ -35,7 +35,8 @@ fn every_kind_of_subject_survives_being_saved_and_needs_a_name() {
         ]
     };
     assert!(named("").iter().all(|subject| !subject.is_valid()));
-    let whole = [CauseSubject::Database, CauseSubject::Statement { id: id.clone() }];
+    let group = DeadlockGroup { pattern: DeadlockPattern::Cycle, objects: vec![] };
+    let whole = [CauseSubject::Database, CauseSubject::Statement { id: id.clone() }, CauseSubject::Deadlock { group }];
     for subject in named("x").into_iter().chain(whole) {
         assert!(subject.is_valid());
         let saved = serde_json::to_string(&subject).unwrap();

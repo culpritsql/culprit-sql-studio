@@ -110,6 +110,7 @@ fn page(read: &ReadInterval, hour: UtcHour, covered: Covered, seen: &ActiveSampl
         matching_calls: BTreeMap::new(),
         plans: BTreeMap::new(),
         followed: BTreeMap::new(),
+        events: BTreeMap::new(),
     }
 }
 

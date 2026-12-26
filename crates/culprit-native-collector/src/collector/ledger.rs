@@ -105,9 +105,8 @@ pub(crate) fn save(tx: &CaptureTx<'_>, parts: Vec<HourPage>, journal: &OutboxLim
         if is_closed(newest, part.hour) {
             continue;
         }
-        if newest.is_some_and(|newest| part.hour < rules::first_hour_with_plans(newest)) {
-            // Which of its plans were replaced is already decided.
-            part.plans.clear();
+        if newest.is_some_and(|newest| part.hour < rules::first_hour_with_details(newest)) {
+            rules::come_without_details(&mut part);
         }
         let hour = part.hour;
         let same_hour = saved::hours(tx, &part.scope, part.hour..UtcHour(part.hour.0 + 1))?;
@@ -122,7 +121,7 @@ pub(crate) fn save(tx: &CaptureTx<'_>, parts: Vec<HourPage>, journal: &OutboxLim
         };
         saved::save_hour(tx, &page)?;
         if let Some(newest) = newest.filter(|newest| *newest < hour) {
-            forget_plans(tx, &page.scope, newest, hour)?;
+            forget_details(tx, &page.scope, newest, hour)?;
         }
         changed.insert(page.scope);
     }
@@ -167,12 +166,12 @@ fn keep_within_room(tx: &CaptureTx<'_>, changed: BTreeSet<String>, journal: &Out
 }
 
 /// Every hour that is a day old since the newest hour is `now` and no longer `before`.
-fn forget_plans(tx: &CaptureTx<'_>, scope: &str, before: UtcHour, now: UtcHour) -> Result<()> {
-    let first = rules::first_hour_with_plans(now);
-    let hours = saved::hours(tx, scope, rules::first_hour_with_plans(before)..UtcHour(now.0 + 1))?;
-    for page in hours.iter().filter(|page| page.hour < first && !page.plans.is_empty()) {
+fn forget_details(tx: &CaptureTx<'_>, scope: &str, before: UtcHour, now: UtcHour) -> Result<()> {
+    let first = rules::first_hour_with_details(now);
+    let hours = saved::hours(tx, scope, rules::first_hour_with_details(before)..UtcHour(now.0 + 1))?;
+    for page in hours.iter().filter(|page| page.hour < first && rules::has_details(page)) {
         let mut page = page.clone();
-        rules::keep_replaced_plans(&mut page, &hours);
+        rules::forget_details(&mut page, &hours);
         saved::save_hour(tx, &page)?;
     }
     Ok(())

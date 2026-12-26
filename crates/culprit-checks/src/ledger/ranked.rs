@@ -81,6 +81,7 @@ pub fn page_of(read: ReadInterval, ranked: &RankedStatements) -> Result<Option<H
         matching_calls: BTreeMap::new(),
         plans: BTreeMap::new(),
         followed: BTreeMap::new(),
+        events: BTreeMap::new(),
     };
     if let Some(rest) = &ranked.omitted {
         // A statement without an entry can be one of those that others called, too.

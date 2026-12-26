@@ -172,6 +172,7 @@ pub(super) fn analyzed_as(original: &SynthesisCapture, recorded: RecordedHour) -
         matching_calls: Default::default(),
         plans: Default::default(),
         followed: Default::default(),
+        events: Default::default(),
     };
     Ok(AnalyzedHour { page, next: None, recorded: Some(recorded) })
 }

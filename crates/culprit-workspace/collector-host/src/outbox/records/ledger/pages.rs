@@ -5,7 +5,7 @@ use culprit_model::{
     cause::CauseSubject,
     ledger::{
         BusiestHours, Combined, Covered, DayPage, HourPage, HoursOfDay, LastingQueryId, LedgerKey, LedgerMeasure,
-        LedgerValue, LeftOut, PlanInHour, PlansOfQueries, TextRules, UtcDay, UtcHour,
+        LedgerValue, LeftOut, PlanInHour, PlansOfQueries, SeenEvent, SeenEvents, TextRules, UtcDay, UtcHour,
     },
     locate_error,
     workload::{
@@ -51,6 +51,7 @@ pub fn write_hour(page: &HourPage, mut number: impl FnMut(&CauseSubject) -> Resu
             out.number(calls, false);
         }
     }
+    out.events(&page.events, &mut number)?;
     out.followed(&page.followed, number)?;
     Ok(out.0)
 }
@@ -76,6 +77,7 @@ pub fn read_hour(place: Place, saved: &[u8], subjects: &BTreeMap<u64, CauseSubje
         let queries = (0..from.whole()?).map(|_| Ok((Digest::parse(from.text()?)?, from.number()?.0)));
         matching_calls.insert(id, queries.collect::<Result<_>>()?);
     }
+    let events = from.events(subjects)?;
     let followed = from.followed(subjects)?;
     let Place { scope, source, at, plans } = place;
     let hour = UtcHour(at);
@@ -98,6 +100,7 @@ pub fn read_hour(place: Place, saved: &[u8], subjects: &BTreeMap<u64, CauseSubje
         matching_calls,
         plans,
         followed,
+        events,
     };
     if !from.0.is_empty() || !page.is_valid() {
         return Err(locate_error!(super::integrity()));
@@ -372,6 +375,21 @@ impl Writer {
         self.0.extend(bits);
     }
 
+    fn events(&mut self, events: &SeenEvents, mut number: impl FnMut(&CauseSubject) -> Result<u64>) -> Result<()> {
+        self.count(events.len());
+        for (subject, events) in events {
+            self.whole(number(subject)?);
+            self.count(events.len());
+            for (id, event) in events {
+                self.digest(id);
+                self.text(event.at.as_str());
+                self.whole(event.incident.is_some().into());
+                event.incident.iter().for_each(|incident| self.digest(incident));
+            }
+        }
+        Ok(())
+    }
+
     fn followed(
         &mut self,
         followed: &BTreeMap<StatementId, FollowedAs>,
@@ -423,6 +441,20 @@ impl<'a> Reader<'a> {
     fn statement(&mut self, subjects: &BTreeMap<u64, CauseSubject>) -> Result<StatementId> {
         let number = self.whole()?;
         statement(subjects, number)
+    }
+
+    fn events(&mut self, subjects: &BTreeMap<u64, CauseSubject>) -> Result<SeenEvents> {
+        let mut all = SeenEvents::new();
+        for _ in 0..self.whole()? {
+            let subject = subjects.get(&self.whole()?).ok_or_else(|| locate_error!(super::integrity()))?;
+            let events = (0..self.whole()?).map(|_| {
+                let (id, at) = (self.digest()?, UtcInstant::parse(self.text()?)?);
+                let incident = if self.whole()? == 1 { Some(self.digest()?) } else { None };
+                Ok((id, SeenEvent { at, incident }))
+            });
+            all.insert(subject.clone(), events.collect::<Result<_>>()?);
+        }
+        Ok(all)
     }
 
     fn followed(&mut self, subjects: &BTreeMap<u64, CauseSubject>) -> Result<BTreeMap<StatementId, FollowedAs>> {

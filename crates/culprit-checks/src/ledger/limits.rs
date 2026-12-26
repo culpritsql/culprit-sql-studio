@@ -114,6 +114,7 @@ fn new_pages(
                 matching_calls: BTreeMap::new(),
                 plans: BTreeMap::new(),
                 followed: BTreeMap::new(),
+                events: BTreeMap::new(),
             });
             page.covered.add(&Covered::part(from, until)?);
             add(page, f64::from(until - from), &limits);

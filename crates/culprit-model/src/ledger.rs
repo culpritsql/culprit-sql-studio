@@ -403,6 +403,17 @@ pub type LastingQueryIds = BTreeMap<String, LastingQueryId>;
 /// The plans of each query. A plan has the ID of its definition, which stays the same from hour to hour.
 pub type PlansOfQueries = BTreeMap<LastingQueryId, BTreeMap<Digest, PlanInHour>>;
 
+/// Something that was over as soon as it happened, such as a deadlock.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SeenEvent {
+    pub at: UtcInstant,
+    /// The ID of the incident that tells it, if one does.
+    pub incident: Option<Digest>,
+}
+
+/// By what each event is about, and then by a name that it has in every record of it.
+pub type SeenEvents = BTreeMap<CauseSubject, BTreeMap<Digest, SeenEvent>>;
+
 /// What one source read about one hour.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HourPage {
@@ -437,6 +448,8 @@ pub struct HourPage {
     pub plans: PlansOfQueries,
     /// The statements that go on under another ID than their own, and those that have no number here.
     pub followed: BTreeMap<StatementId, FollowedAs>,
+    /// Each one counts, and none of them twice, however often somebody reads of it. After a day, they go.
+    pub events: SeenEvents,
 }
 
 impl HourPage {
@@ -521,6 +534,13 @@ impl HourPage {
             })
             && self.plans.values().all(|plans| !plans.is_empty() && plans.values().all(PlanInHour::is_valid))
             && unsaid(&self.entries, self.followed.clone()) == self.followed
+            // Who reads of an event again would add a sum to itself.
+            && (self.events.is_empty() || self.measured.iter().all(|measure| measure.combined() == Combined::Highest))
+            && self.events.iter().all(|(subject, events)| {
+                !events.is_empty()
+                    && self.entries.keys().any(|key| key.subject == *subject)
+                    && events.values().all(|event| UtcHour::containing(&event.at) == self.hour)
+            })
     }
 }
 
