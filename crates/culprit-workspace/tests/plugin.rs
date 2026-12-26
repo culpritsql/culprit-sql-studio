@@ -1176,10 +1176,7 @@ impl culprit_cloud::PostureProvider for CloudPostureStub {
     fn recognizes(&self, conn: &culprit_cloud::CloudConnection) -> bool {
         conn.host.ends_with(".posture.invalid")
     }
-    async fn read_posture(
-        &self,
-        _: &culprit_cloud::CloudConnection,
-    ) -> Result<culprit_model::posture::PostureSnapshot> {
+    async fn read_posture(&self, _: &culprit_cloud::CloudConnection) -> Result<culprit_cloud::CloudPosture> {
         if self.fail {
             return Err(Error::new(ErrorCode::PermissionDenied, "private-posture-error-781")
                 .with_hint("private-posture-hint-942"));
@@ -1189,7 +1186,8 @@ impl culprit_cloud::PostureProvider for CloudPostureStub {
             tls_enforced: Some(false),
             backup_retention_days: Some(2),
             ..Default::default()
-        })
+        }
+        .into())
     }
 }
 

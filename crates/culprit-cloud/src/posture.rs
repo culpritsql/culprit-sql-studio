@@ -3,7 +3,7 @@
 //! Missing or permission-restricted fields remain `None` (never `false` or `0`) and append a non-secret
 //! coverage note so downstream checks report `Insufficient` rather than a false clean bill of health.
 
-use crate::{AwsCloud, AzureCloud, CloudConnection, discovery as discover, metrics};
+use crate::{AwsCloud, AzureCloud, CloudConnection, CloudPosture, discovery as discover, metrics};
 use culprit_model::{
     error::{Error, ErrorCode, Result},
     posture::PostureSnapshot,
@@ -12,19 +12,23 @@ use culprit_model::{
 use serde::Deserialize;
 use serde_json::Value;
 
-pub(crate) async fn read_azure_posture(client: &AzureCloud, connection: &CloudConnection) -> Result<PostureSnapshot> {
+mod audit_trail;
+
+pub(crate) async fn read_azure_posture(client: &AzureCloud, connection: &CloudConnection) -> Result<CloudPosture> {
     match metrics::target(connection) {
         Some(metrics::Target::AzureSql { server, database }) => azure_sql_posture(client, &server, &database).await,
         Some(metrics::Target::AzureFlexible { service, server }) => {
-            azure_flexible_posture(client, &service.resource_type, &server).await
+            azure_flexible_posture(client, &service.resource_type, &server).await.map(CloudPosture::from)
         }
         _ => Err(Error::new(ErrorCode::Unsupported, t!("engine.cloud.not_cloud", name = &connection.name))),
     }
 }
 
-async fn azure_sql_posture(client: &AzureCloud, server: &str, database: &str) -> Result<PostureSnapshot> {
+async fn azure_sql_posture(client: &AzureCloud, server: &str, database: &str) -> Result<CloudPosture> {
+    let deadline = audit_trail::deadline();
     #[derive(Deserialize)]
     struct ServerRow {
+        id: String,
         public_network: Option<String>,
         min_tls: Option<String>,
         entra_only: Option<String>,
@@ -32,7 +36,7 @@ async fn azure_sql_posture(client: &AzureCloud, server: &str, database: &str) ->
     }
     let query = format!(
         "resources | where type =~ 'microsoft.sql/servers' and name =~ '{server}' \
-         | project public_network = tostring(properties.publicNetworkAccess), \
+         | project id, public_network = tostring(properties.publicNetworkAccess), \
            min_tls = tostring(properties.minimalTlsVersion), \
            entra_only = tostring(properties.administrators.azureADOnlyAuthentication), \
            private_endpoints = tolong(array_length(properties.privateEndpointConnections))"
@@ -64,14 +68,15 @@ async fn azure_sql_posture(client: &AzureCloud, server: &str, database: &str) ->
         _ => None,
     };
 
-    Ok(PostureSnapshot {
+    let (auditing_enabled, audit_trail) = audit_trail::read(client, &row.id, database, deadline).await;
+    let facts = PostureSnapshot {
         public_network_access,
         private_endpoint_only,
         tls_enforced,
         min_tls_version,
         unencrypted_sessions: None,
         password_auth_enabled,
-        auditing_enabled: None,
+        auditing_enabled,
         exported_log_types: None,
         backup_retention_days: None,
         last_full_backup_days: None,
@@ -80,7 +85,8 @@ async fn azure_sql_posture(client: &AzureCloud, server: &str, database: &str) ->
         days_without_integrity_check: None,
         page_checksums: None,
         coverage_notes: Vec::new(),
-    })
+    };
+    Ok(CloudPosture { facts, sources: vec![audit_trail] })
 }
 
 async fn azure_flexible_posture(client: &AzureCloud, resource_type: &str, server: &str) -> Result<PostureSnapshot> {
@@ -132,7 +138,7 @@ async fn azure_flexible_posture(client: &AzureCloud, resource_type: &str, server
     })
 }
 
-pub(crate) async fn read_aws_posture(client: &AwsCloud, connection: &CloudConnection) -> Result<PostureSnapshot> {
+pub(crate) async fn read_aws_posture(client: &AwsCloud, connection: &CloudConnection) -> Result<CloudPosture> {
     let Some(metrics::Target::Rds { region, id, cluster, reader }) = metrics::target(connection) else {
         return Err(Error::new(ErrorCode::Unsupported, t!("engine.cloud.not_cloud", name = &connection.name)));
     };
@@ -192,12 +198,13 @@ pub(crate) async fn read_aws_posture(client: &AwsCloud, connection: &CloudConnec
         days_without_integrity_check: None,
         page_checksums: None,
         coverage_notes,
-    })
+    }
+    .into())
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::{CloudConnection, CloudHttp, CloudServices, JsonReply, PostureProvider, providers::*};
+    use crate::{CloudConnection, CloudHttp, CloudPosture, CloudServices, JsonReply, PostureProvider, providers::*};
     use async_trait::async_trait;
     use culprit_model::{error::Result, posture::PostureSnapshot};
     use culprit_portable_roster::engine_ids;
@@ -237,13 +244,14 @@ mod tests {
         fn recognizes(&self, conn: &CloudConnection) -> bool {
             conn.host.ends_with(".corp.internal")
         }
-        async fn read_posture(&self, _: &CloudConnection) -> Result<PostureSnapshot> {
+        async fn read_posture(&self, _: &CloudConnection) -> Result<CloudPosture> {
             Ok(PostureSnapshot {
                 public_network_access: Some(false),
                 tls_enforced: Some(true),
                 backup_retention_days: Some(35),
                 ..Default::default()
-            })
+            }
+            .into())
         }
     }
 
@@ -279,7 +287,7 @@ mod tests {
             "orders-db.abc123.eu-west-1.rds.amazonaws.com",
             Some("orders"),
         );
-        let p = services.posture(&rds_conn).await.unwrap();
+        let p = services.posture(&rds_conn).await.unwrap().facts;
         assert_eq!(p.public_network_access, Some(true));
         assert_eq!(p.password_auth_enabled, Some(true));
         assert_eq!(p.backup_retention_days, Some(3));
@@ -296,7 +304,7 @@ mod tests {
         assert_eq!(p.tls_enforced, None, "unobserved RDS parameter-group setting must stay None");
 
         let corp_conn = crate::test_support::connection("corp", engine_ids::MSSQL, "sql01.corp.internal", Some("erp"));
-        let corp = services.posture(&corp_conn).await.unwrap();
+        let corp = services.posture(&corp_conn).await.unwrap().facts;
         assert_eq!(corp.backup_retention_days, Some(35));
 
         let azure = AzureCloud::new(Arc::new(MockAzureCommands), Arc::new(MockAzureTokens), Arc::new(MockAzureHttp));

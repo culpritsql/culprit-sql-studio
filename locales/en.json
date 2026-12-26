@@ -4647,6 +4647,8 @@
   "engine.changes.untracked.dropped_out": "it's no longer among the heaviest queries Culprit tracks, and the source doesn't say when it last ran",
   "engine.changes.untracked.empty_before": "Culprit's scans before then recorded no queries at all (the statistics were empty, for example just reset), so there is nothing to compare it with",
   "engine.changes.untracked.not_tracked": "Culprit's earlier scans didn't track it (it wasn't among the heaviest queries then)",
+  "engine.cloud.azure.audit_trail.hidden": "Azure refused to show the signed-in account whether auditing is on. That takes the right {right}. So nobody knows whether there is an audit trail.",
+  "engine.cloud.azure.audit_trail.unanswered": "Azure did not say whether auditing is on. So nobody knows whether there is an audit trail.",
   "engine.cloud.azure.detail.cpu": "CPU reached {worst}% of {sku}'s limit in recorded samples over {lasted}. Near a limit leaves little headroom; actual throttling or query delay is not measured by this percentage.",
   "engine.cloud.azure.detail.credits": "The Burstable server's CPU-credit balance was zero in samples over {lasted}. Demand above baseline can be limited; these counters alone do not measure query delays.",
   "engine.cloud.azure.detail.data_io": "Data IO reached {worst}% of {sku}'s limit in recorded samples over {lasted}. Near a limit leaves little headroom; actual throttling or query delay is not measured by this percentage.",

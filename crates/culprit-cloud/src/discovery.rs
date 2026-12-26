@@ -8,7 +8,7 @@ use culprit_model::connection_security::ConnectionReview;
 use culprit_model::profile::{AzureDiscovery, FlexibleEntraSource, FlexibleServerDiscovery};
 use culprit_model::{
     AuthKind, EngineId, Environment,
-    error::{Error, Result},
+    error::{Error, ErrorCode, Result},
     t,
 };
 use culprit_model::{Engine, Profile, Roster};
@@ -19,6 +19,7 @@ use crate::{AwsCloud, AzureCloud};
 use culprit_model::cloud::aws;
 
 mod paging;
+use paging::AzureTransport;
 
 const RESOURCE_GRAPH: &str =
     "https://management.azure.com/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01";
@@ -189,6 +190,26 @@ pub(crate) async fn resource_graph<T: serde::de::DeserializeOwned>(client: &Azur
     paging::resource_graph(client, query).await
 }
 
+/// Reads the settings that Resource Manager keeps beside one resource, with one sign-in for all of them.
+pub(crate) struct ResourceSettings<'a> {
+    client: &'a AzureCloud,
+    token: culprit_model::Secret,
+    id: &'a str,
+    resource_type: &'a str,
+}
+
+impl<'a> ResourceSettings<'a> {
+    pub(crate) async fn of(client: &'a AzureCloud, id: &'a str, resource_type: &'a str) -> Result<Self> {
+        Ok(Self { client, token: client.token().await?, id, resource_type })
+    }
+
+    pub(crate) async fn read<T: serde::de::DeserializeOwned>(&self, child: &str, version: &str) -> Result<T> {
+        let unreadable = || Error::new(ErrorCode::QueryFailed, t!("engine.discover.unreadable_resource"));
+        let url = resource_url(self.id, child, self.resource_type, version).ok_or_else(unreadable)?;
+        serde_json::from_value(self.client.arm(&url, &self.token).await?).map_err(|_| unreadable())
+    }
+}
+
 pub(crate) async fn azure_in(
     client: &AzureCloud,
     terms: &[String],
@@ -232,12 +253,17 @@ fn system_database(profile: &Profile, service: FlexibleServerDiscovery, name: &s
         || (service.skip_default && name == profile.default_database())
 }
 
-/// Resource ids from Resource Graph become Resource Manager URLs; anything but a plain flexible-server id is refused.
-fn flexible_server_url(id: &str, child: &str, resource_type: &str, version: &str) -> Option<String> {
+/// Resource ids from Resource Graph become Resource Manager URLs. Anything but the plain id of such a resource, or a child
+/// that would lead away from it, is refused.
+fn resource_url(id: &str, child: &str, resource_type: &str, version: &str) -> Option<String> {
     let provider = format!("/providers/{}/", resource_type.to_ascii_lowercase());
+    let is_plain = |path: &str| {
+        !path.contains("..")
+            && path.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.' | '(' | ')'))
+    };
     let plain = id.starts_with("/subscriptions/")
-        && !id.contains("..")
-        && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.' | '(' | ')'))
+        && is_plain(id)
+        && is_plain(child)
         && id.to_ascii_lowercase().contains(&provider)
         && !version.is_empty()
         && version.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');

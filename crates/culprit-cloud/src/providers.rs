@@ -91,7 +91,7 @@ impl PostureProvider for AzureCloud {
     fn recognizes(&self, connection: &CloudConnection) -> bool {
         MetricsProvider::recognizes(self, connection)
     }
-    async fn read_posture(&self, connection: &CloudConnection) -> Result<culprit_model::posture::PostureSnapshot> {
+    async fn read_posture(&self, connection: &CloudConnection) -> Result<CloudPosture> {
         posture::read_azure_posture(self, connection).await
     }
 }
@@ -103,7 +103,7 @@ impl PostureProvider for AwsCloud {
     fn recognizes(&self, connection: &CloudConnection) -> bool {
         MetricsProvider::recognizes(self, connection)
     }
-    async fn read_posture(&self, connection: &CloudConnection) -> Result<culprit_model::posture::PostureSnapshot> {
+    async fn read_posture(&self, connection: &CloudConnection) -> Result<CloudPosture> {
         posture::read_aws_posture(self, connection).await
     }
 }

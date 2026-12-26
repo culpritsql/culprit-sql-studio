@@ -237,10 +237,7 @@ impl CollectedPopulationScan {
         evidence.attach(&mut self.requested.snapshot)
     }
 
-    pub(crate) fn attach_cloud_posture(
-        &mut self,
-        result: Result<culprit_model::posture::PostureSnapshot>,
-    ) -> Result<()> {
+    pub(crate) fn attach_cloud_posture(&mut self, result: Result<culprit_cloud::CloudPosture>) -> Result<()> {
         apply_cloud_posture(&mut self.requested.snapshot, &result)?;
         for population in &mut self.populations {
             apply_cloud_posture(&mut population.snapshot, &result)?;
@@ -316,28 +313,23 @@ fn record_unreported_optional_sources_in(
     }
 }
 
-fn apply_cloud_posture(
-    snapshot: &mut Snapshot,
-    result: &Result<culprit_model::posture::PostureSnapshot>,
-) -> Result<()> {
+fn apply_cloud_posture(snapshot: &mut Snapshot, result: &Result<culprit_cloud::CloudPosture>) -> Result<()> {
     use culprit_model::{
         coverage::{SourceOutcome, SourceState},
         posture::POSTURE_SOURCE,
     };
     match result {
-        Ok(cloud_posture) => {
-            if cloud_posture.has_any_observation() {
-                snapshot.posture_or_insert_default()?.merge(cloud_posture.clone());
-                if let Some(existing) = snapshot.sources.iter_mut().find(|s| s.source == POSTURE_SOURCE) {
-                    existing.state = SourceState::Collected;
-                    existing.reason = None;
-                } else {
-                    snapshot.sources.push(SourceOutcome {
-                        source: culprit_model::SourceId::parse(POSTURE_SOURCE).expect("a valid source identifier"),
-                        state: SourceState::Collected,
-                        reason: None,
-                    });
-                }
+        Ok(cloud) => {
+            if cloud.facts.has_any_observation() {
+                snapshot.posture_or_insert_default()?.merge(cloud.facts.clone());
+                let source = culprit_model::SourceId::parse(POSTURE_SOURCE).expect("a valid source identifier");
+                answer_for_the_database(
+                    snapshot,
+                    SourceOutcome { source, state: SourceState::Collected, reason: None },
+                );
+            }
+            for outcome in &cloud.sources {
+                answer_for_the_database(snapshot, outcome.clone());
             }
         }
         Err(e) if e.code == ErrorCode::Unsupported => {}
@@ -358,6 +350,15 @@ fn apply_cloud_posture(
         }
     }
     Ok(())
+}
+
+/// The cloud says more about a read than a database that couldn't answer, also when it only knows the reason better.
+fn answer_for_the_database(snapshot: &mut Snapshot, outcome: culprit_model::coverage::SourceOutcome) {
+    match snapshot.sources.iter_mut().find(|known| known.source == outcome.source) {
+        Some(known) if known.state == culprit_model::coverage::SourceState::Collected => {}
+        Some(known) => *known = outcome,
+        None => snapshot.sources.push(outcome),
+    }
 }
 
 /// All native work has ended. Analysis and persistence cannot reopen a provider.
@@ -455,6 +456,36 @@ mod tests {
             _ => unreachable!("the fixture matrix asks about a server"),
         };
         serde_json::from_str(wire).unwrap()
+    }
+
+    #[test]
+    fn the_cloud_answers_for_a_database_that_cannot_know_and_never_against_one_that_does() {
+        use culprit_model::{
+            LocalizedText, SourceId,
+            coverage::{SourceOutcome, SourceState},
+            message,
+            posture::{AUDIT_TRAIL_SOURCE, PostureSnapshot},
+        };
+        let outcome = |state, reason: Option<&str>| SourceOutcome {
+            source: SourceId::parse(AUDIT_TRAIL_SOURCE).unwrap(),
+            state,
+            reason: reason.map(LocalizedText::from),
+        };
+        let scanned = |database: SourceOutcome, auditing_enabled, cloud: SourceOutcome| {
+            let mut snapshot = recorded(engine_ids::MSSQL);
+            snapshot.sources.push(database);
+            let facts = PostureSnapshot { auditing_enabled, ..Default::default() };
+            apply_cloud_posture(&mut snapshot, &Ok(culprit_cloud::CloudPosture { facts, sources: vec![cloud] }))
+                .unwrap();
+            let told = snapshot.source_outcome(AUDIT_TRAIL_SOURCE).unwrap().clone();
+            (snapshot.posture().and_then(|posture| posture.auditing_enabled), told)
+        };
+        let outside = || outcome(SourceState::Unavailable, Some("outside"));
+        let known = || outcome(SourceState::Collected, None);
+        let refused = || outcome(SourceState::Unavailable, Some("refused"));
+        assert_eq!(scanned(outside(), Some(false), known()), (Some(false), known()));
+        assert_eq!(scanned(outside(), None, refused()), (None, refused()));
+        assert_eq!(scanned(known(), None, refused()), (None, known()));
     }
 
     #[test]

@@ -465,7 +465,7 @@ impl culprit_cloud::PostureProvider for PostureWitness {
     async fn read_posture(
         &self,
         _: &culprit_cloud::CloudConnection,
-    ) -> culprit_model::error::Result<culprit_model::posture::PostureSnapshot> {
+    ) -> culprit_model::error::Result<culprit_cloud::CloudPosture> {
         panic!("this endpoint has no cloud posture")
     }
 }

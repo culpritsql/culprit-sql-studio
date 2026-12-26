@@ -2,6 +2,8 @@
   "_meta": {
     "source_hashes": {
       "engine.azure_cli.install": "b34db1a7d5c8e848451fea624801a8d56b62bfd9f3b1988e8b396ecf476aec3c",
+      "engine.cloud.azure.audit_trail.hidden": "7cba658e547c60b026bbda679d4410f936344997a8f33fffe49eebcac378210e",
+      "engine.cloud.azure.audit_trail.unanswered": "4b6ba9aa32812d19a6a5f11b7d6653fce896cd3524e4b215f0935a74320b2c08",
       "engine.cloud.azure.detail.cpu": "72115664dbd65f2a3b9310a74fe034767f56d4e7345bb4d2a515f51e45737a0a",
       "engine.cloud.azure.detail.credits": "ad19a399cebcf3bf720e78586108d202ef166db628fb9abf33823af1e0957a9a",
       "engine.cloud.azure.detail.data_io": "f1fd19b3b0372482da5250f77effa837ece7d67150fd8e5196c64eda10889a8e",
@@ -146,6 +148,8 @@
     }
   },
   "engine.azure_cli.install": "Installieren Sie die Azure CLI und führen Sie `az login` aus",
+  "engine.cloud.azure.audit_trail.hidden": "Azure hat dem angemeldeten Konto nicht gezeigt, ob Auditing eingeschaltet ist. Dafür braucht es das Recht {right}. Deshalb weiß niemand, ob es ein Audit-Protokoll gibt.",
+  "engine.cloud.azure.audit_trail.unanswered": "Azure hat nicht gesagt, ob Auditing eingeschaltet ist. Deshalb weiß niemand, ob es ein Audit-Protokoll gibt.",
   "engine.cloud.azure.detail.cpu": "Die CPU erreichte in aufgezeichneten Stichproben über {lasted} {worst} % des Limits von {sku}. Nahe am Limit bleibt wenig Spielraum; tatsächliche Drosselung oder Abfrageverzögerungen misst dieser Prozentsatz nicht.",
   "engine.cloud.azure.detail.credits": "Das CPU-Guthaben des Burstable-Servers lag in Stichproben über {lasted} bei null. Bedarf über der Baseline kann begrenzt werden; diese Zähler allein messen keine Abfrageverzögerungen.",
   "engine.cloud.azure.detail.data_io": "Daten-I/O erreichte in aufgezeichneten Stichproben über {lasted} {worst} % des Limits von {sku}. Nahe am Limit bleibt wenig Spielraum; tatsächliche Drosselung oder Abfrageverzögerungen misst dieser Prozentsatz nicht.",

@@ -81,7 +81,7 @@ pub(crate) async fn resolve_azure_flexible(
     })
 }
 
-pub(super) const SQL_SERVERS: &str = "Microsoft.Sql/servers";
+pub(crate) const SQL_SERVERS: &str = "Microsoft.Sql/servers";
 
 fn az_interval(period: u32) -> &'static str {
     match period {

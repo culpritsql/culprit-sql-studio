@@ -33,7 +33,7 @@ static SEARCHES: Semaphore = Semaphore::const_new(2);
 trait AwsTransport: Send + Sync {
     fn aws(&self, args: &[String]) -> impl Future<Output = Result<Value>> + Send;
 }
-trait AzureTransport: Send + Sync {
+pub(super) trait AzureTransport: Send + Sync {
     fn graph(&self, query: &str, token: Option<&str>) -> impl Future<Output = Result<Value>> + Send;
     fn token(&self) -> impl Future<Output = Result<Secret>> + Send;
     fn arm(&self, url: &str, token: &Secret) -> impl Future<Output = Result<Value>> + Send;
@@ -419,7 +419,7 @@ async fn flexible_children(
     bearer: &Secret,
 ) -> Result<()> {
     let child_url = |child| {
-        flexible_server_url(&server.id, child, azure.resource_type, service.api_version)
+        resource_url(&server.id, child, azure.resource_type, service.api_version)
             .ok_or_else(|| Error::new(ErrorCode::QueryFailed, t!("engine.discover.bad_flexible_id")))
     };
     let url = child_url("databases")?;

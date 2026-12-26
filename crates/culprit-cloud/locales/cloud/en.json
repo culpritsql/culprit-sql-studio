@@ -1,6 +1,8 @@
 {
   "_meta": {},
   "engine.azure_cli.install": "Install the Azure CLI and run `az login`",
+  "engine.cloud.azure.audit_trail.hidden": "Azure refused to show the signed-in account whether auditing is on. That takes the right {right}. So nobody knows whether there is an audit trail.",
+  "engine.cloud.azure.audit_trail.unanswered": "Azure did not say whether auditing is on. So nobody knows whether there is an audit trail.",
   "engine.cloud.azure.detail.cpu": "CPU reached {worst}% of {sku}'s limit in recorded samples over {lasted}. Near a limit leaves little headroom; actual throttling or query delay is not measured by this percentage.",
   "engine.cloud.azure.detail.credits": "The Burstable server's CPU-credit balance was zero in samples over {lasted}. Demand above baseline can be limited; these counters alone do not measure query delays.",
   "engine.cloud.azure.detail.data_io": "Data IO reached {worst}% of {sku}'s limit in recorded samples over {lasted}. Near a limit leaves little headroom; actual throttling or query delay is not measured by this percentage.",
