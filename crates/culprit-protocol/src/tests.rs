@@ -834,6 +834,7 @@ fn export_protocol_declarations() {
     blocking::RecordedCrowd::export(&config).unwrap();
     blocking::ShortWaits::export(&config).unwrap();
     blocking::SpokenFor::export(&config).unwrap();
+    blocking::StillRequest::export(&config).unwrap();
     blocking::UnmeasuredWait::export(&config).unwrap();
     blocking::UsualRun::export(&config).unwrap();
     blocking::UsualRunOf::export(&config).unwrap();

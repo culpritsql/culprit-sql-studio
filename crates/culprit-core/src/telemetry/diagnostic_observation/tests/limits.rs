@@ -20,7 +20,7 @@ fn on_page(mut rows: Vec<ActivityObservation>, page: &str) -> Vec<ActivityObserv
     rows
 }
 
-fn lock_waiters(first: u32, count: u32, waited_ms: u64) -> Vec<ActivityObservation> {
+pub(super) fn lock_waiters(first: u32, count: u32, waited_ms: u64) -> Vec<ActivityObservation> {
     let waiter = |id: u32| {
         let mut row = lock_wait_actor();
         row.key.session.id = id.to_string();
@@ -39,7 +39,7 @@ fn lock_waiters(first: u32, count: u32, waited_ms: u64) -> Vec<ActivityObservati
 }
 
 /// The incidents after each poll. A restarted collector knows only what the checkpoint says.
-fn after(polls: Vec<(u64, Vec<ActivityObservation>, bool)>) -> Vec<DiagnosticObservationUpdate> {
+pub(super) fn after(polls: Vec<(u64, Vec<ActivityObservation>, bool)>) -> Vec<DiagnosticObservationUpdate> {
     let mut before: Option<DiagnosticCheckpoint> = None;
     let mut updates = Vec::new();
     for (minute, rows, complete) in polls {

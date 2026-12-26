@@ -14,9 +14,9 @@ use culprit_model::{
 use culprit_protocol::{
     ActivityWaitOwner, DiagnosticCaptureRef, DiagnosticEvidenceRef,
     activity::{
-        ActivityBlockingStatus, ActivityFrameEvidence, ActivityIndex, ActivityLock, ActivitySession, ActivityWaitClass,
-        AskedChain, ChainAnswer, ChainMember, ChainRead, ChainReads, LockTaker, NativeSessionDetails, PreviousRequest,
-        RequestCode, RequestPoint, RequestWork, SessionKind, WorkText,
+        ActivityBlockingStatus, ActivityFrameEvidence, ActivityIndex, ActivityLock, ActivityPoint, ActivitySession,
+        ActivityWaitClass, AskedChain, ChainAnswer, ChainMember, ChainRead, ChainReads, LockTaker,
+        NativeSessionDetails, PreviousRequest, RequestCode, RequestPoint, RequestWork, SessionKind, WorkText,
     },
     blocking::{BlockingClassifier, Contended, WaitNode, WaitPosition},
     derived_diagnosis::participants::{
@@ -229,6 +229,23 @@ fn having_most<'a, N: NativeSessionDetails, L: ActivityLock>(
     let mut having: Vec<_> = others.map(|&row| (Reverse(had(row)), row)).filter(|(Reverse(had), _)| *had > 0).collect();
     having.sort_by_key(|(had, row)| (*had, &row.key));
     having.into_iter().map(|(_, row)| Candidate { roles: vec![Role::Context], ..Candidate::alone(row) }).collect()
+}
+
+/// Whether the request is one of those who have the most of this shortage, so that a case about it names them first. Only
+/// of the memory for queries can somebody have much who does nothing.
+pub fn has_most_of<S: ActivitySession, L>(
+    index: &ActivityIndex<'_, ActivityPoint<S, L>>,
+    contended: &Contended,
+    row: &ActivityPoint<S, L>,
+) -> bool {
+    if *contended != Contended::Shortage(ActivityWaitClass::ExecutionGrant) {
+        return false;
+    }
+    let reserved = |row: &ActivityPoint<S, L>| row.session_context.reserved_memory().map_or(0, Counter::get);
+    let own = reserved(row);
+    let more =
+        index.by_key().values().filter(|other| (Reverse(reserved(other)), &other.key) < (Reverse(own), &row.key));
+    own > 0 && more.count() < LARGEST
 }
 
 /// What its open transaction had written to the log. Zero also if the server doesn't say it.

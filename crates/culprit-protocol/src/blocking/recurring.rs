@@ -4,7 +4,7 @@ use super::{
     long_runs::{LongRequest, MAX_LONG_REQUESTS},
     spoken_for::{MAX_SPOKEN_FOR, SpokenFor},
 };
-use crate::{ActivityWaitClass, DiagnosticCaptureRef};
+use crate::{ActivityWaitClass, DiagnosticCaptureRef, activity::ActivityCounters};
 use culprit_model::{
     ActivityKey, Counter, UtcInstant, identity::valid_activity_label, valid_digest,
     wait_resources::ObservedWaitResource,
@@ -66,7 +66,11 @@ pub struct ShortWaits {
     pub unmeasured: Vec<UnmeasuredWait>,
     /// Many sessions waited for the same thing at once, each of them only for a moment.
     pub crowds: Vec<WaitCrowd>,
-    /// So many more of both kinds don't fit in here. The next poll can't recognize them.
+    /// Requests whose own work says whether they stand still, and not the time of their wait.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<StillRequest>>", optional)]
+    pub still: Vec<StillRequest>,
+    /// So many more of all kinds don't fit in here. The next poll can't recognize them.
     pub left_out: u32,
 }
 
@@ -78,6 +82,19 @@ pub struct ShortWaits {
 pub struct UnmeasuredWait {
     pub request: ActivityKey,
     pub wait_type: String,
+}
+
+/// A request in a wait, and what it had done when a poll first saw it like that.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct StillRequest {
+    pub request: ActivityKey,
+    pub wait_type: String,
+    /// It has done nothing since then.
+    pub since: UtcInstant,
+    pub work: ActivityCounters,
 }
 
 /// Many sessions that waited for the same thing at once.
@@ -188,12 +205,24 @@ impl WaitCrowd {
     }
 }
 
+impl StillRequest {
+    pub fn is_same_wait(&self, other: &Self) -> bool {
+        self.request == other.request && self.wait_type == other.wait_type
+    }
+
+    fn is_valid(&self) -> bool {
+        self.request.is_valid() && valid_activity_label(&self.wait_type) && self.work.is_valid()
+    }
+}
+
 impl ShortWaits {
     fn is_valid(&self) -> bool {
         self.unmeasured.len() <= MAX_SHORT_WAITS
             && self.unmeasured.iter().all(|wait| wait.request.is_valid() && valid_activity_label(&wait.wait_type))
             && self.crowds.len() <= MAX_SHORT_WAITS
             && self.crowds.iter().all(WaitCrowd::is_named)
+            && self.still.len() <= MAX_SHORT_WAITS
+            && self.still.iter().all(StillRequest::is_valid)
     }
 
     pub fn remember_unmeasured(&mut self, wait: UnmeasuredWait) {
@@ -202,6 +231,12 @@ impl ShortWaits {
 
     pub fn remember_crowd(&mut self, crowd: WaitCrowd) {
         self.left_out = self.left_out.saturating_add(keep(&mut self.crowds, crowd));
+    }
+
+    /// An incomplete poll already has what the one before knew of the request. This replaces it.
+    pub fn remember_still(&mut self, request: StillRequest) {
+        self.still.retain(|known| !known.is_same_wait(&request));
+        self.left_out = self.left_out.saturating_add(keep(&mut self.still, request));
     }
 }
 

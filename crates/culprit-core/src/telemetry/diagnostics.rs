@@ -259,10 +259,7 @@ impl Trouble for DiagnosticSignal {
     fn incident_limit(&self) -> Option<IncidentLimit> {
         match self {
             Self::LockWait { .. } => Some(IncidentLimit::Wait(WaitLimit::WAIT)),
-            // Sessions that wait for their own clients share nothing.
-            Self::ClientResultOutput { .. } => {
-                Some(IncidentLimit::Wait(WaitLimit { at_once: None, ..WaitLimit::WAIT }))
-            }
+            Self::ClientResultOutput { .. } => Some(IncidentLimit::Wait(WaitLimit::CLIENT)),
             // The policy already says how long a request has to run or to wait for these. The others don't come from a poll.
             Self::Activity { .. } | Self::OriginalObservation { .. } => None,
             _ => self.of_its_engine()?.incident_limit(),

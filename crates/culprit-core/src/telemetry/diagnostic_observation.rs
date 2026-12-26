@@ -8,7 +8,7 @@ use super::{
 use crate::telemetry::DiagnosticRevision;
 use culprit_check_kit::incident_limit::Trouble;
 use culprit_checks::blocking::{
-    LockCase, RunLimits, Sorted, earlier_texts, is_long_at_work, is_over, known_limit_ms, long_requests,
+    LockCase, RunLimits, Sorted, earlier_texts, has_most_of, is_long_at_work, is_over, known_limit_ms, long_requests,
     longest_of_each, running_limit_ms, runs_are_over, short_waits, speak_for, waits_for_lock, watch_pauses, watched,
     worth_a_case,
 };
@@ -139,8 +139,12 @@ pub fn observe_diagnostic_activity<'l>(
             of_requests.extend(signals.into_iter().map(|signal| (signal, row)));
         }
         cases.extend(waits::of_requests(of_requests, &long, &batch.ongoing().collect::<Vec<_>>()));
-        let Sorted { cases, others } =
-            worth_a_case(cases, |signal| batch.is_ongoing(signal), sees_all_waits, before, &mut watch);
+        let is_open = |signal: &DiagnosticSignal| batch.is_ongoing(signal);
+        let names = |case: &waits::Seen<'_>, row: &ActivityObservation| match case.wait.contended() {
+            Some(contended) => has_most_of(frame.index(), &contended, row),
+            None => matches!(case.wait, DiagnosticSignal::LockWait { .. }) && waits.end_with(case.shown_by, row),
+        };
+        let Sorted { cases, others } = worth_a_case(cases, is_open, names, sees_all_waits, before, &mut watch);
         let owner = culprit_portable_roster::profile_for_id(&source.target.engine());
         let owner = owner.ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         too_short = short_waits(&(&frame).into(), &others, input, &at, owner)?;

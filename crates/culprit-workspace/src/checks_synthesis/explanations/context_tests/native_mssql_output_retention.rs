@@ -1,7 +1,8 @@
 //! Owned SQL Server 2022 `ASYNC_NETWORK_IO` native acceptance:
 //! 1. Single-request sort stream paused after row 1 holds a positive execution memory grant AND a shared table lock,
-//!    blocking a collateral DDL waiter on `LCK_M_SCH_M`.
-//! 2. Real `Activity` -> `SourceRead(OutputGrantRetention)` (`MemorySource`) + `FocusedBlocking` captures.
+//!    later blocking a collateral DDL waiter on `LCK_M_SCH_M`.
+//! 2. The second `Activity` poll in which the request stands still -> `SourceRead(OutputGrantRetention)`
+//!    (`MemorySource`), and the one in which somebody has waited for a second -> `FocusedBlocking`.
 //! 3. Draining the stream unblocks the waiter -> ended `OutputGrantRetention` + ended `FocusedBlocking` + post-drain `Activity`.
 //! 4. Canonical reopen after actor retirement -> Gold `DerivedDiagnosis` (active + resolved) for both mechanisms,
 //!    without inferring HTTP calls, application loops, sustained duration, or network faults.
@@ -41,15 +42,24 @@ async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &Cancella
     let endpoint = fixture.endpoint()?;
     let mut captures = OwnedCaptures::new()?;
     eprintln!("owned mssql output retention phase: start actors");
-    let (output_id, waiter_id) = Box::pin(fixture.start(WaitLimit::WAIT.lasts_ms, cancellation)).await?;
+    let output_id = Box::pin(fixture.start(cancellation)).await?;
 
-    eprintln!("owned mssql output retention phase: capture basis Activity");
-    let basis =
-        Box::pin(capture(&mut captures, &endpoint, CollectionSelection::plain_activity(), cancellation)).await?;
+    eprintln!("owned mssql output retention phase: capture two polls of a client that has stopped");
     let policy = ActivityPolicy { blocked_after_ms: 1000, running_after_ms: Some(1000) };
-    eprintln!("owned mssql output retention phase: select episodes");
-    let (output_ep, output_focus, output_exec, lock_ep, lock_focus) =
-        select_episodes(&basis, &output_id, &waiter_id, &policy)?;
+    let poll = CollectionSelection::plain_activity;
+    let first = Box::pin(capture(&mut captures, &endpoint, poll(), cancellation)).await?;
+    let before = observed(&first, None, &policy)?.checkpoint;
+    assert!(output_episode(&before, &output_id).is_none(), "one poll can't show that a client has stopped");
+    let apart = WaitLimit::CLIENT.stands_still.expect("a limit for a client that has stopped").apart_ms;
+    tokio::time::sleep(std::time::Duration::from_millis(apart)).await;
+    let basis = Box::pin(capture(&mut captures, &endpoint, poll(), cancellation)).await?;
+    eprintln!("owned mssql output retention phase: select the episode of the client");
+    let (output_ep, output_focus, output_exec) = client_wait(&basis, &before, &output_id, &policy)?;
+
+    eprintln!("owned mssql output retention phase: block somebody & capture the poll that sees it");
+    let waiter_id = Box::pin(fixture.block_somebody(&output_id, WaitLimit::WAIT.lasts_ms, cancellation)).await?;
+    let blocked = Box::pin(capture(&mut captures, &endpoint, poll(), cancellation)).await?;
+    let (lock_ep, lock_focus) = lock_wait(&blocked, &waiter_id, &policy)?;
 
     eprintln!("owned mssql output retention phase: capture OutputGrantRetention");
     let grant_sel =
@@ -72,15 +82,15 @@ async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &Cancella
         Box::pin(capture(&mut captures, &endpoint, CollectionSelection::plain_activity(), cancellation)).await?;
 
     eprintln!("owned mssql output retention phase: verify retained & reopen");
-    for cap in [&basis, &grant_cap, &block_cap, &grant_ended, &block_ended, &recovered] {
+    let all = [&basis, &blocked, &grant_cap, &block_cap, &grant_ended, &block_ended, &recovered];
+    for cap in all {
         Box::pin(captures.verify_retained(cap)).await?;
     }
 
-    let reopened =
-        Box::pin(reopen_all(&captures, &[&basis, &grant_cap, &block_cap, &grant_ended, &block_ended, &recovered]))
-            .await?;
+    let reopened = Box::pin(reopen_all(&captures, &all.map(|cap| &**cap))).await?;
     let reopened_refs = reopened.captures().collect::<Vec<_>>();
-    let [r_basis, r_grant, r_block, r_grant_ended, r_block_ended, r_recovered] = reopened_refs.as_slice() else {
+    let [r_basis, r_blocked, r_grant, r_block, r_grant_ended, r_block_ended, r_recovered] = reopened_refs.as_slice()
+    else {
         panic!()
     };
 
@@ -136,7 +146,8 @@ async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &Cancella
     )?;
     assert_eq!(block_report.output_retention.evidence.status, OutputBlockingStatus::Observed);
 
-    let answered_lock_rev = answered_lock_wait(&basis_original, &block_orig, lock_ep, &chrono::Utc::now().to_rfc3339());
+    let now = chrono::Utc::now().to_rfc3339();
+    let answered_lock_rev = answered_lock_wait(&r_blocked.verified_original()?, &block_orig, lock_ep, &now);
     drop(block_orig);
 
     let ended_block_orig = r_block_ended.verified_original()?;
@@ -150,7 +161,7 @@ async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &Cancella
     assert_eq!(ended_block_res.membership, FocusedRequestMembership::NotObserved);
 
     let lock_hist = history_revision(answered_lock_rev.clone(), 996_110).await;
-    let lock_gold = synthesize(&reopened, &[&lock_hist], &[r_basis, r_block])?;
+    let lock_gold = synthesize(&reopened, &[&lock_hist], &[r_blocked, r_block])?;
     lock_gold.validate()?;
     let [lock_inc] = lock_gold.incidents.as_slice() else { panic!() };
     assert_eq!(lock_inc.with(Role::Affected).len(), 1);
@@ -159,14 +170,16 @@ async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &Cancella
 
     let resolved_lock_rev = resolve_episode(r_recovered, &answered_lock_rev.episode, &policy)?;
     let lock_res_hist = history_revision(resolved_lock_rev, 996_111).await;
-    let lock_res_gold = synthesize(&reopened, &[&lock_res_hist, &lock_hist], &[r_basis, r_block, r_recovered])?;
+    let lock_res_gold = synthesize(&reopened, &[&lock_res_hist, &lock_hist], &[r_blocked, r_block, r_recovered])?;
     lock_res_gold.validate()?;
     assert!(lock_res_gold.incidents.iter().any(|i| i.entry.lifecycle == DiagnosticLifecycle::Resolved));
 
     native_test_support::save_output_retention_receipt(&json!({
         "drained_rows": drained_rows,
         "source_queries": [
+            first.manifest.source_queries,
             basis.manifest.source_queries,
+            blocked.manifest.source_queries,
             grant_cap.manifest.source_queries,
             block_cap.manifest.source_queries,
             grant_ended.manifest.source_queries,
@@ -236,7 +249,11 @@ pub(super) async fn reopen_all(captures: &OwnedCaptures, originals: &[&Captured]
     captures.delivery().with_synthesis_inputs(request, operation.handle(), (), Ok).await
 }
 
-fn observed(basis: &Captured, policy: &ActivityPolicy) -> Result<DiagnosticObservationUpdate> {
+fn observed(
+    basis: &Captured,
+    before: Option<&DiagnosticCheckpoint>,
+    policy: &ActivityPolicy,
+) -> Result<DiagnosticObservationUpdate> {
     let refs = (0..basis.records.len()).map(|i| basis.reference(i)).collect::<Result<Vec<_>>>()?;
     let rows = basis
         .records
@@ -248,7 +265,7 @@ fn observed(basis: &Captured, policy: &ActivityPolicy) -> Result<DiagnosticObser
         })
         .collect::<Vec<_>>();
     let at = chrono::Utc::now().to_rfc3339();
-    observe_diagnostic_activity(basis.source()?, &basis.capture_ref()?, &rows, None, policy, &at)
+    observe_diagnostic_activity(basis.source()?, &basis.capture_ref()?, &rows, before, policy, &at)
 }
 
 /// The case of this waiting session, and what the collector asks about it.
@@ -257,7 +274,7 @@ pub(super) fn lock_wait(
     waiter: &NativeActivityIdentity,
     policy: &ActivityPolicy,
 ) -> Result<(DiagnosticEpisode, ActivityRequestFocus)> {
-    let episode = observed(basis, policy)?
+    let episode = observed(basis, None, policy)?
         .checkpoint
         .episodes
         .into_iter()
@@ -275,40 +292,32 @@ pub(super) fn lock_wait(
     Ok((episode, *focus))
 }
 
-fn select_episodes(
-    basis: &Captured,
-    output_id: &NativeActivityIdentity,
-    waiter_id: &NativeActivityIdentity,
-    policy: &ActivityPolicy,
-) -> Result<(DiagnosticEpisode, SourceReadFocus, SourceReadExecutionScope, DiagnosticEpisode, ActivityRequestFocus)> {
-    let source = basis.source()?;
-    let refs = (0..basis.records.len()).map(|i| basis.reference(i)).collect::<Result<Vec<_>>>()?;
-    let update = observed(basis, policy)?;
-    let output_pos = basis
-        .records
-        .iter()
-        .position(|r| matches!(&r.record, TelemetryRecord::Activity(obs) if obs.key.session == *output_id))
-        .unwrap();
-    let output_ep = update
-        .checkpoint
-        .episodes
-        .iter()
-        .find(|ep| matches!(&ep.signal, DiagnosticSignal::ClientResultOutput { key, .. } if key.session == *output_id))
-        .cloned()
-        .unwrap();
-    let output_focus = SourceReadFocus::from_followup_input(
-        SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention),
-        &output_ep,
-        source,
-        &refs[output_pos],
-        &basis.records[output_pos],
-    )?
-    .unwrap();
-    let output_exec =
-        SourceReadExecutionScope::from_context(output_focus.question, &output_focus.original_context(source)?)?;
+fn output_episode<'a>(
+    checkpoint: &'a DiagnosticCheckpoint,
+    output: &NativeActivityIdentity,
+) -> Option<&'a DiagnosticEpisode> {
+    let is_about = |signal: &DiagnosticSignal| matches!(signal, DiagnosticSignal::ClientResultOutput { key, .. } if key.session == *output);
+    checkpoint.episodes.iter().find(|episode| is_about(&episode.signal))
+}
 
-    let (lock_ep, lock_focus) = lock_wait(basis, waiter_id, policy)?;
-    Ok((output_ep, output_focus, output_exec, lock_ep, lock_focus))
+/// The case of the request whose client has stopped, and what the collector asks about it.
+fn client_wait(
+    basis: &Captured,
+    before: &DiagnosticCheckpoint,
+    output: &NativeActivityIdentity,
+    policy: &ActivityPolicy,
+) -> Result<(DiagnosticEpisode, SourceReadFocus, SourceReadExecutionScope)> {
+    let source = basis.source()?;
+    let update = observed(basis, Some(before), policy)?;
+    let episode = output_episode(&update.checkpoint, output).cloned().unwrap();
+    let is_output = |row: &TelemetryRecord| matches!(row, TelemetryRecord::Activity(obs) if obs.key.session == *output);
+    let at = basis.records.iter().position(|row| is_output(&row.record)).unwrap();
+    let question = SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention);
+    let focus =
+        SourceReadFocus::from_followup_input(question, &episode, source, &basis.reference(at)?, &basis.records[at])?
+            .unwrap();
+    let execution = SourceReadExecutionScope::from_context(focus.question, &focus.original_context(source)?)?;
+    Ok((episode, focus, execution))
 }
 
 fn evaluate_grant(

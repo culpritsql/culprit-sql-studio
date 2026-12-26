@@ -2343,7 +2343,7 @@ has one incident together. It names all of them, and it ends when no complete po
 | Trouble | Opens an incident |
 |---|---|
 | A wait for a lock, a page, storage, query memory, compiling, a worker or the log rate | One session has waited for a second, or two complete polls in a row see at least five sessions wait for the same thing. Where the server doesn't measure the wait, two polls have to see the same request in it |
-| A client that doesn't read its result | A second |
+| A client that doesn't read its result | Two polls in a row, at least 50 seconds apart, see the same request in this wait, and it did nothing in between: [no reads, no writes and hardly any CPU](#a-client-that-has-stopped-reading). Where the server doesn't count that for a request, a second, or two polls where it doesn't measure the wait either |
 | A request that runs for long | The value of the activity policy. Without one twice the [longest earlier run](#how-long-the-same-work-took-before), or 5 minutes if none is known. Never a backup, an index build or other maintenance alone |
 | A deadlock, damaged data, a crash, no memory, no space, a replica that stopped | Each one |
 | Aborted or failed runs of a query on ClickHouse | 5 in the window that was read, and 1 % of its runs |
@@ -2358,6 +2358,29 @@ has one incident together. It names all of them, and it ends when no complete po
 An error of an application, such as a duplicate key, opens no incident, because the log doesn't say how often the
 statement ran. The numbers are in `culprit_check_kit::incident_limit`. Each engine declares for every trigger which one
 applies or why it counts even once.
+
+### A client that has stopped reading
+
+A request waits for its client while the client doesn't take the rows. Such a request can hold locks and memory for
+hours, so a client that has stopped is worth an incident. One that reads a large result slowly isn't.
+
+On SQL Server the time of the wait can't tell them apart. The server starts the wait (`ASYNC_NETWORK_IO`) again every two
+seconds, also if the client takes nothing. On SQL Server 2022, half of all looks at a client that had stopped showed less
+than a second. So did half of the looks at one that took 40 KB a second. What the request has done tells more:
+
+| The client | Longest time without a read | CPU in a minute |
+|---|---|---|
+| Has stopped | All the time | 2 ms |
+| Takes 40 KB a second | 43 s | 12 to 18 ms |
+| Takes 100 KB a second | 19 s | 10 ms and more |
+
+The server sends about 1.7 MB at once and then waits until the client has taken them. That is why the two polls have to
+lie 50 seconds apart. Up to one millisecond of CPU in ten seconds counts as nothing, and one more for rounding. A client
+that takes less than about 34 KB a second can look like one that has stopped.
+
+If others wait for a lock of this session, or for memory while it is one of the eight requests that have the most, their
+incident names it. It gets no second one of its own then. A request that runs for long opens an incident whether its
+client is slow or not.
 
 A wait that starts and ends between samples can leave both activity captures quiet.
 
@@ -2474,6 +2497,9 @@ Every busy database has short waits all the time, so a poll opens an incident fo
 - At least five requests wait for the same thing in two complete polls in a row. They needn't be the same requests.
 - The engine doesn't measure how long the wait lasts, and two polls in a row show the same request in the same kind of
   wait.
+
+A request that waits for its client is judged by [what it has done](#a-client-that-has-stopped-reading) instead, where
+the poll knows that.
 
 A failed or partial poll in between neither counts nor starts over, but the second sighting has to come within 15 minutes.
 Waits below these limits stay in the recorded activity. An incident that is already open goes on below them.

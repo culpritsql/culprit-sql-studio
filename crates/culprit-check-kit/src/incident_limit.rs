@@ -8,6 +8,7 @@ use culprit_model::{
     resources::{CLEANUP_ATTENTION_AGE_SECONDS, REPLICA_BEHIND_BYTES},
 };
 use culprit_protocol::{
+    activity::{ActivityCounters, ActivityProgress},
     blocking::{Contended, SampledWait},
     derived_diagnosis::responsibility::Responsibility,
     recipes::Trigger,
@@ -222,23 +223,68 @@ pub struct WaitLimit {
     pub lasts_ms: u64,
     /// So many sessions wait for the same thing at once. `None` if they share nothing.
     pub at_once: Option<u32>,
+    /// Where the poll knows what the request has done, this decides and not the time of its wait. `None` if that time
+    /// says how long the request has waited.
+    pub stands_still: Option<StandsStill>,
+}
+
+/// Two polls show the same request in the same wait, and by its own counters it did nothing in between.
+///
+/// A server can start such a wait again and again. Its time then says the same of a client that has stopped and of one
+/// that reads slowly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StandsStill {
+    /// So much time lies between the two polls. A request with a slow client stands still for a while too, because the
+    /// server sends much at once and then waits. The longest while measured was 43 seconds, at 40 KB a second.
+    pub apart_ms: u64,
+    /// A server needs a little CPU to start the wait again: at most one millisecond in so many.
+    pub one_cpu_ms_in: u64,
+}
+
+impl StandsStill {
+    /// Without both of these the counters can't show that a request did nothing.
+    pub fn can_judge(work: &ActivityCounters) -> bool {
+        work.cpu_ms.is_some() && work.logical_reads.is_some()
+    }
+
+    pub fn is_long(self, apart_ms: u64) -> bool {
+        apart_ms >= self.apart_ms
+    }
+
+    /// Both are of the same request, the second one so much later.
+    pub fn did_nothing(self, before: &ActivityCounters, now: &ActivityCounters, apart_ms: u64) -> bool {
+        // The server counts whole milliseconds, so one more can be only its rounding.
+        let allowed = 1 + apart_ms / self.one_cpu_ms_in;
+        let cpu = now.cpu_ms.zip(before.cpu_ms).and_then(|(now, before)| now.get().checked_sub(before.get()));
+        let besides_cpu = |work: &ActivityCounters| ActivityCounters { cpu_ms: None, ..work.clone() };
+        Self::can_judge(before)
+            && Self::can_judge(now)
+            && cpu.is_some_and(|cpu| cpu <= allowed)
+            && besides_cpu(now).progress(&besides_cpu(before)) == ActivityProgress::NoObservedCounterChange
+    }
 }
 
 /// What the polls show of everybody who waits for the same thing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WaitExtent {
     pub sessions: u32,
-    /// `None` if the server measures no time.
+    /// `None` if the server measures no time, or if that time says nothing.
     pub longest: Option<Counter>,
-    /// The server measures no time for one of them, and the poll before showed the same request in the same wait.
+    /// The time of one of them isn't known or says nothing, and an earlier poll already showed that it waits.
     pub seen_twice: bool,
     /// The complete poll before also showed as many sessions as the limit asks for. They can have been others.
     pub crowded_before: bool,
 }
 
 impl WaitLimit {
-    /// Somebody waits for what others hold or do, such as a lock, a page, storage or the client.
-    pub const WAIT: Self = Self { lasts_ms: 1_000, at_once: Some(AT_ONCE) };
+    /// Somebody waits for what others hold or do, such as a lock, a page or storage.
+    pub const WAIT: Self = Self { lasts_ms: 1_000, at_once: Some(AT_ONCE), stands_still: None };
+    /// A request waits until its client takes the rows. Sessions that wait for their own clients share nothing.
+    pub const CLIENT: Self = Self {
+        at_once: None,
+        stands_still: Some(StandsStill { apart_ms: 50_000, one_cpu_ms_in: 10_000 }),
+        ..Self::WAIT
+    };
 
     pub fn is_reached_by(self, seen: WaitExtent) -> bool {
         seen.seen_twice || self.is_long(seen.longest) || seen.crowded_before && self.is_crowd(seen.sessions)
@@ -255,7 +301,9 @@ impl WaitLimit {
 
 #[cfg(test)]
 mod tests {
-    use super::{Counter, Duration, Extent, FailureLimit, IncidentLimit, SampledWait, WaitExtent, WaitLimit};
+    use super::{
+        ActivityCounters, Counter, Duration, Extent, FailureLimit, IncidentLimit, SampledWait, WaitExtent, WaitLimit,
+    };
 
     fn seen(sessions: u32, longest: Option<u64>, crowded_before: bool) -> WaitExtent {
         WaitExtent { sessions, longest: longest.map(Counter::new), seen_twice: false, crowded_before }
@@ -280,7 +328,7 @@ mod tests {
 
     #[test]
     fn sessions_that_share_nothing_count_only_by_time() {
-        let alone = WaitLimit { at_once: None, ..WaitLimit::WAIT };
+        let alone = WaitLimit::CLIENT;
         assert!(!alone.is_reached_by(seen(500, Some(999), true)));
         assert!(alone.is_reached_by(seen(1, Some(1_000), false)));
     }
@@ -292,12 +340,40 @@ mod tests {
     }
 
     #[test]
+    fn a_request_did_nothing_only_if_every_known_counter_says_so() {
+        let limit = WaitLimit::CLIENT.stands_still.unwrap();
+        let work = |cpu: Option<u64>, logical: Option<u64>, writes| ActivityCounters {
+            cpu_ms: cpu.map(Counter::new),
+            logical_reads: logical.map(Counter::new),
+            writes: Some(Counter::new(writes)),
+            ..ActivityCounters::default()
+        };
+        let before = work(Some(100), Some(10), 5);
+        for (now, apart_ms, nothing) in [
+            (before.clone(), 60_000, true),
+            (work(Some(107), Some(10), 5), 60_000, true),
+            (work(Some(108), Some(10), 5), 60_000, false),
+            (work(Some(101), Some(10), 5), 3_000, true),
+            (work(Some(102), Some(10), 5), 3_000, false),
+            (work(Some(100), Some(11), 5), 60_000, false),
+            (work(Some(100), Some(10), 6), 60_000, false),
+            (work(Some(99), Some(10), 5), 60_000, false),
+            (work(None, Some(10), 5), 60_000, false),
+            (work(Some(100), None, 5), 60_000, false),
+        ] {
+            assert_eq!(limit.did_nothing(&before, &now, apart_ms), nothing, "{now:?} after {apart_ms} ms");
+        }
+        assert!(!limit.did_nothing(&ActivityCounters::default(), &before, 60_000), "nobody knew it before");
+        assert!(limit.is_long(limit.apart_ms) && !limit.is_long(limit.apart_ms - 1));
+    }
+
+    #[test]
     fn five_that_a_read_counts_at_once_are_a_crowd() {
         let wait = IncidentLimit::Wait(WaitLimit::WAIT);
         assert!(wait.is_crowd(&Extent::times(5)) && !wait.is_crowd(&Extent::times(4)));
         assert!(!wait.is_reached_by(&Extent::times(5)), "one read doesn't show that it goes on");
         assert!(!wait.is_crowd(&Extent::default()), "nobody counted them");
-        assert!(!IncidentLimit::Wait(WaitLimit { at_once: None, ..WaitLimit::WAIT }).is_crowd(&Extent::times(500)));
+        assert!(!IncidentLimit::Wait(WaitLimit::CLIENT).is_crowd(&Extent::times(500)));
         assert!(!IncidentLimit::COUNTER.is_crowd(&Extent::times(500)), "nobody waits here");
     }
 

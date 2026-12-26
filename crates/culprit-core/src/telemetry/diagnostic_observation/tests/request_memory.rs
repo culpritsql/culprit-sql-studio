@@ -36,6 +36,21 @@ fn memory_actor() -> ActivityObservation {
     row
 }
 
+/// The server has set this much memory aside for the request.
+pub(super) fn reserve(row: &mut ActivityObservation, bytes: u64) {
+    native_session_context(row, "running", "2020-01-01T07:00:00.1533333");
+    let native = row.session_context.as_mut().and_then(|session| session.native.as_deref_mut());
+    let Some(SessionNativeContext::Mssql(native)) = native else { panic!("a session of SQL Server") };
+    native.request = Some(MssqlRequestExecution {
+        transaction_id: None,
+        nest_level: None,
+        statement_handle: None,
+        statement_context: None,
+        plan_hash: None,
+        reserved_memory_bytes: Some(Counter::new(bytes)),
+    });
+}
+
 /// One poll, with its rows.
 pub(super) type Poll = (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>);
 
@@ -583,20 +598,10 @@ fn an_incident_about_memory_knows_what_those_ran_who_had_it_and_who_awaited_it()
         row.statement_identity = Some(NativeIdentity::new(statement));
     }
     let mut holder = memory_actor();
-    native_session_context(&mut holder, "running", "2020-01-01T07:00:00.1533333");
+    reserve(&mut holder, 8_589_934_592);
     holder.key.session.id = "70".into();
     holder.statement_identity = Some(NativeIdentity::new("rebuild"));
     holder.wait = None;
-    let native = holder.session_context.as_mut().and_then(|session| session.native.as_deref_mut());
-    let Some(SessionNativeContext::Mssql(native)) = native else { panic!("a session of SQL Server") };
-    native.request = Some(MssqlRequestExecution {
-        transaction_id: None,
-        nest_level: None,
-        statement_handle: None,
-        statement_context: None,
-        plan_hash: None,
-        reserved_memory_bytes: Some(Counter::new(8_589_934_592)),
-    });
     rows.push(holder);
     let [poll, later] = [1, 3].map(|minute| memory_frame(minute, rows.clone(), true));
     let opened = observe(&poll, None).checkpoint;

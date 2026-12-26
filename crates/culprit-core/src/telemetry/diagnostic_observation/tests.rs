@@ -30,6 +30,7 @@ use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription, activity
 use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition, TelemetryRange};
 
 mod canonical_positions;
+mod client_waits;
 mod compiler_admission;
 mod current_request_work;
 mod investigations;
