@@ -8,8 +8,12 @@ use crate::telemetry::MaintenanceProgressSnapshot;
 use crate::telemetry::StatementCounterSnapshot;
 use crate::{Observation, ObservationBody, SnapshotDraft};
 use culprit_model::catalog::IndexUsageScope;
+use culprit_model::{EngineId, EngineOwners, MeasurementScope, posture::PostureSnapshot};
 use culprit_model::{EngineRefusal, Result};
-use culprit_model::{MeasurementScope, posture::PostureSnapshot};
+use culprit_protocol::{
+    own_rows::{Lends, LendsMut},
+    own_scan::{HostScan, Place, ScanFacts},
+};
 use std::collections::HashSet;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -178,6 +182,55 @@ impl SnapshotDraft {
 
     pub fn maintenance_progress_mut(&mut self) -> Option<&mut MaintenanceProgressSnapshot> {
         self.singleton_mut(is_maintenance).ok()??.maintenance_progress_mut()
+    }
+}
+
+impl HostScan for SnapshotDraft {
+    type Row = Observation;
+}
+
+/// Lend each engine its own facts without naming the engine.
+impl<Own> ScanFacts<Own> for SnapshotDraft
+where
+    EngineFact: LendsMut<Own>,
+    Own: Into<EngineFact> + EngineOwners<EngineId>,
+{
+    fn facts<'a>(&'a self) -> impl Iterator<Item = &'a Own>
+    where
+        Own: 'a,
+    {
+        self.observations.iter().filter_map(|row| row.body.engine_fact()?.lend())
+    }
+
+    fn place(&self, place: Place<'_, Own>) -> Result<Option<&Own>> {
+        Ok(self.singleton(|fact| belongs_in(&place, fact))?.and_then(Lends::lend))
+    }
+
+    fn place_mut(&mut self, place: Place<'_, Own>) -> Result<Option<&mut Own>> {
+        Ok(self.singleton_mut(|fact| belongs_in(&place, fact))?.and_then(LendsMut::lend_mut))
+    }
+
+    fn fill(&mut self, place: Place<'_, Own>, fact: Option<Own>) -> Result<()> {
+        self.replace_singleton(|other| belongs_in(&place, other), fact)
+    }
+
+    fn add(&mut self, source: &str, scope: MeasurementScope, fact: Own) {
+        self.observations.push(Observation::new(source, scope, ObservationBody::Engine(fact.into())));
+    }
+
+    fn remove(&mut self, unwanted: &dyn Fn(&Own) -> bool) {
+        self.observations.retain(|row| !row.body.engine_fact().and_then(Lends::lend).is_some_and(unwanted));
+    }
+}
+
+fn belongs_in<Own>(place: &Place<'_, Own>, fact: &EngineFact) -> bool
+where
+    EngineFact: Lends<Own>,
+{
+    match place {
+        Place::Jobs => fact.is_jobs_fact(),
+        Place::Failures => fact.is_native_failures_fact(),
+        Place::Own(rule) => fact.lend().is_some_and(rule),
     }
 }
 

@@ -19,6 +19,7 @@ use culprit_postgres_knowledge::maintenance::FreezeAge;
 use culprit_sqlite_knowledge::file::SqliteFileHealth;
 
 mod answers;
+mod own_scan;
 
 #[test]
 fn observation_envelope_and_engine_facts_round_trip_with_distinct_wire_tags() {

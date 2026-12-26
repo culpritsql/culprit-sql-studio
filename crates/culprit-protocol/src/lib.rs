@@ -84,6 +84,7 @@ pub mod own_histories;
 pub mod own_incidents;
 pub mod own_recipes;
 pub mod own_rows;
+pub mod own_scan;
 mod page_investigation;
 mod published_resources;
 mod range_domain;

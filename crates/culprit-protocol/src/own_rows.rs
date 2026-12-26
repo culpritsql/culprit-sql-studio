@@ -111,7 +111,7 @@ pub trait StoredRow {
 
 /// The host's own types inside an engine's facts. With them, an engine names its fact from the host's row alone, and the
 /// row lends it.
-pub trait HostRow: StoredRow + Clone {
+pub trait HostRow: StoredRow + Clone + PartialEq {
     type Session: RequestSession;
     type Lock: ActivityLock;
     type Source;
@@ -119,7 +119,9 @@ pub trait HostRow: StoredRow + Clone {
 
 /// The host's capture with its rows. It lends the scope that a snapshot or a bounded history recorded, unless the
 /// read answered a question of its own.
-pub trait HostSource: RowSource<<Self as HostSource>::Row, Record: From<<Self as HostSource>::Row>> + Sized {
+pub trait HostSource:
+    RowSource<<Self as HostSource>::Row, Record: From<<Self as HostSource>::Row>> + PartialEq + Sized
+{
     type Row: HostRow<Source = Self>;
     /// Whether the capture holds what its request asked for.
     fn covers_request(&self) -> bool;

@@ -1,0 +1,78 @@
+//! How a scan lends an engine its own facts.
+use crate::{Observation, SnapshotDraft, facts::MysqlFact};
+use culprit_model::MeasurementScope;
+use culprit_protocol::own_scan::{Place, ScanFacts};
+use culprit_sqlite_knowledge::{evidence::SqliteFact, file::SqliteFileHealth};
+
+fn is_health(fact: &SqliteFact) -> bool {
+    matches!(fact, SqliteFact::FileHealth(_))
+}
+
+const HEALTH: Place<'static, SqliteFact> = Place::Own(&is_health);
+
+fn health(bytes: f64) -> SqliteFact {
+    SqliteFact::FileHealth(Box::new(SqliteFileHealth { wal_bytes: Some(bytes), before: None }))
+}
+
+/// A scan of SQLite without its file's health.
+fn scan() -> SnapshotDraft {
+    let mut scan: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../fixtures/sqlite-demo.json")).unwrap();
+    scan.fill(HEALTH, None).unwrap();
+    scan
+}
+
+#[test]
+fn a_place_holds_one_fact_and_a_later_one_replaces_it() {
+    let mut scan = scan();
+    let others = scan.observations.clone();
+    assert_eq!(scan.place(HEALTH).unwrap(), None);
+    scan.fill(HEALTH, Some(health(256.0))).unwrap();
+    scan.fill(HEALTH, Some(health(512.0))).unwrap();
+    assert_eq!(scan.place(HEALTH).unwrap(), Some(&health(512.0)));
+    *scan.place_mut(HEALTH).unwrap().unwrap() = health(1024.0);
+    assert_eq!(scan.place(HEALTH).unwrap(), Some(&health(1024.0)));
+    assert_eq!(scan.observations.len(), others.len() + 1);
+    assert!(scan.checked_pair().is_ok());
+    scan.fill(HEALTH, None).unwrap();
+    assert_eq!(scan.observations, others);
+}
+
+#[test]
+fn a_place_lends_nothing_that_is_doubled_or_claims_another_read() {
+    let mut scan = scan();
+    scan.fill(HEALTH, Some(health(256.0))).unwrap();
+    let mut relabelled = scan.clone();
+    relabelled.observations.last_mut().unwrap().source = "unrelated".into();
+    assert!(ScanFacts::<SqliteFact>::place(&relabelled, HEALTH).is_err());
+    assert!(ScanFacts::<SqliteFact>::place_mut(&mut relabelled, HEALTH).is_err());
+    let again = scan.observations.last().unwrap().clone();
+    scan.observations.push(again);
+    assert!(scan.place(HEALTH).is_err());
+    assert!(scan.place_mut(HEALTH).is_err());
+}
+
+#[test]
+fn an_engine_neither_sees_nor_writes_into_another_engines_scan() {
+    let mut scan = scan();
+    scan.fill(HEALTH, Some(health(256.0))).unwrap();
+    let before = scan.observations.clone();
+    assert_eq!(ScanFacts::<SqliteFact>::facts(&scan).filter(|fact| is_health(fact)).count(), 1);
+    assert_eq!(ScanFacts::<MysqlFact>::facts(&scan).count(), 0);
+    let any = |_: &MysqlFact| true;
+    assert!(ScanFacts::<MysqlFact>::place(&scan, Place::Own(&any)).unwrap().is_none());
+    assert!(ScanFacts::<MysqlFact>::fill(&mut scan, Place::Own(&any), None).is_err());
+    ScanFacts::<MysqlFact>::remove(&mut scan, &any);
+    assert_eq!(scan.observations, before);
+}
+
+#[test]
+fn a_fact_is_added_at_the_end_and_only_the_unwanted_ones_leave() {
+    let mut scan = scan();
+    let others = scan.observations.clone();
+    ScanFacts::<SqliteFact>::add(&mut scan, "wal_file", MeasurementScope::Database, health(256.0));
+    let added: &Observation = scan.observations.last().unwrap();
+    assert_eq!((added.source.as_str(), added.scope), ("wal_file", MeasurementScope::Database));
+    scan.remove(&is_health);
+    assert_eq!(scan.observations, others);
+}
