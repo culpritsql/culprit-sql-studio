@@ -353,11 +353,6 @@ fn table_write_total<'a>(table: Option<&TableStat>, mut indexes: impl Iterator<I
         .or_else(|| table.and_then(table_row_writes))
 }
 
-/// Inserts, updates and deletes a day on a table, over at least 20 hours of counters.
-pub fn table_writes_per_day(total: f64, days: f64) -> Option<f64> {
-    crate::settings::per_day_is_measured(days).then(|| total / days)
-}
-
 /// Preserve catalog order. A key that still checks new writes is enforced even
 /// when existing rows have never been validated.
 pub fn enforced_foreign_keys<'a>(

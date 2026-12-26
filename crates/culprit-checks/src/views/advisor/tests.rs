@@ -83,6 +83,8 @@ struct Case<'a> {
     scans: Vec<ScanGroup<'a>>,
     days: f64,
     scope: Option<IndexUsageScope>,
+    /// The counters may have started over since the server started.
+    may_have_reset: bool,
 }
 
 impl<'a> Case<'a> {
@@ -94,6 +96,7 @@ impl<'a> Case<'a> {
             scans: Vec::new(),
             days: 10.0,
             scope: Some(IndexUsageScope::AllReadMembers),
+            may_have_reset: false,
         }
     }
 
@@ -104,6 +107,10 @@ impl<'a> Case<'a> {
         let usage = Usage { scope: self.scope, watched_days: Some(self.days) };
         let taken_at = fields.taken_at.as_str();
         let catalog = CatalogReview::new(rows, &fields.foreign_keys, usage, taken_at, engine.spec());
+        let mut reading = CounterWindow::on_scan(&self.fixture.scan());
+        if self.may_have_reset {
+            (reading.may_have_reset, reading.say_per_day) = (true, false);
+        }
         let sources = CandidateSources {
             scans: self.scans,
             constraints: &fields.constraints,
@@ -119,7 +126,7 @@ impl<'a> Case<'a> {
             findings: &self.findings,
             workload: fields.workload.as_ref(),
             sources: &fields.sources,
-            reading: CounterWindow::on_scan(&self.fixture.scan()),
+            reading,
         }
         .compose(sources, |_| self.optimizer)
     }
@@ -568,4 +575,35 @@ fn a_table_is_advised_on_only_with_its_finding() {
     assert_eq!(advised(unmoved, heap), []);
     let clustered = |table: &mut TableStat| (table.is_heap, table.forwarded_fetches) = (Some(false), Some(500.0));
     assert_eq!(advised(clustered, heap), []);
+}
+
+/// The server's uptime says nothing about counters that may have started over since. Then the advice gives the totals
+/// and no number a day, just as its sentences do.
+#[test]
+fn counters_that_may_have_started_over_give_no_daily_number() {
+    let scan = busy(orders(), "one", Some(builds(&["day"]))).with(|fields| {
+        let table = &mut fields.tables[0];
+        (table.seq_scans, table.seq_rows_read) = (Some(1_000.0), Some(50_000_000.0));
+        (table.is_heap, table.forwarded_fetches) = (Some(true), Some(500.0));
+        table.inserts = Some(2_000.0);
+    });
+    let scan = scan.admit();
+    let daily = |may_have_reset| {
+        let findings = vec![
+            about("scan-heavy", "orders", FindingRole::ScanHeavy),
+            about("heap-table", "orders", FindingRole::HeapTable),
+        ];
+        let advice = Case { findings, may_have_reset, ..Case::of(&scan) }.advice();
+        let [index] = advice.candidates.as_slice() else { panic!("one index is worth proposing") };
+        assert!(index.write_cost.is_some(), "the total is still told");
+        let tables = advice
+            .tables
+            .iter()
+            .map(|row| (row.writes_per_day, row.full_scans_per_day, row.rows_scanned_per_day, row.forwarded_per_day));
+        (index.writes_per_day, tables.collect::<Vec<_>>())
+    };
+    let writes = Some(200.0);
+    let measured = [(writes, Some(100.0), Some(5_000_000.0), None), (writes, None, None, Some(50.0))];
+    assert_eq!(daily(false), (writes, measured.to_vec()));
+    assert_eq!(daily(true), (None, vec![(None, None, None, None); 2]));
 }

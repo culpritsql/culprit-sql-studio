@@ -3,11 +3,7 @@
 
 use std::collections::HashMap;
 
-use culprit_check_kit::{
-    counter_period::CounterWindow,
-    index_findings::{table_row_writes, table_writes_per_day},
-    settings::per_day_is_measured,
-};
+use culprit_check_kit::{counter_period::CounterWindow, index_findings::table_row_writes};
 use culprit_model::{
     catalog::TableStat,
     finding::FindingRole,
@@ -139,8 +135,7 @@ pub(super) fn table_advice<'a, F: RefinableFinding, P, C, V, W, T: RefineTable +
         let Some(evidence) = by_table.get(&activity.identity()) else { continue };
         let find = |wanted| evidence.iter().find_map(|&(role, f)| (role == wanted).then_some(f));
         let indexes = catalog.indexes_on(&table.schema, &table.name, table_row_writes(table));
-        let daily_writes =
-            indexes.total_writes.zip(reading.days).and_then(|(total, days)| table_writes_per_day(total, days));
+        let daily_writes = indexes.total_writes.and_then(|total| reading.per_day(total));
 
         if let Some(f) = find(FindingRole::ScanHeavy)
             && let Some((scans, rows, days)) =
@@ -156,10 +151,8 @@ pub(super) fn table_advice<'a, F: RefinableFinding, P, C, V, W, T: RefineTable +
             let mut row =
                 advice_for(table, TableAdviceKind::ScanHeavy, f.id.as_str(), reason, indexes.count, daily_writes);
             row.queries = queries;
-            if per_day_is_measured(days) {
-                row.full_scans_per_day = Some(scans / days);
-                row.rows_scanned_per_day = Some(rows / days);
-            }
+            row.full_scans_per_day = reading.per_day(scans);
+            row.rows_scanned_per_day = reading.per_day(rows);
             advice.push(row);
         }
         if table.is_heap == Some(true)
@@ -175,7 +168,7 @@ pub(super) fn table_advice<'a, F: RefinableFinding, P, C, V, W, T: RefineTable +
                 indexes.count,
                 daily_writes,
             );
-            row.forwarded_per_day = reading.days.filter(|d| per_day_is_measured(*d)).map(|d| forwarded / d);
+            row.forwarded_per_day = reading.per_day(forwarded);
             advice.push(row);
         }
         if let Some(f) = find(FindingRole::OverIndexed)
@@ -198,7 +191,7 @@ pub(super) fn table_advice<'a, F: RefinableFinding, P, C, V, W, T: RefineTable +
                 f.id.as_str(),
                 reason,
                 indexes.secondary.len(),
-                table_writes_per_day(writes.total, writes.days),
+                reading.per_day(writes.total),
             ));
         }
     }
