@@ -25,8 +25,12 @@ fn declared(read: &CatalogRead<'_, SqliteFact>) -> Option<&'static Read> {
 
 impl SavedCatalog for SqliteFact {
     /// The name of a file isn't enough, but its reads name the file by its content as well.
-    const POLICY: CatalogPolicy =
-        CatalogPolicy { requires_local_owner_without_incarnation: false, shares_cluster_catalog: false, numbers: None };
+    const POLICY: CatalogPolicy = CatalogPolicy {
+        requires_local_owner_without_incarnation: false,
+        shares_cluster_catalog: false,
+        numbers: None,
+        listed_table: None,
+    };
     const SOURCES: CatalogSources = CatalogSources::AsRead;
     type Table = TableStat;
     type Index = IndexStat;

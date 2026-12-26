@@ -1,18 +1,33 @@
 //! Tables and indexes are saved apart from each other, and rows of the two are matched by their names. A name can go to
 //! another table or another database in between, but its number can't.
 use super::{CatalogRow, selection::Original};
+use culprit_model::coverage::{ListedTables, StateSourceCoverage};
 use culprit_protocol::{
     RetainedRecord,
     synthesis_catalog::{SavedNumbers, SavedObject, TableNumber},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The numbers in the rows of one capture, as its engine reads them.
-pub(super) fn numbers_in<'a, Row: RetainedRecord + CatalogRow>(
+/// What the rows of one capture say about their objects, each with the position of its row.
+pub(super) fn objects_in<'a, Row: RetainedRecord + CatalogRow>(
     original: Original<'a, Row>,
-    read: fn(SavedObject<'a>) -> SavedNumbers<'a>,
-) -> impl Iterator<Item = SavedNumbers<'a>> {
-    original.records().iter().filter_map(|row| row.row().record.saved_object()).map(read)
+) -> impl Iterator<Item = (usize, SavedObject<'a>)> {
+    original.records().iter().enumerate().filter_map(|(at, row)| Some((at, row.row().record.saved_object()?)))
+}
+
+/// The rows about tables that were gone when the read of the list ended. `None` if the engine can't tell which these are.
+pub(super) fn rows_of_gone_tables<'a>(
+    sources: &[StateSourceCoverage],
+    objects: impl Iterator<Item = (usize, SavedObject<'a>)>,
+    table: Option<fn(SavedObject<'a>) -> Option<&'a str>>,
+) -> Option<BTreeSet<usize>> {
+    let lists = sources.iter().filter_map(|source| source.tables.as_ref());
+    let gone: BTreeSet<&str> = lists.flat_map(ListedTables::gone).map(String::as_str).collect();
+    if gone.is_empty() {
+        return Some(BTreeSet::new());
+    }
+    let table = table?;
+    Some(objects.filter(|(_, row)| table(*row).is_some_and(|table| gone.contains(table))).map(|(at, _)| at).collect())
 }
 
 #[derive(Default)]
@@ -86,6 +101,7 @@ impl<'a> Subjects<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_model::coverage::SourcePart;
 
     fn of(database: Option<&'static str>, name: &'static str, number: &'static str) -> SavedNumbers<'static> {
         let table = Some(TableNumber { schema: "sales", name, number });
@@ -98,6 +114,23 @@ mod tests {
             subjects.add_tables(rows.iter().copied());
         }
         subjects.changed().0.into_iter().map(|(_, table)| table.to_owned()).collect()
+    }
+
+    /// A list with rows of gone tables is no list of any moment if nobody knows which rows these are.
+    #[test]
+    fn an_engine_that_cannot_find_the_rows_of_a_gone_table_gets_no_list() {
+        let source = |gone: &[&str]| {
+            let gone: Vec<_> = gone.iter().map(ToString::to_string).collect();
+            let part = (!gone.is_empty()).then_some(SourcePart::Tables(ListedTables::Without { gone }));
+            [StateSourceCoverage::collected("tables".into(), 3).with_part(part)]
+        };
+        let none = BTreeMap::new();
+        let named = |id| SavedObject { id, qualifiers: &none, properties: None };
+        let rows = || ["orders", "orders_new", "lines"].map(named).into_iter().enumerate();
+        let by_id: fn(SavedObject<'_>) -> Option<&str> = |row| Some(row.id);
+        assert_eq!(rows_of_gone_tables(&source(&["orders_new", "users"]), rows(), Some(by_id)), Some([1].into()));
+        assert_eq!(rows_of_gone_tables(&source(&["orders_new"]), rows(), None), None);
+        assert_eq!(rows_of_gone_tables(&source(&[]), rows(), None), Some(BTreeSet::new()));
     }
 
     #[test]

@@ -2,7 +2,7 @@
 //! Authenticate every eligible candidate before the ranking is allowed to supply context.
 use super::{
     CatalogRow, CatalogSource, qualify,
-    subjects::{Subjects, numbers_in},
+    subjects::{Subjects, objects_in, rows_of_gone_tables},
 };
 use crate::{
     analytical::evidence::EvidenceDomain,
@@ -178,16 +178,22 @@ where
             originals: Vec::new(),
             incomplete: Vec::new(),
             issues,
+            gone: BTreeMap::new(),
             left_out: BTreeMap::new(),
         };
         for head in heads {
             let original = head.original;
             admit_records_in(original.source(), original.records().iter().map(|row| row.row()), roster)?;
-            if complete_catalog(original) {
-                selected.originals.push((head.input, original));
-            } else {
-                selected.incomplete.push(original);
-                selected.partial();
+            let sources = original.source().snapshot().map_or(&[][..], |header| header.sources.as_slice());
+            match rows_of_gone_tables(sources, objects_in(original), policy.listed_table) {
+                Some(gone) if complete_catalog(original) => {
+                    selected.gone.insert(head.input, gone);
+                    selected.originals.push((head.input, original));
+                }
+                _ => {
+                    selected.incomplete.push(original);
+                    selected.partial();
+                }
             }
         }
         if let Some(numbers) = policy.numbers {
@@ -206,6 +212,8 @@ pub struct CatalogSelection<'a, Row: RetainedRecord> {
     /// The newest capture of a catalog that doesn't have all of it. No check gets its rows.
     incomplete: Vec<Original<'a, Row>>,
     issues: Vec<Issue>,
+    /// In each original, the rows about tables that were gone when its read ended. Without them the list is still whole.
+    gone: BTreeMap<u16, BTreeSet<usize>>,
     /// In each original, the rows about tables that are not the same ones in all captures.
     left_out: BTreeMap<u16, BTreeSet<usize>>,
 }
@@ -268,10 +276,11 @@ where
     }
 
     pub fn into_parts(self) -> SelectedCatalogs<'a, Row> {
-        let Self { originals, incomplete, issues, mut left_out, .. } = self;
+        let Self { originals, incomplete, issues, mut gone, mut left_out, .. } = self;
         let selected = |(input, original)| SelectedCatalog {
             input,
             original,
+            gone: gone.remove(&input).unwrap_or_default(),
             left_out: left_out.remove(&input).unwrap_or_default(),
         };
         SelectedCatalogs { originals: originals.into_iter().map(selected).collect(), incomplete, issues }
@@ -286,18 +295,25 @@ where
     /// is, or else the newest capture. One table that was created again costs the others nothing.
     fn keep_one_subject(&mut self, read: fn(SavedObject<'a>) -> SavedNumbers<'a>) {
         let primary = self.primary;
+        let (originals, gone) = (&self.originals, &self.gone);
+        let numbers_in = |original: Original<'a, Row>| {
+            let input = originals.iter().find(|(_, selected)| selected.capture() == original.capture());
+            let gone = input.and_then(|(input, _)| gone.get(input));
+            let is_gone = move |at: &usize| gone.is_some_and(|gone| gone.contains(at));
+            objects_in(original).filter(move |(at, _)| !is_gone(at)).map(move |(_, row)| read(row))
+        };
         let mut subjects = Subjects::default();
-        subjects.is_of_this_database(numbers_in(primary, read));
+        subjects.is_of_this_database(numbers_in(primary));
         let ended = |original: Original<'a, Row>| culprit_model::parse_utc_instant(original.collected_until()).ok();
         let mut newest_first = self.originals.iter().map(|(_, original)| *original).collect::<Vec<_>>();
         newest_first.sort_by_key(|original| Reverse(ended(original)));
         let mut others = Vec::new();
         for original in newest_first {
-            if original.capture() == primary.capture() || subjects.is_of_this_database(numbers_in(original, read)) {
+            if original.capture() == primary.capture() || subjects.is_of_this_database(numbers_in(original)) {
                 match original.source().catalog_snapshot().map(|header| header.dataset) {
-                    Some(DatasetFields::Columns) => subjects.add_columns(numbers_in(original, read)),
-                    Some(DatasetFields::Indexes) => subjects.add_indexes(numbers_in(original, read)),
-                    _ => subjects.add_tables(numbers_in(original, read)),
+                    Some(DatasetFields::Columns) => subjects.add_columns(numbers_in(original)),
+                    Some(DatasetFields::Indexes) => subjects.add_indexes(numbers_in(original)),
+                    _ => subjects.add_tables(numbers_in(original)),
                 }
             } else {
                 others.push(original.capture());
@@ -310,10 +326,8 @@ where
         }
         if !changed.is_empty() {
             self.changed_subject();
-            let is_left_out = |row: &'a Row| row.saved_object().map(read).is_some_and(|row| changed.has(row));
             let rows_of = |original: Original<'a, Row>| {
-                let rows = original.records().iter().enumerate();
-                rows.filter(|(_, row)| is_left_out(&row.row().record)).map(|(position, _)| position).collect()
+                objects_in(original).filter(|(_, row)| changed.has(read(*row))).map(|(position, _)| position).collect()
             };
             let rows = self.originals.iter().map(|(input, original)| (*input, rows_of(original))).collect::<Vec<_>>();
             self.leave_out(rows);
@@ -327,22 +341,25 @@ pub struct SelectedCatalogs<'a, Row: RetainedRecord> {
     pub issues: Vec<Issue>,
 }
 
-/// A capture whose rows about anything that was changed before the next capture are left out.
+/// A capture without its rows about tables that were gone when it ended, and about anything that was changed before the next
+/// capture.
 pub struct SelectedCatalog<'a, Row: RetainedRecord> {
     pub input: u16,
     pub original: Original<'a, Row>,
+    gone: BTreeSet<usize>,
     left_out: BTreeSet<usize>,
 }
 
 impl<'a, Row: RetainedRecord> SelectedCatalog<'a, Row> {
     #[cfg(test)]
     pub(super) fn whole(input: u16, original: Original<'a, Row>) -> Self {
-        Self { input, original, left_out: BTreeSet::new() }
+        Self { input, original, gone: BTreeSet::new(), left_out: BTreeSet::new() }
     }
 
     /// The positions of the rows that are kept, in the order of the capture.
     pub fn kept(&self) -> impl Iterator<Item = usize> {
-        (0..self.original.records().len()).filter(|position| !self.left_out.contains(position))
+        let is_kept = |position: &usize| !self.gone.contains(position) && !self.left_out.contains(position);
+        (0..self.original.records().len()).filter(is_kept)
     }
 
     /// If not, a list that seems to be empty can be about what was left out.

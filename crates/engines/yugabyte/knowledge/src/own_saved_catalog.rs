@@ -16,6 +16,7 @@ impl<Read> SavedCatalog for YugabyteFact<Read> {
         requires_local_owner_without_incarnation: false,
         shares_cluster_catalog: true,
         numbers: Some(crate::family::retained_catalog::numbers),
+        listed_table: None,
     };
     const SOURCES: CatalogSources = CatalogSources::Shared;
     type Table = TableStat;

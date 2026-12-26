@@ -13,8 +13,12 @@ use culprit_protocol::{
 
 impl<Observed, Read, Focus> SavedCatalog for MysqlFact<Observed, Read, Focus> {
     /// Neither the captures nor `information_schema` have a number that a new database or table of the same name doesn't get.
-    const POLICY: CatalogPolicy =
-        CatalogPolicy { requires_local_owner_without_incarnation: false, shares_cluster_catalog: false, numbers: None };
+    const POLICY: CatalogPolicy = CatalogPolicy {
+        requires_local_owner_without_incarnation: false,
+        shares_cluster_catalog: false,
+        numbers: None,
+        listed_table: Some(crate::catalog::listed_table),
+    };
     const SOURCES: CatalogSources = CatalogSources::Shared;
     type Table = TableStat;
     type Index = IndexStat;

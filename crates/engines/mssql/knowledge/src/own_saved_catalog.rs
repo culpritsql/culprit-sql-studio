@@ -15,8 +15,12 @@ use culprit_protocol::{
 impl<Request, Source, Row> SavedCatalog for MssqlFact<Request, Source, Row> {
     /// The epoch of a local capture holds the GUID of the database and of its recovery fork, so a database that was dropped
     /// and created again never matches. Each row brings its own numbers, and `changed_in_between` compares them.
-    const POLICY: CatalogPolicy =
-        CatalogPolicy { requires_local_owner_without_incarnation: true, shares_cluster_catalog: false, numbers: None };
+    const POLICY: CatalogPolicy = CatalogPolicy {
+        requires_local_owner_without_incarnation: true,
+        shares_cluster_catalog: false,
+        numbers: None,
+        listed_table: None,
+    };
     const SOURCES: CatalogSources = CatalogSources::AsRead;
     type Table = ProjectedTable;
     type Index = ProjectedIndex;

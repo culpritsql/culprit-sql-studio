@@ -1,6 +1,7 @@
 //! Allowlisted catalog data and queries for a database-qualified native read.
 
 use culprit_model::{Counter, EngineOwners};
+use culprit_protocol::synthesis_catalog::SavedObject;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -53,6 +54,12 @@ macro_rules! tables_in {
 /// Each `?` of a statement about the catalog is the schema.
 pub fn schema_parameters(sql: &str, schema: &str) -> Vec<Value> {
     vec![Value::from(schema); sql.matches('?').count()]
+}
+
+/// The table that a saved row is about. The row of a table itself has only a name.
+pub(crate) fn listed_table<'a>(row: SavedObject<'a>) -> Option<&'a str> {
+    let properties = row.properties?;
+    properties.get("table_name").or_else(|| properties.get("name")).map(String::as_str)
 }
 
 pub const TABLE_IO_SUMMARY_SQL: &str =

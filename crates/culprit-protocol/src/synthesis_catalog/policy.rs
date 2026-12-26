@@ -10,12 +10,19 @@ pub struct CatalogPolicy {
     pub shares_cluster_catalog: bool,
     /// The numbers in a saved row. `None` if the server gives its databases and tables none, or no saved row has them.
     pub numbers: Option<for<'a> fn(SavedObject<'a>) -> SavedNumbers<'a>>,
+    /// The table that a saved row is about, named the way the engine's lists name the tables that were gone when the read
+    /// ended. `None` for an engine that doesn't read its lists in parts.
+    pub listed_table: Option<for<'a> fn(SavedObject<'a>) -> Option<&'a str>>,
 }
 
 impl CatalogPolicy {
     /// For an engine that saves no catalog, and for one that Culprit has no code for.
-    pub const NOTHING_SAVED: Self =
-        Self { requires_local_owner_without_incarnation: false, shares_cluster_catalog: false, numbers: None };
+    pub const NOTHING_SAVED: Self = Self {
+        requires_local_owner_without_incarnation: false,
+        shares_cluster_catalog: false,
+        numbers: None,
+        listed_table: None,
+    };
 }
 
 /// What a saved row says about the object it describes.
