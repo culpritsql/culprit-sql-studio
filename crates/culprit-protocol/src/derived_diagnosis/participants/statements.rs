@@ -574,6 +574,8 @@ pub enum DerivedUnproven {
     /// The server doesn't show this login how the request was started. So nobody knows whether another statement, for
     /// example one with a trigger, runs around this one.
     StartNotShown,
+    /// Another statement started this one, for example through a trigger, and it can have taken the lock.
+    InsideAnotherStatement,
     /// The server answered without a value that the proof needs.
     AnswerIncomplete,
     /// More sessions blocked others than one look takes.
@@ -606,6 +608,7 @@ impl DerivedUnproven {
             | Self::Indistinguishable
             | Self::QueuedBehindAnother
             | Self::StartNotShown
+            | Self::InsideAnotherStatement
             | Self::AnswerIncomplete
             | Self::NotAsked => {}
         }

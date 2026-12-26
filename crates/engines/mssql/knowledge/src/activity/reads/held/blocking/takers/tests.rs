@@ -143,6 +143,19 @@ async fn a_session_that_has_gone_on_proves_nothing() {
     }
 }
 
+/// Both leave the statement open, but only one of them says that the lock isn't this statement's.
+#[tokio::test]
+async fn a_statement_that_another_one_started_has_a_reason_of_its_own() {
+    let sessions = vec![waiting(42, 55, "LCK_M_X", Some(ROW)), running(55)];
+    for (look, reason) in [
+        (look("1a", |line| line["look"]["nest_level"] = json!(3)), DerivedUnproven::InsideAnotherStatement),
+        (look("1a", |line| line["locks"][0]["owner"] = json!("CURSOR")), DerivedUnproven::NotOfTheStatement),
+    ] {
+        let (read, _) = follow_up(sessions.clone(), vec![Ok(vec![]), Ok(vec![look])]).await;
+        assert_eq!(lock_of(&read.answers, "55"), Some(&LockTaker::Unknown { reason }));
+    }
+}
+
 /// The session has begun another transaction, so what it has now says nothing about the lock that the poll saw.
 #[tokio::test]
 async fn a_lock_of_another_transaction_is_never_taken_for_the_one_of_the_poll() {

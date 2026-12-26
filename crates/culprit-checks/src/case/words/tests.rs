@@ -260,6 +260,7 @@ fn every_reason_for_an_unproven_statement_has_a_sentence_of_its_own() {
         DerivedUnproven::UntestedSituation { native_kind: "several requests".into() },
         DerivedUnproven::ReadStopped { stop: CollectionStop::TimedOut },
         DerivedUnproven::StartNotShown,
+        DerivedUnproven::InsideAnotherStatement,
     ];
     let said = all_differ(reasons.iter().map(unproven));
     assert!(said[8].contains("VIEW DATABASE STATE"), "the right that would confirm it: {}", said[8]);

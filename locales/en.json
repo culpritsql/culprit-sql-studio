@@ -11030,6 +11030,7 @@
   "view.case.unproven.earlier_statements": "Which statement took the lock isn't known. The transaction had run other statements before, and any of them can have taken it.",
   "view.case.unproven.ended": "Which statement took the lock isn't known. The session or its transaction had ended before it was looked at.",
   "view.case.unproven.indistinguishable": "Which statement took the lock isn't known. Several can have taken it, and too little is known of them to name a few.",
+  "view.case.unproven.inside_another_statement": "Which statement took the lock isn't known. This one was started by another statement, for example through a trigger, and that one can have taken the lock.",
   "view.case.unproven.no_current_statement": "Which statement took the lock isn't known. The server names no statement that the session ran.",
   "view.case.unproven.not_asked": "Which statement took the lock isn't known. More sessions blocked others than one look takes, and this one wasn't looked at.",
   "view.case.unproven.not_of_the_statement": "The server shows that the lock belongs to something else than this statement, such as a cursor or the session itself.",

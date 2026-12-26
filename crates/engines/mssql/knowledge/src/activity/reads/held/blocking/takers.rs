@@ -116,9 +116,8 @@ impl ChainEnd {
             UnknownTaker::MovedOn => DerivedUnproven::StatementChanged,
             UnknownTaker::NoConflictingLock => DerivedUnproven::QueuedBehindAnother,
             UnknownTaker::WaitEnded => DerivedUnproven::WaitEnded,
-            UnknownTaker::HeldByCursor | UnknownTaker::HeldBySession | UnknownTaker::InsideAnotherStatement => {
-                DerivedUnproven::NotOfTheStatement
-            }
+            UnknownTaker::HeldByCursor | UnknownTaker::HeldBySession => DerivedUnproven::NotOfTheStatement,
+            UnknownTaker::InsideAnotherStatement => DerivedUnproven::InsideAnotherStatement,
             UnknownTaker::OpenCursor => DerivedUnproven::AnotherHolderPossible,
             UnknownTaker::OpenTransaction => DerivedUnproven::EarlierStatements,
             UnknownTaker::StartNotShown => DerivedUnproven::StartNotShown,
