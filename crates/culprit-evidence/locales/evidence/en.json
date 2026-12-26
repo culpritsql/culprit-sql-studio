@@ -239,6 +239,7 @@
   "evidence.timeline_of_kept_runs": "This history averages the runs that a query log kept, so it can't show whether a statement got slower.",
   "evidence.timeline_short": "A comparable baseline and later workload are needed to assess regressions.",
   "evidence.too_few_hours": "Culprit read only {read} of the last {hours} hours. This check needs at least {least}.",
+  "evidence.too_few_weeks": "Culprit compares the last three days with the same days of the weeks before. It doesn't know enough hours of two earlier weeks yet.",
   "evidence.undeclared": "This check does not declare the evidence needed to establish a negative result.",
   "evidence.unmeasured": "This scan did not record the measurements this check needs.",
   "evidence.warehouse.other_columns": "The warehouse answered without these columns, or with other types: {columns}."

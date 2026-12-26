@@ -10,6 +10,7 @@ pub mod contention_share;
 pub mod deadlocks;
 pub mod failing_query;
 pub mod finding_names;
+pub mod growing_work;
 pub mod health;
 pub mod heavy_query;
 pub mod held_cleanup;

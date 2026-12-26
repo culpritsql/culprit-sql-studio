@@ -323,6 +323,12 @@ pub struct LeftOut {
 }
 
 impl LeftOut {
+    /// As much as one that isn't listed can have had. It can be the largest one, and those without a name can be parts of
+    /// it.
+    pub fn most_of_one(&self) -> f64 {
+        (self.highest + self.unidentified.size()).min(self.value.size())
+    }
+
     fn is_valid(&self) -> bool {
         let all = 0.0..=self.value.size();
         self.subjects > 0
@@ -595,6 +601,16 @@ pub struct OlderHours {
     pub statements: BTreeMap<StatementId, FollowedAs>,
     /// The plans of these hours that another one has replaced.
     pub plans: PlansOfQueries,
+    /// Of the days whose hours are gone, those that were read for long enough to compare other days with them.
+    pub days: BTreeMap<UtcDay, OlderDay>,
+}
+
+/// How much run time a day can have had at most.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OlderDay {
+    pub elapsed_ms: BTreeMap<CauseSubject, f64>,
+    /// Of anything that isn't listed.
+    pub left_out_ms: f64,
 }
 
 /// What is known about one number in one hour or day. An unknown number is never zero.

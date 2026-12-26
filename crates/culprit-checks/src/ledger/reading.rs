@@ -131,10 +131,7 @@ impl<'a> Page<'a> {
         match key.measure.combined() {
             Combined::Sum if is_complete && !is_statement(&key.subject) => (0.0, Rest::Nothing),
             Combined::Sum if is_complete && self.same_ids => (left.unidentified.size(), all(left.unidentified)),
-            // It can be the largest one, and those without a name can be parts of it.
-            Combined::Sum if self.same_ids => {
-                ((left.highest + left.unidentified.size()).min(left.value.size()), all(left.value))
-            }
+            Combined::Sum if self.same_ids => (left.most_of_one(), all(left.value)),
             // Under other rules, several of them can be this one. And of a highest value or a level, another part of the
             // hour can have left out a higher one, even if it's listed.
             _ => (left.value.size(), all(left.value)),

@@ -213,8 +213,9 @@ fn the_plan_of_now_has_only_the_runs_of_the_day() {
     let of = |epoch: &str, plans| {
         let plans = kept(Covered::whole(), &[query("large", plans)]).plans;
         let HourPage { scope, source, .. } = hour.clone();
-        let (amounts, read, large_so_far, statements) = Default::default();
-        let older = OlderHours { scope, source, epoch: epoch.into(), amounts, read, large_so_far, statements, plans };
+        let (amounts, read, large_so_far, statements, days) = Default::default();
+        let older =
+            OlderHours { scope, source, epoch: epoch.into(), amounts, read, large_so_far, statements, plans, days };
         let earlier = EarlierPages { older: vec![older], ..EarlierPages::default() };
         let plans = plans_of_day(&hour, &earlier, std::slice::from_ref(&now)).remove(&now.id).unwrap();
         plans.iter().map(|plan| plan.executions).sum::<f64>()

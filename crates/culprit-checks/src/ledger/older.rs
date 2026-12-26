@@ -5,8 +5,15 @@ use super::{
 use crate::query_family::recorded::TEXT_RULES;
 use culprit_model::{
     Result,
-    ledger::{EarlierPages, HourPage, LedgerKey, LedgerMeasure, LedgerValue, OlderHours, TextRules, UtcHour},
-    workload::family::{FollowedAs, StatementId, WorkExtent},
+    ledger::{
+        DayPage, EarlierPages, HourPage, LedgerKey, LedgerMeasure, LedgerValue, LeftOut, OlderDay, OlderHours,
+        TextRules, UtcHour,
+    },
+    workload::{
+        PER_DAY_MIN_HOURS,
+        family::{FollowedAs, StatementId, WorkExtent},
+        share::WorkMeasure,
+    },
 };
 use std::{
     cmp::Reverse,
@@ -49,7 +56,8 @@ pub fn read_earlier<'a>(
                 let hours = page.day.hours().zip(0..).filter(|(_, of_day)| busiest.hours.contains(*of_day));
                 hours.map(|(hour, _)| (key.clone(), hour, busiest.amount))
             });
-            older.add(&page.source, &page.epoch, amounts, known(page.text_rules, page.statements()));
+            let of_source = older.add(&page.source, &page.epoch, amounts, known(page.text_rules, page.statements()));
+            of_source.days.extend(run_time(&page).map(|had| (page.day, had)));
         }
         earlier.older.extend(older.hours.into_values());
     }
@@ -71,6 +79,21 @@ fn read_whole(page: &HourPage) -> impl Iterator<Item = LedgerMeasure> {
     let lost: BTreeSet<_> =
         page.entries.iter().filter(|(_, value)| is_lost(value)).map(|(key, _)| key.measure).collect();
     page.measured.iter().copied().filter(move |measure| is_certain && !lost.contains(measure))
+}
+
+/// `None` if too much of the day is missing, or if its statements had other names.
+fn run_time(page: &DayPage) -> Option<OlderDay> {
+    let elapsed = LedgerMeasure::Work(WorkMeasure::Elapsed);
+    let read = page.measured.get(&elapsed).filter(|_| page.text_rules == Some(TEXT_RULES))?;
+    if f64::from(read.count()) < PER_DAY_MIN_HOURS {
+        return None;
+    }
+    let left_out_ms = page.left_out.get(&elapsed).map_or(0.0, LeftOut::most_of_one);
+    // An hour that doesn't list it can have left it out.
+    let most = |value: &LedgerValue| value.size() + if value.is_at_least() { left_out_ms } else { 0.0 };
+    let own = page.entries.iter().filter(|(key, _)| key.measure == elapsed && key.by.is_none());
+    let elapsed_ms = own.map(|(key, value)| (key.subject.clone(), most(value))).collect();
+    Some(OlderDay { elapsed_ms, left_out_ms })
 }
 
 struct Older<'a> {
@@ -97,6 +120,7 @@ impl Older<'_> {
             large_so_far: BTreeMap::new(),
             statements: BTreeMap::new(),
             plans: BTreeMap::new(),
+            days: BTreeMap::new(),
         });
         for (key, hour, amount) in amounts.filter(|(key, _, amount)| key.has_busiest_hours() && *amount > 0.0) {
             known.amounts.entry(key).or_default().push((hour, amount));

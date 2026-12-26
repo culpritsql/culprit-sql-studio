@@ -12,6 +12,8 @@ pub enum Outlook {
     ReachesLimit { from: UtcInstant, until: UtcInstant, per_day: f64, used: f64, room: f64, watched_days: f64 },
     /// Statements waited for each other for so much of the run time of these hours.
     WaitsForEachOther { waited_ms: f64, elapsed_ms: f64, hours: u16, read: u16 },
+    /// The work of these days in a row took far more time than on the same days of the weeks before.
+    GrowsEachWeek { elapsed_ms: f64, week_before_ms: f64, days: u16 },
     /// Many sessions waited for the same thing at once in so many of these hours. `of_the_server` means that the thing
     /// doesn't belong to the database alone.
     SameThingAgain { thing: CauseSubject, of_the_server: bool, hours: u16, of: u16, at_once: u32 },

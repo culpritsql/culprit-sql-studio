@@ -2,7 +2,8 @@ use super::{super::tests::*, *};
 use crate::ledger::day;
 use culprit_model::{
     UtcInstant,
-    ledger::{Covered, HourPage, LedgerValue},
+    cause::CauseSubject,
+    ledger::{Covered, HourPage, LedgerValue, LeftOut},
 };
 use std::cell::RefCell;
 
@@ -92,6 +93,32 @@ fn what_was_read_before_a_new_start_stays_apart() {
     let read = read(vec![before(30, 1.0), restarted], vec![]);
     let epochs: Vec<_> = read.older.iter().map(|older| (older.epoch.as_str(), older.amounts.len())).collect();
     assert_eq!(epochs, [("first", 1), ("zero", 1)]);
+}
+
+#[test]
+fn a_closed_day_says_how_much_run_time_it_had_if_most_of_it_was_read() {
+    let elapsed = LedgerKey {
+        subject: CauseSubject::Application { name: "shop".into() },
+        by: None,
+        measure: LedgerMeasure::Work(WorkMeasure::Elapsed),
+    };
+    let of_hours = |hours: i64, extent| {
+        let page = |hour: i64| {
+            let mut page = before(20 * 24 + 5 - hour, 1.0);
+            page.measured.insert(elapsed.measure);
+            page.entries.insert(elapsed.clone(), sum(5.0));
+            page
+        };
+        let mut day = day((0..hours).map(page)).unwrap();
+        let left = LeftOut { subjects: 3, value: sum(9.0), highest: 2.0, unidentified: sum(1.0) };
+        day.left_out.insert(elapsed.measure, left);
+        day.entries.insert(elapsed.clone(), LedgerValue::Sum { amount: 100.0, extent });
+        let days = read(vec![], vec![day]).older.remove(0).days;
+        days.into_values().map(|day| (day.elapsed_ms[&elapsed.subject], day.left_out_ms)).collect::<Vec<_>>()
+    };
+    assert_eq!(of_hours(20, WorkExtent::Exact), [(100.0, 3.0)]);
+    assert_eq!(of_hours(20, WorkExtent::AtLeast), [(103.0, 3.0)], "an hour can have left it out");
+    assert_eq!(of_hours(19, WorkExtent::Exact), []);
 }
 
 struct Counted {

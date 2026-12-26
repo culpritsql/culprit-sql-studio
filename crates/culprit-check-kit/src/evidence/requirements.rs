@@ -131,6 +131,8 @@ pub enum QueryMeasure {
     Waits(WaitClass),
     /// How long the statements of a day waited for each other, hour by hour.
     ContendedTime,
+    /// How much run time the last days had, and the same days of the weeks before.
+    GrowingWork,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -832,6 +834,7 @@ fn assessed_query_ids<S: ScanEvidenceSource + ?Sized>(
                 | QueryMeasure::Shares(_)
                 | QueryMeasure::FamiliesOrPlanCache
                 | QueryMeasure::ContendedTime
+                | QueryMeasure::GrowingWork
                 | QueryMeasure::CapturedPlans => true,
             }
         })
@@ -1082,6 +1085,10 @@ fn query<S: ScanEvidenceSource + ?Sized>(
             )),
             Some(_) => Available,
         };
+    }
+    if matches!(measure, QueryMeasure::GrowingWork) {
+        let is_known = workload.contributors.as_ref().is_some_and(|ranked| ranked.growing.is_some());
+        return if is_known { Available } else { insufficient(message!("evidence.too_few_weeks")) };
     }
     let query_count = workload.queries.len();
     if query_count == 0 {

@@ -225,6 +225,7 @@ check_table! {
         Shared::LockTime => signals::LockTimeCheck,
         Shared::WorkShare => signals::WorkShareCheck,
         Shared::ContentionShare => signals::ContentionShareCheck,
+        Shared::GrowingWork => signals::GrowingWorkCheck,
         Shared::RepeatedWait => signals::RepeatedWaitCheck,
         Shared::SampledShare => signals::SampledShareCheck,
         Shared::BigResult => signals::BigResultCheck,

@@ -200,6 +200,7 @@
       "evidence.timeline_of_kept_runs": "79fbfb67fde7f95b0174b48789e865010944a76267230e241a6668d9b07ffd6a",
       "evidence.timeline_short": "79422ef802aaacc640521e70b33176b0455adebaf28311ad77c91096988ace9f",
       "evidence.too_few_hours": "37150a110c4b81066b2505616bae4e1606c7a8cdc52851dafe84effab449af01",
+      "evidence.too_few_weeks": "e6aaa6ccc08b41bf5271f185243a17dbd8be2c5ae186b410526d8b6335ac03e0",
       "evidence.undeclared": "9b940e9e824221b21e54037783be797eb5a880fbe4a581461cbff0e00009546f",
       "evidence.unmeasured": "784d5db8f0b38c13aa08135a5cda26f2c4bff111d46c758271c1292b42aac21c",
       "evidence.warehouse.other_columns": "5f6c848c37b89910166f00ac78792e690b4a343b6d749a63cf12714cb03b8fd1"
@@ -404,6 +405,7 @@
   "evidence.timeline_of_kept_runs": "Este historial promedia solo las ejecuciones que conservó un registro de consultas, así que no puede mostrar si una sentencia se volvió más lenta.",
   "evidence.timeline_short": "Para evaluar regresiones hacen falta una línea base comparable y una carga de trabajo posterior.",
   "evidence.too_few_hours": "Culprit leyó solo {read} de las últimas {hours} horas. Esta comprobación necesita al menos {least}.",
+  "evidence.too_few_weeks": "Culprit compara los últimos tres días con los mismos días de las semanas anteriores. Aún no conoce suficientes horas de dos semanas anteriores.",
   "evidence.undeclared": "Esta comprobación no declara la evidencia necesaria para establecer un resultado negativo.",
   "evidence.unmeasured": "Este escaneo no registró las mediciones que necesita esta comprobación.",
   "evidence.warehouse.other_columns": "El almacén respondió sin estas columnas o con otros tipos: {columns}."

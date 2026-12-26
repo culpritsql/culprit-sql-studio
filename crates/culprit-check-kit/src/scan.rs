@@ -208,7 +208,8 @@ impl<'s> Scan<'s> {
 
     fn has_hours(&self, hours: SavedHours) -> bool {
         match hours {
-            SavedHours::ContendedTime => self.contended().is_some(),
+            // Both come from the same comparison with the hours before.
+            SavedHours::ContendedTime | SavedHours::GrowingWork => self.contended().is_some(),
             SavedHours::RepeatedWaits => self.contributions.repeated_waits.is_some(),
             SavedHours::SampledHours => self.contributions.sampled_hours.is_some(),
         }

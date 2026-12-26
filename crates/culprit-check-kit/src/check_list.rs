@@ -58,6 +58,7 @@ check_list! {
         DuplicateIndex = "duplicate-index",
         FailingQuery = "failing-query",
         FilteredScan = "filtered-scan",
+        GrowingWork = "growing-work",
         HeavyQuery = "heavy-query",
         HeldCleanup = "held-cleanup",
         IntegrityCheckOverdue = "integrity-check-overdue",

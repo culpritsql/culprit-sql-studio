@@ -74,6 +74,8 @@ pub struct CheckText {
 pub enum SavedHours {
     /// How long statements waited for each other.
     ContendedTime,
+    /// How much run time the same days of several weeks had.
+    GrowingWork,
     /// What many sessions waited for at once.
     RepeatedWaits,
     /// How long statements were active, estimated from samples.

@@ -15,7 +15,7 @@ use culprit_model::{
         family::{FamilyBasis, FamilyMember, FollowedAs, RecordedPeriod, RecordedWork, StatementFamily, StatementId},
         sampled::SampledHour,
         share::{
-            CallPattern, ComparedStatement, ContendedTime, ContendedWait, EarlierHours, FollowedStatement,
+            CallPattern, ComparedStatement, ContendedTime, ContendedWait, EarlierHours, FollowedStatement, GrowingWork,
             RankedStatements, RecordedShare, WorkMeasure,
         },
     },
@@ -198,6 +198,11 @@ impl ScanFixture {
         self.workload(|workload| {
             ranked(workload).contended = Some(ContendedTime { hours: 24, read, elapsed_ms, waits })
         })
+    }
+
+    /// What grew from week to week.
+    pub fn growing(self, growing: Vec<GrowingWork>) -> Self {
+        self.workload(|workload| ranked(workload).growing = Some(growing))
     }
 
     /// The last recorded statement goes on under this ID.
@@ -510,6 +515,7 @@ fn ranked(workload: &mut Workload) -> &mut RankedStatements {
         call_patterns: Vec::new(),
         followed: Vec::new(),
         contended: None,
+        growing: None,
     })
 }
 

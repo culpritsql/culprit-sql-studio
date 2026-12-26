@@ -220,6 +220,7 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
         call_patterns: vec![],
         followed: vec![],
         contended: None,
+        growing: None,
     };
     assert!(contributors.is_valid());
     query.plans.push(PlanVariant {

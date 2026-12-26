@@ -80,9 +80,9 @@ async fn a_slower_plan_is_still_reported_days_after_the_faster_one_ran_last() {
         }
     };
     let (found, _) = published_after(&capture, Some(&nine_days_before), |hour| {
-        let (amounts, read, large_so_far, statements) = Default::default();
+        let (amounts, read, large_so_far, statements, days) = Default::default();
         let HourPage { scope, source, epoch, plans, .. } = hour;
-        let older = OlderHours { scope, source, epoch, amounts, read, large_so_far, statements, plans };
+        let older = OlderHours { scope, source, epoch, amounts, read, large_so_far, statements, plans, days };
         EarlierPages { older: vec![older], ..Default::default() }
     });
     let [finding] = found.as_slice() else { panic!("{found:?}") };

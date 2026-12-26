@@ -5,8 +5,8 @@ use culprit_model::{
     Digest, Result,
     cause::CauseSubject,
     ledger::{
-        Combined, Covered, DayPage, HourPage, HoursOfDay, LedgerKey, LedgerMeasure, LedgerValue, NotRead, Reading,
-        Rest, UtcDay, UtcHour,
+        Combined, Covered, DayPage, HourPage, HoursOfDay, LedgerKey, LedgerMeasure, LedgerValue, NotRead, OlderDay,
+        Reading, Rest, UtcDay, UtcHour,
     },
     workload::family::{FollowedAs, StatementId, WorkExtent},
 };
@@ -16,6 +16,7 @@ mod compared;
 mod contended;
 mod crowds;
 mod failing_hour;
+mod growing;
 mod growth;
 mod heavy_hour;
 mod incident;
@@ -38,6 +39,7 @@ pub use compared::{ComparedHour, compare};
 pub(crate) use compared::{call_pattern_of, of_window};
 pub use crowds::{SeenCrowd, SeenCrowds, hours_for_crowds, see_crowds};
 pub use failing_hour::{failures_over_since, judge_failures};
+pub use growing::{GROWN_FOR_DAYS, GROWN_TIMES};
 pub use growth::Growth;
 pub use heavy_hour::{HEAVY_HOUR_MS, HeavyHour, HeavyHourState, HourOfWork, incident_measures};
 pub use incident::{
@@ -120,6 +122,7 @@ struct OlderAmounts {
     /// The hours in which everything without an amount had nothing.
     read: BTreeMap<LedgerMeasure, BTreeSet<UtcHour>>,
     large_so_far: BTreeMap<LedgerKey, BTreeSet<UtcHour>>,
+    days: BTreeMap<UtcDay, OlderDay>,
 }
 
 impl Ledger {

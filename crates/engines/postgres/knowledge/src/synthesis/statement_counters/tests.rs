@@ -354,6 +354,7 @@ fn all_work_of_an_interval_is_ranked_and_a_nested_statement_is_no_part_of_the_wh
             call_patterns: vec![],
             followed: vec![],
             contended: None,
+            growing: None,
         };
         Some(RecognizedStatements { ranked, ids: vec![Some(id("first")), Some(id("second"))] })
     };

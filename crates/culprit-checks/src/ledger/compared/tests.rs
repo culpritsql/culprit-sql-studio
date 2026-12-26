@@ -173,8 +173,8 @@ fn only_the_weeks_of_the_same_history_say_when_it_was_last_like_this() {
         let amounts = page.entries.keys().map(|key| (key.clone(), vec![(page.hour, 6.0 * MINUTE)])).collect();
         let statements = page.statements();
         let HourPage { scope, source, epoch, .. } = page;
-        let (read, large_so_far, plans) = Default::default();
-        let mut older = OlderHours { scope, source, epoch, amounts, read, large_so_far, statements, plans };
+        let (read, large_so_far, plans, days) = Default::default();
+        let mut older = OlderHours { scope, source, epoch, amounts, read, large_so_far, statements, plans, days };
         change(&mut older);
         let saved = EarlierPages { older: vec![older], ..earlier(&three) };
         verdict(&compared_with(6.0, &saved), WAIT)

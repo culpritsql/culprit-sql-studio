@@ -51,6 +51,7 @@ pub(in crate::ledger) fn ranked(from: &str, until: &str, omitted: Option<Omitted
         call_patterns: vec![],
         followed: vec![],
         contended: None,
+        growing: None,
     }
 }
 

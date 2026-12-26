@@ -50,6 +50,7 @@ pub fn rank_window(intervals: Vec<RankedStatements>) -> Result<Option<RankedStat
         call_patterns,
         followed: Vec::new(),
         contended: None,
+        growing: None,
     }))
 }
 

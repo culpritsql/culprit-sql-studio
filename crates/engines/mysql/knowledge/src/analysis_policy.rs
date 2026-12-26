@@ -24,6 +24,7 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
         SharedCheck::DuplicateIndex,
         SharedCheck::FailingQuery,
         SharedCheck::FilteredScan,
+        SharedCheck::GrowingWork,
         SharedCheck::HeldCleanup,
         SharedCheck::IntegrityCheckOverdue,
         SharedCheck::OperationalErrors,

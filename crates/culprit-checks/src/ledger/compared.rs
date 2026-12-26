@@ -1,7 +1,7 @@
 //! What the hours before say about the main statements of an hour.
 use super::{
-    HeavyHour, HoursBefore, Ledger, OlderAmounts, ReadInterval, contended::contended, heavy_hour::own_key,
-    next_page_of, older::known, over_day::share_over_day, page_of, take,
+    HeavyHour, HoursBefore, Ledger, OlderAmounts, ReadInterval, contended::contended, growing::growing,
+    heavy_hour::own_key, next_page_of, older::known, over_day::share_over_day, page_of, take,
 };
 use crate::{
     query_family::{
@@ -133,7 +133,8 @@ pub fn compare(ranked: &mut RankedStatements, page: &mut HourPage, saved: &Earli
     let older = older.first().map(|other| {
         let amounts = other.amounts.iter().filter(|(key, _)| subjects.contains(&key.subject));
         let amounts = amounts.map(|(key, amounts)| (key.clone(), amounts.clone())).collect();
-        OlderAmounts { amounts, read: other.read.clone(), large_so_far: other.large_so_far.clone() }
+        let (read, large_so_far, days) = (other.read.clone(), other.large_so_far.clone(), other.days.clone());
+        OlderAmounts { amounts, read, large_so_far, days }
     });
     let ledger = Ledger::of(pages, limit.window(page.hour)).with_older(older.unwrap_or_default());
     let (mut compared, mut call_patterns, mut heavy) = (Vec::new(), Vec::new(), Vec::new());
@@ -171,6 +172,7 @@ pub fn compare(ranked: &mut RankedStatements, page: &mut HourPage, saved: &Earli
     let followed = followed.filter(|(id, followed)| !followed.is(id));
     ranked.followed = followed.map(|(statement, followed)| FollowedStatement { statement, followed }).collect();
     ranked.contended = Some(contended(&ledger));
+    ranked.growing = growing(&ledger, goes_on.iter().map(|(statement, id)| (&statement.id, id)));
     Ok(ComparedHour { heavy, finished })
 }
 

@@ -252,6 +252,61 @@ impl ContendedTime {
     }
 }
 
+/// Work that took far more time on each of the last days than on the same days of the weeks before.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct GrowingWork {
+    /// As it's listed. `None` for all statements together.
+    pub statement: Option<StatementId>,
+    /// The newest first. The first one ends with this hour.
+    pub days: Vec<GrownDay>,
+    /// `None` if it isn't known for every hour.
+    pub calls: Option<CallsCompared>,
+}
+
+/// Twenty-four hours. Both times are of the hours that were read as a whole, here and a week before.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct GrownDay {
+    pub until: UtcInstant,
+    pub read: u16,
+    pub elapsed_ms: f64,
+    pub week_before_ms: f64,
+}
+
+/// In the hours of all the days that were compared.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct CallsCompared {
+    pub now: f64,
+    pub week_before: f64,
+}
+
+impl GrowingWork {
+    pub fn elapsed_ms(&self) -> f64 {
+        self.days.iter().map(|day| day.elapsed_ms).sum()
+    }
+
+    pub fn week_before_ms(&self) -> f64 {
+        self.days.iter().map(|day| day.week_before_ms).sum()
+    }
+
+    pub fn is_valid(&self) -> bool {
+        let is_amount = |amount: f64| amount.is_finite() && amount >= 0.0;
+        !self.days.is_empty()
+            && self.days.iter().all(|day| {
+                (1..=24).contains(&day.read)
+                    && day.elapsed_ms.is_finite()
+                    && day.week_before_ms > 0.0
+                    && day.week_before_ms < day.elapsed_ms
+            })
+            && self.calls.is_none_or(|calls| is_amount(calls.now) && is_amount(calls.week_before))
+    }
+}
+
 /// One query of a statement ran as often as all its other queries together, hour after hour. One request may then do
 /// the same work twice, but equal counts don't prove it.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
@@ -308,6 +363,8 @@ pub struct RankedStatements {
     pub followed: Vec<FollowedStatement>,
     /// Of the day that ends with this hour. `None` when nobody compared them.
     pub contended: Option<ContendedTime>,
+    /// Empty if nothing grew. `None` when nobody compared the weeks, or as long as too few of them are known.
+    pub growing: Option<Vec<GrowingWork>>,
 }
 
 /// What was found in one closed interval.
@@ -412,6 +469,7 @@ impl RankedStatements {
             call_patterns: Vec::new(),
             followed: Vec::new(),
             contended: None,
+            growing: None,
         }
     }
 
@@ -512,6 +570,9 @@ impl RankedStatements {
             && self.call_patterns.iter().all(|pattern| self.is_of_listed(pattern))
             && self.followed.iter().all(|one| listed.contains(&one.statement) && !one.followed.is(&one.statement))
             && self.contended.as_ref().is_none_or(ContendedTime::is_valid)
+            && self.growing.iter().flatten().all(|work| {
+                work.is_valid() && work.statement.as_ref().is_none_or(|statement| listed.contains(statement))
+            })
     }
 }
 

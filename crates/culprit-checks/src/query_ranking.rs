@@ -48,6 +48,7 @@ pub fn recognize_statements(engine: &dyn RecordedStatements, recorded: RecordedI
         call_patterns: Vec::new(),
         followed: Vec::new(),
         contended: None,
+        growing: None,
     };
     RecognizedStatements { ranked, ids }
 }
