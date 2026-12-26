@@ -5,7 +5,7 @@ use crate::{LocalCaptureAnalysisKind as Kind, LocalCapturedAnalysis, MssqlCaptur
 use culprit_core::{
     EngineReportKind, LocalSnapshotReport,
     analysis::labelled,
-    facts::mssql::{resources, scan},
+    facts::mssql::{own_reports::MssqlReportKind, resources, scan},
     local_capture_analysis::{MssqlCaptureAnalysis as Analysis, MssqlSnapshotReport},
     telemetry::{
         CachedRuntimeRead, CapturedManagedInstanceResourceRead, CapturedOperationalRead, CapturedPoolSettingsRead,
@@ -13,7 +13,6 @@ use culprit_core::{
     },
 };
 use culprit_model::{Engine, error::Result, error_detail::DeliveryProblem};
-use culprit_mssql::own_reports::MssqlReportKind;
 use culprit_mssql_portable::capture::LabelledSection;
 use culprit_native_collector::collector::outbox::CompletedSnapshot;
 use culprit_portable_roster::engine_ids;
