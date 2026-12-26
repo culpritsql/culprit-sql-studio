@@ -42,7 +42,7 @@ pub const INNODB_LOCK_WAITS_SQL: &str = "SELECT r.trx_mysql_thread_id AS session
        l.lock_mode AS mode, l.lock_type AS resource, REPLACE(l.lock_table, '`', '') AS object, l.lock_index AS index_name,
        w.requested_lock_id AS native_lock_id, 'INNODB' AS native_engine
   FROM information_schema.INNODB_LOCK_WAITS w
-  JOIN (SELECT trx_mysql_thread_id, trx_requested_lock_id FROM information_schema.INNODB_TRX LIMIT 100000) r
+  JOIN (SELECT trx_mysql_thread_id, trx_id, trx_requested_lock_id FROM information_schema.INNODB_TRX LIMIT 100000) r
     ON r.trx_requested_lock_id = w.requested_lock_id
   JOIN (SELECT trx_mysql_thread_id, trx_id FROM information_schema.INNODB_TRX LIMIT 100000) b
     ON b.trx_id = w.blocking_trx_id AND w.blocking_trx_id <> 0

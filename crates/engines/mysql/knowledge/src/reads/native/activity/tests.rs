@@ -449,18 +449,34 @@ fn a_running_statement_is_maintenance_by_its_kind_without_its_text() {
     assert!(!ended.is_maintenance(), "the statement of an idle session has ended");
 }
 
-/// A joined list gives only the columns that it names. A server refuses the whole poll if the statement asks for another.
+/// A joined list gives only the columns that it names. A server refuses the whole read if a statement asks for another.
 #[test]
 fn a_joined_list_names_every_column_that_the_statement_takes_from_it() {
-    let statements = [Flavor::Mysql, Flavor::Mariadb].into_iter().flat_map(|flavor| {
-        [crate::activity::instrumented_query(flavor, "8.4.0", 501, true), crate::activity::live_query(flavor, true)]
+    use crate::reads::capture::recipes::{DECLARED, Server};
+    let servers = ["8.4.6", "8.0.46", "11.8.9-MariaDB", "10.11.15-MariaDB", "10.6.24-MariaDB"];
+    let statements = servers.into_iter().flat_map(|version| {
+        let flavor = Flavor::of_version(version);
+        let server = Server { flavor, version, profiled: true };
+        let declared = DECLARED.iter().flat_map(move |read| read.statements(server).unwrap());
+        let interactive = [
+            crate::activity::live_query(flavor, true),
+            crate::scan::pressure::oldest_sql(true),
+            crate::lock_capture::INNODB_LOCK_WAITS_SQL.into(),
+        ];
+        declared.chain(interactive)
     });
     for sql in statements {
         let words = || sql.split(|letter: char| !(letter.is_alphanumeric() || "_.".contains(letter)));
         for list in sql.split("JOIN (SELECT ").skip(1) {
-            let (columns, rest) = list.split_once("FROM").unwrap();
-            let alias = rest.split_once(") ").unwrap().1.split_whitespace().next().unwrap();
-            let named: Vec<_> = columns.split(',').map(str::trim).collect();
+            let mut open = 1;
+            let end = list.find(|letter: char| {
+                open += i32::from(letter == '(') - i32::from(letter == ')');
+                open == 0
+            });
+            let (list, rest) = list.split_at(end.unwrap());
+            let alias = rest[1..].split_whitespace().next().unwrap();
+            let columns = list.split("FROM").next().unwrap();
+            let named: Vec<_> = columns.split(',').filter_map(|column| column.split_whitespace().last()).collect();
             let taken: Vec<_> = words().filter_map(|word| word.strip_prefix(alias)?.strip_prefix('.')).collect();
             assert!(!taken.is_empty(), "nothing takes a column from {alias}");
             for column in taken {
