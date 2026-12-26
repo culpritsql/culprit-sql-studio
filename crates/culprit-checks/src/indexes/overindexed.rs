@@ -233,16 +233,16 @@ pub(super) fn cases<'a>(
     catalog: &CatalogReview<'a>,
     cleanup: impl Fn(usize) -> IndexCleanup,
 ) -> Vec<Decision<IndexCase<OverIndexed<'a>>>> {
-    let Some(days) = reading.days else { return Vec::new() };
     let fields = base.fields();
     let rows = &catalog.rows;
     let accounting = profile.index_write_accounting();
     let invalid = profile
         .server_policy(&fields.server)
         .is_ok_and(|policy| profile.inactive_index_state(policy) == culprit_model::IndexState::Invalid);
-    let measured = reading.say_per_day;
     let mut cases = Vec::new();
     for table in fields.tables.iter().filter(|table| table.partition_of.is_none()) {
+        let reading = reading.of_table(Some(table), fields.taken_at.as_str());
+        let Some(days) = reading.days else { continue };
         let row_writes = culprit_check_kit::index_findings::table_row_writes(table);
         let indexes = catalog.indexes_on(&table.schema, &table.name, row_writes);
         let hot_updates = table.storage.as_ref().and_then(|storage| storage.hot_updates);
@@ -277,7 +277,7 @@ pub(super) fn cases<'a>(
             secondary: indexes.secondary.len(),
             all_read: indexes.secondary.iter().all(|pos| rows[*pos].index.reads.is_some_and(|reads| reads > 0.0)),
             writes,
-            measured,
+            measured: reading.say_per_day,
             upkeep: accounting,
             severity,
             score: severity_score(severity) + (per_day.log10() - 4.0).max(0.0) * 3.0,

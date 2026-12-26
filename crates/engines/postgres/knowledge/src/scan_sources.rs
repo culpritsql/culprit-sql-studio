@@ -124,6 +124,8 @@ pub const QUERY_FAMILIES: Source = Source {
 };
 /// HOT and new-page updates and fillfactor per table.
 pub const TABLE_STORAGE: Source = PostgresRead::HeapStorage.source();
+/// pg_control_system: when the server's data was set up. The counters of a table are never older.
+pub const SET_UP: Source = PostgresRead::SetUp.source();
 /// pg_stats: the estimated bloat per table.
 pub const BLOAT_ESTIMATE: Source = Source {
     name: "bloat-estimate",
@@ -213,6 +215,7 @@ pub const ALL: &[Source] = &[
     QUERY_COSTS,
     QUERY_FAMILIES,
     TABLE_STORAGE,
+    SET_UP,
     BLOAT_ESTIMATE,
     CONSTRAINTS,
     ADVICE_SETTINGS,

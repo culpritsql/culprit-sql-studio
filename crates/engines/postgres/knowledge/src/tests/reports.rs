@@ -4,19 +4,22 @@ use std::sync::LazyLock;
 
 use culprit_check_kit::{
     CheckDecl, CheckText, SharedCheck,
+    counter_period::{CounterPeriod, CounterWindow},
     engine_policy::AnalysisPolicies,
     outlook::{EarlierLevel, EarlierLevels},
     own_checks::IndexUse,
     test_support::{
-        FixtureScan, ScanFixture, assert_reports, checks_without_a_scan, findings, findings_prepared, run, severity,
+        FixtureScan, ScanFixture, assert_reports, checks_without_a_scan, counted_for, findings, findings_prepared, run,
+        severity,
     },
 };
 use culprit_model::{
-    AdviceDisclosure, AttachedIndexPart, Counter, IndexState, MissingIndexPart, MissingIndexParts, PartOwner,
-    PartitionKind, RelationName, Severity,
+    AdviceDisclosure, AttachedIndexPart, Counter, CounterStart, IndexState, MissingIndexPart, MissingIndexParts,
+    PartOwner, PartitionKind, RelationName, Severity,
     catalog::{TableStat, TableStorage},
     cause::CauseSubject,
     finding::{Category, Confidence, Finding},
+    key,
     ledger::UtcHour,
     outlook::Outlook,
     resources::{SignalUnit, signal_id},
@@ -44,6 +47,12 @@ const MB: f64 = 1024.0 * 1024.0;
 
 fn healthy() -> ScanFixture {
     ScanFixture::of(&culprit_postgres_portable::PROFILE)
+}
+
+/// A reader dates the counters of each table, and no scan has a clock for all of them.
+fn ten_days() -> CounterWindow {
+    let period = CounterPeriod { start: key!("support.since.reset"), days: Some(10.0) };
+    CounterWindow { period, days: Some(10.0), say_per_day: true, may_have_reset: false }
 }
 
 fn storage(table: &mut TableStat) -> &mut TableStorage {
@@ -247,11 +256,13 @@ fn tables_that_waste_space_or_updates_report() {
     assert_eq!(severity(empty_space(1_024.0 * MB, 3_000.0 * MB, Some(0.0))), Some(Severity::Medium));
     assert_eq!(severity(empty_space(1_024.0 * MB, 3_000.0 * MB, None)), Some(Severity::Low), "VACUUM may be enough");
 
-    let updates = |updates, hot, hours| {
+    let updates = |updates, hot, hours: Option<f64>| {
         let fixture = healthy()
             .table("orders", |table| {
                 table.updates = Some(updates);
-                (storage(table).hot_updates, storage(table).counter_hours) = (Some(hot), hours);
+                storage(table).hot_updates = Some(hot);
+                table.counted_from =
+                    hours.and_then(|hours| counted_for(hours, ScanFixture::TAKEN_AT, CounterStart::StatisticsReset));
             })
             .index("orders", "ix_status", &["status"], |_| {})
             .admit();
@@ -315,7 +326,7 @@ fn an_index_that_is_unfinished_gets_no_statement_that_drops_it() {
         let facts = || IndexUse {
             catalog_available: true,
             watched_a_week,
-            rate_days: Some(10.0),
+            reading: ten_days(),
             covered_or_rebuilt: Vec::new(),
         };
         findings_prepared(&fixture, |fixture| {
@@ -448,7 +459,7 @@ fn watched_index(missing: Option<MissingIndexParts>, key: bool, watched_a_week: 
         .admit()
         .with_policies(AnalysisPolicies::new([&crate::analysis_policy::ANALYSIS_POLICY]).unwrap());
     let facts =
-        || IndexUse { catalog_available: true, watched_a_week, rate_days: Some(10.0), covered_or_rebuilt: Vec::new() };
+        || IndexUse { catalog_available: true, watched_a_week, reading: ten_days(), covered_or_rebuilt: Vec::new() };
     findings_prepared(&fixture, |fixture| {
         run(fixture, &InvalidIndexCheck::bind(fixture.base(), fixture.contributed(facts()), &UNUSED_INDEX))
     })

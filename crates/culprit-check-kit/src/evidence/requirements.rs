@@ -318,6 +318,8 @@ pub trait ScanEvidenceSource {
     fn indexes(&self) -> Vec<&IndexStat>;
     fn tables_empty(&self) -> bool;
     fn all_tables_measured(&self, measure: TableMeasure) -> bool;
+    /// Whether every table's usage counters ran for a known time, long enough for a daily number.
+    fn all_tables_dated(&self) -> bool;
 
     /// Whose reads the index-usage counters hold. Plain `SnapshotBase` doesn't record it and therefore fails closed.
     fn index_usage_scope(&self) -> Option<IndexUsageScope> {
@@ -1243,12 +1245,8 @@ fn tables<S: ScanEvidenceSource + ?Sized>(measure: TableMeasure, s: &S, policy: 
         return Insufficient(reason);
     }
     let complete = !s.tables_empty() && s.all_tables_measured(measure);
-    let uptime_hours = s.pressure().and_then(|pressure| pressure.uptime_hours);
-    if complete
-        && matches!(measure, TableMeasure::Scans)
-        && crate::settings::counter_days_for_rate(uptime_hours).is_none()
-    {
-        return Insufficient(message!("evidence.unmeasured").into());
+    if complete && matches!(measure, TableMeasure::Scans | TableMeasure::Writes) && !s.all_tables_dated() {
+        return Insufficient(message!("evidence.tables_undated").into());
     }
     if complete
         || (s.tables_empty()
@@ -1358,14 +1356,18 @@ impl ScanEvidenceSource for SnapshotBase {
     }
 
     fn all_tables_measured(&self, measure: TableMeasure) -> bool {
-        let fields = self.fields();
-        let uptime_hours = fields.pressure.as_ref().and_then(|p| p.uptime_hours);
-        fields.tables.iter().all(|t| {
+        self.fields().tables.iter().all(|t| {
             table_is_measured(TableMeasureFacts::from(t), measure, || {
-                crate::index_findings::measured_table_writes(Some(t), self.indexes_on(&t.schema, &t.name), uptime_hours)
-                    .is_some()
+                crate::index_findings::table_write_total(Some(t), self.indexes_on(&t.schema, &t.name)).is_some()
             })
         })
+    }
+
+    fn all_tables_dated(&self) -> bool {
+        let fields = self.fields();
+        let uptime_hours = fields.pressure.as_ref().and_then(|pressure| pressure.uptime_hours);
+        let days = |table| crate::settings::table_counter_days(Some(table), uptime_hours, fields.taken_at.as_str());
+        fields.tables.iter().all(|table| days(table).is_some())
     }
 }
 

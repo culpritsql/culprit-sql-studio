@@ -57,6 +57,12 @@ pub struct TableStat {
     /// since the scan before without the server restarting: a statistics reset for the table, a database taken offline,
     /// restored or failed over. What they count covers the time since then at least. `None`: as old as the server's.
     pub counters_since: Option<String>,
+    /// The earliest that its usage counters can have started, as the server proves it. They may be younger, so a daily
+    /// number over this time is never too high. `None`: as old as the server's (`Pressure::uptime_hours`), and unknown
+    /// where the scan has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub counted_from: Option<crate::CountedFrom>,
     // The engine's table kind (SQLite: "table" or "virtual"). Absent where not collected.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
@@ -500,10 +506,6 @@ pub struct TableStorage {
     pub fillfactor: Option<f64>,
     /// Bytes beyond what the live rows need, estimated from column statistics (no pgstattuple needed).
     pub bloat_bytes: Option<f64>,
-    /// Hours the update counters have been counting: since the database's statistics were last reset. `None` when
-    /// that is unknown: PostgreSQL 15+ leaves `stats_reset` empty until the first reset, and the counters outlive a
-    /// clean restart, so they may be far older than the server's start.
-    pub counter_hours: Option<f64>,
     /// The planner's row count (pg_class.reltuples), which a statistics reset, crash or failover doesn't zero the way
     /// it does the live-row counter.
     pub planner_rows: Option<f64>,

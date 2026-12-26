@@ -258,7 +258,7 @@ impl<'s, Own: OwnIndexAdvice> OwnEvidence<'s, Own> for Evidence<'_, 's, Own> {
         Ok(IndexUse {
             catalog_available,
             watched_a_week: catalog.usage().covers_week(),
-            rate_days: catalog.reading().days,
+            reading: catalog.reading(),
             covered_or_rebuilt: if catalog_available { scans.covered_or_rebuilt()? } else { Vec::new() },
         })
     }

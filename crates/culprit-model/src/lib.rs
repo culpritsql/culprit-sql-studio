@@ -224,8 +224,9 @@ pub use snapshot::{Environment, SnapshotBase, SnapshotBaseFields};
 pub use span::*;
 pub use statement_metrics::*;
 pub use time::{
-    Comparison, ComparisonReason, CounterTransition, MeasurementContext, MeasurementPeriod, MeasurementSource,
-    ObservationBounds, ObservationWindow, ResetMarker, SourceContinuity, TelemetryInterval, WorkloadKind,
+    Comparison, ComparisonReason, CountedFrom, CounterStart, CounterTransition, MeasurementContext, MeasurementPeriod,
+    MeasurementSource, ObservationBounds, ObservationWindow, ResetMarker, SourceContinuity, TelemetryInterval,
+    WorkloadKind,
 };
 pub use wire_leaves::{
     Counter, Digest, MAX_INSTANT_BYTES, UtcInstant, parse_utc_instant, parse_zero_offset, valid_digest,

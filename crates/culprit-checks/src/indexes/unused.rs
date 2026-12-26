@@ -259,7 +259,8 @@ pub(super) fn cases<'a>(
                 .filter(|(age, _)| catalog.usage.watched_days.is_none_or(|days| *age < days))
                 .min_by(|a, b| a.0.total_cmp(&b.0));
             let days = added_up.or(youngest.map(|(age, _)| age)).or(catalog.usage.watched_days);
-            let writes_a_day = writes.zip(reading.days).map(|(count, rate_days)| count / rate_days);
+            let writes_a_day =
+                writes.zip(reading.of_table(row, since).days).map(|(count, rate_days)| count / rate_days);
             let everywhere = catalog.usage.counts_every_reader();
             let costly = size >= 1024.0 * 1024.0 * 1024.0 || writes_a_day.is_some_and(|count| count >= UPKEEP_A_DAY);
             // Another server may need them, whatever they cost.

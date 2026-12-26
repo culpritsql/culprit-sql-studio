@@ -186,7 +186,15 @@ impl<'a> IndexCatalog<'a> for OneIndex<'a> {
     fn write_cost(&self, schema: &str, table: &str) -> Option<IndexWriteCost> {
         let row = self.0.base().table(schema, table).filter(|row| row.inserts > Some(0.0))?;
         let window = CounterWindow { days: Some(1.0), ..self.reading() };
-        IndexWriteCost::measure(schema, table, window, false, Some(row), std::iter::empty())
+        IndexWriteCost::measure(
+            schema,
+            table,
+            window,
+            false,
+            Some(row),
+            std::iter::empty(),
+            self.0.base().fields().taken_at.as_str(),
+        )
     }
 }
 

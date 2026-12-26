@@ -284,6 +284,7 @@ impl SnapshotShare<'_> {
             overflow_bytes,
             partition_of,
             counters_since,
+            counted_from,
             kind,
             definition,
             unfinished_index_operation,
@@ -292,7 +293,7 @@ impl SnapshotShare<'_> {
         public((name, rows, total_bytes, data_bytes, index_bytes, in_row_bytes, lob_bytes, overflow_bytes));
         public((has_primary_key, is_heap, seq_scans, seq_rows_read, index_scans, inserts, updates, deletes, dead_rows));
         public((modifications_since_analyze, last_vacuum, last_analyze, xid_age, counters_since, kind));
-        public((forwarded_records, forwarded_fetches, unfinished_index_operation));
+        public((forwarded_records, forwarded_fetches, counted_from, unfinished_index_operation));
         redact_partition_parent(partition_of, grammar);
         *definition = definition.as_deref().map(|text| self.statement(text));
         if let Some(storage) = storage {

@@ -69,6 +69,7 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
             self.catalog.usage.covers_week(),
             self.tables.unique(schema, table),
             self.catalog.rows.iter().map(|row| row.index),
+            self.catalog.taken_at,
         );
         let (per_day, cost) = IndexWriteCost::advice(cost.as_ref());
         (per_day, cost.map(Into::into))

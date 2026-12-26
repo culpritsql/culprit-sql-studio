@@ -118,6 +118,7 @@ impl MssqlTableSnapshot {
                 storage: None,
                 partition_of: None,
                 counters_since: None,
+                counted_from: None,
                 unfinished_index_operation: value.index_operation.unfinished,
             },
             native: MssqlTableExt {

@@ -96,6 +96,7 @@ impl TableEngines {
                 storage,
                 partition_of: None,
                 counters_since: None,
+                counted_from: None,
                 unfinished_index_operation: None,
             })))
         })

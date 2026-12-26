@@ -52,6 +52,7 @@ pub fn project_table(properties: &BTreeMap<String, String>, counter: impl Fn(&st
         overflow_bytes: None,
         partition_of: optional_label("partition_of"),
         counters_since: None,
+        counted_from: None,
         unfinished_index_operation: None,
     }
 }

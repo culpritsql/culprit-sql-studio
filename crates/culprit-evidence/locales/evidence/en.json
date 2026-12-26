@@ -240,6 +240,7 @@
   "evidence.statistics_incomplete": "Statistics update measurements were not collected completely.",
   "evidence.storage_assessment_incomplete": "Some native I/O populations lack qualified storage-operation accounting, timing or enough operations for a storage-speed assessment.",
   "evidence.storage_untimed": "Storage operations were not timed in this scan.",
+  "evidence.tables_undated": "Some tables don't say since when their usage is counted, or it is less than an hour. So nobody knows how much that is in a day.",
   "evidence.tables_unmeasured": "Some tables lack the measurements this check needs.",
   "evidence.timeline_of_kept_runs": "This history averages the runs that a query log kept, so it can't show whether a statement got slower.",
   "evidence.timeline_short": "A comparable baseline and later workload are needed to assess regressions.",

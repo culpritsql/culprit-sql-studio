@@ -117,7 +117,6 @@ pub(super) fn table_advice<'a, F: RefinableFinding, P, C, V, W, T: RefineTable +
     findings: &[F],
     statements: &RecordedStatements<'_, P, C, V, W>,
     reading: CounterWindow,
-    since: &str,
 ) -> Vec<TableAdvice> {
     let mut by_table = HashMap::<_, Vec<_>>::new();
     for item in findings {
@@ -132,6 +131,7 @@ pub(super) fn table_advice<'a, F: RefinableFinding, P, C, V, W, T: RefineTable +
     let mut advice = Vec::new();
     for activity in tables {
         let table = activity.table_stat();
+        let reading = reading.of_table(Some(table), catalog.taken_at);
         let Some(evidence) = by_table.get(&activity.identity()) else { continue };
         let find = |wanted| evidence.iter().find_map(|&(role, f)| (role == wanted).then_some(f));
         let indexes = catalog.indexes_on(&table.schema, &table.name, table_row_writes(table));
@@ -159,6 +159,7 @@ pub(super) fn table_advice<'a, F: RefinableFinding, P, C, V, W, T: RefineTable +
             && let Some(forwarded) = table.forwarded_fetches.filter(|f| *f > 0.0)
             && let Some(f) = find(FindingRole::HeapTable)
         {
+            let since = reading.period.say();
             let reason = t!("view.advisor.table.forwarded", count = format::count(forwarded), since = since);
             let mut row = advice_for(
                 table,

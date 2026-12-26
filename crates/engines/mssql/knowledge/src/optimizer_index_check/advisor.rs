@@ -1,7 +1,7 @@
 //! The ranked advisor shares request assessment, predicate proof, payload limits
 //! and measured writes with the corresponding optimizer finding.
 use super::assessment::{Assessment, Omissions, trim_includes};
-use super::{DECLARATION, FilteredIndex, Remainder};
+use super::{DECLARATION, FilteredIndex, Remainder, counter_hours};
 use crate::optimizer_requests::{Candidate, observations::OptimizerInputs};
 use crate::workload_advice::TuningAdvice;
 use culprit_check_kit::{
@@ -13,7 +13,7 @@ use culprit_check_kit::{
 use culprit_model::catalog::{ColumnInfo, IndexStat, TableStat};
 use culprit_model::reports::advice::{AdviceQuery, CandidateSource, IndexCandidate, MergedRequest};
 use culprit_model::workload::{QueryStat, Workload};
-use culprit_model::{FindingId, ResolvedServer, SuggestedSql, format, t};
+use culprit_model::{FindingId, ResolvedServer, SnapshotBaseFields, SuggestedSql, format, t};
 
 /// The requested indexes that are worth advising, linked to the statements that ask for them.
 pub(crate) fn candidates(
@@ -36,7 +36,7 @@ pub(crate) fn candidates(
         server,
         policies,
         workload,
-        uptime_hours,
+        fields,
         tuning,
         columns: &fields.columns,
         requests: CounterWindow::observed(
@@ -60,7 +60,7 @@ struct Advisor<'a, 'i> {
     server: ResolvedServer<'a>,
     policies: &'a AnalysisPolicies,
     workload: Option<&'a Workload>,
-    uptime_hours: Option<f64>,
+    fields: &'a SnapshotBaseFields,
     tuning: Option<&'a TuningAdvice>,
     columns: &'a [ColumnInfo],
     /// The requests have counters of their own. What an index costs is counted by the catalog's.
@@ -76,7 +76,8 @@ impl Advisor<'_, '_> {
         table: &'s TableStat,
         mut indexes: impl Iterator<Item = &'s IndexStat> + Clone,
     ) -> Option<IndexCandidate> {
-        let assessment = Assessment::measure(&candidate, self.workload, linked, self.uptime_hours, self.tuning);
+        let assessment =
+            Assessment::measure(&candidate, self.workload, linked, counter_hours(self.fields, table), self.tuning);
         let filter = FilteredIndex::for_request(&candidate, indexes.clone(), table.kind.as_deref(), linked);
         if !assessment.permits_advice(table.rows, filter.as_ref()) {
             return None;
@@ -107,7 +108,7 @@ impl Advisor<'_, '_> {
         };
         let evidence = Evidence {
             queries: linked.iter().map(|q| advice_query(self.workload, q)).collect(),
-            since: self.requests.period.say(),
+            since: self.requests.of_table(Some(table), self.fields.taken_at.as_str()).period.say(),
             table_rows: table.rows,
             writes_per_day,
             write_cost,

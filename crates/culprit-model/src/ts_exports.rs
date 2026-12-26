@@ -186,6 +186,8 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::MeasurementSource::export(&config)?;
     crate::ObservationWindow::export(&config)?;
     crate::ResetMarker::export(&config)?;
+    crate::CountedFrom::export(&config)?;
+    crate::CounterStart::export(&config)?;
     crate::SourceContinuity::export(&config)?;
     crate::TelemetryInterval::export(&config)?;
     crate::WorkloadKind::export(&config)?;

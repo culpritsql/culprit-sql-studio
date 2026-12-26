@@ -94,7 +94,8 @@ impl<'a> Diagnosis for InvalidIndexCheck<'a> {
                 let size = i.size_bytes.unwrap_or(0.0);
                 let table = self.base.table(&i.schema, &i.table);
                 let writes = i.writes.or_else(|| table.and_then(culprit_check_kit::index_findings::table_row_writes));
-                let writes_a_day = writes.zip(facts.rate_days).map(|(writes, days)| writes / days);
+                let days = facts.reading.of_table(table, fields.taken_at.as_str()).days;
+                let writes_a_day = writes.zip(days).map(|(writes, days)| writes / days);
                 let maintained = i.maintained != Some(false);
                 let kind = table.and_then(|table| table.kind.as_deref());
                 let way = match i.state {

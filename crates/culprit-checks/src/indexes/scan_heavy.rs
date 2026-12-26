@@ -194,11 +194,11 @@ enum Shown {
 fn scan_heavy_tables<'s>(selected: &PreparedScans<'s>, profile: &culprit_model::Profile) -> Vec<ScanHeavy<'s>> {
     let catalog = selected.catalog();
     let base = catalog.base;
-    let reading = catalog.reading;
     let mut out = Vec::new();
     // A statement that reads every partition reads each one in full: judged per partition it would be one finding per
     // partition for one cause.
     for t in base.fields().tables.iter().filter(|t| t.partition_of.is_none()) {
+        let reading = catalog.reading.of_table(Some(t), base.fields().taken_at.as_str());
         let Some((scans_total, read_total, days)) =
             full_scans_measured(t.rows, t.seq_scans, t.seq_rows_read, reading.days)
         else {

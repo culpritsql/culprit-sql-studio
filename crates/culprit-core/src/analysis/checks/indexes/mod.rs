@@ -178,6 +178,7 @@ pub(crate) fn index_write_cost(
         diagnosis::usage(snapshot, access.profile()).covers_week(),
         snapshot.table(schema, table).map(|row| &row.base),
         snapshot.indexes.iter().map(|row| &row.base),
+        &snapshot.taken_at,
     )
 }
 
@@ -186,6 +187,7 @@ pub(crate) fn measured_writes(snapshot: &Snapshot, schema: &str, table: &str) ->
         snapshot.table(schema, table).map(|row| &row.base),
         snapshot.indexes_on(schema, table).map(|row| &row.base),
         snapshot.pressure.as_ref().and_then(|pressure| pressure.uptime_hours),
+        &snapshot.taken_at,
     )
 }
 

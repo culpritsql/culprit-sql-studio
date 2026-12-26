@@ -1,9 +1,9 @@
 //! What each signal check says, word for word, in every shape of finding it makes (the demo goldens reach only a few):
 //! its words come from locales/en.json, and these pin them, so a change to a message or to the code that says it shows.
 
-use culprit_check_kit::SharedCheck;
+use culprit_check_kit::{SharedCheck, test_support::counted_for};
 use culprit_core::{Finding, SnapshotDraft as Snapshot};
-use culprit_model::{FileKind, resources::FileScope};
+use culprit_model::{CounterStart, FileKind, catalog::TableStorage, resources::FileScope};
 
 fn fixture(name: &str) -> Snapshot {
     let path = format!("{}/../../fixtures/{name}.json", env!("CARGO_MANIFEST_DIR"));
@@ -995,25 +995,27 @@ fn updates_that_are_not_hot() {
     fk.name = "fk_events_products".into();
     fk.table = "events".into();
     s.foreign_keys.push(fk);
-    let plant = |s: &mut Snapshot, table: &str, updates: f64, storage: culprit_model::catalog::TableStorage| {
+    let plant = |s: &mut Snapshot, table: &str, updates: f64, hours: Option<f64>, storage: TableStorage| {
         let t = s.tables.iter_mut().find(|t| t.name == table).expect("a table");
         t.updates = Some(updates);
         t.storage = Some(storage);
+        t.counted_from = hours.and_then(|hours| counted_for(hours, &s.taken_at, CounterStart::StatisticsReset));
     };
     plant(
         &mut s,
         "events",
         10_000.0,
+        None,
         culprit_model::catalog::TableStorage { hot_updates: Some(0.0), ..Default::default() },
     );
     plant(
         &mut s,
         "order_items",
         10_000.0,
+        Some(48.0),
         culprit_model::catalog::TableStorage {
             hot_updates: Some(3_000.0),
             new_page_updates: Some(6_000.0),
-            counter_hours: Some(48.0),
             ..Default::default()
         },
     );
@@ -1021,11 +1023,11 @@ fn updates_that_are_not_hot() {
         &mut s,
         "orders",
         10_000_000.0,
+        Some(24.0),
         culprit_model::catalog::TableStorage {
             hot_updates: Some(2_000_000.0),
             new_page_updates: Some(1_000_000.0),
             fillfactor: Some(90.0),
-            counter_hours: Some(24.0),
             ..Default::default()
         },
     );
@@ -1033,10 +1035,10 @@ fn updates_that_are_not_hot() {
         &mut s,
         "products",
         20_000.0,
+        Some(2.0),
         culprit_model::catalog::TableStorage {
             hot_updates: Some(5_000.0),
             new_page_updates: Some(7_500.0),
-            counter_hours: Some(2.0),
             ..Default::default()
         },
     );

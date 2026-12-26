@@ -43,7 +43,6 @@ fn storage(hot_updates: f64) -> TableStorage {
         new_page_updates: None,
         fillfactor: None,
         bloat_bytes: None,
-        counter_hours: None,
         planner_rows: None,
         options: Vec::new(),
         partition_expiry: None,

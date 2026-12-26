@@ -126,6 +126,7 @@ fn statement_fixture() -> (ServerInfo, TableStat, Workload) {
         overflow_bytes: None,
         partition_of: None,
         counters_since: None,
+        counted_from: None,
         unfinished_index_operation: None,
         kind: None,
         definition: None,

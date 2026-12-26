@@ -332,7 +332,6 @@ fn cold_parent(rows: f64, updates: f64, hot: f64) -> ScanFixture {
             new_page_updates: None,
             fillfactor: None,
             bloat_bytes: None,
-            counter_hours: None,
             planner_rows: None,
             options: Vec::new(),
             partition_expiry: None,

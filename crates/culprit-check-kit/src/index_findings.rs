@@ -389,12 +389,16 @@ pub fn measured_table_writes<'a>(
     table: Option<&TableStat>,
     indexes: impl Iterator<Item = &'a IndexStat>,
     uptime_hours: Option<f64>,
+    taken_at: &str,
 ) -> Option<(f64, f64)> {
-    let days = crate::settings::counter_days_for_rate(uptime_hours)?;
+    let days = crate::settings::table_counter_days(table, uptime_hours, taken_at)?;
     Some((table_write_total(table, indexes)?, days))
 }
 
-fn table_write_total<'a>(table: Option<&TableStat>, mut indexes: impl Iterator<Item = &'a IndexStat>) -> Option<f64> {
+pub fn table_write_total<'a>(
+    table: Option<&TableStat>,
+    mut indexes: impl Iterator<Item = &'a IndexStat>,
+) -> Option<f64> {
     indexes
         .find(|index| index.is_clustered || index.is_primary_key)
         .and_then(|index| index.writes)

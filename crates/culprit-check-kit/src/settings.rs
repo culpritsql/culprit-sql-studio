@@ -5,6 +5,7 @@ use crate::{Applicability, CheckDecl, Decision, Evidence, ScoreBasis, SharedChec
 use culprit_model::{
     AdviceSql, Fix, Profile, ResetMarker, ServerInfo, SettingChange, SettingValue, Severity, SourceOutcome,
     SourceState, WorkloadKind,
+    catalog::TableStat,
     counter_rates::{AdmittedCounterRate, counter_span_seconds},
     coverage::source_outcome,
     finding::{Category, Subject, SubjectKind},
@@ -268,6 +269,23 @@ pub fn parse_epoch_seconds(text: &str) -> Option<f64> {
 /// threshold.
 pub fn counter_days_for_rate(uptime_hours: Option<f64>) -> Option<f64> {
     counter_days(uptime_hours).filter(|d| d * 24.0 >= RATE_MIN_HOURS)
+}
+
+/// The hours that a table's usage counters can have run at the most, by its own record. `None` if the row brings none.
+pub fn own_counter_hours(table: &TableStat, taken_at: &str) -> Option<f64> {
+    table.counted_from.as_ref()?.hours_until(taken_at)
+}
+
+/// The hours that a table's usage counters can have run at the most, so that no rate over them is too high. The time
+/// that the table brings itself comes before the server's.
+pub fn table_counter_hours(table: Option<&TableStat>, uptime_hours: Option<f64>, taken_at: &str) -> Option<f64> {
+    let own = table.filter(|table| table.counted_from.is_some());
+    own.map_or(uptime_hours, |table| own_counter_hours(table, taken_at))
+}
+
+/// The days for a daily number of a table's usage counters ([`table_counter_hours`]).
+pub fn table_counter_days(table: Option<&TableStat>, uptime_hours: Option<f64>, taken_at: &str) -> Option<f64> {
+    counter_days_for_rate(table_counter_hours(table, uptime_hours, taken_at))
 }
 
 /// A cumulative counter's `total` as a daily rate for comparing with a threshold. A total below zero is no count, so it

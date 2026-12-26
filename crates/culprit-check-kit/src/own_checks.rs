@@ -4,7 +4,7 @@
 //! recorded itself. Core goes through the engine's list and never asks for one certain check.
 
 use crate::{
-    Check, CheckDecl, ListedCheck, Scan, SharedCheck, engine_policy::AnalysisPolicies,
+    Check, CheckDecl, ListedCheck, Scan, SharedCheck, counter_period::CounterWindow, engine_policy::AnalysisPolicies,
     index_findings::links::CatalogLinks, index_remedy::IndexCatalog, statement_handle::AppStatement,
 };
 use culprit_model::{
@@ -66,8 +66,8 @@ impl<'s, Own: OwnChecks> OwnFacts<'s, Own> {
 pub struct IndexUse {
     pub catalog_available: bool,
     pub watched_a_week: bool,
-    /// The days that the counters of reads and writes cover.
-    pub rate_days: Option<f64>,
+    /// The clock of the counters. A table with a start of its own is counted since then.
+    pub reading: CounterWindow,
     /// The indexes, by their position in the scan, that another one covers or that a rebuild brings back. Empty without
     /// the catalog.
     pub covered_or_rebuilt: Vec<usize>,

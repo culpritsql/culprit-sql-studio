@@ -25,7 +25,7 @@ impl Assessment {
         candidate: &Candidate,
         workload: Option<&Workload<P, C, V, W>>,
         linked: &[&QueryStat<P, C, V, W>],
-        uptime_hours: Option<f64>,
+        counter_hours: Option<f64>,
         tuning: Option<&TuningAdvice>,
     ) -> Self {
         let measured = workload.and_then(|workload| query_impact(workload, linked).map(|impact| (workload, impact)));
@@ -35,7 +35,7 @@ impl Assessment {
                 (Some(impact), severity_for_statement_share(workload, linked, saved))
             }
             None => {
-                let often = counter_rate_per_day(uptime_hours, candidate.lookups())
+                let often = counter_rate_per_day(counter_hours, candidate.lookups())
                     .is_some_and(|daily| daily >= FREQUENT_LOOKUPS_PER_DAY);
                 let high_impact = candidate.impact_pct >= HIGH_IMPACT_PERCENT;
                 (None, if high_impact && often { Severity::Medium } else { Severity::Low })

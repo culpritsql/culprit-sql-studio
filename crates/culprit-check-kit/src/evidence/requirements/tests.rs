@@ -272,7 +272,6 @@ fn table(name: &str) -> TableStat {
             hot_updates: Some(40.0),
             new_page_updates: None,
             fillfactor: None,
-            counter_hours: None,
             options: Vec::new(),
             planner_rows: None,
             partition_expiry: None,
@@ -282,6 +281,7 @@ fn table(name: &str) -> TableStat {
         overflow_bytes: None,
         partition_of: None,
         counters_since: None,
+        counted_from: None,
         unfinished_index_operation: None,
         kind: None,
         definition: None,
@@ -930,22 +930,42 @@ fn a_failed_storage_read_leaves_the_counted_dead_rows_to_judge() {
     assert!(matches!(assess(TableMeasure::Bloat), CheckEvidence::Unavailable(_)));
 }
 
-/// Rows read in full are judged by the day, so a count with no usable period measures nothing.
+/// Rows read and written are judged by the day, so a count with no usable period measures nothing. The table's own start
+/// comes before the server's.
 #[test]
-fn full_scans_need_the_period_their_rows_were_counted_over() {
+fn a_daily_number_of_a_table_needs_the_time_that_its_counters_ran() {
     let access = EngineAccess::admitted(profile::engine());
-    let assess = |uptime_hours: Option<f64>| {
+    let assess = |measure, uptime_hours: Option<f64>, counted_hours: &[Option<i64>]| {
         let mut f = fields();
-        f.tables = vec![table("orders")];
+        let taken = f.taken_at.millis();
+        let from = |hours: i64| culprit_model::CountedFrom {
+            at: culprit_model::UtcInstant::from_millis(taken - hours * 3_600_000).unwrap(),
+            proof: culprit_model::CounterStart::StatisticsReset,
+        };
+        f.tables =
+            counted_hours.iter().map(|hours| TableStat { counted_from: hours.map(from), ..table("orders") }).collect();
         f.pressure = Some(Pressure { uptime_hours, ..Default::default() });
-        assess_in(&[Requirement::Tables(TableMeasure::Scans)], &assemble(f), access)
+        assess_in(&[Requirement::Tables(measure)], &assemble(f), access)
     };
-    assert!(matches!(assess(Some(1.0)), CheckEvidence::Available));
-    for hours in [None, Some(0.5), Some(f64::NAN)] {
-        assert!(
-            matches!(assess(hours), CheckEvidence::Insufficient(reason) if reason.text() == t!("evidence.unmeasured")),
-            "{hours:?}"
-        );
+    for measure in [TableMeasure::Scans, TableMeasure::Writes] {
+        for (uptime_hours, counted_hours) in [(Some(1.0), None), (None, Some(1)), (Some(0.5), Some(48))] {
+            let assessed = assess(measure, uptime_hours, &[counted_hours]);
+            assert!(matches!(assessed, CheckEvidence::Available), "{measure:?} {uptime_hours:?} {counted_hours:?}");
+        }
+        for (uptime_hours, counted_hours) in [
+            (None, &[None] as &[_]),
+            (Some(0.5), &[None]),
+            (Some(f64::NAN), &[None]),
+            (Some(48.0), &[Some(0)]),
+            (Some(48.0), &[Some(-3)]),
+            (None, &[Some(48), None]),
+        ] {
+            let assessed = assess(measure, uptime_hours, counted_hours);
+            assert!(
+                matches!(&assessed, CheckEvidence::Insufficient(reason) if reason.text() == t!("evidence.tables_undated")),
+                "{measure:?} {uptime_hours:?} {counted_hours:?}"
+            );
+        }
     }
 }
 
@@ -1209,6 +1229,9 @@ impl ScanEvidenceSource for ScopedSource {
     }
     fn all_tables_measured(&self, m: TableMeasure) -> bool {
         self.0.all_tables_measured(m)
+    }
+    fn all_tables_dated(&self) -> bool {
+        self.0.all_tables_dated()
     }
     fn index_usage_scope(&self) -> Option<IndexUsageScope> {
         Some(IndexUsageScope::ConnectedMember)

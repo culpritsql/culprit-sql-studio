@@ -1,11 +1,11 @@
 //! Wording for a measured counter period and its established reset source.
 
-use culprit_model::catalog::IndexStat;
+use culprit_model::catalog::{IndexStat, TableStat};
 use culprit_model::i18n::{CatalogKey, Message};
 use culprit_model::{EngineOwners, format, key, t};
 
 /// The measured rate window and the source-specific reset policy for a set of counters.
-#[derive(Clone, Copy, EngineOwners)]
+#[derive(Clone, Copy, Debug, PartialEq, EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct CounterWindow {
     pub period: CounterPeriod,
@@ -33,6 +33,29 @@ impl CounterWindow {
             self.period = CounterPeriod { start: key!("support.since.counted"), days: watched_days };
         }
         self
+    }
+
+    /// The window of one table's usage counters, which the writes of its indexes share. A table that brings its own time
+    /// is judged by that.
+    pub fn of_table(self, table: Option<&TableStat>, taken_at: &str) -> Self {
+        use crate::settings;
+        use culprit_model::CounterStart;
+        let Some((table, from)) = table.and_then(|table| Some((table, table.counted_from.as_ref()?))) else {
+            return self;
+        };
+        let start = match from.proof {
+            CounterStart::ServerStart => key!("support.since.restart"),
+            CounterStart::StatisticsReset => key!("support.since.reset"),
+            CounterStart::ServerSetUp => key!("support.since.set_up"),
+        };
+        let hours = settings::own_counter_hours(table, taken_at);
+        let days = settings::counter_days_for_rate(hours);
+        Self {
+            period: CounterPeriod { start, days: settings::counter_days(hours) },
+            days,
+            say_per_day: days.is_some_and(settings::per_day_is_measured) && !self.may_have_reset,
+            may_have_reset: self.may_have_reset,
+        }
     }
 
     pub fn how_many(self, total: f64, days: f64, noun: &str) -> String {
@@ -63,7 +86,7 @@ impl CounterWindow {
     }
 }
 
-#[derive(Clone, Copy, EngineOwners)]
+#[derive(Clone, Copy, Debug, PartialEq, EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct CounterPeriod {
     pub start: CatalogKey<'static>,

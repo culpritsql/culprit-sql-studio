@@ -100,6 +100,7 @@ use culprit_model::catalog_key;
 
 reads! {
     HeapStorage => (culprit_model::coverage::sources::TABLE_STORAGE, catalog_key!("provider.postgres.source.table_storage"), &[], family::rights::OPEN),
+    SetUp => ("server-set-up", catalog_key!("provider.postgres.source.set_up"), &[], family::rights::OPEN),
     Freeze => ("multixacts", catalog_key!("provider.postgres.source.multixacts"), &[], family::rights::OPEN),
     Wal => (culprit_model::coverage::sources::FILE_LATENCY, catalog_key!("provider.postgres.source.file_latency"), &[], family::rights::OPEN),
     Checkpoints => ("checkpoints", catalog_key!("provider.postgres.source.checkpoints"), &[], family::rights::OPEN),

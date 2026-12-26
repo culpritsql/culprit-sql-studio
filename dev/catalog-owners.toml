@@ -1109,6 +1109,7 @@ keys = [
   "provider.postgres.source.query_families",
   "provider.postgres.source.replication",
   "provider.postgres.source.sessions",
+  "provider.postgres.source.set_up",
   "provider.postgres.source.settings",
   "provider.postgres.source.shared_memory_allocations",
   "provider.postgres.source.sizes",
@@ -1910,6 +1911,7 @@ keys = [
   "support.since.performance_schema",
   "support.since.reset",
   "support.since.restart",
+  "support.since.set_up",
   "support.since.unknown",
   "support.times",
 ]
@@ -2157,6 +2159,7 @@ keys = [
   "evidence.warehouse.other_columns",
   "evidence.storage_assessment_incomplete",
   "evidence.storage_untimed",
+  "evidence.tables_undated",
   "evidence.tables_unmeasured",
   "evidence.timeline_of_kept_runs",
   "evidence.too_few_hours",

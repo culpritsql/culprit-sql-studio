@@ -2,12 +2,16 @@
 use super::coverage::index_usage_unreadable;
 use crate::catalog::reads::indexes::IndexRead;
 use crate::{
-    catalog::{indexes::MssqlIndexedViewCatalog, projection::CatalogRows, reads},
+    catalog::{
+        indexes::MssqlIndexedViewCatalog,
+        projection::{CatalogRows, ProjectedTable},
+        reads,
+    },
     probe::{self, Probe},
     session::SqlServerSession,
     sources,
 };
-use culprit_model::{Capability, Coverage, catalog::MissingIndex};
+use culprit_model::{Capability, CountedFrom, CounterStart, Coverage, catalog::MissingIndex};
 
 #[derive(Default)]
 pub struct SchemaPart {
@@ -64,6 +68,27 @@ async fn collect_missing_indexes(
     read.indexes
 }
 
+/// Dates the usage counters of every table. The probe's start may be another server's, because its connection went back
+/// to the pool. If even that one couldn't be read, this one isn't asked for.
+async fn date_table_usage(
+    client: &mut impl SqlServerSession,
+    probe: &Probe,
+    tables: &mut [ProjectedTable],
+    outcome: &mut Coverage,
+) {
+    if tables.is_empty() || probe.started_at.is_err() {
+        return;
+    }
+    match reads::server_start::read(client).await {
+        Ok(at) => {
+            for table in tables {
+                table.row.counted_from = Some(CountedFrom { at: at.clone(), proof: CounterStart::ServerStart });
+            }
+        }
+        Err(error) => outcome.source_failed(&sources::SERVER_START, &error),
+    }
+}
+
 pub async fn collect_schema(client: &mut impl SqlServerSession, probe: &Probe) -> SchemaPart {
     let mut part = SchemaPart::default();
     let dmv = probe.can_read_dmvs();
@@ -78,6 +103,9 @@ pub async fn collect_schema(client: &mut impl SqlServerSession, probe: &Probe) -
         out.delivered(Capability::TableStats);
     }
     let indexes = collect_indexes(client, probe, out).await;
+    if dmv {
+        date_table_usage(client, probe, &mut part.rows.tables, out).await;
+    }
     part.rows.columns = sources::read_rows(out, &sources::COLUMNS, reads::columns::application(client).await, grant)
         .unwrap_or_default();
     part.rows.foreign_keys =

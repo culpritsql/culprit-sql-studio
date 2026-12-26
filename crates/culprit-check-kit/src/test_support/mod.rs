@@ -4,6 +4,7 @@
 //! capability is there and the counters cover ten days. A test adds only the rows its rule reads.
 
 mod anybody;
+mod counted;
 mod fixture;
 mod measurements;
 mod plans;
@@ -11,6 +12,7 @@ pub mod profile;
 mod reports;
 
 pub use anybody::ANYBODY;
+pub use counted::counted_for;
 pub use fixture::{FixtureScan, ScanFixture};
 pub use measurements::{Places, is_blanked, is_measured, places};
 pub use plans::{plan_of, step};

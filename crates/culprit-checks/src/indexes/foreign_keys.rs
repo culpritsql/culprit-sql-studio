@@ -627,7 +627,6 @@ fn unindexed_key<'s>(
 ) -> UnindexedKey<'s> {
     let base = catalog.base;
     let fk = missing.key;
-    let counter = catalog.reading;
     let mut touching = catalog.review.key_reads(
         fk,
         &base.fields().server.database,
@@ -641,6 +640,7 @@ fn unindexed_key<'s>(
         .map(|t| (t.schema.as_str(), t.name.as_str()))
         .unwrap_or((fk.schema.as_str(), fk.table.as_str()));
     let parent = base.table(&fk.ref_schema, &fk.ref_table);
+    let counter = catalog.reading.of_table(parent, base.fields().taken_at.as_str());
     let parent_table =
         parent.map(|t| (t.schema.as_str(), t.name.as_str())).unwrap_or((fk.ref_schema.as_str(), fk.ref_table.as_str()));
     let quiet_parent = parent_quiet(parent.map(|row| (row.deletes, row.updates)), fk, catalog.usage().covers_week());

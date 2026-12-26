@@ -203,6 +203,7 @@ pub fn table(row: &impl NativeRow) -> Result<TableStat> {
         lob_bytes: None,
         overflow_bytes: None,
         counters_since: None,
+        counted_from: None,
         unfinished_index_operation: None,
         definition: None,
     })
@@ -609,6 +610,7 @@ fn project_archived_table(props: &BTreeMap<String, String>, estimated_rows: Opti
         storage: None,
         partition_of: props.get("partition_of").cloned(),
         counters_since: None,
+        counted_from: None,
         unfinished_index_operation: None,
     })
 }

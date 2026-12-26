@@ -1,9 +1,10 @@
 //! Signals that used to raise false flags, through the whole pipeline: each test is one claim a finding made that the
 //! engine's numbers didn't support, and what Culprit says now.
 
+use culprit_check_kit::test_support::counted_for;
 use culprit_core::{Finding, Pressure, QueryCosts, Report, SnapshotDraft as Snapshot, WaitStat};
 use culprit_model::{
-    FileKind, Severity,
+    CounterStart, FileKind, Severity,
     catalog::{ColumnInfo, ConstraintIssue, ConstraintKind, Setting},
     resources::{FileIo, Replica, ReplicaRole, Signal, SignalUnit},
     waits::SignalScope,
@@ -316,9 +317,9 @@ fn updated(s: &mut Snapshot, table: &str, updates: f64, counter_hours: Option<f6
     t.storage = Some(culprit_model::catalog::TableStorage {
         hot_updates: Some(0.0),
         fillfactor: Some(100.0),
-        counter_hours,
         ..Default::default()
     });
+    t.counted_from = counter_hours.and_then(|hours| counted_for(hours, &s.taken_at, CounterStart::StatisticsReset));
 }
 
 // PostgreSQL 15+ leaves stats_reset empty until the first reset and the counters outlive restarts: no rate then, and

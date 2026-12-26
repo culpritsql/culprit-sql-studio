@@ -102,6 +102,7 @@
   "provider.postgres.source.query_families": "query families",
   "provider.postgres.source.replication": "replication",
   "provider.postgres.source.sessions": "session statistics",
+  "provider.postgres.source.set_up": "when the server's data was set up",
   "provider.postgres.source.settings": "settings",
   "provider.postgres.source.shared_memory_allocations": "allocations in PostgreSQL’s main shared-memory segment",
   "provider.postgres.source.sizes": "exact sizes of tables and indexes",

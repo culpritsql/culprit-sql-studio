@@ -7,7 +7,16 @@ fn measured(writes: f64, say_per_day: bool) -> IndexWriteCost {
     let window = CounterWindow { period, days: Some(10.0), say_per_day, may_have_reset: !say_per_day };
     let mut primary = crate::index_remedy::test_index("pk_invoice", &["id"], None);
     (primary.is_primary_key, primary.writes) = (true, Some(writes));
-    IndexWriteCost::measure("dbo", "invoice", window, say_per_day, None, std::iter::once(&primary)).unwrap()
+    IndexWriteCost::measure(
+        "dbo",
+        "invoice",
+        window,
+        say_per_day,
+        None,
+        std::iter::once(&primary),
+        "2026-10-11T12:00:00Z",
+    )
+    .unwrap()
 }
 
 #[test]

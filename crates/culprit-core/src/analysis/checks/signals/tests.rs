@@ -11,13 +11,15 @@ use crate::{Pressure, QueryCosts, WaitStat};
 use culprit_check_kit::{
     Contributions, SharedCheck,
     engine_policy::{AnalysisPolicies, EngineAnalysisPolicy},
+    test_support::counted_for,
 };
 use culprit_model::SignalScope;
-use culprit_model::{Unit, finding::Confidence};
 use culprit_model::{
+    CounterStart,
     catalog::{ColumnHistogram, ConstraintIssue, ConstraintKind},
     resources::{Replica, ReplicaRole, Signal, SignalUnit},
 };
+use culprit_model::{Unit, finding::Confidence};
 use culprit_mssql::{
     catalog::index_operations::contention::{IndexContention, history::events::ESCALATIONS_METRIC},
     hot_rows, lock_escalations,
@@ -1876,7 +1878,7 @@ fn postgres_non_hot_updates_on_referenced_parent_escalate_fk_lock_contention() {
     orders.updates = Some(300_000.0);
     let st = orders.storage.get_or_insert_with(Default::default);
     st.hot_updates = Some(10_000.0);
-    st.counter_hours = Some(24.0);
+    orders.counted_from = counted_for(24.0, &s.taken_at, CounterStart::StatisticsReset);
 
     let hot = test_own_run(&HOT_UPDATES, &s);
     let f = hot.iter().find(|f| f.id == "hot-updates:public.orders").expect("orders hot-updates finding");

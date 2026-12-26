@@ -30,11 +30,13 @@ impl IndexWriteCost {
         covers_week: bool,
         observed: Option<&TableStat>,
         indexes: impl Iterator<Item = &'a IndexStat>,
+        taken_at: &str,
     ) -> Option<Self> {
-        let days = reading.days?;
         let matching = indexes.filter(|i| i.schema.eq_ignore_ascii_case(schema) && i.table.eq_ignore_ascii_case(table));
         let row =
             observed.filter(|row| row.schema.eq_ignore_ascii_case(schema) && row.name.eq_ignore_ascii_case(table));
+        let reading = reading.of_table(row, taken_at);
+        let days = reading.days?;
         let writes = super::table_write_total(row, matching)?;
         let CounterWindow { period, may_have_reset, say_per_day: measured_per_day, .. } = reading;
         let observation = if writes <= 0.0 && covers_week {

@@ -7,7 +7,7 @@ use crate::reads::sources;
 use crate::scan::pressure::ScanPressure as Pressure;
 use crate::scan::{PostgresStatement as QueryStat, PostgresWorkload as Workload, ScanCatalog};
 use crate::statements as pg_statements;
-use culprit_model::catalog::{ConstraintIssue, Setting, TableStorage};
+use culprit_model::catalog::{ConstraintIssue, Setting};
 use culprit_model::{Bounded, Coverage, resources::FileIo};
 use culprit_protocol::text_query::ArrayParameter;
 use culprit_protocol::text_query::{QueryRead, query, query_one};
@@ -35,18 +35,20 @@ pub async fn collect(
             }
         }
     }
-    if let Some(mut by_table) =
-        coverage.read(&crate::PostgresRead::HeapStorage.source(), storage(client, probe.version_num).await)
-    {
+    let stored = storage(client, probe).await;
+    if let Some(stored) = coverage.read(&crate::PostgresRead::HeapStorage.source(), stored) {
+        let set_up = set_up(client, probe, &stored, &mut coverage).await;
+        let details = stored.into_iter().map(|table| maintenance::project_table_storage(table, set_up.as_ref()));
+        let mut by_table: HashMap<_, _> = details.collect();
         // Without the estimate, the updates that didn't fit on their page still stand.
         for (table, bytes) in coverage.read(&sources::BLOAT_ESTIMATE, bloat(client).await).unwrap_or_default() {
-            if let Some(storage) = by_table.get_mut(&table) {
-                storage.bloat_bytes = Some(bytes);
+            if let Some(details) = by_table.get_mut(&table) {
+                details.storage.bloat_bytes = Some(bytes);
             }
         }
         for t in &mut catalog.tables {
-            if let Some(s) = by_table.get(&(t.schema.clone(), t.name.clone())) {
-                t.storage = Some(s.clone());
+            if let Some(details) = by_table.remove(&(t.schema.clone(), t.name.clone())) {
+                (t.storage, t.counted_from) = (Some(details.storage), details.counted_from);
             }
         }
     }
@@ -112,16 +114,30 @@ async fn attach_costs(
     pg_statements::attach_cost_rows(queries, &rows)
 }
 
-async fn storage(
+async fn storage(client: &mut impl QueryRead, probe: &Probe) -> culprit_model::Result<Vec<maintenance::HeapStorage>> {
+    let sql = maintenance::heap_storage_sql(probe.version_num);
+    query(client, &sql).await?.iter().map(maintenance::decode_heap_storage).collect()
+}
+
+/// When the server's data was set up. It is asked for only if the last reset doesn't date the counters. Aurora has no
+/// such data of its own.
+async fn set_up(
     client: &mut impl QueryRead,
-    version_num: u32,
-) -> culprit_model::Result<HashMap<(String, String), TableStorage>> {
-    let sql = maintenance::heap_storage_sql(version_num);
-    query(client, &sql)
-        .await?
-        .iter()
-        .map(|row| maintenance::decode_heap_storage(row).map(maintenance::project_table_storage))
-        .collect()
+    probe: &Probe,
+    tables: &[maintenance::HeapStorage],
+    coverage: &mut Coverage,
+) -> Option<culprit_model::UtcInstant> {
+    let unasked = probe.version_num < crate::instance::MIN_INSTANCE_VERSION
+        || probe.platform == Some(culprit_model::Platform::AmazonAurora)
+        || tables.iter().all(|table| table.counted_from(None).is_some());
+    if unasked {
+        return None;
+    }
+    let answer = query(client, maintenance::SET_UP_SQL).await.and_then(|rows| {
+        let row = rows.first().ok_or_else(|| culprit_protocol::CollectionStop::InvalidPage.error())?;
+        maintenance::decode_set_up(row)
+    });
+    coverage.read(&sources::SET_UP, answer)
 }
 
 /// The estimated bloat of every table. A list that was cut would leave out columns, and so estimate too much. It asks for
@@ -206,6 +222,36 @@ mod tests {
         let state = |source: &culprit_model::Source| source_outcome(&coverage.outcomes(), source.name).unwrap().state;
         assert_eq!(state(&sources::TABLE_STORAGE), SourceState::Collected);
         assert_eq!(state(&sources::BLOAT_ESTIMATE), SourceState::Unavailable);
+    }
+
+    /// PostgreSQL 15 and later knows no reset until the first one. Then the server's data dates the counters.
+    #[tokio::test]
+    async fn the_servers_data_dates_counters_that_were_never_reset() {
+        let row = |fields: &[(&str, Option<&str>)]| {
+            Row::from_fields(fields.iter().map(|(name, value)| ((*name).to_owned(), value.map(str::to_owned))))
+        };
+        let table = |reset| {
+            let empty = ["hot", "new_page", "planner_rows", "fillfactor", "oldest_use"].map(|name| (name, None));
+            let named = [("relation_oid", Some("7")), ("schema_name", Some("app")), ("table_name", Some("orders"))];
+            row(&[&empty[..], &named, &[("stats_reset", reset)]].concat())
+        };
+        let set_up = || row(&[("set_up_seconds", Some("1790000000"))]);
+        for (reset, platform, asked) in [
+            (None, None, true),
+            (Some("2026-10-01T00:00:00Z"), None, false),
+            (None, Some(culprit_model::Platform::AmazonAurora), false),
+        ] {
+            let mut probe =
+                crate::probe::decode_probe(&Row::from_fields([]), "db.invalid", crate::reads::fixture_owner()).probe;
+            (probe.version_num, probe.platform) = (170_000, platform);
+            let mut reader =
+                Reader { replies: [Ok(vec![table(reset)]), Ok(vec![set_up()])].into(), ..Reader::default() };
+            let mut coverage = culprit_model::Coverage::default();
+            let stored = super::storage(&mut reader, &probe).await.unwrap();
+            let from = super::set_up(&mut reader, &probe, &stored, &mut coverage).await;
+            assert_eq!(from.map(|at| at.as_str().to_owned()), asked.then(|| "2026-09-21T14:13:20Z".to_owned()));
+            assert_eq!(reader.calls.len(), if asked { 2 } else { 1 }, "{reset:?} {platform:?}");
+        }
     }
 
     #[tokio::test]

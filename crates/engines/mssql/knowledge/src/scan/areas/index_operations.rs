@@ -1,9 +1,9 @@
 //! Only confirmed catalogue reads can contribute forwarded fetches or contention.
 use crate::catalog::index_operations::summary::{CounterSource, Summary};
 use crate::catalog::projection::{MssqlIndexExt, ProjectedIndex, ProjectedTable};
-use crate::catalog::reads::index_operations::application;
+use crate::catalog::reads::{index_operations::application, server_start};
 use culprit_model::{
-    Coverage, IndexState,
+    CountedFrom, Coverage, IndexState, UtcInstant,
     catalog::{IndexStat, TableStat},
 };
 use culprit_protocol::saved_scan::ScanCatalog;
@@ -35,6 +35,15 @@ fn mark_rebuilds<'a>(counted: &Summary, indexes: impl Iterator<Item = &'a mut In
     }
 }
 
+/// One start stands for all usage counters of a table. The forwarded fetches come from another connection, which another
+/// server may have answered. So the table keeps the earlier of the two starts, or none.
+fn date_forwarded<'a>(started: Option<&UtcInstant>, tables: impl Iterator<Item = &'a mut TableStat>) {
+    for table in tables.filter(|table| table.forwarded_fetches.is_some()) {
+        let both = table.counted_from.take().zip(started);
+        table.counted_from = both.map(|(from, at)| CountedFrom { at: from.at.min(at.clone()), proof: from.proof });
+    }
+}
+
 pub async fn collect(
     sessions: &impl crate::scan::ScanSessions,
     probe: &crate::probe::Probe,
@@ -43,6 +52,11 @@ pub async fn collect(
 ) -> Coverage {
     let mut reader = sessions.application();
     let result = application(&mut reader).await;
+    let dated = tables.iter().any(|table| table.row.counted_from.is_some());
+    let started = match &result {
+        Ok(read) if dated && !read.summary.forwarded.is_empty() => Some(server_start::read(&mut reader).await),
+        _ => None,
+    };
     let result = crate::session::finish(&mut reader, result).await;
     let mut coverage = Coverage::default();
     match result {
@@ -55,6 +69,11 @@ pub async fn collect(
         Ok(read) => {
             mark_rebuilds(&read.summary, indexes.iter_mut().map(|index| &mut index.row));
             read.summary.record(&mut Acquired { tables, indexes });
+            if let Some(Err(error)) = &started {
+                coverage.source_failed(&crate::sources::SERVER_START, error);
+            }
+            let started = started.and_then(Result::ok);
+            date_forwarded(started.as_ref(), tables.iter_mut().map(|table| &mut table.row));
             for CounterSource { source, rows, gap } in read.summary.sources() {
                 coverage.completed(source, rows);
                 coverage.unread_counts(source, &read.unread_counts(source));

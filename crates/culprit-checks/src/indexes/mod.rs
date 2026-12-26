@@ -169,6 +169,7 @@ impl<'a> AdmittedCatalog<'a> {
             self.usage().covers_week(),
             self.base.table(schema, table),
             self.base.fields().indexes.iter(),
+            self.base.fields().taken_at.as_str(),
         )
     }
 

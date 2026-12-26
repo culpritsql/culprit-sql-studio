@@ -1,8 +1,8 @@
 //! Heap, freeze, WAL and job evidence. Each query keeps its original counter population.
 
-use crate::family::iso_seconds;
+use crate::family::{iso_micros, iso_seconds};
 use culprit_model::catalog::options;
-use culprit_model::{Counter, UtcInstant};
+use culprit_model::{CountedFrom, Counter, CounterStart, UtcInstant};
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
@@ -15,7 +15,10 @@ pub struct HeapStorage {
     pub dead_rows: Option<Counter>,
     pub planner_rows: Option<f64>,
     pub fillfactor: Option<f64>,
-    pub counter_hours: Option<f64>,
+    /// The database's last statistics reset. That of a single table moves it, too.
+    pub stats_reset: Option<UtcInstant>,
+    /// The oldest use of any table that the statistics still know.
+    pub oldest_use: Option<UtcInstant>,
     pub options: Vec<String>,
     pub partition_bound: Option<String>,
     pub triggers: Vec<String>,
@@ -73,15 +76,17 @@ pub fn heap_storage_sql(version_num: u32) -> String {
     } else {
         "NULL::text"
     };
-    // The counters run from the database's last statistics reset. PostgreSQL 15+ leaves stats_reset empty until the
-    // first one, and the counters outlive a clean restart: their age is then unknown, never the server's uptime.
+    let scanned = if version_num >= 160_000 { ", s.last_seq_scan, s.last_idx_scan" } else { "" };
+    let stats_reset = iso_micros("d.stats_reset");
+    let oldest_use = iso_micros(&format!(
+        "min(least(s.last_vacuum, s.last_autovacuum, s.last_analyze, s.last_autoanalyze{scanned})) OVER ()"
+    ));
     format!(
         "SELECT s.relid::text AS relation_oid, s.schemaname AS schema_name, s.relname AS table_name, s.n_tup_hot_upd AS hot, {new_page} AS new_page,
                 (SELECT substring(o FROM 'fillfactor=([0-9]+)')::float8 FROM unnest(c.reloptions) AS o
                   WHERE o LIKE 'fillfactor=%') AS fillfactor,
                 CASE WHEN c.reltuples >= 0 THEN c.reltuples::float8 END AS planner_rows,
-                (SELECT extract(epoch FROM now() - d.stats_reset) / 3600 FROM pg_stat_database d
-                  WHERE d.datname = current_database()) AS counter_hours,
+                {stats_reset} AS stats_reset, {oldest_use} AS oldest_use,
                 {OPTIONS_SQL} AS options,
                 {partition_bound} AS partition_bound,
                 (SELECT string_agg(
@@ -92,7 +97,8 @@ pub fn heap_storage_sql(version_num: u32) -> String {
                             chr(31) ORDER BY tg.tgname)
                    FROM pg_trigger tg
                   WHERE tg.tgrelid = c.oid AND NOT tg.tgisinternal AND tg.tgenabled <> 'D' AND (tg.tgtype & 28) <> 0) AS triggers
-           FROM pg_stat_user_tables s JOIN pg_class c ON c.oid = s.relid"
+           FROM pg_stat_user_tables s JOIN pg_class c ON c.oid = s.relid
+           LEFT JOIN pg_stat_database d ON d.datname = current_database()"
     )
 }
 
@@ -249,7 +255,7 @@ pub(crate) fn storage_options(joined: &str) -> Vec<String> {
 }
 
 pub fn decode_heap_storage(row: &impl culprit_protocol::NativeRow) -> culprit_model::Result<HeapStorage> {
-    use crate::row_helpers::{integer, invalid, list, number, opt_text, text};
+    use crate::row_helpers::{integer, invalid, list, opt_text, text};
     let optional = |alias| row.value(alias).ok_or_else(invalid);
     let count = |alias| optional(alias)?.map(Counter::parse).transpose();
     let real = |alias| {
@@ -267,7 +273,8 @@ pub fn decode_heap_storage(row: &impl culprit_protocol::NativeRow) -> culprit_mo
         dead_rows: None,
         planner_rows: real("planner_rows")?,
         fillfactor: real("fillfactor")?,
-        counter_hours: number(row, "counter_hours").filter(|hours| *hours > 0.0),
+        stats_reset: optional("stats_reset")?.map(UtcInstant::parse).transpose()?,
+        oldest_use: optional("oldest_use")?.map(UtcInstant::parse).transpose()?,
         options: opt_text(row, "options").as_deref().map(storage_options).unwrap_or_default(),
         partition_bound: opt_text(row, "partition_bound").filter(|value| !value.is_empty()),
         triggers: list(row, "triggers").into_iter().filter(|value| !value.is_empty()).collect(),
@@ -276,25 +283,52 @@ pub fn decode_heap_storage(row: &impl culprit_protocol::NativeRow) -> culprit_mo
     })
 }
 
-pub fn project_table_storage(native: HeapStorage) -> ((String, String), culprit_model::catalog::TableStorage) {
+/// What the storage read adds to a table: how it is stored, and since when it can have been counted at the most.
+pub struct TableDetails {
+    pub storage: culprit_model::catalog::TableStorage,
+    pub counted_from: Option<CountedFrom>,
+}
+
+/// PostgreSQL's identifier of a server holds the second in which its data was set up. An upgrade to a new major version
+/// sets it up again, and leaves the counters behind.
+pub const SET_UP_SQL: &str =
+    "SELECT (system_identifier >> 32)::text AS set_up_seconds FROM pg_catalog.pg_control_system()";
+
+pub fn decode_set_up(row: &impl culprit_protocol::NativeRow) -> culprit_model::Result<UtcInstant> {
+    let seconds = crate::row_helpers::integer(row, "set_up_seconds")?;
+    let millis = i64::try_from(seconds).ok().and_then(|seconds| seconds.checked_mul(1_000));
+    UtcInstant::from_millis(millis.ok_or_else(crate::row_helpers::invalid)?)
+}
+
+impl HeapStorage {
+    /// Since when its counters can have run at the most. PostgreSQL 15 and later has no reset until the first one, and
+    /// the counters outlive a clean restart, so the server's uptime says nothing. If any table still knows an older use,
+    /// only a single table was reset. Then, and without a reset, they are never older than the server's data.
+    pub fn counted_from(&self, set_up: Option<&UtcInstant>) -> Option<CountedFrom> {
+        [(self.stats_reset.as_ref(), CounterStart::StatisticsReset), (set_up, CounterStart::ServerSetUp)]
+            .into_iter()
+            .filter_map(|(at, proof)| Some(CountedFrom { at: at?.clone(), proof }))
+            .find(|from| self.oldest_use.as_ref().is_none_or(|used| from.at <= *used))
+    }
+}
+
+pub fn project_table_storage(native: HeapStorage, set_up: Option<&UtcInstant>) -> ((String, String), TableDetails) {
+    let counted_from = native.counted_from(set_up);
     let mut options = native.options;
     if let Some(bound) = native.partition_bound {
         options.push(options::partition_bound(bound));
     }
     options.extend(native.triggers.into_iter().map(options::trigger_definition));
-    (
-        (native.schema_name, native.table_name),
-        culprit_model::catalog::TableStorage {
-            hot_updates: native.hot_updates.map(|count| count.get() as f64),
-            new_page_updates: native.new_page_updates.map(|count| count.get() as f64),
-            fillfactor: Some(native.fillfactor.unwrap_or(100.0)),
-            bloat_bytes: None,
-            counter_hours: native.counter_hours,
-            planner_rows: native.planner_rows,
-            options,
-            partition_expiry: None,
-        },
-    )
+    let storage = culprit_model::catalog::TableStorage {
+        hot_updates: native.hot_updates.map(|count| count.get() as f64),
+        new_page_updates: native.new_page_updates.map(|count| count.get() as f64),
+        fillfactor: Some(native.fillfactor.unwrap_or(100.0)),
+        bloat_bytes: None,
+        planner_rows: native.planner_rows,
+        options,
+        partition_expiry: None,
+    };
+    ((native.schema_name, native.table_name), TableDetails { storage, counted_from })
 }
 
 /// One table's pages, rows, block size, fillfactor and column layouts, keyed by relation name.
@@ -475,13 +509,56 @@ mod tests {
     #[test]
     fn heap_and_freeze_queries_keep_native_options_and_counter_populations() {
         let older = heap_storage_sql(150_000);
-        assert!(older.contains("NULL::float8 AS new_page"));
+        assert!(older.contains("NULL::float8 AS new_page") && !older.contains("last_seq_scan"));
         let current = heap_storage_sql(160_000);
-        for field in ["s.n_tup_newpage_upd", "counter_hours", "c.reloptions", "partition_bound", "AS triggers"] {
+        for field in [
+            "s.n_tup_newpage_upd",
+            "AS stats_reset",
+            "AS oldest_use",
+            "s.last_seq_scan",
+            "c.reloptions",
+            "partition_bound",
+            "AS triggers",
+        ] {
             assert!(current.contains(field), "{field}");
         }
         assert!(FREEZE_SQL.contains("autovacuum_multixact_freeze_max_age=%"));
         assert!(FREEZE_SQL.contains("n.nspname NOT LIKE 'pg_temp_%'"));
+    }
+
+    #[test]
+    fn a_table_counts_from_the_reset_of_all_or_from_the_day_the_server_was_set_up() {
+        use CounterStart::{ServerSetUp, StatisticsReset};
+        let at = |day: u32| UtcInstant::parse(&format!("2026-10-{day:02}T12:00:00Z")).unwrap();
+        let row = |reset: Option<u32>, used: Option<u32>| HeapStorage {
+            relation_oid: 1,
+            schema_name: "app".into(),
+            table_name: "orders".into(),
+            hot_updates: None,
+            new_page_updates: None,
+            dead_rows: None,
+            planner_rows: None,
+            fillfactor: None,
+            stats_reset: reset.map(at),
+            oldest_use: used.map(at),
+            options: Vec::new(),
+            partition_bound: None,
+            triggers: Vec::new(),
+            last_autovacuum: None,
+            bloat_bytes: None,
+        };
+        for (reset, used, set_up, expected) in [
+            (Some(9), Some(10), Some(1), Some((9, StatisticsReset))),
+            (Some(9), None, None, Some((9, StatisticsReset))),
+            (Some(9), Some(4), Some(1), Some((1, ServerSetUp))),
+            (Some(9), Some(4), None, None),
+            (None, Some(4), Some(1), Some((1, ServerSetUp))),
+            (None, Some(4), Some(5), None),
+            (None, None, None, None),
+        ] {
+            let from = row(reset, used).counted_from(set_up.map(at).as_ref());
+            assert_eq!(from, expected.map(|(day, proof)| CountedFrom { at: at(day), proof }), "{reset:?} {used:?}");
+        }
     }
 
     #[test]

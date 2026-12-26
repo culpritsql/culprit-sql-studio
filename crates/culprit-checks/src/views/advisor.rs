@@ -234,8 +234,7 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
             &links,
         );
         cleanups.retain(|row| !observed.ambiguous(&row.schema, &row.table));
-        let tables =
-            tables::table_advice(self.catalog, observed.roots(), self.findings, &statements, self.reading, &since);
+        let tables = tables::table_advice(self.catalog, observed.roots(), self.findings, &statements, self.reading);
         let unjudged = self.unjudged(plans_read > 0);
         let mut advice = IndexAdvice {
             connection: self.connection.to_owned(),
@@ -282,7 +281,11 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
             });
         let tables = if !counted {
             Some((AdviceGap::NoUsageCounters, message!("view.advisor.unjudged.no_table_usage")))
-        } else if self.reading.days.is_none() {
+        } else if self
+            .tables
+            .roots()
+            .all(|row| self.reading.of_table(Some(row.table_stat()), self.catalog.taken_at).days.is_none())
+        {
             Some((AdviceGap::YoungUsageCounters, message!("view.advisor.unjudged.young_table_usage")))
         } else {
             None

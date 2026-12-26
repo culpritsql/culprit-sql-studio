@@ -130,9 +130,16 @@ impl ScanEvidenceSource for Snapshot {
                 has_storage: t.storage.is_some(),
             };
             table_is_measured(facts, measure, || {
-                crate::analysis::indexes::measured_writes(self, &t.schema, &t.name).is_some()
+                let indexes = self.indexes_on(&t.schema, &t.name).map(|index| &index.base);
+                culprit_check_kit::index_findings::table_write_total(Some(&t.base), indexes).is_some()
             })
         })
+    }
+
+    fn all_tables_dated(&self) -> bool {
+        let uptime_hours = self.pressure.as_ref().and_then(|pressure| pressure.uptime_hours);
+        let days = |table| culprit_check_kit::settings::table_counter_days(Some(table), uptime_hours, &self.taken_at);
+        self.tables.iter().all(|table| days(&table.base).is_some())
     }
 
     fn index_usage_scope(&self) -> Option<culprit_model::catalog::IndexUsageScope> {

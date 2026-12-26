@@ -1561,6 +1561,7 @@
   "support.since.performance_schema": "since the server started or its performance_schema counters were last reset",
   "support.since.reset": "since its statistics were last reset",
   "support.since.restart": "since the server last restarted",
+  "support.since.set_up": "since the server's data was set up",
   "support.since.unknown": "in the recorded counters",
   "support.times": "{n, plural, =1 {once} other {{count} times}}"
 }
