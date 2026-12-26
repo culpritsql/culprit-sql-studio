@@ -202,13 +202,16 @@ pub fn push_checkpoint_signals(counts: &Checkpoints, p: &mut ScanPressure) {
 
 pub fn push_wal_buffers_full_signal(row: &impl NativeRow, p: &mut ScanPressure) {
     if let Some(full) = number(row, "wal_buffers_full").filter(|n| *n > 0.0) {
-        p.base.signals.push(Signal::new(
-            "wal-buffers-full",
-            culprit_model::message!("provider.postgres.signal.wal_buffers_full"),
-            full,
-            SignalUnit::Count,
-            SignalScope::SinceStartup,
-        ));
+        p.base.signals.push(
+            Signal::new(
+                signal_id::WAL_BUFFERS_FULL,
+                culprit_model::message!("provider.postgres.signal.wal_buffers_full"),
+                full,
+                SignalUnit::Count,
+                SignalScope::SinceStartup,
+            )
+            .counted_for(number(row, "counted_hours")),
+        );
     }
 }
 

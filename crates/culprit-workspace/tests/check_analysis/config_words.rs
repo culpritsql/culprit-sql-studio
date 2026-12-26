@@ -796,14 +796,14 @@ fn postgres_memory_settings_say_what_they_hold() {
     all.extend(only(&s, "config:shared_buffers"));
     // WAL buffers filled, at their default and set.
     let mut s = fixture("postgres-demo.json");
-    s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(24.0);
-    s.pressure.as_mut().unwrap().signals.push(Signal::new(
+    let filled = Signal::new(
         "wal-buffers-full",
         "WAL buffer full writes",
         30_000.0,
         SignalUnit::Count,
         SignalScope::SinceStartup,
-    ));
+    );
+    s.pressure.get_or_insert_with(Default::default).signals.push(filled.counted_for(Some(24.0)));
     s.settings.retain(|x| x.name != "wal_buffers");
     all.extend(only(&s, "config:wal_buffers"));
     set(&mut s, "wal_buffers", "16MB");

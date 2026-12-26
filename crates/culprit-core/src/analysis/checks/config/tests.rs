@@ -718,15 +718,20 @@ fn sqlite_rows_that_break_a_foreign_key_are_named_and_a_shared_copy_hides_their_
 #[test]
 fn postgres_wal_buffers_full_and_mysql_buffer_pool_wait_free() {
     let mut pg = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
-    pg.pressure.get_or_insert_with(Default::default).uptime_hours = Some(24.0);
-    pg.pressure.as_mut().unwrap().signals.push(culprit_model::resources::Signal::new(
+    let filled = culprit_model::resources::Signal::new(
         "wal-buffers-full",
         "WAL buffer full writes",
         30_000.0,
         culprit_model::resources::SignalUnit::Count,
         culprit_model::waits::SignalScope::SinceStartup,
-    ));
+    );
     set(&mut pg, "wal_buffers", "16MB");
+    // PostgreSQL doesn't say how long it runs. The counter has a time of its own, and without it nobody knows the rate.
+    for (counted, is_found) in [(None, false), (Some(24.0), true), (Some(48.0), false)] {
+        pg.pressure.get_or_insert_with(Default::default).signals = vec![filled.clone().counted_for(counted)];
+        assert_eq!(found(&check_config(&pg), "config:wal_buffers").is_some(), is_found, "{counted:?}");
+    }
+    pg.pressure.as_mut().unwrap().signals = vec![filled.counted_for(Some(24.0))];
     let out = check_config(&pg);
     let f = found(&out, "config:wal_buffers").expect("wal_buffers finding");
     assert!(f.title.contains("WAL buffers filled 30K times"), "{}", f.title);

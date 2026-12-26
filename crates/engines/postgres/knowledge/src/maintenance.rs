@@ -106,13 +106,11 @@ pub const FREEZE_SQL: &str = "SELECT current_database() AS subject, mxid_age(dat
  WHERE c.relkind IN ('r', 'm') AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_temp_%'";
 
 pub fn wal_sql(version: u32) -> Option<&'static str> {
-    match version {
-        180_000.. => Some("SELECT wal_buffers_full FROM pg_catalog.pg_stat_wal"),
-        140_000.. => Some("SELECT stats_reset,wal_bytes::text,wal_buffers_full::text,
-            CASE WHEN current_setting('track_wal_io_timing')='on' THEN wal_write_time END AS write_ms,
-            CASE WHEN current_setting('track_wal_io_timing')='on' THEN wal_sync_time END AS sync_ms FROM pg_catalog.pg_stat_wal"),
-        _ => None,
-    }
+    (version >= 140_000).then_some(
+        "SELECT wal_buffers_full::text AS wal_buffers_full,
+                (extract(epoch FROM now() - stats_reset) / 3600)::float8 AS counted_hours
+           FROM pg_catalog.pg_stat_wal",
+    )
 }
 
 /// Before PostgreSQL 18 the WAL flush counts and time are still in pg_stat_wal.
@@ -496,6 +494,8 @@ mod tests {
         assert!(current.contains("sum(fsync_time)"));
         assert!(!current.contains("op_bytes"));
         assert!(wal_flush_sql(180_000).is_none());
-        assert_eq!(wal_sql(180_000), Some("SELECT wal_buffers_full FROM pg_catalog.pg_stat_wal"));
+        assert_eq!(wal_sql(180_000), wal_sql(140_000));
+        assert!(wal_sql(180_000).unwrap().contains("stats_reset"), "a count without its time says nothing");
+        assert_eq!(wal_sql(130_000), None);
     }
 }
