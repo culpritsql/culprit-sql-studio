@@ -949,10 +949,11 @@ fn a_deadlock_that_a_server_recorded_names_its_table_and_concerns_no_other_datab
         namespace: NativeIdentity::new("fixture-network"),
         native: NativeIdentity::new("db-host-1"),
     };
-    let mut capture = complete_deadlock_history("2020-01-01T11:56:00Z");
-    capture.source.target = CollectionTarget::Shared(server.clone());
-    capture.source.partition =
-        SourcePartition::InstanceLocal { member: Some(server), epoch: Some("fixture-start".into()) };
+    let RetainedCaptureBuffer { mut source, exported, .. } = complete_deadlock_history("2020-01-01T11:56:00Z");
+    source.target = CollectionTarget::Shared(server.clone());
+    source.partition = SourcePartition::InstanceLocal { member: Some(server), epoch: Some("fixture-start".into()) };
+    let recorded = exported.into_iter().map(|row| row.record).collect();
+    let capture = RetainedCaptureBuffer::new(source, "server-deadlock-complete", recorded);
     let output = policy().analyze_originals(&[&capture.projection()], RECORDED_AT, &display(), vec![]).unwrap();
     output.validate().unwrap();
     let [row] = output.findings.as_slice() else { panic!("{}", output.findings.len()) };
