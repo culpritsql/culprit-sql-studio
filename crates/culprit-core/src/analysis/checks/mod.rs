@@ -124,9 +124,9 @@ pub(crate) fn own_check(declaration: &'static culprit_check_kit::CheckDecl) -> B
 
 pub(crate) type BuiltinCheck = &'static dyn KitCheck;
 
-/// Give every entry of the owners' lists the check that Core runs for it. An entry without a row doesn't compile.
+/// Give every shared check what Core runs for it. One without a row doesn't compile.
 macro_rules! check_table {
-    ($($area:ident { $($owner:ident::$check:ident => $registered:path,)+ })+) => {
+    ($($area:ident { $(Shared::$check:ident => $registered:path,)+ })+) => {
         $(pub(crate) const $area: &[BuiltinCheck] = &[$(&$registered,)+];)+
 
         static ORDER: std::sync::LazyLock<Vec<own::Slot>> =
@@ -138,14 +138,8 @@ macro_rules! check_table {
             ORDER.iter().map(|slot| slot as BuiltinCheck)
         }
 
-        const _: () = {
-            #[allow(dead_code, reason = "It's only matched, to prove that the table has every entry of every list")]
-            enum Listed {
-                Shared(Shared),
-            }
-            let _: fn(Listed) = |check| match check {
-                $($(Listed::$owner($owner::$check) => {})+)+
-            };
+        const _: fn(Shared) = |check| match check {
+            $($(Shared::$check => {})+)+
         };
     };
 }
