@@ -262,7 +262,7 @@ pub(in crate::fleet) fn native_reservation(budget: &CollectionBudget) -> Duratio
 }
 pub(super) fn maximum_job_delay<N>(job: &Job<N>) -> Duration {
     native_reservation(&job.schedule.budget)
-        + failure_delay(job.schedule.every_seconds, u32::MAX)
+        + failure_delay(catalog::longest_period(&job.schedule), u32::MAX)
         + Duration::from_secs(u64::from(job.schedule.jitter_seconds))
 }
 pub(super) fn maximum_focus_delay(cooldown_seconds: u32) -> Duration {

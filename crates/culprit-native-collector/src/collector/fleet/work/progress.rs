@@ -4,7 +4,10 @@
 use super::{CatalogPosition, Checkpoint, Job, OtherDatabase, Outcome, Retained, parse_time, state_failed};
 use chrono::{DateTime, Utc};
 use culprit_core::telemetry::{CollectionManifest, CollectionRequest, CollectionSelection, TelemetryCollection};
-use culprit_model::{CaptureIdentity, Error, Result, error_detail::CollectionStop, locate_error, plan::digest};
+use culprit_model::{
+    CaptureIdentity, Error, Result, StateSourceCoverage, coverage::ListedTables, error_detail::CollectionStop,
+    locate_error, plan::digest,
+};
 use culprit_protocol::{CollectionStatus, FleetGap, FleetGapReason, TelemetryRange};
 
 pub(super) struct Progress {
@@ -14,13 +17,30 @@ pub(super) struct Progress {
     pub(super) durable_gaps: Vec<FleetGap>,
     /// Set when the window had expired before this capture could read it.
     pub(super) expired: Option<Outcome>,
+    has_large_list: bool,
 }
 
 impl Progress {
     pub(super) fn on_complete(&self) -> Outcome {
         // Even a complete artifact can be a bounded prefix of the requested window.
-        if self.next.pending.is_some() { Outcome::ReadFailed } else { Outcome::Complete }
+        match (&self.next.pending, self.has_large_list) {
+            (Some(_), _) => Outcome::ReadFailed,
+            (None, true) => Outcome::LargeList,
+            (None, false) => Outcome::Complete,
+        }
     }
+}
+
+/// A longer list costs its server too much to be read several times a day.
+const LARGE_LIST_ROWS: u32 = 10_000;
+
+/// Whether the source has a long list. One that ended before its last table took as long as a read may, so it counts too.
+fn has_large_list(manifest: &CollectionManifest) -> bool {
+    let snapshot = manifest.description.as_ref().and_then(|source| source.observation.snapshot());
+    snapshot.filter(|snapshot| snapshot.dataset.is_catalog()).is_some_and(|list| {
+        let ended_early = |source: &StateSourceCoverage| matches!(source.tables, Some(ListedTables::First { .. }));
+        list.records > LARGE_LIST_ROWS || list.sources.iter().any(ended_early)
+    })
 }
 
 #[derive(Debug)]
@@ -69,7 +89,13 @@ impl Checkpoint {
             CollectionStatus::Incomplete(CollectionStop::Pressure | CollectionStop::PressureUnavailable)
         );
         if is_refused && self.reopen_window() {
-            return Ok(Progress { next: self, event_gap: None, durable_gaps: vec![], expired: None });
+            return Ok(Progress {
+                next: self,
+                event_gap: None,
+                durable_gaps: vec![],
+                expired: None,
+                has_large_list: false,
+            });
         }
         let gap = |range: &TelemetryRange, reason| {
             record_gap(job, range, reason, Some(&manifest.capture), now).map_err(Refusal::Checkpoint)
@@ -137,7 +163,7 @@ impl Checkpoint {
             self.pending = None;
             self.pending_gap = None;
         }
-        Ok(Progress { next: self, event_gap, durable_gaps, expired })
+        Ok(Progress { next: self, event_gap, durable_gaps, expired, has_large_list: has_large_list(manifest) })
     }
 
     /// A window begins before the end of the last one, so a read that stopped early can end before it too.

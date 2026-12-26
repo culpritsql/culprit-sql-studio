@@ -133,6 +133,8 @@ struct Schedule {
     rests_until: Option<Instant>,
     last_attempt: Option<Instant>,
     last_complete: Option<Instant>,
+    /// A long list is read less often than its schedule says, and then the last complete read names the next one.
+    pause_after_complete: Option<Instant>,
     /// When its server last answered it, also if there was nothing to read yet or only a part came.
     last_answer: Option<Instant>,
     last_failed: bool,
@@ -184,6 +186,7 @@ impl Schedule {
             CollectionStatus::Complete => {
                 self.complete = self.complete.saturating_add(1);
                 self.last_complete = Some(now);
+                self.pause_after_complete = rest_after(event, now);
                 self.last_failed = false;
                 self.stopped = None;
                 self.refused = None;
@@ -220,7 +223,8 @@ impl Schedule {
         }
     }
     fn overdue(&self, now: Instant, started: Instant) -> bool {
-        now.duration_since(self.last_complete.unwrap_or(started)) > self.maximum_silence
+        let since = self.last_complete.max(self.pause_after_complete).unwrap_or(started);
+        now.saturating_duration_since(since) > self.maximum_silence
     }
     /// Whether an attempt should have come by now. Work that waits for room in the outbox isn't late.
     fn late(&self, now: Instant, started: Instant, room_refused: Option<Instant>) -> bool {
@@ -298,6 +302,7 @@ impl CollectorHealth {
                     rests_until: None,
                     last_attempt: None,
                     last_complete: None,
+                    pause_after_complete: None,
                     last_answer: None,
                     last_failed: false,
                     stopped: None,

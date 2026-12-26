@@ -51,7 +51,8 @@ pub(in crate::health) fn pass(health: &CollectorHealth, minutes: u64) {
                 for at in [last_attempt, last_complete, last_answer, failed_at].into_iter().flatten() {
                     *at -= earlier;
                 }
-                for at in [&mut schedule.restored_due, &mut schedule.rests_until].into_iter().flatten() {
+                let Schedule { restored_due, rests_until, pause_after_complete, .. } = schedule;
+                for at in [restored_due, rests_until, pause_after_complete].into_iter().flatten() {
                     *at -= earlier;
                 }
             }
@@ -90,6 +91,29 @@ fn a_fleet_that_stops_after_its_first_round_is_not_ready_as_soon_as_its_fastest_
     assert!(metrics.contains("culprit_collector_readiness_reason{reason=\"reads-late\",blocking=\"0\"} 1\n"));
     attempt(&health, "poll", CollectionStatus::Incomplete(CollectionStop::SourceUnavailable), None);
     is(&health, true, &["reads-failing"], "a failed attempt is an attempt, but the last complete poll is long ago");
+}
+
+/// Its interval says six hours, but a long list is read once a day.
+#[test]
+fn a_long_list_that_waits_for_its_next_day_is_neither_late_nor_overdue() {
+    let health = CollectorHealth::new(&Inventory(&[("list", "pool")]), "alpha").unwrap();
+    health.initialized().unwrap();
+    health.outbox(&status(0)).unwrap();
+    let silence = health.with(|state| state.schedules.values().next().unwrap().maximum_silence).unwrap();
+    let (day, silence) = (24 * 60, silence.as_secs().div_ceil(60));
+    let is_overdue = |health: &CollectorHealth| {
+        let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        metrics.lines().any(|line| line.starts_with("culprit_collector_schedule_overdue{") && line.ends_with(" 1"))
+    };
+    attempt(&health, "list", CollectionStatus::Complete, Some(24 * 60 * 60));
+    pass(&health, day);
+    is(&health, true, &[], "its next read is due now");
+    assert!(!is_overdue(&health));
+    pass(&health, silence);
+    assert!(is_overdue(&health));
+    attempt(&health, "list", CollectionStatus::Complete, None);
+    pass(&health, silence);
+    assert!(is_overdue(&health), "the list has become short, so it's read as often as before");
 }
 
 /// The password expires, or the rights are gone.

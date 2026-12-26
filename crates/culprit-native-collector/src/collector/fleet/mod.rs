@@ -434,6 +434,7 @@ impl<'a> FleetRunner<'a> {
             // its server.
             let decides = settled && result.doubt.is_none() && !result.outcome.sent_nothing();
             let load = result.load_check();
+            let is_large_list = matches!(result.outcome, scheduler::Outcome::LargeList);
             self.scheduler.settle(finished, result.outcome, result.cost, &load).map_err(Ended::unrecorded)?;
             let paused = decides.then(|| {
                 let complete = result.event.status == CollectionStatus::Complete;
@@ -446,7 +447,7 @@ impl<'a> FleetRunner<'a> {
                 .map(|milliseconds| milliseconds.saturating_add(work::millis(times.until_dispatch())));
             // A refused follow-up says itself how long it rests.
             let waits = settled && result.event.refused_followup.is_none() && result.changed.is_none();
-            if waits && result.event.status != CollectionStatus::Complete {
+            if waits && (is_large_list || result.event.status != CollectionStatus::Complete) {
                 // Without a wait of its own it goes on as soon as the queue has room, which no time can tell.
                 result.event.next_allowed_seconds = self.scheduler.rest(finished).filter(|seconds| *seconds > 0);
             }

@@ -106,6 +106,8 @@ struct ScheduledJob<N> {
 }
 pub enum Outcome {
     Complete,
+    /// Complete, and the list of what a schema has is so long that it's read only once a day.
+    LargeList,
     More,
     /// No source progress. Keep the existing backoff without charging a new failure.
     NotReady,
@@ -287,6 +289,7 @@ impl Outcome {
     fn kind(&self) -> OutcomeKind {
         match self {
             Self::Complete
+            | Self::LargeList
             | Self::More
             | Self::ContinueBatch(_)
             | Self::Expired { .. }
@@ -936,7 +939,11 @@ impl<N> ScheduledJob<N> {
                 Err(locate_error!(state_failed()))
             }
             Outcome::ContinueBatch(next) => Ok(self.supports_continuation().then_some(*next)),
-            Outcome::Complete | Outcome::More | Outcome::Expired { .. } | Outcome::Skipped { .. } => Ok(None),
+            Outcome::Complete
+            | Outcome::LargeList
+            | Outcome::More
+            | Outcome::Expired { .. }
+            | Outcome::Skipped { .. } => Ok(None),
             _ => Ok(self.continuation),
         }
     }
@@ -970,7 +977,10 @@ impl<N> ScheduledJob<N> {
         {
             return cadence::CONTINUATION_DELAY;
         }
-        let regular = self.job.schedule.every_seconds;
+        let regular = match outcome {
+            Outcome::LargeList => catalog::longest_period(&self.job.schedule),
+            _ => self.job.schedule.every_seconds,
+        };
         // The costliest queries don't wait a whole period for their next try. Their pool rests as long as before.
         let period = match self.continuation {
             Some(NextBatch::TopQueries) => regular.min(MIN_RESOURCE_GAP_SECONDS),

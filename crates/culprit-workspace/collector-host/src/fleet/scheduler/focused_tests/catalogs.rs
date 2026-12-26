@@ -194,6 +194,29 @@ fn restart_preserves_near_and_expired_catalog_deadlines_instead_of_resetting_gra
     }
 }
 
+/// A collector that starts again in between waits for the rest of the day, too. The next list can be a small one again.
+#[test]
+fn a_large_list_is_read_once_a_day_also_after_a_restart() {
+    let day = 24 * 60 * 60;
+    let next = |dataset, outcome| {
+        let mut inventory = single_target(900);
+        let mut list = inventory.targets[0].schedules[0].clone();
+        (list.id, list.every_seconds) = ("list".into(), 6 * 60 * 60);
+        list.collection = ScheduledCollection::Snapshot { dataset };
+        inventory.targets[0].schedules = vec![list];
+        let (mut scheduler, mut state) = initialize(&inventory);
+        reserve(&mut scheduler, &mut state, 0);
+        finish(&mut scheduler, &mut state, 0, outcome);
+        let resumed = restored(&inventory, state, 3_600);
+        assert_eq!(resumed.jobs[0].due + seconds(3_600), scheduler.jobs[0].due);
+        scheduler.jobs[0].due
+    };
+    assert_eq!(next(SnapshotDataset::Tables, Outcome::LargeList), seconds(day));
+    assert_eq!(next(SnapshotDataset::Indexes, Outcome::LargeList), seconds(day));
+    assert_eq!(next(SnapshotDataset::Tables, Outcome::Complete), seconds(day / 4));
+    assert_eq!(next(SnapshotDataset::Settings, Outcome::LargeList), seconds(day / 4));
+}
+
 #[test]
 fn wall_rollback_cannot_replenish_catalog_grace_or_earn_native_resource_cooldown() {
     let inventory = catalog_inventory();
