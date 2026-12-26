@@ -109,8 +109,22 @@ fn the_held_session_remembers_only_a_single_valid_identity() {
 }
 
 /// Knows one failed insert, answers every other read with no rows, and remembers what was sent.
-#[derive(Default)]
-struct Sent(std::sync::Arc<Mutex<BTreeSet<&'static str>>>);
+#[derive(Clone)]
+struct Sent {
+    statements: std::sync::Arc<Mutex<BTreeSet<&'static str>>>,
+    version: &'static str,
+    /// What the server says about the rights that show every table and column. Without it the answer never comes.
+    sees_all: Option<u8>,
+}
+
+/// Before 24.12 nobody could ask the server for one right.
+const VERSIONS: [&str; 2] = ["23.8.4.69", "26.8.36.3"];
+
+impl Sent {
+    fn on(version: &'static str) -> Self {
+        Self { statements: Default::default(), version, sees_all: Some(1) }
+    }
+}
 
 impl Session for Sent {
     fn endpoint_labels(&self) -> &str {
@@ -125,9 +139,12 @@ impl Session for Sent {
     }
 
     async fn query(&self, statement: &'static str, _: Parameters, _: Reach) -> Result<Vec<u8>> {
-        self.0.lock().unwrap().insert(statement);
+        self.statements.lock().unwrap().insert(statement);
         let rows = if statement == IDENTITY_SQL {
-            serde_json::json!([fixture()])
+            serde_json::json!([Identity { version: self.version.into(), ..fixture() }])
+        } else if [shown::CHECK_TABLES_SQL, shown::CHECK_COLUMNS_SQL].contains(&statement) {
+            let result = self.sees_all.ok_or_else(|| CollectionStop::TimedOut.error())?;
+            serde_json::json!([{ "result": result }])
         } else if statement == RecordedExecution::READ.statements[0] {
             let ClickHouseRequestIdentity { node, query_id, started_us, ended_us, .. } = insert(1_767_322_900_000_000);
             serde_json::json!([ExecutionRow {
@@ -178,7 +195,7 @@ fn a_recipe_declares_exactly_the_statements_that_its_captures_send() {
         })))
     };
     for recipe in recipes() {
-        let selections = match recipe.kind {
+        let selections = || match recipe.kind {
             RecipeKind::Operational => vec![CaptureSelection::Operational(None)],
             RecipeKind::RecordedExecution => {
                 vec![recorded(Some("events"), None), recorded(None, Some(insert(1_767_322_800_000_000)))]
@@ -187,21 +204,75 @@ fn a_recipe_declares_exactly_the_statements_that_its_captures_send() {
             RecipeKind::Activity => vec![CaptureSelection::Activity(None)],
             RecipeKind::CurrentRequestWork => vec![CaptureSelection::Activity(Some(Box::new(one_request())))],
         };
-        let sent = Sent::default().0;
-        for selection in selections {
-            let open = || Ok(Sent(sent.clone()));
+        let mut sent = BTreeSet::new();
+        for (version, selection) in
+            VERSIONS.into_iter().flat_map(|version| selections().into_iter().map(move |one| (version, one)))
+        {
+            let session = Sent::on(version);
+            let open = || Ok(session.clone());
             let mut reader = CaptureReader::new(open, "localhost".into(), 8123, selection, &recipe.budget).unwrap();
             complete(reader.observe()).unwrap();
             assert!(complete(reader.verify()).unwrap());
             assert!(reader.query_count() <= recipe.budget.max_queries, "{}", recipe.id);
+            sent.append(&mut session.statements.lock().unwrap());
         }
-        let (sent, declared) = (sent.lock().unwrap(), recipe.templates().collect());
+        let declared = recipe.templates().collect();
         assert!(sent.is_subset(&declared), "{} sends {:?}", recipe.id, sent.difference(&declared));
         // A scan asks first whether the server keeps plans. A capture reads them, and is told when they aren't there.
         let only_in_a_scan =
             if recipe.kind == RecipeKind::RecordedExecution { &[PLAN_AVAILABILITY_SQL][..] } else { &[] };
         assert_eq!(declared.difference(&sent).copied().collect::<Vec<_>>(), only_in_a_scan, "{}", recipe.id);
     }
+}
+
+/// Without the right to see them, the server lists no part of a table and says nothing. That isn't a table without parts.
+#[test]
+fn a_capture_says_that_a_list_can_be_shorter_than_what_is_there() {
+    let budget = recipes().find(|recipe| recipe.kind == RecipeKind::Operational).unwrap().budget;
+    let captured = |sees_all, budget: &CollectionBudget| {
+        let session = Sent { sees_all, ..Sent::on(VERSIONS[1]) };
+        let selection = CaptureSelection::Operational(None);
+        let mut reader =
+            CaptureReader::new(|| Ok(session.clone()), "localhost".into(), 8123, selection, budget).unwrap();
+        let Capture::Operational(read) = complete(reader.observe()).unwrap() else { panic!("operational capture") };
+        assert!(complete(reader.verify()).unwrap(), "the question leaves room for the last look at the server");
+        read.sources
+    };
+    let parts = |sources: &[StateSourceCoverage]| {
+        let source = sources.iter().find(|source| source.source == Replicas::READ.source.name).unwrap();
+        (source.state, source.failure(), source.unproven_right.clone())
+    };
+    let lacks = Some(culprit_model::SourceFailure::missing(&[shown::SHOW_TABLES]));
+    assert_eq!(parts(&captured(Some(1), &budget)), (SourceState::Empty, None, None));
+    assert_eq!(parts(&captured(Some(0), &budget)), (SourceState::Partial, lacks, None));
+    let not_known = (SourceState::Partial, None, Some(shown::SHOW_TABLES.to_owned()));
+    assert_eq!(parts(&captured(None, &budget)), not_known, "nobody knows it");
+
+    let seen = captured(Some(0), &budget);
+    let hides = |source: &&StateSourceCoverage| source.missing_right.is_some();
+    let log = seen.iter().find(|source| source.source == QueryFamilies::READ.source.name).unwrap();
+    assert!(!hides(&log), "the server refuses its log, it never shortens it");
+    assert!(seen.iter().filter(hides).count() > 1, "one answer serves every list");
+}
+
+#[test]
+fn a_scan_names_the_right_that_shows_every_table_and_the_one_that_shows_every_column() {
+    let closed = |sees_all| {
+        let session = Sent { sees_all, ..Sent::on(VERSIONS[1]) };
+        let options = culprit_model::snapshot_options::SnapshotOptions::default();
+        let environment = culprit_model::Environment::Local;
+        let read = complete(super::scan::acquire(&session, "localhost", 8123, environment, "shop", &options)).unwrap();
+        let fields = read.base().fields();
+        let tables = fields.sources.iter().find(|source| source.source.as_str() == "system.tables").unwrap();
+        (tables.state, fields.closed.iter().map(|closed| closed.right.clone()).collect::<Vec<_>>())
+    };
+    assert_eq!(closed(Some(1)), (SourceState::Empty, vec![]));
+    let (tables, lacks) = closed(Some(0));
+    assert_eq!((tables, lacks.len()), (SourceState::Partial, 2));
+    for right in [shown::SHOW_TABLES, shown::SHOW_COLUMNS] {
+        assert!(lacks.contains(&MissingRight::Named { rights: vec![right.into()] }), "{lacks:?}");
+    }
+    assert_eq!(closed(None), (SourceState::Partial, vec![]), "nobody knows it");
 }
 
 fn smallest_capture_budget() -> CollectionBudget {

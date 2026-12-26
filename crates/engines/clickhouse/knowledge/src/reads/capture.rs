@@ -9,9 +9,12 @@ use crate::evidence::{
 };
 use crate::reads::{
     self, Availability, CapturedRows, DeclaredRead, Effort, HISTORY_MINUTES, IDENTITY_READS, Identity, QueryFamilies,
-    Read, Session, Window, instant, scan_health_reads,
+    Read, Session, Window, instant, scan_health_reads, shown,
 };
-use culprit_model::{DatabaseIdentity, Error, Result, SharedResourceIdentity, StateSourceCoverage};
+use culprit_model::{
+    DatabaseIdentity, Error, Result, SharedResourceIdentity, SourceState, StateSourceCoverage, coverage::HiddenRows,
+    error::Held,
+};
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionTarget, SourcePartition, SourceShutdown};
 
 pub use activity::{ActivityFocus, ActivityFrame};
@@ -147,6 +150,29 @@ impl<S: Session> CaptureReader<S> {
 }
 
 impl<S: Session> CaptureReader<S> {
+    /// One question for all sources whose rows the server leaves out if the login may not see their tables.
+    async fn proven(&mut self, mut samples: CapturedSamples, owner: &Identity) -> Result<CapturedSamples> {
+        let needs = |source: &StateSourceCoverage| {
+            let read = reads::READS.iter().find(|read| read.source.name == source.source)?;
+            read.source.needs.iter().any(|need| need.every_row.is_some()).then_some(read.source.needs)
+        };
+        if !samples.sources.iter().any(|source| source.state != SourceState::Unavailable && needs(source).is_some()) {
+            return Ok(samples);
+        }
+        let held = if self.effort.charge_a_spare(IDENTITY_READS - 1) {
+            shown::held(&self.client, owner, shown::SHOW_TABLES).await
+        } else {
+            Held::NotKnown
+        };
+        culprit_protocol::confirm_shutdown(self.client.shutdown(), Ok(()))?;
+        let proven = samples.sources.into_iter().map(|source| match needs(&source) {
+            Some(needs) => source.without_hidden(HiddenRows::of(needs, &[], |_| held)),
+            None => source,
+        });
+        samples.sources = proven.collect();
+        Ok(samples)
+    }
+
     pub async fn observe(&mut self) -> Result<Capture> {
         let CapturePhase::Ready(selection) = std::mem::replace(&mut self.phase, CapturePhase::Finished) else {
             return Err(CollectionStop::InvalidPage.error());
@@ -185,10 +211,11 @@ impl<S: Session> CaptureReader<S> {
         };
         let started = owner.clock()?;
         let window = Window::ending(started, HISTORY_MINUTES)?;
-        let CapturedSamples { records, sources } = match focus.as_deref() {
+        let samples = match focus.as_deref() {
             Some(focus) => self.followup(focus, owner, target, &budget).await?,
             None => self.baseline(owner, &window, &budget).await?,
         };
+        let CapturedSamples { records, sources } = self.proven(samples, owner).await?;
         let after = self.owner().await?;
         if &after.target(&self.host, self.port) != target {
             return Err(CollectionStop::SourceChanged.error());

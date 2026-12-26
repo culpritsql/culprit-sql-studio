@@ -1,5 +1,5 @@
 //! Source declarations shared by scan, selected reads and replay.
-use culprit_model::{Capability, Result, Source, SourceId, catalog_key, error::DeclaredRight};
+use culprit_model::{Capability, Result, Source, SourceId, catalog_key};
 use culprit_protocol::{CollectionBudget, CollectionStop, EngineTypes};
 use serde::{Deserialize, de::DeserializeOwned};
 use std::future::Future;
@@ -17,6 +17,7 @@ mod recorded;
 mod recorded_plans;
 mod rows;
 mod scan;
+pub mod shown;
 pub mod source_id;
 mod validation;
 pub use capture::{ActivityFocus, ActivityFrame, Capture, CaptureReader, CaptureSelection, OperationalCapture};
@@ -232,7 +233,7 @@ macro_rules! reads {
                         name: source_id::$name,
                         reads: $key,
                         delivers: &[$(Capability::$delivers),*],
-                        needs: &[DeclaredRight::everywhere($right)],
+                        needs: &[shown::declared($right)],
                     },
                     statements: &[$($sql),+],
                     target: Target::$target,

@@ -1,5 +1,7 @@
 //! One database-scoped observation bounded by the identity of the held session.
-use super::{DeclaredRead, Effort, Identity, LogTimeline, Session, Window, WorkloadLog, instant, scan_health_reads};
+use super::{
+    DeclaredRead, Effort, Identity, LogTimeline, Session, Window, WorkloadLog, instant, scan_health_reads, shown,
+};
 use crate::evidence::{ClickHouseAcquisition, ClickHouseNodePressure};
 use culprit_model::{
     Coverage, Result, UtcInstant, message,
@@ -56,6 +58,10 @@ pub async fn acquire(
         culprit_protocol::confirm_shutdown(client.shutdown(), Ok(()))?;
     }
     points.extend(ClickHouseNodePressure::latest(&points, taken.timestamp(), owner.uptime_s));
+    let sees_tables = shown::held(client, &owner, shown::SHOW_TABLES).await;
+    let sees_columns = shown::held(client, &owner, shown::SHOW_COLUMNS).await;
+    culprit_protocol::confirm_shutdown(client.shutdown(), Ok(()))?;
+    let coverage = coverage.seen_with(|right| if right == shown::SHOW_COLUMNS { sees_columns } else { sees_tables });
     let target = owner.target(host, port);
     if Identity::read(client).await?.target(host, port) != target {
         return Err(culprit_protocol::CollectionStop::SourceChanged.error());

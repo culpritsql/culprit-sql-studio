@@ -84,6 +84,11 @@ impl Effort {
         Ok(())
     }
 
+    /// Whether one more statement may be sent although `kept` others have to follow it.
+    pub(super) fn charge_a_spare(&mut self, kept: u32) -> bool {
+        self.sent.saturating_add(kept) < self.most && self.charge().is_ok()
+    }
+
     /// Ask for the longest part of `window` that the read can go over. The answer is complete for the window that comes
     /// with it.
     pub(super) async fn read(

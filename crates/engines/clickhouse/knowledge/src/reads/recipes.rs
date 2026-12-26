@@ -3,7 +3,7 @@ use culprit_protocol::recipes::{DeclaredReads, rights_among};
 use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSources};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 
-use super::{Activity, DeclaredRead, READS, Read, Use, reach::passed_limit};
+use super::{Activity, DeclaredRead, READS, Read, Use, reach::passed_limit, shown};
 
 pub(super) mod rights;
 
@@ -63,7 +63,10 @@ impl Recipe {
         // One request that a poll has shown is visible, so only the poll asks who isn't.
         let policy = (self.kind == RecipeKind::Activity).then_some(super::PROCESS_POLICY_SQL);
         let reads = self.reads().flat_map(|read| read.statements.iter().copied());
-        std::iter::once(super::IDENTITY_SQL).chain(reads).chain(policy)
+        // An old server gets the second of these instead of the first.
+        let hides_rows = self.reads().any(|read| read.source.needs.iter().any(|need| need.every_row.is_some()));
+        let shown = hides_rows.then_some([shown::CHECK_TABLES_SQL, shown::OWN_GRANTS_SQL]).into_iter().flatten();
+        std::iter::once(super::IDENTITY_SQL).chain(reads).chain(policy).chain(shown)
     }
 }
 
@@ -94,7 +97,7 @@ pub fn recipes() -> impl ExactSizeIterator<Item = Recipe> {
             RecipeKind::RecordedExecution => {
                 // With the default of a minute, no collector would find room for this between two polls.
                 budget.total_timeout_ms = 15_000;
-                budget.max_queries = IDENTITY_READS + 4;
+                budget.max_queries = IDENTITY_READS + 5;
                 budget.max_snapshot_rows = 1 + 2 * MAX_ROWS_PER_SOURCE + super::MAX_RETENTION_PARTS;
                 ("clickhouse.recorded-execution", 5, rights::RECORDED_EXECUTION)
             }

@@ -293,7 +293,7 @@ impl Client {
         let mut named = session.named.lock().await;
         if !*named {
             journal.opening().await?;
-            let sql = format!("{}\nFORMAT JSON", lost_read::IDENTIFY);
+            let sql = lost_read::IDENTIFY.to_owned();
             let connecting = client.connecting();
             let name = match client.run_on(&connecting, sql, vec![], QueryOutput::Native).await {
                 Ok(answer) => lost_read::session(&answer, session.statements())?,
@@ -474,7 +474,7 @@ impl Session for Client {
 
     async fn query(&self, sql: &'static str, parameters: Parameters, reach: Reach) -> Result<Vec<u8>> {
         let client = Self { reach: Some(reach), ..self.clone() };
-        client.dispatch(format!("{sql}\nFORMAT JSON"), parameters, QueryOutput::Native).await
+        client.dispatch(sql.into(), parameters, QueryOutput::Native).await
     }
 }
 
@@ -694,7 +694,10 @@ impl Client {
             QueryOutput::PruningPlan => {
                 request.query("use_query_condition_cache", "0").query("use_skip_indexes_on_data_read", "0")
             }
-            QueryOutput::Native => request.query("param_culprit_id_pattern", OWN_QUERY_ID_PATTERN),
+            // Not every statement takes a `FORMAT` of its own.
+            QueryOutput::Native => {
+                request.query("default_format", "JSON").query("param_culprit_id_pattern", OWN_QUERY_ID_PATTERN)
+            }
         };
         for (key, value) in parameters {
             request = request.query(format!("param_{key}"), escaped(value));
