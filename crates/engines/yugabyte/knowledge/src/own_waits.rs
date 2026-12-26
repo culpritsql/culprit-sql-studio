@@ -117,7 +117,7 @@ fn terminations(history: &TerminationHistory) -> String {
     text
 }
 
-fn node_resources(resources: &NodeResources) -> String {
+pub(crate) fn node_resources(resources: &NodeResources) -> String {
     let mut text = String::new();
     writeln!(
         text,

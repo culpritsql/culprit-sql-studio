@@ -278,6 +278,8 @@ mod group_replication;
 
 mod galera;
 
+mod node_resources;
+
 mod pool_settings;
 
 mod managed_instance_resources;

@@ -184,6 +184,7 @@ over = ["MaintenanceRead"]
 answers = ["samples", "commits", "maintenance", "wording", "gaps", "retries", "waits", "machines"]
 incidents = { incident = "diagnostic_incident::YugabyteDiagnosticIncident", family = "diagnostic_incident::YugabyteIncidentFamily" }
 counted = "statement_report::NodeStatements"
+reports = "own_reports::YugabyteReport"
 kept = { table = "catalog_scan::DocdbTable", index = "catalog_scan::DocdbIndex", query = "statement_metrics::DocdbStatementMetrics", retries = "retries::StatementRetryCounts" }
 prepared = "own_checks::YugabytePrepared"
 

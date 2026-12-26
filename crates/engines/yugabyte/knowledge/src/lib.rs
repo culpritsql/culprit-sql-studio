@@ -23,6 +23,7 @@ mod own_commits;
 mod own_incidents;
 mod own_machines;
 pub mod own_policies;
+pub mod own_reports;
 pub mod own_rows;
 mod own_saved_catalog;
 pub mod own_scans;

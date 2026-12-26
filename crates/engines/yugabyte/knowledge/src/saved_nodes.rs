@@ -9,10 +9,11 @@ use crate::{
 };
 use culprit_model::{
     ErrorCode, LocalizedText, Result, SourceOutcome, SourceState, StateSourceCoverage, coverage::read_outcome,
-    i18n::Message, message,
+    error_detail::DeliveryProblem, i18n::Message, message, native_counters::NativeCounterSet,
 };
 use culprit_protocol::{
-    own_rows::RowSource,
+    own_rows::{RowSource, SharedBody},
+    saved_report::{OwnRead, ReadBody, ReadRow},
     saved_scan::{SavedCapture, SavedRow},
 };
 use culprit_yugabyte_portable::reports::{NodeResource, NodeResources};
@@ -38,12 +39,33 @@ impl<'a> SavedNodes<'a> {
             return Ok(None);
         };
         let rows = capture.rows.iter().filter(|(_, row)| row.sample().source.as_str() == YB_SERVERS_METRICS_SOURCE);
-        let nodes: Vec<_> = rows.filter_map(|&(position, row)| Some((position, saved_node(row.counters()?)))).collect();
+        let rows = rows.filter_map(|&(position, row)| Some((position, row.counters()?)));
+        Self::read(read, rows, capture.complete, [&header.observed_from, &header.observed_until]).map(Some)
+    }
+
+    /// The same for the report of one capture, which holds nothing but the rows of this source.
+    pub fn alone<Read>(capture: &'a OwnRead<'_, YugabyteFact<Read>>) -> Result<Self> {
+        let [read] = capture.sources else { return Err(DeliveryProblem::UnsupportedSchema.error()) };
+        let counters = |(position, row): (usize, &ReadRow<'a, YugabyteFact<Read>>)| match row.body {
+            ReadBody::Shared(SharedBody::Counters(counters)) => Ok((position, counters)),
+            _ => Err(DeliveryProblem::Integrity.error()),
+        };
+        let rows = capture.rows.iter().enumerate().map(counters).collect::<Result<Vec<_>>>()?;
+        let context = &capture.context;
+        Self::read(read, rows, capture.is_complete(), [&context.observed_from, &context.observed_until])
+    }
+
+    fn read<'r>(
+        read: &StateSourceCoverage,
+        rows: impl IntoIterator<Item = (usize, &'r NativeCounterSet)>,
+        complete: bool,
+        [observed_from, observed_until]: [&'a str; 2],
+    ) -> Result<Self> {
+        let nodes: Vec<_> = rows.into_iter().map(|(position, row)| (position, saved_node(row))).collect();
         let named = StateSourceCoverage { source: NODE_RESOURCES.name.into(), ..read.clone() };
-        let outcome = read_outcome(&named, nodes.len(), capture.complete)?;
+        let outcome = read_outcome(&named, nodes.len(), complete)?;
         let missing = missing(read, &outcome);
-        let (observed_from, observed_until) = (&header.observed_from, &header.observed_until);
-        Ok(Some(Self { outcome, nodes, missing, observed_from, observed_until }))
+        Ok(Self { outcome, nodes, missing, observed_from, observed_until })
     }
 
     /// Without a single node, it says nothing but why.

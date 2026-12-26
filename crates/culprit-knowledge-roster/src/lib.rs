@@ -564,61 +564,64 @@ macro_rules! engine_reports {
         $(#[$meta])*
         $vis enum $union {
             Mssql($crate::mssql::own_reports::MssqlReport),
+            Yugabyte($crate::yugabyte::own_reports::YugabyteReport),
             Mysql($crate::mysql::own_reports::MysqlReport),
         }
 
         $(#[$kinds_meta])*
         $vis enum $kinds {
             Mssql($crate::mssql::own_reports::MssqlReportKind),
+            Yugabyte($crate::yugabyte::own_reports::YugabyteReportKind),
             Mysql($crate::mysql::own_reports::MysqlReportKind),
         }
 
         impl ::culprit_check_kit::own_reports::OwnReport for $union {
             fn ids() -> impl Iterator<Item = &'static str> {
-                ::std::iter::empty().chain(<$crate::mssql::own_reports::MssqlReport as ::culprit_check_kit::own_reports::OwnReport>::ids()).chain(<$crate::mysql::own_reports::MysqlReport as ::culprit_check_kit::own_reports::OwnReport>::ids())
+                ::std::iter::empty().chain(<$crate::mssql::own_reports::MssqlReport as ::culprit_check_kit::own_reports::OwnReport>::ids()).chain(<$crate::yugabyte::own_reports::YugabyteReport as ::culprit_check_kit::own_reports::OwnReport>::ids()).chain(<$crate::mysql::own_reports::MysqlReport as ::culprit_check_kit::own_reports::OwnReport>::ids())
             }
 
             fn id(&self) -> &'static str {
-                match self { Self::Mssql(own) => ::culprit_check_kit::own_reports::OwnReport::id(own), Self::Mysql(own) => ::culprit_check_kit::own_reports::OwnReport::id(own), }
+                match self { Self::Mssql(own) => ::culprit_check_kit::own_reports::OwnReport::id(own), Self::Yugabyte(own) => ::culprit_check_kit::own_reports::OwnReport::id(own), Self::Mysql(own) => ::culprit_check_kit::own_reports::OwnReport::id(own), }
             }
 
             fn header(
                 &self,
                 section: ::culprit_check_kit::sections::DetailSection<'_>,
             ) -> ::culprit_model::Result<::culprit_model::SectionHeader> {
-                match self { Self::Mssql(own) => ::culprit_check_kit::own_reports::OwnReport::header(own, section), Self::Mysql(own) => ::culprit_check_kit::own_reports::OwnReport::header(own, section), }
+                match self { Self::Mssql(own) => ::culprit_check_kit::own_reports::OwnReport::header(own, section), Self::Yugabyte(own) => ::culprit_check_kit::own_reports::OwnReport::header(own, section), Self::Mysql(own) => ::culprit_check_kit::own_reports::OwnReport::header(own, section), }
             }
 
             fn serialize_body<S: ::serde::Serializer>(&self, serializer: S) -> ::std::result::Result<S::Ok, S::Error> {
-                match self { Self::Mssql(own) => ::culprit_check_kit::own_reports::OwnReport::serialize_body(own, serializer), Self::Mysql(own) => ::culprit_check_kit::own_reports::OwnReport::serialize_body(own, serializer), }
+                match self { Self::Mssql(own) => ::culprit_check_kit::own_reports::OwnReport::serialize_body(own, serializer), Self::Yugabyte(own) => ::culprit_check_kit::own_reports::OwnReport::serialize_body(own, serializer), Self::Mysql(own) => ::culprit_check_kit::own_reports::OwnReport::serialize_body(own, serializer), }
             }
 
             fn serialize_only<S: ::serde::Serializer>(&self, serializer: S) -> ::std::result::Result<S::Ok, S::Error> {
-                match self { Self::Mssql(own) => ::culprit_check_kit::own_reports::OwnReport::serialize_only(own, serializer), Self::Mysql(own) => ::culprit_check_kit::own_reports::OwnReport::serialize_only(own, serializer), }
+                match self { Self::Mssql(own) => ::culprit_check_kit::own_reports::OwnReport::serialize_only(own, serializer), Self::Yugabyte(own) => ::culprit_check_kit::own_reports::OwnReport::serialize_only(own, serializer), Self::Mysql(own) => ::culprit_check_kit::own_reports::OwnReport::serialize_only(own, serializer), }
             }
 
             fn text(&self) -> ::culprit_check_kit::own_reports::Said<String> {
-                match self { Self::Mssql(own) => ::culprit_check_kit::own_reports::OwnReport::text(own), Self::Mysql(own) => ::culprit_check_kit::own_reports::OwnReport::text(own), }
+                match self { Self::Mssql(own) => ::culprit_check_kit::own_reports::OwnReport::text(own), Self::Yugabyte(own) => ::culprit_check_kit::own_reports::OwnReport::text(own), Self::Mysql(own) => ::culprit_check_kit::own_reports::OwnReport::text(own), }
             }
 
             fn shown(
                 &self,
                 policy: ::culprit_model::disclosure::SqlDisclosure,
             ) -> ::culprit_check_kit::own_reports::Said<::serde_json::Value> {
-                match self { Self::Mssql(own) => ::culprit_check_kit::own_reports::OwnReport::shown(own, policy), Self::Mysql(own) => ::culprit_check_kit::own_reports::OwnReport::shown(own, policy), }
+                match self { Self::Mssql(own) => ::culprit_check_kit::own_reports::OwnReport::shown(own, policy), Self::Yugabyte(own) => ::culprit_check_kit::own_reports::OwnReport::shown(own, policy), Self::Mysql(own) => ::culprit_check_kit::own_reports::OwnReport::shown(own, policy), }
             }
         }
 
         impl $kinds {
             /// Every report of every engine.
             $vis fn all() -> impl Iterator<Item = Self> {
-                ::std::iter::empty().chain($crate::mssql::own_reports::MssqlReportKind::ALL.iter().copied().map(Self::Mssql)).chain($crate::mysql::own_reports::MysqlReportKind::ALL.iter().copied().map(Self::Mysql))
+                ::std::iter::empty().chain($crate::mssql::own_reports::MssqlReportKind::ALL.iter().copied().map(Self::Mssql)).chain($crate::yugabyte::own_reports::YugabyteReportKind::ALL.iter().copied().map(Self::Yugabyte)).chain($crate::mysql::own_reports::MysqlReportKind::ALL.iter().copied().map(Self::Mysql))
             }
 
             /// How a later scan keeps a whole capture of this report. `None` if no scan does.
             $vis fn keep(self) -> Option<::culprit_protocol::saved_report::Keep<$scan, $read>> {
                 match self {
                     Self::Mssql(own) => ::culprit_protocol::saved_report::keep(|fact: &$facts| match fact { $facts::Mssql(own) => Some(own), _ => None }, own),
+                    Self::Yugabyte(own) => ::culprit_protocol::saved_report::keep(|fact: &$facts| match fact { $facts::Yugabyte(own) => Some(own), _ => None }, own),
                     Self::Mysql(own) => ::culprit_protocol::saved_report::keep(|fact: &$facts| match fact { $facts::Mysql(own) => Some(own), _ => None }, own),
                 }
             }
@@ -627,6 +630,12 @@ macro_rules! engine_reports {
         impl From<$crate::mssql::own_reports::MssqlReport> for $union {
             fn from(own: $crate::mssql::own_reports::MssqlReport) -> Self {
                 Self::Mssql(own)
+            }
+        }
+
+        impl From<$crate::yugabyte::own_reports::YugabyteReport> for $union {
+            fn from(own: $crate::yugabyte::own_reports::YugabyteReport) -> Self {
+                Self::Yugabyte(own)
             }
         }
 
@@ -639,7 +648,7 @@ macro_rules! engine_reports {
         #[allow(unreachable_patterns, reason = "One engine alone may have such reports")]
         impl $union {
             $vis fn kind(&self) -> $kinds {
-                match self { Self::Mssql(own) => $kinds::Mssql(own.kind()), Self::Mysql(own) => $kinds::Mysql(own.kind()), }
+                match self { Self::Mssql(own) => $kinds::Mssql(own.kind()), Self::Yugabyte(own) => $kinds::Yugabyte(own.kind()), Self::Mysql(own) => $kinds::Mysql(own.kind()), }
             }
 
             /// The reports that this engine makes of a scan, in the places its owner chose.
@@ -651,6 +660,12 @@ macro_rules! engine_reports {
                     steps.extend(::culprit_check_kit::own_reports::bind_reports::<_, $scan, _, _>(
                         |fact: &$facts| match fact { $facts::Mssql(own) => Some(own), _ => None },
                         Self::Mssql,
+                    ));
+                }
+                if *engine == $crate::yugabyte::ID {
+                    steps.extend(::culprit_check_kit::own_reports::bind_reports::<_, $scan, _, _>(
+                        |fact: &$facts| match fact { $facts::Yugabyte(own) => Some(own), _ => None },
+                        Self::Yugabyte,
                     ));
                 }
                 if *engine == $crate::mysql::ID {
@@ -672,6 +687,15 @@ macro_rules! engine_reports {
                         kind: $kinds::Mssql,
                         report: Self::Mssql,
                         own_report: |made: &Self| match made { Self::Mssql(own) => Some(own), _ => None },
+                    },
+                ));
+                reports.extend(::culprit_protocol::saved_report::bind_saved_reports(
+                    ::culprit_protocol::saved_report::Place {
+                        engine: $crate::yugabyte::ID,
+                        fact: |fact: &$facts| match fact { $facts::Yugabyte(own) => Some(own), _ => None },
+                        kind: $kinds::Yugabyte,
+                        report: Self::Yugabyte,
+                        own_report: |made: &Self| match made { Self::Yugabyte(own) => Some(own), _ => None },
                     },
                 ));
                 reports.extend(::culprit_protocol::saved_report::bind_saved_reports(
