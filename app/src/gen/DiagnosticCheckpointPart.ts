@@ -3,12 +3,13 @@ import type { CollectionTarget } from "./CollectionTarget";
 import type { DiagnosticCaptureRef } from "./DiagnosticCaptureRef";
 import type { EndedStatement } from "./EndedStatement";
 import type { PollWatch } from "./PollWatch";
+import type { RecordedCrowd } from "./RecordedCrowd";
 
 /**
  * Bounded recovery-only checkpoint rows; assembly must establish the complete working set before state restoration.
  */
 export type DiagnosticCheckpointPart<Episode> = { id: string, controller_version: number, target: CollectionTarget, input: DiagnosticCaptureRef, part: number, parts: number, 
 /**
- * This and `ended` are the same in every part.
+ * This, `ended` and `recorded` are the same in every part.
  */
-watch: PollWatch | null, ended: Array<EndedStatement>, episodes: Array<Episode>, };
+watch: PollWatch | null, ended: Array<EndedStatement>, recorded?: Array<RecordedCrowd>, episodes: Array<Episode>, };

@@ -11,4 +11,12 @@ export type MssqlDiagnosticFocus<Row> = { "kind": "page-wait", focus: ActivityWa
 /**
  * The others who waited for this page. `None` if the texts of all of them are known.
  */
-waiters?: AskedChain, } | { "kind": "page-wait-writers", focus: PageWaitWriterFocus<Row>, } | { "kind": "page-task-holders", focus: PageTaskHolderFocus<Row>, } | { "kind": "request-memory", focus: ActivityRequestFocus<Row>, } | { "kind": "compilation-admission", focus: ActivityRequestFocus<Row>, } | { "kind": "page-wait-tasks", focus: ActivityRequestFocus<Row>, original_context: NativeReadContext, original_requests: AskedRequests, };
+waiters?: AskedChain, } | { "kind": "page-wait-writers", focus: PageWaitWriterFocus<Row>, } | { "kind": "page-task-holders", focus: PageTaskHolderFocus<Row>, } | { "kind": "request-memory", focus: ActivityRequestFocus<Row>, 
+/**
+ * The others who have or await query memory. `None` if the texts of all of them are known.
+ */
+others?: AskedChain, } | { "kind": "compilation-admission", focus: ActivityRequestFocus<Row>, 
+/**
+ * The others who waited to compile. `None` if the texts of all of them are known.
+ */
+waiters?: AskedChain, } | { "kind": "page-wait-tasks", focus: ActivityRequestFocus<Row>, original_context: NativeReadContext, original_requests: AskedRequests, };

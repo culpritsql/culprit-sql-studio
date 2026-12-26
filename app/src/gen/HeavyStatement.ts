@@ -7,7 +7,8 @@ import type { TextRules } from "./TextRules";
 import type { UtcInstant } from "./UtcInstant";
 
 /**
- * What one statement did in one hour, as far as it was a large part of all work.
+ * What one statement did in one hour, as far as it was a large part of all work. Or how often it failed, as far as that
+ * was a large part of its own runs.
  */
 export type HeavyStatement = { statement: StatementId, 
 /**
@@ -23,7 +24,8 @@ hour: UtcInstant,
  */
 so_far: ReadPart | null, 
 /**
- * Its queries in this capture, the ones with the most time first.
+ * Its queries in this capture, the ones with the most time first. If it's about failures, only those that failed, and
+ * the one that failed most often first.
  */
 queries: Array<NativeQueryIdentity>, 
 /**

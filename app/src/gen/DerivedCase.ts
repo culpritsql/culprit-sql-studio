@@ -4,6 +4,7 @@ import type { DerivedClaim } from "./DerivedClaim";
 import type { DerivedConfidence } from "./DerivedConfidence";
 import type { DerivedImpact } from "./DerivedImpact";
 import type { DerivedParticipants } from "./DerivedParticipants";
+import type { DiagnosticCaptureRef } from "./DiagnosticCaptureRef";
 import type { LocalizedText } from "./LocalizedText";
 
 export type DerivedCase = { 
@@ -14,4 +15,8 @@ headline: LocalizedText | null, status: DerivedAttributionStatus, confidence: De
 /**
  * Who and what took part, and who waited for whom.
  */
-participants: DerivedParticipants, };
+participants: DerivedParticipants, 
+/**
+ * The captures from which the collector had kept what the case says about them. The analysis didn't read them itself.
+ */
+kept_captures?: Array<DiagnosticCaptureRef>, };

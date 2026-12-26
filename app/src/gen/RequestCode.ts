@@ -4,6 +4,6 @@ import type { CodeIdentity } from "./CodeIdentity";
 import type { CodePhase } from "./CodePhase";
 
 /**
- * The code of a request without a current statement.
+ * The code of a request. Next to a current statement it is the procedure that the statement belongs to.
  */
 export type RequestCode = { identity: CodeIdentity, content: CodeContent, phase: CodePhase, };

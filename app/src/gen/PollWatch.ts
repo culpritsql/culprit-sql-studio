@@ -3,7 +3,6 @@ import type { EarlierTexts } from "./EarlierTexts";
 import type { EndedCase } from "./EndedCase";
 import type { LongRequest } from "./LongRequest";
 import type { PausingRequest } from "./PausingRequest";
-import type { RecordedCrowd } from "./RecordedCrowd";
 import type { ShortWaits } from "./ShortWaits";
 import type { SpokenFor } from "./SpokenFor";
 import type { UtcInstant } from "./UtcInstant";
@@ -40,8 +39,4 @@ texts: Array<EarlierTexts>,
 /**
  * Requests that the polls of the last minutes saw wait for a lock that has a case.
  */
-spoken_for?: Array<SpokenFor>, 
-/**
- * What many waited for at once in the last recorded read of each scope.
- */
-recorded?: Array<RecordedCrowd>, };
+spoken_for?: Array<SpokenFor>, };

@@ -53,4 +53,8 @@ unread_blockers?: UnreadAnswer,
 /**
  * Set when the read that asks for the SQL of statements ended early. The other rows are complete.
  */
-unread_texts?: UnreadAnswer, };
+unread_texts?: UnreadAnswer, 
+/**
+ * Set when the statement that read this source and others ended early, and nobody knows whether this one has more.
+ */
+unknown_rest?: boolean, };

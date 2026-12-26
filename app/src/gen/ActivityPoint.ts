@@ -36,7 +36,8 @@ session_counters: ActivityCounters, request_counters: ActivityCounters | null, w
  */
 statement_identity?: NativeIdentity, 
 /**
- * Present only if the server named the text of the request, but no current statement in it.
+ * What the request ran if the server named no current statement in it, and else the procedure around the statement,
+ * if somebody read its name.
  */
 code?: RequestCode, client: ActivityClient | null, 
 /**

@@ -2,4 +2,8 @@
 import type { Counter } from "./Counter";
 import type { DerivedTransactionStart } from "./DerivedTransactionStart";
 
-export type DerivedTransaction = { id: string | null, began: DerivedTransactionStart | null, open_count: number | null, age_ms: Counter | null, };
+export type DerivedTransaction = { id: string | null, began: DerivedTransactionStart | null, open_count: number | null, age_ms: Counter | null, 
+/**
+ * What it had written to the log, if the server says it.
+ */
+log_bytes: Counter | null, };

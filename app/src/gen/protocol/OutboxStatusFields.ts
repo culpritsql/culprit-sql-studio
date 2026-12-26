@@ -2,6 +2,7 @@
 import type { FailedStage } from "../FailedStage";
 import type { OutboxLimits } from "../OutboxLimits";
 import type { QuarantineCounts } from "../QuarantineCounts";
+import type { UnreadDatabase } from "../UnreadDatabase";
 import type { OutboxEntryFields } from "./OutboxEntryFields";
 
 export type OutboxStatusFields<Req> = { outbox_id: string, limits: OutboxLimits, captures: number, ready: number,
@@ -28,4 +29,8 @@ dropped_context: { [key in string]: number },
 /**
  * The stages of the collector whose work on these captures failed.
  */
-failed_work: Array<FailedStage>, entries: Array<OutboxEntryFields<Req>>, next_cursor: string | null, };
+failed_work: Array<FailedStage>,
+/**
+ * The databases that the collector hadn't read for a while when it looked last, the longest first.
+ */
+unread: Array<UnreadDatabase>, entries: Array<OutboxEntryFields<Req>>, next_cursor: string | null, };

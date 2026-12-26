@@ -3,6 +3,7 @@ import type { CollectionTarget } from "./CollectionTarget";
 import type { DiagnosticCaptureRef } from "./DiagnosticCaptureRef";
 import type { EndedStatement } from "./EndedStatement";
 import type { PollWatch } from "./PollWatch";
+import type { RecordedCrowd } from "./RecordedCrowd";
 
 export type DiagnosticCheckpoint<Episode> = { controller_version: number, target: CollectionTarget, input: DiagnosticCaptureRef, 
 /**
@@ -12,4 +13,8 @@ watch: PollWatch | null,
 /**
  * The statements whose incident ended last, the newest at the end.
  */
-ended: Array<EndedStatement>, episodes: Array<Episode>, };
+ended: Array<EndedStatement>, 
+/**
+ * What many waited for at once in the last recorded read of each scope.
+ */
+recorded?: Array<RecordedCrowd>, episodes: Array<Episode>, };

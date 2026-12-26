@@ -3,7 +3,7 @@ import type { ActivityRequestFocus } from "./ActivityRequestFocus";
 import type { ActivityWaitFocus } from "./ActivityWaitFocus";
 import type { AskedChain } from "./AskedChain";
 
-export type SnapshotSelectionFocus<Row> = { "kind": "request", "data": ActivityRequestFocus<Row> } | { "kind": "wait", "data": { focus: ActivityWaitFocus<Row>, 
+export type SnapshotSelectionFocus<Row> = { "kind": "request", "data": ActivityRequestFocus<Row> } | { "kind": "request-among-others", "data": { focus: ActivityRequestFocus<Row>, others: AskedChain, } } | { "kind": "wait", "data": { focus: ActivityWaitFocus<Row>, 
 /**
  * The others who waited for the same. The read also brings what they and the request itself ran. `None` if
  * nobody has to ask for that.

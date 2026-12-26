@@ -64,6 +64,11 @@ can_be_named_later?: boolean,
  */
 goes_on_in?: CaseLink, 
 /**
+ * The read of the query history that says most about the statements of this incident. It can come long after the
+ * incident is over.
+ */
+query_history?: DiagnosticCaptureRef, 
+/**
  * Compact reference only; the complete event belongs to immutable revision history.
  */
 investigation_event?: string, };
