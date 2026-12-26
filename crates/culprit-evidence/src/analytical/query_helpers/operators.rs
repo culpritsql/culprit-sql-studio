@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 pub const DASHBOARD_ROW_LIMIT: u32 = 501;
 pub const ALERT_ROW_LIMIT: u32 = 10_000;
 pub const QUERY_RESULT_BYTES: u32 = 8 * 1024 * 1024;
-pub const NOTIFICATION_WINDOW_SECONDS: u32 = 5 * 60;
+const NOTIFICATION_WINDOW_SECONDS: u32 = 5 * 60;
 pub const QUERY_TIMEOUT_SECONDS: u32 = 30;
 pub const OBSERVATION_MAX_AGE_SECONDS: u32 = 30 * 60;
 
@@ -134,6 +134,21 @@ impl OperatorAlert {
             Self::DataUnavailable => "coverage",
         }
     }
+    /// A new incident is told at once. What's missing has been late for half an hour already, and that question reads
+    /// the state of every source.
+    const fn minutes_between_runs(self) -> u32 {
+        match self {
+            Self::IncidentRecorded => 1,
+            Self::DataUnavailable => 5,
+        }
+    }
+    /// How far back a run looks for what it tells. Only what is longer than the pause between two runs loses nothing.
+    pub const fn looks_back_seconds(self) -> u32 {
+        match self {
+            Self::IncidentRecorded => NOTIFICATION_WINDOW_SECONDS,
+            Self::DataUnavailable => NEWS_HOURS * 3600,
+        }
+    }
     fn title(self) -> String {
         match self {
             Self::IncidentRecorded => t!("query_helpers.operator.alert.incident"),
@@ -210,15 +225,16 @@ fn dashboard(binding: &QueryHelperBinding, plugin: &str, id: &str, query: impl F
         "annotations": {"list": []}, "links": [], "panels": panels
     })
 }
+/// Grafana asks all rules of a group equally often, so each rule has a group of its own.
 fn alerts(binding: &QueryHelperBinding, id: &str, query: impl Fn(OperatorAlert) -> Value) -> Result<Value> {
-    let rules = OperatorAlert::ALL.iter().map(|kind| {
+    let groups = OperatorAlert::ALL.iter().map(|kind| {
         let mut model = query(*kind);
         model.as_object_mut().ok_or_else(|| locate_error!(invalid()))?.insert("refId".into(), json!("A"));
-        Ok(json!({
+        let rule = json!({
             "uid": format!("culprit-{id}-{}", kind.name()), "title": kind.title(), "condition": "C", "for": "0s", "isPaused": true,
             "noDataState": if matches!(kind, OperatorAlert::DataUnavailable) {"Alerting"} else {"OK"}, "execErrState": "Error",
             "data": [
-                {"refId": "A", "relativeTimeRange": {"from": NOTIFICATION_WINDOW_SECONDS, "to": 0}, "datasourceUid": "REPLACE_WITH_EXISTING_DATASOURCE_UID", "model": model},
+                {"refId": "A", "relativeTimeRange": {"from": kind.looks_back_seconds(), "to": 0}, "datasourceUid": "REPLACE_WITH_EXISTING_DATASOURCE_UID", "model": model},
                 {"refId": "C", "relativeTimeRange": {"from": 0, "to": 0}, "datasourceUid": "__expr__", "model": {
                     "refId": "C", "type": "threshold", "expression": "A", "conditions": [{"type": "query",
                         "evaluator": {"type": "gt", "params": [0]}, "operator": {"type": "and"},
@@ -227,10 +243,11 @@ fn alerts(binding: &QueryHelperBinding, id: &str, query: impl Fn(OperatorAlert) 
             ],
             "labels": {"culprit_policy": binding.policy.name, "culprit_notification": kind.name()},
             "annotations": {"summary": kind.title(), "description": kind.description()}, "dashboardUid": format!("culprit-{id}"), "panelId": kind.panel().id()
-        }))
+        });
+        Ok(json!({"orgId": 1, "name": format!("culprit-{}-{}", binding.policy.name, kind.name()),
+            "folder": t!("query_helpers.operator.folder"), "interval": format!("{}m", kind.minutes_between_runs()), "rules": [rule]}))
     }).collect::<Result<Vec<_>>>()?;
-    Ok(json!({"apiVersion": 1, "groups": [{"orgId": 1, "name": format!("culprit-{}", binding.policy.name),
-        "folder": t!("query_helpers.operator.folder"), "interval": "1m", "rules": rules}]}))
+    Ok(json!({"apiVersion": 1, "groups": groups}))
 }
 
 #[cfg(test)]

@@ -137,7 +137,7 @@ async fn assert_all_told(server: &Server, steps: &[i64; STEPS + 1]) {
 
 /// The query of one of the alarms, and the limits that it sets for itself.
 fn alarm(installed: &Installed, number: usize) -> (&str, &str) {
-    let rule = &installed.assets.operator.alerts["groups"][0]["rules"][number]["data"][0]["model"]["rawSql"];
+    let rule = &installed.assets.operator.alerts["groups"][number]["rules"][0]["data"][0]["model"]["rawSql"];
     rule.as_str().unwrap().rsplit_once(" SETTINGS ").unwrap()
 }
 

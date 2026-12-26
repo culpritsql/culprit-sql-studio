@@ -10,6 +10,7 @@ const STORE: shared::Store = shared::Store {
     target: &[("editorType", "sql"), ("queryType", "table")],
     query: "rawSql",
     language: "sql",
+    seconds_ago: ("-INTERVAL ", " SECOND"),
 };
 
 #[test]

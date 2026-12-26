@@ -78,7 +78,7 @@ impl<'a> Copies<'a> {
     }
 
     fn alarm(&self, number: usize) -> &str {
-        let rule = &self.assets.operator.alerts["groups"][0]["rules"][number];
+        let rule = &self.assets.operator.alerts["groups"][number]["rules"][0];
         rule["data"][0]["model"]["query"].as_str().unwrap()
     }
 

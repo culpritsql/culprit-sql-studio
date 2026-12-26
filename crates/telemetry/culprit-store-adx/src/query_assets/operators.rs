@@ -1,6 +1,6 @@
 //! ADX query models for an existing Grafana data source. All rows still enter through namespace eligibility.
 use culprit_evidence::analytical::{
-    arrivals::{BOTH_TIMES_AFTER_SECONDS, NEWS_HOURS},
+    arrivals::BOTH_TIMES_AFTER_SECONDS,
     query_helpers::{
         QueryHelperBinding,
         operators::{self, OperatorAlert, OperatorDeploymentAssets, OperatorPanel, QUIET_STATES},
@@ -57,20 +57,20 @@ fn panel_query(n: &str, panel: OperatorPanel) -> String {
     format!("{query} | take {}", operators::DASHBOARD_ROW_LIMIT)
 }
 fn alert_query(n: &str, alert: OperatorAlert) -> String {
-    let window = operators::NOTIFICATION_WINDOW_SECONDS;
+    let from = format!("ago({}s)", alert.looks_back_seconds());
     match alert {
-        OperatorAlert::IncidentRecorded => incident_query(n, window),
-        OperatorAlert::DataUnavailable => availability_query(n),
+        OperatorAlert::IncidentRecorded => incident_query(n, &from),
+        OperatorAlert::DataUnavailable => availability_query(n, &from),
     }
 }
 /// One row for each of the worst new incidents, and one for all others with their number.
-fn incident_query(n: &str, window: u32) -> String {
+fn incident_query(n: &str, from: &str) -> String {
     let named = operators::INCIDENT_LABELS.map(|label| format!("{label}=iff(IsNamed,tostring({label}),\"\")"));
     let late = operators::LATE_LABELS.map(|time| {
         format!(r#"{time}=iff(IsNamed and IsLate,strcat(format_datetime({time},"yyyy-MM-dd HH:mm:ss")," UTC"),"")"#)
     });
     format!(
-        r#"{n}NewIncidentWindow(ago({window}s),now(),now())
+        r#"{n}NewIncidentWindow({from},now(),now())
 | extend Kind="incident"
 | order by {WORST_FIRST}
 | extend IsNamed=row_number() <= {MOST_NEW_CASES},IsLate=datetime_diff("second",ArrivedAt,SeenFrom) > {BOTH_TIMES_AFTER_SECONDS}
@@ -93,7 +93,7 @@ pub(super) fn missing_data() -> String {
 }
 /// Only what is missing raises the alarm. An analysis that judges a part of the outputs is the normal case, a source that
 /// nobody reads any more stays in the dashboard, and one that another server delivers now isn't missing.
-fn availability_query(n: &str) -> String {
+fn availability_query(n: &str, from: &str) -> String {
     format!(
         r#"let States=materialize({n}SourceStates(now(),{age}s) | where IsRegular);
 let Collection=States | where SourceName !in ({local});
@@ -102,7 +102,7 @@ union
 ({n}StatusRows(now(),{age}s) | project ResourceId,LogicalSourceId,Kind="diagnosis",Value=iff({quiet},0.0,1.0)),
 (Collection | project ResourceId,LogicalSourceId,Kind="collection",Value=iff(State == "stale",1.0,0.0)),
 (Collection | where ResourceKind == "database" and State != "no-longer-read" and isnotnull(UsualSeconds) | join kind=leftanti Diagnosed on ResourceId | project ResourceId,LogicalSourceId="",Kind="diagnosis-unavailable",Value=1.0),
-({n}HeldBackIncidents(ago({NEWS_HOURS}h),now()) | project ResourceId,LogicalSourceId="",EpisodeId,Incident,Kind="{held_back}",Value=1.0),
+({n}HeldBackIncidents({from},now()) | project ResourceId,LogicalSourceId="",EpisodeId,Incident,Kind="{held_back}",Value=1.0),
 (print ResourceId="",LogicalSourceId="",Kind="namespace-unavailable",Value=1.0 | where toscalar(States | count) == 0),
 (print ResourceId="",LogicalSourceId="",Kind="acquisition-unavailable",Value=1.0 | where toscalar(Collection | count) == 0 and toscalar(States | count) > 0),
 (print ResourceId="",LogicalSourceId="",Kind="arrival-time-unavailable",Value=1.0 | where toscalar({n}UndatedArrivals(now()) | count) > 0)

@@ -1,6 +1,6 @@
 //! ClickHouse query models use the same eligible publication and Gold views as ordinary readers.
 use culprit_evidence::analytical::{
-    arrivals::{BOTH_TIMES_AFTER_SECONDS, NEWS_HOURS},
+    arrivals::BOTH_TIMES_AFTER_SECONDS,
     query_helpers::{
         QueryHelperBinding,
         operators::{self, OperatorAlert, OperatorDeploymentAssets, OperatorPanel, QUIET_STATES},
@@ -60,24 +60,21 @@ fn panel_query(n: &str, panel: OperatorPanel) -> String {
     format!("{query} LIMIT {}", operators::DASHBOARD_ROW_LIMIT)
 }
 fn alert_query(n: &str, alert: OperatorAlert) -> String {
-    let window = format!(
-        "from=now64(9,'UTC')-INTERVAL {} SECOND,until=now64(9,'UTC'),asof=now64(9,'UTC')",
-        operators::NOTIFICATION_WINDOW_SECONDS
-    );
+    let from = format!("now64(9,'UTC')-INTERVAL {} SECOND", alert.looks_back_seconds());
     match alert {
-        OperatorAlert::IncidentRecorded => incident_query(n, &window),
-        OperatorAlert::DataUnavailable => availability_query(n),
+        OperatorAlert::IncidentRecorded => incident_query(n, &from),
+        OperatorAlert::DataUnavailable => availability_query(n, &from),
     }
 }
 /// One row for each of the worst new incidents, and one for all others with their number.
-fn incident_query(n: &str, window: &str) -> String {
+fn incident_query(n: &str, from: &str) -> String {
     let named = operators::INCIDENT_LABELS.map(|label| format!("if(N.IsNamed,toString(N.{label}),'') AS {label}"));
     let late = operators::LATE_LABELS.map(|time| {
         format!("if(N.IsNamed AND N.IsLate,formatDateTime(N.{time},'%Y-%m-%d %H:%i:%S UTC','UTC'),'') AS {time}")
     });
     let labels = operators::INCIDENT_LABELS.into_iter().chain(operators::LATE_LABELS).collect::<Vec<_>>().join(",");
     format!(
-        r#"WITH New AS (SELECT *,'incident' AS Kind FROM {n}NewIncidentWindow({window})),
+        r#"WITH New AS (SELECT *,'incident' AS Kind FROM {n}NewIncidentWindow(from={from},until=now64(9,'UTC'),asof=now64(9,'UTC'))),
 Ranked AS (SELECT *,row_number() OVER (ORDER BY {WORST_FIRST})<={MOST_NEW_CASES} AS IsNamed,dateDiff('second',SeenFrom,ArrivedAt)>{BOTH_TIMES_AFTER_SECONDS} AS IsLate FROM New)
 SELECT {named},{late},if(N.IsNamed,'{named_kind}','{others}') AS Kind,toFloat64(count()) AS Value FROM Ranked AS N GROUP BY {labels},Kind"#,
         named = named.join(","),
@@ -98,14 +95,14 @@ pub(super) fn missing_data() -> String {
 }
 /// Only what is missing raises the alarm. An analysis that judges a part of the outputs is the normal case, a source that
 /// nobody reads any more stays in the dashboard, and one that another server delivers now isn't missing.
-fn availability_query(n: &str) -> String {
+fn availability_query(n: &str, from: &str) -> String {
     format!(
         r#"WITH Sources AS (SELECT * FROM {n}SourceStates(asof=now64(9,'UTC'),max_age_seconds={age}) WHERE IsRegular),
 Collection AS (SELECT * FROM Sources WHERE SourceName NOT IN ({local})),
 States AS (
     SELECT ResourceId,LogicalSourceId,'' AS EpisodeId,'' AS Incident,'diagnosis' AS Kind,toFloat64(NOT {quiet}) AS Value FROM {n}StatusRows(asof=now64(9,'UTC'),max_age_seconds={age})
     UNION ALL SELECT ResourceId,LogicalSourceId,'' AS EpisodeId,'' AS Incident,'collection' AS Kind,toFloat64(State='stale') AS Value FROM Collection
-    UNION ALL SELECT ResourceId,'' AS LogicalSourceId,EpisodeId,Incident,'{held_back}' AS Kind,toFloat64(1) AS Value FROM {n}HeldBackIncidents(from=now64(9,'UTC')-INTERVAL {NEWS_HOURS} HOUR,asof=now64(9,'UTC'))
+    UNION ALL SELECT ResourceId,'' AS LogicalSourceId,EpisodeId,Incident,'{held_back}' AS Kind,toFloat64(1) AS Value FROM {n}HeldBackIncidents(from={from},asof=now64(9,'UTC'))
     UNION ALL SELECT ResourceId,'' AS LogicalSourceId,'' AS EpisodeId,'' AS Incident,'diagnosis-unavailable' AS Kind,toFloat64(1) AS Value FROM Collection
         WHERE ResourceKind='database' AND State!='no-longer-read' AND isNotNull(UsualSeconds) AND ResourceId NOT IN (SELECT ResourceId FROM Sources WHERE SourceName='{analyses}')
     UNION ALL SELECT '' AS ResourceId,'' AS LogicalSourceId,'' AS EpisodeId,'' AS Incident,'namespace-unavailable' AS Kind,toFloat64(1) AS Value WHERE (SELECT count() FROM Sources)=0

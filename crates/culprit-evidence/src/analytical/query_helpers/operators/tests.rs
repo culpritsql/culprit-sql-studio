@@ -28,7 +28,7 @@ fn interpretation_changes_do_not_rename_alert_instances_but_foreign_namespaces_d
     let next = assets(&replay);
     assert_eq!(first.dashboard["uid"], next.dashboard["uid"]);
     let ids = |value: &Value| {
-        value["groups"][0]["rules"].as_array().unwrap().iter().map(|rule| rule["uid"].clone()).collect::<Vec<_>>()
+        value["groups"].as_array().unwrap().iter().map(|group| group["rules"][0]["uid"].clone()).collect::<Vec<_>>()
     };
     assert_eq!(ids(&first.alerts), ids(&next.alerts));
     replay.recovery_store_id = "c".repeat(64);
@@ -41,10 +41,12 @@ fn interpretation_changes_do_not_rename_alert_instances_but_foreign_namespaces_d
 #[test]
 fn imported_rules_are_paused_numeric_table_conditions_without_contact_points_or_silent_errors() {
     let result = assets(&binding());
-    let rules = result.alerts["groups"][0]["rules"].as_array().unwrap();
+    let groups = result.alerts["groups"].as_array().unwrap();
+    assert_ne!(groups[0]["name"], groups[1]["name"]);
+    let rules = groups.iter().flat_map(|group| group["rules"].as_array().unwrap()).collect::<Vec<_>>();
     assert_eq!(rules.len(), 2);
     assert_eq!(result.alerts["apiVersion"], 1);
-    for rule in rules {
+    for rule in &rules {
         assert_eq!(rule["isPaused"], true);
         assert_eq!(rule["execErrState"], "Error");
         assert_eq!(rule["data"][1]["model"]["type"], "threshold");

@@ -146,7 +146,7 @@ fn adx_and_clickhouse_operator_packs_share_gold_views_freshness_stages_and_pause
         let groups = pack.alerts["groups"].as_array().unwrap();
         let rules: Vec<&serde_json::Value> =
             groups.iter().flat_map(|g| g["rules"].as_array().unwrap().iter()).collect();
-        assert_eq!(rules.len(), 3, "{store} alert pack must ship 3 paused rules (incident, deadlock, availability)");
+        assert_eq!(rules.len(), 2, "{store} alert pack must ship 2 paused rules (incident, availability)");
         assert!(
             rules.iter().all(|rule| rule["isPaused"] == serde_json::json!(true)),
             "{store} provisioned alert rules must start paused"

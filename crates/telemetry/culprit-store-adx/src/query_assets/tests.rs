@@ -12,6 +12,7 @@ const STORE: shared::Store = shared::Store {
     target: &[("queryType", "KQL"), ("resultFormat", "table")],
     query: "query",
     language: "kusto",
+    seconds_ago: ("ago(", "s)"),
 };
 
 #[test]

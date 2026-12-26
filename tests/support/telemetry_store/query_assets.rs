@@ -7,7 +7,10 @@ use culprit_evidence::{
         arrivals::{BOTH_TIMES_AFTER_SECONDS, NEWS_HOURS},
         query_helpers::{
             QueryHelperBinding,
-            operators::{HELD_BACK_INCIDENT, INCIDENT_LABELS, LATE_LABELS, NAMED_INCIDENT, OTHER_INCIDENTS},
+            operators::{
+                HELD_BACK_INCIDENT, INCIDENT_LABELS, LATE_LABELS, NAMED_INCIDENT, OTHER_INCIDENTS,
+                OperatorDeploymentAssets,
+            },
         },
         ranked_answers::{
             JUDGED_LAST_FIRST, MOST_ANSWERS, MOST_NEW_CASES, NEWEST_FIRST, OPEN_WITHOUT_NEWS_DAYS, WORST_FIRST,
@@ -17,6 +20,7 @@ use culprit_evidence::{
     delivery::contract::Contract,
 };
 use culprit_model::ComponentVersion;
+use serde_json::Value;
 
 pub(super) struct Store {
     /// The plug-in that Grafana reads the store with.
@@ -27,6 +31,8 @@ pub(super) struct Store {
     pub(super) query: &'static str,
     /// The language of the code blocks in the guide.
     pub(super) language: &'static str,
+    /// What stands before and after the number of seconds in "so many seconds ago".
+    pub(super) seconds_ago: (&'static str, &'static str),
 }
 
 pub(super) fn binding() -> QueryHelperBinding {
@@ -50,6 +56,12 @@ pub(super) fn binding() -> QueryHelperBinding {
 fn definition<'a>(commands: &'a [String], name: &str) -> &'a String {
     let (function, view) = (format!("function {name}("), format!("VIEW {name} "));
     commands.iter().find(|command| command.contains(&function) || command.contains(&view)).unwrap()
+}
+
+/// Each alarm that ships, with the group that says how often it is asked.
+fn alarms(assets: &OperatorDeploymentAssets) -> Vec<(&Value, &Value)> {
+    let groups = assets.alerts["groups"].as_array().unwrap();
+    groups.iter().flat_map(|group| group["rules"].as_array().unwrap().iter().map(move |rule| (group, rule))).collect()
 }
 
 fn installed_name(command: &str) -> &str {
@@ -295,9 +307,9 @@ fn operator_imports_are_bound_paused_and_keep_data_quality_separate_from_recorde
         assert_eq!(panel["fieldConfig"]["defaults"]["custom"]["filterable"], true);
         assert!(panel["description"].as_str().unwrap().contains("501"));
     }
-    let rules = assets.operator.alerts["groups"][0]["rules"].as_array().unwrap();
+    let rules = alarms(&assets.operator).into_iter().map(|(_, rule)| rule).collect::<Vec<_>>();
     assert_eq!(rules.len(), 2);
-    for rule in rules {
+    for rule in &rules {
         assert_eq!(rule["isPaused"], true);
         assert!(rule["panelId"].as_u64().is_some_and(|id| (1..=8).contains(&id)));
         assert_eq!(rule["execErrState"], "Error");
@@ -372,7 +384,7 @@ fn operator_queries_have_one_numeric_alert_value_stable_native_labels_and_explic
     let findings = panels[5]["targets"][0][STORE.query].as_str().unwrap();
     assert!(findings.contains("high") && findings.contains("needs-attention") && findings.contains("Inactive"));
     assert!(!findings.contains("critical"));
-    let rules = assets.operator.alerts["groups"][0]["rules"].as_array().unwrap();
+    let rules = alarms(&assets.operator).into_iter().map(|(_, rule)| rule).collect::<Vec<_>>();
     let incident = rules[0]["data"][0]["model"][STORE.query].as_str().unwrap();
     assert!(
         incident.contains("PilotNewIncidentWindow(")
@@ -580,4 +592,21 @@ fn an_incident_without_news_for_a_week_leaves_the_count_and_the_status_says_so()
         }
     }
     assert!(!definition(&assets.commands, "PilotFleetSummary").contains("PilotHeads("), "one place counts them");
+}
+
+/// A run can come late or fail, and the next one still has to see what arrived since the last that went well.
+#[test]
+fn what_an_alarm_looks_at_lasts_for_several_of_its_runs() {
+    let assets = configured(binding()).unwrap();
+    let (before, after) = STORE.seconds_ago;
+    let pauses = alarms(&assets.operator).into_iter().map(|(group, rule)| {
+        let minutes = group["interval"].as_str().unwrap().strip_suffix('m').unwrap().parse::<u64>().unwrap();
+        let query = rule["data"][0]["model"][STORE.query].as_str().unwrap();
+        let looks_back = query.split(before).skip(1).filter_map(|rest| rest.split_once(after)?.0.parse::<u64>().ok());
+        let looks_back = looks_back.collect::<Vec<_>>();
+        assert_eq!(looks_back, [rule["data"][0]["relativeTimeRange"]["from"].as_u64().unwrap()], "{query}");
+        assert!(looks_back[0] >= 5 * minutes * 60, "every {minutes} minutes, {} seconds back", looks_back[0]);
+        (rule["labels"]["culprit_notification"].as_str().unwrap(), minutes)
+    });
+    assert_eq!(pauses.collect::<Vec<_>>(), [("incident", 1), ("coverage", 5)]);
 }

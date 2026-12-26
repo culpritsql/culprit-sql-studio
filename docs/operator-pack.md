@@ -123,12 +123,23 @@ A collector that never published anything can't be listed, and no alarm says tha
 The incident rule treats an empty query as no new incident; the separate availability rule treats missing data as
 alerting. All execution errors remain errors. Results are numeric tables with one value and unique stable string
 labels, consumed directly by a threshold; see [Grafana tabular alerts](https://grafana.com/docs/grafana/latest/alerting/examples/table-data/).
-The examples use one-minute evaluation, five-minute event windows and an age of at least 30 minutes. Adjust those only
-after observing source cadences and end-to-end publication behavior. The window of the incident rule
-means "arrived within these five minutes" and not "happened within them". The window has to be longer than
-the time between two evaluations, because a row can become visible some seconds after its time of arrival. A restored
-warehouse can give its rows a new time of arrival: pause this rule until the restore is through. Restart and
-notification routing also need the alert system's existing deduplication policy; this is not an exactly-once acknowledgement log.
+
+The two rules are in groups of their own, because Grafana evaluates all rules of a group equally often:
+
+| Rule | Evaluated | Looks back |
+|---|---|---|
+| Newly recorded incident | every minute | 5 minutes, by arrival |
+| Evidence availability | every 5 minutes | at what is missing now, and 24 hours for incidents that can't be told |
+
+An incident can't wait. A read counts as late after 30 minutes at the earliest, so 5 minutes more hardly matter, and this
+question costs much more: it reads the state of every source and every database. To ask it every minute as well, set the
+`interval` of the group whose name ends in `-coverage` from `5m` to `1m` in `culprit-alerts.paused.json`.
+
+Adjust the times only after observing source cadences and end-to-end publication behavior. The window of the incident
+rule means "arrived within these five minutes" and not "happened within them". A window has to be several times as long
+as the time between two evaluations, because an evaluation can be late or fail, and a row can become visible some
+seconds after its time of arrival. A restored warehouse can give its rows a new time of arrival: pause this rule until
+the restore is through. Restart and notification routing also need the alert system's existing deduplication policy; this is not an exactly-once acknowledgement log.
 
 Native `EventAt`, controller `OriginalRecordedAt`, the server's time of what was judged in
 `OriginalObservedFrom/Until` (for an incident from its first poll to its last), independent original Query Store
