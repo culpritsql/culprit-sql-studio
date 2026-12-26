@@ -151,8 +151,11 @@ async fn mysql_reports_an_index_with_the_tables_that_were_saved_before_it() {
 #[tokio::test]
 async fn yugabytedb_reports_a_constraint_with_the_table_of_the_same_database_only() {
     for (database, captures) in [("16384", 2), ("16412", 1)] {
-        let reports = reports(in_turn([yugabyte::table("16384"), yugabyte::check_constraint(database)])).await;
-        assert_eq!(found(&reports[1], "untrusted-constraint"), [("public.orders", captures)], "{database}");
+        // Foreign keys are read for themselves, and until then nobody knows all constraints.
+        let foreign_keys = (yugabyte::snapshot(SnapshotDataset::ForeignKeys, "pg_constraint", 0), vec![]);
+        let saved = [yugabyte::table("16384"), foreign_keys, yugabyte::check_constraint(database)];
+        let reports = reports(in_turn(saved)).await;
+        assert_eq!(found(&reports[2], "untrusted-constraint"), [("public.orders", captures)], "{database}");
     }
 }
 
