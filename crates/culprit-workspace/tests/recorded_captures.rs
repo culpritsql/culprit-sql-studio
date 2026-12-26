@@ -547,6 +547,7 @@ fn single_inputs(inputs: &mut Corpus) {
             .unwrap()
             .runtime,
     );
+    inputs.add("one_node_original", native::yugabyte_nodes::one_node_original());
     inputs.add("native_source_overhead_read_metrics", native::source_overhead::native_source_overhead_read_metrics());
     let original = native::investigations::investigation_fixture();
     let receipt = original.intent.qualification.measured().expect("measured fixture").clone();

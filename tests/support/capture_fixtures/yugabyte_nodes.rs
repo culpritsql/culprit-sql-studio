@@ -16,6 +16,11 @@ pub const OTHER_NODE: &str = "0123456789abcdef0123456789abcdea";
 /// A node with the memory that it had available of its 16 GB, and the part of its CPU that was in use.
 pub struct Node(pub &'static str, pub u64, pub f64);
 
+/// A complete reading of one node.
+pub fn one_node_original() -> (CollectionDescription, Vec<TelemetryRecord>) {
+    node_reading(["2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z"], Ok(&[Node(NODE, 1 << 30, 0.875)]))
+}
+
 /// One capture of the node to which the collector was connected. It says of all of them what they had left, or why the login
 /// couldn't read that.
 pub fn node_reading(

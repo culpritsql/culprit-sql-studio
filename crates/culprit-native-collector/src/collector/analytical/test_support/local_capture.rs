@@ -91,6 +91,7 @@ pub fn local_snapshot_evidence_cases() -> Vec<LocalSnapshotCase> {
         case("replication", replication_evidence(ReplicationCase::MssqlHyperscale)),
         case("group_replication", group_replication_evidence(GroupReplicationCase::Queued)),
         case("galera", galera_evidence(GaleraCase::Queued)),
+        case("node_resources", one_node_original()),
     ]
 }
 /// These modes exercise real local manifest settlement, never native database behavior or cost.

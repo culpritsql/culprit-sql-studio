@@ -20,7 +20,13 @@ use crate::capture_fixtures::{
 use culprit_model::coverage::SourceState;
 use culprit_native_collector::collector::analytical::test_support::local_snapshot_evidence_cases;
 
-pub(super) fn originals(kind: LocalCaptureAnalysisKind) -> (CollectionDescription, Vec<TelemetryRecord>) {
+type Original = (CollectionDescription, Vec<TelemetryRecord>);
+
+pub(super) fn originals(kind: LocalCaptureAnalysisKind) -> Original {
+    recorded(kind).unwrap_or_else(|| panic!("no original for {kind:?}"))
+}
+
+fn recorded(kind: LocalCaptureAnalysisKind) -> Option<Original> {
     // Recorded through the selected SQLite provider by the file-catalog integration test.
     let catalog = match kind {
         LocalCaptureAnalysisKind::CatalogObjects => Some(include_str!("snapshots/catalog_objects.json")),
@@ -28,15 +34,19 @@ pub(super) fn originals(kind: LocalCaptureAnalysisKind) -> (CollectionDescriptio
         _ => None,
     };
     if let Some(original) = catalog {
-        return serde_json::from_str(original).unwrap();
+        return Some(serde_json::from_str(original).unwrap());
     }
     let name = serde_json::to_value(kind).unwrap();
-    let case = local_snapshot_evidence_cases()
-        .into_iter()
-        .find(|case| name == case.analysis)
-        .unwrap_or_else(|| panic!("missing original snapshot corpus for {name}"));
-    (case.source, case.records)
+    let case = local_snapshot_evidence_cases().into_iter().find(|case| name == case.analysis)?;
+    Some((case.source, case.records))
 }
+
+fn snapshot_reports() -> Vec<LocalCaptureAnalysisKind> {
+    LocalCaptureAnalysisKind::all()
+        .filter(|kind| matches!(kind.read_plan(), LocalCaptureReadPlan::Snapshot(_)))
+        .collect()
+}
+
 async fn analyze_selected(
     reader: &OutboxCaptureReader,
     id: &str,
@@ -73,11 +83,16 @@ fn reader(fixture: &LocalCaptureFixture, budget: CompletedCaptureBudget) -> Outb
     .unwrap()
 }
 
+/// The tests that go over all reports stop at the first one without an original. This one names all of them.
+#[test]
+fn every_report_of_a_snapshot_has_an_original_in_the_tests() {
+    let missing: Vec<_> = snapshot_reports().into_iter().filter(|kind| recorded(*kind).is_none()).collect();
+    assert!(missing.is_empty(), "`local_snapshot_evidence_cases` needs a case for {missing:?}");
+}
+
 #[tokio::test]
 async fn every_new_snapshot_report_retains_one_exact_original_without_source_work_or_scope_relabeling() {
-    let kinds = LocalCaptureAnalysisKind::all()
-        .filter(|kind| matches!(kind.read_plan(), LocalCaptureReadPlan::Snapshot(_)))
-        .collect::<Vec<_>>();
+    let kinds = snapshot_reports();
     assert!(!kinds.is_empty());
     assert!(!kinds.contains(&LocalCaptureAnalysisKind::IncidentHistory));
     for kind in kinds {

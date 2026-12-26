@@ -118,6 +118,7 @@ fn server_and_workspace(
         "mssql" => "Server=localhost,14333;Database=fixture",
         "postgres" => "postgres://reader@localhost/fixture",
         "mysql" => "mysql://reader@localhost/fixture",
+        "yugabyte" => "yugabyte://reader@localhost/fixture",
         _ => panic!("the local capture fixture needs a saved {engine:?} connection"),
     };
     let workspace = Workspace::create_in(

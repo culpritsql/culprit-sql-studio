@@ -79,10 +79,7 @@ pub(super) fn originals(analysis: Analysis) -> (Original, Option<Original>) {
             "task-space" => task_space_evidence_cases().remove(0),
             "group-replication" => group_replication_evidence(GroupReplicationCase::Queued),
             "galera" => galera_evidence(GaleraCase::Queued),
-            "node-resources" => {
-                let node = cases::yugabyte_nodes::Node(cases::yugabyte_nodes::NODE, 1 << 30, 0.875);
-                cases::yugabyte_nodes::node_reading(["2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z"], Ok(&[node]))
-            }
+            "node-resources" => cases::yugabyte_nodes::one_node_original(),
             "session-memory" => session_memory_original(),
             "request-memory" => request_memory_evidence_cases().remove(0),
             "managed-instance-resources" => managed_instance_resource_case(ManagedInstanceResourceCase::Complete),

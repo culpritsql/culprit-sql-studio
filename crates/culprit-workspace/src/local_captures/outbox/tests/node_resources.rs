@@ -1,5 +1,5 @@
 use super::*;
-use crate::capture_fixtures::yugabyte_nodes::{NODE, Node, node_reading};
+use crate::capture_fixtures::yugabyte_nodes::{NODE, one_node_original};
 use culprit_core::{EngineReport, EngineReportKind};
 use culprit_model::limits::OperationGuard;
 use culprit_yugabyte_knowledge::own_reports::{YugabyteReport, YugabyteReportKind};
@@ -7,8 +7,7 @@ use culprit_yugabyte_knowledge::own_reports::{YugabyteReport, YugabyteReportKind
 /// The capture has several sources. This report is about one of them and needs no other.
 #[tokio::test]
 async fn the_nodes_of_a_saved_capture_are_shown_without_a_server() {
-    let at = ["2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z"];
-    let (source, records) = node_reading(at, Ok(&[Node(NODE, 1 << 30, 0.875)]));
+    let (source, records) = one_node_original();
     let fixture = LocalCaptureFixture::snapshot(source, records).await;
     let reader = OutboxCaptureReader::delivery(
         fixture.outbox.as_ref().unwrap().delivery(),
