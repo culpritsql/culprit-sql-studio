@@ -198,6 +198,9 @@ async fn idle_time_exhausts_the_original_deadline_before_any_new_recovery_or_war
 #[tokio::test(start_paused = true)]
 async fn later_recovery_work_gets_only_the_unspent_absolute_time_and_drops_its_owner_on_timeout() {
     let fixture = Fixture::new().await;
+    // An answer opens the root and a range only once, so the later read is about a range that it hasn't opened.
+    let (source, rows) = crate::capture_fixtures::window::case(7, Some("window-original-epoch"));
+    let later = fixture.append_capture(source, rows, 100_001).await.manifest().range_id.clone();
     let cancellation = CancellationToken::new();
     let mut session = fixture
         .service
@@ -208,7 +211,7 @@ async fn later_recovery_work_gets_only_the_unspent_absolute_time_and_drops_its_o
     fixture.objects.stall.store(true, Ordering::SeqCst);
     let started = Instant::now();
     let before = io_counts(&fixture);
-    let error = session.read(&fixture.request.range_id, &fixture.request.families).await.unwrap_err();
+    let error = session.read(&later, &[EvidenceFamily::QueryRuntime]).await.unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::TimedOut)));
     // 80 of the 100 ms are over, and the last tenth belongs to the answer.
     assert_eq!(Instant::now() - started, Duration::from_millis(10), "read two cannot restart the caller's deadline");
