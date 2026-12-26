@@ -389,7 +389,8 @@ fn words(owner: culprit_model::Engine) -> Vec<String> {
 fn a_session_of_a_yugabytedb_node_is_none_of_an_engine_that_numbers_its_sessions() {
     use culprit_portable_roster::engine_ids::{MSSQL, MYSQL, POSTGRES, YUGABYTE};
     let roster = culprit_portable_roster::builtin_roster();
-    let accepts = |engine, session: &str| roster.require(engine).unwrap().spec().validate_session_id(session).is_ok();
+    let accepts =
+        |engine: &EngineId, session: &str| roster.require(engine).unwrap().spec().validate_session_id(session).is_ok();
     let session = "3d2d9e10-555b-4ae2-a683-a8402505e416/42/2026-10-23T21:00:00.123456Z";
     assert!(accepts(&YUGABYTE, session) && !accepts(&YUGABYTE, "42"));
     for engine in [&POSTGRES, &MSSQL, &MYSQL] {
