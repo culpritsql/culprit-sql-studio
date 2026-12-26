@@ -85,7 +85,7 @@ one-engine-settings = 175
 
 # Packages of an engine in the manifest of a shared package. At 0 the compiler refuses such code by itself.
 [limits.engine-packages]
-"crates/culprit-core" = 12
+"crates/culprit-core" = 8
 "crates/culprit-native-collector" = 1
 "crates/culprit-workspace" = 10
 
