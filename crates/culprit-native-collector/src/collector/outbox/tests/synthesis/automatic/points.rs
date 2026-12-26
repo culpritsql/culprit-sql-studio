@@ -939,7 +939,7 @@ async fn a_link_to_a_row_that_its_original_never_had_is_left_to_the_incident_tha
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
             refusals: Default::default(),
-            parent,
+            parent: parent.clone(),
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             step_id: step.clone(),
             analyzed_at: culprit_model::UtcInstant::parse(at).unwrap(),

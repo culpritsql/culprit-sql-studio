@@ -12,7 +12,7 @@ use crate::collector::{
 use culprit_collector::{delivery::recovery::RecoveryStore as _, failing::Stage};
 use culprit_core::telemetry::{ActivitySessionContext, DIAGNOSTIC_CONTROLLER_VERSION, SessionNativeContext};
 use culprit_model::{
-    Counter,
+    Counter, QueryHash,
     deadlock::{DeadlockPattern, DeadlockProcess},
     derived_diagnosis::DerivedPlanLink,
     identity::SessionLifecycle,
@@ -206,7 +206,7 @@ async fn read_deadlock(outbox: &mut Outbox) {
         victim: true,
         session: Some("61".into()),
         database: Some("fixture".into()),
-        query_hash: plan().query.qualifiers.get("query_hash").cloned(),
+        query_hash: plan().query.qualifiers.get("query_hash").and_then(|hash| QueryHash::read(hash)),
         ..Default::default()
     };
     let deadlock = DeadlockEvent {
