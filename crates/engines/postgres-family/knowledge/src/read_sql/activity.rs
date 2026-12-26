@@ -12,7 +12,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CollectionBudget, CollectionStop, NativeRow,
-    activity::{MAX_ACTIVITY_NATIVE_ROWS, PreviousRequest},
+    activity::{CountedSessions, MAX_ACTIVITY_NATIVE_ROWS, PreviousRequest},
 };
 
 /// Source-owned token bytes shared by PostgreSQL Activity and selected current-request readers.
@@ -146,8 +146,8 @@ pub struct ActivityBatch<R> {
     pub rows: Vec<(R, Option<ActivityRow>)>,
     /// How many rows the server had, if the query counted them. Otherwise how many came.
     pub native_rows: u32,
-    /// How many of the server's rows waited for a lock. None when the query or the server doesn't say.
-    pub waiting_rows: Option<u32>,
+    /// How many of the server's rows waited for a lock. Unknown when the query or the server doesn't say.
+    pub counted: CountedSessions,
     /// Set when sessions wait for a lock, but the server can hold too many locks to look up since when.
     pub unread_lock_waits: Option<UnreadLockWaits>,
     pub limited: bool,
@@ -172,8 +172,8 @@ where
     }
     let first = rows.first().ok_or_else(invalid)?;
     let observed_at = canonical_time(required(first, "observed_at")?)?;
-    let counted = counted(first, ROWS_IN_SCOPE)?;
-    let waiting_rows = counted_waiters(first, counted)?;
+    let all = counted(first, ROWS_IN_SCOPE)?;
+    let waiting_for_lock = counted_waiters(first, all)?;
     let unread_lock_waits = optional_counter(first, POSSIBLE_LOCKS)?
         .map(|locks| UnreadLockWaits { possible_locks: locks.get(), limit: MAX_POSSIBLE_LOCKS });
     let mut native_rows = 0;
@@ -191,15 +191,16 @@ where
         }
     }
     let came = u32::try_from(native_rows).map_err(|_| invalid())?;
-    if counted.is_some_and(|all| all < came) {
+    if all.is_some_and(|all| all < came) {
         return Err(invalid());
     }
-    let limited = match counted {
+    let limited = match all {
         Some(all) => all as usize > decoded.len(),
         None => is_cut_off(limit, native_rows),
     };
-    let native_rows = counted.unwrap_or(came);
-    Ok(ActivityBatch { observed_at, rows: decoded, native_rows, waiting_rows, unread_lock_waits, limited })
+    let native_rows = all.unwrap_or(came);
+    let counted = CountedSessions { waiting_for_lock, ..CountedSessions::default() };
+    Ok(ActivityBatch { observed_at, rows: decoded, native_rows, counted, unread_lock_waits, limited })
 }
 
 /// Whether an answer without a count can lack sessions. One more than the limit says so. No answer has more rows than the
@@ -606,7 +607,7 @@ mod tests {
         ] {
             let poll = crowded(all, None, rows).unwrap();
             assert_eq!((poll.native_rows, poll.limited), (native_rows, limited), "{all:?} with {rows} rows");
-            assert_eq!((poll.rows.len(), poll.waiting_rows), (rows.min(3), None));
+            assert_eq!((poll.rows.len(), poll.counted), (rows.min(3), CountedSessions::default()));
         }
     }
 
@@ -661,7 +662,7 @@ mod tests {
     fn a_count_that_contradicts_its_own_poll_is_refused_and_a_missing_one_stays_unknown() {
         for (waiting, expected) in [(Some("0"), Some(0)), (Some("5"), Some(5)), (Some("681"), Some(681)), (None, None)]
         {
-            assert_eq!(crowded(Some("681"), waiting, 4).unwrap().waiting_rows, expected);
+            assert_eq!(crowded(Some("681"), waiting, 4).unwrap().counted.waiting_for_lock, expected);
         }
         for (all, waiting) in [(Some("681"), Some("682")), (Some("3"), None), (Some("many"), None), (None, Some("5"))] {
             let error = crowded(all, waiting, 4).err().unwrap();

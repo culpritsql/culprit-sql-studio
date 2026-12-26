@@ -11,7 +11,7 @@ use culprit_protocol::{
     CollectionStop, NativeRow, Session, SessionStatementContext,
     activity::{
         ActivityDetailStatus, ActivityLock, ActivityPoint, ActivitySession, ActivitySessionContext, ActivityWaitOwner,
-        LockWait, MissingPart, NativeSessionDetails,
+        CountedSessions, LockWait, MissingPart, NativeSessionDetails, SessionKind,
     },
 };
 use family_knowledge::{
@@ -84,9 +84,9 @@ impl<R: NativeRow> ActivityRecord<R> {
 
 pub struct ActivityFrame<R> {
     pub at: String,
-    /// How many sessions the server had, and how many of them waited for a lock if it says so. `records` can have fewer.
+    /// How many sessions the server had, and what they did as far as it says so. `records` can have fewer.
     pub native_rows: u32,
-    pub waiting_rows: Option<u32>,
+    pub counted: CountedSessions,
     pub records: Vec<ActivityRecord<R>>,
     pub locks: Vec<LockWait<PostgresLockPoint>>,
 }
@@ -94,15 +94,15 @@ pub struct ActivityFrame<R> {
 impl<R: NativeRow> ActivityFrame<R> {
     /// A frame of all the sessions that a question was about.
     pub fn of(at: String, records: Vec<ActivityRecord<R>>) -> Self {
-        Self { at, native_rows: records.len() as u32, waiting_rows: None, records, locks: vec![] }
+        Self { at, native_rows: records.len() as u32, counted: CountedSessions::default(), records, locks: vec![] }
     }
 
     /// None of the sessions that wait for a lock is missing. A server that hides sessions from this login doesn't say how
     /// many of them wait.
     pub fn has_every_wait(&self) -> bool {
-        let shown = self.records.iter().filter(|record| activity::waiting_on_lock(&record.row) == Some(true)).count();
-        self.waiting_rows.is_some_and(|waiting| waiting as usize <= shown)
+        self.counted.are_all_in(SessionKind::WaitsForLock, self.records.iter().filter_map(|row| row.facts.as_ref()))
     }
+
     pub fn observations(&self) -> Vec<BackendPoint> {
         self.records.iter().filter_map(|row| row.facts.clone()).collect()
     }
@@ -125,7 +125,7 @@ where
     let records = read.records.into_iter().map(|(row, facts)| ActivityRecord { facts, row, sql: NOT_ASKED }).collect();
     Ok(ActivityFrame {
         native_rows: read.native_rows,
-        waiting_rows: read.waiting_rows,
+        counted: read.counted,
         ..ActivityFrame::of(read.observed_at, records)
     })
 }

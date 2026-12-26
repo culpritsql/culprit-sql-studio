@@ -13,7 +13,7 @@ use culprit_protocol::{
     CollectionStop,
     activity::{
         ActivityBlockingStatus, ActivityCounters, ActivityPoint, ActivitySession, ActivityWait, ActivityWaitClass,
-        CountedWaiters, RunKey, RunningRequest,
+        CountedSessions, CountedWaiters, RunKey, RunningRequest,
     },
 };
 use std::collections::BTreeMap;
@@ -289,7 +289,7 @@ impl ActivityRow {
 pub struct BackendBatch<R, L = std::convert::Infallible> {
     pub observed_at: String,
     pub native_rows: u32,
-    pub waiting_rows: Option<u32>,
+    pub counted: CountedSessions,
     pub unread_lock_waits: Option<culprit_model::coverage::UnreadLockWaits>,
     pub limited: bool,
     pub records: Vec<(R, Option<ActivityPoint<BackendSample, L>>)>,
@@ -322,7 +322,7 @@ pub async fn acquire_with_locks<
     Ok(BackendBatch {
         observed_at: read.observed_at,
         native_rows: read.native_rows,
-        waiting_rows: read.waiting_rows,
+        counted: read.counted,
         unread_lock_waits: read.unread_lock_waits,
         limited: read.limited,
         records,

@@ -25,9 +25,7 @@ use culprit_model::{
 use culprit_protocol::text_query::{QueryRead, ReadBinding};
 use culprit_protocol::{
     CollectionBudget, CollectionStop,
-    activity::{
-        ActivityBlockingStatus, ActivityFrame, ActivityPopulation, ActivitySnapshotDescription, CountedSessions,
-    },
+    activity::{ActivityBlockingStatus, ActivityFrame, ActivityPopulation, ActivitySnapshotDescription},
 };
 
 pub const SOURCE: &str = "pg_stat_activity";
@@ -105,7 +103,7 @@ pub async fn capture<R: QueryRead>(
         scope: MeasurementScope::Database,
         population: ActivityPopulation::ClientBackends,
         native_rows: read.native_rows,
-        counted: CountedSessions { waiting_for_lock: read.waiting_rows, ..CountedSessions::default() },
+        counted: read.counted,
         observations: observations.len() as u32,
         coverage,
     };

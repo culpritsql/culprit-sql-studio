@@ -7,7 +7,7 @@ use crate::{
 use culprit_model::{DatabaseIdentity, MeasurementScope, StateSourceCoverage, time::canonical_time};
 use culprit_protocol::{
     NativeReadContext, SourcePartition,
-    activity::{ActivityPopulation, ActivitySnapshotDescription},
+    activity::{ActivityPopulation, ActivitySnapshotDescription, CountedSessions},
     text_query::{ArrayParameter, QueryRead, Row},
 };
 use std::{collections::VecDeque, future::Future};
@@ -119,7 +119,7 @@ fn poll(rows: Vec<BackendPoint>) -> Polled {
                 scope: MeasurementScope::Node,
                 population: ActivityPopulation::NodeClientBackendsAndConnectionWorkers,
                 native_rows: count,
-                waiting_rows: None,
+                counted: CountedSessions::default(),
                 observations: count,
                 coverage: StateSourceCoverage::observed(format!("ysql-activity-{NODE}"), count, true),
             },

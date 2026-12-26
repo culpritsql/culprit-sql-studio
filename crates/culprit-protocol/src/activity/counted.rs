@@ -106,6 +106,15 @@ impl CountedSessions {
         }
     }
 
+    /// Whether these are all the sessions of `kind` that the server counted.
+    pub fn are_all_in<'r, S: ActivitySession + 'r, L: ActivityLock + 'r>(
+        &self,
+        kind: SessionKind,
+        rows: impl Iterator<Item = &'r ActivityPoint<S, L>> + Clone,
+    ) -> bool {
+        self.are_all_listed(kind, |kind| rows.clone().filter(|row| kind.includes(row)).count())
+    }
+
     /// Whether a read has every session of `kind`. `listed` says how many of a kind it has.
     pub(super) fn are_all_listed(&self, kind: SessionKind, listed: impl Fn(SessionKind) -> usize) -> bool {
         let is_whole = |kind: &SessionKind| self.of(*kind).is_some_and(|counted| counted as usize == listed(*kind));

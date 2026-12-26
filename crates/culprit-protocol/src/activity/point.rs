@@ -502,6 +502,7 @@ mod tests {
     use super::*;
     use crate::activity::{
         ActivitySessionContext, CodeContent, CodeIdentity, CodePhase, CountedSessions, NativeSessionDetails,
+        SessionKind,
     };
     use culprit_model::{NativeActivityIdentity, identity::SessionLifecycle};
 
@@ -653,6 +654,19 @@ mod tests {
         running.waiting_on_lock = Some(true);
         assert_eq!(added(all, &running), counted([Some(2), Some(2), Some(2), Some(1)]));
         assert_eq!(added([Some(1), None, None, None], &running), counted([Some(2), None, None, None]));
+    }
+
+    #[test]
+    fn a_list_has_everybody_of_a_kind_if_it_has_as_many_as_the_server_counted() {
+        let mut waiter = Row { idle: false, waiting_on_lock: Some(true), ..idle_row() };
+        waiter.key.request = Some(NativeActivityIdentity { id: "1".into(), generation: "1".into() });
+        let rows = [waiter, idle_row()];
+        let has_all = |waiting_for_lock| {
+            let counted = CountedSessions { waiting_for_lock, ..CountedSessions::default() };
+            counted.are_all_in(SessionKind::WaitsForLock, rows.iter())
+        };
+        assert!(has_all(Some(1)) && !has_all(Some(2)));
+        assert!(!has_all(None), "nobody counted them");
     }
 
     #[test]
