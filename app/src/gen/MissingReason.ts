@@ -4,4 +4,4 @@ import type { ErrorCode } from "./ErrorCode";
 /**
  * Why a part is missing although the question went on.
  */
-export type MissingReason = { "kind": "not-in-time" } | { "kind": "refused", code: ErrorCode, };
+export type MissingReason = { "kind": "not-in-time" } | { "kind": "refused", code: ErrorCode, } | { "kind": "unclear-lock" };
