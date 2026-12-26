@@ -220,7 +220,7 @@ pub use subject::{
     scoped_id,
 };
 pub use subject::{MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS, MAX_FOCUSED_REQUEST_OBSERVATIONS};
-pub use synthesis_catalog::{CatalogCandidate, CatalogHeads, ProjectedCatalog, ProjectedCatalogRow};
+pub use synthesis_catalog::{CatalogCandidate, CatalogHeads, ProjectedCatalog, ProjectedCatalogRow, WithOwn};
 pub use synthesis_contract::{
     AssessedChecks, CollectedAnalysisRecord, CollectedEvidenceContext, EvaluationSink, MAX_SYNTHESIS_CAPTURES,
     MeaningKey, ProjectedEvidence, ProjectedFindings, RefusedEvidence, ReplayOrigin, ReplaySource, ReportInput,

@@ -133,6 +133,25 @@ impl<'a, Original: ?Sized, Dataset: Eq + Copy> CatalogHeads<'a, Original, Datase
     }
 }
 
+/// A table or an index as every engine shows it, with what only its own engine knows about it.
+#[derive(Clone, Debug)]
+pub struct WithOwn<Row, Own> {
+    pub row: Row,
+    pub native: Own,
+}
+
+impl<Own> From<&WithOwn<TableStat, Own>> for CatalogObjectRef {
+    fn from(table: &WithOwn<TableStat, Own>) -> Self {
+        Self::from(&table.row)
+    }
+}
+
+impl<Own> From<&WithOwn<IndexStat, Own>> for CatalogObjectRef {
+    fn from(index: &WithOwn<IndexStat, Own>) -> Self {
+        Self::from(&index.row)
+    }
+}
+
 /// Engines with native table or index facts keep those facts attached to the
 /// portable row. Both forms carry the positions of their original evidence.
 pub enum ProjectedCatalogRow<Table = TableStat, Index = IndexStat> {

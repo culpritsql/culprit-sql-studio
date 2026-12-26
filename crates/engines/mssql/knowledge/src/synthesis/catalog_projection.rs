@@ -13,7 +13,6 @@ use crate::{
 use culprit_model::{
     LocalizedText, SourceId, SourceOutcome, SourceState,
     catalog::{CatalogExpression, ColumnInfo, IndexFilterFacts},
-    finding::CatalogObjectRef,
     message,
     plan::DefinitionPayload,
 };
@@ -22,18 +21,6 @@ use culprit_protocol::{
     DatasetFields, ProjectedCatalog, ProjectedCatalogRow, synthesis_catalog::coverage::CatalogCoverage,
 };
 use std::collections::BTreeMap;
-
-impl From<&ProjectedTable> for CatalogObjectRef {
-    fn from(table: &ProjectedTable) -> Self {
-        Self::from(&table.row)
-    }
-}
-
-impl From<&ProjectedIndex> for CatalogObjectRef {
-    fn from(index: &ProjectedIndex) -> Self {
-        Self::from(&index.row)
-    }
-}
 
 type ObjectId = (u32, u32);
 type ProjectedRow = ProjectedCatalogRow<ProjectedTable, ProjectedIndex>;

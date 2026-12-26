@@ -5,6 +5,7 @@ use super::{
 };
 use culprit_model::Counter;
 use culprit_model::catalog::{ColumnInfo, IndexFilterFacts, IndexStat, StatisticsInfo, TableStat};
+use culprit_protocol::WithOwn;
 use indexes::{MssqlIndexParentKind, MssqlIndexSnapshot, MssqlIndexUsage, MssqlIndexUsageCounters};
 use serde::{Deserialize, Serialize};
 use tables::MssqlTableSnapshot;
@@ -79,17 +80,8 @@ pub struct CatalogRows {
     pub constraints: Vec<culprit_model::catalog::ConstraintIssue>,
 }
 
-#[derive(Clone, Debug)]
-pub struct ProjectedTable {
-    pub row: TableStat,
-    pub native: MssqlTableExt,
-}
-
-#[derive(Clone, Debug)]
-pub struct ProjectedIndex {
-    pub row: IndexStat,
-    pub native: Option<MssqlIndexExt>,
-}
+pub type ProjectedTable = WithOwn<TableStat, MssqlTableExt>;
+pub type ProjectedIndex = WithOwn<IndexStat, Option<MssqlIndexExt>>;
 
 impl MssqlTableSnapshot {
     pub fn into_table_stat(self) -> Option<ProjectedTable> {
