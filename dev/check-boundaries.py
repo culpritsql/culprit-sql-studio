@@ -2576,8 +2576,6 @@ DROPPED_READS = {
     # The note about plans says how many statements got none.
     "crates/engines/postgres/knowledge/src/reads/workload.rs": 2,
 }
-INSTANT_READER = "crates/culprit-model/src/wire_leaves.rs"
-INSTANT_PARSER = re.compile(r"\b(?:parse_from_rfc3339|parse_rfc3339\w*|Rfc3339|parse\s*::\s*<\s*(?:chrono\s*::\s*)?DateTime|DateTime\b[\w\s:<>]*::\s*from_str)\b")
 HTTP_AGENT_CONSTRUCTION = re.compile(
     r"\b(?:ureq\s*::\s*)?Agent\s*::\s*(?:config_builder|new_with_config|new_with_defaults|new)\b"
     r"|\bureq\s*::\s*(?:config\s*::\s*Config\s*::\s*(?:builder|default)|agent|run|get|post|put|delete|head|patch|request|call)\b"
@@ -2872,17 +2870,8 @@ def verify_dropped_reads(root, rust):
                                                   "report what is missing (Coverage::read_rows, SourceFailure)") for at in sorted(found)))
 
 
-def verify_instant_reader(root, rust):
-    """A second reader of timestamps would accept other text than the first, so two clocks would sort differently."""
-    for path in workspace_production_rust_paths(root, rust):
-        relative, syntax = path.relative_to(root), mask_tokens(rust.read(path).code, literals=True)
-        if relative.as_posix() != INSTANT_READER and (match := INSTANT_PARSER.search(syntax)):
-            raise RuntimeError(location(relative, syntax, match.start(), "read an instant with culprit_model::time"))
-
-
 ADAPTER_CAPTURE_USERS = re.compile(r"crates/(?:culprit-core|engines/[^/]+/host)/")
 ADAPTER_CAPTURE_PASSED_ON = re.compile(r"\bpub(?:\s*\([^)]*\))?\s+use\b[^;]*\badapter_capture\b")
-COUNTED_BY_HAND = re.compile(r"\bStateSnapshotDescription\s*\{[^{}]*?\brecords\s*:[^,{}]*\blen\s*\(")
 
 
 def verify_adapter_capture(root):
@@ -2897,11 +2886,27 @@ def verify_adapter_capture(root):
             raise RuntimeError(location(relative, syntax, match.start(), "only an engine's host package uses culprit_core::adapter_capture"))
 
 
-def verify_row_counts(root, rust):
-    """`StateSnapshotDescription::of_rows` counts a capture's rows and refuses a number that doesn't fit. By hand it's cut off."""
+# What only some files may say in code that ships, those files, and what everybody else does instead.
+OWNED_WORDS = (
+    (re.compile(r"\b(?:parse_from_rfc3339|parse_rfc3339\w*|Rfc3339|parse\s*::\s*<\s*(?:chrono\s*::\s*)?DateTime|DateTime\b[\w\s:<>]*::\s*from_str)\b"),
+     r"crates/culprit-model/src/wire_leaves\.rs", "read an instant with culprit_model::time. A second reader accepts other text, and two clocks sort differently"),
+    (re.compile(r"\bStateSnapshotDescription\s*\{[^{}]*?\brecords\s*:[^,{}]*\blen\s*\("), r"$",
+     "StateSnapshotDescription::of_rows counts the rows, and refuses a number that doesn't fit"),
+    (re.compile(r"\bis_shown_by_(?:poll|row|own_row)(?:_of)?\b"),
+     r"crates/(?:culprit-protocol|culprit-knowledge-roster|engines/[^/]+/knowledge|culprit-core/src/telemetry/focus/built_from\.rs)",
+     "a poll and a later row can each fit and belong to two incidents. Ask is_proven, or is_contradicted_by"),
+    # Two files still wait for the questions that follow from an answer to move to SQL Server's packages.
+    (re.compile(r"(?i:mssql)|page_wait|PageInvestigation"), r"(?!crates/culprit-native-collector/)|.*/(?:pages/planning|outbox/diagnostic_types)\.rs",
+     "the collector asks every engine the same way, through culprit_protocol::own_focus"),
+)
+
+
+def verify_owned_words(root, rust):
     for path in workspace_production_rust_paths(root, rust):
-        if match := COUNTED_BY_HAND.search(syntax := rust.read(path).code):
-            raise RuntimeError(location(path.relative_to(root), syntax, match.start(), "StateSnapshotDescription::of_rows counts the rows"))
+        relative, syntax = path.relative_to(root), mask_tokens(rust.read(path).code, literals=True)
+        for words, owners, instead in OWNED_WORDS:
+            if (match := words.search(syntax)) and not re.match(owners, relative.as_posix()):
+                raise RuntimeError(location(relative, syntax, match.start(), instead))
 
 
 def _function_body_ranges(syntax, names):
@@ -4720,9 +4725,8 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_process_spawn_boundary(root, rust)
     verify_http_agent_boundary(root, rust)
     verify_dropped_reads(root, rust)
-    verify_instant_reader(root, rust)
+    verify_owned_words(root, rust)
     verify_adapter_capture(root)
-    verify_row_counts(root, rust)
     verify_mcp_single_route_admission(root, rust)
     verify_ui_component_layer(root)
     verify_front_door_window_boundary(root, rust)
@@ -5082,17 +5086,6 @@ def verify_ownership_ratchets(root=ROOT, rust=None):
         ),
         re.compile(r"\b(?:culprit_[a-z0-9_]+_provider|EngineFact)\b"),
         "{rel}:{lineno} couples Workspace native_logs/file_feeds to {token}",
-    )
-
-    # Collector diagnostics writer and investigation planner stay free of hardcoded MSSQL page-wait coupling.
-    check_forbidden(
-        (
-            "crates/culprit-native-collector/src/collector/diagnostics/store/writer.rs",
-            "crates/culprit-native-collector/src/collector/fleet/investigations/planning.rs",
-            "crates/culprit-native-collector/src/collector/fleet/investigations/planning",
-        ),
-        re.compile(r"\b(?:focused_page_wait|page_wait_writers|plan_page_task_holder_focus)\b"),
-        "{rel}:{lineno} hardcodes MSSQL page-wait coupling {token} in collector diagnostics/fleet",
     )
 
     verify_archive_presentation(root, rust)

@@ -2714,7 +2714,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
         self.write("crates/culprit-model/src/wire_leaves.rs", read)
         self.write("crates/culprit-workspace/src/lib.rs", "#[cfg(test)] " + read)
         self.write("crates/culprit-workspace/tests/all.rs", read)
-        BOUNDARIES.verify_instant_reader(self.root, BOUNDARIES.RustSources(self.root))
+        BOUNDARIES.verify_owned_words(self.root, BOUNDARIES.RustSources(self.root))
         for reader in (read, "use time::format_description::well_known::Rfc3339 as Format;",
                        "fn read(text: &str) { humantime::parse_rfc3339_weak(text); }",
                        "fn read(text: &str) { text.parse::<DateTime<Utc>>(); }",
@@ -2723,7 +2723,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
                        "fn read(text: &str) { <DateTime<Utc> as FromStr>::from_str(text); }"):
             self.write("crates/culprit-workspace/src/lib.rs", reader)
             with self.subTest(reader), self.assertRaisesRegex(RuntimeError, r"workspace/src/lib\.rs:1 .*model::time"):
-                BOUNDARIES.verify_instant_reader(self.root, BOUNDARIES.RustSources(self.root))
+                BOUNDARIES.verify_owned_words(self.root, BOUNDARIES.RustSources(self.root))
 
     def test_only_an_adapter_builds_a_capture_through_core(self):
         call = "fn bind() { culprit_core::adapter_capture::activity_frame(); }"
@@ -2740,6 +2740,18 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 BOUNDARIES.verify_adapter_capture(self.root)
             (self.root / path).unlink()
 
+    def test_one_capture_proves_nothing_and_the_collector_names_no_page(self):
+        half = "fn check() { signal.is_shown_by_poll(&poll) && signal.is_shown_by_row(&row) }"
+        self.write("crates/engines/mssql/knowledge/src/own_proofs.rs", half)
+        path = "crates/culprit-native-collector/src/lib.rs"
+        self.write(path, "fn check() { is_proven(signal, &poll, row); is_shown_by_page(&page); } #[cfg(test)] mod tests { " + half + " }")
+        BOUNDARIES.verify_owned_words(self.root, BOUNDARIES.RustSources(self.root))
+        for planted, instead in ((half, "a poll and a later row"), ("use culprit_mssql as own;", "the collector asks every"),
+                                 ("fn check() { source.focused_page_wait() }", "the collector asks every")):
+            self.write(path, planted)
+            with self.subTest(planted), self.assertRaisesRegex(RuntimeError, f"{path}:1 {instead}"):
+                BOUNDARIES.verify_owned_words(self.root, BOUNDARIES.RustSources(self.root))
+
     def test_one_function_counts_the_rows_of_a_capture(self):
         self.write("crates/engines/mysql/host/Cargo.toml", '[package]\nname = "host"\n')
         path = "crates/engines/mysql/host/src/lib.rs"
@@ -2747,9 +2759,9 @@ class ArchitectureCeilingTests(unittest.TestCase):
         for planted in ("rows.len() as u32", "read.rows.len().try_into().map_err(|_| invalid())?"):
             self.write(path, header.replace("RECORDS", planted))
             with self.subTest(planted), self.assertRaisesRegex(RuntimeError, f"{path}:1 StateSnapshotDescription::of_rows"):
-                BOUNDARIES.verify_row_counts(self.root, BOUNDARIES.RustSources(self.root))
+                BOUNDARIES.verify_owned_words(self.root, BOUNDARIES.RustSources(self.root))
         self.write(path, header.replace("RECORDS", "coverage.records") + "#[cfg(test)] mod tests { " + header.replace("RECORDS", "rows.len() as u32") + " }")
-        BOUNDARIES.verify_row_counts(self.root, BOUNDARIES.RustSources(self.root))
+        BOUNDARIES.verify_owned_words(self.root, BOUNDARIES.RustSources(self.root))
 
     def test_a_read_never_drops_its_error(self):
         dropped = ("if let Ok(rows) = query(conn, SQL).await { }", "let Ok(Some((a, b))) = keys(conn).await else { return };",
@@ -6208,11 +6220,6 @@ class OwnershipRatchetTests(unittest.TestCase):
                 "crates/culprit-workspace/src/native_logs/mssql.rs",
                 "fn bad(f: EngineFact) { let _ = f; }\n",
                 "couples Workspace native_logs/file_feeds",
-            ),
-            (
-                "crates/culprit-native-collector/src/collector/diagnostics/store/writer.rs",
-                "fn bad() { let _ = plan_page_task_holder_focus; }\n",
-                "hardcodes MSSQL page-wait coupling",
             ),
             (
                 "crates/culprit-workspace/src/presentation/archive.rs",
