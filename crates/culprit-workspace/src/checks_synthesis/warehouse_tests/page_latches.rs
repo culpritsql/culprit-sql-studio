@@ -15,7 +15,7 @@ use culprit_mssql::request_work::page_waits::{
     PageWaitRelation, PageWaitRequestState, PageWaitResolution,
     writers::{MssqlPageWriteAccess, MssqlPageWritePlanProof, PageWriteOperation},
 };
-use culprit_mssql::request_work::{mssql_module, mssql_request_code};
+use culprit_mssql::request_work::{mssql_module, mssql_module_around, mssql_request_statement_identity};
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 
@@ -1136,9 +1136,11 @@ async fn direct_task_holders_resolved_episodes_and_non_mssql_provider_waits_neve
     }
 }
 
-/// The code of a procedure, as the poll has it from its handle.
-fn procedure(object: u8) -> RequestCode {
-    mssql_request_code(&format!("03000700{object:02X}000000{}", "0".repeat(24)), 7).unwrap()
+/// The procedure that a request runs and its statement, as the poll has them from their handle.
+fn procedure(object: u8) -> (RequestCode, NativeIdentity) {
+    let handle = format!("03000700{object:02X}000000{}", "0".repeat(24));
+    let code = mssql_module_around(&handle, 7, None).unwrap();
+    (code, mssql_request_statement_identity(&handle, 0, -1, 7).unwrap())
 }
 
 #[tokio::test]
@@ -1157,9 +1159,9 @@ async fn the_incident_of_a_page_says_what_everybody_ran_who_waited_for_it_and_bl
     let runs = |session: &str, object: u8| {
         let mut row = page.request.clone();
         row.key.session.id = session.into();
-        row.statement_identity = Some(NativeIdentity::new(format!("handle:{object}")));
         row.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
-        row.code = Some(procedure(object));
+        let (code, statement) = procedure(object);
+        (row.code, row.statement_identity) = (Some(code), Some(statement));
         row
     };
     let own = runs(&page.request.key.session.id, 1);
