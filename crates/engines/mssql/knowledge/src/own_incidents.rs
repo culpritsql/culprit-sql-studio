@@ -18,7 +18,7 @@ use culprit_model::i18n::Message;
 use culprit_protocol::{
     DatasetFields,
     activity::{ActivityFocusSource, ActivityLock, RequestPoint, RequestSession},
-    own_rows::{RowSource, RowView, SharedBody},
+    own_rows::{RowSource, RowView, SharedBody, StoredRow},
     scheduler::SchedulerOriginal,
 };
 use serde::Serialize;
@@ -39,7 +39,7 @@ where
     Lock: ActivityLock,
     RequestPoint<Session, Lock>: Serialize,
     Source: RowSource<Row> + ScanSource<Row> + ActivityFocusSource,
-    Row: ScanRow<Self> + AgentObservation + CompilerEvidence<Request = RequestPoint<Session, Lock>>,
+    Row: ScanRow<Self> + AgentObservation + CompilerEvidence<Request = RequestPoint<Session, Lock>> + StoredRow,
 {
     type Incident = MssqlDiagnosticIncident;
 
@@ -112,9 +112,9 @@ where
     /// How many tasks wait for a worker, and for how long if the server measures that. A database shows its queue, an
     /// instance the queue of each scheduler. A count under another name, or one that nobody measured, is no such queue.
     fn extent(_: &IncidentRead<'_, Self, Source>, row: &RowView<'_, Self, Row>) -> Option<Extent> {
-        let source = row.row.sample().source.as_str();
-        let is_valid = || row.row.is_valid();
-        match (row.own, row.row.shared_body()) {
+        let source = StoredRow::sample(row.row).source.as_str();
+        let is_valid = || StoredRow::is_valid(row.row);
+        match (row.own, StoredRow::shared_body(row.row)) {
             (Some(MssqlFact::Queue(queue)), _) if is_valid() => queue.waiting_for_a_worker(source),
             (None, Some(SharedBody::Counters(sample))) if source == SCHEDULERS.id && is_valid() => {
                 waiting_for_a_worker(sample)

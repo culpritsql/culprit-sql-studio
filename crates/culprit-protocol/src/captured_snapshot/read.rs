@@ -28,7 +28,7 @@ pub trait CapturedPopulation<Row>: CapturedSource {
 
 /// Operational coverage is defined only for the operational sample stream.
 pub trait OperationalSource<Row>: CapturedPopulation<Row> {
-    type NativeDataset;
+    type NativeDataset: 'static;
     fn operational_header(&self) -> Option<&StateSnapshotDescription<DatasetFields<Self::NativeDataset>>>;
     fn operational_context(&self) -> Result<NativeReadContext>;
 }

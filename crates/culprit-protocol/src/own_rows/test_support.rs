@@ -52,7 +52,7 @@ impl StoredRow for SavedRow {
 
 impl<D, Row> RowSource<Row> for SavedRead<D>
 where
-    D: Clone + PartialEq,
+    D: Clone + PartialEq + 'static,
 {
     fn is_bare(&self) -> bool {
         self.bare
@@ -81,7 +81,7 @@ impl<D> CollectionSource for SavedRead<D> {
     }
 }
 
-impl<D: Clone + PartialEq, Row> OperationalSource<Row> for SavedRead<D> {
+impl<D: Clone + PartialEq + 'static, Row> OperationalSource<Row> for SavedRead<D> {
     type NativeDataset = D;
     fn operational_header(&self) -> Option<&StateSnapshotDescription<DatasetFields<D>>> {
         Some(&self.snapshot)
