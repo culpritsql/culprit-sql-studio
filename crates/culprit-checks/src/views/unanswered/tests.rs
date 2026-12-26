@@ -4,6 +4,7 @@ use crate::views::activity_fixture::{self, Point, Source, focus, frame, in_trans
 use culprit_model::{
     Counter, NativeIdentity,
     derived_diagnosis::{DerivedLockBasis, DerivedTransactionStart},
+    plan::{DefinitionPayload, PayloadUnavailable},
     wait_resources::WaitResourceKind,
 };
 use culprit_protocol::{
@@ -288,6 +289,9 @@ fn a_long_request_says_how_long_it_ran_and_whether_it_waited() {
 #[test]
 fn a_long_request_that_is_still_compiling_gets_advice_about_compiling() {
     let mut waiting = waits("61", "COMPILE", Some(4_000), vec![]);
+    // The server names no statement before it has compiled one.
+    waiting.statement_identity = None;
+    waiting.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
     let compiling = message!("view.request_code.compiling").render();
     for (phase, words) in [(CodePhase::Compiling, compiling), (CodePhase::Ended, long_request())] {
         let identity = CodeIdentity::new(NativeIdentity::new("02AB"));
