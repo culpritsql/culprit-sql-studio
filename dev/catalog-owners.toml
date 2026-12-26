@@ -3468,6 +3468,7 @@ keys = [
   "collection.invalid_source",
   "collection.more_rows",
   "collection.no_connection",
+  "collection.question_rests",
   "collection.refused_column",
   "collection.refused_rows",
   "collection.rows_left_out",

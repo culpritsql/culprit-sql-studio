@@ -1113,6 +1113,11 @@ pub enum UnreadAnswer {
     Stopped(CollectionStop),
     /// The server is healthy and doesn't answer this question, for example because the login lacks a right.
     Refused(Box<SourceRefusal>),
+    /// Nobody asked this time, because of how the question ended before. It is asked again from `until` on.
+    Rests {
+        after: Box<UnreadAnswer>,
+        until: UtcInstant,
+    },
 }
 
 impl UnreadAnswer {
@@ -1126,11 +1131,26 @@ impl UnreadAnswer {
 
     /// `unknown` says what nobody knows without the answer.
     fn message(&self, unknown: crate::i18n::Message) -> crate::i18n::Message {
-        let reason = match self {
+        let rests = match self {
+            Self::Rests { until, .. } => {
+                Some(crate::message!("collection.question_rests", until = crate::format::moment(until.as_str())))
+            }
+            Self::Stopped(_) | Self::Refused(_) => None,
+        };
+        crate::i18n::Message::paragraph([unknown].into_iter().chain(rests).chain([self.reason()]).collect())
+    }
+
+    fn reason(&self) -> crate::i18n::Message {
+        match self {
             Self::Stopped(stopped) => stopped.message(),
             Self::Refused(refusal) => refusal.message(),
-        };
-        crate::i18n::Message::paragraph(vec![unknown, reason])
+            Self::Rests { after, .. } => after.reason(),
+        }
+    }
+
+    /// A question rests because of an answer, never because of another rest.
+    fn is_valid(&self) -> bool {
+        !matches!(self, Self::Rests { after, .. } if matches!(**after, Self::Rests { .. }))
     }
 }
 
@@ -1247,6 +1267,11 @@ impl StateSourceCoverage {
         self
     }
 
+    pub fn unread_blockers_message(&self) -> Option<crate::i18n::Message> {
+        let unread = self.unread_blockers.as_ref()?;
+        Some(unread.message(crate::message!("collection.unread_blockers")))
+    }
+
     pub fn unread_transactions_message(&self) -> Option<crate::i18n::Message> {
         let unread = self.unread_transactions.as_ref()?;
         Some(unread.message(crate::message!("collection.unread_transactions")))
@@ -1325,8 +1350,7 @@ impl StateSourceCoverage {
         let log = self.unread_log.as_ref().map(|log| log.message(&self.source));
         let refused = self.refused.as_ref().map(RefusedAnswer::message);
         let waits = self.unread_lock_waits.as_ref().map(UnreadLockWaits::message);
-        let blockers = self.unread_blockers.as_ref();
-        let blockers = blockers.map(|unread| unread.message(crate::message!("collection.unread_blockers")));
+        let blockers = self.unread_blockers_message();
         let transactions = self.unread_transactions_message();
         let texts = self.unread_texts.as_ref();
         let texts = texts.map(|unread| unread.message(crate::message!("collection.unread_texts")));
@@ -1515,8 +1539,10 @@ impl StateSourceCoverage {
                 .as_ref()
                 .is_none_or(|locks| self.records > 0 && locks.possible_locks > locks.limit)
             && self.unplaced.as_ref().is_none_or(|answer| self.state == SourceState::Partial && answer.is_valid())
-            && (self.records > 0
-                || [&self.unread_blockers, &self.unread_transactions, &self.unread_texts].iter().all(|it| it.is_none()))
+            && [&self.unread_blockers, &self.unread_transactions, &self.unread_texts]
+                .into_iter()
+                .flatten()
+                .all(|unread| self.records > 0 && unread.is_valid())
             && (!self.unknown_rest || self.state == SourceState::Partial)
     }
 
@@ -1856,7 +1882,18 @@ mod tests {
         let named = poll.clone().with_unread_blockers(Some(refused)).missing_rows_message().unwrap().render();
         assert!(named.starts_with(words) && named.contains("the right SEE LOCKS"), "{named}");
         let nobody = StateSourceCoverage::collected("sessions".into(), 0);
-        assert!(!nobody.with_unread_blockers(Some(late)).is_valid(), "nobody was there to wait");
+        assert!(!nobody.with_unread_blockers(Some(late.clone())).is_valid(), "nobody was there to wait");
+        let until = UtcInstant::parse("2026-01-17T10:05:00Z").unwrap();
+        let rests = |after| UnreadAnswer::Rests { after: Box::new(after), until: until.clone() };
+        let resting = poll.clone().with_unread_blockers(Some(rests(late.clone())));
+        assert!(resting.is_valid() && resting.fully_observed());
+        let asked_again = "Culprit didn't ask this time, because of how the question ended before. \
+                           It asks again from 2026-01-17T10:05:00Z on.";
+        assert_eq!(
+            resting.unread_blockers_message().unwrap().render(),
+            format!("{words} {asked_again} {}", CollectionStop::TimedOut.message().render())
+        );
+        assert!(!poll.clone().with_unread_blockers(Some(rests(rests(late)))).is_valid(), "a rest has one reason");
         assert!(serde_json::to_value(poll).unwrap().get("unread_blockers").is_none());
     }
 

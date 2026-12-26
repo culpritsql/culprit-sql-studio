@@ -27,8 +27,10 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
-/// After a question that ran out of time or that the login may not ask, and after a write that waited for nobody.
+/// After questions that ran out of time or that the login may not ask, and after a write that waited for nobody.
 const RESTS: chrono::Duration = chrono::Duration::minutes(5);
+/// A node that is full because everybody waits needs this answer most, so one late answer doesn't stop the question yet.
+const LATE_ANSWERS: u32 = 2;
 /// The view and the history aren't read at the same moment. What lies further apart isn't about the same wait.
 const SAME_MOMENT: chrono::Duration = chrono::Duration::seconds(2);
 /// One request can't have more owners in a poll.
@@ -51,7 +53,30 @@ pub struct LastAnswer {
     nobody_waited: bool,
     /// Long writes without a transaction that waited for nobody.
     harmless: Vec<(ActivityKey, UtcInstant)>,
-    failed: Option<(UtcInstant, UnreadAnswer)>,
+    failed: Option<Failed>,
+}
+
+/// The last question without an answer.
+#[derive(Clone, Debug, PartialEq)]
+struct Failed {
+    at: UtcInstant,
+    why: UnreadAnswer,
+    /// How many ran out of time since the last answer.
+    late: u32,
+}
+
+impl Failed {
+    /// Another failure, such as a part of a table that is just starting on another node, can be over by the next poll.
+    fn rests(&self) -> bool {
+        matches!(self.why, UnreadAnswer::Refused(_)) || self.late >= LATE_ANSWERS
+    }
+
+    /// Why this poll doesn't ask.
+    fn resting(&self) -> UnreadAnswer {
+        let after = Box::new(self.why.clone());
+        UtcInstant::from_datetime(self.at.datetime() + RESTS)
+            .map_or_else(|_| self.why.clone(), |until| UnreadAnswer::Rests { after, until })
+    }
 }
 
 struct Answer {
@@ -76,7 +101,7 @@ impl LastAnswer {
         Self {
             nobody_waited: self.nobody_waited,
             harmless: self.harmless.iter().filter(|(key, at)| is_fresh(at) && runs(key)).cloned().collect(),
-            failed: self.failed.clone().filter(|(at, _)| is_fresh(at)),
+            failed: self.failed.clone().filter(|failed| is_fresh(&failed.at)),
         }
     }
 
@@ -97,14 +122,15 @@ impl Polled {
         let now = UtcInstant::parse(&self.frame.snapshot.at)?;
         let mut last = last.map(|last| last.at(&now, &self.frame.rows)).unwrap_or_default();
         let is_worth_asking = self.is_worth_asking(&last);
-        let unread = if is_worth_asking && last.failed.is_none() {
+        let resting = last.failed.as_ref().filter(|failed| failed.rests()).map(Failed::resting);
+        let unread = if is_worth_asking && resting.is_none() {
             self.ask_for_blockers(reader, &mut last, now).await
         } else {
             if let Some(seen) = seen.filter(|_| statement_texts::sessions_name_statements(self.compatibility)) {
                 let grammar = culprit_yugabyte_portable::PROFILE.grammar();
                 statement_texts::learn(reader, seen, grammar, &mut self.frame).await;
             }
-            last.failed.as_ref().filter(|_| is_worth_asking).map(|(_, why)| why.clone())
+            resting.filter(|_| is_worth_asking)
         };
         self.frame.snapshot.coverage.unread_blockers = unread.filter(|_| !self.frame.rows.is_empty());
         Ok((self.frame, last))
@@ -130,9 +156,11 @@ impl Polled {
             }
             Err(error) => Some(UnreadAnswer::because_of(&error)),
         };
-        // Another failure, such as a part of a table that is just starting on another node, can be over by the next poll.
-        let rests = matches!(unread, Some(UnreadAnswer::Refused(_) | UnreadAnswer::Stopped(CollectionStop::TimedOut)));
-        last.failed = unread.clone().filter(|_| rests).map(|why| (now, why));
+        let before = last.failed.take().map_or(0, |failed| failed.late);
+        last.failed = unread.clone().map(|why| {
+            let is_late = why == UnreadAnswer::Stopped(CollectionStop::TimedOut);
+            Failed { at: now, why, late: before + u32::from(is_late) }
+        });
         unread
     }
 

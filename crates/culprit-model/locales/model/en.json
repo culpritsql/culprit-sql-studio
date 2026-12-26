@@ -28,6 +28,7 @@
   "collection.no_connection.signing_in_hint": "The server can be reached, so it is probably too busy, or something that it runs for every sign-in hangs, for example a trigger. Check whether other applications can still sign in.",
   "collection.no_connection.unanswered": "{address} didn't accept a connection within {waited}. No statement was sent to it.",
   "collection.no_connection.unanswered_hint": "Either the server can't be reached, or it is too busy or too full to answer. Check the host, the port, and any firewall or VPN in between, and whether other applications still get a connection.",
+  "collection.question_rests": "Culprit didn't ask this time, because of how the question ended before. It asks again from {until} on.",
   "collection.read_refused.read_only": "Culprit doesn't make this read by itself on a read-only server. It is approved for writable ones.",
   "collection.read_refused.release": "Culprit doesn't make this read by itself on {found}. It is approved for {approved}.",
   "collection.read_refused.right": "The login doesn't have the right {right}, which this read needs.",

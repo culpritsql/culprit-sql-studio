@@ -93,10 +93,23 @@ fn a_case_says_that_the_server_hides_the_transactions_if_somebody_in_it_has_one_
         for seen in taken.entries.iter_mut().flat_map(|one| &mut one.sightings) {
             seen.transaction = open(count);
         }
-        let said = about_transactions(&taken, coverage).map(|message| message.render());
-        assert_eq!(said.is_some(), says_it, "{count}: {said:?}");
-        assert!(said.is_none_or(|said| said.contains("which transactions the sessions have open")));
+        let said = about_poll(&taken, coverage).iter().map(|message| message.render()).collect::<Vec<_>>();
+        assert_eq!(said.len(), usize::from(says_it), "{count}: {said:?}");
+        assert!(said.iter().all(|said| said.contains("which transactions the sessions have open")));
     }
+}
+
+#[test]
+fn a_case_says_that_nobody_was_asked_who_blocks_whom_and_until_when() {
+    let taken = chain(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
+    let poll = StateSourceCoverage::collected("sessions".into(), 2);
+    let after = Box::new(UnreadAnswer::Stopped(CollectionStop::TimedOut));
+    let until = culprit_model::UtcInstant::parse("2026-01-17T10:06:00Z").unwrap();
+    let resting = poll.clone().with_unread_blockers(Some(UnreadAnswer::Rests { after, until }));
+    let [said] = about_poll(&taken, &resting).try_into().unwrap();
+    let said = said.render();
+    assert!(said.contains("it isn't known for whom") && said.contains("from 2026-01-17T10:06:00Z on"), "{said}");
+    assert_eq!(about_poll(&taken, &poll), []);
 }
 
 fn gaps(missing: Vec<MissingPart>, left_out: u32) -> Vec<String> {

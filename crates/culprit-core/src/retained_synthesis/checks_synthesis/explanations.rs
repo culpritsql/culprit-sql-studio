@@ -461,7 +461,7 @@ impl<'a> IncidentExplanations<'a> {
         let seen = SeenAt::from(&frame).with_answers(&answers).with_earlier(earlier);
         let participants = culprit_checks::blocking::taking_part(&seen, &actor.key, contended, owner.spec())?;
         Ok(Some(SeenInPoll {
-            lacks: culprit_checks::blocking::about_transactions(&participants, &frame.native().coverage),
+            lacks: culprit_checks::blocking::about_poll(&participants, &frame.native().coverage),
             hit_most_often: contended.and_then(|contended| culprit_checks::blocking::hit_most_often(&seen, contended)),
             participants,
         }))
@@ -493,7 +493,7 @@ impl<'a> IncidentExplanations<'a> {
 struct SeenInPoll {
     participants: DerivedParticipants,
     /// What the server didn't show about them.
-    lacks: Option<Message>,
+    lacks: Vec<Message>,
     /// Whom a wait for the same thing hit most often.
     hit_most_often: Option<Message>,
 }

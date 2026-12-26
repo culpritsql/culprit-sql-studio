@@ -486,34 +486,70 @@ fn a_slow_write_that_waits_for_nobody_is_not_asked_about_again_for_five_minutes(
     assert_eq!(later("2026-01-17T10:01:00Z", next, &first.last).server.asked, 1, "another statement");
 }
 
-#[test]
-fn a_missing_right_or_a_question_that_took_too_long_rests_and_every_poll_says_why() {
-    let right =
-        UnreadAnswer::Refused(Box::new(SourceRefusal::missing_right(&[DeclaredRight::everywhere("yb_db_admin")])));
-    let denied = culprit_model::Error::new(ErrorCode::PermissionDenied, "refused");
-    let late = CollectionStop::TimedOut.error();
-    let elsewhere = CollectionStop::SourceUnavailable.error();
-    for (error, why, rests) in [
-        (denied, right, true),
-        (late, UnreadAnswer::Stopped(CollectionStop::TimedOut), true),
-        (elsewhere, UnreadAnswer::Stopped(CollectionStop::SourceUnavailable), false),
-    ] {
-        let first = ask(vec![holder(), waiter()], vec![Err(error)]);
-        assert_eq!(first.unread(), Some(why.clone()));
-        assert!(first.frame.snapshot.coverage.fully_observed(), "every session is there");
-        assert_eq!(first.frame.rows, [holder(), waiter()]);
-        assert_eq!(first.frame.snapshot.observed_until, canonical_time(POLLED).unwrap());
-        let again = Server { replies: [Ok(vec![seen(&[])])].into(), ..Server::default() };
-        let second = ask_server(poll(vec![holder()]), again, Some(&first.last));
-        assert_eq!((second.server.asked, second.unread()), if rests { (0, Some(why)) } else { (1, None) });
-        let mut over = first.last.clone();
-        if let Some((at, _)) = &mut over.failed {
-            *at = UtcInstant::parse("2026-01-17T09:55:00Z").unwrap();
-        }
-        let again = Server { replies: [Ok(vec![seen(&[])])].into(), ..Server::default() };
-        assert_eq!(ask_server(poll(vec![holder()]), again, Some(&over)).unread(), None, "five minutes later");
+/// A poll at this time with somebody who may keep others waiting, and what the server answers if it is asked.
+fn at(time: &str, last: &LastAnswer, reply: Result<Vec<Row>>) -> Told {
+    let mut poll = poll(vec![holder()]);
+    for said in [&mut poll.frame.snapshot.at, &mut poll.frame.snapshot.observed_until] {
+        *said = canonical_time(time).unwrap();
     }
-    let nobody = ask(vec![], vec![Err(CollectionStop::TimedOut.error())]);
+    poll.frame.context.observed_until = canonical_time(time).unwrap();
+    ask_server(poll, Server { replies: [reply].into(), ..Server::default() }, Some(last))
+}
+
+fn late() -> Result<Vec<Row>> {
+    Err(CollectionStop::TimedOut.error())
+}
+
+fn nobody_at(time: &str) -> Result<Vec<Row>> {
+    Ok(vec![seen(&[("observed_at", Some(time))])])
+}
+
+#[test]
+fn a_missing_right_rests_at_once_and_every_poll_says_why_and_until_when() {
+    let denied = culprit_model::Error::new(ErrorCode::PermissionDenied, "refused");
+    let why =
+        UnreadAnswer::Refused(Box::new(SourceRefusal::missing_right(&[DeclaredRight::everywhere("yb_db_admin")])));
+    let first = ask(vec![holder(), waiter()], vec![Err(denied)]);
+    assert_eq!(first.unread(), Some(why.clone()));
+    assert!(first.frame.snapshot.coverage.fully_observed(), "every session is there");
+    assert_eq!(first.frame.rows, [holder(), waiter()]);
+    assert_eq!(first.frame.snapshot.observed_until, canonical_time(POLLED).unwrap());
+    let second = at("2026-01-17T10:01:00Z", &first.last, nobody_at("2026-01-17T10:01:00Z"));
+    let until = UtcInstant::parse("2026-01-17T10:05:00Z").unwrap();
+    assert_eq!((second.server.asked, second.unread()), (0, Some(UnreadAnswer::Rests { after: Box::new(why), until })));
+    assert_eq!(second.last, first.last, "a poll that doesn't ask doesn't make the rest longer");
+    let third = at("2026-01-17T10:05:00Z", &second.last, nobody_at("2026-01-17T10:05:00Z"));
+    assert_eq!((third.server.asked, third.unread()), (1, None), "five minutes later");
+}
+
+#[test]
+fn only_two_late_answers_in_a_row_stop_the_question_for_five_minutes() {
+    let stopped = |reason| Some(UnreadAnswer::Stopped(reason));
+    let first = ask(vec![holder(), waiter()], vec![late()]);
+    assert_eq!(first.unread(), stopped(CollectionStop::TimedOut));
+    let second = at("2026-01-17T10:01:00Z", &first.last, late());
+    assert_eq!((second.server.asked, second.unread()), (1, stopped(CollectionStop::TimedOut)), "the next poll asks");
+    let third = at("2026-01-17T10:02:00Z", &second.last, nobody_at("2026-01-17T10:02:00Z"));
+    let until = UtcInstant::parse("2026-01-17T10:06:00Z").unwrap();
+    let after = Box::new(UnreadAnswer::Stopped(CollectionStop::TimedOut));
+    assert_eq!((third.server.asked, third.unread()), (0, Some(UnreadAnswer::Rests { after, until })));
+    let after_the_rest = at("2026-01-17T10:06:00Z", &third.last, late());
+    assert_eq!(after_the_rest.server.asked, 1);
+    assert_eq!(at("2026-01-17T10:07:00Z", &after_the_rest.last, late()).server.asked, 1, "it counts from the start");
+
+    let answered = at("2026-01-17T10:01:00Z", &first.last, nobody_at("2026-01-17T10:01:00Z"));
+    assert_eq!(answered.unread(), None);
+    let once_more = at("2026-01-17T10:02:00Z", &answered.last, late());
+    let asked = at("2026-01-17T10:03:00Z", &once_more.last, late()).server.asked;
+    assert_eq!(asked, 1, "an answer in between sets the count back");
+
+    let elsewhere = at("2026-01-17T10:01:00Z", &first.last, Err(CollectionStop::SourceUnavailable.error()));
+    assert_eq!(elsewhere.unread(), stopped(CollectionStop::SourceUnavailable));
+    let next = at("2026-01-17T10:02:00Z", &elsewhere.last, late());
+    assert_eq!(next.server.asked, 1, "another failure doesn't stop the question");
+    assert_eq!(at("2026-01-17T10:03:00Z", &next.last, late()).server.asked, 0, "and it is no answer either");
+
+    let nobody = ask(vec![], vec![late()]);
     assert_eq!(nobody.unread(), None, "nobody is there who could wait");
 }
 

@@ -1367,6 +1367,11 @@ so its capture says that this isn't known. On a node with two processors a poll 
 of it is the new session, for which YugabyteDB fetches its catalog from the master. A node without a free processor
 doesn't always answer within the second that a statement may take, and then the poll fails and the next one asks again.
 
+The question who waits for whom comes last. If it alone runs out of its second, the poll keeps its sessions, says that
+nobody knows for whom they wait, and the next poll asks again. After two such answers in a row, or if the login lacks the
+right `yb_db_admin`, the question rests for five minutes. Each poll and each incident then says so, and from when on it's
+asked again.
+
 MySQL/MariaDB Settings admission requires a writable native role.
 A completed Settings read uses these normal-path dispatch ceilings, including session setup:
 

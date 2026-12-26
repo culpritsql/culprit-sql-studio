@@ -34,8 +34,13 @@ pub fn about_gaps<Row>(
         .collect()
 }
 
+/// What this poll of the case doesn't know about its sessions, with the reason.
+pub fn about_poll(taken: &DerivedParticipants, poll: &StateSourceCoverage) -> Vec<Message> {
+    poll.unread_blockers_message().into_iter().chain(about_transactions(taken, poll)).collect()
+}
+
 /// `None` if the poll shows the transactions of its sessions, or if nobody in the case has one open.
-pub fn about_transactions(taken: &DerivedParticipants, poll: &StateSourceCoverage) -> Option<Message> {
+fn about_transactions(taken: &DerivedParticipants, poll: &StateSourceCoverage) -> Option<Message> {
     let mut seen = taken.entries.iter().flat_map(|one| &one.sightings);
     let has_one = |open: &DerivedTransaction| open.open_count.is_some_and(|count| count > 0);
     let is_open = seen.any(|seen| seen.transaction.as_ref().is_some_and(has_one));
