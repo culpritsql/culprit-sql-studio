@@ -16,13 +16,24 @@ use culprit_postgres_knowledge::transaction_metadata::{
     prerequisite::PostgresPrerequisite,
 };
 use culprit_postgres_portable::capture::PostgresQuestion;
+use culprit_protocol::source_read::ReadQuestion;
 mod continuation;
 mod fixture;
 use fixture::*;
 
-const _: () = assert!(
-    crate::telemetry::MAX_SOURCE_READ_STAGES == SourceReadQuestion::COUNT + MAX_TRANSACTION_METADATA_OBSERVATIONS - 1
-);
+#[test]
+fn an_incident_has_a_place_for_every_question_that_its_engine_can_be_asked() {
+    // An incident belongs to one server, so another engine's questions take none of its places.
+    let engines: std::collections::BTreeSet<_> =
+        SourceReadQuestion::all().filter_map(|question| question.admission_owner()).collect();
+    assert!(engines.len() > 1);
+    // Only this question is asked again, as its own continuation.
+    let again = MAX_TRANSACTION_METADATA_OBSERVATIONS - 1;
+    for engine in engines {
+        let questions = SourceReadQuestion::all().filter(|question| question.accepts_engine(&engine)).count();
+        assert!(questions + again <= crate::telemetry::MAX_SOURCE_READ_STAGES, "{engine:?} has {questions} questions");
+    }
+}
 
 pub(super) fn result_context() -> culprit_protocol::NativeReadContext {
     trial().answer.result_context
