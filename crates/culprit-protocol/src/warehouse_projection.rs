@@ -35,7 +35,6 @@ pub enum WarehousePrimary {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum OperationalWindowRead {
     RequestGrants,
-    SessionMemory,
     CompletedSpills,
 }
 

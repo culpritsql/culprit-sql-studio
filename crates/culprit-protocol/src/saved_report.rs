@@ -7,9 +7,10 @@ mod read;
 
 pub use read::{IncompleteSource, Kept, LendsRead, ReadBody, ReadRow, SavedRead};
 
-use crate::{CollectionTarget, DatasetFields, own_rows::FactOwner, own_scan::ScanFacts};
+use crate::{CollectionTarget, DatasetFields, WindowMemoryGrantKind, own_rows::FactOwner, own_scan::ScanFacts};
 use culprit_model::{
     EngineId, Result, SharedResourceKind, disclosure::SqlDisclosure, error_detail::DeliveryProblem, locate_error,
+    reports::memory_participants::MemoryParticipantsReport,
 };
 use serde_json::Value;
 
@@ -89,6 +90,13 @@ pub struct LocalReport<Own: SavedReports> {
     pub json: ShowLocal<Own>,
 }
 
+/// Who holds memory, as a window over the archive lists it beside what other reads found.
+pub struct WindowMemory<Report> {
+    pub kind: WindowMemoryGrantKind,
+    /// `None` is another report of the same engine.
+    pub participants: fn(&Report) -> Option<&MemoryParticipantsReport>,
+}
+
 /// One report of an engine.
 pub struct SavedReportDecl<Own: SavedReports> {
     pub kind: Own::Kind,
@@ -99,6 +107,8 @@ pub struct SavedReportDecl<Own: SavedReports> {
     pub archive: Archive,
     /// `None` is a report that only the archive offers.
     pub local: Option<LocalReport<Own>>,
+    /// `None` is a report that a window over the archive doesn't show.
+    pub window: Option<WindowMemory<Own::Report>>,
     pub explain: Explain<Own>,
 }
 
@@ -142,6 +152,20 @@ impl<Fact, Report> SavedLocal<Fact, Report> {
     }
 }
 
+type HostParticipants<Report> = Box<dyn Fn(&Report) -> Option<&MemoryParticipantsReport> + Send + Sync>;
+
+/// What a window shows of a report of any engine.
+pub struct SavedWindow<Report> {
+    pub kind: WindowMemoryGrantKind,
+    participants: HostParticipants<Report>,
+}
+
+impl<Report> SavedWindow<Report> {
+    pub fn participants<'a>(&self, report: &'a Report) -> Result<&'a MemoryParticipantsReport> {
+        (self.participants)(report).ok_or_else(|| DeliveryProblem::Integrity.error())
+    }
+}
+
 /// One saved report of any engine, over the unions of its host.
 pub struct SavedReport<Fact, Kind, Dataset, Report> {
     pub engine: EngineId,
@@ -149,6 +173,7 @@ pub struct SavedReport<Fact, Kind, Dataset, Report> {
     pub datasets: Vec<DatasetFields<Dataset>>,
     pub archive: Archive,
     pub local: Option<SavedLocal<Fact, Report>>,
+    pub window: Option<SavedWindow<Report>>,
     place: ReportPlace,
     sources: ReadSources,
     explain: HostExplain<Fact, Dataset, Report>,
@@ -234,6 +259,13 @@ where
                         let made = own_report(made).ok_or_else(|| DeliveryProblem::Integrity.error())?;
                         json(made, &OwnRows { rows, own: fact }, policy)
                     }) as HostLocal<Fact, Report>,
+                }
+            }),
+            window: declared.window.as_ref().map(|window| {
+                let participants = window.participants;
+                SavedWindow {
+                    kind: window.kind,
+                    participants: Box::new(move |made: &Report| participants(own_report(made)?)),
                 }
             }),
             place: declared.place,

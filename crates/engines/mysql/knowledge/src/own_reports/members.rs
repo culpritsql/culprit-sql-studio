@@ -25,7 +25,8 @@ use culprit_check_kit::{
     },
 };
 use culprit_model::{
-    MeasurementScope, Result, disclosure::SqlDisclosure, i18n::Message, locate_error, replication::ReplicationField, t,
+    MeasurementScope, Result, disclosure::SqlDisclosure, error_detail::DeliveryProblem, i18n::Message, locate_error,
+    replication::ReplicationField, t,
 };
 use culprit_protocol::{
     DatasetFields,
@@ -277,6 +278,7 @@ pub(super) fn local<Row, Read, Focus>(
     let view = match report {
         MysqlReport::GroupReplication(reports) => only(reports)?.view(),
         MysqlReport::Galera(reports) => only(reports)?.view(),
+        MysqlReport::SessionMemory(_) => return Err(locate_error!(DeliveryProblem::Integrity.error())),
     };
     let mut value = value(&view, policy);
     if let Some(entries) = value["entries"].as_array_mut() {

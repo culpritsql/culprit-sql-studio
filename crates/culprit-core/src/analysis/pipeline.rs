@@ -38,7 +38,6 @@ mod connection_outcomes;
 mod jobs;
 mod maintenance_progress;
 pub(crate) mod mssql;
-mod mysql;
 mod operational_reports;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 pub use operational_reports::shared_sections;

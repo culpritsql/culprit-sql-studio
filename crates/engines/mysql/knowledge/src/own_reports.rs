@@ -1,6 +1,9 @@
 //! The reports that only MySQL and MariaDB have. Their host goes through these lists and names none of them.
 
+#[cfg(test)]
+mod captures;
 mod members;
+mod session_memory;
 
 use crate::{
     capture_dataset::MysqlCaptureDataset,
@@ -9,14 +12,17 @@ use crate::{
     replication_reports::{galera::GaleraReport, group_replication::GroupReplicationReport},
     report_sections,
 };
-use culprit_check_kit::own_reports::{OwnReports, ReportDecl};
-use culprit_model::SharedResourceKind;
+use culprit_check_kit::{
+    own_reports::{OwnReports, ReportDecl},
+    presentation::memory_participants::participants,
+};
+use culprit_model::{SharedResourceKind, reports::memory_participants::MemoryParticipantsReport};
 use culprit_protocol::{
-    DatasetFields,
+    DatasetFields, WindowMemoryGrantKind,
     capture_history::SavedCapture,
     own_scan::ScanFacts,
     saved_report::{
-        Archive, Keep, LendsRead, LocalReport, ReadSources, ReportPlace, SavedReportDecl, SavedReports,
+        Archive, Keep, LendsRead, LocalReport, ReadSources, ReportPlace, SavedReportDecl, SavedReports, WindowMemory,
         WithoutQueryGrant,
     },
 };
@@ -38,10 +44,16 @@ culprit_check_kit::own_reports! {
             text: members::text,
             shown: members::shown,
         },
+        session_memory => SessionMemory(Box<MemoryParticipantsReport>) {
+            own_screen: "each entry is joined to its recorded session",
+            header: report_sections::session_memory,
+            text: participants,
+            shown: session_memory::shown,
+        },
     }
 }
 
-/// What a scan makes of the whole captures that it keeps.
+/// What a scan makes of its own facts and of the whole captures that it keeps.
 impl<Row, Read, Focus, Scan> OwnReports<Scan> for MysqlFact<Row, Read, Focus>
 where
     Row: 'static,
@@ -56,6 +68,7 @@ where
             explain: members::scanned::<GroupReplicationReport, Row, Read, Focus, Scan>,
         },
         ReportDecl { slot: slot::GALERA, explain: members::scanned::<GaleraReport, Row, Read, Focus, Scan> },
+        ReportDecl { slot: slot::SESSION_MEMORY, explain: session_memory::scanned::<Row, Read, Focus, Scan> },
     ];
 }
 
@@ -77,6 +90,7 @@ where
             sources: ReadSources::All,
             archive: Archive::Masked("group-replication"),
             local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Masked, json: members::local }),
+            window: None,
             explain: members::saved::<GroupReplicationReport, _, _, _>,
         },
         SavedReportDecl {
@@ -86,14 +100,29 @@ where
             sources: ReadSources::All,
             archive: Archive::Masked("galera"),
             local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Masked, json: members::local }),
+            window: None,
             explain: members::saved::<GaleraReport, _, _, _>,
+        },
+        SavedReportDecl {
+            kind: MysqlReportKind::SessionMemory,
+            datasets: &[DatasetFields::Native(MysqlCaptureDataset::SessionMemory)],
+            place: ReportPlace::Shared(&[SharedResourceKind::Instance]),
+            sources: ReadSources::One,
+            archive: Archive::Original("session-memory"),
+            local: None,
+            window: Some(WindowMemory {
+                kind: WindowMemoryGrantKind::SessionMemory,
+                participants: session_memory::in_window,
+            }),
+            explain: session_memory::saved,
         },
     ];
 
     fn keep<Scan: ScanFacts<Self>>(kind: MysqlReportKind) -> Option<Keep<Scan, Read>> {
-        Some(match kind {
-            MysqlReportKind::GroupReplication => members::keep::<GroupReplicationReport, Row, Read, Focus, Scan>,
-            MysqlReportKind::Galera => members::keep::<GaleraReport, Row, Read, Focus, Scan>,
-        })
+        match kind {
+            MysqlReportKind::GroupReplication => Some(members::keep::<GroupReplicationReport, Row, Read, Focus, Scan>),
+            MysqlReportKind::Galera => Some(members::keep::<GaleraReport, Row, Read, Focus, Scan>),
+            MysqlReportKind::SessionMemory => None,
+        }
     }
 }

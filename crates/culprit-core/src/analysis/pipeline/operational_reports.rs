@@ -195,7 +195,6 @@ static STEPS: LazyLock<Vec<PreparationStep<Contribute>>> = LazyLock::new(|| {
     SHARED
         .iter()
         .chain(super::mssql::operational_sections::STEPS)
-        .chain(super::mysql::operational_sections::STEPS)
         .map(|step| step.map(|run| Arc::new(run) as Contribute))
         .chain(super::mssql::operational_sections::LABELLED.iter().cloned())
         .collect()

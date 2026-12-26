@@ -128,7 +128,6 @@ catalog! {
     NativeFailures => "native-failures", Scoped(EvidenceFamily::OperationalSamples);
     Jobs => "jobs", Scoped(EvidenceFamily::OperationalSamples);
     RequestMemory => "request-memory", Scoped(EvidenceFamily::OperationalSamples);
-    SessionMemory => "session-memory", Scoped(EvidenceFamily::OperationalSamples);
     PageWaits => "page-waits", Related(WarehousePrimary::PageWaits);
     PageWaitWriters => "page-wait-writers", Originals(EvidenceFamily::OperationalSamples);
     PageTaskHolders => "page-task-holders", Originals(EvidenceFamily::OperationalSamples);

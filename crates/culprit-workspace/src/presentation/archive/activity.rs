@@ -19,11 +19,6 @@ impl<P: EvidencePresenter> CaptureView<'_, P> {
         self.output.emit(&analysis, || participants(&analysis.report))
     }
 
-    pub(super) fn session_memory(&mut self) -> Result<()> {
-        let analysis = resources::session_memory_in(self.capture, self.roster)?;
-        self.output.emit(&analysis, || participants(&analysis.report))
-    }
-
     pub(super) fn page_waits(&mut self, activity: Option<&EvidenceCapture>) -> Result<()> {
         let analysis = resources::page_waits_in(self.capture, activity, self.roster)?;
         self.redacted_section(

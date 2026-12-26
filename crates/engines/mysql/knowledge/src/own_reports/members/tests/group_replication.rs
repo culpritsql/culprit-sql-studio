@@ -7,11 +7,7 @@ use crate::replication_trends::capture_tests::group_statistics as statistics;
 use culprit_model::{Counter, SourceState, error::ErrorCode, format};
 
 fn row(point: MysqlGroupReplicationPoint) -> Row {
-    Row {
-        source: ObservedSourceId::new(point.source()),
-        key: point.key().unwrap(),
-        fact: Fact::MysqlGroupReplication(Box::new(point)),
-    }
+    Row::own(point.source(), point.key().unwrap(), Fact::MysqlGroupReplication(Box::new(point)))
 }
 
 /// One member of the group and what the group counted about it.
@@ -32,7 +28,8 @@ fn capture() -> Capture {
         context: context(observer),
         source: MYSQL_GROUP_REPLICATION_SOURCE,
         dataset: MysqlCaptureDataset::GroupReplication,
-        scope: Fact::GroupReplicationScope {
+        measured: MeasurementScope::Server,
+        scope: Some(Fact::GroupReplicationScope {
             metadata: Box::new(MysqlGroupReplicationMetadata {
                 observed_at: "2020-01-01T00:00:00Z".into(),
                 group_id: Some("group-native".into()),
@@ -40,7 +37,7 @@ fn capture() -> Capture {
                 members_layout: true,
                 statistics_layout: true,
             }),
-        },
+        }),
         sources: vec![
             StateSourceCoverage::collected(MYSQL_GROUP_MEMBERS_SOURCE.into(), 1),
             StateSourceCoverage::collected(MYSQL_GROUP_STATISTICS_SOURCE.into(), 1),
@@ -51,14 +48,14 @@ fn capture() -> Capture {
 }
 
 fn change_member(row: &mut Row, change: impl FnOnce(&mut MysqlGroupMember)) {
-    let Fact::MysqlGroupReplication(point) = &mut row.fact else { panic!() };
+    let Fact::MysqlGroupReplication(point) = row.fact() else { panic!() };
     let MysqlGroupReplicationPoint::Member(member) = point.as_mut() else { panic!() };
     change(member);
     row.key = point.key().unwrap();
 }
 
 fn change_statistics(row: &mut Row, change: impl FnOnce(&mut MysqlGroupStatistics)) {
-    let Fact::MysqlGroupReplication(point) = &mut row.fact else { panic!() };
+    let Fact::MysqlGroupReplication(point) = row.fact() else { panic!() };
     let MysqlGroupReplicationPoint::Statistics(stats) = point.as_mut() else { panic!() };
     change(stats);
     row.key = point.key().unwrap();
@@ -241,7 +238,7 @@ fn answers() -> Vec<(&'static str, Capture)> {
     };
     let mut partial = capture();
     let mut disabled = Capture { rows: vec![], records: 0, ..capture() };
-    let Fact::GroupReplicationScope { metadata } = &mut disabled.scope else { panic!() };
+    let Some(Fact::GroupReplicationScope { metadata }) = &mut disabled.scope else { panic!() };
     metadata.plugin_status = None;
     metadata.group_id = None;
     for source in [MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE] {

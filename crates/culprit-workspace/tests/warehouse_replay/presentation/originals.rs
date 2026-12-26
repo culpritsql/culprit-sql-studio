@@ -21,7 +21,6 @@ pub(super) fn originals(analysis: Analysis) -> (Original, Option<Original>) {
         Analysis::NativeFailures => native_failure_evidence_cases().remove(0),
         Analysis::Jobs => jobs_evidence(JobsCase::Failed),
         Analysis::RequestMemory => request_memory_evidence_cases().remove(0),
-        Analysis::SessionMemory => session_memory_original(),
         Analysis::PageWaits => page_wait_evidence_cases().remove(0),
         Analysis::PageWaitWriters => {
             cases::page_writers::page_writer_evidence(cases::page_writers::PageWriterCase::TargetWriter)
@@ -86,6 +85,7 @@ pub(super) fn originals(analysis: Analysis) -> (Original, Option<Original>) {
             "task-space" => task_space_evidence_cases().remove(0),
             "group-replication" => group_replication_evidence(GroupReplicationCase::Queued),
             "galera" => galera_evidence(GaleraCase::Queued),
+            "session-memory" => session_memory_original(),
             other => panic!("choose an original for {other}"),
         },
         Analysis::Section(section) => match section.name {

@@ -5,11 +5,10 @@ import type { Engine } from "../gen/Engine";
 import type { ObservationBody } from "../gen/ObservationBody";
 import type { Report } from "../gen/Report";
 import type { RetentionSnapshot } from "../gen/RetentionSnapshot";
-import type { SessionMemorySnapshot } from "../gen/SessionMemorySnapshot";
 import type { Snapshot } from "../gen/Snapshot";
 import { ENGINES } from "../lib/engines";
 import type { HealthTabProps } from "../components/Health";
-import type { HealthSection } from "../components/HealthEvidence";
+import type { HealthSection, SessionMemoryRead } from "../components/HealthEvidence";
 import { adapterFor, firstAvailable } from "../lib/engine-adapters";
 import * as readers from "./health-readers";
 
@@ -26,7 +25,7 @@ export type HealthReader = {
   matchCleanupFact?: (body?: ObservationBody) => { detail: ReactNode } | null;
   extractRetention?: (snapshot: Pick<Snapshot, "observations">) => RetentionSnapshot | null;
   extractRequestMemory?: (snapshot: Pick<Snapshot, "observations">) => RequestMemoryEvidence | null;
-  extractSessionMemory?: (snapshot: Pick<Snapshot, "observations">) => SessionMemorySnapshot | null;
+  sessionMemory?: (report: Report) => SessionMemoryRead | null;
   hasTerminationHistory?: (snapshot: Pick<Snapshot, "server" | "observations" | "sources">) => boolean;
   resolveNodeHealthSummary?: (snapshot: Pick<Snapshot, "server" | "observations" | "sources">) => "available" | "unavailable" | null;
 };
@@ -67,8 +66,8 @@ export function extractNativeRequestMemory(snapshot: Pick<Snapshot, "observation
   return firstAvailable(readers, (reader) => reader.extractRequestMemory?.(snapshot));
 }
 
-export function extractNativeSessionMemory(snapshot: Pick<Snapshot, "observations">): SessionMemorySnapshot | null {
-  return firstAvailable(readers, (reader) => reader.extractSessionMemory?.(snapshot));
+export function nativeSessionMemory(report: Report): SessionMemoryRead | null {
+  return firstAvailable(readers, (reader) => reader.sessionMemory?.(report));
 }
 
 export function hasNativeTerminationHistory(snapshot: Pick<Snapshot, "server" | "observations" | "sources">): boolean {

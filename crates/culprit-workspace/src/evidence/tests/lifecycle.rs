@@ -1,9 +1,10 @@
 use super::*;
-use culprit_core::telemetry::*;
+use culprit_core::{EngineReport, EngineReportKind, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_model::{coverage::SourceState, error::ErrorDetail};
+use culprit_mysql_knowledge::own_reports::{MysqlReport, MysqlReportKind};
 use std::sync::atomic::Ordering;
 
 pub(super) mod fixture;
@@ -36,11 +37,16 @@ async fn committed_session_memory_investigation_keeps_instance_scope_and_trackin
         let fixture = Fixture::capture(source.clone(), records.clone()).await;
         let before = fixture.objects.snapshot();
         let capture = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap();
-        let analysis = crate::collected_resources::session_memory(&capture).unwrap();
+        let kind = EngineReportKind::Mysql(MysqlReportKind::SessionMemory);
+        let roster = culprit_portable_roster::builtin_roster();
+        let analysis = crate::collected_resources::engine_report_in(&capture, &roster, kind).unwrap();
+        let EngineReport::Mysql(MysqlReport::SessionMemory(report)) = &analysis.report else {
+            panic!("another report")
+        };
         assert_eq!(analysis.context.source, source);
         assert!(analysis.context.source.target.database().is_none());
-        assert_eq!(analysis.report.source_state, Some(expected_state));
-        assert_eq!(analysis.report.entries.len(), records.len());
+        assert_eq!(report.source_state, Some(expected_state));
+        assert_eq!(report.entries.len(), records.len());
         assert_eq!(before, fixture.objects.snapshot());
         assert!(fixture.objects.reads.lock().unwrap().iter().all(|key| !key.starts_with("payloads/")));
     }

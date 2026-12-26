@@ -864,8 +864,8 @@ Current capture configuration does not qualify historical coverage or invalidate
 pure retained-failure explanations used by scans. They require the explicit dataset and matching source coverage, keep
 capture-local positions rather than inventing occurrence IDs, and distinguish missing warehouse rows from native
 source loss. The result references its original rows without duplicating diagnostic JSON or constructing a database.
-`collected_resources::{request_memory,session_memory}` explain two distinct native participant families through
-shared proof admission, source qualification and presentation contracts. Execution reservations retain their native
+`collected_resources::request_memory` and MySQL's own report about the memory of its sessions explain two distinct
+native participant families through shared proof admission, source qualification and presentation contracts. Execution reservations retain their native
 request/statement association; tracked session allocations retain an independent current-event clock and do not
 become grants, process RSS or database demand. `MemoryParticipantsReport` carries small exact native references so
 the UI finds original facts without hashing identities or relying on row ordering. Strict `ObservationBounds`

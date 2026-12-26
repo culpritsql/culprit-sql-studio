@@ -4,7 +4,7 @@ use crate::{
     facts::EngineFact,
     telemetry::{CapturedOperationalRead, NativeDataset, SnapshotDataset},
 };
-use culprit_protocol::saved_report::SavedReport;
+use culprit_protocol::saved_report::{SavedReport, SavedWindow};
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 use ts_rs::TS;
@@ -41,6 +41,16 @@ impl EngineReportKind {
     /// `None` is a report that only a scan makes.
     pub fn saved(self) -> Option<&'static Saved> {
         SAVED.iter().find(|saved| saved.kind == self)
+    }
+
+    /// What a window over the archive shows of a capture of this dataset.
+    pub(crate) fn in_windows(
+        dataset: SnapshotDataset,
+    ) -> impl Iterator<Item = (Self, &'static SavedWindow<EngineReport>)> {
+        SAVED
+            .iter()
+            .filter(move |saved| saved.datasets.contains(&dataset))
+            .filter_map(|saved| Some((saved.kind, saved.window.as_ref()?)))
     }
 
     pub(crate) fn datasets(self) -> &'static [SnapshotDataset] {

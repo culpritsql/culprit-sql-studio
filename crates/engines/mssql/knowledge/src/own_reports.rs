@@ -181,6 +181,7 @@ where
             sources: ReadSources::One,
             archive: Archive::Original("backup-history"),
             local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Refused, json: backup_history::local }),
+            window: None,
             explain: backup_history::saved,
         },
         SavedReportDecl {
@@ -193,6 +194,7 @@ where
                 without_query_grant: WithoutQueryGrant::Refused,
                 json: change_capture::local::<CdcReport, _>,
             }),
+            window: None,
             explain: change_capture::saved::<CdcReport, _>,
         },
         SavedReportDecl {
@@ -205,6 +207,7 @@ where
                 without_query_grant: WithoutQueryGrant::Refused,
                 json: change_capture::local::<ChangeFeedReport, _>,
             }),
+            window: None,
             explain: change_capture::saved::<ChangeFeedReport, _>,
         },
         SavedReportDecl {
@@ -217,6 +220,7 @@ where
                 without_query_grant: WithoutQueryGrant::Refused,
                 json: columnstore_rowgroups::local,
             }),
+            window: None,
             explain: columnstore_rowgroups::saved,
         },
         SavedReportDecl {
@@ -229,6 +233,7 @@ where
                 without_query_grant: WithoutQueryGrant::Refused,
                 json: database_properties::local,
             }),
+            window: None,
             explain: database_properties::saved,
         },
         SavedReportDecl {
@@ -241,6 +246,7 @@ where
                 without_query_grant: WithoutQueryGrant::Refused,
                 json: full_text_populations::local,
             }),
+            window: None,
             explain: full_text_populations::saved,
         },
         SavedReportDecl {
@@ -253,6 +259,7 @@ where
                 without_query_grant: WithoutQueryGrant::Masked,
                 json: index_configuration::local,
             }),
+            window: None,
             explain: index_configuration::saved,
         },
         SavedReportDecl {
@@ -262,6 +269,7 @@ where
             sources: ReadSources::One,
             archive: Archive::Masked("indexed-views"),
             local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Masked, json: indexed_views::local }),
+            window: None,
             explain: indexed_views::saved,
         },
         SavedReportDecl {
@@ -271,6 +279,7 @@ where
             sources: ReadSources::One,
             archive: Archive::Original("table-full-text"),
             local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Refused, json: table_full_text::local }),
+            window: None,
             explain: table_full_text::saved,
         },
         SavedReportDecl {
@@ -280,6 +289,7 @@ where
             sources: ReadSources::One,
             archive: Archive::Masked("table-memory"),
             local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Masked, json: table_memory::local }),
+            window: None,
             explain: table_memory::saved,
         },
         SavedReportDecl {
@@ -289,6 +299,7 @@ where
             sources: ReadSources::One,
             archive: Archive::Original("table-temporal"),
             local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Refused, json: table_temporal::local }),
+            window: None,
             explain: table_temporal::saved,
         },
         SavedReportDecl {
@@ -298,6 +309,7 @@ where
             sources: ReadSources::One,
             archive: Archive::Masked("task-space"),
             local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Refused, json: task_space::local }),
+            window: None,
             explain: task_space::saved,
         },
     ];

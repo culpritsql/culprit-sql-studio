@@ -1,19 +1,16 @@
 use crate::telemetry::NativeDataset;
 use crate::{
-    WindowSchemaCatalog,
+    WindowSchemaCatalog, WindowSpillPoint, WindowTelemetry,
     collected_resource_analysis::{CollectedCompletedSpillAnalysis, CollectedResourceAnalysis},
+    evidence::EvidenceCapture,
     facts::{EngineFact, MssqlFact},
-    retained_synthesis::collected_resources::{completed_spills_in, labelled_section_in},
+    retained_synthesis::collected_resources::{completed_spills_in, labelled_section_in, request_memory_in},
     telemetry::{CollectionDescription, ObjectDefinitionFact, SnapshotDataset, SourceObservation, TelemetryRecord},
 };
 use culprit_model::{GenericSection, Result};
 use culprit_mssql::{labelled::labelled, warehouse_replay::PrimaryObservation};
 use culprit_mssql_portable::capture::LabelledSection;
-
-pub(super) const MEMORY: super::operational::MemoryProjection = super::operational::MemoryProjection {
-    kind: culprit_protocol::WindowMemoryGrantKind::RequestGrants,
-    analyze: crate::retained_synthesis::collected_resources::request_memory_in,
-};
+use culprit_protocol::{OperationalWindowRead, WarehouseWindowGap, WindowMemoryGrantKind};
 
 impl CollectionDescription {
     pub(super) fn mssql_companion_primary(&self) -> Option<culprit_protocol::WarehousePrimary> {
@@ -85,9 +82,37 @@ impl super::operational::WindowCapture<'_> {
         holds_clerks.then(|| labelled_section_in(self.capture, self.roster, clerks))
     }
 
-    pub(super) fn completed_spills(
+    /// Its two reads that a window explains by themselves.
+    pub(super) fn append_native(
         &self,
-        captures: &[&crate::evidence::EvidenceCapture],
+        read: OperationalWindowRead,
+        captures: &[&EvidenceCapture],
+        projection: &super::BuiltinWarehouseProjection,
+        telemetry: &mut WindowTelemetry,
+        gaps: &mut Vec<WarehouseWindowGap>,
+    ) -> Result<()> {
+        match read {
+            OperationalWindowRead::RequestGrants => {
+                let report = request_memory_in(self.capture, self.roster).map(|analysis| analysis.report);
+                self.append_memory(WindowMemoryGrantKind::RequestGrants, report, telemetry, gaps)?;
+            }
+            OperationalWindowRead::CompletedSpills => {
+                if let Some(analysis) = self.explained(Some(self.completed_spills(captures, projection)), gaps)? {
+                    telemetry.spills.push(WindowSpillPoint {
+                        original: self.reference()?,
+                        native_clock: self.native_clock.clone(),
+                        read_complete: self.capture.is_read_complete(),
+                        report: analysis.report,
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn completed_spills(
+        &self,
+        captures: &[&EvidenceCapture],
         projection: &super::BuiltinWarehouseProjection,
     ) -> Result<CollectedCompletedSpillAnalysis> {
         use culprit_evidence::analytical::evidence::EvidenceFamily;

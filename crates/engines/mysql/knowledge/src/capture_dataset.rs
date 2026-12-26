@@ -56,8 +56,8 @@ impl<Row, Read, Focus> OwnDatasets for MysqlFact<Row, Read, Focus> {
         matches!(dataset, MysqlCaptureDataset::Galera | MysqlCaptureDataset::GroupReplication)
     }
 
-    fn window_read(dataset: MysqlCaptureDataset) -> Option<OperationalWindowRead> {
-        (dataset == MysqlCaptureDataset::SessionMemory).then_some(OperationalWindowRead::SessionMemory)
+    fn window_read(_: MysqlCaptureDataset) -> Option<OperationalWindowRead> {
+        None
     }
 
     fn names_spilled_statements(_: MysqlCaptureDataset) -> bool {
@@ -73,26 +73,6 @@ impl<Row, Read, Focus> OwnDatasets for MysqlFact<Row, Read, Focus> {
         match dataset {
             MysqlCaptureDataset::GroupReplication | MysqlCaptureDataset::Galera => Some(false),
             MysqlCaptureDataset::RuntimeDistributions | MysqlCaptureDataset::SessionMemory => None,
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    type Facts = MysqlFact<(), (), ()>;
-
-    #[test]
-    fn only_session_memory_populates_the_session_window() {
-        let session = MysqlCaptureDataset::SessionMemory;
-        assert!(Facts::window_read(session) == Some(OperationalWindowRead::SessionMemory));
-        for other in [
-            MysqlCaptureDataset::GroupReplication,
-            MysqlCaptureDataset::RuntimeDistributions,
-            MysqlCaptureDataset::Galera,
-        ] {
-            assert!(Facts::window_read(other).is_none(), "{other:?}");
         }
     }
 }

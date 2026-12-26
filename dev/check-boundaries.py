@@ -3846,7 +3846,7 @@ def verify_mysql_native_ownership(root, rust):
         r"(?:Galera|GroupReplication)(?:Report|Origin))\b"
     )
     catalog_projections = re.compile(r"\bfn\s+(?:apply_(?:mysql_)?mixed_collations|(?:mysql_)?delete_rule|(?:mysql_)?index_key_part)\s*\(")
-    member_reports = re.compile(r'"view\.(?:galera|group_replication)\.')
+    own_reports = re.compile(r'"view\.(?:galera|group_replication|session_memory)\.')
     if (core / "lib.rs").is_file():
         for path, code in rust.under(core):
             masked = mask_tokens(code, literals=True)
@@ -3856,9 +3856,9 @@ def verify_mysql_native_ownership(root, rust):
             if match := catalog_projections.search(masked):
                 raise RuntimeError(location(path.relative_to(root), code, match.start(),
                                             "MySQL native catalog projection belongs to Knowledge"))
-            if match := member_reports.search(code):
+            if match := own_reports.search(code):
                 raise RuntimeError(location(path.relative_to(root), code, match.start(),
-                                            "MySQL native replication report interpretation belongs to Knowledge"))
+                                            "MySQL native report interpretation belongs to Knowledge"))
     provider = root / "crates/engines/mysql/provider/src"
     if (provider / "lib.rs").is_file():
         for path, code in rust.under(provider):

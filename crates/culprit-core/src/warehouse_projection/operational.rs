@@ -1,6 +1,6 @@
-use crate::collected_resource_analysis::CollectedResourceAnalysis;
+use crate::retained_synthesis::collected_resources::engine_report_in;
 use crate::{
-    WindowMemoryClerkPoint, WindowSpillPoint, WindowStoragePoint,
+    EngineReportKind, WindowMemoryClerkPoint, WindowStoragePoint,
     telemetry::{SnapshotDataset, StorageRead},
 };
 use crate::{WindowTelemetry, evidence::EvidenceCapture, warehouse_projection::BuiltinWarehouseProjection};
@@ -8,17 +8,9 @@ use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::error::Result;
 use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 use culprit_protocol::{
-    DiagnosticCaptureRef, OperationalWindowRead, WarehouseWindowGap, WindowMemoryGrantKind, WindowMemoryGrantPoint,
-    WindowNativeClock,
+    DiagnosticCaptureRef, WarehouseWindowGap, WindowMemoryGrantKind, WindowMemoryGrantPoint, WindowNativeClock,
 };
 use culprit_protocol::{WarehouseProjection, WindowJobsPoint};
-
-/// A warehouse row and its interpretation are registered together by the native owner.
-pub(super) struct MemoryProjection {
-    pub kind: WindowMemoryGrantKind,
-    pub analyze:
-        fn(&EvidenceCapture, &culprit_model::Roster) -> Result<CollectedResourceAnalysis<MemoryParticipantsReport>>,
-}
 
 pub(super) struct WindowCapture<'a> {
     pub capture: &'a EvidenceCapture,
@@ -76,6 +68,11 @@ impl WindowCapture<'_> {
                     });
                 }
                 dataset => {
+                    for (kind, window) in EngineReportKind::in_windows(dataset) {
+                        let report = engine_report_in(capture, roster, kind)
+                            .and_then(|analysis| window.participants(&analysis.report).cloned());
+                        self.append_memory(window.kind, report, telemetry, gaps)?;
+                    }
                     if let Some(read) = projection.operational_read(dataset) {
                         self.append_native(read, captures, projection, telemetry, gaps)?;
                     }
@@ -110,36 +107,20 @@ impl WindowCapture<'_> {
         }
     }
 
-    fn append_native(
+    pub(super) fn append_memory(
         &self,
-        read: OperationalWindowRead,
-        captures: &[&EvidenceCapture],
-        projection: &BuiltinWarehouseProjection,
+        kind: WindowMemoryGrantKind,
+        report: Result<MemoryParticipantsReport>,
         telemetry: &mut WindowTelemetry,
         gaps: &mut Vec<WarehouseWindowGap>,
     ) -> Result<()> {
-        let memory = match read {
-            OperationalWindowRead::RequestGrants => super::mssql::MEMORY,
-            OperationalWindowRead::SessionMemory => super::mysql::MEMORY,
-            OperationalWindowRead::CompletedSpills => {
-                if let Some(analysis) = self.explained(Some(self.completed_spills(captures, projection)), gaps)? {
-                    telemetry.spills.push(WindowSpillPoint {
-                        original: self.reference()?,
-                        native_clock: self.native_clock.clone(),
-                        read_complete: self.capture.is_read_complete(),
-                        report: analysis.report,
-                    });
-                }
-                return Ok(());
-            }
-        };
-        if let Some(analysis) = self.explained(Some((memory.analyze)(self.capture, self.roster)), gaps)? {
+        if let Some(report) = self.explained(Some(report), gaps)? {
             telemetry.memory_grants.push(WindowMemoryGrantPoint {
                 original: self.reference()?,
                 native_clock: self.native_clock.clone(),
                 read_complete: self.capture.is_read_complete(),
-                kind: memory.kind,
-                report: analysis.report,
+                kind,
+                report,
             });
         }
         Ok(())

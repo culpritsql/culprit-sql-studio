@@ -5438,13 +5438,14 @@ class SemanticBoundaryTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "catalog projection belongs to Knowledge"):
                         BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
 
-    def test_mysql_member_report_meaning_cannot_return_to_core(self):
+    def test_mysql_report_meaning_cannot_return_to_core(self):
         for relative, mutation, expected in (
             ("reports/galera_report.rs", "struct GaleraReport {}", "fact declaration"),
             ("analysis/views/members.rs",
              'fn label() { t!("view.group_replication.member_error"); }', "report interpretation"),
             ("analysis/pipeline/anywhere.rs",
              'fn overflow() { message!("view.galera.presentation_limited"); }', "report interpretation"),
+            ("reports/memory.rs", 'fn who() { t!("view.session_memory.title"); }', "report interpretation"),
         ):
             with self.subTest(relative=relative), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary).resolve()

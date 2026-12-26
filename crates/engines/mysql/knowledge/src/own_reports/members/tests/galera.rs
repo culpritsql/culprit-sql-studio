@@ -1,31 +1,24 @@
 use super::*;
 use crate::replication_trends::capture_tests::galera_point as point;
-use culprit_model::{Counter, NativeIdentity, SharedResourceKind, SourceState, error::ErrorCode, format};
+use culprit_model::{Counter, SourceState, error::ErrorCode, format};
+use culprit_protocol::SourcePartition;
 
 fn row(point: MariadbGaleraPoint) -> Row {
-    Row {
-        source: ObservedSourceId::new(MARIADB_GALERA_SOURCE),
-        key: point.key().unwrap(),
-        fact: Fact::MariadbGalera(Box::new(point)),
-    }
+    Row::own(MARIADB_GALERA_SOURCE, point.key().unwrap(), Fact::MariadbGalera(Box::new(point)))
 }
 
 fn capture(point: MariadbGaleraPoint) -> Capture {
     Capture {
-        context: context(SharedResourceIdentity {
-            engine: crate::ID,
-            kind: SharedResourceKind::Instance,
-            namespace: NativeIdentity::new("mariadb-server-uid"),
-            native: NativeIdentity::new("iFL88RG7XPipmQ5HOnA9iLqJw6w="),
-        }),
+        context: context(instance("mariadb-server-uid", "iFL88RG7XPipmQ5HOnA9iLqJw6w=")),
         source: MARIADB_GALERA_SOURCE,
         dataset: MysqlCaptureDataset::Galera,
-        scope: Fact::GaleraScope {
+        measured: MeasurementScope::Server,
+        scope: Some(Fact::GaleraScope {
             metadata: Box::new(MariadbGaleraMetadata {
                 observed_at: "2020-01-01T00:00:00Z".into(),
                 enabled: Some(true),
             }),
-        },
+        }),
         sources: vec![StateSourceCoverage::collected(MARIADB_GALERA_SOURCE.into(), 1)],
         records: 1,
         rows: vec![row(point)],
@@ -33,7 +26,7 @@ fn capture(point: MariadbGaleraPoint) -> Capture {
 }
 
 fn enabled(capture: &mut Capture, enabled: Option<bool>) {
-    let Fact::GaleraScope { metadata } = &mut capture.scope else { panic!() };
+    let Some(Fact::GaleraScope { metadata }) = &mut capture.scope else { panic!() };
     metadata.enabled = enabled;
 }
 

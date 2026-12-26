@@ -12,7 +12,6 @@ use culprit_checks::views::sections as checks;
 use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 use culprit_model::{GenericSection, JobEntryRow, JobsSection, Result, SectionHeader, SectionProvenance, UtcInstant};
 use culprit_mssql::report_sections as sql_server;
-use culprit_mysql_knowledge::report_sections as mysql;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -309,7 +308,6 @@ details! {
         page_server_reads => PageServerReads(Box<crate::page_server_read_report::PageServerReadReport>) via sql_server,
         memory_failures => MemoryFailures(Box<crate::retained_failure_report::RetainedFailureReport>) via sql_server,
         request_memory => RequestMemory(Box<MemoryParticipantsReport>) via sql_server,
-        session_memory => SessionMemory(Box<MemoryParticipantsReport>) via mysql,
         page_waits => PageWaits(Box<culprit_mssql::request_work::page_waits::report::PageWaitReport>) via sql_server,
         query_compilation => QueryCompilation(Box<culprit_mssql::query_store::compilation::report::CompilationReport>) via sql_server,
         compiler_admission => CompilerAdmission(Box<culprit_mssql_portable::reports::admission::CompilerAdmissionReport>) via sql_server,

@@ -14,7 +14,7 @@ use culprit_model::{
     SharedResourceIdentity, SourceContinuity, SourceState, StateSourceCoverage, native_counters::NativeCounterSet,
 };
 use serde_json::json;
-use std::convert::Infallible;
+use std::{convert::Infallible, sync::LazyLock};
 
 const RIVER: EngineId = EngineId::from_static("river");
 
@@ -68,6 +68,16 @@ enum RiverReport {
 const FLOOD: DatasetFields<RiverDataset> = DatasetFields::Native(RiverDataset::Gauges);
 const LOCKS: DatasetFields<RiverDataset> = DatasetFields::Native(RiverDataset::Locks);
 
+static DAMS: LazyLock<MemoryParticipantsReport> = LazyLock::new(|| MemoryParticipantsReport {
+    source_state: None,
+    source_reason: None,
+    title: "Dams".into(),
+    summary: "Two dams hold water back".into(),
+    limitations: vec![],
+    entries: vec![],
+    admission_resources: vec![],
+});
+
 /// The level of each gauge, and how each source ended.
 type Made = (RiverReport, Vec<String>, Vec<SourceState>);
 
@@ -101,6 +111,7 @@ impl SavedReports for RiverFact {
                     Ok(json!({ "gauges": report.1.len(), "north": level, "row": rows.reference("north") }))
                 },
             }),
+            window: None,
             explain: |read| Ok((RiverReport::Flood, levels(read)?, vec![read.only_outcome()?.state])),
         },
         SavedReportDecl {
@@ -110,6 +121,10 @@ impl SavedReports for RiverFact {
             sources: ReadSources::All,
             archive: Archive::NoRoute,
             local: None,
+            window: Some(WindowMemory {
+                kind: WindowMemoryGrantKind::SessionMemory,
+                participants: |made| (made.0 == RiverReport::Basin).then(|| &*DAMS),
+            }),
             explain: |read| {
                 let Some(RiverFact::Basin(name)) = read.scope else {
                     return Err(DeliveryProblem::UnsupportedSchema.error());
@@ -125,6 +140,7 @@ impl SavedReports for RiverFact {
             sources: ReadSources::Only("lower"),
             archive: Archive::NoRoute,
             local: None,
+            window: None,
             explain: |read| {
                 // What the read recorded about itself has to fit all of its sources.
                 if !read.header().is_valid() || read.header().sources.len() != 2 {
@@ -462,4 +478,14 @@ fn a_local_report_shows_the_original_row_and_only_where_it_is_offered() {
     assert_eq!(shown, json!({ "gauges": 2, "north": 3, "row": "hidden 5" }));
     assert_refused(local.json(&made, &Originals(HostFact::Well), None), DeliveryProblem::Integrity);
     assert!(report(RiverReport::Basin).local.is_none());
+}
+
+#[test]
+fn a_window_lists_who_holds_memory_for_a_report_that_says_so_and_never_for_another_one() {
+    let made = |kind| (kind, vec![], vec![]);
+    let window = report(RiverReport::Basin).window.unwrap();
+    assert_eq!(window.kind, WindowMemoryGrantKind::SessionMemory);
+    assert_eq!(window.participants(&made(RiverReport::Basin)).unwrap(), &*DAMS);
+    assert_refused(window.participants(&made(RiverReport::Flood)), DeliveryProblem::Integrity);
+    assert!(report(RiverReport::Flood).window.is_none());
 }
