@@ -258,7 +258,8 @@ pub(super) async fn prepare(
 }
 
 /// The incidents of the database that was just read. The newest wait goes first, because it can be over in seconds, and
-/// then what has been slow for longest.
+/// then what has been slow for longest. This round remembers no place, so it begins with the newest wait again each time.
+/// The search over all incidents goes on where it stopped, and it comes to those that never had their turn here.
 pub(super) async fn after_read(
     mut round: Questions<'_>,
     outbox: &mut Outbox,
