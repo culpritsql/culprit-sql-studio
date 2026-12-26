@@ -46,12 +46,18 @@ fn storage(table: &mut TableStat) -> &mut TableStorage {
     table.storage.get_or_insert_default()
 }
 
+/// Other engines report their last partition under this name, through a check that they share.
+#[test]
+fn the_check_for_table_space_has_the_name_of_its_findings() {
+    assert_eq!(crate::table_bloat::DECLARATION.id, *culprit_check_kit::partition_tail::TABLE_CAPACITY_FAMILY);
+}
+
 #[test]
 fn every_check_has_a_scan_that_makes_it_report() {
     let silent = checks_without_a_scan(
         env!("CARGO_MANIFEST_DIR"),
         crate::PostgresCheck::ALL,
-        &[SharedCheck::Config, SharedCheck::TableBloat],
+        &[SharedCheck::Config],
     );
     assert_eq!(silent, [""; 0], "a check without `assert_reports`");
 }

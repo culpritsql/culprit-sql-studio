@@ -23,7 +23,7 @@ pub static ENGINE: OwnEngine = OwnEngine {
         wait_rules: &wait_policy::RULES,
         waits: &wait_policy::WAITS,
         history_wording: None,
-        partitions: Some(PartitionPolicy::TableBloat(family::partition_bound::BOUNDS)),
+        partitions: Some(PartitionPolicy::OwnCheck(family::partition_bound::BOUNDS)),
         jobs: Some(&timescale::jobs::JOBS_SECTION),
         generic_sections: || &[],
         cleanup: None,

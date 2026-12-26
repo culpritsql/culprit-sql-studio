@@ -148,6 +148,7 @@ macro_rules! check_table {
                     | Postgres::JitOverhead
                     | Postgres::MultixactAge
                     | Postgres::ParallelWorkerShortfall
+                    | Postgres::TableBloat
                     | Postgres::XidAge,
                 ) => {}
             };
@@ -237,7 +238,6 @@ check_table! {
         Mssql::LastPageInsert => signals::LastPageInsertCheck,
         Shared::UntrustedConstraint => signals::UntrustedConstraintCheck,
         Mysql::MissingHistogram => mysql::missing_histogram::MissingHistogramCheck,
-        Shared::TableBloat => signals::TableBloatCheck,
         Shared::LargeRows => signals::LargeRowsCheck,
         Shared::SlowStorage => signals::SlowStorageCheck,
         Shared::ConnectionChurn => signals::ConnectionChurnCheck,

@@ -1,9 +1,10 @@
 //! PostgreSQL heap space, partition capacity, and time-correlated access in the admitted catalog.
 
 mod brin;
+use crate::PostgresCheck;
 use crate::checks::{DefaultPartition, default_partition};
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Scan, SharedCheck, Verdict, Wording, Words,
+    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Scan, Verdict, Wording, Words,
     WorstCases,
     evidence::requirements::{Requirement, TableMeasure},
     partition_tail::ExpiringPartition,
@@ -23,7 +24,7 @@ const GB: f64 = 1024.0 * MB;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        SharedCheck::TableBloat,
+        PostgresCheck::TableBloat,
         Category::Maintenance,
         culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
         &[Requirement::Tables(TableMeasure::Bloat)],

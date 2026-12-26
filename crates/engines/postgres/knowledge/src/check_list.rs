@@ -7,6 +7,7 @@ culprit_check_kit::check_list! {
         JitOverhead = "jit-overhead",
         MultixactAge = "multixact-age",
         ParallelWorkerShortfall = "parallel-worker-shortfall",
+        TableBloat = "table-bloat",
         XidAge = "xid-age",
     }
 }

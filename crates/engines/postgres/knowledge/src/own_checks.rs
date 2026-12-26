@@ -4,13 +4,14 @@ use crate::{
     checks::config::PostgresConfigDiagnosis,
     dead_rows::{self, DeadRowsDiagnosis},
     facts::PostgresFact,
-    family::invalid_index::beside_unused,
+    family::{self, invalid_index::beside_unused},
     hot_updates::{self, HotUpdatesDiagnosis},
     jit_overhead::{self, JitOverheadDiagnosis},
     maintenance::FreezeAge,
     multixact::{self, AgeReading, MultixactAgeDiagnosis},
     retention::RetentionSnapshot,
     settings::cohort::{PostgresConfigurationAdvice, PostgresSettingsRead},
+    table_bloat::{self, TableBloatDiagnosis},
     worker_shortfall::{self, ParallelWorkerShortfallDiagnosis},
     xid_age::{self, XidAgeDiagnosis},
 };
@@ -74,9 +75,18 @@ where
         },
         OwnCheck {
             declaration: &hot_updates::DECLARATION,
-            place: CheckPlace::Before(SharedCheck::TableBloat),
+            place: CheckPlace::Before(SharedCheck::LargeRows),
             observed: None,
             bind: |_| Ok(Box::new(HotUpdatesDiagnosis)),
+        },
+        OwnCheck {
+            declaration: &table_bloat::DECLARATION,
+            place: CheckPlace::Before(SharedCheck::LargeRows),
+            observed: None,
+            bind: |evidence| {
+                let ending = family::partition_bound::BOUNDS.expiring(evidence.scan().base());
+                Ok(Box::new(TableBloatDiagnosis::bind(Contributed::new(evidence.origin(), ending))))
+            },
         },
     ];
 

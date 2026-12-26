@@ -1,7 +1,7 @@
 use super::{
     BigResultCheck, ConnectionChurnCheck, FailingQueryCheck, FileIo, FileKind, Finding, HotRowsCheck, LargeRowsCheck,
     LastPageInsertCheck, LockEscalationsCheck, LockTimeCheck, LogVolumeCheck, PlanningTimeCheck, ReplicaLagCheck,
-    Severity, SlowStorageCheck, TableBloatCheck, UntrustedConstraintCheck, operational_errors, restate_large_rows,
+    Severity, SlowStorageCheck, UntrustedConstraintCheck, operational_errors, restate_large_rows,
     sequence_capacity,
 };
 use crate::QueryStat;
@@ -24,7 +24,7 @@ use culprit_mssql::catalog::index_operations::contention::IndexContention;
 use culprit_mssql::catalog::index_operations::contention::history::events::ESCALATIONS_METRIC;
 use culprit_postgres_knowledge::{
     dead_rows::DECLARATION as DEAD_ROWS, hot_updates::DECLARATION as HOT_UPDATES,
-    jit_overhead::DECLARATION as JIT_OVERHEAD,
+    jit_overhead::DECLARATION as JIT_OVERHEAD, table_bloat::DECLARATION as TABLE_BLOAT,
 };
 use std::collections::BTreeMap;
 
@@ -1274,18 +1274,18 @@ fn bloat_needs_size_and_share() {
     t.storage = Some(culprit_model::catalog::TableStorage { bloat_bytes: Some(2.4 * GB), ..Default::default() });
     let name = t.name.clone();
     assert_eq!(
-        crate::analysis::checks::test_kit_run(&TableBloatCheck, &s)[0].title,
+        test_own_run(&TABLE_BLOAT, &s)[0].title,
         format!("{name} is about 60% empty space (≈ 2.4 GB)")
     );
     let mut graded = |dead_rows, rows| {
         (s.tables[0].dead_rows, s.tables[0].rows) = (dead_rows, rows);
-        crate::analysis::checks::test_kit_run(&TableBloatCheck, &s)[0].severity
+        test_own_run(&TABLE_BLOAT, &s)[0].severity
     };
     assert_eq!(graded(Some(0.0), Some(1_000_000.0)), Severity::Medium);
     assert_eq!(graded(Some(9_000_000.0), Some(1_000_000.0)), Severity::Low, "VACUUM clears dead rows");
     assert_eq!(graded(None, Some(1_000_000.0)), Severity::Low, "nobody counted the dead rows");
     s.tables[0].storage.as_mut().unwrap().bloat_bytes = Some(50.0 * MB);
-    assert!(crate::analysis::checks::test_kit_run(&TableBloatCheck, &s).is_empty());
+    assert!(test_own_run(&TABLE_BLOAT, &s).is_empty());
 }
 
 /// The demo's support tickets (its events on PostgreSQL) made into a table of 9.7K rows taking 2.9 GB, almost all
@@ -1591,7 +1591,7 @@ fn bloated_default_partition_is_flagged() {
         ..Default::default()
     });
     s.tables.push(part);
-    let out = crate::analysis::checks::test_kit_run(&TableBloatCheck, &s);
+    let out = test_own_run(&TABLE_BLOAT, &s);
     let f = out.iter().find(|f| f.id.starts_with("table-bloat:default-partition:")).expect("default partition finding");
     assert!(f.title.contains("DEFAULT partition events_default holds 250K rows"), "{}", f.title);
     assert!(f.summary.contains("ACCESS EXCLUSIVE lock"), "{}", f.summary);
@@ -1609,7 +1609,7 @@ fn expiring_range_partition_is_flagged_unless_default_exists() {
         ..Default::default()
     });
     s.tables.push(oct);
-    let out = crate::analysis::checks::test_kit_run(&TableBloatCheck, &s);
+    let out = test_own_run(&TABLE_BLOAT, &s);
     let f = out
         .iter()
         .find(|f| f.id == "table-bloat:expiring-partition:public.events")
@@ -1627,7 +1627,7 @@ fn expiring_range_partition_is_flagged_unless_default_exists() {
     });
     s.tables.push(def);
     assert!(
-        !crate::analysis::checks::test_kit_run(&TableBloatCheck, &s)
+        !test_own_run(&TABLE_BLOAT, &s)
             .iter()
             .any(|f| f.id == "table-bloat:expiring-partition:public.events")
     );
@@ -1935,7 +1935,7 @@ fn unknown_write_or_dead_row_counts_cannot_establish_an_append_only_table() {
         let mut snapshot = appended_events();
         let events = snapshot.tables.last_mut().unwrap();
         (events.updates, events.deletes, events.dead_rows) = counts;
-        let findings = crate::analysis::checks::test_kit_run(&TableBloatCheck, &snapshot);
+        let findings = test_own_run(&TABLE_BLOAT, &snapshot);
         assert!(
             findings.iter().all(
                 |finding| finding.id != "table-bloat:brin-candidate:public.audit_events.ix_audit_events_created_at"
@@ -1958,7 +1958,7 @@ fn a_measured_non_time_column_vetoes_a_temporal_sounding_index_key() {
         generated: false,
         ordinal: 1,
     });
-    let findings = crate::analysis::checks::test_kit_run(&TableBloatCheck, &snapshot);
+    let findings = test_own_run(&TABLE_BLOAT, &snapshot);
     assert!(
         findings
             .iter()
@@ -1969,7 +1969,7 @@ fn a_measured_non_time_column_vetoes_a_temporal_sounding_index_key() {
 #[test]
 fn large_btree_index_on_append_only_postgres_time_series_table_recommends_brin() {
     let s = appended_events();
-    let out = crate::analysis::checks::test_kit_run(&TableBloatCheck, &s);
+    let out = test_own_run(&TABLE_BLOAT, &s);
     let f = out
         .iter()
         .find(|f| f.id == "table-bloat:brin-candidate:public.audit_events.ix_audit_events_created_at")
@@ -2001,7 +2001,7 @@ fn large_btree_index_on_append_only_postgres_time_series_table_recommends_brin()
     };
     let expected_column = CatalogObjectRef::from(&column);
     measured.columns.push(column);
-    let measured_findings = crate::analysis::checks::test_kit_run(&TableBloatCheck, &measured);
+    let measured_findings = test_own_run(&TABLE_BLOAT, &measured);
     let measured = measured_findings.iter().find(|row| row.id == f.id).unwrap();
     assert_eq!(measured.facts.catalog_refs, [table, index, expected_column]);
 }

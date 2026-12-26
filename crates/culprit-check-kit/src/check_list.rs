@@ -89,7 +89,6 @@ check_list! {
         SequenceCapacity = "sequence-capacity",
         SlowStorage = "slow-storage",
         StaleStatistics = "stale-stats",
-        TableBloat = "table-bloat",
         TempSpill = "temp-spill",
         UnencryptedConnections = "unencrypted-connections",
         UnindexedForeignKey = "unindexed-fk",
@@ -98,5 +97,14 @@ check_list! {
         UnusedIndex = "unused-index",
         WorkShare = "work-share",
         WorkerPressure = "worker-pressure",
+    }
+}
+
+check_list! {
+    /// Names under which more than one check reports. An engine without a check of that name reports the same trouble
+    /// through a shared check, and it keeps its name in reports and dismissals. So does an expiring last partition, which
+    /// PostgreSQL reports with its own check of the space in tables.
+    pub enum SharedFinding {
+        TableSpace = "table-bloat",
     }
 }

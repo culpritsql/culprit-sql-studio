@@ -93,7 +93,7 @@ pub use check::{
     Judges, MetricEvidence, MetricValue, SavedHours, ScoreBasis, SignalGradeKind, Tense, Verdict, Words, WorstCases,
     first_few, run_diagnosis, run_diagnosis_with, severity_score, share_score, word_decision,
 };
-pub use check_list::{ListedCheck, SharedCheck};
+pub use check_list::{ListedCheck, SharedCheck, SharedFinding};
 pub use scan::{
     CaptureModeRemedy, ConfigCase, Contributed, Contributions, DAYS_WITH_A_REPLACED_PLAN, DashboardSignal, PlansOfDay,
     Scan,

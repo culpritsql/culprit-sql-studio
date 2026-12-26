@@ -1,6 +1,5 @@
 //! End-of-range policy for engines that declare catalog partition bounds.
-use crate::Words;
-use crate::{ListedCheck, SharedCheck};
+use crate::{ListedCheck, SharedFinding, Words};
 use culprit_model::catalog::{PartitionExpiryFacts, TableStat};
 use culprit_model::time::{parse_clock, seconds};
 use culprit_model::{CheckId, Fix, Severity, format, t};
@@ -10,8 +9,8 @@ use std::sync::LazyLock;
 const EXPIRY_WINDOW_DAYS: f64 = 7.0;
 const URGENT_WITHIN_DAYS: f64 = 2.0;
 
-/// The stable family for catalog space and partition findings, shared by checks that identify an expiring tail.
-pub static TABLE_CAPACITY_FAMILY: LazyLock<CheckId> = LazyLock::new(|| SharedCheck::TableBloat.id());
+/// The name that every finding about a table's space or its last partition starts with, whichever check reports it.
+pub static TABLE_CAPACITY_FAMILY: LazyLock<CheckId> = LazyLock::new(|| SharedFinding::TableSpace.id());
 
 /// A range-partitioned table whose last partition ends within a week, or ended within one, with no DEFAULT or MAXVALUE
 /// partition to catch what comes after.
@@ -26,17 +25,19 @@ pub struct ExpiringPartition {
     pub severity: Severity,
 }
 
-/// Native catalog layout and the diagnosis that owns its capacity finding.
+/// How an engine's catalog names the bounds of its partitions, and which check reports the last one.
 #[derive(Clone, Copy)]
 pub enum PartitionPolicy {
+    /// The shared check for sequences and keys that run out.
     SequenceCapacity(PartitionBounds),
-    TableBloat(PartitionBounds),
+    /// A check of the engine's own.
+    OwnCheck(PartitionBounds),
 }
 
 impl PartitionPolicy {
     pub fn bounds(self) -> PartitionBounds {
         match self {
-            Self::SequenceCapacity(bounds) | Self::TableBloat(bounds) => bounds,
+            Self::SequenceCapacity(bounds) | Self::OwnCheck(bounds) => bounds,
         }
     }
 }
