@@ -14,24 +14,28 @@ pub(crate) struct FocusedRoot<'a, L> {
     direct: Option<&'a BlockNode<L>>,
 }
 
+/// The only chain in which the original request waits.
+///
 /// A later request ending does not invalidate the earlier native point. The result
 /// describes that point only and does not authorize an action on a current request.
-pub(crate) fn focused_root<'a, S, L>(
+pub(crate) fn focused_chain<'a, S, L>(
     graph: &'a Blocking<L>,
     context: &NativeReadContext,
     snapshot: &ActivitySnapshotDescription,
     result: &ActivityBlockingFocusResult<ActivityPoint<S, L>>,
     read_complete: bool,
-) -> Option<FocusedRoot<'a, L>> {
+) -> Option<&'a BlockingChain<L>> {
     if !read_complete || !result.has_visible_point(context, snapshot) {
         return None;
     }
     let victim = &result.focus.original.key;
     let mut chains = graph.chains.iter().filter(|chain| contains_request(&chain.tree, victim));
     let chain = chains.next()?;
-    if chains.next().is_some() {
-        return None;
-    }
+    chains.next().is_none().then_some(chain)
+}
+
+/// The session at the head of that chain. `None` if it isn't one, or if the read has no row of it.
+pub(crate) fn focused_root<'a, L>(chain: &'a BlockingChain<L>, victim: &ActivityKey) -> Option<FocusedRoot<'a, L>> {
     let head = activity_key(&chain.tree)?;
     let direct = chain.tree.children.iter().find(|child| activity_key(child) == Some(victim));
     Some(FocusedRoot { chain, head, direct })
@@ -87,20 +91,31 @@ impl<'a, L> FocusedRoot<'a, L> {
 mod tests {
     use std::convert::Infallible;
 
-    use super::focused_root;
+    use super::{FocusedRoot, focused_chain, focused_root};
     use crate::blocking::from_activity;
     use crate::blocking::made_up_engine::{
         ENGINE, Point, context, focus_on, idle_session, index, request, session_owner, snapshot, waits_on,
     };
     use culprit_model::error::ErrorCode;
     use culprit_protocol::{
-        ActivityWaitOwner, TransactionWaitOwner,
-        activity::LockWait,
+        ActivitySnapshotDescription, ActivityWaitOwner, NativeReadContext, TransactionWaitOwner,
+        activity::{ActivityBlockingFocusResult, LockWait},
         blocking::{Blocking, HeadKind},
     };
 
     fn graph(rows: &[Point]) -> Blocking<Infallible> {
         from_activity(&index(rows), &context(), &ENGINE).unwrap().unwrap()
+    }
+
+    fn root_of<'a>(
+        graph: &'a Blocking<Infallible>,
+        context: &NativeReadContext,
+        snapshot: &ActivitySnapshotDescription,
+        result: &ActivityBlockingFocusResult<Point>,
+        read_complete: bool,
+    ) -> Option<FocusedRoot<'a, Infallible>> {
+        let chain = focused_chain(graph, context, snapshot, result, read_complete)?;
+        focused_root(chain, &result.focus.original.key)
     }
 
     /// Request 42 waits for a session that is idle in a transaction.
@@ -123,19 +138,19 @@ mod tests {
             .push(ActivityWaitOwner::Transaction { native_id: "0".into(), owner: TransactionWaitOwner::Prepared });
         let two_heads = graph(&rows);
         assert_eq!(two_heads.chains.len(), 2);
-        assert!(focused_root(&two_heads, &context, &snapshot, &result, true).is_none());
+        assert!(root_of(&two_heads, &context, &snapshot, &result, true).is_none());
 
         rows[0].wait.as_mut().unwrap().owners.truncate(1);
         let graph = graph(&rows);
-        let root = focused_root(&graph, &context, &snapshot, &result, true).unwrap();
+        let root = root_of(&graph, &context, &snapshot, &result, true).unwrap();
         assert_eq!(root.direct_lock(), Some((&rows[1].key, "ROW_LOCK", &lock)));
-        assert!(focused_root(&graph, &context, &snapshot, &result, false).is_none());
+        assert!(root_of(&graph, &context, &snapshot, &result, false).is_none());
         let mut denied = snapshot.clone();
         denied.coverage.error_code = Some(ErrorCode::PermissionDenied);
-        assert!(focused_root(&graph, &context, &denied, &result, true).is_none());
+        assert!(root_of(&graph, &context, &denied, &result, true).is_none());
         let mut other = result.clone();
         other.focus.original.key.session.generation.push_str("-other");
-        assert!(focused_root(&graph, &context, &snapshot, &other, true).is_none());
+        assert!(root_of(&graph, &context, &snapshot, &other, true).is_none());
     }
 
     #[test]
@@ -152,7 +167,7 @@ mod tests {
         let result = focus_on(&waiter);
         let rows = [waiter, middle, holder];
         let graph = graph(&rows);
-        let root = focused_root(&graph, &context(), &snapshot(), &result, true).unwrap();
+        let root = root_of(&graph, &context(), &snapshot(), &result, true).unwrap();
         assert!(root.direct_lock().is_none(), "the lock session 44 waits for isn't the one 42 waits for");
         assert_eq!(root.idle_transaction(&index(&rows)).unwrap().head, "43");
     }
@@ -171,7 +186,7 @@ mod tests {
             rows[1].open_transactions = open;
             let graph = graph(&rows);
             let result = focus_on(&rows[0]);
-            let root = focused_root(&graph, &context(), &snapshot(), &result, true).unwrap();
+            let root = root_of(&graph, &context(), &snapshot(), &result, true).unwrap();
             assert_eq!(root.idle_transaction(&index(&rows)).is_some(), blamed, "{state} {open:?}");
         }
         let (mut waiter, mut ahead) = (request("42"), request("43"));
@@ -182,14 +197,14 @@ mod tests {
         let queued = graph(&rows);
         assert_eq!(queued.chains[0].head_kind, HeadKind::Waiting);
         let result = focus_on(&rows[0]);
-        let root = focused_root(&queued, &context(), &snapshot(), &result, true).unwrap();
+        let root = root_of(&queued, &context(), &snapshot(), &result, true).unwrap();
         assert!(root.idle_transaction(&index(&rows)).is_none(), "it may only be ahead in the queue");
         let mut rows = waiting();
         rows[1].open_transactions = Some(1);
         let graph = graph(&rows);
         assert_eq!(graph.chains[0].head_kind, HeadKind::Idle);
         let result = focus_on(&rows[0]);
-        let root = focused_root(&graph, &context(), &snapshot(), &result, true).unwrap();
+        let root = root_of(&graph, &context(), &snapshot(), &result, true).unwrap();
         rows[1].idle = false;
         assert!(root.idle_transaction(&index(&rows)).is_none(), "the session has moved on");
     }

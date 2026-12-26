@@ -277,6 +277,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
     is_public_progress_phase_basis: culprit_model::profile::no_public_progress_text,
     is_public_progress_wait: culprit_model::profile::no_public_progress_text,
     idle_in_transaction_prevention_advice: TextSpec { key: FIXTURE_KEY, args: &[] },
+    prepared_transaction_advice: None,
     reader_lock_advice: None,
     session_activity: |_, _| culprit_model::profile::SessionActivity::Running,
     blocking_lock_kind: |_, _, _| None,

@@ -100,6 +100,8 @@ fn every_status_and_every_role_has_a_sentence_of_its_own() {
         DerivedUnseen::NotListed,
         DerivedUnseen::OnNode { node: "node-2".into() },
         DerivedUnseen::NoSessionShowsIt,
+        DerivedUnseen::Prepared { name: None },
+        DerivedUnseen::Prepared { name: Some("'order-7'".into()) },
     ];
     let unseen = all_differ(unseen.map(|reason| {
         both.unseen = Some(reason);
@@ -108,6 +110,7 @@ fn every_status_and_every_role_has_a_sentence_of_its_own() {
         words[2].clone()
     }));
     assert!(unseen[2].contains("a session on node node-2"), "{}", unseen[2]);
+    assert!(unseen[5].contains("two-phase commit as 'order-7'"), "{}", unseen[5]);
 }
 
 #[test]

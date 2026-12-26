@@ -94,6 +94,7 @@
   "provider.mysql.live.source_note": "{source}: {message}",
   "provider.mysql.live.unresolved_metadata_lock": "A metadata-lock wait is visible but its holder could not be resolved. Check performance_schema.metadata_locks, metadata-lock instrumentation and this login's visibility; an unresolved blocker is not an unblocked session.",
   "provider.mysql.locks.unclear": "Another session has a lock on the same object, and the server's list doesn't show whether it is in the way too. performance_schema.metadata_locks lists every lock.",
+  "provider.mysql.locks.unnamed": "At least one session waits for a row lock, and the server's list doesn't say whose it is. That session is shown without a blocker.",
   "provider.mysql.native_failures.instrumentation": "Performance Schema is disabled, so native error-log records are unavailable through this source.",
   "provider.mysql.native_failures.mariadb": "This adapter does not read MariaDB server diagnostics through MySQL’s performance_schema.error_log source.",
   "provider.mysql.native_failures.partial": "This read retained only the oldest prefix of the native error-log buffer. Newer diagnostics may be omitted; this is not a feed of recent failures.",

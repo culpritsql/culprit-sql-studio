@@ -7,6 +7,7 @@
   "check.untrusted_constraint.summary.planner_on": "{names} {n, plural, one {was} other {were}} added NOT VALID, so rows that existed then were never checked. Until it is validated the planner can't use it to skip the table when a query's filter contradicts it (constraint exclusion, which constraint_exclusion = on applies to every table).",
   "check.untrusted_constraint.title.not_valid": "The check constraint {name} on {table} was never validated",
   "check.untrusted_constraint.title.not_valid_many": "{count} check constraints on {table} were never validated",
+  "core.blocking.advice.prepared.postgres": "There is no session to end: a transaction was prepared for a two-phase commit. It keeps its locks until somebody ends it, even after a restart. pg_prepared_xacts lists each one with its name, its age and who prepared it. Find out from the application that prepared it how it was to end, then run COMMIT PREPARED or ROLLBACK PREPARED with its name.",
   "core.engines.pg_stat_statements.runtime_note": "{engine} keeps one fastest, average, slowest and spread per statement: enough to see a long tail, not which values caused it.",
   "core.engines.postgres.accepts": "A postgres:// or JDBC URL, libpq's key=value pairs, an Npgsql connection string, or host:port/database.",
   "core.engines.postgres.change_setting": "Set {name} to {value} and reload the configuration (settings marked as needing a restart take effect after one).",

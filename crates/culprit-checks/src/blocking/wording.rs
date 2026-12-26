@@ -7,7 +7,7 @@ use culprit_model::{
     t,
 };
 use culprit_protocol::{
-    Session, SessionStatementContext,
+    ActivityWaitOwner, Session, SessionStatementContext,
     activity::{CodeContent, CodePhase, LockWait, NameLookup, RequestCode, TransactionWaitOwner},
     blocking::{BlockingClassifier, HeadKind},
 };
@@ -67,7 +67,17 @@ pub fn statement_label(context: SessionStatementContext) -> Message {
     }
 }
 
-/// What a transaction without a session is called. Only an active one has an ID that says which it is.
+/// What a server calls the one prepared transaction that is meant. `None` if it only says that there is one.
+pub(crate) fn named_prepared(owner: &ActivityWaitOwner) -> Option<&str> {
+    match owner {
+        ActivityWaitOwner::Transaction { native_id, owner: TransactionWaitOwner::Prepared } => {
+            owner.has_causal_identity().then_some(native_id)
+        }
+        _ => None,
+    }
+}
+
+/// What a transaction without a session is called.
 pub(crate) fn transaction_name(owner: TransactionWaitOwner, native_id: &str) -> Message {
     match owner {
         TransactionWaitOwner::Active => {

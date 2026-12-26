@@ -266,7 +266,7 @@ fn bind_lock(wait: LiveLockWait) -> LockWait {
 
 fn bind_live(owner: Engine, reply: LiveReply) -> LiveState {
     let locks = reply.lock_waits.into_iter().map(bind_lock).collect::<Vec<_>>();
-    let blocking = culprit_core::blocking::analyze_in(owner.spec(), &reply.sessions, &locks, &[]);
+    let blocking = culprit_core::blocking::analyze_in(owner.spec(), &reply.sessions, &locks, &reply.transactions);
     let waits = reply
         .wait_counts
         .into_iter()
@@ -512,6 +512,7 @@ mod tests {
                     object: Some("shop.orders".into()),
                     index: None,
                 }],
+                transactions: vec![],
                 wait_counts: vec![("Lock".into(), 1)],
                 session_actions: vec![],
             },

@@ -1,7 +1,7 @@
 //! Choose the most specific wording justified by the original waiter. The owner
 //! interprets a lock only when a single direct edge connects that waiter and head.
 use super::{FocusedClosure, metadata_queue, output_retention};
-use crate::blocking::{around_the_waiter, focused_root, lock_start};
+use crate::blocking::{around_the_waiter, focused_chain, focused_root, lock_start};
 use culprit_check_kit::lock_advice::say_last_request_of_holder;
 use culprit_model::{
     ActivityKey, Profile, Result,
@@ -11,6 +11,7 @@ use culprit_model::{
     reports::blocking_explanations::BlockingExplanation,
 };
 use culprit_protocol::{
+    ActivityWaitOwner,
     activity::{
         ActivityIndex, ActivityLock, ActivityPoint, ActivitySession, LockWait, NativeSessionDetails, PreviousRequest,
         RequestPoint,
@@ -61,9 +62,17 @@ impl<S: NativeSessionDetails + Clone, L: ActivityLock + Clone, Source>
             } else {
                 answer.add_limitation(report.summary.message());
             }
-            if let Some(root) = report.blocking.as_ref().and_then(|graph| {
-                focused_root(graph, &report.context, self.frame.native(), self.result, self.frame.read_complete())
-            }) {
+            let chain = report.blocking.as_ref().and_then(|graph| {
+                focused_chain(graph, &report.context, self.frame.native(), self.result, self.frame.read_complete())
+            });
+            // Nobody can end a session here, so what to do instead is said at once.
+            if let Some(chain) = chain
+                && matches!(chain.tree.owner, Some(ActivityWaitOwner::Transaction { .. }))
+            {
+                answer.claim(DerivedClaimKind::Observed, chain.headline.message());
+                answer.append_action_message(chain.advice.message());
+            }
+            if let Some(root) = chain.and_then(|chain| focused_root(chain, waiter)) {
                 if let Some(chain) = root.idle_transaction(self.frame.index()) {
                     explain_idle_transaction(chain, profile, &mut answer);
                     let index = self.frame.index();

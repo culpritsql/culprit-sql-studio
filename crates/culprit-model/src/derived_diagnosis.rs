@@ -550,6 +550,9 @@ pub enum DerivedUnseen {
     /// Only a transaction is known, and no session of this node shows it as its own. A session that holds an advisory
     /// lock for as long as it is connected has a second transaction for it, and shows only one of the two.
     NoSessionShowsIt,
+    /// A transaction that somebody prepared for a two-phase commit, so that no session works in it. `name` is what the
+    /// server calls it, if it was asked and said so.
+    Prepared { name: Option<String> },
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]

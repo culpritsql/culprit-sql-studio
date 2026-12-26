@@ -1,6 +1,6 @@
 //! One selected projection over the existing lock layouts/decoder. No sys TEMPTABLE or formatted-query work.
 pub use crate::lock_capture::{
-    InFront, METADATA_INSTRUMENT_SQL, Proof, RowLockList, SelectedLockEdge as Edge, SelectedLockFamily as Family,
+    InFront, METADATA_INSTRUMENT_SQL, Proof, SelectedLockEdge as Edge, SelectedLockFamily as Family,
     decode_instrument_enabled, decode_selected_edge, proofs, selected_lock_query,
 };
 use crate::reads::session::Value;
@@ -13,6 +13,8 @@ use culprit_model::Result;
 pub struct Edges {
     pub edges: Vec<Edge>,
     pub limited: bool,
+    /// Whether the list has a lock that somebody waits for, and not who has it.
+    pub unnamed: bool,
 }
 
 pub async fn instrumented<R: QueryRead>(reader: &mut R) -> Result<bool> {
@@ -21,14 +23,8 @@ pub async fn instrumented<R: QueryRead>(reader: &mut R) -> Result<bool> {
 }
 
 /// Who has the row for which this session waits.
-pub async fn rows<R: QueryRead>(
-    reader: &mut R,
-    meta: &Metadata,
-    (waiter, thread): (u64, u64),
-    limit: usize,
-) -> Result<Edges> {
-    let list = RowLockList::of(meta.connection.flavor, &meta.connection.version);
-    read(reader, meta, Family::Data, &[list.waiter(waiter, thread)], limit).await
+pub async fn rows<R: QueryRead>(reader: &mut R, meta: &Metadata, waiter: u64, limit: usize) -> Result<Edges> {
+    read(reader, meta, Family::Data, &[waiter], limit).await
 }
 
 /// Who is in front of these threads that wait for a metadata lock.
@@ -50,10 +46,11 @@ async fn read<R: QueryRead>(
         return Err(native::invalid());
     }
     let limited = rows.len() > limit;
-    let edges = rows
+    let named = rows
         .iter()
         .take(limit)
         .map(|row| decode_selected_edge(row, flavor, version, family))
         .collect::<Result<Vec<_>>>()?;
-    Ok(Edges { edges, limited })
+    let unnamed = named.iter().any(Option::is_none);
+    Ok(Edges { edges: named.into_iter().flatten().collect(), limited, unnamed })
 }

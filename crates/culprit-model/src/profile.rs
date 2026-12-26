@@ -663,6 +663,8 @@ pub struct ReportingProfile {
     pub connection_slot_uses_processes: Option<bool>,
     pub session_wait_reports_lock_type: bool,
     pub idle_in_transaction_prevention_advice: TextSpec,
+    /// How somebody finds and ends a transaction that was prepared for a two-phase commit, so that no session works in it.
+    pub prepared_transaction_advice: Option<TextSpec>,
     pub reader_lock_advice: Option<TextSpec>,
     /// Interpret native session status once for Live, blocking and the dashboard.
     pub session_activity: fn(&str, bool) -> SessionActivity,
@@ -1606,6 +1608,10 @@ impl Profile {
 
     pub fn idle_in_transaction_prevention_advice(&self) -> String {
         self.reporting.idle_in_transaction_prevention_advice.render()
+    }
+
+    pub fn prepared_transaction_advice(&self) -> Option<String> {
+        self.reporting.prepared_transaction_advice.as_ref().map(TextSpec::render)
     }
 
     pub fn reader_lock_advice(&self) -> Option<String> {

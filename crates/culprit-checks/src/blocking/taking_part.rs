@@ -12,7 +12,7 @@ use culprit_model::{
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
 use culprit_protocol::{
-    ActivityWaitOwner, DiagnosticCaptureRef, DiagnosticEvidenceRef,
+    ActivityWaitOwner, DiagnosticCaptureRef, DiagnosticEvidenceRef, TransactionWaitOwner,
     activity::{
         ActivityBlockingStatus, ActivityFrameEvidence, ActivityIndex, ActivityLock, ActivityPoint, ActivitySession,
         ActivityWaitClass, AskedChain, ChainAnswer, ChainMember, ChainRead, ChainReads, LockTaker,
@@ -404,9 +404,11 @@ fn unseen<N: NativeSessionDetails, L: ActivityLock>(
 ) -> Option<DerivedUnseen> {
     let generation = match &node.party {
         ActivityWaitOwner::Session { generation, .. } => generation,
-        ActivityWaitOwner::Transaction { native_id, .. } => {
+        ActivityWaitOwner::Transaction { native_id, owner } => {
             let mut behind = group.edges.iter().filter(|edge| edge.owner == Some(&node.party));
-            return behind.find_map(|edge| edge.waiter.session_context.unseen_owner(native_id)).cloned();
+            let said = behind.find_map(|edge| edge.waiter.session_context.unseen_owner(native_id)).cloned();
+            let is_prepared = *owner == TransactionWaitOwner::Prepared;
+            return said.or_else(|| is_prepared.then_some(DerivedUnseen::Prepared { name: None }));
         }
         ActivityWaitOwner::Unknown { .. } => return None,
     };

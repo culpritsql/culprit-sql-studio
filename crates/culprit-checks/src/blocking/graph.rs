@@ -1,6 +1,6 @@
 //! Who holds the locks everyone else waits for: a tree for each session at the head of a queue.
 use super::status::blocking_status;
-use super::wording::{advice, lock_phrase, session_headline, transaction_name};
+use super::wording::{advice, lock_phrase, named_prepared, session_headline, transaction_name};
 use culprit_model::{
     format,
     i18n::{Message, ReportText},
@@ -254,7 +254,12 @@ fn build_chain_in<Native: Clone, C: BlockingClassifier + ?Sized>(
     let mut behind_head = tree.children.iter().filter_map(|node| node.context.as_ref()).peekable();
     let is_only_candidate = behind_head.peek().is_some()
         && behind_head.all(|session| session.blocking_status == Some(ActivityBlockingStatus::OnlyCandidate));
+    let prepared = tree.owner.as_ref().and_then(named_prepared);
     let headline = ReportText::worded(|| match &tree.owner {
+        _ if let Some(id) = prepared => {
+            let count = format::digits(waiters.to_string());
+            t!("core.blocking.headline.prepared_named", id = id, n = waiters, count = count)
+        }
         Some(ActivityWaitOwner::Transaction { owner: TransactionWaitOwner::Prepared, .. }) => {
             t!("core.blocking.headline.prepared", n = waiters, count = format::digits(waiters.to_string()))
         }
@@ -268,6 +273,11 @@ fn build_chain_in<Native: Clone, C: BlockingClassifier + ?Sized>(
     });
     let wait_type = wait_type.filter(|w| classifier.is_lock_wait_type(w));
     let advice = ReportText::worded(|| match &tree.owner {
+        Some(ActivityWaitOwner::Transaction { owner: TransactionWaitOwner::Prepared, .. })
+            if let Some(advice) = classifier.prepared_transaction_advice() =>
+        {
+            advice
+        }
         Some(ActivityWaitOwner::Transaction { .. }) => t!("core.blocking.advice.transaction"),
         Some(_) if session.is_some() && kind != HeadKind::Waiting => t!("core.blocking.advice.native_session"),
         _ => advice(classifier, kind, head, wait_type.as_deref()),
@@ -341,6 +351,23 @@ mod tests {
 
     fn analyze(sessions: &[Session], locks: &[LockWait<()>], unresolved: &[ActivityWaitOwner]) -> Option<Blocking<()>> {
         analyze_graph_in(&ENGINE, sessions, locks, unresolved)
+    }
+
+    /// PostgreSQL only says that there is a prepared one. MySQL says which, so somebody can end it.
+    #[test]
+    fn a_prepared_transaction_that_the_server_names_is_said_to_block_and_how_to_end_it() {
+        let said = |id: &str| {
+            let owner = TransactionWaitOwner::Prepared;
+            let prepared = ActivityWaitOwner::Transaction { native_id: id.into(), owner };
+            let chain = analyze(&[waiter("2", id), waiter("3", "2")], &[], &[prepared]).unwrap().chains.remove(0);
+            assert_eq!((chain.head.as_str(), chain.waiters), (id, 2));
+            [chain.headline.as_str().to_owned(), chain.advice.as_str().to_owned()]
+        };
+        let headline = "The prepared transaction trx 1943 blocks 2 sessions, and no session works in it.";
+        assert_eq!(said("trx 1943"), [headline, "End it with CUSTOM ROLLBACK."]);
+        let [headline, advice] = said("0");
+        assert!(headline.contains("individual transactions remain unresolved"), "{headline}");
+        assert_eq!(advice, "End it with CUSTOM ROLLBACK.");
     }
 
     /// Only a head that seems to wait for nobody needs the doubt. The words for the others leave it open already.

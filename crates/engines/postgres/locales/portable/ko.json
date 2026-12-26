@@ -3,6 +3,7 @@
     "source_hashes": {
       "check.untrusted_constraint.title.not_valid": "1b140bdcbba34616a1b8582f5aa71c48c9ad3a170e8ec882c811270296e14138",
       "check.untrusted_constraint.title.not_valid_many": "6861728085abcd9216a89106f8bfe4626b2bc4977e18d0336c9d66e4817e3e4b",
+      "core.blocking.advice.prepared.postgres": "00ea16308446839d49d4a212d3945b0c3b681f53f37d872e58ffe0b9c0a18105",
       "core.engines.pg_stat_statements.runtime_note": "caf75e166e03216408dac7ffe95a601fde4b5059a0eb621d905ee0e5f6780f6f",
       "core.engines.postgres.accepts": "792ab16308bb9c482cf0342b25c9d218387e90dc66da6373eadeed16560a2674",
       "core.engines.postgres.change_setting": "49fc02fe5618fa0b2c8e790a2edbf360fc8ea029ad3d6b2265127428252c6cca",
@@ -37,6 +38,7 @@
   },
   "check.untrusted_constraint.title.not_valid": "{table}의 CHECK 제약 조건 {name}에 대한 검증이 한 번도 수행되지 않았습니다",
   "check.untrusted_constraint.title.not_valid_many": "{table}의 CHECK 제약 조건 {count}개에 대한 검증이 한 번도 수행되지 않았습니다",
+  "core.blocking.advice.prepared.postgres": "종료할 세션이 없습니다. 트랜잭션이 2단계 커밋을 위해 준비되었습니다. 누군가 끝낼 때까지, 재시작한 뒤에도 잠금을 계속 보유합니다. pg_prepared_xacts에서 각 트랜잭션의 이름, 경과 시간, 준비한 사용자를 볼 수 있습니다. 준비한 애플리케이션에서 어떻게 끝날 예정이었는지 확인한 다음 해당 이름으로 COMMIT PREPARED 또는 ROLLBACK PREPARED를 실행하세요.",
   "core.engines.pg_stat_statements.runtime_note": "{engine}에서는 구문별 최소, 평균, 최대 실행 시간과 편차만 보관하므로, 긴 꼬리 지연 여부는 알 수 있어도 어떤 값이 원인이었는지는 식별할 수 없습니다.",
   "core.engines.postgres.accepts": "postgres:// 또는 JDBC URL, libpq의 key=value 쌍, Npgsql 연결 문자열, 또는 host:port/database 형식을 지원합니다.",
   "core.engines.postgres.change_setting": "{name} 항목을 {value} 값으로 설정하고 구성을 다시 로드하세요(재시작이 필요하다고 표시된 설정은 재시작 후 적용됩니다).",

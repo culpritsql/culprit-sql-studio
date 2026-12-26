@@ -1,11 +1,14 @@
 //! Selected native request/session points through Activity's one projection and decoder.
 use super::*;
-use crate::reads::session::missing_reason;
+use crate::reads::{native::locks::prepared::Prepared, session::missing_reason};
 use culprit_model::{
+    derived_diagnosis::DerivedUnseen,
     plan::{DefinitionPayload, PayloadUnavailable},
     time::canonical_time,
 };
-use culprit_protocol::activity::{ActivityIndex, MissingReason, PreviousRequest};
+use culprit_protocol::activity::{
+    ActivityIndex, ActivityWaitOwner, MissingReason, PreviousRequest, TransactionWaitOwner,
+};
 use native::activity::payload;
 #[derive(Clone)]
 pub(super) struct Frame {
@@ -111,6 +114,32 @@ pub(super) async fn add_texts<R: QueryRead>(
         }
     }
     Ok(None)
+}
+
+/// Whether somebody waits for a transaction that seems to be prepared, because no session works in it.
+pub(super) fn waits_for_prepared(frame: &Frame) -> bool {
+    let mut owners = frame.rows.iter().flat_map(|row| &row.wait).flat_map(|wait| &wait.owners);
+    owners.any(|owner| matches!(owner, ActivityWaitOwner::Transaction { owner: TransactionWaitOwner::Prepared, .. }))
+}
+
+pub(super) fn name_prepared(frame: &mut Frame, prepared: &Prepared) {
+    for row in &mut frame.rows {
+        for owner in row.wait.iter_mut().flat_map(|wait| &mut wait.owners) {
+            let ActivityWaitOwner::Transaction { native_id, owner: owner @ TransactionWaitOwner::Prepared } = owner
+            else {
+                continue;
+            };
+            match prepared {
+                Prepared::Only(name) => {
+                    let why = DerivedUnseen::Prepared { name: Some(name.clone()) };
+                    row.session_context.unseen_owners.insert(native_id.clone(), why);
+                }
+                // It was open at a crash, and the server hasn't begun to undo it yet.
+                Prepared::None => *owner = TransactionWaitOwner::Recovery,
+                Prepared::Several | Prepared::NotTold => {}
+            }
+        }
+    }
 }
 
 fn add_text(

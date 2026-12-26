@@ -501,6 +501,7 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
     connection_slot_uses_processes: None,
     session_wait_reports_lock_type: true,
     idle_in_transaction_prevention_advice: family::IDLE_IN_TRANSACTION_ADVICE,
+    prepared_transaction_advice: None,
     reader_lock_advice: None,
     session_activity: culprit_model::profile::default_session_activity,
     blocking_lock_kind: family::classify_postgres_lock,

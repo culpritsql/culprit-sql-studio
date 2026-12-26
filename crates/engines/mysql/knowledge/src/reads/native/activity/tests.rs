@@ -501,7 +501,7 @@ fn a_joined_list_names_every_column_that_the_statement_takes_from_it() {
             crate::activity::live_query(flavor, true),
             crate::scan::pressure::oldest_sql(true),
             crate::scan::pressure::sessions_sample_sql(),
-            crate::lock_capture::INNODB_LOCK_WAITS_SQL.into(),
+            crate::lock_capture::RowLockList::InnoDb.sql(),
         ];
         declared.chain(interactive)
     });

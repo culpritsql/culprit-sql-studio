@@ -66,6 +66,13 @@ test("a session on another node is named with its node", () => {
   expect(partInCase({ ...session, unseen: "no-session-shows-it" })).toContain("No session of this node shows this transaction");
 });
 
+test("a prepared transaction is told with the name that ends it, if the server says it", () => {
+  const session = { ...participant(), roles: [] };
+  const told = (name: string | null) => partInCase({ ...session, unseen: { prepared: { name } } });
+  expect(told(null)).toContain("It was prepared for a two-phase commit, so no session works in it.");
+  expect(told("'order-7'")).toContain("It was prepared for a two-phase commit as 'order-7', so no session works in it.");
+});
+
 test("a count of everybody who waited says that not all of them are named", () => {
   const seen: DerivedSighting = {
     observed_at: "2026-11-22T10:00:00Z", waited: false, state: "idle-in-transaction", native_state: null, command: null, database: "shop",

@@ -1,7 +1,7 @@
 //! Which explanation a waiting request gets when several fit, and what is said of an idle transaction.
 use super::{super::tests::Look, *};
 use crate::blocking::{
-    SeenAt,
+    SeenAt, from_activity,
     made_up_engine::{ANYBODY, ENGINE, Point, idle_session, index, request, session_owner, waits_on},
     taking_part,
 };
@@ -194,6 +194,30 @@ fn an_idle_head_says_what_it_ran_last() {
     );
     let unknown = "It last ran shop.close_day. It isn't known which of its statements made the others wait.";
     assert_eq!(said(4_000, "NAMED_LOCK"), (vec![], vec![unknown.to_owned()]));
+}
+
+/// Its client can be gone. Whoever reads the incident looks for a session to end otherwise, and there is none.
+#[test]
+fn an_incident_behind_a_prepared_transaction_says_which_one_it_is_and_how_to_end_it() {
+    let prepared = ActivityWaitOwner::Transaction {
+        native_id: "trx 1943".into(),
+        owner: culprit_protocol::TransactionWaitOwner::Prepared,
+    };
+    let rows = [waiting(running("7"), vec![prepared])];
+    let source = activity_fixture::source(rows.len());
+    let frame = activity_fixture::frame(&source, &rows, true);
+    let result = Look::default().read(&source, &rows);
+    let graph = from_activity(frame.index(), frame.context(), &ENGINE).unwrap().map(Box::new);
+    let maintenance = crate::views::maintenance::explain(&frame, &rows).unwrap();
+    let read = || FocusedClosure { frame: &frame, result: &result };
+    let output = unread(&[], OutputBlockingStatus::NotEstablished, None);
+    let report = read().report(vec![], graph, maintenance, None, queued(&[]), output).unwrap();
+    let said = read().incident::<(), (), _, _, _>(report, &PROFILE, |_, _, _| None).unwrap();
+    let claims: Vec<_> = said.claims.iter().map(|(_, claim)| claim.render()).collect();
+    let headline = "The prepared transaction trx 1943 blocks 1 session, and no session works in it.";
+    assert!(claims.iter().any(|claim| claim == headline), "{claims:?}");
+    let action = said.action.unwrap().render();
+    assert!(action.ends_with("End it with CUSTOM ROLLBACK."), "{action}");
 }
 
 /// Request 7 waited for a row that session 8 had locked, and the server was asked which statement took it.

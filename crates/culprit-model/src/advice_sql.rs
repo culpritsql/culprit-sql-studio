@@ -2075,6 +2075,7 @@ pub(crate) mod tests {
             connection_slot_uses_processes: None,
             session_wait_reports_lock_type: false,
             idle_in_transaction_prevention_advice: TextSpec { key: KEY, args: &[] },
+            prepared_transaction_advice: None,
             reader_lock_advice: None,
             session_activity: crate::profile::default_session_activity,
             blocking_lock_kind: no_lock_kind,

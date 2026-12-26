@@ -390,6 +390,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
         key: catalog_key!("core.blocking.advice.prevent.sqlite"),
         args: &[],
     },
+    prepared_transaction_advice: None,
     reader_lock_advice: None,
     session_activity: culprit_model::profile::default_session_activity,
     blocking_lock_kind: culprit_model::profile::no_lock_kind,

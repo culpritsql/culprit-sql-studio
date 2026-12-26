@@ -333,14 +333,14 @@ mod tests {
             let chain = graph(&rows).chains.remove(0);
             (chain.headline, chain.advice)
         };
-        let transaction = |owner| headline(ActivityWaitOwner::Transaction { native_id: "43".into(), owner });
-        let (prepared, advice) = transaction(TransactionWaitOwner::Prepared);
+        let transaction = |id: &str, owner| headline(ActivityWaitOwner::Transaction { native_id: id.into(), owner });
+        let (prepared, advice) = transaction("0", TransactionWaitOwner::Prepared);
         assert_eq!(
             prepared,
             "Prepared-transaction ownership is reported for 1 blocked session; individual transactions remain unresolved."
         );
-        assert!(advice.starts_with("Inspect the database’s transaction inventory"), "{advice}");
-        let (active, advice) = transaction(TransactionWaitOwner::Active);
+        assert_eq!(advice, "End it with CUSTOM ROLLBACK.");
+        let (active, advice) = transaction("43", TransactionWaitOwner::Active);
         assert_eq!(active, "A transaction is reported as blocking 1 session.");
         assert!(advice.starts_with("Inspect the database’s transaction inventory"), "{advice}");
 

@@ -3,6 +3,7 @@
   "check.chatty_query.sequence.mariadb": "a SEQUENCE (`NEXT VALUE FOR`) or an AUTO_INCREMENT column",
   "check.chatty_query.sequence.mysql": "an AUTO_INCREMENT column",
   "check.unstable_query.verify.slow_query_log": "slow query log",
+  "core.blocking.advice.prepared.mysql": "There is no session to end: this transaction was prepared for a two-phase commit (XA). It keeps its locks until somebody ends it, even after a restart. XA RECOVER lists it. Find out from the application that prepared it how it was to end, then run XA COMMIT or XA ROLLBACK with its XID.",
   "core.blocking.advice.prevent.mysql": "Keep transactions short; waiters give up after innodb_lock_wait_timeout (50 s by default).",
   "core.engines.mysql.accepts": "A mysql://, mariadb:// or JDBC URL, a .NET connection string (Server=…;Uid=…), or host:port/database.",
   "core.engines.mysql.change_setting.global": "Set {setting} to {value} now, and in the server's option file (my.cnf) so it survives a restart.",

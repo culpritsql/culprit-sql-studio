@@ -13,7 +13,7 @@ use culprit_model::{
     message, t,
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
-use culprit_protocol::MAX_BLOCKING_PARTICIPANTS;
+use culprit_protocol::{ActivityWaitOwner, MAX_BLOCKING_PARTICIPANTS, TransactionWaitOwner};
 
 use crate::{
     activity::{APPLICATION_LOCK_STATE, waiting_on_lock},
@@ -60,28 +60,9 @@ pub const TABLE_LOCK_LIST_SQL: &str = "SELECT @@GLOBAL.performance_schema AS per
 pub const METADATA_INSTRUMENT_SQL: &str =
     "SELECT ENABLED AS enabled FROM performance_schema.setup_instruments WHERE NAME='wait/lock/metadata/sql/mdl'";
 
-/// MySQL 8.0+: performance_schema's lock views. Lock IDs are opaque and engine-scoped;
-/// never parse their internal format or collect LOCK_DATA's key contents for resource identity.
-pub const LOCK_WAITS_SQL: &str =
-    "SELECT t.PROCESSLIST_ID AS session, b.PROCESSLIST_ID AS blocking, rl.LOCK_MODE AS mode,
-       rl.LOCK_TYPE AS resource, CONCAT(rl.OBJECT_SCHEMA, '.', rl.OBJECT_NAME) AS object, rl.INDEX_NAME AS index_name,
-       rl.ENGINE_LOCK_ID AS native_lock_id, rl.ENGINE AS native_engine
-  FROM performance_schema.data_lock_waits w
-  JOIN performance_schema.data_locks rl ON rl.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID AND rl.ENGINE = w.ENGINE
-  JOIN performance_schema.threads t ON t.THREAD_ID = w.REQUESTING_THREAD_ID
-  JOIN performance_schema.threads b ON b.THREAD_ID = w.BLOCKING_THREAD_ID";
-
-/// MariaDB (and MySQL 5.7): InnoDB's own lock views in information_schema, which need PROCESS. The list of open
-/// transactions is read once for each of its two joins: 5 to 7 ms with 3,000 of them, instead of 50.
-pub const INNODB_LOCK_WAITS_SQL: &str = "SELECT r.trx_mysql_thread_id AS session, b.trx_mysql_thread_id AS blocking,
-       l.lock_mode AS mode, l.lock_type AS resource, REPLACE(l.lock_table, '`', '') AS object, l.lock_index AS index_name,
-       w.requested_lock_id AS native_lock_id, 'INNODB' AS native_engine
-  FROM information_schema.INNODB_LOCK_WAITS w
-  JOIN (SELECT trx_mysql_thread_id, trx_id, trx_requested_lock_id FROM information_schema.INNODB_TRX LIMIT 100000) r
-    ON r.trx_requested_lock_id = w.requested_lock_id
-  JOIN (SELECT trx_mysql_thread_id, trx_id FROM information_schema.INNODB_TRX LIMIT 100000) b
-    ON b.trx_id = w.blocking_trx_id AND w.blocking_trx_id <> 0
-  LEFT JOIN information_schema.INNODB_LOCKS l ON l.lock_id = w.requested_lock_id";
+/// InnoDB's open transactions and their sessions, which needs PROCESS. The `LIMIT` makes the server read the list once and
+/// keep it: 5 to 7 ms with 3,000 of them on MariaDB, instead of 50.
+const TRANSACTIONS: &str = "(SELECT trx_id, trx_mysql_thread_id, trx_state, trx_requested_lock_id FROM information_schema.INNODB_TRX LIMIT 100000)";
 
 /// Every session with its number and with what the process list says that it does.
 const SESSIONS: &str = "(SELECT THREAD_ID,PROCESSLIST_ID,PROCESSLIST_COMMAND,PROCESSLIST_STATE FROM performance_schema.threads WHERE PROCESSLIST_ID>0 LIMIT 100000)";
@@ -263,10 +244,58 @@ pub fn cutoff_seconds(since_hours: f64) -> Result<i64> {
     Ok(seconds as i64)
 }
 
+/// Who is in front of a session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Blocker {
+    Session(u64),
+    /// A transaction in which no session works, by the number that InnoDB gave it.
+    Transaction {
+        id: u64,
+        owner: TransactionWaitOwner,
+    },
+}
+
+impl Blocker {
+    /// A number alone would look like one of a session.
+    pub fn name(self) -> String {
+        match self {
+            Self::Session(id) => id.to_string(),
+            Self::Transaction { id, .. } => format!("trx {id}"),
+        }
+    }
+
+    /// `thread` tells two sessions apart that had the same number.
+    pub fn owner(self, thread: Option<u64>) -> ActivityWaitOwner {
+        match self {
+            Self::Session(id) => {
+                ActivityWaitOwner::Session { id: id.to_string(), generation: thread.map(|thread| thread.to_string()) }
+            }
+            Self::Transaction { owner, .. } => ActivityWaitOwner::Transaction { native_id: self.name(), owner },
+        }
+    }
+
+    /// `None` if the server's list has nobody for the lock, or names the session that waits for it. The transaction can
+    /// have ended while the server put its lists together.
+    fn decode(row: &impl NativeEvidenceRow, waiter: u64) -> Result<Option<Self>> {
+        match row.unsigned("blocking")? {
+            None => return Ok(None),
+            Some(0) => {}
+            Some(session) => return Ok((session != waiter).then_some(Self::Session(session))),
+        }
+        let Some(id) = row.unsigned("blocking_transaction_id")?.filter(|id| *id > 0) else { return Ok(None) };
+        // After a crash, the server ends what was open then. Whatever else has no session was prepared.
+        let state = row.native_text("blocking_transaction_state")?;
+        let rolls_back = state.is_some_and(|state| state.eq_ignore_ascii_case("ROLLING BACK"));
+        let owner = if rolls_back { TransactionWaitOwner::Recovery } else { TransactionWaitOwner::Prepared };
+        Ok(Some(Self::Transaction { id, owner }))
+    }
+}
+
 #[derive(Clone)]
 pub struct LockPair {
     pub session: u64,
-    pub blocking: u64,
+    /// `None` if the server doesn't say.
+    pub blocking: Option<Blocker>,
     pub mode: Option<String>,
     pub resource: Option<String>,
     pub object: Option<String>,
@@ -285,11 +314,8 @@ pub struct LiveLockWait {
 
 impl LockPair {
     fn between(session: u64, blocking: u64) -> Self {
+        let blocking = Some(Blocker::Session(blocking));
         Self { session, blocking, mode: None, resource: None, object: None, index: None, identified_resource: None }
-    }
-
-    pub fn in_front(&self, listed: bool) -> Front<'_> {
-        Front { waiting: self.session, front: self.blocking, object: self.object.as_deref(), listed }
     }
 
     pub fn lock_wait(&self) -> LiveLockWait {
@@ -306,9 +332,9 @@ impl LockPair {
 /// Where a server lists who waits for a row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowLockList {
-    /// MySQL from 8.0 on names the threads.
+    /// `performance_schema.data_lock_waits` of MySQL from 8.0 on.
     PerformanceSchema,
-    /// MariaDB and MySQL 5.7 name the transactions, and those name their sessions.
+    /// `information_schema.INNODB_LOCK_WAITS` of MariaDB and MySQL 5.7.
     InnoDb,
 }
 
@@ -318,37 +344,56 @@ impl RowLockList {
         if has_data_locks { Self::PerformanceSchema } else { Self::InnoDb }
     }
 
-    pub fn sql(self) -> &'static str {
-        match self {
-            Self::PerformanceSchema => LOCK_WAITS_SQL,
-            Self::InnoDb => INNODB_LOCK_WAITS_SQL,
-        }
+    /// Every session that waits for a row, and who is in front of it.
+    pub fn sql(self) -> String {
+        self.select("", "")
     }
 
-    /// What finds the rows of one waiting session: its thread or its own number.
-    pub fn waiter(self, session: u64, thread: u64) -> u64 {
-        match self {
-            Self::PerformanceSchema => thread,
-            Self::InnoDb => session,
-        }
+    /// Who one session waits for, with the threads and transactions of both. Bind its number. In a queue it waits for everybody
+    /// ahead of it, so those who don't wait themselves come first: the answer has room for only some.
+    fn selected_sql(self, lookahead: usize) -> String {
+        let columns = ", r.trx_id AS requesting_transaction_id, wt.THREAD_ID AS requesting_native_thread,
+       bt.THREAD_ID AS blocking_native_thread, bt.PROCESSLIST_STATE AS blocker_state";
+        let threads = "
+  JOIN performance_schema.threads wt ON wt.PROCESSLIST_ID = r.trx_mysql_thread_id
+  LEFT JOIN performance_schema.threads bt ON bt.PROCESSLIST_ID = b.trx_mysql_thread_id";
+        let list = self.select(columns, threads);
+        format!("{list} WHERE r.trx_mysql_thread_id=? ORDER BY b.trx_state='LOCK WAIT' LIMIT {lookahead}")
     }
 
-    /// Who one session waits for, with the threads and transactions of both. Bind its `waiter`.
-    fn selected_sql(self, lookahead: usize) -> Result<String> {
-        let (columns, joins, selector) = match self {
+    /// A transaction says whose it is. The thread beside a lock on MySQL 8 is only the one that made the entry: a row that
+    /// somebody inserts has none until the first other session waits for it, and that session's thread then makes the
+    /// entry of the lock that it waits for.
+    ///
+    /// Lock IDs are opaque. Never read their parts, and never ask for `LOCK_DATA`, which has the values of a key.
+    fn select(self, columns: &str, joins: &str) -> String {
+        let (lock, waits) = match self {
             Self::PerformanceSchema => (
-                "b.PROCESSLIST_STATE AS blocker_state,w.REQUESTING_THREAD_ID AS requesting_native_thread,w.BLOCKING_THREAD_ID AS blocking_native_thread,w.REQUESTING_ENGINE_TRANSACTION_ID AS requesting_transaction_id,w.BLOCKING_ENGINE_TRANSACTION_ID AS blocking_transaction_id,",
-                "",
-                "w.REQUESTING_THREAD_ID",
+                "l.LOCK_MODE AS mode, l.LOCK_TYPE AS resource, CONCAT(l.OBJECT_SCHEMA, '.', l.OBJECT_NAME) AS object,
+       l.INDEX_NAME AS index_name, l.ENGINE_LOCK_ID AS native_lock_id, l.ENGINE AS native_engine",
+                format!(
+                    "performance_schema.data_lock_waits w
+  JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID AND l.ENGINE = w.ENGINE
+  JOIN {TRANSACTIONS} r ON r.trx_id = w.REQUESTING_ENGINE_TRANSACTION_ID
+  LEFT JOIN {TRANSACTIONS} b ON b.trx_id = w.BLOCKING_ENGINE_TRANSACTION_ID"
+                ),
             ),
             Self::InnoDb => (
-                "bt.PROCESSLIST_STATE AS blocker_state,wt.THREAD_ID AS requesting_native_thread,bt.THREAD_ID AS blocking_native_thread,r.trx_id AS requesting_transaction_id,b.trx_id AS blocking_transaction_id,",
-                " JOIN performance_schema.threads wt ON wt.PROCESSLIST_ID=r.trx_mysql_thread_id JOIN performance_schema.threads bt ON bt.PROCESSLIST_ID=b.trx_mysql_thread_id",
-                "r.trx_mysql_thread_id",
+                "l.lock_mode AS mode, l.lock_type AS resource, REPLACE(l.lock_table, '`', '') AS object,
+       l.lock_index AS index_name, w.requested_lock_id AS native_lock_id, 'INNODB' AS native_engine",
+                format!(
+                    "information_schema.INNODB_LOCK_WAITS w
+  JOIN {TRANSACTIONS} r ON r.trx_requested_lock_id = w.requested_lock_id
+  LEFT JOIN {TRANSACTIONS} b ON b.trx_id = w.blocking_trx_id AND w.blocking_trx_id <> 0
+  LEFT JOIN information_schema.INNODB_LOCKS l ON l.lock_id = w.requested_lock_id"
+                ),
             ),
         };
-        let projected = self.sql().strip_prefix("SELECT ").ok_or_else(invalid)?;
-        Ok(format!("SELECT {columns}{projected}{joins} WHERE {selector}=? LIMIT {lookahead}"))
+        format!(
+            "SELECT r.trx_mysql_thread_id AS session, b.trx_mysql_thread_id AS blocking,
+       b.trx_id AS blocking_transaction_id, b.trx_state AS blocking_transaction_state, {lock}{columns}
+  FROM {waits}{joins}"
+        )
     }
 }
 
@@ -365,9 +410,10 @@ pub fn decode_lock_row(row: &impl NativeEvidenceRow) -> Result<LockPair> {
     if identified_resource.as_ref().is_some_and(|resource| !resource.is_valid()) {
         return Err(invalid());
     }
+    let session = row_integer(row, "session")?;
     Ok(LockPair {
-        session: row_integer(row, "session")?,
-        blocking: row_integer(row, "blocking")?,
+        session,
+        blocking: Blocker::decode(row, session)?,
         mode: row.native_text("mode")?,
         resource: row.native_text("resource")?,
         object: row.native_text("object")?,
@@ -435,8 +481,10 @@ pub struct SelectedLockEdge {
     pub proof: Proof,
     /// Whether it waits for such a lock itself, so that somebody else is in front of both.
     pub owner_waits: bool,
+    pub blocker: Blocker,
     pub waiter_thread: u64,
-    pub owner_thread: u64,
+    /// `None` for a transaction in which no session works.
+    pub owner_thread: Option<u64>,
     pub waiter_transaction: Option<String>,
     pub owner_transaction: Option<String>,
 }
@@ -446,14 +494,24 @@ impl SelectedLockEdge {
     pub fn waiter(&self) -> (u64, u64) {
         (self.pair.session, self.waiter_thread)
     }
-    /// The same of the one in front of it.
-    pub fn owner(&self) -> (u64, u64) {
-        (self.pair.blocking, self.owner_thread)
+    /// The same of the session in front of it. `None` for a transaction in which no session works.
+    pub fn session_in_front(&self) -> Option<(u64, u64)> {
+        match self.blocker {
+            Blocker::Session(id) => self.owner_thread.map(|thread| (id, thread)),
+            Blocker::Transaction { .. } => None,
+        }
+    }
+    pub fn owner(&self) -> ActivityWaitOwner {
+        self.blocker.owner(self.owner_thread)
+    }
+    pub fn front(&self) -> Front<'_> {
+        let object = self.pair.object.as_deref();
+        Front { waiting: self.pair.session, front: self.blocker, object, listed: self.proof == Proof::Listed }
     }
     pub fn same_point(&self, other: &Self) -> bool {
         self.in_front == other.in_front
             && self.pair.session == other.pair.session
-            && self.pair.blocking == other.pair.blocking
+            && self.blocker == other.blocker
             && self.waiter_thread == other.waiter_thread
             && self.owner_thread == other.owner_thread
             && self.waiter_transaction == other.waiter_transaction
@@ -486,28 +544,33 @@ pub fn selected_lock_query(
             }
             Ok(format!("{} LIMIT {lookahead}", in_front_of(flavor, Listed::of(flavor, version), waiters)))
         }
-        SelectedLockFamily::Data => RowLockList::of(flavor, version).selected_sql(lookahead),
+        SelectedLockFamily::Data => Ok(RowLockList::of(flavor, version).selected_sql(lookahead)),
     }
 }
 
+/// `None` if the server doesn't say who has the lock.
 pub fn decode_selected_edge(
     row: &impl NativeEvidenceRow,
     flavor: Flavor,
     version: &str,
     family: SelectedLockFamily,
-) -> Result<SelectedLockEdge> {
+) -> Result<Option<SelectedLockEdge>> {
     let mut pair = decode_lock_row(row)?;
     let waiter_thread = row_integer(row, "requesting_native_thread")?;
-    let owner_thread = row_integer(row, "blocking_native_thread")?;
-    if pair.session == 0
-        || pair.blocking == 0
-        || pair.session > u64::from(u32::MAX)
-        || pair.blocking > u64::from(u32::MAX)
-        || waiter_thread == 0
-        || owner_thread == 0
-    {
+    if !is_session(pair.session) || waiter_thread == 0 {
         return Err(invalid());
     }
+    let Some(blocker) = pair.blocking else { return Ok(None) };
+    let owner_thread = match blocker {
+        Blocker::Transaction { .. } => None,
+        Blocker::Session(id) if !is_session(id) => return Err(invalid()),
+        Blocker::Session(_) => match row.unsigned("blocking_native_thread")? {
+            Some(0) => return Err(invalid()),
+            Some(thread) => Some(thread),
+            // It ended while the server put its lists together.
+            None => return Ok(None),
+        },
+    };
     let transaction = |name| row.unsigned(name).map(|value| value.map(|value| value.to_string()));
     let (waiter_transaction, owner_transaction, (in_front, listed)) = match family {
         SelectedLockFamily::Metadata { .. } => (None, None, decode_in_front(row, Listed::of(flavor, version))?),
@@ -517,12 +580,6 @@ pub fn decode_selected_edge(
             (InFront::HasTheLock, true),
         ),
     };
-    if matches!(family, SelectedLockFamily::Data)
-        && RowLockList::of(flavor, version) == RowLockList::InnoDb
-        && owner_transaction.as_deref().is_none_or(|id| id == "0")
-    {
-        return Err(invalid());
-    }
     if matches!(family, SelectedLockFamily::Metadata { .. }) {
         let (kind, request) = (pair.resource.take().ok_or_else(invalid)?, pair.mode.take().ok_or_else(invalid)?);
         [pair.resource, pair.object, pair.mode] = awaited(kind, pair.object.take(), &request);
@@ -531,16 +588,21 @@ pub fn decode_selected_edge(
     let owner_waits = in_front == InFront::ComesFirst
         || state.is_some_and(|state| state == APPLICATION_LOCK_STATE || waiting_on_lock(Some(&state), false).is_some());
     let proof = if listed { Proof::Listed } else { Proof::Unclear };
-    Ok(SelectedLockEdge {
+    Ok(Some(SelectedLockEdge {
         pair,
         in_front,
         proof,
         owner_waits,
+        blocker,
         waiter_thread,
         owner_thread,
         waiter_transaction,
         owner_transaction,
-    })
+    }))
+}
+
+fn is_session(id: u64) -> bool {
+    (1..=u64::from(u32::MAX)).contains(&id)
 }
 
 fn decode_in_front(row: &impl NativeEvidenceRow, listed: Listed) -> Result<(InFront, bool)> {
@@ -567,7 +629,7 @@ fn in_front(listed: Listed, status: &str, lock: &str, request: &str) -> Result<O
 /// Somebody who is or may be in front of a session, and on what.
 pub struct Front<'a> {
     pub waiting: u64,
-    pub front: u64,
+    pub front: Blocker,
     pub object: Option<&'a str>,
     /// Whether the two locks say so.
     pub listed: bool,
@@ -576,7 +638,7 @@ pub struct Front<'a> {
 /// How it is known of each of them. Somebody has to be in the way of a request that waits, so the only one that can be is
 /// likely to be the one. A request waits for one object. If others are in the way on several, nobody knows on which.
 pub fn proofs(fronts: &[Front<'_>]) -> Vec<Proof> {
-    let mut alone = HashMap::<u64, (Option<u64>, Option<Option<&str>>)>::new();
+    let mut alone = HashMap::<u64, (Option<Blocker>, Option<Option<&str>>)>::new();
     for Front { waiting, front, object, .. } in fronts {
         let (only, on) = alone.entry(*waiting).or_insert((Some(*front), Some(*object)));
         *only = only.filter(|other| other == front);
@@ -610,7 +672,7 @@ pub fn decode_metadata_waits(rows: &[impl NativeEvidenceRow], flavor: Flavor, ve
         let locks = objects.entry((text("resource")?, row.native_text("object")?)).or_default();
         locks.entry((text("status")?, text("mode")?)).or_default().push(row_integer(row, "session")?);
     }
-    let mut waits = Vec::new();
+    let mut waits = Vec::<(LockPair, u64, bool)>::new();
     for ((kind, object), locks) in &objects {
         for ((_, request), waiting) in locks.iter().filter(|((status, _), _)| status == "PENDING") {
             let mut fronts = BTreeMap::<u64, bool>::new();
@@ -624,29 +686,35 @@ pub fn decode_metadata_waits(rows: &[impl NativeEvidenceRow], flavor: Flavor, ve
                 waits.extend(others.map(|(&blocking, &certain)| {
                     let [resource, object, mode] = awaited(kind.clone(), object.clone(), request);
                     let on = LockPair { resource, object, mode, ..LockPair::between(session, blocking) };
-                    (on, certain)
+                    (on, blocking, certain)
                 }));
             }
         }
     }
-    let proofs = proofs(&Vec::from_iter(waits.iter().map(|(pair, listed)| pair.in_front(*listed))));
-    let (mut named, mut likely, mut unclear) = (Vec::new(), BTreeSet::new(), HashSet::new());
-    for ((pair, _), proof) in waits.into_iter().zip(proofs) {
+    let fronts = waits.iter().map(|(pair, blocking, listed)| Front {
+        waiting: pair.session,
+        front: Blocker::Session(*blocking),
+        object: pair.object.as_deref(),
+        listed: *listed,
+    });
+    let proofs = proofs(&fronts.collect::<Vec<_>>());
+    let (mut named, mut likely) = (Vec::new(), BTreeSet::new());
+    let (mut in_the_way, mut unclear) = (HashSet::new(), HashSet::new());
+    for ((pair, blocking, _), proof) in waits.into_iter().zip(proofs) {
         match proof {
-            Proof::Listed => named.push(pair),
+            Proof::Unclear => {
+                unclear.insert(blocking);
+                continue;
+            }
             Proof::OnlyCandidate => {
                 likely.insert(pair.session);
-                named.push(pair);
             }
-            Proof::Unclear => {
-                unclear.insert(pair.blocking);
-            }
+            Proof::Listed => {}
         }
+        in_the_way.insert(blocking);
+        named.push(pair);
     }
-    for pair in &named {
-        unclear.remove(&pair.blocking);
-    }
-    Ok(MetadataWaits { pairs: named, likely, unclear: !unclear.is_empty() })
+    Ok(MetadataWaits { pairs: named, likely, unclear: !unclear.is_subset(&in_the_way) })
 }
 
 /// Somebody else has a lock on the same object, and the server's list doesn't say whether it's in the way.
@@ -771,7 +839,7 @@ pub(crate) fn inflated_lock_time(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::reads::session::Rec;
+    use crate::reads::session::{Rec, Value};
     use std::collections::BTreeSet;
 
     /// Only MySQL from 8.0 on has the threads in the list. MySQL 5.7 was asked for them too and refused the read.
@@ -789,14 +857,67 @@ mod tests {
             let sql = selected_lock_query(flavor, version, SelectedLockFamily::Data, 3).unwrap();
             let names_threads = list == RowLockList::PerformanceSchema;
             assert_eq!(sql.contains("FROM performance_schema.data_lock_waits w"), names_threads, "{version}: {sql}");
-            assert_eq!(sql.contains("w.REQUESTING_THREAD_ID"), names_threads, "{version}: {sql}");
             assert_eq!(sql.contains("w.BLOCKING_ENGINE_TRANSACTION_ID"), names_threads, "{version}: {sql}");
-            assert_eq!(sql.contains("r.trx_id AS requesting_transaction_id"), !names_threads, "{version}: {sql}");
-            let (selector, bound) =
-                if names_threads { ("w.REQUESTING_THREAD_ID", 70) } else { ("r.trx_mysql_thread_id", 7) };
-            assert!(sql.ends_with(&format!(" WHERE {selector}=? LIMIT 3")), "{version}: {sql}");
-            assert_eq!(list.waiter(7, 70), bound, "{version}");
+            let selected = " WHERE r.trx_mysql_thread_id=? ORDER BY b.trx_state='LOCK WAIT' LIMIT 3";
+            assert!(sql.ends_with(selected), "{version}: {sql}");
+            // The thread beside a lock can be the one of a session that waits for it.
+            for sql in [sql, list.sql()] {
+                assert!(
+                    !sql.contains("BLOCKING_THREAD_ID") && !sql.contains("REQUESTING_THREAD_ID"),
+                    "{version}: {sql}"
+                );
+                assert!(!sql.contains("LOCK_DATA"), "{version}: a key's values stay on the server");
+            }
         }
+    }
+
+    /// Session 7 waits for a row, and the server says this about the transaction that has it.
+    fn row_wait(blocking: impl Into<Value>, id: impl Into<Value>, state: &str) -> Rec {
+        Rec::from_values(vec![
+            ("session", 7u64.into()),
+            ("blocking", blocking.into()),
+            ("blocking_transaction_id", id.into()),
+            ("blocking_transaction_state", state.into()),
+            ("requesting_transaction_id", 1944u64.into()),
+            ("requesting_native_thread", 70u64.into()),
+            ("blocking_native_thread", 60u64.into()),
+            ("mode", "X,REC_NOT_GAP".into()),
+            ("resource", "RECORD".into()),
+            ("object", "shop.items".into()),
+            ("index_name", "PRIMARY".into()),
+            ("native_lock_id", Value::Null),
+            ("native_engine", Value::Null),
+            ("blocker_state", Value::Null),
+        ])
+    }
+
+    /// The names are the server's, and 1943 is also a number that a session can have.
+    #[test]
+    fn a_row_is_held_by_a_session_or_by_a_transaction_without_one_and_never_by_the_one_that_waits() {
+        let blocker = |row: Rec| decode_lock_row(&row).unwrap().blocking;
+        let without = |owner| Some(Blocker::Transaction { id: 1943, owner });
+        for (row, expected, name) in [
+            (row_wait(6u64, 1943u64, "RUNNING"), Some(Blocker::Session(6)), "6"),
+            (row_wait(0u64, 1943u64, "RUNNING"), without(TransactionWaitOwner::Prepared), "trx 1943"),
+            (row_wait(0u64, 1943u64, "ROLLING BACK"), without(TransactionWaitOwner::Recovery), "trx 1943"),
+            (row_wait(7u64, 1944u64, "LOCK WAIT"), None, ""),
+            (row_wait(Value::Null, Value::Null, ""), None, ""),
+            (row_wait(0u64, 0u64, "RUNNING"), None, ""),
+        ] {
+            let found = blocker(row);
+            assert_eq!(found, expected);
+            assert_eq!(found.map(Blocker::name).unwrap_or_default(), name);
+        }
+        let edge = |row: Rec| decode_selected_edge(&row, Flavor::Mysql, "8.4.6", SelectedLockFamily::Data).unwrap();
+        assert_eq!(edge(row_wait(6u64, 1943u64, "RUNNING")).unwrap().session_in_front(), Some((6, 60)));
+        let prepared = edge(row_wait(0u64, 1943u64, "RUNNING")).unwrap();
+        assert_eq!((prepared.session_in_front(), prepared.owner_thread), (None, None));
+        let expected =
+            ActivityWaitOwner::Transaction { native_id: "trx 1943".into(), owner: TransactionWaitOwner::Prepared };
+        assert_eq!(prepared.owner(), expected);
+        assert!(edge(row_wait(7u64, 1944u64, "LOCK WAIT")).is_none(), "nobody waits for itself");
+        let ended = row_wait(6u64, 1943u64, "RUNNING").with_fields(&[("blocking_native_thread", Value::Null)]);
+        assert!(edge(ended).is_none(), "it ended while the server put its lists together");
     }
 
     /// A lock on a table, or a request for one.
@@ -810,10 +931,17 @@ mod tests {
         ])
     }
 
+    fn in_front_of_it(pair: &LockPair) -> u64 {
+        match pair.blocking {
+            Some(Blocker::Session(id)) => id,
+            _ => panic!("every metadata lock has a session"),
+        }
+    }
+
     fn table_waits(rows: &[Rec], version: &str) -> (Vec<(u64, u64)>, bool) {
         let MetadataWaits { pairs, unclear, .. } =
             decode_metadata_waits(rows, Flavor::of_version(version), version).unwrap();
-        (pairs.iter().map(|pair| (pair.session, pair.blocking)).collect(), unclear)
+        (pairs.iter().map(|pair| (pair.session, in_front_of_it(pair))).collect(), unclear)
     }
 
     /// MariaDB lists an `ALTER` that stops every write like one that doesn't.
@@ -849,7 +977,7 @@ mod tests {
             let rows = [listed(6, holder, "GRANTED"), listed(5, "SHARED_WRITE", "PENDING")];
             let MetadataWaits { pairs, likely: found, .. } =
                 decode_metadata_waits(&rows, Flavor::of_version(version), version).unwrap();
-            assert_eq!(pairs.iter().map(|pair| pair.blocking).collect::<Vec<_>>(), [6], "{version} {holder}");
+            assert_eq!(pairs.iter().map(in_front_of_it).collect::<Vec<_>>(), [6], "{version} {holder}");
             assert_eq!(found, BTreeSet::from_iter(likely.then_some(5)), "{version} {holder}");
         }
         let nobody = decode_metadata_waits(&[update], Flavor::Mariadb, "11.8.9-MariaDB").unwrap();
@@ -897,9 +1025,9 @@ mod tests {
         for version in ["8.4.6", "5.7.44"] {
             let MetadataWaits { pairs, unclear, .. } =
                 decode_metadata_waits(&rows, Flavor::of_version(version), version).unwrap();
-            let named = pairs
-                .iter()
-                .map(|pair| (pair.session, pair.blocking, pair.resource.as_deref().unwrap(), pair.object.as_deref()));
+            let named = pairs.iter().map(|pair| {
+                (pair.session, in_front_of_it(pair), pair.resource.as_deref().unwrap(), pair.object.as_deref())
+            });
             assert_eq!(
                 BTreeSet::from_iter(named),
                 BTreeSet::from([
@@ -923,7 +1051,7 @@ mod tests {
         let waits = |rows: &[Rec]| {
             let MetadataWaits { pairs, unclear, .. } = decode_metadata_waits(rows, Flavor::Mysql, "8.4.6").unwrap();
             assert!(pairs.iter().all(|pair| pair.mode.is_none() && pair.resource.as_deref() == Some(TABLE_FLUSH)));
-            let named = pairs.into_iter().map(|pair| (pair.session, pair.blocking, pair.object));
+            let named = pairs.into_iter().map(|pair| (pair.session, in_front_of_it(&pair), pair.object));
             (BTreeSet::from_iter(named), unclear)
         };
         let items = Some("shop.items".to_owned());

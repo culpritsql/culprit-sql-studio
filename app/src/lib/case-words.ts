@@ -289,8 +289,12 @@ function seenAt(times: DerivedWhen[]): string {
 
 const timesOf = (relations: DerivedRelation[]) => relations.map((relation) => relation.when);
 
-const unseenWords = (why: NonNullable<DerivedParticipant["unseen"]>) =>
-  typeof why === "string" ? t(UNSEEN[why]) : t("view.case.unseen.on_node", { node: name(why["on-node"].node) });
+function unseenWords(why: NonNullable<DerivedParticipant["unseen"]>): string {
+  if (typeof why === "string") return t(UNSEEN[why]);
+  if ("on-node" in why) return t("view.case.unseen.on_node", { node: name(why["on-node"].node) });
+  const as = why.prepared.name;
+  return as == null ? t("view.case.unseen.prepared") : t("view.case.unseen.prepared_as", { name: name(as) });
+}
 
 /** If it did something else at another time, each part has its time. */
 export function partInCase({ roles, unseen }: DerivedParticipant): string {

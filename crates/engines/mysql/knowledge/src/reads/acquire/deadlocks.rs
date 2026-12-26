@@ -1,7 +1,7 @@
 //! What blocked sessions wait for, and the latest deadlock InnoDB remembers (`SHOW ENGINE INNODB STATUS`, which needs
 //! PROCESS). InnoDB prints the locked rows' contents too; Culprit keeps only tables, indexes and lock modes.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub use crate::lock_capture::LATEST_INNODB_STATUS_SQL as LATEST_SQL;
 use crate::lock_capture::{
@@ -19,12 +19,16 @@ use culprit_model::{
     workload::StatementOrigin,
 };
 
+use culprit_protocol::ActivityWaitOwner;
+
 use crate::reads::acquire::native_plan::deadlocks::{local_time, parse_at};
 use crate::reads::session::{query, query_one};
 use crate::{reads::Flavor, reads::native::locks};
 
 pub struct BlockingEvidence {
     pub blockers: HashMap<String, String>,
+    /// Those of the blockers in which no session works.
+    pub transactions: Vec<ActivityWaitOwner>,
     /// Those of them whose blocker is only the [likely one](crate::lock_capture::Proof::OnlyCandidate).
     pub likely: HashSet<String>,
     pub locks: Vec<locks::LiveLockWait>,
@@ -54,7 +58,16 @@ async fn blocking_for_version(
         coverage.note("metadata_locks", unclear_lock());
     }
     let lists_table_locks = lists_table_locks(conn, &mut coverage).await;
-    let pairs = rows.iter().map(|row| (row.session.to_string(), row.blocking.to_string())).collect::<Vec<_>>();
+    let named = || rows.iter().filter_map(|row| Some((row, row.blocking?)));
+    let pairs = named().map(|(row, blocker)| (row.session.to_string(), blocker.name())).collect::<Vec<_>>();
+    let transactions = named()
+        .map(|(_, blocker)| blocker.owner(None))
+        .filter(|owner| matches!(owner, ActivityWaitOwner::Transaction { .. }));
+    let transactions = transactions.collect::<BTreeSet<_>>().into_iter().collect();
+    let has_named = named().map(|(row, _)| row.session).collect::<HashSet<_>>();
+    if rows.iter().any(|row| !has_named.contains(&row.session)) {
+        coverage.note(crate::reads::sources::LIVE_LOCKS.name, message!("provider.mysql.locks.unnamed"));
+    }
     // Whoever waits for several sessions still waits for one lock.
     let mut seen = HashSet::new();
     let locks = rows.iter().map(locks::LockPair::lock_wait).filter(|lock| seen.insert(lock.clone())).collect();
@@ -69,6 +82,7 @@ async fn blocking_for_version(
     }
     BlockingEvidence {
         blockers: direct_blockers(&pairs),
+        transactions,
         likely: likely.iter().map(u64::to_string).collect(),
         locks,
         resources,
@@ -108,7 +122,7 @@ async fn wait_pairs(
     version: &Result<String>,
 ) -> Result<Vec<locks::LockPair>> {
     let version = version.as_ref().map_err(Clone::clone)?;
-    locks::decode(query(conn, locks::RowLockList::of(Flavor::of_version(version), version).sql()).await?)
+    locks::decode(query(conn, &locks::RowLockList::of(Flavor::of_version(version), version).sql()).await?)
 }
 
 async fn metadata_waits(
@@ -235,15 +249,13 @@ mod tests {
 
     #[test]
     fn one_version_observation_selects_the_correct_native_lock_layout() {
-        use crate::{
-            lock_capture::{INNODB_LOCK_WAITS_SQL, LOCK_WAITS_SQL},
-            reads::testing::{Read, complete},
-        };
+        use crate::reads::testing::{Read, complete};
+        use locks::RowLockList;
         complete(async {
-            for (version, sql) in [
-                ("8.4.0", LOCK_WAITS_SQL),
-                ("5.7.44", INNODB_LOCK_WAITS_SQL),
-                ("11.8.2-MariaDB", INNODB_LOCK_WAITS_SQL),
+            for (version, list) in [
+                ("8.4.0", RowLockList::PerformanceSchema),
+                ("5.7.44", RowLockList::InnoDb),
+                ("11.8.2-MariaDB", RowLockList::InnoDb),
             ] {
                 let mut reader = Read::with(vec![
                     Ok(vec![Rec::from_values(vec![("version", version.into())])]),
@@ -254,9 +266,45 @@ mod tests {
                 assert!(lock_waits(&mut reader).await.unwrap().is_empty());
                 let issued = reader.queries.iter().map(|(sql, _, _)| sql.as_str()).collect::<Vec<_>>();
                 let tables = locks::contested_locks_sql(Flavor::of_version(version), version);
-                assert_eq!(issued, [VERSION_SQL, sql, &tables, TABLE_LOCK_LIST_SQL]);
+                assert_eq!(issued, [VERSION_SQL, &list.sql(), &tables, TABLE_LOCK_LIST_SQL]);
             }
         });
+    }
+
+    /// What Live and the scan say about a row lock comes from the same list as the answer of an incident.
+    #[test]
+    fn a_blocker_without_a_session_is_a_transaction_and_a_lock_of_nobody_is_said_to_be_one() {
+        use crate::reads::testing::{Read, complete};
+        use culprit_protocol::TransactionWaitOwner;
+        let wait = |session: u64, blocking: Option<u64>| {
+            Rec::from_values(vec![
+                ("session", session.into()),
+                ("blocking", blocking.map_or(Value::Null, Value::UInt)),
+                ("blocking_transaction_id", blocking.map_or(Value::Null, |_| Value::UInt(1943))),
+                ("blocking_transaction_state", "RUNNING".into()),
+                ("mode", "X,REC_NOT_GAP".into()),
+                ("resource", "RECORD".into()),
+                ("object", "shop.items".into()),
+                ("index_name", "PRIMARY".into()),
+                ("native_lock_id", Value::Null),
+                ("native_engine", Value::Null),
+            ])
+        };
+        let version = || Ok(vec![Rec::from_values(vec![("version", "8.4.6".into())])]);
+        for (rows, blockers, transactions, notes) in [
+            (vec![wait(7, Some(0)), wait(8, Some(7))], vec![("7", "trx 1943"), ("8", "7")], 1, 0),
+            (vec![wait(7, None), wait(8, Some(7))], vec![("8", "7")], 0, 1),
+            (vec![wait(7, Some(7)), wait(7, Some(6))], vec![("7", "6")], 0, 0),
+        ] {
+            let mut reader = Read::with(vec![version(), Ok(rows), Ok(vec![]), Ok(vec![])]);
+            let seen = complete(blocking_evidence(&mut reader));
+            let expected = blockers.into_iter().map(|(session, by)| (session.to_owned(), by.to_owned()));
+            assert_eq!(seen.blockers, expected.collect::<HashMap<_, _>>());
+            let owner = TransactionWaitOwner::Prepared;
+            let prepared = ActivityWaitOwner::Transaction { native_id: "trx 1943".into(), owner };
+            assert_eq!(seen.transactions, Vec::from_iter((transactions == 1).then_some(prepared)));
+            assert_eq!(seen.notes.len(), notes);
+        }
     }
 
     #[test]

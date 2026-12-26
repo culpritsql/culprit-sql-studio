@@ -47,6 +47,7 @@ fn mysql() -> MysqlSessionContext {
         thread_type: Some("FOREGROUND".into()),
         thread_name: Some("thread/sql/one_connection".into()),
         last_statement_ms: None,
+        unseen_owners: Default::default(),
     }
 }
 

@@ -588,6 +588,10 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
     connection_slot_uses_processes: Some(true),
     session_wait_reports_lock_type: true,
     idle_in_transaction_prevention_advice: family::IDLE_IN_TRANSACTION_ADVICE,
+    prepared_transaction_advice: Some(TextSpec {
+        key: catalog_key!("core.blocking.advice.prepared.postgres"),
+        args: &[],
+    }),
     reader_lock_advice: None,
     session_activity: culprit_model::profile::default_session_activity,
     blocking_lock_kind: family::classify_postgres_lock,

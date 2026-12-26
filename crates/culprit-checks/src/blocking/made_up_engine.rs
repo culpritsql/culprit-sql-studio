@@ -77,6 +77,10 @@ impl BlockingClassifier for MadeUpEngine {
         "Configure custom_idle_tx_timeout.".into()
     }
 
+    fn prepared_transaction_advice(&self) -> Option<String> {
+        Some("End it with CUSTOM ROLLBACK.".into())
+    }
+
     fn reader_lock_advice(&self) -> Option<String> {
         Some("Enable snapshot readers on the custom engine.".into())
     }

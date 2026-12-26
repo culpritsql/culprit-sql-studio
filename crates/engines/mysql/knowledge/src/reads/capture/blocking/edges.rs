@@ -14,6 +14,8 @@ pub(super) struct Roster {
     limited: bool,
     /// Who may be in the way as well. The server's list doesn't say.
     unclear: Vec<Edge>,
+    /// Whether somebody is in the way whom the server doesn't name.
+    unnamed: bool,
 }
 /// Paired selected native edge rosters retain their original acquisition order.
 pub(super) struct RosterPair {
@@ -28,17 +30,18 @@ impl Roster {
     pub fn participants(&self, focus: RequestOrigin<'_>, cap: u32) -> Result<Participants> {
         let root = session_id(&focus.actor.session.id)?;
         let mut ids = BTreeSet::from([root]);
-        let owners = self.edges.iter().map(|edge| edge.pair.blocking).collect::<BTreeSet<_>>();
+        let sessions = self.edges.iter().filter_map(Edge::session_in_front);
+        let owners = sessions.map(|(id, _)| id).collect::<BTreeSet<_>>();
         let limited = owners.len().saturating_add(1) > cap as usize;
         ids.extend(owners.into_iter().take(cap.saturating_sub(1) as usize));
         Ok(Participants { ids: ids.into_iter().collect(), limited })
     }
     fn add(&mut self, answer: selected::Edges, asked: &[u64]) -> Result<()> {
         self.limited |= answer.limited;
-        let fronts: Vec<_> = answer.edges.iter().map(|edge| edge.pair.in_front(edge.proof == Proof::Listed)).collect();
-        let proofs = selected::proofs(&fronts);
+        self.unnamed |= answer.unnamed;
+        let proofs = selected::proofs(&answer.edges.iter().map(Edge::front).collect::<Vec<_>>());
         for (mut edge, proof) in answer.edges.into_iter().zip(proofs) {
-            if !asked.contains(&edge.waiter_thread) || edge.pair.session == edge.pair.blocking {
+            if !asked.contains(&edge.waiter_thread) {
                 return Err(native::invalid());
             }
             // Whoever is missing in a list that was cut short can be the one as well.
@@ -58,6 +61,13 @@ impl Roster {
     pub fn lists_nobody(&self) -> bool {
         self.edges.is_empty() && self.unclear.is_empty() && !self.limited
     }
+    /// Whether the server listed a lock that is in the way, and not who has it.
+    pub fn unnamed(&self) -> bool {
+        self.unnamed
+    }
+    pub fn names_somebody(&self) -> bool {
+        !self.edges.is_empty()
+    }
     fn same_edges(&self, other: &Self) -> bool {
         self.edges.len() == other.edges.len()
             && self.edges.iter().all(|edge| other.edges.iter().any(|next| edge.same_point(next)))
@@ -73,15 +83,15 @@ pub(super) async fn read<R: QueryRead>(
     let root = session_id(&focus.actor.session.id)?;
     let thread = native_thread(focus)?;
     let limit = super::edge_limit(cap);
-    let mut roster = Roster { edges: Vec::new(), limited: false, unclear: Vec::new() };
-    roster.add(selected::rows(reader, meta, (root, thread), limit).await?, &[thread])?;
+    let mut roster = Roster { edges: Vec::new(), limited: false, unclear: Vec::new(), unnamed: false };
+    roster.add(selected::rows(reader, meta, root, limit).await?, &[thread])?;
     if !metadata_locks {
         return Ok(roster);
     }
     roster.add(selected::metadata(reader, meta, &[thread], limit).await?, &[thread])?;
     // Whoever is in front of this request and waits as well says who is at the head.
     let in_front: BTreeSet<_> =
-        roster.edges.iter().filter(|edge| edge.owner_waits).map(|edge| edge.owner_thread).collect();
+        roster.edges.iter().filter(|edge| edge.owner_waits).filter_map(|edge| edge.owner_thread).collect();
     if !in_front.is_empty() {
         let threads: Vec<_> = in_front.into_iter().collect();
         roster.add(selected::metadata(reader, meta, &threads, limit).await?, &threads)?;
@@ -115,8 +125,7 @@ impl Queued {
         let mut queued = Self::default();
         for edge in edges {
             queued.is_listed |= edge.proof == Proof::Listed;
-            let (id, thread) = edge.owner();
-            let owner = ActivityWaitOwner::Session { id: id.to_string(), generation: Some(thread.to_string()) };
+            let owner = edge.owner();
             if !queued.owners.contains(&owner) {
                 queued.owners.push(owner);
             }
@@ -179,6 +188,8 @@ pub(super) fn correlate(
         || before.edges.is_empty()
         || before.unclear()
         || after.unclear()
+        || before.unnamed
+        || after.unnamed
         || !before.same_edges(&after)
     {
         BlockingClosureStatus::LockEvidenceLimit
@@ -187,11 +198,13 @@ pub(super) fn correlate(
     };
     let mut observed: Vec<MysqlActivityPoint> = Vec::new();
     for edge in &before.edges {
+        // Nobody works in a transaction without a session, so the answer has no row for it.
+        let Some(session) = edge.session_in_front() else { continue };
         // Somebody in the queue can also wait for the one that asks.
-        if !after.edges.iter().any(|next| edge.same_point(next)) || is(&focus.actor.session, edge.owner()) {
+        if !after.edges.iter().any(|next| edge.same_point(next)) || is(&focus.actor.session, session) {
             continue;
         }
-        let matches = |row: &&MysqlActivityPoint| is(&row.key.session, edge.owner());
+        let matches = |row: &&MysqlActivityPoint| is(&row.key.session, session);
         if let (Some(row), Some(_)) = (first.rows.iter().find(matches), end.rows.iter().find(matches)) {
             if !observed.iter().any(|known| known.key == row.key) {
                 observed.push(row.clone());

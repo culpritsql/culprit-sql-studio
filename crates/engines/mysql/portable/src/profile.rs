@@ -555,6 +555,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
         key: catalog_key!("core.blocking.advice.prevent.mysql"),
         args: &[],
     },
+    prepared_transaction_advice: Some(TextSpec { key: catalog_key!("core.blocking.advice.prepared.mysql"), args: &[] }),
     reader_lock_advice: None,
     session_activity: classify_mysql_session,
     blocking_lock_kind: classify_mysql_lock,

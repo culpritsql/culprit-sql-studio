@@ -3,6 +3,7 @@ use culprit_protocol::MAX_BLOCKING_PARTICIPANTS;
 // Seven owned setup phases, both metadata5 bounds, consumers+MDL2, exact root2,
 // paired data/metadata edges8, paired selected participants4 and their texts2. PREPARE is always charged.
 // Only if somebody waits in front of the request, paired edges4 say who is at the head of that queue.
+// A request that waits for a row has no such queue. One query more then says what a transaction without a session is called.
 pub const MAX_QUERIES: u32 = 39;
 // Explicit deep ticket endpoints each pay PREPARE + execute.
 pub const METADATA_MAX_QUERIES: u32 = MAX_QUERIES + 4;
@@ -143,6 +144,11 @@ pub async fn capture<R: QueryRead>(
     }
     // Who waits for whom is complete and checked from here on. The texts only add to it.
     let failed = participants::add_texts(&mut held, &mut observed.frame, focus, budget, grammar).await?;
+    // After a query that ran out of time, there can be no connection to ask on.
+    if failed.is_none() && participants::waits_for_prepared(&observed.frame) {
+        let prepared = native::locks::prepared::read(&mut held, before.connection.flavor).await?;
+        participants::name_prepared(&mut observed.frame, &prepared);
+    }
     let missing = observed.missing(failed);
     observed.finish(detail, context, budget, missing)
 }
@@ -228,13 +234,19 @@ fn waits_for_metadata(row: &MysqlActivityPoint) -> bool {
 }
 
 /// Whether somebody may be in the way whom the edges don't name, and why. If the request waits before and after they were
-/// read and the list has nobody in front of it, somebody took a lock that the server didn't record.
+/// read and the list has nobody in front of it, somebody took a lock that the server didn't record. A lock whose owner the
+/// server names in only one of the two readings is gone by the other.
 fn unnamed(
     rosters: [&edges::Roster; 2],
     looks: [&participants::Frame; 2],
     focus: RequestOrigin<'_>,
 ) -> Option<MissingReason> {
-    if rosters.iter().any(|roster| roster.unclear()) {
+    let has_unnamed = rosters.iter().all(|roster| roster.unnamed());
+    let names_somebody = rosters.iter().any(|roster| roster.names_somebody());
+    if has_unnamed && !names_somebody {
+        return Some(MissingReason::UnlistedHolder);
+    }
+    if has_unnamed || rosters.iter().any(|roster| roster.unclear()) {
         return Some(MissingReason::UnclearLock);
     }
     let waits = |look: &&participants::Frame| {

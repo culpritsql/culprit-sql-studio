@@ -340,6 +340,7 @@ const fn reporting(per_node_index_usage_resets: bool) -> ReportingProfile {
         connection_slot_uses_processes: Some(false),
         session_wait_reports_lock_type: true,
         idle_in_transaction_prevention_advice: TextSpec { key: FIXTURE_KEY, args: &[] },
+        prepared_transaction_advice: None,
         reader_lock_advice: None,
         session_activity: culprit_model::profile::default_session_activity,
         blocking_lock_kind: culprit_model::profile::no_lock_kind,

@@ -18,7 +18,7 @@ use culprit_model::{
     plan::PayloadUnavailable, session_number, t, time::canonical_time,
 };
 use culprit_protocol::{
-    ActivityBlockingStatus, NativeReadContext, Session, SessionActionTarget, SessionStatementContext,
+    ActivityBlockingStatus, ActivityWaitOwner, NativeReadContext, Session, SessionActionTarget, SessionStatementContext,
 };
 
 pub struct LiveReply {
@@ -26,6 +26,8 @@ pub struct LiveReply {
     pub taken_at: String,
     pub sessions: Vec<Session>,
     pub lock_waits: Vec<LiveLockWait>,
+    /// Those whom sessions wait for and who have no session themselves.
+    pub transactions: Vec<ActivityWaitOwner>,
     pub wait_counts: Vec<(String, u32)>,
     pub session_actions: Vec<SessionAction>,
 }
@@ -186,6 +188,7 @@ impl LiveRows {
             taken_at,
             sessions,
             lock_waits: blocking.locks,
+            transactions: blocking.transactions,
             wait_counts,
             session_actions: self.session_actions(),
         }
@@ -325,6 +328,7 @@ mod tests {
         let project = |lists_table_locks| {
             let blocking = BlockingEvidence {
                 blockers: HashMap::new(),
+                transactions: vec![],
                 likely: HashSet::new(),
                 locks: vec![],
                 resources: HashMap::new(),
@@ -356,6 +360,7 @@ mod tests {
             let live = LiveRows { rows: vec![Rec::from_values(row)], context: None, instrumented: false };
             let blocking = BlockingEvidence {
                 blockers: HashMap::new(),
+                transactions: vec![],
                 likely: HashSet::new(),
                 locks: vec![],
                 resources: HashMap::new(),
@@ -390,6 +395,7 @@ mod tests {
             let likely = likely.then(|| "8".to_owned()).into_iter().collect();
             let blocking = BlockingEvidence {
                 blockers,
+                transactions: vec![],
                 likely,
                 locks: vec![],
                 resources: HashMap::new(),

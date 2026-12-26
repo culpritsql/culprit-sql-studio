@@ -1,15 +1,20 @@
 use crate::reads::NativeEvidenceRow;
 use culprit_model::{
     ActivityKey, Counter, Result,
+    derived_diagnosis::DerivedUnseen,
     identity::{SessionLifecycle, valid_activity_label},
 };
-use culprit_protocol::activity::{
-    ActivitySessionContext, BareSession, NativeSessionDetails, RunKey, RunningRequest, TransactionLog,
+use culprit_protocol::{
+    MAX_BLOCKING_PARTICIPANTS,
+    activity::{ActivitySessionContext, BareSession, NativeSessionDetails, RunKey, RunningRequest, TransactionLog},
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use ts_rs::TS;
 
 const MAX_NATIVE_DATABASE_NAME_BYTES: usize = 512;
+/// Two parts of 64 bytes each, in hexadecimal digits, and the number of a format.
+const MAX_TRANSACTION_NAME_BYTES: usize = 512;
 
 /// Existing performance_schema.threads metadata. Default database is a mutable session setting, not request schema.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -31,6 +36,10 @@ pub struct MysqlSessionContext {
     /// How long the last statement of a session took that runs nothing. The server keeps it until the next one.
     #[serde(deserialize_with = "Option::deserialize")]
     pub last_statement_ms: Option<Counter>,
+    /// Why no session is shown for a transaction that this one waits for.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(optional, as = "Option<BTreeMap<String, DerivedUnseen>>")]
+    pub unseen_owners: BTreeMap<String, DerivedUnseen>,
 }
 impl MysqlSessionContext {
     /// What a session does, and how long ago its last statement ended if it does nothing.
@@ -60,6 +69,7 @@ impl MysqlSessionContext {
             thread_type: row.native_text("thread_type")?,
             thread_name: row.native_text("thread_name")?,
             last_statement_ms: None,
+            unseen_owners: BTreeMap::new(),
         })
     }
 
@@ -102,6 +112,8 @@ impl NativeSessionDetails for MysqlSessionContext {
             && self.thread_type.as_deref().is_none_or(valid_activity_label)
             && self.thread_name.as_deref().is_none_or(valid_activity_label)
             && (idle || self.last_statement_ms.is_none())
+            && self.unseen_owners.len() <= MAX_BLOCKING_PARTICIPANTS as usize
+            && self.unseen_owners.iter().all(|(owner, why)| is_name(owner) && is_said_well(why))
             && positive(&key.session.id)
             && positive(&key.session.generation)
             && key.request.as_ref().is_none_or(|request| {
@@ -117,6 +129,10 @@ impl NativeSessionDetails for MysqlSessionContext {
     /// The poll reads nothing about transactions.
     fn open_transaction(&self) -> Option<&str> {
         None
+    }
+
+    fn unseen_owner(&self, transaction: &str) -> Option<&DerivedUnseen> {
+        self.unseen_owners.get(transaction)
     }
 
     /// The digest names a statement everywhere, and the row already has it.
@@ -150,7 +166,21 @@ impl NativeSessionDetails for MysqlSessionContext {
     fn hide_for_sharing(&mut self) {
         culprit_model::hide_secrets(&mut self.default_database);
         culprit_model::hide_secrets(&mut self.request_schema);
+        for why in self.unseen_owners.values_mut() {
+            if let DerivedUnseen::Prepared { name } = why {
+                culprit_model::hide_secrets(name);
+            }
+        }
     }
+}
+
+/// A name of a transaction, which the server gave.
+fn is_name(text: &str) -> bool {
+    !text.is_empty() && text.len() <= MAX_TRANSACTION_NAME_BYTES && !text.chars().any(char::is_control)
+}
+
+fn is_said_well(why: &DerivedUnseen) -> bool {
+    matches!(why, DerivedUnseen::Prepared { name } if name.as_deref().is_none_or(is_name))
 }
 
 fn positive(value: &str) -> bool {
@@ -175,6 +205,7 @@ mod tests {
             thread_type: Some("FOREGROUND".into()),
             thread_name: Some("thread/sql/one_connection".into()),
             last_statement_ms: None,
+            unseen_owners: BTreeMap::new(),
         };
         let key = |generation: &str| ActivityKey {
             session: NativeActivityIdentity { id: "42".into(), generation: generation.into() },
@@ -211,6 +242,7 @@ mod tests {
             thread_type: Some("FOREGROUND".into()),
             thread_name: Some("thread/sql/one_connection".into()),
             last_statement_ms: None,
+            unseen_owners: BTreeMap::new(),
         }
     }
 

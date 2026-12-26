@@ -1,6 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
+      "core.blocking.advice.prepared.mysql": "9dafcf5cd28e194f545821d1e342f874d191e86c1a6484f17601e19962548bba",
       "core.blocking.advice.prevent.mysql": "57c1eeed0af3f0237e1364ae9b9e2b538511c27a45b1980cc122879e06aadec8",
       "core.engines.mysql.accepts": "09d465121cc824a709d0828e5c094c194b49f8855b4348337a749856c2729d18",
       "core.engines.mysql.change_setting.global": "c8e59f0aea839bd5eb63e38278c0038fe1a9974226e37247d1ed391283614721",
@@ -40,6 +41,7 @@
       "view.dashboard.storage.no_performance_schema": "1a3eea27edb915d961522b1cdcd617611582dbb2f6bcac9dcb15354560f62a4d"
     }
   },
+  "core.blocking.advice.prepared.mysql": "終了できるセッションはありません。このトランザクションは 2 フェーズコミット (XA) のために準備されたものです。誰かが終わらせるまで、再起動後もロックを保持し続けます。XA RECOVER で一覧を確認できます。準備したアプリケーション側でどう終わる予定だったかを確認してから、その XID を指定して XA COMMIT または XA ROLLBACK を実行してください。",
   "core.blocking.advice.prevent.mysql": "トランザクションを短く保ってください。待機側のセッションは innodb_lock_wait_timeout（デフォルト 50 秒）後にタイムアウトします。",
   "core.engines.mysql.accepts": "mysql://、mariadb://、または JDBC URL、.NET 接続文字列（Server=…;Uid=…）、あるいは host:port/database を指定できます。",
   "core.engines.mysql.change_setting.global": "{setting} を今すぐ {value} に設定し、再起動後も維持されるようサーバーのオプションファイル（my.cnf）にも記載してください。",

@@ -577,6 +577,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
         key: catalog_key!("core.blocking.advice.prevent.mssql"),
         args: &[],
     },
+    prepared_transaction_advice: None,
     reader_lock_advice: Some(TextSpec { key: catalog_key!("core.blocking.advice.readers_rcsi"), args: &[] }),
     session_activity: classify_mssql_session,
     blocking_lock_kind: classify_mssql_lock,

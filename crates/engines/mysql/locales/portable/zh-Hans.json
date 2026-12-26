@@ -1,6 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
+      "core.blocking.advice.prepared.mysql": "9dafcf5cd28e194f545821d1e342f874d191e86c1a6484f17601e19962548bba",
       "core.blocking.advice.prevent.mysql": "57c1eeed0af3f0237e1364ae9b9e2b538511c27a45b1980cc122879e06aadec8",
       "core.engines.mysql.accepts": "09d465121cc824a709d0828e5c094c194b49f8855b4348337a749856c2729d18",
       "core.engines.mysql.change_setting.global": "c8e59f0aea839bd5eb63e38278c0038fe1a9974226e37247d1ed391283614721",
@@ -40,6 +41,7 @@
       "view.dashboard.storage.no_performance_schema": "1a3eea27edb915d961522b1cdcd617611582dbb2f6bcac9dcb15354560f62a4d"
     }
   },
+  "core.blocking.advice.prepared.mysql": "没有可以结束的会话：该事务是为两阶段提交 (XA) 预备的。在有人结束它之前，它会一直持有锁，重启后也是如此。XA RECOVER 会列出它。请先向预备该事务的应用确认它本应如何结束，再使用其 XID 执行 XA COMMIT 或 XA ROLLBACK。",
   "core.blocking.advice.prevent.mysql": "请保持短事务；等待会话会在超过 innodb_lock_wait_timeout（默认 50 秒）后放弃等待。",
   "core.engines.mysql.accepts": "支持 mysql://、mariadb:// 或 JDBC URL、.NET 连接字符串（Server=…;Uid=…），或 host:port/database。",
   "core.engines.mysql.change_setting.global": "立即将 {setting} 设置为 {value}，并同步写入服务器配置文件（my.cnf）以确保重启后仍然生效。",

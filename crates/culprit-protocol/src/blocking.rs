@@ -79,6 +79,8 @@ pub trait BlockingClassifier {
     fn is_lock_wait_type(&self, wait_type: &str) -> bool;
     fn is_reader_lock_wait(&self, wait_type: &str) -> bool;
     fn idle_in_transaction_prevention_advice(&self) -> String;
+    /// How somebody finds and ends a prepared transaction. `None` if this engine has none.
+    fn prepared_transaction_advice(&self) -> Option<String>;
     fn reader_lock_advice(&self) -> Option<String>;
     /// How far apart two start times can lie and still be the same moment, because the server rounds them.
     fn start_times_round_to_ms(&self) -> u64;
@@ -118,6 +120,10 @@ impl BlockingClassifier for Profile {
 
     fn idle_in_transaction_prevention_advice(&self) -> String {
         Profile::idle_in_transaction_prevention_advice(self)
+    }
+
+    fn prepared_transaction_advice(&self) -> Option<String> {
+        Profile::prepared_transaction_advice(self)
     }
 
     fn reader_lock_advice(&self) -> Option<String> {

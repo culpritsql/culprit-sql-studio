@@ -250,12 +250,84 @@ fn the_only_session_that_can_be_in_the_way_is_never_told_as_if_the_server_had_sa
 /// Whoever took the lock before the server began to list them isn't there.
 #[test]
 fn a_request_that_waits_for_nobody_in_the_list_is_told_that_somebody_is_missing() {
-    let updating = || waiter().with_fields(&[("state", "updating".into())]);
     for (last, missing) in [(waiter(), Some(MissingReason::UnlistedHolder)), (updating(), None)] {
         let look = |last: Rec| [Ok(vec![]), Ok(vec![]), Ok(vec![last])];
         let (seen, failed) = observed(waiter(), true, look(waiter()).into_iter().chain(look(last)).collect()).unwrap();
         let missing = missing.map(|reason| MissingPart { part: AnswerPart::Locks, reason });
         assert_eq!((seen.frame.rows.len(), seen.missing(failed)), (1, Vec::from_iter(missing)));
+    }
+}
+
+/// Session 1 waits for a row that the transaction 1943 has. The session of that one, if it has any, is `blocking`.
+fn row_edge(blocking: impl Into<Value>, thread: impl Into<Value>) -> Rec {
+    edge().with_fields(&[
+        ("blocking", blocking.into()),
+        ("blocking_native_thread", thread.into()),
+        ("mode", "X,REC_NOT_GAP".into()),
+        ("resource", "RECORD".into()),
+        ("blocking_transaction_id", 1943u64.into()),
+        ("blocking_transaction_state", "RUNNING".into()),
+        ("requesting_transaction_id", 1944u64.into()),
+    ])
+}
+
+fn waits_for_a_row(edges: impl Fn() -> Vec<Rec>, sessions: impl Fn() -> Vec<Rec>, last: Vec<Vec<Rec>>) -> Observation {
+    let look = || [Ok(edges()), Ok(vec![]), Ok(sessions())];
+    let (seen, failed) =
+        observed(updating(), true, look().into_iter().chain(look()).chain(last.into_iter().map(Ok)).collect()).unwrap();
+    assert_eq!(failed, None);
+    seen
+}
+
+fn updating() -> Rec {
+    waiter().with_fields(&[("state", "updating".into())])
+}
+
+/// MySQL 8 named the first waiter as the holder of an inserted row. One lock that the server can't assign costs no other.
+#[test]
+fn a_session_is_never_told_to_wait_for_itself_and_the_rest_is_answered() {
+    let itself = || row_edge(1u64, 101u64);
+    let alone = waits_for_a_row(|| vec![itself()], || vec![updating()], vec![]);
+    let missing = |reason| [MissingPart { part: AnswerPart::Locks, reason }];
+    assert_eq!(alone.missing(None), missing(MissingReason::UnlistedHolder));
+    assert!(alone.frame.rows[0].wait.as_ref().unwrap().owners.is_empty());
+
+    let last = vec![vec![text(2, 3, "INSERT INTO shop.items VALUES (1)")]];
+    let both =
+        waits_for_a_row(|| vec![itself(), row_edge(2u64, 102u64)], || vec![updating(), row(2, "Sleep", false)], last);
+    assert_eq!(both.missing(None), missing(MissingReason::UnclearLock));
+    assert_eq!(both.status, BlockingClosureStatus::LockEvidenceLimit);
+    let sessions = both.frame.rows.iter().map(|row| row.key.session.id.as_str()).collect::<Vec<_>>();
+    assert_eq!(sessions, ["1", "2"]);
+    let owners = &both.frame.rows[0].wait.as_ref().unwrap().owners;
+    assert!(matches!(owners.as_slice(), [ActivityWaitOwner::Session { id, .. }] if id == "2"));
+}
+
+/// Its client can be gone, and even a restart leaves the locks where they are. Ending a session helps nobody here.
+#[test]
+fn a_prepared_transaction_is_named_as_what_it_is_and_by_its_name_if_the_server_tells_it() {
+    use crate::reads::native::locks::prepared::Prepared;
+    use culprit_model::derived_diagnosis::DerivedUnseen;
+    use culprit_protocol::activity::TransactionWaitOwner;
+    let seen = waits_for_a_row(|| vec![row_edge(0u64, Value::Null)], || vec![updating()], vec![]);
+    assert_eq!((seen.status, seen.missing(None)), (BlockingClosureStatus::Observed, vec![]));
+    assert_eq!(seen.frame.rows.len(), 1, "no session works in it");
+    assert!(participants::waits_for_prepared(&seen.frame));
+
+    let owned_by = |owner| [ActivityWaitOwner::Transaction { native_id: "trx 1943".into(), owner }];
+    let as_order = DerivedUnseen::Prepared { name: Some("'order-7'".into()) };
+    for (told, owner, unseen) in [
+        (Prepared::Only("'order-7'".into()), TransactionWaitOwner::Prepared, Some(as_order)),
+        (Prepared::Several, TransactionWaitOwner::Prepared, None),
+        (Prepared::NotTold, TransactionWaitOwner::Prepared, None),
+        // What a crash left open, before the server undoes it.
+        (Prepared::None, TransactionWaitOwner::Recovery, None),
+    ] {
+        let mut frame = seen.frame.clone();
+        participants::name_prepared(&mut frame, &told);
+        let [row] = frame.rows.as_slice() else { panic!("only the one that asks") };
+        assert_eq!(row.wait.as_ref().unwrap().owners, owned_by(owner), "{told:?}");
+        assert_eq!(row.session_context.unseen_owners.get("trx 1943"), unseen.as_ref(), "{told:?}");
     }
 }
 
@@ -266,8 +338,7 @@ fn only_a_wait_for_a_metadata_lock_needs_the_servers_record_of_them() {
         let participants = || Ok(vec![root.with_fields(&[])]);
         answer(root.with_fields(&[]), false, vec![Ok(vec![]), participants(), Ok(vec![]), participants()])
     };
-    let updating = waiter().with_fields(&[("state", "updating".into())]);
-    assert_eq!(without_record(updating).unwrap().0.rows.len(), 1);
+    assert_eq!(without_record(updating()).unwrap().0.rows.len(), 1);
     let refused = answer(waiter(), false, vec![]).err().unwrap();
     assert_eq!(refused.to_string(), without_metadata_locks().to_string());
 }

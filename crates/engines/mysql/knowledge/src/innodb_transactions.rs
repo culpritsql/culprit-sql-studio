@@ -88,7 +88,7 @@ mod tests {
             let poll = [true, false].map(|open| activity::instrumented_query(flavor, "11.8.2", 500, open));
             [true, false].map(|actions| activity::live_query(flavor, actions)).into_iter().chain(poll)
         });
-        let others = [pressure::sessions_sample_sql(), lock_capture::INNODB_LOCK_WAITS_SQL.to_owned()];
+        let others = [pressure::sessions_sample_sql(), lock_capture::RowLockList::InnoDb.sql()];
         for sql in sessions.chain([true, false].map(pressure::oldest_sql)).chain(others) {
             let joined = sql.split("JOIN ").skip(1);
             // InnoDB lists only the locks that somebody waits for.

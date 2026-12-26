@@ -199,6 +199,10 @@ pub fn part_in_case(participant: &DerivedParticipant) -> Vec<Message> {
         DerivedUnseen::NotListed => message!("view.case.unseen.not_listed"),
         DerivedUnseen::OnNode { node } => message!("view.case.unseen.on_node", node = MessageValue::name(node)),
         DerivedUnseen::NoSessionShowsIt => message!("view.case.unseen.no_session_shows_it"),
+        DerivedUnseen::Prepared { name: Some(name) } => {
+            message!("view.case.unseen.prepared_as", name = MessageValue::name(name))
+        }
+        DerivedUnseen::Prepared { name: None } => message!("view.case.unseen.prepared"),
     });
     let mut roles: Vec<Message> = Vec::new();
     for role in participant.all_roles() {
