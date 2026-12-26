@@ -113,6 +113,19 @@ fn exact_required_count_ceiling_does_not_round_large_native_integers() {
 }
 
 #[test]
+fn a_time_of_many_hours_in_picoseconds_is_still_known() {
+    let of = |picoseconds: u64| {
+        let mut sample = point();
+        sample.totals[1].unit = RuntimeMetricUnit::Picoseconds;
+        sample.totals[1].total = MeasurementValue::count(picoseconds);
+        metrics(&sample).total_time_ms
+    };
+    // More than the largest whole number that has an exact place.
+    assert_eq!(of(36_000_000_000_000_001), 36_000_000.0);
+    assert_eq!(of(u64::MAX).round(), 18_446_744_074.0);
+}
+
+#[test]
 fn optional_unrepresentable_counts_stay_unknown_while_exact_totals_survive() {
     let mut sample = point();
     sample.totals.extend([

@@ -99,7 +99,7 @@ fn work<Server: CountedServer>(
     extent: WorkExtent,
 ) -> RecordedWork {
     let counter = |key: RuntimeMetricKey| totals.iter().find(|counter| counter.key == key);
-    let ms = |key| counter(key).and_then(|counter| counter.unit.milliseconds(counter.total.exact_real()?));
+    let ms = |key| counter(key).and_then(StatementCounter::milliseconds);
     let bytes = |key| {
         let counter = counter(key)?;
         let one = match counter.unit {

@@ -78,8 +78,7 @@ fn page_counter(totals: &[StatementCounter], name: &str) -> Option<u64> {
 fn io_wait_ms(totals: &[StatementCounter]) -> Option<f64> {
     let ms = |name: &str| -> Option<f64> {
         let key = RuntimeMetricKey::Native(name.into());
-        let counter = totals.iter().find(|counter| counter.key == key)?;
-        counter.total.exact_real().and_then(|value| counter.unit.milliseconds(value))
+        totals.iter().find(|counter| counter.key == key)?.milliseconds()
     };
     let shared = match (ms("postgres.shared-io-read-time"), ms("postgres.shared-io-write-time")) {
         (None, None) => None,

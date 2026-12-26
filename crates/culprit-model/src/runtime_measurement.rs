@@ -70,6 +70,15 @@ impl StatementCounter {
                     | RuntimeMetricKey::SortMergePasses
             ) || matches!(self.total, MeasurementValue::Integer(_)))
     }
+
+    /// A time in milliseconds. 2.5 hours are already more picoseconds than this type can tell apart. Unlike a count, a
+    /// time may be off by one of them.
+    pub fn milliseconds(&self) -> Option<f64> {
+        self.unit.milliseconds(match self.total {
+            MeasurementValue::Integer(time) => time.get() as f64,
+            MeasurementValue::Real(time) => time,
+        })
+    }
 }
 pub const MAX_STATEMENT_METRICS: usize = 64;
 /// Query Store describes wait categories and execution outcomes with nvarchar(128).

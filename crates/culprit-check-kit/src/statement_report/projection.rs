@@ -193,8 +193,7 @@ impl ApplicationTotals {
         }
         let total = |key| unlisted.totals.iter().find(|counter| counter.key == key);
         let calls = total(RuntimeMetricKey::Executions)?.total.integer()?;
-        let elapsed_ms = total(RuntimeMetricKey::Duration)?;
-        let elapsed_ms = elapsed_ms.unit.milliseconds(elapsed_ms.total.exact_real()?)?;
+        let elapsed_ms = total(RuntimeMetricKey::Duration)?.milliseconds()?;
         let others = unlisted.statements as usize;
         let mut sum = self.add(calls, elapsed_ms)?;
         sum.active_entries += others - usize::from(calls > 0);
