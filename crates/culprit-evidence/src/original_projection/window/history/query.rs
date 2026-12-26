@@ -6,7 +6,7 @@ use super::{
 };
 use crate::original_projection::window::NativeQuery;
 use culprit_model::{
-    derived_diagnosis::runtime::{ReadUnits, RuntimeSummary, runtime_temporary_space},
+    derived_diagnosis::runtime::{MeasurementRules, RuntimeSummary, runtime_temporary_space},
     plan::DefinitionPayload,
     runtime_measurement::RuntimeMetricKey,
     workload::Spread,
@@ -40,12 +40,12 @@ pub(super) fn project<Row, Pages: RuntimePageStatistics, F: NativePlanFacts, C, 
 ) -> Result<Option<NativeQuery<F, C, R, W>>> {
     let Some(first) = groups.first() else { return Err(locate_error!(invalid())) };
     let fragments = groups.iter().flat_map(|group| group.rows.iter().copied()).collect::<Vec<_>>();
-    let Some(total) = aggregate(interval, id, &fragments, reads.units, limitations)? else { return Ok(None) };
+    let Some(total) = aggregate(interval, id, &fragments, reads.rules, limitations)? else { return Ok(None) };
     let mut variants = Vec::new();
     let mut captured: Option<(f64, String, Option<PlanWire<F>>)> = None;
     for group in groups {
         let Some(definition) = group.plan else { continue };
-        let Some(part) = aggregate(interval, definition.id, &group.rows, reads.units, limitations)? else { continue };
+        let Some(part) = aggregate(interval, definition.id, &group.rows, reads.rules, limitations)? else { continue };
         let parsed = definition.parse(&parse, limitations)?;
         let Some((executions, total_time_ms, mean_time_ms)) = part.stats.known_runtime() else { continue };
         variants.push(PlanVariant {
@@ -133,14 +133,14 @@ fn aggregate<Row, Pages>(
     interval: &TelemetryInterval,
     id: &str,
     fragments: &[RuntimeRow<'_, Row, Pages>],
-    reads: ReadUnits,
+    rules: MeasurementRules,
     limitations: &mut Vec<Limitation>,
 ) -> Result<Option<RuntimeSummary>> {
     RuntimeSummary::aggregate(
         interval,
         id,
         fragments.iter().map(|(record, row)| (record.record_id.as_deref(), *row)),
-        reads,
+        rules,
         limitations,
     )
 }

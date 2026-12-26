@@ -1,7 +1,7 @@
 use super::{
-    CapturedTotals, CollectedAnalysisLimit, CollectedRuntimeTimeTotal, MAX_EXACT_COUNT, MeasurementValue, ReadUnits,
-    RuntimeMeasurement, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit, RuntimeSummary, StatementOrigin,
-    StatementReferences, TelemetryInterval,
+    CapturedTotals, CollectedAnalysisLimit, CollectedRuntimeTimeTotal, MAX_EXACT_COUNT, MeasurementRules,
+    MeasurementValue, RuntimeMeasurement, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit, RuntimeSummary,
+    StatementOrigin, StatementReferences, TelemetryInterval,
 };
 use crate::{
     NativeIdentity, WaitClass,
@@ -10,7 +10,7 @@ use crate::{
 };
 use std::convert::Infallible;
 
-const READ_UNITS: ReadUnits = ReadUnits { page_bytes: Some(8192) };
+const RULES: MeasurementRules = MeasurementRules { page_bytes: Some(8192) };
 
 fn interval() -> TelemetryInterval {
     TelemetryInterval {
@@ -57,7 +57,7 @@ fn weight_only_measured_fragments_and_preserve_unprojected_spread() {
     let mut limits = Vec::new();
     let rows = [(Some("a"), &first), (Some("b"), &second)];
     let aggregate =
-        RuntimeSummary::aggregate(&interval(), "group", rows.into_iter(), READ_UNITS, &mut limits).unwrap().unwrap();
+        RuntimeSummary::aggregate(&interval(), "group", rows.into_iter(), RULES, &mut limits).unwrap().unwrap();
     assert_eq!(aggregate.stats.known_runtime(), Some((5.0, 80.0, 16.0)));
     assert_eq!(aggregate.stats.min_ms, None);
     assert_eq!(aggregate.stats.max_ms, Some(22.0));
@@ -72,7 +72,7 @@ fn weight_only_measured_fragments_and_preserve_unprojected_spread() {
 #[test]
 fn a_precise_wire_count_outlives_the_workload_denominator() {
     let row = fragment("large", MAX_EXACT_COUNT + 1, 2.0);
-    let totals = CapturedTotals::from_measurements(&interval(), [&row], READ_UNITS, |_| Ok(None)).unwrap().unwrap();
+    let totals = CapturedTotals::from_measurements(&interval(), [&row], RULES, |_| Ok(None)).unwrap().unwrap();
     let report = totals.report();
     assert_eq!(report.executions, "9007199254740993");
     assert!(matches!(report.duration, CollectedRuntimeTimeTotal::Incomplete));
@@ -87,21 +87,18 @@ fn a_precise_wire_count_outlives_the_workload_denominator() {
 fn missing_bodies_keep_cost_but_unresolved_references_withhold_the_denominator() {
     let row = fragment("sample", 2, 10.0);
     for origin in [None, Some(StatementOrigin::Unknown), Some(StatementOrigin::Application)] {
-        let totals =
-            CapturedTotals::from_measurements(&interval(), [&row], READ_UNITS, |_| Ok(origin)).unwrap().unwrap();
+        let totals = CapturedTotals::from_measurements(&interval(), [&row], RULES, |_| Ok(origin)).unwrap().unwrap();
         assert_eq!(totals.denominator().unwrap().time_ms, 20.0);
     }
     for origin in [StatementOrigin::EngineInternal, StatementOrigin::Culprit, StatementOrigin::CulpritMonitoring] {
         let totals =
-            CapturedTotals::from_measurements(&interval(), [&row], READ_UNITS, |_| Ok(Some(origin))).unwrap().unwrap();
+            CapturedTotals::from_measurements(&interval(), [&row], RULES, |_| Ok(Some(origin))).unwrap().unwrap();
         assert!(totals.is_empty());
     }
     let mut unresolved = fragment("unresolved", 0, 10.0);
     unresolved.key.references.query = None;
     assert!(
-        CapturedTotals::from_measurements(&interval(), [&row, &unresolved], READ_UNITS, |_| Ok(None))
-            .unwrap()
-            .is_none()
+        CapturedTotals::from_measurements(&interval(), [&row, &unresolved], RULES, |_| Ok(None)).unwrap().is_none()
     );
 }
 
@@ -109,12 +106,10 @@ fn missing_bodies_keep_cost_but_unresolved_references_withhold_the_denominator()
 fn a_fragment_outside_its_native_window_never_becomes_a_workload() {
     let mut row = fragment("outside", 1, 5.0);
     row.last_execution_at = Some("2026-01-01T01:00:00.000000001Z".into());
-    assert!(CapturedTotals::from_measurements(&interval(), [&row], READ_UNITS, |_| Ok(None)).unwrap().is_none());
+    assert!(CapturedTotals::from_measurements(&interval(), [&row], RULES, |_| Ok(None)).unwrap().is_none());
     let mut limits = Vec::new();
     let rows = [(Some("fragment"), &row)];
-    assert!(
-        RuntimeSummary::aggregate(&interval(), "group", rows.into_iter(), READ_UNITS, &mut limits).unwrap().is_none()
-    );
+    assert!(RuntimeSummary::aggregate(&interval(), "group", rows.into_iter(), RULES, &mut limits).unwrap().is_none());
     assert_eq!(limits.len(), 1);
     assert_eq!(limits[0].record_id.as_deref(), Some("fragment"));
     assert_eq!(limits[0].reason, CollectedAnalysisLimit::RuntimeBounds);
@@ -132,9 +127,8 @@ fn read_counts_weight_each_population_once_and_retain_a_measured_zero() {
         }
         let rows = [(Some("a"), &first), (Some("b"), &second)];
         let mut limits = Vec::new();
-        let total = RuntimeSummary::aggregate(&interval(), "group", rows.into_iter(), READ_UNITS, &mut limits)
-            .unwrap()
-            .unwrap();
+        let total =
+            RuntimeSummary::aggregate(&interval(), "group", rows.into_iter(), RULES, &mut limits).unwrap().unwrap();
         assert_eq!((total.logical_reads, total.physical_reads), (Some(13.0), Some(0.0)));
         assert!(limits.is_empty());
     }
@@ -152,9 +146,8 @@ fn incompatible_or_absent_reads_do_not_create_partial_totals_or_hide_runtime() {
         assert!(second.is_valid());
         let rows = [(Some("a"), &first), (Some("b"), &second)];
         let mut limits = Vec::new();
-        let total = RuntimeSummary::aggregate(&interval(), "group", rows.into_iter(), READ_UNITS, &mut limits)
-            .unwrap()
-            .unwrap();
+        let total =
+            RuntimeSummary::aggregate(&interval(), "group", rows.into_iter(), RULES, &mut limits).unwrap().unwrap();
         assert_eq!(total.stats.known_runtime(), Some((5.0, 35.0, 7.0)));
         assert_eq!((total.logical_reads, total.physical_reads), (None, None));
         if unit.is_some() {
@@ -186,7 +179,7 @@ fn measured(
 }
 
 fn recorded(rows: &[RuntimeMeasurement<Infallible>]) -> RecordedTotals {
-    let totals = CapturedTotals::from_measurements(&interval(), rows, READ_UNITS, |_| Ok(None)).unwrap().unwrap();
+    let totals = CapturedTotals::from_measurements(&interval(), rows, RULES, |_| Ok(None)).unwrap().unwrap();
     totals.denominator().unwrap().recorded
 }
 
@@ -261,7 +254,7 @@ fn a_share_of_several_hours_comes_from_their_sums() {
 #[test]
 fn one_hour_with_unknown_waits_makes_only_the_waits_unknown() {
     let hour = |recorded| {
-        CapturedTotals::from_measurements(&interval(), [&fragment("hour", 1, 10.0)], READ_UNITS, |_| Ok(None))
+        CapturedTotals::from_measurements(&interval(), [&fragment("hour", 1, 10.0)], RULES, |_| Ok(None))
             .unwrap()
             .unwrap()
             .with_waits(recorded)
@@ -298,7 +291,7 @@ fn a_sum_that_loses_a_part_is_unknown() {
 #[test]
 fn the_work_of_a_period_has_its_longest_run_only_when_every_part_measured_it() {
     let work = |rows: &[RuntimeMeasurement<Infallible>]| {
-        CapturedTotals::from_measurements(&interval(), rows, READ_UNITS, |_| Ok(None)).unwrap().unwrap().work()
+        CapturedTotals::from_measurements(&interval(), rows, RULES, |_| Ok(None)).unwrap().unwrap().work()
     };
     let rows = [fragment("slow", 2, 30.0), fragment("fast", 3, 10.0), fragment("idle", 0, 90.0)];
     let both = work(&rows).unwrap();
@@ -318,7 +311,7 @@ fn the_work_of_a_period_has_its_longest_run_only_when_every_part_measured_it() {
 #[test]
 fn the_longest_run_of_two_periods_is_the_longer_one() {
     let period = |mean_ms| {
-        CapturedTotals::from_measurements(&interval(), [&fragment("one", 1, mean_ms)], READ_UNITS, |_| Ok(None))
+        CapturedTotals::from_measurements(&interval(), [&fragment("one", 1, mean_ms)], RULES, |_| Ok(None))
             .unwrap()
             .unwrap()
     };
@@ -330,7 +323,7 @@ fn the_longest_run_of_two_periods_is_the_longer_one() {
     let mut unknown = fragment("one", 1, 5.0);
     unknown.metrics[0].maximum = None;
     let mut both = period(5.0);
-    let unmeasured = CapturedTotals::from_measurements(&interval(), [&unknown], READ_UNITS, |_| Ok(None));
+    let unmeasured = CapturedTotals::from_measurements(&interval(), [&unknown], RULES, |_| Ok(None));
     both.merge_disjoint(unmeasured.unwrap().unwrap()).unwrap();
     assert_eq!(both.work().unwrap().longest_ms, None);
 }

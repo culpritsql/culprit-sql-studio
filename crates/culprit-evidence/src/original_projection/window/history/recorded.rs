@@ -3,7 +3,7 @@
 use super::{BoundDefinitions, Plan};
 use culprit_model::{
     Result,
-    derived_diagnosis::runtime::{CapturedTotals, ReadUnits},
+    derived_diagnosis::runtime::{CapturedTotals, MeasurementRules},
     identity::NativePlanIdentity,
     plan::DefinitionPayload,
     runtime_measurement::{RuntimeMeasurement, StatementReferences, WaitMeasurement},
@@ -43,7 +43,7 @@ pub(super) fn recorded<'a, Pages: 'a>(
     whole: RecordedPeriod,
     measurements: impl IntoIterator<Item = Measurement<'a, Pages>>,
     resolve: impl Fn(&StatementReferences) -> Result<BoundDefinitions<'a>>,
-    reads: ReadUnits,
+    rules: MeasurementRules,
     waits: impl Fn(Vec<&'a WaitMeasurement>) -> Option<RecordedWaits>,
 ) -> Result<Option<RecordedInterval<'a>>> {
     let mut queries = BTreeMap::<Option<&str>, QueryRows<'a, Pages>>::new();
@@ -68,7 +68,7 @@ pub(super) fn recorded<'a, Pages: 'a>(
     }
     let mut recorded = RecordedInterval { whole, queries: vec![], undescribed: vec![], unlisted: None };
     for query in queries.into_values() {
-        let totals = CapturedTotals::from_measurements(&recorded.whole.interval, query.runtime, reads, |_| Ok(None))?;
+        let totals = CapturedTotals::from_measurements(&recorded.whole.interval, query.runtime, rules, |_| Ok(None))?;
         let Some(work) = totals.and_then(|totals| totals.with_waits(waits(query.waits)).work()) else {
             return Ok(None);
         };

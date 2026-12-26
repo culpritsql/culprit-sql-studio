@@ -75,7 +75,7 @@ pub type RuntimeRow<'a, Row, Pages> = (&'a ExportedRecord<Row>, &'a RuntimeMeasu
 pub type PageSummarizer<Row, Pages, R> = fn(&[RuntimeRow<'_, Row, Pages>], &mut Vec<Limitation>) -> Option<Box<R>>;
 
 struct ReadProjection<Row, Pages, R> {
-    units: culprit_model::derived_diagnosis::runtime::ReadUnits,
+    rules: culprit_model::derived_diagnosis::runtime::MeasurementRules,
     remote: PageSummarizer<Row, Pages, R>,
 }
 
@@ -110,7 +110,7 @@ impl<'a, D: index::HistoryDomain> index::QueryHistory<'a, D> {
     ) -> Result<impl Iterator<Item = Result<HistoryPopulation<D>>>> {
         culprit_model::engine_access::EngineAccess::admitted(owner).require_owner(&self.database().engine)?;
         let reads = ReadProjection {
-            units: culprit_model::derived_diagnosis::runtime::ReadUnits::for_engine(owner),
+            rules: culprit_model::derived_diagnosis::runtime::MeasurementRules::for_engine(owner),
             remote: D::page_summarizer(owner),
         };
         Ok(self
@@ -157,7 +157,7 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
             prepared.totals = CapturedTotals::from_measurements(
                 &history.interval,
                 self.runtime.iter().map(|(_, row)| *row),
-                reads.units,
+                reads.rules,
                 |references| Ok(resolve(references)?.query.map(|query| query.origin)),
             )?;
         } else {
@@ -233,7 +233,7 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
                     .map(|(_, row)| Measurement::Runtime(*row))
                     .chain(self.waits.iter().map(|(_, wait)| Measurement::Wait(wait))),
                 &resolve,
-                reads.units,
+                reads.rules,
                 |rows| waits.recorded(rows),
             )?
         {

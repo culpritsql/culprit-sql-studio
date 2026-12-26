@@ -46,7 +46,7 @@ impl CapturedTotals {
     pub fn from_measurements<'a, P: 'a>(
         interval: &TelemetryInterval,
         rows: impl IntoIterator<Item = &'a RuntimeMeasurement<P>> + Clone,
-        reads: ReadUnits,
+        rules: MeasurementRules,
         mut origin: impl FnMut(&StatementReferences) -> Result<Option<StatementOrigin>>,
     ) -> Result<Option<Self>> {
         if rows.clone().into_iter().any(|row| !row.key.references.is_resolved()) {
@@ -81,7 +81,7 @@ impl CapturedTotals {
             totals.cpu_ms = optional_total(totals.cpu_ms, row.metric(&RuntimeMetricKey::CpuTime), n, milliseconds);
             totals.longest_ms = longest(totals.longest_ms, row.metric(&RuntimeMetricKey::Duration));
             let recorded = &mut totals.recorded;
-            let pages = |value, unit| reads.count(value, unit);
+            let pages = |value, unit| rules.count(value, unit);
             let (logical, physical) =
                 (row.metric(&RuntimeMetricKey::LogicalReads), row.metric(&RuntimeMetricKey::PhysicalReads));
             recorded.rows = optional_total(recorded.rows, row.metric(&RuntimeMetricKey::Rows), n, counted);
@@ -200,11 +200,11 @@ impl PeriodAccumulator {
 /// Native read counts keep the engine's unit. A byte total is not a read count,
 /// and explicit pages must agree with the database owner's page size. By default only plain counts are read.
 #[derive(Clone, Copy, Default)]
-pub struct ReadUnits {
+pub struct MeasurementRules {
     page_bytes: Option<u32>,
 }
 
-impl ReadUnits {
+impl MeasurementRules {
     pub fn for_engine(owner: crate::Engine) -> Self {
         let profile = owner.spec();
         let page_bytes = match profile.statement_metrics().reads {
@@ -260,7 +260,7 @@ impl RuntimeSummary {
         interval: &TelemetryInterval,
         id: &str,
         fragments: impl ExactSizeIterator<Item = (Option<&'a str>, &'a RuntimeMeasurement<P>)>,
-        reads: ReadUnits,
+        rules: MeasurementRules,
         limitations: &mut Vec<CollectedAnalysisLimitation>,
     ) -> Result<Option<Self>> {
         let mut period = PeriodAccumulator::empty();
@@ -292,7 +292,7 @@ impl RuntimeSummary {
             }
             cpu = optional_total(cpu, row.metric(&RuntimeMetricKey::CpuTime), n, milliseconds);
             rows = optional_total(rows, row.metric(&RuntimeMetricKey::Rows), n, counted);
-            let count = |value, unit| reads.count(value, unit);
+            let count = |value, unit| rules.count(value, unit);
             logical_reads = optional_total(logical_reads, row.metric(&RuntimeMetricKey::LogicalReads), n, count);
             physical_reads = optional_total(physical_reads, row.metric(&RuntimeMetricKey::PhysicalReads), n, count);
             if let Some(value) = duration.standard_deviation {
