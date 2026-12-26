@@ -243,7 +243,7 @@ fn an_answer_that_goes_without_its_evidence_says_so() {
     let JudgedExplanation { explanation, verdict } = first_answer();
     let mut next = CaseExplanation::after(explanation, verdict.impact, Originals::OneIsRefused).unwrap();
     next.go_without_evidence();
-    let next = next.judge();
+    let next = next.judge(ANYBODY);
     assert_eq!(next.verdict.status, Status::StatementConfirmed);
     assert_eq!(next.explanation.claims, first_answer().explanation.claims);
     assert_eq!(next.explanation.limitations, [message!("view.synthesis.limit.evidence_refused")]);

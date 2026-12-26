@@ -160,7 +160,7 @@ impl<'a> IncidentExplanations<'a> {
             alone => alone?,
         };
         case.go_without_evidence();
-        Ok((case.judge(), earlier))
+        Ok((case.judge(episode.signal.responsible()), earlier))
     }
 
     fn poll_alone(
