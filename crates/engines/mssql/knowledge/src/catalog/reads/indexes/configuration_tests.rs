@@ -124,7 +124,9 @@ fn heap_partition_configuration_stays_on_the_existing_table_projection_without_i
     let query = crate::catalog::reads::tables::select_sql(&crate::catalog::reads::tables::Layout::new(true));
     assert!(query.contains("cp.index_id=0"));
     assert!(query.contains("AS nvarchar(max)"), "preserve Root's intermediate-concatenation fix");
-    assert_eq!(query.matches("EXEC /* culprit */ sys.sp_executesql").count(), 1);
+    let started = |sql: &str| query.matches(&format!("EXEC /* culprit */ sys.sp_executesql{sql}")).count();
+    assert_eq!(started(" @culprit_table_sql,"), 1, "one statement reads the tables with their heaps");
+    assert_eq!(started(""), 2, "the other one lists the tables with an index operation that hasn't ended");
     assert!(
         crate::catalog::reads::tables::decode(
             &replace(&heap, &[("is_heap", Val::Int(0))]),
