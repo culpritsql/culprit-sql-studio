@@ -902,7 +902,7 @@ class CaptureRegistrationTests(unittest.TestCase):
 
     def test_named_owner_must_use_its_registered_read(self):
         self.refused("scan.rs", "mod captured;", "", "typed capture registry")
-        self.refused("scan/captured/mysql.rs", "engine_ids::MYSQL", "engine_ids::MSSQL", "another capture owner")
+        self.refused("scan/captured/mssql.rs", "engine_ids::MSSQL", "engine_ids::MYSQL", "another capture owner")
         self.refused("scan/captured/mssql.rs", "", "fn apply() { Evidence::authenticated(x) }", "registered validator")
 
     def test_admission_cannot_be_ignored_or_fulfilled_by_comments(self):
