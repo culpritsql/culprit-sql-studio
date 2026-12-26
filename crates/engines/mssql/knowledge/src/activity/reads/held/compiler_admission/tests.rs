@@ -6,7 +6,7 @@ use crate::activity::reads::held::{IdentityDetail, rows};
 use crate::request_work::compiler::CompilerLookup;
 use crate::row::{NativeRow, Val, replace};
 use crate::session::ReadError;
-use crate::session::scripted::refusal;
+use crate::session::scripted::{Pinned, refusal};
 use culprit_model::ErrorCode;
 use culprit_model::identity::FocusedRequestMembership;
 use culprit_model::plan::DefinitionPayload;
@@ -228,7 +228,9 @@ async fn a_late_or_refused_text_costs_only_the_texts_and_never_the_gateways() {
     for failure in [ReadError::Stopped(CollectionStop::TimedOut), refusal(ErrorCode::PermissionDenied, 300)] {
         let mut replies = replies(Some(waiter_row()), true);
         replies[2] = Err(failure);
-        let mut reader = reader_with_identity(replies, IdentityDetail::AzureDatabase);
+        // A question of the collector is approved, and only such a read keeps its session after a statement that was late.
+        let mut reader = reader_with_identity(replies, IdentityDetail::AzureDatabase)
+            .map_fixture_session(|session| session.with_binding(Pinned));
         let (_, captured) = reader.capture_focused_compiler_admission(&with_two_others()).await.unwrap();
         assert_eq!((captured.gateways.len(), captured.gateway_failure.is_none()), (1, true));
         let texts = captured.texts.unwrap();
