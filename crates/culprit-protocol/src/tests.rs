@@ -367,6 +367,9 @@ fn export_protocol_declarations() {
     ActivityBlockingStatus::export(&config).unwrap();
     ActivityCondition::export(&config).unwrap();
     ActivityDetailStatus::export(&config).unwrap();
+    crate::activity::AnswerPart::export(&config).unwrap();
+    crate::activity::MissingPart::export(&config).unwrap();
+    crate::activity::MissingReason::export(&config).unwrap();
     ActivityPopulation::export(&config).unwrap();
     ActivityProgress::export(&config).unwrap();
     crate::secondary_recovery::RecoveryReaderEvidence::export(&config).unwrap();
