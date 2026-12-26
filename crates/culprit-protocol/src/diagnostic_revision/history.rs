@@ -175,6 +175,8 @@ pub enum RecoveryBasis<'a, Gauge> {
     Subject(&'a NativeRecordIdentity),
     /// A complete read has a healthy row of it, or no longer has any.
     Listed(&'a NativeRecordIdentity),
+    /// Two reads that follow each other show it, and the counters in them name the subject.
+    Compared,
     Replication(&'a ReplicationPressureTrigger<Gauge>),
     /// It's over when it has been quiet for several hours. The hours in between don't have to be known.
     QuietHours,
@@ -471,8 +473,14 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
             }
             (
                 RecoveryBasis::Subject(subject) | RecoveryBasis::Listed(subject),
-                DiagnosticRecoveryProof::ObservedHealthySubject { observation, observed_at, .. },
+                DiagnosticRecoveryProof::ObservedHealthySubject {
+                    observation, compared_with: None, observed_at, ..
+                },
             ) => subject == &observation.native_key && self.last_seen_at <= *observed_at,
+            (
+                RecoveryBasis::Compared,
+                DiagnosticRecoveryProof::ObservedHealthySubject { compared_with: Some(_), observed_at, .. },
+            ) => self.last_seen_at <= *observed_at,
             // The list belongs to its scope. If that has no run of the server, the time of the read has to do.
             (RecoveryBasis::Listed(_), DiagnosticRecoveryProof::CompleteScope { .. }) => true,
             (

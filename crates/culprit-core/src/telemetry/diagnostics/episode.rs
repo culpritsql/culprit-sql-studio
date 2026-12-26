@@ -36,6 +36,8 @@ impl RevisionSignal for DiagnosticSignal {
             RecoveryBasis::Subject(subject)
         } else if let Some(subject) = self.row_that_ends_it(|way| matches!(way, IncidentRecovery::Listed(_))) {
             RecoveryBasis::Listed(subject)
+        } else if self.row_that_ends_it(|way| matches!(way, IncidentRecovery::Compared(_))).is_some() {
+            RecoveryBasis::Compared
         } else if let Some(trigger) = self.replication_pressure() {
             RecoveryBasis::Replication(trigger)
         } else {
@@ -49,14 +51,13 @@ impl RevisionSignal for DiagnosticSignal {
 
     fn original_span(&self) -> Option<OriginalSpan<'_>> {
         let Self::OriginalObservation { condition, .. } = self else { return None };
-        Some(if let Some(interval) = condition.counter_interval() {
-            OriginalSpan::Interval { after: interval.evidence().after }
-        } else if let Some(trigger) = condition.replication_pressure() {
+        Some(if let Some(trigger) = condition.replication_pressure() {
             OriginalSpan::Confirmed { confirmation: &trigger.confirmation.reference }
         } else {
             match condition.recovery_policy() {
-                IncidentRecovery::Moment(_) | IncidentRecovery::PointOnly => OriginalSpan::Historical,
-                IncidentRecovery::CompleteScope(_)
+                IncidentRecovery::Moment(_) => OriginalSpan::Historical,
+                IncidentRecovery::Compared(_)
+                | IncidentRecovery::CompleteScope(_)
                 | IncidentRecovery::HealthySubject(_)
                 | IncidentRecovery::Listed(_) => OriginalSpan::Current,
             }
@@ -111,8 +112,11 @@ impl RevisionReport<DiagnosticSignal> for DiagnosticReport {
             return None;
         }
         match (signal, self) {
-            (DiagnosticSignal::OriginalObservation { .. }, Self::OriginalObservation { verdict, .. })
-                if verdict.is_none_or(|verdict| verdict.applies_to(signal)) =>
+            (
+                DiagnosticSignal::OriginalObservation { .. },
+                Self::OriginalObservation { verdict, compared_with, .. },
+            ) if verdict.is_none_or(|verdict| verdict.applies_to(signal))
+                && compared_with.is_some() == signal.counter_interval().is_some() =>
             {
                 Some(ReportOrigin::Original)
             }
@@ -159,6 +163,7 @@ impl DiagnosticEpisode {
         self.signal.is_valid()
             && is_about_signal
             && (self.whole_hour.is_empty() || had_part())
+            && self.signal.counter_interval().is_none_or(|opened| opened.evidence().after == &self.first)
             && self.observations_are_consistent()
             && self.analysis_is_consistent()
             && self.history().recovery_is_consistent()

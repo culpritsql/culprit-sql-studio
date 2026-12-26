@@ -114,6 +114,10 @@ impl InnodbHistory {
         InnodbPurgeBacklog::between(before.purge.as_deref()?, self.purge.as_deref()?)
     }
 
+    pub fn purge(&self) -> Option<&InnodbPurgeReading> {
+        self.purge.as_deref()
+    }
+
     pub fn contains_purge(&self, change: &InnodbPurgeBacklog) -> bool {
         self.purge.as_deref() == Some(&change.after) && change.exceeded_limit()
     }

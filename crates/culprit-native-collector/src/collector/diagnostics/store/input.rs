@@ -275,8 +275,7 @@ impl CaptureStore {
     }
 
     fn populate_original_history(&mut self, mut input: DiagnosticInput) -> Result<DiagnosticInput> {
-        input.historical_episodes =
-            self.original_history_episodes(&input.source, &input.parent, &input.rows, input.original_history.as_ref())?;
+        input.historical_episodes = self.original_history_episodes(&input)?;
         input.historical_episodes.retain(|episode| {
             !input
                 .checkpoint

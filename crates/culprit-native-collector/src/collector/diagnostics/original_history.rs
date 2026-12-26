@@ -12,7 +12,7 @@ pub(super) fn groups(input: &DiagnosticInput) -> Result<Vec<String>> {
     if diagnostic_original_source_kind(&input.source).is_none() || input.original_history.is_some() {
         return Ok(Vec::new());
     }
-    let keys = DiagnosticOriginalEvidence::new(&input.source, &input.parent, &input.original_rows())?.group_keys()?;
+    let keys = input.original_evidence()?.group_keys()?;
     if keys.len() > MAX_ORIGINAL_HISTORY_LOOKUP_GROUPS {
         return Err(locate_error!(DeliveryProblem::Capacity.error(), "diagnostic.history.groups"));
     }

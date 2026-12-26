@@ -37,7 +37,7 @@ async fn a_pinned_read_view_grows_undo_history_past_the_configured_purge_lag_tar
     writer.disconnect().await.unwrap();
 
     let earlier = original_evidence(&before);
-    let latest = original_evidence(&after).with_counter_history(earlier.counter_frame()).unwrap();
+    let latest = after_the_read(&earlier, original_evidence(&after));
     let at = &after.manifest.description.as_ref().unwrap().observation.snapshot().unwrap().observed_until;
     let update = latest.observe(None, &[], at).unwrap();
     let changes: Vec<_> = update

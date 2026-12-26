@@ -12,7 +12,8 @@ use culprit_model::Result;
 use culprit_protocol::{
     CollectionTarget,
     counter_history::{CounterEvidence, CounterHistoryFamily},
-    own_histories::{HistoryCapture, HistoryRow, OwnHistories},
+    diagnostic_revision::Moment,
+    own_histories::{FollowUp, HistoryCapture, HistoryRow, OwnHistories},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,6 +140,32 @@ impl OwnHistories for MysqlFact<(), (), ()> {
                 CounterEvidence::regression(&change.start.reference, &change.middle.reference, &change.end.reference)
             }
             MysqlChange::Member(change) => CounterEvidence::pair(&change.before.reference, &change.after.reference),
+        }
+    }
+
+    fn happened(change: MysqlChange<'_>) -> Result<Option<Moment>> {
+        match change {
+            MysqlChange::Operational(change) => change.happened(),
+            MysqlChange::Member(change) => {
+                Moment::between(&change.before.observed_from, &change.after.observed_until).map(Some)
+            }
+            MysqlChange::Digest(_) => Ok(None),
+        }
+    }
+
+    fn follow_up<'a>(
+        change: MysqlChange<'_>,
+        now: &'a MysqlReadings,
+        before: &'a MysqlReadings,
+    ) -> Option<FollowUp<'a>> {
+        match (change, now, before) {
+            (MysqlChange::Operational(change), MysqlReadings::Operational(now), MysqlReadings::Operational(before)) => {
+                now.follow_up(before, change)
+            }
+            (MysqlChange::Digest(change), MysqlReadings::Digests(now), MysqlReadings::Digests(before)) => {
+                now.follow_up(before, change)
+            }
+            _ => None,
         }
     }
 

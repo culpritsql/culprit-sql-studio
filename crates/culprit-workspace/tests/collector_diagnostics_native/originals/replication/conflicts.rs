@@ -43,21 +43,23 @@ fn group(index: u32, conflicts: u64, rolled_back: u64, view: &str, local: bool) 
     frame
 }
 
-async fn verify_intervals(frames: impl IntoIterator<Item = (Frame, Option<usize>)>) {
+/// What an incident says after the read: how many times it happened, and how many details its first time has.
+async fn verify_intervals(frames: impl IntoIterator<Item = (Frame, Option<(u32, usize)>)>) {
     let mut history = sealed_history::SealedHistory::new().await;
-    let mut earlier = None;
-    for (frame, detail_count) in frames {
+    let mut earlier: Option<CaptureIdentity> = None;
+    let mut opened = None;
+    for (frame, expected) in frames {
         let capture = history.capture(frame).await;
         let revisions = history.analyze_and_replay(&capture).await;
-        if let Some(details) = detail_count {
+        if let Some((times, details)) = expected {
             let [revision] = revisions.as_slice() else { panic!("expected one published member incident") };
             let Some(CounterIncidentInterval::Mysql(MysqlChange::Member(interval))) =
                 revision.episode.signal.counter_interval()
             else {
                 panic!("expected a write conflict interval")
             };
-            assert_eq!(Some(&interval.before.reference.capture), earlier.as_ref());
-            assert_eq!(interval.after.reference.capture, capture);
+            assert_eq!(sealed_history::times(revision, [earlier.as_ref().unwrap(), &capture]), times);
+            assert_eq!(opened.get_or_insert_with(|| revision.episode.id.clone()), &revision.episode.id);
             assert!(revision.inputs.contains(&interval.before.reference));
             assert_eq!(interval.recorded_details().len(), details);
             assert!(!interval.title().render().is_empty());
@@ -75,9 +77,9 @@ async fn galera_reports_overlapping_counters_once_and_authenticates_the_member()
     let base = 9_007_199_254_740_993;
     verify_intervals([
         (galera(0, base, 0, node), None),
-        (galera(1, base + 40, 40, node), Some(1)),
+        (galera(1, base + 40, 40, node), Some((1, 1))),
         (galera(2, base + 40, 40, node), None),
-        (galera(3, base + 40, 50, node), Some(0)),
+        (galera(3, base + 40, 50, node), Some((2, 1))),
         (galera(4, 10, 60, node), None),
         (galera(5, 20, 70, other), None),
     ])
@@ -89,7 +91,7 @@ async fn group_attributes_only_local_rollbacks_to_the_original_member_in_the_sam
     verify_intervals([
         (group(0, 0, 0, "1:1", true), None),
         (group(1, 30, 0, "1:1", true), None),
-        (group(2, 40, 10, "1:1", true), Some(0)),
+        (group(2, 40, 10, "1:1", true), Some((1, 0))),
         (group(3, 49, 19, "1:1", true), None),
         (group(4, 60, 30, "1:2", true), None),
         (group(5, 70, 40, "1:2", false), None),
@@ -103,7 +105,8 @@ async fn group_attributes_only_local_rollbacks_to_the_original_member_in_the_sam
 async fn galera_keeps_material_flow_control_separate_from_conflict_and_queue_counts() {
     const SECOND: u64 = 1_000_000_000;
     let mut history = sealed_history::SealedHistory::new().await;
-    let mut previous_capture = None;
+    let mut previous_capture: Option<CaptureIdentity> = None;
+    let mut times = std::collections::BTreeMap::new();
     // Native SHOW takes up to one second here. Measure against the widest possible elapsed interval.
     let frames: &[(u32, u64, u64, &[ReplicationMemberCondition])] = &[
         (0, 0, 0, &[]),
@@ -135,8 +138,8 @@ async fn galera_keeps_material_flow_control_separate_from_conflict_and_queue_cou
                 else {
                     panic!("expected member interval")
                 };
-                assert_eq!(Some(&interval.before.reference.capture), previous_capture.as_ref());
-                assert_eq!(interval.after.reference.capture, parent);
+                let count = times.entry(change.episode.id.clone()).and_modify(|times| *times += 1).or_insert(1);
+                assert_eq!(sealed_history::times(change, [previous_capture.as_ref().unwrap(), &parent]), *count);
                 assert!(!interval.title().render().is_empty());
                 interval.condition
             })
@@ -145,4 +148,5 @@ async fn galera_keeps_material_flow_control_separate_from_conflict_and_queue_cou
         assert!(expected.iter().all(|condition| actual.contains(condition)));
         previous_capture = Some(parent);
     }
+    assert_eq!(times.into_values().collect::<std::collections::BTreeSet<_>>(), [1, 2].into());
 }

@@ -19,7 +19,7 @@ use culprit_native_collector::collector::delivery::{
     object_store::{ObjectRecoveryStore, files::FileObjects},
     recovery::RecoveryStore,
 };
-use culprit_protocol::{DiagnosticEvidenceRef, DiagnosticLifecycle, SourcePartition, collector_fleet::ActivityPolicy};
+use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition, collector_fleet::ActivityPolicy};
 
 fn errors(error: PostgresReplicationError, second: u32, count: u64, member: &str) -> Frame {
     let source_name = error.native_source();
@@ -197,7 +197,8 @@ async fn scheduled_subscription_errors_are_pinned_reported_once_and_read_back_fr
     let mut harness = Harness::with_recovery_store(Some(store.id())).await;
     harness.outbox.begin_remote_epoch(&owner, 0).await.unwrap();
     let mut captures = vec![];
-    for (second, count, member) in [(0, 15, "a"), (2, 25, "a"), (4, 34, "a"), (6, 95, "b")] {
+    let mut opened = None;
+    for (second, count, member) in [(0, 15, "a"), (2, 25, "a"), (4, 34, "a"), (6, 44, "a"), (8, 95, "b")] {
         let capture = harness.capture(errors(PostgresReplicationError::Apply, second, count, member)).await;
         super::super::super::recovery::archive_capture(&harness.outbox, &store, &owner, &contract, &capture).await;
         captures.push(capture);
@@ -215,7 +216,12 @@ async fn scheduled_subscription_errors_are_pinned_reported_once_and_read_back_fr
             assert_eq!(interval.increase(), Some(10));
             assert_eq!(interval.before.reference.capture, captures[0]);
             assert!(revision.inputs.contains(&interval.before.reference));
-            assert_eq!(revision.episode.lifecycle, DiagnosticLifecycle::Uncertain);
+            assert_eq!(sealed_history::times(revision, [&captures[0], capture]), 1);
+            opened = Some(revision.episode.id.clone());
+        } else if index == 3 {
+            let [revision] = analyzed.revisions.as_slice() else { panic!("the same incident again") };
+            assert_eq!(sealed_history::times(revision, [&captures[2], capture]), 2, "nine errors aren't a time of it");
+            assert_eq!(Some(&revision.episode.id), opened.as_ref());
         } else {
             assert!(analyzed.revisions.is_empty());
         }
@@ -232,5 +238,5 @@ async fn scheduled_subscription_errors_are_pinned_reported_once_and_read_back_fr
         .unwrap();
         assert_eq!(restored.checkpoint(), &harness.checkpoint().await);
     }
-    assert_eq!(harness.calls.counts(), [4; 4]);
+    assert_eq!(harness.calls.counts(), [5; 4]);
 }

@@ -37,7 +37,7 @@ async fn archived_digest_regression_identifies_affected_work_and_requires_its_ex
     let middle = evidence(&captures[1]);
     let end = evidence(&captures[2]);
     let frames = [middle.counter_frame().unwrap().clone(), start.counter_frame().unwrap().clone()];
-    let current = evidence(&captures[2]).with_counter_predecessors(&frames).unwrap();
+    let current = evidence(&captures[2]).with_counter_predecessors(None, &frames).unwrap();
     let update = current.observe(None, &[], RECORDED_AT).unwrap();
     let [revision] = update.revisions.as_slice() else { panic!("one digest regression") };
     let interval = revision.episode.signal.counter_interval().unwrap();

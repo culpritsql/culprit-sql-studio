@@ -140,6 +140,10 @@ pub enum DiagnosticRecoveryProof {
     },
     ObservedHealthySubject {
         observation: Box<DiagnosticEvidenceRef>,
+        /// The row of the read before, if only both together show that it's over.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        compared_with: Option<Box<DiagnosticEvidenceRef>>,
         capture: DiagnosticCaptureRef,
         observed_at: culprit_model::UtcInstant,
     },
@@ -204,6 +208,9 @@ impl DiagnosticRecoveryProof {
             _ => None,
         }
     }
+    pub fn compared_with(&self) -> Option<&DiagnosticEvidenceRef> {
+        if let Self::ObservedHealthySubject { compared_with, .. } = self { compared_with.as_deref() } else { None }
+    }
     /// A positive observation cannot also witness its own disappearance, even under a different manifest. `spans` says
     /// whether a capture with this scope ID can belong to the incident.
     pub(crate) fn qualifies(&self, original: &DiagnosticEvidenceRef, spans: impl FnOnce(&str) -> bool) -> bool {
@@ -223,10 +230,14 @@ impl DiagnosticRecoveryProof {
             | Self::ServerRestarted { .. }
             | Self::AnotherCopyTookOver { .. } => true,
             Self::QuietHours { since, until, .. } => since < until,
-            Self::ObservedHealthySubject { observation, .. } => {
+            Self::ObservedHealthySubject { observation, compared_with, .. } => {
                 observation.is_valid()
                     && observation.belongs_to(capture)
-                    && observation.native_key == original.native_key
+                    && match compared_with {
+                        None => observation.native_key == original.native_key,
+                        // Whoever compared the two rows knows whose they are. One row can have several subjects.
+                        Some(before) => before.is_valid() && before.capture != capture.capture,
+                    }
             }
             Self::ReplicationGaugeReturned { point, .. } => {
                 point.reference.is_valid() && point.reference.belongs_to(capture)

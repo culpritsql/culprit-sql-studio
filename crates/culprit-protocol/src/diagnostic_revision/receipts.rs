@@ -72,7 +72,7 @@ impl<'a> RevisionEvidence<'a> {
         }
         if let Some(proof) = &history.recovery {
             self.capture(Role::Recovery, proof.capture())?;
-            if let Some(reference) = proof.observation() {
+            for reference in proof.observation().into_iter().chain(proof.compared_with()) {
                 self.input(Role::Recovery, reference)?;
             }
         }

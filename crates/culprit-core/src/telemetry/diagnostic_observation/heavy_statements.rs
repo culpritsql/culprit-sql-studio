@@ -97,6 +97,7 @@ impl<'a> HeavyStatementEvidence<'a> {
                     peers: rows.measured[1..].to_vec(),
                     left_out: 0,
                     definitions: rows.definitions.clone(),
+                    compared_with: None,
                     verdict: None,
                 });
                 // The hour already says everything about its time. What is asked about failures is planned for itself.
@@ -213,8 +214,14 @@ impl OriginalEvidence for HeavyStatementEvidence<'_> {
     }
 
     fn matches_episode(&self, episode: &DiagnosticEpisode) -> bool {
-        let Some(DiagnosticReport::OriginalObservation { observation, peers, left_out: 0, definitions, verdict: None }) =
-            &episode.report
+        let Some(DiagnosticReport::OriginalObservation {
+            observation,
+            peers,
+            left_out: 0,
+            definitions,
+            compared_with: None,
+            verdict: None,
+        }) = &episode.report
         else {
             return false;
         };

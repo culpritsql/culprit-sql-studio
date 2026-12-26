@@ -4,7 +4,10 @@ use std::collections::BTreeMap;
 use super::reading::DigestCounter;
 use super::{MYSQL_DIGEST_SOURCE, MysqlDigestReading, MysqlDigestRegression, digest_birth, reads_digests};
 use culprit_model::{MeasurementScope, NativeQueryIdentity, ObservationBounds, Result, StateSourceCoverage};
-use culprit_protocol::{DiagnosticEvidenceRef, NativeReadContext, StatementCounterSample, StatementPoint};
+use culprit_protocol::{
+    DiagnosticEvidenceRef, NativeReadContext, StatementCounterSample, StatementPoint, counter_history::CounterEvidence,
+    own_histories::FollowUp,
+};
 
 /// The host authenticates the original export, record key, source scope and collection header.
 pub struct DigestOriginal<'a> {
@@ -114,6 +117,22 @@ impl MysqlDigestFrame {
             && start.rows.get(&key).is_some_and(|(_, point)| point == &regression.start)
             && middle.rows.get(&key).is_some_and(|(_, point)| point == &regression.middle)
     }
+    /// What this read and the one before it say about a statement that got slower. The server can have started its count
+    /// again since then, but not between these two reads.
+    pub fn follow_up<'a>(&'a self, before: &'a Self, regression: &MysqlDigestRegression) -> Option<FollowUp<'a>> {
+        if !self.follows(before) {
+            return None;
+        }
+        let is_same = |digest: &NativeQueryIdentity| {
+            digest.query_id == regression.digest.query_id
+                && digest.qualifiers.get("schema").map(String::as_str) == regression.schema()
+        };
+        let (key, (_, now)) = self.rows.iter().find(|(_, (digest, _))| is_same(digest))?;
+        let (_, before) = before.rows.get(key)?;
+        let is_over = regression.is_over(before, now)?;
+        Some(FollowUp { evidence: CounterEvidence::pair(&before.reference, &now.reference), is_over })
+    }
+
     pub fn contains_after(&self, regression: &MysqlDigestRegression) -> bool {
         regression.is_valid()
             && regression

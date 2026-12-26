@@ -24,7 +24,7 @@ fn read(from: u32, until: u32) -> RecoveryInventory {
 }
 
 fn proof(read: &RecoveryInventory, open: &HistoryOf<Episode>) -> Option<DiagnosticRecoveryProof> {
-    read.proof(&evidence("later").capture_ref(), &open.scope, open, |_| None)
+    read.proof(&evidence("later").capture_ref(), &open.scope, open, |_| None, None)
 }
 
 #[test]
@@ -55,4 +55,30 @@ fn a_read_that_cannot_tell_ends_no_listed_state() {
     assert!(proof(&read(5, 6), &seen_since).is_none(), "an older read came later");
     seen_since.last_seen_at = at(5);
     assert!(proof(&read(4, 6), &seen_since).is_none(), "it could have looked before that");
+}
+
+/// A statement that got slower: each read only has a running total, and the row can be another one the next time.
+#[test]
+fn what_only_two_reads_show_is_over_when_two_later_ones_show_it() {
+    let open = incident(Signal::Compared);
+    let rows = Comparison { observation: evidence("later"), compared_with: evidence("before") };
+    let compared = |read: &RecoveryInventory, open: &HistoryOf<Episode>, improved| {
+        read.proof(&evidence("later").capture_ref(), &open.scope, open, |_| None, improved)
+    };
+    let proof = compared(&read(5, 6), &open, Some(&rows)).expect("both reads together");
+    assert_eq!(proof.compared_with(), Some(&rows.compared_with));
+
+    let mut healthy = read(5, 6);
+    healthy.healthy.insert(TASK.clone(), evidence("later"));
+    assert_eq!(compared(&healthy, &open, None), None, "one read by itself proves nothing");
+    let cut = RecoveryInventory { complete: BTreeMap::new(), ..read(5, 6) };
+    assert!(
+        compared(&cut, &open, Some(&rows)).is_some(),
+        "rows that a read had no room for change nothing about this one"
+    );
+
+    let mut seen_since = open.clone();
+    seen_since.last_seen_at = at(7);
+    assert_eq!(compared(&read(5, 6), &seen_since, Some(&rows)), None, "an older read came later");
+    assert_eq!(compared(&read(5, 6), &incident(Signal::Waits), Some(&rows)), None, "nobody compares this one");
 }

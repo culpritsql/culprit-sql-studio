@@ -1231,6 +1231,14 @@ macro_rules! engine_histories {
                 match self { Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::evidence(own), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::evidence(own), }
             }
 
+            $vis fn happened(self) -> ::culprit_model::Result<Option<::culprit_protocol::diagnostic_revision::Moment>> {
+                match self { Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::happened(own), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::happened(own), }
+            }
+
+            $vis fn follow_up<'b>(self, now: &'b $readings, before: &'b $readings) -> Option<::culprit_protocol::own_histories::FollowUp<'b>> {
+                match (self, now, before) { (Self::Postgres(own), $readings::Postgres(now), $readings::Postgres(before)) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::follow_up(own, now, before), (Self::Mysql(own), $readings::Mysql(now), $readings::Mysql(before)) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::follow_up(own, now, before), _ => None, }
+            }
+
             $vis fn lies_between(self, now: &$readings, before: &[&$readings]) -> bool {
                 match (self, now) { (Self::Postgres(own), $readings::Postgres(now)) => { let before: Option<Vec<_>> = before.iter().map(|one| match one { $readings::Postgres(own) => Some(own), _ => None }).collect(); before.map_or(false, |before| <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::lies_between(own, now, &before)) } (Self::Mysql(own), $readings::Mysql(now)) => { let before: Option<Vec<_>> = before.iter().map(|one| match one { $readings::Mysql(own) => Some(own), _ => None }).collect(); before.map_or(false, |before| <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::lies_between(own, now, &before)) } _ => false, }
             }

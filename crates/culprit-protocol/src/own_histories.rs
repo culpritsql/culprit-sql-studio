@@ -7,6 +7,7 @@ use crate::{
     CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, ObservedSample, StateSnapshotDescription,
     StatementPoint,
     counter_history::{CounterEvidence, CounterHistoryFamily},
+    diagnostic_revision::Moment,
     own_incidents::OwnIncident,
     own_rows::FactOwner,
 };
@@ -35,6 +36,12 @@ impl<'a> HistoryRow<'a> {
     pub fn plain_counters(&self) -> Option<&'a NativeCounterSet> {
         self.counters.filter(|counters| self.sample.is_plain_counters(counters))
     }
+}
+
+/// What became of a change that lasts.
+pub struct FollowUp<'a> {
+    pub evidence: CounterEvidence<'a>,
+    pub is_over: bool,
 }
 
 pub trait OwnHistories: FactOwner {
@@ -71,6 +78,17 @@ pub trait OwnHistories: FactOwner {
     fn series(change: Self::Change<'_>) -> Option<Self::Series>;
 
     fn evidence(change: Self::Change<'_>) -> CounterEvidence<'_>;
+
+    /// The two reads between which it happened. `None` for what lasts, such as a statement that got slower.
+    fn happened(change: Self::Change<'_>) -> Result<Option<Moment>>;
+
+    /// What two reads that follow each other say about something that lasts. `None` if they can't tell, and for everything
+    /// that has happened by then.
+    fn follow_up<'a>(
+        change: Self::Change<'_>,
+        now: &'a Self::Readings,
+        before: &'a Self::Readings,
+    ) -> Option<FollowUp<'a>>;
 
     /// Whether these readings show exactly this change. `before` is as for `incidents`.
     fn lies_between(change: Self::Change<'_>, now: &Self::Readings, before: &[&Self::Readings]) -> bool;

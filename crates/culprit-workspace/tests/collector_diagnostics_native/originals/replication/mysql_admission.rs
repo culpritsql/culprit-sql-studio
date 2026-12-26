@@ -57,12 +57,14 @@ async fn capacity_refusals_require_positive_growth_on_the_same_instance_without_
         status(0, 9, Some(100), "server-a"),
         status(2, 19, Some(102), "server-a"),
         status(4, 28, Some(104), "server-a"),
-        status(6, 40, Some(0), "server-a"),
-        status(8, 60, None, "server-a"),
-        status(10, 80, Some(100), "server-b"),
-        status(12, 99, Some(102), "server-c"),
+        status(6, 40, Some(106), "server-a"),
+        status(8, 60, Some(0), "server-a"),
+        status(10, 80, None, "server-a"),
+        status(12, 99, Some(100), "server-b"),
+        status(14, 120, Some(102), "server-c"),
     ];
-    let mut previous = None;
+    let mut previous: Option<CaptureIdentity> = None;
+    let mut opened = None;
     for (i, frame) in frames.into_iter().enumerate() {
         let capture = history.capture(frame).await;
         let revisions = history.analyze_and_replay(&capture).await;
@@ -79,6 +81,13 @@ async fn capacity_refusals_require_positive_growth_on_the_same_instance_without_
             assert_eq!(interval.after.reference.capture, capture);
             assert!(revision.inputs.contains(&interval.seconds_since_flush.reference));
             assert!(revision.inputs.contains(&interval.before.reference));
+            assert_eq!(sealed_history::times(revision, [previous.as_ref().unwrap(), &capture]), 1);
+            opened = Some(revision.episode.id.clone());
+        } else if i == 3 {
+            // Nine refusals in between are below the limit. Twelve more are the second time of the same incident.
+            let [revision] = revisions.as_slice() else { panic!("the same incident again") };
+            assert_eq!(sealed_history::times(revision, [previous.as_ref().unwrap(), &capture]), 2);
+            assert_eq!(Some(&revision.episode.id), opened.as_ref());
         } else {
             assert!(revisions.is_empty(), "unexpected incident at {i}");
         }

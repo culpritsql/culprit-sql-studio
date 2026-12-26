@@ -303,7 +303,8 @@ class EngineRosterTests(unittest.TestCase):
             earlier = f"$readings::{own}(own) => Some(own), _ => None"
             self.assertEqual(histories.count(earlier), 2 if compares else 0, owner.tag)
             for step in ("series_of(own)", "series_of_unknown_server(target, source)", "readings(own, capture, rows)",
-                         "::change(own)", "::series(own)", "::evidence(own)", "confirms(own, capture, row)"):
+                         "::change(own)", "::series(own)", "::evidence(own)", "confirms(own, capture, row)",
+                         "::happened(own)", "::follow_up(own, now, before)"):
                 found = any(step in part.split("$crate::")[0] for part in histories.split(
                     f"<$crate::{owner.tag.replace('-', '_')}::{owner.knowledge.fact}")[1:])
                 self.assertEqual(found, compares, (owner.tag, step))

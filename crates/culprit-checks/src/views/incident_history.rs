@@ -33,7 +33,8 @@ pub trait ReportedEpisode: RevisionEpisode<Intent: PartialEq> {
 }
 
 pub struct NativeLinks<'a> {
-    pub counter_baseline: Option<&'a DiagnosticEvidenceRef>,
+    /// What counters were compared with: when it began, when it was last seen, and when it was over.
+    pub baselines: Vec<&'a DiagnosticEvidenceRef>,
     pub replication: Option<(&'a DiagnosticEvidenceRef, &'a DiagnosticEvidenceRef)>,
     pub reused: Vec<(Message, &'a DiagnosticEvidenceRef)>,
     pub followups: Vec<&'a DiagnosticCaptureRef>,
@@ -275,8 +276,10 @@ fn evidence_links<E: ReportedEpisode>(
         link(message!("view.incident_history.evidence.latest"), &episode.latest, &availability),
     ];
     let native = revision.episode.native_links();
-    if let Some(baseline) = native.counter_baseline {
-        evidence.push(link(message!("incident.trend.evidence.baseline"), baseline, &availability));
+    for (index, baseline) in native.baselines.iter().enumerate() {
+        if !native.baselines[..index].contains(baseline) {
+            evidence.push(link(message!("incident.trend.evidence.baseline"), baseline, &availability));
+        }
     }
     if let Some((before, after)) = native.replication {
         evidence.push(link(message!("incident.trend.evidence.baseline"), before, &availability));

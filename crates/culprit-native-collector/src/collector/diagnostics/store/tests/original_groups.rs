@@ -1,6 +1,6 @@
 //! The queue and the archive each name the last incident of a recorded trouble that they know. Those can be two different
 //! ones, because the archive gets a diagnosis only after the queue has it.
-use super::super::original_history::{original_keys, select_original};
+use super::super::original_history::select_original;
 use super::{shared::seal, *};
 use crate::capture_fixtures::diagnostic_originals::mssql_database_errors;
 use crate::collector::{capture::test_capture_admission, diagnostics::analyze};
@@ -38,7 +38,7 @@ fn diagnose(files: &mut Files, hour: &str) -> Diagnosed {
     };
     let id = seal(files, request, source, records, None).observation_id;
     let read = files.diagnostic_input(&id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
-    let keys = original_keys(&read.source, &read.parent, &read.rows).unwrap();
+    let keys = read.original_evidence().unwrap().group_keys().unwrap();
     let [key] = &keys[..] else { panic!("one trouble") };
     let witness = files.original_history_witness().unwrap();
     let known = files.original_group_references(&keys).unwrap();

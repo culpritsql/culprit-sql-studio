@@ -14,7 +14,7 @@ use culprit_model::{NativeQueryIdentity, i18n::Message, message};
 use culprit_model::{ids::valid_evidence_key as valid_key, resources::LowSequenceHeadroom};
 use culprit_protocol::NativeRecordIdentity;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
-use culprit_protocol::diagnostic_revision::{AfterRestart, IncidentRecovery, NativeIncident};
+use culprit_protocol::diagnostic_revision::{AfterRestart, IncidentRecovery, NativeIncident, OldMoment};
 use culprit_protocol::own_incidents::{IncidentDetail, OwnIncident};
 use culprit_protocol::recipes::Trigger;
 use serde::{Deserialize, Serialize};
@@ -166,7 +166,10 @@ impl NativeIncident for MysqlDiagnosticIncident {
     fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
         match self {
             Self::ChannelStopped(failure) => failure.accepts_identity(identity),
-            Self::MysqlDigestRegression { regression } => &regression.end.reference.native_key == identity,
+            // One row has the counters of many statements, and the next read can have this one in another row.
+            Self::MysqlDigestRegression { .. } => {
+                identity.is_operational_from(crate::digest_history::MYSQL_DIGEST_SOURCE)
+            }
             Self::InnodbWaits { interval } => &interval.after.reference.native_key == identity,
             Self::InnodbPurgeBacklog { crossing } => &crossing.after.reference.native_key == identity,
             Self::ConnectionRefusals { interval } => &interval.after.reference.native_key == identity,
@@ -191,11 +194,26 @@ impl NativeIncident for MysqlDiagnosticIncident {
         }
     }
 
-    /// What a column has left changes with each row that is inserted.
+    /// What a column has left changes with each row that is inserted, and counters change all the time.
+    #[deny(clippy::wildcard_enum_match_arm)]
     fn happens_to(&self) -> Option<Vec<&str>> {
         match self {
             Self::AutoIncrementBoundary { column, .. } => Some(vec![column]),
-            _ => None,
+            Self::MysqlDigestRegression { regression } => {
+                Some(vec![&regression.digest.query_id, regression.schema().unwrap_or_default()])
+            }
+            Self::ConnectionRefusals { interval } => Some(vec![&interval.member]),
+            Self::InnodbPurgeBacklog { crossing } => Some(vec![&crossing.after.member]),
+            Self::InnodbWaits { interval } => Some(vec![interval.wait.metric(), &interval.member]),
+            Self::ReplicationMemberChange { interval } => {
+                Some(vec![interval.condition.name(), interval.after.member.name()])
+            }
+            Self::ChannelStopped(_)
+            | Self::ThreadPoolGroupStalled { .. }
+            | Self::GaleraNonPrimary
+            | Self::GaleraDisconnected
+            | Self::GroupMemberUnreachable { .. }
+            | Self::GroupMemberError { .. } => None,
         }
     }
 
@@ -208,11 +226,14 @@ impl NativeIncident for MysqlDiagnosticIncident {
             | Self::GaleraDisconnected
             | Self::GroupMemberUnreachable { .. }
             | Self::GroupMemberError { .. } => IncidentRecovery::CompleteScope(AfterRestart::GoesOn),
-            Self::MysqlDigestRegression { .. }
-            | Self::ConnectionRefusals { .. }
-            | Self::InnodbPurgeBacklog { .. }
-            | Self::InnodbWaits { .. }
-            | Self::ReplicationMemberChange { .. } => IncidentRecovery::PointOnly,
+            // The server only counts these, so each is something that happened between two reads. Nothing else tells of it.
+            Self::ConnectionRefusals { .. } | Self::InnodbWaits { .. } | Self::ReplicationMemberChange { .. } => {
+                IncidentRecovery::Moment(OldMoment::OnlyInAnIncident)
+            }
+            // A statement can stay slow, and the old versions stay on the disk.
+            Self::MysqlDigestRegression { .. } | Self::InnodbPurgeBacklog { .. } => {
+                IncidentRecovery::Compared(AfterRestart::GoesOn)
+            }
             Self::AutoIncrementBoundary { .. } => IncidentRecovery::Listed(AfterRestart::GoesOn),
         }
     }

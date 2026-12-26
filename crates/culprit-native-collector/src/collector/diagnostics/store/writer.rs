@@ -405,11 +405,7 @@ impl Files {
             let rows = current.original_rows();
             Some(Box::new(HeavyStatementEvidence::new(&current.source, &current.parent, &rows, recorded)?))
         } else if !update.revisions.is_empty() && diagnostic_original_source_kind(&current.source).is_some() {
-            Some(Box::new(
-                DiagnosticOriginalEvidence::new(&current.source, &current.parent, &current.original_rows())?
-                    .with_history(current.checkpoint.as_ref(), &current.replication_predecessors)?
-                    .with_counter_predecessors(&current.counter_predecessors)?,
-            ))
+            Some(Box::new(current.original_evidence()?))
         } else {
             None
         };

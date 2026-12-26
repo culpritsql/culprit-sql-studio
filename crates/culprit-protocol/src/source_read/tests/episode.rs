@@ -208,6 +208,8 @@ pub(crate) enum Signal {
     LostMoment,
     /// A state that every complete read lists for as long as it lasts.
     Listed,
+    /// A state that only two reads together show.
+    Compared,
 }
 /// The row in which every read shows it.
 pub(crate) static TASK: LazyLock<NativeRecordIdentity> = LazyLock::new(|| evidence("first").native_key);
@@ -223,12 +225,13 @@ impl RevisionSignal for Signal {
             Self::Waits => RecoveryBasis::Population { quiet_for: std::time::Duration::ZERO },
             Self::OneCapture | Self::Moment | Self::LostMoment => RecoveryBasis::PointOnly,
             Self::Listed => RecoveryBasis::Listed(&TASK),
+            Self::Compared => RecoveryBasis::Compared,
         }
     }
     fn after_restart(&self) -> Option<AfterRestart> {
         match self {
             Self::Waits => Some(AfterRestart::Over),
-            Self::Listed => Some(AfterRestart::GoesOn),
+            Self::Listed | Self::Compared => Some(AfterRestart::GoesOn),
             Self::OneCapture | Self::Moment | Self::LostMoment => None,
         }
     }
@@ -236,14 +239,14 @@ impl RevisionSignal for Signal {
         match self {
             Self::Moment => Some(OldMoment::ShownElsewhere),
             Self::LostMoment => Some(OldMoment::OnlyInAnIncident),
-            Self::Waits | Self::OneCapture | Self::Listed => None,
+            Self::Waits | Self::OneCapture | Self::Listed | Self::Compared => None,
         }
     }
     fn original_identity(&self) -> Option<&NativeRecordIdentity> {
-        (*self == Self::Listed).then_some(&*TASK)
+        matches!(self, Self::Listed | Self::Compared).then_some(&*TASK)
     }
     fn original_span(&self) -> Option<OriginalSpan<'_>> {
-        (*self == Self::Listed).then_some(OriginalSpan::Current)
+        matches!(self, Self::Listed | Self::Compared).then_some(OriginalSpan::Current)
     }
     fn key(&self) -> Result<String> {
         Ok("waits".into())

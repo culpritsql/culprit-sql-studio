@@ -331,10 +331,13 @@ impl<'a> StagedDiagnostics<'a> {
                 && episode.signal.heavy_statement().is_none()
                 && !is_new_process
             {
-                let original = original_source_evidence(store, capture, original_sources).await?;
-                if intent.is_some_and(|intent| intent.shared_owner.is_some())
-                    || original.recovery_proof(episode).as_ref() != Some(proof)
-                {
+                let shown = if let Some(before) = proof.compared_with() {
+                    let [before, original] = neighbours(store, capture, before, original_sources).await?;
+                    original.compared_recovery_proof(episode, before)?
+                } else {
+                    original_source_evidence(store, capture, original_sources).await?.recovery_proof(episode)
+                };
+                if intent.is_some_and(|intent| intent.shared_owner.is_some()) || shown.as_ref() != Some(proof) {
                     return Err(locate_error!(
                         invalid(),
                         "delivery.staged_diagnostics.original_recovery_proof_matches"

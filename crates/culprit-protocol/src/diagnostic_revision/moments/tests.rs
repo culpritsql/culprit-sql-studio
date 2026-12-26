@@ -252,3 +252,22 @@ fn a_time_without_its_zone_counts_as_old_only_if_it_is_in_every_zone() {
     }
     assert!(!Moment::numbered(7, None).is_long_over(&read_at), "nobody knows when it was");
 }
+
+/// The server has one number for all of them. It has grown between two reads, and nobody knows when exactly.
+#[test]
+fn what_the_server_only_counts_happened_between_two_reads() {
+    let clock = |time: &str| format!("2026-10-01T{time}:00Z");
+    let between = |after: &str, until: &str| Moment::between(&clock(after), &clock(until)).unwrap();
+    let (first, next) = (between("03:10", "03:15"), between("03:20", "03:25"));
+    assert!(first.is_valid() && !between("03:15", "03:10").is_valid());
+
+    let once = incident(Signal::LostMoment).with_moments(&in_order(vec![first.clone()]), None);
+    assert!(once.moments_are_consistent());
+    let known = once.moments.as_ref().unwrap();
+    assert!(known.later(std::slice::from_ref(&first)).is_empty(), "the same two reads say nothing new");
+    assert_eq!(known.later(&[first, next.clone()]), [next]);
+    assert_eq!(
+        once.seen().map(|at| at.canonical()),
+        ["03:10", "03:15"].map(|time| { UtcInstant::parse(&clock(time)).unwrap().canonical() })
+    );
+}

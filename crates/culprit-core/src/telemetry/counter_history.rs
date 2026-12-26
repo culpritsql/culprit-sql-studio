@@ -1,15 +1,20 @@
 //! Adjacent scheduled captures support exact native counter intervals. Each engine owns the meaning of its counters.
 use super::{
-    CollectionDescription, DiagnosticOriginalEvidence, DiagnosticOriginalRow, DiagnosticScope, DiagnosticSourceKind,
-    EngineIncident, ProviderIncidentSource, Result, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
-    TelemetryRecord, diagnostic_original_source_kind,
+    CollectionDescription, DiagnosticOriginalCondition, DiagnosticOriginalEvidence, DiagnosticOriginalRow,
+    DiagnosticScope, DiagnosticSignal, DiagnosticSourceKind, EngineIncident, ProviderIncident, ProviderIncidentSource,
+    Result, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, TelemetryRecord,
+    diagnostic_original_source_kind,
 };
 use crate::ObservationBody;
+use culprit_check_kit::incident_limit::LimitedIncident;
 use culprit_model::error_detail::CollectionStop;
 pub use culprit_protocol::counter_history::counter_history_predecessors;
 use culprit_protocol::{
     DiagnosticEvidenceRef, DiagnosticOriginals, StateSnapshotDescription, capture_digest,
-    counter_history::{AdjacentCounters, CounterHistoryCapture, CounterHistoryFamily},
+    counter_history::{
+        AdjacentCounterReadings, AdjacentCounters, CounterEvidence, CounterHistoryCapture, CounterHistoryFamily,
+    },
+    diagnostic_revision::{Comparison, RevisionSignal},
     own_histories::{HistoryCapture, HistoryRow},
     replication_pressure::{ReplicationMemberSource, replication_scope_complete},
 };
@@ -153,14 +158,9 @@ impl CounterIncidentInterval<'_> {
             return Ok(false);
         }
         if self.series().is_none() {
-            let Some((after, before)) = later.replication_frame().zip(earlier.replication_frame()) else {
-                return Ok(false);
-            };
-            return Ok(after.precedes(before)?
-                && after
-                    .local_counters()
-                    .zip(before.local_counters())
-                    .is_some_and(|(after, before)| self.lies_between(after, &[before])));
+            return Ok(self
+                .members(earlier, later)?
+                .is_some_and(|[before, after]| self.lies_between(after, &[before])));
         }
         let before = baseline.into_iter().chain([earlier]).map(DiagnosticOriginalEvidence::counter_frame);
         let Some((after, before)) = later.counter_frame().zip(before.collect::<Option<Vec<_>>>()) else {
@@ -169,12 +169,38 @@ impl CounterIncidentInterval<'_> {
         Ok(after.following(&before).is_some_and(|before| self.lies_between(after.readings(), &before)))
     }
 
-    pub(in crate::telemetry) fn matches_frame(self, capture: &DiagnosticOriginalEvidence) -> bool {
-        let readings = match self.series() {
-            Some(_) => capture.counter_frame().map(CounterIncidentFrame::readings),
-            None => capture.replication_frame().and_then(|frame| frame.local_counters()),
-        };
-        readings.is_some_and(|readings| self.ends_in(readings))
+    /// What two captures that follow each other have of the member of a replication group.
+    fn members<'c>(
+        self,
+        earlier: &'c DiagnosticOriginalEvidence,
+        later: &'c DiagnosticOriginalEvidence,
+    ) -> Result<Option<[&'c CounterReadings; 2]>> {
+        let Some((after, before)) = later.replication_frame().zip(earlier.replication_frame()) else { return Ok(None) };
+        if !after.precedes(before)? {
+            return Ok(None);
+        }
+        Ok(before.local_counters().zip(after.local_counters()).map(|(before, after)| [before, after]))
+    }
+
+    /// The readings of two captures that follow each other, the earlier ones first. `None` if they can't be compared.
+    pub(in crate::telemetry) fn neighbours<'c>(
+        self,
+        earlier: &'c DiagnosticOriginalEvidence,
+        later: &'c DiagnosticOriginalEvidence,
+    ) -> Result<Option<[&'c CounterReadings; 2]>> {
+        if self.series().is_none() {
+            return self.members(earlier, later);
+        }
+        let Some((after, before)) = later.counter_frame().zip(earlier.counter_frame()) else { return Ok(None) };
+        Ok(after.directly_before([before]).map(|before| [before, after.readings()]))
+    }
+
+    /// Whether this capture can have a row of these counters.
+    pub(super) fn is_counted_in(self, source: &CollectionDescription) -> bool {
+        match self.series() {
+            Some(series) => series_of(source) == Some(series),
+            None => replication_scope_complete(source),
+        }
     }
 
     pub(super) fn matches_after(self, source: &CollectionDescription, row: &TelemetryRecord) -> bool {
@@ -188,5 +214,40 @@ impl CounterIncidentInterval<'_> {
             && history_capture(source)
                 .zip(history_row(source, reference, row))
                 .is_some_and(|(capture, row)| self.confirms(&capture, &row))
+    }
+}
+
+/// What two reads that follow each other say about an incident of a counter.
+pub(super) struct Compared {
+    pub rows: Comparison,
+    pub is_over: bool,
+}
+
+/// A busy server counts some of these all the time. Below its limit that is no trouble, and no further time of one either.
+pub(super) fn is_everyday(change: &ProviderIncident) -> bool {
+    change.native().recovery_policy().is_moment() && !change.opens_an_incident()
+}
+
+pub(super) fn both_rows(evidence: CounterEvidence<'_>) -> Comparison {
+    Comparison { observation: evidence.after.clone(), compared_with: evidence.before.clone() }
+}
+
+impl DiagnosticSignal {
+    /// Whether this change of counters belongs to the incident.
+    pub(super) fn is_about_change(&self, change: &ProviderIncident) -> bool {
+        let Self::OriginalObservation { condition, .. } = self else { return false };
+        condition.is_same_trouble(&DiagnosticOriginalCondition::Provider { incident: change.clone() })
+    }
+
+    /// `None` if they can't tell. A moment is there again if the same counter has grown once more.
+    pub(super) fn compared(&self, before: &CounterReadings, now: &CounterReadings) -> Option<Compared> {
+        if !self.is_moment() {
+            let next = self.counter_interval()?.follow_up(now, before)?;
+            return Some(Compared { rows: both_rows(next.evidence), is_over: next.is_over });
+        }
+        let shown = |change: &ProviderIncident| self.is_about_change(change) && !is_everyday(change);
+        let again = now.changes_after(&[before]).into_iter().map(ProviderIncident::Engine).find(shown)?;
+        let evidence = again.counter_interval()?.evidence();
+        Some(Compared { rows: both_rows(evidence), is_over: false })
     }
 }

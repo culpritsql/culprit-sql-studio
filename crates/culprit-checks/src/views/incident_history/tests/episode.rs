@@ -263,7 +263,7 @@ impl RevisionEpisode for Episode {
 }
 impl ReportedEpisode for Episode {
     fn native_links(&self) -> NativeLinks<'_> {
-        NativeLinks { counter_baseline: None, replication: None, reused: Vec::new(), followups: Vec::new() }
+        NativeLinks { baselines: Vec::new(), replication: None, reused: Vec::new(), followups: Vec::new() }
     }
     fn native_guidance(&self) -> Guidance {
         Guidance {

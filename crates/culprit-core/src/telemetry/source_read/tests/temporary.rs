@@ -102,6 +102,7 @@ fn fixture(snapshot_protector: bool) -> Fixture {
         peers: vec![],
         left_out: 0,
         definitions: vec![],
+        compared_with: None,
         verdict: None,
     });
     episode.analysis = DiagnosticAnalysisStatus::Unresolved;

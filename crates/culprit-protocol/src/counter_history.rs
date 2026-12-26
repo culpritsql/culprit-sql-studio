@@ -249,6 +249,16 @@ impl<ScopeSource, T> AdjacentCounters<ScopeSource, T> {
         .then_some(&before.readings)
     }
 
+    /// The readings of the last capture before this one, if nothing is missing between the two. Journal pins can come in any
+    /// order, so the native clocks decide it.
+    pub fn directly_before<'a>(&self, before: impl IntoIterator<Item = &'a Self>) -> Option<&'a T>
+    where
+        ScopeSource: 'a,
+        T: 'a,
+    {
+        self.previous(before.into_iter().max_by_key(|capture| capture.bounds.end())?)
+    }
+
     /// The readings of the captures before this one, if each of them leads to the next one and the last one to this. A
     /// recorded change names every capture by its part in it, so nobody puts them in another order here.
     pub fn following<'a>(&'a self, before: &[&'a Self]) -> Option<Vec<&'a T>> {

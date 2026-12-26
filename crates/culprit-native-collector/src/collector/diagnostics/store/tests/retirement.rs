@@ -673,7 +673,7 @@ async fn caching_an_archived_body_preserves_the_charge_for_reconciled_original_h
     let id = &capture.observation_id;
     let archived = fixture.archive(&capture, true).await;
     let input = fixture.files.diagnostic_input(id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
-    let keys = super::super::original_history::original_keys(&input.source, &input.parent, &input.rows).unwrap();
+    let keys = input.original_evidence().unwrap().group_keys().unwrap();
     let witness = fixture.files.original_history_witness().unwrap();
     let references = fixture.files.original_group_references(&keys).unwrap();
     let before = fixture.metadata_charge(id).unwrap();

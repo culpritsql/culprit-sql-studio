@@ -83,6 +83,11 @@ async fn undo_history_must_cross_the_same_native_target_on_the_same_instance_and
         history_length(22, 12, Some(3), "second", true),
     ];
     let mut previous = None;
+    let mut opened = None;
+    // The incident goes on with the second read above the limit. Without a limit nobody can tell, and two reads below it end
+    // the incident.
+    let later =
+        [(2, DiagnosticLifecycle::Active), (3, DiagnosticLifecycle::Uncertain), (5, DiagnosticLifecycle::Resolved)];
     for (index, frame) in frames.into_iter().enumerate() {
         let capture = history.capture(frame).await;
         let revisions = history.analyze_and_replay(&capture).await;
@@ -98,6 +103,10 @@ async fn undo_history_must_cross_the_same_native_target_on_the_same_instance_and
             assert_eq!(change.after.history_length.get(), cap + 1);
             assert_eq!(revision.episode.scope.measurement_scope, MeasurementScope::Server);
             assert!(revision.inputs.contains(&change.before.reference));
+            opened = Some(revision.episode.id.clone());
+        } else if let Some((_, lifecycle)) = later.iter().find(|(at, _)| *at == index) {
+            let [revision] = revisions.as_slice() else { panic!("the same incident at {index}") };
+            assert_eq!((&revision.episode.lifecycle, Some(&revision.episode.id)), (lifecycle, opened.as_ref()));
         } else {
             assert!(revisions.is_empty(), "unexpected incident at {index}");
         }

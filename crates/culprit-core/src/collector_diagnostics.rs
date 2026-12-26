@@ -114,15 +114,14 @@ impl DiagnosticAnalysisInput<'_> {
                 DiagnosticFocusUpdate::publish(target, self.parent, watch, ended, recorded, episodes, Vec::new())?
             }
             DiagnosticRoute::Original(_) => {
-                let mut original = DiagnosticOriginalEvidence::new(self.source, self.parent, self.rows)?;
+                let mut original = DiagnosticOriginalEvidence::new(self.source, self.parent, self.rows)?
+                    .with_history(self.checkpoint, self.replication_predecessors)?
+                    .with_counter_predecessors(self.checkpoint, self.counter_predecessors)?;
+                // Only the reads before this one show what a counter says, so its groups are known by now and not earlier.
                 if let Some(history) = self.original_history {
                     history_missing = original.leave_out_unknown(|group| history.contains_key(group))?;
                 }
-                original
-                    .with_history(self.checkpoint, self.replication_predecessors)?
-                    .with_counter_predecessors(self.counter_predecessors)?
-                    .observe(self.checkpoint, self.historical_episodes, analyzed_at)?
-                    .into_commit()
+                original.observe(self.checkpoint, self.historical_episodes, analyzed_at)?.into_commit()
             }
             // The result needs its original basis, which only the source-read path can supply.
             DiagnosticRoute::SourceRead => return Err(locate_error!(CollectionStop::InvalidPage.error())),

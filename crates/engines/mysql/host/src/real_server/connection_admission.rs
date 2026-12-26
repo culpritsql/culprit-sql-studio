@@ -25,7 +25,7 @@ async fn operational_interval_explains_logins_refused_at_the_server_connection_l
     assert_eq!(final_count.checked_sub(initial), Some(NEW_ERRORS.into()));
     let after = fixture.capture(&mut captures, "connection-refusals").await;
     let earlier = original_evidence(&before);
-    let latest = original_evidence(&after).with_counter_history(earlier.counter_frame()).unwrap();
+    let latest = after_the_read(&earlier, original_evidence(&after));
     let at = &after.manifest.description.as_ref().unwrap().observation.snapshot().unwrap().observed_until;
     let update = latest.observe(None, &[], at).unwrap();
     let interval = update

@@ -70,14 +70,16 @@ async fn only_new_instance_waits_in_a_continuous_window_survive_sealed_archive_r
     let mut history = sealed_history::SealedHistory::new().await;
     let mut prior = None;
     let base = 9_007_199_254_740_993;
+    let mut known = std::collections::BTreeSet::new();
     let frames = [
         metrics(0, base, "a", ENABLED, None),
         metrics(2, base + 10, "a", ENABLED, None),
         metrics(4, base + 19, "a", ENABLED, None),
-        metrics(6, base + 40, "a", ENABLED, Some(RESET)),
-        metrics(8, base + 60, "b", ENABLED, Some(RESET)),
-        metrics(10, base + 80, "b", "2020-01-01T12:00:10Z", None),
-        metrics(12, base + 89, "b", "2020-01-01T12:00:10Z", None),
+        metrics(6, base + 29, "a", ENABLED, None),
+        metrics(8, base + 40, "a", ENABLED, Some(RESET)),
+        metrics(10, base + 60, "b", ENABLED, Some(RESET)),
+        metrics(12, base + 80, "b", "2020-01-01T12:00:12Z", None),
+        metrics(14, base + 89, "b", "2020-01-01T12:00:12Z", None),
     ];
     for (index, frame) in frames.into_iter().enumerate() {
         let capture = history.capture(frame).await;
@@ -95,6 +97,8 @@ async fn only_new_instance_waits_in_a_continuous_window_survive_sealed_archive_r
                 assert_eq!(Some(&interval.before.reference.capture), prior.as_ref());
                 assert!(revision.inputs.contains(&interval.before.reference));
                 assert_eq!(revision.episode.scope.measurement_scope, MeasurementScope::Server);
+                assert_eq!(sealed_history::times(revision, [prior.as_ref().unwrap(), &capture]), 1);
+                known.insert(revision.episode.id.clone());
                 waits.insert(interval.wait);
             }
             assert_eq!(
@@ -105,6 +109,13 @@ async fn only_new_instance_waits_in_a_continuous_window_survive_sealed_archive_r
                     InnodbWait::LockTimeout
                 ])
             );
+        } else if index == 3 {
+            // Ten more of each: the same three incidents, and none for the nine in between.
+            let again = revisions.iter().map(|revision| {
+                assert_eq!(sealed_history::times(revision, [prior.as_ref().unwrap(), &capture]), 2);
+                revision.episode.id.clone()
+            });
+            assert_eq!(again.collect::<std::collections::BTreeSet<_>>(), known);
         } else {
             assert!(revisions.is_empty(), "unexpected interval at {index}");
         }

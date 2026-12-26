@@ -42,7 +42,7 @@ async fn two_scheduled_metric_reads_explain_real_innodb_lock_timeouts() {
     }
     let after = fixture.capture(&mut captures, "lock-timeout").await;
     let earlier = original_evidence(&before);
-    let latest = original_evidence(&after).with_counter_history(earlier.counter_frame()).unwrap();
+    let latest = after_the_read(&earlier, original_evidence(&after));
     let description = after.manifest.description.as_ref().unwrap();
     let update = latest.observe(None, &[], &description.observation.snapshot().unwrap().observed_until).unwrap();
     let timeouts = update

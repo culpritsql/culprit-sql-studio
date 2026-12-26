@@ -263,13 +263,13 @@ impl DiagnosticOriginalCondition {
 
     pub(super) fn groups_originals(&self) -> bool {
         self.group_namespace().is_some()
-            || self.recovery_policy().is_moment() && self.happens_to().is_some()
+            || self.recovery_policy().is_named_by_its_subject() && self.happens_to().is_some()
             || self.replication_pressure().is_some()
             || matches!(self, Self::HeavyStatement { .. })
     }
 
-    /// What the incident is about, if that isn't everything that the condition says. Whatever lasts keeps its row, and each
-    /// record of a moment is a row of its own.
+    /// What the incident is about, if that isn't everything that the condition says. Whatever lasts keeps its row, if this
+    /// has nothing else in it.
     pub(super) fn group_digest(&self, row: &NativeRecordIdentity) -> Option<Result<String>> {
         if let Some(trigger) = self.replication_pressure() {
             return Some(culprit_protocol::capture_digest(&(
@@ -286,8 +286,11 @@ impl DiagnosticOriginalCondition {
         }
         if let Some(subject) = self.happens_to() {
             let trouble = (self.trigger().name(), subject);
-            return Some(if self.recovery_policy().is_moment() {
+            let policy = self.recovery_policy();
+            return Some(if policy.is_moment() {
                 culprit_protocol::capture_digest(&("diagnostic-moment-v1", trouble.0, trouble.1))
+            } else if policy.is_named_by_its_subject() {
+                culprit_protocol::capture_digest(&("diagnostic-change-v1", trouble.0, trouble.1))
             } else {
                 culprit_protocol::capture_digest(&("diagnostic-state-v1", trouble.0, trouble.1, row))
             });
@@ -309,7 +312,7 @@ impl DiagnosticOriginalCondition {
 
     /// Whether a row that shows `other` belongs to the same trouble. The next time of a moment has a time of its own, and
     /// what lasts can have other numbers by then.
-    pub(super) fn is_same_trouble(&self, other: &Self) -> bool {
+    pub(in crate::telemetry) fn is_same_trouble(&self, other: &Self) -> bool {
         match (self.happens_to(), other.happens_to()) {
             (Some(one), Some(another)) => one == another && self.trigger().name() == other.trigger().name(),
             _ => self == other,
@@ -484,6 +487,23 @@ impl DiagnosticEpisode {
         }
         self.history().original_group_key()
     }
+    /// Whether this row belongs to the counters that the incident is about.
+    fn is_counted_in(&self, source: &CollectionDescription, row: &TelemetryRecord) -> bool {
+        let DiagnosticSignal::OriginalObservation { condition, .. } = &self.signal else { return false };
+        condition.accepts_identity(&row.native_identity())
+            && condition.counter_interval().is_some_and(|opened| opened.is_counted_in(source))
+    }
+
+    /// Whether the report compares two rows of the same counters. The whole reads show what they say.
+    pub(crate) fn report_compares(
+        &self,
+        now: (&CollectionDescription, &TelemetryRecord),
+        before: (&CollectionDescription, &TelemetryRecord),
+    ) -> bool {
+        self.report.as_ref().is_some_and(|report| report.compared_with().is_some())
+            && [now, before].into_iter().all(|(source, row)| self.is_counted_in(source, row))
+    }
+
     pub fn original_observation_matches(&self, source: &CollectionDescription, row: &TelemetryRecord) -> bool {
         let DiagnosticSignal::OriginalObservation { condition, native_key } = &self.signal else {
             return false;
@@ -492,7 +512,10 @@ impl DiagnosticEpisode {
             && (condition.groups_originals() || native_key == &row.native_identity())
             && source.can_show(self)
             && match condition {
-                DiagnosticOriginalCondition::Provider { incident } => incident.matches_point(source, row),
+                // The row says what its counters were. That they show the same again takes the row before as well.
+                DiagnosticOriginalCondition::Provider { incident } => {
+                    incident.matches_point(source, row) || self.latest != self.first && self.is_counted_in(source, row)
+                }
                 // Which statement a row belongs to is known to the analysis of the whole hour.
                 DiagnosticOriginalCondition::HeavyStatement { .. } => true,
                 _ => DiagnosticOriginalCondition::from_record(source, row)

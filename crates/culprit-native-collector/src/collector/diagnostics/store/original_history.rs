@@ -30,15 +30,9 @@ impl CaptureStore {
         super::input::count_reference_body_reads(|| self.original_group_references(keys))
     }
 
-    pub(super) fn original_history_episodes(
-        &mut self,
-        source: &CollectionDescription,
-        parent: &DiagnosticCaptureRef,
-        rows: &[DiagnosticInputRow],
-        reconciled: Option<&BTreeMap<String, Option<DiagnosticEvidenceRef>>>,
-    ) -> Result<Vec<DiagnosticEpisode>> {
-        let Some(reconciled) = reconciled else { return Ok(vec![]) };
-        let keys = original_keys(source, parent, rows)?;
+    pub(super) fn original_history_episodes(&mut self, input: &DiagnosticInput) -> Result<Vec<DiagnosticEpisode>> {
+        let Some(reconciled) = &input.original_history else { return Ok(vec![]) };
+        let keys = input.original_evidence()?.group_keys()?;
         Ok(self.original_history_selection(&keys, Some(reconciled))?.episodes)
     }
 
@@ -48,10 +42,8 @@ impl CaptureStore {
         archived: Option<&BTreeMap<String, Option<DiagnosticEvidenceRef>>>,
     ) -> Result<OriginalHistorySelection> {
         culprit_evidence::delivery::originals::validate_original_group_keys(keys)?;
-        let own = keys.iter().collect::<BTreeSet<_>>();
-        if archived.is_some_and(|entries| entries.keys().any(|key| !own.contains(key))) {
-            return Err(locate_error!(integrity()));
-        }
+        // The archive can have answered about more groups than these. If a read before this one was damaged since then, its
+        // counters can't be compared any more.
         let mut captures = BTreeMap::<String, OriginalCaptureRequests>::new();
         for key in keys {
             let hint = self.journal.with_conn(|conn| stored::original_group(conn, key))?;
@@ -161,7 +153,7 @@ impl CaptureStore {
             return Ok(HistoryStep::Stale(moved));
         }
         let mut input = self.diagnostic_input_base(observation, DIAGNOSTIC_CONTROLLER_VERSION)?;
-        let keys = original_keys(&input.source, &input.parent, &input.rows)?;
+        let keys = input.original_evidence()?.group_keys()?;
         let OriginalHistorySelection { references, episodes: historical } =
             self.original_history_selection(&keys, Some(&reconciled))?;
         reconciled = references;
@@ -253,18 +245,6 @@ pub(super) fn select_original(
     }
     selected.insert(key.to_owned(), (reference.clone(), episode.clone()));
     Ok(())
-}
-
-pub(crate) fn original_keys(
-    source: &CollectionDescription,
-    parent: &DiagnosticCaptureRef,
-    rows: &[DiagnosticInputRow],
-) -> Result<Vec<String>> {
-    let rows = rows
-        .iter()
-        .map(|row| DiagnosticOriginalRow { reference: &row.reference, record: &row.row.record })
-        .collect::<Vec<_>>();
-    DiagnosticOriginalEvidence::new(source, parent, &rows)?.group_keys()
 }
 
 pub(super) fn record_original_groups(

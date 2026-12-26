@@ -1,5 +1,8 @@
 //! Continuity and regression thresholds for one native statement digest lifetime.
-use culprit_check_kit::{incident_limit::Extent, work_comparison::got_slower};
+use culprit_check_kit::{
+    incident_limit::Extent,
+    work_comparison::{MIN_RECENT_RUNS, got_slower},
+};
 use culprit_model::{Counter, NativeQueryIdentity, ObservationBounds, StateSourceCoverage, UtcInstant};
 use culprit_model::{
     i18n::{Message, MessageValue},
@@ -142,6 +145,17 @@ impl MysqlDigestRegression {
     }
     pub fn is_valid(&self) -> bool {
         self.windows().is_some()
+    }
+
+    pub fn schema(&self) -> Option<&str> {
+        self.digest.qualifiers.get("schema").map(String::as_str)
+    }
+
+    /// Whether the statement is as fast again as it was before the incident. `None` if it hasn't run often enough since.
+    fn is_over(&self, before: &MysqlDigestReading, now: &MysqlDigestReading) -> Option<bool> {
+        let usual = DigestWork::between(&self.start, &self.middle)?;
+        let recent = DigestWork::between(before, now)?;
+        (recent.executions as f64 >= MIN_RECENT_RUNS).then(|| !recent.regressed_from(&usual))
     }
 
     /// How much more time the later runs took than as many of the earlier ones.

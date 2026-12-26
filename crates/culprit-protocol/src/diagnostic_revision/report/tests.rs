@@ -50,6 +50,7 @@ fn a_report_links_the_texts_of_every_read_that_has_some() {
         peers: vec![row("hour", 1)],
         left_out: 0,
         definitions,
+        compared_with: None,
         verdict: None,
     };
     let listed =
@@ -64,4 +65,21 @@ fn a_report_links_the_texts_of_every_read_that_has_some() {
     assert!(!report(vec![row("hour", 2)]).is_valid(), "a measurement that isn't one of its peers is no text");
     assert!(!report(vec![text("hour", operational("block-1"))]).is_valid());
     assert!(!report(vec![listed.clone(), listed]).is_valid());
+}
+
+#[test]
+fn a_report_about_a_counter_links_the_read_that_it_was_compared_with() {
+    let report = |before: DiagnosticEvidenceRef| DiagnosticReport::<(), NoAnswer>::OriginalObservation {
+        observation: row("now", 0),
+        peers: vec![],
+        left_out: 0,
+        definitions: vec![],
+        compared_with: Some(Box::new(before)),
+        verdict: None,
+    };
+    let compared = report(row("before", 3));
+    assert!(compared.is_valid());
+    assert_eq!(compared.compared_with(), Some(&row("before", 3)));
+    assert!(compared.references().eq([&row("now", 0), &row("before", 3)]));
+    assert!(!report(row("now", 3)).is_valid(), "one read has nothing to compare");
 }

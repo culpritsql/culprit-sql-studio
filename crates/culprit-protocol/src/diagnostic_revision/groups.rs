@@ -37,18 +37,17 @@ fn largest<Row>(mut rows: Vec<Row>, share: impl Fn(&Row) -> u64) -> Vec<Row> {
     rows
 }
 
-/// Counters end at an exact observation. A confirmed condition can continue after its opening receipt.
+/// A confirmed condition can continue after its opening receipt.
 #[derive(Clone, Copy)]
 pub enum OriginalSpan<'a> {
     Historical,
     Current,
-    Interval { after: &'a DiagnosticEvidenceRef },
     Confirmed { confirmation: &'a DiagnosticEvidenceRef },
 }
 
 impl OriginalSpan<'_> {
     pub fn is_point(self) -> bool {
-        matches!(self, Self::Historical | Self::Interval { .. })
+        matches!(self, Self::Historical)
     }
 
     pub(super) fn accepts<S, Signal: RevisionSignal, Report, Stages>(
@@ -64,7 +63,6 @@ impl OriginalSpan<'_> {
         }
         match self {
             Self::Historical | Self::Current => true,
-            Self::Interval { after } => after == &history.first && history.latest == history.first,
             Self::Confirmed { confirmation } => confirmation == &history.first && history.peak.is_none(),
         }
     }
@@ -98,11 +96,20 @@ pub enum OriginalState<Signal> {
     Unclassified,
 }
 
+/// A row whose counters show something only together with those of the read before.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Comparison {
+    pub observation: DiagnosticEvidenceRef,
+    pub compared_with: DiagnosticEvidenceRef,
+}
+
 /// Transport order, acquisition time and recovery evidence all belong to one authenticated input.
 pub struct OriginalGroups<Signal, Verdict> {
     input: DiagnosticCaptureRef,
     acquisition: OriginalAcquisition,
     groups: BTreeMap<String, Group<Signal, Verdict>>,
+    /// What this read, together with the one before it, shows to be over.
+    improved: BTreeMap<String, Comparison>,
 }
 
 pub struct GroupReport<'a, Signal, Verdict, Native> {
@@ -142,6 +149,37 @@ struct Group<Signal, Verdict> {
     crowd_in: Option<String>,
     sampled: Option<SampledWait>,
     moments: Vec<Moment>,
+    compared_with: Option<DiagnosticEvidenceRef>,
+}
+
+impl<Signal, Verdict: Copy> Group<Signal, Verdict> {
+    /// One that whoever compared the reads has found, and not the rows of one read by themselves.
+    fn found_elsewhere(signal: Signal, observation: DiagnosticEvidenceRef, opens_a_case: bool) -> Self {
+        Self {
+            signal,
+            observation,
+            peers: Vec::new(),
+            left_out: 0,
+            verdict: None,
+            opens_a_case,
+            least_times: 1,
+            crowd_in: None,
+            sampled: None,
+            moments: Vec::new(),
+            compared_with: None,
+        }
+    }
+
+    fn report<Native>(&self) -> DiagnosticReport<Verdict, Native> {
+        DiagnosticReport::OriginalObservation {
+            verdict: self.verdict,
+            observation: self.observation.clone(),
+            peers: self.peers.clone(),
+            left_out: self.left_out,
+            definitions: Vec::new(),
+            compared_with: self.compared_with.clone().map(Box::new),
+        }
+    }
 }
 
 type Rows<'a, 'row, Signal, Row> = Vec<(Signal, &'a DiagnosticOriginalRow<'row, Row>)>;
@@ -241,10 +279,11 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
                 } else {
                     moments::in_order(moments)
                 },
+                compared_with: None,
             };
             groups.insert(key, group);
         }
-        Ok(Self { input: originals.input().clone(), acquisition, groups })
+        Ok(Self { input: originals.input().clone(), acquisition, groups, improved: BTreeMap::new() })
     }
 
     pub fn input(&self) -> &DiagnosticCaptureRef {
@@ -274,35 +313,66 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
         recovered: impl FnOnce(&ReplicationPressureTrigger<Signal::Gauge>) -> Option<ReplicationPressurePoint>,
     ) -> Option<DiagnosticRecoveryProof> {
         let OriginalAcquisition::Snapshot(inventory) = &self.acquisition else { return None };
+        let key = history.signal.key().ok()?;
         // The read shows it, even if its time was too early to go on with the incident.
-        if self.groups.contains_key(&history.signal.key().ok()?) {
+        if self.groups.contains_key(&key) {
             return None;
         }
-        inventory.proof(&self.input, scope, history, recovered)
+        inventory.proof(&self.input, scope, history, recovered, self.improved.get(&key))
     }
 
-    /// An interval or confirmed signal already names its exact row. It cannot
-    /// replace a group that the original population or another interval supplied.
-    /// Whoever compared the reads knows whether the change reaches its limit.
+    /// The same for one incident and what somebody else has compared.
+    pub fn improvement_proof<Source: DiagnosticSource, Report, Stages>(
+        &self,
+        scope: &DiagnosticScope<Source>,
+        history: &EpisodeHistory<Source, Signal, Report, Stages>,
+        improved: &Comparison,
+    ) -> Option<DiagnosticRecoveryProof> {
+        let OriginalAcquisition::Snapshot(inventory) = &self.acquisition else { return None };
+        inventory.proof(&self.input, scope, history, |_| None, Some(improved))
+    }
+
+    /// A confirmed signal already names its exact row. Whoever compared the reads knows whether it reaches its limit.
     pub fn record(&mut self, signal: Signal, observation: DiagnosticEvidenceRef, opens_a_case: bool) -> Result<()> {
-        if !observation.belongs_to(&self.input) {
+        self.insert(Group::found_elsewhere(signal, observation, opens_a_case))
+    }
+
+    /// A change of counters. `happened` says between which reads it was, if it doesn't last.
+    pub fn record_change(
+        &mut self,
+        signal: Signal,
+        Comparison { observation, compared_with }: Comparison,
+        happened: Option<Moment>,
+        opens_a_case: bool,
+    ) -> Result<()> {
+        if signal.is_moment() != happened.as_ref().is_some_and(Moment::is_valid) {
             return Err(invalid_page());
         }
-        let Entry::Vacant(slot) = self.groups.entry(signal.key()?) else {
+        self.insert(Group {
+            moments: happened.into_iter().collect(),
+            compared_with: Some(compared_with),
+            ..Group::found_elsewhere(signal, observation, opens_a_case)
+        })
+    }
+
+    /// It cannot replace a group that the rows of this read or another comparison supplied.
+    fn insert(&mut self, group: Group<Signal, Verdict>) -> Result<()> {
+        if !group.observation.belongs_to(&self.input) {
+            return Err(invalid_page());
+        }
+        let Entry::Vacant(slot) = self.groups.entry(group.signal.key()?) else {
             return Err(invalid_page());
         };
-        slot.insert(Group {
-            signal,
-            observation,
-            peers: Vec::new(),
-            left_out: 0,
-            verdict: None,
-            opens_a_case,
-            least_times: 1,
-            crowd_in: None,
-            sampled: None,
-            moments: Vec::new(),
-        });
+        slot.insert(group);
+        Ok(())
+    }
+
+    /// The counters show that this is over.
+    pub fn record_improved(&mut self, signal: &Signal, improved: Comparison) -> Result<()> {
+        if !improved.observation.belongs_to(&self.input) {
+            return Err(invalid_page());
+        }
+        self.improved.insert(signal.key()?, improved);
         Ok(())
     }
 
@@ -329,19 +399,9 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
             .is_some_and(|group| group.opens_a_case && &group.signal == signal && &group.observation == first))
     }
 
-    pub fn matches(
-        &self,
-        signal: &Signal,
-        observation: &DiagnosticEvidenceRef,
-        (peers, left_out): (&[DiagnosticEvidenceRef], u32),
-        verdict: Option<Verdict>,
-    ) -> bool {
-        signal.key().ok().and_then(|key| self.groups.get(&key)).is_some_and(|group| {
-            group.verdict == verdict
-                && &group.observation == observation
-                && group.peers == peers
-                && group.left_out == left_out
-        })
+    /// Whether this is what the read says about this trouble.
+    pub fn matches<Native: PartialEq>(&self, signal: &Signal, report: &DiagnosticReport<Verdict, Native>) -> bool {
+        signal.key().ok().and_then(|key| self.groups.get(&key)).is_some_and(|group| group.report() == *report)
     }
 
     /// Leave out the historical groups that `known` says nothing about. True when there are any. A moment stays: leaving it
@@ -401,20 +461,45 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
             least_times: group.least_times,
             sampled: group.sampled.as_ref(),
             moments: &group.moments,
-            report: DiagnosticReport::OriginalObservation {
-                verdict: group.verdict,
-                observation: group.observation.clone(),
-                peers: group.peers.clone(),
-                left_out: group.left_out,
-                definitions: Vec::new(),
-            },
+            report: group.report(),
         })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_LISTED, largest};
+    use super::{Comparison, MAX_LISTED, OriginalAcquisition, OriginalGroups, largest};
+    use crate::{
+        diagnostic_revision::Moment,
+        source_read::tests::{
+            at,
+            episode::{Signal, evidence},
+        },
+    };
+    use std::collections::BTreeMap;
+
+    /// Whoever compared the reads says when it was. A state has no such time, and a moment always has one.
+    #[test]
+    fn a_change_of_counters_says_when_it_happened_exactly_if_it_does_not_last() {
+        let mut read = OriginalGroups::<Signal, ()> {
+            input: evidence("now").capture_ref(),
+            acquisition: OriginalAcquisition::Point(Some(at(6))),
+            groups: BTreeMap::new(),
+            improved: BTreeMap::new(),
+        };
+        let rows = |now: &str| Comparison { observation: evidence(now), compared_with: evidence("before") };
+        let happened = || Moment::between("2026-10-01T10:01:00Z", "2026-10-01T10:06:00Z").ok();
+        assert!(read.record_change(Signal::LostMoment, rows("now"), None, true).is_err());
+        assert!(read.record_change(Signal::Compared, rows("now"), happened(), true).is_err());
+        assert!(read.record_change(Signal::Compared, rows("another read"), None, true).is_err());
+        assert!(read.record_improved(&Signal::Compared, rows("another read")).is_err());
+        assert!(read.groups.is_empty() && read.improved.is_empty());
+
+        read.record_change(Signal::LostMoment, rows("now"), happened(), true).unwrap();
+        assert!(read.record_change(Signal::Compared, rows("now"), None, true).is_err(), "one trouble has one group");
+        let shown = read.groups.values().next().unwrap();
+        assert_eq!((&shown.moments, &shown.compared_with), (&vec![happened().unwrap()], &Some(evidence("before"))));
+    }
 
     #[test]
     fn a_long_group_lists_its_largest_rows_in_the_order_of_the_read() {

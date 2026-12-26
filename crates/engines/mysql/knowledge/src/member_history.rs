@@ -192,6 +192,13 @@ pub enum ReplicationMemberCondition {
 
 impl ReplicationMemberCondition {
     pub const ALL: [Self; 2] = [Self::WriteConflicts, Self::FlowControl];
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::WriteConflicts => "write-conflicts",
+            Self::FlowControl => "flow-control",
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

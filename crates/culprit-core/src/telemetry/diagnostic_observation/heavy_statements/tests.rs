@@ -287,7 +287,7 @@ fn the_hour_opens_one_incident_with_the_rows_of_the_statement() {
     let episode = &revision.episode;
     assert_eq!(episode.signal.heavy_statement(), Some(&hour.recorded.heavy[0]));
     assert_eq!((&episode.first, &episode.first_seen_at), (&hour.rows[1].0, &hour_of_day(1).start().unwrap()));
-    let Some(DiagnosticReport::OriginalObservation { observation, peers, left_out: 0, definitions, verdict: None }) =
+    let Some(DiagnosticReport::OriginalObservation { observation, peers, left_out: 0, definitions, .. }) =
         &episode.report
     else {
         panic!("its rows")

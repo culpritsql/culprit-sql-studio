@@ -73,7 +73,7 @@ impl ProviderIncident {
         self.source().owner()
     }
 
-    pub(super) fn counter_interval(&self) -> Option<CounterIncidentInterval<'_>> {
+    pub(in crate::telemetry) fn counter_interval(&self) -> Option<CounterIncidentInterval<'_>> {
         let Self::Engine(incident) = self else { return None };
         CounterIncidentInterval::of(incident)
     }

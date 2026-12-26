@@ -84,6 +84,14 @@ impl DiagnosticInput {
         self.rows.iter().map(DiagnosticInputRow::original).collect()
     }
 
+    /// What the original rows show, together with the reads before this one.
+    pub(crate) fn original_evidence(&self) -> Result<DiagnosticOriginalEvidence> {
+        let checkpoint = self.checkpoint.as_ref();
+        DiagnosticOriginalEvidence::new(&self.source, &self.parent, &self.original_rows())?
+            .with_history(checkpoint, &self.replication_predecessors)?
+            .with_counter_predecessors(checkpoint, &self.counter_predecessors)
+    }
+
     /// Only authenticated prior bodies enter this roster; a native-group index pointer alone is insufficient.
     pub(crate) fn previous_episode(&self, id: &str) -> Option<&DiagnosticEpisode> {
         self.checkpoint

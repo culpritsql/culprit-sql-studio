@@ -708,6 +708,14 @@ later start of the same server, which the capture carries in `StateSourceCoverag
 fails or a source that can't say when its server started proves nothing. If the same trouble is there again in the new
 process, it's another incident.
 
+Some servers only have a running total, so nothing but two reads that follow each other shows a trouble. The engine
+declares which of the two kinds it is. Errors, refused connections and write conflicts are moments: they happened between
+the two reads (`MomentTime::Between`), and later growth that reaches the limit is the next time of the same incident. A
+statement that got slower and a purge that falls behind last (`IncidentRecovery::Compared`). Each further pair of reads
+says whether that's still so, compared with what was usual when the incident opened. A pair that can't tell, for example
+after a gap or with too few runs, leaves the incident uncertain. The report and the proof name both rows
+(`compared_with`), and the archive compares them again before it accepts an incident.
+
 After a failover another copy of the database answers, and its name is new. It proves the same if three things are true:
 it's the same database by its identity, both copies said that they were the only one that takes writes
 (`StateSourceCoverage::only_writer`), and the collector began the read of the new copy after the one that saw the trouble

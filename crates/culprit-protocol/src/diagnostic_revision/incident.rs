@@ -9,8 +9,9 @@ use culprit_model::{NativeQueryIdentity, i18n::Message};
 pub enum IncidentRecovery {
     /// It was over before anybody read about it, as a job that failed.
     Moment(OldMoment),
-    /// It can still be so, but no read shows yet that it's over.
-    PointOnly,
+    /// It lasts, and only two reads that follow each other show it, such as a statement that got slower. The next two show
+    /// whether it's still so.
+    Compared(AfterRestart),
     /// It lasts, and its source shows everything of its kind as it is now or as it was in the last minutes. A complete read
     /// shows that it's over if its row says so, or if the row isn't there any more.
     Listed(AfterRestart),
@@ -43,20 +44,28 @@ impl IncidentRecovery {
     pub fn old_moment(self) -> Option<OldMoment> {
         match self {
             Self::Moment(old) => Some(old),
-            Self::PointOnly | Self::Listed(_) | Self::CompleteScope(_) | Self::HealthySubject(_) => None,
+            Self::Compared(_) | Self::Listed(_) | Self::CompleteScope(_) | Self::HealthySubject(_) => None,
         }
     }
 
     /// `None` for what doesn't last. A restart changes nothing about it.
     pub fn after_restart(self) -> Option<AfterRestart> {
         match self {
-            Self::Listed(after) | Self::CompleteScope(after) | Self::HealthySubject(after) => Some(after),
-            Self::Moment(_) | Self::PointOnly => None,
+            Self::Compared(after) | Self::Listed(after) | Self::CompleteScope(after) | Self::HealthySubject(after) => {
+                Some(after)
+            }
+            Self::Moment(_) => None,
         }
     }
 
     pub fn is_moment(self) -> bool {
         self.old_moment().is_some()
+    }
+
+    /// Whether everything that happens to the same subject is one incident, whatever row shows it. Each record of a moment
+    /// is a row of its own, and one row can have the counters of several subjects.
+    pub fn is_named_by_its_subject(self) -> bool {
+        self.is_moment() || matches!(self, Self::Compared(_))
     }
 }
 

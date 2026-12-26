@@ -32,7 +32,10 @@ impl ReportedEpisode for DiagnosticEpisode {
             })
             .collect();
         NativeLinks {
-            counter_baseline: self.signal.counter_interval().map(|interval| interval.evidence().before),
+            baselines: (self.signal.counter_interval().map(|interval| interval.evidence().before).into_iter())
+                .chain(self.report.as_ref().and_then(DiagnosticReport::compared_with))
+                .chain(self.recovery.as_ref().and_then(DiagnosticRecoveryProof::compared_with))
+                .collect(),
             replication: self
                 .signal
                 .replication_pressure()

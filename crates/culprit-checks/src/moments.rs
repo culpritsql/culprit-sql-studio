@@ -1,5 +1,6 @@
 //! What an incident says about a trouble that was over at once: when it happened, and how often.
 use culprit_model::{
+    UtcInstant,
     i18n::{Message, MessageKeyword, MessageValue},
     message,
 };
@@ -10,6 +11,12 @@ pub fn happened(moments: &Moments) -> Vec<Message> {
     let times = moments.times;
     let (first, last) = (moments.first.at.as_ref(), moments.last.at.as_ref());
     let sentence = match (first, last) {
+        (_, Some(MomentTime::Between { after, until })) if times == 1 => {
+            message!("incident.moment.counted_once", after = timestamp(after), until = timestamp(until))
+        }
+        (Some(MomentTime::Between { after: first, .. }), Some(MomentTime::Between { until: last, .. })) => {
+            message!("incident.moment.counted_again", times = times, first = timestamp(first), last = timestamp(last))
+        }
         (_, None) => message!("incident.moment.undated", times = times),
         (_, Some(at)) if times == 1 => message!("incident.moment.once", clock = clock(at), at = time(at)),
         (Some(first), Some(last)) => {
@@ -26,6 +33,9 @@ pub fn happened(moments: &Moments) -> Vec<Message> {
         }
     };
     let earlier = moments.before.as_ref().map(|before| match &before.last.at {
+        Some(MomentTime::Between { after, until }) => {
+            message!("incident.moment.counted_before", after = timestamp(after), until = timestamp(until))
+        }
         Some(at) => message!("incident.moment.before", clock = clock(at), at = time(at)),
         None => message!("incident.moment.before_undated"),
     });
@@ -35,6 +45,14 @@ pub fn happened(moments: &Moments) -> Vec<Message> {
 /// The same in one line, for a list. It shows the last time, as whoever reads it looks for what is new.
 pub fn listed(moments: &Moments) -> Message {
     match &moments.last.at {
+        Some(MomentTime::Between { after, until }) => {
+            message!(
+                "incident.moment.counted_listed",
+                times = moments.times,
+                after = timestamp(after),
+                until = timestamp(until)
+            )
+        }
         Some(at) => message!("incident.moment.listed", clock = clock(at), times = moments.times, at = time(at)),
         None => message!("incident.moment.listed_undated", times = moments.times),
     }
@@ -43,23 +61,26 @@ pub fn listed(moments: &Moments) -> Message {
 /// A server that doesn't say in which time zone it is can only tell its own time.
 fn clock(at: &MomentTime) -> MessageValue {
     let clock = match at {
-        MomentTime::Utc(_) => "utc",
+        MomentTime::Utc(_) | MomentTime::Between { .. } => "utc",
         MomentTime::OfServer(_) => "server",
     };
     MessageValue::Keyword(MessageKeyword::new(clock))
 }
 
 fn time(at: &MomentTime) -> MessageValue {
-    MessageValue::Timestamp(match at {
-        MomentTime::Utc(at) => at.to_string(),
-        MomentTime::OfServer(at) => at.clone(),
-    })
+    match at {
+        MomentTime::Utc(at) | MomentTime::Between { until: at, .. } => timestamp(at),
+        MomentTime::OfServer(at) => MessageValue::Timestamp(at.clone()),
+    }
+}
+
+fn timestamp(at: &UtcInstant) -> MessageValue {
+    MessageValue::Timestamp(at.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_model::UtcInstant;
     use culprit_protocol::diagnostic_revision::{EarlierMoments, Moment};
 
     fn at(time: &str) -> Moment {
@@ -105,6 +126,36 @@ mod tests {
         let lost = || Moment::numbered(7, None);
         assert_eq!(listed(1, lost()), "Happened once. The server has no time for it.");
         assert_eq!(listed(2, lost()), "Happened 2 times. The server has no time for the last one.");
+    }
+
+    /// The server has one number for all of them, and Culprit reads it from time to time.
+    #[test]
+    fn what_the_server_only_counts_has_the_two_reads_around_it_and_no_exact_time() {
+        let between = |after: &str, until: &str| {
+            Moment::between(&format!("2026-10-01T{after}:00Z"), &format!("2026-10-01T{until}:00Z")).unwrap()
+        };
+        let (first, last) = (between("03:10", "03:15"), between("05:40", "05:45"));
+        assert_eq!(
+            said(1, first.clone(), first.clone(), None),
+            [
+                "This happened between 2026-10-01T03:10:00Z and 2026-10-01T03:15:00Z, once or several times. The server only counts it, so nobody knows the exact time."
+            ]
+        );
+        let again = said(3, first.clone(), last.clone(), Some(between("01:00", "01:05")));
+        assert_eq!(
+            again,
+            [
+                "This happened in 3 periods between two reads: in the first one after 2026-10-01T03:10:00Z, and in the last one before 2026-10-01T05:45:00Z. The server only counts it, so nobody knows the exact times.",
+                "The same thing had happened before, the last time between 2026-10-01T01:00:00Z and 2026-10-01T01:05:00Z. It has an incident of its own."
+            ]
+        );
+        let listed =
+            |times| super::listed(&Moments { times, first: first.clone(), last: last.clone(), before: None }).render();
+        assert_eq!(listed(1), "Happened between 2026-10-01T05:40:00Z and 2026-10-01T05:45:00Z.");
+        assert_eq!(
+            listed(3),
+            "Happened in 3 periods, the last one between 2026-10-01T05:40:00Z and 2026-10-01T05:45:00Z."
+        );
     }
 
     #[test]

@@ -11,11 +11,17 @@ export function IncidentTime({ entry }: { entry: Pick<IncidentHistoryEntry, "mom
   return entry.moments ? <Happened moments={entry.moments} /> : <When at={entry.first_seen_at} />;
 }
 
-/** The last time, and how often. A server that doesn't name its time zone can only tell its own time. */
+/**
+ * The last time, and how often. A server that doesn't name its time zone can only tell its own time, and one that only
+ * counts has the times of the two reads around it.
+ */
 export function Happened({ moments: { times, last: { at } } }: { moments: Moments }) {
   if (at == null) return <span>{t("incident.moment.listed_undated", { times })}</span>;
   if (at.clock === "utc") {
     return <TimedText message={key("incident.moment.listed")} times={{ at: at.time }} args={{ clock: "utc", times }} />;
+  }
+  if (at.clock === "between") {
+    return <TimedText message={key("incident.moment.counted_listed")} times={at.time} args={{ times }} />;
   }
   return <span>{t("incident.moment.listed", { clock: "server", times, at: at.time })}</span>;
 }

@@ -7,8 +7,9 @@ use super::{
 use crate::telemetry::DiagnosticScope;
 use crate::telemetry::diagnostics::OriginalCaptureClassifier;
 use crate::telemetry::{
-    CounterIncidentFrame, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticReport, EngineIncident,
-    OriginalObservationVerdict, ProviderIncident, counter_history,
+    CounterIncidentFrame, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticReport,
+    OriginalObservationVerdict, ProviderIncident,
+    counter_history::{self, Compared},
 };
 use culprit_check_kit::incident_limit::LimitedIncident;
 use culprit_checks::blocking::was_recorded_before;
@@ -124,35 +125,51 @@ impl DiagnosticOriginalEvidence {
                 self.groups.record(signal, reference, opens_a_case)?;
             }
         }
-        self.add_counter_incidents(member_incidents)?;
+        self.add_counter_incidents(member_incidents.into_iter().map(ProviderIncident::Engine))?;
         Ok(self)
     }
 
-    pub fn with_counter_history(self, before: Option<&CounterIncidentFrame>) -> Result<Self> {
-        self.with_counter_predecessors(before.map(std::slice::from_ref).unwrap_or_default())
-    }
-    pub fn with_counter_predecessors(mut self, preceding: &[CounterIncidentFrame]) -> Result<Self> {
-        if let Some(current) = self.counter_history.as_ref() {
-            self.add_counter_incidents(current.changes_since(preceding))?;
+    /// What the counters of the captures before this one add. An open incident about something that lasts is followed with
+    /// what was usual when it opened, so the same trouble opens no second one beside it.
+    pub fn with_counter_predecessors(
+        mut self,
+        previous: Option<&DiagnosticCheckpoint>,
+        preceding: &[CounterIncidentFrame],
+    ) -> Result<Self> {
+        let Some(current) = self.counter_history.as_ref() else { return Ok(self) };
+        let mut changes: Vec<_> = current.changes_since(preceding).into_iter().map(ProviderIncident::Engine).collect();
+        let before = current.directly_before(preceding);
+        for episode in previous.into_iter().flat_map(|checkpoint| &checkpoint.episodes) {
+            let Some(opened) = episode.signal.counter_interval() else { continue };
+            if episode.lifecycle.has_ended() || opened.series().is_none() || !episode.history().is_known_in(&self.scope)
+            {
+                continue;
+            }
+            changes.retain(|change| !episode.signal.is_about_change(change));
+            match before.and_then(|before| episode.signal.compared(before, current.readings())) {
+                Some(Compared { rows, is_over: true }) => self.groups.record_improved(&episode.signal, rows)?,
+                Some(Compared { rows, is_over: false }) => {
+                    self.groups.record_change(episode.signal.clone(), rows, None, true)?;
+                }
+                None => {}
+            }
         }
+        self.add_counter_incidents(changes)?;
         Ok(self)
     }
 
     pub(in crate::telemetry) fn add_counter_incidents(
         &mut self,
-        incidents: impl IntoIterator<Item = EngineIncident>,
+        incidents: impl IntoIterator<Item = ProviderIncident>,
     ) -> Result<()> {
-        for incident in incidents.into_iter().map(ProviderIncident::Engine) {
+        for incident in incidents.into_iter().filter(|change| !counter_history::is_everyday(change)) {
             let opens_a_case = incident.opens_an_incident();
             let condition = DiagnosticOriginalCondition::Provider { incident };
-            let reference = condition
-                .counter_interval()
-                .ok_or_else(|| culprit_model::locate_error!(invalid()))?
-                .evidence()
-                .after
-                .clone();
-            let signal = DiagnosticSignal::OriginalObservation { native_key: reference.native_key.clone(), condition };
-            self.groups.record(signal, reference, opens_a_case)?;
+            let change = condition.counter_interval().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+            let (rows, happened) = (counter_history::both_rows(change.evidence()), change.happened()?);
+            let native_key = rows.observation.native_key.clone();
+            let signal = DiagnosticSignal::OriginalObservation { condition, native_key };
+            self.groups.record_change(signal, rows, happened, opens_a_case)?;
         }
         Ok(())
     }
@@ -182,24 +199,63 @@ impl DiagnosticOriginalEvidence {
     }
 
     pub fn matches_episode(&self, episode: &DiagnosticEpisode) -> bool {
-        let Some(DiagnosticReport::OriginalObservation { observation, peers, left_out, definitions, verdict }) =
-            &episode.report
-        else {
+        let Some(report @ DiagnosticReport::OriginalObservation { observation, peers, .. }) = &episode.report else {
             return false;
         };
-        let has_texts = !definitions.is_empty();
         let is_known = episode.history().is_known_in(&self.scope);
-        if !is_known || !episode.is_valid() || observation != &episode.latest || has_texts {
+        if !is_known || !episode.is_valid() || observation != &episode.latest {
             return false;
-        }
-        if let Some(interval) = episode.signal.counter_interval() {
-            return peers.is_empty() && observation == interval.evidence().after && interval.matches_frame(self);
         }
         if let Some(trigger) = episode.signal.replication_pressure() {
             return peers.is_empty()
                 && self.pressure.as_ref().and_then(|frame| frame.persisting(trigger)) == Some(observation);
         }
-        self.groups.matches(&episode.signal, observation, (peers, *left_out), *verdict)
+        self.groups.matches(&episode.signal, report)
+    }
+
+    /// The same for an incident of a counter, if nothing but the read before is at hand. The archive has authenticated the
+    /// change that opened it.
+    pub fn matches_compared_episode(&self, episode: &DiagnosticEpisode, before: &Self) -> Result<bool> {
+        let Some(opened) = episode.signal.counter_interval() else { return Ok(false) };
+        if !episode.history().is_known_in(&self.scope) || !episode.is_valid() {
+            return Ok(false);
+        }
+        let rows = if episode.latest == episode.first {
+            Some(counter_history::both_rows(opened.evidence()))
+        } else {
+            let both = opened.neighbours(before, self)?;
+            let shown = both.and_then(|[before, now]| episode.signal.compared(before, now));
+            shown.filter(|shown| !shown.is_over).map(|shown| shown.rows)
+        };
+        let Some(DiagnosticReport::OriginalObservation {
+            observation,
+            peers,
+            left_out: 0,
+            definitions,
+            compared_with: Some(compared_with),
+            verdict: None,
+        }) = &episode.report
+        else {
+            return Ok(false);
+        };
+        Ok(peers.is_empty()
+            && definitions.is_empty()
+            && observation == &episode.latest
+            && rows.is_some_and(|rows| &rows.observation == observation && rows.compared_with == **compared_with))
+    }
+
+    /// The proof that something is over which two reads show together.
+    pub fn compared_recovery_proof(
+        &self,
+        episode: &DiagnosticEpisode,
+        before: &Self,
+    ) -> Result<Option<DiagnosticRecoveryProof>> {
+        let Some(opened) = episode.signal.counter_interval() else { return Ok(None) };
+        let both = opened.neighbours(before, self)?;
+        let shown = both.and_then(|[before, now]| episode.signal.compared(before, now));
+        Ok(shown
+            .filter(|shown| shown.is_over)
+            .and_then(|shown| self.groups.improvement_proof(&self.scope, episode.history(), &shown.rows)))
     }
 
     pub fn recovery_proof(&self, episode: &DiagnosticEpisode) -> Option<DiagnosticRecoveryProof> {

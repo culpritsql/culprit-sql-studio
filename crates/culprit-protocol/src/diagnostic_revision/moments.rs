@@ -37,6 +37,11 @@ pub struct Moment {
 #[engine_owners(api = culprit_model)]
 pub enum MomentTime {
     Utc(UtcInstant),
+    /// The server only counts it. So it happened between two reads, once or more often.
+    Between {
+        after: UtcInstant,
+        until: UtcInstant,
+    },
     /// The server doesn't say in which time zone. It can't be compared with any other time.
     OfServer(String),
 }
@@ -92,10 +97,12 @@ fn read_clock(time: &str) -> Option<&str> {
 }
 
 impl Moment {
-    /// `None` if the server doesn't say in which time zone it was, or nothing at all.
-    fn in_utc(&self) -> Option<&UtcInstant> {
+    /// The earliest and the latest time at which it can have happened. `None` if the server doesn't say in which time zone
+    /// it was, or nothing at all.
+    fn in_utc(&self) -> Option<[&UtcInstant; 2]> {
         match &self.at {
-            Some(MomentTime::Utc(at)) => Some(at),
+            Some(MomentTime::Utc(at)) => Some([at, at]),
+            Some(MomentTime::Between { after, until }) => Some([after, until]),
             Some(MomentTime::OfServer(_)) | None => None,
         }
     }
@@ -103,6 +110,12 @@ impl Moment {
     /// Two of the same trouble at the very same time count as one.
     pub fn at(time: &UtcInstant) -> Self {
         Self { mark: time.canonical(), at: Some(MomentTime::Utc(time.clone())) }
+    }
+
+    /// A counter has grown between these two reads. The same two reads always show the same one.
+    pub fn between(after: &str, until: &str) -> culprit_model::Result<Self> {
+        let (after, until) = (UtcInstant::parse(after)?, UtcInstant::parse(until)?);
+        Ok(Self { mark: until.canonical(), at: Some(MomentTime::Between { after, until }) })
     }
 
     /// `time` is what the server wrote, which has to sort as it goes on. A server that wrote nothing readable leaves it
@@ -122,7 +135,7 @@ impl Moment {
     /// Whether so much time had certainly passed since then that the next one has an incident of its own.
     fn is_long_over(&self, at: &UtcInstant) -> bool {
         let latest = match &self.at {
-            Some(MomentTime::Utc(time)) => time.datetime(),
+            Some(MomentTime::Utc(time) | MomentTime::Between { until: time, .. }) => time.datetime(),
             Some(MomentTime::OfServer(time)) => match parse_clock(time) {
                 Some(Clock::Utc(time)) => time,
                 Some(Clock::Local(time)) => time.and_utc() + TimeDelta::hours(LAST_ZONE_HOURS),
@@ -143,6 +156,7 @@ impl Moment {
         valid_evidence_key(&self.mark)
             && match &self.at {
                 Some(MomentTime::OfServer(time)) => is_clock(time),
+                Some(MomentTime::Between { after, until }) => after < until,
                 Some(MomentTime::Utc(_)) | None => true,
             }
     }
@@ -219,10 +233,10 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
     /// that saw it, and so has a moment without a time in UTC. A server whose clock is ahead can't move it behind its read.
     pub fn seen(&self) -> [UtcInstant; 2] {
         let moments = self.moments.as_ref();
-        let happened =
-            |moment: Option<&Moment>, read: &UtcInstant| moment.and_then(Moment::in_utc).unwrap_or(read).clone();
-        let until = happened(moments.map(|moments| &moments.last), &self.last_seen_at).min(self.last_seen_at.clone());
-        let from = happened(moments.map(|moments| &moments.first), &self.first_seen_at).min(until.clone());
+        let first = moments.and_then(|moments| moments.first.in_utc()).map(|[earliest, _]| earliest);
+        let last = moments.and_then(|moments| moments.last.in_utc()).map(|[_, latest]| latest);
+        let until = last.unwrap_or(&self.last_seen_at).min(&self.last_seen_at).clone();
+        let from = first.unwrap_or(&self.first_seen_at).min(&until).clone();
         [from, until]
     }
 

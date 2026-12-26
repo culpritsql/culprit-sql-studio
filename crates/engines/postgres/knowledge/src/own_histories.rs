@@ -9,7 +9,8 @@ use culprit_model::Result;
 use culprit_protocol::{
     CollectionTarget,
     counter_history::{CounterEvidence, CounterHistoryFamily},
-    own_histories::{HistoryCapture, HistoryRow, OwnHistories},
+    diagnostic_revision::Moment,
+    own_histories::{FollowUp, HistoryCapture, HistoryRow, OwnHistories},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,6 +77,18 @@ impl OwnHistories for PostgresFact<(), (), (), (), (), ()> {
 
     fn evidence(interval: Self::Change<'_>) -> CounterEvidence<'_> {
         CounterEvidence::pair(&interval.before.reference, &interval.after.reference)
+    }
+
+    fn happened(interval: &PostgresErrorInterval) -> Result<Option<Moment>> {
+        Moment::between(&interval.before.observed_at, &interval.after.observed_at).map(Some)
+    }
+
+    fn follow_up<'a>(
+        _: &PostgresErrorInterval,
+        _: &'a PostgresErrorReadings,
+        _: &'a PostgresErrorReadings,
+    ) -> Option<FollowUp<'a>> {
+        None
     }
 
     fn lies_between(

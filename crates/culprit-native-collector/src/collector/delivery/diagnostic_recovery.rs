@@ -310,6 +310,23 @@ async fn original_participant_id(
     Ok(id)
 }
 
+/// The capture of this row and that of the manifest, which only together show what a counter says.
+async fn neighbours<'a>(
+    store: &dyn RecoveryRead<NativeRange>,
+    manifest: &RangeManifest,
+    before: &DiagnosticEvidenceRef,
+    originals: &'a mut BTreeMap<String, DiagnosticOriginalEvidence>,
+) -> Result<[&'a DiagnosticOriginalEvidence; 2]> {
+    let before = original_participant_id(store, manifest, before, originals).await?;
+    original_source_evidence(store, manifest, originals).await?;
+    let read = |id: &String| {
+        originals.get(id).ok_or_else(|| {
+            locate_error!(invalid(), "delivery.diagnostic_recovery.neighbours.compared_original_present")
+        })
+    };
+    Ok([read(&before)?, read(&manifest.range_id)?])
+}
+
 async fn authenticate_report_participants(
     store: &dyn RecoveryRead<NativeRange>,
     manifest: &RangeManifest,
@@ -362,8 +379,13 @@ async fn authenticate_report_participants(
                 ));
             }
         }
-        let original = original_source_evidence(store, manifest, originals).await?;
-        return original.matches_episode(episode).then_some(()).ok_or_else(|| {
+        let shown = if let Some(before) = report.compared_with() {
+            let [before, original] = neighbours(store, manifest, before, originals).await?;
+            original.matches_compared_episode(episode, before)?
+        } else {
+            original_source_evidence(store, manifest, originals).await?.matches_episode(episode)
+        };
+        return shown.then_some(()).ok_or_else(|| {
             locate_error!(invalid(), "delivery.diagnostic_recovery.participant.original_matches_episode")
         });
     }

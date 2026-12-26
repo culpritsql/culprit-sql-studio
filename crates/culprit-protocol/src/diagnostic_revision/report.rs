@@ -27,6 +27,10 @@ pub enum DiagnosticReport<Verdict, Native> {
         left_out: u32,
         /// The rows with the text of what was measured, if another capture has it.
         definitions: Vec<DiagnosticEvidenceRef>,
+        /// The row of the read before, if only both together show it. That is how a counter shows that something happened.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        compared_with: Option<Box<DiagnosticEvidenceRef>>,
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         verdict: Option<Verdict>,
@@ -62,9 +66,12 @@ impl<Verdict, Native: NativeAnswer> DiagnosticReport<Verdict, Native> {
 
     fn inputs(&self) -> DiagnosticInputs<'_> {
         match self {
-            Self::OriginalObservation { observation, peers, definitions, .. } => {
-                DiagnosticInputs { context: definitions, ..DiagnosticInputs::from_observation(observation, peers) }
-            }
+            Self::OriginalObservation { observation, peers, definitions, compared_with, .. } => DiagnosticInputs {
+                observation,
+                participants: peers,
+                context: definitions,
+                prerequisite: compared_with.as_deref(),
+            },
             Self::Blocking { observation, participants } => {
                 DiagnosticInputs::from_observation(observation, participants)
             }
@@ -85,6 +92,10 @@ impl<Verdict, Native: NativeAnswer> DiagnosticReport<Verdict, Native> {
         if let Self::OriginalObservation { definitions, .. } = self { definitions } else { &[] }
     }
 
+    pub fn compared_with(&self) -> Option<&DiagnosticEvidenceRef> {
+        if let Self::OriginalObservation { compared_with, .. } = self { compared_with.as_deref() } else { None }
+    }
+
     /// Every contributing row participates in pinning, validation and immutable history.
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
         self.inputs().references()
@@ -97,6 +108,9 @@ impl<Verdict, Native: NativeAnswer> DiagnosticReport<Verdict, Native> {
             Self::OriginalObservation { .. } => {
                 inputs.same_stream_participants()
                     && inputs.context_is_of_texts()
+                    && inputs.prerequisite.is_none_or(|before| {
+                        before.capture != inputs.observation.capture && before.stream == inputs.observation.stream
+                    })
                     && matches!(
                         inputs.observation.native_key,
                         NativeRecordIdentity::Operational { .. }

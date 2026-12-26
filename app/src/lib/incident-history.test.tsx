@@ -52,6 +52,12 @@ test("what was over at once shows when it happened, and the time of Culprit's re
   expect(details).toContain(t("view.incident_history.field.first_read"));
   entry.moments = { times: 2, first: at("2020-01-01T03:12:00Z"), last: { at: null, mark: "7" } };
   expect(renderToStaticMarkup(<IncidentRevision entry={entry} />)).toContain(t("incident.moment.listed_undated", { times: 2 }));
+  // The server only counts it, so the two reads around it are all that is known.
+  const counted = (after: string, until: string) => ({ at: { clock: "between" as const, time: { after, until } }, mark: until });
+  const [first, last] = [counted("2020-01-01T03:10:00Z", "2020-01-01T03:15:00Z"), counted("2020-01-01T05:40:00Z", "2020-01-01T05:45:00Z")];
+  entry.moments = { times: 3, first, last };
+  const [listed] = renderToStaticMarkup(<IncidentRevision entry={entry} />).split("<details>");
+  expect(listed).toContain("title=\"2020-01-01T05:40:00Z – 2020-01-01T05:45:00Z\"");
 });
 test("missing predecessor, unavailable reference and incomplete selection never render as a healthy empty incident history", () => {
   const report = incidentHistoryCase("prefix");

@@ -520,6 +520,9 @@ impl DiagnosticEpisode {
         prerequisite: (&CollectionDescription, &TelemetryRecord),
     ) -> bool {
         let Some(receipt) = self.report.as_ref().and_then(DiagnosticReport::prerequisite) else { return false };
+        if matches!(self.report, Some(DiagnosticReport::OriginalObservation { .. })) {
+            return self.report_compares(primary, prerequisite);
+        }
         let Some(question) = primary.0.diagnostic_focus() else { return false };
         self.report_rows(primary.0, primary.1).is_some()
             && question.is_contradicted_by(receipt, prerequisite.0, prerequisite.1) == Some(false)

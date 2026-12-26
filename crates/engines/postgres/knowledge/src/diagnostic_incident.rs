@@ -192,7 +192,8 @@ impl NativeIncident for PostgresDiagnosticIncident {
             Self::SlotLost(_) | Self::SequenceBoundary { .. } | Self::ArchiveFailure { .. } => {
                 IncidentRecovery::Listed(AfterRestart::GoesOn)
             }
-            Self::PostgresReplicationErrors { .. } => IncidentRecovery::PointOnly,
+            // The server only counts the errors, so they happened between two reads. Nothing else tells of them.
+            Self::PostgresReplicationErrors { .. } => IncidentRecovery::Moment(OldMoment::OnlyInAnIncident),
         }
     }
 
@@ -206,7 +207,11 @@ impl NativeIncident for PostgresDiagnosticIncident {
             Self::SlotLost(loss) => Some(vec![&loss.slot]),
             Self::PostgresCleanupHorizon { pin } => Some(vec![pin.native_source(), &pin.name]),
             Self::SequenceBoundary { sequence, .. } => Some(vec![sequence]),
-            Self::PostgresReplicationErrors { .. } | Self::TimescaleMaterializationLate { .. } => None,
+            Self::PostgresReplicationErrors { interval } => {
+                let error = interval.error;
+                Some(vec![error.native_source(), error.native_counter(), &interval.member, &interval.subject])
+            }
+            Self::TimescaleMaterializationLate { .. } => None,
         }
     }
 

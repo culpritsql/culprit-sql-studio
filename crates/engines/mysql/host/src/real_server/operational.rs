@@ -92,6 +92,11 @@ impl SourceFactory<BuiltinCaptureFiles> for OperationalSource {
     }
 }
 
+/// With what the counters show since the read before.
+fn after_the_read(before: &DiagnosticOriginalEvidence, now: DiagnosticOriginalEvidence) -> DiagnosticOriginalEvidence {
+    now.with_counter_predecessors(None, std::slice::from_ref(before.counter_frame().unwrap())).unwrap()
+}
+
 fn original_evidence(captured: &Captured) -> DiagnosticOriginalEvidence {
     let refs = (0..captured.records.len()).map(|index| captured.reference(index).unwrap()).collect::<Vec<_>>();
     let rows = refs

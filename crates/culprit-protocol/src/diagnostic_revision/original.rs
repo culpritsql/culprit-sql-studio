@@ -1,6 +1,6 @@
 //! A qualified native inventory describes recovery for every episode observed by the same collection.
 //! Event and history timestamps alone never prove that a current condition cleared.
-use super::{EpisodeHistory, RecoveryBasis, RevisionSignal};
+use super::{Comparison, EpisodeHistory, RecoveryBasis, RevisionSignal};
 use crate::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticRecoveryProof, NativeRecordIdentity,
     StateSnapshotDescription,
@@ -97,6 +97,7 @@ impl RecoveryInventory {
         scope: &DiagnosticScope<Source>,
         history: &EpisodeHistory<Source, Signal, Report, Stages>,
         recovered: impl FnOnce(&ReplicationPressureTrigger<Signal::Gauge>) -> Option<ReplicationPressurePoint>,
+        improved: Option<&Comparison>,
     ) -> Option<DiagnosticRecoveryProof> {
         let key = history.signal.original_identity()?;
         let proof = match history.signal.recovery_basis() {
@@ -105,6 +106,15 @@ impl RecoveryInventory {
                 observed_at: self.until.clone(),
                 point: Box::new(recovered(trigger)?),
             },
+            RecoveryBasis::Compared => {
+                let Comparison { observation, compared_with } = improved?.clone();
+                DiagnosticRecoveryProof::ObservedHealthySubject {
+                    observation: Box::new(observation),
+                    compared_with: Some(Box::new(compared_with)),
+                    capture: input.clone(),
+                    observed_at: self.until.clone(),
+                }
+            }
             RecoveryBasis::Subject(subject) => self.shown_healthy(input, subject)?,
             RecoveryBasis::Listed(subject) if self.undecided.contains(subject) => return None,
             RecoveryBasis::Listed(subject) => self
@@ -125,6 +135,7 @@ impl RecoveryInventory {
     ) -> Option<DiagnosticRecoveryProof> {
         Some(DiagnosticRecoveryProof::ObservedHealthySubject {
             observation: Box::new(self.healthy.get(subject)?.clone()),
+            compared_with: None,
             capture: input.clone(),
             observed_at: self.until.clone(),
         })
@@ -152,7 +163,6 @@ impl RecoveryInventory {
         else {
             return false;
         };
-        let Some(state) = self.complete.get(source) else { return false };
         let last_seen = history.last_seen_at.datetime();
         if last_seen > self.until.datetime() {
             return false;
@@ -160,6 +170,11 @@ impl RecoveryInventory {
         // Without one and the same run of the server, nothing but the time says which of two reads was the later one.
         let is_same_run = scope.native_epoch.is_some() && history.scope.native_epoch == scope.native_epoch;
         let read_afterwards = || is_same_run || last_seen <= self.from.datetime();
+        // The counters of one subject are exact, whatever the read had no room for.
+        if let DiagnosticRecoveryProof::ObservedHealthySubject { compared_with: Some(_), observed_at, .. } = proof {
+            return observed_at == &self.until && read_afterwards();
+        }
+        let Some(state) = self.complete.get(source) else { return false };
         match (proof, history.signal.recovery_basis()) {
             (DiagnosticRecoveryProof::CompleteScope { .. }, RecoveryBasis::Population { quiet_for }) => {
                 read_afterwards() && (self.until.datetime() - last_seen).to_std().unwrap_or_default() >= quiet_for
