@@ -124,7 +124,8 @@ fn one_session_that_waits_for_a_second_opens_a_case_at_once() {
 #[test]
 fn the_longest_wait_comes_first_wherever_the_poll_has_it() {
     let rows = [waits(60, Some(2_000)), waits(61, Some(90_000)), waits(62, None), waits(63, Some(30_000))];
-    assert_eq!(Polls::default().take(0, true, &[(SMALL, &rows)]), ["61", "63", "60"]);
+    assert_eq!(Polls::default().take(0, true, &[(ALONE, &rows)]), ["61", "63", "60"]);
+    assert_eq!(Polls::default().take(0, true, &[(SMALL, &rows)]), ["61"], "they wait for the same, so it's one case");
 }
 
 #[test]
