@@ -265,6 +265,7 @@ fn a_writer_row_cannot_publish_under_changed_native_member_epoch_role_or_origina
     assert!(ExportedRecord::new(&source, &capture, records[0].clone()).is_ok());
     for change in ["member", "epoch", "role", "parent", "file", "bounds"] {
         let mut changed = source.clone();
+        let mut asked_of_another = None;
         match change {
             "member" => {
                 let SourcePartition::InstanceLocal { member, .. } = &mut changed.partition else { unreachable!() };
@@ -302,7 +303,13 @@ fn a_writer_row_cannot_publish_under_changed_native_member_epoch_role_or_origina
                 else {
                     unreachable!()
                 };
+                let (asked, key) = (focus.clone(), focus.key().unwrap());
                 focus.page.manifest_sha256 = digest(b"another original page receipt").into();
+                assert_eq!(focus.key().unwrap(), key, "a reader sees the key, so it can't cover the digest");
+                assert_ne!(*focus, asked, "the original itself still counts");
+                *focus = asked;
+                focus.page.row_ordinal += 1;
+                asked_of_another = Some(focus.key().unwrap());
             }
             "file" => {
                 let SourceObservation::Snapshot {
@@ -336,6 +343,24 @@ fn a_writer_row_cannot_publish_under_changed_native_member_epoch_role_or_origina
             _ => unreachable!(),
         }
         assert!(ExportedRecord::new(&changed, &capture, records[0].clone()).is_err(), "{change}");
+        if let Some(key) = asked_of_another {
+            let mut record = records[0].clone();
+            let TelemetryRecord::Operational(culprit_core::Observation {
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::PageWaitWriters(row),
+                    )),
+                ..
+            }) = &mut record
+            else {
+                panic!()
+            };
+            row.focus_key = key;
+            assert!(
+                ExportedRecord::new(&changed, &capture, record).is_ok(),
+                "{change}: nothing else than its question refuses the row"
+            );
+        }
     }
 }
 
