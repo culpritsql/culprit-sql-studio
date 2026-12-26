@@ -2,7 +2,7 @@
 
 use crate::{
     analysis_policy, catalog, checks, connection_limit_words, failure_advice, jobs, operations, reads, replica_view,
-    replication, sql_lint, wait_policy,
+    replication, request_policy, sql_lint, wait_policy,
 };
 use culprit_check_kit::own_policies::{
     CounterPolicy, DashboardPolicy, NoReplication, OwnEngine, OwnPolicies, ReplicationPolicy, ReplicationRows,
@@ -55,7 +55,7 @@ pub static ENGINE: OwnEngine = OwnEngine {
             rows: Some(ReplicationRows { conditions: replica_view::conditions, describe: replica_view::describe }),
         }),
         settings: SettingPolicy { plain: None, proves: is_named_after },
-        waits_between_statements: false,
+        requests: Some(request_policy::REQUEST_POLICY),
         dashboard: Some(DashboardPolicy {
             pressure_source: Some(reads::sources::GLOBAL_STATUS.name),
             connection_source: Some(reads::sources::CONNECTIONS.name),

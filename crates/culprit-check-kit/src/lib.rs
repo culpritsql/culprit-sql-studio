@@ -67,6 +67,7 @@ pub mod query_health;
 pub mod recorded_statement;
 pub mod recorded_waits;
 pub mod replication;
+pub mod request_policy;
 pub mod request_work;
 pub mod sections;
 pub mod settings;

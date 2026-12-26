@@ -5,6 +5,7 @@ use crate::evidence::requirements::EvidencePolicy;
 use crate::maintenance::CleanupWords;
 use crate::partition_tail::PartitionPolicy;
 use crate::replication::{ChannelTrend, Details, LagAdvice, NativeSample, SampleConditions};
+use crate::request_policy::RequestPolicy;
 use crate::sections::{GenericDecl, JobsDecl};
 use crate::sql_lint::SqlLintContribution;
 use crate::wait_policy::WaitPolicy;
@@ -70,8 +71,8 @@ pub struct OwnPolicies {
     pub statement_member: Option<fn(&NativeQueryIdentity) -> Option<SharedResourceIdentity>>,
     pub replication: Option<ReplicationPolicy>,
     pub settings: SettingPolicy,
-    /// Whether a request can still wait after its last statement has ended.
-    pub waits_between_statements: bool,
+    /// `None` if no poll shows the requests of its sessions.
+    pub requests: Option<RequestPolicy>,
     /// How the shared tiles are filled. `None` if the engine fills them from facts of its own.
     pub dashboard: Option<DashboardPolicy>,
 }

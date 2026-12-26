@@ -293,6 +293,8 @@
   "incident.timescale.policy.storage": "Check the policy’s eligible chunks and the recorded error for this run. Verify that a later run completes on those chunks.",
   "incident.timescale.policy.stored": "The failed run recorded {name} as its procedure.",
   "incident.timescale.policy.unknown": "The job view reports {name}. Its historical origin is unknown.",
+  "incident.unanswered.postgres.holders": "While a request waits for a lock, pg_blocking_pids({session}) names the sessions that it waits for, and pg_locks lists the locks.",
+  "incident.unanswered.postgres.long_request": "If the extension pg_stat_statements is installed, it has the usual time of this statement. EXPLAIN shows the plan that it would get now, and auto_explain can log the plan of its next slow run.",
   "model.platform.preload.azure_database": "Add {library} to shared_preload_libraries and azure.extensions in the server parameters, restart, then run CREATE EXTENSION {library};",
   "model.platform.preload.google_alloydb": "Run CREATE EXTENSION {library}; in this database. If its view then asks for shared_preload_libraries, add {library} with the instance's database flags.",
   "model.platform.preload.parameter_group": "Add {library} to shared_preload_libraries in the DB parameter group, reboot the instance, then run CREATE EXTENSION {library};",

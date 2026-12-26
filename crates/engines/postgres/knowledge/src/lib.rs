@@ -62,6 +62,7 @@ pub mod redact;
 pub mod relation_locks;
 pub mod replication;
 pub mod replication_errors;
+mod request_policy;
 pub mod request_work;
 pub mod retention;
 pub mod secondary_recovery;

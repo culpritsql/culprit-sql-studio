@@ -54,7 +54,10 @@ pub use culprit_mssql_portable::capture::MssqlQuestion;
 /// process can still be there, so an answer has to say that it may be about the other role.
 fn unknown_role(original: &NativeReadContext, answer: &NativeReadContext) -> Option<Message> {
     let writable = answer.database_writable.filter(|_| original.database_writable.is_none())?;
-    Some(message!("view.unanswered.role_before", writable = MessageValue::keyword(if writable { "yes" } else { "no" })))
+    Some(message!(
+        "incident.unanswered.mssql.role_before",
+        writable = MessageValue::keyword(if writable { "yes" } else { "no" })
+    ))
 }
 
 pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<DatasetFields<MssqlDataset>> {

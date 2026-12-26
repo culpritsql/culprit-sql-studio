@@ -250,11 +250,11 @@ impl Sought {
             };
         }
         match self {
-            Self::Lock => message!("view.unanswered.action.lock"),
+            Self::Lock => message!("incident.unanswered.mssql.holders"),
             Self::Own { action, .. } => action,
             // It has no plan yet, so there is nothing to compare.
-            Self::End if is_compiling(request) => message!("view.unanswered.action.compilation"),
-            Self::Turn | Self::End => message!("view.unanswered.action.long_request"),
+            Self::End if is_compiling(request) => message!("incident.unanswered.mssql.action.compilation"),
+            Self::Turn | Self::End => message!("incident.unanswered.mssql.long_request"),
         }
     }
 }

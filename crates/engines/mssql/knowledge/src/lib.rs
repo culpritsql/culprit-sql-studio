@@ -87,6 +87,7 @@ pub mod redact;
 pub mod replica;
 pub mod replication;
 pub mod report_sections;
+mod request_policy;
 pub mod request_work;
 pub mod resources;
 pub mod rights;

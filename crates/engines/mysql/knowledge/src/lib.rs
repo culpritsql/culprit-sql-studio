@@ -71,6 +71,7 @@ pub mod session_context;
 pub mod session_memory;
 pub mod settings;
 pub use settings::NON_CONFIG_SETTINGS;
+mod request_policy;
 pub mod source_question;
 pub mod sql_lint;
 pub mod synthesis;

@@ -1,6 +1,6 @@
 //! What ClickHouse answers about itself, without a scan or a saved read.
 
-use crate::{analysis_policy, reads, sql_lint, wait_policy};
+use crate::{analysis_policy, reads, request_policy, sql_lint, wait_policy};
 use culprit_check_kit::own_policies::{CounterPolicy, OwnEngine, OwnPolicies, SettingPolicy, is_named_after};
 
 pub static ENGINE: OwnEngine = OwnEngine {
@@ -24,7 +24,7 @@ pub static ENGINE: OwnEngine = OwnEngine {
         statement_member: None,
         replication: None,
         settings: SettingPolicy { plain: None, proves: is_named_after },
-        waits_between_statements: false,
+        requests: Some(request_policy::REQUEST_POLICY),
         // The health of its parts and replicas fills both tiles.
         dashboard: None,
     },

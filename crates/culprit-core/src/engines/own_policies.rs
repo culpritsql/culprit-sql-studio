@@ -60,7 +60,7 @@ static WITHOUT_CODE: OwnPolicies = OwnPolicies {
     statement_member: None,
     replication: None,
     settings: SettingPolicy { plain: None, proves: is_named_after },
-    waits_between_statements: false,
+    requests: None,
     dashboard: None,
 };
 

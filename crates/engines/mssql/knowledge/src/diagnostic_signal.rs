@@ -225,15 +225,18 @@ impl OwnSignal for MssqlDiagnosticSignal {
         seen: Option<SeenInPoll<'_, N, L, Source>>,
     ) -> Result<OwnWords> {
         let (sentence, action) = match self {
-            Self::RequestMemory { .. } => (key!("view.unanswered.memory"), message!("view.unanswered.action.memory")),
-            Self::CompilationAdmission { .. } => {
-                (key!("view.unanswered.compilation"), message!("view.unanswered.action.compilation"))
+            Self::RequestMemory { .. } => {
+                (key!("incident.unanswered.mssql.memory"), message!("incident.unanswered.mssql.action.memory"))
             }
+            Self::CompilationAdmission { .. } => (
+                key!("incident.unanswered.mssql.compilation"),
+                message!("incident.unanswered.mssql.action.compilation"),
+            ),
             Self::WorkerStarvation { .. } => {
-                (key!("view.unanswered.worker"), message!("view.unanswered.action.worker"))
+                (key!("incident.unanswered.mssql.worker"), message!("incident.unanswered.mssql.action.worker"))
             }
             Self::LogRateGovernance { .. } => {
-                (key!("view.unanswered.log_rate"), message!("view.unanswered.action.log_rate"))
+                (key!("incident.unanswered.mssql.log_rate"), message!("incident.unanswered.mssql.action.log_rate"))
             }
             Self::PageWait { resource, .. } => {
                 let words = report::incident::unexplained(seen, resource, case)?;

@@ -1,7 +1,7 @@
 //! What YugabyteDB answers about itself, without a scan or a saved read.
 
 use crate::family::{self, connection_limit_words, replica_view};
-use crate::{analysis_policy, scan_sources, settings, sql_lint, statements, wait_policy};
+use crate::{analysis_policy, request_policy, scan_sources, settings, sql_lint, statements, wait_policy};
 use culprit_check_kit::own_policies::{
     CounterPolicy, DashboardPolicy, NoReplication, OwnEngine, OwnPolicies, ReplicationPolicy, ReplicationRows,
     SavedSetting, SettingPolicy, is_named_after,
@@ -52,7 +52,7 @@ pub static ENGINE: OwnEngine = OwnEngine {
             plain: Some(|row| settings::project_observation(row).map(SavedSetting::Configured)),
             proves: is_named_after,
         },
-        waits_between_statements: false,
+        requests: Some(request_policy::REQUEST_POLICY),
         dashboard: Some(DashboardPolicy {
             pressure_source: None,
             connection_source: None,

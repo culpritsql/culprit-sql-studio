@@ -25,6 +25,7 @@ pub mod maintenance_progress;
 mod own_session;
 pub mod recorded_statement;
 pub mod replica_view;
+pub mod request_words;
 pub mod retained_catalog;
 pub mod rights;
 pub mod row_helpers;

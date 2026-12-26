@@ -23,6 +23,7 @@ pub mod own_scans;
 pub mod own_scopes;
 mod questions;
 pub mod reads;
+mod request_policy;
 pub mod sql_lint;
 pub mod wait_policy;
 pub mod who;

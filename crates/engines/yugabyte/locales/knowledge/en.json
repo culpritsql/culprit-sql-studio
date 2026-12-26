@@ -41,6 +41,8 @@
   "incident.native.ysql.temp": "Queries on {node} exceeded the temporary-file limit several times.",
   "incident.native.ysql.temp.next": "Inspect temporary work and the execution plan for the affected query. Verify a later execution completes within the temporary-file limit.",
   "incident.native.ysql.verify": "Check a later execution of the affected workload and inspect the node for a repeat termination.",
+  "incident.unanswered.ysql.holders": "While a request waits for a lock, pg_locks shows it, and the column ybdetails names the transaction that it waits for. That needs a superuser or the role yb_db_admin.",
+  "incident.unanswered.ysql.long_request": "pg_stat_statements has the usual time of this statement, and EXPLAIN shows the plan that it would get now.",
   "incident.ysql.storage.action": "Inspect the storage operation on this node. If the same request was sampled waiting on a conflicting transaction, inspect concurrent writes to the same keys. Otherwise compare its storage and tablet-server evidence.",
   "incident.ysql.storage.conflict": "At all three instants the tablet server sampled this same request waiting for a conflicting transaction. The samples identify the waiting request. Identifying the competing transaction requires a separate lock observation.",
   "incident.ysql.storage.read": "Query {query} was repeatedly sampled waiting for a storage read on node {node}.",

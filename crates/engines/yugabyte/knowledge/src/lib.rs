@@ -29,6 +29,7 @@ mod own_waits;
 mod questions;
 pub mod reads;
 pub mod recorded_statement;
+mod request_policy;
 pub mod retries;
 pub mod retry_check;
 pub mod schema;

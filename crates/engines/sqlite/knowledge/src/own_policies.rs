@@ -27,7 +27,7 @@ pub static ENGINE: OwnEngine = OwnEngine {
         statement_member: None,
         replication: None,
         settings: SettingPolicy { plain: Some(selected::saved_setting), proves: is_named_after },
-        waits_between_statements: false,
+        requests: None,
         dashboard: Some(DashboardPolicy {
             pressure_source: None,
             connection_source: None,

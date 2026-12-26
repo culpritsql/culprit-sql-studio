@@ -1,5 +1,6 @@
 {
   "_meta": {},
+  "incident.unanswered.clickhouse.long_request": "system.query_log has its earlier runs. Compare how many rows they read and how much memory they used.",
   "provider.clickhouse.activity_context": "In the last complete minute before the failure, this node recorded peaks of {running} running queries, {merges} merges, and {mutations} mutations.",
   "provider.clickhouse.check": "ClickHouse operational failures",
   "provider.clickhouse.check_description": "Initial query exceptions, failed mutations, replica faults and rejected asynchronous inserts recorded by the observed node.",

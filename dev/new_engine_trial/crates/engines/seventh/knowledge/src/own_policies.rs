@@ -54,7 +54,7 @@ pub static ENGINE: OwnEngine = OwnEngine {
         statement_member: None,
         replication: None,
         settings: SettingPolicy { plain: None, proves: is_named_after },
-        waits_between_statements: false,
+        requests: None,
         dashboard: Some(DashboardPolicy::UNREADABLE),
     },
 };

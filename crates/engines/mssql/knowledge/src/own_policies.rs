@@ -4,8 +4,8 @@ use crate::catalog::{self, settings::SettingsCatalog};
 use crate::read_sources::resources as resource_reads;
 use crate::resources::counter_samples::{CounterReadBinding, claims_mssql_counter_set};
 use crate::{
-    agent_jobs, analysis_policy, config_check, labelled, query_store, redact, replication, sources, sql_lint,
-    wait_policy, worker_queue,
+    agent_jobs, analysis_policy, config_check, labelled, query_store, redact, replication, request_policy, sources,
+    sql_lint, wait_policy, worker_queue,
 };
 use culprit_check_kit::own_policies::{
     CounterPolicy, DashboardPolicy, NoReplication, OwnEngine, OwnPolicies, ReplicationPolicy, SavedSetting,
@@ -57,7 +57,7 @@ pub static ENGINE: OwnEngine = OwnEngine {
             plain: Some(|row| catalog::settings::project_observation(row).map(SavedSetting::Configured)),
             proves: proves_finding,
         },
-        waits_between_statements: true,
+        requests: Some(request_policy::REQUEST_POLICY),
         dashboard: Some(DashboardPolicy {
             pressure_source: Some(resource_reads::PERFORMANCE_COUNTERS.id),
             connection_source: Some(resource_reads::LOGINS.id),
