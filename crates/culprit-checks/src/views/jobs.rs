@@ -17,6 +17,9 @@ use culprit_model::{
 use culprit_protocol::{NativeReadContext, SourcePartition};
 use std::collections::BTreeMap;
 
+mod recorded;
+pub use recorded::{RecordedRuns, ScheduleView, view};
+
 pub trait ExecutionTime {
     fn utc_window(&self) -> Option<(&str, Option<&str>)>;
     fn active_window_bounds(&self) -> Option<(&str, &str)>;
@@ -26,7 +29,7 @@ fn invalid() -> Error {
     Error::invalid(t!("view.jobs.invalid"))
 }
 
-pub fn project<'a, Identity: NativeJobIdentity + Clone, Time: ExecutionTime, Diagnostics>(
+fn project<'a, Identity: NativeJobIdentity + Clone, Time: ExecutionTime, Diagnostics>(
     mut entries: Vec<JobExecution<Identity, Time, Diagnostics>>,
     coverage: &[StateSourceCoverage],
     observations: impl Iterator<Item = &'a str>,
@@ -126,7 +129,7 @@ fn qualify_entries<Identity: NativeJobIdentity, Time, Diagnostics>(
     Ok(records)
 }
 
-pub fn acquisition(context: &NativeReadContext, namespace: &[u8]) -> Result<JobAcquisitionReference> {
+fn acquisition(context: &NativeReadContext, namespace: &[u8]) -> Result<JobAcquisitionReference> {
     let (member_id, process_generation) = match &context.partition {
         SourcePartition::Target => (None, None),
         SourcePartition::InstanceLocal { member, epoch } => (
@@ -144,7 +147,7 @@ pub fn acquisition(context: &NativeReadContext, namespace: &[u8]) -> Result<JobA
     })
 }
 
-pub fn matches_events<Identity: NativeJobIdentity + PartialEq, Time: ExecutionTime, Diagnostics>(
+fn matches_events<Identity: NativeJobIdentity + PartialEq, Time: ExecutionTime, Diagnostics>(
     expected: &JobAcquisitionReference,
     mut entries: Vec<JobExecution<Identity, Time, Diagnostics>>,
     events: &[&ChangeEvent<Identity>],

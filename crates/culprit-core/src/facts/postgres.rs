@@ -60,18 +60,10 @@ impl From<RetentionObservation> for EngineFact {
 
 /// Connects the owner's facts to host captures, receipts, and public report envelopes.
 pub(super) trait PostgresRecords {
-    fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)>;
     fn project_unowned_failures(&mut self, disclosure: culprit_model::AdviceDisclosure) -> bool;
 }
 
 impl PostgresRecords for PostgresFact {
-    fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)> {
-        match self {
-            PostgresFact::TimescaleJobs { snapshot, read_complete } => Some((snapshot.as_ref(), *read_complete)),
-            _ => None,
-        }
-    }
-
     fn project_unowned_failures(&mut self, disclosure: culprit_model::AdviceDisclosure) -> bool {
         let PostgresFact::LogFailures(input) = self else {
             return false;

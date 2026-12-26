@@ -2,11 +2,13 @@
 
 use std::collections::BTreeSet;
 
+use culprit_check_kit::own_schedule::ScheduleReport;
 use culprit_model::{
     EngineOwners, Metric, Result, SharedResourceKind, SourceId, SourceState, UtcInstant, catalog_key,
     i18n::{MessageValue, ReportText},
     ids::valid_evidence_key,
     message, parse_utc_instant,
+    reports::jobs::{JobEntry, JobEntryKind},
     sections::{JobEntryRow, SectionEntry},
     t,
     time::canonical_time,
@@ -358,19 +360,12 @@ impl MysqlScheduledEvent {
 }
 
 /// Event catalog rows and their limitations come from the same admitted native read.
-pub struct EventsPresentation {
-    pub title: ReportText,
-    pub summary: ReportText,
-    pub limitations: Vec<ReportText>,
-    pub rows: Vec<JobEntryRow>,
-}
-
 pub fn present(
     read: &EventsRead,
     roster: &culprit_model::Roster,
     caller: &CollectionBudget,
     limit: usize,
-) -> Result<EventsPresentation> {
+) -> Result<ScheduleReport> {
     let rows = project(read, roster, caller, limit)?;
     let ObservationFrame::Snapshot { sources, .. } = &read.description.observation else {
         return Err(invalid());
@@ -405,7 +400,7 @@ pub fn present(
     if read.rows.len() > limit {
         limitations.push(message!("view.jobs.limit.presentation"));
     }
-    Ok(EventsPresentation {
+    Ok(ScheduleReport {
         title: JOBS_SECTION.title().display(),
         summary: message!(
             "view.mysql_events.summary",
@@ -415,7 +410,7 @@ pub fn present(
         )
         .into(),
         limitations: limitations.into_iter().map(ReportText::from).collect(),
-        rows,
+        entries: rows.into_iter().map(|row| JobEntry { kind: JobEntryKind::State, row }).collect(),
     })
 }
 

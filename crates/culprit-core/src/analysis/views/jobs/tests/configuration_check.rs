@@ -2,7 +2,7 @@ use super::{
     SourceState, StateSourceCoverage, TIMESCALE_JOBS_SOURCE, TimescaleJobProcedure, TimescaleJobViewKind,
     TimescaleJobViewState, TimescaleJobsSnapshot, explain_native, input, t,
 };
-use crate::JobEntryKind;
+use culprit_model::reports::jobs::JobEntryKind;
 use culprit_postgres_knowledge::timescale::jobs::evidence::TimescaleJobState;
 
 fn with_state(check: Option<TimescaleJobProcedure>) -> TimescaleJobsSnapshot {

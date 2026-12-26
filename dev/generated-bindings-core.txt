@@ -39,7 +39,6 @@ FindingRuntimeVariation.ts FixActionKind.ts FocusedRecipeKind.ts
 ForcedPlan.ts ForeignKeyIndex.ts
 HyperscaleLogComponentRead.ts Impact.ts
 IndexFilterFacts.ts IndexNote.ts IndexStat.ts
-JobEntry.ts JobEntryKind.ts
 JobExecutionDiagnostics.ts JobExecutionIdentity.ts
 JobExecutionTime.ts JobsReport.ts LiveState.ts LocalCaptureAnalysisKind.ts
 LimitUse.ts

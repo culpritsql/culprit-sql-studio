@@ -2,7 +2,7 @@ use super::{
     SourceState, StateSourceCoverage, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TimescaleJobViewState,
     TimescaleJobsSnapshot, explain_native, input, t,
 };
-use crate::JobEntryKind;
+use culprit_model::reports::jobs::JobEntryKind;
 use culprit_postgres_knowledge::timescale::jobs::evidence::{TimescaleContinuousAggregate, TimescaleRelationLabel};
 fn configured() -> TimescaleJobsSnapshot {
     let mut read = input();

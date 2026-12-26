@@ -1156,13 +1156,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         }
     }
 
-    pub fn jobs_context(&self) -> Option<&NativeReadContext> {
-        match self {
-            Self::AgentJobs { snapshot, .. } => Some(&snapshot.context),
-            _ => None,
-        }
-    }
-
     pub fn recovery_window(
         &self,
     ) -> Option<
@@ -1175,20 +1168,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::ReadableSecondaryRecovery(point) => point.verified_window(),
             _ => None,
         }
-    }
-
-    pub fn is_valid_jobs_read(&self) -> bool
-    where
-        Row: AgentObservation,
-    {
-        match self {
-            Self::AgentJobs { snapshot, read_complete } => snapshot.is_valid_read(*read_complete),
-            _ => false,
-        }
-    }
-
-    pub fn is_jobs_fact(&self) -> bool {
-        matches!(self, Self::AgentJobs { .. })
     }
 
     pub fn memory_failure_point(&self) -> Option<&MssqlOutOfMemoryObservation> {

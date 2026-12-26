@@ -126,17 +126,6 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
         }
     }
 
-    pub fn jobs_context(&self) -> Option<&culprit_protocol::NativeReadContext> {
-        match self {
-            Self::TimescaleJobs { snapshot, .. } => Some(&snapshot.context),
-            _ => None,
-        }
-    }
-
-    pub fn is_jobs_fact(&self) -> bool {
-        matches!(self, Self::TimescaleJobs { .. })
-    }
-
     pub(crate) fn published_snapshot<'a, D: Serialize>(
         &'a self,
         snapshot: &'a StateSnapshotDescription<D>,
@@ -232,13 +221,6 @@ where
         match self {
             Self::ReadableSecondaryRecovery(point) => point.verified_window(),
             _ => None,
-        }
-    }
-
-    pub fn is_valid_jobs_read(&self) -> bool {
-        match self {
-            Self::TimescaleJobs { snapshot, read_complete } => snapshot.is_valid_read(*read_complete),
-            _ => false,
         }
     }
 }

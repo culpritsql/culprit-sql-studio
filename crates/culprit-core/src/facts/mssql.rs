@@ -124,9 +124,6 @@ impl crate::ObservationBody {
     }
 }
 
-mod report_projection;
-
-pub(crate) use report_projection::MssqlReportFact;
 pub use telemetry::{
     cache_entry_memory_selection, columnstore_rowgroups_selection, full_text_populations_selection,
     page_task_holders_selection, page_wait_tasks_selection, page_wait_writers_selection,

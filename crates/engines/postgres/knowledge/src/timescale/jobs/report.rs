@@ -1,46 +1,34 @@
 //! Interpret the retained scheduler population and its catalog coverage before bounding the display.
 use super::evidence::{
     SchedulerRow, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TimescaleJobPoint, TimescaleJobRunVisibility,
-    TimescaleJobViewKind, TimescaleJobsMetadata, TimescaleJobsSnapshot,
+    TimescaleJobViewKind, TimescaleJobsMetadata,
 };
+use culprit_check_kit::own_schedule::{ReportScope, ScheduleRead, ScheduleReport};
 use culprit_model::{
-    Error, JobEntryRow, Result, SourceOutcome,
+    Error, JobEntryRow, Result,
     dialect::Dialect,
     i18n::{MessageValue, ReportText},
-    locate_error, message, t,
+    locate_error, message,
+    reports::jobs::{JobEntry, JobEntryKind},
+    t,
 };
 use std::collections::BTreeMap;
 
-pub enum ScheduleEntry {
-    State(JobEntryRow),
-    Run(JobEntryRow),
-    Aggregate(JobEntryRow),
-}
-
-pub struct SchedulePresentation {
-    pub title: ReportText,
-    pub summary: ReportText,
-    pub limitations: Vec<ReportText>,
-    pub sources: Vec<SourceOutcome>,
-    pub entries: Vec<ScheduleEntry>,
-}
-
 pub fn present<Row: SchedulerRow>(
-    snapshot: &TimescaleJobsSnapshot<Row>,
-    read_complete: bool,
-    max_entries: usize,
-    dialect: &dyn Dialect,
-) -> Result<SchedulePresentation> {
-    if !snapshot.is_valid_read(read_complete) {
+    read: &ScheduleRead<'_, TimescaleJobsMetadata, Row>,
+    scope: &ReportScope<'_>,
+) -> Result<ScheduleReport> {
+    let snapshot = read.snapshot;
+    if !read.is_valid() {
         return Err(locate_error!(Error::invalid(t!("view.jobs.invalid"))));
     }
     let mut state_ids = BTreeMap::<&str, usize>::new();
-    let mut counts = BTreeMap::<&str, usize>::new();
+    let mut has_aggregate_configuration = false;
     let mut points = Vec::with_capacity(snapshot.observations.len());
     for row in &snapshot.observations {
         let (source, key, point) =
             row.scheduler_point().ok_or_else(|| locate_error!(Error::invalid(t!("view.jobs.invalid"))))?;
-        *counts.entry(source).or_default() += 1;
+        has_aggregate_configuration |= source == TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE;
         if let TimescaleJobPoint::State(state) = point {
             *state_ids.entry(&state.job_id).or_default() += 1;
         }
@@ -49,26 +37,16 @@ pub fn present<Row: SchedulerRow>(
     points.sort_by_key(|(priority, source, key, _)| (*priority, *source, *key));
     let entries = points
         .into_iter()
-        .take(max_entries)
-        .map(|(_, source, key, point)| point.schedule_entry(source, key, &state_ids, dialect))
+        .take(scope.limit)
+        .map(|(_, source, key, point)| point.schedule_entry(source, key, &state_ids, scope.dialect))
         .collect::<Result<Vec<_>>>()?;
-    let sources = snapshot
-        .sources
-        .iter()
-        .map(|source| {
-            let rows = counts.get(source.source.as_str()).copied().unwrap_or(0);
-            culprit_check_kit::sections::job_source_outcome(source, rows, read_complete)
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let (title, summary) = snapshot
-        .metadata
-        .report_summary(snapshot.observations.len(), counts.contains_key(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE));
+    let (title, summary) = snapshot.metadata.report_summary(snapshot.observations.len(), has_aggregate_configuration);
     let limitations = snapshot.metadata.report_limitations(
-        read_complete,
-        snapshot.observations.len() > max_entries,
+        read.complete,
+        snapshot.observations.len() > scope.limit,
         state_ids.values().any(|count| *count > 1),
     );
-    Ok(SchedulePresentation { title, summary, limitations, sources, entries })
+    Ok(ScheduleReport { title, summary, limitations, entries })
 }
 
 impl TimescaleJobPoint<'_> {
@@ -78,15 +56,19 @@ impl TimescaleJobPoint<'_> {
         key: &str,
         states: &BTreeMap<&str, usize>,
         dialect: &dyn Dialect,
-    ) -> Result<ScheduleEntry> {
-        let row = |job_id, (section, metrics)| JobEntryRow::from_observation(source, key, job_id, section, metrics);
+    ) -> Result<JobEntry> {
+        let entry = |kind, job_id, (section, metrics)| {
+            JobEntryRow::from_observation(source, key, job_id, section, metrics).map(|row| JobEntry { kind, row })
+        };
         match self {
             Self::State(state) => {
                 let duplicate = states.get(state.job_id.as_str()).copied().unwrap_or(0) > 1;
-                Ok(ScheduleEntry::State(row(Some(state.job_id.clone()), state.section_entry(duplicate))?))
+                entry(JobEntryKind::State, Some(state.job_id.clone()), state.section_entry(duplicate))
             }
-            Self::Run(run) => Ok(ScheduleEntry::Run(row(Some(run.job_id.clone()), run.section_entry())?)),
-            Self::Aggregate(aggregate) => Ok(ScheduleEntry::Aggregate(row(None, aggregate.section_entry(dialect))?)),
+            Self::Run(run) => entry(JobEntryKind::RetainedRun, Some(run.job_id.clone()), run.section_entry()),
+            Self::Aggregate(aggregate) => {
+                entry(JobEntryKind::ContinuousAggregate, None, aggregate.section_entry(dialect))
+            }
         }
     }
 }

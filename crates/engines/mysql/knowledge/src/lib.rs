@@ -43,6 +43,7 @@ mod own_incidents;
 pub mod own_policies;
 pub mod own_rows;
 pub mod own_scans;
+mod own_schedule;
 pub mod paged_capture;
 mod plan_catalog;
 pub mod plan_labels;

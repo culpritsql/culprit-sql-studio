@@ -225,6 +225,8 @@ mod policy;
 
 mod agent;
 
+mod events;
+
 mod configuration_check;
 
 mod continuous_aggregates;

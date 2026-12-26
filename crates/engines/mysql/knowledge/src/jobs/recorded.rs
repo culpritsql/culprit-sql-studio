@@ -4,6 +4,7 @@ use culprit_model::reports::jobs::{
     valid_job_label as label,
 };
 use serde::{Deserialize, Serialize};
+use std::convert::Infallible;
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
@@ -76,7 +77,7 @@ impl EventStartIdentity {
     }
 }
 
-pub type EventExecution = NativeExecution<EventRunIdentity, EventRunTime, ()>;
+pub type EventExecution = NativeExecution<EventRunIdentity, EventRunTime, Infallible>;
 
 impl MysqlScheduledEvent {
     pub fn recorded_execution(&self, catalog_time_zone: Option<&str>) -> Option<EventExecution> {
@@ -96,7 +97,7 @@ impl MysqlScheduledEvent {
                 event_time_zone: start.event_time_zone.map(str::to_owned),
                 catalog_time_zone: catalog_time_zone.map(str::to_owned),
             }),
-            diagnostics: (),
+            diagnostics: None,
             placement: JobExecutionPlacement::NativeLocal,
         })
     }

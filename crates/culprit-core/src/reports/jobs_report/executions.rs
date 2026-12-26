@@ -2,6 +2,7 @@
 
 use culprit_model::reports::jobs::{self as jobs, UtcRun};
 use serde::{Deserialize, Serialize};
+use std::convert::Infallible;
 use ts_rs::TS;
 
 pub type JobExecution = jobs::JobExecution<JobExecutionIdentity, JobExecutionTime, JobExecutionDiagnostics>;
@@ -64,9 +65,15 @@ culprit_knowledge_roster::engine_runs! {
     pub enum EngineRunDiagnostics
 }
 
-/// A scheduler that says nothing about how a run ended.
-impl From<()> for JobExecutionDiagnostics {
-    fn from((): ()) -> Self {
-        Self::Unavailable
+impl<Own: Into<JobExecutionDiagnostics>> From<Option<Own>> for JobExecutionDiagnostics {
+    fn from(said: Option<Own>) -> Self {
+        said.map_or(Self::Unavailable, Into::into)
+    }
+}
+
+/// A scheduler that never records how a run ended.
+impl From<Infallible> for JobExecutionDiagnostics {
+    fn from(never: Infallible) -> Self {
+        match never {}
     }
 }

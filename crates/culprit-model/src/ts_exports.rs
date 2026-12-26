@@ -293,6 +293,8 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::sections::change_capture::ChangeCaptureEntry::export(&config)?;
     crate::JobsSection::<crate::JobEntryRow>::export(&config)?;
     crate::JobEntryRow::export(&config)?;
+    crate::reports::jobs::JobEntry::export(&config)?;
+    crate::reports::jobs::JobEntryKind::export(&config)?;
     crate::JobState::export(&config)?;
     crate::JobExecutionStatus::export(&config)?;
     crate::JobExecutionLabel::export(&config)?;

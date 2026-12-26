@@ -49,6 +49,7 @@ mod own_logs;
 pub mod own_policies;
 pub mod own_rows;
 pub mod own_scans;
+mod own_schedule;
 mod own_scopes;
 pub mod paged_capture;
 pub mod recorded_statement;

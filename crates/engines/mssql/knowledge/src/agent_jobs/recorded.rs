@@ -143,11 +143,10 @@ impl AgentActiveIdentity {
     }
 }
 
-pub type AgentHistoryExecution = NativeExecution<AgentRunIdentity, AgentRunTime, AgentRunDiagnostics>;
-pub type AgentActiveExecution = NativeExecution<AgentRunIdentity, AgentRunTime, ()>;
+pub type AgentExecution = NativeExecution<AgentRunIdentity, AgentRunTime, AgentRunDiagnostics>;
 
 impl MssqlAgentHistory {
-    pub fn recorded_execution(&self) -> AgentHistoryExecution {
+    pub fn recorded_execution(&self) -> AgentExecution {
         let status = self.execution_status();
         NativeExecution {
             identity: AgentRunIdentity::History(AgentHistoryIdentity {
@@ -167,19 +166,19 @@ impl MssqlAgentHistory {
                 duration_seconds: self.duration_seconds(),
                 history_written_time: status == JobExecutionStatus::InProgress,
             }),
-            diagnostics: AgentRunDiagnostics::Message(AgentExecutionDiagnostics {
+            diagnostics: Some(AgentRunDiagnostics::Message(AgentExecutionDiagnostics {
                 sql_message_id: self.sql_message_id.clone(),
                 sql_severity: self.sql_severity.clone(),
                 retries_attempted: self.retries_attempted.clone(),
                 native_status: self.run_status,
-            }),
+            })),
             placement: JobExecutionPlacement::NativeLocal,
         }
     }
 }
 
 impl MssqlAgentJob {
-    pub fn active_execution(&self, window: Option<&QualifiedAgentWindow>) -> Result<Option<AgentActiveExecution>> {
+    pub fn active_execution(&self, window: Option<&QualifiedAgentWindow>) -> Result<Option<AgentExecution>> {
         let Some((activity, active)) = self.activity.as_ref().zip(report::qualify_active_job(self, window)?) else {
             return Ok(None);
         };
@@ -202,7 +201,7 @@ impl MssqlAgentJob {
                 last_executed_step_id: activity.last_executed_step_id.clone(),
                 last_executed_step_without_offset: activity.last_executed_step_without_offset.clone(),
             }),
-            diagnostics: (),
+            diagnostics: None,
             placement: if active.qualified {
                 JobExecutionPlacement::SourceQualifiedWindow
             } else {

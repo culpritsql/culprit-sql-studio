@@ -144,7 +144,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     CheckInfo LockedCheck DashboardSignalSlot IndexAdviceRole PortableFinding PortableFindingFacts FindingStatement Outlook FindingMessages
     RetainedFailureExplanation
     LocalizedText ReportText GenericSection SectionHeader SectionProvenance SectionStatus SectionSource SectionReason
-    SectionBody SectionCell SectionValue SectionColumn SectionTable SectionEntry JobsSection JobEntryRow JobState JobExecutionStatus JobExecutionLabel JobExecutionLabelOrigin
+    SectionBody SectionCell SectionValue SectionColumn SectionTable SectionEntry JobsSection JobEntryRow JobEntry JobEntryKind JobState JobExecutionStatus JobExecutionLabel JobExecutionLabelOrigin
     ChangeCaptureEntry ChangeCaptureEntryKind ChangeCaptureField
     CauseSubject TimeAtLimit
     FileIo FileReference FileScope FileWriteOperation FileIoContext IoAccounting UnlistedFiles SequenceCapacity CleanupHorizon

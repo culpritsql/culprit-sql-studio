@@ -4,8 +4,8 @@ mod source;
 use culprit_check_kit::incident_limit::{Extent, FailureWeight};
 use culprit_check_kit::sections::failures::RecordedFailure;
 use culprit_model::MeasurementScope;
+use culprit_protocol::StateSnapshotDescription;
 use culprit_protocol::capture_history::RecordedRead;
-use culprit_protocol::{NativeReadContext, StateSnapshotDescription};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -169,17 +169,6 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
         }
     }
 
-    pub fn jobs_context(&self) -> Option<&NativeReadContext> {
-        match self {
-            Self::ScheduledEvents { snapshot, .. } => Some(&snapshot.context),
-            _ => None,
-        }
-    }
-
-    pub fn is_jobs_fact(&self) -> bool {
-        matches!(self, Self::ScheduledEvents { .. })
-    }
-
     pub fn native_failure_buffer(
         &self,
     ) -> Option<culprit_check_kit::sections::failures::FailureView<'_, MysqlErrorLogObservation>> {
@@ -216,15 +205,6 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
         match self {
             Self::CurrentRequestWork(row) => Some(row),
             _ => None,
-        }
-    }
-}
-
-impl<Row: ScheduledEventRecord, Read, Focus> MysqlFact<Row, Read, Focus> {
-    pub fn is_valid_jobs_read(&self) -> bool {
-        match self {
-            Self::ScheduledEvents { snapshot, read_complete } => snapshot.is_valid_read(*read_complete),
-            _ => false,
         }
     }
 }

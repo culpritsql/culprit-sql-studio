@@ -104,9 +104,9 @@ impl TimescaleJobRun {
             status: self.execution_status(),
             label: self.execution_label(),
             time: UtcRun { started_at: self.started_at.clone(), reported_until: self.finished_at.clone() },
-            diagnostics: TimescaleRunDiagnostics::State(TimescaleExecutionDiagnostics {
+            diagnostics: Some(TimescaleRunDiagnostics::State(TimescaleExecutionDiagnostics {
                 sql_state: self.sql_state.clone(),
-            }),
+            })),
             placement,
         })
     }

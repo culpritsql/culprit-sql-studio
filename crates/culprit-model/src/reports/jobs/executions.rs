@@ -46,7 +46,8 @@ pub struct UtcRun {
 pub struct NativeExecution<Identity, Time, Diagnostics> {
     pub identity: Identity,
     pub time: Time,
-    pub diagnostics: Diagnostics,
+    /// What the server itself said when the run ended. `None` if this record doesn't have it.
+    pub diagnostics: Option<Diagnostics>,
     pub status: JobExecutionStatus,
     pub label: Option<JobExecutionLabel>,
     pub placement: super::JobExecutionPlacement,

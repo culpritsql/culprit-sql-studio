@@ -1,23 +1,35 @@
 //! Native scheduler points and retained run outcomes share one explanation, without historical ownership joins.
-use crate::{JobExecutionProjection, JobsReport, facts::EngineFact};
+use crate::{
+    JobExecutionDiagnostics, JobExecutionIdentity, JobExecutionProjection, JobExecutionTime, JobsReport, Observation,
+    facts::EngineFact,
+};
+use culprit_check_kit::own_schedule::{ReportScope, ScheduleReport};
+use culprit_checks::views::jobs::{ExecutionTime, RecordedRuns, place_executions};
 use culprit_model::reports::jobs::MAX_JOB_EXECUTION_ENTRIES;
 use culprit_model::{Error, Result, SourceState, coverage::source_outcome, locate_error, message, t};
-pub(crate) mod executions;
 mod shared;
 
 pub(crate) use shared::{bind_contribution, project_snapshot};
 pub use shared::{published_section, retained_section};
 
-pub(crate) trait NativeSchedule {
-    fn executions(&self, read_complete: bool) -> Result<executions::RecordedExecutions<'_>>;
-    fn explain(
-        &self,
-        read_complete: bool,
-        maximum: usize,
-        executions: JobExecutionProjection,
-        engine: culprit_model::engine_access::EngineAccess,
-        roster: &culprit_model::Roster,
-    ) -> Result<JobsReport>;
+/// The runs in a saved read of any engine's scheduler.
+pub(crate) type JobRuns<'a> =
+    RecordedRuns<'a, Observation, JobExecutionIdentity, JobExecutionTime, JobExecutionDiagnostics>;
+
+impl ExecutionTime for JobExecutionTime {
+    fn utc_window(&self) -> Option<(&str, Option<&str>)> {
+        match self {
+            Self::Utc { started_at, reported_until } => Some((started_at, reported_until.as_deref())),
+            Self::Engine(_) => None,
+        }
+    }
+
+    fn active_window_bounds(&self) -> Option<(&str, &str)> {
+        match self {
+            Self::Utc { .. } => None,
+            Self::Engine(own) => own.active_window(),
+        }
+    }
 }
 
 pub(crate) fn invalid() -> Error {
@@ -129,30 +141,43 @@ fn explain_admitted(
     engine: culprit_model::engine_access::EngineAccess,
     roster: &culprit_model::Roster,
 ) -> Result<JobsReport> {
-    let (schedule, read_complete) = fact.native_schedule().ok_or_else(|| locate_error!(invalid()))?;
-    let executions = schedule.executions(read_complete)?.project(max_entries)?;
-    let mut report = schedule.explain(read_complete, max_entries, executions, engine, roster)?;
-    culprit_checks::views::jobs::place_executions(
-        report.entries.iter_mut().map(|entry| &mut entry.row),
-        &report.executions.entries,
-    )?;
-    report.limitations.push(message!("view.jobs.execution.limit.records").into());
-    report.limitations.push(message!("view.jobs.execution.limit.cause").into());
-    report.limitations.push(
+    let executions = fact.recorded_runs()?.project(max_entries)?;
+    let view = fact.schedule_view(&ReportScope {
+        limit: max_entries.min(MAX_JOB_EXECUTION_ENTRIES),
+        roster,
+        dialect: engine.profile().dialect(),
+    })?;
+    engine.require_owner(view.context.target.engine())?;
+    let ScheduleReport { title, summary, mut limitations, mut entries } = view.told;
+    place_executions(entries.iter_mut().map(|entry| &mut entry.row), &executions.entries)?;
+    limitations.push(message!("view.jobs.execution.limit.records").into());
+    limitations.push(message!("view.jobs.execution.limit.cause").into());
+    limitations.push(
         message!(
             "view.jobs.execution.limit.placement",
-            placed = report.executions.assessment.utc_placed_records,
-            unplaced = report.executions.assessment.unplaced_records
+            placed = executions.assessment.utc_placed_records,
+            unplaced = executions.assessment.unplaced_records
         )
         .into(),
     );
-    Ok(report)
+    Ok(JobsReport {
+        context: view.context.clone(),
+        sources: view.sources,
+        read_complete: view.read_complete,
+        native_rows: view.native_rows,
+        observed_rows: view.observed_rows,
+        entries_limited: view.entries_limited,
+        title,
+        summary,
+        limitations,
+        entries,
+        executions,
+    })
 }
 /// Native records only. Read completion and native source coverage remain independent.
 pub fn execution_projection(read: &EngineFact) -> Result<JobExecutionProjection> {
     validate(read)?;
-    let (schedule, read_complete) = read.native_schedule().ok_or_else(|| locate_error!(invalid()))?;
-    schedule.executions(read_complete)?.project(MAX_JOB_EXECUTION_ENTRIES)
+    read.recorded_runs()?.project(MAX_JOB_EXECUTION_ENTRIES)
 }
 
 /// Verify a retained execution receipt against the original native read without projecting timeline text.
@@ -165,8 +190,7 @@ pub fn recorded_executions_match(snapshot: &crate::SnapshotDraft, events: &[&cra
     if !read.is_valid_jobs_read() || !snapshot.compare_target_namespace(&context.target).allows_comparison() {
         return Ok(false);
     }
-    let Some((schedule, read_complete)) = read.native_schedule() else { return Ok(false) };
-    schedule.executions(read_complete)?.matches_events(events)
+    read.recorded_runs()?.matches_events(events)
 }
 
 /// Timeline attachment requires actual original database-namespace agreement; unidentified positives remain in JobsReport.
@@ -183,6 +207,5 @@ pub fn execution_events_snapshot(snapshot: &crate::SnapshotDraft) -> Result<Vec<
     execution_projection(read).map(|projection| projection.events)
 }
 
-pub(crate) use culprit_check_kit::sections::job_source_outcome as outcome;
 #[cfg(test)]
 mod tests;

@@ -1,6 +1,6 @@
 //! Ask an engine's facts without naming the engine.
 
-/// Ask a fact a question of one group: `ask!(jobs, fact, |fact| fact.is_jobs_fact(), false)`.
+/// Ask a fact a question of one group: `ask!(jobs, fact, |fact| fact.schedule().is_some(), false)`.
 ///
 /// Which engines answer a group is declared once in `engines.toml`. The compiler asks each of them for every answer of
 /// that group, and for the others the last argument stands: nothing, or a refusal. A question that hides data has no

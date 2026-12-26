@@ -1,6 +1,8 @@
 //! Portable job-execution report shapes and source-coverage validation.
 
+mod entries;
 mod executions;
+pub use entries::{JobEntry, JobEntryKind};
 pub use executions::{
     JobExecution, JobExecutionEvent, JobExecutionProjection, JobExecutionReference, JobSubject, JobTimeline,
     NativeExecution, NativeJobIdentity, OwnRunTime, UtcRun,

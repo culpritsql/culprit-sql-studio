@@ -26,20 +26,22 @@ use culprit_protocol::source_observation::SampleScope;
 pub(crate) use singleton::validate_snapshot_facts;
 pub mod yugabyte;
 
+use crate::analysis::jobs;
 use crate::redact::SourceLabels;
 use crate::telemetry::MssqlFocusFact;
 pub(crate) use clickhouse::ClickHouseInvestigationSelection;
 use culprit_check_kit::{
     incident_limit::{Extent, FailureWeight},
+    own_schedule::{OwnSchedule as _, ReportScope},
     sections::failures::RecordedFailure,
 };
+use culprit_checks::views::jobs::ScheduleView;
 use culprit_protocol::redact::FactShareDisposition;
 use culprit_protocol::required_answers::RequiredAnswers;
 use culprit_protocol::{CollectionStop, SampleHistoryHeader};
 pub use mssql::MssqlFact;
-use mssql::{MssqlHostFact, MssqlReportFact};
+use mssql::MssqlHostFact;
 pub use mysql::MysqlFact;
-use mysql::MysqlRecords;
 pub use postgres::PostgresFact;
 use postgres::PostgresRecords;
 
@@ -222,11 +224,11 @@ impl EngineFact {
     }
 
     pub fn is_valid_jobs_read(&self) -> bool {
-        ask!(jobs, self, |fact| fact.is_valid_jobs_read(), false)
+        ask!(jobs, self, |fact| fact.schedule().is_some_and(|read| read.is_valid()), false)
     }
 
     pub fn jobs_context(&self) -> Option<&culprit_protocol::NativeReadContext> {
-        ask!(jobs, self, |fact| fact.jobs_context(), None)
+        ask!(jobs, self, |fact| fact.schedule().map(|read| &read.snapshot.context), None)
     }
 
     pub fn is_valid_native_failures_read(&self) -> bool {
@@ -238,7 +240,7 @@ impl EngineFact {
     }
 
     pub fn is_jobs_fact(&self) -> bool {
-        ask!(jobs, self, |fact| fact.is_jobs_fact(), false)
+        ask!(jobs, self, |fact| fact.schedule().is_some(), false)
     }
 
     pub fn is_native_failures_fact(&self) -> bool {
@@ -468,8 +470,17 @@ mod report_projection;
 pub(crate) use report_projection::cleanup_parts;
 
 impl EngineFact {
-    pub(crate) fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)> {
-        ask!(jobs, self, |fact| fact.native_schedule(), None)
+    pub(crate) fn recorded_runs(&self) -> culprit_model::Result<jobs::JobRuns<'_>> {
+        ask!(jobs, self, |fact| jobs::JobRuns::of(fact), Err(culprit_model::locate_error!(jobs::invalid())))
+    }
+
+    pub(crate) fn schedule_view(&self, scope: &ReportScope<'_>) -> culprit_model::Result<ScheduleView<'_>> {
+        ask!(
+            jobs,
+            self,
+            |fact| culprit_checks::views::jobs::view(fact, scope),
+            Err(culprit_model::locate_error!(jobs::invalid()))
+        )
     }
 
     pub(crate) fn with_native_failures<'a, T>(

@@ -47,6 +47,7 @@ pub mod own_health;
 pub mod own_incidents;
 pub mod own_policies;
 pub mod own_reports;
+pub mod own_schedule;
 pub mod own_signals;
 pub mod plan_catalog;
 pub mod plan_rule_labels;

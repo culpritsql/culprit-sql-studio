@@ -1,91 +1,47 @@
 //! Interpret SQL Server Agent metadata, job, step, history and context rows without assigning a SQL owner.
+use culprit_check_kit::own_schedule::{ScheduleRead, ScheduleReport};
 use culprit_model::{
-    Error, JobExecutionStatus, Metric, ObservationBounds, Result, SectionEntry,
+    Error, JobEntryRow, JobExecutionStatus, Metric, ObservationBounds, Result, SectionEntry,
     i18n::{Message, MessageValue, ReportText},
-    key, locate_error, message, t,
+    key, locate_error, message,
+    reports::jobs::{JobEntry, JobEntryKind},
+    t,
     time::canonical_time,
 };
 
 use super::{
-    MssqlAgentAvailability, MssqlAgentContext, MssqlAgentContextBound, MssqlAgentHistory, MssqlAgentJob,
-    MssqlAgentJobsMetadata, MssqlAgentMetadataRecheck, MssqlAgentObject, MssqlAgentStep, MssqlAgentVisibility,
+    AgentObservation, AgentSampleRef, MssqlAgentAvailability, MssqlAgentContext, MssqlAgentContextBound,
+    MssqlAgentHistory, MssqlAgentJob, MssqlAgentJobsMetadata, MssqlAgentMetadataRecheck, MssqlAgentObject,
+    MssqlAgentStep, MssqlAgentVisibility,
 };
 
 pub use super::AgentRowRef;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AgentEntryKind {
-    State,
-    RetainedRun,
-    RetainedStep,
-    AgentContext,
-}
-
 pub struct AgentEntryPresentation {
-    pub kind: AgentEntryKind,
+    pub kind: JobEntryKind,
     pub job_id: Option<String>,
     pub section: SectionEntry,
     pub metrics: Vec<Metric>,
 }
 
-pub struct AgentReportPresentation {
-    pub title: ReportText,
-    pub summary: ReportText,
-    pub limitations: Vec<ReportText>,
-}
-
-pub struct AgentSnapshotPresentation<Entry, Source> {
-    pub presentation: AgentReportPresentation,
-    pub entries: Vec<Entry>,
-    pub sources: Vec<Source>,
-    pub native_rows: u32,
-    pub observed_rows: u32,
-    pub entries_limited: bool,
-}
-
-pub fn present_snapshot<'a, Row: 'a, Entry, Source>(
-    metadata: &MssqlAgentJobsMetadata,
-    sources: &'a [culprit_model::StateSourceCoverage],
-    observations: &'a [Row],
-    (read_complete, limit): (bool, usize),
-    row_fields: impl Fn(&'a Row) -> (&'a str, &'a str, Option<AgentRowRef<'a>>),
-    build_entry: impl Fn(&'a Row, AgentEntryPresentation) -> Result<Entry>,
-    build_source: impl Fn(&'a culprit_model::StateSourceCoverage, usize, bool) -> Result<Source>,
-) -> Result<AgentSnapshotPresentation<Entry, Source>> {
-    let mut rows = observations.iter().collect::<Vec<_>>();
-    rows.sort_by(|left, right| {
-        let (left_source, left_key, left_agent) = row_fields(left);
-        let (right_source, right_key, right_agent) = row_fields(right);
-        (priority(left_agent), left_source, left_key).cmp(&(priority(right_agent), right_source, right_key))
-    });
-    let entries = rows
-        .iter()
-        .take(limit)
-        .map(|row| {
-            let (_, _, agent_row) = row_fields(row);
-            let presented = present_entry(agent_row.ok_or_else(|| locate_error!(invalid()))?);
-            build_entry(row, presented)
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let mut counts = std::collections::BTreeMap::<&str, usize>::new();
-    for row in observations {
-        let (source, _, _) = row_fields(row);
-        *counts.entry(source).or_default() += 1;
+pub fn present<Row: AgentObservation>(
+    read: &ScheduleRead<'_, MssqlAgentJobsMetadata, Row>,
+    limit: usize,
+) -> Result<ScheduleReport> {
+    if !read.is_valid() {
+        return Err(locate_error!(invalid()));
     }
-    let presented_sources = sources
-        .iter()
-        .map(|source| build_source(source, counts.get(source.source.as_str()).copied().unwrap_or(0), read_complete))
-        .collect::<Result<Vec<_>>>()?;
-    let entries_limited = rows.len() > limit;
-    let presentation = present_report(metadata, observations.len(), read_complete, entries_limited);
-    Ok(AgentSnapshotPresentation {
-        presentation,
-        entries,
-        sources: presented_sources,
-        native_rows: sources.iter().map(|source| source.records).sum(),
-        observed_rows: observations.len() as u32,
-        entries_limited,
-    })
+    let samples = read.snapshot.observations.iter().map(|row| row.agent_sample());
+    let mut rows = samples.collect::<Option<Vec<_>>>().ok_or_else(|| locate_error!(invalid()))?;
+    rows.sort_by_key(|sample| (priority(sample.row), sample.source, sample.key));
+    let entries = rows.iter().take(limit).map(entry).collect::<Result<Vec<_>>>()?;
+    Ok(present_report(&read.snapshot.metadata, rows.len(), read.complete, rows.len() > limit, entries))
+}
+
+fn entry(sample: &AgentSampleRef<'_>) -> Result<JobEntry> {
+    let AgentEntryPresentation { kind, job_id, section, metrics } = present_entry(sample.row);
+    let row = JobEntryRow::from_observation(sample.source, sample.key, job_id, section, metrics)?;
+    Ok(JobEntry { kind, row })
 }
 
 pub struct QualifiedAgentWindow {
@@ -106,13 +62,13 @@ pub fn invalid() -> Error {
     Error::invalid(t!("view.jobs.invalid"))
 }
 
-pub fn priority(row: Option<AgentRowRef<'_>>) -> u8 {
+fn priority(row: AgentRowRef<'_>) -> u8 {
     match row {
-        Some(AgentRowRef::History(point)) if point.execution_status() == JobExecutionStatus::Failed => 0,
-        Some(AgentRowRef::History(_)) => 1,
-        Some(AgentRowRef::Job(_)) => 2,
-        Some(AgentRowRef::Step(_)) => 3,
-        _ => 4,
+        AgentRowRef::History(point) if point.execution_status() == JobExecutionStatus::Failed => 0,
+        AgentRowRef::History(_) => 1,
+        AgentRowRef::Job(_) => 2,
+        AgentRowRef::Step(_) => 3,
+        AgentRowRef::Context(_) => 4,
     }
 }
 
@@ -121,7 +77,8 @@ pub fn present_report(
     observed_rows: usize,
     read_complete: bool,
     entries_limited: bool,
-) -> AgentReportPresentation {
+    entries: Vec<JobEntry>,
+) -> ScheduleReport {
     let mut limitations = if metadata.availability == MssqlAgentAvailability::NotApplicable {
         Vec::new()
     } else {
@@ -156,10 +113,11 @@ pub fn present_report(
     } else {
         message!("view.mssql_agent_jobs.summary.rows", count = MessageValue::Digits(observed_rows.to_string()))
     };
-    AgentReportPresentation {
+    ScheduleReport {
         title: super::JOBS_SECTION.title().display(),
         summary: summary.into(),
         limitations: limitations.into_iter().map(ReportText::from).collect(),
+        entries,
     }
 }
 
@@ -167,28 +125,28 @@ pub fn present_entry(row: AgentRowRef<'_>) -> AgentEntryPresentation {
     let (job_id, kind, title, explanation, metrics) = match row {
         AgentRowRef::Job(point) => (
             Some(point.job_id.clone()),
-            AgentEntryKind::State,
+            JobEntryKind::State,
             message!("view.mssql_agent_jobs.job.title"),
             job_explanation(point),
             job_metrics(point),
         ),
         AgentRowRef::Step(point) => (
             Some(point.job_id.clone()),
-            AgentEntryKind::State,
+            JobEntryKind::State,
             message!("view.mssql_agent_jobs.step.title"),
             message!("view.mssql_agent_jobs.step.explanation"),
             step_metrics(point),
         ),
         AgentRowRef::History(point) => (
             Some(point.job_id.clone()),
-            if point.step_id == "0" { AgentEntryKind::RetainedRun } else { AgentEntryKind::RetainedStep },
+            if point.step_id == "0" { JobEntryKind::RetainedRun } else { JobEntryKind::RetainedStep },
             message!("view.mssql_agent_jobs.history.title"),
             point.history_explanation(),
             history_metrics(point),
         ),
         AgentRowRef::Context(point) => (
             None,
-            AgentEntryKind::AgentContext,
+            JobEntryKind::AgentContext,
             message!("view.mssql_agent_jobs.context.title"),
             message!("view.mssql_agent_jobs.context.explanation"),
             context_metrics(point),
@@ -484,7 +442,7 @@ mod tests {
         assert!(active.qualified);
         assert_eq!(active.observed_from.as_deref(), Some(window.observed_from.as_str()));
         let entry = present_entry(AgentRowRef::Job(&job));
-        assert_eq!(entry.kind, AgentEntryKind::State);
+        assert_eq!(entry.kind, JobEntryKind::State);
         assert!(entry.section.explanation.text().contains(&t!("view.mssql_agent_jobs.job.unfinished")));
         assert_eq!(
             entry.section.explanation.source(),
@@ -497,7 +455,7 @@ mod tests {
 
     #[test]
     fn not_applicable_report_withholds_agent_limitations_and_notes_incomplete_read() {
-        let report = present_report(&metadata(MssqlAgentAvailability::NotApplicable), 0, false, false);
+        let report = present_report(&metadata(MssqlAgentAvailability::NotApplicable), 0, false, false, vec![]);
         assert_eq!(report.summary, t!("view.mssql_agent_jobs.summary.not_applicable"));
         assert_eq!(report.limitations, vec![t!("view.jobs.limit.read")]);
     }

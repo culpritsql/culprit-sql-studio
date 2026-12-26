@@ -1,7 +1,8 @@
-use super::{JobEntryKind, JobsReport, MAX_JOB_EXECUTION_ENTRIES, MysqlEventsSnapshot, explain};
+use super::{JobsReport, explain};
+use crate::telemetry::MysqlEventsSnapshot;
 use culprit_model::coverage::StateSourceCoverage;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
-use culprit_model::{SourceState, t};
+use culprit_model::{SourceState, reports::jobs::JobEntryKind, t};
 use culprit_mysql_knowledge::jobs::MysqlEventSchedulerSetting;
 use culprit_mysql_knowledge::jobs::MysqlEventsMetadata;
 use culprit_mysql_knowledge::jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE;
@@ -69,7 +70,7 @@ fn read() -> MysqlEventsSnapshot {
 }
 
 fn report(snapshot: MysqlEventsSnapshot) -> JobsReport {
-    crate::analysis::views::jobs::explain(
+    explain(
         &crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::ScheduledEvents {
             snapshot: Box::new(snapshot),
             read_complete: true,
@@ -119,7 +120,7 @@ fn partial_visibility_and_missing_original_body_never_become_empty_success() {
     assert!(partial.limitations.iter().any(|line| line == &t!("view.mysql_events.limit.visibility")));
     assert_eq!(partial.sources[0].state, SourceState::Partial);
     read.observations.clear();
-    let missing = crate::analysis::views::jobs::explain(
+    let missing = explain(
         &crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::ScheduledEvents {
             snapshot: Box::new(read),
             read_complete: false,
@@ -227,14 +228,10 @@ fn mysql_job_projection_requires_the_source_owner() {
     let source = read();
     let access = crate::analysis::test_access(&culprit_portable_roster::engine_ids::POSTGRES);
     let error = access.require_owner(source.context.target.engine()).unwrap_err();
-    let executions = report(source.clone()).executions;
-    let projected = explain(
-        &source,
-        true,
-        MAX_JOB_EXECUTION_ENTRIES,
-        executions,
-        access,
-        &culprit_portable_roster::builtin_roster(),
-    );
-    assert_eq!(projected.unwrap_err().message, error.message);
+    let fact = crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::ScheduledEvents {
+        snapshot: Box::new(source),
+        read_complete: true,
+    });
+    let refused = explain(&fact, access, &culprit_portable_roster::builtin_roster());
+    assert_eq!(refused.unwrap_err().message, error.message);
 }

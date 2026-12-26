@@ -27,20 +27,6 @@ impl EngineFact {
     }
 }
 
-/// Operations that bind the MySQL catalog to the host's authenticated capture and report unions.
-pub(super) trait MysqlRecords: Sized {
-    fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)>;
-}
-
-impl MysqlRecords for MysqlFact {
-    fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)> {
-        match self {
-            Self::ScheduledEvents { snapshot, read_complete } => Some((snapshot.as_ref(), *read_complete)),
-            _ => None,
-        }
-    }
-}
-
 snapshot_field!(Mysql, MysqlFact::ClusterHealth(ClusterHealth) => cluster_health,
     edit cluster_health_mut,
     set set_cluster_health(ClusterHealth)
