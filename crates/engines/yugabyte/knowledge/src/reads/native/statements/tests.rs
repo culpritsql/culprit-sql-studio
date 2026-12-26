@@ -138,6 +138,19 @@ fn detected_columns_use_the_existing_text_free_node_read_and_never_project_unsup
     assert!(!definitions.contains("temp_blks") && !definitions.contains("block_size"));
 }
 
+/// DocDB counts the rows that it scans and the requests that write. Its other counters give a statement no place.
+#[test]
+fn a_statement_gets_a_place_by_the_rows_that_docdb_scanned_and_by_its_writes() {
+    let docdb = |optional: &[&str]| {
+        let [_, scanned, written, _] = layout(optional).0.selected_work().others;
+        [scanned, written]
+    };
+    let native = |column: &'static str| vec![(column, RuntimeMetricKey::Native(format!("ysql.{column}")))];
+    let counted = ["docdb_rows_scanned", "docdb_rows_returned", "docdb_read_rpcs", "docdb_write_rpcs"];
+    assert_eq!(docdb(&counted), [native("docdb_rows_scanned"), native("docdb_write_rpcs")]);
+    assert_eq!(docdb(&counted[..2]), [native("docdb_rows_scanned"), vec![]], "an older extension counts no requests");
+}
+
 #[test]
 fn native_zero_null_and_unsupported_fields_remain_distinct() {
     let layout = layout(&[]);
