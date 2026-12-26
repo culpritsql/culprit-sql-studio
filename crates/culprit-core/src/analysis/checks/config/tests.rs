@@ -286,7 +286,6 @@ fn rcsi_uses_the_admitted_read_not_a_same_scan_copy_with_different_lock_hints() 
     locked.workload.as_mut().unwrap().queries[0].text = "SELECT id FROM dbo.jobs WITH (UPDLOCK)".into();
 
     let roster = culprit_portable_roster::builtin_roster();
-    let source = crate::ResolvedSnapshot::resolve(&initial, &roster).unwrap();
     use culprit_check_kit::Check as _;
     let diagnosis = culprit_mssql::config_check::MssqlConfigDiagnosis;
     let summary = |snapshot: &Snapshot| {

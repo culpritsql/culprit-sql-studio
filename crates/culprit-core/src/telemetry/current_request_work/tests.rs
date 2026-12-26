@@ -1,11 +1,11 @@
-use super::{ActivityKey, CurrentRequestWorkSnapshot, FocusedRequestResult, NativeIdentity, StateSourceCoverage};
+use super::{CurrentRequestWorkSnapshot, FocusedRequestResult, StateSourceCoverage};
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, CollectionRequest, CollectionSelection, ExportedRecord,
     SnapshotSelectionFocus, SourceObservation, TelemetryRecord,
 };
 use crate::telemetry::{SnapshotDataset, SnapshotInput, StateSnapshotDescription};
-use culprit_model::Counter;
 use culprit_model::identity::DatabaseIdentity;
+use culprit_model::{ActivityKey, Counter, NativeIdentity};
 use culprit_model::{ActivityScopeBasis, plan::DefinitionPayload};
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeActivityIdentity, SourceContinuity};
 use culprit_model::{

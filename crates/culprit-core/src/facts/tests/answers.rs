@@ -1,7 +1,7 @@
 //! What each engine answers when shared code asks its facts, on rows an engine really records.
 //!
 //! `dev/rule_mutation.py --answers` silences these answers one by one and expects a test here to notice.
-use super::super::{EngineFact, MysqlFact, PostgresFact};
+use super::super::{EngineFact, MysqlFact, PostgresFact, ask};
 use crate::telemetry::SourceReadQuestion;
 use crate::{CommitPipelineFact, Observation, ObservationBody, SnapshotDraft};
 use culprit_model::{FileKind, identity::BlockingRequestState};

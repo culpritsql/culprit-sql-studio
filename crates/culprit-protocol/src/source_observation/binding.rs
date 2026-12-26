@@ -2,9 +2,13 @@
 //! not require a collector, a driver, or an owner-specific roster.
 use crate::{
     ActivitySnapshotDescription, DatasetFields, NativeReadContext, SampleHistoryHeader, SourcePartition,
-    StateSnapshotDescription, TelemetryCollection, activity::ActivityRequestFocus, collection_selection::Selected,
+    StateSnapshotDescription, TelemetryCollection,
+    activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
+    collection_selection::Selected,
+    request_work::FocusedRequestResult,
 };
 use culprit_model::{EngineId, Result, SourceState};
+use serde::Serialize;
 
 /// A request and its response share a named source, subject and native partition.
 pub trait CollectionSource {
@@ -109,4 +113,27 @@ pub trait BlockingReceipt {
 pub trait RequestReceipt<D> {
     fn focus_key(&self) -> Result<Option<String>>;
     fn accepts_header(&self, snapshot: &StateSnapshotDescription<D>) -> bool;
+}
+
+/// Which requests the installed engines can follow while they run.
+pub trait FollowedRequests<Row> {
+    fn follows(request: &ActivityRequestFocus<Row>) -> bool;
+}
+
+impl<D, N, L> RequestReceipt<DatasetFields<D>> for FocusedRequestResult<RequestPoint<N, L>>
+where
+    D: FollowedRequests<RequestPoint<N, L>>,
+    N: RequestSession,
+    L: ActivityLock,
+    ActivityRequestFocus<RequestPoint<N, L>>: Serialize,
+{
+    fn focus_key(&self) -> Result<Option<String>> {
+        self.focus.as_deref().map(ActivityRequestFocus::key).transpose()
+    }
+
+    fn accepts_header(&self, snapshot: &StateSnapshotDescription<DatasetFields<D>>) -> bool {
+        self.is_valid_header(snapshot)
+            && (!matches!(snapshot.dataset, DatasetFields::CurrentRequestWork)
+                || self.focus.as_deref().is_none_or(D::follows))
+    }
 }
