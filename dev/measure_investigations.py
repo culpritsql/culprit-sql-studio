@@ -633,10 +633,10 @@ def record(result):
                 entry = kept["reads"].setdefault(read, {})
                 entry.pop("not_measured", None)
                 entry.setdefault("sizes", {})[size] = cost
-            busy = [told(stages[state]) for state in ("cpu_85", "cpu_100") if state in stages]
+            busy = [told(stages[state]) for state in ("cpu_60", "cpu_85", "cpu_100") if state in stages]
             if busy and all(state["worst"] for state in busy):
-                entry["at_high_cpu"] = {"server_cpu_percent": min(state["cpu_percent"] for state in busy),
-                                        "cpu_ms": round(max(max(state["first"]["cpu_ms"], state["worst"]["cpu_ms"]) for state in busy))}
+                entry["at_high_cpu"] = [{"server_cpu_percent": state["cpu_percent"], "first_cpu_ms": round(state["first"]["cpu_ms"]),
+                                         "cpu_ms": round(state["worst"]["cpu_ms"])} for state in busy]
     lines = [f'  {json.dumps(read)}: {json.dumps(kept["reads"][read])}' for read in sorted(kept["reads"])]
     head = "".join(f"{json.dumps(name)}: {json.dumps(kept[name])}, " for name in ("server", "measured_on", "emulated_cpu"))
     RECORD.write_text("{" + head + '"reads": {\n' + ",\n".join(lines) + "\n}}\n")

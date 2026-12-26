@@ -6,8 +6,10 @@ use std::collections::BTreeMap;
 
 /// From here on the check of the load calls the processor busy.
 const HIGH_CPU_PERCENT: u32 = 70;
-/// What the read that explains it may take of it.
-const SMALL_CPU_MS: u32 = 100;
+/// What the read that explains it may take of it each time.
+const SMALL_CPU_MS: u32 = 50;
+/// And once, when the server has no plan for its statements yet and makes them first.
+const SMALL_FIRST_CPU_MS: u32 = 200;
 
 mod shortages;
 
@@ -26,14 +28,28 @@ struct Read {
     #[serde(default)]
     sizes: BTreeMap<String, Cost>,
     not_measured: Option<String>,
-    /// The worst run on a server whose processor was busy. Only for the read that goes out there.
-    at_high_cpu: Option<Busy>,
+    /// What it cost while the processor was busy, once for each load. Only for the read that goes out there.
+    #[serde(default)]
+    at_high_cpu: Vec<Busy>,
 }
 
 #[derive(Clone, Copy, serde::Deserialize)]
 struct Busy {
     server_cpu_percent: u32,
+    first_cpu_ms: u32,
+    /// The worst of all runs after the first.
     cpu_ms: u32,
+}
+
+/// Why these numbers don't let a read go out while the processor is busy.
+fn too_dear(costs: &[Busy]) -> Vec<String> {
+    let never = !costs.iter().any(|cost| cost.server_cpu_percent >= HIGH_CPU_PERCENT);
+    let dear = costs.iter().filter(|cost| cost.cpu_ms > SMALL_CPU_MS || cost.first_cpu_ms > SMALL_FIRST_CPU_MS);
+    let dear = dear.map(|cost| {
+        let Busy { server_cpu_percent, first_cpu_ms, cpu_ms } = cost;
+        format!("{cpu_ms} ms, and {first_cpu_ms} ms at first, at {server_cpu_percent} percent")
+    });
+    never.then(|| "never measured on a busy server".to_owned()).into_iter().chain(dear).collect()
 }
 
 /// The worst run of a read at one size of the server.
@@ -107,7 +123,7 @@ fn a_row_that_claims_less_than_was_measured_or_was_never_measured_is_named() {
         statements: Some(statements.into()),
         sizes: sizes.clone().into(),
         not_measured: None,
-        at_high_cpu: None,
+        at_high_cpu: vec![],
     };
     let honest = Uses {
         workers: AtMost(1),
@@ -129,7 +145,7 @@ fn a_row_that_claims_less_than_was_measured_or_was_never_measured_is_named() {
         statements: None,
         sizes: BTreeMap::new(),
         not_measured: reason.map(str::to_owned),
-        at_high_cpu: None,
+        at_high_cpu: vec![],
     };
     assert_eq!(of(Uses::UNMEASURED, Some(&unmeasured(Some("only on Azure")))), [""; 0]);
     assert_eq!(of(honest, Some(&unmeasured(Some("only on Azure")))).len(), 4);
@@ -210,9 +226,19 @@ fn only_the_work_of_the_running_requests_is_asked_for_while_the_processor_is_bus
     assert_eq!(busy.iter().map(|read| read.id).collect::<Vec<_>>(), ["mssql.current-request-work"]);
     for read in busy {
         assert!(!read.uses.at_high_cpu.unwrap().trim().is_empty());
-        let cost = measured.reads[read.id].at_high_cpu.expect("measured on a busy server");
-        assert!(cost.server_cpu_percent >= HIGH_CPU_PERCENT && cost.cpu_ms <= SMALL_CPU_MS, "{}", cost.cpu_ms);
+        assert_eq!(too_dear(&measured.reads[read.id].at_high_cpu), [""; 0], "{}", read.id);
         // The question asks for no load itself. If it ever does, its own check still stops it.
         assert!(read.uses.added().adds_to(culprit_model::LimitedResource::Cpu));
     }
+}
+
+#[test]
+fn a_read_that_costs_too_much_each_time_or_at_first_doesnt_go_out_while_the_processor_is_busy() {
+    let small = Busy { server_cpu_percent: 85, first_cpu_ms: 200, cpu_ms: 50 };
+    assert_eq!(too_dear(&[small, Busy { server_cpu_percent: 69, ..small }]), [""; 0]);
+    assert_eq!(too_dear(&[small, Busy { cpu_ms: 51, ..small }]), ["51 ms, and 200 ms at first, at 85 percent"]);
+    assert_eq!(too_dear(&[small, Busy { first_cpu_ms: 201, ..small }]), ["50 ms, and 201 ms at first, at 85 percent"]);
+    let calm = Busy { server_cpu_percent: 69, ..small };
+    assert_eq!(too_dear(&[calm]), ["never measured on a busy server"]);
+    assert_eq!(too_dear(&[]), ["never measured on a busy server"]);
 }

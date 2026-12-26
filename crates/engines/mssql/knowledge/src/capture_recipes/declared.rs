@@ -1247,7 +1247,7 @@ pub const DECLARED: &[CaptureRead] = &[
             data_reads: AtMost(0),
             log_writes: AtMost(0),
             memory_grants: AtMost(1_440),
-            at_high_cpu: None,
+            at_high_cpu: Some("it says what keeps the processor busy, from counters in memory"),
         },
         builtin_safety: true,
         measured_profile: false,

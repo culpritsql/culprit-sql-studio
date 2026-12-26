@@ -14,7 +14,7 @@
   "mssql.columnstore-rowgroups": {"not_measured": "not measured yet"},
   "mssql.current-execution-profile": {"not_measured": "not measured yet"},
   "mssql.current-request-memory": {"not_measured": "not measured yet"},
-  "mssql.current-request-work": {"statements": "f684bb8de4b8940f67f5da574bbc094d098e38cb88dbf0ac5a00aacfd348c767", "sizes": {"small": {"statements": 11, "cpu_ms": 175, "duration_ms": 324, "logical_reads": 3561, "physical_reads": 0, "cold_physical_reads": 38, "log_bytes": 0, "cold_log_bytes": 0, "tempdb_log_bytes": 48400, "bytes": 4684, "grant_kb": 1440, "asked_grant_kb": 1440, "price": 0.146, "spills": 0, "tempdb_kb": 128, "workers": 1, "locks_application_tables": false, "answered": true}}},
+  "mssql.current-request-work": {"statements": "f684bb8de4b8940f67f5da574bbc094d098e38cb88dbf0ac5a00aacfd348c767", "sizes": {"small": {"statements": 11, "cpu_ms": 175, "duration_ms": 324, "logical_reads": 3561, "physical_reads": 0, "cold_physical_reads": 38, "log_bytes": 0, "cold_log_bytes": 0, "tempdb_log_bytes": 48400, "bytes": 4684, "grant_kb": 1440, "asked_grant_kb": 1440, "price": 0.146, "spills": 0, "tempdb_kb": 128, "workers": 1, "locks_application_tables": false, "answered": true}}, "at_high_cpu": [{"server_cpu_percent": 69, "first_cpu_ms": 120, "cpu_ms": 35}, {"server_cpu_percent": 85, "first_cpu_ms": 110, "cpu_ms": 20}, {"server_cpu_percent": 99, "first_cpu_ms": 104, "cpu_ms": 14}]},
   "mssql.database-native-failures": {"not_measured": "only Azure SQL Database answers it"},
   "mssql.database-performance-counters": {"not_measured": "not measured yet"},
   "mssql.deadlock-history": {"not_measured": "not measured yet"},

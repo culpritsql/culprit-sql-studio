@@ -1698,7 +1698,8 @@ share it wait.
   pages from the disk. That isn't counted, because the next one finds both in memory.
 - A read that goes out in spite of a shortage doesn't end the wait of the others.
 - One investigation goes out during the wait for a busy CPU: what the running requests have done so far. It reads
-  counters that the server keeps in memory, and somebody has to say what keeps the CPU busy.
+  counters that the server keeps in memory, and somebody has to say what keeps the CPU busy. On a test server that was 69
+  to 99 percent busy it took up to 35 ms of CPU, and up to 120 ms the first time.
 - A load that couldn't be measured stops every read that asks for it, whatever the read uses.
 
 These investigations say what causes a shortage, and they are asked while it lasts:
