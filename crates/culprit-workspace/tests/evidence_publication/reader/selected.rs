@@ -14,13 +14,16 @@ use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_model::ErrorDetail;
 use culprit_model::Result;
+use culprit_model::SourceContinuity;
 use culprit_model::{
     deadlock::{DeadlockPattern, DeadlockProcess},
     error_detail::{CollectionStop, DeliveryProblem},
     plan::digest,
 };
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
-use culprit_protocol::{DeadlockEvent, DiagnosticEvidenceRef, EventHistoryDescription, TelemetryStream};
+use culprit_protocol::{
+    DeadlockEvent, DiagnosticEvidenceRef, EventHistoryDescription, SourcePartition, TelemetryStream,
+};
 use serde_json::{Map, Value};
 use std::sync::{
     Arc, Mutex,
