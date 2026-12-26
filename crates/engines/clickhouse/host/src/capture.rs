@@ -6,12 +6,14 @@ use std::sync::Arc;
 
 use super::ClickHouseBinding;
 use super::recipes::telemetry_recipes;
+use culprit_clickhouse_knowledge::evidence::{CURRENT_REQUEST_WORK, ClickhouseFact};
 use culprit_clickhouse_provider::{
     ActivityFocus, Capture, CaptureReader, CaptureSelection, CapturedFact, ClickHouseInvestigation, OperationalCapture,
 };
 use culprit_core::{
     Observation,
-    facts::clickhouse::{bind_activity, check_operational_capture, investigation_focus, operational_observation},
+    adapter_capture::{activity_frame, current_work_frame, current_work_snapshot},
+    facts::{EngineFact, clickhouse::check_operational_capture},
     read_adapter::FrozenObservation,
     telemetry::*,
 };
@@ -163,4 +165,57 @@ fn operational(
 fn bind_sample(sample: CapturedFact) -> TelemetryRecord {
     let (source, key, fact) = sample.into_parts();
     TelemetryRecord::Operational(Observation::engine_sample(source, key, fact.into()))
+}
+
+fn investigation_focus(selection: &CollectionSelection) -> Option<&ClickHouseInvestigation> {
+    match selection {
+        CollectionSelection::Snapshot {
+            dataset: SnapshotDataset::Operational,
+            input: Some(SnapshotInput::Target(target)),
+        } => match target.as_ref() {
+            EngineFact::Clickhouse(ClickhouseFact::ClickHouseInvestigationScope { focus }) => Some(focus.as_ref()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn bind_activity(
+    frame: culprit_clickhouse_knowledge::reads::ActivityFrame,
+    focus: Option<&ActivityRequestFocus>,
+) -> Result<FrozenObservation> {
+    let Some(focus) = focus else {
+        return activity_frame(
+            frame.activity(),
+            CURRENT_REQUEST_WORK.owner(),
+            CURRENT_REQUEST_WORK.source(),
+            std::convert::identity,
+        );
+    };
+    if !focus.matches_original_scope(frame.context()) {
+        return Err(CollectionStop::SourceChanged.error());
+    }
+    let statement = focus.request_origin().recorded_statement()?;
+    let read = frame.focused(&focus.original.key, statement)?;
+    let snapshot = current_work_snapshot(read, Some(Box::new(focus.clone())), |sample, source| {
+        let (native, key, fact) = sample.into_parts();
+        if native != source.as_str() {
+            return Err(CollectionStop::InvalidPage.error());
+        }
+        Ok(Observation::engine_sample(source, key, fact.into()))
+    })?;
+    Ok(current_work_frame(snapshot))
+}
+
+fn operational_observation(
+    snapshot: StateSnapshotDescription,
+    focus: Option<&ClickHouseInvestigation>,
+) -> SourceObservation {
+    match focus {
+        Some(focus) => {
+            let scope = ClickhouseFact::ClickHouseInvestigationScope { focus: Box::new(focus.clone()) };
+            SourceObservation::engine_snapshot(snapshot, scope)
+        }
+        None => SourceObservation::plain_snapshot(snapshot),
+    }
 }

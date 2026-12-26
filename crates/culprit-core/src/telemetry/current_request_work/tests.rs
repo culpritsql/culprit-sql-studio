@@ -627,7 +627,14 @@ fn clickhouse_snapshot() -> CurrentRequestWorkSnapshot {
         context: result.read_context(&source, header),
         coverage: header.sources[0].clone(),
         result: result.clone(),
-        observations: vec![crate::facts::clickhouse::capture_observation(&source.source, fact).unwrap()],
+        observations: vec![
+            crate::adapter_capture::engine_sample(
+                source.source.as_str(),
+                fact.capture_key(&source.source).unwrap(),
+                fact,
+            )
+            .unwrap(),
+        ],
     }
 }
 

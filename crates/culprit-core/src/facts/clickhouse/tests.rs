@@ -100,7 +100,7 @@ fn investigation(failure: &ClickHouseFailure) -> (ClickHouseInvestigation, Colle
         partition: SourcePartition::Target,
         source: CLICKHOUSE_OPERATIONAL_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: super::operational_observation(window, Some(&scope)),
+        observation: super::SourceObservation::engine_snapshot(window, super::investigation_scope(scope.clone())),
     };
     (scope, source)
 }
@@ -111,10 +111,6 @@ fn a_focused_receipt_accepts_only_its_request_and_its_named_table_and_time() {
     let (scope, mut source) = investigation(&failure);
     let window = source.observation.snapshot().unwrap().clone();
     let focus_key = scope.key().unwrap();
-    let selected = super::investigation_selection(scope.clone());
-    assert_eq!(super::investigation_focus(&selected), Some(&scope));
-    let unrestricted = super::CollectionSelection::plain_snapshot(SnapshotDataset::Operational);
-    assert_eq!(super::investigation_focus(&unrestricted), None);
     assert_eq!(
         crate::telemetry::publication::observation(&source).unwrap(),
         serde_json::json!({

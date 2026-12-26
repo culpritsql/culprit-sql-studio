@@ -2,7 +2,6 @@
 
 use crate::facts::required::RequiredAnswers;
 use crate::redact::SourceLabels;
-use crate::telemetry::SnapshotInput;
 use crate::telemetry::publication::PreparedNative;
 use culprit_clickhouse_knowledge::evidence::{ClickHouseInvestigation, ClickHouseObservation};
 use culprit_model::{DatabaseIdentity, GrammarProfile, MeasurementScope, NativeIdentity, Result, redact::HiddenValues};
@@ -153,12 +152,6 @@ impl CaptureEnvelope for ClickhouseFact {
     }
 }
 
-/// Attach the native sample and its validated row key to the capture envelope.
-pub fn capture_observation(source: &str, fact: ClickhouseFact) -> culprit_model::error::Result<Observation> {
-    let key = fact.capture_key(source)?;
-    Ok(Observation::engine_sample(source, key, fact.into()))
-}
-
 pub use validation::check_capture as check_operational_capture;
 
 pub fn observations(snapshot: &Snapshot) -> impl Iterator<Item = &ClickHouseObservation> {
@@ -207,59 +200,6 @@ pub fn split_workload(
 
 fn investigation_scope(focus: impl Into<Box<ClickHouseInvestigation>>) -> ClickhouseFact {
     ClickhouseFact::ClickHouseInvestigationScope { focus: focus.into() }
-}
-
-pub fn investigation_focus(selection: &CollectionSelection) -> Option<&ClickHouseInvestigation> {
-    match selection {
-        CollectionSelection::Snapshot {
-            dataset: SnapshotDataset::Operational,
-            input: Some(SnapshotInput::Target(target)),
-        } => match target.as_ref() {
-            EngineFact::Clickhouse(ClickhouseFact::ClickHouseInvestigationScope { focus }) => Some(focus.as_ref()),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
-pub fn bind_activity(
-    frame: culprit_clickhouse_knowledge::reads::ActivityFrame,
-    focus: Option<&ActivityRequestFocus>,
-) -> culprit_model::Result<crate::read_adapter::FrozenObservation> {
-    use culprit_clickhouse_knowledge::evidence::CURRENT_REQUEST_WORK;
-    use culprit_model::error_detail::CollectionStop;
-    let Some(focus) = focus else {
-        return crate::adapter_capture::activity_frame(
-            frame.activity(),
-            CURRENT_REQUEST_WORK.owner(),
-            CURRENT_REQUEST_WORK.source(),
-            std::convert::identity,
-        );
-    };
-    if !focus.matches_original_scope(frame.context()) {
-        return Err(CollectionStop::SourceChanged.error());
-    }
-    let statement = focus.request_origin().recorded_statement()?;
-    let read = frame.focused(&focus.original.key, statement)?;
-    let snapshot =
-        crate::adapter_capture::current_work_snapshot(read, Some(Box::new(focus.clone())), |sample, source| {
-            let (native, key, fact) = sample.into_parts();
-            if native != source.as_str() {
-                return Err(CollectionStop::InvalidPage.error());
-            }
-            Ok(Observation::engine_sample(source, key, fact.into()))
-        })?;
-    Ok(crate::adapter_capture::current_work_frame(snapshot))
-}
-
-pub fn operational_observation(
-    snapshot: StateSnapshotDescription,
-    focus: Option<&ClickHouseInvestigation>,
-) -> SourceObservation {
-    match focus {
-        Some(focus) => SourceObservation::engine_snapshot(snapshot, investigation_scope(focus.clone())),
-        None => SourceObservation::plain_snapshot(snapshot),
-    }
 }
 
 pub fn investigation_selection(focus: impl Into<Box<ClickHouseInvestigation>>) -> CollectionSelection {

@@ -94,7 +94,10 @@ fn every_declared_recipe_opens_its_own_read_without_native_work() {
         // A request without a branch of its own would quietly read the operational tables.
         let opened = match capture::selection(&request) {
             CaptureSelection::Operational(None) => RecipeKind::Operational,
-            CaptureSelection::Operational(Some(_)) => RecipeKind::RecordedExecution,
+            CaptureSelection::Operational(Some(focus)) => {
+                assert_eq!(culprit_core::facts::clickhouse::investigation_selection(focus), request.selection);
+                RecipeKind::RecordedExecution
+            }
             CaptureSelection::Activity(None) => RecipeKind::Activity,
             CaptureSelection::Activity(Some(_)) => RecipeKind::CurrentRequestWork,
             CaptureSelection::Node(_) => RecipeKind::NodeHealth,
