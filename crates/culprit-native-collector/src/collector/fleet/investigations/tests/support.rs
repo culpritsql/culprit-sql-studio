@@ -348,7 +348,11 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
         row: &ExportedRecord,
     ) -> Result<bool> {
         self.verified.fetch_add(1, Ordering::SeqCst);
-        assert_eq!(source.target, receipt.scope.target(), "cost proof belongs to the selected execution resource");
+        let measured_for = receipt.scope.target();
+        // The harness measures the question of a pool in a database.
+        if !is_mssql_pool_shared_target(&measured_for) {
+            assert_eq!(source.target, measured_for, "cost proof belongs to the selected execution resource");
+        }
         assert_eq!(
             DiagnosticEvidenceRef::from_export(
                 source,

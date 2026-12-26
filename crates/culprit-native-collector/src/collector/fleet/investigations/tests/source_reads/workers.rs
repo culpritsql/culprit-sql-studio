@@ -198,7 +198,8 @@ async fn request_and_sessionless_shared_originals_plan_one_bounded_question_and_
         assert_eq!(answer.result, capture);
         assert_eq!(answer.evidence.unassigned_threadpool_waits, 1);
         assert_eq!(answer.evidence.assigned_workers, 4);
-        let named = answer.incident_history_words().any(|words| words.render().contains("session 63 kept"));
+        let named =
+            answer.incident_history_words().any(|words| words.render().contains("than the one of session 63: 2 of 3"));
         assert!(named, "the incident says who has the workers: {answer:?}");
         runtime.reconcile().await;
         assert!(!runtime.enroll().await);
