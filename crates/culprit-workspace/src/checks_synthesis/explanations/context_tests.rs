@@ -273,6 +273,23 @@ fn project_at(
     )
 }
 
+/// The read of the pages that the tasks of this poll waited for. Only such a read opens an incident about a task.
+fn read_for(poll: &NativeProjection<'_>, mut pages: CollectionDescription) -> CollectionDescription {
+    let SourceObservation::Snapshot {
+        scope:
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                original_activity,
+                ..
+            })),
+        ..
+    } = &mut pages.observation
+    else {
+        panic!()
+    };
+    *original_activity = Some(poll.reference(0).unwrap().capture_ref());
+    pages
+}
+
 fn task_episode(original: &NativeProjection<'_>, page: &NativeProjection<'_>) -> DiagnosticEpisode {
     let TelemetryRecord::Activity(waiter) = &original.records()[0].row().record else { panic!() };
     let TelemetryRecord::Operational(culprit_core::Observation {
@@ -308,8 +325,8 @@ fn task_episode(original: &NativeProjection<'_>, page: &NativeProjection<'_>) ->
 async fn each_reopened_task_prerequisite_checks_the_native_role_before_a_holder_report_exists() {
     let input = crate::capture_fixtures::page_task_holders::page_task_holder_fixture(PageTaskHolderCase::QualifiedBoth);
     let activity = retained(input.activity_source, input.activity_rows, 850_021).await;
-    let pages = retained(input.page_source, input.page_rows, 850_022).await;
     let original = activity.verified_original().unwrap();
+    let pages = retained(read_for(&original, input.page_source), input.page_rows, 850_022).await;
     let page = pages.verified_original().unwrap();
     let authentic = task_episode(&original, &page);
     assert!(authentic.report.is_none());
@@ -353,8 +370,8 @@ async fn task_point_incident_uses_its_authenticated_activity_parent_for_the_vict
     let changed_source = input.activity_source.clone();
     let mut changed_records = input.activity_rows.clone();
     let activity = retained(input.activity_source, input.activity_rows, 850_001).await;
-    let pages = retained(input.page_source, input.page_rows, 850_002).await;
     let original = activity.verified_original().unwrap();
+    let pages = retained(read_for(&original, input.page_source), input.page_rows, 850_002).await;
     let page = pages.verified_original().unwrap();
     let TelemetryRecord::Activity(waiter) = &original.records()[0].row().record else { panic!() };
     let parent = original.reference(0).unwrap();

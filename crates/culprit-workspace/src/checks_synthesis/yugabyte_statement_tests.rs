@@ -45,7 +45,8 @@ fn rows<'a>(rows: impl IntoIterator<Item = Vec<(&'static str, Option<&'a str>)>>
 /// `invoice_lines` with the index of its primary key. The key is hashed, as YugabyteDB does it if nobody says otherwise.
 fn table() -> Reply {
     let named = [("native_id", "100"), ("schema_name", "public"), ("name", "invoice_lines"), ("kind", "r")];
-    let more = [("persistence", "p"), ("has_pk", "t"), ("owner_oid", "10"), ("row_estimate", "50000")];
+    let more =
+        [("persistence", "p"), ("has_pk", "t"), ("owner_oid", "10"), ("row_estimate", "50000"), ("all_rows", "1")];
     let known = named.into_iter().chain(more).map(|(name, value)| (name, Some(value)));
     rows([known.chain([("partition_of", None)]).collect()])
 }
@@ -84,7 +85,9 @@ fn index(
         ("all_rows", "2"),
     ];
     let known = named.into_iter().chain(state).chain(key).chain(types).map(|(name, value)| (name, Some(value)));
-    known.chain(["partition_of", "expression_md5", "predicate_md5"].map(|name| (name, None))).collect()
+    let unknown =
+        ["partition_of", "expression_md5", "predicate_md5", "build", "missing_parts"].map(|name| (name, None));
+    known.chain(unknown).collect()
 }
 
 impl Node {

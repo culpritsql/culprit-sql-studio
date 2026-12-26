@@ -311,6 +311,8 @@ async fn counters_of_a_database_that_do_not_hold_up_give_no_answer_about_the_log
         let mut waits = commit_pipeline_fixture(Case::SingleLifetime).originals.remove(0);
         waits.source.target = counters.target.clone();
         waits.source.partition = counters.partition.clone();
+        let SourceObservation::Activity { snapshot, .. } = &mut waits.source.observation else { panic!("a poll") };
+        snapshot.epoch = counters.partition.native_epoch().map(str::to_owned);
         let name = counters.target.database().unwrap().database.clone();
         for row in &mut waits.records {
             let TelemetryRecord::Activity(row) = row else { panic!("only requests") };
