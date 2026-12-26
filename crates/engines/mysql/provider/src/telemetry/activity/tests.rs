@@ -114,7 +114,7 @@ async fn source_or_terminal_identity_recheck_failure_withholds_observation_and_s
 #[cfg(test)]
 #[tokio::test]
 async fn construction_has_no_native_work_and_close_keeps_it_empty() {
-    let mut source = native_source(connector(), &bounded_budget(&CollectionBudget::default()));
+    let mut source = native_source(connector(), &bounded_budget(&CollectionBudget::default()), Default::default());
     assert_eq!(source.query_count(), 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(source.query_count(), 0);

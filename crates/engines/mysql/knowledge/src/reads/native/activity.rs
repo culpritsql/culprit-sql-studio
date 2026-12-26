@@ -1,7 +1,7 @@
 //! Current foreground metadata and who has a transaction open or waits for a row. No SQL text and no walk over the locks
 //! precedes baseline persistence.
 use super::*;
-use crate::reads::{Flavor, capture::recipes::rights::PROCESS, session::Value};
+use crate::reads::{capture::recipes::rights::PROCESS, session::Value};
 use crate::{
     activity::{
         ActivityRow, LEFT_OPEN_SESSIONS, LOCK_WAITING_SESSIONS, OWN_PAUSE_STATE, RUNNING_SESSIONS, SESSIONS,

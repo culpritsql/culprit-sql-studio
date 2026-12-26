@@ -1,7 +1,7 @@
 use super::test_support::{consumers, in_transaction, metadata, row, row_with};
 use super::*;
 use crate::innodb_transactions::lists::InnodbLists;
-use crate::reads::testing::Read;
+use crate::reads::{Flavor, testing::Read};
 use culprit_model::ErrorCode;
 use culprit_protocol::ActivityBlockingStatus;
 
