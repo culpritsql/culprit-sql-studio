@@ -8,7 +8,7 @@ use culprit_model::{
     runtime_measurement::{MeasurementValue, NativeDefinitionReference, RuntimeMetricKey},
 };
 #[tokio::test]
-async fn unknown_duration_mean_keeps_exact_population_executions_and_original_endpoints_but_no_time_denominator() {
+async fn unknown_duration_mean_keeps_exact_population_executions_and_original_endpoints_and_the_time_of_the_others() {
     let (source, records) = query_runtime_fragment_evidence(true);
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read().await;
@@ -19,10 +19,11 @@ async fn unknown_duration_mean_keeps_exact_population_executions_and_original_en
     assert_eq!(totals.query_identities, "1");
     assert!(matches!(totals.duration, CollectedRuntimeTimeTotal::Incomplete));
     assert!(matches!(totals.cpu, CollectedRuntimeTimeTotal::Incomplete));
-    assert!(result.workload.is_none());
-    assert!(
-        result.limitations.iter().any(|limit| limit.reason == CollectedAnalysisLimit::RuntimeDenominatorUnavailable)
-    );
+    // Two of the five runs have no time. The other three ended differently, so they are an entry of their own.
+    let workload = result.workload.as_ref().unwrap();
+    assert_eq!(workload.queries.iter().map(|query| query.total_time_ms).collect::<Vec<_>>(), [3.0]);
+    assert_eq!((workload.total_executions, workload.total_time_ms), (5.0, 3.0));
+    assert!(result.limitations.iter().any(|limit| limit.reason == CollectedAnalysisLimit::DurationUnavailable));
     let runtime = fixture.read_families(&[EvidenceFamily::QueryRuntime]).await;
     let report = culprit_workspace::collected_resources::query_runtime_fragments(&runtime).unwrap();
     assert_eq!(report.entries.len(), 2);
@@ -58,8 +59,10 @@ async fn a_statement_without_a_run_time_leaves_the_hour_of_the_others_with_a_tot
     let analysis = crate::collected_evidence::analyze_capture(&capture, None).unwrap();
     let result = &analysis.analyses[0];
     let workload = result.workload.as_ref().unwrap();
-    assert_eq!(workload.queries.iter().map(|query| query.total_time_ms).collect::<Vec<_>>(), [4.0]);
-    // Of the first statement, three of the five runs have a time.
+    // Of the first statement, three of the five runs have a time. They ended differently, so they are an entry of their own.
+    let mut times = workload.queries.iter().map(|query| query.total_time_ms).collect::<Vec<_>>();
+    times.sort_by(f64::total_cmp);
+    assert_eq!(times, [3.0, 4.0]);
     assert_eq!((workload.total_executions, workload.total_time_ms), (9.0, 7.0));
     assert!(matches!(result.runtime_totals.as_ref().unwrap().duration, CollectedRuntimeTimeTotal::Incomplete));
     let has = |reason| result.limitations.iter().any(|limit| limit.reason == reason);
