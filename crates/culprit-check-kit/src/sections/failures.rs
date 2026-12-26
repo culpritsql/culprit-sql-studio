@@ -1,7 +1,11 @@
 //! A buffer explains its own retained observations. It cannot establish current
 //! resource ownership or infer a complete incident history from an empty read.
 use culprit_model::{
-    SharedResourceIdentity, SourceOutcome, SourceState, i18n::ReportText, message, sections::RetainedFailureExplanation,
+    SharedResourceIdentity, SourceOutcome, SourceState,
+    i18n::ReportText,
+    message,
+    plan::{ActivityClient, DefinitionPayload, deadlock::Deadlock},
+    sections::RetainedFailureExplanation,
 };
 
 /// Preserve the source's native extent independently from warehouse coverage.
@@ -55,6 +59,19 @@ pub trait NativeFailureBuffer<'a> {
     fn is_valid(&self) -> bool;
     fn limitations(&self) -> Vec<ReportText>;
     fn entries(&self) -> Vec<RetainedFailureExplanation>;
+}
+
+/// One failure of a server's log, as the engine that knows the log describes it. Only what that row says is in here, so
+/// none of it is a causal identity.
+#[derive(Clone, Debug, Default)]
+pub struct RecordedFailure<'a> {
+    /// Its place in the read, which also finds its explanation.
+    pub position: u32,
+    /// What failed, if the log has it. That can be a whole batch.
+    pub statement: Option<&'a DefinitionPayload>,
+    pub client: Option<&'a ActivityClient>,
+    /// Everybody in the deadlock that it ended, if the log names them.
+    pub deadlock: Option<Deadlock>,
 }
 
 /// Presentation is attached by the event owner. Metadata queries and invalid

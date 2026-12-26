@@ -7,6 +7,8 @@ use crate::telemetry::{
     ActivityObservation, EngineSignal, NativeDataset, NativeDiagnosticReport, TaskSpaceObservation,
 };
 use crate::{PageWaitActivityEvidence, evidence::NativeProjection};
+use culprit_check_kit::sections::failures::RecordedFailure;
+use culprit_checks::views::retained_failures;
 use culprit_evidence::original_projection::state::{CapturedRows, SnapshotEnvelope};
 use culprit_model::{derived_diagnosis::DerivedClaimKind, engine_access::EngineAccess, locate_error};
 use culprit_mssql::dataset::{DatasetRules, IncidentFamily};
@@ -178,8 +180,8 @@ impl IncidentSample<'_> {
             }
             Self::MemoryFailure(failure) => {
                 let report = crate::retained_synthesis::collected_resources::memory_failures_from_original(original)?;
-                let point = culprit_checks::views::retained_failures::FailurePoint::without_context(failure);
-                point.incident(report, access.owner(), &original.reference(position)?)
+                let failed = RecordedFailure { position: failure, ..RecordedFailure::default() };
+                retained_failures::incident(&failed, report, access.owner(), &original.reference(position)?)
             }
             Self::NoExplanation => Ok(Explanation::default()),
         }

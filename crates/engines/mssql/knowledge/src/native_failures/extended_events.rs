@@ -1,6 +1,9 @@
 //! SQL Server's rows from Extended Events. A shared copy keeps the client and loses the values of the statement.
 
-use culprit_check_kit::incident_limit::{FailureWeight, RepeatedFailure};
+use culprit_check_kit::{
+    incident_limit::{FailureWeight, RepeatedFailure},
+    sections::failures::RecordedFailure,
+};
 #[cfg(test)]
 use culprit_model::SharedResourceIdentity;
 use culprit_model::{
@@ -74,6 +77,15 @@ const A_DEADLOCK: FailureWeight = FailureWeight::Once("the server ended the work
 
 fn repeated(error: String, row: &MssqlExtendedEventObservation) -> FailureWeight {
     FailureWeight::Repeated(RepeatedFailure { error, statement: row.statement.digest().cloned() })
+}
+
+pub fn recorded_failure(row: &MssqlExtendedEventObservation) -> RecordedFailure<'_> {
+    RecordedFailure {
+        position: row.position,
+        statement: Some(&row.statement),
+        client: row.client.as_ref(),
+        deadlock: None,
+    }
 }
 
 /// Original Extended Events source, read clocks and coverage for a selected archive.

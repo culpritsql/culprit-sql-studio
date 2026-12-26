@@ -5,11 +5,11 @@ use crate::retained_synthesis::{LaterHistory, activity, operational_reports::Sin
 use crate::telemetry::{
     ActivityObservation, DiagnosticPopulation, NativeDataset, NativeDiagnosticReport, ProviderIncident,
 };
-use culprit_check_kit::incident_limit::Trouble;
+use culprit_check_kit::{incident_limit::Trouble, sections::failures::RecordedFailure};
 use culprit_checks::{
     blocking::SeenAt,
     case::{CaseExplanation, JudgedExplanation, Originals, still_holds},
-    views::retained_failures::FailurePoint,
+    views::retained_failures,
 };
 use culprit_protocol::DeadlockEvent;
 
@@ -77,7 +77,7 @@ enum ReportInput<'a, 'r> {
 enum OriginalObservation<'a> {
     Deadlock(&'a DeadlockEvent),
     Cleanup,
-    Failure(FailurePoint<'a>),
+    Failure(RecordedFailure<'a>),
     Operational(&'static dyn OperationalProjection),
     Native(NativeDataset),
     Unavailable,
@@ -562,7 +562,7 @@ impl<'a> OriginalObservation<'a> {
                         _ => return Err(locate_error!(invalid())),
                     }
                 }
-                Some(SnapshotDataset::NativeFailures) => Self::Failure(failure_point(original, position)?),
+                Some(SnapshotDataset::NativeFailures) => Self::Failure(failure(original, position)?),
                 Some(SnapshotDataset::Operational) => match declared_meaning(source)? {
                     Some(owner) if owner.accepts_original(source, record) => Self::Operational(owner),
                     Some(_) => return Err(locate_error!(invalid())),
@@ -596,9 +596,9 @@ impl<'a> OriginalObservation<'a> {
                 let report = crate::retained_synthesis::collected_resources::cleanup::from_original(original)?;
                 culprit_evidence::original_projection::cleanup::incident(original, position, report)
             }
-            Self::Failure(point) => {
+            Self::Failure(failed) => {
                 let report = crate::retained_synthesis::collected_resources::native_failures_from_original(original)?;
-                point.incident(report, engine.owner(), &original.reference(position)?)
+                retained_failures::incident(&failed, report, engine.owner(), &original.reference(position)?)
             }
             Self::Operational(owner) => Ok(owner.explain_original(original, position)?.unwrap_or_default()),
             Self::Native(dataset) => {
@@ -609,19 +609,19 @@ impl<'a> OriginalObservation<'a> {
     }
 }
 
-/// A selected failure is meaningful only in an original made entirely of failure points.
-fn failure_point<'a>(original: &'a NativeProjection<'a>, position: usize) -> Result<FailurePoint<'a>> {
+/// A selected failure is meaningful only in an original made entirely of failures.
+fn failure<'a>(original: &'a NativeProjection<'a>, position: usize) -> Result<RecordedFailure<'a>> {
     let mut selected = None;
     for (index, row) in original.records().iter().enumerate() {
-        let point = row
+        let failed = row
             .row()
             .record
             .operational()
             .and_then(|point| point.body.engine_fact())
-            .and_then(EngineFact::retained_failure_point)
+            .and_then(EngineFact::recorded_failure)
             .ok_or_else(|| locate_error!(invalid()))?;
         if index == position {
-            selected = Some(point);
+            selected = Some(failed);
         }
     }
     selected.ok_or_else(|| locate_error!(invalid()))

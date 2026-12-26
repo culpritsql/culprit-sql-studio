@@ -2,6 +2,7 @@
 mod source;
 
 use culprit_check_kit::incident_limit::{Extent, FailureWeight};
+use culprit_check_kit::sections::failures::RecordedFailure;
 use culprit_model::MeasurementScope;
 use culprit_protocol::capture_history::RecordedRead;
 use culprit_protocol::{NativeReadContext, StateSnapshotDescription};
@@ -71,6 +72,12 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
     pub fn failure_weight(&self) -> Option<FailureWeight> {
         let Self::MysqlErrorLog(row) = self else { return None };
         row.incident_weight()
+    }
+
+    /// The server's own log names no statement and no client.
+    pub fn recorded_failure(&self) -> Option<RecordedFailure<'_>> {
+        let Self::MysqlErrorLog(row) = self else { return None };
+        Some(RecordedFailure { position: row.position, ..RecordedFailure::default() })
     }
 
     /// What this row adds to the trouble that it shows.

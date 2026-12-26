@@ -23,17 +23,19 @@ pub mod recorded;
 mod singleton;
 pub mod sqlite;
 
-pub(crate) use singleton::validate_snapshot_facts;
-mod synthesis;
 use culprit_protocol::collection_selection::SelectionTarget;
 use culprit_protocol::source_observation::SampleScope;
 use culprit_protocol::source_read::ReadQuestion;
+pub(crate) use singleton::validate_snapshot_facts;
 pub mod yugabyte;
 
 use crate::telemetry::MssqlFocusFact;
 use clickhouse::CaptureEnvelope;
 pub(crate) use clickhouse::ClickHouseInvestigationSelection;
-use culprit_check_kit::incident_limit::{Extent, FailureWeight};
+use culprit_check_kit::{
+    incident_limit::{Extent, FailureWeight},
+    sections::failures::RecordedFailure,
+};
 use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
 use culprit_mssql::resources::history::scope::ScopedHistory;
 use culprit_protocol::redact::FactShareDisposition;
@@ -156,6 +158,11 @@ impl EngineFact {
                 _ => return None,
             },
         })
+    }
+
+    /// The failure of a server's log that this row is, as its engine describes it.
+    pub(crate) fn recorded_failure(&self) -> Option<RecordedFailure<'_>> {
+        ask!(failures, self, |fact| fact.recorded_failure(), None)
     }
 
     /// What this row adds to the trouble that it shows.

@@ -9,6 +9,7 @@ use crate::{
     transaction_metadata::{self, POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresTransactionMetadata},
 };
 use culprit_check_kit::incident_limit::{Extent, FailureWeight};
+use culprit_check_kit::sections::failures::RecordedFailure;
 use culprit_model::MeasurementScope;
 use culprit_model::i18n::ReportText;
 use culprit_model::{Error, locate_error};
@@ -70,6 +71,11 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
     pub fn failure_weight(&self) -> Option<FailureWeight> {
         let Self::PostgresLog(row) = self else { return None };
         crate::native_failures::incident_weight(row)
+    }
+
+    pub fn recorded_failure(&self) -> Option<RecordedFailure<'_>> {
+        let Self::PostgresLog(row) = self else { return None };
+        Some(crate::native_failures::recorded_failure(row))
     }
 
     /// What this row adds to the trouble that it shows.

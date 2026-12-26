@@ -1,10 +1,13 @@
 //! Coverage and reporting shared by retained native log families.
-use culprit_check_kit::sections::{SectionTitle, failures::NativeFailureBuffer};
+use culprit_check_kit::sections::{
+    SectionTitle,
+    failures::{NativeFailureBuffer, RecordedFailure},
+};
 use culprit_model::{
     Engine, Error, Result, SourceOutcome,
     derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole as Role},
     format, locate_error, message,
-    plan::{ActivityClient, DefinitionPayload, deadlock::Deadlock},
+    plan::DefinitionPayload,
     t,
 };
 use culprit_protocol::{
@@ -44,77 +47,40 @@ pub fn explain<Source>(
     Ok(RetainedFailureReport::new(input, source, REPORT_TITLE.display(), summary, limitations, evidence.entries()))
 }
 
-/// Native position selects the explanation even when delivery reordered the rows.
-/// Only actions on that exact event can supply context, never a causal identity.
-pub struct FailurePoint<'a> {
-    position: u32,
-    action: Option<FailureAction<'a>>,
-    deadlock: Option<Deadlock>,
+/// What the incident of one failure says. Its position selects the explanation, even when delivery reordered the rows.
+pub fn incident<Source>(
+    failed: &RecordedFailure<'_>,
+    report: RetainedFailureReport<Source>,
+    owner: Engine,
+    receipt: &DiagnosticEvidenceRef,
+) -> Result<IncidentExplanation> {
+    let Some(entry) = report.entries.iter().find(|entry| entry.position == failed.position) else {
+        return Ok(IncidentExplanation::default());
+    };
+    let mut explanation =
+        IncidentExplanation::words(DerivedClaimKind::Observed, &entry.explanation, &entry.investigation, &entry.verify)
+            .with_victim(&entry.title);
+    explanation.add_limits(report.limitations);
+    if let Some(graph) = &failed.deadlock {
+        explanation.participants = crate::deadlocks::taking_part(graph, owner, receipt)?;
+    }
+    if let Some(failed) = who_failed(failed, receipt) {
+        add_failed(&mut explanation.participants, failed)?;
+    }
+    Ok(explanation)
 }
 
-struct FailureAction<'a> {
-    statement: &'a DefinitionPayload,
-    client: Option<&'a ActivityClient>,
-}
-
-impl<'a> FailurePoint<'a> {
-    pub fn without_context(position: u32) -> Self {
-        Self { position, action: None, deadlock: None }
-    }
-
-    pub fn observed(position: u32, statement: &'a DefinitionPayload, client: Option<&'a ActivityClient>) -> Self {
-        Self { position, action: Some(FailureAction { statement, client }), deadlock: None }
-    }
-
-    /// The failure ended a deadlock, and the server reported who took part in it.
-    pub fn in_deadlock(self, deadlock: Option<Deadlock>) -> Self {
-        Self { deadlock, ..self }
-    }
-
-    pub fn incident<Source>(
-        self,
-        report: RetainedFailureReport<Source>,
-        owner: Engine,
-        receipt: &DiagnosticEvidenceRef,
-    ) -> Result<IncidentExplanation> {
-        let Some(entry) = report.entries.iter().find(|entry| entry.position == self.position) else {
-            return Ok(IncidentExplanation::default());
-        };
-        let mut explanation = IncidentExplanation::words(
-            DerivedClaimKind::Observed,
-            &entry.explanation,
-            &entry.investigation,
-            &entry.verify,
-        )
-        .with_victim(&entry.title);
-        explanation.add_limits(report.limitations);
-        if let Some(graph) = &self.deadlock {
-            explanation.participants = crate::deadlocks::taking_part(graph, owner, receipt)?;
-        }
-        if let Some(failed) = self.action.and_then(FailureAction::known) {
-            let failed = DerivedParticipant::without_session(
-                DerivedStatement::new(failed.statement.clone()),
-                DerivedWhen::Unknown,
-                failed.client.cloned(),
-                receipt.clone(),
-            );
-            add_failed(&mut explanation.participants, failed)?;
-        }
-        Ok(explanation)
-    }
-}
-
-impl FailureAction<'_> {
-    fn known(mut self) -> Option<Self> {
-        self.client = self.client.filter(|client| {
-            [&client.application, &client.user, &client.host]
-                .into_iter()
-                .flatten()
-                .any(|value| !value.trim().is_empty())
-        });
-        let has_sql = matches!(self.statement, DefinitionPayload::Available { text, .. } if !text.trim().is_empty());
-        (has_sql || self.client.is_some()).then_some(self)
-    }
+/// `None` if the log says neither what failed nor whose client it was.
+fn who_failed(failed: &RecordedFailure<'_>, receipt: &DiagnosticEvidenceRef) -> Option<DerivedParticipant> {
+    let client = failed.client.filter(|client| {
+        [&client.application, &client.user, &client.host].into_iter().flatten().any(|value| !value.trim().is_empty())
+    });
+    let sql = failed.statement?;
+    let has_sql = matches!(sql, DefinitionPayload::Available { text, .. } if !text.trim().is_empty());
+    (has_sql || client.is_some()).then(|| {
+        let statement = DerivedStatement::new(sql.clone());
+        DerivedParticipant::without_session(statement, DerivedWhen::Unknown, client.cloned(), receipt.clone())
+    })
 }
 
 /// The one that failed is the victim of the deadlock, if the graph names a single one. The graph has its session.

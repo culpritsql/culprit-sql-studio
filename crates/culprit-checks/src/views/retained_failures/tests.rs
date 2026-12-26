@@ -3,7 +3,13 @@ use crate::views::activity_fixture;
 use culprit_check_kit::sections::failures::{FailureSource, entry};
 use culprit_check_kit::test_support::profile::engine;
 use culprit_model::{
-    SourceId, SourceState, i18n::ReportText, plan::deadlock::DeadlockProcess, sections::RetainedFailureExplanation,
+    SourceId, SourceState,
+    i18n::ReportText,
+    plan::{
+        ActivityClient,
+        deadlock::{Deadlock, DeadlockProcess},
+    },
+    sections::RetainedFailureExplanation,
 };
 
 /// A log that kept the last failures, the newest at position 0.
@@ -29,6 +35,10 @@ impl NativeFailureBuffer<'static> for Log {
         };
         (0..self.kept).map(|at| entry(at, words(at).into())).collect()
     }
+}
+
+fn at(position: u32) -> RecordedFailure<'static> {
+    RecordedFailure { position, ..RecordedFailure::default() }
 }
 
 fn report(log: &Log, state: SourceState) -> Result<RetainedFailureReport<()>> {
@@ -58,18 +68,18 @@ fn an_incident_is_told_by_its_own_event() {
         let source = activity_fixture::source(1);
         activity_fixture::receipts(&source, &[request]).remove(0)
     };
-    let told = |point: FailurePoint<'_>| {
+    let told = |failed: RecordedFailure<'_>| {
         let report = report(&Log { kept: 2, valid: true }, SourceState::Collected).unwrap();
-        let told = point.incident(report, engine(), &receipt()).unwrap();
+        let told = incident(&failed, report, engine(), &receipt()).unwrap();
         (told.victim_summary.map(|summary| summary.render()), told.participants.entries.len())
     };
-    assert_eq!(told(FailurePoint::without_context(1)), (Some("Failure 1".into()), 0));
-    assert_eq!(told(FailurePoint::without_context(2)), (None, 0), "the log no longer has it");
+    assert_eq!(told(at(1)), (Some("Failure 1".into()), 0));
+    assert_eq!(told(at(2)), (None, 0), "the log no longer has it");
 
     let client =
         |application: Option<&str>| ActivityClient { application: application.map(Into::into), user: None, host: None };
     let failed = |statement: DefinitionPayload, client: Option<&ActivityClient>| {
-        told(FailurePoint::observed(0, &statement, client)).1
+        told(RecordedFailure { statement: Some(&statement), client, ..at(0) }).1
     };
     let sql = || DefinitionPayload::from_redacted_text("SELECT ?".into());
     let none = || DefinitionPayload::from_redacted_text(" ".into());
@@ -89,27 +99,28 @@ fn a_failure_that_ended_a_deadlock_names_everybody_in_it() {
     let graph = |victims: [bool; 2]| {
         Deadlock::new("log", None, vec![process("61", victims[0]), process("62", victims[1])], vec![])
     };
-    let told = |point: FailurePoint<'_>| {
+    let told = |failed: RecordedFailure<'_>| {
         let source = activity_fixture::source(1);
         let receipt = activity_fixture::receipts(&source, &[activity_fixture::running("7")]).remove(0);
         let report = report(&Log { kept: 1, valid: true }, SourceState::Collected).unwrap();
-        point.incident(report, engine(), &receipt).unwrap().participants
+        incident(&failed, report, engine(), &receipt).unwrap().participants
     };
     let ids = |taken: &DerivedParticipants| taken.entries.iter().map(|one| one.id().to_owned()).collect::<Vec<_>>();
-    let taken = told(FailurePoint::without_context(0).in_deadlock(Some(graph([false, true]))));
+    let taken = told(RecordedFailure { deadlock: Some(graph([false, true])), ..at(0) });
     assert_eq!(ids(&taken), ["62", "61"]);
-    assert!(told(FailurePoint::without_context(0).in_deadlock(None)).is_empty());
+    assert!(told(at(0)).is_empty());
 
     let sql = DefinitionPayload::from_redacted_text("UPDATE orders SET state = ?".into());
     let client = ActivityClient { application: Some("billing".into()), user: None, host: None };
-    let failed = || FailurePoint::observed(0, &sql, Some(&client));
-    let taken = told(failed().in_deadlock(Some(graph([false, true]))));
+    let failed =
+        |graph| RecordedFailure { statement: Some(&sql), client: Some(&client), deadlock: Some(graph), ..at(0) };
+    let taken = told(failed(graph([false, true])));
     assert_eq!(ids(&taken), ["62", "61"], "the failed statement belongs to the victim, and nobody is listed twice");
     assert_eq!(taken.entries[0].statements[0].statement().sql, sql);
     assert_eq!(taken.entries[0].client.as_ref(), Some(&client));
     assert!(taken.entries[1].client.is_none() && taken.entries[1].statements.is_empty());
     // With two victims, the log doesn't say which of them it is about.
-    let taken = told(failed().in_deadlock(Some(graph([true, true]))));
+    let taken = told(failed(graph([true, true])));
     assert_eq!(taken.entries.len(), 3);
     assert!(taken.entries[2].actor.is_none());
 }

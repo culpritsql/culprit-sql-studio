@@ -1,7 +1,7 @@
 //! Retained native server conditions and their diagnostic wording.
 
 use culprit_check_kit::incident_limit::{FailureWeight, RepeatedFailure};
-use culprit_check_kit::sections::failures::{FailureView, entry};
+use culprit_check_kit::sections::failures::{FailureView, RecordedFailure, entry};
 use culprit_model::{i18n::ReportText, message};
 pub mod log;
 pub mod structured_logs;
@@ -40,6 +40,15 @@ pub fn incident_weight(row: &log::PostgresLogFailureObservation) -> Option<Failu
         | TransactionTimeout
         | Unclassified => return None,
     })
+}
+
+pub fn recorded_failure(row: &log::PostgresLogFailureObservation) -> RecordedFailure<'_> {
+    RecordedFailure {
+        position: row.position,
+        statement: Some(&row.statement),
+        client: None,
+        deadlock: row.deadlock_graph(),
+    }
 }
 
 pub fn limitations(has_rows: bool, missing_qualified_time: bool) -> Vec<ReportText> {
