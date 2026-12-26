@@ -2,6 +2,8 @@
   "_meta": {
     "source_hashes": {
       "collection.admission_expired": "fd9b362eadbb3d2fffd2337ccf764f9106881bb9c802861ee6ef2f3ef90230ba",
+      "collection.calls_without_entry": "eacd5d687c2c3e66e3fb2a62f72467b928cac9add6c585c68e65f5ed73d6e020",
+      "collection.calls_without_entry.since": "58c468113d24c68c3acc319105e3a9cae16a220a1f99903da781d3f8a92270e2",
       "collection.cancellation_unconfirmed": "e1238875001b3e315dbe2bba1ad99a27ecd5695316e0ccef480663e3954ddb44",
       "collection.catalog_part.end": "746422c62a271b38dcef2ff91cb188fef1131f6a9f6ee370884ae94c367712ab",
       "collection.catalog_part.middle": "6dfef10ace5d71ee9454572e28c1b5c77abfadc4f9c619d78320471fc253ff83",
@@ -153,6 +155,8 @@
     }
   },
   "collection.admission_expired": "O coletor não ficou pronto para iniciar esta leitura em cinco segundos e, por isso, nada foi enviado ao banco de dados.",
+  "collection.calls_without_entry": "A lista de instruções de {source} está cheia. O servidor contou {calls} chamadas em todos os seus bancos de dados sem dizer de qual instrução são.",
+  "collection.calls_without_entry.since": "A lista de instruções de {source} está cheia. O servidor contou {calls} chamadas em todos os seus bancos de dados sem dizer de qual instrução são, {since} delas desde a leitura anterior.",
   "collection.cancellation_unconfirmed": "O cancelamento do SQL não foi confirmado, então a instrução ainda pode estar em execução no servidor. Esta conexão permanece bloqueada até você verificar que ela parou.",
   "collection.catalog_part.end": "{source} foi lido apenas a partir do ID de objeto {from}. O catálogo não coube em uma única leitura, por isso é lido em partes.",
   "collection.catalog_part.middle": "{source} foi lido apenas do ID de objeto {from} ao {to}. O catálogo não coube em uma única leitura, por isso é lido em partes.",

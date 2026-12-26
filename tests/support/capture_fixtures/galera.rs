@@ -103,6 +103,7 @@ pub fn galera_evidence(case: GaleraCase) -> (CollectionDescription, Vec<Telemetr
             unread_counts: Vec::new(),
             part: None,
             costliest: None,
+            calls_without_entry: None,
             refused: None,
             unread_log: None,
             unread_lock_waits: None,

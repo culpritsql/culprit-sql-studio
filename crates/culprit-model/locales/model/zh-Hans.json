@@ -2,6 +2,8 @@
   "_meta": {
     "source_hashes": {
       "collection.admission_expired": "fd9b362eadbb3d2fffd2337ccf764f9106881bb9c802861ee6ef2f3ef90230ba",
+      "collection.calls_without_entry": "eacd5d687c2c3e66e3fb2a62f72467b928cac9add6c585c68e65f5ed73d6e020",
+      "collection.calls_without_entry.since": "58c468113d24c68c3acc319105e3a9cae16a220a1f99903da781d3f8a92270e2",
       "collection.cancellation_unconfirmed": "e1238875001b3e315dbe2bba1ad99a27ecd5695316e0ccef480663e3954ddb44",
       "collection.catalog_part.end": "746422c62a271b38dcef2ff91cb188fef1131f6a9f6ee370884ae94c367712ab",
       "collection.catalog_part.middle": "6dfef10ace5d71ee9454572e28c1b5c77abfadc4f9c619d78320471fc253ff83",
@@ -153,6 +155,8 @@
     }
   },
   "collection.admission_expired": "收集器未能在五秒内准备好开始此次读取，因此没有向数据库发送任何内容。",
+  "collection.calls_without_entry": "{source} 中的语句列表已满。服务器在其所有数据库中统计了 {calls} 次调用，但没有说明它们属于哪条语句。",
+  "collection.calls_without_entry.since": "{source} 中的语句列表已满。服务器在其所有数据库中统计了 {calls} 次调用，但没有说明它们属于哪条语句，其中 {since} 次发生在上一次读取之后。",
   "collection.cancellation_unconfirmed": "SQL 取消未得到确认，因此该语句可能仍在服务器上运行。在您核实其已停止之前，此连接将保持阻止状态。",
   "collection.catalog_part.end": "{source} 只读取了对象 ID {from} 之后的部分。目录无法在一次读取中全部读完，因此分段读取。",
   "collection.catalog_part.middle": "{source} 只读取了对象 ID {from} 到 {to} 的部分。目录无法在一次读取中全部读完，因此分段读取。",

@@ -3390,6 +3390,8 @@
   "collection.admission_expired": "The collector wasn't ready to start this read within five seconds, so nothing was sent to the database.",
   "collection.azure_sql_only": "Telemetry collection currently supports Azure SQL Database.",
   "collection.azure_sql_primary_only": "Background collection requires a confirmed Azure SQL primary replica",
+  "collection.calls_without_entry": "The list of statements in {source} is full. The server has counted {calls} calls across all its databases without saying of which statement.",
+  "collection.calls_without_entry.since": "The list of statements in {source} is full. The server has counted {calls} calls across all its databases without saying of which statement, {since} of them since the read before.",
   "collection.cancellation_unconfirmed": "SQL cancellation was not confirmed, so the statement may still run on the server. This connection stays blocked until you verify that it has stopped.",
   "collection.catalog_part.end": "{source} was read only from object ID {from} on. The catalog didn't fit into one read, so it's read in parts.",
   "collection.catalog_part.middle": "{source} was read only from object ID {from} to {to}. The catalog didn't fit into one read, so it's read in parts.",

@@ -728,6 +728,43 @@ impl CostliestPart {
     }
 }
 
+/// The calls that a server counted without saying of which statement, because its list of statements was full.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct CallsWithoutEntry {
+    #[ts(type = "number")]
+    pub calls: u64,
+    /// How many of them came since the read before. Absent if nobody knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub since_read_before: Option<u64>,
+}
+
+impl CallsWithoutEntry {
+    /// Without a new call of this kind, the list has all that has run since the read before.
+    pub fn leaves_something_out(self) -> bool {
+        self.since_read_before != Some(0)
+    }
+
+    fn is_valid(self) -> bool {
+        self.calls > 0 && self.since_read_before.is_none_or(|since| since <= self.calls)
+    }
+
+    fn message(self, source: &str) -> crate::i18n::Message {
+        let count = |calls: u64| crate::i18n::MessageValue::Count(calls as f64);
+        match self.since_read_before {
+            Some(since) => crate::message!(
+                "collection.calls_without_entry.since",
+                source = source,
+                calls = count(self.calls),
+                since = count(since)
+            ),
+            None => crate::message!("collection.calls_without_entry", source = source, calls = count(self.calls)),
+        }
+    }
+}
+
 /// Why a capture that ended in good order doesn't have all rows of a source.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SourcePart {
@@ -737,6 +774,20 @@ pub enum SourcePart {
     FirstRows,
     /// The first rows up to a limit of bytes. The next one had no room any more.
     FirstBytes,
+    /// The server had no room left for further statements. The capture can also have only a part of its list.
+    FullList {
+        calls: CallsWithoutEntry,
+        costliest: Option<CostliestPart>,
+    },
+}
+
+impl SourcePart {
+    pub fn leaves_something_out(&self) -> bool {
+        match self {
+            Self::Catalog(_) | Self::Costliest(_) | Self::FirstRows | Self::FirstBytes => true,
+            Self::FullList { calls, costliest } => costliest.is_some() || calls.leaves_something_out(),
+        }
+    }
 }
 
 /// What a read left out of a log that is too long for it. It takes the newest entries first.
@@ -933,6 +984,10 @@ pub struct StateSourceCoverage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub costliest: Option<CostliestPart>,
+    /// Set when the server's list of statements was full.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub calls_without_entry: Option<CallsWithoutEntry>,
     /// Set when the source answered, but with something that the reader couldn't use.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -996,22 +1051,23 @@ impl StateSourceCoverage {
 
     /// A part can't establish that the source doesn't have something.
     pub fn with_part(mut self, part: Option<SourcePart>) -> Self {
-        if part.is_some() {
+        if part.as_ref().is_some_and(SourcePart::leaves_something_out) {
             self.complete_scope = false;
             self.state = SourceState::Partial;
         }
-        (self.part, self.costliest) = match part {
-            Some(SourcePart::Catalog(part)) => (Some(part), None),
-            Some(SourcePart::Costliest(part)) => (None, Some(part)),
+        (self.part, self.costliest, self.calls_without_entry) = match part {
+            Some(SourcePart::Catalog(part)) => (Some(part), None, None),
+            Some(SourcePart::Costliest(part)) => (None, Some(part), None),
+            Some(SourcePart::FullList { calls, costliest }) => (None, costliest, Some(calls)),
             Some(SourcePart::FirstRows) => {
                 self.stopped = Some(CollectionStop::RowLimit);
-                (None, None)
+                (None, None, None)
             }
             Some(SourcePart::FirstBytes) => {
                 self.stopped = Some(CollectionStop::ByteLimit);
-                (None, None)
+                (None, None, None)
             }
-            None => (None, None),
+            None => (None, None, None),
         };
         self
     }
@@ -1035,6 +1091,7 @@ impl StateSourceCoverage {
     pub fn missing_rows_message(&self) -> Option<crate::i18n::Message> {
         let part = self.part.as_ref().map(|part| part.message(&self.source));
         let costliest = self.costliest.map(|part| part.message(&self.source));
+        let without_entry = self.calls_without_entry.map(|calls| calls.message(&self.source));
         let log = self.unread_log.as_ref().map(|log| log.message(&self.source));
         let refused = self.refused.as_ref().map(RefusedAnswer::message);
         let waits = self.unread_lock_waits.as_ref().map(UnreadLockWaits::message);
@@ -1043,7 +1100,8 @@ impl StateSourceCoverage {
         let placed = self.unplaced.as_ref().is_none_or(|answer| answer.right.is_none());
         // Rows of an unknown server already say which right would show it.
         let right = self.missing_right.as_ref().filter(|_| placed).and_then(MissingRight::message);
-        let known = [part, costliest, log, self.unread_counts_message(), refused, right, waits, blockers, unplaced];
+        let counts = self.unread_counts_message();
+        let known = [part, costliest, without_entry, log, counts, refused, right, waits, blockers, unplaced];
         let messages = known.into_iter().flatten().collect::<Vec<_>>();
         (!messages.is_empty()).then(|| crate::i18n::Message::paragraph(messages))
     }
@@ -1106,6 +1164,7 @@ impl StateSourceCoverage {
             unread_counts: Vec::new(),
             part: None,
             costliest: None,
+            calls_without_entry: None,
             refused: None,
             unread_log: None,
             unread_lock_waits: None,
@@ -1126,6 +1185,7 @@ impl StateSourceCoverage {
             unread_counts: Vec::new(),
             part: None,
             costliest: None,
+            calls_without_entry: None,
             refused: None,
             unread_log: None,
             unread_lock_waits: None,
@@ -1145,6 +1205,7 @@ impl StateSourceCoverage {
             unread_counts: Vec::new(),
             part: None,
             costliest: None,
+            calls_without_entry: None,
             refused: None,
             unread_log: None,
             unread_lock_waits: None,
@@ -1180,6 +1241,9 @@ impl StateSourceCoverage {
                 .is_none_or(|right| self.error_code == Some(ErrorCode::PermissionDenied) && right.is_valid())
             && self.part.as_ref().is_none_or(|part| self.state == SourceState::Partial && part.is_valid())
             && self.costliest.is_none_or(|part| self.state == SourceState::Partial && part.read < part.of)
+            && self.calls_without_entry.is_none_or(|calls| {
+                calls.is_valid() && (self.state == SourceState::Partial || !calls.leaves_something_out())
+            })
             && (self.refused.is_none() || self.state == SourceState::Unavailable)
             && self
                 .unread_log
@@ -1578,6 +1642,36 @@ mod tests {
         );
         assert!(!read(4_900, 4_900).is_valid(), "all of them are no part");
         assert!(serde_json::to_value(source.with_part(None)).unwrap().get("costliest").is_none());
+    }
+
+    #[test]
+    fn a_full_list_of_statements_lacks_only_the_calls_that_it_has_missed_since_the_read_before() {
+        let read = |calls, since_read_before, costliest| {
+            let calls = CallsWithoutEntry { calls, since_read_before };
+            StateSourceCoverage::collected("digests".into(), 2)
+                .with_part(Some(SourcePart::FullList { calls, costliest }))
+        };
+        let said = |source: &StateSourceCoverage| source.missing_rows_message().unwrap().render();
+        let full = "The list of statements in digests is full. The server has counted 7 calls across all its databases \
+                    without saying of which statement";
+        for (since, complete, text) in [
+            (None, false, format!("{full}.")),
+            (Some(3), false, format!("{full}, 3 of them since the read before.")),
+            (Some(0), true, format!("{full}, 0 of them since the read before.")),
+        ] {
+            let source = read(7, since, None);
+            assert!(source.is_valid());
+            assert_eq!((source.fully_observed(), said(&source)), (complete, text));
+        }
+        let chosen = Some(CostliestPart { read: 2, of: 9 });
+        let source = read(7, Some(0), chosen);
+        assert!(source.is_valid() && !source.fully_observed());
+        assert!(said(&source).starts_with("Culprit read 2 of the 9 entries of digests"));
+        assert!(!read(0, None, None).is_valid(), "without such a call the list isn't full");
+        assert!(!read(7, Some(8), None).is_valid());
+        let mut hidden = read(7, Some(3), None);
+        (hidden.state, hidden.complete_scope) = (SourceState::Collected, true);
+        assert!(!hidden.is_valid(), "a list that lacks something isn't complete");
     }
 
     #[test]

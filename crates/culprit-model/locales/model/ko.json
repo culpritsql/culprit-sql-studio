@@ -2,6 +2,8 @@
   "_meta": {
     "source_hashes": {
       "collection.admission_expired": "fd9b362eadbb3d2fffd2337ccf764f9106881bb9c802861ee6ef2f3ef90230ba",
+      "collection.calls_without_entry": "eacd5d687c2c3e66e3fb2a62f72467b928cac9add6c585c68e65f5ed73d6e020",
+      "collection.calls_without_entry.since": "58c468113d24c68c3acc319105e3a9cae16a220a1f99903da781d3f8a92270e2",
       "collection.cancellation_unconfirmed": "e1238875001b3e315dbe2bba1ad99a27ecd5695316e0ccef480663e3954ddb44",
       "collection.catalog_part.end": "746422c62a271b38dcef2ff91cb188fef1131f6a9f6ee370884ae94c367712ab",
       "collection.catalog_part.middle": "6dfef10ace5d71ee9454572e28c1b5c77abfadc4f9c619d78320471fc253ff83",
@@ -153,6 +155,8 @@
     }
   },
   "collection.admission_expired": "수집기가 5초 안에 이 읽기를 시작할 준비를 마치지 못해 데이터베이스에 아무것도 보내지 않았습니다.",
+  "collection.calls_without_entry": "{source}의 문 목록이 가득 찼습니다. 서버는 모든 데이터베이스에서 호출 {calls}건을 어떤 문의 호출인지 밝히지 않고 집계했습니다.",
+  "collection.calls_without_entry.since": "{source}의 문 목록이 가득 찼습니다. 서버는 모든 데이터베이스에서 호출 {calls}건을 어떤 문의 호출인지 밝히지 않고 집계했습니다. 그중 {since}건은 이전 읽기 이후의 호출입니다.",
   "collection.cancellation_unconfirmed": "SQL 취소가 확인되지 않아 문이 서버에서 아직 실행 중일 수 있습니다. 중지되었음을 확인할 때까지 이 연결은 차단됩니다.",
   "collection.catalog_part.end": "{source}은(는) 개체 ID {from} 이후만 읽었습니다. 카탈로그가 한 번의 읽기에 다 들어가지 않아 나누어 읽습니다.",
   "collection.catalog_part.middle": "{source}은(는) 개체 ID {from}부터 {to}까지만 읽었습니다. 카탈로그가 한 번의 읽기에 다 들어가지 않아 나누어 읽습니다.",
