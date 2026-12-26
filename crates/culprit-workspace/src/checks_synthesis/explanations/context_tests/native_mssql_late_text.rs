@@ -5,10 +5,12 @@
 use super::native_mssql_output_retention::{capture, lock_wait, reopen_all, synthesize};
 use super::*;
 use culprit_core::DerivedIncident;
+use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_mssql::activity::reads::held::telemetry::participants::MAX_ROW_LOCK_QUERIES;
 use culprit_mssql_provider::native_test_support::{LATE_TEXT_HEAD, LateTextFixture, run_late_text_case};
-use culprit_native_collector::collector::analytical::test_support::native_capture::OwnedCaptures;
+use culprit_native_collector::collector::analytical::test_support::native_capture::{Captured, OwnedCaptures};
 use culprit_native_collector::collector::synthesis::{SynthesisCapture, SynthesisInput};
+use culprit_protocol::activity::{AnswerPart, MissingPart, MissingReason};
 use culprit_protocol::collector_fleet::ActivityPolicy;
 use culprit_protocol::derived_diagnosis::participants::DerivedParticipant;
 use tokio_util::sync::CancellationToken;
@@ -30,8 +32,8 @@ async fn prove(fixture: &mut LateTextFixture<'_>, cancellation: &CancellationTok
     let waiter = fixture.start(cancellation).await?;
     let poll = capture(&mut captures, &endpoint, CollectionSelection::plain_activity(), cancellation).await?;
     let policy = ActivityPolicy { blocked_after_ms: 1000, running_after_ms: 1000 };
-    let (case, question) = lock_wait(&poll, &waiter, &policy)?;
-    let question = CollectionSelection::focused_blocking(Box::new(question));
+    let (case, _) = lock_wait(&poll, &waiter, &policy)?;
+    let question = chain_question(&poll, &case)?;
 
     fixture.begin_the_change().await?;
     eprintln!("the procedure is being changed, and the follow-up asks for its text");
@@ -45,6 +47,7 @@ async fn prove(fixture: &mut LateTextFixture<'_>, cancellation: &CancellationTok
         assert!(answer.manifest.source_queries <= MAX_ROW_LOCK_QUERIES);
     }
 
+    assert_only_the_text_is_late(&first)?;
     let originals = reopen_all(&captures, &[&poll, &first, &second]).await?;
     let [poll, first, second] = originals.captures().collect::<Vec<_>>()[..] else { panic!() };
     let (after_the_first, incident) = incident(&originals, poll, first, case, 996_200).await?;
@@ -59,6 +62,32 @@ async fn prove(fixture: &mut LateTextFixture<'_>, cancellation: &CancellationTok
     assert!(ran.contains("page_fixture_select"), "{ran}");
     let words = serde_json::to_string(&incident).unwrap();
     assert!(!words.contains(TOO_LATE), "{words}");
+    Ok(())
+}
+
+/// What the collector asks about this case: the request that waits, and the others of its chain.
+fn chain_question(poll: &Captured, case: &DiagnosticEpisode) -> culprit_model::Result<CollectionSelection> {
+    let references = (0..poll.records.len()).map(|at| poll.reference(at)).collect::<culprit_model::Result<Vec<_>>>()?;
+    let rows = poll.records.iter().zip(&references).map(|(row, reference)| {
+        let TelemetryRecord::Activity(observation) = &row.record else { panic!() };
+        ActivityFrameRow { observation, reference: Some(reference) }
+    });
+    let frame = ActivityFrameEvidence::new(poll.source()?, &rows.collect::<Vec<_>>(), true)?;
+    let DiagnosticFocusPlan::Ready(question) = case.plan_original_population_focus(&frame)? else { panic!() };
+    let DiagnosticFocus::Blocking { chain, .. } = question.as_ref() else { panic!() };
+    assert_eq!(chain.members.len(), 1, "the question has to name the session with the lock: {chain:#?}");
+    Ok(question.activity_selection().unwrap())
+}
+
+/// The text of the session with the lock was the late one, and the questions after it still got their answers.
+fn assert_only_the_text_is_late(answer: &Captured) -> culprit_model::Result<()> {
+    let (_, result) = answer.source()?.observation.focused_blocking_result().unwrap();
+    assert_eq!(result.missing, [MissingPart { part: AnswerPart::Statements, reason: MissingReason::NotInTime }]);
+    let head = result.answers.iter().find(|one| one.key.request.is_none()).unwrap();
+    let too_late = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotInTime };
+    assert_eq!(head.statement, too_late, "{head:#?}");
+    assert!(head.held.is_some(), "the proof of the lock came after the text: {head:#?}");
+    assert!(result.answers.iter().any(|one| one.waited_for.is_some()), "{:#?}", result.answers);
     Ok(())
 }
 
