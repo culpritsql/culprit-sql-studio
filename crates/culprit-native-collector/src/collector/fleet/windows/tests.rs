@@ -95,14 +95,17 @@ fn clock_rollback_and_invalid_saved_times_never_move_a_confirmed_cursor_backward
 }
 
 #[test]
-fn saved_windows_cannot_relax_the_configured_budget_or_widen_the_source_read() {
-    let (mut pending, _) = request(&schedule(), &CollectionSubject::Database, &Checkpoint::default(), now()).unwrap();
-    pending.selection = CollectionSelection::ResourceHistory {
-        from: "2026-11-09T12:00:00Z".into(),
-        until: "2026-11-10T12:00:00Z".into(),
-    };
-    let checkpoint = Checkpoint { pending: Some(pending), ..Default::default() };
-    assert!(request(&schedule(), &CollectionSubject::Database, &checkpoint, now()).is_err());
+fn a_saved_request_keeps_its_window_and_cannot_relax_the_configured_budget() {
+    // Its period is shorter by now. A whole day is the most that any request may ask for.
+    for (from, fits) in [("2026-11-09T12:00:00Z", true), ("2026-11-09T11:59:59Z", false)] {
+        let (mut pending, _) =
+            request(&schedule(), &CollectionSubject::Database, &Checkpoint::default(), now()).unwrap();
+        pending.selection =
+            CollectionSelection::ResourceHistory { from: from.into(), until: "2026-11-10T12:00:00Z".into() };
+        let checkpoint = Checkpoint { pending: Some(pending.clone()), ..Default::default() };
+        let resumed = request(&schedule(), &CollectionSubject::Database, &checkpoint, now());
+        assert_eq!(resumed.ok().map(|(request, _)| request), fits.then_some(pending));
+    }
     let (mut pending, _) = request(&schedule(), &CollectionSubject::Database, &Checkpoint::default(), now()).unwrap();
     pending.budget.total_timeout_ms += 1;
     let checkpoint = Checkpoint { pending: Some(pending), ..Default::default() };

@@ -118,12 +118,11 @@ impl Scan {
         }
     }
 
-    fn validate(&self, job: &Job, target: Option<&CollectionTarget>, policy: &Policy) -> Result<()> {
+    fn validate(&self, job: &Job, target: Option<&CollectionTarget>) -> Result<()> {
         self.request.validate()?;
         let (from, until) = self.request.bounds()?;
-        let window = TimeDelta::seconds(i64::from(policy.lookback_seconds - policy.until_age_seconds));
-        // A scan that began before the window grew ends with the window it has.
-        let fits = until - from <= if self.is_late() { missed::LONGEST_CATCH_UP } else { window };
+        // The window follows the period. A scan that began under another one ends with the window it has.
+        let fits = !self.is_late() || until - from <= missed::LONGEST_CATCH_UP;
         if self.request.budget != job.schedule.budget
             || self.request.limit != DISCOVERY_PAGE_ROWS.min(job.schedule.budget.page_rows)
             || !fits
@@ -271,7 +270,7 @@ async fn take_step(
         journal.save(&job.key, checkpoint).await?;
     }
     let mut scan = checkpoint.history.as_ref().ok_or_else(|| locate_error!(state_failed()))?;
-    scan.validate(job, checkpoint.target.as_ref(), &policy)?;
+    scan.validate(job, checkpoint.target.as_ref())?;
     if job.lane == HistoryLane::Current && scan.is_outdated(policy.now)? {
         if scan.is_read(&checkpoint.recent, &checkpoint.failing)? {
             let until = scan.looked_until()?;

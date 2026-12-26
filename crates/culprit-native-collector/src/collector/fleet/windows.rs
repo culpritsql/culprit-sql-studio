@@ -31,16 +31,8 @@ pub(super) fn request(
         {
             return Err(locate_error!(state_failed()));
         }
-        match &schedule.collection {
-            ScheduledCollection::ResourceHistory { window_seconds, overlap_seconds }
-            | ScheduledCollection::DeadlockHistory { window_seconds, overlap_seconds } => {
-                let (from, until) = request.bounds()?;
-                if until - from > TimeDelta::seconds(i64::from(window_seconds + overlap_seconds)) {
-                    return Err(locate_error!(state_failed()));
-                }
-            }
-            _ => {}
-        }
+        // A request that began under another period ends with the window it has. No request may have a longer one than its
+        // own rules allow.
         return Ok((request.clone(), checkpoint.pending_gap.clone()));
     }
     let mut gap = None;
