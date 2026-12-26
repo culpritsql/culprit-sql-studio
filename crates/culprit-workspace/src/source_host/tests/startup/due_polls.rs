@@ -18,7 +18,7 @@ const DATABASES: [(&str, &str); 5] =
 const LONGEST_GAP: Duration = Duration::from_secs(75);
 /// How long each piece of work on the collector's own disk takes.
 const SLOW: Duration = Duration::from_millis(150);
-/// The polls alone need more than a minute for all databases, so nearly nothing is analyzed.
+/// The polls alone need more than a minute for all databases, so the diagnoses fall behind.
 const TOO_SLOW: Duration = Duration::from_millis(600);
 /// The large read, on the server.
 const LARGE: &str = "columns";
@@ -29,7 +29,7 @@ const PAGE_TAKES: Duration = Duration::from_millis(150);
 const RUNS: [(Duration, Duration, usize); 4] = [
     (Duration::from_secs(1_500), SLOW, 1),
     (Duration::from_secs(600), SLOW, 0),
-    (Duration::from_secs(900), TOO_SLOW, 0),
+    (Duration::from_secs(1_800), TOO_SLOW, 0),
     (Duration::from_secs(1_800), SLOW, 1),
 ];
 

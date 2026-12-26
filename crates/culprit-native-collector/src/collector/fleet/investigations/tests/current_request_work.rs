@@ -291,14 +291,17 @@ async fn unqualified_or_selector_mismatched_cost_never_enrolls_a_current_work_so
         let mut fixture = fixture().await;
         if unqualified {
             fixture.backend.recipe.admission = RecipeAdmission::Unqualified;
-        } else {
-            let RecipeAdmission::Measured(receipt) = &mut fixture.backend.recipe.admission else { panic!() };
+        }
+        let mut runtime = Runtime::from_fixture(fixture).await;
+        if !unqualified {
+            // The polls need a catalog that they can use, so it breaks only after them.
+            let recipe = &mut runtime.fixture.backend.recipe;
+            let RecipeAdmission::Measured(receipt) = &mut recipe.admission else { panic!() };
             receipt.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
                 culprit_mssql_portable::capture::MssqlFocusedRecipeKind::RequestMemory,
             ));
-            assert!(!fixture.backend.recipe.is_valid());
+            assert!(!recipe.is_valid());
         }
-        let mut runtime = Runtime::from_fixture(fixture).await;
         assert!(!runtime.enroll().await);
         assert_eq!(runtime.native_calls(), [2; 5], "two polls and no question");
         if unqualified {

@@ -371,7 +371,7 @@ impl CaptureSource<BuiltinCaptureFiles> for TestSource {
                 | Scenario::ActivityRestricted
                 | Scenario::ActivityLockPoint
         ) {
-            if self.0.scenario.is_activity_sequence() && self.1 == 1 {
+            if self.0.scenario.is_activity_sequence() && self.1 == 2 {
                 return Err(CollectionStop::SourceUnavailable.error());
             }
             return Ok(activity_description(self.0.scenario, self.1));
@@ -1525,7 +1525,7 @@ fn activity_rows(scenario: Scenario, step: usize) -> Vec<culprit_core::telemetry
     use culprit_core::telemetry::*;
     use culprit_model::{ActivityScopeBasis, NativeActivityIdentity};
     use culprit_protocol::ActivityBlockingStatus;
-    if scenario.is_activity_sequence() && step >= 4 || matches!(scenario, Scenario::ActivityRestricted) && step > 0 {
+    if scenario.is_activity_sequence() && step >= 5 || matches!(scenario, Scenario::ActivityRestricted) && step > 1 {
         return vec![];
     }
     let mut row = activity_row();
@@ -1686,17 +1686,20 @@ async fn sealed_baselines_survive_reopen_and_failed_polls_without_resolving_or_r
     let ws = dir.workspace(state.clone());
     let root = dir.0.path().join("activity-outbox");
     let mut outbox = Outbox::create(ws.shared_roster(), &root, OutboxLimits::default()).unwrap();
-    let first =
+    let unknown =
         ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
-    assert_eq!(first.status, CollectionStatus::Complete);
+    assert_eq!(unknown.status, CollectionStatus::Complete);
     assert_eq!(
-        first.files.iter().map(|file| file.stream).collect::<Vec<_>>(),
+        unknown.files.iter().map(|file| file.stream).collect::<Vec<_>>(),
         vec![TelemetryStream::ActivityObservations]
     );
     assert!(
         outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 128).await.unwrap().checkpoints.is_empty()
     );
     assert_eq!(outbox.status(10, None).await.unwrap().ready, 1, "the baseline is durable before analysis");
+    assert!(analyze_activity_checkpoint(&mut outbox).await.episodes.is_empty(), "one poll can't tell a long request");
+    let first =
+        ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
     let first_checkpoint = analyze_activity_checkpoint(&mut outbox).await;
     assert_eq!(first_checkpoint.input.capture, first.capture);
     assert_eq!(first_checkpoint.episodes.len(), 1);
@@ -1719,7 +1722,7 @@ async fn sealed_baselines_survive_reopen_and_failed_polls_without_resolving_or_r
     let failed =
         ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
     assert!(matches!(failed.status, CollectionStatus::Incomplete(_)));
-    assert_eq!(outbox.status(10, None).await.unwrap().ready, 2, "raw evidence and diagnostics are separate captures");
+    assert_eq!(outbox.status(10, None).await.unwrap().ready, 4, "raw evidence and diagnostics are separate captures");
     assert_eq!(analyze_activity_checkpoint(&mut outbox).await, first_checkpoint);
     let next =
         ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
@@ -1729,7 +1732,7 @@ async fn sealed_baselines_survive_reopen_and_failed_polls_without_resolving_or_r
     assert_eq!(checkpoint.episodes[0].id, original.id);
     assert_eq!(checkpoint.episodes[0].first, original.first);
     assert_eq!(checkpoint.episodes[0].latest.capture, next.capture);
-    assert_eq!(checkpoint.episodes[0].last_seen_at.as_str(), "2020-01-01T06:02:00Z");
+    assert_eq!(checkpoint.episodes[0].last_seen_at.as_str(), "2020-01-01T06:03:00Z");
     let unchanged =
         ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
     let unchanged_checkpoint = analyze_activity_checkpoint(&mut outbox).await;
@@ -1777,6 +1780,8 @@ async fn missing_original_native_identity_retires_only_after_resolution_and_keep
     let ws = dir.workspace(State::new(Scenario::ActivitySequence));
     let root = dir.0.path().join("activity-outbox");
     let mut outbox = Outbox::create(ws.shared_roster(), &root, OutboxLimits::default()).unwrap();
+    ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
+    assert!(analyze_activity_checkpoint(&mut outbox).await.episodes.is_empty(), "one poll can't tell a long request");
     let first =
         ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
     let checkpoint = analyze_activity_checkpoint(&mut outbox).await;
@@ -1798,11 +1803,11 @@ async fn missing_original_native_identity_retires_only_after_resolution_and_keep
     drop(outbox);
     let mut outbox = Outbox::open(ws.shared_roster(), &root).unwrap();
     let mut cleared = None;
-    for step in 1..=4 {
+    for step in 2..=5 {
         let capture =
             ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
         let next = analyze_activity_checkpoint(&mut outbox).await;
-        if step == 4 {
+        if step == 5 {
             assert_eq!(capture.status, CollectionStatus::Complete);
             assert!(next.episodes.is_empty(), "terminal analysis belongs to immutable history");
             cleared = Some(capture.capture);
@@ -1860,7 +1865,7 @@ async fn activity_monitor_keeps_a_minute_between_attempts_and_reports_failed_pol
     let ws = dir.workspace(state);
     let root = dir.0.path().join("outbox");
     let mut outbox = Outbox::create(ws.shared_roster(), &root, OutboxLimits::default()).unwrap();
-    let options = ActivityMonitorOptions { max_polls: Some(3), ..ActivityMonitorOptions::default() };
+    let options = ActivityMonitorOptions { max_polls: Some(4), ..ActivityMonitorOptions::default() };
     let mut reports = Vec::new();
     let summary = ws
         .monitor_activity("pilot", &options, &mut outbox, &CancellationToken::new(), |event| {
@@ -1869,12 +1874,14 @@ async fn activity_monitor_keeps_a_minute_between_attempts_and_reports_failed_pol
         })
         .await
         .unwrap();
-    assert_eq!((summary.attempts, summary.complete, summary.unknown), (3, 2, 1));
+    assert_eq!((summary.attempts, summary.complete, summary.unknown), (4, 3, 1));
     assert!(reports.windows(2).all(|pair| pair[1].0.duration_since(pair[0].0) >= std::time::Duration::from_secs(60)));
-    assert_eq!((reports[0].1.active_episodes, reports[0].1.uncertain_episodes), (Some(1), Some(0)));
-    assert!(reports[1].1.active_episodes.is_none() && reports[1].1.uncertain_episodes.is_none());
-    assert_eq!((reports[2].1.active_episodes, reports[2].1.uncertain_episodes), (Some(1), Some(0)));
-    assert!(matches!(reports[1].1.status, CollectionStatus::Incomplete(_)));
+    // One poll can't tell a long request.
+    assert_eq!((reports[0].1.active_episodes, reports[0].1.uncertain_episodes), (Some(0), Some(0)));
+    assert_eq!((reports[1].1.active_episodes, reports[1].1.uncertain_episodes), (Some(1), Some(0)));
+    assert!(reports[2].1.active_episodes.is_none() && reports[2].1.uncertain_episodes.is_none());
+    assert_eq!((reports[3].1.active_episodes, reports[3].1.uncertain_episodes), (Some(1), Some(0)));
+    assert!(matches!(reports[2].1.status, CollectionStatus::Incomplete(_)));
 }
 
 #[tokio::test(start_paused = true)]
@@ -1938,6 +1945,8 @@ async fn restricted_activity_visibility_preserves_a_sealed_positive_baseline_and
     let dir = TestDirectory::new();
     let ws = dir.workspace(State::new(Scenario::ActivityRestricted));
     let mut outbox = Outbox::create(ws.shared_roster(), &dir.0.path().join("outbox"), OutboxLimits::default()).unwrap();
+    ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
+    assert!(analyze_activity_checkpoint(&mut outbox).await.episodes.is_empty(), "one poll can't tell a long request");
     let manifest =
         ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
     assert_eq!(manifest.status, CollectionStatus::Complete);
@@ -1945,7 +1954,6 @@ async fn restricted_activity_visibility_preserves_a_sealed_positive_baseline_and
     let native = manifest.description.as_ref().unwrap().observation.activity().unwrap();
     assert_eq!(native.coverage.state, culprit_model::coverage::SourceState::Partial);
     assert!(!native.coverage.complete_scope);
-    assert_eq!(outbox.status(10, None).await.unwrap().ready, 1);
     let checkpoint = analyze_activity_checkpoint(&mut outbox).await;
     assert_eq!(checkpoint.episodes[0].lifecycle, DiagnosticLifecycle::Active);
     assert_eq!(checkpoint.episodes[0].first.capture, manifest.capture);
@@ -1958,7 +1966,7 @@ async fn activity_monitor_reports_partial_absence_as_uncertain_without_fabricati
     let dir = TestDirectory::new();
     let ws = dir.workspace(State::new(Scenario::ActivityRestricted));
     let mut outbox = Outbox::create(ws.shared_roster(), &dir.0.path().join("outbox"), OutboxLimits::default()).unwrap();
-    let options = ActivityMonitorOptions { max_polls: Some(2), ..Default::default() };
+    let options = ActivityMonitorOptions { max_polls: Some(3), ..Default::default() };
     let mut events = Vec::new();
     let summary = ws
         .monitor_activity("pilot", &options, &mut outbox, &CancellationToken::new(), |event| {
@@ -1967,9 +1975,10 @@ async fn activity_monitor_reports_partial_absence_as_uncertain_without_fabricati
         })
         .await
         .unwrap();
-    assert_eq!((summary.attempts, summary.complete, summary.unknown), (2, 2, 0));
-    assert_eq!((events[0].active_episodes, events[0].uncertain_episodes), (Some(1), Some(0)));
-    assert_eq!((events[1].active_episodes, events[1].uncertain_episodes), (Some(0), Some(1)));
+    assert_eq!((summary.attempts, summary.complete, summary.unknown), (3, 3, 0));
+    assert_eq!((events[0].active_episodes, events[0].uncertain_episodes), (Some(0), Some(0)));
+    assert_eq!((events[1].active_episodes, events[1].uncertain_episodes), (Some(1), Some(0)));
+    assert_eq!((events[2].active_episodes, events[2].uncertain_episodes), (Some(0), Some(1)));
     assert!(
         events.iter().all(|event| { event.native_coverage.as_ref().is_some_and(|coverage| !coverage.complete_scope) })
     );
