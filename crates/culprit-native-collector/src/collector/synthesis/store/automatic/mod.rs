@@ -1,6 +1,6 @@
 //! Automatic work remains local and serialized by the existing Files owner. Native authority is unchanged.
 
-use super::capture::SynthesisCapture;
+use super::capture::{SynthesisCapture, in_step};
 use crate::collector::outbox::{
     CAPTURE_ALLOWANCE, CompletedCaptureBudget, Files, MAX_REQUEST_BYTES, Outbox, OutboxDelivery,
     artifacts::VerificationObserver,
@@ -103,14 +103,19 @@ impl OutboxDelivery {
             };
             let attempted = (|| {
                 let mut read = CompletedCaptureRead::synthesis_control(job.primary.clone(), budget, control.clone())?;
-                let primary = files.synthesis_capture(&mut read)?;
-                let (input, plan) = match &job.plan {
-                    Some(plan) => (files.replay_synthesis_plan(primary, plan, &mut read, roster.as_deref())?, None),
-                    None => {
-                        let (input, plan) = files.plan_synthesis_context(primary, &mut read, roster.as_deref())?;
-                        (input, Some(plan))
-                    }
+                let primary = files
+                    .synthesis_capture(&mut read)
+                    .map_err(|error| in_step(error, |error| locate_error!(error, "synthesis.step.sample")))?;
+                let context = match &job.plan {
+                    Some(plan) => files
+                        .replay_synthesis_plan(primary, plan, &mut read, roster.as_deref())
+                        .map(|input| (input, None)),
+                    None => files
+                        .plan_synthesis_context(primary, &mut read, roster.as_deref())
+                        .map(|(input, plan)| (input, Some(plan))),
                 };
+                let (input, plan) =
+                    context.map_err(|error| in_step(error, |error| locate_error!(error, "synthesis.step.context")))?;
                 read.check()?;
                 files.journal.with_accounted_tx(|tx| {
                     journal::retain_verified(tx, input.primary())?;

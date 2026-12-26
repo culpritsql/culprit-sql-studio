@@ -126,9 +126,10 @@ async fn explicit_local_budget_failures_retire_only_that_job_and_the_next_origin
         let second = complete(&mut outbox).await;
         let first = original(&root, &first);
         let second = original(&root, &second);
-        let SynthesisTurn::Failed { primary, code, .. } = turn(&outbox, &automatic).await else { panic!() };
+        let SynthesisTurn::Failed { primary, code, rule } = turn(&outbox, &automatic).await else { panic!() };
         assert_eq!(primary, first);
         assert_eq!(code, reason.error().code);
+        assert_eq!(rule, "synthesis.step.analysis", "the analyzer's error names no rule of its own");
         let state = backlog(&outbox).await;
         assert_eq!((state.pending, state.failed, state.failure_watermark.total), (1, 1, 1));
         let latest = state.failure_watermark.latest.unwrap();
