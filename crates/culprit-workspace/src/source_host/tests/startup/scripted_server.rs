@@ -538,7 +538,8 @@ pub(super) struct Collector {
     pub(super) servers: Servers,
     pub(super) warehouse: Warehouse,
     pub(super) log: Samples,
-    /// Everything that the service told its log, in all processes.
+    /// Everything that the service told its log, in all processes. With a port of its own also what `/ready` said at the
+    /// end of each.
     pub(super) told: Mutex<String>,
     _root: tempfile::TempDir,
 }
@@ -664,6 +665,10 @@ impl Collector {
         let script = async {
             while !reached() {
                 tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            if self.config.health_listen.port() != 0 {
+                let ready = shard::get(self.config.health_listen, "/ready").await.unwrap();
+                self.told.lock().unwrap().push_str(&ready);
             }
         };
         shard::during(&self.runtime, &self.config, &self.written_down(), script).await;

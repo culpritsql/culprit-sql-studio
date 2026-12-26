@@ -5,6 +5,7 @@ use super::scripted_server::{
     CUSTOMER_TEXT, Collector, Delivered, LASTING_MS, NAMED, Owner, Row, Server, Wait, claims, parsed, roles, string,
     unknown,
 };
+use super::shard::free_address;
 use culprit_mssql::statement_texts;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -170,7 +171,8 @@ async fn a_short_page_wait_keeps_its_evidence_until_its_last_revision_is_deliver
     let all = [(SHOP, vec![short_waits()]), (STORE, other_waits()), (KIOSK, vec![lasting; 3])];
     let all = BTreeMap::from(all);
     let servers = all.iter().map(|(database, waits)| Server::new(database, waits.clone())).collect();
-    let collector = Collector::new(servers).await;
+    let mut collector = Collector::new(servers).await;
+    collector.config.health_listen = free_address();
 
     // The warehouse is away, and the process stops while every incident is still open. Then the waits end.
     collector.warehouse.answers(false);
@@ -285,10 +287,11 @@ async fn a_short_page_wait_keeps_its_evidence_until_its_last_revision_is_deliver
     assert!(!polled.contains(ITS_STATEMENT), "nobody asked for the statement");
     assert!(told.contains(&format!("{ITS_STATEMENT}'?'")), "a person can't see what the requests ran");
 
-    // The service's log leaves the machine by itself.
+    // The service's log leaves the machine by itself, and a person's monitoring reads the other two.
     let queue = serde_json::to_string(&collector.queue().await).unwrap();
     let log = collector.told.lock().unwrap().clone();
     assert!(log.contains(PAGE_READ) && log.contains("Committed"), "the log lacks the reads or the analyses: {log}");
+    assert_eq!(log.matches("HTTP/1.1 ").count(), 2, "each of the two processes answers at /ready: {log}");
     assert!(![&log, &queue].iter().any(|said| said.contains(CUSTOMER_VALUE)), "a customer's value got into the log");
 
     // However many requests wait, one poll sends the same five statements, and one follow-up its seven. If it knows
