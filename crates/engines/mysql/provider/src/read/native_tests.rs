@@ -1,6 +1,7 @@
 //! These tests run only inside dev/smoke-providers.py's owned loopback fixture.
 use super::*;
 use culprit_model::{SnapshotBaseFields, snapshot_options::SnapshotOptions};
+use culprit_mysql_knowledge::reads::session::statement_limit;
 use culprit_protocol::{
     connection::ConnectionSpec,
     lost_read::{RecordedSessions, SessionJournal},
@@ -440,8 +441,10 @@ async fn native_cut_reads_end_at_the_limit_that_the_server_confirmed() {
         let read = async |port, journal| {
             let connector = login(Limited, port);
             connector.sessions.keep_in(journal);
-            let limit = lost_read::LIMIT.as_millis() as u32;
-            let budget = CollectionBudget { statement_timeout_ms: limit, page_bytes: 8 << 20, ..Default::default() };
+            // The server gets nine tenths of the time that the client waits.
+            let waits = (lost_read::LIMIT.as_millis() as u32 * 10).div_ceil(9);
+            let budget = CollectionBudget { statement_timeout_ms: waits, page_bytes: 8 << 20, ..Default::default() };
+            assert_eq!(statement_limit(&budget), lost_read::LIMIT);
             let mut reader = ReadSession::new(Arc::new(connector), budget, Scope::Server);
             assert!(reader.read(sql, vec![], 100_000).await.is_err());
             reader.close().await
