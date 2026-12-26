@@ -254,7 +254,7 @@ impl<'a> Diagnosis for QuerySpillsDiagnosis<'a> {
             .or_else(|| statement.text.map(|text| wording.statement_handle_of(text)));
         let named = match handle {
             Some(handle) => handle.leading_words(),
-            None => t!("check.query_spills.by_hash", hash = statement.name.clone()),
+            None => t!("check.query_spills.by_hash", hash = format::name(&statement.name)),
         };
         Words {
             title: t!("check.query_spills.title", query = named, size = format::bytes(statement.bytes_a_run())),

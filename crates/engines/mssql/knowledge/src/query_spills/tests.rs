@@ -3,7 +3,7 @@ use crate::{
     facts::snapshot::SnapshotSample,
     plan_cache::runtime::{CachedCounterDistribution, CachedStatementIdentity, read::CachedRuntimeReadOrigin},
 };
-use culprit_check_kit::test_support::findings;
+use culprit_check_kit::test_support::{assert_reports, findings};
 use culprit_model::{Counter, ResetMarker, finding::Finding, workload::StatementOrigin};
 use culprit_protocol::ObservedSample;
 
@@ -85,11 +85,11 @@ fn found(read: &CachedRuntimeRead<(), Entry>) -> Vec<Finding> {
 
 #[test]
 fn a_statement_is_reported_from_five_runs_and_64_megabytes_a_run() {
-    let reported = |runs, pages| found(&cache(vec![plan("0x01", runs, Some(pages))])).len();
-    assert_eq!(reported(5, 5 * PAGES_IN_64_MB), 1);
-    assert_eq!(reported(4, 5 * PAGES_IN_64_MB), 0, "too few runs to say what it usually does");
-    assert_eq!(reported(5, 5 * PAGES_IN_64_MB - 1), 0, "less than 64 MB a run");
-    assert_eq!(reported(5, 0), 0);
+    let read = |runs, pages| found(&cache(vec![plan("0x01", runs, Some(pages))]));
+    assert_reports("query-spills:0x00000000000000AB", Severity::Low, read(5, 5 * PAGES_IN_64_MB));
+    assert!(read(4, 5 * PAGES_IN_64_MB).is_empty(), "too few runs to say what it usually does");
+    assert!(read(5, 5 * PAGES_IN_64_MB - 1).is_empty(), "less than 64 MB a run");
+    assert!(read(5, 0).is_empty());
     assert!(found(&cache(vec![plan("0x01", 5, None)])).is_empty(), "this version doesn't count them");
 }
 

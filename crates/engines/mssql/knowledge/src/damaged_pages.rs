@@ -109,9 +109,9 @@ culprit_check_kit::diagnose!(DamagedPagesDiagnosis<'_>);
 
 /// As `DBCC` writes a page, file:page, with the time by the clock of the server.
 fn page(damaged: &SuspectPage) -> String {
-    let page = format!("{}:{}", damaged.file_id, damaged.page_id);
+    let page = format::name(&format!("{}:{}", damaged.file_id, damaged.page_id));
     let at = &damaged.last_reported_time_without_offset;
-    let at = at.get(..16).unwrap_or(at).replace('T', " ");
+    let at = format::moment(&at.get(..16).unwrap_or(at).replace('T', " "));
     match damaged.damage {
         PageDamage::ReadFailed => t!("check.damaged_pages.page.read_failed", page = page, at = at),
         PageDamage::BadChecksum => t!("check.damaged_pages.page.bad_checksum", page = page, at = at),
