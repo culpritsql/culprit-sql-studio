@@ -60,10 +60,17 @@ struct SelectedReport<'a, 'r> {
     input: ReportInput<'a, 'r>,
     original: &'a NativeProjection<'a>,
     position: usize,
-    /// The poll whose wait a page follow-up looked at. That can be a later one than the poll that opened the incident.
-    poll: Option<&'a NativeProjection<'a>>,
     /// The capture that has the text of what was measured, if it isn't the same one.
     definitions: Option<&'a NativeProjection<'a>>,
+    originals: &'r IncidentReferences<'a>,
+}
+
+impl<'a> SelectedReport<'a, '_> {
+    /// The poll that the read was for. That can be a later one than the poll that opened the incident. Few reports need it.
+    fn poll(&self) -> Result<Option<&'a NativeProjection<'a>>> {
+        let Some(poll) = self.original.source().original_poll() else { return Ok(None) };
+        Ok(self.originals.capture(&poll)?.map(|poll| poll.projection()))
+    }
 }
 
 /// Only a selected input crosses roster admission. Native interpretation cannot
@@ -231,7 +238,7 @@ impl<'a> IncidentExplanations<'a> {
         })
     }
 
-    fn select_report<'r>(&self, episode: &'r DiagnosticEpisode) -> Result<Option<SelectedReport<'a, 'r>>> {
+    fn select_report<'r>(&'r self, episode: &'r DiagnosticEpisode) -> Result<Option<SelectedReport<'a, 'r>>> {
         let Some(report) = &episode.report else { return Ok(None) };
         let Some((original, position)) = self.originals.resolve(report.evidence())? else { return Ok(None) };
         let input = match report {
@@ -263,17 +270,13 @@ impl<'a> IncidentExplanations<'a> {
                 }
             },
         };
-        let poll = match original.source().original_poll() {
-            Some(poll) => self.originals.capture(&poll)?.map(|poll| poll.projection()),
-            None => None,
-        };
         // SQL that a session has shown came with the counters. One other read has all the other texts.
         let is_elsewhere = |text: &&DiagnosticEvidenceRef| text.capture_ref() != report.evidence().capture_ref();
         let definitions = match report.definitions().iter().find(is_elsewhere) {
             Some(text) => self.originals.resolve(text)?.map(|(original, _)| original),
             None => None,
         };
-        Ok(Some(SelectedReport { input, original, position, poll, definitions }))
+        Ok(Some(SelectedReport { input, original, position, definitions, originals: &self.originals }))
     }
 
     fn explain(

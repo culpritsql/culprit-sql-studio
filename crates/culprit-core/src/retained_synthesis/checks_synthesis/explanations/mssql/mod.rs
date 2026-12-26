@@ -78,7 +78,7 @@ pub fn compilation(original: &NativeProjection<'_>, position: usize) -> Result<E
 }
 
 fn page(selected: &super::SelectedReport<'_, '_>, owner: Engine) -> Result<Explanation> {
-    let &super::SelectedReport { original, position, poll, .. } = selected;
+    let &super::SelectedReport { original, position, .. } = selected;
     let point = operational_point(original, position)?;
     let (outcome, observations) = CapturedRows::<crate::Observation>::verified_observations(original, &point.source)?;
     let rows = observations
@@ -86,7 +86,7 @@ fn page(selected: &super::SelectedReport<'_, '_>, owner: Engine) -> Result<Expla
         .map(|row| row.body.page_wait().ok_or_else(|| locate_error!(invalid())))
         .collect::<Result<Vec<_>>>()?;
     let source = original.source();
-    let activity = poll.map(super::activity::recorded).transpose()?;
+    let activity = selected.poll()?.map(super::activity::recorded).transpose()?;
     let frame = activity.as_ref().map(|activity| activity.frame()).transpose()?;
     let evidence = frame.as_ref().map(|frame| PageWaitActivityEvidence::from_frame(source, frame));
     let report = crate::analysis::page_waits::explain(&rows, Some(&outcome), evidence, EngineAccess::admitted(owner))?;
