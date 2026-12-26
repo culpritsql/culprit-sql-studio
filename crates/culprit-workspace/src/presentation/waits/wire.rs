@@ -328,7 +328,7 @@ impl RetainedWaits<'_> {
             }
         }
         write_engine_reports(response, &report.sections, policy);
-        self.overview.write_cluster_json(response);
+        self.overview.write_own_json(response);
         Ok(())
     }
 }

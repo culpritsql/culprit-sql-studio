@@ -2,12 +2,12 @@
 
 use std::fmt::Write as _;
 
-use super::yugabyte::ClusterWaits;
+use culprit_check_kit::own_waits::BesideWaits;
 use culprit_core::{ResolvedSnapshot, facts::CountersSummary, source_id};
 use culprit_model::{format, resources::FileScope, t};
 
 pub struct RetainedOverview<'a> {
-    cluster: ClusterWaits<'a>,
+    own: BesideWaits,
     operations: CountersSummary<'a>,
     sessions_unavailable: Option<String>,
 }
@@ -15,7 +15,7 @@ pub struct RetainedOverview<'a> {
 impl<'a> RetainedOverview<'a> {
     pub fn from_snapshot(snapshot: &ResolvedSnapshot<'a>) -> Self {
         Self {
-            cluster: ClusterWaits::from_snapshot(snapshot),
+            own: snapshot.beside_waits(),
             operations: snapshot.wire().counters_summary(),
             sessions_unavailable: snapshot.wire().source_problem(&[source_id::SESSIONS]),
         }
@@ -26,7 +26,7 @@ impl<'a> RetainedOverview<'a> {
     }
 
     pub fn activity_unavailable(&self) -> Option<&str> {
-        self.cluster.activity_unavailable()
+        self.own.activity_unavailable.as_deref()
     }
 
     pub fn sessions_unavailable(&self) -> Option<&str> {
@@ -37,16 +37,19 @@ impl<'a> RetainedOverview<'a> {
         self.activity_unavailable().into_iter().chain(self.sessions_unavailable())
     }
 
-    pub(super) fn write_cluster_json(&self, response: &mut serde_json::Value) {
-        self.cluster.write_json(response);
+    pub(super) fn write_own_json(&self, response: &mut serde_json::Value) {
+        for (name, value) in &self.own.fields {
+            response[*name] = value.clone();
+        }
     }
 
-    pub fn termination_text(&self) -> String {
-        self.cluster.termination_text()
+    /// How the statements ended, if the engine records it.
+    pub fn endings_text(&self) -> &str {
+        &self.own.endings
     }
 
     pub fn operations_text(&self) -> String {
-        let mut text = self.cluster.node_resources_text();
+        let mut text = self.own.machines.clone();
         for space in &self.operations.spaces {
             let growth = match space.growth_enabled {
                 Some(true) => t!("cli.waits.growth.configured"),

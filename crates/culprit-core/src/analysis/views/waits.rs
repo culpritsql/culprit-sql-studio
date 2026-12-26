@@ -26,7 +26,7 @@ impl crate::ResolvedSnapshot<'_> {
             pressure: snapshot.pressure.as_ref().map(|pressure| &pressure.base),
             native_wait_mechanism: &|native_type| rules.mechanism(native_type),
             plan_rules: self.policies().plan_for_engine(engine),
-            activity: activity(snapshot, profile),
+            activity: activity(snapshot, &engine.id(), profile),
             engine_notes: &|scope| {
                 report_notes(culprit_check_kit::wait_policy::WaitReportInput {
                     server: &snapshot.server,
@@ -38,10 +38,19 @@ impl crate::ResolvedSnapshot<'_> {
             },
         })
     }
+
+    /// What only this snapshot's engine recorded about waiting.
+    pub fn beside_waits(&self) -> culprit_check_kit::own_waits::BesideWaits {
+        crate::engines::waits::beside(&self.engine().id(), self.wire())
+    }
 }
 
-fn activity(snapshot: &Snapshot, profile: &culprit_model::Profile) -> Option<ActivityReport> {
-    let history = snapshot.activity_history()?;
+fn activity(
+    snapshot: &Snapshot,
+    engine: &culprit_model::EngineId,
+    profile: &culprit_model::Profile,
+) -> Option<ActivityReport> {
+    let history = crate::engines::waits::activity(engine, snapshot)?;
     Some(culprit_checks::views::waits::activity(
         history,
         snapshot.queries().iter().map(|query| (query.id.as_str(), query.text.as_str())),

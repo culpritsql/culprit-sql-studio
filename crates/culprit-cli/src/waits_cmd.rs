@@ -229,7 +229,7 @@ fn report_text(
     if let Some(reason) = overview.sessions_unavailable() {
         let _ = writeln!(body, "\n{}", t!("cli.note", note = reason));
     }
-    body.push_str(&overview.termination_text());
+    body.push_str(overview.endings_text());
     if let Some(p) = pressure {
         write_signals(&mut body, &t!("cli.waits.health"), p, &p.signals);
         write_storage(&mut body, p);

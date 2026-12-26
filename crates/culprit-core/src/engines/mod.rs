@@ -42,6 +42,7 @@ pub(crate) mod replication;
 pub(crate) mod settings;
 mod statement_reports;
 pub(crate) mod statements;
+pub(crate) mod waits;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

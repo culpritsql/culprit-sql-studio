@@ -55,6 +55,7 @@ pub mod own_schedule;
 pub mod own_session;
 pub mod own_settings;
 pub mod own_statement_counts;
+pub mod own_waits;
 pub mod own_signals;
 pub mod plan_catalog;
 pub mod plan_rule_labels;
