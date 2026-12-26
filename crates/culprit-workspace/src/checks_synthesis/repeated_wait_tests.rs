@@ -40,7 +40,8 @@ fn saved(poll: &Poll<'_>, member: Option<SharedResourceIdentity>) -> (Collection
     let mut source = mssql_database_base(SnapshotDataset::Operational, Vec::new(), 0);
     let CollectionTarget::Database(database) = &mut source.target else { panic!("a database") };
     database.database = poll.database.into();
-    let epoch = member.is_some().then(|| "started on monday".to_owned());
+    // Without the start of the server, a poll can't say that it saw everybody.
+    let epoch = Some("started on monday".to_owned());
     // A poll that doesn't name its server is about the database only.
     source.partition = match member {
         Some(member) => SourcePartition::InstanceLocal { member: Some(member), epoch: epoch.clone() },
