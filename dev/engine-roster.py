@@ -1139,9 +1139,6 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "        }",
             "",
             "        impl $proofs {",
-            *about_proof(f"original_context(&self, original: &{host_type}::Capture) -> ::culprit_model::Result<::culprit_protocol::NativeReadContext>",
-                         "original_context({own}, original)"),
-            "",
             *about_proof(f"matches_original(&self, original: (&::culprit_protocol::DiagnosticEvidenceRef, &::culprit_protocol::CollectionTarget), "
                          f"source: &{host_type}::Capture, record: &{host_type}::Record) -> bool", "matches_original({own}, original, source, record)"),
             "",

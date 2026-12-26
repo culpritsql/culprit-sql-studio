@@ -137,7 +137,7 @@ async fn answered(
             .unwrap();
     }
     let execution =
-        SourceReadExecutionScope::from_context(focus.question, &focus.original_context(original.source()).unwrap())
+        SourceReadExecutionScope::from_context(focus.question, &original.source().source_read_context().unwrap())
             .unwrap();
     let (source, rows) = build_result(&focus, &execution);
     let captured = retained(source, rows, sequence + 2).await;

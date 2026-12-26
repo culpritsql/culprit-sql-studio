@@ -568,7 +568,7 @@ fn sealed_question_selects_changed_incarnation_candidates_but_cannot_change_the_
     query.qualifiers.insert("context_settings_id".into(), "6".into());
     let execution = SourceReadExecutionScope::from_context(
         values.focus.question,
-        &values.focus.original_context(&values.original_source).unwrap(),
+        &values.original_source.source_read_context().unwrap(),
     )
     .unwrap();
     assert!(!forged.matches_basis(&values.original_source, &values.original, &execution));

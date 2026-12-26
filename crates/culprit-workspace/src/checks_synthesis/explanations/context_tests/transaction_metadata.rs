@@ -77,8 +77,7 @@ async fn scenario_point(
         .unwrap()
         .unwrap();
     let execution =
-        SourceReadExecutionScope::from_context(focus.question, &focus.original_context(basis.source()).unwrap())
-            .unwrap();
+        SourceReadExecutionScope::from_context(focus.question, &basis.source().source_read_context().unwrap()).unwrap();
     let (source, rows, context) = match selection {
         InitialPoint::Retained(case) => {
             let [before, (source, rows)] =
@@ -543,7 +542,7 @@ async fn live_wait_family_discrimination_separates_subtransaction_multixact_and_
             .unwrap()
             .unwrap();
         let execution =
-            SourceReadExecutionScope::from_context(focus.question, &focus.original_context(basis.source()).unwrap())
+            SourceReadExecutionScope::from_context(focus.question, &basis.source().source_read_context().unwrap())
                 .unwrap();
         let case = if mechanism == TransactionMetadataWait::MultiXact { Case::MultiXact } else { Case::Overflow };
         let (res_src, res_rows) = transaction_metadata_result(&focus, &execution, case);
@@ -644,7 +643,7 @@ async fn competing_prepared_slot_and_xmin_session_retainers_select_the_actual_ol
             .unwrap()
             .unwrap();
         let execution =
-            SourceReadExecutionScope::from_context(focus.question, &focus.original_context(basis.source()).unwrap())
+            SourceReadExecutionScope::from_context(focus.question, &basis.source().source_read_context().unwrap())
                 .unwrap();
         let (res_src, mut res_rows) =
             crate::capture_fixtures::transaction_metadata_xmin::transaction_metadata_xmin_result(

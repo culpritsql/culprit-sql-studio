@@ -66,7 +66,7 @@ async fn captured_worker_point(
     let (original, episode) = basis(shared, sequence).await;
     let focus = episode.source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation)).unwrap().unwrap();
     let execution =
-        SourceReadExecutionScope::from_context(focus.question, &focus.original_context(original.source()).unwrap())
+        SourceReadExecutionScope::from_context(focus.question, &original.source().source_read_context().unwrap())
             .unwrap();
     let (source, mut records) = worker_starvation_result(&focus, &execution);
     let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };

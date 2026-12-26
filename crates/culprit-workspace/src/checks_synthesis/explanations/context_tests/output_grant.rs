@@ -86,8 +86,7 @@ async fn scenario_with_grants(
     .unwrap()
     .unwrap();
     let execution =
-        SourceReadExecutionScope::from_context(focus.question, &focus.original_context(basis.source()).unwrap())
-            .unwrap();
+        SourceReadExecutionScope::from_context(focus.question, &basis.source().source_read_context().unwrap()).unwrap();
     let (mut source, mut rows) = output_grant_result(&focus, &execution, case);
     assert!(peer_count == 0 || case == Case::Peer);
     if peer_count > 1 {

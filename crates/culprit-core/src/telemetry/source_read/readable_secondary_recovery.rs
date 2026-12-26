@@ -53,10 +53,6 @@ impl OwnFollowups<IncidentJournal> for SecondaryRecovery {
 
     fn asked(_: &Self::Proof) {}
 
-    fn original_context(_: &Self::Proof, original: &CollectionDescription) -> Result<NativeReadContext> {
-        original.activity_read_context()
-    }
-
     fn matches_original(
         proof: &Self::Proof,
         (basis, _): (&DiagnosticEvidenceRef, &CollectionTarget),

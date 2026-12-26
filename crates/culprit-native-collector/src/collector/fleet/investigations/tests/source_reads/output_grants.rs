@@ -82,7 +82,7 @@ async fn one_output_question_uses_the_original_request_and_keeps_its_terminal_an
         before.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention)).unwrap().focus.clone();
     let execution = SourceReadExecutionScope::from_context(
         focus.question,
-        &focus.original_context(&runtime.fixture.backend.activity.source).unwrap(),
+        &runtime.fixture.backend.activity.source.source_read_context().unwrap(),
     )
     .unwrap();
     let (source, records) = output_grant_result(&focus, &execution, OutputGrantCase::Held);

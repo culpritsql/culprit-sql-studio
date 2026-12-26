@@ -9,11 +9,11 @@ use crate::{
 };
 use culprit_model::{Result, locate_error};
 use culprit_protocol::{
-    CollectionTarget, DiagnosticEvidenceRef, DiagnosticOriginalRow, ExportedRecord, NativeReadContext,
+    CollectionTarget, DiagnosticEvidenceRef, DiagnosticOriginalRow, ExportedRecord,
     activity::{ActivityLock, RequestPoint, RequestSession},
     own_followups::{
-        AnswersQuestion, FollowupCapture, FollowupHost, FollowupIncident, FollowupRecord, FreshRead, Nomination,
-        OwnAnswers, OwnFollowups, ShowsSignal, VerifiedRead,
+        AnswersQuestion, FollowupHost, FollowupIncident, FollowupRecord, FreshRead, Nomination, OwnAnswers,
+        OwnFollowups, ShowsSignal, VerifiedRead,
     },
     own_rows::Lends,
     source_observation::CollectionSource,
@@ -119,10 +119,6 @@ where
 
     fn asked(proof: &Self::Proof) -> PostgresQuestion {
         proof.question()
-    }
-
-    fn original_context(_: &Self::Proof, original: &Host::Capture) -> Result<NativeReadContext> {
-        original.activity_read_context()
     }
 
     fn matches_original(

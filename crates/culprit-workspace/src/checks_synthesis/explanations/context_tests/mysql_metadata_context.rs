@@ -104,8 +104,7 @@ async fn scenario(
     .unwrap()
     .unwrap();
     let execution =
-        SourceReadExecutionScope::from_context(focus.question, &focus.original_context(basis.source()).unwrap())
-            .unwrap();
+        SourceReadExecutionScope::from_context(focus.question, &basis.source().source_read_context().unwrap()).unwrap();
     let (source, rows) = metadata_lock_context_result(&focus, &execution, case);
     let result = retained(source, rows, sequence + 1).await;
     let retained = result.verified_original().unwrap();

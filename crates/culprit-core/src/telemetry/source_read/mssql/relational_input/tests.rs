@@ -503,7 +503,7 @@ fn detached_relational_input_requires_one_current_work_row_and_the_selected_cach
 #[test]
 fn an_archive_gap_cannot_turn_a_declared_plan_into_an_empty_response() {
     let f = fixture();
-    let context = f.focus.original_context(&f.basis_source).unwrap();
+    let context = f.basis_source.source_read_context().unwrap();
     let (source, capture, _) = result(&f, Some("9007199254740993"));
     assert!(f.focus.response_rows(context.clone(), &source, &capture, &[], true).is_err());
     let partial = f.focus.response_rows(context.clone(), &source, &capture, &[], false).unwrap();
@@ -684,7 +684,7 @@ fn readonly_original_can_nominate_recovery_context_before_any_primary_result_wit
         "the original Activity basis is not an independent operational prerequisite"
     );
     assert!(focus.references().any(|reference| reference == &original.first));
-    let context = focus.original_context(&f.basis_source).unwrap();
+    let context = f.basis_source.source_read_context().unwrap();
     let execution = SourceReadExecutionScope::from_context(question, &context).unwrap();
     assert!(matches!(execution, SourceReadExecutionScope::Local(_)));
     assert!(execution.target().database().unwrap().incarnation.is_none());

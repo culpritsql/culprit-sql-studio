@@ -124,7 +124,7 @@ pub(super) fn worker_request(subject: &CollectionSubject) -> CollectionRequest {
         prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedWorkerQueue),
     };
     let execution =
-        SourceReadExecutionScope::from_context(focus.question, &focus.original_context(&original).unwrap()).unwrap();
+        SourceReadExecutionScope::from_context(focus.question, &original.source_read_context().unwrap()).unwrap();
     assert!(focus.matches_basis(&original, &record, &execution));
     CollectionRequest {
         subject: subject.clone(),
@@ -189,20 +189,20 @@ pub(super) fn source_read(question: SourceReadQuestion, subject: &CollectionSubj
         }
         SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext) => {
             let (source, focus) = saved::relational_input_question();
-            let context = focus.original_context(&source).unwrap();
+            let context = source.source_read_context().unwrap();
             let execution = execution(&focus, &context);
             (focus, execution)
         }
         SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile) => {
             let (source, focus) = saved::execution_profile_question();
-            let context = focus.original_context(&source).unwrap();
+            let context = source.source_read_context().unwrap();
             let execution = execution(&focus, &context);
             (focus, execution)
         }
         SourceReadQuestion::Mssql(MssqlQuestion::StatementDefinitions) => {
             // The plan that the same request asks for by its whole context, as a poll names it.
             let (source, original) = saved::relational_input_question();
-            let context = original.original_context(&source).unwrap();
+            let context = source.source_read_context().unwrap();
             let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentRequestPlan { context: plan, .. }) =
                 &original.prerequisite
             else {

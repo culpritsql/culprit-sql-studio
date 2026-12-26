@@ -265,7 +265,7 @@ fn select_secondary_episode(
         &basis.records[pos],
     )?
     .unwrap();
-    let execution = SourceReadExecutionScope::from_context(focus.question, &focus.original_context(source)?)?;
+    let execution = SourceReadExecutionScope::from_context(focus.question, &source.source_read_context()?)?;
     Ok((episode, focus, execution))
 }
 

@@ -46,8 +46,7 @@ async fn scenario(case: Case, sequence: u64) -> (EvidenceCapture, EvidenceCaptur
     .unwrap()
     .unwrap();
     let execution =
-        SourceReadExecutionScope::from_context(focus.question, &focus.original_context(basis.source()).unwrap())
-            .unwrap();
+        SourceReadExecutionScope::from_context(focus.question, &basis.source().source_read_context().unwrap()).unwrap();
     let (source, rows) = readable_secondary_result(&focus, &execution, case);
     let result = retained(source, rows, sequence + 1).await;
     let current = result.verified_original().unwrap();

@@ -714,7 +714,7 @@ async fn recycled_incarnations_vanished_plans_and_compilation_followups_preserve
             episode.source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory)).unwrap().unwrap();
         let execution = SourceReadExecutionScope::from_context(
             focus.question,
-            &focus.original_context(full_history.source()).unwrap(),
+            &full_history.source().source_read_context().unwrap(),
         )
         .unwrap();
         let (comp_source, comp_rows) =

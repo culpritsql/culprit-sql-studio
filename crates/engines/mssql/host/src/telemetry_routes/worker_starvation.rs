@@ -137,7 +137,7 @@ fn build_question_request(description: CollectionDescription, record: TelemetryR
         question: SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation),
         prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedWorkerQueue),
     };
-    let context = focus.original_context(&description).unwrap();
+    let context = description.source_read_context().unwrap();
     let execution = SourceReadExecutionScope::from_context(focus.question, &context).unwrap();
     assert!(focus.matches_basis(&description, &original, &execution));
     CollectionRequest {

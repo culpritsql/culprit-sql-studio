@@ -9,7 +9,7 @@ use culprit_model::waits::WaitMechanism;
 use culprit_mssql::source_read::from_observed_wait;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
-    CollectionTarget, NativeReadContext,
+    CollectionTarget,
     own_followups::{Nomination, OwnFollowups},
     source_read::FollowupOrigin,
 };
@@ -47,16 +47,6 @@ impl OwnFollowups<IncidentJournal> for MssqlFact {
 
     fn asked(proof: &MssqlPrerequisite) -> MssqlQuestion {
         proof.question()
-    }
-
-    fn original_context(proof: &MssqlPrerequisite, original: &CollectionDescription) -> Result<NativeReadContext> {
-        match proof {
-            MssqlPrerequisite::ObservedQueryHistoryFailure { .. }
-            | MssqlPrerequisite::ObservedWorkerQueue
-            | MssqlPrerequisite::ObservedStatements { .. } => original.source_read_context(),
-            MssqlPrerequisite::ObservedCleanupBoundary { .. } => original.snapshot_read_context(),
-            _ => original.activity_read_context(),
-        }
     }
 
     fn matches_original(

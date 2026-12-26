@@ -34,8 +34,8 @@ pub trait FollowupHost: Sized + 'static {
 }
 
 pub trait FollowupCapture: ActivityFocusSource {
-    /// Where and when a poll of the activity ran.
-    fn activity_read_context(&self) -> Result<NativeReadContext>;
+    /// Where and when it ran, whatever kind of rows it holds.
+    fn read_context(&self) -> Result<NativeReadContext>;
 }
 
 /// A capture that can be the answer to one engine's questions.
@@ -315,9 +315,6 @@ pub trait OwnFollowups<Host: FollowupHost>: OwnQuestions {
 
     /// Which of its questions the proof justifies.
     fn asked(proof: &Self::Proof) -> Self::Question;
-
-    /// Where and when the capture of the original row ran.
-    fn original_context(proof: &Self::Proof, original: &Host::Capture) -> Result<NativeReadContext>;
 
     /// Whether this record is the original that the question starts from. `original` names its receipt and the target.
     fn matches_original(

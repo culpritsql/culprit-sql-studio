@@ -1,12 +1,11 @@
 //! What a question to SQL Server can begin with. Each says whether the database was writable, so a question is refused
 //! when the database has changed its role since.
 use super::{
-    CollectionDescription, MssqlPrerequisite, NativeDataset, SourceContinuity, SourceObservation, SourcePartition,
-    SourceReadExecutionScope, SourceReadPrerequisite, SourceReadQuestion, StateSnapshotDescription,
-    StateSourceCoverage, original,
+    CollectionDescription, NativeDataset, SourceContinuity, SourceObservation, SourcePartition,
+    SourceReadExecutionScope, SourceReadQuestion, StateSnapshotDescription, StateSourceCoverage, original,
 };
 use crate::telemetry::native_read_context::tests::read_context;
-use culprit_model::{NativeActivityIdentity, NativeQueryIdentity, time::TelemetryInterval};
+use culprit_model::time::TelemetryInterval;
 use culprit_mssql::dataset::LocalResourceRead;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 use culprit_protocol::{
@@ -83,33 +82,11 @@ fn source(start: &Start) -> CollectionDescription {
     }
 }
 
-/// The questions that can begin with something else than a poll.
-fn prerequisite(question: MssqlQuestion) -> Option<MssqlPrerequisite> {
-    let native = |id: &str| NativeActivityIdentity { id: id.into(), generation: "2020-01-01T10:00:00.003".into() };
-    Some(match question {
-        MssqlQuestion::CompilationHistory => MssqlPrerequisite::ObservedQueryHistoryFailure {
-            query: NativeQueryIdentity { query_id: "7".into(), qualifiers: Default::default() },
-            query_ids: query_ids(),
-        },
-        MssqlQuestion::TemporarySpaceContributors => {
-            MssqlPrerequisite::ObservedCleanupBoundary { session: native("57"), transaction: native("1001") }
-        }
-        MssqlQuestion::WorkerStarvation => MssqlPrerequisite::ObservedWorkerQueue,
-        MssqlQuestion::StatementDefinitions => MssqlPrerequisite::ObservedStatements { statements: vec![] },
-        _ => return None,
-    })
-}
-
 #[test]
 fn every_question_is_refused_when_the_capture_that_it_begins_with_says_another_role() {
     for question in MssqlQuestion::ALL {
-        let Some(prerequisite) = prerequisite(*question) else {
-            assert!(matches!(starts(*question), [Start::Poll]), "{question:?}");
-            continue;
-        };
-        let prerequisite = SourceReadPrerequisite::Mssql(prerequisite);
         for start in starts(*question).iter().filter(|start| !matches!(start, Start::Poll)) {
-            let first = prerequisite.original_context(&source(start)).unwrap();
+            let first = source(start).source_read_context().unwrap();
             let asked_of = |writable| {
                 let mut now = read_context();
                 now.database_writable = Some(writable);

@@ -83,7 +83,7 @@ impl DiagnosticEpisode {
         if !self.source_read_needs_admission(focus)? {
             return Ok(DiagnosticFocusPlan::NotRequired);
         }
-        let context = focus.original_context(source)?;
+        let context = source.source_read_context()?;
         let Ok(execution) = SourceReadExecutionScope::from_context(focus.question, &context) else {
             return Ok(DiagnosticFocusPlan::Unavailable(SourceReadExecutionScope::refusal(focus.question, &context)));
         };
@@ -126,7 +126,7 @@ impl DiagnosticEpisode {
         execution: &SourceReadExecutionScope,
     ) -> DiagnosticAnalysisIssue {
         let original = DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Original };
-        let Ok(context) = focus.original_context(source) else { return original };
+        let Ok(context) = source.source_read_context() else { return original };
         if SourceReadExecutionScope::from_context(focus.question, &context).is_err() {
             return SourceReadExecutionScope::refusal(focus.question, &context);
         }

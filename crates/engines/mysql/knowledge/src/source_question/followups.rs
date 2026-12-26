@@ -7,8 +7,8 @@ use culprit_protocol::{
     NativeReadContext, TelemetryStream,
     activity::{ActivityBlockingFocusResult, ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
     own_followups::{
-        FollowupCapture, FollowupHost, FollowupIncident, FollowupRecord, Nomination, OwnFollowups, ReadResponse,
-        RecordedAnswer, RecordedProof, StartsFrom,
+        FollowupHost, FollowupIncident, FollowupRecord, Nomination, OwnFollowups, ReadResponse, RecordedAnswer,
+        RecordedProof, StartsFrom,
     },
     own_rows::Lends,
     source_read::{FollowupOrigin, SeenWork},
@@ -53,10 +53,6 @@ where
         match proof {
             MysqlPrerequisite::ObservedMetadataLockWait { .. } => MysqlQuestion::MetadataLockContext,
         }
-    }
-
-    fn original_context(_: &Self::Proof, original: &Host::Capture) -> Result<NativeReadContext> {
-        original.activity_read_context()
     }
 
     fn matches_original(

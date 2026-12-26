@@ -159,7 +159,7 @@ async fn safety_profile_guard_enforces_exact_budget_and_refuses_revoked_executio
     use culprit_core::telemetry::{RecipeAdmission, RecipeExecutionAdmission, SourceReadExecutionScope};
     use culprit_model::plan::digest;
     let (basis, focus) = super::saved::execution_profile_question();
-    let context = focus.original_context(&basis).unwrap();
+    let context = basis.source_read_context().unwrap();
     let execution = SourceReadExecutionScope::from_context(focus.question, &context).unwrap();
     let declared = crate::declaration();
     let recipe = declared.recipes.iter().find(|recipe| recipe.id == "mssql.current-execution-profile").unwrap();

@@ -316,7 +316,7 @@ fn client_wait(
     let focus =
         SourceReadFocus::from_followup_input(question, &episode, source, &basis.reference(at)?, &basis.records[at])?
             .unwrap();
-    let execution = SourceReadExecutionScope::from_context(focus.question, &focus.original_context(source)?)?;
+    let execution = SourceReadExecutionScope::from_context(focus.question, &source.source_read_context()?)?;
     Ok((episode, focus, execution))
 }
 

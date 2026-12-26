@@ -356,7 +356,7 @@ async fn a_closed_source_question_keeps_its_stage_and_all_sibling_receipts_acros
     let episode = original.episode.enroll_source_read(original.focus.clone()).unwrap();
     let execution = SourceReadExecutionScope::from_context(
         original.focus.question,
-        &original.focus.original_context(&original.basis_source).unwrap(),
+        &original.basis_source.source_read_context().unwrap(),
     )
     .unwrap();
     let mut recipe = investigation_fixture().recipe;

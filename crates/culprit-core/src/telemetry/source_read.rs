@@ -57,8 +57,8 @@ pub(in crate::telemetry::source_read) type VerifiedRead<'a> =
     culprit_protocol::own_followups::VerifiedRead<'a, IncidentJournal>;
 
 impl FollowupCapture for CollectionDescription {
-    fn activity_read_context(&self) -> Result<NativeReadContext> {
-        self.activity_read_context()
+    fn read_context(&self) -> Result<NativeReadContext> {
+        self.source_read_context()
     }
 }
 
@@ -268,9 +268,6 @@ impl SourceReadFocus {
     pub fn selects_result_rows(&self) -> bool {
         self.prerequisite.own().selects_rows()
     }
-    pub fn original_context(&self, source: &CollectionDescription) -> Result<NativeReadContext> {
-        self.prerequisite.original_context(source)
-    }
     /// Bind the exact original row without classifying its native wait.
     pub fn matches_original_structure(&self, source: &CollectionDescription, row: &ExportedRecord) -> bool {
         self.is_valid()
@@ -330,7 +327,7 @@ impl SourceReadFocus {
         if !execution.matches_target(&self.target) || !execution.accepts_question(self.question) {
             return None;
         }
-        let context = self.original_context(source).ok()?;
+        let context = source.source_read_context().ok()?;
         execution.matches_original_context(&context).then_some(context)
     }
 }

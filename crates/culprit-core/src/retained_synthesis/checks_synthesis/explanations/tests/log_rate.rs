@@ -97,7 +97,7 @@ async fn a_throttled_log_write_names_the_component_that_allowed_the_least() {
             NativeReadContext {
                 observed_from: read_at.into(),
                 observed_until: read_at.into(),
-                ..focus.original_context(poll.source()).unwrap()
+                ..poll.source().source_read_context().unwrap()
             },
         ),
     };

@@ -100,7 +100,7 @@ async fn retained_output_grant_requires_the_exact_original_wait() {
         let later_ref = later.reference(0).unwrap();
         let answer = OutputGrantRetentionAnswer {
             basis: reference,
-            basis_context: focus.original_context(original.source()).unwrap(),
+            basis_context: original.source().source_read_context().unwrap(),
             result: later.original().clone(),
             result_context: later.source().observation.execution_context().unwrap().clone(),
             source_state: culprit_model::coverage::SourceState::Collected,

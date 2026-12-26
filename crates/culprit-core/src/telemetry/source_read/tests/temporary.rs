@@ -905,3 +905,32 @@ fn a_resolved_episode_cannot_start_a_live_read_while_its_recovery_update_is_pend
         assert!(!resolved.accepts_source_read_transition(&admitted));
     }
 }
+
+/// Every capture can say where and when it ran, whatever its rows are about. So the row itself has to be of the kind that
+/// the question starts from.
+#[test]
+fn a_question_never_starts_from_a_row_of_another_kind() {
+    let f = fixture(true);
+    let (tasks, _, rows) = result(&f, vec![task(0)], culprit_model::SourceState::Collected);
+    let (task, row) = &rows[0];
+    let boundary = (&f.source, f.focus.basis.as_ref(), &f.original);
+    for (proof, (source, basis, original), fits) in [
+        (f.focus.prerequisite.clone(), boundary, true),
+        (f.focus.prerequisite.clone(), (&tasks, task, row), false),
+        (SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedWorkerQueue), boundary, false),
+        (SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedWorkerQueue), (&tasks, task, row), false),
+    ] {
+        let focus = SourceReadFocus {
+            basis: Box::new(basis.clone()),
+            target: source.target.clone(),
+            question: SourceReadQuestion::asked(&proof),
+            prerequisite: proof,
+        };
+        // Nothing but the kind of the row speaks against it.
+        assert!(focus.is_valid());
+        basis.validate_export(source, original).unwrap();
+        let execution =
+            SourceReadExecutionScope::from_context(focus.question, &source.source_read_context().unwrap()).unwrap();
+        assert_eq!(focus.matches_basis(source, original, &execution), fits, "{:?} from {:?}", focus.question, basis);
+    }
+}

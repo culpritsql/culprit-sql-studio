@@ -36,7 +36,7 @@ fn fixture() -> (CollectionDescription, DiagnosticInvestigationLineage) {
     let episode = observed.checkpoint.episodes[0].clone();
     let focus = episode.source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation)).unwrap().unwrap();
     let execution =
-        SourceReadExecutionScope::from_context(focus.question, &focus.original_context(&source).unwrap()).unwrap();
+        SourceReadExecutionScope::from_context(focus.question, &source.source_read_context().unwrap()).unwrap();
     let mut recipe = investigation_fixture().recipe;
     recipe.id = "fixture.worker-starvation-result".into();
     recipe.selector = focus.question.selector();

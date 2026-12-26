@@ -156,10 +156,6 @@ where
 
     fn asked(_: &Proof) {}
 
-    fn original_context(_: &Proof, original: &Host::Capture) -> Result<NativeReadContext> {
-        original.activity_read_context()
-    }
-
     /// The host's own fact lends the engine its part, and the row in it is the host's.
     fn matches_original(
         _: &Proof,
@@ -275,7 +271,7 @@ impl ShowsSignal<OwnWait> for Incident {
 }
 
 impl FollowupCapture for Source {
-    fn activity_read_context(&self) -> Result<NativeReadContext> {
+    fn read_context(&self) -> Result<NativeReadContext> {
         Err(CollectionStop::InvalidPage.error())
     }
 }

@@ -476,8 +476,7 @@ async fn build_basis_episode(
         .unwrap()
         .unwrap();
     let execution =
-        SourceReadExecutionScope::from_context(focus.question, &focus.original_context(basis.source()).unwrap())
-            .unwrap();
+        SourceReadExecutionScope::from_context(focus.question, &basis.source().source_read_context().unwrap()).unwrap();
     (basis, episode, focus, execution)
 }
 
