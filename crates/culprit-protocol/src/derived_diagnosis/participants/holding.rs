@@ -13,6 +13,9 @@ pub enum DerivedHolding {
     /// It had some of it, and nothing says how much.
     NotMeasured,
     Measured(HeldAmount),
+    /// The server says how much it had. That it was part of what ran short follows from something else that the server says,
+    /// so it's likely and not proven.
+    Concluded(HeldAmount),
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -70,7 +73,7 @@ impl DerivedHolding {
     pub fn measured(&self) -> Option<&HeldAmount> {
         match self {
             Self::NotMeasured => None,
-            Self::Measured(held) => Some(held),
+            Self::Measured(held) | Self::Concluded(held) => Some(held),
         }
     }
 

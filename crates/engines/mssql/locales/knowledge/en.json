@@ -2556,6 +2556,7 @@
   "view.request_memory.granted.title": "A request held an execution-memory reservation",
   "view.request_memory.granted.title.amount": "A request held a {granted} KiB execution-memory reservation",
   "view.request_memory.invalid_capture": "The supplied request-memory observations or source coverage are inconsistent.",
+  "view.request_memory.limit.by_group": "The server didn't name the resource pool. All requests of a workload group are in the same pool, so Culprit takes those of one group as sharing the memory. That is likely, not certain.",
   "view.request_memory.limit.clock": "Native request and grant times have no UTC offset. They remain separate from the UTC observation time.",
   "view.request_memory.limit.left_out": "{of} requests had query memory or waited for it, so Culprit describes only {read} of them. It begins with the request in question, the next in the queue and those with the most memory.",
   "view.request_memory.limit.left_out.at_least": "At least {of} requests had query memory or waited for it, so Culprit describes only {read} of them. It begins with the request in question, the next in the queue and those with the most memory.",

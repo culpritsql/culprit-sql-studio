@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reservation {
     held: HeldAmount,
+    is_concluded: bool,
     waits_for_client: bool,
     of_shown_statement: bool,
 }
@@ -26,7 +27,8 @@ impl Reservation {
     pub fn of(awaited: &NativeIdentity, queries: &[QueryMemory], total: Option<Counter>) -> Option<Self> {
         let amount = QueryMemory::reserved_in(queries, awaited);
         let held = HeldAmount::new(amount, total, HeldUnit::Bytes);
-        (amount.get() > 0).then_some(Self { held, waits_for_client: false, of_shown_statement: false })
+        let is_concluded = QueryMemory::is_concluded_in(queries, awaited);
+        (amount.get() > 0).then_some(Self { held, is_concluded, waits_for_client: false, of_shown_statement: false })
     }
 
     /// Whether it stands still until its client takes rows. Nothing that it does will then give the memory back.
@@ -50,7 +52,8 @@ impl Reservation {
 
     /// Adds what it had to somebody who is shown with these roles.
     pub fn show_on(&self, seen: DerivedParticipant) -> DerivedParticipant {
-        let seen = seen.holding(DerivedHolding::Measured(self.held.clone()));
+        let had = if self.is_concluded { DerivedHolding::Concluded } else { DerivedHolding::Measured };
+        let seen = seen.holding(had(self.held.clone()));
         if self.of_shown_statement { seen.supported(&DerivedStatementSupport::HeldScarceResource) } else { seen }
     }
 }
@@ -66,7 +69,7 @@ pub fn awaited_queue<'q>(
     }
     let mut seen = BTreeMap::<&NativeIdentity, [bool; 2]>::new();
     for query in everybody.into_iter().flatten() {
-        let Some(queue) = &query.queue else { continue };
+        let Some(queue) = query.queue_identity() else { continue };
         let [has_waiters, has_holders] = seen.entry(queue).or_default();
         *(if query.waits() { has_waiters } else { has_holders }) = true;
     }
@@ -78,7 +81,7 @@ pub fn awaited_queue<'q>(
 /// of it does if the awaited one isn't known.
 pub fn had_at_most(awaited: Option<&NativeIdentity>, queries: &[QueryMemory]) -> Counter {
     let can_be_meant =
-        |query: &&QueryMemory| awaited.is_none() || query.queue.is_none() || query.queue.as_ref() == awaited;
+        |query: &&QueryMemory| awaited.is_none() || query.queue.is_none() || query.queue_identity() == awaited;
     QueryMemory::of_all(queries.iter().filter(can_be_meant))
 }
 

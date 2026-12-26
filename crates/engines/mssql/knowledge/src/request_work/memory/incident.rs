@@ -1,7 +1,8 @@
 //! A reservation and the statement currently running on its request are independent claims.
 //! Only peers from the selected participant's qualified admission resource can contribute.
 use super::{
-    ExecutionGrantObservation, choice, participants::invalid, receipts::RecordedGrant, report::RequestMemoryEvidence,
+    ExecutionGrantObservation, choice, participants::invalid, queue::memory_queue, receipts::RecordedGrant,
+    report::RequestMemoryEvidence,
 };
 use culprit_check_kit::query_memory::{Having, Reservation};
 use culprit_model::{
@@ -160,7 +161,8 @@ fn reservation<R>(grant: &ExecutionGrantObservation<R>, awaited: &NativeIdentity
         let free: i64 = whole.available_kibibytes.as_deref()?.parse().ok()?;
         whole.granted_kibibytes?.get().checked_add_signed(free)
     });
-    let query = QueryMemory { queue: grant.resource.clone(), reserved_bytes: bytes(grant.granted_kibibytes?.get()) };
+    let queue = grant.resource.clone().map(memory_queue);
+    let query = QueryMemory { queue, reserved_bytes: bytes(grant.granted_kibibytes?.get()) };
     Reservation::of(awaited, &[query], total.map(bytes))
 }
 

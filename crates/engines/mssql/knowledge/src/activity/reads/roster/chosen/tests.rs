@@ -35,15 +35,15 @@ fn session(number: u16, database: i64, open_transactions: u8) -> String {
 
 /// A request with whom and what it waits for, since when, and how long it has run.
 fn request(session: u16, database: i64, (blocker, wait, wait_ms): (i64, &str, i64), elapsed_ms: i64) -> String {
-    format!("{session},0,{database},{blocker},{wait},{wait_ms},{elapsed_ms},{STARTED},running,0")
+    format!("{session},0,{database},{blocker},{wait},{wait_ms},{elapsed_ms},{STARTED},running,0,2")
 }
 
 const RUNS: (i64, &str, i64) = (0, "", 0);
 
 /// The same request with so many pages of memory for its queries.
 fn with_pages(request: String, pages: i64) -> String {
-    let (request, _) = request.rsplit_once(',').unwrap();
-    format!("{request},{pages}")
+    let [group, _, request] = request.rsplitn(3, ',').collect::<Vec<_>>()[..] else { panic!("{request}") };
+    format!("{request},{pages},{group}")
 }
 
 fn order(roster: &Roster, most: usize) -> Vec<u16> {
@@ -95,8 +95,8 @@ fn those_with_the_most_memory_are_shown_while_somebody_waits_for_some() {
         ];
         order(&Roster::read(&answer(&sessions, &requests, &[]), true).unwrap(), 100)
     };
-    assert_eq!(polled("RESOURCE_SEMAPHORE"), [51, 53, 52, 50, 60, 61]);
-    assert_eq!(polled("RESOURCE_SEMAPHORE_QUERY_COMPILE"), [51, 50, 60, 61, 53, 52], "that is another memory");
+    assert_eq!(polled("RESOURCE_SEMAPHORE"), [51, 53, 52, 50, 61, 60]);
+    assert_eq!(polled("RESOURCE_SEMAPHORE_QUERY_COMPILE"), [51, 50, 61, 60, 53, 52], "that is another memory");
 }
 
 #[test]
@@ -180,7 +180,7 @@ fn the_second_statement_gets_a_one_for_each_chosen_session() {
 fn a_list_that_reached_its_limit_is_named_as_incomplete() {
     let sessions = [session(50, HERE, 0)];
     let requests =
-        |count| (0..count).map(|id| format!("50,{id},{HERE},0,,0,5,{STARTED},running,0")).collect::<Vec<_>>();
+        |count| (0..count).map(|id| format!("50,{id},{HERE},0,,0,5,{STARTED},running,0,2")).collect::<Vec<_>>();
     for (count, is_cut_off) in [(MOST_ENTRIES, false), (MOST_ENTRIES + 1, true)] {
         let read = Roster::read(&answer(&sessions, &requests(count), &[]), true).unwrap();
         assert_eq!(read.choose(count).is_cut_off(), is_cut_off);
@@ -197,7 +197,7 @@ fn a_damaged_list_of_sessions_or_requests_is_no_poll() {
         (SESSIONS, Val::Text(format!("{0};{0};", session(50, HERE, 0)))),
         (SESSIONS, Val::Null),
         (REQUESTS, Val::Text("50,0,7;".into())),
-        (REQUESTS, Val::Text(format!("50,0,7,x,,0,0,{STARTED},running,0;"))),
+        (REQUESTS, Val::Text(format!("50,0,7,x,,0,0,{STARTED},running,0,2;"))),
         (REQUESTS, Val::Text(format!("{0};{0};", request(50, HERE, RUNS, 5)))),
         (REQUESTS, Val::Null),
         (DATABASE, Val::Null),
@@ -337,7 +337,7 @@ fn a_session_that_waits_in_a_later_request_is_not_the_known_end_of_a_chain() {
 #[test]
 fn work_that_began_after_the_clock_is_shown_only_for_a_session_that_is_still_there() {
     let after = "2020-01-01T08:00:00.0000001";
-    let requests: Vec<_> = [0, 1].iter().map(|id| format!("42,{id},{HERE},0,,0,5,{after},running")).collect();
+    let requests: Vec<_> = [0, 1].iter().map(|id| format!("42,{id},{HERE},0,,0,5,{after},running,0,2")).collect();
     let first = |begun| Roster::read(&answer(&[session(42, HERE, 1)], &requests, &[(42, begun)]), true).unwrap();
     let nobody = replace(&metadata(42), &[("session_id", Val::Null)]);
     for (begun, is_its_own) in [(CLOCK, true), (after, false)] {

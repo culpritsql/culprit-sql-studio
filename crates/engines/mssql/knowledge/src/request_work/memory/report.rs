@@ -16,6 +16,7 @@ use culprit_protocol::{
 use super::{
     ExecutionGrantObservation, ExecutionGrantState, RequestGrantAssociation,
     participants::{AdmissionShortfall, Participant, has_shared_admission_scope, qualified_participants},
+    queue::is_concluded,
 };
 use crate::request_work::participant::RequestObservation;
 
@@ -141,6 +142,9 @@ fn limitations<Request>(
     }
     if observations.iter().any(|observation| observation.resource.is_none()) {
         limits.push(ReportText::from(message!("view.request_memory.limit.resource")));
+    }
+    if observations.iter().any(|observation| observation.resource.as_ref().is_some_and(is_concluded)) {
+        limits.push(ReportText::from(message!("view.request_memory.limit.by_group")));
     }
     if !context.has_qualified_local_owner() {
         limits.push(ReportText::from(message!("view.request_memory.limit.owner")));

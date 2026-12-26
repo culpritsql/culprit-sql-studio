@@ -62,7 +62,7 @@
   "collection.unread_lock_waits": "The start of the lock waits wasn't read. This server can hold {possible} locks, and one read may go through at most {limit} of them, so that it doesn't hold up other sessions.",
   "collection.unread_log.before": "{source} was read back to {time}. Older entries were left out, so something that happens rarely can be missing.",
   "collection.unread_log.newest_file": "The newest file of {source}, {file}, is {size}. That's too large to read within the time limit, so nothing was read.",
-  "collection.unread_query_memory": "The server didn't show which requests had memory for their queries.",
+  "collection.unread_query_memory": "The server didn't show in which queue each request had memory for its queries.",
   "collection.unread_texts": "Some statements are still without their SQL, because it wasn't read.",
   "collection.unread_transactions": "The server didn't show which transactions the sessions have open, since when, and how much log they have written.",
   "common.bytes.b": "{n} B",

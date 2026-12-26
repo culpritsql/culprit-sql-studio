@@ -15,9 +15,10 @@ use crate::request_work::memory::NativeExecutionGrant;
 use crate::request_work::memory::{
     ExecutionGrantQueue, ExecutionGrantResourceObservation, ExecutionGrantState, GrantStatementRelationship,
     MAX_REQUEST_MEMORY_OBSERVATIONS, MssqlStoredTempdbDataLimits, MssqlWorkloadGroupTempdbObservation,
-    RequestGrantAssociation, admission_resource,
+    RequestGrantAssociation,
     capture::GrantLookup,
     choice::{Choice, Reservation, listed_at_most},
+    queue::{QueuePlace, Queues},
 };
 use crate::row::{
     NativeRow, RowError, decode_row, decode_rows, integer, invalid_data, optional_boolean, optional_count,
@@ -152,22 +153,22 @@ impl<R: SqlServerSession> ActivityReader<R> {
             sql::observation(&layout, identity, initial.activity.request_page_server_read_capability, described)
         };
         let most = SqlParameter::Integer((limit + 1) as i64);
-        let mut choice = None;
+        let mut chosen = None;
         let mut native = self
             .io
             .query(&observation(sql::Described::Everybody), vec![most.clone()], limit + 1)
             .await
             .map_err(ReadError::into_error)?;
         if native.len() > limit {
-            let chosen = self.choose_requests(focus, limit).await?;
-            let requests = chosen.requests.iter().map(|(session, request)| format!("{session}:{request},"));
+            let (choice, queues) = self.choose_requests(focus, limit).await?;
+            let requests = choice.requests.iter().map(|(session, request)| format!("{session}:{request},"));
             let requests = SqlParameter::Text(std::iter::once(",".to_owned()).chain(requests).collect());
             native = self
                 .io
                 .query(&observation(sql::Described::Chosen), vec![most, requests], limit + 1)
                 .await
                 .map_err(ReadError::into_error)?;
-            choice = Some(chosen);
+            chosen = Some((choice, queues));
         }
         let context = self.decode_memory_context(native.first().ok_or_else(invalid_data)?, identity)?;
         if !initial.activity.same_source(&context) {
@@ -176,6 +177,11 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if native.len() > limit {
             return Err(CollectionStop::RowLimit.error());
         }
+        // The list has everybody, so it knows better than the few who are described how the queues are told apart.
+        let (choice, queues) = match chosen {
+            Some((choice, queues)) => (Some(choice), queues),
+            None => (None, queues_of(&native)?),
+        };
         let mut records = Vec::new();
         let mut grants = Vec::new();
         let mut unread = BTreeMap::new();
@@ -183,7 +189,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             if context != self.decode_memory_context(row, identity)? {
                 return Err(CollectionStop::SourceChanged.error());
             }
-            let (grant, columns) = decode_row(row, |row| decode(row, &context, &layout))?;
+            let (grant, columns) = decode_row(row, |row| decode(row, &context, &layout, &queues))?;
             let Some((grant, request)) = grant else { continue };
             if unread.insert(grant.identity.clone(), columns).is_some() {
                 return Err(invalid_data());
@@ -203,7 +209,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         Ok(MemoryFrame { context, owner: initial, complete_scope, choice, activity, grants, unread })
     }
     /// The list has no sort and no texts, because a statement that needs memory would wait behind those that it is about.
-    async fn choose_requests(&mut self, focus: Option<&GrantLookup>, described: usize) -> Result<Choice> {
+    async fn choose_requests(&mut self, focus: Option<&GrantLookup>, described: usize) -> Result<(Choice, Queues)> {
         let most = listed_at_most(described) + 1;
         let rows = self
             .io
@@ -211,16 +217,19 @@ impl<R: SqlServerSession> ActivityReader<R> {
             .await
             .map_err(ReadError::into_error)?;
         // Memory that can't be read counts as none here. If the request is described, its answer names the column.
-        let reservations = decode_rows(&rows, &mut Vec::new(), |row| {
-            Ok(Reservation {
+        let listed = decode_rows(&rows, &mut Vec::new(), |row| {
+            let reservation = Reservation {
                 request: (integer(row, "session_id")?, integer(row, "request_id")?),
-                resource: admission_resource(optional_counter(row, "pool_id")?, optional_counter(row, "semaphore_id")?),
+                resource: None,
                 granted_kibibytes: optional_count(row, "granted_memory_kb")?.map_or(0, Counter::get),
                 is_next: optional_boolean(row, "is_next_candidate")? == Some(true),
-            })
+            };
+            Ok((place(row, "pool_id", "semaphore_id")?, reservation))
         })?;
+        let queues = Queues::of(listed.iter().map(|(place, had)| (place, had.granted_kibibytes == 0)));
+        let named = |(place, had): (_, _)| Reservation { resource: queues.resource(&place), ..had };
         let asked = focus.map(GrantLookup::asked_requests).transpose()?.unwrap_or_default();
-        Ok(Choice::of(&asked, reservations, described))
+        Ok((Choice::of(&asked, listed.into_iter().map(named).collect(), described), queues))
     }
     pub async fn enrich_memory(&mut self, frame: &mut MemoryFrame) -> Result<ActivityDetailStatus> {
         let selected = frame.activity.keys();
@@ -307,10 +316,31 @@ fn association(row: &NativeRow, session: &str, request: &str, requested: &str) -
     Ok(RequestGrantAssociation::GenerationChecked)
 }
 
+/// What one row says about the queue of its query. Azure SQL Database hides the pool, but not the group of the request.
+fn place(row: &NativeRow, pool: &str, semaphore: &str) -> Result<QueuePlace, RowError> {
+    let group = optional_counter(row, "request_group_id")?;
+    Ok(QueuePlace::new(optional_counter(row, pool)?, group, optional_counter(row, semaphore)?))
+}
+
+/// From the rows themselves, if they are all that is known.
+fn queues_of(rows: &[NativeRow]) -> Result<Queues> {
+    let seen = decode_rows(rows, &mut Vec::new(), |row| {
+        // The one row of an answer without any query says only which server answered.
+        let is_query = optional_counter(row, "grant_session_id")?.is_some();
+        let query = || {
+            let granted = optional_count(row, "grant_granted_memory_kb")?.map_or(0, Counter::get);
+            Ok((place(row, "grant_pool_id", "grant_semaphore_id")?, granted == 0))
+        };
+        is_query.then(query).transpose()
+    })?;
+    Ok(Queues::of(seen.iter().flatten().map(|(place, waits)| (place, *waits))))
+}
+
 fn decode(
     row: &NativeRow,
     context: &ActivityContext,
     layout: &fields::Layout,
+    queues: &Queues,
 ) -> Result<Option<(NativeExecutionGrant, Option<ActivityRecord>)>, RowError> {
     let Some(session) = optional_counter(row, "grant_session_id")? else { return Ok(None) };
     if session == "0" {
@@ -325,9 +355,7 @@ fn decode(
     } else {
         None
     };
-    let pool = optional_counter(row, "grant_pool_id")?;
-    let semaphore = optional_counter(row, "grant_semaphore_id")?;
-    let resource = admission_resource(pool, semaphore);
+    let resource = queues.resource(&place(row, "grant_pool_id", "grant_semaphore_id")?);
     let mut grant = NativeExecutionGrant {
         source: crate::sources::CURRENT_REQUEST_MEMORY.name.into(),
         identity: NativeIdentity::new(format!("{session}:{request_id}"))

@@ -99,6 +99,10 @@ test("a moment says how much of what ran short the session held", () => {
   expect(sightingWords(seen(part("8388608")))).toContain(`It held ${bytes(2_097_152)} of ${bytes(8_388_608)}.`);
   expect(sightingWords(seen(part(null)))).toContain("of what ran short");
   expect(sightingWords(seen({ kind: "not-measured" }))).toBe(sightingWords(seen(null)));
+  const likely = sightingWords(seen({ kind: "concluded", data: { amount: "2097152", total: null, unit: "bytes" } }));
+  expect(likely).toContain(`It held ${bytes(2_097_152)}`);
+  expect(likely).toContain("is likely, not certain.");
+  expect(sightingWords(seen(part("8388608")))).not.toContain("likely");
   expect(sightingWords(seen(part("8388608"), "2097152"))).not.toContain("reserved");
   expect(sightingWords(seen(part("8388608"), "1048576"))).toContain("reserved");
   const workers = sightingWords(seen({ kind: "measured", data: { amount: "300", total: "512", unit: "workers" } }, "300"));

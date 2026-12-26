@@ -144,8 +144,12 @@ pub fn status(status: Status) -> Message {
 }
 
 /// Sessions are known to have had a part in it, and not more.
-pub(super) fn contributed(sessions: usize) -> Message {
-    message!("view.case.status.contributed", n = sessions, count = sessions)
+pub(super) fn contributed(sessions: usize, is_likely: bool) -> Message {
+    if is_likely {
+        message!("view.case.status.contributed_likely", n = sessions, count = sessions)
+    } else {
+        message!("view.case.status.contributed", n = sessions, count = sessions)
+    }
 }
 
 /// Those who waited for each other. Nobody is the head of a ring, so the sentence is about all of them.
@@ -297,6 +301,9 @@ pub fn sighting(seen: &DerivedSighting) -> Vec<Message> {
     }
     let held = seen.held.as_ref().and_then(DerivedHolding::measured);
     words.extend(held.map(|held| part_held(held, 1, false)));
+    if matches!(seen.held, Some(DerivedHolding::Concluded(_))) {
+        words.push(message!("view.case.held.likely"));
+    }
     // The same amount needn't be said twice.
     let is_said = |bytes: &Counter| held.is_some_and(|held| held.unit == HeldUnit::Bytes && held.amount == *bytes);
     if let Some(reserved) = seen.reserved_memory_bytes.filter(|reserved| reserved.get() > 0 && !is_said(reserved)) {

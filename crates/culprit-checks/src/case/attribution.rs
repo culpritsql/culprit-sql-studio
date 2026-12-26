@@ -1,6 +1,6 @@
 //! How far the cause of a case is known. It is decided for each time at which somebody was at the end of a wait, because a
 //! proof from one look says nothing about another one.
-use super::{Case, DerivedParticipant, Role, Statement, Status, holds, proves};
+use super::{Case, DerivedParticipant, Role, Statement, Status, holders::had_it_likely, holds, proves};
 use culprit_model::derived_diagnosis::DerivedWaitBasis;
 use culprit_protocol::derived_diagnosis::{
     participants::{DerivedNarrowing, DerivedRelation, DerivedSighting, DerivedWaitEdge, DerivedWhen, ShownFor},
@@ -130,6 +130,11 @@ impl Case {
 }
 
 impl End<'_> {
+    /// Whether nobody knows for certain that it had some of what the others waited for.
+    pub(super) fn is_likely_part(&self) -> bool {
+        matches!(self.role, Role::Holder | Role::Contributor) && had_it_likely(self.entry, self.when)
+    }
+
     pub(super) fn status(&self) -> Status {
         let Known { proven, disputed, supported, narrowed } = &self.known;
         let has_candidates = !disputed.is_empty() || !supported.is_empty();

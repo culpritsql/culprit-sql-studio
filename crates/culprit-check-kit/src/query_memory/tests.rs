@@ -1,6 +1,6 @@
 use super::*;
 use culprit_model::coverage::{UnlistedQueryMemory, UnlistedReservations};
-use culprit_protocol::{ActivityWaitOwner, derived_diagnosis::participants::DerivedActor};
+use culprit_protocol::{ActivityWaitOwner, activity::MemoryQueue, derived_diagnosis::participants::DerivedActor};
 
 const AT: &str = "2026-11-13T11:00:00Z";
 
@@ -8,8 +8,12 @@ fn queue(id: &str) -> NativeIdentity {
     NativeIdentity::new(id)
 }
 
+fn named(id: &str) -> MemoryQueue {
+    MemoryQueue { identity: queue(id), is_concluded: false }
+}
+
 fn query(id: Option<&str>, bytes: u64) -> QueryMemory {
-    QueryMemory { queue: id.map(queue), reserved_bytes: Counter::new(bytes) }
+    QueryMemory { queue: id.map(named), reserved_bytes: Counter::new(bytes) }
 }
 
 fn had(bytes: u64) -> Reservation {
@@ -57,7 +61,7 @@ fn the_count_has_everybody_and_the_largest_of_those_who_are_not_listed() {
     let large = queue("large");
     let gap = |at_least| {
         let counted = UnlistedReservations::of(&large, [40, 50].map(Counter::new)).into_iter().collect();
-        UnlistedQueryMemory { counted, at_least, others_are_hidden: false }.gap()
+        UnlistedQueryMemory { counted, at_least, others_are_hidden: false, unread_queues: None }.gap()
     };
     let (exact, least) = (gap(false), gap(true));
     let counts = |listed: &[&Reservation], left_out: &[&Reservation], gap: &Option<QueryMemoryGap>| {
@@ -89,7 +93,7 @@ fn the_count_has_everybody_and_the_largest_of_those_who_are_not_listed() {
 #[test]
 fn memory_of_an_unknown_queue_can_be_the_awaited_one() {
     let queries = [Some("large"), Some("small"), None].map(|name| QueryMemory {
-        queue: name.map(queue),
+        queue: name.map(named),
         reserved_bytes: Counter::new(if name == Some("small") { 100 } else { 10 }),
     });
     assert_eq!(had_at_most(Some(&queue("large")), &queries).get(), 20);
@@ -109,7 +113,7 @@ fn a_count_stands_only_beside_somebody_who_is_listed() {
     let mut one = DerivedParticipants::default();
     let actor = DerivedActor::WaitOwner(ActivityWaitOwner::Session { id: "58".into(), generation: None });
     let shown = DerivedParticipant::new(Some(actor), DerivedWhen::look(AT), busy.roles().iter().copied());
-    one.add(shown).unwrap();
+    one.entries.push(shown);
     assert_eq!(counted(vec![&busy], one), 1);
     assert_eq!(counted(vec![], DerivedParticipants::default()), 0);
 }

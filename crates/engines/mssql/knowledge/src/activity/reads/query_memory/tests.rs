@@ -3,11 +3,11 @@ use crate::activity::reads::held::{
     census,
     fixture::{FakeRead, baseline_reader, census_row, replace},
 };
-use crate::activity::reads::{held::ActivityReader, session_context::RESERVED_PAGES};
+use crate::activity::reads::{held::ActivityReader, roster::fixture::REQUEST_GROUP, session_context::RESERVED_PAGES};
 use crate::row::Val;
 use crate::session::{ReadError, ReadResult, scripted::refusal};
 use culprit_model::ErrorCode;
-use culprit_protocol::activity::ActivitySession as _;
+use culprit_protocol::activity::{ActivitySession as _, MemoryQueue};
 
 /// When the poll of the fixtures looked, and when its requests started.
 const AT: &str = "2020-01-01T08:00:00.0000000";
@@ -25,8 +25,20 @@ fn asks(session: i64, pages: i64) -> NativeRow {
     replace(&row, &[(RESERVED_PAGES, Val::Int(pages))])
 }
 
-fn queue(semaphore: &str) -> NativeIdentity {
-    admission_resource(Some("2".into()), Some(semaphore.into())).unwrap()
+/// The same request in this workload group. The other ones don't say in which one they are.
+fn asks_in(group: i64, session: i64, pages: i64) -> NativeRow {
+    asks(session, pages).with(REQUEST_GROUP, Val::Int(group))
+}
+
+fn queue(semaphore: &str) -> MemoryQueue {
+    let place = QueuePlace::new(Some("2".into()), None, Some(semaphore.into()));
+    memory_queue(Queues::OfPools.resource(&place).unwrap())
+}
+
+/// The queue of a group whose pool nobody knows.
+fn likely_queue(group: &str, semaphore: &str) -> MemoryQueue {
+    let place = QueuePlace::new(None, Some(group.into()), Some(semaphore.into()));
+    memory_queue(Queues::OfGroup(group.into()).resource(&place).unwrap())
 }
 
 /// What the late question says of one query.
@@ -47,7 +59,7 @@ async fn polled(rows: Vec<NativeRow>) -> (Vec<ActivityRecord>, Reservations) {
 }
 
 /// The queues and the bytes of a session.
-fn memory_of(records: &[ActivityRecord], session: i64) -> Vec<(Option<NativeIdentity>, u64)> {
+fn memory_of(records: &[ActivityRecord], session: i64) -> Vec<(Option<MemoryQueue>, u64)> {
     let of = |record: &&ActivityRecord| record.facts.key.session.id == session.to_string();
     let context = &records.iter().find(of).unwrap().facts.session_context;
     let memory = context.query_memory().expect("a server that says it");
@@ -156,6 +168,61 @@ async fn without_an_answer_only_the_queues_are_unknown() {
     assert_eq!(census::capture(&mut reader, None).await.unwrap().rows.len(), 2);
 }
 
+/// The server refuses its list or takes too long. The workload groups still show who likely has the memory.
+#[tokio::test]
+async fn without_an_answer_the_workload_groups_name_whoever_likely_competes() {
+    let refused = SourceRefusal::missing_right(rights::INSTANCE_STATE);
+    let replies = [
+        (Err(refusal(ErrorCode::PermissionDenied, 300)), UnreadAnswer::Refused(Box::new(refused))),
+        (Err(ReadError::Stopped(CollectionStop::TimedOut)), UnreadAnswer::Stopped(CollectionStop::TimedOut)),
+    ];
+    for (reply, why) in replies {
+        // 5 MB are 640 pages.
+        let rows = vec![asks_in(2, 42, 0), asks_in(2, 43, 640), asks_in(2, 44, 639), asks_in(7, 45, 9_000)];
+        let (mut shown, seen) = polled(rows).await;
+        let gap = give_queues(&mut shown, seen, reply.map_err(ReadError::into_error), false).unwrap();
+        assert_eq!(memory_of(&shown, 42), [(Some(likely_queue("2", LARGE)), 0)]);
+        assert_eq!(memory_of(&shown, 43), [(Some(likely_queue("2", LARGE)), 640 * PAGE_BYTES)]);
+        for (session, pages) in [(44, 639), (45, 9_000)] {
+            assert_eq!(memory_of(&shown, session), [(None, pages * PAGE_BYTES)], "{session}");
+        }
+        let gap = unlisted(gap);
+        assert_eq!((gap.at_least, gap.counted.len(), gap.unread_queues), (true, 0, Some(why)));
+    }
+}
+
+/// Azure SQL Database answers with the queue of each query, but hides its pool.
+#[tokio::test]
+async fn an_answer_without_pools_needs_the_workload_group_too() {
+    let entries = [grant(42, LARGE, 0, ASKED), grant(43, LARGE, 40, ASKED), grant(44, SMALL, 48, ASKED)].concat();
+    let without_pool = entries.replace(",0,2,", ",0,,");
+    let give = async |rows: [NativeRow; 3]| {
+        let (mut shown, seen) = polled(rows.into()).await;
+        let reply = answer(&without_pool).map_err(ReadError::into_error);
+        let gap = unlisted(give_queues(&mut shown, seen, reply, true).unwrap());
+        assert_eq!((gap.others_are_hidden, gap.unread_queues), (true, None));
+        ([42, 43, 44].map(|session| memory_of(&shown, session).remove(0).0), gap.at_least)
+    };
+    let of_one_group = [asks_in(2, 42, 0), asks_in(2, 43, 5), asks_in(2, 44, 6)];
+    let (large, small) = (likely_queue("2", LARGE), likely_queue("2", SMALL));
+    assert_eq!(give(of_one_group).await, ([Some(large.clone()), Some(large), Some(small)], false));
+    assert_eq!(give([asks(42, 0), asks(43, 5), asks(44, 6)]).await, ([None, None, None], true));
+}
+
+/// Those that the poll has no room for can have the memory too.
+#[tokio::test]
+async fn those_without_a_row_are_counted_in_a_likely_queue_too() {
+    let (shown, _) = polled(vec![asks_in(2, 42, 0)]).await;
+    let had = |session: SessionNumber, pages: u64| {
+        let queries = of_request(Some(pages), pages == 0).unwrap();
+        ((session, 0), Reservation::of_request(STARTED, Some(&"2".to_owned()), &queries))
+    };
+    let everybody = Reservations::at(AT, [had(42, 0), had(50, 900), had(51, 700)], false);
+    let gap = everybody.in_queues().unlisted(&shown, false);
+    let counted = [900, 700].map(|pages| Counter::new(pages * PAGE_BYTES));
+    assert_eq!(gap.counted, Vec::from_iter(UnlistedReservations::of(&likely_queue("2", LARGE).identity, counted)));
+}
+
 #[tokio::test]
 async fn a_cancelled_or_lost_poll_ends_with_its_last_question_too() {
     for lost in [ReadError::Stopped(CollectionStop::Cancelled), refusal(ErrorCode::ConnectionFailed, 0)] {
@@ -167,21 +234,24 @@ async fn a_cancelled_or_lost_poll_ends_with_its_last_question_too() {
 /// The poll has room for a few, and the server's list has everybody.
 #[tokio::test]
 async fn those_without_a_row_are_counted_if_they_had_memory_of_the_same_queue() {
-    let numbered = |session: SessionNumber, bytes, semaphore| {
-        let memory = QueryMemory { queue: Some(queue(semaphore)), reserved_bytes: Counter::new(bytes) };
-        ((session, 0), STARTED.to_owned(), vec![memory])
+    let numbered = |session: SessionNumber, bytes, semaphore: &str| {
+        let place = QueuePlace::new(Some("2".into()), None, Some(semaphore.to_owned()));
+        let queries = vec![Query { place, reserved_bytes: Counter::new(bytes) }];
+        ((session, 0), Reservation { started: STARTED.to_owned(), queries })
     };
     let (shown, _) = polled(vec![asks(42, 0), asks(43, 5)]).await;
     let everybody = |has_more| {
         let had = [(42, 0, LARGE), (43, 5, LARGE), (50, 700, LARGE), (51, 300, LARGE), (52, 0, LARGE), (53, 9, SMALL)];
         Reservations::at(AT, had.map(|(session, bytes, queue)| numbered(session, bytes, queue)), has_more)
     };
-    let gap = everybody(false).unlisted(&shown, false);
+    let unlisted = |has_more, shown| everybody(has_more).in_queues().unlisted(shown, false);
+    let gap = unlisted(false, &shown);
     assert_eq!(
         gap.counted,
-        UnlistedReservations::of(&queue(LARGE), [700, 300].map(Counter::new)).into_iter().collect::<Vec<_>>()
+        UnlistedReservations::of(&queue(LARGE).identity, [700, 300].map(Counter::new)).into_iter().collect::<Vec<_>>()
     );
-    assert!(!gap.at_least && everybody(true).unlisted(&shown, false).at_least);
-    let nobody_waits = everybody(false).unlisted(&shown[1..], false);
+    assert!(!gap.at_least && unlisted(true, &shown).at_least);
+    let has_some = |record: &&ActivityRecord| record.facts.key.session.id == "43";
+    let nobody_waits = unlisted(false, &Vec::from_iter(shown.iter().filter(has_some).cloned()));
     assert!(nobody_waits.counted.is_empty(), "only a queue in which somebody waits matters");
 }

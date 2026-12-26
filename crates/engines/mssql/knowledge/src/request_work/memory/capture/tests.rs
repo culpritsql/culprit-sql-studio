@@ -3,8 +3,8 @@ use super::*;
 use crate::activity::reads::held::fixture::details;
 use crate::activity::reads::held::memory::fixture::{context, reader_with_identity};
 use crate::activity::reads::held::{IdentityDetail, rows};
-use crate::request_work::memory::GrantStatementRelationship;
-use crate::row::{Val, replace};
+use crate::request_work::memory::{GrantStatementRelationship, queue::is_concluded};
+use crate::row::{NativeRow, Val, replace};
 use crate::session::{
     ReadError,
     scripted::{Pinned, refusal},
@@ -173,6 +173,34 @@ async fn only_verified_same_resource_peers_survive_and_masked_resources_never_ga
         assert_eq!(peers, u32::from(!masked));
         assert_eq!(resource.is_none(), masked);
         assert_eq!(reader.query_count(), 5, "peer metadata uses the existing native frame");
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+/// Azure SQL Database hides the pool of every query, and names the group only for the request.
+#[tokio::test]
+async fn without_any_pool_the_workload_group_of_the_requests_tells_who_shares_the_memory() {
+    for group in [Val::Int(7), Val::Null] {
+        let has_group = group != Val::Null;
+        let hidden = [("grant_pool_id", Val::Null), ("grant_group_id", Val::Null), ("request_group_id", group)];
+        let row_of = |session, group: Option<i64>| {
+            let row = replace(&native_row_of(session), &hidden);
+            group.map_or(row.clone(), |group| replace(&row, &[("request_group_id", Val::Int(group))]))
+        };
+        let has_memory = |row: NativeRow| {
+            let granted = [("grant_granted_memory_kb", Val::Int(65_536)), ("wait_type", Val::Null)];
+            replace(&row, &granted)
+        };
+        let elsewhere = has_memory(row_of(44, has_group.then_some(8)));
+        let rows = vec![row_of(42, None), has_memory(row_of(43, None)), elsewhere];
+        let mut reader = reader_with_identity(replies(rows, true), IdentityDetail::AzureDatabase);
+        let (capture, participants, _) = reader.capture_grant_participants(&native_lookup()).await.unwrap();
+        let GrantParticipants::Observed { resource, peers, .. } = participants else { panic!() };
+        assert_eq!((peers, capture.observations.len()), if has_group { (1, 2) } else { (0, 1) });
+        assert_eq!(
+            resource.map(|resource| (resource.id.clone(), is_concluded(&resource))),
+            has_group.then(|| ("7".into(), true))
+        );
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }

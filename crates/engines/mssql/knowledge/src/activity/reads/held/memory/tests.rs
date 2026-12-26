@@ -223,6 +223,7 @@ async fn native_nulls_and_version_unavailable_fields_preserve_unknowns_without_i
         &native,
         &[
             ("grant_pool_id", Val::Null),
+            ("request_group_id", Val::Null),
             ("grant_group_id", Val::Null),
             ("grant_granted_without_offset", Val::Null),
             ("grant_granted_memory_kb", Val::Null),

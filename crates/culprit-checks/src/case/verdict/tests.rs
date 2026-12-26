@@ -3,7 +3,7 @@ use crate::{
     blocking::made_up_engine::{self, ANYBODY},
     case::{
         Case, JudgedCase, Role, Status,
-        holders::tests::amount,
+        holders::tests::{amount, likely},
         tests::{
             FIRST, LATER, OWN_TRANSACTION, affected, case, edge, head, job_of, native, part, responsible, seen, sql,
             supported, with,
@@ -280,6 +280,40 @@ fn whoever_was_seen_with_it_at_another_time_only_stays_in_the_answer() {
     same.merge(case([had("61", LATER, 1_812), waiting(LATER)]).participants).unwrap();
     let said = headline(&same.judge(ANYBODY)).unwrap();
     assert!(!said.contains(" at "), "{said}");
+}
+
+/// The server doesn't name the queue, so the answer says what it's based on, and never that it's known.
+#[test]
+fn whoever_only_likely_had_some_of_it_is_named_with_the_reason_and_not_as_known() {
+    let had = |id: &str, role, held| seen(id, role, FIRST, Some(false)).holding(held);
+    let waiting = |at| waited("75", at, Some(3_000));
+    let words = |judged: &JudgedCase| {
+        let verdict = &judged.verdict;
+        assert_eq!((verdict.status, verdict.confidence.level), (Status::ActorOnly, Confidence::Medium));
+        let reasons = verdict.confidence.reasons.iter().map(|reason| reason.text().to_owned()).collect::<Vec<_>>();
+        (headline(judged).unwrap(), reasons.join(" "))
+    };
+    let certain = "is likely, not certain.";
+    let is_likely = |(said, reasons): &(String, String)| {
+        assert!(said.contains("61") && said.contains(certain), "{said}");
+        assert!(reasons.contains("likely contributed") && reasons.contains("Culprit concluded it"), "{reasons}");
+        assert!(!reasons.contains("known to have") && !reasons.contains("Who is responsible is known"), "{reasons}");
+    };
+    is_likely(&words(&case([had("61", Role::Contributor, likely(1_812)), waiting(FIRST)]).judge(ANYBODY)));
+    // Also if it keeps the memory because its client doesn't take the rows.
+    is_likely(&words(&case([had("61", Role::Holder, likely(1_812)), waiting(FIRST)]).judge(ANYBODY)));
+    let (said, reasons) = words(&case([had("61", Role::Contributor, amount(1_812)), waiting(FIRST)]).judge(ANYBODY));
+    assert!(!said.contains(certain) && !reasons.contains("likely"), "{said} {reasons}");
+
+    // At the next look the server named the queue. That answer comes first, and the other one stays with its time.
+    let mut both = case([had("61", Role::Contributor, likely(9_000)), waiting(FIRST)]);
+    let named = seen("62", Role::Contributor, LATER, Some(false)).holding(amount(1_812));
+    both.merge(case([named, waiting(LATER)]).participants).unwrap();
+    let (said, reasons) = words(&both.judge(ANYBODY));
+    let (now, before) = said.split_once(" Session 61").expect("the first one stays");
+    assert!(now.contains("Session 62") && !now.contains(certain), "{said}");
+    assert!(before.contains(" likely had some of it at "), "{said}");
+    assert!(reasons.contains("One session is known to have contributed"), "{reasons}");
 }
 
 #[test]

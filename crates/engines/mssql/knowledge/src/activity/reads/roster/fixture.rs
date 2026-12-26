@@ -11,6 +11,9 @@ use crate::session::ReadResult;
 const OWN_DATABASE: i64 = 7;
 const ELSEWHERE: i64 = 9;
 
+/// The workload group of a request, in the rows of the later reading too.
+pub const REQUEST_GROUP: &str = "request_group_id";
+
 /// Whether this is the first statement of a poll.
 pub fn asks_who_is_there(sql: &str) -> bool {
     sql.starts_with(&format!("DECLARE /* culprit */ @{AT}"))
@@ -82,14 +85,15 @@ pub fn of(rows: &[NativeRow]) -> NativeRow {
         let numbers = ["blocking_session_id", "wait_ms", "elapsed_ms"].map(|name| number(row, name).unwrap_or(0));
         let started = words(row, "request_generation").unwrap_or_else(|| login.clone());
         let [blocker, wait_ms, elapsed_ms] = numbers;
-        let pages = words(row, RESERVED_PAGES).unwrap_or_default();
+        let [pages, group] = [RESERVED_PAGES, REQUEST_GROUP]
+            .map(|name| number(row, name).map(|value| value.to_string()).unwrap_or_default());
         if let Some(request) = request {
             let database = if basis == Some(6) { database } else { OWN_DATABASE };
             requests += &format!(
-                "{session},{request},{database},{blocker},{wait},{wait_ms},{elapsed_ms},{started},{state},{pages};"
+                "{session},{request},{database},{blocker},{wait},{wait_ms},{elapsed_ms},{started},{state},{pages},{group};"
             );
         } else if number(row, "no_current_request") == Some(0) {
-            requests += &format!("{session},0,{ELSEWHERE},0,,0,0,{started},{state},0;");
+            requests += &format!("{session},0,{ELSEWHERE},0,,0,0,{started},{state},0,;");
         }
     }
     let first = rows.first();

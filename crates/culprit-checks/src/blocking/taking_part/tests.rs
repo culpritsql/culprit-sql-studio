@@ -3,7 +3,7 @@ use crate::{
     blocking::made_up_engine::{
         ANYBODY, ENGINE, Point, QUEUE, after_request, behind_unseen, capture, chain_read, focus_on, idle_session,
         in_transaction, index, receipt, request, session_owner, text_of, waited_for, waits_for_memory, waits_on,
-        with_log, with_memory, with_memory_in,
+        with_log, with_memory, with_memory_in, with_memory_of,
     },
     case::Case as WholeCase,
 };
@@ -20,9 +20,11 @@ use culprit_protocol::{
     TransactionWaitOwner, UnknownWaitOwner,
     activity::{
         ActivityBlockingFocusResult, ActivityWaitClass, ChainAnswer, CodeContent, CodeIdentity, CodePhase, HeldLock,
-        HeldLockMode, LockedObject, MAX_CHAIN_MEMBERS,
+        HeldLockMode, LockedObject, MAX_CHAIN_MEMBERS, MemoryQueue,
     },
-    derived_diagnosis::participants::{DerivedEndCount, DerivedHolding, DerivedParticipantStatement, DerivedUnproven},
+    derived_diagnosis::participants::{
+        DerivedEndCount, DerivedHolding, DerivedParticipantStatement, DerivedUnproven, HeldAmount, HeldUnit,
+    },
 };
 
 const AT: &str = "2026-11-13T11:00:00.1Z";
@@ -144,7 +146,7 @@ const CLIENT_WAIT: &str = "SENDING_RESULTS";
 fn held(taken: &DerivedParticipants, id: &str) -> Option<u64> {
     match taken.get(id)?.sightings[0].held.as_ref()? {
         DerivedHolding::Measured(held) => Some(held.amount.get()),
-        DerivedHolding::NotMeasured => None,
+        DerivedHolding::Concluded(_) | DerivedHolding::NotMeasured => None,
     }
 }
 
@@ -190,6 +192,23 @@ fn only_those_in_the_same_queue_took_the_memory_away() {
     assert_eq!(named(&rows), (vec![], vec!["61".to_owned(), "62".to_owned()]));
     let rows = [unknown("60", 0), unknown("61", 512)];
     assert_eq!(named(&rows), (vec![], vec!["61".to_owned()]));
+}
+
+/// The server names the queue, something else that it says leads to it, or nobody knows it.
+#[test]
+fn how_a_queue_is_known_decides_how_certain_the_part_is() {
+    let held = |queue: Option<bool>| {
+        let queue = queue.map(|is_concluded| MemoryQueue { identity: NativeIdentity::new("large"), is_concluded });
+        let rows =
+            [with_memory_of(waits_for_memory("60"), queue.clone(), 0), with_memory_of(request("62"), queue, 512)];
+        let taken = read(&rows, true, &rows[0].key, None);
+        let holder = taken.entries.iter().find(|entry| entry.id() != taken.entries[0].id()).unwrap();
+        (holder.is(Role::Contributor), holder.sightings[0].held.clone())
+    };
+    let part = HeldAmount::new(Counter::new(512), None, HeldUnit::Bytes);
+    assert_eq!(held(Some(false)), (true, Some(DerivedHolding::Measured(part.clone()))));
+    assert_eq!(held(Some(true)), (true, Some(DerivedHolding::Concluded(part))));
+    assert_eq!(held(None), (false, None));
 }
 
 #[test]
@@ -259,7 +278,12 @@ fn those_whom_the_poll_only_counted_are_part_of_the_count() {
     let rows = [waits_for_memory("60"), with_memory(request("61"), 4_096)];
     let counted = |queue: &str, at_least| {
         let unlisted = UnlistedReservations::of(&NativeIdentity::new(queue), [300, 200].map(Counter::new));
-        let gap = UnlistedQueryMemory { counted: unlisted.into_iter().collect(), at_least, others_are_hidden: false };
+        let gap = UnlistedQueryMemory {
+            counted: unlisted.into_iter().collect(),
+            at_least,
+            others_are_hidden: false,
+            unread_queues: None,
+        };
         let gap = gap.gap();
         let look = |seen: SeenAt<'_, '_, Point>| {
             taking_part(&SeenAt { query_memory: gap.as_ref(), ..seen }, &rows[0].key, None, &ENGINE).unwrap()

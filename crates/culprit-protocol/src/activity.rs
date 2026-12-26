@@ -45,7 +45,7 @@ pub use work::{RequestWork, WorkKind, WorkName};
 mod previous;
 pub use previous::PreviousRequest;
 mod query_memory;
-pub use query_memory::QueryMemory;
+pub use query_memory::{MemoryQueue, QueryMemory};
 mod counted;
 pub use counted::{CountedSessions, SessionKind};
 mod counters;

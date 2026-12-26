@@ -10,9 +10,21 @@ use ts_rs::TS;
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct QueryMemory {
-    /// Only requests in the same queue compete for memory. `None` if the server didn't say which one it is.
-    pub queue: Option<NativeIdentity>,
+    /// `None` if nothing that the server says shows which one it is.
+    pub queue: Option<MemoryQueue>,
     pub reserved_bytes: Counter,
+}
+
+/// Only requests in the same queue compete for memory.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct MemoryQueue {
+    pub identity: NativeIdentity,
+    /// The server didn't name it. It follows from something else that the server says of the request, so it's likely and
+    /// not proven.
+    pub is_concluded: bool,
 }
 
 impl QueryMemory {
@@ -27,7 +39,21 @@ impl QueryMemory {
 
     /// What a request has of the memory of this queue.
     pub fn reserved_in(queries: &[Self], queue: &NativeIdentity) -> Counter {
-        Self::of_all(queries.iter().filter(|query| query.queue.as_ref() == Some(queue)))
+        Self::of_all(queries.iter().filter(|query| query.is_in(queue)))
+    }
+
+    /// Whether it is only likely that the request has memory of this queue, or waits for some.
+    pub fn is_concluded_in(queries: &[Self], queue: &NativeIdentity) -> bool {
+        let of_queue = |query: &&Self| query.is_in(queue);
+        queries.iter().filter(of_queue).any(|query| query.queue.as_ref().is_some_and(|queue| queue.is_concluded))
+    }
+
+    pub fn is_in(&self, queue: &NativeIdentity) -> bool {
+        self.queue_identity() == Some(queue)
+    }
+
+    pub fn queue_identity(&self) -> Option<&NativeIdentity> {
+        Some(&self.queue.as_ref()?.identity)
     }
 
     /// Whether nobody knows with whom the request competed for some of its memory.
@@ -37,11 +63,11 @@ impl QueryMemory {
 
     /// The queue in which a request waits.
     pub fn awaited_queue(queries: &[Self]) -> Option<&NativeIdentity> {
-        queries.iter().find(|query| query.waits())?.queue.as_ref()
+        queries.iter().find(|query| query.waits())?.queue_identity()
     }
 
     pub fn is_valid(&self) -> bool {
-        self.queue.as_ref().is_none_or(NativeIdentity::is_valid)
+        self.queue_identity().is_none_or(NativeIdentity::is_valid)
     }
 }
 
@@ -50,7 +76,18 @@ mod tests {
     use super::*;
 
     fn query(queue: Option<&str>, bytes: u64) -> QueryMemory {
-        QueryMemory { queue: queue.map(NativeIdentity::new), reserved_bytes: Counter::new(bytes) }
+        let named = |id| MemoryQueue { identity: NativeIdentity::new(id), is_concluded: false };
+        QueryMemory { queue: queue.map(named), reserved_bytes: Counter::new(bytes) }
+    }
+
+    #[test]
+    fn a_queue_that_the_server_did_not_name_stays_marked() {
+        let concluded = MemoryQueue { identity: NativeIdentity::new("large"), is_concluded: true };
+        let queries =
+            [query(Some("small"), 8), QueryMemory { queue: Some(concluded), reserved_bytes: Counter::new(30) }];
+        let is_concluded = |id| QueryMemory::is_concluded_in(&queries, &NativeIdentity::new(id));
+        assert!(is_concluded("large") && !is_concluded("small"));
+        assert_eq!(QueryMemory::reserved_in(&queries, &NativeIdentity::new("large")).get(), 30);
     }
 
     /// A query can run another one, and both ask for their own memory.

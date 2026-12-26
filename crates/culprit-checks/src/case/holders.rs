@@ -100,10 +100,21 @@ pub(super) fn most_held(entry: &DerivedParticipant) -> Option<Counter> {
     entry.sightings.iter().filter_map(measured).map(|held| held.amount).max()
 }
 
-/// Two readings of the same moment: the larger amount, and any amount before none.
+/// Whether it's only likely that what it had then was part of what ran short.
+pub(super) fn had_it_likely(entry: &DerivedParticipant, when: &DerivedWhen) -> bool {
+    let mut then = entry.sightings.iter().filter(|seen| when.is_look_at(&seen.observed_at));
+    then.any(|seen| matches!(seen.held, Some(DerivedHolding::Concluded(_))))
+}
+
+/// Two readings of the same moment: what the server itself named before what follows from something else, then the larger
+/// amount, and any amount before none.
 pub(super) fn more_of(known: Option<DerivedHolding>, later: Option<DerivedHolding>) -> Option<DerivedHolding> {
-    let amount = |held: &Option<DerivedHolding>| held.as_ref()?.measured().map(|held| held.amount);
-    if known.is_none() || amount(&later) > amount(&known) { later } else { known }
+    let strength = |held: &Option<DerivedHolding>| {
+        let held = held.as_ref()?;
+        let is_named = matches!(held, DerivedHolding::Measured(_));
+        Some((is_named, held.measured().map(|held| held.amount)))
+    };
+    if strength(&later) > strength(&known) { later } else { known }
 }
 
 /// `None` if everybody is listed, or if nobody knows how much those who aren't could have.

@@ -232,7 +232,12 @@ fn an_incident_about_memory_says_whom_the_poll_could_not_show() {
     let refused = UnreadAnswer::because_of(&culprit_model::Error::new(ErrorCode::PermissionDenied, "fixture denied"));
     let refused = QueryMemoryGap::Unread(refused);
     let unlisted = UnlistedReservations::of(&NativeIdentity::new("large"), [300, 200].map(Counter::new));
-    let unlisted = UnlistedQueryMemory { counted: vec![unlisted.unwrap()], at_least: false, others_are_hidden: false };
+    let unlisted = UnlistedQueryMemory {
+        counted: vec![unlisted.unwrap()],
+        at_least: false,
+        others_are_hidden: false,
+        unread_queues: None,
+    };
     let unlisted = unlisted.gap().unwrap();
 
     let shown = [waits_for_memory("60"), with_memory(request("61"), 512)];
@@ -240,7 +245,11 @@ fn an_incident_about_memory_says_whom_the_poll_could_not_show() {
     assert!(said(&shown, Some(&unlisted)).unwrap().contains("2 requests that aren't listed had"));
     let unnamed = |point| with_memory_in(point, None, 0);
     let without_queue = [unnamed(waits_for_memory("60")), with_memory_in(request("61"), None, 512)];
-    assert!(said(&without_queue, Some(&refused)).unwrap().contains("which requests had memory for their queries"));
+    assert!(
+        said(&without_queue, Some(&refused))
+            .unwrap()
+            .contains("in which queue each request had memory for its queries")
+    );
     assert!(said(&without_queue, None).unwrap().contains("The server has more than one queue for it"));
     // A wait for something else has nothing to do with memory, and an engine that never names it can't lack it.
     assert_eq!(said(&[request("60"), with_memory(request("61"), 512)], Some(&unlisted)), None);

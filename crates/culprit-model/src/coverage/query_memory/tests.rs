@@ -10,7 +10,7 @@ fn unlisted(id: &str, amounts: &[u64]) -> Option<UnlistedReservations> {
 }
 
 fn hidden(counted: Vec<UnlistedReservations>, others_are_hidden: bool) -> UnlistedQueryMemory {
-    UnlistedQueryMemory { counted, at_least: false, others_are_hidden }
+    UnlistedQueryMemory { counted, at_least: false, others_are_hidden, unread_queues: None }
 }
 
 #[test]
@@ -54,7 +54,7 @@ fn sessions_stay_complete_and_say_what_is_missing_about_their_memory() {
     assert!(unread.is_valid() && unread.fully_observed());
     let outcome = read_outcome(&unread, 3, true).unwrap();
     let said = outcome.reason_text().unwrap();
-    assert!(said.starts_with("The server didn't show which requests had memory for their queries"), "{said}");
+    assert!(said.starts_with("The server didn't show in which queue each request had memory"), "{said}");
     let hidden = unread.with_query_memory(hidden(Vec::new(), true).gap());
     let said = hidden.missing_rows_message().unwrap().render();
     assert!(said.contains("only the requests of its own database"), "{said}");

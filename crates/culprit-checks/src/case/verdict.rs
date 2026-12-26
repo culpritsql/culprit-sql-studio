@@ -27,7 +27,7 @@ use culprit_protocol::{
     blocking::{Contended, KnownClient},
     derived_diagnosis::{
         CaseVerdict, DerivedConfidence, DerivedImpact, DerivedWaiting,
-        participants::{DerivedParticipantStatement, DerivedParticipants, DerivedStatementIdentity},
+        participants::{DerivedEndCount, DerivedParticipantStatement, DerivedParticipants, DerivedStatementIdentity},
         responsibility::Responsibility,
     },
 };
@@ -87,13 +87,19 @@ fn level(status: Status, case: &Case) -> Confidence {
 /// so, instead of calling it responsible.
 fn contributed(case: &DerivedParticipants, ends: &[End<'_>], status: Status) -> Option<Message> {
     let known = || ends.iter().filter(|end| end.status() == status);
-    if status != Status::ActorOnly || known().any(|end| end.role != Role::Contributor) {
+    let only_contributed = |end: &End| end.role == Role::Contributor || end.is_likely_part();
+    if status != Status::ActorOnly || !known().all(only_contributed) {
         return None;
     }
-    let sessions: BTreeSet<_> = known().map(|end| end.entry.id()).collect();
-    let counted = case.counted_ends.iter().filter(|counted| counted.role == Role::Contributor);
+    // Once the server itself showed it for somebody, whoever only likely had a part isn't counted among them.
+    let is_likely = known().all(End::is_likely_part);
+    let told = || known().filter(|end| is_likely || !end.is_likely_part());
+    let sessions: BTreeSet<_> = told().map(|end| end.entry.id()).collect();
+    let is_told =
+        |counted: &&DerivedEndCount| counted.role == Role::Contributor && told().any(|end| *end.when == counted.when);
+    let counted = case.counted_ends.iter().filter(is_told);
     let counted = counted.filter_map(|counted| usize::try_from(counted.count).ok()).max();
-    Some(words::contributed(sessions.len().max(counted.unwrap_or(0))))
+    Some(words::contributed(sessions.len().max(counted.unwrap_or(0)), is_likely))
 }
 
 /// Only what counts for the time at which somebody was the end of a wait. The strongest come first.
@@ -113,8 +119,11 @@ fn reasons(case: &Case, status: Status, rule: Responsibility) -> Vec<culprit_mod
     };
     let same = can_be_unnamed(&case.participants);
     if !same.is_empty() {
-        let who = first_of(same.iter().map(|name| Message::from(*name)).collect(), same.len());
+        let who = first_of(same.iter().map(|name| Message::from(*name)).collect(), exactly(same.len()));
         reasons.push(message!("view.case.who.unnamed_can_be", n = same.len(), who = who));
+    }
+    if ends.iter().any(End::is_likely_part) {
+        reasons.push(message!("view.case.held.why_likely"));
     }
     reasons.extend(case.participants.small_holders.as_ref().map(words::small_holders));
     for End { entry, when, known, .. } in &ends {
@@ -326,7 +335,7 @@ fn headline(judged: &Case, status: Status, waits: &Waits) -> Option<Message> {
         Role::IntermediateBlocker | Role::Contributor | Role::Affected | Role::Ended | Role::Context => 0,
     };
     let waited = |end: &End| waits.at(end.when).map_or(0, |moment| moment.requests);
-    let rank = |end: &End| (end.status(), place(end.role), waited(end));
+    let rank = |end: &End| (end.status(), place(end.role), !end.is_likely_part(), waited(end));
     let is_end = |end: &&End| !matches!(end.role, Role::Contributor | Role::IntermediateBlocker);
     // Whoever had a part of what the others waited for isn't the end of a wait, but nobody is closer to it.
     let had_a_part = |end: &&End| end.role == Role::Contributor && held_together(&[end.entry], end.when).is_some();
@@ -366,6 +375,9 @@ fn headline(judged: &Case, status: Status, waits: &Waits) -> Option<Message> {
         None => held_together(&named, first.when),
     };
     said.extend(held.map(|held| words::part_held(&held, count.number, count.at_least)));
+    if ends.iter().filter(with_first).any(End::is_likely_part) {
+        said.push(message!("view.case.held.likely"));
+    }
     said.extend(had_it_at_another_time(judged, &ends, first.when));
     if ends.iter().filter(is_named).any(|end| end.is_only_candidate) {
         said.push(message!("core.blocking.headline.likely"));
@@ -381,18 +393,24 @@ fn headline(judged: &Case, status: Status, waits: &Waits) -> Option<Message> {
 fn had_it_at_another_time(judged: &Case, ends: &[End<'_>], when: &DerivedWhen) -> Option<Message> {
     let measured = |end: &&End| held_together(&[end.entry], end.when).is_some();
     let of_the_moment: BTreeSet<_> = ends.iter().filter(|end| end.when == when).map(|end| end.entry.id()).collect();
-    let mut at_others = BTreeMap::<&str, Vec<&DerivedParticipant>>::new();
+    let mut at_others = BTreeMap::<&str, Vec<&End<'_>>>::new();
     for end in ends.iter().filter(measured).filter(|end| !of_the_moment.contains(end.entry.id())) {
         let DerivedWhen::Look { at } = end.when else { continue };
         let seen = at_others.entry(at).or_default();
-        if seen.iter().all(|entry| entry.id() != end.entry.id()) {
-            seen.push(end.entry);
+        if seen.iter().all(|other| other.entry.id() != end.entry.id()) {
+            seen.push(end);
         }
     }
     let (at, seen) = at_others.into_iter().max_by_key(|(_, seen)| seen.len())?;
     let is_cut = judged.participants.counted_ends.iter().any(|counted| counted.when.is_look_at(at));
-    let who = names(&seen, Count { number: seen.len(), at_least: is_cut });
-    Some(message!("view.case.headline.had_it_at", who = who, at = MessageValue::Timestamp(at.into())))
+    let named: Vec<_> = seen.iter().map(|end| end.entry).collect();
+    let who = names(&named, Count { number: named.len(), at_least: is_cut });
+    let at = MessageValue::Timestamp(at.into());
+    Some(if seen.iter().any(|end| end.is_likely_part()) {
+        message!("view.case.headline.likely_had_it_at", who = who, at = at)
+    } else {
+        message!("view.case.headline.had_it_at", who = who, at = at)
+    })
 }
 
 /// How many waited for them, and for how long. Whoever only had a part of what ran short isn't said to have kept anybody

@@ -45,13 +45,10 @@ fn a_count_that_can_be_too_small_says_at_least() {
         headline(&case.judge(ANYBODY))
     };
     let exact = counted(false);
-    assert!(
-        exact.contains(" and 157 more kept") && exact.contains("Together they held 283.1 MB of 1.0 GB."),
-        "{exact}"
-    );
+    assert!(exact.contains(" and 157 more kept") && exact.contains("Together they held 283 MB of 1.0 GB."), "{exact}");
     let least = counted(true);
     assert!(least.contains(" and at least 157 more kept"), "{least}");
-    assert!(least.contains("Together they held at least 283.1 MB of 1.0 GB."), "{least}");
+    assert!(least.contains("Together they held at least 283 MB of 1.0 GB."), "{least}");
 }
 
 /// The one before it kept only 31 of them.

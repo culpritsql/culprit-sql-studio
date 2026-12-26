@@ -10,6 +10,11 @@ pub(in crate::case) fn amount(kibibytes: u64) -> DerivedHolding {
     DerivedHolding::Measured(HeldAmount::new(bytes(kibibytes), Some(bytes(1_069_704)), HeldUnit::Bytes))
 }
 
+/// The same amount, of which the server doesn't say itself that the others waited for it.
+pub(in crate::case) fn likely(kibibytes: u64) -> DerivedHolding {
+    DerivedHolding::Concluded(amount(kibibytes).measured().unwrap().clone())
+}
+
 fn waited(mut entry: DerivedParticipant, elapsed_ms: u64) -> DerivedParticipant {
     entry.sightings[0].wait =
         Some(DerivedSightingWait { wait_type: None, resources: vec![], elapsed_ms: Some(Counter::new(elapsed_ms)) });
@@ -32,6 +37,17 @@ fn listed(judged: &JudgedCase) -> Vec<&str> {
 fn who_held(judged: &JudgedCase) -> Vec<&str> {
     let held = judged.participants.entries.iter().filter(|entry| entry.is(Role::Holder));
     held.map(DerivedParticipant::id).collect()
+}
+
+#[test]
+fn what_the_server_named_itself_replaces_what_was_only_likely() {
+    let more = |known: &DerivedHolding, later: &DerivedHolding| more_of(Some(known.clone()), Some(later.clone()));
+    assert_eq!(more(&likely(9), &amount(5)), Some(amount(5)));
+    assert_eq!(more(&amount(5), &likely(9)), Some(amount(5)));
+    assert_eq!(more(&likely(5), &likely(9)), Some(likely(9)));
+    assert_eq!(more(&amount(5), &amount(9)), Some(amount(9)));
+    assert_eq!(more(&DerivedHolding::NotMeasured, &likely(5)), Some(likely(5)));
+    assert_eq!(more_of(None, Some(likely(5))), Some(likely(5)));
 }
 
 /// Two requests with 319,424 KB each beside many with 3 MB, in the order of how long each had waited for its client.

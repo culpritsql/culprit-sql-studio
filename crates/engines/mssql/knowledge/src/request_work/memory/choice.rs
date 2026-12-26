@@ -95,7 +95,8 @@ impl Choice {
             UnlistedReservations::of(queue.as_ref()?, reserved.iter().copied().filter(|reserved| reserved.get() > 0))
         });
         let counted = counted.collect();
-        UnlistedQueryMemory { counted, at_least: self.ended_early, others_are_hidden: false }.gap()
+        let at_least = self.ended_early;
+        UnlistedQueryMemory { counted, at_least, others_are_hidden: false, unread_queues: None }.gap()
     }
 }
 

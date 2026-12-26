@@ -20,7 +20,7 @@ use culprit_protocol::{
     activity::{
         ActivityBlockingFocusResult, ActivityIndex, ActivityLock, ActivityRequestFocus, ActivitySessionContext,
         ActivityWait, ActivityWaitClass, BlockingClosureDescription, BlockingClosureStatus, ChainRead, CountedWaiters,
-        NativeSessionDetails, QueryMemory, RequestPoint, RunKey, RunningRequest, TransactionLog,
+        MemoryQueue, NativeSessionDetails, QueryMemory, RequestPoint, RunKey, RunningRequest, TransactionLog,
     },
     batch_id,
     blocking::{BlockingClassifier, Contended, HeadKind},
@@ -254,7 +254,11 @@ pub(super) fn with_memory<Lock>(point: Point<Lock>, bytes: u64) -> Point<Lock> {
 
 /// The same in another queue, or in one that the server didn't name.
 pub(super) fn with_memory_in<Lock>(point: Point<Lock>, queue: Option<&str>, bytes: u64) -> Point<Lock> {
-    let memory = QueryMemory { queue: queue.map(NativeIdentity::new), reserved_bytes: Counter::new(bytes) };
+    with_memory_of(point, queue.map(|id| MemoryQueue { identity: NativeIdentity::new(id), is_concluded: false }), bytes)
+}
+
+pub(super) fn with_memory_of<Lock>(point: Point<Lock>, queue: Option<MemoryQueue>, bytes: u64) -> Point<Lock> {
+    let memory = QueryMemory { queue, reserved_bytes: Counter::new(bytes) };
     let details = Details { query_memory: Some(vec![memory]), ..details_of(&point) };
     with_details(point, details)
 }

@@ -28,6 +28,8 @@ pub struct UnlistedQueryMemory {
     pub at_least: bool,
     /// The login sees only its own database, and others can share the memory.
     pub others_are_hidden: bool,
+    /// Why the server didn't say in which queue each of them was. The queues then follow from something else that it says.
+    pub unread_queues: Option<UnreadAnswer>,
 }
 
 /// Requests with memory of one queue that the server counted and the rows don't show.
@@ -71,7 +73,9 @@ impl UnlistedReservations {
 impl UnlistedQueryMemory {
     /// `None` if nobody is missing.
     pub fn gap(self) -> Option<QueryMemoryGap> {
-        (self.at_least || self.others_are_hidden || !self.counted.is_empty()).then_some(QueryMemoryGap::Unlisted(self))
+        let has_gap =
+            self.at_least || self.others_are_hidden || self.unread_queues.is_some() || !self.counted.is_empty();
+        has_gap.then_some(QueryMemoryGap::Unlisted(self))
     }
 }
 
@@ -97,7 +101,10 @@ impl QueryMemoryGap {
                 let counted =
                     unlisted.counted.iter().filter(|counted| queue.is_none_or(|queue| counted.queue == *queue));
                 let hidden = unlisted.others_are_hidden.then(|| message!("collection.hidden_query_memory"));
-                counted.map(|counted| counted.message(unlisted.at_least)).chain(hidden).collect()
+                let unread = unlisted.unread_queues.as_ref();
+                let unread = unread.map(|why| why.message(message!("collection.unread_query_memory")));
+                let counted = counted.map(|counted| counted.message(unlisted.at_least));
+                unread.into_iter().chain(counted).chain(hidden).collect()
             }
         };
         (!said.is_empty()).then(|| Message::paragraph(said))
@@ -110,7 +117,9 @@ impl QueryMemoryGap {
                 let is_valid = |one: &UnlistedReservations| {
                     one.queue.is_valid() && one.requests > 0 && one.most_each <= one.reserved_bytes
                 };
-                unlisted.clone().gap().is_some() && unlisted.counted.iter().all(is_valid)
+                unlisted.clone().gap().is_some()
+                    && unlisted.counted.iter().all(is_valid)
+                    && unlisted.unread_queues.as_ref().is_none_or(UnreadAnswer::is_valid)
             }
         }
     }

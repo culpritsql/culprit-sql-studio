@@ -21,6 +21,7 @@ pub fn listed(session: i64, granted: Option<i64>, next: bool) -> NativeRow {
         ("session_id", Val::Int(session)),
         ("request_id", Val::Int(0)),
         ("pool_id", Val::Int(2)),
+        ("request_group_id", Val::Int(7)),
         ("semaphore_id", Val::Int(0)),
         ("granted_memory_kb", granted.map_or(Val::Null, Val::Int)),
         ("is_next_candidate", Val::Int(next.into())),

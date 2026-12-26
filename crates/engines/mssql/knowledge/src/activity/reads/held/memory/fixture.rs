@@ -28,6 +28,7 @@ pub fn row() -> NativeRow {
         ("request_plan_handle", Val::Text("CD".repeat(64))),
         ("grant_pool_id", Val::Int(2)),
         ("grant_group_id", Val::Int(7)),
+        ("request_group_id", Val::Int(7)),
         ("grant_semaphore_id", Val::Int(0)),
         ("grant_requested_memory_kb", Val::Int(9_007_199_254_740_993)),
         ("grant_required_memory_kb", Val::Int(64)),

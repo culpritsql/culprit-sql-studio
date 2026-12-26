@@ -432,6 +432,10 @@ fn a_moment_names_the_state_the_database_and_what_was_waited_for() {
     let same = held(part(3, Some(8)));
     assert!(same.contains("It held 3.0 MB of 8.0 MB.") && !same.contains("reserved"), "one amount, said once: {same}");
     assert!(!held(Some(DerivedHolding::NotMeasured)).contains("held"));
+    let sure = HeldAmount::new(Counter::new(2 * 1_048_576), None, HeldUnit::Bytes);
+    let likely = held(Some(DerivedHolding::Concluded(sure)));
+    assert!(likely.contains("It held 2.0 MB") && likely.contains("is likely, not certain."), "{likely}");
+    assert!(!both.contains("likely"), "{both}");
     let workers = |amount, total: Option<u64>| {
         let part = HeldAmount::new(Counter::new(amount), total.map(Counter::new), HeldUnit::Workers);
         Some(DerivedHolding::Measured(part))

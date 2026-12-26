@@ -347,8 +347,9 @@ export function sightingWords(seen: DerivedSighting): string {
   for (const resource of seen.wait?.resources ?? []) {
     words.push(t("view.case.seen.resource", { resource: name(resource.native.id) }));
   }
-  const held = seen.held?.kind === "measured" ? seen.held.data : null;
+  const held = seen.held && seen.held.kind !== "not-measured" ? seen.held.data : null;
   if (held) words.push(partHeld(held));
+  if (seen.held?.kind === "concluded") words.push(t("view.case.held.likely"));
   const reserved = Number(seen.reserved_memory_bytes ?? 0);
   // The same amount needn't be said twice.
   const isSaid = held?.unit === "bytes" && Number(held.amount) === reserved;

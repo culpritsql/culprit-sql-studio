@@ -3,14 +3,15 @@
 //! The first statement of a poll shows at one moment how much of it each request had and who waited. It can't say in which
 //! queue: each resource pool has two of them, one only for small queries, and only requests in the same queue compete. So
 //! if somebody that the poll shows waits for memory, one more question asks for the queues. It is the last one of a poll
-//! and needs no workspace memory itself. If the server refuses it or takes too long, only the queues stay unknown.
+//! and needs no workspace memory itself. If the server refuses it, takes too long or hides the pools, the workload groups in
+//! the first statement still show who likely competes.
 use super::{
     roster::{RequestNumber, SessionNumber},
     text_list,
 };
 use crate::{
     activity::{reads::held::ActivityRecord, session_context::MssqlRequestExecution},
-    request_work::memory::admission_resource,
+    request_work::memory::queue::{QueuePlace, Queues, memory_queue},
     rights,
     row::NativeRow,
     session::missing_reason,
@@ -60,9 +61,43 @@ pub fn of_request(reserved_pages: Option<u64>, waits: bool) -> Option<Vec<QueryM
 
 /// One request that had memory at the moment of the poll, or waited for some.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Reservation {
+pub struct Reservation {
     started: String,
-    queries: Vec<QueryMemory>,
+    queries: Vec<Query>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Query {
+    place: QueuePlace,
+    reserved_bytes: Counter,
+}
+
+impl Reservation {
+    /// What the first statement says of a request in this workload group.
+    pub fn of_request(started: &str, group: Option<&String>, queries: &[QueryMemory]) -> Self {
+        let queries = queries.iter().map(|memory| Query {
+            place: QueuePlace::of_request(group.cloned(), memory.waits(), memory.reserved_bytes),
+            reserved_bytes: memory.reserved_bytes,
+        });
+        Self { started: started.into(), queries: queries.collect() }
+    }
+
+    fn take(&mut self, own: &[&Grant]) {
+        let Some(seen) = self.queries.first().map(|query| query.place.clone()) else { return };
+        let answered = |grant: &Grant| seen.answered(grant.pool.clone(), grant.semaphore.clone());
+        let is_one_queue = own.windows(2).all(|pair| answered(pair[0]) == answered(pair[1]));
+        match own {
+            [] => {}
+            // The amounts stay those of the one moment that shows everybody.
+            [grant, ..] if is_one_queue => {
+                self.queries.iter_mut().for_each(|query| query.place = answered(grant));
+            }
+            _ => {
+                let query = |grant: &&Grant| Query { place: answered(grant), reserved_bytes: grant.reserved_bytes };
+                self.queries = own.iter().map(query).collect();
+            }
+        }
+    }
 }
 
 /// Everybody on the server who had memory or waited for some, also those whom the poll doesn't show.
@@ -75,42 +110,54 @@ pub struct Reservations {
 }
 
 impl Reservations {
-    /// Each request with its start.
-    pub fn at(
-        at: &str,
-        requests: impl IntoIterator<Item = (RequestNumber, String, Vec<QueryMemory>)>,
-        has_more: bool,
-    ) -> Self {
-        let having = requests.into_iter().filter(|(_, _, queries)| !queries.is_empty());
-        let by_request = having.map(|(number, started, queries)| (number, Reservation { started, queries }));
-        Self { at: at.into(), by_request: by_request.collect(), has_more }
+    pub fn at(at: &str, requests: impl IntoIterator<Item = (RequestNumber, Reservation)>, has_more: bool) -> Self {
+        let having = requests.into_iter().filter(|(_, reservation)| !reservation.queries.is_empty());
+        Self { at: at.into(), by_request: having.collect(), has_more }
     }
 
-    /// Takes the queues from the answer. A query that asked for memory only later isn't one of those that the poll saw,
-    /// and one from before the request started belonged to another request with the same number.
-    fn take_queues(&mut self, grants: &[Grant]) {
+    /// Takes what the answer says of each query. A query that asked for memory only later isn't one of those that the poll
+    /// saw, and one from before the request started belonged to another request with the same number.
+    fn take(&mut self, grants: &[Grant]) {
         for (number, seen) in &mut self.by_request {
             let is_its_own = |grant: &&Grant| {
                 grant.request == *number && seen.started <= grant.asked_at && grant.asked_at <= self.at
             };
-            let own: Vec<_> = grants.iter().filter(is_its_own).map(|grant| &grant.memory).collect();
-            let queues: BTreeSet<_> = own.iter().map(|memory| memory.queue.as_ref()).collect();
-            match queues.into_iter().collect::<Vec<_>>()[..] {
-                [] => {}
-                // The amounts stay those of the one moment that shows everybody.
-                [queue] => seen.queries.iter_mut().for_each(|memory| memory.queue = queue.cloned()),
-                _ => seen.queries = own.into_iter().cloned().collect(),
-            }
+            let own: Vec<_> = grants.iter().filter(is_its_own).collect();
+            seen.take(&own);
         }
     }
 
+    fn in_queues(self) -> InQueues {
+        let everybody = self.by_request.values().flat_map(|seen| &seen.queries);
+        let queues = Queues::of(everybody.map(|query| (&query.place, query.reserved_bytes.get() == 0)));
+        let memory = |query: &Query| QueryMemory {
+            queue: queues.resource(&query.place).map(memory_queue),
+            reserved_bytes: query.reserved_bytes,
+        };
+        let by_request = self.by_request.iter().map(|(number, seen)| {
+            let started = seen.started.clone();
+            (*number, (started, seen.queries.iter().map(memory).collect()))
+        });
+        InQueues { by_request: by_request.collect(), has_more: self.has_more, has_queues: queues != Queues::Unknown }
+    }
+}
+
+/// The same requests with the queues, as far as anybody knows them.
+struct InQueues {
+    /// Each with its start.
+    by_request: BTreeMap<RequestNumber, (String, Vec<QueryMemory>)>,
+    has_more: bool,
+    has_queues: bool,
+}
+
+impl InQueues {
     fn give_to(&self, shown: &mut [ActivityRecord]) {
         for record in shown {
             let seen = number_of(record).and_then(|number| self.by_request.get(&number));
             let started = record.facts.key.request.as_ref().map(|request| request.generation.as_str());
-            let Some(seen) = seen.filter(|seen| started == Some(&seen.started)) else { continue };
+            let Some((_, queries)) = seen.filter(|(own, _)| started == Some(own)) else { continue };
             if let Some(memory) = execution(record).and_then(|request| request.query_memory.as_mut()) {
-                memory.clone_from(&seen.queries);
+                memory.clone_from(queries);
             }
         }
     }
@@ -120,15 +167,16 @@ impl Reservations {
     fn unlisted(&self, shown: &[ActivityRecord], others_are_hidden: bool) -> UnlistedQueryMemory {
         let listed: BTreeSet<_> = shown.iter().filter_map(number_of).collect();
         let waiting = listed.iter().filter_map(|number| self.by_request.get(number));
-        let awaited: BTreeSet<_> = waiting.filter_map(|seen| QueryMemory::awaited_queue(&seen.queries)).collect();
+        let awaited: BTreeSet<_> = waiting.filter_map(|(_, queries)| QueryMemory::awaited_queue(queries)).collect();
         let others = || self.by_request.iter().filter(|(number, _)| !listed.contains(number));
         let unlisted = |queue: &NativeIdentity| {
-            let reserved = others().map(|(_, seen)| QueryMemory::reserved_in(&seen.queries, queue));
+            let reserved = others().map(|(_, (_, queries))| QueryMemory::reserved_in(queries, queue));
             UnlistedReservations::of(queue, reserved.filter(|reserved| reserved.get() > 0))
         };
         let counted = awaited.into_iter().filter_map(unlisted).collect();
-        let has_unnamed = self.by_request.values().any(|seen| QueryMemory::has_some_of_an_unknown_queue(&seen.queries));
-        UnlistedQueryMemory { counted, at_least: self.has_more || has_unnamed, others_are_hidden }
+        let has_unnamed =
+            self.by_request.values().any(|(_, queries)| QueryMemory::has_some_of_an_unknown_queue(queries));
+        UnlistedQueryMemory { counted, at_least: self.has_more || has_unnamed, others_are_hidden, unread_queues: None }
     }
 }
 
@@ -149,17 +197,26 @@ pub fn give_queues(
     answer: Result<Vec<NativeRow>>,
     of_azure_database: bool,
 ) -> Result<Option<QueryMemoryGap>> {
-    let unread = |why| Ok(Some(QueryMemoryGap::Unread(why)));
     let grants = match answer {
         Ok(rows) => rows.first().ok_or(UnreadAnswer::Stopped(CollectionStop::InvalidPage)).and_then(Grant::read),
         Err(error) => Err(why_unread(error, of_azure_database)?),
     };
-    match grants {
-        Ok(grants) => seen.take_queues(&grants),
-        Err(why) => return unread(why),
-    }
+    let unread_queues = match grants {
+        Ok(grants) => {
+            seen.take(&grants);
+            None
+        }
+        Err(why) => Some(why),
+    };
+    let seen = seen.in_queues();
     seen.give_to(shown);
-    Ok(seen.unlisted(shown, of_azure_database).gap())
+    let unlisted = seen.unlisted(shown, of_azure_database);
+    Ok(match unread_queues {
+        Some(why) if !seen.has_queues => Some(QueryMemoryGap::Unread(why)),
+        // The workload groups don't show everybody who had some.
+        Some(why) => UnlistedQueryMemory { at_least: true, unread_queues: Some(why), ..unlisted }.gap(),
+        None => unlisted.gap(),
+    })
 }
 
 /// The poll has its whole answer by now. So a limit that ends a read ends only this question.
@@ -182,7 +239,9 @@ fn why_unread(error: Error, of_azure_database: bool) -> Result<UnreadAnswer> {
 struct Grant {
     request: RequestNumber,
     asked_at: String,
-    memory: QueryMemory,
+    pool: Option<String>,
+    semaphore: Option<String>,
+    reserved_bytes: Counter,
 }
 
 impl Grant {
@@ -196,15 +255,14 @@ impl Grant {
     }
 
     fn of([session, request, pool, semaphore, kibibytes, asked_at]: [&str; 6]) -> Option<Self> {
+        // Azure SQL Database hides the pool.
         let id = |id: &str| (!id.is_empty()).then(|| id.to_owned());
-        let bytes = kibibytes.parse::<u64>().ok()?.saturating_mul(KIBIBYTE);
         Some(Self {
             request: (session.parse().ok()?, request.parse().ok()?),
             asked_at: native_time(asked_at).ok()?,
-            memory: QueryMemory {
-                queue: admission_resource(id(pool), id(semaphore)),
-                reserved_bytes: Counter::new(bytes),
-            },
+            pool: id(pool),
+            semaphore: id(semaphore),
+            reserved_bytes: Counter::new(kibibytes.parse::<u64>().ok()?.saturating_mul(KIBIBYTE)),
         })
     }
 }
