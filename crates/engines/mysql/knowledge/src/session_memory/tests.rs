@@ -3,7 +3,7 @@ use culprit_model::coverage::SourceState;
 use culprit_model::t;
 use culprit_model::{NativeActivityIdentity, identity::NativeIdentity};
 
-fn observation(id: &str) -> SessionMemoryObservation {
+pub(crate) fn observation(id: &str) -> SessionMemoryObservation {
     SessionMemoryObservation {
         source: "session memory".into(),
         identity: NativeIdentity::new(id)

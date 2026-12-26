@@ -49,3 +49,6 @@ fn fits<Row>(
         && describe(source, |target, name| ReadScope::bind_operational(target, name, focus))
             .is_ok_and(|description| check_operational_header(&description).is_ok() && point.fits(&description))
 }
+
+#[cfg(test)]
+mod tests;

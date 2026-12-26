@@ -54,3 +54,6 @@ where
         Ok(row.judge_own(|_| false))
     }
 }
+
+#[cfg(test)]
+mod tests;

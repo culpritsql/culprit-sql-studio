@@ -13,6 +13,9 @@ use culprit_model::{
     workload::StatementRuntimeDistribution,
 };
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod test_support;
+
 /// An engine's facts, with the datasets and questions that belong to them.
 pub trait FactOwner: Sized {
     type Dataset;
