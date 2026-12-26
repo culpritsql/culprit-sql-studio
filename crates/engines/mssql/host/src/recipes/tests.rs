@@ -564,7 +564,7 @@ fn settings_local_profile_advertises_only_the_existing_native_budget_without_cos
     let recipe = declarations().into_iter().find(|recipe| recipe.id == "mssql.settings").unwrap();
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!(recipe.subjects, [RecipeSubject::Database]);
-    assert_eq!(recipe.budget, culprit_mssql::catalog::settings::bounded_budget(&CollectionBudget::upper_limits()));
+    assert_eq!(recipe.budget, culprit_mssql::catalog::settings::bounded_budget(&CollectionBudget::ordinary_read()));
 }
 
 #[test]
