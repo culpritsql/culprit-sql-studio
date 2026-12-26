@@ -6,4 +6,4 @@ import type { ReportText } from "./ReportText";
 /**
  * The native proof and its wording remain separate from the general blocking graph and from current action authority.
  */
-export type MetadataQueueReport<Resource, Candidate> = { evidence: MetadataQueueEvidence<Resource, Candidate>, summary: string, explanations: Array<BlockingExplanation>, limitations: Array<ReportText>, };
+export type MetadataQueueReport<Resource> = { evidence: MetadataQueueEvidence<Resource>, summary: string, explanations: Array<BlockingExplanation>, limitations: Array<ReportText>, };

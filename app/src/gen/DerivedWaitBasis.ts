@@ -3,4 +3,4 @@
 /**
  * How it is known that one participant waited for another.
  */
-export type DerivedWaitBasis = "engine-reported" | "lock-pair" | "concluded" | "only-candidate";
+export type DerivedWaitBasis = "engine-reported" | "lock-pair" | "deadlock-report" | "concluded" | "only-candidate";

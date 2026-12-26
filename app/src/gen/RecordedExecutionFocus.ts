@@ -2,6 +2,10 @@
 import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
 import type { DiagnosticScope } from "./DiagnosticScope";
 import type { DiagnosticSourceKind } from "./DiagnosticSourceKind";
-import type { RecordedExecutionLookup } from "./RecordedExecutionLookup";
+import type { EngineFact } from "./EngineFact";
 
-export type RecordedExecutionFocus = { parent: DiagnosticEvidenceRef, scope: DiagnosticScope<DiagnosticSourceKind>, lookup: RecordedExecutionLookup, };
+export type RecordedExecutionFocus = { parent: DiagnosticEvidenceRef, scope: DiagnosticScope<DiagnosticSourceKind>, 
+/**
+ * What the engine selects to read the record.
+ */
+lookup: EngineFact, };

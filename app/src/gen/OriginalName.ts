@@ -6,6 +6,10 @@
  * reader gets `withheld-1`, `withheld-2` and so on in its place. Within one answer, the same number stands for the same
  * name. In another answer it can stand for another one.
  *
+ * Such an answer can be saved, and somebody else opens the copy. The names in it are valid and tell the texts of this copy
+ * apart. But nothing can be looked up with them, and none is equal to a name of another copy, not even with the same
+ * number. [`SavedCopy`] says which copy it is.
+ *
  * A [`Digest`](crate::Digest) of an original is an [`OriginalDigest`](crate::OriginalDigest): it proves what was read, and
  * nobody has to tell two of them apart. Without a reader, the name is being stored or compared, and it's written whole. It
  * has no `Display`: a text for a reader can't have it by accident.

@@ -3,4 +3,4 @@
 /**
  * Which report it is, without what it says.
  */
-export type MysqlReportKind = "group_replication" | "galera";
+export type MysqlReportKind = "group_replication" | "galera" | "session_memory" | "runtime_distributions";

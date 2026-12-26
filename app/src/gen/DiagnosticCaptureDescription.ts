@@ -14,6 +14,6 @@ analyzed_at: UtcInstant, records: number, checkpoint_records: number,
  */
 scope_bindings: { [key in string]: Scope }, 
 /**
- * What this diagnosis is missing.
+ * What this diagnosis is missing, as [`named_refusals`] shortens it.
  */
 refusals?: Array<DiagnosisRefusal>, };

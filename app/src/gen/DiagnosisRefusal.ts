@@ -7,7 +7,11 @@ export type DiagnosisRefusal = { "kind": "clock-went-back" } | { "kind": "histor
 /**
  * The kind of its trouble, by the name of its trigger. It never says anything about the database.
  */
-opened_by: string, rule: string | null, } | { "kind": "forgotten", incident: string, 
+opened_by: string, rule: string | null, } | { "kind": "no-room", incident: string, 
+/**
+ * As for one whose step broke a rule.
+ */
+opened_by: string, } | { "kind": "forgotten", incident: string, 
 /**
  * As for one that didn't take the sample.
  */

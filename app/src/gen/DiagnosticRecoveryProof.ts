@@ -4,7 +4,11 @@ import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
 import type { ReplicationPressurePoint } from "./ReplicationPressurePoint";
 import type { UtcInstant } from "./UtcInstant";
 
-export type DiagnosticRecoveryProof = { "kind": "complete-scope", capture: DiagnosticCaptureRef, } | { "kind": "observed-healthy-subject", observation: DiagnosticEvidenceRef, capture: DiagnosticCaptureRef, observed_at: UtcInstant, } | { "kind": "replication-gauge-returned", capture: DiagnosticCaptureRef, observed_at: UtcInstant, point: ReplicationPressurePoint, } | { "kind": "quiet-hours", capture: DiagnosticCaptureRef, 
+export type DiagnosticRecoveryProof = { "kind": "complete-scope", capture: DiagnosticCaptureRef, } | { "kind": "observed-healthy-subject", observation: DiagnosticEvidenceRef, 
+/**
+ * The row of the read before, if only both together show that it's over.
+ */
+compared_with?: DiagnosticEvidenceRef, capture: DiagnosticCaptureRef, observed_at: UtcInstant, } | { "kind": "replication-gauge-returned", capture: DiagnosticCaptureRef, observed_at: UtcInstant, point: ReplicationPressurePoint, } | { "kind": "quiet-hours", capture: DiagnosticCaptureRef, 
 /**
  * When the first of them started.
  */
@@ -20,4 +24,20 @@ capture: DiagnosticCaptureRef,
 /**
  * When this hour ended.
  */
-at: UtcInstant, };
+at: UtcInstant, } | { "kind": "server-restarted", 
+/**
+ * The first read of the new process.
+ */
+capture: DiagnosticCaptureRef, 
+/**
+ * When the new process started, as the server says it.
+ */
+at: UtcInstant, } | { "kind": "another-copy-took-over", 
+/**
+ * The first read of the copy that took over. The collector began it after the trouble was last seen.
+ */
+capture: DiagnosticCaptureRef, 
+/**
+ * When this read was made, by the clock of the copy that took over.
+ */
+observed_at: UtcInstant, };

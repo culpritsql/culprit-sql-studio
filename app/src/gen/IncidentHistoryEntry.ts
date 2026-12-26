@@ -6,6 +6,7 @@ import type { DiagnosticLifecycle } from "./DiagnosticLifecycle";
 import type { EpisodeRevision } from "./EpisodeRevision";
 import type { IncidentHistoryEvidence } from "./IncidentHistoryEvidence";
 import type { MeasurementScope } from "./MeasurementScope";
+import type { Moments } from "./Moments";
 import type { ReportText } from "./ReportText";
 import type { UtcInstant } from "./UtcInstant";
 
@@ -17,7 +18,16 @@ target_id: string, target_scope: MeasurementScope, scope_id: string, source: str
 /**
  * Controller revision order remains an exact decimal; JavaScript numbers cannot replace it.
  */
-revision: EpisodeRevision, previous_revision: EpisodeRevision | null, predecessor_selected: boolean, lifecycle: DiagnosticLifecycle, analysis: DiagnosticAnalysisStatus, title: ReportText, phase: ReportText, first_seen_at: UtcInstant, last_seen_at: UtcInstant, 
+revision: EpisodeRevision, previous_revision: EpisodeRevision | null, predecessor_selected: boolean, lifecycle: DiagnosticLifecycle, analysis: DiagnosticAnalysisStatus, title: ReportText, phase: ReportText, 
+/**
+ * When the trouble happened, if it was over at once. A list shows this time. `None` for everything that lasts.
+ */
+moments?: Moments, 
+/**
+ * From the first read that saw it to the last. Something that was over in a moment has the time at which it happened
+ * instead, if the server says that in UTC.
+ */
+first_seen_at: UtcInstant, last_seen_at: UtcInstant, 
 /**
  * Collector analysis time, never an invented native recovery or event timestamp.
  */

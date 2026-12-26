@@ -3,6 +3,7 @@ import type { DerivedAttributionStatus } from "./DerivedAttributionStatus";
 import type { DerivedClaim } from "./DerivedClaim";
 import type { DerivedConfidence } from "./DerivedConfidence";
 import type { DerivedImpact } from "./DerivedImpact";
+import type { DerivedMachines } from "./DerivedMachines";
 import type { DerivedParticipants } from "./DerivedParticipants";
 import type { DiagnosticCaptureRef } from "./DiagnosticCaptureRef";
 import type { LocalizedText } from "./LocalizedText";
@@ -12,6 +13,10 @@ export type DerivedCase = {
  * Who or what is responsible, in one sentence. `None` if the title of the incident or finding says all that is known.
  */
 headline: LocalizedText | null, status: DerivedAttributionStatus, confidence: DerivedConfidence, impact: DerivedImpact, claims: Array<DerivedClaim>, 
+/**
+ * `None` for a finding, and for an engine that doesn't measure the machines below its server.
+ */
+machines?: DerivedMachines, 
 /**
  * Who and what took part, and who waited for whom.
  */

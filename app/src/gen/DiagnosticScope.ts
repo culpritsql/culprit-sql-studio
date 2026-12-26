@@ -8,4 +8,9 @@ export type DiagnosticScope<Source> = { target: CollectionTarget, partition: Sou
 /**
  * A verified native generation, never a collector epoch or a fabricated uptime identity.
  */
-native_epoch: string | null, };
+native_epoch: string | null, 
+/**
+ * The copy of the database that was read is the only one that takes writes, as its engine says. It can change while
+ * the process stays the same, so it says nothing about who that is.
+ */
+only_writer?: boolean, };

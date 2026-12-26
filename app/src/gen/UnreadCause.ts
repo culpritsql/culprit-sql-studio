@@ -3,7 +3,11 @@ import type { CollectionStop } from "./CollectionStop";
 import type { DatabaseFailure } from "./DatabaseFailure";
 import type { SourceRefusal } from "./SourceRefusal";
 
-export type UnreadCause = { "kind": "unusable" } | { "kind": "refused", "data": SourceRefusal } | { "kind": "outbox-full" } | { "kind": "stopped", "data": { stop: CollectionStop, 
+export type UnreadCause = { "kind": "unusable" } | { "kind": "refused", "data": SourceRefusal } | { "kind": "outbox-full" } | { "kind": "no-connection", "data": { 
+/**
+ * On the clock of the collector's machine.
+ */
+tried_ms: number, } } | { "kind": "stopped", "data": { stop: CollectionStop, 
 /**
  * What went wrong in the database, if somebody could tell.
  */

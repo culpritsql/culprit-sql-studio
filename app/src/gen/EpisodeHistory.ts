@@ -14,6 +14,7 @@ import type { KeptAnswer } from "./KeptAnswer";
 import type { Moments } from "./Moments";
 import type { NotFollowed } from "./NotFollowed";
 import type { Recurrence } from "./Recurrence";
+import type { UnseenEnd } from "./UnseenEnd";
 import type { UtcInstant } from "./UtcInstant";
 
 /**
@@ -75,7 +76,13 @@ moments?: Moments,
  */
 not_followed?: NotFollowed, 
 /**
- * The one before it about the same trouble, if that one ended so. It is known when this incident opens.
+ * Set when reads that looked for the trouble don't show it any more, and none of them could show that it's over.
+ * The incident is uncertain then, or it has ended with this as its reason.
+ */
+unseen_end?: UnseenEnd, 
+/**
+ * The one before it about the same trouble, if that one ended without a proof. It is known when this incident
+ * opens.
  */
 earlier?: EarlierIncident, 
 /**

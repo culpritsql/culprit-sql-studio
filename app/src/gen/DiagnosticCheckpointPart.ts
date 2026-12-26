@@ -10,6 +10,7 @@ import type { RecordedCrowd } from "./RecordedCrowd";
  */
 export type DiagnosticCheckpointPart<Episode> = { id: string, controller_version: number, target: CollectionTarget, input: DiagnosticCaptureRef, part: number, parts: number, 
 /**
- * This, `ended` and `recorded` are the same in every part.
+ * Only the first part has this, `ended` and `recorded`. So how much they take changes nothing about how large an
+ * incident can be.
  */
 watch: PollWatch | null, ended: Array<EndedStatement>, recorded?: Array<RecordedCrowd>, episodes: Array<Episode>, };

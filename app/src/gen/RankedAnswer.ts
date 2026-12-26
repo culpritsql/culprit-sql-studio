@@ -2,7 +2,8 @@
 import type { Confidence } from "./Confidence";
 import type { DerivedAnswerKind } from "./DerivedAnswerKind";
 import type { DerivedAttributionStatus } from "./DerivedAttributionStatus";
-import type { RankedStatement } from "./RankedStatement";
+import type { ListedStatements } from "./ListedStatements";
+import type { Moments } from "./Moments";
 import type { UtcInstant } from "./UtcInstant";
 
 /**
@@ -16,7 +17,7 @@ analysis_id: string, title: string,
 /**
  * Who or what is responsible, or that it isn't known. `None` if the title says it.
  */
-headline: string | null, statement: RankedStatement | null, status: DerivedAttributionStatus, confidence: Confidence, 
+headline: string | null, statements: ListedStatements | null, status: DerivedAttributionStatus, confidence: Confidence, 
 /**
  * From 0 to 100. Incidents and findings are on the same scale.
  */
@@ -24,7 +25,11 @@ score: number, action: string | null,
 /**
  * It still goes on, as far as the newest answer knows.
  */
-is_open: boolean, seen_from: UtcInstant, seen_until: UtcInstant, 
+is_open: boolean, 
+/**
+ * When it happened, if it was over at once. The times below only say when Culprit read of it.
+ */
+moments?: Moments, seen_from: UtcInstant, seen_until: UtcInstant, 
 /**
  * So many analyses of the window told of it.
  */

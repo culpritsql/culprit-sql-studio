@@ -13,12 +13,17 @@ import type { UnreadAnswer } from "./UnreadAnswer";
 import type { UnreadCount } from "./UnreadCount";
 import type { UnreadLockWaits } from "./UnreadLockWaits";
 import type { UnreadLog } from "./UnreadLog";
+import type { UtcInstant } from "./UtcInstant";
 
 export type StateSourceCoverage = { source: string, state: SourceState, records: number, complete_scope: boolean, error_code: ErrorCode | null, 
 /**
  * Set whenever `error_code` is `PermissionDenied`, also if nobody knows which right it is.
  */
-missing_right?: MissingRight, stopped: CollectionStop | null, unread_counts?: Array<UnreadCount>, 
+missing_right?: MissingRight, 
+/**
+ * How long the statement of this source was allowed to take. Set when it wasn't through by then, so there are no rows.
+ */
+time_limit_ms?: number, stopped: CollectionStop | null, unread_counts?: Array<UnreadCount>, 
 /**
  * Set when the capture has only a part of a catalog.
  */
@@ -66,4 +71,18 @@ unread_texts?: UnreadAnswer,
 /**
  * Set when the statement that read this source and others ended early, and nobody knows whether this one has more.
  */
-unknown_rest?: boolean, };
+unknown_rest?: boolean, 
+/**
+ * When the server that answered was started, by its own clock. Set where a later read has to know whether it's still
+ * the same process.
+ */
+server_started_at?: UtcInstant, 
+/**
+ * How many rows the source has. Set when the capture has only the first ones and the server counted all.
+ */
+all_rows?: number, 
+/**
+ * Set when the copy of the database that answered is the only one that takes writes. An engine says it only if there is
+ * never a second one, so that no other copy took them at that time.
+ */
+only_writer?: boolean, };

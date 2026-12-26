@@ -20,6 +20,7 @@ import type { FindingStatement } from "./FindingStatement";
 import type { FixActionKind } from "./FixActionKind";
 import type { IndexAdviceRole } from "./IndexAdviceRole";
 import type { NothingToCheck } from "./NothingToCheck";
+import type { OriginalRow } from "./OriginalRow";
 import type { Outlook } from "./Outlook";
 import type { PlanBaseline } from "./PlanBaseline";
 import type { SampledHour } from "./SampledHour";
@@ -132,4 +133,8 @@ plan_baseline?: PlanBaseline,
 /**
  * Typed diagnostic rule identifier when a check emits sub-rules (such as `sql-lint:<rule>`).
  */
-rule_id?: string, };
+rule_id?: string, 
+/**
+ * The row of the engine's own read that the check judged.
+ */
+original_row?: OriginalRow, };

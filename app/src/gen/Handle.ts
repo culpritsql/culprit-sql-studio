@@ -2,7 +2,10 @@
 
 /**
  * Any handle of a text, a statement, a batch or a plan, as the server writes it: with or without `0x`. A reader without the
- * originals gets the one of a module, and another one in its place for all others. Every column with a handle has this
- * type, so that a new one can't show it by accident.
+ * originals gets the one of a module and the zeros that stand for no text, and another name in its place for all others.
+ * Every column with a handle has this type, so that a new one can't show it by accident.
+ *
+ * Somebody can open a copy that such a reader saved. So a withheld handle is valid wherever a handle is. It names an entry
+ * that isn't a module, and nothing else is known of it.
  */
 export type Handle = string;

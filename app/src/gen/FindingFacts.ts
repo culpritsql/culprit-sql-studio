@@ -21,19 +21,15 @@ import type { FindingStatement } from "./FindingStatement";
 import type { FixActionKind } from "./FixActionKind";
 import type { IndexAdviceRole } from "./IndexAdviceRole";
 import type { NothingToCheck } from "./NothingToCheck";
+import type { OriginalRow } from "./OriginalRow";
 import type { Outlook } from "./Outlook";
 import type { PlanBaseline } from "./PlanBaseline";
 import type { SampledHour } from "./SampledHour";
 import type { Sha256Digest } from "./Sha256Digest";
 import type { StatementEvidence } from "./StatementEvidence";
-import type { StatementGrantReference } from "./StatementGrantReference";
 import type { WorkloadDependency } from "./WorkloadDependency";
 
 export type FindingFacts = { 
-/**
- * An exact original cached grant entry, independent of workload query references or current ownership.
- */
-statement_grant?: StatementGrantReference, 
 /**
  * Who or what is responsible, in a scan. A finding of the collector has it beside itself.
  */
@@ -142,4 +138,8 @@ plan_baseline?: PlanBaseline,
 /**
  * Typed diagnostic rule identifier when a check emits sub-rules (such as `sql-lint:<rule>`).
  */
-rule_id?: string, };
+rule_id?: string, 
+/**
+ * The row of the engine's own read that the check judged.
+ */
+original_row?: OriginalRow, };

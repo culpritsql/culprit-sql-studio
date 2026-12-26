@@ -3,4 +3,4 @@
 /**
  * Which report it is, without what it says.
  */
-export type MssqlReportKind = "task_space";
+export type MssqlReportKind = "backup_history" | "cdc" | "change_feed" | "columnstore_rowgroups" | "counter_ratios" | "database_properties" | "full_text_populations" | "index_configuration" | "indexed_views" | "performance_counters" | "table_full_text" | "table_memory" | "table_temporal" | "task_space";

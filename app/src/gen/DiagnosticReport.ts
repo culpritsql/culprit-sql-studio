@@ -13,4 +13,8 @@ left_out: number,
 /**
  * The rows with the text of what was measured, if another capture has it.
  */
-definitions: Array<DiagnosticEvidenceRef>, verdict?: Verdict, } | { "kind": "blocking", observation: DiagnosticEvidenceRef, participants: Array<DiagnosticEvidenceRef>, } | { "kind": "current-request-work", observation: DiagnosticEvidenceRef, } | Native;
+definitions: Array<DiagnosticEvidenceRef>, 
+/**
+ * The row of the read before, if only both together show it. That is how a counter shows that something happened.
+ */
+compared_with?: DiagnosticEvidenceRef, verdict?: Verdict, } | { "kind": "blocking", observation: DiagnosticEvidenceRef, participants: Array<DiagnosticEvidenceRef>, } | { "kind": "current-request-work", observation: DiagnosticEvidenceRef, } | Native;
