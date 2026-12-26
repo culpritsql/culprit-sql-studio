@@ -40,10 +40,6 @@ pub(crate) use crate::analysis::checks::mssql::memory_queue::MemoryQueueCheck;
 #[cfg(test)]
 pub(crate) use crate::analysis::checks::mssql::memory_queue::memory_queue;
 pub(crate) use crate::analysis::checks::mssql::query_spills::QuerySpillsCheck;
-pub(crate) use crate::analysis::checks::mssql::sync_stats_refresh::SyncStatsRefreshCheck;
-pub(crate) use crate::analysis::checks::mssql::tier_limit::TierLimitCheck;
-#[cfg(test)]
-pub(crate) use crate::analysis::checks::mssql::tier_limit::tier_limit;
 #[cfg(test)]
 pub(crate) use crate::analysis::checks::mysql::row_lock_waits::row_lock_waits;
 pub(crate) use crate::analysis::checks::postgres::checkpoint_pressure::CheckpointPressureCheck;
@@ -58,6 +54,11 @@ pub(crate) use network_wait::network_wait;
 pub(crate) use worker_pressure::WorkerPressureCheck;
 #[cfg(test)]
 pub(crate) use worker_pressure::worker_pressure;
+
+#[cfg(test)]
+pub(crate) fn tier_limit(snapshot: &Snapshot) -> Vec<Finding> {
+    crate::analysis::checks::test_own_run(&culprit_mssql::pressure_checks::tier_limit::DECLARATION, snapshot)
+}
 
 /// A minute of waiting an hour: below it, a share of waiting is a share of very little.
 #[cfg(test)]

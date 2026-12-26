@@ -417,3 +417,29 @@ pub(super) fn read_write(fields: &culprit_model::SnapshotBaseFields) -> bool {
         .and_then(|setting| QueryStoreReadMode::from_native(&setting.value))
         == Some(QueryStoreReadMode::ReadWrite)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plan_correction_requires_one_observed_actual_state() {
+        let option = |name: &str, desired: &str, actual: &str| AutomaticTuningOption {
+            name: name.into(),
+            desired: desired.into(),
+            actual: actual.into(),
+            reason: None,
+        };
+        let observed =
+            |options| TuningAdvice { automatic_tuning: options, ..Default::default() }.automatic_plan_correction();
+        let on = option("force_last_good_plan", "OFF", "on");
+        let off = option("FORCE_LAST_GOOD_PLAN", "ON", "OFF");
+        let unrelated = option("CREATE_INDEX", "ON", "ON");
+        assert_eq!(observed(vec![unrelated.clone()]), None);
+        assert_eq!(observed(vec![on.clone()]), Some(true));
+        assert_eq!(observed(vec![unrelated, off.clone()]), Some(false));
+        assert_eq!(observed(vec![option("FORCE_LAST_GOOD_PLAN", "ON", "UNKNOWN")]), None);
+        assert_eq!(observed(vec![on.clone(), off.clone()]), None);
+        assert_eq!(observed(vec![off, on]), None);
+    }
+}

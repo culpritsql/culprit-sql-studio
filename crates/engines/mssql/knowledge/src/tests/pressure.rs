@@ -1,12 +1,16 @@
-use culprit_check_kit::test_support::{FixtureScan, ScanFixture, assert_reports, findings, severity};
+use culprit_check_kit::{
+    Check,
+    test_support::{FixtureScan, ScanFixture, assert_reports, findings, severity},
+};
 use culprit_model::{
-    MeasurementScope, Severity,
+    AdviceDisclosure, MeasurementScope, Severity,
     catalog::Setting,
     finding::Finding,
     resources::{DataIoAccounting, LimitUse, ResourceSample, Signal, SignalUnit, signal_id},
     waits::{SignalScope, WaitClass, WaitStat},
     workload::QueryFamily,
 };
+use culprit_mssql_portable::PROFILE;
 
 use super::healthy;
 use crate::{
@@ -25,21 +29,33 @@ fn wait(category: Option<WaitClass>, wait_type: Option<&str>, wait_ms: f64) -> W
     WaitStat { category, wait_type: wait_type.map(Into::into), wait_ms: Some(wait_ms), tasks: None, mechanism: None }
 }
 
+fn asynchronous_updates(value: &str, scope: &str) -> Setting {
+    Setting {
+        name: "is_auto_update_stats_async_on".into(),
+        value: value.into(),
+        default_value: None,
+        scope: scope.into(),
+    }
+}
+
 /// Statements waited `wait_ms` for statistics to refresh, in `hours` of counters.
-fn statistics_waits(wait_ms: f64, hours: Option<f64>, asynchronous: bool) -> Vec<Finding> {
-    let fixture = healthy()
+fn waited_for_statistics(wait_ms: f64, hours: Option<f64>, settings: Vec<Setting>) -> FixtureScan {
+    healthy()
         .with(|fields| {
             fields.waits.push(wait(None, Some(SYNC_STATS_WAIT), wait_ms));
-            fields.settings.push(Setting {
-                name: "is_auto_update_stats_async_on".into(),
-                value: u8::from(asynchronous).to_string(),
-                default_value: None,
-                scope: "database".into(),
-            });
+            fields.settings.extend(settings);
         })
         .pressure(|pressure| pressure.uptime_hours = hours)
-        .admit();
-    findings(&fixture, &SyncStatsRefreshDiagnosis::bind(fixture.origin()))
+        .admit()
+}
+
+fn statistics_waits(wait_ms: f64, hours: Option<f64>, asynchronous: bool) -> Vec<Finding> {
+    let setting = asynchronous_updates(&u8::from(asynchronous).to_string(), "database");
+    refresh_findings(&waited_for_statistics(wait_ms, hours, vec![setting]))
+}
+
+fn refresh_findings(fixture: &FixtureScan) -> Vec<Finding> {
+    findings(fixture, &SyncStatsRefreshDiagnosis::bind(fixture.origin()))
 }
 
 /// The server compiled for `ratio` of 100 batches, and this database has statements that differ only in a value.
@@ -136,6 +152,7 @@ fn pressure_checks_change_their_mind_at_the_stated_values() {
     assert_eq!(severity(statistics_waits(240_000.0, TEN_DAYS, false)), Some(Medium));
     assert_eq!(severity(statistics_waits(14_399_999.0, TEN_DAYS, false)), Some(Medium));
     assert_eq!(severity(statistics_waits(14_400_000.0, TEN_DAYS, false)), Some(High));
+    assert_eq!(severity(statistics_waits(10_000.0, Some(720.0), false)), None, "ten seconds in a month");
     for asynchronous in [true, false] {
         let undated = statistics_waits(14_400_000.0, None, asynchronous);
         assert_eq!(severity(undated), Some(Low), "any amount could be small over a period nobody knows");
@@ -161,4 +178,45 @@ fn pressure_checks_change_their_mind_at_the_stated_values() {
     assert_eq!(severity(cpu_at_its_cap(12, 120)), Some(Medium));
     assert_eq!(severity(cpu_at_its_cap(35, 120)), Some(Medium));
     assert_eq!(severity(cpu_at_its_cap(36, 120)), Some(High));
+}
+
+/// SQL Server can keep the statement running and refresh the statistics beside it. The advice says so only where the
+/// database itself says that this is off.
+#[test]
+fn only_a_known_setting_of_this_database_gets_the_statement_that_changes_it() {
+    let advised = |settings: Vec<Setting>| {
+        let found = refresh_findings(&waited_for_statistics(120_000.0, Some(1.5), settings));
+        let [finding] = &found[..] else { panic!("one finding, not {}", found.len()) };
+        let off = finding.summary.contains(" is OFF");
+        let sql = finding.fix.as_ref().unwrap().sql.as_ref();
+        let sql = sql.map(|sql| sql.render(AdviceDisclosure::Granted, PROFILE.dialect(), PROFILE.grammar()).unwrap());
+        assert_eq!(off, sql.is_some(), "the text and the statement say the same");
+        (finding.severity, sql)
+    };
+    let (severity, sql) = advised(vec![asynchronous_updates("0", "database")]);
+    assert_eq!(severity, Severity::High);
+    assert!(sql.unwrap().contains("SET AUTO_UPDATE_STATISTICS_ASYNC ON;"));
+
+    let disputed = || vec![asynchronous_updates("0", "database"), asynchronous_updates("1", "database")];
+    let unknown = [
+        vec![],
+        vec![asynchronous_updates("unknown", "database")],
+        vec![asynchronous_updates("", "database")],
+        vec![asynchronous_updates("1", "database")],
+        vec![asynchronous_updates("0", "server")],
+        disputed(),
+        disputed().into_iter().rev().collect(),
+    ];
+    for settings in unknown {
+        assert_eq!(advised(settings), (Severity::Medium, None));
+    }
+}
+
+#[test]
+fn waits_of_one_scan_say_nothing_about_another() {
+    let fixture = waited_for_statistics(120_000.0, Some(1.5), vec![asynchronous_updates("0", "database")]);
+    let check = SyncStatsRefreshDiagnosis::bind(fixture.origin());
+    assert_eq!(check.run(&fixture.scan()).unwrap().listed.len(), 1);
+    let another = healthy().with(|fields| fields.id = "00000000-0000-0000-0000-000000000002".into()).admit();
+    assert!(check.run(&another.scan()).is_err());
 }

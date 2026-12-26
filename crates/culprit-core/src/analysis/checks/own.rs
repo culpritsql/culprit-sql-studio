@@ -208,6 +208,8 @@ impl<'s, Own: OwnIndexAdvice> OwnEvidence<'s, Own> for Evidence<'_, 's, Own> {
 #[cfg(test)]
 mod clickhouse_tests;
 #[cfg(test)]
+mod mssql_tests;
+#[cfg(test)]
 mod sqlite_tests;
 #[cfg(test)]
 mod tests;

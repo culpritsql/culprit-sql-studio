@@ -3,14 +3,14 @@
 //!
 //! | Area | What it looks at |
 //! |---|---|
-//! | `queries/` | statements: their time, round trips, plan warnings, plan insights, regressions and plan changes, parameter sensitivity, spread, spills |
+//! | `queries/` | statements: their time, round trips, plan warnings, plan insights, regressions, parameter sensitivity, spread, spills |
 //! | `indexes/`, `index_health/` | indexes to add, unused, duplicate or overlapping ones, foreign keys, scans |
 //! | `signals/` | beyond time: failures, storage, connections, locks, replication, table shape |
-//! | `pressure/` | the server: memory, compiles, workers, cleanup, tier limits, checkpoints |
-//! | `maintenance/` | statistics, heaps, dead rows, transaction ID age |
+//! | `pressure/` | the server: memory, compiles, workers, cleanup, checkpoints |
+//! | `maintenance/` | statistics |
 //! | `tuning/` | what the engine already recommends, and statements sent with literals |
 //! | `config/` | settings, per engine |
-//! | `deadlocks.rs`, `actual.rs` | deadlocks, and whether the engine keeps actual plans |
+//! | `deadlocks.rs` | deadlocks |
 
 /// Bind one shipped check to its Kit diagnosis and its declared evidence gate.
 macro_rules! check {
@@ -110,8 +110,12 @@ pub(crate) fn test_own_run(
     declaration: &'static culprit_check_kit::CheckDecl,
     snapshot: &crate::SnapshotDraft,
 ) -> Vec<crate::Finding> {
-    let check = builtins().find(|check| std::ptr::eq(check.declaration(), declaration)).unwrap();
-    test_kit_run(check, snapshot)
+    test_kit_run(own_check(declaration), snapshot)
+}
+
+#[cfg(test)]
+pub(crate) fn own_check(declaration: &'static culprit_check_kit::CheckDecl) -> BuiltinCheck {
+    builtins().find(|check| std::ptr::eq(check.declaration(), declaration)).unwrap()
 }
 
 pub(crate) type BuiltinCheck = &'static dyn KitCheck;
@@ -141,7 +145,16 @@ macro_rules! check_table {
             let _: fn(Listed) = |check| match check {
                 $($(Listed::$owner($owner::$check) => {})+)+
                 // The engine's own list has them. The last step of the move takes this whole match with it.
-                Listed::Mssql(Mssql::DamagedPages | Mssql::MissingIndex | Mssql::TuningAdvice) => {}
+                Listed::Mssql(
+                    Mssql::DamagedPages
+                    | Mssql::HeapTable
+                    | Mssql::LastActualPlans
+                    | Mssql::MissingIndex
+                    | Mssql::PlanRegression
+                    | Mssql::SyncStatsRefresh
+                    | Mssql::TierLimit
+                    | Mssql::TuningAdvice,
+                ) => {}
                 Listed::Postgres(
                     Postgres::DeadRows
                     | Postgres::HotUpdates
@@ -177,7 +190,6 @@ check_table! {
         Shared::ChattyQuery => queries::ChattyQueryCheck,
         Shared::PlanWarnings => queries::PlanWarningsCheck,
         Shared::PlanInsights => queries::PlanInsightsCheck,
-        Mssql::PlanRegression => queries::PlanRegressionCheck,
         Shared::Regression => queries::RegressionCheck,
         Shared::UnstableQuery => queries::UnstableQueryCheck,
         Shared::ParameterSensitive => queries::ParameterSensitiveCheck,
@@ -185,7 +197,6 @@ check_table! {
     }
     MAINTENANCE {
         Shared::StaleStatistics => maintenance::StaleStatsCheck,
-        Mssql::HeapTable => maintenance::HeapTableCheck,
     }
     CONFIG {
         Shared::Config => config::ConfigCheck,
@@ -208,11 +219,9 @@ check_table! {
         Mssql::CompilePressure => pressure::CompilePressureCheck,
         Mssql::CompileQueue => pressure::CompileQueueCheck,
         Mssql::CompilationPolicy => pressure::CompilationPolicyCheck,
-        Mssql::SyncStatsRefresh => pressure::SyncStatsRefreshCheck,
         Shared::WorkerPressure => pressure::WorkerPressureCheck,
         Shared::HeldCleanup => pressure::HeldCleanupCheck,
         Shared::NetworkWait => pressure::NetworkWaitCheck,
-        Mssql::TierLimit => pressure::TierLimitCheck,
         Postgres::CheckpointPressure => pressure::CheckpointPressureCheck,
         Mysql::RowLockWaits => mysql::row_lock_waits::RowLockWaitsCheck,
         Mysql::MetadataLockWaits => mysql::row_lock_waits::MetadataLockWaitsCheck,
@@ -242,8 +251,5 @@ check_table! {
         Shared::SlowStorage => signals::SlowStorageCheck,
         Shared::ConnectionChurn => signals::ConnectionChurnCheck,
         Shared::ReplicaLag => signals::ReplicaLagCheck,
-    }
-    ACTUAL_PLANS {
-        Mssql::LastActualPlans => mssql::actual::LastActualPlansCheck,
     }
 }

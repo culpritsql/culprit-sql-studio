@@ -7,7 +7,7 @@ use super::{
     memory_grant, memory_queue, network_wait, row_lock_waits, tier_limit, worker_pressure,
 };
 use crate::SnapshotDraft as Snapshot;
-use crate::analysis::checks::PRESSURE;
+use crate::analysis::checks::builtins;
 use crate::analysis::waits::snapshot_with;
 use crate::{ResourceSample, WaitStat};
 use culprit_model::Counter;
@@ -121,16 +121,14 @@ fn stopped(s: &mut Snapshot) {
 
 #[test]
 fn every_pressure_check_describes_itself() {
-    let said: Vec<String> = PRESSURE
-        .iter()
-        .map(|c| {
-            let info = {
-                let roster = culprit_portable_roster::builtin_roster();
-                crate::analysis::registry::RegisteredCheck::builtin(*c)
-                    .info_in(culprit_model::CheckEngines::Admitted(&roster))
-            };
-            format!("{}: {}: {}", info.id, info.title, info.description)
-        })
+    // Each engine lists its own ones, so take all that run after the deadlocks and before storage.
+    let roster = culprit_portable_roster::builtin_roster();
+    let engines = culprit_model::CheckEngines::Admitted(&roster);
+    let said: Vec<String> = builtins()
+        .map(|check| check.info_in(engines))
+        .skip_while(|info| info.id != "memory-grant")
+        .take_while(|info| info.id != "storage-capacity")
+        .map(|info| format!("{}: {}: {}", info.id, info.title, info.description))
         .collect();
     pin(vec![("infos", said.join("\n"))], INFOS);
 }

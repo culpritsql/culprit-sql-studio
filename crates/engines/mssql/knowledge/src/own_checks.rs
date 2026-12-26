@@ -4,11 +4,20 @@ use crate::{
     catalog::indexes::MssqlIndexedViewCatalog,
     damaged_pages::{self, DamagedPagesDiagnosis},
     facts::MssqlFact,
+    heap_table::{self, HeapTableDiagnosis},
+    last_actual_plans::{self, LastActualPlans},
     optimizer_index_check::{self, OptimizerIndexes, advisor},
     optimizer_requests::{observations::OptimizerInputs, permits_table_advice},
+    pressure_checks::{
+        sync_stats_refresh::{self, SyncStatsRefreshDiagnosis},
+        tier_limit::{self, TierLimitDiagnosis},
+    },
     query_store::compilation::CompileHistory,
     snapshot_facts::MssqlSnapshotFacts,
-    workload_advice::tuning::{self, TuningCheck},
+    workload_advice::{
+        plan_regression::{self, PlanRegression},
+        tuning::{self, TuningCheck},
+    },
 };
 use culprit_check_kit::{
     Check, CheckDecl, SharedCheck,
@@ -56,6 +65,18 @@ where
             bind: |evidence| Ok(Box::new(TuningCheck::bind(optimizer(evidence)?)) as Box<dyn Check>),
         },
         OwnCheck {
+            declaration: &plan_regression::DECLARATION,
+            place: CheckPlace::Before(SharedCheck::Regression),
+            observed: None,
+            bind: |evidence| Ok(Box::new(PlanRegression::bind(evidence.scan().base()))),
+        },
+        OwnCheck {
+            declaration: &heap_table::DECLARATION,
+            place: CheckPlace::After(SharedCheck::StaleStatistics),
+            observed: None,
+            bind: |evidence| Ok(Box::new(HeapTableDiagnosis::bind(evidence.origin()))),
+        },
+        OwnCheck {
             declaration: &damaged_pages::DECLARATION,
             place: CheckPlace::After(SharedCheck::IntegrityCheckOverdue),
             observed: Some(|facts| facts.recorded.is_some_and(|recorded| recorded.suspect_pages.is_some())),
@@ -63,6 +84,24 @@ where
                 let read = evidence.facts().recorded.and_then(|recorded| recorded.suspect_pages.as_ref());
                 Ok(Box::new(DamagedPagesDiagnosis::bind(evidence.origin(), read)))
             },
+        },
+        OwnCheck {
+            declaration: &sync_stats_refresh::DECLARATION,
+            place: CheckPlace::Before(SharedCheck::WorkerPressure),
+            observed: None,
+            bind: |evidence| Ok(Box::new(SyncStatsRefreshDiagnosis::bind(evidence.origin()))),
+        },
+        OwnCheck {
+            declaration: &tier_limit::DECLARATION,
+            place: CheckPlace::After(SharedCheck::NetworkWait),
+            observed: None,
+            bind: |_| Ok(Box::new(TierLimitDiagnosis)),
+        },
+        OwnCheck {
+            declaration: &last_actual_plans::DECLARATION,
+            place: CheckPlace::After(SharedCheck::ReplicaLag),
+            observed: None,
+            bind: |_| Ok(Box::new(LastActualPlans)),
         },
     ];
 
