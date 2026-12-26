@@ -12,7 +12,7 @@ pub enum Recorded {
     /// Many waited for the same.
     Crowd(RecordedCrowd),
     /// Some work failed.
-    FailedWork(FailedWork),
+    FailedWork(Box<FailedWork>),
 }
 
 impl Recorded {
@@ -40,13 +40,14 @@ impl Recorded {
         for one in all {
             match one {
                 Self::Crowd(crowd) => crowds.push(crowd),
-                Self::FailedWork(work) => failed.push(work),
+                Self::FailedWork(work) => failed.push(*work),
             }
         }
         (crowds, failed)
     }
 
     pub(super) fn joined(crowds: Vec<RecordedCrowd>, failed: Vec<FailedWork>) -> Vec<Self> {
-        crowds.into_iter().map(Self::Crowd).chain(failed.into_iter().map(Self::FailedWork)).collect()
+        let failed = failed.into_iter().map(|work| Self::FailedWork(Box::new(work)));
+        crowds.into_iter().map(Self::Crowd).chain(failed).collect()
     }
 }

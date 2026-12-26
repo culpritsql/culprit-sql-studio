@@ -378,6 +378,9 @@ mod tests {
         }
     }
 
+    /// What happens to the tables of a server.
+    type Change = fn(&mut BTreeSet<u32>);
+
     /// A server with numbered tables, and a clock that also counts the pauses.
     struct Server {
         tables: BTreeSet<u32>,
@@ -388,8 +391,8 @@ mod tests {
         parts: Vec<usize>,
         /// Which tables have rows in the list.
         rows: Vec<u32>,
-        /// What happens to the tables after so many parts.
-        change: Option<(usize, fn(&mut BTreeSet<u32>))>,
+        /// What happens after so many parts.
+        change: Option<(usize, Change)>,
     }
 
     impl Server {
@@ -397,7 +400,7 @@ mod tests {
             Self { tables: (0..tables).collect(), now: MS(0), each, parts: vec![], rows: vec![], change: None }
         }
 
-        fn changing(tables: u32, after: usize, change: fn(&mut BTreeSet<u32>)) -> Self {
+        fn changing(tables: u32, after: usize, change: Change) -> Self {
             Self { change: Some((after, change)), ..Self::with(tables, MS(1) / 10) }
         }
 

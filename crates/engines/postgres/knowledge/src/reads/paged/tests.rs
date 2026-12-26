@@ -353,8 +353,8 @@ fn a_part_of_a_list_has_the_order_of_its_tables_and_ends_before_its_statement_ha
     let part = |of| Some(ListPart { of, rows: 7, within: Duration::from_millis(600) });
     let tables = |part| table_query(180_000, SizeRead::CatalogEstimate, part);
     let indexes = |part| index_query(180_000, false, part);
-    let lists: [(&dyn Fn(Option<ListPart>) -> String, &str); 2] = [(&tables, "k.oid"), (&indexes, "of_table.indrelid")];
-    for (list, table) in lists {
+    type Statement<'a> = &'a dyn Fn(Option<ListPart>) -> String;
+    for (list, table) in [(&tables as Statement, "k.oid"), (&indexes, "of_table.indrelid")] {
         for (of, these) in [
             (OfTables::Every, String::new()),
             (OfTables::Between(5, 9), format!(" AND {table} BETWEEN 5 AND 9")),
