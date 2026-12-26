@@ -33,7 +33,7 @@ async fn capture_native_file_census() {
     let context = source.snapshot_read_context().unwrap();
     assert!(context.has_qualified_local_owner());
     assert!(source.target.database().unwrap().incarnation.is_none());
-    assert_eq!(context.database_writable, None, "original Snapshot does not borrow an acquisition role");
+    assert_eq!(context.database_writable, Some(true), "the counters of a database say whether it can be written to");
     let header = source.observation.snapshot().unwrap();
     let files = header.sources.iter().find(|source| source.source == source_id::FILE_CAPACITY).unwrap();
     assert_eq!(files.state, SourceState::Collected);
