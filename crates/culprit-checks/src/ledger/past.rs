@@ -4,12 +4,15 @@
 //! which hours they were. So a second analysis of the same hour finds the same ones, whatever became of the incident.
 use super::{
     HeavyHour, Ledger,
-    heavy_hour::{QuietHours, Weight, incident_measures},
+    heavy_hour::{QuietHours, Weight},
     schedule::{is_same_schedule, run_since, started_the_day_before},
 };
 use culprit_model::{
     ledger::{LedgerKey, LedgerMeasure, NotRead, Reading, UtcHour},
-    workload::share::{EarlierHours, HourCompared},
+    workload::{
+        heavy::HeavyMeasure,
+        share::{EarlierHours, HourCompared},
+    },
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -141,16 +144,5 @@ impl Past {
 }
 
 fn opens_incidents(measure: LedgerMeasure) -> bool {
-    match measure {
-        LedgerMeasure::Work(work) => incident_measures().any(|one| one == work),
-        LedgerMeasure::Failures => true,
-        LedgerMeasure::LongestRun
-        | LedgerMeasure::WaitingAtOnce
-        | LedgerMeasure::Used
-        | LedgerMeasure::SecondsRead
-        | LedgerMeasure::SecondsNearLimit
-        | LedgerMeasure::SecondsAtLimit
-        | LedgerMeasure::ActiveEstimate
-        | LedgerMeasure::ActiveSamples => false,
-    }
+    HeavyMeasure::all().any(|one| LedgerMeasure::from(one) == measure)
 }

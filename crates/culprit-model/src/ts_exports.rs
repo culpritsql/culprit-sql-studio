@@ -49,6 +49,7 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::workload::family::FollowedAs::export(&config)?;
     crate::workload::family::WorkExtent::export(&config)?;
     crate::ledger::TextRules::export(&config)?;
+    crate::workload::heavy::HeavyMeasure::export(&config)?;
     crate::workload::heavy::HeavyStatement::export(&config)?;
     crate::workload::heavy::HeavyWork::export(&config)?;
     crate::workload::heavy::ReadPart::export(&config)?;

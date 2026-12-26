@@ -1,4 +1,5 @@
 use super::*;
+use crate::capture_fixtures::clickhouse::clickhouse_repeated_failures;
 use crate::capture_fixtures::diagnostic_originals::DiagnosticOriginalCase as Case;
 use crate::capture_fixtures::diagnostic_originals::diagnostic_original_evidence;
 use culprit_evidence::delivery::contract::Contract;
@@ -97,8 +98,6 @@ fn qualified_positive_source_conditions_keep_exact_originals_without_creating_a_
         (Case::MssqlDatabaseExtendedEvent, 2),
         (Case::Cleanup, 1),
         (Case::Temporary, 2),
-        (Case::HistoryException, 1),
-        (Case::HistoryAborted, 1),
     ] {
         let (source, rows) = diagnostic_original_evidence(case);
         let original = rows.clone();
@@ -133,6 +132,9 @@ fn genuine_zero_unknown_usage_native_regular_or_unknown_outcome_and_explicit_neg
         Case::TemporaryZero,
         Case::TemporaryUnknown,
         Case::TemporaryNegativePeer,
+        // The hours of the statement decide about its failures.
+        Case::HistoryException,
+        Case::HistoryAborted,
         Case::HistoryRegular,
         Case::HistoryUnknown,
         Case::HistoryZero,
@@ -200,37 +202,6 @@ fn reobserved_native_failure_slots_and_replaced_values_revise_existing_groups_wi
     let absent = observe(&empty, &rows, Some(&replacement.checkpoint), "buffer-retention-empty");
     assert_eq!(absent.checkpoint.episodes.len(), 2);
     assert!(absent.checkpoint.episodes.iter().all(|episode| episode.recovery.is_none()));
-}
-
-#[test]
-fn same_query_store_native_interval_plan_outcome_reconciles_all_original_fragments_without_summing_or_counting_executions()
- {
-    let (mut source, rows) = diagnostic_original_evidence(Case::HistoryException);
-    let first = observe(&source, &rows, None, "history-first");
-    let first_episode = &first.checkpoint.episodes[0];
-    let (_, mut corrected) = diagnostic_original_evidence(Case::HistoryMultipleFragments);
-    source_at(&mut source, 2);
-    let second = observe(&source, &corrected, Some(&first.checkpoint), "history-active-flush");
-    let episode = &second.checkpoint.episodes[0];
-    assert_eq!(second.checkpoint.episodes.len(), 1);
-    assert_eq!(episode.id, first_episode.id);
-    assert_eq!(episode.first, first_episode.first);
-    let Some(DiagnosticReport::OriginalObservation { peers, .. }) = &episode.report else { panic!() };
-    assert_eq!(peers.len(), 1, "both native fragments are retained rather than selecting or summing one");
-    assert_eq!(second.revisions[0].inputs.len(), 2);
-    let TelemetryRecord::QueryRuntime(row) = &mut corrected[0] else { unreachable!() };
-    row.key.native.id = "9998".into();
-    row.executions = culprit_model::Counter::new(2);
-    source_at(&mut source, 4);
-    let third = observe(&source, &corrected, Some(&second.checkpoint), "history-correction");
-    assert_eq!(third.checkpoint.episodes.len(), 1);
-    assert_eq!(third.checkpoint.episodes[0].id, first_episode.id);
-    assert_eq!(third.checkpoint.episodes[0].lifecycle, DiagnosticLifecycle::Uncertain);
-    assert!(third.checkpoint.episodes[0].recovery.is_none());
-    source_at(&mut source, 6);
-    let empty = observe(&source, &[], Some(&third.checkpoint), "history-retention-empty");
-    assert_eq!(empty.checkpoint.episodes.len(), 1);
-    assert!(empty.checkpoint.episodes[0].recovery.is_none());
 }
 
 #[test]
@@ -314,30 +285,30 @@ async fn actual_original_queue_commits_classified_facts_once_and_preserves_resol
 
 #[tokio::test]
 async fn actual_queue_reconciles_repeated_memory_and_history_sources_and_healthy_negatives_with_no_native_reopen() {
-    for (case, expected) in [(Case::Memory, 2), (Case::MemoryPool, 2), (Case::HistoryException, 1)] {
+    let (mut failed, failures) = clickhouse_repeated_failures(&["941122"]);
+    source_at(&mut failed, 0);
+    let evidence = [
+        (diagnostic_original_evidence(Case::Memory), 2, false),
+        (diagnostic_original_evidence(Case::MemoryPool), 2, false),
+        ((failed, failures), 1, true),
+    ];
+    for ((source, records), expected, asks) in evidence {
         let mut harness = Harness::new().await;
-        let (source, records) = diagnostic_original_evidence(case);
-        let first = harness.capture(Frame { source: source.clone(), records: records.clone() }).await;
+        let budget = CollectionBudget { max_queries: 2, ..Default::default() };
+        let frame = Frame { source: source.clone(), records: records.clone() };
+        let first = harness.capture_with_budget(frame, budget.clone()).await;
         assert_eq!(harness.work(1).await, 1);
-        let checkpoint = harness.checkpoint().await;
-        if case != Case::HistoryException {
-            assert!(checkpoint.episodes.is_empty())
-        } else {
-            assert_eq!(checkpoint.episodes.len(), expected);
-            assert!(checkpoint.episodes.iter().all(DiagnosticEpisode::has_owed_question));
-        }
+        let ongoing = harness.checkpoint().await.episodes;
+        assert_eq!(ongoing.len(), if asks { expected } else { 0 });
+        assert!(ongoing.iter().all(DiagnosticEpisode::has_owed_question));
         let original = harness.revisions(&first).await.into_iter().map(|revision| revision.episode).collect::<Vec<_>>();
         let mut next = source;
         source_at(&mut next, 2);
-        let repeated = harness.capture(Frame { source: next, records }).await;
+        let repeated = harness.capture_with_budget(Frame { source: next, records }, budget).await;
         assert_eq!(harness.work(1).await, 1);
-        let checkpoint = harness.checkpoint().await;
-        if case != Case::HistoryException {
-            assert!(checkpoint.episodes.is_empty())
-        } else {
-            assert_eq!(checkpoint.episodes.len(), expected);
-            assert!(checkpoint.episodes.iter().all(DiagnosticEpisode::has_owed_question));
-        }
+        let ongoing = harness.checkpoint().await.episodes;
+        assert_eq!(ongoing.len(), if asks { expected } else { 0 });
+        assert!(ongoing.iter().all(DiagnosticEpisode::has_owed_question));
         let repeated_episodes = harness.revisions(&repeated).await;
         assert_eq!(repeated_episodes.len(), expected);
         for episode in repeated_episodes.into_iter().map(|revision| revision.episode) {
@@ -375,7 +346,8 @@ fn an_empty_original_still_requires_the_capture_for_that_source() {
 }
 
 fn original_fragments() -> (CollectionDescription, Vec<ExportedRecord>, DiagnosticObservationUpdate) {
-    let (source, rows) = diagnostic_original_evidence(Case::HistoryMultipleFragments);
+    let (mut source, rows) = clickhouse_repeated_failures(&["941122"]);
+    source_at(&mut source, 0);
     let update = observe(&source, &rows, None, "complete-original-fragments");
     let capture = &update.checkpoint.episodes[0].first.capture;
     let exports = rows.into_iter().map(|row| ExportedRecord::new(&source, capture, row).unwrap()).collect();
@@ -386,7 +358,7 @@ fn original_fragments() -> (CollectionDescription, Vec<ExportedRecord>, Diagnost
 fn a_reopened_group_preserves_its_source_positions_when_fragments_arrive_in_reverse() {
     let (source, rows, expected) = original_fragments();
     let revision = &expected.revisions[0];
-    assert_eq!(revision.inputs.len(), 2);
+    assert_eq!(revision.inputs.len(), 5);
     let reversed = rows
         .iter()
         .zip(&revision.inputs)

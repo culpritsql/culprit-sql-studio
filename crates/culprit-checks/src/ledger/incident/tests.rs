@@ -4,13 +4,16 @@ use culprit_model::{
     NativeQueryIdentity, WaitClass,
     cause::CauseSubject,
     derived_diagnosis::CollectedQueryPopulation,
-    ledger::{Covered, LedgerKey, LedgerMeasure, TextRules},
-    workload::{family::WorkExtent, heavy::FinishedHour, share::WorkMeasure},
+    ledger::{Covered, LedgerKey, TextRules},
+    workload::{
+        family::WorkExtent,
+        heavy::{FinishedHour, HeavyMeasure},
+    },
 };
 
-const WAIT: WorkMeasure = WorkMeasure::Wait { class: WaitClass::Lock };
+const WAIT: HeavyMeasure = HeavyMeasure::Wait { class: WaitClass::Lock };
 
-fn heavy(hour: i64, measure: WorkMeasure, is_unusual: bool) -> HeavyStatement {
+fn heavy(hour: i64, measure: HeavyMeasure, is_unusual: bool) -> HeavyStatement {
     HeavyStatement {
         statement: with_text("SELECT 1"),
         text_rules: TEXT_RULES,
@@ -19,10 +22,10 @@ fn heavy(hour: i64, measure: WorkMeasure, is_unusual: bool) -> HeavyStatement {
         queries: vec![NativeQueryIdentity { query_id: "7".into(), qualifiers: Default::default() }],
         work: vec![HeavyWork {
             measure,
-            own_seconds: 400,
-            whole_seconds: 400,
+            own: 400,
+            whole: 400,
             extent: WorkExtent::Exact,
-            highest_before_seconds: 0,
+            highest_before: 0,
             hours_read: 24,
             last: None,
             is_unusual,
@@ -32,7 +35,7 @@ fn heavy(hour: i64, measure: WorkMeasure, is_unusual: bool) -> HeavyStatement {
 
 /// The statement needed nothing in these hours.
 fn quiet(hours: impl IntoIterator<Item = i64>) -> Ledger {
-    let whole = LedgerKey { subject: CauseSubject::Database, by: None, measure: LedgerMeasure::Work(WAIT) };
+    let whole = LedgerKey { subject: CauseSubject::Database, by: None, measure: WAIT.into() };
     let quiet = |hour| at(hour, page(1, Covered::whole(), &[(whole.clone(), sum(HEAVY_HOUR_MS))]));
     Ledger::of(hours.into_iter().map(quiet), hours_to_follow(UtcHour(104)))
 }
@@ -68,7 +71,7 @@ fn so_far(minutes: i64, heavy: HeavyStatement) -> HeavyStatement {
 #[test]
 fn only_work_that_is_not_normal_opens_an_incident() {
     let mut both = heavy(100, WAIT, true);
-    both.work.push(HeavyWork { measure: WorkMeasure::Elapsed, is_unusual: false, ..both.work[0].clone() });
+    both.work.push(HeavyWork { measure: HeavyMeasure::Elapsed, is_unusual: false, ..both.work[0].clone() });
     assert_eq!(opening(&both, &quiet([])), Some(heavy(100, WAIT, true)));
     assert_eq!(opening(&heavy(100, WAIT, false), &quiet([])), None);
 }
@@ -90,7 +93,7 @@ fn it_goes_on_while_the_statement_needs_as_much_of_the_same() {
     // The same hour again, another kind of work and another statement say nothing about it.
     assert_eq!(after(&opened, 100, &[heavy(100, WAIT, true)], &quiet([])), AfterHour::Known);
     assert_eq!(after(&opened, 99, &[heavy(99, WAIT, true)], &quiet([])), AfterHour::Undecided);
-    assert_eq!(after(&opened, 101, &[heavy(101, WorkMeasure::Elapsed, true)], &quiet([])), AfterHour::Undecided);
+    assert_eq!(after(&opened, 101, &[heavy(101, HeavyMeasure::Elapsed, true)], &quiet([])), AfterHour::Undecided);
     let other = HeavyStatement { statement: with_text("SELECT 2"), ..still[0].clone() };
     assert_eq!(after(&opened, 101, &[other], &quiet([])), AfterHour::Undecided);
 }
@@ -128,7 +131,7 @@ fn it_comes_back_within_a_day_after_the_first_quiet_hour() {
 fn only_the_same_work_of_the_same_statement_comes_back() {
     let opened = heavy(100, WAIT, true);
     let is_back = |now: &HeavyStatement| comes_back(&opened, UtcHour(103), now);
-    let mut both = heavy(107, WorkMeasure::Elapsed, true);
+    let mut both = heavy(107, HeavyMeasure::Elapsed, true);
     assert!(!is_back(&both), "it's a problem of another kind");
     both.work.extend(heavy(107, WAIT, true).work);
     assert!(is_back(&both));
@@ -168,10 +171,10 @@ fn an_hour_that_goes_on_is_seen_once_and_again_at_its_end() {
 #[test]
 fn only_the_end_of_the_hour_that_opened_it_gives_the_final_numbers() {
     let opened = so_far(20, heavy(100, WAIT, true));
-    let final_work = |measure| HeavyWork { whole_seconds: 4_000, ..heavy(100, measure, true).work.remove(0) };
+    let final_work = |measure| HeavyWork { whole: 4_000, ..heavy(100, measure, true).work.remove(0) };
     let ended = |change: fn(&mut RecordedHour)| {
         let HeavyStatement { statement, text_rules, .. } = opened.clone();
-        let work = vec![final_work(WAIT), final_work(WorkMeasure::Elapsed)];
+        let work = vec![final_work(WAIT), final_work(HeavyMeasure::Elapsed)];
         let mut read = RecordedHour { finished: vec![FinishedHour { statement, text_rules, work }], ..read(100, &[]) };
         change(&mut read);
         read

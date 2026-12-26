@@ -195,7 +195,6 @@ pub(super) fn project(
         revisions.is_read_complete(),
     )?;
     let database = primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
-    let query_history = crate::native_spec(replay.engine.owner()).query_history();
     let mut output = Vec::with_capacity(history.entries.len());
     let mut without_evidence = Vec::new();
     for entry in history.entries {
@@ -213,7 +212,7 @@ pub(super) fn project(
             }
             explained => (explained?, explanations.earlier_answer(episode)?.map(|(earlier, _)| earlier)),
         };
-        let original_interval = query_history.episode_interval(episode);
+        let original_interval = explanations.recorded_interval(episode)?;
         let engine = replay.engine.id();
         let mut incident =
             explanation.finish(verdict, engine, entry, description, database.clone(), original_interval)?;

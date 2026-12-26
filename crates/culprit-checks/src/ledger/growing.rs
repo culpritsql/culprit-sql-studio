@@ -2,7 +2,7 @@
 //! of the weeks before.
 use super::{
     Ledger, OlderAmounts,
-    heavy_hour::{own_key, whole_key},
+    heavy_hour::{database_key, own_key},
 };
 use culprit_check_kit::evidence::HIGH_MS_A_DAY;
 use culprit_model::{
@@ -32,7 +32,7 @@ pub(super) fn growing<'a>(
     ledger: &Ledger,
     statements: impl Iterator<Item = (&'a StatementId, &'a StatementId)>,
 ) -> Option<Vec<GrowingWork>> {
-    let whole = days(ledger, &whole_key(WorkMeasure::Elapsed))?;
+    let whole = days(ledger, &database_key(WorkMeasure::Elapsed))?;
     let of_statement = |(listed, goes_on_as): (&StatementId, &StatementId)| {
         let own = days(ledger, &own_key(goes_on_as, WorkMeasure::Elapsed))?;
         // After a holiday everything has more to do, and then no statement is the reason.
@@ -41,7 +41,7 @@ pub(super) fn growing<'a>(
     };
     let mut grown: Vec<_> = statements.filter_map(of_statement).collect();
     if grown.is_empty() && whole.iter().all(|day| day.has_grown(1.0)) {
-        grown.extend(found(ledger, None, &whole_key(WorkMeasure::Calls), &whole));
+        grown.extend(found(ledger, None, &database_key(WorkMeasure::Calls), &whole));
     }
     Some(grown)
 }

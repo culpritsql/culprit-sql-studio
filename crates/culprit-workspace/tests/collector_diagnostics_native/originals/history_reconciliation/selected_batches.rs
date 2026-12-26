@@ -230,7 +230,7 @@ async fn cancellation_at_real_sibling_body_eof_keeps_the_input_pending_without_c
     let mut fixture = History::new().await;
     let (_, original, _) = fixture.process(frame(0, 4)).await;
     let mut repeated = frame(0, 4);
-    source_at(&mut repeated.source, 6);
+    read_at(&mut repeated.source, 6);
     let capture = fixture.harness.capture_with_budget(repeated, budget()).await;
     let before = fixture.harness.calls.counts();
     let object = original

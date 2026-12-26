@@ -67,13 +67,10 @@ impl ReportedEpisode for DiagnosticEpisode {
             if self.lifecycle == DiagnosticLifecycle::Resolved {
                 Some(incident::verification())
             } else {
-                incident::next_step(opened)
+                self.answered_next_step().or_else(|| incident::next_step(opened))
             }
         } else {
-            self.source_reads.iter().find_map(|stage| match &stage.state {
-                SourceReadStageState::Answered { answer } => answer.history_next_step(),
-                _ => None,
-            })
+            self.answered_next_step()
         };
         let mut guidance =
             Guidance { condition, next_step, signal_reasons: self.signal.recorded_details(), read_reasons: Vec::new() };
@@ -88,7 +85,8 @@ impl ReportedEpisode for DiagnosticEpisode {
         guidance.signal_reasons.extend(self.goes_on_in.as_ref().map(culprit_checks::blocking::goes_on_in));
         match &self.recovery {
             Some(DiagnosticRecoveryProof::QuietHours { since, until, .. }) => {
-                guidance.signal_reasons.push(incident::over(since, until));
+                let over = self.signal.heavy_statement().map(|opened| incident::over(opened, since, until));
+                guidance.signal_reasons.extend(over);
             }
             Some(DiagnosticRecoveryProof::HistoryReplaced { at, .. }) => {
                 guidance.signal_reasons.push(incident::replaced(at));
@@ -125,6 +123,16 @@ impl ReportedEpisode for DiagnosticEpisode {
             guidance.record_stage(&stage.state, details);
         }
         guidance
+    }
+}
+
+impl DiagnosticEpisode {
+    /// What the answer of one of its questions says to do.
+    fn answered_next_step(&self) -> Option<Message> {
+        self.source_reads.iter().find_map(|stage| match &stage.state {
+            SourceReadStageState::Answered { answer } => answer.history_next_step(),
+            _ => None,
+        })
     }
 }
 

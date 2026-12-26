@@ -22,6 +22,9 @@ pub const QUESTIONS: Questions = Questions {
             Asks::Nothing { reason: "Culprit has no read for the work of one running request yet." }
         }
         SharedTrigger::Deadlock | SharedTrigger::HeavyStatement => Asks::OwnReport,
+        SharedTrigger::FailingStatement => {
+            Asks::Nothing { reason: "YugabyteDB doesn't count the failed runs of a statement." }
+        }
     },
     own: &[YugabyteDiagnosticIncident::ASKS],
     unasked: &[

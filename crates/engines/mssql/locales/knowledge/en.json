@@ -3126,7 +3126,6 @@
   "who.mssql.movement": "SQL Server says why the data movement stopped. It doesn't say which person or job stopped it.",
   "who.mssql.out_of_memory": "SQL Server recorded that it ran out of memory. It doesn't say which request used the most of it.",
   "who.mssql.page": "No reading shows which task had the page. Most page waits end before a second look.",
-  "who.mssql.stopped": "Query Store says that these executions didn't finish. It doesn't say who or what stopped them.",
   "who.mssql.temporary_space": "No reading shows which session filled the space.",
   "who.mssql.tier": "The counters show which limit was reached. They don't say which statement used the most of it.",
   "who.mssql.versions": "No reading shows the transaction that keeps the old row versions."

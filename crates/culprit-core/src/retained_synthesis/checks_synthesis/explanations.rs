@@ -24,11 +24,12 @@ use super::{
 };
 use crate::retained_synthesis::collected_evidence::native_operations::{OperationalProjection, declared_meaning};
 use culprit_model::{
-    derived_diagnosis::DerivedClaimKind, i18n::Message, locate_error, workload::heavy::HeavyStatement,
+    TelemetryInterval, derived_diagnosis::DerivedClaimKind, i18n::Message, locate_error,
+    workload::heavy::HeavyStatement,
 };
 pub use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation as Explanation;
 use culprit_protocol::{
-    DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle,
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle, TelemetryRange,
     activity::{ChainRead, ChainReads},
     derived_diagnosis::participants::DerivedParticipants,
     diagnostic_revision::{Recurrence, RevisionEvidence},
@@ -139,6 +140,17 @@ impl<'a> IncidentExplanations<'a> {
         self.explain(episode, report, roster, None)
     }
 
+    /// The same for an incident of a statement, whose hour is ranked again.
+    #[cfg(test)]
+    pub(super) fn for_hour_in(
+        &self,
+        episode: &DiagnosticEpisode,
+        roster: &Roster,
+        rankings: &dyn ReportPartsBuilder,
+    ) -> Result<JudgedExplanation> {
+        self.explain(episode, self.select_report(episode)?, roster, Some(rankings))
+    }
+
     /// The batch has already checked engine ownership for this selection before running any checks.
     pub(super) fn for_replay(
         &self,
@@ -189,6 +201,19 @@ impl<'a> IncidentExplanations<'a> {
         case.add(opening)?;
         hit_most_often.into_iter().for_each(|sentence| case.claim(DerivedClaimKind::Observed, sentence));
         Ok((case, earlier))
+    }
+
+    /// The interval of a query history that showed the incident last. A search by time also finds it by that.
+    pub(super) fn recorded_interval(&self, episode: &DiagnosticEpisode) -> Result<Option<TelemetryInterval>> {
+        let Some(capture) = self.originals.capture(&episode.latest.capture_ref())? else { return Ok(None) };
+        let original = capture.projection();
+        if original.source().query_history().is_none() {
+            return Ok(None);
+        }
+        Ok(match original.source().observation.range()?.canonical()? {
+            TelemetryRange::NativeInterval { interval } => Some(interval),
+            _ => None,
+        })
     }
 
     fn select_report<'r>(&self, episode: &'r DiagnosticEpisode) -> Result<Option<SelectedReport<'a, 'r>>> {

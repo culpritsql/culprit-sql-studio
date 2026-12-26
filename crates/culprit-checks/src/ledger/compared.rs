@@ -1,7 +1,13 @@
 //! What the hours before say about the main statements of an hour.
 use super::{
-    HeavyHour, HoursBefore, Ledger, OlderAmounts, ReadInterval, contended::contended, growing::growing,
-    heavy_hour::own_key, next_page_of, older::known, over_day::share_over_day, page_of, take,
+    HeavyHour, HoursBefore, Ledger, OlderAmounts, ReadInterval,
+    contended::contended,
+    growing::growing,
+    heavy_hour::{finished_work, heavy_work, own_key},
+    next_page_of,
+    older::known,
+    over_day::share_over_day,
+    page_of, take,
 };
 use crate::{
     query_family::{
@@ -12,12 +18,12 @@ use crate::{
     work_share,
 };
 use culprit_model::{
-    Digest, Result, TelemetryInterval, UtcInstant,
+    Digest, NativeQueryIdentity, Result, TelemetryInterval, UtcInstant,
     cause::CauseSubject,
     ledger::{EarlierPages, HourPage, LedgerKey, OlderHours, Reading, UtcHour},
     workload::{
-        family::{FollowedAs, StatementFamily, StatementId},
-        heavy::{FinishedHour, HeavyStatement, ReadPart},
+        family::{FamilyMember, FollowedAs, StatementFamily, StatementId},
+        heavy::{FinishedHour, HeavyMeasure, HeavyStatement, HeavyWork, ReadPart},
         share::{CallPattern, ComparedStatement, FollowedStatement, RankedStatements},
     },
 };
@@ -152,10 +158,10 @@ pub fn compare(ranked: &mut RankedStatements, page: &mut HourPage, saved: &Earli
             }));
         }
         call_patterns.extend(call_pattern_of(&ledger, statement, id)?);
-        heavy.extend(heavy_statement(&ledger, statement, id, page.hour, so_far.clone()));
+        heavy.extend(heavy_statements(&ledger, statement, id, page.hour, so_far.clone()));
     }
     let finished = was_large.into_iter().map(|id| FinishedHour {
-        work: limit.finished_work(&ledger, &id),
+        work: finished_work(&ledger, &id),
         statement: id,
         text_rules: TEXT_RULES,
     });
@@ -183,23 +189,39 @@ fn known_before(hours: &[HourPage], older: &[&OlderHours]) -> KnownStatements {
     KnownStatements::of(hours.chain(older.iter().flat_map(|other| other.statements.clone())))
 }
 
-/// `None` if none of its work was a large part of the ledger's last hour.
-fn heavy_statement(
+/// Its time and its failures, as far as they were a large part of the ledger's last hour. Each of the two is a trouble of
+/// its own: it starts and ends alone, and other questions are asked about it.
+fn heavy_statements(
     ledger: &Ledger,
     statement: &StatementFamily,
     goes_on_as: &StatementId,
     hour: UtcHour,
     so_far: Option<ReadPart>,
-) -> Option<HeavyStatement> {
-    let heavy = HeavyStatement {
+) -> Vec<HeavyStatement> {
+    let Some(start) = hour.start() else { return Vec::new() };
+    let is_failure = |work: &HeavyWork| work.measure == HeavyMeasure::FailedRuns;
+    let (failures, time) = heavy_work(ledger, goes_on_as).into_iter().partition(is_failure);
+    let all = statement.members.iter().map(|member| member.query.clone()).collect();
+    let heavy = [(time, all), (failures, failed_queries(statement))].map(|(work, queries)| HeavyStatement {
         statement: goes_on_as.clone(),
         text_rules: TEXT_RULES,
-        hour: hour.start()?,
-        so_far,
-        queries: statement.members.iter().map(|member| member.query.clone()).collect(),
-        work: HeavyHour::LIMIT.heavy_work(ledger, goes_on_as),
-    };
-    heavy.is_valid().then_some(heavy)
+        hour: start.clone(),
+        so_far: so_far.clone(),
+        queries,
+        work,
+    });
+    heavy.into_iter().filter(HeavyStatement::is_valid).collect()
+}
+
+/// The queries of which some runs failed in this interval, the one that failed most often first. An earlier part of the
+/// hour can have all of them. Then this one has nothing to show.
+fn failed_queries(statement: &StatementFamily) -> Vec<NativeQueryIdentity> {
+    let failed =
+        |member: &FamilyMember| -> f64 { member.periods.iter().filter_map(|period| period.work.failed_calls).sum() };
+    let members = statement.members.iter().map(|member| (failed(member), &member.query));
+    let mut members: Vec<_> = members.filter(|(failed, _)| *failed > 0.0).collect();
+    members.sort_by(|(one, _), (other, _)| other.total_cmp(one));
+    members.into_iter().map(|(_, query)| query.clone()).collect()
 }
 
 #[cfg(test)]

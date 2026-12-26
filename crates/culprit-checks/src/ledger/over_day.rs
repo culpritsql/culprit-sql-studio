@@ -21,7 +21,7 @@ pub(super) fn share_over_day(
     measure: WorkMeasure,
     also_in_callers: bool,
 ) -> Option<RecordedShare> {
-    let keys = [own_key(statement, measure), whole_key(measure), LedgerKey::calls_of(statement.clone())];
+    let keys = [own_key(statement, measure), whole_key(statement, measure), LedgerKey::calls_of(statement.clone())];
     let [own, whole, calls] = keys.each_ref().map(|key| ledger.hours(key).collect::<Vec<_>>());
     let hours = own.iter().zip(&whole).zip(&calls).rev().take(HOURS).rev();
     let read = hours.filter(|((own, whole), _)| own.1.is_whole() && whole.1.is_whole());

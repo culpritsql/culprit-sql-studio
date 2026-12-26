@@ -5,15 +5,17 @@ use super::{
     DiagnosticObservationUpdate, DiagnosticOriginalRow, DiagnosticRecoveryProof, DiagnosticSignal, OriginalEvidence,
     Result, TelemetryRecord, invalid,
 };
+use crate::engines::native_spec_for_id;
 use crate::telemetry::{DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticReport, DiagnosticScope};
 use culprit_checks::ledger::{AfterHour, Ledger, OpenIncident, after_hour, comes_back, opening, whole_hour};
 use culprit_evidence::original_projection::statements::StatementRecord;
 use culprit_model::{
     NativeQueryIdentity,
-    derived_diagnosis::CollectedQueryPopulation,
+    derived_diagnosis::{CollectedQueryPopulation, runtime::MeasurementRules},
     ledger::UtcHour,
     locate_error,
     runtime_measurement::{RuntimeMeasurement, RuntimeMetricKey},
+    statement_metrics::RunEnd,
     workload::heavy::{HeavyStatement, HeavyWork},
 };
 use culprit_protocol::{
@@ -37,7 +39,7 @@ pub struct HeavyStatementEvidence<'a> {
 
 /// The rows of one statement.
 struct StatementRows {
-    /// The one that took the most time comes first.
+    /// The one that took the most time comes first. Of a statement that fails, only the runs that failed.
     measured: Vec<DiagnosticEvidenceRef>,
     /// The rows with its text, if this capture doesn't have it.
     definitions: Vec<DiagnosticEvidenceRef>,
@@ -52,7 +54,9 @@ impl<'a> HeavyStatementEvidence<'a> {
         recorded: &'a RecordedHour,
     ) -> Result<Self> {
         DiagnosticOriginals::new(source, input, rows)?;
-        let rows = rows_of_each(source.query_history(), rows, recorded)?;
+        let profile = native_spec_for_id(&source.target.engine()).record_profile();
+        let rules = profile.map(MeasurementRules::of).unwrap_or_default();
+        let rows = rows_of_each(source.query_history(), rows, recorded, rules)?;
         if !recorded.is_valid()
             || !source.read_hour_until(&recorded.until)
             || rows.iter().any(|rows| rows.measured.is_empty())
@@ -93,7 +97,7 @@ impl<'a> HeavyStatementEvidence<'a> {
                     definitions: rows.definitions.clone(),
                     verdict: None,
                 });
-                // The hour already says everything, so there's no question to ask.
+                // The hour already says everything about its time. What is asked about failures is planned for itself.
                 (episode.analysis, episode.issue) = (DiagnosticAnalysisStatus::Recorded, None);
                 Ok(())
             };
@@ -283,21 +287,29 @@ fn signal(opened: HeavyStatement, first: &DiagnosticEvidenceRef) -> DiagnosticSi
 }
 
 /// The rows of this history, for each statement of the hour.
-fn rows_of_each(
+fn rows_of_each<'a>(
     history: Option<&QueryHistoryDescription>,
-    rows: &[DiagnosticOriginalRow<'_>],
+    rows: &'a [DiagnosticOriginalRow<'a>],
     recorded: &RecordedHour,
+    rules: MeasurementRules,
 ) -> Result<Vec<StatementRows>> {
     let mut statements = HashMap::<&str, Vec<_>>::new();
     for (index, heavy) in recorded.heavy.iter().enumerate() {
-        for query in &heavy.queries {
-            statements.entry(&query.query_id).or_default().push((index, &query.qualifiers));
+        for (place, query) in heavy.queries.iter().enumerate() {
+            statements.entry(&query.query_id).or_default().push((index, place, &query.qualifiers));
         }
     }
     let mut found = Vec::new();
     found.resize_with(recorded.heavy.len(), Vec::new);
-    let mut add = |query: &str, own: &BTreeMap<String, String>, row| {
-        for (index, _) in statements.get(query).into_iter().flatten().filter(|(_, qualifiers)| *qualifiers == own) {
+    let mut add = |query: &str, own: &BTreeMap<String, String>, row: MeasuredRow<'a>| {
+        let named = statements.get(query).into_iter().flatten().filter(|(_, _, qualifiers)| *qualifiers == own);
+        for (index, place, _) in named {
+            let row = match (recorded.heavy[*index].is_about_failures(), row.failed) {
+                (false, _) => row,
+                // The query that failed most often comes first, because the question is about its first row.
+                (true, Some(runs)) => MeasuredRow { place: *place, amount: runs, ..row },
+                (true, None) => continue,
+            };
             found[*index].push(row);
         }
     };
@@ -305,14 +317,18 @@ fn rows_of_each(
         match (row.record, history) {
             (TelemetryRecord::QueryRuntime(runtime), Some(history)) if is_of(history, runtime, recorded)? => {
                 if let Some(query) = &runtime.key.references.query {
-                    let measured = MeasuredRow { time: time(runtime), row: row.reference, counted: None };
+                    let has_failed = rules.run_end(&runtime.key.native) == Some(RunEnd::Failed);
+                    let failed = has_failed.then(|| runtime.executions.get() as f64);
+                    let (row, amount) = (row.reference, time(runtime));
+                    let measured = MeasuredRow { place: 0, amount, failed, row, counted: None };
                     add(&query.native.id, &query.native.qualifiers, measured);
                 }
             }
             (record, None) => {
                 for sample in counted(record).iter().map(StatementPoint::sample) {
                     let query = &sample.identity;
-                    let measured = MeasuredRow { time: counted_time(sample), row: row.reference, counted: Some(query) };
+                    let (row, amount) = (row.reference, counted_time(sample));
+                    let measured = MeasuredRow { place: 0, amount, failed: None, row, counted: Some(query) };
                     add(&query.query_id, &query.qualifiers, measured);
                 }
             }
@@ -324,7 +340,11 @@ fn rows_of_each(
 
 #[derive(Clone, Copy)]
 struct MeasuredRow<'a> {
-    time: f64,
+    /// Of its query, if that decides which row comes first.
+    place: usize,
+    /// The time of its runs, or how many of them failed.
+    amount: f64,
+    failed: Option<f64>,
     row: &'a DiagnosticEvidenceRef,
     /// The one it counts. Its text is in another capture.
     counted: Option<&'a NativeQueryIdentity>,
@@ -333,8 +353,11 @@ struct MeasuredRow<'a> {
 impl StatementRows {
     fn costliest(mut rows: Vec<MeasuredRow<'_>>, texts: &[RecordedText]) -> Self {
         // Rows that arrive in another order have to give the same incident.
-        let place = |of: &MeasuredRow<'_>| (of.row.batch_id.clone(), of.row.row_ordinal);
-        rows.sort_by(|one, other| other.time.total_cmp(&one.time).then_with(|| place(one).cmp(&place(other))));
+        let position = |of: &MeasuredRow<'_>| (of.row.batch_id.clone(), of.row.row_ordinal);
+        rows.sort_by(|one, other| {
+            let of_query = one.place.cmp(&other.place).then_with(|| other.amount.total_cmp(&one.amount));
+            of_query.then_with(|| position(one).cmp(&position(other)))
+        });
         let mut chosen = Self { measured: Vec::new(), definitions: Vec::new() };
         for MeasuredRow { row, counted, .. } in rows {
             if !chosen.measured.contains(row) {

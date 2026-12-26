@@ -2,11 +2,11 @@
 use super::{MssqlPrerequisite, TelemetryRecord};
 use crate::telemetry::{
     CollectionDescription, DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal,
-    EngineSignal, ExportedRecord, NativeDiagnosticReport, SourceReadExecutionScope, SourceReadFocus,
-    SourceReadPrerequisite, SourceReadQuestion,
+    DiagnosticSourceKind, EngineSignal, ExportedRecord, NativeDiagnosticReport, SourceReadExecutionScope,
+    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, diagnostic_original_source_kind,
 };
 use culprit_model::error::Result;
-use culprit_mssql::source_read::prerequisite::selection::ReadTrigger;
+use culprit_mssql::{query_store::failure, source_read::prerequisite::selection::ReadTrigger};
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{ActivityCondition, NativeReadContext, QueryIdGeneration};
 
@@ -55,7 +55,17 @@ impl DiagnosticEpisode {
                     condition: DiagnosticOriginalCondition::Mssql(condition), ..
                 },
                 Some(DiagnosticReport::OriginalObservation { .. }),
-            ) => ReadTrigger::from_original(condition, QueryIdGeneration::of_scope(&self.scope)),
+            ) => ReadTrigger::from_original(condition),
+            (
+                DiagnosticSignal::OriginalObservation {
+                    condition: DiagnosticOriginalCondition::HeavyStatement { opened },
+                    ..
+                },
+                Some(DiagnosticReport::OriginalObservation { .. }),
+            ) if opened.is_about_failures() => Some(ReadTrigger::History {
+                query: opened.queries.first()?,
+                query_ids: QueryIdGeneration::of_scope(&self.scope),
+            }),
             (DiagnosticSignal::ClientResultOutput { key, statement_identity: Some(statement) }, None) => {
                 self.output_grant_question()?;
                 Some(ReadTrigger::ClientOutput { key, statement })
@@ -115,10 +125,15 @@ impl SourceReadFocus {
         if let TelemetryRecord::Activity(original) = row {
             return prerequisite.matches_activity(source, original, &self.target, &self.basis);
         }
+        if let TelemetryRecord::QueryRuntime(runs) = row {
+            let is_history = diagnostic_original_source_kind(source) == Some(DiagnosticSourceKind::QueryHistory);
+            let failure = failure::from_runtime(&source.target.engine(), &source.source, runs);
+            return is_history && failure.is_some_and(|failure| prerequisite.matches_failure(&failure));
+        }
         let Some(DiagnosticOriginalCondition::Mssql(condition)) = DiagnosticOriginalCondition::from_record(source, row)
         else {
             return false;
         };
-        prerequisite.matches_original_condition(condition, row.cleanup_boundary())
+        prerequisite.matches_original_condition(&condition, row.cleanup_boundary())
     }
 }

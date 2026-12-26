@@ -23,14 +23,6 @@ pub trait NativeQueryHistory: Send + Sync {
     fn page_summarizer(&self) -> NativePageSummarizer {
         |_, _| None
     }
-
-    /// Extract a native query-history interval for an original-observation diagnostic episode, if owned by this engine.
-    fn episode_interval(
-        &self,
-        _episode: &crate::telemetry::DiagnosticEpisode,
-    ) -> Option<culprit_model::time::TelemetryInterval> {
-        None
-    }
 }
 
 impl NativeQueryHistory for super::Portable {}

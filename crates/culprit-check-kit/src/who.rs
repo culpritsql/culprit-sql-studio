@@ -78,6 +78,15 @@ pub const MEASURED_STATEMENT: Responsibility = Responsibility::OneOf {
     unknown: || message!("view.case.who.measured_statement"),
 };
 
+/// The history of a statement says that its runs were stopped or failed. It has no error text.
+pub const STOPPED_STATEMENT: Responsibility = Responsibility::OneOf {
+    who: &[
+        Suspect::Statement(StatementEvidence::MeasuredWork),
+        Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::EngineReported),
+    ],
+    unknown: || message!("view.case.who.stopped_statement"),
+};
+
 /// One statement, or all of them together, takes more time from week to week.
 pub const GROWING_WORK: Responsibility = Responsibility::OneOf {
     who: &[Suspect::Statement(StatementEvidence::MeasuredWork)],

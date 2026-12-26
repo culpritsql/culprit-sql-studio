@@ -134,8 +134,8 @@ pub enum DiagnosticOriginalCondition {
         #[ts(optional)]
         statement: Option<Digest>,
     },
-    /// A statement needed a large part of an hour, far more than it usually does. That lasts until it has been quiet for
-    /// several hours.
+    /// A statement needed a large part of an hour, or failed in a part of its runs, far more than it usually does. That
+    /// lasts until it has been quiet for several hours.
     HeavyStatement {
         /// The hour that opened it.
         opened: Box<HeavyStatement>,
@@ -192,6 +192,11 @@ impl DiagnosticOriginalCondition {
                 failed(IncidentLimit::Once("only failures that count once become this condition"))
             }
             Self::RepeatedFailure { .. } => failed(IncidentLimit::SAME_EVENT),
+            Self::HeavyStatement { opened } if opened.is_about_failures() => (
+                IncidentLimit::Decided("it failed far more often in an hour than in the hours before"),
+                who::STOPPED_STATEMENT,
+                Trigger::Shared(SharedTrigger::FailingStatement),
+            ),
             Self::HeavyStatement { .. } => (
                 IncidentLimit::Decided("it needed far more of an hour than in the hours before"),
                 who::MEASURED_STATEMENT,
@@ -272,13 +277,17 @@ impl DiagnosticOriginalCondition {
 
     /// An owner may group multiple rows under one typed subject. Counter crossings
     /// retain the exact row, except for a replication trend's qualified span.
+    #[deny(clippy::wildcard_enum_match_arm)]
     fn group_namespace(&self) -> Option<&'static str> {
         match self {
             Self::ClickHouse(condition) => condition.group_namespace(),
-            Self::Mssql(condition) => condition.group_namespace(),
             Self::Provider { incident } => incident.native().group_namespace(),
             Self::RepeatedFailure { .. } => Some("diagnostic-repeated-failure-v1"),
-            _ => None,
+            Self::Mssql(_)
+            | Self::MysqlError
+            | Self::PostgresFailure
+            | Self::DeadlockEvent
+            | Self::HeavyStatement { .. } => None,
         }
     }
 
@@ -298,7 +307,8 @@ impl DiagnosticOriginalCondition {
             )));
         }
         if let Self::HeavyStatement { opened } = self {
-            let same = ("diagnostic-heavy-statement-v1", &opened.statement, opened.text_rules);
+            let failures = opened.is_about_failures();
+            let same = ("diagnostic-heavy-statement-v2", &opened.statement, opened.text_rules, failures);
             return Some(culprit_protocol::capture_digest(&same));
         }
         self.group_namespace().map(|namespace| culprit_protocol::capture_digest(&(namespace, self)))
@@ -331,11 +341,6 @@ impl DiagnosticOriginalCondition {
                 Self::Provider { incident: ProviderIncident::from_record(input, source, record)? }
             }
             (DiagnosticSourceKind::Deadlocks, TelemetryRecord::Deadlock(row)) if row.is_valid() => Self::DeadlockEvent,
-            (DiagnosticSourceKind::QueryHistory, TelemetryRecord::QueryRuntime(row)) => {
-                let failure =
-                    culprit_mssql::query_store::failure::from_runtime(&source.target.engine(), &source.source, row)?;
-                Self::Mssql(failure.into())
-            }
             (DiagnosticSourceKind::ClickHouseOperational, TelemetryRecord::Operational(row)) => {
                 Self::ClickHouse(source.qualified_columnar_point(row).ok()?.incident()?)
             }
@@ -405,10 +410,14 @@ impl DiagnosticSignal {
             _ => None,
         }
     }
-    /// Whether this is an incident of the same statement, as far as the same rules made both IDs.
+    /// Whether this is an incident of the same statement, as far as the same rules made both IDs. That it fails is another
+    /// trouble than that it needs much time.
     pub(in crate::telemetry) fn is_about(&self, heavy: &HeavyStatement) -> bool {
-        self.heavy_statement()
-            .is_some_and(|opened| opened.statement == heavy.statement && opened.text_rules == heavy.text_rules)
+        self.heavy_statement().is_some_and(|opened| {
+            opened.statement == heavy.statement
+                && opened.text_rules == heavy.text_rules
+                && opened.is_about_failures() == heavy.is_about_failures()
+        })
     }
     pub(super) fn generation_bound_subject(&self) -> Option<&NativeRecordIdentity> {
         match self {

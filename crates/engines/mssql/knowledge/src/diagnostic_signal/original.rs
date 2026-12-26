@@ -1,12 +1,6 @@
 //! SQL Server observations can identify a failure or a cleanup boundary without an Activity request.
-//! Query Store identities describe historical execution populations, never individual current executions.
-use crate::{
-    dataset::IncidentFamily, query_store::failure::QueryHistoryFailure, request_work::participant::RequestObservation,
-    who,
-};
-use culprit_check_kit::incident_limit::{
-    Extent, FailureLimit, FailureWeight, IncidentLimit, RecordedTrouble, WaitLimit,
-};
+use crate::{dataset::IncidentFamily, request_work::participant::RequestObservation, who};
+use culprit_check_kit::incident_limit::{Extent, FailureWeight, IncidentLimit, RecordedTrouble, WaitLimit};
 use culprit_model::{ActivityKey, NativeActivityIdentity, NativeIdentity, i18n::Message, message};
 use culprit_protocol::{NativeRecordIdentity, recipes::Trigger};
 use serde::{Deserialize, Serialize};
@@ -30,19 +24,6 @@ pub enum MssqlOriginalCondition {
     /// A checked request cannot identify the statement which allocated earlier retained pages.
     #[serde(rename = "mssql-temporary-space")]
     TemporarySpace { request: ActivityKey, statement_identity: NativeIdentity },
-    #[serde(rename = "mssql-query-history")]
-    QueryHistory { execution_type: u8, query: NativeIdentity, plan: NativeIdentity, cohort: NativeIdentity },
-}
-
-impl From<QueryHistoryFailure<'_>> for MssqlOriginalCondition {
-    fn from(failure: QueryHistoryFailure<'_>) -> Self {
-        Self::QueryHistory {
-            execution_type: failure.execution_type,
-            query: failure.query.clone(),
-            plan: failure.plan.clone(),
-            cohort: failure.cohort.clone(),
-        }
-    }
 }
 
 impl MssqlOriginalCondition {
@@ -56,7 +37,6 @@ impl MssqlOriginalCondition {
             }
             Self::CleanupBoundary { .. } => (IncidentLimit::HOLDS_CLEANUP_BACK, who::VERSIONS),
             Self::TemporarySpace { .. } => (IncidentLimit::TEMPORARY_SPACE, who::TEMPORARY_SPACE),
-            Self::QueryHistory { .. } => (IncidentLimit::Failures(FailureLimit::STATEMENT), who::STOPPED_EXECUTIONS),
         };
         RecordedTrouble { limit, responsible, trigger: Trigger::Own(self.asks()) }
     }
@@ -75,29 +55,12 @@ impl MssqlOriginalCondition {
             Self::TemporarySpace { request, statement_identity } => {
                 request.is_valid() && request.request.is_some() && statement_identity.is_valid()
             }
-            Self::QueryHistory { .. } => self.query_history().is_some_and(|failure| failure.is_valid()),
             Self::OutOfMemory | Self::WorkerQueue | Self::ExtendedEvent => true,
         }
     }
 
     pub fn accepts_identity(&self, key: &NativeRecordIdentity) -> bool {
-        if !self.is_valid() || !key.is_valid() {
-            return false;
-        }
-        match (self.query_history(), key) {
-            (Some(failure), NativeRecordIdentity::Runtime(native)) => failure.matches_record(native),
-            (None, NativeRecordIdentity::Operational { .. }) => true,
-            _ => false,
-        }
-    }
-
-    pub fn group_namespace(&self) -> Option<&'static str> {
-        self.query_history().map(|_| "diagnostic-original-history-population-v1")
-    }
-
-    pub fn query_history(&self) -> Option<QueryHistoryFailure<'_>> {
-        let Self::QueryHistory { execution_type, query, plan, cohort } = self else { return None };
-        Some(QueryHistoryFailure { execution_type: *execution_type, query, plan, cohort })
+        self.is_valid() && key.is_valid() && matches!(key, NativeRecordIdentity::Operational { .. })
     }
 
     pub fn temporary_allocation_session(&self) -> Option<&NativeActivityIdentity> {
@@ -111,7 +74,7 @@ impl MssqlOriginalCondition {
             Self::WorkerQueue => Some(IncidentFamily::WorkerQueues),
             Self::CleanupBoundary { .. } => Some(IncidentFamily::Cleanup),
             Self::TemporarySpace { .. } => Some(IncidentFamily::TaskSpace),
-            Self::ExtendedEvent | Self::QueryHistory { .. } => None,
+            Self::ExtendedEvent => None,
         }
     }
 

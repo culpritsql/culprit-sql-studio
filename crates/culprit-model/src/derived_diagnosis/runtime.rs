@@ -227,7 +227,10 @@ pub struct MeasurementRules {
 
 impl MeasurementRules {
     pub fn for_engine(owner: crate::Engine) -> Self {
-        let profile = owner.spec();
+        Self::of(owner.spec())
+    }
+
+    pub fn of(profile: &crate::Profile) -> Self {
         let page_bytes = match profile.statement_metrics().reads {
             crate::statement_metrics::ReadUnit::Pages => profile.page_size_kb().and_then(|kb| kb.checked_mul(1024)),
             _ => None,
@@ -235,7 +238,8 @@ impl MeasurementRules {
         Self { page_bytes, run_end: profile.reporting.statement_metrics.statement_history }
     }
 
-    fn run_end(self, measurement: &NativeIdentity) -> Option<RunEnd> {
+    /// How the runs of a measurement ended. `None` if the engine doesn't split its measurements by that.
+    pub fn run_end(self, measurement: &NativeIdentity) -> Option<RunEnd> {
         let run_end = self.run_end?;
         measurement.qualifiers.iter().find_map(|(name, value)| run_end(name, value))
     }

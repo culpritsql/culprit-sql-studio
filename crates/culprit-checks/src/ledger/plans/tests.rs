@@ -40,7 +40,7 @@ fn query(name: &str, plans: Vec<PlanVariant>) -> QueryStat {
 /// The whole of the hour is a second long.
 fn kept(covered: Covered, queries: &[QueryStat]) -> HourPage {
     let minute = covered.parts()[0].0 as u32 / 60;
-    let mut page = page(minute, covered, &[(whole_key(WorkMeasure::Elapsed), sum(1_000.0))]);
+    let mut page = page(minute, covered, &[(database_key(WorkMeasure::Elapsed), sum(1_000.0))]);
     page.measured.insert(LedgerMeasure::Work(WorkMeasure::Elapsed));
     keep_plans(&mut page, queries);
     assert!(page.is_valid());

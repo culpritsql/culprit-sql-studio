@@ -133,11 +133,7 @@ impl DiagnosticOriginalCondition {
         let target = &scope.target;
         let partition = &scope.partition;
         let engine = target.engine();
-        let is_history = matches!(
-            scope.population,
-            DiagnosticPopulation::QueryHistory { .. }
-                | DiagnosticPopulation::Source { source: DiagnosticSourceKind::QueryHistory, .. }
-        );
+        let is_history = matches!(scope.population, DiagnosticPopulation::QueryHistory { .. });
         // The hours of a history aren't tied to a run of the server, but to the IDs of its queries.
         if (!is_history && scope.native_epoch.as_deref() != partition.native_epoch())
             || self.admission_owner().is_some_and(|owner| owner != engine)

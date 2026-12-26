@@ -31,7 +31,6 @@ asks!(MssqlOriginalCondition {
     ExtendedEvent => Asks::OwnReport,
     CleanupBoundary => Asks::Reads(&["mssql.task-space"]),
     TemporarySpace => Asks::OwnReport,
-    QueryHistory => Asks::Reads(&["mssql.query-compilation"]),
 });
 
 asks!(MssqlDiagnosticIncident {
@@ -56,6 +55,8 @@ pub const QUESTIONS: Questions = Questions {
             "mssql.current-execution-profile",
         ]),
         SharedTrigger::ClientWait => Asks::Reads(&["mssql.current-request-memory"]),
+        // Runs can fail because the query was compiled for other values, or never got its plan.
+        SharedTrigger::FailingStatement => Asks::Reads(&["mssql.query-compilation"]),
         SharedTrigger::Deadlock | SharedTrigger::HeavyStatement => Asks::OwnReport,
     },
     own: &[MssqlDiagnosticSignal::ASKS, MssqlOriginalCondition::ASKS, MssqlDiagnosticIncident::ASKS],

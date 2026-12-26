@@ -2,25 +2,32 @@
 //! what has left the queue is read from the archive.
 
 use super::archive::{Archive, has_left, open_incidents, still_read};
-use super::query_history::{fixture_with, retired_episode, two_failed_plans};
 use super::*;
-use crate::capture_fixtures::diagnostic_originals::{DiagnosticOriginalCase, diagnostic_original_evidence};
+use crate::capture_fixtures::clickhouse::clickhouse_repeated_failures;
 use crate::collector::diagnostics::resolve_evidence;
-use crate::collector::fleet::investigations::tests::support::{capture_frame, failed_questions};
+use crate::collector::fleet::investigations::tests::{
+    recorded::{failed_execution, retired_episode},
+    support::{capture_frame, failed_questions},
+};
 use crate::collector::outbox::pass;
+use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
 
-async fn one_failed_plan(archive: &Archive) -> Runtime {
-    let (source, records) = diagnostic_original_evidence(DiagnosticOriginalCase::HistoryException);
-    Runtime::from_captured_fixture(fixture_with(Frame { source, records }, Some(&archive.owner)).await).await
+/// One sample of ClickHouse, a few minutes after noon. Five inserts of each of these families failed.
+fn failed_inserts(families: &[&str], minute: u32) -> Frame {
+    let (mut source, records) = clickhouse_repeated_failures(families);
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+    snapshot.observed_from = format!("2025-01-01T12:{minute:02}:00Z");
+    snapshot.observed_until = format!("2025-01-01T12:{minute:02}:01Z");
+    Frame { source, records }
 }
 
-/// The hour is read again, and a second plan failed since.
+async fn failing(archive: &Archive, families: &[&str]) -> Runtime {
+    failed_execution(0, Some(&archive.owner), failed_inserts(families, 1)).await.0
+}
+
+/// The log still has the first failed inserts, and others failed since.
 async fn next_sample(archive: &Archive, runtime: &mut Runtime) -> culprit_model::CaptureIdentity {
-    let mut frame = two_failed_plans();
-    let SourceObservation::QueryHistory(history) = &mut frame.source.observation else { panic!() };
-    let owner = history.acquisition_owner.as_mut().unwrap();
-    owner.observed_from = "2020-01-01T12:00:05.000000000Z".into();
-    owner.observed_until = "2020-01-01T12:00:06.000000000Z".into();
+    let frame = failed_inserts(&["first", "second"], 5);
     let source = frame.source.clone();
     runtime.fixture.backend.activity = frame.clone();
     let sample = capture_frame(&mut runtime.fixture.outbox, frame).await;
@@ -29,7 +36,7 @@ async fn next_sample(archive: &Archive, runtime: &mut Runtime) -> culprit_model:
     sample
 }
 
-/// The next sample, once the first failed plan has a closed incident.
+/// The next sample, once the first failed inserts have a closed incident.
 async fn read_again(archive: &Archive, runtime: &mut Runtime) -> DiagnosticEpisode {
     let sample = next_sample(archive, runtime).await;
     let open = open_incidents(&runtime.fixture.outbox).await;
@@ -43,7 +50,7 @@ async fn read_again(archive: &Archive, runtime: &mut Runtime) -> DiagnosticEpiso
 #[tokio::test]
 async fn a_queued_question_outlives_the_archived_diagnosis_that_its_sample_followed() {
     let mut archive = Archive::new().await;
-    let mut runtime = one_failed_plan(&archive).await;
+    let mut runtime = failing(&archive, &["first"]).await;
     let first = open_incidents(&runtime.fixture.outbox).await.pop().unwrap();
     assert!(runtime.try_enroll(Some(&archive.store)).await.unwrap());
     archive.answer(&mut runtime).await;
@@ -66,9 +73,8 @@ async fn a_queued_question_outlives_the_archived_diagnosis_that_its_sample_follo
 /// The same, for a question that can't be asked: what the planner writes into the incident reads the sample again.
 #[tokio::test]
 async fn a_refused_question_is_recorded_after_the_diagnosis_that_its_sample_followed_has_left() {
-    use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
     let archive = Archive::new().await;
-    let mut runtime = one_failed_plan(&archive).await;
+    let mut runtime = failing(&archive, &["first"]).await;
     let first = open_incidents(&runtime.fixture.outbox).await.pop().unwrap();
     assert!(runtime.try_enroll(Some(&archive.store)).await.unwrap());
     archive.answer(&mut runtime).await;
@@ -76,20 +82,12 @@ async fn a_refused_question_is_recorded_after_the_diagnosis_that_its_sample_foll
     let second = read_again(&archive, &mut runtime).await;
     archive.take_over(&mut runtime).await;
     assert!(has_left(&runtime, &earlier.capture.observation_id).await);
-    let mut source = runtime.fixture.backend.activity.source.clone();
-    let SourceObservation::QueryHistory(history) = &mut source.observation else { panic!() };
-    history.acquisition_owner.as_mut().unwrap().database_writable = Some(false);
-    runtime.investigations.bindings.observe("target", &source, &runtime.fixture.backend.revision).unwrap();
+    runtime.fixture.backend.recipe.admission = RecipeAdmission::Unqualified;
 
     assert!(!runtime.try_enroll(Some(&archive.store)).await.unwrap());
     let after = open_incidents(&runtime.fixture.outbox).await.pop().unwrap();
     assert_eq!((&after.id, after.revision.previous()), (&second.id, Some(second.revision)));
-    let question = SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory);
-    let state = &after.source_reads.get(question).unwrap().state;
-    assert!(
-        matches!(state, SourceReadStageState::Deferred { issue } if *issue != DiagnosticAnalysisIssue::EvidenceUnavailable),
-        "{state:?}"
-    );
+    assert_eq!(after.issue, Some(DiagnosticAnalysisIssue::CostUnqualified));
 }
 
 /// The archive may take the sample over at any point between the planner's first look and the queued question.
@@ -97,7 +95,7 @@ async fn a_refused_question_is_recorded_after_the_diagnosis_that_its_sample_foll
 async fn a_sample_that_leaves_while_its_question_is_planned_costs_neither_the_question_nor_the_process() {
     for step in 0..12 {
         let archive = Archive::new().await;
-        let mut runtime = one_failed_plan(&archive).await;
+        let mut runtime = failing(&archive, &["first"]).await;
         let incident = open_incidents(&runtime.fixture.outbox).await.pop().unwrap();
         let archived = archive.acknowledge(&mut runtime).await;
         let delivery = runtime.fixture.outbox.delivery();
@@ -120,7 +118,7 @@ async fn a_sample_that_leaves_while_its_question_is_planned_costs_neither_the_qu
 #[tokio::test]
 async fn a_sample_stays_until_the_archive_has_what_its_answer_told() {
     let archive = Archive::new().await;
-    let mut runtime = one_failed_plan(&archive).await;
+    let mut runtime = failing(&archive, &["first"]).await;
     let incident = open_incidents(&runtime.fixture.outbox).await.pop().unwrap();
     let sample = &incident.first.capture.observation_id;
     assert!(runtime.try_enroll(Some(&archive.store)).await.unwrap());
@@ -151,7 +149,7 @@ async fn an_earlier_incident_that_leaves_while_its_next_sample_is_diagnosed_is_n
     let mut expected = None;
     for step in 0..16 {
         let archive = Archive::new().await;
-        let mut runtime = one_failed_plan(&archive).await;
+        let mut runtime = failing(&archive, &["first"]).await;
         let first = open_incidents(&runtime.fixture.outbox).await.pop().unwrap();
         assert!(runtime.try_enroll(Some(&archive.store)).await.unwrap());
         archive.answer(&mut runtime).await;
@@ -178,7 +176,7 @@ async fn an_earlier_incident_that_leaves_while_its_next_sample_is_diagnosed_is_n
 async fn a_sample_of_which_only_a_quarantined_copy_is_left_costs_its_question_and_not_the_process() {
     use culprit_collector::delivery::recovery::ONLY_COPY;
     let archive = Archive::new().await;
-    let mut runtime = one_failed_plan(&archive).await;
+    let mut runtime = failing(&archive, &["first"]).await;
     let incident = open_incidents(&runtime.fixture.outbox).await.pop().unwrap();
     let archived = archive.acknowledge(&mut runtime).await;
     let id = &incident.first.capture.observation_id;
@@ -197,14 +195,14 @@ async fn a_sample_of_which_only_a_quarantined_copy_is_left_costs_its_question_an
 #[tokio::test]
 async fn a_damaged_diagnosis_costs_only_the_incident_that_it_ended() {
     let archive = Archive::new().await;
-    let mut runtime = one_failed_plan(&archive).await;
+    let mut runtime = failing(&archive, &["first"]).await;
     let first = open_incidents(&runtime.fixture.outbox).await.pop().unwrap();
     assert!(runtime.try_enroll(Some(&archive.store)).await.unwrap());
     archive.answer(&mut runtime).await;
     let (earlier, _) = retired_episode(&runtime.fixture.outbox, &first).await;
     let delivery = runtime.fixture.outbox.delivery();
     delivery.quarantine_archive(&earlier.capture.observation_id, None).await.unwrap();
-    // This expects one open incident, the one of the new plan.
+    // This expects one open incident, the one of the new failure.
     read_again(&archive, &mut runtime).await;
     let refusals = delivery.newest_refusals().into_keys().map(|(_, refusal)| refusal).collect::<Vec<_>>();
     assert_eq!(refusals, [culprit_protocol::DiagnosisRefusal::HistoryMissing]);
@@ -216,7 +214,7 @@ async fn a_damaged_diagnosis_costs_only_the_incident_that_it_ended() {
 async fn a_question_waits_for_a_silent_archive_and_is_never_asked_about_a_sample_that_no_longer_matches() {
     for fault in ["silent", "index lost", "rows lost", "rows damaged"] {
         let mut archive = Archive::new().await;
-        let mut runtime = one_failed_plan(&archive).await;
+        let mut runtime = failing(&archive, &["first"]).await;
         let incident = open_incidents(&runtime.fixture.outbox).await.pop().unwrap();
         let archived = archive.take_over(&mut runtime).await;
         let range = archived[&incident.first.capture.observation_id].manifest();
@@ -266,7 +264,7 @@ async fn a_question_waits_for_a_silent_archive_and_is_never_asked_about_a_sample
 #[tokio::test]
 async fn neither_another_archive_nor_a_stopped_process_leaves_a_question_or_a_held_sample() {
     let (mut archive, other) = (Archive::new().await, Archive::new().await);
-    let mut runtime = one_failed_plan(&archive).await;
+    let mut runtime = failing(&archive, &["first"]).await;
     let incident = open_incidents(&runtime.fixture.outbox).await.pop().unwrap();
     archive.take_over(&mut runtime).await;
     assert!(!runtime.try_enroll(Some(&other.store)).await.unwrap());
@@ -286,4 +284,44 @@ async fn neither_another_archive_nor_a_stopped_process_leaves_a_question_or_a_he
     assert_eq!(still_read(&runtime.fixture.outbox).await, 0);
     archive.answer(&mut runtime).await;
     retired_episode(&runtime.fixture.outbox, &incident).await;
+}
+
+/// One incident of a baseline closes and its diagnosis is archived while its sibling is being updated.
+/// Archiving drops the local pointer to the closed incident, which the sibling's commit compares.
+#[tokio::test]
+async fn archiving_a_closed_sibling_while_an_incident_is_updated_does_not_reject_the_update() {
+    let archive = Archive::new().await;
+    let mut runtime = failing(&archive, &["first", "second"]).await;
+    assert!(runtime.enroll().await);
+    let job = runtime.take_focus().await;
+    let Outcome::FocusedComplete { result } = runtime.execute(&job).await.outcome else { panic!() };
+    runtime.finish(Outcome::FocusedComplete { result }).await;
+    let policies = runtime.policies();
+    analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap();
+    let open = open_incidents(&runtime.fixture.outbox).await.pop().unwrap();
+    let page = runtime.fixture.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 8).await.unwrap();
+    let holds = |checkpoint: &&DiagnosticCheckpoint| checkpoint.episodes.iter().any(|episode| episode.id == open.id);
+    let sample = page.checkpoints.iter().find(holds).unwrap().input.clone();
+
+    let mut ready = archive.commit_ready(&runtime).await;
+    let closed = ready.pop().unwrap();
+    let delivery = runtime.fixture.outbox.delivery();
+    for earlier in &ready {
+        delivery.mark_archived(earlier).await.unwrap();
+    }
+    // Both wait on one first-in, first-out lock, so the acknowledgement runs as soon as the update releases it.
+    let (updated, archived) = tokio::join!(
+        crate::collector::diagnostics::leave_unasked(
+            &mut runtime.fixture.outbox,
+            &sample,
+            &open,
+            None,
+            DiagnosticAnalysisIssue::SourceChanged,
+        ),
+        delivery.mark_archived(&closed)
+    );
+    archived.unwrap();
+    updated.unwrap();
+    let after = open_incidents(&runtime.fixture.outbox).await.pop().unwrap();
+    assert_eq!((&after.id, &after.issue), (&open.id, &Some(DiagnosticAnalysisIssue::SourceChanged)));
 }

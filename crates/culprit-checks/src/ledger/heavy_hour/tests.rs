@@ -3,17 +3,23 @@ use super::{
     *,
 };
 use crate::query_family::recorded::TEXT_RULES;
-use culprit_model::ledger::{Covered, HourPage};
+use culprit_model::{
+    WaitClass,
+    ledger::{Covered, HourPage},
+};
+
+mod failures;
 
 const MINUTE: f64 = 60_000.0;
-const WAIT: WorkMeasure = WorkMeasure::Wait { class: WaitClass::Lock };
+const LOCKS: WorkMeasure = WorkMeasure::Wait { class: WaitClass::Lock };
+const WAIT: HeavyMeasure = HeavyMeasure::Wait { class: WaitClass::Lock };
 
 fn id() -> StatementId {
     with_text("UPDATE dirty_days")
 }
 
 fn work(hour: i64, own: f64, whole: f64) -> HourPage {
-    let entries = [(own_key(&id(), WAIT), sum(own * MINUTE)), (whole_key(WAIT), sum(whole * MINUTE))];
+    let entries = [(own_key(&id(), WAIT), sum(own * MINUTE)), (whole_key(&id(), WAIT), sum(whole * MINUTE))];
     at(hour, page(1, Covered::whole(), &entries))
 }
 
@@ -65,7 +71,7 @@ fn compared(state: HeavyHourState) -> (HourOfWork, HourCompared, u16) {
 #[test]
 fn a_quarter_of_the_hour_that_was_never_so_much_before_is_an_incident() {
     let state = after_quiet_hours(work(99, 6.0, 24.0));
-    let expected = HourOfWork { own_ms: 6.0 * MINUTE, whole_ms: 24.0 * MINUTE, extent: WorkExtent::Exact };
+    let expected = HourOfWork { own: 6.0 * MINUTE, whole: 24.0 * MINUTE, extent: WorkExtent::Exact };
     let HeavyHourState::Heavy { earlier, .. } = &state else { panic!("{state:?}") };
     assert_eq!((earlier.highest, &earlier.last), (MINUTE, &None));
     assert_eq!(compared(state.clone()), (expected, HourCompared::Unusual, 3));
@@ -87,7 +93,7 @@ fn each_of_the_three_conditions_is_needed() {
 #[test]
 fn without_three_earlier_hours_nobody_knows_what_is_normal() {
     let pages = vec![work(97, 1.0, 100.0), work(98, 1.0, 100.0), work(99, 60.0, 60.0)];
-    let work_of_hour = HourOfWork { own_ms: 60.0 * MINUTE, whole_ms: 60.0 * MINUTE, extent: WorkExtent::Exact };
+    let work_of_hour = HourOfWork { own: 60.0 * MINUTE, whole: 60.0 * MINUTE, extent: WorkExtent::Exact };
     assert_eq!(compared(judge(pages.clone(), 99)), (work_of_hour, HourCompared::TooFewHours, 2));
     // An hour that is 25 hours old doesn't count, and one that is 24 hours old does.
     let with = |hour| [vec![work(hour, 1.0, 100.0)], pages.clone()].concat();
@@ -105,7 +111,7 @@ fn running(usual: f64, seconds: u16, own: f64, whole: f64) -> HeavyHourState {
 /// share too, but it won't be one in the end.
 #[test]
 fn a_running_hour_needs_a_quarter_of_what_an_hour_usually_has() {
-    let expected = HourOfWork { own_ms: 6.0 * MINUTE, whole_ms: 16.0 * MINUTE, extent: WorkExtent::Exact };
+    let expected = HourOfWork { own: 6.0 * MINUTE, whole: 16.0 * MINUTE, extent: WorkExtent::Exact };
     let quiet = running(20.0, 300, 6.0, 16.0);
     assert_eq!(compared(quiet.clone()), (expected, HourCompared::Unusual, 3));
     assert!(opened(quiet));
@@ -142,7 +148,9 @@ fn a_usual_hour_is_the_one_in_the_middle() {
     let of = |totals: &[f64]| {
         let hours = (99 - totals.len() as i64..).zip(totals).map(|(hour, &total)| work(hour, 0.0, total));
         let pages = hours.chain([work(99, 1.0, 1.0)]).collect();
-        HeavyHour::LIMIT.usual_hour(&open(pages, HeavyHour::LIMIT.window(UtcHour(99))), WAIT).map(|ms| ms / MINUTE)
+        HeavyHour::LIMIT
+            .usual_hour(&open(pages, HeavyHour::LIMIT.window(UtcHour(99))), &whole_key(&id(), WAIT))
+            .map(|ms| ms / MINUTE)
     };
     assert_eq!(of(&[10.0, 20.0]), None);
     assert_eq!(of(&[1_000.0, 10.0, 20.0]), Some(20.0));
@@ -224,7 +232,7 @@ fn an_hour_that_opened_an_incident_while_it_ran_is_not_a_quiet_one() {
 fn an_hour_that_lost_its_start_can_open_an_incident_but_is_never_quiet_or_normal() {
     let lost = |page: HourPage| HourPage { skipped: true, ..page };
     let state = after_quiet_hours(lost(work(99, 6.0, 24.0)));
-    let expected = HourOfWork { own_ms: 6.0 * MINUTE, whole_ms: 24.0 * MINUTE, extent: WorkExtent::AtLeast };
+    let expected = HourOfWork { own: 6.0 * MINUTE, whole: 24.0 * MINUTE, extent: WorkExtent::AtLeast };
     assert_eq!(compared(state.clone()), (expected, HourCompared::Unusual, 3));
     assert!(opened(state));
     // What is missing can have been more, so the hour isn't a quiet one either.
@@ -245,7 +253,7 @@ fn of_an_hour_that_lost_a_part_only_far_more_than_before_is_certain() {
         let limit = HeavyHour::LIMIT;
         let ledger =
             open(vec![work(96, 4.0, 9.0), work(97, 4.0, 9.0), work(98, 4.0, 9.0), last], limit.window(UtcHour(99)));
-        limit.compare(&ledger, &id(), WAIT).map(|compared| (compared.earlier.compared, compared.is_incident))
+        limit.compare(&ledger, &id(), LOCKS).map(|compared| (compared.earlier.compared, compared.is_incident))
     };
     assert_eq!(says(30.0, |_| ()), Some((HourCompared::Unusual, true)));
     assert_eq!(says(7.0, |_| ()), Some((HourCompared::Usual, false)));
@@ -258,7 +266,7 @@ fn of_an_hour_that_lost_a_part_only_far_more_than_before_is_certain() {
 fn over(pages: Vec<HourPage>, hours: std::ops::RangeInclusive<i64>) -> Option<UtcHour> {
     let window = HoursBefore { before: UtcHour(hours.end() + 1), hours: (hours.end() - hours.start() + 1) as u16 };
     let counted = UtcHour(*hours.start())..window.before;
-    HeavyHour::LIMIT.quiet_after(&open(pages, window), &id(), std::iter::once(WAIT), counted).map(|quiet| quiet.start)
+    quiet_after(&open(pages, window), &id(), std::iter::once(WAIT), counted).map(|quiet| quiet.start)
 }
 
 #[test]
@@ -273,7 +281,7 @@ fn three_quiet_hours_end_it() {
     // Only the given hours count, whatever else the ledger has.
     let window = HoursBefore { before: UtcHour(106), hours: 6 };
     let ledger = open([interrupted, vec![quiet(105)]].concat(), window);
-    let over = |hours| HeavyHour::LIMIT.quiet_after(&ledger, &id(), std::iter::once(WAIT), hours);
+    let over = |hours| quiet_after(&ledger, &id(), std::iter::once(WAIT), hours);
     assert_eq!(over(UtcHour(104)..UtcHour(106)), None);
 }
 
@@ -292,8 +300,8 @@ fn an_hour_that_nobody_read_neither_ends_it_nor_starts_the_count_again() {
 #[test]
 fn a_statement_that_was_too_small_to_keep_is_below_the_limit() {
     let without = |most: f64| {
-        let mut page = at(99, page(1, Covered::whole(), &[(whole_key(WAIT), sum(60.0 * MINUTE))]));
-        left_out(&mut page, LOCKS, sum(most * MINUTE));
+        let mut page = at(99, page(1, Covered::whole(), &[(whole_key(&id(), WAIT), sum(60.0 * MINUTE))]));
+        left_out(&mut page, LOCKS.into(), sum(most * MINUTE));
         page
     };
     assert_eq!(after_quiet_hours(without(5.0)), HeavyHourState::Light);
@@ -343,7 +351,7 @@ fn two_texts_with_one_hash_are_compared_each_with_its_own_hours() {
 #[test]
 fn the_same_work_under_other_text_rules_starts_nothing() {
     let earlier = |hour| {
-        let mut page = at(hour, page(1, Covered::whole(), &[(whole_key(WAIT), sum(60.0 * MINUTE))]));
+        let mut page = at(hour, page(1, Covered::whole(), &[(whole_key(&id(), WAIT), sum(60.0 * MINUTE))]));
         page.entries.insert(own_key(&with_text("its text as it was before"), WAIT), sum(30.0 * MINUTE));
         page
     };
@@ -361,7 +369,7 @@ fn a_new_statement_needs_the_whole_day_before_it() {
     let mut pages = [day_before(quiet), vec![last]].concat();
     assert!(opened(judge(pages.clone(), 99)));
     pages.remove(7);
-    let work_of_hour = HourOfWork { own_ms: 30.0 * MINUTE, whole_ms: 60.0 * MINUTE, extent: WorkExtent::Exact };
+    let work_of_hour = HourOfWork { own: 30.0 * MINUTE, whole: 60.0 * MINUTE, extent: WorkExtent::Exact };
     assert_eq!(compared(judge(pages, 99)), (work_of_hour, HourCompared::TooFewHours, 23));
 }
 
@@ -377,7 +385,8 @@ fn an_hour_in_doubt_does_not_end_it() {
 fn an_incident_with_two_kinds_of_work_ends_when_both_are_quiet() {
     let both = |hour, locks, elapsed: f64| {
         let mut page = work(hour, locks, 60.0);
-        for (key, minutes) in [(own_key(&id(), WorkMeasure::Elapsed), elapsed), (whole_key(WorkMeasure::Elapsed), 60.0)]
+        for (key, minutes) in
+            [(own_key(&id(), WorkMeasure::Elapsed), elapsed), (whole_key(&id(), WorkMeasure::Elapsed), 60.0)]
         {
             page.measured.insert(key.measure);
             page.entries.insert(key, sum(minutes * MINUTE));
@@ -387,12 +396,7 @@ fn an_incident_with_two_kinds_of_work_ends_when_both_are_quiet() {
     let ended = |elapsed: [f64; 3]| {
         let pages: Vec<_> = (100..).zip(elapsed).map(|(hour, elapsed)| both(hour, 1.0, elapsed)).collect();
         let window = HoursBefore { before: UtcHour(103), hours: 3 };
-        HeavyHour::LIMIT.quiet_after(
-            &open(pages, window),
-            &id(),
-            [WAIT, WorkMeasure::Elapsed].into_iter(),
-            UtcHour(100)..UtcHour(103),
-        )
+        quiet_after(&open(pages, window), &id(), [WAIT, HeavyMeasure::Elapsed].into_iter(), UtcHour(100)..UtcHour(103))
     };
     assert_eq!(ended([1.0, 1.0, 1.0]), Some(UtcHour(100)..UtcHour(103)));
     assert_eq!(ended([1.0, 30.0, 1.0]), None);
@@ -401,15 +405,16 @@ fn an_incident_with_two_kinds_of_work_ends_when_both_are_quiet() {
 #[test]
 fn the_largest_part_of_the_hour_comes_first() {
     let mut last = work(99, 20.0, 60.0);
-    for (key, minutes) in [(own_key(&id(), WorkMeasure::Elapsed), 50.0), (whole_key(WorkMeasure::Elapsed), 60.0)] {
+    for (key, minutes) in [(own_key(&id(), WorkMeasure::Elapsed), 50.0), (whole_key(&id(), WorkMeasure::Elapsed), 60.0)]
+    {
         last.measured.insert(key.measure);
         last.entries.insert(key, sum(minutes * MINUTE));
     }
     let ledger = open(vec![work(98, 1.0, 60.0), last], HeavyHour::LIMIT.window(UtcHour(99)));
-    let heavy = HeavyHour::LIMIT.heavy_work(&ledger, &id());
-    let measures: Vec<_> = heavy.iter().map(|work| (work.measure, work.own_seconds, work.is_unusual)).collect();
-    assert_eq!(measures, [(WorkMeasure::Elapsed, 3_000, false), (WAIT, 1_200, false)]);
-    assert!(HeavyHour::LIMIT.heavy_work(&ledger, &with_text("SELECT 2")).is_empty());
+    let heavy = heavy_work(&ledger, &id());
+    let measures: Vec<_> = heavy.iter().map(|work| (work.measure, work.own, work.is_unusual)).collect();
+    assert_eq!(measures, [(HeavyMeasure::Elapsed, 3_000, false), (WAIT, 1_200, false)]);
+    assert!(heavy_work(&ledger, &with_text("SELECT 2")).is_empty());
 }
 
 #[test]
@@ -466,13 +471,4 @@ fn only_what_is_unusual_needs_an_earlier_time() {
     assert_eq!(judged(vec![work(now, 40.0, 60.0)]), (HourCompared::TooFewHours, None));
     let high = (now - 24..=now).map(|hour| work(hour, 40.0, 60.0)).collect();
     assert_eq!(judged(high), (HourCompared::Usual, None));
-}
-
-#[test]
-fn only_time_opens_an_incident() {
-    let measures: Vec<_> = incident_measures().collect();
-    assert!(measures.contains(&WorkMeasure::Elapsed) && measures.contains(&WAIT));
-    for never in WorkMeasure::WITHOUT_WAITS.into_iter().filter(|&measure| measure != WorkMeasure::Elapsed) {
-        assert!(!measures.contains(&never), "{never:?}");
-    }
 }

@@ -16,11 +16,19 @@ pub enum SharedTrigger {
     Deadlock,
     /// A statement needed far more of an hour than it usually does.
     HeavyStatement,
+    /// Far more runs of a statement failed in an hour than usually.
+    FailingStatement,
 }
 
 impl SharedTrigger {
-    pub const ALL: &'static [Self] =
-        &[Self::LockWait, Self::LongRequest, Self::ClientWait, Self::Deadlock, Self::HeavyStatement];
+    pub const ALL: &'static [Self] = &[
+        Self::LockWait,
+        Self::LongRequest,
+        Self::ClientWait,
+        Self::Deadlock,
+        Self::HeavyStatement,
+        Self::FailingStatement,
+    ];
 }
 
 /// What opened a case.

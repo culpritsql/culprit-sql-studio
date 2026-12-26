@@ -29,6 +29,9 @@ pub const QUESTIONS: Questions = Questions {
             Asks::Nothing { reason: "MySQL shows no memory or rows of a request that waits for its client." }
         }
         SharedTrigger::Deadlock | SharedTrigger::HeavyStatement => Asks::OwnReport,
+        SharedTrigger::FailingStatement => {
+            Asks::Nothing { reason: "MySQL's failures are judged in the window that was read, and not by the hour." }
+        }
     },
     own: &[MysqlDiagnosticIncident::ASKS],
     unasked: &[

@@ -183,6 +183,13 @@ goes on then, keeps its ID and its first time, and says how long the pause was. 
 names the earlier one. So a new nightly job opens one incident, which comes back once in the second night. From the third
 night on, it's only a finding that calls it a daily pattern.
 
+Aborted and failed runs of a statement in Query Store are judged by the same rules, with other numbers: at least 5 of them
+in the hour, and at least 1% of the statement's own runs. So a statement that fails equally often all day opens nothing,
+and one that has never failed does so only after 24 hours that Culprit read. A statement that needs much time and also
+fails has two incidents, because the one can be over long before the other. Only the one about the failures reads how
+the query was compiled. The collector follows an hour while it goes on. So if most failures were at its start and the
+runs after them worked, the share can fall below 1% before the next read, and then nothing opens.
+
 Query Store can have only a statement's hash in one hour and its text in the next. That's still one statement, with one
 finding and one incident. If two statements can have the hash, nobody knows whose hour it was. Its finding says so, and
 the hour counts for neither of them.
@@ -2253,7 +2260,8 @@ has one incident together. It names all of them, and it ends when no complete po
 | A client that doesn't read its result | A second |
 | A request that runs for long | The value of the activity policy. Without one twice the [longest earlier run](#how-long-the-same-work-took-before), or 5 minutes if none is known. Never a backup, an index build or other maintenance alone |
 | A deadlock, damaged data, a crash, no memory, no space, a replica that stopped | Each one |
-| Aborted or failed runs of a query (SQL Server's Query Store, ClickHouse) | 5 in the window that was read, and 1 % of its runs |
+| Aborted or failed runs of a query on ClickHouse | 5 in the window that was read, and 1 % of its runs |
+| The same in SQL Server's Query Store | 5 in an hour and 1 % of its runs, and [twice as many as before](#a-statement-that-needs-much-more-than-usual) |
 | An error in a server's log that says nothing alone, such as a client that gave up | 5 of the same error of the same statement in one read |
 | A counter of errors, conflicts or refused connections | 10 new ones between two reads |
 | A statement that got slower | Twice the time of each run, and 6 minutes more in an hour for all of them |
@@ -2522,8 +2530,8 @@ Retained non-session signals use the same scheduler, source admission, capture a
   qualifying original pins its session and transaction generations. Short or unknown-age transactions remain
   observations and trigger no follow-up. Allocation counters and snapshot participants provide context; spills,
   version generation, capacity and the allocating query still require their own evidence.
-- An aborted or exceptional Query Store population can owe compilation context for its exact original query
-  incarnation. Later totals retain independent clocks and acquisition ownership. They establish neither the
+- An incident about the failures of a statement can owe compilation context for the exact query incarnation that
+  failed most often in its first hour. Later totals retain independent clocks and acquisition ownership. They establish neither the
   historical executor nor harmful parameter reuse, TVP behavior or the plan used by the failed executions.
 
 Each answer keeps its original receipts and explicit evidence gaps. Recovery stops unadmitted cleanup work while

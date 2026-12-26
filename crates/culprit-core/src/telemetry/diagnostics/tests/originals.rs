@@ -159,12 +159,6 @@ fn every_sql_server_original_preserves_its_flat_record_and_requires_the_observed
             r#"{"kind":"mssql-temporary-space","request":{"session":{"id":"55","generation":"session-1"},"#,
             r#""request":{"id":"0","generation":"request-1"},"transaction":null},"statement_identity":{"id":"stmt","qualifiers":{}}}"#,
         ),
-        concat!(
-            r#"{"kind":"mssql-query-history","execution_type":4,"query":{"id":"101","qualifiers":{"context_settings_id":"12","#,
-            r#""initial_compile_at":"2020-01-01T00:00:00Z","object_id":"0","query_hash":"1234567890abcdef"}},"#,
-            r#""plan":{"id":"53","qualifiers":{"initial_compile_at":"2020-01-01T00:00:00Z"}},"#,
-            r#""cohort":{"id":"query-store-execution-population","qualifiers":{"execution_type":"4"}}}"#,
-        ),
     ] {
         let condition: DiagnosticOriginalCondition = serde_json::from_str(original).unwrap();
         assert_eq!(serde_json::to_string(&condition).unwrap(), original);

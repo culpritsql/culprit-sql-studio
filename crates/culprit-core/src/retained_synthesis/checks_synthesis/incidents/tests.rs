@@ -1,13 +1,13 @@
-use super::{
-    DiagnosticEpisode, EarlierAnswers, IncidentReferences, NativeProjection, explanations::IncidentExplanations,
-};
+use super::{DiagnosticEpisode, EarlierAnswers, NativeProjection, explanations::IncidentExplanations};
 use crate::evidence::EvidenceCapture;
-use crate::retained_synthesis::checks_synthesis::queries;
 use crate::telemetry::{
-    CollectionDescription, DiagnosticOriginalRow, RuntimeMeasurement, SourceObservation, TelemetryRecord,
-    observe_diagnostic_original, read_context,
+    CollectionDescription, DiagnosticOriginalRow, DiagnosticReport, HeavyStatementEvidence, RuntimeMeasurement,
+    SourceObservation, TelemetryRecord, read_context,
 };
-use crate::test_support::captures::{self, ReadOnlyFixture};
+use crate::test_support::{
+    captures::{self, ReadOnlyFixture},
+    failing_hour, unpartitioned,
+};
 use culprit_checks::case::JudgedExplanation;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::{
@@ -16,16 +16,16 @@ use culprit_model::{
         DefinitionPayload,
         PayloadUnavailable::{self, NotCollected, NotInTime},
     },
-    runtime_measurement::{NativeDefinitionReference, NativeMeasurementKey, StatementReferences},
+    runtime_measurement::{
+        NativeDefinitionReference, NativeMeasurementKey, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit,
+        StatementReferences,
+    },
     workload::StatementOrigin,
 };
 use culprit_protocol::{
     CollectionTarget, QueryHistoryDescription, QueryHistoryPopulationBinding, SourcePartition,
-    derived_diagnosis::{
-        DerivedCase, DerivedClaim,
-        participants::{DerivedParticipant, DerivedParticipants},
-    },
-    query_definitions::{NativeDefinitionIdentity, PlanDefinition, QueryDefinition},
+    derived_diagnosis::{DerivedCase, DerivedClaim},
+    query_definitions::{NativeDefinitionIdentity, PlanDefinition, QueryDefinition, StatementReferencesExt},
 };
 
 const TEXT: &str = "UPDATE shop.orders SET state = ? WHERE id = ?";
@@ -38,8 +38,8 @@ fn missing(reason: PayloadUnavailable) -> DefinitionPayload {
     DefinitionPayload::Unavailable { reason }
 }
 
-/// One capture of the same hour of Query Store, in which one plan failed.
-async fn capture(sequence: u64, sql: DefinitionPayload, plan_compiled_at: &str) -> EvidenceCapture {
+/// One capture of the same hour of Query Store, in which every run of one query failed.
+async fn capture(sequence: u64, sql: DefinitionPayload, query_compiled_at: &str) -> EvidenceCapture {
     let mut owner = read_context();
     let CollectionTarget::Database(database) = &mut owner.target else { panic!("a database") };
     database.incarnation = Some("shop-incarnation".into());
@@ -57,8 +57,8 @@ async fn capture(sequence: u64, sql: DefinitionPayload, plan_compiled_at: &str) 
             recording: culprit_protocol::IntervalRecording::Throughout,
             query_ids: culprit_protocol::QueryIdGeneration::InTarget,
             acquisition_owner: Some(Box::new(owner)),
-            population_catalog: None,
-            population_binding: QueryHistoryPopulationBinding::Unknown,
+            population_catalog: Some(unpartitioned()),
+            population_binding: QueryHistoryPopulationBinding::Unpartitioned,
             waits: None,
             dimensions: Default::default(),
             native_properties: Default::default(),
@@ -70,14 +70,14 @@ async fn capture(sequence: u64, sql: DefinitionPayload, plan_compiled_at: &str) 
             ("context_settings_id".into(), "5".into()),
             ("object_id".into(), "0".into()),
             ("query_hash".into(), "0123456789ABCDEF".into()),
-            ("initial_compile_at".into(), "2020-01-01T10:00:00.000000000Z".into()),
+            ("initial_compile_at".into(), query_compiled_at.into()),
         ]
         .into(),
     };
     let plan = NativePlanIdentity {
         plan_id: "7".into(),
         query: query.clone(),
-        qualifiers: [("initial_compile_at".into(), plan_compiled_at.into())].into(),
+        qualifiers: [("initial_compile_at".into(), "2020-01-01T10:00:01.000000000Z".into())].into(),
     };
     let query_id = query.definition_id(&source).unwrap();
     let plan_id = plan.definition_id(&source).unwrap();
@@ -111,7 +111,7 @@ async fn capture(sequence: u64, sql: DefinitionPayload, plan_compiled_at: &str) 
         TelemetryRecord::QueryRuntime(RuntimeMeasurement {
             key: NativeMeasurementKey { native: failed, references, cohort: Some(cohort) },
             executions: Counter::new(5),
-            metrics: vec![],
+            metrics: vec![RuntimeMetric::average(RuntimeMetricKey::Duration, RuntimeMetricUnit::Milliseconds, 30.0)],
             page_server_reads: None,
             is_forced: None,
             first_execution_at: None,
@@ -122,7 +122,7 @@ async fn capture(sequence: u64, sql: DefinitionPayload, plan_compiled_at: &str) 
     ReadOnlyFixture::capture_selected(source, rows, sequence, "2020-01-01T12:00:00Z", &families).await
 }
 
-const COMPILED: &str = "2020-01-01T10:00:01.000000000Z";
+const COMPILED: &str = "2020-01-01T10:00:00.000000000Z";
 
 async fn hour(sequence: u64, sql: DefinitionPayload) -> EvidenceCapture {
     capture(sequence, sql, COMPILED).await
@@ -131,23 +131,18 @@ async fn hour(sequence: u64, sql: DefinitionPayload) -> EvidenceCapture {
 /// The incident as the collector saves it after each capture of the hour, the oldest first.
 fn versions(captures: &[&NativeProjection<'_>]) -> Vec<DiagnosticEpisode> {
     let mut checkpoint = None;
-    let mut versions = Vec::<DiagnosticEpisode>::new();
+    let mut versions = Vec::new();
     for original in captures {
-        let failed = failure(original);
-        let reference = original.reference(failed).unwrap();
-        let row = DiagnosticOriginalRow { reference: &reference, record: &original.records()[failed].row().record };
-        // The checkpoint keeps an incident while a question about it is open. Later it comes from the saved revisions.
-        let settled: Vec<_> =
-            versions.last().filter(|episode| !episode.retained_in_checkpoint()).cloned().into_iter().collect();
-        let update = observe_diagnostic_original(
-            original.source(),
-            original.original(),
-            &[row],
-            checkpoint.as_ref(),
-            &settled,
-            "2020-01-01T12:00:02Z",
-        )
-        .unwrap();
+        let references = (0..original.records().len()).map(|at| original.reference(at).unwrap()).collect::<Vec<_>>();
+        let rows = original.records().iter().zip(&references);
+        let rows = rows.map(|(row, reference)| DiagnosticOriginalRow { reference, record: &row.row().record });
+        let TelemetryRecord::QueryRuntime(failed) = &original.records()[failure(original)].row().record else {
+            panic!("a failed query")
+        };
+        let (hour, ledger) = failing_hour(failed.key.references.query_identity().unwrap());
+        let rows = rows.collect::<Vec<_>>();
+        let evidence = HeavyStatementEvidence::new(original.source(), original.original(), &rows, &hour).unwrap();
+        let update = evidence.observe(checkpoint.as_ref(), &ledger, "2020-01-01T12:00:02Z").unwrap().unwrap();
         let [revision] = update.revisions.as_slice() else { panic!("one incident") };
         versions.push(revision.episode.clone());
         checkpoint = Some(update.checkpoint);
@@ -160,21 +155,9 @@ fn failure(original: &NativeProjection<'_>) -> usize {
     rows.position(|row| matches!(row.row().record, TelemetryRecord::QueryRuntime(_))).unwrap()
 }
 
-/// The SQL of the affected statement, and whether it comes from this capture.
-fn shown(
-    local: &[&NativeProjection<'_>],
-    episode: &DiagnosticEpisode,
-    from: &NativeProjection<'_>,
-) -> DefinitionPayload {
-    let failed = measured(local, episode).expect("one failed statement");
-    assert!(DerivedParticipants::default().add(failed.clone()).is_ok());
-    assert_eq!(failed.evidence[0], from.reference(failure(from)).unwrap());
-    let [failed] = failed.statements.as_slice() else { panic!("one statement") };
-    failed.statement().sql.clone()
-}
-
-fn measured(local: &[&NativeProjection<'_>], episode: &DiagnosticEpisode) -> Option<DerivedParticipant> {
-    queries::of_incident(&IncidentReferences::new(local), episode).unwrap()
+/// The SQL that the incident shows without an earlier answer.
+fn shown(local: &[&NativeProjection<'_>], episode: &DiagnosticEpisode) -> Vec<DefinitionPayload> {
+    texts(&answered(local, episode, &EarlierAnswers::default()))
 }
 
 #[tokio::test]
@@ -183,11 +166,11 @@ async fn the_statement_is_not_lost_in_later_versions_when_the_first_capture_of_t
     let [first, second, third] = captures.each_ref().map(|capture| capture.verified_original().unwrap());
     let versions = versions(&[&first, &second, &third]);
     assert!(versions.iter().all(|version| version.id == versions[0].id && version.first == versions[0].first));
-    assert_eq!(shown(&[&first], &versions[0], &first), text());
-    assert_eq!(shown(&[&second], &versions[1], &second), text());
-    assert_eq!(shown(&[&third], &versions[2], &third), text());
+    assert_eq!(shown(&[&first], &versions[0]), [text()]);
+    assert_eq!(shown(&[&second], &versions[1]), [text()]);
+    assert_eq!(shown(&[&third], &versions[2]), [text()]);
     // Nothing is left of the hour, so nothing can be said.
-    assert!(measured(&[], &versions[2]).is_none());
+    assert!(shown(&[], &versions[2]).is_empty());
 }
 
 #[tokio::test]
@@ -195,11 +178,11 @@ async fn a_text_that_was_read_after_the_first_capture_of_the_hour_is_shown_from_
     let captures = [hour(1, missing(NotCollected)).await, hour(2, text()).await, hour(3, text()).await];
     let [first, second, third] = captures.each_ref().map(|capture| capture.verified_original().unwrap());
     let versions = versions(&[&first, &second, &third]);
-    assert_eq!(shown(&[&first], &versions[0], &first), missing(NotCollected));
+    assert!(shown(&[&first], &versions[0]).is_empty());
     // Whether the first capture is still here makes no difference.
-    assert_eq!(shown(&[&first, &second], &versions[1], &second), text());
-    assert_eq!(shown(&[&second], &versions[1], &second), text());
-    assert_eq!(shown(&[&first, &third], &versions[2], &third), text());
+    assert_eq!(shown(&[&first, &second], &versions[1]), [text()]);
+    assert_eq!(shown(&[&second], &versions[1]), [text()]);
+    assert_eq!(shown(&[&first, &third], &versions[2]), [text()]);
 }
 
 #[tokio::test]
@@ -207,8 +190,7 @@ async fn a_newer_capture_without_the_text_does_not_hide_the_one_that_has_it() {
     let captures = [hour(1, text()).await, hour(2, missing(NotInTime)).await];
     let [first, second] = captures.each_ref().map(|capture| capture.verified_original().unwrap());
     let versions = versions(&[&first, &second]);
-    assert_eq!(shown(&[&first, &second], &versions[1], &first), text());
-    assert_eq!(shown(&[&second], &versions[1], &second), missing(NotInTime));
+    assert!(shown(&[&second], &versions[1]).is_empty());
     let opened = saved(answered(&[&first], &versions[0], &EarlierAnswers::default()), &versions[0]);
     assert_eq!(texts(&answered(&[&second], &versions[1], &opened)), [text()], "the answer before this one has it");
 }
@@ -220,7 +202,8 @@ fn answered(
     earlier: &EarlierAnswers,
 ) -> JudgedExplanation {
     let explanations = IncidentExplanations::new(local).after(Some(earlier));
-    explanations.for_episode_in(episode, &culprit_portable_roster::builtin_roster()).unwrap()
+    let (roster, checks) = (culprit_portable_roster::builtin_roster(), crate::analysis::Pipeline::builtin());
+    explanations.for_hour_in(episode, &roster, &checks).unwrap()
 }
 
 fn saved(answer: JudgedExplanation, episode: &DiagnosticEpisode) -> EarlierAnswers {
@@ -287,25 +270,21 @@ async fn an_answer_that_was_not_kept_is_missed_in_the_next_ones() {
     assert!(next.explanation.limitations.contains(&limit));
 }
 
+/// Query Store can give the same query ID to another query. The key of the runtime row looks the same then.
 #[tokio::test]
-async fn while_no_capture_has_the_text_the_newest_reason_is_shown() {
-    let captures = [hour(1, missing(NotCollected)).await, hour(2, missing(NotInTime)).await];
-    let [first, second] = captures.each_ref().map(|capture| capture.verified_original().unwrap());
-    let versions = versions(&[&first, &second]);
-    assert_eq!(shown(&[&first, &second], &versions[1], &second), missing(NotInTime));
-}
-
-/// Query Store can give the same plan ID to another plan. The runtime row's own key looks the same then.
-#[tokio::test]
-async fn the_same_plan_id_with_another_compilation_never_supplies_the_statement() {
-    let first = hour(1, missing(NotCollected)).await;
+async fn the_same_query_id_with_another_compilation_never_supplies_the_statement() {
+    let first = hour(1, text()).await;
     let other = capture(2, text(), "2020-01-01T10:30:00.000000000Z").await;
     let (first, other) = (first.verified_original().unwrap(), other.verified_original().unwrap());
     let mut episode = versions(&[&first]).remove(0);
+    assert_eq!(shown(&[&first, &other], &episode), [text()]);
     episode.latest = other.reference(failure(&other)).unwrap();
     assert_eq!(episode.latest.native_key, episode.first.native_key);
-    assert_eq!(shown(&[&first, &other], &episode, &first), missing(NotCollected));
-    assert!(measured(&[&other], &episode).is_none());
+    let Some(DiagnosticReport::OriginalObservation { observation, .. }) = &mut episode.report else {
+        panic!("the row that it is about")
+    };
+    observation.clone_from(&episode.latest);
+    assert!(shown(&[&first, &other], &episode).is_empty());
 }
 
 /// A request can go on to its next statement. What it runs later isn't what it ran when the incident began.

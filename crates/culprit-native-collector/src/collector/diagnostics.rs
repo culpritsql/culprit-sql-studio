@@ -59,9 +59,11 @@ const RECOVERY_READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// only if nobody else did, because no database is read while it waits.
 const ASK_SILENT_ARCHIVE_AFTER: Duration = Duration::from_secs(6 * 60);
 
+#[derive(Clone)]
 pub struct DiagnosticPolicies {
     assignments: Vec<DiagnosticAssignment>,
 }
+#[derive(Clone)]
 struct DiagnosticAssignment {
     connection: String,
     subject: CollectionSubject,

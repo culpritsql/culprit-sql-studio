@@ -60,6 +60,9 @@ pub const QUESTIONS: Questions = Questions {
             Asks::Nothing { reason: "ClickHouse doesn't show that a query waits for its client." }
         }
         SharedTrigger::HeavyStatement => Asks::OwnReport,
+        SharedTrigger::FailingStatement => {
+            Asks::Nothing { reason: "ClickHouse's query log opens these cases itself, and says why each run failed." }
+        }
     },
     own: &[ClickHouseIncident::ASKS],
     unasked: &[],

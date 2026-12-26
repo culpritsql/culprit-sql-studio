@@ -209,6 +209,12 @@ pub enum Combined {
     Level,
 }
 
+impl From<WorkMeasure> for LedgerMeasure {
+    fn from(measure: WorkMeasure) -> Self {
+        Self::Work(measure)
+    }
+}
+
 impl LedgerMeasure {
     pub fn combined(self) -> Combined {
         match self {

@@ -21,7 +21,7 @@ use culprit_model::{
     workload::{
         RuntimePopulationMembership,
         family::{StatementId, WorkExtent},
-        heavy::{FinishedHour, HeavyStatement, HeavyWork, ReadPart},
+        heavy::{FinishedHour, HeavyMeasure, HeavyStatement, HeavyWork, ReadPart},
         share::WorkMeasure,
     },
 };
@@ -32,6 +32,8 @@ use culprit_protocol::{
     runtime_population::NativeRuntimePopulationCatalog,
 };
 use std::collections::BTreeMap;
+
+mod failures;
 
 const NOW: &str = "2020-01-02T00:00:00Z";
 const ORDERS: &str = "0123456789ABCDEF";
@@ -65,11 +67,11 @@ fn heavy(number: i64, hash: &str, queries: &[&str], is_unusual: bool) -> HeavySt
         so_far: None,
         queries: queries.iter().map(|id| query(id, hash)).collect(),
         work: vec![HeavyWork {
-            measure: WorkMeasure::Elapsed,
-            own_seconds: 600,
-            whole_seconds: 1_000,
+            measure: HeavyMeasure::Elapsed,
+            own: 600,
+            whole: 1_000,
             extent: WorkExtent::Exact,
-            highest_before_seconds: 10,
+            highest_before: 10,
             hours_read: 24,
             last: None,
             is_unusual,
@@ -562,7 +564,7 @@ fn end_of(number: i64) -> Captured {
     let rows = [(query("5", STOCK), 90_000.0)];
     let mut hour = captured_part(QueryIdGeneration::InTarget, number, (55, 60), &rows, vec![]);
     let HeavyStatement { statement, text_rules, work, .. } = heavy(number, ORDERS, &["4"], true);
-    let work = work.into_iter().map(|work| HeavyWork { whole_seconds: 3_000, ..work }).collect();
+    let work = work.into_iter().map(|work| HeavyWork { whole: 3_000, ..work }).collect();
     hour.recorded.finished = vec![FinishedHour { statement, text_rules, work }];
     hour
 }
@@ -584,12 +586,12 @@ fn an_incident_opens_while_its_hour_goes_on_and_gets_the_final_numbers_at_its_en
     let episode = &revision.episode;
     assert_eq!((&episode.id, &episode.first, &episode.signal), (&opened.id, &opened.first, &opened.signal));
     assert_eq!((episode.lifecycle, &episode.last_seen_at), (DiagnosticLifecycle::Active, &minute(0, 20)));
-    assert_eq!((episode.whole_hour[0].own_seconds, episode.whole_hour[0].whole_seconds), (600, 3_000));
+    assert_eq!((episode.whole_hour[0].own, episode.whole_hour[0].whole), (600, 3_000));
     assert!(episode.is_valid() && revision.check_predecessor(Some(opened)).is_ok());
     let evidence = end.evidence().unwrap();
     assert!(evidence.confirms_whole_hour(episode) && !evidence.confirms_whole_hour(opened));
     let mut other = episode.clone();
-    other.whole_hour[0].own_seconds = 601;
+    other.whole_hour[0].own = 601;
     assert!(!evidence.confirms_whole_hour(&other));
     assert!(!end_of(1).evidence().unwrap().confirms_whole_hour(episode));
     // Read again, it changes nothing.

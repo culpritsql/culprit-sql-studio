@@ -1,11 +1,12 @@
 use super::super::{MssqlPrerequisite, NativeQueryIdentity, TelemetryRecord};
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
-    CollectionDescription, DiagnosticOriginalCondition, DiagnosticOriginalRow, ExportedRecord, MssqlAnswer,
-    RuntimeMeasurement, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadAnswer,
+    CollectionDescription, DiagnosticEpisode, DiagnosticOriginalRow, ExportedRecord, HeavyStatementEvidence,
+    MssqlAnswer, RuntimeMeasurement, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadAnswer,
     SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStage,
-    SourceReadStageState, StateSnapshotDescription, observe_diagnostic_original,
+    SourceReadStageState, StateSnapshotDescription,
 };
+use crate::test_support::{failing_hour, unpartitioned};
 use culprit_model::Counter;
 use culprit_model::error::Result;
 use culprit_model::{
@@ -17,7 +18,6 @@ use culprit_model::{
     runtime_measurement::{NativeDefinitionReference, NativeMeasurementKey, StatementReferences},
     workload::StatementOrigin,
 };
-use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
 use culprit_mssql::query_store::compilation::{
     MssqlCompilationTimings, MssqlQueryCompilation, baseline::MAX_QUERY_COMPILATION_OBSERVATIONS,
 };
@@ -95,6 +95,17 @@ impl Originals {
             .collect();
     }
 }
+/// The incident that opens because its query failed in this hour.
+fn incident(values: &Originals) -> DiagnosticEpisode {
+    let (hour, ledger) = failing_hour(query());
+    let input = values.focus.basis.capture_ref();
+    let row = DiagnosticOriginalRow { reference: &values.focus.basis, record: &values.original.record };
+    let evidence = HeavyStatementEvidence::new(&values.original_source, &input, &[row], &hour).unwrap();
+    let update = evidence.observe(None, &ledger, "2020-01-01T12:00:01.000000000Z").unwrap().unwrap();
+    let [episode] = update.checkpoint.episodes.as_slice() else { panic!("one incident") };
+    episode.clone()
+}
+
 fn query() -> NativeQueryIdentity {
     NativeQueryIdentity {
         query_id: "3".into(),
@@ -145,8 +156,8 @@ fn originals_for(nomination: NativeQueryIdentity) -> Originals {
             recording: culprit_protocol::IntervalRecording::Throughout,
             query_ids: culprit_protocol::QueryIdGeneration::InTarget,
             acquisition_owner: Some(Box::new(context.clone())),
-            population_catalog: None,
-            population_binding: QueryHistoryPopulationBinding::Unknown,
+            population_catalog: Some(unpartitioned()),
+            population_binding: QueryHistoryPopulationBinding::Unpartitioned,
             waits: None,
             dimensions: Default::default(),
             native_properties: Default::default(),
@@ -493,50 +504,23 @@ fn answer_requires_original_receipts_and_cannot_drop_competing_evidence_or_relab
 }
 
 #[test]
-fn history_incident_keeps_exact_failed_population_and_never_treats_zero_as_positive() {
+fn only_a_row_with_failed_runs_of_the_same_query_starts_the_question() {
     let values = originals();
-    let original = &values.original.record;
-    let condition = |row: &TelemetryRecord| DiagnosticOriginalCondition::from_record(&values.original_source, row);
-    let live = condition(original).unwrap();
-    assert!(matches!(
-        live,
-        DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::QueryHistory { execution_type: 4, .. })
-    ));
-    let retained = serde_json::from_slice::<TelemetryRecord>(&serde_json::to_vec(original).unwrap()).unwrap();
-    assert_eq!(condition(&retained), Some(live));
-    let TelemetryRecord::QueryRuntime(row) = retained else { panic!() };
-    for (count, change_identity) in [(0, false), (2, true)] {
-        let mut row = row.clone();
-        row.executions = culprit_model::Counter::new(count);
-        if change_identity {
-            row.key.native.qualifiers.insert("plan_id".into(), "8".into());
-        }
-        assert!(condition(&TelemetryRecord::QueryRuntime(row)).is_none());
-    }
-}
-
-#[test]
-fn failed_runs_were_last_seen_in_their_hour_and_not_when_it_was_read() {
-    let mut values = originals();
-    let input = values.focus.basis.capture_ref();
-    let mut seen = |read_at: &str| {
-        let SourceObservation::QueryHistory(history) = &mut values.original_source.observation else { panic!() };
-        let owner = history.acquisition_owner.as_mut().unwrap();
-        (owner.observed_from, owner.observed_until) = (read_at.into(), read_at.into());
-        let row = DiagnosticOriginalRow { reference: &values.focus.basis, record: &values.original.record };
-        let analyzed_at = "2020-01-01T13:00:00Z";
-        let update =
-            observe_diagnostic_original(&values.original_source, &input, &[row], None, &[], analyzed_at).unwrap();
-        let [revision] = update.revisions.as_slice() else { panic!("one incident") };
-        (revision.episode.first_seen_at.clone(), revision.episode.last_seen_at.clone())
-    };
-    let at = |time: &str| culprit_model::UtcInstant::parse(time).unwrap();
-    let ended = (at("2020-01-01T12:00:00Z"), at("2020-01-01T12:00:00Z"));
-    for read_at in ["2020-01-01T12:00:00Z", "2020-01-01T12:02:00Z", "2020-01-01T12:18:00Z"] {
-        assert_eq!(seen(read_at), ended, "{read_at}");
-    }
-    let during = "2020-01-01T11:30:00Z";
-    assert_eq!(seen(during), (at(during), at(during)), "nobody knows the rest of the hour yet");
+    let SourceReadPrerequisite::Mssql(prerequisite) = &values.focus.prerequisite else { panic!() };
+    let starts = |row| values.focus.matches_mssql_original(prerequisite, &values.original_source, &row);
+    let saved = serde_json::to_vec(&values.original.record).unwrap();
+    let TelemetryRecord::QueryRuntime(row) = serde_json::from_slice(&saved).unwrap() else { panic!() };
+    assert!(starts(TelemetryRecord::QueryRuntime(row.clone())));
+    let mut never_ran = row.clone();
+    never_ran.executions = Counter::new(0);
+    assert!(!starts(TelemetryRecord::QueryRuntime(never_ran)));
+    let mut other_plan = row.clone();
+    other_plan.key.native.qualifiers.insert("plan_id".into(), "8".into());
+    assert!(!starts(TelemetryRecord::QueryRuntime(other_plan)), "its two names contradict each other");
+    let mut finished = row;
+    finished.key.native.qualifiers.insert("execution_type".into(), "0".into());
+    finished.key.cohort.as_mut().unwrap().qualifiers.insert("execution_type".into(), "0".into());
+    assert!(!starts(TelemetryRecord::QueryRuntime(finished)));
 }
 
 #[test]
@@ -582,16 +566,7 @@ fn sealed_question_selects_changed_incarnation_candidates_but_cannot_change_the_
     )
     .unwrap();
     assert!(!forged.matches_basis(&values.original_source, &values.original, &execution));
-    let update = observe_diagnostic_original(
-        &values.original_source,
-        &values.focus.basis.capture_ref(),
-        &[DiagnosticOriginalRow { reference: &values.focus.basis, record: &values.original.record }],
-        None,
-        &[],
-        "2020-01-01T12:00:01.000000000Z",
-    )
-    .unwrap();
-    let episode = &update.checkpoint.episodes[0];
+    let episode = &incident(&values);
     let stage = SourceReadStage::new(values.focus.clone(), SourceReadStageState::Pending);
     assert!(stage.matches_episode(episode));
     let wrong = SourceReadStage::new(forged, SourceReadStageState::Pending);

@@ -1,43 +1,44 @@
-use super::{
-    super::{HourOfWork, HoursBefore, tests::*},
-    *,
-};
-use culprit_model::{
-    ledger::{Covered, HourPage},
-    workload::{family::WorkExtent, share::HourCompared},
-};
+//! The runs of a statement that failed, as a part of its own runs.
+use super::*;
+use crate::ledger::HoursBefore;
+
+const FAILED: HeavyMeasure = HeavyMeasure::FailedRuns;
 
 fn id() -> StatementId {
     with_text("INSERT INTO visits")
 }
 
 fn failed(hour: i64, failures: f64, all: f64) -> HourPage {
-    let (failed, runs) = failed_and_runs(&id());
+    let (failed, runs) = (own_key(&id(), FAILED), whole_key(&id(), FAILED));
     let measured = [failed.measure, runs.measure].into();
     HourPage { measured, ..at(hour, page(1, Covered::whole(), &[(failed, sum(failures)), (runs, sum(all))])) }
 }
 
 fn ledger(pages: Vec<HourPage>, last: i64) -> Ledger {
-    open(pages, LIMIT.window(UtcHour(last)))
+    open(pages, HeavyHour::FAILURES.window(UtcHour(last)))
+}
+
+fn judged(ledger: &Ledger) -> HeavyHourState {
+    HeavyHour::FAILURES.judge(ledger, &id(), FAILED)
 }
 
 /// After three hours in which `before` of 1,000 runs failed.
 fn judge(before: f64, last: HourPage) -> HeavyHourState {
     let pages = (96..99).map(|hour| failed(hour, before, 1_000.0)).chain([last]).collect();
-    judge_failures(&ledger(pages, 99), &id())
+    judged(&ledger(pages, 99))
 }
 
 #[test]
 fn a_statement_that_fails_far_more_often_than_before_is_an_incident() {
     let state = judge(20.0, failed(99, 40.0, 1_000.0));
-    let expected = HourOfWork { own_ms: 40.0, whole_ms: 1_000.0, extent: WorkExtent::Exact };
+    let expected = HourOfWork { own: 40.0, whole: 1_000.0, extent: WorkExtent::Exact };
     let HeavyHourState::Heavy { work, earlier } = &state else { panic!("{state:?}") };
     assert_eq!((*work, earlier.compared, earlier.highest), (expected, HourCompared::Unusual, 20.0));
     assert!(state.is_incident());
     // A statement that never failed takes a whole day of hours, because the missing ones can have had failures too.
     assert!(!judge(0.0, failed(99, 40.0, 1_000.0)).is_incident());
     let day = (75..99).map(|hour| failed(hour, 0.0, 1_000.0)).chain([failed(99, 40.0, 1_000.0)]);
-    assert!(judge_failures(&ledger(day.collect(), 99), &id()).is_incident());
+    assert!(judged(&ledger(day.collect(), 99)).is_incident());
     // Not twice as many as before, and as many as always.
     assert!(!judge(20.0, failed(99, 39.0, 1_000.0)).is_incident());
     assert!(!judge(20.0, failed(99, 20.0, 1_000.0)).is_incident());
@@ -55,7 +56,7 @@ fn both_the_number_and_the_part_of_the_runs_count() {
 #[test]
 fn without_three_earlier_hours_nobody_knows_whether_it_always_fails() {
     let last = || failed(99, 40.0, 1_000.0);
-    let compared = |pages| match judge_failures(&ledger(pages, 99), &id()) {
+    let compared = |pages| match judged(&ledger(pages, 99)) {
         HeavyHourState::Heavy { earlier, .. } => earlier.compared,
         state => panic!("{state:?}"),
     };
@@ -66,7 +67,20 @@ fn without_three_earlier_hours_nobody_knows_whether_it_always_fails() {
     let mut uncounted = failed(98, 0.0, 1_000.0);
     uncounted.measured.remove(&LedgerMeasure::Failures);
     assert_eq!(compared(vec![fails(96), fails(97), uncounted.clone(), last()]), HourCompared::TooFewHours);
-    assert_eq!(judge_failures(&ledger(vec![uncounted], 98), &id()), HeavyHourState::Unknown);
+    assert_eq!(judged(&ledger(vec![uncounted], 98)), HeavyHourState::Unknown);
+}
+
+/// A few failures are a large part of the first runs of a busy hour, but not of the hour.
+#[test]
+fn a_running_hour_is_measured_by_how_often_the_statement_usually_runs() {
+    let running = |usual, failures| {
+        let last = HourPage { covered: part(0, 300), ..failed(99, failures, 50.0) };
+        let before = (96..99).map(|hour| failed(hour, 1.0, usual));
+        judged(&ledger(before.chain([last]).collect(), 99))
+    };
+    assert!(running(1_000.0, 10.0).is_incident() && running(1_000.0, 50.0).is_incident());
+    assert_eq!(running(1_001.0, 10.0), HeavyHourState::Unknown);
+    assert_eq!(running(50.0, 4.0), HeavyHourState::Unknown, "more can come");
 }
 
 #[test]
@@ -77,7 +91,8 @@ fn failures_are_over_after_three_quiet_hours() {
             failed(hour, failures, 1_000.0)
         });
         let window = HoursBefore { before: UtcHour(last + 1), hours: 24 };
-        failures_over_since(&open(pages.collect(), window), &id(), UtcHour(100)..UtcHour(last + 1))
+        quiet_after(&open(pages.collect(), window), &id(), std::iter::once(FAILED), UtcHour(100)..UtcHour(last + 1))
+            .map(|quiet| quiet.start)
     };
     assert_eq!(hours(&[100, 101, 103], 103), Some(UtcHour(100)), "nobody read the hour in between");
     assert_eq!(hours(&[100, 101], 103), None);

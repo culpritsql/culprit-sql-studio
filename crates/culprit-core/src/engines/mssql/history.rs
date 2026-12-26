@@ -71,29 +71,6 @@ impl NativeQueryHistory for Mssql {
     fn page_summarizer(&self) -> crate::NativePageSummarizer {
         culprit_mssql::query_store::page_server_reads::retained_summary
     }
-
-    fn episode_interval(
-        &self,
-        episode: &crate::telemetry::DiagnosticEpisode,
-    ) -> Option<culprit_model::time::TelemetryInterval> {
-        use crate::telemetry::{
-            DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticSignal, DiagnosticSourceKind,
-        };
-        use culprit_protocol::TelemetryRange;
-        if let (
-            DiagnosticSignal::OriginalObservation { condition: DiagnosticOriginalCondition::Mssql(native), .. },
-            DiagnosticPopulation::Source {
-                source: DiagnosticSourceKind::QueryHistory,
-                range: TelemetryRange::NativeInterval { interval },
-            },
-        ) = (&episode.signal, &episode.scope.population)
-            && native.query_history().is_some()
-        {
-            Some(interval.clone())
-        } else {
-            None
-        }
-    }
 }
 
 impl NativeCachedPlans for Mssql {

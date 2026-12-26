@@ -366,7 +366,7 @@ impl Files {
         };
         let original_frame = paired_original.as_ref().map(DiagnosticInput::activity_frame).transpose()?;
         let mut recovery_frame = None;
-        let recorded = self.recorded_hour(update, &current, acknowledged)?;
+        let recorded = self.recorded_hour(update, &transition, &current, acknowledged)?;
         let original_source: Option<Box<dyn OriginalEvidence + '_>> = if let Some(recorded) = &recorded {
             let rows = current.original_rows();
             Some(Box::new(HeavyStatementEvidence::new(&current.source, &current.parent, &rows, recorded)?))
@@ -472,14 +472,20 @@ impl Files {
     }
 
     /// What the analysis of the input said about its hour, if this update is about the incidents of statements. Without
-    /// that, nothing confirms such an update. The input's own diagnosis comes first.
+    /// that, nothing confirms such an update. The input's own diagnosis comes first. What only asks or answers a question
+    /// of such an incident says nothing about an hour.
     fn recorded_hour(
         &mut self,
         update: &DiagnosticUpdate,
+        transition: &CheckedTransition<'_, DiagnosticEpisode>,
         input: &DiagnosticInput,
         acknowledged: bool,
     ) -> Judged<Option<RecordedHour>> {
-        let of_statements = |revision: &&DiagnosticRevision| revision.episode.signal.heavy_statement().is_some();
+        let of_statements = |revision: &&DiagnosticRevision| {
+            let prior = transition.previous(&revision.episode.id);
+            revision.episode.signal.heavy_statement().is_some()
+                && !prior.is_some_and(|prior| revision.episode.only_changed_questions(prior))
+        };
         let Some(revision) = update.revisions.iter().find(of_statements) else { return Ok(None) };
         let conflict =
             || Rejected::Rule(locate_error!(DeliveryProblem::Conflict.error(), "diagnostic.commit.analyzed_hour"));

@@ -48,7 +48,6 @@ impl NativeDiagnosticInputs for Mssql {
         condition: &crate::telemetry::DiagnosticOriginalCondition,
         scope: &crate::telemetry::DiagnosticScope,
     ) -> QualifiedDiagnosticInput {
-        use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
         use culprit_protocol::DiagnosticInputIneligibility::UnsupportedSource;
 
         let crate::telemetry::DiagnosticOriginalCondition::Mssql(native) = condition else {
@@ -56,11 +55,6 @@ impl NativeDiagnosticInputs for Mssql {
         };
         let target = &scope.target;
         let partition = &scope.partition;
-        if matches!(native, MssqlOriginalCondition::QueryHistory { .. }) {
-            let query_ids = culprit_protocol::QueryIdGeneration::of_scope(scope);
-            self.query_history_namespace(&scope.source, target, partition, &query_ids)?;
-            return Ok((DiagnosticSourceKind::QueryHistory, culprit_model::MeasurementScope::Database));
-        }
         let family = native.resource_family().ok_or(UnsupportedSource)?;
         resource_scope(family, target, partition)
     }

@@ -1,5 +1,5 @@
 //! What an hour changes in the incident of a statement. There's one incident as long as the statement needs that much.
-use super::{DAYS_WITH_HOURS, HeavyHour, HoursBefore, Ledger, first_open_hour};
+use super::{DAYS_WITH_HOURS, HoursBefore, Ledger, first_open_hour, heavy_hour::quiet_after};
 use crate::query_family::recorded::TEXT_RULES;
 use culprit_model::{
     UtcInstant,
@@ -34,7 +34,7 @@ pub fn opening(heavy: &HeavyStatement, ledger: &Ledger) -> Option<HeavyStatement
     let hour = UtcHour::containing(&heavy.hour);
     let later = UtcHour(hour.0 + 1)..UtcHour(hour.0 + 1 + i64::from(HOURS_AFTER));
     let measures = work.iter().map(|work| work.measure);
-    let is_over = HeavyHour::LIMIT.quiet_after(ledger, &heavy.statement, measures, later).is_some();
+    let is_over = quiet_after(ledger, &heavy.statement, measures, later).is_some();
     (!is_over).then(|| HeavyStatement { work, ..heavy.clone() })
 }
 
@@ -82,7 +82,7 @@ pub fn after_hour(incident: OpenIncident<'_>, read: &RecordedHour, ledger: &Ledg
     }
     let measures = opened.work.iter().map(|work| work.measure);
     let since_then = UtcHour(since.0 + 1)..UtcHour(hour.0 + 1);
-    let quiet = HeavyHour::LIMIT.quiet_after(ledger, &opened.statement, measures, since_then);
+    let quiet = quiet_after(ledger, &opened.statement, measures, since_then);
     quiet.map_or(AfterHour::Undecided, |quiet| AfterHour::Over { quiet })
 }
 

@@ -15,7 +15,6 @@ use std::collections::{BTreeMap, BTreeSet};
 mod compared;
 mod contended;
 mod crowds;
-mod failing_hour;
 mod growing;
 mod growth;
 mod heavy_hour;
@@ -38,10 +37,9 @@ mod seen_run;
 pub use compared::{ComparedHour, compare};
 pub(crate) use compared::{call_pattern_of, of_window};
 pub use crowds::{SeenCrowd, SeenCrowds, hours_for_crowds, see_crowds};
-pub use failing_hour::{failures_over_since, judge_failures};
 pub use growing::{GROWN_FOR_DAYS, GROWN_TIMES};
 pub use growth::Growth;
-pub use heavy_hour::{HEAVY_HOUR_MS, HeavyHour, HeavyHourState, HourOfWork, incident_measures};
+pub use heavy_hour::{HEAVY_HOUR_MS, HeavyHour, HeavyHourState, HourOfWork};
 pub use incident::{
     AfterHour, COMES_BACK_WITHIN, OpenIncident, after_hour, comes_back, hours_to_follow, is_normal_by_now, opening,
     whole_hour,

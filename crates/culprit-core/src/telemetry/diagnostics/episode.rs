@@ -122,7 +122,7 @@ impl DiagnosticEpisode {
     /// Of an open incident that nobody has fixed for so long that it became normal.
     pub fn normal_by_now(&self) -> Option<Message> {
         let since = self.heavy_since().filter(|_| self.lifecycle != DiagnosticLifecycle::Resolved)?;
-        culprit_checks::work_share::incident::normal_by_now(since, &self.last_seen_at)
+        culprit_checks::work_share::incident::normal_by_now(self.signal.heavy_statement()?, since, &self.last_seen_at)
     }
 
     /// The saved episode and a reopened source must agree on what can end this incident.

@@ -6,14 +6,14 @@ use super::SourceCompletion;
 use super::{
     CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticCaptureDescription,
     DiagnosticCheckpointPart, DiagnosticEpisode, DiagnosticInvestigationEvent, DiagnosticInvestigationIntent,
-    DiagnosticInvestigationOutcome, DiagnosticOriginalCondition, DiagnosticOriginalRow, DiagnosticRevision,
-    ExportedRecord, MssqlAnswer, RecipeAdmission, RecipeCostScope, SnapshotDataset, SourceObservation,
-    SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, SourceReadStageState,
-    StateSnapshotDescription, TelemetryRecord, observe_diagnostic_original,
+    DiagnosticInvestigationOutcome, DiagnosticOriginalRow, DiagnosticRevision, ExportedRecord, MssqlAnswer,
+    RecipeAdmission, RecipeCostScope, SnapshotDataset, SourceObservation, SourceReadAnswer, SourceReadExecutionScope,
+    SourceReadFocus, SourceReadQuestion, SourceReadStageState, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::capture_fixtures::{
     diagnostic_originals::{DiagnosticOriginalCase, diagnostic_original_evidence},
     diagnostics::assert_diagnostic_capture,
+    failing_hours::failing_statement,
     investigations::investigation_fixture,
     query_compilation_evidence,
 };
@@ -26,7 +26,7 @@ use culprit_model::{
     plan::{DefinitionPayload, digest},
     time::SourceContinuity,
 };
-use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
+use culprit_mssql::query_store::failure::from_runtime;
 use culprit_mssql::source_read::query_compilation::{QueryCompilationGap, QueryCompilationSelection};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
@@ -56,13 +56,14 @@ pub fn query_compilation_followup_result(
     case: QueryCompilationFollowupCase,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
-    let query = original_records
-        .iter()
-        .find_map(|row| match DiagnosticOriginalCondition::from_record(original_source, row) {
-            Some(DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::QueryHistory { query, .. })) => Some(query),
-            _ => None,
-        })
-        .expect("original failed native Query Store query");
+    let failed = |row: &TelemetryRecord| match row {
+        TelemetryRecord::QueryRuntime(row) => {
+            let failure = from_runtime(&original_source.target.engine(), &original_source.source, row);
+            failure.map(|failure| failure.query.clone())
+        }
+        _ => None,
+    };
+    let query = original_records.iter().find_map(failed).expect("original failed native Query Store query");
     let (_, mut rows) = query_compilation_evidence();
     let TelemetryRecord::Operational(row) = &mut rows[0] else { unreachable!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -164,21 +165,29 @@ pub fn query_compilation_followup_original() -> QueryCompilationOriginal {
             sequence: "1".into(),
         }),
     };
-    let original =
-        records.iter().find(|row| DiagnosticOriginalCondition::from_record(&source, row).is_some()).cloned().unwrap();
-    let original =
-        ExportedRecord::new_in(&source, &capture, original, roster.require(&source.target.engine()).unwrap()).unwrap();
-    let basis = DiagnosticEvidenceRef::from_export(&source, &digest(b"original-query-history"), &original, 0).unwrap();
-    let update = observe_diagnostic_original(
-        &source,
-        &basis.capture_ref(),
-        &[DiagnosticOriginalRow { reference: &basis, record: &original.record }],
-        None,
-        &[],
-        "2020-01-01T12:00:01.000000000Z",
-    )
-    .unwrap();
-    let episode = update.checkpoint.episodes[0].finish_original_observation_planning().unwrap();
+    let engine = source.target.engine();
+    let exports = records
+        .iter()
+        .map(|record| ExportedRecord::new_in(&source, &capture, record.clone(), roster.require(&engine).unwrap()))
+        .collect::<culprit_model::Result<Vec<_>>>()
+        .unwrap();
+    let mut positions = std::collections::BTreeMap::new();
+    let references = exports.iter().map(|row| {
+        let position = positions.entry(row.batch_id.as_str()).or_insert(0);
+        *position += 1;
+        DiagnosticEvidenceRef::from_export(&source, &digest(b"original-query-history"), row, *position - 1).unwrap()
+    });
+    let references = references.collect::<Vec<_>>();
+    let failed = |row: &&ExportedRecord| match &row.record {
+        TelemetryRecord::QueryRuntime(row) => from_runtime(&engine, &source.source, row).is_some(),
+        _ => false,
+    };
+    let original = exports.iter().find(failed).cloned().unwrap();
+    let rows = exports
+        .iter()
+        .zip(&references)
+        .map(|(row, reference)| DiagnosticOriginalRow { reference, record: &row.record });
+    let episode = failing_statement(&source, &rows.collect::<Vec<_>>());
     let focus =
         episode.source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory)).unwrap().unwrap();
     let execution =

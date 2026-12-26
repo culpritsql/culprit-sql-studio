@@ -23,9 +23,9 @@ fn ledger(of_hour: impl Fn(i64) -> Option<Minutes>, of_day: impl Fn(i64) -> Opti
         let (hour, Some((minutes, rest))) = (NOW.earlier(ago), of_hour(ago)) else { continue };
         let entries = [
             (own_key(&own(), WorkMeasure::Elapsed), minutes * MINUTE),
-            (whole_key(WorkMeasure::Elapsed), (minutes + rest) * MINUTE),
+            (database_key(WorkMeasure::Elapsed), (minutes + rest) * MINUTE),
             (LedgerKey::calls_of(own()), minutes * 10.0),
-            (whole_key(WorkMeasure::Calls), (minutes + rest) * 10.0),
+            (database_key(WorkMeasure::Calls), (minutes + rest) * 10.0),
         ];
         if ago <= 24 {
             let entries: Vec<_> = entries.into_iter().map(|(key, amount)| (key, sum(amount))).collect();

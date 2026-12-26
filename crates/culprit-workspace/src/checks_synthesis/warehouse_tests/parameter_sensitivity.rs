@@ -7,6 +7,7 @@ use culprit_mssql::plan_cache::definitions::{MssqlCachedPayload, MssqlRetainedPl
 
 use super::*;
 use crate::capture_fixtures::{
+    failing_hours::failing_statement,
     object_definitions::{
         parameters::{ParameterEvidenceCase, parameter_evidence},
         tvp_loops::TvpLoopCase,
@@ -702,22 +703,13 @@ async fn recycled_incarnations_vanished_plans_and_compilation_followups_preserve
         .await;
         let full_history = history_warehouse.read(QUERY_FAMILIES).await;
         drop(history_cap);
-        let runtime_pos = full_history
-            .records()
-            .iter()
-            .position(|r| DiagnosticOriginalCondition::from_record(full_history.source(), &r.row().record).is_some())
-            .unwrap();
-        let basis = reference(&full_history, runtime_pos);
-        let update = observe_diagnostic_original(
-            full_history.source(),
-            &basis.capture_ref(),
-            &[DiagnosticOriginalRow { reference: &basis, record: &full_history.records()[runtime_pos].row().record }],
-            None,
-            &[],
-            "2020-01-01T12:00:01.000000000Z",
-        )
-        .unwrap();
-        let episode = update.checkpoint.episodes[0].finish_original_observation_planning().unwrap();
+        let runtime_pos =
+            full_history.records().iter().position(|row| row.row().record == orig.original.record).unwrap();
+        let references = (0..full_history.records().len()).map(|at| reference(&full_history, at)).collect::<Vec<_>>();
+        let basis = &references[runtime_pos];
+        let rows = full_history.records().iter().zip(&references);
+        let rows = rows.map(|(row, reference)| DiagnosticOriginalRow { reference, record: &row.row().record });
+        let episode = failing_statement(full_history.source(), &rows.collect::<Vec<_>>());
         let focus =
             episode.source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory)).unwrap().unwrap();
         let execution = SourceReadExecutionScope::from_context(

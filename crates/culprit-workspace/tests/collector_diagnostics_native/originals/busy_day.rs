@@ -58,19 +58,6 @@ fn sql_server_temporary_space_below_a_gigabyte_opens_nothing() {
 }
 
 #[test]
-fn a_few_aborted_runs_in_an_hour_of_query_store_open_nothing() {
-    for (runs, expected) in [(4, 0), (5, 1)] {
-        let (source, mut rows) = diagnostic_original_evidence(Case::HistoryAborted);
-        for row in &mut rows {
-            if let TelemetryRecord::QueryRuntime(row) = row {
-                row.executions = Counter::new(runs);
-            }
-        }
-        assert_eq!(opens(&source, &rows), expected, "{runs} runs");
-    }
-}
-
-#[test]
 fn postgres_errors_of_the_application_open_nothing() {
     for sql_state in ["23505", "57014", "40001", "55P03"] {
         let (source, rows) = changed(Case::PostgresFailure, |_, fact| {

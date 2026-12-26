@@ -42,6 +42,7 @@ use culprit_model::{
 use culprit_protocol::{CaptureFileDomain, CaptureFileManifest, FleetScheduleRetry};
 use schedule::{Scheduler, Work};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use std::time::Duration;
 use storage::CaptureStorage;
 use tokio::sync::watch;
@@ -194,7 +195,7 @@ pub struct FleetRunner<'a> {
     started: tokio::time::Instant,
     initialized: bool,
     stopped: bool,
-    diagnostics: crate::collector::diagnostics::DiagnosticPolicies,
+    diagnostics: Arc<crate::collector::diagnostics::DiagnosticPolicies>,
     investigations: investigations::Investigations,
     holds: holds::Holds,
     between: between::Between,
@@ -240,7 +241,7 @@ impl<'a> FleetRunner<'a> {
             started: tokio::time::Instant::now(),
             initialized: false,
             stopped: false,
-            diagnostics,
+            diagnostics: Arc::new(diagnostics),
             investigations: investigations::Investigations::new(inventory, shard),
             holds: holds::Holds::default(),
             between: between::Between::default(),
@@ -596,7 +597,7 @@ impl<'a> FleetRunner<'a> {
     /// Whether another input of this kind may be left, and whether the queue has no room for a diagnosis. Then the input
     /// stays pending.
     async fn analyze_next(&mut self, inputs: Inputs, cancellation: &CancellationToken) -> Result<(bool, bool)> {
-        self.diagnostics.set_crowded(&self.investigations.crowded(self.backend, &self.scheduler)?);
+        Arc::make_mut(&mut self.diagnostics).set_crowded(&self.investigations.crowded(self.backend, &self.scheduler)?);
         let analyzed = crate::collector::diagnostics::analyze_next(
             self.storage.outbox,
             &self.diagnostics,
@@ -610,7 +611,7 @@ impl<'a> FleetRunner<'a> {
     }
     /// Whether another hour may wait, and whether the queue has no room for what this one changes. Then it stays.
     async fn follow_hour(&mut self) -> Result<(bool, bool)> {
-        let followed = crate::collector::diagnostics::follow_hour(self.storage.outbox).await;
+        let followed = crate::collector::diagnostics::follow_hour(self.storage.outbox, &self.diagnostics).await;
         let more = *followed.as_ref().unwrap_or(&true);
         Ok((more, self.unless_full(followed.map(drop))?))
     }

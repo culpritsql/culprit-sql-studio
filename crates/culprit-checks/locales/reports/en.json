@@ -466,6 +466,7 @@
   "view.case.who.sampled_statement": "The server only takes samples of its sessions. They show that the statement was active for long. Whether its own work or something that it waited for took the time isn't confirmed.",
   "view.case.who.session": "Session {id}",
   "view.case.who.shared": "Session {id}, seen on the whole server and not only in this database",
+  "view.case.who.stopped_statement": "The history of this statement says that these runs didn't finish. It doesn't say who or what stopped them.",
   "view.case.who.storage": "The server measures how slowly its storage answers. Whether the statements ask for too much or the storage gives too little isn't confirmed.",
   "view.case.who.workers": "No reading shows who had the workers while others waited for one.",
   "view.cleanup.invalid": "The captured cleanup evidence is inconsistent or unsupported.",

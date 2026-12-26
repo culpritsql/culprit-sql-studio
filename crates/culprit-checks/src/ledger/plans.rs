@@ -1,6 +1,6 @@
 //! How the plans of each query ran. The plan that a slower one replaced has mostly run in an earlier hour, so the hours of
 //! a day are looked at together.
-use super::{DAYS_WITH_HOURS, HeavyHour, heavy_hour::whole_key};
+use super::{DAYS_WITH_HOURS, HeavyHour, heavy_hour::database_key};
 use culprit_check_kit::{DAYS_WITH_A_REPLACED_PLAN, PlansOfDay};
 use culprit_model::{
     Digest, NativePlanIdentity, UtcInstant,
@@ -19,7 +19,7 @@ const _: () = assert!(DAYS_WITH_HOURS > DAYS_WITH_A_REPLACED_PLAN);
 /// Puts the plans of the queries that took enough of the hour on its page. If one plan of a query can't be described, none
 /// is kept: it could be the one that ran beside the others.
 pub fn keep_plans<P, C, R, W>(page: &mut HourPage, queries: &[QueryStat<P, C, PlanVariant<R>, W>]) {
-    let Some(whole) = page.entries.get(&whole_key(WorkMeasure::Elapsed)).map(|whole| whole.size()) else { return };
+    let Some(whole) = page.entries.get(&database_key(WorkMeasure::Elapsed)).map(|whole| whole.size()) else { return };
     for query in queries {
         let plans = query.workload_plans();
         let elapsed: f64 = plans.iter().map(|plan| plan.total_time_ms).sum();

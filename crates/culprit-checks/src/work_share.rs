@@ -1,5 +1,6 @@
 //! A statement that did most of one kind of recorded work, such as the waits for locks. Its share of the time doesn't
 //! show that, because it can have needed very little time.
+mod failures;
 pub mod incident;
 pub mod room;
 

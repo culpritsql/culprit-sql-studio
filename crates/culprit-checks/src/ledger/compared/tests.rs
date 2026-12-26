@@ -10,6 +10,7 @@ use culprit_model::{
 
 const MINUTE: f64 = 60_000.0;
 const WAIT: WorkMeasure = WorkMeasure::Wait { class: culprit_model::WaitClass::Lock };
+const LOCKS: HeavyMeasure = HeavyMeasure::Wait { class: culprit_model::WaitClass::Lock };
 
 /// The statement had all lock waits of the hour from 04:00 and none of the run time.
 fn waited(minutes: f64) -> RankedStatements {
@@ -128,7 +129,7 @@ fn an_hour_that_goes_on_names_the_statement_and_later_says_what_it_had_in_the_en
     let [statement] = &said.heavy[..] else { panic!("one statement") };
     let part = statement.so_far.as_ref().unwrap();
     assert_eq!((part.from.as_str(), part.until.as_str(), part.seconds), (FROM, HALF, 1_800));
-    assert_eq!((statement.work[0].own_seconds, statement.work[0].is_unusual, said.finished.len()), (360, true, 0));
+    assert_eq!((statement.work[0].own, statement.work[0].is_unusual, said.finished.len()), (360, true, 0));
     assert_eq!(first.large_so_far, [own_key(&statement.statement, WAIT)].into());
 
     let others = |from, until, minutes| {
@@ -145,10 +146,7 @@ fn an_hour_that_goes_on_names_the_statement_and_later_says_what_it_had_in_the_en
     let [finished] = &said.finished[..] else { panic!("{said:?}") };
     assert_eq!((&finished.statement, finished.work.len()), (&statement.statement, 1));
     let work = &finished.work[0];
-    assert_eq!(
-        (work.measure, work.own_seconds, work.whole_seconds, work.extent),
-        (WAIT, 360, 2_160, WorkExtent::Exact)
-    );
+    assert_eq!((work.measure, work.own, work.whole, work.extent), (LOCKS, 360, 2_160, WorkExtent::Exact));
     assert!(said.heavy.iter().all(|heavy| heavy.statement != statement.statement && heavy.so_far.is_none()));
     assert!(last.large_so_far.is_empty(), "the hour was read as a whole");
 }
@@ -273,7 +271,48 @@ fn a_statement_with_a_large_part_of_the_hour_is_named_with_its_queries() {
     let [statement] = &heavy(6.0)[..] else { panic!("one statement") };
     let queries: Vec<_> = statement.queries.iter().map(|query| query.query_id.as_str()).collect();
     assert_eq!((statement.hour.as_str(), queries), (FROM, vec!["1", "2"]));
-    let work: Vec<_> = statement.work.iter().map(|work| (work.measure, work.own_seconds, work.is_unusual)).collect();
-    assert_eq!(work, [(WAIT, 360, true)]);
+    let work: Vec<_> = statement.work.iter().map(|work| (work.measure, work.own, work.is_unusual)).collect();
+    assert_eq!(work, [(LOCKS, 360, true)]);
     assert!(heavy(5.9).is_empty());
+}
+
+#[test]
+fn the_failures_of_a_statement_are_a_trouble_of_their_own() {
+    let failing = |failed: f64, minutes: f64| {
+        let mut ranked = waited(minutes);
+        let runs = |period: &mut culprit_model::workload::family::RecordedPeriod, calls, failed| {
+            (period.work.calls, period.work.failed_calls) = (calls, Some(failed));
+        };
+        runs(&mut ranked.whole[0], 1_000.0, failed);
+        runs(&mut ranked.statements[0].members[0].periods[0], 100.0, failed);
+        runs(&mut ranked.statements[0].members[1].periods[0], 100.0, 0.0);
+        ranked
+    };
+    let usual = page(&failing(1.0, 1.0)).unwrap();
+    let three = [1, 2, 3].map(|hours| HourPage { hour: usual.hour.earlier(hours), ..usual.clone() });
+    let seen = |failed, minutes| {
+        let mut ranked = failing(failed, minutes);
+        let mut page = page(&ranked).unwrap();
+        let heavy = compare(&mut ranked, &mut page, &earlier(&three)).unwrap().heavy;
+        let said = |one: HeavyStatement| (one.work[0].measure, one.work[0].own, one.queries.len());
+        heavy.into_iter().map(said).collect::<Vec<_>>()
+    };
+    // One of its two queries failed.
+    let runs = (HeavyMeasure::FailedRuns, 5, 1);
+    assert_eq!(seen(5.0, 1.0), [runs]);
+    assert_eq!(seen(5.0, 6.0), [(LOCKS, 360, 2), runs]);
+    assert_eq!(seen(4.0, 1.0), []);
+}
+
+#[test]
+fn the_query_that_failed_most_often_comes_first() {
+    let mut ranked = waited(1.0);
+    let queries = |ranked: &RankedStatements| {
+        failed_queries(&ranked.statements[0]).into_iter().map(|query| query.query_id).collect::<Vec<_>>()
+    };
+    assert!(queries(&ranked).is_empty(), "they failed in an earlier part of the hour");
+    for (member, failed) in ranked.statements[0].members.iter_mut().zip([2.0, 7.0]) {
+        member.periods[0].work.failed_calls = Some(failed);
+    }
+    assert_eq!(queries(&ranked), ["2", "1"]);
 }

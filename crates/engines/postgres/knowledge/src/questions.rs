@@ -31,6 +31,9 @@ pub const QUESTIONS: Questions = Questions {
             Asks::Nothing { reason: "PostgreSQL shows no memory or rows of a request that waits for its client." }
         }
         SharedTrigger::Deadlock | SharedTrigger::HeavyStatement => Asks::OwnReport,
+        SharedTrigger::FailingStatement => {
+            Asks::Nothing { reason: "PostgreSQL doesn't count the failed runs of a statement." }
+        }
     },
     own: &[PostgresDiagnosticSignal::ASKS, PostgresDiagnosticIncident::ASKS],
     unasked: &[

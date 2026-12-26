@@ -3,13 +3,13 @@ use crate::query_family::recorded::TEXT_RULES;
 use culprit_model::{NativeQueryIdentity, UtcInstant, WaitClass, workload::family::StatementId};
 use culprit_protocol::diagnostic_revision::{EndedStatement, StatementPause};
 
-fn work(measure: WorkMeasure, own_seconds: u32, whole_seconds: u32, highest_before_seconds: u32) -> HeavyWork {
+fn work(measure: HeavyMeasure, own: u32, whole: u32, highest_before: u32) -> HeavyWork {
     HeavyWork {
         measure,
-        own_seconds,
-        whole_seconds,
+        own,
+        whole,
         extent: WorkExtent::Exact,
-        highest_before_seconds,
+        highest_before,
         hours_read: 20,
         last: None,
         is_unusual: true,
@@ -33,8 +33,8 @@ fn english(message: &Message) -> String {
 
 #[test]
 fn it_says_the_share_with_both_times_and_what_was_normal() {
-    let locks = WorkMeasure::Wait { class: WaitClass::Lock };
-    let opened = opened(vec![work(locks, 900, 1_000, 60), work(WorkMeasure::Elapsed, 1_200, 4_000, 0)]);
+    let locks = HeavyMeasure::Wait { class: WaitClass::Lock };
+    let opened = opened(vec![work(locks, 900, 1_000, 60), work(HeavyMeasure::Elapsed, 1_200, 4_000, 0)]);
     assert_eq!(english(&title(&opened).unwrap()), "One statement had 90% of all recorded lock waits in an hour");
     let said: Vec<_> = details(&opened).iter().map(english).collect();
     let [locks, before, elapsed, new] = said.as_slice() else { panic!("{said:#?}") };
@@ -48,7 +48,7 @@ fn it_says_the_share_with_both_times_and_what_was_normal() {
 
 #[test]
 fn an_incident_says_that_a_part_of_its_hour_is_lost() {
-    let mut opened = opened(vec![work(WorkMeasure::Elapsed, 900, 1_000, 60)]);
+    let mut opened = opened(vec![work(HeavyMeasure::Elapsed, 900, 1_000, 60)]);
     let said = |opened: &HeavyStatement| details(opened).iter().map(english).collect::<Vec<_>>();
     let part = "A part of this hour wasn't recorded. The statement needed at least this much, and its share is one of the \
                 recorded part.";
@@ -60,7 +60,7 @@ fn an_incident_says_that_a_part_of_its_hour_is_lost() {
 #[test]
 fn work_that_came_back_names_the_last_time() {
     let mut opened =
-        opened(vec![work(WorkMeasure::Elapsed, 900, 1_000, 0), work(WorkMeasure::Elapsed, 900, 1_000, 60)]);
+        opened(vec![work(HeavyMeasure::Elapsed, 900, 1_000, 0), work(HeavyMeasure::Elapsed, 900, 1_000, 60)]);
     opened.work[1].last = Some(UtcInstant::parse("2030-04-26T11:00:00Z").unwrap());
     let said: Vec<_> = details(&opened).iter().map(english).collect();
     assert_eq!(said.len(), 5);
@@ -98,9 +98,10 @@ fn an_incident_that_came_back_says_when_it_was_over_and_names_the_one_before() {
 fn it_says_since_when_its_level_is_the_normal_one_and_what_ends_it() {
     let at = |time| UtcInstant::parse(time).unwrap();
     let started = at("2030-05-06T04:00:00Z");
+    let opened = opened(vec![work(HeavyMeasure::Elapsed, 900, 1_000, 60)]);
     // Seen last in the hour before midnight of the tenth day after it.
-    assert_eq!(normal_by_now(&started, &at("2030-05-17T00:00:00Z")), None);
-    let said = english(&normal_by_now(&started, &at("2030-05-17T01:00:00Z")).unwrap());
+    assert_eq!(normal_by_now(&opened, &started, &at("2030-05-17T00:00:00Z")), None);
+    let said = english(&normal_by_now(&opened, &started, &at("2030-05-17T01:00:00Z")).unwrap());
     assert!(said.starts_with("It has needed a large part of the hours since 2030-05-06"), "{said}");
     assert!(said.ends_with("until the statement needs much less for 3 hours."), "{said}");
 }
@@ -108,14 +109,15 @@ fn it_says_since_when_its_level_is_the_normal_one_and_what_ends_it() {
 #[test]
 fn it_says_when_it_was_over() {
     let at = |time| UtcInstant::parse(time).unwrap();
-    let said = english(&over(&at("2030-05-06T05:00:00Z"), &at("2030-05-06T08:00:00Z")));
+    let opened = opened(vec![work(HeavyMeasure::Elapsed, 900, 1_000, 60)]);
+    let said = english(&over(&opened, &at("2030-05-06T05:00:00Z"), &at("2030-05-06T08:00:00Z")));
     assert!(said.starts_with("It's over. From 2030-05-06") && said.contains("08:00"), "{said}");
 }
 
 #[test]
 fn the_advice_fits_the_largest_share() {
-    let locks = opened(vec![work(WorkMeasure::Wait { class: WaitClass::Lock }, 900, 1_000, 60)]);
-    let time = opened(vec![work(WorkMeasure::Elapsed, 900, 1_000, 60)]);
+    let locks = opened(vec![work(HeavyMeasure::Wait { class: WaitClass::Lock }, 900, 1_000, 60)]);
+    let time = opened(vec![work(HeavyMeasure::Elapsed, 900, 1_000, 60)]);
     assert!(english(&next_step(&locks).unwrap()).contains("which statements change the same rows"));
     assert!(english(&next_step(&time).unwrap()).contains("time of one run"));
     let said = explanation(&time);
@@ -139,7 +141,7 @@ fn read(until: &str, seconds: u32) -> Option<ReadPart> {
 
 #[test]
 fn an_incident_of_a_running_hour_says_what_was_counted_and_until_when() {
-    let locks = work(WorkMeasure::Wait { class: WaitClass::Lock }, 360, 1_000, 60);
+    let locks = work(HeavyMeasure::Wait { class: WaitClass::Lock }, 360, 1_000, 60);
     let opened = HeavyStatement { so_far: read("04:20", 1_200), ..opened(vec![locks]) };
     let said = |opened: &HeavyStatement| details(opened).iter().map(english).collect::<Vec<_>>();
     assert_eq!(english(&title(&opened).unwrap()), "One statement had 36% of all recorded lock waits within 20 minutes");
@@ -154,7 +156,7 @@ fn an_incident_of_a_running_hour_says_what_was_counted_and_until_when() {
 #[test]
 fn the_final_share_is_said_also_if_it_is_too_small_for_an_incident() {
     let said =
-        |own, whole| whole_hour(&[work(WorkMeasure::Elapsed, own, whole, 60)]).iter().map(english).collect::<Vec<_>>();
+        |own, whole| whole_hour(&[work(HeavyMeasure::Elapsed, own, whole, 60)]).iter().map(english).collect::<Vec<_>>();
     let large = said(1_000, 4_000);
     assert_eq!(large.len(), 1);
     assert!(large[0].starts_with("When this hour was over, it had 25% of all recorded run time"), "{}", large[0]);

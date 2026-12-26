@@ -54,6 +54,7 @@ pub mod database_properties;
 pub mod derived_diagnoses;
 pub mod diagnostic_originals;
 pub mod diagnostics;
+pub mod failing_hours;
 pub mod file_io;
 pub mod full_text_populations;
 pub mod galera;

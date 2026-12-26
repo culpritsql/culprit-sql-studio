@@ -18,7 +18,7 @@ use culprit_model::{
     workload::{
         RuntimePopulationMembership,
         family::{StatementId, WorkExtent},
-        heavy::{HeavyStatement, HeavyWork},
+        heavy::{HeavyMeasure, HeavyStatement, HeavyWork},
         share::WorkMeasure,
     },
 };
@@ -107,11 +107,11 @@ fn recorded(query: NativeQueryIdentity) -> RecordedHour {
 
 fn recorded_in(hour: UtcHour, query: NativeQueryIdentity) -> RecordedHour {
     let work = HeavyWork {
-        measure: WorkMeasure::Elapsed,
-        own_seconds: 900,
-        whole_seconds: 1_000,
+        measure: HeavyMeasure::Elapsed,
+        own: 900,
+        whole: 1_000,
         extent: WorkExtent::Exact,
-        highest_before_seconds: 20,
+        highest_before: 20,
         hours_read: 24,
         last: None,
         is_unusual: true,
@@ -204,9 +204,16 @@ async fn read_hour(outbox: &mut Outbox, automatic: &AutomaticSynthesis, later: i
     assert!(analyzed > 0);
 }
 
+fn policies() -> DiagnosticPolicies {
+    DiagnosticPolicies::for_activity("fixture", CollectionSubject::Database, ActivityPolicy::default()).unwrap()
+}
+
+async fn follow(outbox: &mut Outbox) -> culprit_model::Result<bool> {
+    follow_hour(outbox, &std::sync::Arc::new(policies())).await
+}
+
 async fn diagnose(outbox: &mut Outbox) {
-    let policies =
-        DiagnosticPolicies::for_activity("fixture", CollectionSubject::Database, ActivityPolicy::default()).unwrap();
+    let policies = policies();
     assert_eq!(analyze_pending(outbox, &policies, &CancellationToken::new(), 1, None).await.unwrap(), 1);
 }
 
@@ -229,19 +236,19 @@ async fn diagnoses(outbox: &Outbox) -> u32 {
 async fn an_analyzed_hour_opens_the_incident_of_its_statement_once() {
     let temp = tempfile::tempdir().unwrap();
     let mut outbox = analyzed(&temp, plan().query).await;
-    assert!(!follow_hour(&mut outbox).await.unwrap(), "the capture's own diagnosis comes first");
+    assert!(!follow(&mut outbox).await.unwrap(), "the capture's own diagnosis comes first");
     diagnose(&mut outbox).await;
     assert_eq!(incidents(&outbox).await, []);
     let database = source().target.telemetry_id().unwrap();
     outbox.returning().owes_diagnosis(&database);
-    assert!(!follow_hour(&mut outbox).await.unwrap(), "only the archive knows its earlier incidents");
+    assert!(!follow(&mut outbox).await.unwrap(), "only the archive knows its earlier incidents");
     outbox.returning().settled_diagnosis(&database);
-    assert!(follow_hour(&mut outbox).await.unwrap());
+    assert!(follow(&mut outbox).await.unwrap());
     let opened = incidents(&outbox).await;
     let [incident] = opened.as_slice() else { panic!("one incident") };
     assert_eq!(incident.signal.heavy_statement(), Some(&recorded(plan().query).heavy[0]));
     let saved = diagnoses(&outbox).await;
-    assert!(!follow_hour(&mut outbox).await.unwrap(), "nothing else waits");
+    assert!(!follow(&mut outbox).await.unwrap(), "nothing else waits");
 
     // The process ended after the incident was saved, and before the hour was removed.
     let again = recorded(plan().query);
@@ -251,7 +258,7 @@ async fn an_analyzed_hour_opens_the_incident_of_its_statement_once() {
         .run(|| move |files| files.journal.with_accounted_tx(|tx| waiting::save_hour(tx, &id, &again)))
         .await
         .unwrap();
-    assert!(follow_hour(&mut outbox).await.unwrap());
+    assert!(follow(&mut outbox).await.unwrap());
     assert_eq!((incidents(&outbox).await, diagnoses(&outbox).await), (opened, saved));
 }
 
@@ -264,7 +271,7 @@ async fn an_incident_that_is_over_comes_back_after_a_restart_in_the_pause() {
     for later in 0..=3 {
         read_hour(&mut outbox, &automatic, later).await;
         diagnose(&mut outbox).await;
-        assert!(follow_hour(&mut outbox).await.unwrap());
+        assert!(follow(&mut outbox).await.unwrap());
     }
     let ended = incidents(&outbox).await;
     let [before] = ended.as_slice() else { panic!("one incident") };
@@ -276,14 +283,14 @@ async fn an_incident_that_is_over_comes_back_after_a_restart_in_the_pause() {
     assert_eq!(incidents(&outbox).await, ended);
     read_hour(&mut outbox, &automatic, 6).await;
     diagnose(&mut outbox).await;
-    assert!(follow_hour(&mut outbox).await.unwrap());
+    assert!(follow(&mut outbox).await.unwrap());
     let back = incidents(&outbox).await;
     let [after] = back.as_slice() else { panic!("one incident") };
     assert_eq!((&after.id, &after.first_seen_at, &after.first), (&before.id, &before.first_seen_at, &before.first));
     assert_eq!(after.lifecycle, DiagnosticLifecycle::Active);
     assert_eq!(after.came_back_at().map(UtcHour::containing), Some(hour_of(&owned_source(6))));
     let saved = diagnoses(&outbox).await;
-    assert!(!follow_hour(&mut outbox).await.unwrap());
+    assert!(!follow(&mut outbox).await.unwrap());
     assert_eq!((incidents(&outbox).await, diagnoses(&outbox).await), (back, saved), "it came back once");
 }
 
@@ -294,9 +301,9 @@ async fn a_statement_that_the_capture_does_not_have_is_refused_and_does_not_stop
     let mut outbox = analyzed(&temp, unknown).await;
     diagnose(&mut outbox).await;
     let saved = diagnoses(&outbox).await;
-    assert!(follow_hour(&mut outbox).await.unwrap());
+    assert!(follow(&mut outbox).await.unwrap());
     assert_eq!((incidents(&outbox).await.len(), diagnoses(&outbox).await), (0, saved));
-    assert!(!follow_hour(&mut outbox).await.unwrap());
+    assert!(!follow(&mut outbox).await.unwrap());
 }
 
 /// From now on, the incident that the waiting hour opens breaks a rule.
@@ -330,7 +337,7 @@ async fn an_incident_that_the_history_refuses_costs_only_its_hour() {
     diagnose(&mut outbox).await;
     refuse_waiting(&mut outbox).await;
     let saved = diagnoses(&outbox).await;
-    assert!(follow_hour(&mut outbox).await.unwrap(), "the collector goes on");
+    assert!(follow(&mut outbox).await.unwrap(), "the collector goes on");
     assert_eq!((incidents(&outbox).await.len(), diagnoses(&outbox).await), (0, saved));
-    assert!(!follow_hour(&mut outbox).await.unwrap(), "it isn't tried again");
+    assert!(!follow(&mut outbox).await.unwrap(), "it isn't tried again");
 }

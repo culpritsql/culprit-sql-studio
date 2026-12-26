@@ -9,7 +9,10 @@ use crate::{
 use culprit_model::{
     CaptureIdentity, DatabaseIdentity, Digest, EngineId, MeasurementScope, NativeIdentity,
     derived_diagnosis::CollectedQueryPopulation,
-    workload::{family::WorkExtent, heavy::HeavyWork, share::WorkMeasure},
+    workload::{
+        family::WorkExtent,
+        heavy::{HeavyMeasure, HeavyWork},
+    },
 };
 
 type History = EpisodeHistory<(), (), (), ()>;
@@ -131,13 +134,13 @@ fn each_pause_is_counted_and_the_last_ones_are_kept() {
 
 #[test]
 fn the_final_numbers_of_an_hour_can_come_later_and_never_go() {
-    let with = |own_seconds| {
+    let with = |own| {
         let work = HeavyWork {
-            measure: WorkMeasure::Elapsed,
-            own_seconds,
-            whole_seconds: 4_000,
+            measure: HeavyMeasure::Elapsed,
+            own,
+            whole: 4_000,
             extent: WorkExtent::Exact,
-            highest_before_seconds: 0,
+            highest_before: 0,
             hours_read: 24,
             last: None,
             is_unusual: true,

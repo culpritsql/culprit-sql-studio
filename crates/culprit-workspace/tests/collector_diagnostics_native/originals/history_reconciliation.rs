@@ -1,7 +1,11 @@
 use super::super::recovery::busy_recovery_probe;
 use super::*;
+use crate::capture_fixtures::clickhouse::clickhouse_repeated_failures;
+use culprit_clickhouse_knowledge::evidence::{ClickHouseObservation, ClickhouseFact};
 use culprit_collector_host::outbox::room::DIAGNOSIS;
+use culprit_core::ObservationBody;
 use culprit_core::evidence::CommittedRange;
+use culprit_core::facts::EngineFact;
 use culprit_core::telemetry::{DiagnosticEpisode, DiagnosticOriginalEvidence, original_revision};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::mutations::Fence;
@@ -10,12 +14,10 @@ use culprit_evidence::delivery::object_store::transport::{
 };
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::{CaptureIdentity, error_detail::DeliveryProblem, plan::digest};
-use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_native_collector::collector::delivery::diagnostic_recovery::authenticate_original_history;
 use culprit_native_collector::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
 use culprit_native_collector::collector::delivery::recovery::RecoveryStore;
 use culprit_protocol::ArchiveOutbox;
-use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, DiagnosisRefusal, DiagnosticEvidenceRef, DiagnosticLifecycle,
     MAX_DIAGNOSTIC_EPISODES, TelemetryStream, collector_fleet::ActivityPolicy,
@@ -29,83 +31,43 @@ const WINDOWS: u32 = 65;
 fn frame(window: u32, groups: u32) -> Frame {
     frame_of(None, window, 0..groups)
 }
-/// The failed statements of one hour. Without a name, they belong to the database of the fixture.
+/// Each group is a family of inserts that failed in this hour. Without a name, they belong to the database of the fixture.
 fn frame_of(database: Option<&str>, window: u32, groups: Range<u32>) -> Frame {
-    let (mut source, rows) = diagnostic_original_evidence(Case::HistoryException);
+    let families = groups.map(|group| format!("{window}-{group}")).collect::<Vec<_>>();
+    let (mut source, mut records) =
+        clickhouse_repeated_failures(&families.iter().map(String::as_str).collect::<Vec<_>>());
     if let Some(name) = database {
         let CollectionTarget::Database(database) = &mut source.target else { panic!() };
         database.database = name.into();
         database.incarnation = Some(name.into());
+        for record in &mut records {
+            let TelemetryRecord::Operational(row) = record else { panic!("an operational row") };
+            let ObservationBody::Engine(EngineFact::Clickhouse(ClickhouseFact::Observation(point))) = &mut row.body
+            else {
+                panic!("a failed query")
+            };
+            let ClickHouseObservation::Failure(failure) = point.as_mut() else { panic!("a failed query") };
+            failure.database = name.into();
+            row.key = point.identity().key().unwrap();
+        }
     }
-    let target = source.target.clone();
-    let from = chrono::DateTime::parse_from_rfc3339("2020-01-01T06:00:00Z").unwrap()
-        + chrono::Duration::hours(i64::from(window));
-    let until = from + chrono::Duration::hours(1);
-    let SourceObservation::QueryHistory(history) = &mut source.observation else { panic!() };
-    history.interval.native_id = (window + 1).to_string();
-    history.interval.from = from.to_rfc3339();
-    history.interval.until = until.to_rfc3339();
-    let owner = history.acquisition_owner.as_mut().unwrap();
-    owner.observed_from = (until + chrono::Duration::seconds(1)).to_rfc3339();
-    owner.observed_until = (until + chrono::Duration::seconds(2)).to_rfc3339();
-    owner.target = target;
-    let query = rows
-        .iter()
-        .find_map(|row| match row {
-            TelemetryRecord::QueryDefinition(row) => Some(row.clone()),
-            _ => None,
-        })
-        .unwrap();
-    let plan = rows
-        .iter()
-        .find_map(|row| match row {
-            TelemetryRecord::PlanDefinition(row) => Some(row.clone()),
-            _ => None,
-        })
-        .unwrap();
-    let runtime = rows
-        .iter()
-        .find_map(|row| match row {
-            TelemetryRecord::QueryRuntime(row) => Some(row.clone()),
-            _ => None,
-        })
-        .unwrap();
-    let mut records = vec![];
-    for number in groups {
-        let mut query = query.clone();
-        query.identity.query_id = (number + 2000).to_string();
-        query.id = query.identity.definition_id(&source).unwrap();
-        let mut plan = plan.clone();
-        plan.identity.plan_id = (number + 500).to_string();
-        plan.identity.query = query.identity.clone();
-        plan.id = plan.identity.definition_id(&source).unwrap();
-        plan.query_definition_id = Some(query.id.clone());
-        let mut runtime = runtime.clone();
-        runtime.key.native.id = (number + 1000).to_string();
-        runtime.key.native.qualifiers.insert("plan_id".into(), plan.identity.plan_id.clone());
-        let reference = runtime.key.references.query.as_mut().unwrap();
-        reference.native = query.identity.native();
-        reference.definition_id = Some(query.id.clone());
-        let reference = runtime.key.references.plan.as_mut().unwrap();
-        reference.native = plan.identity.native();
-        reference.definition_id = Some(plan.id.clone());
-        runtime.first_execution_at = Some((from + chrono::Duration::minutes(1)).to_rfc3339());
-        runtime.last_execution_at = Some((until - chrono::Duration::minutes(1)).to_rfc3339());
-        records.extend([
-            TelemetryRecord::QueryDefinition(query),
-            TelemetryRecord::PlanDefinition(plan),
-            TelemetryRecord::QueryRuntime(runtime),
-        ]);
-    }
+    read_at(&mut source, window * 3_600);
     assert!(source.partition_is_consistent());
     assert!(records.iter().all(TelemetryRecord::is_valid));
     Frame { source, records }
+}
+/// So many seconds after the first sample.
+fn read_at(source: &mut CollectionDescription, second: u32) {
+    let first = chrono::DateTime::parse_from_rfc3339("2025-01-01T12:01:00Z").unwrap();
+    let at = |second: u32| (first + chrono::Duration::seconds(i64::from(second))).to_rfc3339();
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+    (snapshot.observed_from, snapshot.observed_until) = (at(second), at(second + 1));
 }
 fn budget() -> CollectionBudget {
     CollectionBudget {
         max_queries: 2,
         max_pages: 8,
-        max_snapshot_rows: 256,
+        max_snapshot_rows: 512,
         page_rows: 256,
         page_bytes: 512 * 1024,
         total_bytes: 4 * 1024 * 1024,
@@ -175,20 +137,13 @@ impl History {
     }
     async fn seen_again(&mut self, groups: Range<u32>) -> CaptureIdentity {
         let mut repeated = frame_of(None, 0, groups);
-        source_at(&mut repeated.source, 6);
+        read_at(&mut repeated.source, 6);
         self.harness.capture_with_budget(repeated, budget()).await
     }
-    /// The server's clock shows this second of an hour when these groups are read. The sample is diagnosed at once.
-    /// The hour still goes on, because in one that is over every read has the same time: its end.
+    /// The server's clock shows this second when these groups are read. The sample is diagnosed at once.
     async fn diagnosed_at(&mut self, groups: Range<u32>, second: u32) -> Vec<DiagnosticRevision> {
-        let mut frame = frame_of(None, 6, groups);
-        source_at(&mut frame.source, second);
-        for record in &mut frame.records {
-            if let TelemetryRecord::QueryRuntime(run) = record {
-                run.first_execution_at = Some("2020-01-01T12:00:01Z".into());
-                run.last_execution_at = Some("2020-01-01T12:00:02Z".into());
-            }
-        }
+        let mut frame = frame_of(None, 0, groups);
+        read_at(&mut frame.source, second);
         let native = self.harness.capture_with_budget(frame, budget()).await;
         self.archive(&native).await;
         let cancellation = CancellationToken::new();
@@ -284,10 +239,7 @@ async fn more_than_4096_groups_across_intervals_archive_restart_and_reconcile_th
     harness.outbox.begin_remote_epoch(&owner, high).await.unwrap();
     let mut fixture = History { archive, objects, store, owner, contract, harness };
     let mut repeated = frame(0, GROUPS);
-    let SourceObservation::QueryHistory(history) = &mut repeated.source.observation else { panic!() };
-    let owner = history.acquisition_owner.as_mut().unwrap();
-    owner.observed_from = "2020-01-05T12:00:00Z".into();
-    owner.observed_until = "2020-01-05T12:00:01Z".into();
+    read_at(&mut repeated.source, WINDOWS * 3_600);
     let (_, _, replayed) = fixture.process(repeated).await;
     let replayed = replayed.iter().find(|revision| revision.episode.id == original.id).unwrap();
     assert_eq!(replayed.episode.first, original.first);
@@ -335,7 +287,7 @@ async fn a_sample_is_diagnosed_without_the_history_that_the_archive_lost_and_oth
 
         for second in [6, 12] {
             let mut repeated = frame(0, 2);
-            source_at(&mut repeated.source, second);
+            read_at(&mut repeated.source, second);
             let (_, diagnosis, seen_again) = fixture.process(repeated).await;
             assert_eq!(refusals(&diagnosis), [&DiagnosisRefusal::HistoryMissing], "{fault}");
             assert_eq!(seen_again.len(), found, "{fault}: a lost incident is neither changed nor opened again");
@@ -348,90 +300,30 @@ async fn a_sample_is_diagnosed_without_the_history_that_the_archive_lost_and_oth
     }
 }
 #[test]
-fn canonical_answered_question_is_unchanged_after_reobserving_its_original_without_new_question_or_recovery() {
-    use crate::capture_fixtures::query_compilation_followup::QueryCompilationFollowupCase;
-    use crate::capture_fixtures::query_compilation_followup::query_compilation_followup_evidence;
-    use crate::capture_fixtures::query_compilation_followup::query_compilation_followup_original;
-    let basis = query_compilation_followup_original();
-    let (_, rows) = query_compilation_followup_evidence(QueryCompilationFollowupCase::Exact);
-    let terminal = rows.iter().find_map(original_revision).unwrap().episode.clone();
-    assert!(matches!(
-        &terminal.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory)).unwrap().state,
-        SourceReadStageState::Answered { .. }
-    ));
-    assert!(!terminal.retained_in_checkpoint());
-    let mut source = basis.source;
-    source_at(&mut source, 6);
-    let capture = CaptureIdentity {
-        observation_id: "later-original-answer-check".into(),
-        revision: terminal.first.capture.revision.clone(),
-    };
-    let row = ExportedRecord::new(&source, &capture, basis.original.record).unwrap();
-    let reference = DiagnosticEvidenceRef::from_export(&source, &digest(b"later-original"), &row, 0).unwrap();
-    let result = observe_diagnostic_original(
-        &source,
-        &reference.capture_ref(),
-        &[DiagnosticOriginalRow { reference: &reference, record: &row.record }],
-        None,
-        std::slice::from_ref(&terminal),
-        "2020-01-01T12:00:08Z",
-    )
-    .unwrap();
-    assert!(result.checkpoint.episodes.is_empty());
-    let [revision] = result.revisions.as_slice() else { panic!() };
-    assert_eq!(revision.episode.id, terminal.id);
-    assert_eq!(revision.episode.first, terminal.first);
-    assert_eq!(revision.episode.source_reads, terminal.source_reads);
-    assert_eq!(revision.episode.analysis, terminal.analysis);
-    assert_eq!(revision.episode.issue, terminal.issue);
-    assert!(revision.episode.recovery.is_none());
-    assert!(result.focuses.is_empty());
-}
-#[test]
-fn an_owed_original_question_stays_working_and_cannot_be_installed_as_retired_history() {
-    use crate::capture_fixtures::query_compilation_followup::query_compilation_followup_original;
-    let basis = query_compilation_followup_original();
-    let owed = basis
-        .episode
-        .enroll_source_read(basis.focus.clone())
-        .unwrap()
-        .transition_source_read(&basis.focus, SourceReadStageState::Collecting)
-        .unwrap();
-    assert!(owed.retained_in_checkpoint());
-    let checkpoint = DiagnosticCheckpoint {
-        controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
-        target: basis.source.target.clone(),
-        input: owed.first.capture_ref(),
-        watch: None,
-        ended: vec![],
-        episodes: vec![owed.clone()],
-    };
-    assert!(checkpoint.is_valid());
-    let mut source = basis.source;
-    source_at(&mut source, 6);
-    let capture = CaptureIdentity {
-        observation_id: "owed-original-next-point".into(),
-        revision: owed.first.capture.revision.clone(),
-    };
-    let row = ExportedRecord::new(&source, &capture, basis.original.record).unwrap();
-    let reference = DiagnosticEvidenceRef::from_export(&source, &digest(b"owed-original-next"), &row, 0).unwrap();
-    let rows = [DiagnosticOriginalRow { reference: &reference, record: &row.record }];
-    let update = observe_diagnostic_original(
-        &source,
-        &reference.capture_ref(),
-        &rows,
-        Some(&checkpoint),
-        &[],
-        "2020-01-01T12:00:08Z",
-    )
-    .unwrap();
-    assert_eq!(update.checkpoint.episodes.len(), 1);
-    assert_eq!(update.checkpoint.episodes[0].source_reads, owed.source_reads);
-    assert!(update.checkpoint.episodes[0].retained_in_checkpoint());
-    assert!(
-        observe_diagnostic_original(&source, &reference.capture_ref(), &rows, None, &[owed], "2020-01-01T12:00:08Z")
-            .is_err()
-    );
+fn an_owed_question_stays_working_and_cannot_be_installed_as_retired_history() {
+    let Frame { mut source, records } = frame(0, 1);
+    let first = observe(&source, &records, None, "owed-original");
+    let [owed] = first.checkpoint.episodes.as_slice() else { panic!("one incident") };
+    assert!(owed.has_owed_question() && owed.retained_in_checkpoint());
+
+    read_at(&mut source, 6);
+    let next = observe(&source, &records, Some(&first.checkpoint), "owed-original-next");
+    let [again] = next.checkpoint.episodes.as_slice() else { panic!("the same incident") };
+    assert_eq!((&again.id, again.revision.previous()), (&owed.id, Some(owed.revision)));
+    assert!(again.retained_in_checkpoint());
+
+    let capture = original_capture("owed-original-next");
+    let rows = records.into_iter().map(|record| ExportedRecord::new(&source, &capture, record).unwrap());
+    let rows = rows.collect::<Vec<_>>();
+    let manifest = digest(b"owed-original-next");
+    let reference = |(row, at)| DiagnosticEvidenceRef::from_export(&source, &manifest, row, at).unwrap();
+    let references = rows.iter().zip(0..).map(reference).collect::<Vec<_>>();
+    let originals = rows.iter().zip(&references);
+    let originals = originals.map(|(row, reference)| DiagnosticOriginalRow { reference, record: &row.record });
+    let (originals, input) = (originals.collect::<Vec<_>>(), references[0].capture_ref());
+    let retired = std::slice::from_ref(owed);
+    assert!(observe_diagnostic_original(&source, &input, &originals, None, &[], "2025-01-01T12:02:00Z").is_ok());
+    assert!(observe_diagnostic_original(&source, &input, &originals, None, retired, "2025-01-01T12:02:00Z").is_err());
 }
 #[tokio::test]
 async fn an_index_pointer_to_another_actual_native_group_cannot_supply_first_identity_or_answers() {
@@ -479,7 +371,7 @@ async fn archive_acknowledgement_between_absence_snapshot_and_commit_defers_then
         .unwrap()
         .capture;
     let mut repeated = frame(0, 1);
-    source_at(&mut repeated.source, 6);
+    read_at(&mut repeated.source, 6);
     let capture = fixture.harness.capture_with_budget(repeated, budget()).await;
     let before = fixture.harness.calls.counts();
     let witness = original_history_witness(&fixture.harness.outbox).await.unwrap();
@@ -547,7 +439,7 @@ async fn a_new_committed_group_invalidates_older_absence_even_while_local_histor
     let original = fixture.harness.revisions(&native).await.remove(0).episode;
     let key = original.original_group_key().unwrap().unwrap();
     let mut repeated = frame(0, 1);
-    source_at(&mut repeated.source, 6);
+    read_at(&mut repeated.source, 6);
     let capture = fixture.harness.capture_with_budget(repeated, budget()).await;
     let before = fixture.harness.calls.counts();
     let added = key.clone();
@@ -635,7 +527,7 @@ async fn a_silent_archive_holds_back_only_the_databases_whose_history_it_has_and
     let mut seen_again = vec![];
     for database in [None, Some("second"), Some("local")] {
         let mut repeated = frame_of(database, 0, 0..1);
-        source_at(&mut repeated.source, 6);
+        read_at(&mut repeated.source, 6);
         seen_again.push(fixture.harness.capture_with_budget(repeated, budget()).await);
     }
     let archive = Silent::new(&fixture.objects, None);
@@ -839,7 +731,7 @@ async fn only_authenticated_retired_priors_supply_old_first_identity_to_a_new_re
     let (_, _, revisions) = fixture.process(frame(0, 1)).await;
     let original = revisions[0].episode.clone();
     let mut repeated = frame(0, 1);
-    source_at(&mut repeated.source, 6);
+    read_at(&mut repeated.source, 6);
     let capture = fixture.harness.capture_with_budget(repeated, budget()).await;
     let before = fixture.harness.calls.counts();
     let queued =

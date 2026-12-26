@@ -307,7 +307,7 @@ fn an_incident_that_opened_after_minutes_gets_the_numbers_of_the_whole_hour() {
     let incident = read.incident.unwrap();
     let part = incident.opened.so_far.as_ref().unwrap();
     // Six minutes are enough, and the second read is the first one that has them.
-    assert_eq!((part.seconds, incident.opened.work[0].own_seconds), (600, 600));
+    assert_eq!((part.seconds, incident.opened.work[0].own), (600, 600));
     let [whole] = &incident.whole_hour[..] else { panic!("once: {:?}", incident.whole_hour) };
-    assert_eq!((whole.own_seconds, whole.whole_seconds, whole.extent), (2_400, 2_400, WorkExtent::Exact));
+    assert_eq!((whole.own, whole.whole, whole.extent), (2_400, 2_400, WorkExtent::Exact));
 }

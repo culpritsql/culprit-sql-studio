@@ -80,15 +80,6 @@ pub const TEMPORARY_SPACE: Responsibility = Responsibility::OneOf {
     unknown: || message!("who.mssql.temporary_space"),
 };
 
-/// Query Store says that executions were stopped or failed.
-pub const STOPPED_EXECUTIONS: Responsibility = Responsibility::OneOf {
-    who: &[
-        Suspect::Statement(StatementEvidence::MeasuredWork),
-        Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::EngineReported),
-    ],
-    unknown: || message!("who.mssql.stopped"),
-};
-
 /// A replica no longer gets data.
 pub const SUSPENDED_MOVEMENT: Responsibility = Responsibility::OneOf {
     who: &[

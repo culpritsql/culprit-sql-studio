@@ -16,25 +16,18 @@ use crate::{
 };
 use culprit_model::{
     Error, Result,
-    derived_diagnosis::{CollectedQueryInput, CollectedQueryPopulation, DerivedPlanLink},
+    derived_diagnosis::{CollectedQueryInput, CollectedQueryPopulation},
     error_detail::DeliveryProblem,
     finding::QueryRef,
     identity::{DatabaseIdentity, NativeIdentity},
     locate_error,
-    plan::{DefinitionPayload, PayloadUnavailable},
     runtime_measurement::{RuntimeMeasurement, RuntimePageStatistics, StatementReferences, WaitMeasurement},
     workload::family::StatementFamily,
 };
 use culprit_protocol::{
     CollectionTarget, DiagnosticEvidenceRef,
-    derived_diagnosis::{
-        DefinedQuery,
-        participants::{
-            DerivedHistoryMatch, DerivedHistoryPlan, DerivedParticipant, DerivedStatement, DerivedStatementIdentity,
-            DerivedWhen,
-        },
-    },
-    query_definitions::{DefinitionSource, PlanDefinition, QueryDefinition, StatementReferencesExt},
+    derived_diagnosis::DefinedQuery,
+    query_definitions::{DefinitionSource, PlanDefinition, QueryDefinition},
 };
 use std::{
     cmp::Reverse,
@@ -204,36 +197,6 @@ impl<'a, D: HistoryDomain> QueryHistory<'a, D> {
             return Err(locate_error!(invalid()));
         }
         definition.plan.is_available().then(|| self.original().reference(position)).transpose()
-    }
-
-    /// The statement that a row measured. Only that row says which query and plan it was. A selected definition may add the
-    /// text, accompanied by its own receipt.
-    pub fn measured_statement(&self, position: usize) -> Result<Option<DerivedParticipant>> {
-        let runtime = self.runtime(position)?;
-        let references = &runtime.key.references;
-        let Some(query) = references.query_identity() else { return Ok(None) };
-        let measured = self.original().reference(position)?;
-        let mut evidence = vec![measured.clone()];
-        let sql = match self.link(references)? {
-            Some(definition) => {
-                evidence.push(definition.reference);
-                definition.sql
-            }
-            None => DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-        };
-        let plan = references.plan_identity();
-        let plans = plan
-            .map(|identity| DerivedHistoryPlan { identity, plan_hash: None, link: DerivedPlanLink::Historical })
-            .into_iter()
-            .collect();
-        let statement = DerivedStatement {
-            identity: Some(DerivedStatementIdentity::QueryHistory(query.clone())),
-            history: Some(DerivedHistoryMatch::Exact { query, plans, evidence }),
-            ..DerivedStatement::new(sql)
-        };
-        let ran = runtime.first_execution_at.as_deref().zip(runtime.last_execution_at.as_deref());
-        let when = ran.and_then(|(first, last)| DerivedWhen::measured(first, last)).unwrap_or(DerivedWhen::Unknown);
-        Ok(Some(DerivedParticipant::without_session(statement, when, None, measured)))
     }
 
     pub fn finding(

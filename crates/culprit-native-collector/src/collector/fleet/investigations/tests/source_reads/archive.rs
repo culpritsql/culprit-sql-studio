@@ -36,6 +36,11 @@ impl Archive {
         stage_and_commit(&self.store, &self.owner, None, &prepared).await.unwrap()
     }
 
+    /// The archive has every sample, and the queue doesn't know that yet.
+    pub async fn commit_ready(&self, runtime: &Runtime) -> Vec<CommittedRange> {
+        super::recovery::commit_ready(runtime, &self.store, &self.owner, &self.contract).await
+    }
+
     /// The archive has every sample, and the queue needs its room. What nobody held at that moment has left it.
     pub async fn acknowledge(&self, runtime: &mut Runtime) -> BTreeMap<String, CommittedRange> {
         let archived = super::recovery::archive_ready(runtime, &self.store, &self.owner, &self.contract).await;
