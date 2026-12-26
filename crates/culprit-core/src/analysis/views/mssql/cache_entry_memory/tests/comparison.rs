@@ -1,5 +1,5 @@
 use super::super::{CacheEntryPopulation, unpack};
-use super::{NativeReadContext, SourceOutcome, SourceState, context, native, observation, t};
+use super::{NativeReadContext, SourceOutcome, SourceState, context, native, number, observation, t};
 use culprit_model::Counter;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, digest};
 use culprit_mssql::plan_cache::memory::CacheEntryMemoryReport;
@@ -21,11 +21,10 @@ impl Frame {
         context.observed_from = at.into();
         context.observed_until = at.into();
         for row in &mut rows {
-            let entry = native(row);
-            entry.observed_at = at.into();
-            row.key = entry.key().unwrap();
-            assert!(row.is_valid());
+            native(row).observed_at = at.into();
         }
+        number(&mut rows);
+        assert!(rows.iter().all(|row| row.is_valid()));
         Self {
             context,
             rows,

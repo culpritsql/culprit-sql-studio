@@ -16,7 +16,7 @@ use culprit_mssql::plan_cache::{
     runtime::CachedStatementContext,
 };
 use culprit_mssql::read_sources::query_store::CACHE_ENTRY_MEMORY;
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::{capture::MssqlDataset, reports::statements::Twins};
 use culprit_protocol::TelemetryRange;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +96,11 @@ pub fn cache_entry_memory_evidence(case: CacheEntryMemoryCase) -> (CollectionDes
             entries[0].cache_keys.push(user_key("1"));
         }
         entries.push(other);
+    }
+    // Without their handles the two entries look the same, so the reader numbers their statements.
+    let mut twins = Twins::default();
+    for statement in entries.iter_mut().flat_map(|entry| &mut entry.statements) {
+        twins.number(&mut statement.context.identity).unwrap();
     }
     let focus = CacheEntryMemoryFocus {
         context,

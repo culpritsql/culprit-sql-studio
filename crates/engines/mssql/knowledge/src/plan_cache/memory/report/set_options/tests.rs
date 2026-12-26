@@ -11,6 +11,7 @@ use culprit_model::{
     t,
     workload::StatementOrigin,
 };
+use culprit_mssql_portable::reports::statements::Twins;
 use culprit_protocol::{NativeReadContext, SourcePartition};
 
 fn context() -> NativeReadContext {
@@ -36,7 +37,7 @@ struct Row {
     entry: MssqlCacheEntryMemory,
 }
 
-fn observation(plan: &str, options: Option<&str>) -> Row {
+fn entry(plan: &str, options: Option<&str>) -> MssqlCacheEntryMemory {
     let statement = CachedStatementContext {
         identity: CachedStatementIdentity {
             twin: 0,
@@ -58,7 +59,7 @@ fn observation(plan: &str, options: Option<&str>) -> Row {
     second.identity.statement_start_bytes = 18;
     second.identity.statement_end_bytes = -1;
     let grammar = culprit_mssql_portable::PROFILE.grammar();
-    let entry = MssqlCacheEntryMemory {
+    MssqlCacheEntryMemory {
         observed_at: context().observed_from,
         plan_handle: plan.into(),
         sql_handle: "0x0304".into(),
@@ -82,8 +83,7 @@ fn observation(plan: &str, options: Option<&str>) -> Row {
                 statement: DefinitionPayload::sql_with_grammar("SELECT 2", grammar),
             },
         ],
-    };
-    Row { key: entry.key().unwrap(), entry }
+    }
 }
 
 fn explain_rows(rows: &[&Row]) -> culprit_model::Result<super::super::CacheEntryMemoryReport> {
@@ -94,8 +94,21 @@ fn explain_rows(rows: &[&Row]) -> culprit_model::Result<super::super::CacheEntry
     explain(&context(), &wrapped, None)
 }
 
+/// Two entries of one read. Without their handles they look the same, so the reader numbers their statements.
+fn read(left: Option<&str>, right: Option<&str>) -> (Row, Row) {
+    let mut twins = Twins::default();
+    let mut row = |plan, options| {
+        let mut entry = entry(plan, options);
+        for statement in &mut entry.statements {
+            twins.number(&mut statement.context.identity).unwrap();
+        }
+        Row { key: entry.key().unwrap(), entry }
+    };
+    (row("0x0102", left), row("0x0506", right))
+}
+
 fn pair(left: u32, right: u32) -> (Row, Row) {
-    (observation("0x0102", Some(&left.to_string())), observation("0x0506", Some(&right.to_string())))
+    read(Some(&left.to_string()), Some(&right.to_string()))
 }
 
 fn assert_generic(left: &Row, right: &Row) {
@@ -237,16 +250,16 @@ fn changed_non_setting_or_unknown_bits_keep_the_entire_ordinary_context_explanat
 
 #[test]
 fn unknown_non_integer_negative_and_overflow_masks_never_become_setting_advice() {
-    let left = observation("0x0102", Some("0"));
     for value in ["-1", "2147483648", "invalid", "4096.0"] {
-        assert_generic(&left, &observation("0x0506", Some(value)));
+        let (left, right) = read(Some("0"), Some(value));
+        assert_generic(&left, &right);
     }
     for kind in ["bigint", "varchar", "INT"] {
-        let mut right = observation("0x0506", Some("4096"));
+        let (left, mut right) = pair(0, 4096);
         right.entry.cache_keys[0].native_type = Some(kind.into());
         assert_generic(&left, &right);
     }
-    let unknown = observation("0x0506", None);
+    let (left, unknown) = read(Some("0"), None);
     let report = explain_rows(&[&left, &unknown]).unwrap();
     assert!(report.context_differences.is_empty());
     assert!(report.limitations.contains(&t!("view.cache_entry_memory.limit.keys")));
@@ -333,7 +346,7 @@ fn identical_set_masks_and_stubs_preserve_variant_and_single_lookup_context_with
     let report = explain_rows(&[&left, &right]).unwrap();
     assert_eq!(report.entries.len(), 2);
     assert!(report.context_differences.is_empty());
-    let mut stub = observation("0x0506", Some("1"));
+    let (left, mut stub) = pair(4097, 1);
     stub.entry.cache_object_type = "Compiled Plan Stub".into();
     assert_generic(&left, &stub);
     let report = explain_rows(&[&stub]).unwrap();
