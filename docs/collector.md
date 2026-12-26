@@ -3549,8 +3549,8 @@ often an index is read. The captures of MySQL and YugabyteDB don't have that yet
 A published finding has a `CaseId` beside its `FindingId`. The finding ID can hold the ID that a source gave a query, and
 that changes when the source forgets the query and records it again. The case ID is made of the database, the subject and
 the trouble, and a query counts there as its statement. So it stays the same in every hour, severity, language and
-version, for as long as the trouble is the same. `SubjectId` names only the subject. Two checks that report
-the same table share it.
+version, for as long as the trouble is the same. How much of the recorded work a statement did is one trouble, whichever
+kind of work stands out in an hour. `SubjectId` names only the subject. Two checks that report the same table share it.
 
 After a start, the diagnoses and samples that come back from the archive need room as well. If there is too little, the
 collector archives and diagnoses what it holds and takes back the rest as room gets free. Its reads leave the room for

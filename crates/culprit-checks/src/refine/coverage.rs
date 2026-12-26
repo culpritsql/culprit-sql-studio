@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use culprit_model::finding::{ElapsedTimeExplanation, FindingCause, FindingRole, QueryRef, SubjectKind};
 use culprit_model::plan::{NodeKind, PlanKind, PlanWarning};
 use culprit_model::refinement::{RefinementDecision, RefinementOutcome};
-use culprit_model::{CheckPlans, Severity, workload::family::StatementId};
+use culprit_model::{CheckPlans, Severity};
+
+use crate::cause::recorded_work;
 
 use super::{
     RefinableFinding, RefineContext, RefinePlan, RefineSnapshot, RefineTable, admitted_query_plan,
@@ -247,18 +249,14 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
 
 /// Among the findings that only say how much of the recorded work the statement did, the most severe one.
 fn main_finding<F: RefinableFinding>(finding: &F, findings: &[F]) -> Option<usize> {
-    let statement = recorded_work(finding)?;
+    let statement = recorded_work(finding.facts())?;
     let role = |finding: &F| match finding.facts().refine_role {
         Some(FindingRole::HeavyQuery) => 2,
         Some(FindingRole::LockTime) => 1,
         _ => 0,
     };
-    let same = findings.iter().enumerate().filter(|(_, other)| recorded_work(*other) == Some(statement));
+    let same = findings.iter().enumerate().filter(|(_, other)| recorded_work(other.facts()) == Some(statement));
     same.max_by_key(|&(at, other)| (other.finding().severity, role(other), std::cmp::Reverse(at))).map(|(at, _)| at)
-}
-
-fn recorded_work<F: RefinableFinding>(finding: &F) -> Option<&StatementId> {
-    finding.facts().recorded_statement.as_ref().map(|recorded| &recorded.statement.id)
 }
 
 fn heavy_causes<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(

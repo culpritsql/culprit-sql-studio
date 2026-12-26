@@ -1,7 +1,10 @@
 use super::*;
+use crate::work_share::WorkShareDiagnosis;
+use culprit_check_kit::test_support::{ScanFixture, findings};
 use culprit_model::{
     CheckId, FindingId, Severity,
-    finding::{Actionability, Category, Confidence, FindingFacts, Subject},
+    finding::{Actionability, Category, Confidence, Subject},
+    workload::family::RecordedWork,
 };
 
 fn finding(check: &str, key: &str, kind: SubjectKind, name: &str, refs: &[CatalogObjectRef]) -> Finding {
@@ -74,6 +77,29 @@ fn a_statement_can_have_several_troubles_of_one_kind() {
     assert_ne!(of("nested-loops:query-263", "263").id, of("sort:query-263", "263").id);
     assert_eq!(replace_whole("8:node-88:step-8", "8", "x"), "x:node-88:step-x");
     assert_eq!(replace_whole("-96:-967", "-96", "x"), "x:-967");
+}
+
+/// In one hour it stands out by its run time, and in the next by its waits for locks. Somebody who reads both hours has
+/// one case, and not one for each check.
+#[test]
+fn how_much_of_the_recorded_work_a_statement_did_is_one_trouble_for_every_check() {
+    let work = RecordedWork { calls: 1_014.0, elapsed_ms: Some(900_000.0), ..RecordedWork::nothing() };
+    let scan = ScanFixture::healthy()
+        .query("8", "UPDATE app.orders SET state = 1 WHERE id = 7", |_| {})
+        .recorded_statement("0A", &[("8", work)]);
+    let [share] = &findings(&scan.admit(), &WorkShareDiagnosis)[..] else { panic!("one statement did all the work") };
+    let statement = share.facts.recorded_statement.as_ref().unwrap().statement.id.clone();
+    let of = |finding: &Finding| {
+        let names = QueryNames { statement: Some(&statement), native: None };
+        identify(at("shop"), finding, |_| Some(names)).unwrap()
+    };
+    let heavy = Finding { facts: share.facts.clone(), ..finding("heavy-query", "8", SubjectKind::Query, "8", &[]) };
+    assert_eq!(of(share), of(&heavy));
+
+    // That it runs too often is another trouble, with another remedy.
+    let chatty = of(&finding("chatty-query", "8", SubjectKind::Query, "8", &[]));
+    assert_eq!(chatty.subject, of(share).subject);
+    assert_ne!(chatty.id, of(share).id);
 }
 
 #[test]

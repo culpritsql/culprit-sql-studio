@@ -376,12 +376,14 @@ async fn over_day(collector: &Collector, text: &str, measure: &str) -> (f64, f64
 }
 
 /// No poll has to see a wait for this. In every hour nearly all waits for locks were in the same update. They were short,
-/// so nobody is alarmed, but whoever asks what waits here for locks gets it, with both numbers.
+/// so nobody is alarmed, but whoever asks what waits here for locks gets it, with both numbers. In one hour its waits stand
+/// out and in another one its time, and it stays one case.
 #[tokio::test(start_paused = true)]
 async fn an_update_with_nearly_all_waits_for_locks_is_found_with_its_share_of_seven_hours() {
     let mut server = Server::new(SHOP, vec![]);
+    // Beside so many runs of others, nobody asks why the update runs so often.
     let hours = LOCK_HOURS.map(|(runs, own_ms, all_ms)| {
-        vec![ran(CLOSES_DAYS.id, runs, own_ms + 2_000, own_ms), ran(COUNTS_STOCK.id, 100, 60_000, all_ms - own_ms)]
+        vec![ran(CLOSES_DAYS.id, runs, own_ms + 2_000, own_ms), ran(COUNTS_STOCK.id, 50_000, 60_000, all_ms - own_ms)]
     });
     server.hours = Some(history(3, &[CLOSES_DAYS, COUNTS_STOCK], hours.into()).await);
     let collector = collected(server, 6 * 3_600 + UNTIL_THE_HOUR_IS_READ).await;

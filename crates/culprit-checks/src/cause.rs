@@ -2,12 +2,15 @@
 //!
 //! A finding's ID can name a query as its report does, and that changes with the hour. Here the statement itself takes
 //! its place. Everything else that a check names in an ID, such as a table, a file or a limit, stays as it is.
+//!
+//! Several checks look at how much of the recorded work a statement did, each at another kind of work. Which of them
+//! speaks for the statement changes with the hour, so to all of them it is one trouble.
 
 use crate::refine::PortableFacts;
 use culprit_model::{
     Result,
     cause::{CauseId, CauseIdentity, CauseSubject, SubjectId},
-    finding::{CatalogObjectRef, Finding, SubjectKind},
+    finding::{CatalogObjectRef, Finding, FindingFacts, SubjectKind},
     identity::NativeQueryIdentity,
     outlook::Outlook,
     workload::{QueryStat, family::StatementId},
@@ -56,7 +59,15 @@ pub fn identify<'q, Facts: PortableFacts>(
     Ok(CauseIdentity { subject, id })
 }
 
+/// The statement, if all that a finding says is how much of the recorded work it did.
+pub(crate) fn recorded_work(facts: &FindingFacts) -> Option<&StatementId> {
+    facts.recorded_statement.as_ref().map(|recorded| &recorded.statement.id)
+}
+
 fn subject<Facts: PortableFacts>(finding: &Finding<Facts>, query: Option<QueryNames<'_>>) -> CauseSubject {
+    if let Some(id) = recorded_work(finding.facts.portable()) {
+        return CauseSubject::Statement { id: id.clone() };
+    }
     let named = &finding.facts.portable().catalog_refs;
     let table = || {
         let (schema, name) = named.iter().find_map(CatalogObjectRef::table)?;
@@ -88,7 +99,10 @@ fn subject<Facts: PortableFacts>(finding: &Finding<Facts>, query: Option<QueryNa
 }
 
 /// The finding's ID, with the query's place in it instead of the query's ID in this report.
-fn trouble<Facts>(finding: &Finding<Facts>, query: Option<QueryNames<'_>>) -> Result<String> {
+fn trouble<Facts: PortableFacts>(finding: &Finding<Facts>, query: Option<QueryNames<'_>>) -> Result<String> {
+    if recorded_work(finding.facts.portable()).is_some() {
+        return Ok("recorded-work".to_owned());
+    }
     let id = finding.id.as_str().to_owned();
     let lasting = match query {
         Some(QueryNames { statement: Some(_), .. }) => "the statement".to_owned(),
