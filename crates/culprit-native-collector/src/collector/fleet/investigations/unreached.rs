@@ -1,8 +1,8 @@
 //! Incidents that none of the saved connections leads to, so nobody can ask their questions.
 //!
 //! That is usual for a short while: after a start no connection has had its poll, and a poll that fails takes its
-//! connection out until the next one works. So an incident says it only after every connection had its turn a few times.
-//! Only the process remembers since when, because the polls begin anew with it.
+//! connection out until the next one works. So an incident says it only after every connection had its turn a few
+//! times. Only the process remembers since when, because the polls begin anew with it.
 
 use super::finds_route;
 use culprit_core::telemetry::*;

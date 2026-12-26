@@ -106,8 +106,8 @@ async fn owed(runtime: &Runtime) -> Vec<DiagnosticEpisode> {
         })
         .collect()
 }
-/// The newest state of the incident with the question about workers, whether it goes on or is over. A later diagnosis can
-/// be about another incident.
+/// The newest state of the incident with the question about workers, whether it goes on or is over. A later diagnosis
+/// can be about another incident.
 async fn answered(runtime: &Runtime) -> DiagnosticEpisode {
     assert_no_lost_change(&runtime.fixture.outbox);
     let status = runtime.fixture.outbox.status(100, None).await.unwrap();

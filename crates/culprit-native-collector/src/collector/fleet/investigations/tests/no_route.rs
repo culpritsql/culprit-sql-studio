@@ -106,7 +106,8 @@ impl Runtime {
         std::mem::replace(&mut self.investigations, Investigations::new(&inventory, "one"))
     }
 
-    /// The only incident from there that still has a question. The recorded query of ClickHouse comes beside a page wait.
+    /// The only incident from there that still has a question. The recorded query of ClickHouse comes beside a page
+    /// wait.
     async fn only_owing(&self, place: Place) -> DiagnosticEpisode {
         assert_no_lost_change(&self.fixture.outbox);
         let page = self.fixture.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 8).await.unwrap();
@@ -172,7 +173,8 @@ async fn a_reason_that_lasts_stays_while_no_connection_leads_there() {
     }
 }
 
-/// The reason of an earlier connection was over, and then none was left. So the next one that leads there may say its own.
+/// The reason of an earlier connection was over, and then none was left. So the next one that leads there may say its
+/// own.
 #[tokio::test]
 async fn whichever_connection_is_back_first_says_what_it_finds() {
     use DiagnosticAnalysisIssue::{CostUnqualified, NoRoute, Unsupported};
