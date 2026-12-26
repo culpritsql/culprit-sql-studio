@@ -1,3 +1,7 @@
+pub mod closing_hour;
+pub mod history;
+pub mod recorded_hours;
+
 use crate::query_store::fragment::QueryStoreFragment;
 use crate::row::replace;
 use crate::row::{NativeRow, Val};

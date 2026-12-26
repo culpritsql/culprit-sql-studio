@@ -5,13 +5,13 @@ use super::first_hour::hour;
 use super::scripted_server::{Collector, Delivered, Server, string};
 use super::shard::{self, Accepted, Samples, schedule};
 use super::*;
-use crate::registry::mssql::telemetry_routes::query_history::closing_hour::ClosingHour;
 use culprit_collector::clock;
 use culprit_model::{
     error::{ReadInterval, ReadStep, StoppedRead, TimeLimit},
     plan::digest,
 };
 use culprit_mssql::sql_parameter::SqlParameter;
+use culprit_mssql_provider::native_test_support::scripted::ClosingHour;
 use culprit_protocol::{CollectionStatus, DiagnosisRefusal};
 use std::{collections::BTreeMap, sync::Mutex};
 use tokio::time::Instant;

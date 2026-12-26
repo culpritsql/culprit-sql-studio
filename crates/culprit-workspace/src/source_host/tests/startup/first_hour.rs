@@ -6,9 +6,9 @@ use super::scripted_server::{Collector, Delivered, Owner, Row, Server, Wait, cla
 use super::shard::{self, Accepted, Held, Samples};
 use super::short_waits::{OVER_THE_LIMIT_MS, PAGES, QUIET_POLLS, Recorded, seen_in, settled};
 use super::*;
-use crate::registry::mssql::telemetry_routes::query_history::closing_hour::ClosingHour;
 use culprit_collector::clock;
 use culprit_model::error::NamedRule;
+use culprit_mssql_provider::native_test_support::scripted::ClosingHour;
 use culprit_protocol::{CollectionStatus, CollectionTarget, DeliveryPhase, DiagnosisRefusal};
 use std::{
     collections::{BTreeMap, BTreeSet},

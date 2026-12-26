@@ -1,37 +1,40 @@
 //! A server whose Query Store closes an hour while somebody reads it. It answers by what a statement asks for, so the
 //! reader may ask in any order, as often as it likes and over several connections.
 
-use super::boxed::{plan_definition, query_definition};
-use super::closed_interval::{runtime, wait};
-use super::*;
+use super::history::{
+    extend, lengths, options, plan_definition, pressure, query_definition, replica_row, runtime, wait,
+};
+use crate::{
+    row::{NativeRow, Val, replace},
+    sql_parameter::SqlParameter,
+};
 use chrono::{DateTime, Utc};
 use culprit_model::parse_utc_instant;
-use culprit_mssql::sql_parameter::SqlParameter;
 
 /// The hour of the recorded rows.
 const RECORDED_END: &str = "2020-01-01T07:00:00Z";
 
-pub(crate) struct ClosingHour {
-    pub(crate) ends: DateTime<Utc>,
+pub struct ClosingHour {
+    pub ends: DateTime<Utc>,
     /// Until then, one plan has several rows.
-    pub(crate) combined: DateTime<Utc>,
+    pub combined: DateTime<Utc>,
     /// The IDs of its plans, in order. Each of them has the same counters.
-    pub(crate) plans: &'static [i64],
+    pub plans: &'static [i64],
 }
 
 impl ClosingHour {
-    pub(crate) const ONE_PLAN: &'static [i64] = &[4];
+    pub const ONE_PLAN: &'static [i64] = &[4];
     /// Those of each plan. They are the same, however many rows they are in.
-    pub(crate) const EXECUTIONS: u64 = 5;
-    pub(crate) const WAITED_MS: i64 = 5_102;
+    pub const EXECUTIONS: u64 = 5;
+    pub const WAITED_MS: i64 = 5_102;
 
     /// When the hour begins and ends, in the words of the server.
-    pub(crate) fn bounds(&self) -> [String; 2] {
+    pub fn bounds(&self) -> [String; 2] {
         [self.ends - chrono::TimeDelta::hours(1), self.ends].map(utc)
     }
 
     /// None is a statement that has nothing to do with Query Store.
-    pub(crate) fn answer(&self, sql: &str, parameters: &[SqlParameter], now: DateTime<Utc>) -> Option<Vec<NativeRow>> {
+    pub fn answer(&self, sql: &str, parameters: &[SqlParameter], now: DateTime<Utc>) -> Option<Vec<NativeRow>> {
         let asks = |what: &str| sql.contains(what);
         let definition = |row: NativeRow| definition(row, sql, parameters);
         let rows = if asks("AS metadata_from") {
@@ -83,7 +86,7 @@ impl ClosingHour {
         plans.flat_map(|plan| rows.iter().map(|row| of_plan(row, *plan))).take(*most as usize).collect()
     }
 
-    pub(crate) fn is_counted_by(sql: &str) -> bool {
+    pub fn is_counted_by(sql: &str) -> bool {
         sql.contains("count_executions") && !sql.contains("total_query_wait_time_ms")
     }
 

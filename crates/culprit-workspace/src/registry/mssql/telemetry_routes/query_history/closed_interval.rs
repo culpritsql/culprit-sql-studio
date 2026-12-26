@@ -62,38 +62,6 @@ async fn export_replies(replies: Replies) -> Export {
     Export { manifest: artifact.manifest, diagnostic: artifact.diagnostic, records }
 }
 
-pub(super) fn runtime(executions: i64, rows: (f64, i64, i64, i64, f64), last: &str) -> NativeRow {
-    let (average, last_rows, minimum, maximum, deviation) = rows;
-    replace(
-        &identified_runtime(1, 1_000),
-        &[
-            ("replica_group_id", Val::Null),
-            ("execution_type", Val::Int(0)),
-            ("count_executions", Val::Int(executions)),
-            ("avg_rowcount", Val::Float(average)),
-            ("last_rowcount", Val::Int(last_rows)),
-            ("min_rowcount", Val::Int(minimum)),
-            ("max_rowcount", Val::Int(maximum)),
-            ("stdev_rowcount", Val::Float(deviation)),
-            ("last_execution_at", Val::Text(last.into())),
-        ],
-    )
-}
-
-pub(super) fn wait(total: i64, average: f64, deviation: f64) -> NativeRow {
-    replace(
-        &identified_wait(1, total),
-        &[
-            ("replica_group_id", Val::Null),
-            ("execution_type", Val::Int(0)),
-            ("avg_query_wait_time_ms", Val::Float(average)),
-            ("last_query_wait_time_ms", Val::Int(0)),
-            ("min_query_wait_time_ms", Val::Int(0)),
-            ("stdev_query_wait_time_ms", Val::Float(deviation)),
-        ],
-    )
-}
-
 /// What a warehouse has of the interval after these exports: of each record the latest one.
 fn warehouse<'a>(exports: impl IntoIterator<Item = &'a Export>) -> (u64, u64) {
     let latest: BTreeMap<_, _> = exports

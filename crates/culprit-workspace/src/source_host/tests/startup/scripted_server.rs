@@ -4,9 +4,6 @@
 use super::shard::{self, Archive, Samples, Warehouse, schedule};
 use super::*;
 use crate::ProviderConstructionPolicy;
-use crate::registry::mssql::telemetry_routes::query_history::{
-    closing_hour::ClosingHour, recorded_hours::RecordedHours,
-};
 use chrono::{DateTime, TimeDelta, Utc};
 use culprit_collector::clock;
 use culprit_core::evidence::NativeRange;
@@ -16,7 +13,9 @@ use culprit_evidence::delivery::recovery::{TypedRecoveryRecords, reopen};
 use culprit_mssql::activity::reads::held::fixture::{awaiting_command, census_row, without_statement};
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql::sql_parameter::SqlParameter;
-use culprit_mssql_provider::native_test_support::scripted::{self, ScriptError, page_targets};
+use culprit_mssql_provider::native_test_support::scripted::{
+    self, ClosingHour, RecordedHours, ScriptError, page_targets,
+};
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionTarget, RecipePurpose, TelemetryStream};
 use serde_json::{Map, Value};

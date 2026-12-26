@@ -20,6 +20,11 @@ pub mod scripted {
     pub use culprit_mssql_knowledge::catalog::reads::full_text_populations::fixture as full_text;
     pub use culprit_mssql_knowledge::catalog::reads::table_memory::fixture as table_memory;
     pub use culprit_mssql_knowledge::columnstore_rowgroups::fixture as columnstore;
+    pub use culprit_mssql_knowledge::query_store::reads::fixture::{
+        closing_hour::ClosingHour,
+        history as query_history,
+        recorded_hours::{RecordedHours, Runs},
+    };
     use culprit_mssql_knowledge::row::NativeRow;
     pub use culprit_mssql_knowledge::row::replace;
     pub fn pool_member() -> NativeRow {

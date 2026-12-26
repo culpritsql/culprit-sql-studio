@@ -34,24 +34,6 @@ fn closing(edition: i64, partitioned: bool) -> Replies {
     closing
 }
 
-pub(super) fn query_definition() -> NativeRow {
-    definition_row("SELECT retained_value FROM dbo.owned_table")
-}
-
-pub(super) fn plan_definition() -> NativeRow {
-    let mut fields = summary_identity_fields();
-    fields.extend([
-        ("id", Val::Int(4)),
-        ("engine_version", Val::Text("16.0".into())),
-        ("compatibility_level", Val::Int(160)),
-        ("source_bytes", Val::Null),
-        ("payload", Val::Null),
-        ("encrypted", Val::Bool(false)),
-        ("restricted", Val::Bool(false)),
-    ]);
-    NativeRow::of(&fields)
-}
-
 pub(in super::super) fn complete_replies(
     edition: i64,
     partitioned: bool,

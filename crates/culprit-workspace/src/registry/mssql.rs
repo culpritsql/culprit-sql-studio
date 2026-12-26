@@ -21,7 +21,7 @@ mod scan;
 #[cfg(all(test, debug_assertions))]
 mod scripted;
 #[cfg(all(test, debug_assertions))]
-pub(crate) mod telemetry_routes;
+mod telemetry_routes;
 use crate::{
     Provider, ProviderReadContext, ProviderReads, ServerStatement, SourceProfileAdmission, TelemetryProvider,
     TelemetryRequest,

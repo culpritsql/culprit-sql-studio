@@ -1,47 +1,53 @@
 //! The Query Store of a server of its own, which closes one hour after the other. Like the closing hour it answers by
 //! what a statement asks for. A plan has the ID of its query.
 
-use super::closing_hour::{definition, utc, with_text};
-use super::*;
+use super::{
+    closing_hour::{definition, utc, with_text},
+    compilation_row,
+    history::{definition_row, extend, identified_runtime, options},
+};
+use crate::{
+    query_store::reads::compilation::RECORDING_SQL,
+    resources::reads::history::fixture::instance_pressure_row,
+    row::{NativeRow, Val, replace},
+    session::CLOCK,
+    sql_parameter::SqlParameter,
+};
 use chrono::{DateTime, TimeDelta, Utc};
 use culprit_model::parse_utc_instant;
-use culprit_mssql::query_store::reads::compilation::RECORDING_SQL;
-use culprit_mssql::session::CLOCK;
-use culprit_mssql::sql_parameter::SqlParameter;
-use culprit_mssql_provider::native_test_support::scripted::{catalog, compilation, instance_pressure};
 
 /// Of Enterprise Edition.
 const EDITION: i64 = 3;
 
 /// What one query did in one hour.
 #[derive(Clone, Copy)]
-pub(crate) struct Runs {
-    pub(crate) query: i64,
+pub struct Runs {
+    pub query: i64,
     /// They ended with an error.
-    pub(crate) failed: bool,
-    pub(crate) executions: i64,
-    pub(crate) each_ms: i64,
+    pub failed: bool,
+    pub executions: i64,
+    pub each_ms: i64,
 }
 
-pub(crate) struct RecordedHours {
+pub struct RecordedHours {
     /// Query Store has recorded for weeks before these hours. Otherwise somebody has just cleared it or switched it on.
-    pub(crate) has_older: bool,
-    pub(crate) first_ends: DateTime<Utc>,
-    pub(crate) hours: Vec<Vec<Runs>>,
+    pub has_older: bool,
+    pub first_ends: DateTime<Utc>,
+    pub hours: Vec<Vec<Runs>>,
     /// The text of each query that it has.
-    pub(crate) queries: &'static [(i64, &'static str)],
+    pub queries: &'static [(i64, &'static str)],
 }
 
 impl RecordedHours {
     /// None is a statement that has nothing to do with Query Store.
-    pub(crate) fn answer(&self, sql: &str, parameters: &[SqlParameter], now: DateTime<Utc>) -> Option<Vec<NativeRow>> {
+    pub fn answer(&self, sql: &str, parameters: &[SqlParameter], now: DateTime<Utc>) -> Option<Vec<NativeRow>> {
         let asks = |what: &str| sql.contains(what);
         let rows = if sql == CLOCK {
-            vec![catalog::clock(&utc(now))]
+            vec![NativeRow::of(&[("observed_at", Val::Text(utc(now))), ("metadata_visibility", Val::Int(1))])]
         } else if sql == RECORDING_SQL {
             vec![NativeRow::of(&[("actual_state_desc", Val::Text("READ_WRITE".into()))])]
         } else if asks("scheduler_population_rows") {
-            vec![instance_pressure()]
+            vec![instance_pressure_row()]
         } else if asks("AS metadata_from") {
             vec![NativeRow::of(&[("observed_at", Val::Text(utc(now))), ("metadata_from", Val::Null)])]
         } else if asks("runtime_stats_interval_id AS id") {
@@ -60,7 +66,7 @@ impl RecordedHours {
         } else if asks("count_compiles") {
             let [SqlParameter::Text(asked), ..] = parameters else { panic!("{parameters:?}") };
             let known = self.queries.iter().filter(|(id, _)| asked.contains(&format!("\"{id}\"")));
-            known.map(|(id, _)| identified(&compilation::row(), *id)).collect()
+            known.map(|(id, _)| identified(&compilation_row(), *id)).collect()
         } else if asks("t.query_sql_text") && asks("(VALUES ") {
             let text = |(id, text): &(i64, &str)| {
                 // Without the last two nobody knows whether it's a statement of the application.
@@ -82,7 +88,7 @@ impl RecordedHours {
     }
 
     /// How often somebody asked when a query was compiled.
-    pub(crate) fn is_compilation(sql: &str) -> bool {
+    pub fn is_compilation(sql: &str) -> bool {
         sql.contains("count_compiles")
     }
 

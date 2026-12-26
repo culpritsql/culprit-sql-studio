@@ -4,9 +4,9 @@
 use super::scripted_server::{Collector, Delivered, ENTERPRISE, Row, Server, string};
 use super::shard::{self, Accepted, Samples};
 use super::*;
-use crate::registry::mssql::telemetry_routes::query_history::recorded_hours::{RecordedHours, Runs};
 use chrono::{DateTime, TimeDelta, Utc};
 use culprit_collector::clock;
+use culprit_mssql_provider::native_test_support::scripted::{RecordedHours, Runs};
 use culprit_protocol::{CollectionStatus, DiagnosisRefusal};
 use std::collections::{BTreeMap, BTreeSet};
 
