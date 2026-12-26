@@ -4049,7 +4049,7 @@ directory ends with an error that names the file, its format and this page, and 
    `culprit_collector_outbox_pending_captures` and `culprit_collector_undelivered_ranges`. Quarantined captures and
    ranges are never sent by themselves. `culprit collect outbox status` lists the captures with their reason.
 2. **Stop it,** and verify that none of its reads still runs on a database server.
-3. **Update the warehouse** as described below. Four tables have changed. Do it only when every collector that writes to
+3. **Update the warehouse** as described below. Six tables have changed. Do it only when every collector that writes to
    this warehouse has drained its delivery, because the old version can't deliver any more after it.
 4. **Choose an unused `persistence.generation` and an unused recovery prefix.** Keep the old ones for now: they may be
    the only copy of what wasn't delivered.
@@ -4071,16 +4071,22 @@ incident.
 
 `CulpritIncidentsV1` and `CulpritFindingsV1` have new columns: who took part, who is responsible, how sure that is and
 what it cost. `CulpritQueryRuntimeV1` has a new one that says whether somebody forced the plan. In `CulpritQueryWaitsV1`
-the total can now be missing, and ClickHouse needs another column type for that. The collector never changes the
+the total can now be missing, and ClickHouse needs another column type for that. `CulpritPublishedRangesV1`, the table of
+the publications, has the name of the database in columns, how many rows were delivered, which read an analysis judged,
+and when it arrived. `CulpritChangesV1` also says which read was judged. The status and the alerts read these columns
+instead of a description of each publication, so they stay fast when the archive grows. The collector never changes the
 warehouse. Until everything is there it sends nothing, and `/ready` names what is missing as `columns-missing`. Delivery
 goes on by itself once it is there.
 
 The printed functions and views change as well. They return only rows that were written with the tables of the version
 that printed them. Until you replace them, they show nothing of 0.7.4. Afterwards they show nothing older, so read older
-rows from the tables themselves.
+rows from the tables themselves. There the new columns are empty.
 
-In ADX, turn the printed commands into an upgrade, and run the result as a database admin. It adds the columns, and
-replaces the ingestion mappings and the functions:
+Alerts go by when something arrived in the warehouse. What was there before the upgrade counts as having arrived long
+ago, so it raises no alarm.
+
+In ADX, turn the printed commands into an upgrade, and run the result as a database admin. It adds the columns, replaces
+the ingestion mappings and the functions, and lets ADX keep the time of arrival of each publication:
 
 ```sh
 docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.4 collect schema --store adx --format json |
@@ -4111,7 +4117,8 @@ ALTER TABLE CulpritIncidentsV1
     ADD COLUMN IF NOT EXISTS WaitEdges String,
     ADD COLUMN IF NOT EXISTS SharedWaits String,
     ADD COLUMN IF NOT EXISTS ResponsibleParts String,
-    ADD COLUMN IF NOT EXISTS Caveats String;
+    ADD COLUMN IF NOT EXISTS Caveats String,
+    ADD COLUMN IF NOT EXISTS JudgedReadUntil DateTime64(9, 'UTC');
 ALTER TABLE CulpritFindingsV1
     ADD COLUMN IF NOT EXISTS CaseId String,
     ADD COLUMN IF NOT EXISTS SubjectId String,
@@ -4131,51 +4138,89 @@ ALTER TABLE CulpritFindingsV1
     ADD COLUMN IF NOT EXISTS Participants String,
     ADD COLUMN IF NOT EXISTS WaitEdges String,
     ADD COLUMN IF NOT EXISTS SharedWaits String,
-    ADD COLUMN IF NOT EXISTS ResponsibleParts String;
+    ADD COLUMN IF NOT EXISTS ResponsibleParts String,
+    ADD COLUMN IF NOT EXISTS JudgedReadUntil DateTime64(9, 'UTC');
+ALTER TABLE CulpritChangesV1
+    ADD COLUMN IF NOT EXISTS JudgedReadUntil DateTime64(9, 'UTC');
 ALTER TABLE CulpritQueryRuntimeV1
     ADD COLUMN IF NOT EXISTS IsForced Nullable(Bool);
 ALTER TABLE CulpritQueryWaitsV1
     MODIFY COLUMN TotalWait Nullable(String);
+ALTER TABLE CulpritPublishedRangesV1
+    DROP PROJECTION IF EXISTS ByResourceTime;
+ALTER TABLE CulpritPublishedRangesV1
+    ADD COLUMN IF NOT EXISTS DeliveredRows Int64,
+    ADD COLUMN IF NOT EXISTS ConnectionAlias Nullable(String),
+    ADD COLUMN IF NOT EXISTS DatabaseName Nullable(String),
+    ADD COLUMN IF NOT EXISTS Environment Nullable(String),
+    ADD COLUMN IF NOT EXISTS JudgedSourceId Nullable(String),
+    ADD COLUMN IF NOT EXISTS JudgedReadUntil Nullable(DateTime64(9, 'UTC')),
+    ADD COLUMN IF NOT EXISTS OutputCoverage Nullable(String),
+    ADD COLUMN IF NOT EXISTS ArrivedAt DateTime64(9, 'UTC') DEFAULT now64(9, 'UTC');
+ALTER TABLE CulpritPublishedRangesV1
+    UPDATE ArrivedAt=toDateTime64(0, 9, 'UTC') WHERE DeliveredRows=0 AND isNull(JudgedReadUntil)
+    SETTINGS mutations_sync=2;
+ALTER TABLE CulpritPublishedRangesV1
+    ADD PROJECTION IF NOT EXISTS ByResourceTime
+    (SELECT * ORDER BY (ContractId, RecoveryStoreId, ResourceId, CollectedUntil, RangeId));
+ALTER TABLE CulpritPublishedRangesV1
+    MATERIALIZE PROJECTION ByResourceTime SETTINGS mutations_sync=2;
 SQL
 docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.4 collect schema --store clickhouse --format json |
   jq -r '.commands[] | sub("^CREATE VIEW IF NOT EXISTS"; "CREATE OR REPLACE VIEW") + ";\n"' >> clickhouse-upgrade.sql
 ```
 
+Both scripts can run again if one stopped halfway. The one for ClickHouse writes the publications anew, because their
+second sort order has to contain the new columns. The two statements with `mutations_sync=2` therefore wait until that is
+done. The table holds one row for each publication and none of the measured data.
+
 From a version before 0.7.2, ClickHouse also needs the two columns of the next section. In ADX the commands above add them.
 
-To see that every table has changed, ask for one column of each. In ADX, this returns three rows:
+To see that every table has changed, ask for one column of each. In ADX, this returns five rows:
 
 ```kusto
 union (CulpritIncidentsV1 | getschema | extend Table="CulpritIncidentsV1"),
       (CulpritFindingsV1 | getschema | extend Table="CulpritFindingsV1"),
+      (CulpritChangesV1 | getschema | extend Table="CulpritChangesV1"),
+      (CulpritPublishedRangesV1 | getschema | extend Table="CulpritPublishedRangesV1"),
       (CulpritQueryRuntimeV1 | getschema | extend Table="CulpritQueryRuntimeV1")
-| where ColumnName in ("ResponsibleParts", "IsForced")
+| where ColumnName in ("JudgedReadUntil", "IsForced")
 | project Table, ColumnName, ColumnType
 ```
 
-In ClickHouse, this returns four rows, and the type of `TotalWait` is `Nullable(String)`:
+ADX also has to keep the time of arrival. `Policy` of this answer says that `IsEnabled` is true:
+
+```kusto
+.show table CulpritPublishedRangesV1 policy ingestiontime
+```
+
+In ClickHouse, this returns seven rows, and the type of `TotalWait` is `Nullable(String)`:
 
 ```sql
 SELECT table, name, type FROM system.columns
-WHERE database=currentDatabase() AND (table, name) IN (('CulpritIncidentsV1','ResponsibleParts'),
-    ('CulpritFindingsV1','ResponsibleParts'), ('CulpritQueryRuntimeV1','IsForced'), ('CulpritQueryWaitsV1','TotalWait'));
+WHERE database=currentDatabase() AND (table, name) IN (('CulpritIncidentsV1','JudgedReadUntil'),
+    ('CulpritFindingsV1','JudgedReadUntil'), ('CulpritChangesV1','JudgedReadUntil'),
+    ('CulpritPublishedRangesV1','JudgedReadUntil'), ('CulpritPublishedRangesV1','ArrivedAt'),
+    ('CulpritQueryRuntimeV1','IsForced'), ('CulpritQueryWaitsV1','TotalWait'));
 ```
 
 Then generate the [query helpers](warehouse-queries.md) again and install them: `PilotAnswers` is new, and the others
-return the new columns. `PilotNewIncidents` and `PilotRecordedIncidentAlertsDuring` also return `SeenFrom`, so an alert
-can say since when an incident goes on.
+return the new columns. The helpers for alerts, such as `PilotNewIncidents`, now go by
+[what arrived](warehouse-queries.md#alerts-over-recorded-answers) and return the ten worst with the number of all.
+`SeenFrom`, `SeenUntil` and `IsOpen` say since when an incident goes on or that it is over. If you use the Grafana
+alerts, import them again: the old ones don't see what an outage held back.
 
 To see that the new query helpers are installed, ask for the new column of an alert. The label can be any text. In ADX,
 this returns one row:
 
 ```kusto
-PilotNewIncidents("any", ago(5m), now(), now()) | getschema | where ColumnName == "SeenFrom"
+PilotNewIncidents("any", ago(5m), now(), now()) | getschema | where ColumnName == "ArrivedAt"
 ```
 
-In ClickHouse, this returns a number. An older helper answers with an error that names `SeenFrom`:
+In ClickHouse, this returns a number. An older helper answers with an error that names `ArrivedAt`:
 
 ```sql
-SELECT count(SeenFrom) FROM PilotNewIncidents(resource='any', from=now64(9)-INTERVAL 5 MINUTE,
+SELECT count(ArrivedAt) FROM PilotNewIncidents(resource='any', from=now64(9)-INTERVAL 5 MINUTE,
                                              until=now64(9), asof=now64(9));
 ```
 

@@ -4,8 +4,11 @@ use super::{STORE, configured};
 use crate::catalog::SchemaCatalog;
 use culprit_evidence::{
     analytical::{
-        query_helpers::QueryHelperBinding,
-        ranked_answers::{MOST_ANSWERS, NEWEST_FIRST, OPEN_WITHOUT_NEWS_DAYS, WORST_FIRST},
+        query_helpers::{
+            QueryHelperBinding,
+            operators::{INCIDENT_LABELS, NAMED_INCIDENT, OTHER_INCIDENTS},
+        },
+        ranked_answers::{MOST_ANSWERS, MOST_NEW_CASES, NEWEST_FIRST, OPEN_WITHOUT_NEWS_DAYS, WORST_FIRST},
         source_rhythm,
     },
     delivery::contract::Contract,
@@ -67,11 +70,11 @@ fn friendly_helpers_keep_publication_membership_and_closed_namespace_binding_for
     ] {
         assert!(text.contains(guard), "{guard}");
     }
-    for forbidden in
-        ["skipvalidation", "ingestion_time()", "COUNT(DISTINCT Query", "argMax(", "CREATE TABLE", ".create table"]
-    {
+    for forbidden in ["skipvalidation", "COUNT(DISTINCT Query", "argMax(", "CREATE TABLE", ".create table"] {
         assert!(!text.contains(forbidden), "{forbidden}");
     }
+    let clocks = assets.commands.iter().filter(|command| command.contains("ingestion_time()"));
+    assert!(clocks.into_iter().all(|command| command.contains("function PilotArrivals(")), "one place reads the clock");
     assert!(!text.contains('$'));
     assert!(assets.commands.iter().all(|command| assets.script.contains(command)));
     assert!(
@@ -109,16 +112,13 @@ fn episode_heads_precede_window_and_rules_selection_and_alerts_join_first_origin
         !text[basis..heads].contains("rules-2"),
         "newer resolved revisions cannot be hidden by pinning an older interpreter first"
     );
-    let alert = text.split("PilotNewIncidentWindow").nth(1).unwrap().split("PilotNewIncidents").next().unwrap();
-    assert!(
-        alert.contains("FirstRecordedObservation")
-            && alert.contains("OriginalRecordedAt")
-            && alert.contains("PilotHeads")
-    );
-    assert!(alert.contains("active") && alert.contains("InputReadComplete"));
-    // An alert says since when it goes on. That is no reason to raise one, so nothing is selected by it.
-    assert_eq!((alert.matches("SeenFrom").count(), alert.matches("NativeFirstSeenAt").count()), (1, 1));
-    assert!(!alert.contains("NativeLastSeenAt"));
+    let alert = definition(&assets.commands, "PilotNewIncidentWindow");
+    assert!(alert.contains("PilotNewAnalyses(") && alert.contains("PilotHeads"), "what arrived, and how it is now");
+    assert!(alert.contains("InputReadComplete") && alert.contains("FirstRecordedObservation"));
+    // An alert says since when it goes on, or until when it did. That is no reason to raise one or to be silent.
+    for told in ["SeenFrom", "NativeFirstSeenAt", "SeenUntil", "NativeLastSeenAt", "IsOpen"] {
+        assert_eq!(alert.matches(told).count(), 1, "nothing is selected by {told}");
+    }
     assert!(
         text.contains("OutputRowsComplete")
             && text.contains("IncidentRowsComplete")
@@ -143,19 +143,47 @@ fn episode_heads_precede_window_and_rules_selection_and_alerts_join_first_origin
     ] {
         assert!(text.contains(field));
     }
-    assert!(text.contains("Header") && text.contains("display") && text.contains("connection_alias"));
     assert!(!text.contains("target.identity.database"));
+    let names = definition(&assets.commands, "PilotResources");
+    assert!(names.contains("ConnectionAlias") && !text.contains("connection_alias"), "names are columns");
+}
+
+/// An alert that goes by the time of an event misses what is delivered after an outage. One that goes by the time of an
+/// analysis raises everything again after each update. Both ask for the first arrival of a judgement.
+#[test]
+fn every_alert_about_an_analysis_asks_for_the_first_arrival_of_its_judgement() {
+    let assets = configured(binding()).unwrap();
+    let first = definition(&assets.commands, "PilotNewAnalyses");
+    for identity in ["ResourceId", "JudgedSourceId", "JudgedReadUntil"] {
+        assert!(first.matches(identity).count() >= 2, "{identity} says which read was judged");
+    }
+    assert!(
+        first.contains("ArrivedAt") && first.contains("CollectedUntil"),
+        "the search for an earlier one is bounded"
+    );
+    assert_eq!(first.matches("rules-2").count(), 0, "an analysis by other rules was one too");
+    assert!(definition(&assets.commands, "PilotNewFindings").contains("PilotNewAnalyses("));
+    let most = format!("Rank<={MOST_NEW_CASES}");
+    for (name, from) in [
+        ("PilotNewIncidents", "PilotNewIncidentWindow("),
+        ("PilotNewHighFindings", "PilotNewFindings("),
+        ("PilotNewRegressions", "PilotNewFindings("),
+    ] {
+        let alert = definition(&assets.commands, name);
+        assert!(alert.contains(from), "{name}");
+        let told = alert.replace(' ', "");
+        assert!(told.contains(&most) && told.contains("Cases"), "{name} tells the worst and how many there are");
+    }
 }
 
 /// 24 analyses of one day find the same missing index 24 times. That's one thing to do.
 #[test]
 fn a_cause_is_listed_and_counted_once_and_its_history_has_every_row() {
     let assets = configured(binding()).unwrap();
-    for name in ["PilotFindings", "PilotNewHighFindings", "PilotNewRegressions"] {
+    for (name, rows) in [("PilotFindings", "PilotFindingHistory("), ("PilotNewFindings", "PilotFindingRows(")] {
         let listed = definition(&assets.commands, name);
-        assert!(listed.contains("PilotFindingHistory("), "{name} starts from every row");
-        assert!(listed.matches("CaseId").count() >= 1, "{name}");
-        let (filter, newest) = (listed.rfind("InputReadComplete"), listed.find("CaseId").unwrap());
+        assert!(listed.contains(rows), "{name} starts from every row");
+        let (filter, newest) = (listed.rfind("InputReadComplete"), listed.rfind("CaseId").unwrap());
         assert!(filter.is_none_or(|filter| filter < newest), "{name} filters before it takes the newest row");
     }
     assert!(!definition(&assets.commands, "PilotFindingHistory").contains("CaseId"));
@@ -273,8 +301,10 @@ fn operator_namespace_queries_keep_exact_source_populations_and_do_not_promote_e
     ] {
         assert!(status.contains(state));
     }
-    let headers = definition(&assets.commands, "PilotHeaders");
-    assert!(headers.contains("observed_until") && status.contains("JudgedReadUntil"), "one place says what was judged");
+    assert!(
+        status.contains("JudgedReadUntil"),
+        "how old a judgement is goes by its read, and not by the hour it is about"
+    );
     let native = definition(&assets.commands, "CulpritDeadlocksV1NamespaceRows");
     assert!(native.contains("HeadEpoch") && native.contains("HeadSequence") && native.contains("HeadVersion"));
     let events = definition(&assets.commands, "PilotDeadlockWindow");
@@ -316,6 +346,10 @@ fn operator_queries_have_one_numeric_alert_value_stable_native_labels_and_explic
     ] {
         assert!(!incident.contains(field), "{field} must not turn into a new alert identity or hide omitted instances");
     }
+    for label in INCIDENT_LABELS.into_iter().chain(["Kind", NAMED_INCIDENT, OTHER_INCIDENTS]) {
+        assert!(incident.contains(label), "{label}");
+    }
+    assert!(incident.contains(&MOST_NEW_CASES.to_string()), "after an outage the worst come first");
     let native = rules[1]["data"][0]["model"][STORE.query].as_str().unwrap();
     assert!(native.contains("DeadlockWindow(") && native.contains("EventPosition") && !native.contains("VictimCount"));
     let availability = rules[2]["data"][0]["model"][STORE.query].as_str().unwrap();

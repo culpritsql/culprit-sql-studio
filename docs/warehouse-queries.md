@@ -183,14 +183,16 @@ SELECT * FROM PilotIncidentsDuring(resource={resource:String},
     window_from={window_from:DateTime64(9, 'UTC')}, window_until={window_until:DateTime64(9, 'UTC')});
 ```
 
-Bind these three product inputs through the warehouse client's parameter API. All five normal wrappers return
-`PublicationTimeKnown=false`: the existing publication contract establishes completed publication/membership, but
-retains no publication wall-clock timestamp. It cannot supply a publication-latency SLO. Original observation bounds,
+Bind these three product inputs through the warehouse client's parameter API. The wrappers for a time window select by
+the time that a row is about, and return `PublicationTimeKnown=false`. Only the wrappers for alerts select by the time at
+which something arrived in the warehouse. They return `PublicationTimeKnown=true`, with that time in `ArrivedAt`. Original observation bounds,
 `InterpretationRecordedAt` and the incident's original recorded clock remain distinct. Status now also retains the
 interpretation clock separately from the original-input clock used for staleness; a fresh reanalysis never refreshes
-that original clock. No arrival/ingestion timestamp is substituted for a missing native or publication clock.
+that original clock. The time of arrival is never shown as the time of an incident or a finding.
 
-The normal alert pack reads recorded answers through the same current-head/first-observation guards. It keeps native lifecycle and enrichment separate, and retains an available original Query Store interval alongside the acquisition and recorded clocks:
+The normal alert pack reads recorded answers through the same current-head/first-observation guards. The window means
+"arrived within" and not "happened within", so an incident that a delivery held back for hours is told when it arrives.
+The pack keeps native lifecycle and enrichment separate, and retains an available original Query Store interval alongside the acquisition and recorded clocks:
 
 ```kusto
 PilotRecordedIncidentAlertsDuring("Orders production", ago(5m), now())
@@ -206,9 +208,8 @@ statement: one that only waited has `suffered` and isn't the cause.
 
 In an existing alert system, use a positive row count as a recorded-incident notification and retain deduplication
 state using `TargetId, OriginalScopeId, OriginalSource, EpisodeId, ControllerVersion`. Do not reset this key for a
-new interpretation, rule version or revision. This is not proof of a new outage or its onset, and missing publication
-time does not become freshness. Replayed/backfilled old first observations stay old, and only active heads
-are reported. The separate evidence-availability pack calls `StatusNow` and raises an alarm for late reads and for stale,
+new interpretation, rule version or revision. This is not proof of a new outage or its onset. An incident that was over
+before it arrived is reported once, with `IsOpen` set to false. The separate evidence-availability pack calls `StatusNow` and raises an alarm for late reads and for stale,
 ambiguous, missing-rule and missing-publication states. A query failure also requires availability handling; no rows
 alone means neither health nor recovery. No alert runtime, acknowledgement store or automatic remediation is added.
 
@@ -266,9 +267,9 @@ older active row. Resolved heads remain readable, and IncidentHistory retains or
 
 Findings lists each cause once, with what the newest analysis in the window says about it. A cause that an hourly
 analysis finds again is therefore one row a day and not 24. FindingHistory has every row, so filter it by `CaseId` to
-see how a cause developed. NewHighFindings and NewRegressions first apply their conditions and then take the newest
-row, so a finding that was high for an hour doesn't disappear when the next analysis grades it lower. FleetSummary
-counts causes.
+see how a cause developed. NewHighFindings and NewRegressions go by [arrival](#alerts-over-recorded-answers). They first
+apply their conditions and then take the newest row, so a finding that was high for an hour doesn't disappear when the
+next analysis grades it lower. FleetSummary counts causes.
 
 Warnings lists the findings about something that isn't an incident and may become one, such as a file that will be full
 in three weeks. Each has one row for the whole window. `Outlook` says why it's a warning, with its numbers. `FoundSince`
@@ -315,9 +316,17 @@ CulpritPublishedRangesV1
 
 ## Alerts over recorded answers
 
-A new-recorded-incident query joins original revision1's collector record time to the latest canonical head. It
-reports only active heads, and it leaves out incomplete selected inputs, unavailable incident evaluation and incomplete
-published output membership. The returned cause/action may therefore be enriched without creating a new alert:
+The window of an alert means "arrived within" and not "happened within". What an outage of the archive, the warehouse or
+the collector held back is therefore told when it arrives, however late that is, and `SeenFrom`, `SeenUntil`,
+`OriginalObservedFrom` and `OriginalObservedUntil` say which time it is about.
+
+Only the first analysis of a read counts. After an update, Culprit analyzes the stored reads again, and the same read can
+be delivered twice. Both stay silent, also when the older analysis has other rules or came before a change of the tables.
+Rows whose time of arrival isn't known, such as those from before the upgrade to 0.7.4, count as having arrived long ago.
+
+`NewIncidents` takes the analysis of an incident's first record and shows the latest one. It leaves out incomplete
+selected inputs, unavailable incident evaluation and incomplete published output membership. The returned cause/action
+may therefore be enriched without creating a new alert:
 
 ```kusto
 PilotNewIncidents("Orders production", ago(5m), now(), now())
@@ -328,13 +337,18 @@ SELECT * FROM PilotNewIncidents(resource='Orders production', from=now64(9)-INTE
                                until=now64(9), asof=now64(9));
 ```
 
-Configure the existing alert system to retain state/deduplicate by
-`TargetId, OriginalScopeId, OriginalSource, EpisodeId, ControllerVersion`. Use `FirstRecordedObservation` as the
-original observation timestamp. It says when Culprit found the incident, and `SeenFrom` since when it goes on. They are
-far apart if the collector couldn't diagnose for a while, so print `SeenFrom` with the alert.
+`NewIncidents`, `NewHighFindings` and `NewRegressions` return at most ten rows, the worst first by `Rank`. `Cases` says
+how many there are in all, so a message can say "and 37 more". `IsOpen` is false if an incident is over: then print
+`SeenFrom` and `SeenUntil`, and otherwise "since" with `SeenFrom`.
+
+Each evaluation should look back further than the time since the last one, because a row can become visible some seconds
+after its time of arrival. Configure the existing alert system to retain state/deduplicate by
+`TargetId, OriginalScopeId, OriginalSource, EpisodeId, ControllerVersion`. `FirstRecordedObservation` says when Culprit
+found the incident, and `SeenFrom` since when it goes on. They are far apart if the collector couldn't diagnose for a
+while. A restored warehouse can give its rows a new time of arrival, so pause the alerts until a restore is through.
 Do not dimension by AnalysisId, synthesis RecordedAt, rule version or each new Revision. A stateless webhook over overlapping windows can repeat any query result; the query is not an alert
-acknowledgement store. First collector observation is not proven outage onset. Replay/backfill of an old original
-revision keeps its old timestamp and cannot become a fresh outage just because synthesis/ingestion happened now.
+acknowledgement store. First collector observation is not proven outage onset. A replayed or backfilled read that was
+analyzed before is no news, and one that never was is told once with its own time.
 Before applying time or interpretation filters, the same original-consistency helper checks each retained revision's
 identity, reference, lifecycle and collector-recorded timestamp. Conflicting revision1 interpretations withhold novelty;
 a later unique active head cannot choose a convenient first clock or receipt. `first-observation-unavailable` and

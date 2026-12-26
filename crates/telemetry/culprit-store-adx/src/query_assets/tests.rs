@@ -93,11 +93,11 @@ fn first_observation_consistency_precedes_its_window_and_is_shared_by_heads_aler
 #[test]
 fn normal_resource_windows_delegate_to_the_existing_published_gold_owners_without_plumbing_or_new_rules() {
     let assets = configured(binding()).unwrap();
-    for (wrapper, owner) in [
-        ("IncidentsDuring", "Incidents"),
-        ("FindingsDuring", "Findings"),
-        ("ChangesDuring", "Changes"),
-        ("RecordedIncidentAlertsDuring", "NewIncidents"),
+    for (wrapper, owner, goes_by_arrival) in [
+        ("IncidentsDuring", "Incidents", false),
+        ("FindingsDuring", "Findings", false),
+        ("ChangesDuring", "Changes", false),
+        ("RecordedIncidentAlertsDuring", "NewIncidents", true),
     ] {
         let command = assets
             .commands
@@ -107,7 +107,7 @@ fn normal_resource_windows_delegate_to_the_existing_published_gold_owners_withou
         assert!(command.contains("resource:string,window_from:datetime,window_until:datetime"));
         assert!(command.contains(&format!("Pilot{owner}(resource,window_from,window_until,now())")));
         assert_eq!(command.matches("now()").count(), 1);
-        assert!(command.contains("PublicationTimeKnown=false"));
+        assert!(command.contains(&format!("PublicationTimeKnown={goes_by_arrival}")));
         for forbidden in [
             "CulpritIncidentsV1",
             "CulpritFindingsV1",

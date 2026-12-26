@@ -1,5 +1,5 @@
 use super::{DeploymentAssets, TableLayout};
-use crate::{catalog::SchemaCatalog, schema::Schema};
+use crate::catalog::SchemaCatalog;
 
 #[path = "../../../../../tests/support/telemetry_store/deployment.rs"]
 mod shared;
@@ -57,20 +57,42 @@ fn the_guide_changes_the_tables_to_what_they_declare() {
     let (_, section) = guide.split_once(TITLE).unwrap();
     let (section, _) = section.split_once("\n### ").unwrap();
     let catalog = SchemaCatalog::new().unwrap();
+    let assets = DeploymentAssets::new().unwrap();
+    let one_line = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let statements: Vec<_> = section.split("ALTER TABLE ").skip(1).collect();
     assert!(!statements.is_empty());
     for statement in statements {
         let (statement, _) = statement.split_once(';').unwrap();
         let (table, changes) = statement.split_once(char::is_whitespace).unwrap();
         let declared = catalog.tables().find(|schema| schema.table() == table).expect(table).columns();
-        let find = |name: &&str| declared.iter().find(|column| column.name == **name);
-        for change in changes.split(',') {
-            match change.split_whitespace().collect::<Vec<_>>().as_slice() {
-                ["ADD", "COLUMN", "IF", "NOT", "EXISTS", name, kind] | ["MODIFY", "COLUMN", name, kind] => {
-                    assert_eq!(find(name).map(Schema::column_type).as_deref(), Some(*kind), "{table}.{name}");
-                }
-                ["DROP", "COLUMN", "IF", "EXISTS", name] => assert!(find(name).is_none(), "{table}.{name} is in use"),
-                _ => panic!("{change}"),
+        let created = format!("CREATE TABLE IF NOT EXISTS `{table}` (");
+        let created = assets.commands.iter().find(|command| command.starts_with(&created)).expect(table);
+        let created = one_line(&created.replace('`', ""));
+        let changes = one_line(changes);
+        // What the server writes again has to say nothing about the shape of the table.
+        if ["UPDATE ", "MATERIALIZE PROJECTION "].iter().any(|again| changes.starts_with(again)) {
+            assert!(
+                changes.ends_with("SETTINGS mutations_sync=2"),
+                "{changes} has to be done before the next statement"
+            );
+            continue;
+        }
+        let starts = ["ADD ", "MODIFY ", "DROP "];
+        for change in changes.split(", ").fold(Vec::<String>::new(), |mut changes, part| {
+            match changes.last_mut().filter(|_| starts.iter().all(|start| !part.starts_with(start))) {
+                Some(change) => change.extend([", ", part]),
+                None => changes.push(part.into()),
+            }
+            changes
+        }) {
+            let added = ["ADD COLUMN IF NOT EXISTS ", "MODIFY COLUMN ", "ADD PROJECTION IF NOT EXISTS "];
+            if let Some(added) = added.iter().find_map(|added| change.strip_prefix(added)) {
+                let kept = |end: &str| created.contains(&format!(" {added}{end}"));
+                assert!(kept(",") || kept(" )"), "{table}: {added}");
+            } else if let Some(name) = change.strip_prefix("DROP COLUMN IF EXISTS ") {
+                assert!(declared.iter().all(|column| column.name != name), "{table}.{name} is in use");
+            } else {
+                assert_eq!(change, "DROP PROJECTION IF EXISTS ByResourceTime", "{table}");
             }
         }
     }

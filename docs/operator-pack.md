@@ -78,11 +78,14 @@ configuration workflow rather than copying this file into a directory. See [Graf
 
 The three examples are deliberately different:
 
-- **Newly recorded incident:** a consistent original revision-one collector timestamp falls in the last five minutes,
-  and the latest canonical head is active, input-complete and incident-evaluated. Latest head selection precedes rules
-  and window filtering. The instance labels contain only resource/target/original-scope/source/episode/controller
-  identities. Reanalysis, new wording, rules or revisions do not rename the instance. Cause/action enrichment is on the
-  linked dashboard. First collector observation is not proven outage onset.
+- **Newly recorded incident:** the first analysis of an incident's first record arrived in the warehouse within the last
+  five minutes. It goes by the arrival and not by the time of the incident, so what an outage of the archive, the
+  warehouse or the collector held back raises the alarm when it arrives, even if the incident is over by then. An
+  analysis of the same read by newer rules, or one that is delivered twice, stays silent. The latest record has to have
+  a complete analysis. The ten worst incidents have an alarm each, with the label `Kind` set to `incident`. If more
+  arrive at once, one more alarm with `other-incidents` counts the rest. The other labels contain only the
+  resource/target/original-scope/source/episode/controller identities, so new wording, rules or records don't rename an
+  alarm. The linked dashboard has the cause, the action, and since when and until when it went on.
 - **Native deadlock event:** the native UTC event timestamp falls in the last five minutes. Exact native event/source
   identity is the instance key. This is an event notification, not a continuing-outage assertion. Aging out of the
   window, missing data or query failure is not native recovery.
@@ -95,6 +98,7 @@ The three examples are deliberately different:
   | `diagnosis-unavailable` | A database is read regularly and has never been analyzed |
   | `acquisition-unavailable` | Only Culprit's own diagnosis output is published, and no read of a database |
   | `namespace-unavailable` | Nothing at all is published |
+  | `arrival-time-unavailable` | ADX only: what arrived in the last day has no time of arrival, so no new incident can raise an alarm. The policy `ingestiontime` of `CulpritPublishedRangesV1` is off. `.alter table CulpritPublishedRangesV1 policy ingestiontime true` turns it on |
 
 A read is late after three times the usual distance between two of its reads, and never before the age that you pass
 (30 minutes in the examples). Culprit takes the usual distance from the last 7 days. Until it is known, a read is late
@@ -109,17 +113,20 @@ The event rules treat an empty query as no selected event; the separate availabi
 alerting. All execution errors remain errors. Results are numeric tables with one value and unique stable string
 labels, consumed directly by a threshold; see [Grafana tabular alerts](https://grafana.com/docs/grafana/latest/alerting/examples/table-data/).
 The examples use one-minute evaluation, five-minute event windows and an age of at least 30 minutes. Adjust those only
-after observing source cadences and end-to-end publication behavior. Late delivery outside an original event/record
-window can be missed; an arrival clock is not substituted to manufacture novelty. Restore/restart/notification
-routing also needs the alert system's existing deduplication policy; this is not an exactly-once acknowledgement log.
+after observing source cadences and end-to-end publication behavior. The window of the incident rule means "arrived
+within these five minutes" and not "happened within them". The window has to be longer than the time between two
+evaluations, because a row can become visible some seconds after its time of arrival. The deadlock rule goes by the time
+of the deadlock, so a deadlock that is delivered later than five minutes raises no alarm. A restored warehouse can give
+its rows a new time of arrival: pause the incident rule until the restore is through. Restart and notification routing
+also need the alert system's existing deduplication policy; this is not an exactly-once acknowledgement log.
 
 Native `EventAt`, controller `OriginalRecordedAt`, the server's time of what was judged in
 `OriginalObservedFrom/Until` (for an incident from its first poll to its last), independent original Query Store
 intervals, and `InterpretationRecordedAt` are separate. Source freshness uses published raw acquisition
 `CollectedUntil`, excluding local diagnostics/derived outputs. Historical Gold aliases attached to an exact
-resource are retained labels, not a current source identity. Publication membership has no publication timestamp;
-`PublicationTimeKnown=false` and configured-fleet/native-history coverage remain unknown. Zero findings alone never
-means complete evaluated coverage or recovery.
+resource are retained labels, not a current source identity. `ArrivedAt` is the warehouse's own time and only the
+alerts have it: `PublicationTimeKnown` is false everywhere else. Configured-fleet/native-history coverage remains
+unknown. Zero findings alone never means complete evaluated coverage or recovery.
 
 ## Optional ADX queued-ingestion batching
 
