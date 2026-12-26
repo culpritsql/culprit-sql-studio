@@ -46,6 +46,27 @@ fn indexed<E: RevisionEpisode>(checkpoint: &DiagnosticCheckpoint<E>) -> BTreeMap
     checkpoint.episodes.iter().map(|episode| (episode.history().id.as_str(), episode)).collect()
 }
 
+/// The incidents as these steps leave them, by their IDs. There may be no room for all of them.
+pub(super) fn after<'a, E, I>(
+    previous: Option<&'a DiagnosticCheckpoint<E>>,
+    revisions: &'a [DiagnosticRevision<E, I>],
+) -> BTreeMap<&'a str, &'a E>
+where
+    E: RevisionEpisode<Intent = I>,
+    I: FocusIntent<Episode = E>,
+{
+    let mut episodes = previous.map(indexed).unwrap_or_default();
+    for revision in revisions {
+        let id = revision.episode.history().id.as_str();
+        if revision.episode.checkpoint_identity().is_some() {
+            episodes.insert(id, &revision.episode);
+        } else {
+            episodes.remove(id);
+        }
+    }
+    episodes
+}
+
 /// Every incident is kept as its last revision left it. Only the oldest of those that may go are missing.
 fn continues<E: RevisionEpisode>(expected: &BTreeMap<&str, &E>, saved: &BTreeMap<&str, &E>) -> bool {
     if saved.iter().any(|(id, episode)| expected.get(id) != Some(episode)) {
@@ -125,8 +146,7 @@ impl<E: RevisionEpisode<Intent = I>, I: FocusIntent<Episode = E>> DiagnosticUpda
         {
             return Err(UpdateViolation::Checkpoint);
         }
-        let mut expected = previous.map(indexed).unwrap_or_default();
-        let prior = self.with_reconciled_history(&expected)?;
+        let prior = self.with_reconciled_history(&previous.map(indexed).unwrap_or_default())?;
         let mut changed = BTreeSet::new();
         let mut captures = BTreeSet::new();
         let mut broken = BTreeMap::new();
@@ -150,11 +170,6 @@ impl<E: RevisionEpisode<Intent = I>, I: FocusIntent<Episode = E>> DiagnosticUpda
             {
                 captures.insert(attempt.capture.observation_id.as_str());
             }
-            if revision.episode.checkpoint_identity().is_some() {
-                expected.insert(id, &revision.episode);
-            } else {
-                expected.remove(id);
-            }
         }
         if !broken.is_empty() {
             return Err(UpdateViolation::Incidents(broken));
@@ -162,7 +177,7 @@ impl<E: RevisionEpisode<Intent = I>, I: FocusIntent<Episode = E>> DiagnosticUpda
         if self.historical_episodes.iter().any(|episode| !changed.contains(episode.history().id.as_str())) {
             return Err(UpdateViolation::History);
         }
-        if !continues(&expected, &indexed(&self.checkpoint)) {
+        if !continues(&after(previous, &self.revisions), &indexed(&self.checkpoint)) {
             return Err(UpdateViolation::Checkpoint);
         }
         Ok(CheckedTransition { prior, captures })

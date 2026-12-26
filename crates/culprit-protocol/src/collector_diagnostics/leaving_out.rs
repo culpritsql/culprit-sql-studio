@@ -1,7 +1,7 @@
 //! One step of the history without the incidents that break a rule. This is the only place that takes an incident out
 //! of a step that is ready to be saved. [`ObservationBatch`](crate::diagnostic_revision::ObservationBatch) leaves out
 //! those whose rules it can check itself.
-use super::DiagnosticUpdate;
+use super::{DiagnosticUpdate, transition::after};
 use crate::{
     CheckpointEpisode, DiagnosticCheckpoint, DiagnosticLifecycle, capture_digest,
     diagnostic_revision::{DiagnosticCommit, DiagnosticRevision, FocusIntent, RevisionEpisode},
@@ -14,13 +14,12 @@ where
     E: RevisionEpisode<Intent = I> + Clone,
     I: FocusIntent<Episode = E>,
 {
-    /// The same step in which these incidents stay as `previous` has them. One that would have opened doesn't open.
+    /// The same step in which these incidents stay as `previous` has them. One that would have opened doesn't open. Who
+    /// had to make room isn't kept: that has to be decided again for what is left.
     pub fn without(self, previous: Option<&DiagnosticCheckpoint<E>>, incidents: &BTreeSet<String>) -> Result<Self> {
         let Self { step_id, analyzed_at, revisions, mut historical_episodes, checkpoint } = self;
-        let DiagnosticCheckpoint { target, input, mut watch, mut ended, recorded, mut episodes, .. } = checkpoint;
+        let DiagnosticCheckpoint { target, input, mut watch, mut ended, recorded, .. } = checkpoint;
         let is_left_out = |episode: &E| incidents.contains(&episode.history().id);
-        let known = previous.into_iter().flat_map(|checkpoint| &checkpoint.episodes);
-        let known = known.filter(|episode| is_left_out(episode)).collect::<Vec<_>>();
         let (left_out, revisions) =
             revisions.into_iter().partition::<Vec<_>, _>(|revision| is_left_out(&revision.episode));
         historical_episodes.retain(|episode| !is_left_out(episode));
@@ -31,14 +30,13 @@ where
         let didnt_end = didnt_end.map(|history| history.id.as_str()).collect::<BTreeSet<_>>();
         ended.retain(|one| !didnt_end.contains(one.id.as_str()));
         if let Some(watch) = &mut watch {
-            let is_known = |id: &str| known.iter().any(|episode| episode.history().id == id);
-            let didnt_open = histories().map(|history| history.id.as_str()).filter(|id| !is_known(id));
+            let known = previous.into_iter().flat_map(|checkpoint| &checkpoint.episodes);
+            let known = known.map(|episode| episode.history().id.as_str()).collect::<BTreeSet<_>>();
+            let didnt_open = histories().map(|history| history.id.as_str()).filter(|id| !known.contains(id));
             watch.take_back(&didnt_end, &didnt_open.collect());
         }
 
-        episodes.retain(|episode| !is_left_out(episode));
-        episodes.extend(known.into_iter().cloned());
-        episodes.sort_by(|one, other| one.history().id.cmp(&other.history().id));
+        let episodes = after(previous, &revisions).into_values().cloned().collect();
         let step_id = capture_digest(&("diagnostic-step-without-v1", step_id, incidents))?;
         let commit = DiagnosticCommit::publish(&target, &input, watch, ended, recorded, episodes, revisions)?;
         let DiagnosticCommit { revisions, checkpoint, .. } = commit;

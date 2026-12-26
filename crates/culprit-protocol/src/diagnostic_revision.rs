@@ -88,7 +88,7 @@ impl<Episode: crate::CheckpointEpisode, Intent> DiagnosticCommit<Episode, Intent
     {
         while episodes.len() > crate::MAX_DIAGNOSTIC_EPISODES {
             if !crate::collector_diagnostics::forget_oldest(&mut episodes) {
-                return Err(DeliveryProblem::Capacity.error());
+                return Err(culprit_model::locate_error!(DeliveryProblem::Capacity.error(), "diagnostic.commit.count"));
             }
         }
         let checkpoint = crate::DiagnosticCheckpoint {

@@ -75,6 +75,37 @@ fn an_incident_that_is_left_out_stays_as_it_was_or_never_opens() {
     assert!(nothing.revisions.is_empty() && nothing.checkpoint.episodes == before.episodes);
 }
 
+/// The oldest had gone, because there was no room for all of them. The one that is left out is older than some of these,
+/// so nobody could tell any more that only the oldest are gone.
+#[test]
+fn who_had_to_make_room_is_there_again_and_can_go_with_the_next_try() {
+    let seen_at = |before: &Episode, minute: u32, row: &str, lifecycle: DiagnosticLifecycle| {
+        let mut next = before.clone();
+        next.0.observe(&at(minute), &evidence(row)).unwrap();
+        next.0.lifecycle = lifecycle;
+        next
+    };
+    let uncertain = |name: &str, minute: u32| {
+        seen_at(&opened(name), minute, &format!("{name} later"), DiagnosticLifecycle::Uncertain)
+    };
+    let (refused, older, newer) = (uncertain("refused", 1), uncertain("older", 2), uncertain("newer", 3));
+    let before = checkpoint("earlier", vec![refused.clone(), older.clone(), newer.clone()]);
+    let again = seen_at(&refused, 4, "refused again", DiagnosticLifecycle::Active);
+    let step = DiagnosticRevision::between(Some(&refused), again, at(5).as_str()).unwrap().unwrap();
+    let mut whole = update(&[]);
+    whole.analyzed_at = at(5);
+    whole.checkpoint = checkpoint("sample", vec![step.episode.clone(), newer.clone()]);
+    whole.revisions.push(step);
+    assert!(whole.checked_transition(Some(&before)).is_ok(), "only the oldest is gone");
+
+    let mut less = whole.without(Some(&before), &ids([&refused])).unwrap();
+    assert_eq!(ids(&less.checkpoint.episodes), ids([&refused, &older, &newer]));
+    assert!(less.checked_transition(Some(&before)).is_ok());
+    assert!(crate::collector_diagnostics::forget_oldest(&mut less.checkpoint.episodes));
+    assert_eq!(ids(&less.checkpoint.episodes), ids([&older, &newer]), "now it is the oldest");
+    assert!(less.checked_transition(Some(&before)).is_ok());
+}
+
 /// The question of such an incident ends nevertheless, and that is all that changes.
 #[test]
 fn an_incident_that_was_left_out_can_take_a_smaller_step() {
