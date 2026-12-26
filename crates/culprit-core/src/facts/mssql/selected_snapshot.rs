@@ -39,7 +39,12 @@ pub(super) fn selected_observation(
         return Err(invalid_data());
     }
     let description = super::operational_capture::scoped_snapshot(context, coverage, scope)?;
-    let selected = description.selected_mssql_read()?;
+    let SourceObservation::Snapshot { snapshot, header: None, scope: Some(EngineFact::Mssql(scope)) } =
+        &description.observation
+    else {
+        return Err(invalid_data());
+    };
+    let selected = scope.selected_read(snapshot, &description)?;
     let records = points
         .map(|point| {
             if !selected.contains(&point) {

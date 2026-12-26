@@ -9,7 +9,7 @@ use culprit_protocol::NativeReadContext;
 
 /// Live rows use the same source and key rules as their replayed native facts.
 pub(super) fn native_sample(source: &str, fact: super::MssqlFact) -> Result<crate::Observation> {
-    crate::Observation::checked_engine_sample(source, fact.sample_key()?, fact)
+    crate::adapter_capture::engine_sample(source, fact.sample_key()?, fact)
 }
 
 /// Single-source native captures publish the clock and population of the same original read.

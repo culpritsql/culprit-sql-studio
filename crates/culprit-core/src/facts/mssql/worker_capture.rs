@@ -22,7 +22,7 @@ impl CaptureBinding for WorkerReadScope {
         let coverage = read.coverage();
         let focus = request.selection.captured_read(&read.point.context)?;
         let point = read.point.map_requests(bind_activity_point);
-        let description = focus.snapshot_description(QUESTION, point.context.clone(), coverage)?;
+        let description = crate::adapter_capture::read_description(focus, QUESTION, point.context.clone(), coverage)?;
         let record = super::operational_capture::native_sample(
             &description.source,
             MssqlFact::MssqlWorkerStarvation(Box::new(point)),

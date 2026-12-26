@@ -20,7 +20,7 @@ fn bind_execution_read(read: ExecutionProfileRead, request: &CollectionRequest) 
     let point = read.point;
     let focus = request.selection.captured_read(&point.context)?;
     let point = focus.execution_prerequisite().ok_or_else(invalid)?.bind_profile(*point)?;
-    let description = focus.snapshot_description(QUESTION, point.context.clone(), coverage)?;
+    let description = crate::adapter_capture::read_description(focus, QUESTION, point.context.clone(), coverage)?;
     if let Err(mismatch) = description.matches_request(request) {
         return Err(CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch));
     }

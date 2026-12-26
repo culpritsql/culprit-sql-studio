@@ -48,7 +48,8 @@ impl CaptureBinding for TaskSpaceRequest {
         let TaskSpaceRead { context, snapshot, .. } = read;
         let description = match &request.selection {
             CollectionSelection::SourceRead { .. } => {
-                request.selection.captured_read(&context)?.snapshot_description(QUESTION, context, coverage)?
+                let focus = request.selection.captured_read(&context)?;
+                crate::adapter_capture::read_description(focus, QUESTION, context, coverage)?
             }
             CollectionSelection::Snapshot {
                 dataset: dataset @ SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace)),

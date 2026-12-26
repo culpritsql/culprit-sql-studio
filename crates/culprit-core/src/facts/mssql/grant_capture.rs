@@ -86,7 +86,7 @@ impl CaptureBinding for GrantRequest {
                     &context,
                     &grants,
                 )?;
-                focus.snapshot_description(QUESTION, context, coverage)?
+                crate::adapter_capture::read_description(focus, QUESTION, context, coverage)?
             }
             _ => return Err(invalid()),
         };
