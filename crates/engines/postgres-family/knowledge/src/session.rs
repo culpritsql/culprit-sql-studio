@@ -8,6 +8,7 @@ use culprit_protocol::{
 };
 
 pub mod actions;
+pub mod parts;
 pub mod planner;
 
 /// Without proof of an ordinary role, observation must use the stricter privilege path.

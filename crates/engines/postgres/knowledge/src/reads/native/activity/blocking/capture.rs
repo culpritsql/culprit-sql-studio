@@ -1,6 +1,6 @@
 //! A focused original request selects exactly one bounded closure on its held PostgreSQL session.
 use crate::backend_activity::{BLOCKING_SOURCE as SOURCE, BlockingRead};
-use crate::family::{rights::ALL_STATS, session::refused_only_this_statement};
+use crate::family::{rights::ALL_STATS, session::parts::Parts};
 use crate::reads::native::{
     self, activity as native_activity,
     local_context::{self, Context},
@@ -19,7 +19,7 @@ use culprit_protocol::{
     CollectionBudget, CollectionStop, MAX_BLOCKING_LOOKUPS, NativeReadContext, SourcePartition,
     activity::{
         ActivityBlockingStatus, ActivityFrame, ActivityPopulation, ActivitySnapshotDescription, AnswerPart,
-        BlockingClosureDescription, BlockingClosureStatus, MAX_BLOCKING_DEPTH, MissingPart, MissingReason,
+        BlockingClosureDescription, BlockingClosureStatus, MAX_BLOCKING_DEPTH,
     },
     request_work::{FocusedRequestOutcome, RequestOrigin},
 };
@@ -161,7 +161,7 @@ pub async fn capture<R: culprit_protocol::text_query::MeteredQuery>(
     };
     Ok(BlockingRead {
         answers: Vec::new(),
-        missing: parts.missing,
+        missing: parts.into_missing(),
         frame: ActivityFrame { context, snapshot, rows: observations },
         outcome: FocusedRequestOutcome { binding, membership },
         request_end,
@@ -173,29 +173,6 @@ pub async fn capture<R: culprit_protocol::text_query::MeteredQuery>(
         },
         detail: maintenance_progress,
     })
-}
-
-/// What the finished chain gets on top. Each part is a query of its own, and its error costs nothing else.
-#[derive(Default)]
-struct Parts {
-    missing: Vec<MissingPart>,
-}
-
-impl Parts {
-    async fn ask<T>(&mut self, part: AnswerPart, read: impl Future<Output = Result<T>>) -> Result<Option<T>> {
-        // The session ended with the query that ran out of time, and another one doesn't have to be the same server.
-        let is_late = self.missing.iter().any(|one| one.reason == MissingReason::NotInTime);
-        let reason = if is_late {
-            MissingReason::NotInTime
-        } else {
-            match read.await {
-                Ok(answer) => return Ok(Some(answer)),
-                Err(error) => MissingReason::of(error, refused_only_this_statement)?,
-            }
-        };
-        self.missing.push(MissingPart { part, reason });
-        Ok(None)
-    }
 }
 
 pub fn pid(value: &str) -> Result<u32> {
