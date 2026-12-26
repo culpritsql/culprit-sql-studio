@@ -40,9 +40,9 @@ fn totals(calls: u64) -> Vec<StatementCounter> {
     let native = |name: &str| RuntimeMetricKey::Native(format!("ysql.{name}"));
     let (count, ms) = (RuntimeMetricUnit::Count, RuntimeMetricUnit::Milliseconds);
     vec![
-        counter(RuntimeMetricKey::Executions, count.clone(), MeasurementValue::count(calls)),
-        counter(RuntimeMetricKey::Duration, ms.clone(), MeasurementValue::Real(calls as f64 * 10.0)),
-        counter(native("docdb_rows_scanned"), count.clone(), MeasurementValue::count(calls * 100)),
+        counter(RuntimeMetricKey::Executions, count, MeasurementValue::count(calls)),
+        counter(RuntimeMetricKey::Duration, ms, MeasurementValue::Real(calls as f64 * 10.0)),
+        counter(native("docdb_rows_scanned"), count, MeasurementValue::count(calls * 100)),
         counter(native("docdb_wait_time"), ms, MeasurementValue::Real(calls as f64 * 4.0)),
         counter(native("conflict_retries"), count, MeasurementValue::count(calls * 2)),
     ]

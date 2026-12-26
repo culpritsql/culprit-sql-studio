@@ -110,7 +110,7 @@ impl<'a> Request<'a> {
                 }
                 let actor = ActivityKey {
                     session: NativeActivityIdentity {
-                        id: crate::activity::session_id(&node, &pid),
+                        id: crate::activity::session_id(&node, pid),
                         generation: started.clone(),
                     },
                     request: Some(NativeActivityIdentity { id: "statement".into(), generation: query_start.clone() }),

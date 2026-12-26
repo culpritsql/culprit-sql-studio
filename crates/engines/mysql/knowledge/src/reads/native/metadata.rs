@@ -34,14 +34,26 @@ impl ConnectionContext {
     /// Whether the statement counters of two reads are of the same database on the same server. Each read has a connection
     /// of its own, and a server that becomes a replica counts on.
     fn same_counters(&self, other: &Self) -> bool {
-        let Self { connection_id: _, login: _, at: _, read_only: _, .. } = self;
-        self.database == other.database
-            && self.database_name == other.database_name
-            && self.server_id == other.server_id
-            && self.server_name == other.server_name
-            && self.version == other.version
-            && self.flavor == other.flavor
-            && self.performance_schema == other.performance_schema
+        let Self {
+            database,
+            database_name,
+            server_id,
+            server_name,
+            connection_id: _,
+            version,
+            flavor,
+            login: _,
+            at: _,
+            performance_schema,
+            read_only: _,
+        } = self;
+        *database == other.database
+            && *database_name == other.database_name
+            && *server_id == other.server_id
+            && *server_name == other.server_name
+            && *version == other.version
+            && *flavor == other.flavor
+            && *performance_schema == other.performance_schema
     }
 
     /// Without it the server keeps nothing about its sessions. MariaDB ships with it switched off.

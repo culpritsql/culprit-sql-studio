@@ -1,6 +1,7 @@
 use super::*;
 use culprit_model::{
-    DatabaseIdentity, MeasurementScope, NativeIdentity, SourceContinuity, SourceState,
+    CaptureIdentity, CaptureRevision, DatabaseIdentity, MeasurementScope, NativeIdentity, SourceContinuity,
+    SourceState,
     catalog::Setting,
     native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
     resources::SequenceCapacity,
@@ -69,10 +70,17 @@ fn scan(rows: &[Database]) -> Result<ScanParts<FreezeAge, PostgresParts>> {
         default_value: None,
         scope: "server".into(),
     };
+    let identity = CaptureIdentity {
+        observation_id: "0f0e0d0c-0b0a-4908-8706-050403020100".into(),
+        revision: Some(CaptureRevision { outbox_id: "fixture".into(), owner_epoch: "1".into(), sequence: "1".into() }),
+    };
     let capture = SavedCapture {
+        identity: &identity,
         source: &source,
         scope: None,
         settings: &[limit],
+        statements: None,
+        before: None,
         rows: rows.iter().enumerate().collect(),
         complete: true,
     };

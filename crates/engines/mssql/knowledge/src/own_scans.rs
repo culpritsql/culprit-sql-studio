@@ -16,7 +16,7 @@ use crate::{
     query_store::{
         self, RecordedMode,
         compilation::{
-            capture::{CompilationPoint, CompilationSample},
+            capture::{CompilationPoint, CompilationSample, CompilationSnapshot},
             saved,
         },
     },
@@ -376,7 +376,7 @@ where
     let rows: Vec<_> = capture.rows().collect();
     let (read, outcome) = saved::read(context, rows.into_iter(), outcome, capture.statements)?;
     let mut parts = ScanParts::new(ScanSources::Explained(vec![outcome]));
-    parts.facts.push(MssqlFact::QueryCompilation(Box::new(read.into())));
+    parts.facts.push(MssqlFact::QueryCompilation(Box::new(CompilationSnapshot::from_read(read, Row::from))));
     parts.about = capture.rows.iter().map(|(position, row)| (row.sample().key.to_owned(), *position)).collect();
     Ok(parts)
 }
