@@ -200,9 +200,9 @@ impl ScanFixture {
         })
     }
 
-    /// What grew from week to week.
+    /// What grew from week to week. The same comparison says how long the statements waited for each other.
     pub fn growing(self, growing: Vec<GrowingWork>) -> Self {
-        self.workload(|workload| ranked(workload).growing = Some(growing))
+        self.contended(24, 0.0, Vec::new()).workload(|workload| ranked(workload).growing = Some(growing))
     }
 
     /// The last recorded statement goes on under this ID.

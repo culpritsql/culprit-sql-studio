@@ -5388,6 +5388,7 @@
   "evidence.families_left_out": "Only the {count} query families with the most copies were read. There can be others.",
   "evidence.forcing_unknown": "Some statements ran with several plans, but it isn't known whether one of those is forced, so nobody can say that their plan changed by itself.",
   "evidence.foreign_keys_unestablished": "No foreign keys were recorded, but this scan does not establish a complete foreign-key catalog.",
+  "evidence.grown_statement_left_out": "A statement took far more time than in the weeks before, but this report holds none of its queries.",
   "evidence.incomplete_coverage": "The available evidence does not establish complete coverage of this check.",
   "evidence.index_usage_new": "As far as the scans can tell, every index may be less than a week old. That's too new to say that nothing reads them.",
   "evidence.index_usage_scope": "The scan didn't record which servers' reads the index usage counters hold, so a lack of reads can't be judged.",

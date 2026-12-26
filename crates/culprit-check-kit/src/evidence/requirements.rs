@@ -1087,8 +1087,12 @@ fn query<S: ScanEvidenceSource + ?Sized>(
         };
     }
     if matches!(measure, QueryMeasure::GrowingWork) {
-        let is_known = workload.contributors.as_ref().is_some_and(|ranked| ranked.growing.is_some());
-        return if is_known { Available } else { insufficient(message!("evidence.too_few_weeks")) };
+        let Some(growing) = workload.contributors.as_ref().and_then(|ranked| ranked.growing.as_ref()) else {
+            return insufficient(message!("evidence.too_few_weeks"));
+        };
+        let is_listed = |statement| workload.queries.iter().any(|query| query.statement.as_ref() == Some(statement));
+        let are_listed = growing.iter().filter_map(|work| work.statement.as_ref()).all(is_listed);
+        return if are_listed { Available } else { insufficient(message!("evidence.grown_statement_left_out")) };
     }
     let query_count = workload.queries.len();
     if query_count == 0 {

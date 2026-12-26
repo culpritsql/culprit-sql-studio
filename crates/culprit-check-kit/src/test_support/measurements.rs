@@ -12,14 +12,14 @@ use crate::evidence::requirements::{Observation, QueryMeasure, Requirement};
 /// What keeps a check quiet when it is known. Without it the check may show the problem, but only as Low: how long the
 /// counters have been counting, that an index is too new to have been read, and that sessions are long although many of
 /// them start. So may a check that lost a setting, because a setting says how much this server tolerates.
-pub(super) const MAY_SHOW_AS_LOW: [&str; 3] =
-    ["pressure.uptime_hours", "indexes[].created_at_latest", "the signal session-length"];
+pub(super) const MAY_SHOW_AS_LOW: [&str; 4] =
+    ["pressure.uptime_hours", "deadlocks.counted_since", "indexes[].created_at_latest", "the signal session-length"];
 
 /// What a scan lost, when that is a setting.
 pub(super) const SETTING: &str = "the setting ";
 
-/// Says which file it is, so without it the finding is about another file.
-const PART_OF_A_NAME: &str = "pressure.files[].stats_reset";
+/// Says which file it is, or which statement and not all of them together. Without it the finding is about another one.
+const PARTS_OF_A_NAME: [&str; 2] = ["pressure.files[].stats_reset", "workload.contributors.growing[].statement"];
 
 /// Whether [`FixtureScan::without_each_measurement`] loses all evidence that a check requires. What an owner hands to
 /// its check beside the shared rows stays whole, and so does a value that every shared row must have.
@@ -142,7 +142,7 @@ impl FixtureScan {
             query_families,
             deadlocks
         );
-        scans.retain(|(lost, _)| lost != PART_OF_A_NAME);
+        scans.retain(|(lost, _)| !PARTS_OF_A_NAME.contains(&lost.as_str()));
         // A signal has no value to lose: nobody measured it when its row is missing.
         let signals = self.base().fields().pressure.iter().flat_map(|pressure| &pressure.signals);
         scans.extend(signals.enumerate().map(|(at, signal)| {

@@ -48,7 +48,7 @@ fn a_statement_that_grows_is_named_with_its_runs() {
     for said in [
         "On the last 3 days, it ran for 3 h. In the same hours a week before, that was 1 h 30 min.",
         "at least 1.5× as much as the same day in every known week before",
-        "It ran 36,000 times instead of 18,000, for 300 ms each instead of 300 ms.",
+        "It ran 36K times instead of 18K, for 300 ms each instead of 300 ms.",
     ] {
         assert!(finding.summary.contains(said), "{said}: {}", finding.summary);
     }

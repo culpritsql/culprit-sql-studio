@@ -1407,3 +1407,37 @@ fn a_limit_is_judged_only_after_half_an_hour_with_few_gaps() {
     let one_too_short = [(1_800.0, 1_800.0), (600.0, 600.0)];
     assert!(matches!(assess(Some(&one_too_short)), CheckEvidence::Insufficient(_)));
 }
+
+#[test]
+fn growing_work_is_judged_only_with_a_query_of_each_statement_that_grew() {
+    use culprit_model::workload::{
+        family::{RecordedWork, StatementId},
+        share::{GrowingWork, GrownDay},
+    };
+    let day = GrownDay {
+        until: UtcInstant::parse(ScanFixture::TAKEN_AT).unwrap(),
+        read: 24,
+        elapsed_ms: 60_000.0,
+        week_before_ms: 30_000.0,
+    };
+    let recorded = |hash: &str| StatementId::HashOnly { hash: hash.into(), schema: None };
+    let assess = |growing: Option<Vec<Option<StatementId>>>| {
+        let scan = ScanFixture::healthy()
+            .query("orders", "SELECT 1", |_| {})
+            .recorded_hash("0A", &[("orders", RecordedWork::nothing())])
+            .recorded_hash("0B", &[("left-out", RecordedWork::nothing())]);
+        let grown = |statement| GrowingWork { statement, days: vec![day.clone(); 3], calls: None };
+        let scan = match growing {
+            Some(growing) => scan.growing(growing.into_iter().map(grown).collect()),
+            None => scan,
+        };
+        let requires = [Requirement::Query(QueryMeasure::GrowingWork)];
+        assess_in(&requires, scan.admit().base(), EngineAccess::admitted(profile::engine()))
+    };
+    for judged in [vec![], vec![None], vec![Some(recorded("0A")), None]] {
+        assert!(matches!(assess(Some(judged.clone())), CheckEvidence::Available), "{judged:?}");
+    }
+    for open in [None, Some(vec![Some(recorded("0B"))]), Some(vec![Some(recorded("0A")), Some(recorded("0B"))])] {
+        assert!(matches!(assess(open.clone()), CheckEvidence::Insufficient(_)), "{open:?}");
+    }
+}
