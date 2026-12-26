@@ -3,7 +3,7 @@
 use crate::analytical::{
     evidence::EvidenceCapture,
     publication::PublishedSource,
-    ranked_answers::{Basis, CountedPage, JudgedAnalysis, Reading, of_the_window, worst_first},
+    ranked_answers::{AnalysisRules, Basis, CountedPage, JudgedAnalysis, Reading, of_the_window, worst_first},
 };
 use culprit_model::{
     Engine, EngineId, EngineOwners, Result, Roster, SharedResourceKind, TelemetryInterval,
@@ -79,7 +79,8 @@ pub fn answers<D: ArchiveDomain>(
     }
     let described = incidents.analyses.iter().map(|analysis| &analysis.description);
     let described = described.chain(published.iter().map(PublishedAnswers::description));
-    let analyses = described.map(|description| JudgedAnalysis::of(description, D::by_current_rules(description)));
+    let rules = D::current_rules();
+    let analyses = described.map(|description| JudgedAnalysis::of(description, rules.made(description)));
     let analyses = analyses.collect::<Result<Vec<_>>>()?;
     match page {
         Some(page) => of_the_window(analyses, readings, window, page),
@@ -300,8 +301,8 @@ pub trait ArchiveDomain:
         entry: &IncidentHistoryEntry,
         description: &DerivedDiagnosisDescription,
     ) -> Result<&'a Self::Revision>;
-    /// Whether the rules that this build ships made the analysis.
-    fn by_current_rules(description: &DerivedDiagnosisDescription) -> bool;
+    /// Those that this build ships.
+    fn current_rules() -> AnalysisRules;
     fn ancestry(revision: &Self::Revision) -> Result<Vec<DiagnosticAncestryReference<'_>>>;
     fn history<'a>(
         revisions: impl Iterator<Item = (&'a Self::Revision, &'a DiagnosticEvidenceRef)>,

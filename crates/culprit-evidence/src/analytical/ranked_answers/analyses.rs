@@ -1,7 +1,7 @@
 //! Which of several analyses counts. After an update the new rules analyze again what the collector still has, so the
 //! archive can hold several analyses of one read.
 use super::{Basis, Reading, newest};
-use culprit_model::{Result, error_detail::DeliveryProblem, parse_utc_instant};
+use culprit_model::{ComponentVersion, Result, error_detail::DeliveryProblem, parse_utc_instant};
 use culprit_protocol::derived_diagnosis::{DerivedDiagnosisDescription, JUDGED_INPUT};
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
@@ -11,6 +11,20 @@ pub const JUDGED_READ: &str = "ResourceId,JudgedSourceId,JudgedReadUntil";
 /// Which one counts: the one by the current rules, and otherwise the newest. The warehouse's reader chooses in the same
 /// order, which is that of [`AnalysisRank`].
 pub const SHOWN_FIRST: &str = "ConfiguredRules desc,RecordedAt desc,AnalysisId desc";
+
+/// The rules of one build. A reader's own count first.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct AnalysisRules {
+    pub analyzer: ComponentVersion,
+    pub version: String,
+}
+
+impl AnalysisRules {
+    /// Whether these rules made the analysis.
+    pub fn made(&self, description: &DerivedDiagnosisDescription) -> bool {
+        (&self.version, &self.analyzer) == (&description.rules_version, &description.analyzer)
+    }
+}
 
 /// The greatest one is shown. Two of the same moment need an order too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

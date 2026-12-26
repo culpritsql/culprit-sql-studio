@@ -16,6 +16,7 @@ use culprit_evidence::analytical::evidence::*;
 use culprit_evidence::analytical::indexes::ProjectionIndexWriter;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
 use culprit_evidence::analytical::publication;
+use culprit_evidence::analytical::ranked_answers::AnalysisRules;
 use culprit_evidence::analytical::test_support::Blobs;
 use culprit_evidence::analytical::test_support::retained::Fault;
 use culprit_evidence::delivery::recovery::{RangeProof, reopen};
@@ -43,6 +44,8 @@ pub async fn assert_the_read_begins_with_the_worst(
     let (contract, budget) = (&range.manifest().contract, EvidenceReadBudget::default());
     let as_of = String::from("2030-01-01T00:00:00Z");
     let database = range.manifest().source.target.database().unwrap();
+    let made = &output.description;
+    let rules = AnalysisRules { analyzer: made.analyzer.clone(), version: made.rules_version.clone() };
     let mut asked = PublishedResourceQuery {
         selection: PublishedResourceRequest {
             as_of: as_of.clone(),
@@ -54,6 +57,7 @@ pub async fn assert_the_read_begins_with_the_worst(
         database: Some(IncidentDatabaseSelector::from_route(database).unwrap()),
         clock: PublishedResourceClock::NativeWindowCandidates,
         content: PublishedResourceContent::DerivedDiagnosis,
+        rules: rules.clone(),
     };
     let page = reader.window_analyses(contract, &asked, budget).await.unwrap();
     let told: Vec<_> = worst_first(output).iter().map(|row| json!([row[0], row[1]])).collect();
@@ -80,6 +84,7 @@ pub async fn assert_the_read_begins_with_the_worst(
             selection: WarehouseFleetRequest { as_of: as_of.clone(), ..Default::default() },
             recovery_store_id: range.store_id().into(),
             name: name.clone(),
+            rules: rules.clone(),
         };
         let page = reader.fleet_candidates(contract, &asked, budget).await.unwrap();
         assert_eq!(page.candidates.len(), found, "{name:?}");

@@ -1,6 +1,10 @@
 //! Which analyses answer a window of one database, the worst case first.
 use super::AdxReadStore;
-use crate::{client::QueryRequest, query_assets::ranked_cases::RankedCases, response::Column};
+use crate::{
+    client::QueryRequest,
+    query_assets::ranked_cases::{Analyses, is_made_by},
+    response::Column,
+};
 use culprit_evidence::analytical::{
     evidence::{PublishedResourceContent, PublishedResourceQuery},
     query_helpers::render_friendly_query,
@@ -38,14 +42,17 @@ pub(super) async fn read(
     ]);
     let row_limit = request.selection.page_rows as usize + 1;
     let table = |stream| Ok::<_, Error>(store.catalog.get(stream)?.table().to_owned());
-    // A reader sees the findings of all rules, and of an incident its newest analysis. The read itself prefers its own rules.
-    let ranked = RankedCases { contract: "pContract", is_configured: "false", counts_finding: "true" };
+    let analyses = Analyses {
+        published: "Published",
+        is_configured: &is_made_by(&request.rules)?,
+        stored: "ContractId == pContract and CollectedUntil <= pAsOf",
+    };
     let query = render_friendly_query(
         include_str!("../kql/window_analyses.kql"),
         &[
             ("$PUBLISHED", store.catalog.publication().table().into()),
             ("$OPEN_FOR", format!("{OPEN_WITHOUT_NEWS_DAYS}d")),
-            ("$RANKED_CASES", ranked.text()?),
+            ("$RANKED_CASES", analyses.ranked_cases()?),
             ("$INCIDENTS", table(TelemetryStream::DerivedIncidents)?),
             ("$FINDINGS", table(TelemetryStream::DerivedFindings)?),
             ("$CHANGES", table(TelemetryStream::DerivedChanges)?),

@@ -1,18 +1,10 @@
 WITH Found AS (
-    SELECT CaseId,argMax((RangeId,CheckId),OriginalObservedUntil) AS Newest,max(OriginalObservedUntil) AS FoundAt FROM {findings}
-    WHERE ContractId={{contract:String}} AND SchemaDigest={{schema:String}} AND DatabaseSelector={{database:String}} AND NOT Inactive
-    AND OriginalObservedUntil>=fromUnixTimestamp64Nano({{from:Int64}}) AND OriginalObservedUntil<=fromUnixTimestamp64Nano({{until:Int64}})
-    AND JSONExtractString(ifNull(Outlook,''),'kind')!='' AND RangeId IN (SELECT RangeId {analyses})
-    GROUP BY CaseId
-),
-Judged AS (
-    SELECT JSONExtractString(State,'check') AS JudgedCheck,max(JudgedAt) AS LastJudgedAt FROM (
-        SELECT parseDateTime64BestEffortOrNull(JSONExtractString(SourceDescription,'observation','data','observed_until'),9,'UTC') AS JudgedAt,
-            arrayJoin(JSONExtractArrayRaw(SourceDescription,'observation','data','finding_evaluations','checks')) AS State {analyses}
-    )
-    WHERE JudgedAt>=fromUnixTimestamp64Nano({{from:Int64}}) AND JudgedAt<=fromUnixTimestamp64Nano({{until:Int64}})
-    AND JSONExtractString(State,'check') IN (SELECT Newest.2 FROM Found) AND JSONExtractUInt(State,'unlisted')=0
-    AND if(JSONExtractString(State,'reason')='',JSONExtractString(State,'status') IN ({conclusive}),JSONExtractString(State,'status') IN ({conclusive_if_limited}))
-    GROUP BY JudgedCheck
+    SELECT RangeId,CaseId,CheckId,OriginalObservedUntil,RecordedAt AS InterpretationRecordedAt,FindingId FROM CulpritFindingsV1
+    WHERE $STORED AND DatabaseSelector={database:String} AND NOT Inactive AND OriginalObservedUntil>=$WINDOW_FROM AND OriginalObservedUntil<=$WINDOW_UNTIL
+        AND JSONExtractString(ifNull(Outlook,''),'kind')!='' AND RangeId IN (SELECT RangeId FROM $PUBLISHED) AND (RangeId,CaseId) NOT IN ($OVERRULED_FINDINGS)
+    ORDER BY $JUDGED_LAST_FIRST LIMIT 1 BY CaseId
+), Judged AS (
+    SELECT arrayJoin(JSONExtract(ifNull(ConclusiveChecks,'[]'),'Array(String)')) AS JudgedCheck,max(ObservedUntil) AS LastJudgedAt
+    FROM $PUBLISHED WHERE ObservedUntil>=$WINDOW_FROM AND ObservedUntil<=$WINDOW_UNTIL GROUP BY JudgedCheck
 )
-SELECT Newest.1 FROM Found ANY LEFT JOIN Judged ON Newest.2=JudgedCheck WHERE ifNull(FoundAt>=LastJudgedAt,1)
+SELECT RangeId FROM Found ANY LEFT JOIN Judged ON CheckId=JudgedCheck WHERE ifNull(OriginalObservedUntil>=LastJudgedAt,1)

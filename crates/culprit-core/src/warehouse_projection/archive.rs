@@ -12,8 +12,9 @@ use crate::{
     },
 };
 use culprit_checks::views::incident_history::{HistoryRevision, explain};
-use culprit_evidence::reader_contract::archive::{
-    ArchiveDomain, ArchiveSource, ArchivedRow, RetainedPlan, WindowReport,
+use culprit_evidence::{
+    analytical::ranked_answers::AnalysisRules,
+    reader_contract::archive::{ArchiveDomain, ArchiveSource, ArchivedRow, RetainedPlan, WindowReport},
 };
 use culprit_model::{Engine, Result, Roster, error_detail::DeliveryProblem, t};
 use culprit_portable_roster::BuiltinPlan as Plan;
@@ -86,8 +87,8 @@ impl ArchiveDomain for NativeRange {
         Ok(revision)
     }
 
-    fn by_current_rules(description: &DerivedDiagnosisDescription) -> bool {
-        ChecksSynthesizer::analyzed(description)
+    fn current_rules() -> AnalysisRules {
+        ChecksSynthesizer::builtin_rules()
     }
 
     fn ancestry(revision: &DiagnosticRevision) -> Result<Vec<DiagnosticAncestryReference<'_>>> {

@@ -1,6 +1,10 @@
 //! One read for everything that Culprit has to say about a window: incidents and findings alike, the worst first. The first
 //! view looks only at small columns, and the last reads the whole rows of the cases that are returned.
-use super::{literal, ranked_cases::RankedCases, split};
+use super::{
+    literal,
+    ranked_cases::{Analyses, RankedCases},
+    split,
+};
 use crate::{catalog::SchemaCatalog, eligibility};
 use culprit_evidence::analytical::{
     query_helpers::{QueryHelperBinding, render_friendly_query},
@@ -15,12 +19,12 @@ const ASOF: &str = "{asof:DateTime64(9, 'UTC')}";
 /// Both tables have these, and they mean the same in both.
 const SHARED: &str = "RangeId,BatchId,RowOrdinal,Title,Headline,Sql,SqlKind,QueryIds,PlanIds,AttributionStatus,Confidence,ConfidenceReasons,Shares,SharesOverDay,Waiting,Claims,Caveats,Participants,WaitEdges,SharedWaits,ResponsibleParts,ConnectionAlias,DatabaseName,OriginalObservedFrom,OriginalObservedUntil,InputReadComplete,ContextIssues,AnalysisId";
 
-/// `analyzer` compares the analyzer of a row with the configured one.
+/// `is_configured` says of an analysis whether the configured rules made it.
 pub(super) fn commands(
     catalog: &SchemaCatalog,
     binding: &QueryHelperBinding,
     history: &str,
-    analyzer: &str,
+    is_configured: &str,
 ) -> Result<Vec<String>> {
     let n = &binding.policy.name;
     let window = format!("resource={{resource:String}},window_from={WINDOW_FROM},window_until={WINDOW_UNTIL}");
@@ -38,16 +42,12 @@ pub(super) fn commands(
         let chosen = format!("{n}AnswerChosenReads({args})");
         Ok(eligibility::complete_batches(catalog.get(stream)?, &format!("{n}{view}"), &chosen))
     };
-    let configured = format!("({analyzer}) AND RulesVersion={}", literal(&binding.policy.rules_version));
-    let ranked = RankedCases {
-        contract: &contract,
-        window_from: WINDOW_FROM,
-        window_until: WINDOW_UNTIL,
-        as_of: ASOF,
-        reads: &format!("SELECT RangeId FROM {n}AnswerReads({args})"),
-        is_configured: &format!("toBool(ifNull({configured},0))"),
-        counts_finding: &configured,
+    let analyses = Analyses {
+        published: &format!("{n}AnswerReads({args})"),
+        is_configured,
+        stored: &format!("ContractId={contract} AND CollectedUntil<={ASOF}"),
     };
+    let ranked = RankedCases { analyses, window_from: WINDOW_FROM, window_until: WINDOW_UNTIL };
     let text = render_friendly_query(
         include_str!("../sql/answers.sql"),
         &[

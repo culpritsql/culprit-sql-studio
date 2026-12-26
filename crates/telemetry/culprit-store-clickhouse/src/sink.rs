@@ -123,6 +123,7 @@ mod tests {
             database: None,
             clock: PublishedResourceClock::Acquisition,
             content: PublishedResourceContent::All,
+            rules: culprit_evidence::analytical::test_support::reader_rules(),
         };
         let resources = store.resource_candidates(&contract, &resource_query, MAX_READ_RESPONSE_BYTES).await.unwrap();
         assert!(resources.rows.is_empty());
@@ -154,6 +155,7 @@ mod tests {
             selection: WarehouseFleetRequest::default(),
             recovery_store_id: "b".repeat(64),
             name: None,
+            rules: culprit_evidence::analytical::test_support::reader_rules(),
         };
         let fleet = store.fleet_candidates(&contract, &fleet_query, MAX_READ_RESPONSE_BYTES).await.unwrap();
         assert!(fleet.rows.is_empty());

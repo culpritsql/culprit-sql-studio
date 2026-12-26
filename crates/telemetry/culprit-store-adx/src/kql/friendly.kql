@@ -89,7 +89,7 @@ tostring(pack_array(RevisionId,OriginalRecordedAt,Lifecycle,OriginalReference))
 }
 
 .create-or-alter function $NConfiguredInterpretation(Analyzer:dynamic,RulesVersion:string) {
-($ANALYZER_MATCH) and RulesVersion == $RULES
+$IS_CONFIGURED
 }
 
 .create-or-alter function $NInterpretationSignature(AnalysisId:string,DetailSha256:string,InputReadComplete:bool,OutputCoverage:dynamic,OutputLimitations:dynamic,FindingEvaluations:dynamic,ChangeEvaluations:dynamic,ContextIssues:dynamic,OriginalObservedFrom:datetime,OriginalObservedUntil:datetime,InputReferences:dynamic,AnalysisOrigin:string,Language:string) {
@@ -98,7 +98,7 @@ tostring(pack_array(AnalysisId,DetailSha256,InputReadComplete,OutputCoverage,Out
 
 .create-or-alter function $NShownAnalyses(Rows:(ResourceId:string,TargetId:string,OriginalScopeId:string,OriginalSource:string,EpisodeId:string,ControllerVersion:long,Revision:decimal,RevisionId:string,RecordedAt:datetime,Analyzer:dynamic,RulesVersion:string,AnalysisId:string)) {
 Rows | where isnotnull(RecordedAt) and isnotnull(Revision)
-| extend ConfiguredRules=coalesce($NConfiguredInterpretation(Analyzer,RulesVersion),false)
+| extend ConfiguredRules=$NConfiguredInterpretation(Analyzer,RulesVersion)
 | summarize RecordedAt=max(RecordedAt) by ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision,RevisionId,ConfiguredRules,RulesVersion,AnalysisId
 | order by ResourceId asc,TargetId asc,OriginalScopeId asc,OriginalSource asc,EpisodeId asc,ControllerVersion asc,Revision asc,RevisionId asc,$SHOWN_FIRST
 | extend CulpritRow=row_number()
@@ -191,11 +191,22 @@ let Matches=$NResourceSelection(resource,asof) | where MatchCount == 1 | project
 $NHistoryWindow(window_from,window_until,asof) | join kind=leftsemi Matches on ResourceId | project-away ResourceId
 }
 
+.create-or-alter function $NOverruledFindings(asof:datetime) {
+$JUDGED_READS
+$OVERRULED_FINDINGS
+OverruledFindings
+}
+
+.create-or-alter function $NCountingFindings(asof:datetime) {
+$NFindingRows(asof) | join kind=leftanti ($NOverruledFindings(asof)) on RangeId,CaseId
+| extend ConfiguredRules=$NConfiguredInterpretation(Analyzer,RulesVersion)
+}
+
 .create-or-alter function $NFindingWindow(window_from:datetime,window_until:datetime,asof:datetime) {
-$NFindingRows(asof) | where window_from >= $FROM and window_from < window_until and window_until <= asof and ($ANALYZER_MATCH) and RulesVersion == $RULES
+$NCountingFindings(asof) | where window_from >= $FROM and window_from < window_until and window_until <= asof
 | where OriginalObservedFrom < window_until and (OriginalObservedUntil > window_from or OriginalObservedFrom >= window_from)
 | project ResourceId,ConnectionAlias,DatabaseName,DatabaseNameKnown=HasDatabaseName,Environment,EnvironmentKnown=HasEnvironment,Title,Summary,CaseId,SubjectId,FindingId,CheckId,Severity,Actionability,Confidence,Subject,Impact,Metrics,Headline,HeadlineKnown=HasHeadline,Sql,SqlKnown=HasSql,SqlKind,SqlKindKnown=HasSqlKind,QueryIds,PlanIds,AffectedQueries,Participants,ResponsibleParts,AttributionStatus,Claims,Score,Shares,SharesOverDay,ConfidenceReasons,Outlook,DeveloperAction,Verification,Caveats,Inactive,Guidance,
-    OriginalObservedFrom,OriginalObservedUntil,SourceId,LogicalSourceId,Details,InterpretationRecordedAt=RecordedAt,RulesVersion,Analyzer,FindingEvaluations,InputReadComplete,OutputCoverage,OutputLimitations,ContextIssues
+    OriginalObservedFrom,OriginalObservedUntil,SourceId,LogicalSourceId,Details,InterpretationRecordedAt=RecordedAt,RulesVersion,Analyzer,FindingEvaluations,InputReadComplete,OutputCoverage,OutputLimitations,ContextIssues,ConfiguredRules
 }
 
 .create-or-alter function $NFindingHistory(resource:string,window_from:datetime,window_until:datetime,asof:datetime) {
@@ -205,26 +216,20 @@ $NFindingWindow(window_from,window_until,asof) | join kind=leftsemi Matches on R
 
 .create-or-alter function $NFindings(resource:string,window_from:datetime,window_until:datetime,asof:datetime) {
 $NFindingHistory(resource,window_from,window_until,asof)
-| order by CaseId asc,OriginalObservedUntil desc,InterpretationRecordedAt desc,FindingId asc
+| order by CaseId asc,$JUDGED_LAST_FIRST
 | where row_number(1,CaseId != prev(CaseId)) == 1
 }
 
 .create-or-alter function $NWarnings(resource:string,window_from:datetime,window_until:datetime,asof:datetime) {
 let Matches=$NResourceSelection(resource,asof) | where MatchCount == 1 | project ResourceId;
 let Found=materialize($NFindingHistory(resource,window_from,window_until,asof) | where isnotempty(tostring(Outlook.kind)) and not(Inactive));
-let Checks=Found | distinct CheckId;
-let Judged=$NHeaders(asof) | join kind=leftsemi Matches on ResourceId
-    | where ($HEADER_ANALYZER_MATCH) and tostring(Header.rules_version) == $RULES
-    | extend JudgedAt=todatetime(Header.observed_until)
-    | where JudgedAt between (window_from .. window_until)
-    | mv-expand State=Header.finding_evaluations.checks
-    | extend CheckId=tostring(State.check),Status=tostring(State.status)
-    | where CheckId in (Checks) and toint(State.unlisted) == 0
-    | where iff(isempty(tostring(State.reason)),Status in ($CONCLUSIVE),Status in ($CONCLUSIVE_IF_LIMITED))
-    | summarize LastJudgedAt=max(JudgedAt) by CheckId;
+let Judged=$NAnalysisReads(asof) | join kind=leftsemi Matches on ResourceId
+    | where ObservedUntil between (window_from .. window_until)
+    | mv-expand CheckId=ConclusiveChecks to typeof(string)
+    | summarize LastJudgedAt=max(ObservedUntil) by CheckId;
 let Days=Found | summarize FoundSince=min(OriginalObservedFrom),FoundOnDays=count_distinct(startofday(OriginalObservedFrom)) by CaseId;
 Found
-| order by CaseId asc,OriginalObservedUntil desc,InterpretationRecordedAt desc,FindingId asc
+| order by CaseId asc,$JUDGED_LAST_FIRST
 | where row_number(1,CaseId != prev(CaseId)) == 1
 | lookup kind=leftouter Days on CaseId
 | lookup kind=leftouter Judged on CheckId
@@ -239,7 +244,7 @@ Selected
 }
 
 .create-or-alter function $NChangeWindow(window_from:datetime,window_until:datetime,asof:datetime) {
-$NChangeRows(asof) | where window_from >= $FROM and window_from < window_until and window_until <= asof and ($ANALYZER_MATCH) and RulesVersion == $RULES
+$NChangeRows(asof) | where window_from >= $FROM and window_from < window_until and window_until <= asof and $NConfiguredInterpretation(Analyzer,RulesVersion)
 | where OriginalObservedFrom < window_until and (OriginalObservedUntil > window_from or OriginalObservedFrom >= window_from)
 | project ResourceId,ConnectionAlias,DatabaseName,DatabaseNameKnown=HasDatabaseName,Environment,EnvironmentKnown=HasEnvironment,Title,Detail,DetailKnown=HasDetail,ChangeId,ChangeKind,OriginalSource,Action,ActionKnown=HasAction,ChangedAt,ChangedAfter,ChangedAfterKnown=HasChangedAfter,ChangedUntil,ChangedUntilKnown=HasChangedUntil,TableName,TableNameKnown=HasTableName,ObjectName,ObjectNameKnown=HasObjectName,
     OriginalObservedFrom,OriginalObservedUntil,SourceId,LogicalSourceId,Details,InterpretationRecordedAt=RecordedAt,RulesVersion,Analyzer,ChangeEvaluations,InputReadComplete,OutputCoverage,OutputLimitations,ContextIssues
@@ -395,7 +400,7 @@ Selected
 .create-or-alter function $NNewFindings(resource:string,window_from:datetime,window_until:datetime,asof:datetime) {
 let Matches=$NResourceSelection(resource,asof) | where MatchCount == 1 | project ResourceId;
 let Arrived=materialize($NNewPublications(window_from,window_until,asof));
-let Found=materialize($NFindingRows(asof)
+let Found=materialize($NCountingFindings(asof)
     | where RangeId in ((Arrived | project RangeId))
     | join kind=leftsemi Matches on ResourceId
     | join kind=inner Arrived on RangeId
@@ -416,13 +421,16 @@ let Known=Found
 Found
 | join kind=leftanti Known on RangeId,FindingId
 | project ResourceId,ArrivedAt=FirstArrivedAt,ConnectionAlias,DatabaseName,DatabaseNameKnown=HasDatabaseName,Environment,EnvironmentKnown=HasEnvironment,Title,Summary,CaseId,SubjectId,FindingId,CheckId,Severity,Actionability,Confidence,Subject,Impact,Metrics,Headline,HeadlineKnown=HasHeadline,Sql,SqlKnown=HasSql,SqlKind,SqlKindKnown=HasSqlKind,QueryIds,PlanIds,AffectedQueries,Participants,ResponsibleParts,AttributionStatus,Claims,Score,Shares,SharesOverDay,ConfidenceReasons,Outlook,DeveloperAction,Verification,Caveats,Guidance,
-    OriginalObservedFrom,OriginalObservedUntil,SourceId,LogicalSourceId,Details,InterpretationRecordedAt=RecordedAt,RulesVersion,Analyzer,ConfiguredRules=coalesce($NConfiguredInterpretation(Analyzer,RulesVersion),false),FindingEvaluations,OutputCoverage,OutputLimitations,ContextIssues
-| order by CaseId asc,OriginalObservedUntil desc,InterpretationRecordedAt desc,FindingId asc
-| where row_number(1,CaseId != prev(CaseId)) == 1
+    OriginalObservedFrom,OriginalObservedUntil,SourceId,LogicalSourceId,Details,InterpretationRecordedAt=RecordedAt,RulesVersion,Analyzer,ConfiguredRules,FindingEvaluations,OutputCoverage,OutputLimitations,ContextIssues,
+    Revision=todecimal(0),EndedAt=OriginalObservedUntil,AnalysisId,RangeId,RowOrdinal
 }
 
 .create-or-alter function $NNewHighFindings(resource:string,window_from:datetime,window_until:datetime,asof:datetime) {
-let New=materialize($NNewFindings(resource,window_from,window_until,asof) | where Severity == "high" | extend Kind="finding",SeenUntil=OriginalObservedUntil);
+let New=materialize($NNewFindings(resource,window_from,window_until,asof) | where Severity == "high"
+    | order by CaseId asc,$NEWEST_FIRST
+    | where row_number(1,CaseId != prev(CaseId)) == 1
+    | extend Kind="finding",SeenUntil=EndedAt
+    | project-away Revision,EndedAt,AnalysisId,RangeId,RowOrdinal);
 New
 | order by $WORST_FIRST
 | extend Rank=row_number(),Cases=toscalar(New | count)
@@ -437,7 +445,11 @@ Selected
 }
 
 .create-or-alter function $NNewRegressions(resource:string,window_from:datetime,window_until:datetime,asof:datetime) {
-let New=materialize($NNewFindings(resource,window_from,window_until,asof) | where CheckId in ($REGRESSION_CHECKS) | extend Kind="finding",SeenUntil=OriginalObservedUntil);
+let New=materialize($NNewFindings(resource,window_from,window_until,asof) | where CheckId in ($REGRESSION_CHECKS)
+    | order by CaseId asc,$NEWEST_FIRST
+    | where row_number(1,CaseId != prev(CaseId)) == 1
+    | extend Kind="finding",SeenUntil=EndedAt
+    | project-away Revision,EndedAt,AnalysisId,RangeId,RowOrdinal);
 let Shown=materialize(New
     | order by $WORST_FIRST
     | extend Rank=row_number(),Cases=toscalar(New | count)

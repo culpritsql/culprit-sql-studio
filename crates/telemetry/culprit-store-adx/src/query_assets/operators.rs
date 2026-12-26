@@ -5,7 +5,7 @@ use culprit_evidence::analytical::{
         QueryHelperBinding,
         operators::{self, OperatorAlert, OperatorDeploymentAssets, OperatorPanel, QUIET_STATES},
     },
-    ranked_answers::{MOST_NEW_CASES, WORST_FIRST},
+    ranked_answers::{JUDGED_LAST_FIRST, MOST_NEW_CASES, WORST_FIRST},
     source_rhythm::LOCAL_SOURCES,
 };
 use culprit_model::Result;
@@ -47,7 +47,7 @@ fn panel_query(n: &str, panel: OperatorPanel) -> String {
             format!("{n}HistoryWindow({window}) | order by OriginalRecordedAt desc,EpisodeId asc,Revision desc")
         }
         OperatorPanel::Findings => format!(
-            "{n}FindingWindow({window}) | where Severity == \"high\" and Actionability in (\"needs-attention\",\"optional-improvement\") and not(Inactive) | order by CaseId asc,OriginalObservedUntil desc,InterpretationRecordedAt desc,FindingId asc | where row_number(1,CaseId != prev(CaseId)) == 1 | order by OriginalObservedUntil desc,CaseId asc"
+            "{n}FindingWindow({window}) | where Severity == \"high\" and Actionability in (\"needs-attention\",\"optional-improvement\") and not(Inactive) | order by CaseId asc,{JUDGED_LAST_FIRST} | where row_number(1,CaseId != prev(CaseId)) == 1 | order by OriginalObservedUntil desc,CaseId asc"
         ),
         OperatorPanel::Changes => {
             format!("{n}ChangeWindow({window}) | order by OriginalObservedUntil desc,ChangeId asc")

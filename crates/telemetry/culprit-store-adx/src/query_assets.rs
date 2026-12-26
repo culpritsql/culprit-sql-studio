@@ -4,9 +4,9 @@ use culprit_evidence::analytical::{
     arrivals,
     query_helpers::{
         QueryExample, QueryHelperAssets, QueryHelperBinding, ended_lifecycles, lifecycles, listed,
-        render_friendly_query, statuses_that_show_absence,
+        render_friendly_query,
     },
-    ranked_answers::{MOST_NEW_CASES, SHOWN_FIRST, WORST_FIRST},
+    ranked_answers::{JUDGED_LAST_FIRST, MOST_NEW_CASES, NEWEST_FIRST, SHOWN_FIRST, WORST_FIRST},
     schema::control::PUBLICATIONS,
     semantics::EligibilityScope,
     source_rhythm::{self, LOCAL_SOURCES},
@@ -34,17 +34,7 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     let deadlocks = catalog.get(TelemetryStream::DeadlockEvents)?;
     commands.push(eligibility::eligible(deadlocks, EligibilityScope::Namespace));
     commands.push(eligibility::rows(deadlocks, EligibilityScope::Namespace, true));
-    let analyzer = |field: &str| -> Result<String> {
-        let revision = match &binding.policy.analyzer.revision {
-            Some(value) => format!("tostring({field}.revision) == {}", string(value)?),
-            None => format!("isnull({field}.revision)"),
-        };
-        Ok(format!(
-            "tostring({field}.component) == {} and tostring({field}.version) == {} and {revision}",
-            string(&binding.policy.analyzer.component)?,
-            string(binding.policy.analyzer.version.as_deref().unwrap_or_default())?
-        ))
-    };
+    let is_configured = is_made_by(&binding.policy.rules())?;
     let n = &binding.policy.name;
     let (contract, store) = (string(&binding.contract_id)?, string(&binding.recovery_store_id)?);
     let history = format!("datetime({})", binding.policy.history_from);
@@ -82,6 +72,11 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     let newest = format!(
         "SourceName !in ({local}) and RangeId in ({n}Reads(asof) | join kind=leftsemi ({n}Sources(asof) | project ResourceId,LogicalSourceId,IsRegular,ReadAt=LastReadAt) on ResourceId,LogicalSourceId,IsRegular,ReadAt | project RangeId)"
     );
+    let analyses = Analyses {
+        published: &format!("{n}AnalysisReads(asof)"),
+        is_configured: &format!("{n}ConfiguredInterpretation(Analyzer,RulesVersion)"),
+        stored: &stored,
+    };
     let mut values = vec![
         ("$ANALYSIS_READS", publications("AnalysisReads", &format!("SourceName == {derived}"))),
         ("$NEWEST_READS", publications("NewestReads", &newest)),
@@ -97,19 +92,21 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         ("$CONTRACT", contract.clone()),
         ("$STORE", store.clone()),
         ("$FROM", history.clone()),
-        ("$HEADER_ANALYZER_MATCH", analyzer("Header.analyzer")?),
-        ("$ANALYZER_MATCH", analyzer("Analyzer")?),
+        ("$HEADER_ANALYZER_MATCH", is_analyzer("Header.analyzer", &binding.policy.analyzer)?),
+        ("$IS_CONFIGURED", is_configured),
         ("$RULES", string(&binding.policy.rules_version)?),
         ("$SHOWN_FIRST", SHOWN_FIRST.into()),
         ("$WORST_FIRST", WORST_FIRST.into()),
+        ("$NEWEST_FIRST", NEWEST_FIRST.into()),
+        ("$JUDGED_LAST_FIRST", JUDGED_LAST_FIRST.into()),
         ("$MOST_NEW", MOST_NEW_CASES.to_string()),
         ("$PUBLICATIONS", PUBLICATIONS.into()),
         ("$IS_SERIOUS", IS_SERIOUS.into()),
         ("$REGRESSION_CHECKS", listed(&binding.policy.regression_checks, string)?),
         ("$LIFECYCLES", lifecycles(string)?),
         ("$ENDED", ended_lifecycles(string)?),
-        ("$CONCLUSIVE_IF_LIMITED", statuses_that_show_absence(true, string)?),
-        ("$CONCLUSIVE", statuses_that_show_absence(false, string)?),
+        ("$JUDGED_READS", analyses.text()?),
+        ("$OVERRULED_FINDINGS", analyses.overruled_findings()?),
     ];
     values.extend(source_rhythm::numbers());
     values.extend(arrivals::numbers(string)?);
@@ -202,5 +199,6 @@ mod freshness;
 mod operators;
 mod query_store;
 pub(crate) mod ranked_cases;
+use ranked_cases::{Analyses, is_analyzer, is_made_by};
 #[cfg(test)]
 mod tests;

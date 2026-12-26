@@ -50,9 +50,8 @@ pub fn window_analyses(
             (*values, description, rows)
         })
         .collect();
-    // This warehouse doesn't know which rules are those of the reader, so the newest analysis counts.
-    let judged: Vec<_> =
-        analyses.iter().map(|(_, description, _)| JudgedAnalysis::of(description, false).unwrap()).collect();
+    let judge = |description| JudgedAnalysis::of(description, request.rules.made(description)).unwrap();
+    let judged: Vec<_> = analyses.iter().map(|(_, description, _)| judge(description)).collect();
     let mut deliveries = BTreeMap::<&str, (AnalysisRank<'_>, Reverse<&str>)>::new();
     let mut revisions = BTreeMap::new();
     let mut findings = vec![];

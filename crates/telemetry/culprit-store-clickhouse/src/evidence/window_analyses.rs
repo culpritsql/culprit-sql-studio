@@ -1,6 +1,11 @@
 //! Which analyses answer a window of one database, the worst case first.
 use super::{ClickHouseReadStore, nanos};
-use crate::{client::QueryRequest, query_assets::ranked_cases::RankedCases, response::Column, schema::quote};
+use crate::{
+    client::QueryRequest,
+    query_assets::ranked_cases::{Analyses, RankedCases, is_made_by},
+    response::Column,
+    schema::quote,
+};
 use culprit_evidence::analytical::{
     evidence::{PublishedResourceContent, PublishedResourceQuery},
     query_helpers::render_friendly_query,
@@ -44,16 +49,12 @@ pub(super) async fn read(
         "{} WHERE ContractId={{contract:String}} AND SchemaDigest={{schema:String}} AND RecoveryStoreId={{recovery:String}} AND ResourceKind='database' AND DatabaseSelector={{database:String}} AND CollectedUntil>={FROM}-INTERVAL {OPEN_WITHOUT_NEWS_DAYS} DAY AND CollectedUntil<={AS_OF}",
         quote(store.catalog.publication().table())
     );
-    // A reader sees the findings of all rules, and of an incident its newest analysis. The read itself prefers its own rules.
-    let ranked = RankedCases {
-        contract: "{contract:String}",
-        window_from: FROM,
-        window_until: UNTIL,
-        as_of: AS_OF,
-        reads: &format!("SELECT RangeId FROM {published}"),
-        is_configured: "toBool(0)",
-        counts_finding: "1",
+    let analyses = Analyses {
+        published: &format!("(SELECT * FROM {published})"),
+        is_configured: &is_made_by(&request.rules),
+        stored: &format!("ContractId={{contract:String}} AND CollectedUntil<={AS_OF}"),
     };
+    let ranked = RankedCases { analyses, window_from: FROM, window_until: UNTIL };
     let row_limit = request.selection.page_rows as usize + 1;
     let table = |stream| Ok::<_, Error>(quote(store.catalog.get(stream)?.table()));
     let text = render_friendly_query(

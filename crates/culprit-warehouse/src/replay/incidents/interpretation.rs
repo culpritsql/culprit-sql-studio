@@ -64,10 +64,11 @@ impl<D: ArchiveDomain> Assembly<'_, D> {
     /// Keeps one analysis of each revision. The incidents must be ready for the reader already.
     pub(super) fn choose_analyses(&mut self) -> Result<()> {
         self.session.check()?;
+        let rules = D::current_rules();
         let mut analyses = BTreeMap::<&str, Analysis<'_>>::new();
         for context in self.analyses.values() {
             let description = &context.description;
-            let rank = AnalysisRank::of(description, D::by_current_rules(description))?;
+            let rank = AnalysisRank::of(description, rules.made(description))?;
             // An analysis that was delivered twice counts from its last delivery, as in the views.
             let analysis = Analysis { rank, rules_version: &description.rules_version };
             let latest = analyses.entry(rank.id).or_insert(analysis);

@@ -13,11 +13,14 @@ use culprit_protocol::{
 };
 
 use crate::retained_synthesis::collected_evidence::settings::SettingsProjection;
-use culprit_evidence::original_projection::{
-    SelectedOriginals,
-    catalog::{CatalogSource, selection::CatalogInputs},
-    changes::ChangePlan,
-    finding::FindingRows,
+use culprit_evidence::{
+    analytical::ranked_answers::AnalysisRules,
+    original_projection::{
+        SelectedOriginals,
+        catalog::{CatalogSource, selection::CatalogInputs},
+        changes::ChangePlan,
+        finding::FindingRows,
+    },
 };
 use std::sync::Arc;
 mod catalog_findings;
@@ -99,9 +102,9 @@ impl ChecksSynthesizer {
             option_env!("CULPRIT_BUILD_REVISION").or(option_env!("GITHUB_SHA")),
         )
     }
-    /// Whether the rules that this build ships made the analysis.
-    pub fn analyzed(description: &culprit_protocol::derived_diagnosis::DerivedDiagnosisDescription) -> bool {
-        description.rules_version == BUILTIN_RULES_VERSION && description.analyzer == Self::builtin_analyzer()
+    /// The rules that this build ships.
+    pub fn builtin_rules() -> AnalysisRules {
+        AnalysisRules { analyzer: Self::builtin_analyzer(), version: BUILTIN_RULES_VERSION.into() }
     }
     /// The replay service selects the ordered original proofs. Complete the cross-record authority
     /// checks before consulting the roster, running any check or returning a native projection.

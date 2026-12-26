@@ -176,6 +176,7 @@ async fn history_that_no_published_analysis_covers_is_counted_once_per_interval(
         database: Some(database),
         clock: PublishedResourceClock::NativeWindowCandidates,
         content: PublishedResourceContent::QueryHistory,
+        rules: culprit_evidence::analytical::test_support::reader_rules(),
     };
     let contract = &range.manifest().contract;
     let count = async || {

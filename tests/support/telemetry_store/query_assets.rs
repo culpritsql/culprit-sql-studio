@@ -9,7 +9,9 @@ use culprit_evidence::{
             QueryHelperBinding,
             operators::{HELD_BACK_INCIDENT, INCIDENT_LABELS, NAMED_INCIDENT, OTHER_INCIDENTS},
         },
-        ranked_answers::{MOST_ANSWERS, MOST_NEW_CASES, NEWEST_FIRST, OPEN_WITHOUT_NEWS_DAYS, WORST_FIRST},
+        ranked_answers::{
+            JUDGED_LAST_FIRST, MOST_ANSWERS, MOST_NEW_CASES, NEWEST_FIRST, OPEN_WITHOUT_NEWS_DAYS, WORST_FIRST,
+        },
         source_rhythm,
     },
     delivery::contract::Contract,
@@ -217,11 +219,16 @@ fn every_alert_asks_for_the_first_arrival_of_the_case_itself() {
 #[test]
 fn a_cause_is_listed_and_counted_once_and_its_history_has_every_row() {
     let assets = configured(binding()).unwrap();
-    for (name, rows) in [("PilotFindings", "PilotFindingHistory("), ("PilotNewFindings", "PilotFindingRows(")] {
+    for (name, rows) in [("PilotFindings", "PilotFindingHistory("), ("PilotNewFindings", "PilotCountingFindings(")] {
         let listed = definition(&assets.commands, name);
-        assert!(listed.contains(rows), "{name} starts from every row");
-        let (filter, newest) = (listed.rfind("InputReadComplete"), listed.rfind("CaseId").unwrap());
-        assert!(filter.is_none_or(|filter| filter < newest), "{name} filters before it takes the newest row");
+        assert!(listed.contains(rows), "{name} starts from every row that counts");
+    }
+    assert!(definition(&assets.commands, "PilotFindings").contains(JUDGED_LAST_FIRST));
+    // Somebody who hears of a cause reads its worst reading, as the answers show it.
+    for (name, condition) in [("PilotNewHighFindings", "Severity"), ("PilotNewRegressions", "CheckId")] {
+        let alert = definition(&assets.commands, name);
+        let (condition, worst) = (alert.find(condition).unwrap(), alert.find(NEWEST_FIRST).unwrap());
+        assert!(condition < worst, "{name} filters before it takes one row of a cause");
     }
     assert!(!definition(&assets.commands, "PilotFindingHistory").contains("CaseId"));
     assert!(definition(&assets.commands, "PilotFindingWindow").contains("CaseId"));
@@ -239,12 +246,8 @@ fn an_early_warning_is_one_row_with_the_days_on_which_it_was_found() {
     for column in ["Outlook", "FoundSince", "FoundOnDays", "StillFound"] {
         assert!(warnings.contains(column), "{column}");
     }
-    for condition in ["finding_evaluations", "assessed", "not-applicable", "unlisted", "rules-2", "build-1"] {
-        assert!(warnings.contains(condition), "only a check that could look can say that it's gone: {condition}");
-    }
-    for silent in ["unavailable", "insufficient-evidence"] {
-        assert!(!warnings.contains(silent), "{silent}");
-    }
+    assert!(warnings.contains("ConclusiveChecks"), "only a check that could look can say that it's gone");
+    assert!(!warnings.contains("finding_evaluations"), "which checks could is decided before the analysis is saved");
     assert!(definition(&assets.commands, "PilotFindingWindow").contains("Outlook"));
     let during = assets.examples.iter().find(|example| example.name == "warning-window").unwrap();
     assert!(during.query.contains("PilotWarningsDuring("));
@@ -499,8 +502,9 @@ fn one_question_gives_incidents_and_findings_with_the_same_columns_and_the_worst
     assert!(definition(&assets.commands, "PilotAnswers").contains("PilotAnswersAt("));
 
     let chosen = definition(&assets.commands, "PilotAnswerCases");
-    for table in ["CulpritIncidentsV1", "CulpritFindingsV1"] {
-        assert_eq!(chosen.matches(table).count(), 1, "{table} is read once to choose the cases");
+    // The findings once more, to leave out those that another analysis of their read overrules.
+    for (table, reads) in [("CulpritIncidentsV1", 1), ("CulpritFindingsV1", 2)] {
+        assert_eq!(chosen.matches(table).count(), reads, "{table}");
     }
     assert!(!whole.contains("NamespaceRows"), "only the rows of the chosen cases are read whole");
     for large in ["Participants", "Claims", "Sql", "RowContent"] {

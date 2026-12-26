@@ -16,6 +16,7 @@ fn request() -> PublishedResourceQuery {
         database: None,
         clock: PublishedResourceClock::Acquisition,
         content: PublishedResourceContent::All,
+        rules: crate::analytical::test_support::reader_rules(),
     }
 }
 fn values(n: u32) -> Map<String, Value> {

@@ -1,0 +1,18 @@
+let Turns=materialize(JudgedReads
+    | where JudgedRead in ((JudgedReads | summarize Ranges=count() by JudgedRead | where Ranges > 1 | project JudgedRead))
+    | order by JudgedRead asc,$SHOWN_FIRST
+    | extend Turn=row_rank_dense(strcat(RecordedAt," ",AnalysisId),JudgedRead != prev(JudgedRead))
+    | project RangeId,JudgedRead,Turn,ConclusiveChecks);
+let FirstTurns=Turns
+    | mv-expand CheckId=todynamic(ConclusiveChecks) to typeof(string)
+    | summarize FirstTurn=min(Turn) by JudgedRead,CheckId;
+let OverruledFindings=materialize(CulpritFindingsV1
+    | where $STORED and RangeId in ((Turns | project RangeId))
+    | distinct RangeId,CaseId,CheckId
+    | join kind=inner Turns on RangeId
+    | join kind=leftouter FirstTurns on JudgedRead,CheckId
+    | extend IsJudgedBefore=coalesce(FirstTurn < Turn,false)
+    | order by JudgedRead asc,CaseId asc,IsJudgedBefore asc,Turn asc,RangeId asc
+    | extend Place=row_number(1,JudgedRead != prev(JudgedRead) or CaseId != prev(CaseId))
+    | where IsJudgedBefore or Place > 1
+    | distinct RangeId,CaseId);

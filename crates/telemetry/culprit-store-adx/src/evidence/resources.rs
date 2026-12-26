@@ -44,7 +44,7 @@ pub(super) async fn read(
     };
     let (before, content) = match request.content {
         PublishedResourceContent::EarlyWarnings => {
-            (super::warnings::standing(store)?, format!("{content}| where RangeId in (Standing)\n"))
+            (super::warnings::standing(store, &request.rules)?, format!("{content}| where RangeId in (Standing)\n"))
         }
         PublishedResourceContent::All
         | PublishedResourceContent::DerivedDiagnosis

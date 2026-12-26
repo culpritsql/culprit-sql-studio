@@ -82,7 +82,8 @@ fn incidents_and_findings_are_one_list_with_the_worst_first() {
     );
 }
 
-/// As a store sorts its rows. The place of a row says nothing about an answer, so nobody compares it here.
+/// As a store sorts its rows. The place of a row says nothing about an answer, so nobody compares it here. It may only
+/// decide after everything that an answer has.
 fn by_columns(order: &str, one: &Reading, other: &Reading) -> Ordering {
     let kind = |reading: &Reading| serde_json::to_string(&reading.answer.kind).unwrap();
     let compared = order.split(',').map(|part| {
@@ -94,6 +95,7 @@ fn by_columns(order: &str, one: &Reading, other: &Reading) -> Ordering {
             "Kind" => kind(one).cmp(&kind(other)),
             "CaseId" => left.case_id.cmp(&right.case_id),
             "Revision" => one.revision().cmp(&other.revision()),
+            "AnalysisId" => left.analysis_id.cmp(&right.analysis_id),
             "RangeId" | "RowOrdinal" => Ordering::Equal,
             _ => panic!("no answer has {column}"),
         };
@@ -121,21 +123,23 @@ fn the_stores_sort_answers_as_every_other_list_does() {
         }
     }
 
-    // One finding, and one incident with a first and a second answer.
-    let mut about_one = readings[..3].to_vec();
-    assert!(about_one.iter().all(|reading| reading.answer.case_id == "a"));
-    for revision in [1, 2] {
-        about_one.extend(readings[6..9].iter().cloned().map(|reading| Reading {
-            basis: Basis::Revision(EpisodeRevision::try_from(Counter::new(revision)).unwrap()),
-            ..reading
-        }));
-    }
-    let (finding, incident) = about_one.split_at(3);
-    for case in [finding, incident] {
-        for one in case {
-            for other in case {
-                let is_first = by_columns(NEWEST_FIRST, one, other).is_lt();
-                assert_eq!(is_first, newest(one, other).is_gt(), "{one:?} {other:?}");
+    // One finding, and one incident with a first and a second answer. Two analyses of each say exactly the same.
+    let about = |kind| {
+        let mut about = Vec::from_iter(readings.iter().filter(|one| one.answer.kind == kind).take(3).cloned());
+        let mut twin = about[0].clone();
+        twin.answer.analysis_id = "analysis-of-another-read".into();
+        about.push(twin);
+        about
+    };
+    let mut incident = about(Kind::Incident);
+    let second = Basis::Revision(EpisodeRevision::try_from(Counter::new(2)).unwrap());
+    incident.extend(about(Kind::Incident).into_iter().map(|reading| Reading { basis: second.clone(), ..reading }));
+    for case in [about(Kind::Finding), incident] {
+        for (place, one) in case.iter().enumerate() {
+            for (other_place, other) in case.iter().enumerate() {
+                let order = by_columns(NEWEST_FIRST, one, other);
+                assert_eq!(order, newest(other, one), "{one:?} {other:?}");
+                assert_eq!(order.is_eq(), place == other_place, "everything that an answer has decides: {one:?}");
             }
         }
     }

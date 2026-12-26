@@ -21,6 +21,7 @@ fn request() -> PublishedResourceQuery {
         database: None,
         clock: culprit_evidence::analytical::evidence::PublishedResourceClock::Acquisition,
         content: culprit_evidence::analytical::evidence::PublishedResourceContent::All,
+        rules: culprit_evidence::analytical::test_support::reader_rules(),
     }
 }
 #[tokio::test]
@@ -128,7 +129,10 @@ async fn selected_native_window_uses_the_same_publication_owner_and_preserves_la
 /// A database can have thousands of analyses in a week, and one warning is in many of them.
 #[tokio::test]
 async fn early_warnings_are_looked_up_where_they_were_found_last_and_only_if_they_still_stand() {
-    use culprit_evidence::analytical::evidence::{PublishedResourceClock, PublishedResourceContent};
+    use culprit_evidence::analytical::{
+        evidence::{PublishedResourceClock, PublishedResourceContent},
+        ranked_answers::JUDGED_LAST_FIRST,
+    };
     let query = Arc::new(Queries::default());
     let store = Arc::new(ClickHouseReadStore::new(query.clone()).unwrap());
     let contract =
@@ -150,8 +154,9 @@ async fn early_warnings_are_looked_up_where_they_were_found_last_and_only_if_the
     for part in [
         " AND RangeId IN (WITH Found AS (",
         "JSONExtractString(ifNull(Outlook,''),'kind')!=''",
-        "FoundAt>=LastJudgedAt",
-        "'findings','assessed','not-applicable'",
+        "OriginalObservedUntil>=LastJudgedAt",
+        "ConclusiveChecks",
+        JUDGED_LAST_FIRST,
     ] {
         assert!(call.text.contains(part), "{part}\n{}", call.text);
     }
@@ -315,6 +320,7 @@ async fn a_database_is_looked_up_by_the_name_in_its_newest_analysis() {
         selection: culprit_protocol::WarehouseFleetRequest::default(),
         recovery_store_id: request().recovery_store_id,
         name: Some(name.clone()),
+        rules: culprit_evidence::analytical::test_support::reader_rules(),
     };
     query.replies.lock().unwrap().push_back(vec![]);
     let page = reader.fleet_candidates(&contract, &request, EvidenceReadBudget::default()).await.unwrap();

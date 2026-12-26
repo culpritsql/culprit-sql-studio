@@ -6,7 +6,6 @@ CulpritPublishedV1($CONTRACT,$STORE,Matched,max_of($FROM,window_from-$OPEN_FOR),
 }
 
 .create-or-alter function $NAnswerCases($PARAMETERS) {
-let Reads=materialize($NAnswerReads($ARGS) | project RangeId);
 $RANKED_CASES
 Ranked
 | extend Cases=toscalar(Ranked | count)

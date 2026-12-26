@@ -4,9 +4,9 @@ use culprit_evidence::analytical::{
     arrivals,
     query_helpers::{
         QueryExample, QueryHelperAssets, QueryHelperBinding, ended_lifecycles, lifecycles, listed,
-        render_friendly_query, statuses_that_show_absence,
+        render_friendly_query,
     },
-    ranked_answers::{MOST_NEW_CASES, SHOWN_FIRST, WORST_FIRST},
+    ranked_answers::{JUDGED_LAST_FIRST, MOST_NEW_CASES, NEWEST_FIRST, SHOWN_FIRST, WORST_FIRST},
     schema::control::PUBLICATIONS,
     semantics::EligibilityScope,
     source_rhythm::{self, LOCAL_SOURCES},
@@ -31,14 +31,7 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     let deadlocks = catalog.get(TelemetryStream::DeadlockEvents)?;
     commands.push(eligibility::eligible(deadlocks, EligibilityScope::Namespace));
     commands.push(eligibility::rows(deadlocks, EligibilityScope::Namespace, true));
-    let analyzer = |field: &str| {
-        format!(
-            "JSONExtractString({field},'component')={} AND JSONExtractString({field},'version')={} AND JSONExtractString({field},'revision')={}",
-            literal(&binding.policy.analyzer.component),
-            literal(binding.policy.analyzer.version.as_deref().unwrap_or_default()),
-            literal(binding.policy.analyzer.revision.as_deref().unwrap_or_default())
-        )
-    };
+    let is_configured = is_made_by(&binding.policy.rules());
     let history = culprit_model::parse_utc_instant(&binding.policy.history_from)
         .ok()
         .and_then(|at| at.timestamp_nanos_opt())
@@ -64,6 +57,11 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     let newest = format!(
         "SourceName NOT IN ({local}) AND (ResourceId,LogicalSourceId,CollectedUntil) IN (SELECT ResourceId,LogicalSourceId,LastReadAt FROM {n}Sources({asof}))"
     );
+    let overruled = Analyses {
+        published: &analyses,
+        is_configured: &is_configured,
+        stored: &format!("ContractId={contract} AND CollectedUntil<={{asof:DateTime64(9, 'UTC')}}"),
+    };
     let mut values = vec![
         ("$ANALYSIS_READS", publications("AnalysisReads", &format!("SourceName={derived}"))),
         ("$NEWEST_READS", publications("NewestReads", &newest)),
@@ -92,26 +90,27 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         ("$CONTRACT", contract.clone()),
         ("$STORE", store.clone()),
         ("$FROM", history.clone()),
-        ("$HEADER_ANALYZER_MATCH", analyzer("JSONExtractRaw(Header,'analyzer')")),
-        ("$ANALYZER_MATCH", analyzer("Analyzer")),
+        ("$HEADER_ANALYZER_MATCH", is_analyzer("JSONExtractRaw(Header,'analyzer')", &binding.policy.analyzer)),
+        ("$IS_CONFIGURED", is_configured.clone()),
         ("$RULES", literal(&binding.policy.rules_version)),
         ("$SHOWN_FIRST", SHOWN_FIRST.into()),
         ("$WORST_FIRST", WORST_FIRST.into()),
+        ("$NEWEST_FIRST", NEWEST_FIRST.into()),
+        ("$JUDGED_LAST_FIRST", JUDGED_LAST_FIRST.into()),
         ("$MOST_NEW", MOST_NEW_CASES.to_string()),
         ("$PUBLICATIONS", PUBLICATIONS.into()),
         ("$IS_SERIOUS", IS_SERIOUS.into()),
         ("$REGRESSION_CHECKS", listed(&binding.policy.regression_checks, |check| Ok(literal(check)))?),
         ("$LIFECYCLES", lifecycles(|name| Ok(literal(name)))?),
         ("$ENDED", ended_lifecycles(|name| Ok(literal(name)))?),
-        ("$CONCLUSIVE_IF_LIMITED", statuses_that_show_absence(true, |status| Ok(literal(status)))?),
-        ("$CONCLUSIVE", statuses_that_show_absence(false, |status| Ok(literal(status)))?),
+        ("$OVERRULED_FINDINGS", overruled.overruled_findings()?),
     ];
     values.extend(source_rhythm::numbers());
     values.extend(arrivals::numbers(|name| Ok(literal(name)))?);
     let text = render_friendly_query(include_str!("sql/friendly.sql"), &values)?;
     commands.extend(split(&text));
     commands.extend(query_store::commands(&catalog, &binding, &history)?);
-    commands.extend(answers::commands(&catalog, &binding, &history, &analyzer("Analyzer"))?);
+    commands.extend(answers::commands(&catalog, &binding, &history, &is_configured)?);
     let n = &binding.policy.name;
     let args = "resource='orders',from=now64(9)-INTERVAL 1 HOUR,until=now64(9),asof=now64(9)";
     let mut examples = vec![
@@ -193,5 +192,6 @@ mod answers;
 mod operators;
 mod query_store;
 pub(crate) mod ranked_cases;
+use ranked_cases::{Analyses, is_analyzer, is_made_by};
 #[cfg(test)]
 mod tests;

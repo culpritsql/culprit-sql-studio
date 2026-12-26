@@ -36,7 +36,9 @@ pub(super) async fn read(
         ""
     };
     let standing = match request.content {
-        PublishedResourceContent::EarlyWarnings => format!(" AND RangeId IN ({})", super::warnings::standing(store)?),
+        PublishedResourceContent::EarlyWarnings => {
+            format!(" AND RangeId IN ({})", super::warnings::standing(store, &request.rules)?)
+        }
         PublishedResourceContent::All
         | PublishedResourceContent::DerivedDiagnosis
         | PublishedResourceContent::QueryHistory => String::new(),

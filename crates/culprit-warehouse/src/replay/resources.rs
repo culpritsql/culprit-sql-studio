@@ -135,6 +135,7 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
                     database: Some(request.resource.database.clone()),
                     clock: PublishedResourceClock::NativeWindowCandidates,
                     content,
+                    rules: D::current_rules(),
                 };
                 fence.check()?;
                 let (answer, mut usage) = ask(service, query, budget).await?;
@@ -180,6 +181,7 @@ async fn discover<D: ArchiveDomain>(
         database,
         clock,
         content,
+        rules: D::current_rules(),
     };
     fence.check()?;
     let page = service.reader.resource_candidates(&service.contract, &request, budget).await?;

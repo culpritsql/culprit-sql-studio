@@ -1,10 +1,8 @@
-let asof=pAsOf;
 let window_from=pFrom;
 let window_until=pUntil;
 let Published=$PUBLISHED
     | where ContractId == pContract and SchemaDigest == pSchema and RecoveryStoreId == pRecovery and ResourceKind == 'database' and DatabaseSelector == pDatabase
     | where CollectedUntil >= pFrom-$OPEN_FOR and CollectedUntil <= pAsOf;
-let Reads=materialize(Published | distinct RangeId);
 $RANKED_CASES
 let Histories=materialize(Published
     | where IntervalFrom < pUntil and IntervalUntil > pFrom and SourceDescription has pHistory

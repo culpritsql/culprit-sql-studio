@@ -1,24 +1,36 @@
 //! Which stored analyses hold an early warning that still stands.
 use super::ClickHouseReadStore;
-use crate::{query_assets::literal, schema::quote};
-use culprit_evidence::analytical::query_helpers::statuses_that_show_absence;
+use crate::{
+    query_assets::ranked_cases::{Analyses, is_made_by},
+    schema::quote,
+};
+use culprit_evidence::analytical::{
+    query_helpers::render_friendly_query,
+    ranked_answers::{AnalysisRules, JUDGED_LAST_FIRST},
+};
 use culprit_model::Result;
-use culprit_protocol::TelemetryStream;
+
+const WINDOW_FROM: &str = "fromUnixTimestamp64Nano({from:Int64})";
+const WINDOW_UNTIL: &str = "fromUnixTimestamp64Nano({until:Int64})";
+const STORED: &str = "ContractId={contract:String} AND SchemaDigest={schema:String} AND CollectedUntil<=fromUnixTimestamp64Nano({as_of:Int64})";
 
 /// The query for their ranges. It takes the parameters of the search for publications, with a database and a window.
 ///
-/// A warning is gone when a newer analysis ran the same check with everything it needs and didn't find it again.
-pub(super) fn standing(store: &ClickHouseReadStore) -> Result<String> {
-    let analyses = format!(
-        "FROM {} WHERE ContractId={{contract:String}} AND SchemaDigest={{schema:String}} AND RecoveryStoreId={{recovery:String}} AND DatabaseSelector={{database:String}} AND CollectedUntil<=fromUnixTimestamp64Nano({{as_of:Int64}}) AND JSONExtractString(SourceDescription,'observation','kind')={{observation:String}}",
+/// A warning is gone when a newer analysis ran the same check with everything it needs and didn't find it again. Of several
+/// analyses of one read, those by the reader's own `rules` come first.
+pub(super) fn standing(store: &ClickHouseReadStore, rules: &AnalysisRules) -> Result<String> {
+    let published = format!(
+        "(SELECT * FROM {} WHERE {STORED} AND RecoveryStoreId={{recovery:String}} AND DatabaseSelector={{database:String}} AND isNotNull(AnalysisId))",
         quote(store.catalog.publication().table()),
     );
-    let quoted = |status: &str| Ok(literal(status));
-    Ok(format!(
-        include_str!("../sql/standing_warnings.sql"),
-        analyses = analyses,
-        findings = quote(store.catalog.get(TelemetryStream::DerivedFindings)?.table()),
-        conclusive = statuses_that_show_absence(false, quoted)?,
-        conclusive_if_limited = statuses_that_show_absence(true, quoted)?,
-    ))
+    let analyses = Analyses { published: &published, is_configured: &is_made_by(rules), stored: STORED };
+    let values = [
+        ("$OVERRULED_FINDINGS", analyses.overruled_findings()?),
+        ("$PUBLISHED", published.clone()),
+        ("$STORED", STORED.into()),
+        ("$JUDGED_LAST_FIRST", JUDGED_LAST_FIRST.into()),
+        ("$WINDOW_FROM", WINDOW_FROM.into()),
+        ("$WINDOW_UNTIL", WINDOW_UNTIL.into()),
+    ];
+    render_friendly_query(include_str!("../sql/standing_warnings.sql"), &values)
 }

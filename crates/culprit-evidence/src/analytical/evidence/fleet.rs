@@ -4,7 +4,7 @@ use super::{
     CollectedEvidenceMetrics, EvidenceReadBudget, PublishedResourceClock, PublishedResourceContent,
     PublishedResourceHint, PublishedResourceQuery,
 };
-use crate::delivery::contract::Contract;
+use crate::{analytical::ranked_answers::AnalysisRules, delivery::contract::Contract};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::plan::digest;
@@ -19,13 +19,15 @@ pub struct FleetResourceQuery {
     /// Only the databases whose newest analysis calls them like this. The warehouse knows the name of the connection, and
     /// the database's own name only if the collector may publish it.
     pub name: Option<String>,
+    /// Those of the reader. Of several analyses of one read, theirs count first.
+    pub rules: AnalysisRules,
 }
 
 impl FleetResourceQuery {
     pub fn key(&self, contract: &Contract) -> Result<String> {
         Ok(digest(
             &serde_json::to_vec(&(
-                "warehouse-fleet-selection-v2",
+                "warehouse-fleet-selection-v3",
                 contract.id()?,
                 &self.recovery_store_id,
                 &self.selection.as_of,
@@ -34,6 +36,7 @@ impl FleetResourceQuery {
                 &self.selection.filter,
                 self.selection.sort,
                 &self.name,
+                &self.rules,
             ))
             .map_err(|_| locate_error!(invalid()))?,
         ))
@@ -81,6 +84,7 @@ impl FleetResourceQuery {
             database: None,
             clock: PublishedResourceClock::Acquisition,
             content: PublishedResourceContent::All,
+            rules: self.rules.clone(),
         };
         PublishedResourceHint::from_values(contract, &base, values)
     }

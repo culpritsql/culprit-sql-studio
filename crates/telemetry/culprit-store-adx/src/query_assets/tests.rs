@@ -1,6 +1,6 @@
 use super::configured;
 use crate::{catalog::SchemaCatalog, eligibility};
-use culprit_evidence::analytical::semantics::EligibilityScope;
+use culprit_evidence::analytical::{ranked_answers::SHOWN_FIRST, semantics::EligibilityScope};
 use culprit_protocol::TelemetryStream;
 
 #[path = "../../../../../tests/support/telemetry_store/query_assets.rs"]
@@ -223,19 +223,15 @@ fn each_revision_shows_the_analysis_by_the_configured_rules_or_else_the_newest_a
     };
     let shown = definition("ShownAnalyses");
     assert!(shown.contains("ConfiguredRules desc,RecordedAt desc,AnalysisId desc"));
-    assert!(shown.contains("coalesce(PilotConfiguredInterpretation(Analyzer,RulesVersion),false)"));
+    assert!(shown.contains("ConfiguredRules=PilotConfiguredInterpretation(Analyzer,RulesVersion)"));
+    assert!(definition("ConfiguredInterpretation").contains("coalesce("), "unknown rules are other rules");
     let users = assets.commands.iter().filter(|command| command.contains("PilotShownAnalyses(Rows)"));
     let users = users.map(|command| defined_by(command)).collect::<Vec<_>>();
     assert_eq!(users, ["PilotEpisodeCensus", "PilotHeadBasis", "PilotHistoryWindow"]);
     let cases = definition("AnswerCases");
-    let analysis =
-        cases.find("| order by CaseId asc,Revision asc,ConfiguredRules desc,RecordedAt desc,AnalysisId desc,");
+    let analysis = cases.find(&format!("| order by CaseId asc,Revision asc,{SHOWN_FIRST},"));
     assert!(analysis.unwrap() < cases.find("Seen=Found").unwrap(), "one analysis of a revision is one reading");
-    assert!(cases.contains("coalesce(PilotConfiguredInterpretation(Analyzer,RulesVersion),false)"));
-    assert!(
-        cases.contains("| where PilotConfiguredInterpretation(Analyzer,RulesVersion)"),
-        "a finding has no revision"
-    );
+    assert!(cases.contains("ConfiguredRules=PilotConfiguredInterpretation(Analyzer,RulesVersion)"));
     assert!(!definition("AnswerReads").contains("rules_version"), "an older analysis can be the only one");
     let heads = definition("Heads");
     assert_eq!(heads.matches("PilotHeadBasis(asof)").count(), 1);

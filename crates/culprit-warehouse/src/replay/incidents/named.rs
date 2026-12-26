@@ -93,6 +93,7 @@ async fn databases_called<D: ArchiveDomain>(
                     selection: WarehouseFleetRequest { as_of: as_of.into(), ..Default::default() },
                     recovery_store_id: recovery.id().into(),
                     name: knows.then(|| name.to_owned()),
+                    rules: D::current_rules(),
                 };
                 let mut usage = SessionUsage { metrics: CollectedEvidenceMetrics::default(), candidate_rows: 0 };
                 let mut called = Vec::new();

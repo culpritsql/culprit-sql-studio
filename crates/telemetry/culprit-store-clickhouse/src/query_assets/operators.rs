@@ -5,7 +5,7 @@ use culprit_evidence::analytical::{
         QueryHelperBinding,
         operators::{self, OperatorAlert, OperatorDeploymentAssets, OperatorPanel, QUIET_STATES},
     },
-    ranked_answers::{MOST_NEW_CASES, WORST_FIRST},
+    ranked_answers::{JUDGED_LAST_FIRST, MOST_NEW_CASES, WORST_FIRST},
     source_rhythm::LOCAL_SOURCES,
 };
 use culprit_model::Result;
@@ -48,7 +48,7 @@ fn panel_query(n: &str, panel: OperatorPanel) -> String {
             format!("SELECT * FROM {n}HistoryWindow({window}) ORDER BY OriginalRecordedAt DESC,EpisodeId,Revision DESC")
         }
         OperatorPanel::Findings => format!(
-            "SELECT * FROM {n}FindingWindow({window}) WHERE Severity='high' AND Actionability IN ('needs-attention','optional-improvement') AND NOT Inactive ORDER BY OriginalObservedUntil DESC,InterpretationRecordedAt DESC,FindingId LIMIT 1 BY CaseId"
+            "SELECT * FROM {n}FindingWindow({window}) WHERE Severity='high' AND Actionability IN ('needs-attention','optional-improvement') AND NOT Inactive ORDER BY {JUDGED_LAST_FIRST} LIMIT 1 BY CaseId"
         ),
         OperatorPanel::Changes => {
             format!("SELECT * FROM {n}ChangeWindow({window}) ORDER BY OriginalObservedUntil DESC,ChangeId")

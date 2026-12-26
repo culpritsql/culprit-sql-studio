@@ -1,4 +1,5 @@
 use super::configured;
+use culprit_evidence::analytical::ranked_answers::SHOWN_FIRST;
 
 #[path = "../../../../../tests/support/telemetry_store/query_assets.rs"]
 mod shared;
@@ -64,6 +65,10 @@ fn the_status_asks_for_its_rows_once_and_a_head_checks_only_its_incidents() {
     let read = ["Headers", "IncidentBatches", "FindingBatches", "ChangeBatches"];
     assert_eq!(read.map(|rows| uses("IncidentCompleteness", rows)), [1, 1, 0, 0]);
     assert_eq!(read.map(|rows| uses("Completeness", rows)), [1; 4]);
+    assert_eq!((uses("CountingFindings", "FindingRows"), uses("NewFindings", "CountingFindings")), (1, 1));
+    // The same is true of a named subquery. What it found is asked once for the rows and once for all their cases.
+    let new = assets.commands.iter().find(|command| command.contains("VIEW PilotNewFindings ")).unwrap();
+    assert_eq!(new.matches(" FROM Found").count(), 2);
 }
 
 #[test]
@@ -205,9 +210,9 @@ fn each_revision_shows_the_analysis_by_the_configured_rules_or_else_the_newest_a
     let order = "ORDER BY isNull(RecordedAt),ConfiguredRules desc,RecordedAt desc,AnalysisId desc";
     assert_eq!(analyses.matches(order).count(), 2);
     let cases = definition("AnswerCases");
-    let order = "(PARTITION BY CaseId,Revision ORDER BY ConfiguredRules desc,RecordedAt desc,AnalysisId desc,";
+    let order = format!("(PARTITION BY Kind,CaseId,Revision ORDER BY {SHOWN_FIRST},");
     assert!(
-        cases.find(order).unwrap() < cases.find("AS Readings").unwrap(),
+        cases.find(&order).unwrap() < cases.find("AS Readings").unwrap(),
         "one analysis of a revision is one reading"
     );
     assert!(!definition("AnswerReads").contains("rules_version"), "an older analysis can be the only one");

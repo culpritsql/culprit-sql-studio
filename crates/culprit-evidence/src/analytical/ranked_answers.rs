@@ -12,7 +12,7 @@ use std::{
 };
 mod analyses;
 use analyses::Standing;
-pub use analyses::{AnalysisRank, JUDGED_READ, JudgedAnalysis, JudgedRead, SHOWN_FIRST};
+pub use analyses::{AnalysisRank, AnalysisRules, JUDGED_READ, JudgedAnalysis, JudgedRead, SHOWN_FIRST};
 
 /// The worst ones of a window. How many there are in all is told with each of them.
 pub const MOST_ANSWERS: usize = 50;
@@ -29,8 +29,12 @@ pub const OPEN_WITHOUT_NEWS_DAYS: u32 = 7;
 pub const WORST_FIRST: &str = "Score desc,SeenUntil desc,Kind desc,CaseId asc";
 
 /// The same for the answers about one case, of which only the first counts. `EndedAt` is the end that one of them saw. The
-/// place of the row decides only between equals, so that the same question has the same answer each time.
-pub const NEWEST_FIRST: &str = "Revision desc,Score desc,EndedAt desc,RangeId asc,RowOrdinal asc";
+/// place of the row decides only between two deliveries of one analysis, which say the same.
+pub const NEWEST_FIRST: &str = "Revision desc,Score desc,EndedAt desc,AnalysisId asc,RangeId asc,RowOrdinal asc";
+
+/// Another question: what a cause was like when it was judged last. The lists of findings and of early warnings show that,
+/// because they say what there is to do now. An answer about a window has the worst reading instead.
+pub const JUDGED_LAST_FIRST: &str = "OriginalObservedUntil desc,InterpretationRecordedAt desc,FindingId asc";
 
 /// What an answer rests on.
 #[derive(Clone, Debug, PartialEq, Eq)]

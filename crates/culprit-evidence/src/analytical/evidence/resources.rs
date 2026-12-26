@@ -1,6 +1,6 @@
 //! Publication search yields opaque hints. Only the existing committed-manifest/publication verifier grants labels.
 use super::{CollectedEvidenceMetrics, EvidenceReadBudget};
-use crate::delivery::contract::Contract;
+use crate::{analytical::ranked_answers::AnalysisRules, delivery::contract::Contract};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::plan::digest;
@@ -78,12 +78,14 @@ pub struct PublishedResourceQuery {
     pub database: Option<IncidentDatabaseSelector>,
     pub clock: PublishedResourceClock,
     pub content: PublishedResourceContent,
+    /// Those of the reader. Of several analyses of one read, theirs count first.
+    pub rules: AnalysisRules,
 }
 impl PublishedResourceQuery {
     pub fn key(&self, contract: &Contract) -> Result<String> {
         Ok(digest(
             &serde_json::to_vec(&(
-                "published-resource-selection-v3",
+                "published-resource-selection-v4",
                 contract.id()?,
                 &self.recovery_store_id,
                 &self.selection.as_of,
@@ -91,6 +93,7 @@ impl PublishedResourceQuery {
                 &self.database,
                 self.clock,
                 self.content,
+                &self.rules,
             ))
             .map_err(|_| locate_error!(invalid()))?,
         ))

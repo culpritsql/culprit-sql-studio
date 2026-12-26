@@ -1,8 +1,8 @@
 //! Configured query assets bind one actual archive namespace. They never authorize source reads or diagnose SQL.
-use crate::delivery::contract::Contract;
+use crate::{analytical::ranked_answers::AnalysisRules, delivery::contract::Contract};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
-use culprit_model::{CheckId, ComponentVersion, check_evidence::CheckStatus};
+use culprit_model::{CheckId, ComponentVersion};
 use culprit_model::{Result, valid_digest};
 use culprit_protocol::DiagnosticLifecycle;
 use serde::{Deserialize, Serialize};
@@ -20,6 +20,10 @@ pub struct QueryHelperPolicy {
     pub regression_checks: Vec<CheckId>,
 }
 impl QueryHelperPolicy {
+    /// Their analyses count first.
+    pub fn rules(&self) -> AnalysisRules {
+        AnalysisRules { analyzer: self.analyzer.clone(), version: self.rules_version.clone() }
+    }
     pub fn validate(&self) -> Result<()> {
         let name = self.name.as_bytes();
         if name.is_empty()
@@ -82,10 +86,6 @@ pub struct QueryExample {
 /// The IDs as the values of a store's `in (...)`. `quoted` writes one text as the store does.
 pub fn listed(checks: &[CheckId], quoted: impl Fn(&str) -> Result<String>) -> Result<String> {
     Ok(checks.iter().map(|check| quoted(check.as_str())).collect::<Result<Vec<_>>>()?.join(","))
-}
-/// The states of a check, as text, in which a finding that it doesn't list isn't there.
-pub fn statuses_that_show_absence(limited: bool, quoted: impl Fn(&str) -> Result<String>) -> Result<String> {
-    names(CheckStatus::ALL.iter().filter(|status| status.shows_absence(limited)), quoted)
 }
 /// The states of an incident, as text.
 pub fn lifecycles(quoted: impl Fn(&str) -> Result<String>) -> Result<String> {
