@@ -109,7 +109,7 @@ pub fn project_population<Server: CountedServer>(
         }
         let id = scoped_id(&effective_sample.identity)?;
         let mut query = build_query_stat::<Server>(id.clone(), text.into_owned(), metrics, effective_sample)?;
-        query.text_is_cut = def.sql.is_cut_by_source();
+        query.text_is_cut = def.sql.is_cut();
         let record_id = row.record_id.map(str::to_owned);
         limitations
             .extend(doubts::<Server>(def).map(|doubt| CollectedAnalysisLimitation::new(record_id.clone(), doubt)));
@@ -228,7 +228,7 @@ fn application_text<Server: CountedServer>(definition: Definition<'_>) -> Option
 
 /// What the SQL of a listed statement can still differ in from the one that ran.
 fn doubts<Server: CountedServer>(definition: Definition<'_>) -> impl Iterator<Item = CollectedAnalysisLimit> {
-    let cut = definition.sql.is_cut_by_source().then_some(CollectedAnalysisLimit::QueryTextCut);
+    let cut = definition.sql.is_cut().then_some(CollectedAnalysisLimit::QueryTextCut);
     let of_another_user =
         Server::is_text_of_another_user(definition.context).then_some(CollectedAnalysisLimit::QueryTextOfAnotherUser);
     cut.into_iter().chain(of_another_user)

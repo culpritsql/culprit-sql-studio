@@ -320,7 +320,7 @@ mod tests {
             sha256: culprit_model::Digest::parse(&"a".repeat(64)).unwrap(),
             redaction_version: culprit_model::plan::REDACTION_VERSION,
             recompile_on_execution: None,
-            cut_by_source: false,
+            is_cut: false,
         };
         WarehouseArtifactReport {
             query: WarehouseArtifactQuery {

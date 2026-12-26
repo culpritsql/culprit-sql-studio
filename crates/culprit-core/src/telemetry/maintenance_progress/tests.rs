@@ -591,7 +591,7 @@ fn private_progress() -> MaintenanceProgressSnapshot {
         sha256: culprit_model::Digest::sha256(b"CREATE INDEX ix ON sample(value) WHERE value = 'private-canary'"),
         redaction_version: REDACTION_VERSION,
         recompile_on_execution: None,
-        cut_by_source: false,
+        is_cut: false,
     };
     point
 }

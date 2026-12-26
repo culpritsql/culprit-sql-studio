@@ -92,7 +92,7 @@ pub(super) fn project<Row, Pages: RuntimePageStatistics, F: NativePlanFacts, C, 
     let Some((executions, total_time_ms, mean_time_ms)) = total.stats.known_runtime() else { return Ok(None) };
     Ok(Some(QueryStat {
         recompile_on_execution: None,
-        text_is_cut: first.query.sql.is_cut_by_source(),
+        text_is_cut: first.query.sql.is_cut(),
         native_identity: Some(first.query.identity.clone()),
         native_plan_identity,
         statement: None,

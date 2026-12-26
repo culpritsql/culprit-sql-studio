@@ -268,7 +268,7 @@ async fn a_text_with_several_statements_is_the_text_of_none_of_them() {
         let sql = &learned.kept[0].sql;
         let several = DefinitionPayload::Unavailable { reason: PayloadUnavailable::SeveralStatements };
         assert_eq!(*sql != several, one, "{text}: {sql:?}");
-        assert_eq!(sql.is_cut_by_source(), one && cut == "true", "{text}: {sql:?}");
+        assert_eq!(sql.is_cut(), one && cut == "true", "{text}: {sql:?}");
     }
 }
 

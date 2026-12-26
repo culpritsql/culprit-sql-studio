@@ -142,8 +142,8 @@ fn a_wait_of_another_run_says_nothing_about_the_failed_one() {
     let texts = ["SELECT 60", "SELECT 60;\n", "(@id int)SELECT 60", "SELECT 61", "SELECT 60; SELECT 61", ""];
     assert_eq!(texts.map(statement), [1, 1, 1, 0, 0, 0]);
     let mut cut = sql("SELECT 60");
-    if let DefinitionPayload::Available { cut_by_source, .. } = &mut cut {
-        *cut_by_source = true;
+    if let DefinitionPayload::Available { is_cut, .. } = &mut cut {
+        *is_cut = true;
     }
     assert_eq!(named(&failure(&cut), &known), 0, "nobody knows how it goes on");
 

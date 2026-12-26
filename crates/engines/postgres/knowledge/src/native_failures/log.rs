@@ -677,7 +677,7 @@ mod tests {
             sha256: culprit_model::Digest::sha256(raw.as_bytes()),
             redaction_version: REDACTION_VERSION,
             recompile_on_execution: None,
-            cut_by_source: false,
+            is_cut: false,
         };
         row.deadlock.as_mut().unwrap().processes[0].statement = Some(raw.into());
         assert!(row.is_valid());

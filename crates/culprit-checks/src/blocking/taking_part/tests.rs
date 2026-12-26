@@ -455,7 +455,7 @@ fn long_statements_are_cut_before_anybody_is_left_out() {
     assert_eq!(roles(&taken, Role::HeadBlocker), ["51"]);
     assert_eq!((taken.entries.len(), taken.omitted_entries, taken.shortens_texts), (31, 0, true));
     let texts = taken.entries.iter().flat_map(|one| &one.statements).map(|one| &one.statement().sql);
-    let (cut, whole): (Vec<_>, Vec<_>) = texts.partition(|sql| sql.is_cut_by_source());
+    let (cut, whole): (Vec<_>, Vec<_>) = texts.partition(|sql| sql.is_cut());
     assert!(!cut.is_empty() && !whole.is_empty(), "only as many as have to be");
     assert!(cut.iter().all(|sql| sql.shown_text().unwrap().starts_with("SELECT 1 SELECT 1")));
 }

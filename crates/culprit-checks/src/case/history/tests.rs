@@ -128,7 +128,7 @@ fn a_statement_with_a_missing_or_a_cut_text_gets_the_whole_one_once() {
     let whole = DefinitionPayload::from_redacted_text(format!("UPDATE orders SET {}", "note = ?, ".repeat(900)));
     let mut cut = whole.clone();
     cut.cut_to(1_024);
-    assert!(cut.is_cut_by_source() && cut.is_valid());
+    assert!(cut.is_cut() && cut.is_valid());
     let missing = |reason| DefinitionPayload::Unavailable { reason };
     let other = DefinitionPayload::from_redacted_text("DELETE FROM orders".into()).with_cut(true);
     let short = DefinitionPayload::from_redacted_text("UPDATE orders SET id = ?".into());

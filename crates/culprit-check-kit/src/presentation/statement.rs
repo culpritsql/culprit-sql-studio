@@ -103,8 +103,8 @@ pub fn statement_json(payload: &DefinitionPayload, policy: Option<SqlDisclosure>
             };
             let mut shown =
                 json!({"availability":"available", "preview":preview.text, "preview_truncated":preview.truncated});
-            if payload.is_cut_by_source() {
-                shown["cut_by_source"] = json!(true);
+            if payload.is_cut() {
+                shown["is_cut"] = json!(true);
             }
             shown
         }
@@ -193,10 +193,10 @@ mod tests {
     #[test]
     fn a_text_that_its_server_has_cut_never_looks_whole() {
         let whole = DefinitionPayload::from_redacted_text("SELECT total FROM invo".to_owned());
-        assert!(public_json(&whole).get("cut_by_source").is_none());
+        assert!(public_json(&whole).get("is_cut").is_none());
         let cut = whole.with_cut(true);
         assert_eq!(sql(Some(&cut)), "SQL excerpt: SELECT total FROM invo…");
-        assert_eq!(public_json(&cut)["cut_by_source"], true);
+        assert_eq!(public_json(&cut)["is_cut"], true);
     }
 
     #[test]

@@ -846,7 +846,7 @@ async fn an_idle_blocker_shows_what_it_ran_last_as_that_and_never_as_what_it_run
         assert!(waiter.observation.statement.is_available() && waiter.observation.previous.is_none());
         assert!(holder.observation.idle && !holder.observation.statement.is_available());
         let previous = holder.observation.previous.as_ref().and_then(|previous| previous.text()).unwrap();
-        assert_eq!(previous.is_cut_by_source(), cut);
+        assert_eq!(previous.is_cut(), cut);
         match (previous, shown) {
             (DefinitionPayload::Available { .. }, Ok(shown)) => assert_eq!(previous.shown_text().unwrap(), shown),
             (DefinitionPayload::Unavailable { reason }, Err(shown)) => assert_eq!(*reason, shown),

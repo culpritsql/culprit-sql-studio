@@ -1219,7 +1219,7 @@ fn even_the_beginning_of_a_text_goes_before_somebody_who_took_part() {
     assert_eq!(case.participants.entries.len(), 30);
     let gone = DefinitionPayload::Unavailable { reason: PayloadUnavailable::KeptInOriginal };
     let texts: Vec<_> = case.participants.entries.iter_mut().flat_map(DerivedParticipant::texts_mut).collect();
-    assert!(texts.iter().any(|sql| **sql == gone) && texts.iter().any(|sql| sql.is_cut_by_source()));
+    assert!(texts.iter().any(|sql| **sql == gone) && texts.iter().any(|sql| sql.is_cut()));
 }
 
 #[test]

@@ -355,7 +355,7 @@ impl<'a> InHistory<'a> {
 #[derive(Serialize)]
 #[serde(tag = "state", rename_all = "kebab-case")]
 enum Sql<'a> {
-    Available { text: String, sha256: &'a str, redaction_version: u32, text_truncated: bool, cut_by_source: bool },
+    Available { text: String, sha256: &'a str, redaction_version: u32, text_truncated: bool, is_cut: bool },
     Unavailable { reason: &'a PayloadUnavailable },
 }
 impl<'a> Sql<'a> {
@@ -366,7 +366,7 @@ impl<'a> Sql<'a> {
                 sha256,
                 redaction_version: *redaction_version,
                 text_truncated: truncated(text),
-                cut_by_source: row.is_cut_by_source(),
+                is_cut: row.is_cut(),
             },
             DefinitionPayload::Unavailable { reason } => Self::Unavailable { reason },
         }

@@ -77,7 +77,7 @@ mod tests {
         for (cut, expected) in [("true", true), ("false", false)] {
             let text = read(BEGINNING, Some("22"), Some(cut)).unwrap().unwrap();
             assert!(text.is_available());
-            assert_eq!(text.is_cut_by_source(), expected);
+            assert_eq!(text.is_cut(), expected);
         }
         for unknown in [None, Some("maybe")] {
             assert!(read(BEGINNING, Some("22"), unknown).is_err(), "nobody may take it for whole");

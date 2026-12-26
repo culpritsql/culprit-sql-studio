@@ -3314,7 +3314,7 @@ and identification of an owning statement require separate evidence. A wait targ
 current/last statement of a blocking session does not by itself establish the statement that acquired a resource.
 
 PostgreSQL and YugabyteDB keep only the beginning of a long statement in their session view, up to
-`track_activity_query_size` (1,024 bytes by default). A saved text that fills this room has `cut_by_source: true` and is
+`track_activity_query_size` (1,024 bytes by default). A saved text that fills this room has `is_cut: true` and is
 shown with an ellipsis. It can be the beginning of several statements, so compare it by the server's query ID only.
 
 Structured JSON is stored as text so ingestion preserves nested timestamp strings, identifiers and exact counter

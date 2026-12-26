@@ -135,7 +135,7 @@ fn unavailable_template_previews_never_become_a_zero_enrichment_or_native_cost_c
         sha256: culprit_model::Digest::sha256(safe.as_bytes()),
         redaction_version: REDACTION_VERSION,
         recompile_on_execution: None,
-        cut_by_source: false,
+        is_cut: false,
     };
     assert_eq!(enrichment_observed(&metrics), Some(false));
     metrics.templates[0].statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted };
@@ -146,7 +146,7 @@ fn unavailable_template_previews_never_become_a_zero_enrichment_or_native_cost_c
         sha256: culprit_model::Digest::sha256(forbidden.as_bytes()),
         redaction_version: REDACTION_VERSION,
         recompile_on_execution: None,
-        cut_by_source: false,
+        is_cut: false,
     };
     assert_eq!(enrichment_observed(&metrics), Some(true));
 }

@@ -62,7 +62,7 @@ impl Case {
         let looks = case.omits_looks.then(|| message!("view.synthesis.limit.looks"));
         // A later reading can have brought a whole text for a short one.
         let mut texts = case.entries.iter_mut().flat_map(DerivedParticipant::texts_mut);
-        case.shortens_texts &= texts.any(|sql| sql.is_cut_by_source());
+        case.shortens_texts &= texts.any(|sql| sql.is_cut());
         let texts = case.shortens_texts.then(|| message!("view.synthesis.limit.texts"));
         missing.into_iter().chain(looks).chain(texts).collect()
     }

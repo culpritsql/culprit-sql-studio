@@ -461,7 +461,7 @@ impl CaptureSource<BuiltinCaptureFiles> for TestSource {
                     sha256: culprit_model::Digest::sha256(raw.as_bytes()),
                     redaction_version: culprit_model::plan::REDACTION_VERSION,
                     recompile_on_execution: None,
-                    cut_by_source: false,
+                    is_cut: false,
                 };
                 match &mut record {
                     TelemetryRecord::QueryDefinition(row) => row.sql = payload,
@@ -1519,7 +1519,7 @@ fn activity_row() -> culprit_core::telemetry::ActivityObservation {
             sha256: culprit_model::Digest::sha256(b"SELECT N'activity-canary-secret'"),
             redaction_version: culprit_model::plan::REDACTION_VERSION,
             recompile_on_execution: None,
-            cut_by_source: false,
+            is_cut: false,
         },
         previous: None,
         statement_maintenance: None,

@@ -750,7 +750,7 @@ mod tests {
             assert_eq!(point.statement, unread, "{state}: it runs nothing");
             match point.previous {
                 Some(PreviousRequest::Statement { text: DefinitionPayload::Unavailable { reason } }) => Err(reason),
-                Some(PreviousRequest::Statement { text }) if text.is_cut_by_source() => Ok("a beginning".into()),
+                Some(PreviousRequest::Statement { text }) if text.is_cut() => Ok("a beginning".into()),
                 Some(PreviousRequest::Statement { text: DefinitionPayload::Available { text, .. } }) => Ok(text),
                 other => panic!("{state}: the server was asked for a statement: {other:?}"),
             }

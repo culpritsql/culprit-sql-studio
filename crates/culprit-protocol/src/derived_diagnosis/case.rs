@@ -139,7 +139,7 @@ impl DerivedCase {
             && kept.iter().enumerate().all(is_named_once)
     }
 
-    /// The text to show first. An ellipsis says where its source has cut it. If it's a whole batch, the kind of the answer
+    /// The text to show first. An ellipsis says where somebody has cut it. If it's a whole batch, the kind of the answer
     /// says that.
     pub fn first_sql(&self) -> Option<std::borrow::Cow<'_, str>> {
         let (kind, statement) = self.first_statement()?;

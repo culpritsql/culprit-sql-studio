@@ -63,7 +63,7 @@ fn widest(mut focus: ActivityRequestFocus) -> ActivityRequestFocus {
         text,
         redaction_version: u32::MAX,
         recompile_on_execution: Some(true),
-        cut_by_source: true,
+        is_cut: true,
     };
     row.database = Some(longest());
     row.client = Some(ActivityClient { application: name(), user: name(), host: name() });
@@ -216,7 +216,7 @@ async fn a_compile_answer_with_every_gateway_and_everybodys_texts_fits_into_the_
             text: text.clone(),
             redaction_version: u32::MAX,
             recompile_on_execution: Some(true),
-            cut_by_source: true,
+            is_cut: true,
         };
         answer
     });

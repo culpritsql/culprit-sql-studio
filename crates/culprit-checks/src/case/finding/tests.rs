@@ -121,7 +121,7 @@ fn a_text_that_its_server_has_cut_is_shown_and_never_compared_with_another() {
     let finding = insert(|_| {});
     let whole = definition("41");
     let case = judged(&finding, Some(DefinedQuery { sql: whole.sql.clone().with_cut(true), ..whole.clone() }));
-    assert!(only(&case).1.statement().sql.is_cut_by_source());
+    assert!(only(&case).1.statement().sql.is_cut());
     assert_eq!((case.first_sql().as_deref(), case.first_whole_sql()), (Some(&*format!("{INSERT}…")), None));
     let case = judged(&finding, Some(whole));
     assert_eq!((case.first_sql().as_deref(), case.first_whole_sql()), (Some(INSERT), Some(INSERT)));
