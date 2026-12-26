@@ -69,10 +69,10 @@ impl CacheRead {
     }
     pub fn name(self) -> &'static str {
         match self {
-            Self::StatementGrants => self.source(),
+            // The question expects the capture under the name of its source.
+            Self::StatementGrants | Self::StatementDefinitions => self.source(),
             Self::Runtime => CACHED_RUNTIME_READ_SOURCE,
             Self::Definitions => "cached-definitions-state",
-            Self::StatementDefinitions => "statement-definitions-state",
             Self::RetainedPlans => "retained-plans-state",
         }
     }

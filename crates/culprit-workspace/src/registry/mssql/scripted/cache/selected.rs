@@ -3,7 +3,7 @@ use crate::capture_fixtures::{
     object_definitions::tvp_loops::TvpLoopCase, relational_input_question::relational_input_question_fixture_for_owner,
 };
 use culprit_model::error_detail::CollectionStop;
-use culprit_mssql::plan_cache::runtime::CachedStatementContext;
+use culprit_mssql::plan_cache::runtime::{CachedStatementContext, CachedStatementLocator};
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 fn authority(at: &str, writable: bool) -> NativeRow {
@@ -24,6 +24,21 @@ enum Failure {
     InitialRoleChanged,
     FinalRoleChanged,
     Cancelled,
+}
+fn row_of(read: CacheRead, selected: &CachedStatementContext) -> NativeRow {
+    replace(
+        &native::frame(read, Some(true)),
+        &[
+            ("database_id", Val::Int(7)),
+            ("plan_handle", Val::Text(selected.identity.plan_handle.clone())),
+            ("sql_handle", Val::Text(selected.identity.sql_handle.clone())),
+            ("statement_start_offset", Val::Int(selected.identity.statement_start_bytes.into())),
+            ("statement_end_offset", Val::Int(selected.identity.statement_end_bytes.into())),
+            ("creation_time", Val::Text(selected.identity.created_without_offset.clone())),
+            ("plan_generation_num", Val::Int(selected.identity.plan_generation.parse().unwrap())),
+            ("query_hash", Val::Text(selected.query_hash.clone().unwrap())),
+        ],
+    )
 }
 async fn fixture(total: u32, failure: Failure) -> (Source, CollectionRequest, CachedStatementContext, Arc<ReadTrace>) {
     let before = authority("2020-01-01T12:00:03Z", true);
@@ -51,19 +66,7 @@ async fn fixture(total: u32, failure: Failure) -> (Source, CollectionRequest, Ca
         },
         budget: bounded_budget(&CollectionBudget { max_queries: total, ..CollectionBudget::default() }),
     };
-    let mut row = replace(
-        &native::frame(CacheRead::RetainedPlans, Some(true)),
-        &[
-            ("database_id", Val::Int(7)),
-            ("plan_handle", Val::Text(selected.identity.plan_handle.clone())),
-            ("sql_handle", Val::Text(selected.identity.sql_handle.clone())),
-            ("statement_start_offset", Val::Int(selected.identity.statement_start_bytes.into())),
-            ("statement_end_offset", Val::Int(selected.identity.statement_end_bytes.into())),
-            ("creation_time", Val::Text(selected.identity.created_without_offset.clone())),
-            ("plan_generation_num", Val::Int(selected.identity.plan_generation.parse().unwrap())),
-            ("query_hash", Val::Text(selected.query_hash.clone().unwrap())),
-        ],
-    );
+    let mut row = row_of(CacheRead::RetainedPlans, &selected);
     let expected = native::binding_row(row.clone());
     let replies = vec![
         Ok(vec![metadata.clone()]),
@@ -139,6 +142,42 @@ async fn selected_original_uses_one_native_payload_and_binding_reader_with_exact
             "the existing layout probe may check availability but must not read operator profiles"
         );
     }
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+}
+#[tokio::test]
+async fn the_statements_that_an_incident_names_come_back_through_the_installed_source() {
+    let (metadata, epoch) = (instance_metadata(), instance_epoch(100));
+    let before = authority("2020-01-01T12:00:03Z", true);
+    let owner = native::original_owner(metadata.clone(), epoch.clone(), before.clone()).await;
+    let mut focus = relational_input_question_fixture_for_owner(TvpLoopCase::RepeatedAccess, &owner).focus;
+    let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentRequestPlan { context, .. }) =
+        &focus.prerequisite
+    else {
+        panic!()
+    };
+    let row = row_of(CacheRead::StatementDefinitions, context);
+    let statements = vec![CachedStatementLocator::from(context.as_ref())];
+    focus.question = SourceReadQuestion::Mssql(MssqlQuestion::StatementDefinitions);
+    focus.prerequisite = SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedStatements { statements });
+    let execution = Box::new(SourceReadExecutionScope::from_context(focus.question, &owner).unwrap());
+    let request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::SourceRead { focus: Box::new(focus), execution },
+        budget: CollectionBudget::default(),
+    };
+    let opening = [metadata.clone(), epoch.clone(), before, instance_pressure(), instance_pressure()];
+    let closing = [metadata, epoch, authority("2020-01-01T12:00:04Z", true)];
+    let script = StreamScript {
+        replies: opening.into_iter().chain(closing).map(|row| Ok(vec![row])).collect(),
+        batches: vec![Ok(ReadBatch { rows: vec![row], complete: true })],
+        ..Default::default()
+    };
+    let (mut source, _) = bind(CacheRead::StatementDefinitions, &request, script);
+    let initial = source.describe().await.unwrap();
+    initial.matches_request(&request).unwrap();
+    assert_eq!(consume(&mut source).await.unwrap().len(), 1);
+    let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
+    completed.matches_request(&request).unwrap();
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 #[tokio::test]

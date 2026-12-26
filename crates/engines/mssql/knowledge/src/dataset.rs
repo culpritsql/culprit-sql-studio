@@ -240,6 +240,15 @@ mod tests {
     }
 
     #[test]
+    fn a_question_about_the_plan_cache_accepts_the_name_that_its_capture_has() {
+        use crate::plan_capture::cache::CacheRead;
+        for read in [CacheRead::StatementDefinitions, CacheRead::RetainedPlans] {
+            let policy = crate::source_read::definition(read.question().unwrap()).policy;
+            assert!(policy.source.selector().is_none_or(|expected| expected == read.name()), "{read:?}");
+        }
+    }
+
+    #[test]
     fn only_a_reading_of_one_member_keeps_its_database_owner() {
         use culprit_model::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity};
         let member = |kind| SharedResourceIdentity {
