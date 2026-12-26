@@ -80,9 +80,8 @@ fn only_a_new_start_of_the_same_server_proves_a_restart() {
 fn a_read_that_saw_the_trouble_cannot_prove_its_end() {
     let waits = seen_until(Signal::Waits, 5);
     let next = run(Some("one"), "next run");
-    for seen in ["first", "latest"] {
-        let proof = waits.ended_by_new_process(&next, &evidence(seen).capture_ref(), &at(8), Some(&at(7)));
-        assert_eq!(proof, None, "{seen}");
+    for seen in [&waits.first, &waits.latest] {
+        assert_eq!(waits.ended_by_new_process(&next, &seen.capture_ref(), &at(8), Some(&at(7))), None, "{seen:?}");
     }
 }
 
