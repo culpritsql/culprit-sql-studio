@@ -235,8 +235,11 @@ fn print_deadlock(
     policy: SqlDisclosure,
     fixes: Vec<(&culprit_model::deadlock::DeadlockFix, Option<String>)>,
 ) {
-    let when = d.at.as_deref().map(|t| format!("{} ", t.replace('T', " ").trim_end_matches('Z'))).unwrap_or_default();
-    out.line(format_args!("{}{}", out.dim(&when), out.bold(&d.headline)));
+    let when = d.at.as_deref().map(|t| format!("{} ", t.replace('T', " ").trim_end_matches('Z')));
+    out.line(format_args!("{}{}", out.dim(when.as_deref().unwrap_or_default()), out.bold(&d.headline)));
+    if when.is_none() {
+        out.line(format_args!("  {}", out.dim(&t!("cli.deadlocks.time_unknown"))));
+    }
     out.line(format_args!("  {}", d.explanation));
     for p in &d.processes {
         let rolled_back = t!("cli.deadlocks.rolled_back");
@@ -266,6 +269,8 @@ fn print_deadlock(
 
 #[cfg(test)]
 mod tests {
+    use std::io::Seek;
+
     use culprit_core::LiveState;
     use culprit_model::{
         deadlock::{Deadlock, DeadlockReport},
@@ -319,6 +324,22 @@ mod tests {
         assert_eq!(report_count_line(&report), "No deadlock graphs were retained for this window.");
         report.deadlocks.push(Deadlock::new("source", None, vec![], vec![]));
         assert_eq!(report_count_line(&report), "The source returned 1 recorded deadlock graph.");
+    }
+
+    #[test]
+    fn a_deadlock_says_when_it_happened_or_that_nobody_knows() {
+        let printed = |at: Option<&str>| {
+            let mut graph = Deadlock::new("source", at.map(Into::into), vec![], vec![]);
+            graph.headline = "Two sessions deadlocked".into();
+            let mut file = tempfile::tempfile().unwrap();
+            let out = Out::plain(Format::Text, Some(file.try_clone().unwrap()));
+            print_deadlock(&graph, &out, test_policy(), vec![]);
+            out.flush().unwrap();
+            file.rewind().unwrap();
+            std::io::read_to_string(file).unwrap()
+        };
+        assert!(printed(Some("2026-10-11T12:01:00Z")).starts_with("2026-10-11 12:01:00 Two sessions deadlocked\n"));
+        assert!(printed(None).starts_with("Two sessions deadlocked\n  Time unknown\n"));
     }
 
     #[test]

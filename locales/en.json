@@ -3155,6 +3155,7 @@
   "cli.deadlocks.name_one": "Name a connection, or pass --file with a saved deadlock",
   "cli.deadlocks.rolled_back": "rolled back",
   "cli.deadlocks.session": "session {session}",
+  "cli.deadlocks.time_unknown": "Time unknown",
   "cli.discover.incomplete": "Discovery is incomplete; no connections were saved",
   "cli.discover.incomplete_hint": "Refine --match or --region until the search is complete, then retry --save",
   "cli.discover.incomplete_none": "The incomplete search found no matches.",

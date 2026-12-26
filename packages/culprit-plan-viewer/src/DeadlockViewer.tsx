@@ -78,11 +78,7 @@ export function DeadlockViewer({ deadlock, renderRelatedFinding, theme, classNam
       <div className="dl-detail-meta">
         <span className="dl-pattern">{patternLabel(t, deadlock.pattern)}</span>
         <span className="muted" title={at.full}>
-          {deadlock.source === "pasted"
-            ? deadlock.at
-              ? `${at.short} · ${t("ui.deadlocks.pasted")}`
-              : t("ui.deadlocks.pasted")
-            : `${at.short} · ${deadlock.source}`}
+          {`${at.short} · ${deadlock.source === "pasted" ? t("ui.deadlocks.pasted") : deadlock.source}`}
         </span>
       </div>
       <h2 className="dl-headline">{deadlock.headline}</h2>
