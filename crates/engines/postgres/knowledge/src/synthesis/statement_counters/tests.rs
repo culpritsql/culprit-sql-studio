@@ -354,6 +354,33 @@ fn all_work_of_an_interval_is_ranked_and_a_nested_statement_is_no_part_of_the_wh
     assert!(workload.contributors.unwrap().is_valid());
 }
 
+/// The server keeps the longest run since it began to count a statement. If that was before the interval, one long run
+/// would come back in every later hour.
+#[test]
+fn the_longest_run_of_an_interval_is_known_only_for_a_statement_that_is_new_in_it() {
+    use crate::{
+        fixtures::statement_rows::{metadata, row},
+        statements::counters,
+    };
+    let (context, population) = (context(3, 4), all(time(1, 30), time(3, 30)));
+    let mut listed = listed(&population.observed_at);
+    for (sample, _) in &mut listed {
+        sample.distributions = counters(&row(), &metadata(180_006)).unwrap().distributions;
+        sample.distributions[0].extrema_reset = sample.reset.clone();
+    }
+    let rows = rows(&listed);
+    let point = guarded(STATEMENTS, &context, &rows, Some(&population)).unwrap();
+    let intervals = point.intervals(None);
+    let sql = DefinitionPayload::sql_with_grammar("SELECT 1", culprit_postgres_portable::PROFILE.grammar());
+    let mut definitions = Definitions::default();
+    for (position, (sample, _)) in listed.iter().enumerate() {
+        definitions.record(defined(position, sample, StatementOrigin::Application, &sql)).unwrap();
+    }
+    let recorded = recorded(intervals.current.as_ref().unwrap(), &definitions).unwrap().unwrap();
+    let longest = recorded.queries.iter().map(|query| (query.work.longest_ms, query.work.longest_normal_ms));
+    assert_eq!(longest.collect::<Vec<_>>(), [(None, None), (Some(9.0), Some(9.0))]);
+}
+
 #[test]
 fn the_work_of_statements_that_nobody_can_compare_is_never_nothing() {
     let (context, mut population) = (context(3, 4), all(time(1, 30), time(3, 30)));
