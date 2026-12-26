@@ -9,7 +9,7 @@ use crate::telemetry::{
 use culprit_model::{Result, UtcInstant, error_detail::DeliveryProblem, locate_error};
 use culprit_protocol::{
     DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_DIAGNOSTIC_INPUTS,
-    diagnostic_revision::FocusPlan, own_focus::BuildsOn,
+    diagnostic_revision::FocusPlan,
 };
 use std::collections::BTreeMap;
 
@@ -78,10 +78,10 @@ fn check_read(
     if rows.len() > MAX_DIAGNOSTIC_INPUTS {
         return Err(locate_error!(DeliveryProblem::Capacity.error()));
     }
-    let from = source.own_scope().and_then(BuildsOn::built_from).ok_or_else(|| locate_error!(invalid()))?;
+    let original = source.original_poll().ok_or_else(|| locate_error!(invalid()))?;
     if source.captured_range()?.scope_id != input.source_scope_id
         || source.observation.snapshot().is_none_or(|snapshot| snapshot.records as usize != rows.len())
-        || !poll.belongs_to(&from.poll)
+        || !poll.belongs_to(&original)
     {
         return Err(locate_error!(invalid()));
     }

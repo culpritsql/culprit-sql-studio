@@ -7,22 +7,13 @@ use crate::{
 };
 use culprit_model::{ActivityScopeBasis, ObservationBounds, Result};
 use culprit_protocol::{
-    DiagnosticCaptureRef, NativeReadContext,
+    NativeReadContext,
     activity::{
         ActivityFrameEvidence, ActivityFrameSource, ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession,
     },
 };
 
 impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
-    /// An intake selector only. The reader separately authenticates the header and every returned row.
-    pub fn page_activity_parent(&self) -> Option<DiagnosticCaptureRef> {
-        match self {
-            Self::FocusedPageWaitScope { result } => Some(result.focus.participant().parent.capture_ref()),
-            Self::PageWaitTargetsScope { original_activity, .. } => original_activity.clone(),
-            _ => None,
-        }
-    }
-
     pub fn page_wait_focus_result(&self) -> Option<&ActivityWaitFocusResult<Request>> {
         match self {
             Self::FocusedPageWaitScope { result } => Some(result),

@@ -259,7 +259,7 @@ impl<'a> IncidentExplanations<'a> {
                 }
             },
         };
-        let poll = match crate::PageWaitActivityEvidence::declared_parent(original.source()) {
+        let poll = match original.source().original_poll() {
             Some(poll) => self.originals.capture(&poll)?.map(|poll| poll.projection()),
             None => None,
         };

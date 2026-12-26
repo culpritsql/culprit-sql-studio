@@ -17,7 +17,7 @@ pub(super) const MEMORY: super::operational::MemoryProjection = super::operation
 
 impl CollectionDescription {
     pub(super) fn mssql_companion_primary(&self) -> Option<culprit_protocol::WarehousePrimary> {
-        let activity = crate::PageWaitActivityEvidence::declared_parent(self);
+        let activity = self.original_poll();
         let observation = match &self.observation {
             SourceObservation::QueryHistory(history) => PrimaryObservation::History(history),
             SourceObservation::Snapshot { snapshot, header, scope } => {

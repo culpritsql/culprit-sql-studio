@@ -6,7 +6,6 @@ use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::request_work::page_waits::{MAX_PAGE_WAIT_OBSERVATIONS, focus, report::activity::Lookup};
 use culprit_mssql_portable::capture::MssqlDataset;
-use culprit_protocol::DiagnosticCaptureRef;
 
 #[derive(Clone, Copy)]
 pub enum PageWaitActivityEvidence<'a> {
@@ -22,11 +21,6 @@ pub enum PageWaitActivityEvidence<'a> {
 }
 
 impl<'a> PageWaitActivityEvidence<'a> {
-    /// A declared companion is an intake selector, never authentication of its header or body.
-    pub fn declared_parent(source: &CollectionDescription) -> Option<DiagnosticCaptureRef> {
-        source.investigation_snapshot()?.page_activity_parent()
-    }
-
     /// The caller has already compared the supplied capture header and the declared parent.
     pub(crate) fn from_frame(source: &'a CollectionDescription, frame: &'a ActivityFrameEvidence<'a>) -> Self {
         match source.focused_page_wait() {

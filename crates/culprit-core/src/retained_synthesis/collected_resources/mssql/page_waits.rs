@@ -20,8 +20,7 @@ pub fn page_waits_in(
         return Err(locate_error!(invalid()));
     }
     if let Some(parent) = activity {
-        let original = PageWaitActivityEvidence::declared_parent(capture.source())
-            .ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
+        let original = description.original_poll().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
         culprit_evidence::original_projection::references::validate_capture_reference(parent, &original)?;
     }
     let original = activity.map(EvidenceCapture::activity_original).transpose()?;

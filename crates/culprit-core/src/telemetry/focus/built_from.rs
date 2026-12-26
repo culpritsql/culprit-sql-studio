@@ -111,6 +111,12 @@ impl CollectionDescription {
         }
     }
 
+    /// The poll that this read was for, as its engine says. That only tells which capture to load: whoever loads it still
+    /// checks that the two belong together.
+    pub fn original_poll(&self) -> Option<DiagnosticCaptureRef> {
+        Some(self.own_scope()?.built_from()?.poll)
+    }
+
     pub(in crate::telemetry) fn later_row<'a>(
         &'a self,
         reference: &'a DiagnosticEvidenceRef,

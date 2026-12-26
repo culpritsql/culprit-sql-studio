@@ -961,7 +961,7 @@ fn paired_page_tasks_use_the_explicit_activity_range_and_the_existing_shared_arc
     assert_eq!(request.budget.max_queries, 7);
     assert!(request.budget.recovery_payloads.is_none());
     let (mut source, _) = culprit_workspace::fixture_admission::recorded::page_wait_evidence_cases().remove(0);
-    assert!(culprit_core::PageWaitActivityEvidence::declared_parent(&source).is_none());
+    assert!(source.original_poll().is_none());
     let original = DiagnosticCaptureRef {
         capture: CaptureIdentity { observation_id: "original-native-activity".into(), revision: None },
         manifest_sha256: digest(b"original manifest").into(),
@@ -980,9 +980,9 @@ fn paired_page_tasks_use_the_explicit_activity_range_and_the_existing_shared_arc
         unreachable!()
     };
     *original_activity = Some(original.clone());
-    assert_eq!(culprit_core::PageWaitActivityEvidence::declared_parent(&source), Some(original));
+    assert_eq!(source.original_poll(), Some(original));
     source.observation = SourceObservation::plain_snapshot(source.observation.snapshot().unwrap().clone());
-    assert!(culprit_core::PageWaitActivityEvidence::declared_parent(&source).is_none());
+    assert!(source.original_poll().is_none());
 }
 
 mod incident_history;
