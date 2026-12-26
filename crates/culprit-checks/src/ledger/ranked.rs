@@ -72,6 +72,7 @@ pub fn page_of(read: ReadInterval, ranked: &RankedStatements) -> Result<Option<H
         measured: measured.clone(),
         entries: BTreeMap::new(),
         left_out: BTreeMap::new(),
+        partly_listed: BTreeSet::new(),
         matching_calls: BTreeMap::new(),
         followed: BTreeMap::new(),
     };

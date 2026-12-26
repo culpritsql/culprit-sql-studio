@@ -8,7 +8,7 @@ use culprit_model::{
     },
     workload::family::{FollowedAs, StatementId, WorkExtent},
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What an hour and a day have in common.
 pub(super) struct Page<'a> {
@@ -19,6 +19,8 @@ pub(super) struct Page<'a> {
     rest: Option<Rest>,
     entries: &'a BTreeMap<LedgerKey, LedgerValue>,
     left_out: &'a BTreeMap<LedgerMeasure, LeftOut>,
+    /// The sum of a day already says it.
+    partly_listed: Option<&'a BTreeSet<LedgerKey>>,
     /// A day has none, because its statements have the IDs under which they go on.
     followed: Option<&'a BTreeMap<StatementId, FollowedAs>>,
 }
@@ -31,6 +33,7 @@ impl<'a> Page<'a> {
             rest: page.measured.contains(&measure).then(|| page.rest()),
             entries: &page.entries,
             left_out: &page.left_out,
+            partly_listed: Some(&page.partly_listed),
             followed: Some(&page.followed).filter(|followed| !followed.is_empty()),
         }
     }
@@ -46,6 +49,7 @@ impl<'a> Page<'a> {
             }),
             entries: &page.entries,
             left_out: &page.left_out,
+            partly_listed: None,
             followed: None,
         }
     }
@@ -57,6 +61,10 @@ impl<'a> Page<'a> {
         }
         let own = self.entries.iter().filter(|(other, _)| self.is_own(key, other));
         own.map(|(_, value)| *value).reduce(|one, other| combine(one, other, true))
+    }
+
+    fn is_partly_listed(&self, key: &LedgerKey) -> bool {
+        self.partly_listed.is_some_and(|partly| partly.iter().any(|named| self.is_own(key, named)))
     }
 
     fn is_own(&self, key: &LedgerKey, named: &LedgerKey) -> bool {
@@ -119,9 +127,10 @@ impl<'a> Page<'a> {
             (None, Some(left)) => left,
         };
         let all = |value: LedgerValue| if value.is_at_least() { Rest::Lost } else { Rest::Nothing };
+        let is_complete = is_listed && !self.is_partly_listed(key);
         match key.measure.combined() {
-            Combined::Sum if is_listed && !is_statement(&key.subject) => (0.0, Rest::Nothing),
-            Combined::Sum if is_listed && self.same_ids => (left.unidentified.size(), all(left.unidentified)),
+            Combined::Sum if is_complete && !is_statement(&key.subject) => (0.0, Rest::Nothing),
+            Combined::Sum if is_complete && self.same_ids => (left.unidentified.size(), all(left.unidentified)),
             // It can be the largest one, and those without a name can be parts of it.
             Combined::Sum if self.same_ids => {
                 ((left.highest + left.unidentified.size()).min(left.value.size()), all(left.value))

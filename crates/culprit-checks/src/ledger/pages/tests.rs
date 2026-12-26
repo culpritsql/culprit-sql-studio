@@ -64,22 +64,40 @@ fn numbers_from_after_a_new_start_replace_those_before_it() {
 }
 
 #[test]
-fn a_number_that_one_part_can_have_left_out_is_a_lower_limit() {
+fn a_sum_that_one_part_can_have_left_out_is_marked() {
     let mut hour = page(1, part(0, 600), &[(key("a", LOCKS), sum(5.0)), (key("b", LOCKS), sum(4.0))]);
     let mut second = page(2, part(600, 1200), &[(key("a", LOCKS), sum(1.0)), (key("c", LOCKS), sum(3.0))]);
     left_out(&mut second, LOCKS, sum(2.0));
     take(&mut hour, second);
     assert_eq!(of(&hour, "a", LOCKS), Some(sum(6.0)));
-    assert_eq!(of(&hour, "b", LOCKS), Some(sum_at_least(4.0)));
-    // The first part left nothing out, so this one is new.
-    assert_eq!(of(&hour, "c", LOCKS), Some(sum(3.0)));
+    assert_eq!((of(&hour, "b", LOCKS), of(&hour, "c", LOCKS)), (Some(sum(4.0)), Some(sum(3.0))));
+    // The first part left nothing out, so `c` is new.
+    let partly = |hour: &HourPage| hour.partly_listed.iter().cloned().collect::<Vec<_>>();
+    assert_eq!(partly(&hour), [key("b", LOCKS)]);
     assert_eq!((hour.left_out[&LOCKS].subjects, hour.left_out[&LOCKS].value), (1, sum(2.0)));
 
     let mut third = page(3, part(1200, 1800), &[(key("d", LOCKS), sum(9.0))]);
     left_out(&mut third, LOCKS, sum(5.0));
     take(&mut hour, third);
-    assert_eq!(of(&hour, "d", LOCKS), Some(sum_at_least(9.0)));
+    assert_eq!(of(&hour, "d", LOCKS), Some(sum(9.0)));
+    assert_eq!(partly(&hour), ["a", "b", "c", "d"].map(|name| key(name, LOCKS)));
     assert_eq!((hour.left_out[&LOCKS].subjects, hour.left_out[&LOCKS].value), (2, sum(7.0)));
+    assert!(hour.is_valid());
+    // What a later part doesn't measure at all isn't in the hour any more.
+    let mut fourth = page(4, part(1800, 2400), &[]);
+    fourth.measured = [AT_ONCE].into();
+    take(&mut hour, fourth);
+    assert!(hour.partly_listed.is_empty() && hour.is_valid());
+}
+
+#[test]
+fn a_day_keeps_a_marked_sum_as_a_lower_limit() {
+    let mut hour = page(1, Covered::whole(), &[(key("a", LOCKS), sum(5.0)), (key("b", LOCKS), sum(4.0))]);
+    left_out(&mut hour, LOCKS, sum(2.0));
+    hour.partly_listed.insert(key("b", LOCKS));
+    let day = day([at(100, hour)]).unwrap();
+    assert_eq!(day.entries[&key("a", LOCKS)], sum(5.0));
+    assert_eq!(day.entries[&key("b", LOCKS)], sum_at_least(4.0));
 }
 
 #[test]

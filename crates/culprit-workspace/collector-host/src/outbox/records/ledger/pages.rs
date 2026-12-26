@@ -13,7 +13,7 @@ use culprit_model::{
         share::WorkMeasure,
     },
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What the columns of a saved page say.
 pub struct Place {
@@ -38,6 +38,7 @@ pub fn write_hour(page: &HourPage, mut number: impl FnMut(&CauseSubject) -> Resu
     out.count(page.measured.len());
     page.measured.iter().for_each(|&measure| out.whole(code(measure)));
     out.numbers(&page.entries, &page.left_out, &mut number)?;
+    out.places(&page.entries, &page.partly_listed);
     out.count(page.matching_calls.len());
     for (id, queries) in &page.matching_calls {
         out.whole(number(&CauseSubject::Statement { id: id.clone() })?);
@@ -64,6 +65,7 @@ pub fn read_hour(place: Place, saved: &[u8], subjects: &BTreeMap<u64, CauseSubje
     let skipped = from.whole()? == 1;
     let measured = (0..from.whole()?).map(|_| from.measure()).collect::<Result<_>>()?;
     let (entries, left_out) = from.numbers(subjects)?;
+    let partly_listed = from.places(&entries)?;
     let mut matching_calls = BTreeMap::new();
     for _ in 0..from.whole()? {
         let id = from.statement(subjects)?;
@@ -86,6 +88,7 @@ pub fn read_hour(place: Place, saved: &[u8], subjects: &BTreeMap<u64, CauseSubje
         measured,
         entries,
         left_out,
+        partly_listed,
         matching_calls,
         followed,
     };
@@ -277,6 +280,19 @@ impl Writer {
         Ok(())
     }
 
+    /// Which of the numbers these are, with one bit for each. Many pages name none of them, and some nearly all.
+    fn places(&mut self, entries: &BTreeMap<LedgerKey, LedgerValue>, some: &BTreeSet<LedgerKey>) {
+        self.whole((!some.is_empty()).into());
+        if some.is_empty() {
+            return;
+        }
+        let mut bits = vec![0_u8; entries.len().div_ceil(8)];
+        for (place, _) in entries.keys().enumerate().filter(|(_, key)| some.contains(key)) {
+            bits[place / 8] |= 1 << (place % 8);
+        }
+        self.0.extend(bits);
+    }
+
     fn followed(
         &mut self,
         followed: &BTreeMap<StatementId, FollowedAs>,
@@ -341,6 +357,15 @@ impl<'a> Reader<'a> {
             followed.insert(id, goes_on);
         }
         Ok(followed)
+    }
+
+    fn places(&mut self, entries: &BTreeMap<LedgerKey, LedgerValue>) -> Result<BTreeSet<LedgerKey>> {
+        if self.whole()? == 0 {
+            return Ok(BTreeSet::new());
+        }
+        let bits = self.bytes(entries.len().div_ceil(8))?;
+        let named = entries.keys().enumerate().filter(|(place, _)| bits[place / 8] & (1 << (place % 8)) != 0);
+        Ok(named.map(|(_, key)| key.clone()).collect())
     }
 
     fn small<T: TryFrom<u64>>(&mut self) -> Result<T> {

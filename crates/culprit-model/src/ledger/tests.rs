@@ -91,6 +91,7 @@ fn page() -> HourPage {
         measured: [LOCKS].into(),
         entries: [(key("shop", None), sum(8.0)), (key("shop", Some("web")), sum(5.0))].into(),
         left_out: [(LOCKS, LeftOut { subjects: 2, value: sum(1.0), highest: 0.5, unidentified: sum(1.0) })].into(),
+        partly_listed: Default::default(),
         matching_calls: BTreeMap::new(),
         followed: BTreeMap::new(),
     }
@@ -131,6 +132,15 @@ fn a_page_has_only_numbers_that_it_can_explain() {
     for part in [1.5, -1.0, f64::NAN] {
         assert!(!unidentified(sum(part)) && !highest(part));
     }
+    let partly = |key, left_out| {
+        valid(|page| {
+            page.partly_listed = [key].into();
+            page.left_out.retain(|_, _| left_out);
+        })
+    };
+    assert!(partly(key("shop", None), true));
+    assert!(!partly(key("shop", Some("web")), true) && !partly(key("web", None), true));
+    assert!(!partly(key("shop", None), false), "nothing was left out");
     // The part that somebody caused needs the number that it's a part of.
     assert!(!valid(|page| _ = page.entries.remove(&key("shop", None))));
     assert!(!valid(|page| _ = page.entries.insert(key("", None), sum(1.0))));

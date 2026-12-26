@@ -55,6 +55,7 @@ pub fn with_run(page: Option<HourPage>, scope: &str, run: &LongRequest) -> Resul
         measured: [LedgerMeasure::LongestRun].into(),
         entries: BTreeMap::new(),
         left_out: BTreeMap::new(),
+        partly_listed: Default::default(),
         matching_calls: BTreeMap::new(),
         followed: BTreeMap::new(),
     });

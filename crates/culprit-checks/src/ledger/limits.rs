@@ -109,6 +109,7 @@ fn new_pages(
                 measured: MEASURES.into(),
                 entries: BTreeMap::new(),
                 left_out: BTreeMap::new(),
+                partly_listed: Default::default(),
                 matching_calls: BTreeMap::new(),
                 followed: BTreeMap::new(),
             });

@@ -172,6 +172,23 @@ fn work_that_nobody_can_name_can_belong_to_a_listed_statement() {
 }
 
 #[test]
+fn a_sum_that_a_part_of_the_hour_left_out_can_be_larger_by_the_largest_left_out_one() {
+    let listed = statement(with_text("SELECT 1"));
+    let mut hour = page(1, Covered::whole(), &[(listed.clone(), sum(100.0)), (key("a", LOCKS), sum(5.0))]);
+    let left = LeftOut { subjects: 9, value: sum(40.0), highest: 12.0, unidentified: sum(10.0) };
+    hour.left_out.insert(LOCKS, left);
+    hour.partly_listed = [listed.clone(), key("a", LOCKS)].into();
+    assert_eq!(of_hour(&hour, &listed), between(100.0, 122.0));
+    assert_eq!(of_hour(&hour, &key("a", LOCKS)), between(5.0, 27.0));
+    // The statement goes on under another ID.
+    let later = with_text("SELECT 2");
+    hour.followed = [(with_text("SELECT 1"), FollowedAs::Statement { id: later.clone() })].into();
+    assert_eq!(of_hour(&hour, &statement(later)), between(100.0, 122.0));
+    hour.left_out.insert(LOCKS, LeftOut { value: sum_at_least(40.0), ..left });
+    assert_eq!(of_hour(&hour, &key("a", LOCKS)), Reading::Read { least: sum(5.0), most: 27.0, rest: Rest::Lost });
+}
+
+#[test]
 fn what_nobody_knows_of_the_left_out_ones_is_no_zero() {
     let listed = statement(with_text("SELECT 1"));
     let other = statement(with_text("SELECT 2"));

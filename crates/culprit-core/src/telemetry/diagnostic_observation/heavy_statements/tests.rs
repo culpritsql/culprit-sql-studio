@@ -200,6 +200,7 @@ fn quiet_in(hours: Vec<i64>, last: UtcHour) -> Ledger {
         measured: [whole.measure].into(),
         entries: [(whole.clone(), LedgerValue::Sum { amount: 1_000_000.0, extent: WorkExtent::Exact })].into(),
         left_out: BTreeMap::new(),
+        partly_listed: Default::default(),
         matching_calls: BTreeMap::new(),
         followed: BTreeMap::new(),
     };

@@ -64,6 +64,8 @@ pub fn thin(page: &mut HourPage, keep: usize) {
             leave_out(&mut page.left_out, &key, value);
         }
     }
+    let entries = &page.entries;
+    page.partly_listed.retain(|key| entries.contains_key(key));
     keep_counted_matches(page);
 }
 

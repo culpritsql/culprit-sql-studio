@@ -157,6 +157,7 @@ impl Synthesizer for HeavyAnalysis {
             measured: [elapsed].into(),
             entries: [(whole, LedgerValue::Sum { amount: 1_000_000.0, extent: WorkExtent::Exact })].into(),
             left_out: Default::default(),
+            partly_listed: Default::default(),
             matching_calls: Default::default(),
             followed: Default::default(),
         };

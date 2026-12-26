@@ -70,16 +70,23 @@ fn hour() -> HourPage {
             (LedgerKey::calls_of(statement()), sum(18_782.0, exact)),
         ]
         .into(),
-        left_out: [(
-            LedgerMeasure::Failures,
-            LeftOut {
-                subjects: 200,
-                value: sum(300.0, WorkExtent::AtLeast),
-                highest: 70.5,
-                unidentified: sum(7.5, WorkExtent::AtLeast),
-            },
-        )]
+        left_out: [
+            (
+                LedgerMeasure::Failures,
+                LeftOut {
+                    subjects: 200,
+                    value: sum(300.0, WorkExtent::AtLeast),
+                    highest: 70.5,
+                    unidentified: sum(7.5, WorkExtent::AtLeast),
+                },
+            ),
+            (
+                work(WorkMeasure::Calls),
+                LeftOut { subjects: 1, value: sum(4.0, exact), highest: 4.0, unidentified: sum(0.0, exact) },
+            ),
+        ]
         .into(),
+        partly_listed: [key("shop", None, work(WorkMeasure::Calls)), LedgerKey::calls_of(statement())].into(),
         matching_calls: [(statement(), [(Digest::sha256(b"one"), 9_391.0), (Digest::sha256(b"two"), 9_389.0)].into())]
             .into(),
         // Neither of the other two has a number here.

@@ -37,12 +37,15 @@ fn the_largest_part_of_any_measure_stays_and_the_rest_is_added_up() {
         (key("small", AT_ONCE), highest(1.0)),
     ];
     let mut page = page(1, Covered::whole(), &entries);
+    left_out(&mut page, LOCKS, sum(0.0));
+    page.partly_listed = [key("large", LOCKS), key("little", LOCKS)].into();
     assert_eq!(subjects(&page), 4);
     thin(&mut page, 2);
+    assert_eq!(page.partly_listed, [key("large", LOCKS)].into());
     let left: Vec<_> = page.entries.keys().cloned().collect();
     assert_eq!(left, [key("crowd", LOCKS), key("crowd", AT_ONCE), key("large", LOCKS)]);
     let out = |measure| (page.left_out[&measure].subjects, page.left_out[&measure].value);
-    assert_eq!((out(LOCKS), out(AT_ONCE)), ((2, sum_at_least(10.0)), (2, highest(2.0))));
+    assert_eq!((out(LOCKS), out(AT_ONCE)), ((3, sum_at_least(10.0)), (2, highest(2.0))));
     assert!(page.is_valid());
 
     assert_eq!((page.left_out[&LOCKS].highest, page.left_out[&AT_ONCE].highest), (6.0, 2.0));
@@ -50,7 +53,7 @@ fn the_largest_part_of_any_measure_stays_and_the_rest_is_added_up() {
 
     // Another time, what was left out before stays in it.
     thin(&mut page, 1);
-    assert_eq!((page.left_out[&LOCKS].subjects, subjects(&page)), (3, 1));
+    assert_eq!((page.left_out[&LOCKS].subjects, subjects(&page)), (4, 1));
 }
 
 #[test]

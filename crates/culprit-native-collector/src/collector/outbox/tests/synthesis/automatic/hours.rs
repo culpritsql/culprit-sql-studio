@@ -53,6 +53,7 @@ impl Synthesizer for HourAnalysis {
             measured: [ELAPSED].into(),
             entries: [(database(), LedgerValue::Sum { amount: 300.0, extent: WorkExtent::Exact })].into(),
             left_out: BTreeMap::new(),
+            partly_listed: Default::default(),
             matching_calls: BTreeMap::new(),
             followed: BTreeMap::new(),
         };

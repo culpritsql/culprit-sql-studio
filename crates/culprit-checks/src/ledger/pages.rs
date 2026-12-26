@@ -9,7 +9,7 @@ use culprit_model::{
         share::WorkMeasure,
     },
 };
-use std::collections::{BTreeMap, btree_map::Entry};
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 /// How many of those who caused a number are kept.
 const MOST_CAUSES: usize = 3;
@@ -55,12 +55,14 @@ pub fn take(page: &mut HourPage, part: HourPage) -> Taken {
 fn add(page: &mut HourPage, part: HourPage, later: bool) {
     page.matching_calls = matching_in_both(page, &part);
     let followed = followed_in_both(page, &part);
-    merge((&mut page.entries, &mut page.left_out), (part.entries, part.left_out), later);
+    let partly_listed = merge((&mut page.entries, &mut page.left_out), (part.entries, part.left_out), later);
+    page.partly_listed.extend(partly_listed.into_iter().chain(part.partly_listed));
     page.follow(followed);
     // What only one of them measured isn't known for both.
     page.measured = page.measured.intersection(&part.measured).copied().collect();
     page.entries.retain(|key, _| page.measured.contains(&key.measure));
     page.left_out.retain(|measure, _| page.measured.contains(measure));
+    page.partly_listed.retain(|key| page.measured.contains(&key.measure));
     keep_counted_matches(page);
     page.covered.add(&part.covered);
     page.skipped |= part.skipped;
@@ -161,7 +163,9 @@ pub fn day(hours: impl IntoIterator<Item = HourPage>) -> Option<DayPage> {
             amounts.entry(key.clone()).or_default().push((hour, value.size()));
         }
         followed.extend(page.statements());
-        merge((&mut day.entries, &mut day.left_out), (entries, left_out), true);
+        for key in merge((&mut day.entries, &mut day.left_out), (entries, left_out), true) {
+            day.entries.get_mut(&key).into_iter().for_each(at_least);
+        }
     }
     day.follow(followed);
     day.busiest = amounts.into_iter().map(|(key, amounts)| (key, busiest(&amounts))).collect();
@@ -172,7 +176,10 @@ pub fn day(hours: impl IntoIterator<Item = HourPage>) -> Option<DayPage> {
 /// names for a statement. Its number is then the sum of both, and neither of them alone says how high the hour was.
 pub(super) fn followed_entries(page: &HourPage) -> BTreeMap<LedgerKey, LedgerValue> {
     let mut entries = BTreeMap::new();
-    for (key, &value) in &page.entries {
+    for (key, &(mut value)) in &page.entries {
+        if page.partly_listed.contains(key) {
+            at_least(&mut value);
+        }
         if let Some(followed) = page.followed_key(key) {
             entries.entry(followed).and_modify(|known| *known = combine(*known, value, true)).or_insert(value);
         }
@@ -191,20 +198,30 @@ fn busiest(amounts: &[(u32, f64)]) -> BusiestHours {
 
 type Numbers = (BTreeMap<LedgerKey, LedgerValue>, BTreeMap<LedgerMeasure, LeftOut>);
 
+/// The result are the sums that only one of the two names, although the other one left some out.
 fn merge(
     (entries, left_out): (&mut BTreeMap<LedgerKey, LedgerValue>, &mut BTreeMap<LedgerMeasure, LeftOut>),
     (new, new_left_out): Numbers,
     later: bool,
-) {
+) -> BTreeSet<LedgerKey> {
     // Where only one part names a subject, the other one can have left it out. Only of a part that has the number
     // itself can those who caused it be missing.
     let doubtful = |others: &BTreeMap<LedgerKey, LedgerValue>, left_out: &BTreeMap<_, _>, key: &LedgerKey| {
         left_out.contains_key(&key.measure)
             || key.by.is_some() && others.contains_key(&LedgerKey { by: None, ..key.clone() })
     };
+    let mut partly_listed = BTreeSet::new();
+    let mut mark = |key: &LedgerKey, value: &mut LedgerValue| {
+        // How much was left out of those who caused a number is only known of all of them together.
+        if key.by.is_some() {
+            at_least(value);
+        } else if value.combined() == Combined::Sum {
+            partly_listed.insert(key.clone());
+        }
+    };
     for (key, value) in entries.iter_mut() {
         if !new.contains_key(key) && doubtful(&new, &new_left_out, key) {
-            at_least(value);
+            mark(key, value);
         }
     }
     let known = entries.clone();
@@ -213,7 +230,7 @@ fn merge(
             Some(known) => *known = combine(*known, value, later),
             None => {
                 if doubtful(&known, left_out, &key) {
-                    at_least(&mut value);
+                    mark(&key, &mut value);
                 }
                 entries.insert(key, value);
             }
@@ -235,6 +252,7 @@ fn merge(
             })
             .or_insert(left);
     }
+    partly_listed
 }
 
 fn at_least(value: &mut LedgerValue) {
