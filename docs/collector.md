@@ -137,6 +137,14 @@ same check with everything it needs and didn't find it again. If nobody analyzed
 doesn't call the database healthy. The archive page has the same list under **Read early warnings**, and agents get it
 with `view: "early-warnings"` of the `window` tool.
 
+`--workload` also shows what was measured: the statements of the window with their totals, the activity, waits, storage,
+jobs and deadlocks that were read in it, and the tables, indexes and settings that were known when the query history was
+read. It reads the whole query history first, because a part of it would give wrong totals. If that alone doesn't fit
+into one answer, the command stops with an error, and a shorter window helps. After it come the worst cases, the catalogs,
+and then every other kind of read in turn, the newest first. When the limit is reached, the answer has what was read until
+then, says so, and the exit code is 2. The view has no pages, so choose a shorter window to see the rest. Agents get it
+with `view: "compatible-workload"` of the `window` tool.
+
 ### Desktop archive connections
 
 Open **Archives** in the sidebar without opening a database connection. Add an ADX or ClickHouse
