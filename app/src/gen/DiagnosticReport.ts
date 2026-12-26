@@ -4,4 +4,8 @@ import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
 /**
  * A typed reference to a durable result keeps rendering language-neutral and avoids copying native evidence.
  */
-export type DiagnosticReport<Verdict, Native> = { "kind": "original-observation", observation: DiagnosticEvidenceRef, peers: Array<DiagnosticEvidenceRef>, verdict?: Verdict, } | { "kind": "blocking", observation: DiagnosticEvidenceRef, participants: Array<DiagnosticEvidenceRef>, } | { "kind": "current-request-work", observation: DiagnosticEvidenceRef, } | Native;
+export type DiagnosticReport<Verdict, Native> = { "kind": "original-observation", observation: DiagnosticEvidenceRef, peers: Array<DiagnosticEvidenceRef>, 
+/**
+ * The rows with the text of what was measured, if another capture has it.
+ */
+definitions: Array<DiagnosticEvidenceRef>, verdict?: Verdict, } | { "kind": "blocking", observation: DiagnosticEvidenceRef, participants: Array<DiagnosticEvidenceRef>, } | { "kind": "current-request-work", observation: DiagnosticEvidenceRef, } | Native;

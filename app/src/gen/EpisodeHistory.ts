@@ -7,6 +7,8 @@ import type { DiagnosticLifecycle } from "./DiagnosticLifecycle";
 import type { DiagnosticRecoveryProof } from "./DiagnosticRecoveryProof";
 import type { DiagnosticScope } from "./DiagnosticScope";
 import type { EpisodeRevision } from "./EpisodeRevision";
+import type { HeavyWork } from "./HeavyWork";
+import type { KeptAnswer } from "./KeptAnswer";
 import type { Recurrence } from "./Recurrence";
 import type { UtcInstant } from "./UtcInstant";
 
@@ -33,14 +35,24 @@ recovery: DiagnosticRecoveryProof | null,
  */
 recurrence?: Recurrence, 
 /**
- * The follow-up that read the statements of the poll by their names. It can have them without a row, because the
- * sessions were gone by then.
+ * What a statement had of the hour that opened this, once that hour was over. Empty if it was over from the start, or
+ * if nobody has read its end.
  */
-statements?: DiagnosticCaptureRef, 
+whole_hour?: Array<HeavyWork>, 
+/**
+ * The follow-ups that said something about the sessions that a poll had named, the earliest first. They can say it
+ * without a row, because the sessions were gone by then.
+ */
+answers?: Array<KeptAnswer>, 
 /**
  * A read before this incident that has the text of the same statements. It is known when the incident opens.
  */
 earlier_texts?: DiagnosticCaptureRef, 
+/**
+ * That read was moments before, and it has the text of everybody whom a question would name. A question that would
+ * bring only the texts doesn't ask for them again.
+ */
+has_every_text?: boolean, 
 /**
  * The server can still say what the sessions ran after they stopped waiting. A question about it that hasn't had its
  * turn yet goes on without them.

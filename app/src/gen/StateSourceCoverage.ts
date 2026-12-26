@@ -3,6 +3,7 @@ import type { CatalogPart } from "./CatalogPart";
 import type { CollectionStop } from "./CollectionStop";
 import type { CostliestPart } from "./CostliestPart";
 import type { ErrorCode } from "./ErrorCode";
+import type { MissingRight } from "./MissingRight";
 import type { RefusedAnswer } from "./RefusedAnswer";
 import type { SourceState } from "./SourceState";
 import type { UnplacedAnswer } from "./UnplacedAnswer";
@@ -10,7 +11,11 @@ import type { UnreadCount } from "./UnreadCount";
 import type { UnreadLockWaits } from "./UnreadLockWaits";
 import type { UnreadLog } from "./UnreadLog";
 
-export type StateSourceCoverage = { source: string, state: SourceState, records: number, complete_scope: boolean, error_code: ErrorCode | null, stopped: CollectionStop | null, unread_counts?: Array<UnreadCount>, 
+export type StateSourceCoverage = { source: string, state: SourceState, records: number, complete_scope: boolean, error_code: ErrorCode | null, 
+/**
+ * Set whenever `error_code` is `PermissionDenied`, also if nobody knows which right it is.
+ */
+missing_right?: MissingRight, stopped: CollectionStop | null, unread_counts?: Array<UnreadCount>, 
 /**
  * Set when the capture has only a part of a catalog.
  */

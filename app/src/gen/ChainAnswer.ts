@@ -4,6 +4,7 @@ import type { DefinitionPayload } from "./DefinitionPayload";
 import type { HeldLock } from "./HeldLock";
 import type { LockTaker } from "./LockTaker";
 import type { LockedObject } from "./LockedObject";
+import type { NameLookup } from "./NameLookup";
 import type { RequestCode } from "./RequestCode";
 import type { WorkName } from "./WorkName";
 
@@ -35,4 +36,8 @@ held?: HeldLock,
 /**
  * What this row waited for, if the server has a name for it.
  */
-waited_for?: LockedObject, };
+waited_for?: LockedObject, 
+/**
+ * How a person finds that name if it's missing. A login may not see it, and the server doesn't say so.
+ */
+object_lookup?: NameLookup, };

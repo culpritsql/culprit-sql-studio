@@ -4,6 +4,7 @@ import type { CatalogObjectRef } from "./CatalogObjectRef";
 import type { CleanupHorizon } from "./CleanupHorizon";
 import type { DashboardSignalSlot } from "./DashboardSignalSlot";
 import type { DeadlockGroup } from "./DeadlockGroup";
+import type { DerivedCase } from "./DerivedCase";
 import type { ElapsedTimeExplanation } from "./ElapsedTimeExplanation";
 import type { FileReference } from "./FileReference";
 import type { FindingBloat } from "./FindingBloat";
@@ -30,6 +31,10 @@ export type FindingFacts = {
  * An exact original cached grant entry, independent of workload query references or current ownership.
  */
 statement_grant?: StatementGrantReference, 
+/**
+ * Who or what is responsible, in a scan. A finding of the collector has it beside itself.
+ */
+case?: DerivedCase, 
 /**
  * Advice intent selected with the evidence, independent of translated prose or SQL comments.
  */

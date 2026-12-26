@@ -17,7 +17,7 @@ export type DiagnosticSignal = { "kind": "original-observation", condition: Diag
  */
 key: ActivityKey, 
 /**
- * Whom they waited for. The case goes on as long as somebody waits behind it. `None` if the poll didn't know,
- * and then the case ends when its request stops waiting.
+ * Whom they waited for. The case goes on as long as somebody waits behind it. It can be the number alone if the
+ * session is out of sight. `None` if the poll didn't know, and then the case ends when its request stops waiting.
  */
 head?: WaitHead, } | { "kind": "client-result-output", key: ActivityKey, statement_identity: NativeIdentity | null, } | EngineSignal;

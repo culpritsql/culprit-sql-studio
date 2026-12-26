@@ -30,6 +30,10 @@ last_request_started_ms: Counter | null,
  */
 last_request_ended_ms: Counter | null, logged_in_ms: Counter | null, 
 /**
+ * The memory that the server had set aside for its statement. How much of it the statement used isn't in here.
+ */
+reserved_memory_bytes: Counter | null, 
+/**
  * What it waited for, with or without somebody who held it.
  */
 wait: DerivedSightingWait | null, transaction: DerivedTransaction | null, evidence: DiagnosticEvidenceRef, };

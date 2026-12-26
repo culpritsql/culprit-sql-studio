@@ -15,6 +15,18 @@ work: RecordedWork,
  */
 unidentified: RecordedWork, 
 /**
+ * The work of the ones that other statements called. Their callers have it too, so it's no part of the whole.
+ */
+nested: RecordedWork, 
+/**
+ * The part of the nested work that can belong to a listed statement.
+ */
+unidentified_nested: RecordedWork, 
+/**
+ * The most of each kind that a single one of them can have done.
+ */
+highest: RecordedWork, 
+/**
  * Of these statements, some with the hash of a listed one. A later hour can have the hash alone.
  */
 same_hash: Array<StatementId>, };

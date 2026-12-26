@@ -7,7 +7,11 @@ import type { WorkMeasure } from "./WorkMeasure";
 /**
  * What one statement did, and what the whole did. The percentage isn't saved, because it follows from the two.
  */
-export type RecordedShare = { measure: WorkMeasure, own: number, own_extent: WorkExtent, of: ShareOf, whole: number, whole_extent: WorkExtent, from: string, until: string, 
+export type RecordedShare = { measure: WorkMeasure, own: number, own_extent: WorkExtent, of: ShareOf, whole: number, whole_extent: WorkExtent, 
+/**
+ * So many rows aren't in the whole, because they had no number that can be right. The share can be smaller then.
+ */
+whole_unread?: number, from: string, until: string, 
 /**
  * How many of the source's intervals are in both amounts, and how many there are between `from` and `until`.
  */

@@ -17,6 +17,7 @@ import type { RetentionSnapshot } from "./RetentionSnapshot";
 import type { SessionNativeContext } from "./SessionNativeContext";
 import type { Signal } from "./Signal";
 import type { StatementGrantSnapshot } from "./StatementGrantSnapshot";
+import type { TimeAtLimit } from "./TimeAtLimit";
 import type { UnlistedFiles } from "./UnlistedFiles";
 import type { WaitCounterSnapshot } from "./WaitCounterSnapshot";
 
@@ -48,6 +49,10 @@ cpus: number | null,
  * NUMA nodes those processors are split into (SQL Server), when the engine says.
  */
 numa_nodes: number | null, 
+/**
+ * How long each limit was reached lately, from every capture that measured it. `None` if nobody added them up.
+ */
+limits?: Array<TimeAtLimit>, 
 /**
  * Shared native point retained independently of optional-read admission or selected-database grading.
  */

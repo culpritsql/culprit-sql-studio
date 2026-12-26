@@ -3,11 +3,20 @@ import type { ClickHouseOriginalCondition } from "./ClickHouseOriginalCondition"
 import type { HeavyStatement } from "./HeavyStatement";
 import type { MssqlOriginalCondition } from "./MssqlOriginalCondition";
 import type { ProviderIncident } from "./ProviderIncident";
+import type { Sha256Digest } from "./Sha256Digest";
 
 /**
  * Native failure records and historical counts remain captured observations, not current/global incident counts.
  */
-export type DiagnosticOriginalCondition = { "kind": "provider", incident: ProviderIncident, } | { "kind": "click-house" } & ClickHouseOriginalCondition | { "kind": "mysql-error" } | { "kind": "postgres-failure" } | { "kind": "deadlock-event" } | { "kind": "heavy-statement", 
+export type DiagnosticOriginalCondition = { "kind": "provider", incident: ProviderIncident, } | { "kind": "click-house" } & ClickHouseOriginalCondition | { "kind": "mysql-error" } | { "kind": "postgres-failure" } | { "kind": "deadlock-event" } | { "kind": "repeated-failure", 
+/**
+ * The server's own code or name for it.
+ */
+error: string, 
+/**
+ * The digest of the statement without its values.
+ */
+statement?: Sha256Digest, } | { "kind": "heavy-statement", 
 /**
  * The hour that opened it.
  */

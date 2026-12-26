@@ -17,4 +17,8 @@ waiting: DerivedWaiting | null,
 /**
  * Every kind of recorded work of which the statement did most, the largest share first, each with both amounts.
  */
-shares: Array<RecordedShare>, };
+shares: Array<RecordedShare>, 
+/**
+ * The same over the hours of the last day that were read as a whole. Empty if nobody read more than one hour.
+ */
+over_day: Array<RecordedShare>, };

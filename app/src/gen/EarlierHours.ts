@@ -15,6 +15,10 @@ hours: number, read: number,
  */
 in_incident: number, 
 /**
+ * What was compared with them, if the hour isn't over yet: everything that it has done in it so far.
+ */
+so_far: number | null, 
+/**
  * The most that it can have done in one of the hours that it was compared with.
  */
 highest: number, 

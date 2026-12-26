@@ -3,6 +3,7 @@ import type { CollectedEvidenceMetrics } from "./CollectedEvidenceMetrics";
 import type { IncidentAnalysisContext } from "./IncidentAnalysisContext";
 import type { IncidentDatabaseSelector } from "./IncidentDatabaseSelector";
 import type { IncidentEvidenceRelationship } from "./IncidentEvidenceRelationship";
+import type { IncidentInterpretation } from "./IncidentInterpretation";
 import type { IncidentReadGap } from "./IncidentReadGap";
 
 export type IncidentReadReport<Incident, Description, History, Role, Catalog> = { 
@@ -19,9 +20,14 @@ recorded_before: string,
  */
 discovery_complete: boolean, 
 /**
- * The same canonical derived contract used by synthesis, CLI, MCP and desktop.
+ * The same canonical derived contract used by synthesis, CLI, MCP and desktop. Each recorded revision is here
+ * once, however many versions of the rules analyzed it.
  */
 incidents: Array<Incident>, 
+/**
+ * Where the analysis of a revision comes from. A revision that only the current rules analyzed has no entry.
+ */
+interpretations: Array<IncidentInterpretation>, 
 /**
  * Original synthesis metadata preserves independent input completeness, clocks and rules per capture.
  */

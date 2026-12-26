@@ -2,14 +2,13 @@
 import type { ActivityRequestFocus } from "./ActivityRequestFocus";
 import type { CachedStatementContext } from "./CachedStatementContext";
 import type { CachedStatementLocator } from "./CachedStatementLocator";
-import type { CompilationAdmissionReport } from "./CompilationAdmissionReport";
 import type { CurrentExecutionPrerequisite } from "./CurrentExecutionPrerequisite";
 import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
 import type { NativeActivityIdentity } from "./NativeActivityIdentity";
 import type { NativeQueryIdentity } from "./NativeQueryIdentity";
 import type { QueryIdGeneration } from "./QueryIdGeneration";
 
-export type MssqlPrerequisite<Row> = { "kind": "compilation-admission", report: CompilationAdmissionReport, } | { "kind": "observed-log-rate-wait" } | { "kind": "observed-cleanup-boundary", session: NativeActivityIdentity, transaction: NativeActivityIdentity, } | { "kind": "observed-query-history-failure", query: NativeQueryIdentity, 
+export type MssqlPrerequisite<Row> = { "kind": "compilation-admission", observation: DiagnosticEvidenceRef, } | { "kind": "observed-log-rate-wait" } | { "kind": "observed-cleanup-boundary", session: NativeActivityIdentity, transaction: NativeActivityIdentity, } | { "kind": "observed-query-history-failure", query: NativeQueryIdentity, 
 /**
  * The ID of the query means this one only there.
  */

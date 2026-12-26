@@ -2,24 +2,15 @@
 import type { ActivityRequestFocus } from "./ActivityRequestFocus";
 import type { BlockingClosureDescription } from "./BlockingClosureDescription";
 import type { BlockingRequestState } from "./BlockingRequestState";
-import type { ChainAnswer } from "./ChainAnswer";
+import type { ChainAnswers } from "./ChainAnswers";
 import type { FocusedRequestBinding } from "./FocusedRequestBinding";
 import type { FocusedRequestMembership } from "./FocusedRequestMembership";
-import type { MissingPart } from "./MissingPart";
 
 export type ActivityBlockingFocusResult<Row> = { focus: ActivityRequestFocus<Row>, 
 /**
- * How many others of the chain the question had no room for. Those that it named stand in the request.
+ * What the server said about the others of the chain. Who waited for whom doesn't depend on it.
  */
-left_out?: number, 
-/**
- * What the server said about those whom the question named. It doesn't need the chain to be there still.
- */
-answers?: Array<ChainAnswer>, 
-/**
- * The parts that it asked for and didn't get. Who waited for whom doesn't depend on them.
- */
-missing?: Array<MissingPart>, binding: FocusedRequestBinding, membership: FocusedRequestMembership, 
+chain?: ChainAnswers, binding: FocusedRequestBinding, membership: FocusedRequestMembership, 
 /**
  * Final request guard, separate from the earlier native point and from incident recovery.
  */

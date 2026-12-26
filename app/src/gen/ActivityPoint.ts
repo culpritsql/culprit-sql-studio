@@ -49,7 +49,8 @@ statement: DefinitionPayload,
  */
 previous?: PreviousRequest, 
 /**
- * Typed maintenance classification derived once at ingress from the original statement text
- * before S5 cuts maintenance statements. Carries only a closed enum, never SQL text or relation names.
+ * Typed maintenance classification derived once at ingress, from the original statement text before S5 cuts
+ * maintenance statements, or from what the server calls the work if it doesn't show the text. Carries only a closed
+ * enum, never SQL text or relation names.
  */
 statement_maintenance?: StatementMaintenance, };

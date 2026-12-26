@@ -2,6 +2,7 @@
 import type { DiagnosticAnalysisIssue } from "./DiagnosticAnalysisIssue";
 
 /**
- * A refused question may be asked again while its incident goes on. A stopped one isn't.
+ * A refused question may be asked again while its incident goes on, and one whose try broke a rule also later. A stopped
+ * one isn't.
  */
 export type SourceReadStageState<Answer> = { "kind": "pending" } | { "kind": "deferred", issue: DiagnosticAnalysisIssue, } | { "kind": "collecting" } | { "kind": "answered", answer: Answer, } | { "kind": "recovered" } | { "kind": "stopped", issue: DiagnosticAnalysisIssue, } | { "kind": "refused", issue: DiagnosticAnalysisIssue, };

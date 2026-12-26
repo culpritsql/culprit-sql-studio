@@ -5,4 +5,4 @@ import type { DerivedUnproven } from "./DerivedUnproven";
 /**
  * Whether what a row had named took the lock that the others wait for, as far as the server shows it.
  */
-export type LockTaker = { "kind": "statement", basis: DerivedLockBasis, } | { "kind": "probably-statement" } | { "kind": "last-request", basis: DerivedLockBasis, } | { "kind": "unknown", reason: DerivedUnproven, };
+export type LockTaker = { "kind": "statement", basis: DerivedLockBasis, } | { "kind": "probably-statement" } | { "kind": "last-request", basis: DerivedLockBasis, } | { "kind": "last-request-changes-object" } | { "kind": "unknown", reason: DerivedUnproven, };

@@ -24,9 +24,9 @@ totals: Array<StatementCounter>,
 /**
  * How many statements aren't listed because nothing of them has run since then.
  */
-unchanged: number, 
+unchanged: number, unlisted: UnlistedStatements, 
 /**
- * How many statements have run within others since then and aren't listed. The server counts their work in the
- * statements that called them too, so it isn't in the sum of the unlisted ones.
+ * The same for the statements that ran within others. The server counts their work in the statements that called
+ * them too, so it's a sum of its own.
  */
-nested: number, unlisted: UnlistedStatements, };
+nested: UnlistedStatements, };

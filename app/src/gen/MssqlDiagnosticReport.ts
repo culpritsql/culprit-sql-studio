@@ -2,4 +2,8 @@
 import type { CompilationAdmissionReport } from "./CompilationAdmissionReport";
 import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
 
-export type MssqlDiagnosticReport = { "kind": "page-wait", observation: DiagnosticEvidenceRef, blocking_contexts: Array<DiagnosticEvidenceRef>, } | { "kind": "page-wait-writers", observation: DiagnosticEvidenceRef, page: DiagnosticEvidenceRef, candidates: Array<DiagnosticEvidenceRef>, blocking_contexts: Array<DiagnosticEvidenceRef>, } | { "kind": "page-task-holders", observation: DiagnosticEvidenceRef, page: DiagnosticEvidenceRef, parent: DiagnosticEvidenceRef, } | { "kind": "request-memory", observation: DiagnosticEvidenceRef, peers: Array<DiagnosticEvidenceRef>, } | { "kind": "compilation-admission", report: CompilationAdmissionReport, };
+export type MssqlDiagnosticReport = { "kind": "page-wait", observation: DiagnosticEvidenceRef, blocking_contexts: Array<DiagnosticEvidenceRef>, 
+/**
+ * The wait was already over, so this only says what the page belonged to by then.
+ */
+after_wait?: boolean, } | { "kind": "page-wait-writers", observation: DiagnosticEvidenceRef, page: DiagnosticEvidenceRef, candidates: Array<DiagnosticEvidenceRef>, blocking_contexts: Array<DiagnosticEvidenceRef>, } | { "kind": "page-task-holders", observation: DiagnosticEvidenceRef, page: DiagnosticEvidenceRef, parent: DiagnosticEvidenceRef, } | { "kind": "request-memory", observation: DiagnosticEvidenceRef, peers: Array<DiagnosticEvidenceRef>, } | { "kind": "compilation-admission", report: CompilationAdmissionReport, };
