@@ -3,8 +3,11 @@ use crate::fixtures::blocking_rows::{Reader, activity_frame, metadata};
 use culprit_protocol::text_query::ArrayParameter;
 
 /// Answers for a server on which these sessions wait for these others. Nobody else waits.
+#[derive(Default)]
 struct Server {
     blocked_by: BTreeMap<u32, Vec<u32>>,
+    /// The login may not see what these sessions do.
+    hidden: BTreeSet<u32>,
     /// The process IDs that each question for the blockers was about.
     asked: Vec<Vec<u32>>,
     queries: usize,
@@ -36,7 +39,10 @@ impl QueryRead for Server {
         Ok(owners
             .map(|owner| {
                 let waiters: Vec<_> = targets.iter().filter(|pid| self.blocked_by[pid].contains(&owner)).collect();
-                let row = metadata(owner, "42", self.blocked_by.contains_key(&owner));
+                let row = match self.hidden.contains(&owner) {
+                    true => hidden(owner),
+                    false => metadata(owner, "42", self.blocked_by.contains_key(&owner)),
+                };
                 with(row, "blocking_waiters", serde_json::to_string(&waiters).unwrap())
             })
             .collect())
@@ -65,6 +71,15 @@ fn with(row: Row, name: &str, value: String) -> Row {
     Row::from_fields(known.chain([(name.to_owned(), Some(value))]))
 }
 
+/// What PostgreSQL 18 answers about a session of another role if the login isn't a member of `pg_read_all_stats`.
+fn hidden(pid: u32) -> Row {
+    let shown = [("observed_at", crate::fixtures::blocking_rows::AT), ("database_oid", "42"), ("database", "shop")];
+    let shown = shown.map(|(name, value)| (name.to_owned(), Some(value.to_owned())));
+    let unseen = ["backend_start", "backend_type", "query_start", "transaction_start", "state", "wait_event_type"];
+    let unseen = unseen.map(|name| (name.to_owned(), None));
+    Row::from_fields(shown.into_iter().chain([("pid".to_owned(), Some(pid.to_string()))]).chain(unseen))
+}
+
 fn wait(pid: u32, lock: &str, ms: u32) -> Row {
     with(with(metadata(pid, "42", true), "waited_lock", lock.into()), "lock_wait_ms", ms.to_string())
 }
@@ -87,7 +102,7 @@ fn facts_of(frame: &ActivityFrame, pid: u32) -> &crate::backend_activity::Backen
 #[tokio::test]
 async fn a_walk_from_a_crowd_reaches_the_end_of_the_chain_and_counts_whom_it_did_not_ask_about() {
     let blocked_by = (1..=100).map(|pid| (pid, vec![900])).chain([(900, vec![901])]).collect();
-    let mut server = Server { blocked_by, asked: vec![], queries: 0 };
+    let mut server = Server { blocked_by, ..Server::default() };
     // Session 50 has waited longest for the row. Session 7 is the only one that waits for another row.
     let session = |pid| match pid {
         50 => wait(pid, "row 1", 9_000),
@@ -115,7 +130,7 @@ async fn up_to_half_of_the_places_are_one_question_and_every_place_is_used() {
         [(1, vec![1], 0), (32, vec![32], 0), (33, vec![32, 1], 0), (64, vec![32, 32], 0), (65, vec![32, 32], 1)]
     {
         let blocked_by = (1..=sessions).map(|pid| (pid, vec![900])).collect();
-        let mut server = Server { blocked_by, asked: vec![], queries: 0 };
+        let mut server = Server { blocked_by, ..Server::default() };
         let (walk, _) = walk(&mut server, (1..=sessions).map(|pid| wait(pid, "row 1", 1_000 + pid)).collect()).await;
         assert_eq!(server.asked.iter().map(Vec::len).collect::<Vec<_>>(), rounds);
         assert_eq!((walk.asked.len() + walk.not_asked, walk.not_asked), (sessions as usize, not_asked));
@@ -131,7 +146,7 @@ async fn a_wait_for_more_sessions_than_fit_keeps_those_that_the_view_shows() {
     for (readers, expected) in [(64, observed), (65, cut), (100, cut)] {
         let owners: Vec<u32> = (101..=100 + readers).collect();
         let last = 100 + readers;
-        let mut server = Server { blocked_by: [(1, owners)].into(), asked: vec![], queries: 0 };
+        let mut server = Server { blocked_by: [(1, owners)].into(), ..Server::default() };
         let (walk, frame) = walk(&mut server, vec![wait(1, "table", 9_000), metadata(last, "42", false)]).await;
         let waiter = facts_of(&frame, 1);
         let named = waiter.wait.iter().flat_map(|wait| &wait.owners).filter_map(ActivityWaitOwner::session);
@@ -142,6 +157,20 @@ async fn a_wait_for_more_sessions_than_fit_keeps_those_that_the_view_shows() {
         assert_eq!((walk.status, waiter.blocking_status), expected, "{readers} readers");
         assert_eq!((walk.asked.len(), walk.not_asked), (1, 0));
     }
+}
+
+/// The server names whoever blocks also if the login may see nothing else of that session. So the answer names it too.
+#[tokio::test]
+async fn a_blocker_that_the_login_may_not_see_keeps_its_number() {
+    let mut server = Server { blocked_by: [(1, vec![900])].into(), hidden: [900].into(), ..Server::default() };
+    let (walk, frame) = walk(&mut server, vec![wait(1, "row 1", 9_000)]).await;
+    assert_eq!((walk.status, walk.not_asked), (BlockingClosureStatus::Observed, 0));
+    let waiter = facts_of(&frame, 1);
+    assert_eq!(waiter.blocking_status, ActivityBlockingStatus::Known);
+    let nobody_saw_when_it_began = ActivityWaitOwner::Session { id: "900".into(), generation: None };
+    assert_eq!(waiter.wait.as_ref().unwrap().owners, [nobody_saw_when_it_began.clone()]);
+    assert_eq!(unresolved_owners(&frame), [nobody_saw_when_it_began]);
+    assert_eq!(frame.records.len(), 1, "nothing is known of the other session, so it has no row");
 }
 
 #[tokio::test]
@@ -171,12 +200,12 @@ async fn an_answer_about_a_session_that_nobody_asked_for_ends_the_read() {
 async fn the_locks_of_a_chain_are_only_asked_for_if_somebody_waits_and_the_server_has_them() {
     let mut frame = activity_frame(vec![metadata(1, "42", true)]);
     for (version, asked) in [(180_000, BTreeSet::new()), (130_000, BTreeSet::from([0]))] {
-        let mut server = Server { blocked_by: BTreeMap::new(), asked: vec![], queries: 0 };
+        let mut server = Server { blocked_by: BTreeMap::new(), ..Server::default() };
         assert!(!relation_locks::read(&mut server, &mut frame, version, &asked).await.unwrap());
         name_locks(&mut server, &mut frame, version, &asked).await.unwrap();
         assert_eq!(server.queries, 0, "{version}");
     }
-    let mut server = Server { blocked_by: BTreeMap::new(), asked: vec![], queries: 0 };
+    let mut server = Server { blocked_by: BTreeMap::new(), ..Server::default() };
     name_locks(&mut server, &mut frame, MIN_LOCK_VERSION, &BTreeSet::from([0])).await.unwrap();
     assert_eq!(server.queries, 1);
 }

@@ -58,7 +58,8 @@ impl ActivityRow {
     pub fn decode(row: &impl NativeRow, database_oid: &str, grammar: &GrammarProfile) -> Result<Option<Self>> {
         let pid = required(row, "pid")?;
         pid.parse::<u32>().map_err(|_| invalid())?;
-        let state = required(row, "state")?;
+        // A server tells a login without the right to see a session its number, and NULL for what it does.
+        let Some(state) = row.value("state").ok_or_else(invalid)? else { return Ok(None) };
         let active = matches!(state, "active" | "fastpath function call");
         if !active && !matches!(state, "idle" | "idle in transaction" | "idle in transaction (aborted)") {
             return Ok(None);
@@ -588,6 +589,12 @@ mod tests {
         .unwrap();
         assert_eq!(hidden.native_rows, 1);
         assert!(hidden.rows[0].1.is_none());
+        let unseen = [("observed_at", Some(NOW)), ("pid", Some("7")), ("state", None), ("backend_start", None)];
+        let grammar = culprit_yugabyte_portable::PROFILE.grammar();
+        assert!(ActivityRow::decode(&Row(unseen), "42", grammar).unwrap().is_none());
+        let nobody_asked = Row([unseen[0], unseen[1], unseen[3]]);
+        let refused = ActivityRow::decode(&nobody_asked, "42", grammar).err().unwrap();
+        assert_eq!(CollectionStop::from_error(&refused), CollectionStop::InvalidPage, "an answer without the column");
 
         let inconsistent = ready(acquire("42", culprit_yugabyte_portable::PROFILE.grammar(), 1, |_| {
             std::future::ready(Ok(vec![actor(NOW, None, "disabled"), actor(START, None, "disabled")]))
