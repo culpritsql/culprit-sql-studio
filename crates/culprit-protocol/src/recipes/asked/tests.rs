@@ -71,7 +71,7 @@ fn whatever_the_declaration_forgets_is_named() {
         _ => Asks::OtherCase(SharedTrigger::Deadlock),
     };
     let mistakes = questions.mistakes(&ship());
-    assert_eq!(mistakes.len(), 4, "{mistakes:?}");
+    assert_eq!(mistakes.len(), SharedTrigger::ALL.len() - 1, "only a lock wait asks: {mistakes:?}");
     assert!(mistakes[0].starts_with("LongRequest"), "{mistakes:?}");
 }
 
