@@ -179,17 +179,29 @@ mod tests {
     #[test]
     fn a_scan_keeps_its_findings_and_says_so_if_nobody_can_say_who_is_responsible() {
         let (engine, fixture) = engine_fixtures().into_iter().next().unwrap();
-        let mut snapshot: Snapshot = serde_json::from_str(fixture).unwrap();
+        let named: Snapshot = serde_json::from_str(fixture).unwrap();
+        let mut nameless = named.clone();
         // Its rows can't be named.
-        snapshot.id.clear();
+        nameless.id.clear();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
-        let report = analyze_admitted(snapshot, &[], &roster, roster.require(&engine).unwrap()).unwrap();
-        assert!(!report.findings.is_empty());
-        for finding in &report.findings {
-            assert!(finding.facts.case.is_none());
-            let said = finding.caveats.last().unwrap();
-            assert!(said.starts_with("Culprit couldn't work out who is responsible for this: "), "{said}");
+        let owner = roster.require(&engine).unwrap();
+        let [named, nameless] =
+            [named, nameless].map(|snapshot| analyze_admitted(snapshot, &[], &roster, owner).unwrap().findings);
+        assert_eq!(nameless.len(), named.len());
+        let mut without_an_answer = 0;
+        for finding in &nameless {
+            let named = named.iter().find(|named| named.id == finding.id).unwrap();
+            let Some(case) = &finding.facts.case else {
+                without_an_answer += 1;
+                let said = finding.caveats.last().unwrap();
+                assert!(said.starts_with("Culprit couldn't work out who is responsible for this: "), "{said}");
+                continue;
+            };
+            // It names no row, so it needs no name for one.
+            assert!(case.participants.is_empty(), "{}", finding.id);
+            assert_eq!((Some(case), &finding.caveats), (named.facts.case.as_ref(), &named.caveats), "{}", finding.id);
         }
+        assert!((1..nameless.len()).contains(&without_an_answer), "{without_an_answer} of {}", nameless.len());
     }
 
     #[test]
