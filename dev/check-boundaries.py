@@ -4264,6 +4264,38 @@ def verify_original_digests(root, rust):
     return unseen
 
 
+# A name covers what every reader sees of the references in it (`capture_id`, `Digest::id`). A digest there would cover the
+# hidden values too, and each guess of one would give another name. These functions make a name of references and show it.
+SHOWN_NAMES = {Path("crates") / path: names for path, names in {
+    "culprit-protocol/src/custody.rs": {"key"}, "culprit-protocol/src/diagnostic_capture.rs": {"work_key"},
+    "culprit-protocol/src/derived_diagnosis/description.rs": {"expected_analysis_id"},
+    "culprit-protocol/src/diagnostic_revision.rs": {"expected_id"},
+    "culprit-protocol/src/diagnostic_revision/history.rs": {"episode_id"},
+    "culprit-protocol/src/diagnostic_revision/investigations.rs": {"key", "population_stage_key"},
+    "culprit-protocol/src/activity/focus.rs": {"focus_key"}, "culprit-protocol/src/recipes/cost.rs": {"key"},
+    "culprit-core/src/collector_diagnostics.rs": {"step_id"}, "culprit-core/src/telemetry/investigations.rs": {"id"},
+    "culprit-core/src/telemetry/source_read.rs": {"key"}, "culprit-warehouse/src/replay/artifacts/text.rs": {"binding"},
+    "engines/mssql/knowledge/src/request_work/page_waits.rs": {"task_population_focus_key"},
+    "engines/mssql/knowledge/src/request_work/page_waits/focus/holders.rs": {"encoded_key"},
+    "engines/mssql/knowledge/src/request_work/page_waits/focus/writers.rs": {"encoded_key"},
+    "engines/postgres/knowledge/src/transaction_metadata.rs": {"key"},
+}.items()}
+PROOF_MADE = re.compile(r"\b(?:Digest\s*::\s*(?:json|sha256)|\w*digest|hash)\s*\(")
+
+
+def verify_shown_names(root, rust):
+    """An ID that somebody is shown never covers a digest, so nobody can try values on it."""
+    unseen = {f"{path} {name}" for path, names in SHOWN_NAMES.items() for name in names}
+    for _, relative, module in modules_outside(root, rust):
+        for name in SHOWN_NAMES.get(relative, ()):
+            for made in re.finditer(rf"\bfn\s+{name}\b[^;{{]*\{{", module.syntax):
+                unseen.discard(f"{relative} {name}")
+                end = after_balanced(module.syntax, made.end(), BRACES, "{")
+                refuse_found(PROOF_MADE.search(module.syntax, made.end(), end), relative, module, rust,
+                             f"{name} is shown and would cover hidden values; make it with capture_id or Digest::id")
+    return unseen
+
+
 def verify_every_rust_file_is_compiled(root):
     """A rebase can leave a file in a folder that moved, or a test file that `tests/all.rs` doesn't list."""
     rust = RustSources(root, strict=True, include_tests=True)
@@ -4792,6 +4824,8 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_engine_owner_implementations(root, rust)
     verify_verdict_owner(root, rust)
     verify_reader_scopes(root, rust)
+    if (gone := verify_shown_names(root, rust)) and rust.strict:
+        raise RuntimeError(f"SHOWN_NAMES lists functions that are gone: {sorted(gone)}")
     if (gone := verify_original_digests(root, rust)) and rust.strict:
         raise RuntimeError(f"PLAIN_DIGESTS names fields that are gone: {', '.join(sorted(gone))}")
     native_selector = verify_native_spec_boundary(root, rust)

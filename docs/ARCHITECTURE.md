@@ -1439,8 +1439,13 @@ archive takes them from its own manifest and checks the row against them. A text
 that covers only masked text, names or what Culprit itself wrote stays plain text, and `dev/check-boundaries.py` lists
 each of those with its reason.
 
-`revision_id`, `analysis_id` and the keys made from references stay as they are, though they cover those references. Somebody
-who already knows the entire rest of the unmasked row and of its capture could test a guess against them. We accept that limit.
+An ID names something, and a digest proves it. Only the second one covers what is hidden. An ID made from references, such as
+`episode_id`, `revision_id`, `analysis_id` or the `key` of a reference, covers what every reader sees of them
+(`capture_id`, from `Digest::id`). So it's the same whatever a row hides, and a reader has nothing to test a guess on: for a
+capture with one view whose only hidden value is a tax number, everything else that a digest covers is public. Rows and
+captures stay apart by the ID of their read and their place in it. An ID proves nothing. Whoever has to know that nothing was
+exchanged compares the reference itself or its `proof`, which covers the digests and has the type `OriginalDigest`.
+`dev/check-boundaries.py` refuses a digest in place of these IDs.
 
 What is written for a reader never gets into a store. A surface opens the scope of a reader, and without one its writer
 assumes a reader without the originals (`for_any_reader`). Whatever writes a file, a journal, a warehouse row or a digest does

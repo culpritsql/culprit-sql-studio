@@ -1911,7 +1911,7 @@ class OriginalDigestTests(unittest.TestCase):
 
     def test_a_written_digest_has_the_type_that_withholds_itself_or_a_reason(self):
         for field in ("pub row_sha256: String", "pub text_md5: Option<String>", "plan_fingerprint: culprit_model::Digest",
-                      "sha256: &'a str", "definition_version: String"):
+                      "sha256: &'a str", "definition_version: String", "record_id: String"):
             for source in (f"#[derive(Clone, Serialize)]\npub struct Row<'a> {{ pub id: String, {field} }}",
                            f"#[derive(Serialize, TS)]\n#[serde(tag = \"kind\")]\nenum Row {{ Known {{ {field}, }}, Gone }}"):
                 with self.subTest(source=source), self.assertRaisesRegex(RuntimeError, "OriginalDigest"):
@@ -1924,6 +1924,27 @@ class OriginalDigestTests(unittest.TestCase):
         gone = self.verify("#[derive(Serialize)]\npub struct WorkName { pub sha256: Digest }")
         self.assertNotIn("WorkName.sha256", gone)
         self.assertIn("RowReceipt.payload_digest", gone)
+
+
+class ShownNameTests(unittest.TestCase):
+    def verify(self, made):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "crates/culprit-protocol/src"
+            source.mkdir(parents=True)
+            (source.parent / "Cargo.toml").write_text('[package]\nname = "culprit-protocol"\n')
+            (source / "lib.rs").write_text("mod custody;")
+            (source / "custody.rs").write_text(f"fn key(&self) -> Result<String> {{ if x {{ return Err(e); }} {made} }}\n"
+                                               "fn proof(&self) -> Result<OriginalDigest> { capture_digest(self) }")
+            return BOUNDARIES.verify_shown_names(root, BOUNDARIES.RustSources(root))
+
+    def test_a_name_never_covers_a_digest(self):
+        gone = self.verify("capture_id(self)")
+        self.assertNotIn("crates/culprit-protocol/src/custody.rs key", gone)
+        self.assertIn("crates/culprit-protocol/src/diagnostic_revision.rs expected_id", gone)
+        for made in ("capture_digest(self)", "Digest::json(self)", "digest(&bytes)", "hash(self)"):
+            with self.subTest(made=made), self.assertRaisesRegex(RuntimeError, "key is shown"):
+                self.verify(made)
 
 
 class VerdictOwnerTests(unittest.TestCase):
