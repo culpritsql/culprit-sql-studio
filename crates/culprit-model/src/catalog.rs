@@ -9,12 +9,9 @@ pub use options::{StorageParameter, TableOptions};
 mod expression;
 pub use expression::{CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES};
 
-use crate::{
-    IndexState,
-    dialect::grammar::strip_direction,
-    i18n::{Message, MessageValue},
-    message,
-};
+use crate::{IndexState, dialect::grammar::strip_direction, i18n::Message};
+#[cfg(not(culprit_browser_catalog))]
+use crate::{i18n::MessageValue, message};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
 #[engine_owners(api = crate)]

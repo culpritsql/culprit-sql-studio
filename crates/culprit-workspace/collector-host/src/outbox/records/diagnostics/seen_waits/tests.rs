@@ -62,7 +62,7 @@ fn an_hour_has_one_page_for_each_thing_and_the_longest_wait_comes_first() {
     save(&mut journal, "archive", &page(1, Some(row("1")), Some(9_000), 10));
     assert_eq!(kept(&journal, "orders", 1), [long.clone(), short.clone(), unknown.clone()]);
     let first = journal.with_conn(|conn| seen_waits_in(conn, "orders", &at(1), 1)).unwrap();
-    assert_eq!(first, [long.clone()]);
+    assert_eq!(first, std::slice::from_ref(&long));
 
     let find = |waited_for: Option<ObservedWaitResource>| {
         journal.with_conn(|conn| seen_waits_for(conn, "orders", &at(1), waited_for.as_ref())).unwrap()

@@ -8,9 +8,8 @@ use crate::collector::{
     diagnostics::{DiagnosticPolicies, Planted, analyze_pending, compare_later_read},
     outbox::{pass, tests::eviction},
 };
-use culprit_collector::failing::Stage;
+use culprit_collector::{delivery::recovery::RecoveryStore as _, failing::Stage};
 use culprit_core::telemetry::{ActivitySessionContext, DIAGNOSTIC_CONTROLLER_VERSION, SessionNativeContext};
-use culprit_evidence::delivery::recovery::RecoveryRead as _;
 use culprit_model::{derived_diagnosis::DerivedPlanLink, identity::SessionLifecycle};
 use culprit_mssql::{
     activity::session_context::{MssqlRequestExecution, MssqlSessionContext, MssqlSessionTimeTokens},

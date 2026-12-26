@@ -53,6 +53,7 @@ pub mod measurement;
 mod named_fields;
 pub mod native_counters;
 pub mod native_failures;
+#[cfg(not(culprit_browser_catalog))]
 pub mod outlook;
 #[cfg(not(culprit_browser_catalog))]
 pub mod period;
@@ -114,6 +115,7 @@ pub mod time;
 mod ts_exports;
 #[cfg(not(culprit_browser_catalog))]
 pub mod wait_categories;
+#[cfg(not(culprit_browser_catalog))]
 pub mod wait_resources;
 #[cfg(not(culprit_browser_catalog))]
 pub mod waits;

@@ -67,6 +67,10 @@ impl Check for CaptureFinding {
 /// A check that reports whatever this makes of its one finding.
 pub(super) struct Reports(pub fn(Finding) -> Vec<Finding>);
 impl Check for Reports {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        CaptureFinding { many: false }.responsible()
+    }
+
     fn info_in(&self, engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
         CaptureFinding { many: false }.info_in(engines)
     }

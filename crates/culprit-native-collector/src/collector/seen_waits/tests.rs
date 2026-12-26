@@ -60,7 +60,7 @@ fn an_hour_is_explained_with_the_waits_that_its_own_polls_saw() {
     };
     let [from, until] = [&history.interval.from, &history.interval.until].map(|at| {
         let at = UtcInstant::parse(at).unwrap();
-        (*at.datetime() - chrono::TimeDelta::hours(1)).to_rfc3339()
+        (at.datetime() - chrono::TimeDelta::hours(1)).to_rfc3339()
     });
     (history.interval.from, history.interval.until) = (from, until);
     assert_eq!(found(&journal, &before), [vec![5_000]]);
