@@ -22,8 +22,7 @@ use culprit_mssql_provider::native_test_support::scripted::{
 };
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
-    CollectionTarget, OutboxStatus, RecipePurpose, TelemetryStream, connection::ConnectionSpec,
-    source_observation::SourceObservation,
+    CollectionTarget, RecipePurpose, TelemetryStream, connection::ConnectionSpec, source_observation::SourceObservation,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -695,7 +694,7 @@ impl Collector {
     }
 
     /// What `outbox status` tells of the queue.
-    pub(super) async fn queue(&self) -> OutboxStatus {
+    pub(super) async fn queue(&self) -> culprit_core::telemetry::OutboxStatus {
         let queue = Outbox::inspect(&self.config.state.join("outbox"), 100, None).await.unwrap();
         assert_eq!(queue.next_cursor, None);
         queue

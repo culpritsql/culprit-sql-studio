@@ -5,7 +5,7 @@ use culprit_core::telemetry::TelemetryRecord;
 use culprit_model::{ErrorDetail, Result, Roster, error_detail::DeliveryProblem};
 use culprit_mssql::labelled::labelled;
 use culprit_mssql_portable::capture::LabelledSection;
-use culprit_protocol::query_definitions::NativeDefinitionIdentity;
+use culprit_protocol::{query_definitions::NativeDefinitionIdentity, saved_report::Archive};
 use culprit_workspace::{
     evidence::{
         Analysis, archive_analyses,

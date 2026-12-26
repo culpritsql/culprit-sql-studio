@@ -91,7 +91,7 @@ async fn mapped_input(kind: &str) -> (Harness, DiagnosticInput) {
         snapshot,
         culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
             result: Box::new(ActivityWaitFocusResult {
-                focus: *focus,
+                focus: focus.clone(),
                 observed_from: page.observed_from.clone(),
                 observed_until: page.observed_until.clone(),
                 source: FocusSourceState::Matched,

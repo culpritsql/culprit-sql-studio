@@ -351,7 +351,7 @@ fn assert_captured(report: &culprit_core::Report, original: &Captured) {
     assert_eq!(view.entries[0].metrics[0].text.as_deref(), Some("9007199254740993"));
     assert_eq!(view.context.observed_from, "2020-01-01T12:00:00Z");
     assert_ne!(view.context.observed_from, report.snapshot.taken_at);
-    let retained = report.evidence.as_ref().unwrap().collected.as_ref().unwrap();
+    let retained = report.evidence.as_ref().unwrap().collected.as_deref().unwrap();
     assert_eq!(culprit_mssql::facts::scan::cached_runtime(retained), Some(read));
 }
 

@@ -93,7 +93,7 @@ fn a_new_wait_for_a_definition_brings_one_more_list_and_then_the_source_rests_ag
     for wait in ["LCK_M_SCH_M", "LCK_M_SCH_S"] {
         let live = Live::new();
         live.listed(S(0), &sessions(&[("61", "LCK_M_X", 5)]), Some(400));
-        let changed = |seconds| sessions(&[("61", "LCK_M_X", 5 + seconds), ("62", wait, seconds - 2)]);
+        let changed = |seconds: u64| sessions(&[("61", "LCK_M_X", 5 + seconds), ("62", wait, seconds - 2)]);
         assert_eq!(live.shown(S(3), &changed(3)), None);
         live.listed(S(3), &changed(3), Some(400));
         assert_eq!(live.shown(S(5), &changed(5)), Some(vec!["61".into(), "62".into()]));

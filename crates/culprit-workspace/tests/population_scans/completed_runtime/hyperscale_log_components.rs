@@ -62,7 +62,7 @@ fn assert_original(report: &culprit_core::Report, source: &CollectionDescription
     }
     assert_eq!(
         culprit_mssql::facts::scan::saved_section(
-            report.evidence.as_ref().unwrap().collected.as_ref().unwrap(),
+            report.evidence.as_ref().unwrap().collected.as_deref().unwrap(),
             LabelledSection::HyperscaleLogComponents,
         ),
         Some(read)

@@ -27,7 +27,7 @@ fn assert_original(report: &Report, source: &CollectionDescription) {
     assert_eq!(view.header.observed_rows, Some(rows));
     assert_eq!(view.value("feature_observed_at").unwrap().shown(), "2020-01-01T12:00:00.2Z");
     assert_ne!(context.observed_from, report.snapshot.taken_at);
-    let retained = report.evidence.as_ref().unwrap().collected.as_ref().unwrap();
+    let retained = report.evidence.as_ref().unwrap().collected.as_deref().unwrap();
     assert_eq!(culprit_mssql::facts::scan::saved_section(retained, LabelledSection::TempdbMetadataMemory), Some(read));
 }
 

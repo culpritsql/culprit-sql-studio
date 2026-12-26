@@ -79,7 +79,7 @@ fn assert_original(report: &Report, source: &CollectionDescription) {
     assert!(selected(report).limitations.contains(&culprit_model::t!("view.performance_counters.limit.historical")));
     assert_eq!(
         culprit_mssql::facts::scan::database_performance_counters(
-            report.evidence.as_ref().unwrap().collected.as_ref().unwrap()
+            report.evidence.as_ref().unwrap().collected.as_deref().unwrap()
         ),
         culprit_mssql::facts::scan::database_performance_counters(&report.snapshot),
     );

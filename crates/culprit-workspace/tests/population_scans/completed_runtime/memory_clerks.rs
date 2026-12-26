@@ -70,7 +70,7 @@ fn assert_original(report: &Report, source: &CollectionDescription) {
     assert_eq!(view.value("observed_from").unwrap().shown(), context.observed_from);
     assert_eq!(view.body.entries[0].value("pages_kb").unwrap().shown(), "9007199254740993");
     assert_eq!(view.body.entries[0].value("shared_memory_reserved_kb"), Some(&SectionCell::Missing));
-    let evidence = report.evidence.as_ref().unwrap().collected.as_ref().unwrap();
+    let evidence = report.evidence.as_ref().unwrap().collected.as_deref().unwrap();
     assert_eq!(culprit_mssql::facts::scan::saved_section(evidence, LabelledSection::MemoryClerks), Some(read));
     assert!(
         report.snapshot.pressure.as_ref().is_none_or(|pressure| {

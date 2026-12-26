@@ -263,14 +263,14 @@ async fn contradictory_parent_generation_or_object_kind_withdraws_schema_while_s
     }
 }
 
-fn table_record(table: MssqlTableSnapshot) -> TelemetryRecord {
+fn table_record(table: culprit_mssql::catalog::tables::MssqlTableSnapshot) -> TelemetryRecord {
     use culprit_core::{
         Observation, ObservationBody,
         facts::{EngineFact, MssqlFact},
     };
     let key = table.identity.key().unwrap();
     let body = ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlTable(Box::new(table))));
-    TelemetryRecord::Operational(Observation::sample(source_id::TABLES, key, body))
+    TelemetryRecord::Operational(Observation::sample(culprit_model::coverage::sources::TABLES, key, body))
 }
 
 /// A capture that read exactly these rows and nothing less.

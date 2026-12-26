@@ -29,7 +29,7 @@ fn assert_original(report: &Report, source: &CollectionDescription) {
     assert!(reports(report)[0].limitations.contains(&culprit_model::t!("view.table_memory.limit.historical")));
     assert_eq!(
         culprit_mssql::facts::scan::SavedOriginals::TableMemory
-            .copies(report.evidence.as_ref().unwrap().collected.as_ref().unwrap()),
+            .copies(report.evidence.as_ref().unwrap().collected.as_deref().unwrap()),
         culprit_mssql::facts::scan::SavedOriginals::TableMemory.copies(&report.snapshot)
     );
 }

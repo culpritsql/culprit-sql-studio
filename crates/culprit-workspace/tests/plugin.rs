@@ -475,10 +475,9 @@ impl ProviderReads for SharedResourceReplay {
                 snapshot.observations.push(culprit_core::Observation::new(
                     culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE.into(),
                     culprit_model::MeasurementScope::Server,
-                    culprit_core::ObservationBody::Engine(
-                        culprit_core::facts::MssqlFact::InstanceResourcesRead(Box::new(instance_resources_read()))
-                            .into(),
-                    ),
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::InstanceResourcesRead(Box::new(instance_resources_read())),
+                    )),
                 ));
             }
             SharedResourceEvidence::MemoryClerks => {
