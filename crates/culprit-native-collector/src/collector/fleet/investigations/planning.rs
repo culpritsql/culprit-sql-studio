@@ -126,6 +126,10 @@ impl<'a> ReasonFor<'a> {
             Self::Followup(focus) => Some(focus),
         }
     }
+
+    fn key(self, episode: &DiagnosticEpisode) -> Result<String> {
+        capture_digest(&(&episode.id, self.followup()))
+    }
 }
 
 impl<'a> EpisodeQuestion<'a> {
@@ -337,7 +341,7 @@ impl<'a> Questions<'a> {
                 if self.has_lost_its_server(outbox, target, episode, binding).await? {
                     for question in &available {
                         let issue = DiagnosticAnalysisIssue::SourceChanged;
-                        self.explain(outbox, sample, episode, question, issue, &mut said).await?;
+                        self.explain(outbox, sample, target, episode, question, issue, &mut said).await?;
                     }
                 }
                 continue;
@@ -388,7 +392,7 @@ impl<'a> Questions<'a> {
                     }
                     Err(Unasked::NotNow) => {}
                     Err(Unasked::Never(issue)) => {
-                        self.explain(outbox, sample, episode, question, issue, &mut said).await?;
+                        self.explain(outbox, sample, target, episode, question, issue, &mut said).await?;
                     }
                     Err(Unasked::Failed(error)) => self.lose(outbox, (target, binding), episode, key, error)?,
                 }
@@ -522,21 +526,31 @@ impl<'a> Questions<'a> {
         Ok(PreparedInvestigation { intent, job, route_revision: route.revision, question: key.to_owned(), note: None })
     }
 
-    /// Says once in a search why nobody asks this question.
+    /// Says once in a search why this connection can't ask the question.
+    #[allow(clippy::too_many_arguments)]
     async fn explain<'b>(
         &self,
         outbox: &mut Outbox,
         sample: &DiagnosticCaptureRef,
+        target: &FleetTarget,
         episode: &DiagnosticEpisode,
         question: &EpisodeQuestion<'b>,
         issue: DiagnosticAnalysisIssue,
         said: &mut Vec<ReasonFor<'b>>,
     ) -> Result<()> {
         let Some(about) = question.reason_for().filter(|about| !said.contains(about)) else { return Ok(()) };
+        let (key, known) = (about.key(episode)?, question.issue(episode));
+        if known.is_some_and(DiagnosticAnalysisIssue::outlasts_polls) && !self.bindings.gave_reason(&key, &target.id) {
+            return Ok(());
+        }
         said.push(about);
+        let is_known = known == Some(&issue);
         if leave_unasked(outbox, sample, episode, about.followup(), issue).await? {
             self.evidence.round.finished_one();
+        } else if !is_known {
+            return Ok(());
         }
+        self.bindings.remember_who_gave(key, &target.id);
         Ok(())
     }
 

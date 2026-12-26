@@ -2204,9 +2204,10 @@ allowance. Planning resumes within an incident when its per-pass work limit is r
 An open question that nobody can ask says why in its incident: its cost isn't approved, no recipe asks it, the settings
 changed, its original sample is lost, nothing on the collector's disk proves which connection recorded that sample, or
 the server refused it. The reason stays through later polls until the question can be asked, and then the incident says
-that it waits for its turn. After a restart of the server, or when the connection of an incident leads to another server
-and no other saved connection leads back to the first one, the incident says that its server no longer answers there.
-The collector doesn't ask the other server.
+that it waits for its turn. If two saved connections with different rights lead to the same database, the incident keeps
+the reason of the one that gave it first, and only that one replaces it. After a restart of the server, or when the
+connection of an incident leads to another server and no other saved connection leads back to the first one, the incident
+says that its server no longer answers there. The collector doesn't ask the other server.
 
 A later activity sample that loses a statement token cannot cancel an unanswered question about an already pinned
 original. A token missing from the original remains missing. The native reader still checks the original request

@@ -300,13 +300,17 @@ impl Runtime {
 
     /// What the fleet does right after a poll or a follow-up of its only database.
     pub(super) async fn follow_read(&mut self) {
+        self.follow_read_of(0).await;
+    }
+
+    pub(super) async fn follow_read_of(&mut self, target: usize) {
         let owners = QueueOwners {
             backend: &self.fixture.backend,
             journal: &self.fixture.journal,
             storage: &mut CaptureStorage::local(&mut self.fixture.outbox),
             scheduler: &mut self.scheduler,
         };
-        let target = &self.fixture.inventory.targets[0].id;
+        let target = &self.fixture.inventory.targets[target].id;
         self.investigations.follow_read(owners, self.started, target, &CancellationToken::new()).await.unwrap();
     }
 

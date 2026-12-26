@@ -161,6 +161,9 @@ impl ObservationReader<BuiltinCaptureFiles> for Reader {
     }
 }
 
+/// Another saved connection to the same database. Its login may ask no question.
+pub(in crate::collector::fleet::investigations) const WITHOUT_RECIPES: &str = "without-recipes";
+
 /// What happens while a question is prepared, or between its admission and its first statement.
 #[derive(Clone, Copy, Debug)]
 pub(in crate::collector::fleet::investigations) enum Meanwhile {
@@ -266,7 +269,10 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
     fn validate_target(&self, _: &str) -> Result<()> {
         Ok(())
     }
-    fn telemetry_recipes(&self, _: &str) -> Result<Vec<RecipeDescriptor>> {
+    fn telemetry_recipes(&self, connection: &str) -> Result<Vec<RecipeDescriptor>> {
+        if connection == WITHOUT_RECIPES {
+            return Ok(vec![]);
+        }
         let mut recipe = self.recipe.clone();
         if self.loses_catalog.as_ref().is_some_and(|began| began.swap(true, Ordering::SeqCst)) {
             recipe.version = 0;

@@ -31,6 +31,9 @@ pub(in crate::collector::fleet) struct RouteBindings {
     planning: Mutex<PlanningPosition>,
     /// Questions that broke a rule. Nobody tries them again before a new poll changes them.
     lost: Mutex<BTreeSet<String>>,
+    /// Which target gave the reason that an incident shows for one of its questions. Two connections to the same database
+    /// can have different rights, and each would write its own reason over the one of the other with every poll.
+    reasons: Mutex<BTreeMap<String, String>>,
     /// For the questions about the database that was just read.
     pub(super) planning_time: RoundTime,
     /// For the search through the incidents of all databases.
@@ -222,6 +225,21 @@ impl RouteBindings {
 
     pub fn get(&self, target: &str) -> Option<&RouteBinding> {
         self.routes.get(target)
+    }
+
+    /// Whether this target may replace a reason that lasts. Nobody knows who gave it before the collector started.
+    pub(super) fn gave_reason(&self, question: &str, target: &str) -> bool {
+        let reasons = self.reasons.lock().unwrap_or_else(PoisonError::into_inner);
+        reasons.get(question).is_none_or(|by| by == target)
+    }
+
+    /// Forgets all others once there are too many of them. Then each can be replaced once more.
+    pub(super) fn remember_who_gave(&self, question: String, target: &str) {
+        let mut reasons = self.reasons.lock().unwrap_or_else(PoisonError::into_inner);
+        if reasons.len() >= culprit_protocol::MAX_DIAGNOSTIC_EPISODES {
+            reasons.clear();
+        }
+        reasons.insert(question, target.into());
     }
 
     /// False when this connection has given the same reason before, and has answered nothing in between.

@@ -1,8 +1,9 @@
 //! A question that nobody asks says why in its incident, and costs the server nothing.
 
+use super::super::Investigations;
 use super::{
     runtime::Runtime,
-    support::{Frame, Harness},
+    support::{Frame, Harness, WITHOUT_RECIPES},
 };
 use crate::{capture_fixtures::investigations::investigation_fixture, collector::diagnostics::Planted};
 use culprit_core::telemetry::*;
@@ -109,6 +110,49 @@ async fn a_question_whose_connection_nothing_proves_is_never_sent_and_says_so_on
     runtime.fixture.backend.saved_connection = Some("saved-source");
     assert!(runtime.enroll().await);
     assert_eq!(runtime.only_issue().await, Some(Queued));
+}
+
+/// Each poll of the one connection is followed by one of the other. Both see the same incident, and neither may ask about
+/// it, each for a reason of its own.
+#[tokio::test]
+async fn two_connections_to_one_database_do_not_write_over_the_reason_of_each_other() {
+    use DiagnosticAnalysisIssue::{CostUnqualified, Queued, Unsupported};
+    for first in [0, 1] {
+        let mut runtime = Runtime::new().await;
+        let rows = runtime.fixture.backend.activity.records.clone();
+        let inventory = &mut runtime.fixture.inventory;
+        let other =
+            FleetTarget { id: "other".into(), connection: WITHOUT_RECIPES.into(), ..inventory.targets[0].clone() };
+        inventory.targets.push(other);
+        let bindings = std::mem::take(&mut runtime.investigations.bindings);
+        runtime.investigations = Investigations::new(&runtime.fixture.inventory, "one");
+        runtime.investigations.bindings = bindings;
+        runtime.fixture.backend.accept = false;
+        assert_eq!(runtime.only_issue().await, Some(Queued));
+
+        let before = runtime.written().await;
+        for poll in 1..=20 {
+            runtime.next_baseline(rows.clone()).await;
+            let binding = runtime.investigations.bindings.get("target").unwrap();
+            let (source, revision) = (binding.source.clone(), binding.revision.clone());
+            runtime.investigations.bindings.observe("other", &source, &revision).unwrap();
+            for target in [first, 1 - first] {
+                runtime.follow_read_of(target).await;
+            }
+            assert!(!runtime.enroll().await);
+            assert_eq!(runtime.only_issue().await, Some([CostUnqualified, Unsupported][first].clone()));
+            assert_eq!(runtime.written().await, before + poll + 1, "poll {poll}");
+        }
+        // The other one keeps silent, also while the connection that gave the reason is away.
+        runtime.investigations.bindings.invalidate(["target", "other"][first]);
+        assert!(!runtime.enroll().await);
+        assert_eq!(runtime.written().await, before + 21);
+        // As soon as one of them may ask, its question ends the reason of the other.
+        runtime.fixture.backend.accept = true;
+        runtime.next_baseline(rows).await;
+        assert!(runtime.enroll().await);
+        assert_eq!(runtime.only_issue().await, Some(Queued));
+    }
 }
 
 fn server(name: &str, start: Option<String>) -> SourcePartition {
