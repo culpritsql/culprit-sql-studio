@@ -7,6 +7,7 @@ use crate::evidence::{NativeProjection, NativeRange};
 use crate::{IndexStat, TableStat, telemetry::*};
 use culprit_evidence::original_projection::catalog::selection::CatalogInputs;
 use culprit_evidence::original_projection::catalog::{provenance::CatalogProvenance, rows::CatalogRows};
+use culprit_model::LocalizedText;
 use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, synthesis_catalog::coverage::CatalogCoverage};
 mod reading;
 pub use reading::{CatalogRules, catalog_section_in};
@@ -94,6 +95,11 @@ impl CatalogContext {
     /// The sources that these catalogs brought.
     pub(super) fn sources(&self) -> impl Iterator<Item = &culprit_model::SourceId> {
         self.coverage.recorded()
+    }
+
+    /// The catalogs of which only a part was read, each with the reason.
+    pub(super) fn left_out(&self) -> &[(SnapshotDataset, LocalizedText)] {
+        self.coverage.left_out()
     }
 
     pub(super) fn indexes_complete(&self) -> bool {

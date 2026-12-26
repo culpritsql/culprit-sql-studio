@@ -72,6 +72,7 @@ pub(in crate::retained_synthesis) fn analyze_selected(
     let companion_inputs = context.inputs().iter().copied().filter(|&idx| idx > 0).collect();
     let issues = context.issues().to_vec();
     let is_of_indexes = header.dataset == DatasetFields::Indexes && context.indexes_complete();
+    super::own::explain_missing(engine.owner(), &source.target, context.left_out(), &mut snapshot.server.missing);
     let provenance = context.apply_primary(&mut snapshot, engine.owner().tables_dataset_proves_statistics_coverage());
     let unread = if is_of_indexes {
         super::index_reads::count_unread(primary, &provenance, earlier, &mut snapshot)?

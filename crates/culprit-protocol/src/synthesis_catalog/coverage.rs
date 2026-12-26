@@ -14,6 +14,7 @@ pub struct CatalogCoverage<D> {
     issues: Vec<Issue>,
     native: Vec<SourceOutcome>,
     canonical: Vec<SourceOutcome>,
+    left_out: Vec<(D, LocalizedText)>,
 }
 
 impl<D> Default for CatalogCoverage<D> {
@@ -24,7 +25,8 @@ impl<D> Default for CatalogCoverage<D> {
 
 impl<D> CatalogCoverage<D> {
     pub fn with_issues(issues: Vec<Issue>) -> Self {
-        Self { inputs: Vec::new(), complete: Vec::new(), issues, native: Vec::new(), canonical: Vec::new() }
+        let (inputs, complete, left_out) = (Vec::new(), Vec::new(), Vec::new());
+        Self { inputs, complete, issues, native: Vec::new(), canonical: Vec::new(), left_out }
     }
 
     pub fn inputs(&self) -> &[u16] {
@@ -37,6 +39,11 @@ impl<D> CatalogCoverage<D> {
 
     pub fn issues(&self) -> &[Issue] {
         &self.issues
+    }
+
+    /// The catalogs that no check gets because their capture has only a part, each with the reason.
+    pub fn left_out(&self) -> &[(D, LocalizedText)] {
+        &self.left_out
     }
 
     pub fn issue(&mut self, issue: Issue) {
@@ -120,17 +127,21 @@ impl<D> CatalogCoverage<DatasetFields<D>> {
         &mut self,
         native: &StateSnapshotDescription<DatasetFields<D>>,
         read_complete: bool,
-    ) -> Result<()> {
+    ) -> Result<()>
+    where
+        D: Copy,
+    {
         let outcomes = native.sources.iter().map(|source| read_outcome(source, source.records as usize, read_complete));
         let outcomes = outcomes.collect::<Result<Vec<_>>>()?;
         let gap =
             outcomes.into_iter().find(|outcome| !matches!(outcome.state, SourceState::Collected | SourceState::Empty));
         let (state, reason) = gap.map_or((SourceState::Partial, None), |gap| (gap.state, gap.reason));
+        let reason = reason.unwrap_or_else(projection_limit);
         for source in canonical_sources(&native.dataset) {
-            let reason = reason.clone().or_else(|| Some(projection_limit()));
-            let outcome = SourceOutcome { source: SourceId::from_static(source), state, reason };
+            let outcome = SourceOutcome { source: SourceId::from_static(source), state, reason: Some(reason.clone()) };
             replace_or_insert(&mut self.canonical, outcome);
         }
+        self.left_out.push((native.dataset, reason));
         Ok(())
     }
 
@@ -298,6 +309,8 @@ mod tests {
             assert_eq!((outcome.source.as_str(), outcome.state), (sources::TABLES, state));
             let said = outcome.reason_text().unwrap();
             assert!(said.contains(word), "{said}");
+            let [(DatasetFields::Tables, why)] = coverage.left_out() else { panic!("{:?}", coverage.left_out()) };
+            assert_eq!(why.text(), said, "a check that asks for what the list would have shown says the same");
             assert!(coverage.datasets().is_empty() && coverage.inputs().is_empty(), "no check gets its rows");
         }
     }

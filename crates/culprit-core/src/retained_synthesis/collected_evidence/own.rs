@@ -26,7 +26,8 @@ use culprit_evidence::original_projection::{
     state::{CapturedRows, record_sources},
 };
 use culprit_model::{
-    Capability, Digest, Engine, EngineId, Source, SourceId, SourceOutcome, SourceState, UtcInstant,
+    Capability, Digest, Engine, EngineId, LocalizedText, MissingCapability, Source, SourceId, SourceOutcome,
+    SourceState, UtcInstant,
     catalog::{IndexStat, TableStat},
     cause::CauseSubject,
     coverage::{source_gap, sources},
@@ -324,6 +325,20 @@ pub fn supplied(
     }
     let plan_cache = crate::own_policies(&engine.id()).evidence.plan_cache_source;
     (Captured::new(kind, names.into_iter().map(SourceId::from_static), plan_cache), delivered)
+}
+
+/// A check that needs what a catalog would have shown says why only a part of it was read.
+pub(super) fn explain_missing(
+    engine: Engine,
+    target: &CollectionTarget,
+    left_out: &[(SnapshotDataset, LocalizedText)],
+    missing: &mut [MissingCapability],
+) {
+    let Some(subject) = CaptureSubject::of(target) else { return };
+    for (dataset, why) in left_out {
+        let (_, shows) = supplied(engine, SavedSource::Snapshot(*dataset), subject);
+        missing.iter_mut().filter(|one| shows.contains(&one.capability)).for_each(|one| one.reason = why.clone());
+    }
 }
 
 /// What the checks do with this capture. `None` for what Culprit writes about itself.

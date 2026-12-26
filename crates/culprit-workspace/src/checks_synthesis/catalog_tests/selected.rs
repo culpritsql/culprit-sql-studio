@@ -113,12 +113,12 @@ async fn each_check_without_its_catalog_names_the_read_its_limit_and_how_many_ro
     for (captures, why, checks) in [
         (
             of_indexes,
-            "Only the first 2 of the 50000 rows of pg_stat_user_indexes were read. One read takes no more.",
+            "Only the first 2 of the 50,000 rows of pg_stat_user_indexes were read. One read takes no more.",
             &[DUPLICATE, "unused-index", "overlapping-index"][..],
         ),
         (
             of_tables,
-            "Only the first 1 of the 50000 rows of pg_stat_user_tables were read. One read takes no more.",
+            "Only the first 1 of the 50,000 rows of pg_stat_user_tables were read. One read takes no more.",
             &["over-indexed"][..],
         ),
     ] {
@@ -129,8 +129,11 @@ async fn each_check_without_its_catalog_names_the_read_its_limit_and_how_many_ro
             told.iter().map(|check| (check.check.as_str(), check.status, check.reason.as_deref())).collect();
         for check in checks {
             assert!(found(report, check).is_empty(), "{check}");
-            let said = told.iter().find(|(name, ..)| name == check);
-            assert_eq!(said, Some(&(*check, culprit_model::CheckStatus::InsufficientEvidence, Some(why))), "{told:#?}");
+            let Some((_, status, Some(said))) = told.iter().find(|(name, ..)| name == check) else {
+                panic!("{check}: {told:#?}")
+            };
+            assert_eq!(*status, culprit_model::CheckStatus::Unavailable, "{told:#?}");
+            assert!(said.ends_with(why), "{check}: {said}");
         }
         assert!(report.description.context_issues.contains(&DerivedContextIssue::PartialCatalog));
     }
