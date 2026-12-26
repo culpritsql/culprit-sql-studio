@@ -281,7 +281,8 @@ async fn an_expensive_list_of_locks_stays_in_view_with_its_time_and_a_cheap_one_
         let cost = culprit_protocol::read_metrics::ReadCost { cpu_ms: Some(cpu_ms), ..Default::default() };
         let locks = Ok(ListedLocks { waits: vec![lock], cost });
         let f = fixture_in(tag, Ok(live), locks, culprit_portable_roster::builtin_roster());
-        let connection = f.ws.connections().select("replayed").unwrap();
+        let connections = f.ws.connections();
+        let connection = connections.select("replayed").unwrap();
         let first = f.ws.execution().live(&connection).await.unwrap().into_live();
         let second = f.ws.execution().live(&connection).await.unwrap().into_live();
         assert_eq!(f.lists.load(Ordering::SeqCst), lists, "{tag}");
