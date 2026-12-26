@@ -659,8 +659,11 @@ fn compiler_capture_namespaces_bind_the_exact_original_question_and_ignore_follo
     else {
         unreachable!()
     };
+    let parent = result.focus.parent.clone();
     result.focus.parent.manifest_sha256 = digest(b"another original capture").into();
+    assert_ne!(result.focus.parent, parent, "the original itself still counts");
     assert!(result.is_valid());
+    result.focus.parent.row_ordinal += 1;
     assert_ne!(source.captured_range().unwrap().scope_id, scope);
     assert_ne!(source.scoped_id("native-observation", &"native-row").unwrap(), record);
 }
@@ -757,7 +760,9 @@ fn focus_identity_binds_original_receipt_and_client_without_a_warehouse_range_re
             }
         }
         assert!(changed.is_valid(), "structural validity cannot authenticate modified {field}");
-        assert_ne!(changed.key().unwrap(), key, "exact parent resolution must bind {field}");
+        assert_ne!(changed, first, "exact parent resolution must bind {field}");
+        // A reader sees the key, so it can't cover the digest of an original, which has hidden values.
+        assert_eq!(changed.key().unwrap() == key, field == "manifest", "{field}");
     }
 }
 

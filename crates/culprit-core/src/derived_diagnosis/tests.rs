@@ -320,8 +320,12 @@ fn version_exact_inputs_and_approved_labels_choose_analysis_identity_without_bec
     changed.rules_version = "rules-2".into();
     assert_ne!(changed.expected_analysis_id().unwrap(), id);
     changed = header.clone();
-    changed.inputs[0].capture.manifest_sha256 = digest(b"new native original").into();
+    changed.inputs[0].capture.capture.observation_id = "another original".into();
     assert_ne!(changed.expected_analysis_id().unwrap(), id);
+    changed = header.clone();
+    changed.inputs[0].capture.manifest_sha256 = digest(b"new native original").into();
+    assert_eq!(changed.expected_analysis_id().unwrap(), id, "a reader sees the ID, so it can't cover hidden values");
+    assert_ne!(changed.inputs, header.inputs, "the original itself still counts");
     changed = header.clone();
     changed.display.connection_alias = "Another alias".into();
     assert_ne!(changed.expected_analysis_id().unwrap(), id);

@@ -173,7 +173,7 @@ fn matching_each_other_does_not_bind_observations_to_a_different_activity_popula
 }
 
 #[test]
-fn row_receipt_identity_preserves_ordinal_generation_and_original_manifest() {
+fn row_receipt_identity_preserves_ordinal_and_generation_and_tells_nothing_of_the_original() {
     let row = reference("baseline");
     assert!(row.is_valid());
     let key = row.key().unwrap();
@@ -182,7 +182,8 @@ fn row_receipt_identity_preserves_ordinal_generation_and_original_manifest() {
     assert_ne!(changed.key().unwrap(), key);
     changed = row.clone();
     changed.manifest_sha256 = digest(b"different original manifest").into();
-    assert_ne!(changed.key().unwrap(), key);
+    assert_eq!(changed.key().unwrap(), key, "a reader sees the key, so it can't cover hidden values");
+    assert_ne!(changed, row, "the original itself still counts");
     changed = row.clone();
     changed.capture.revision.as_mut().unwrap().owner_epoch = "01".into();
     assert!(!changed.is_valid());
