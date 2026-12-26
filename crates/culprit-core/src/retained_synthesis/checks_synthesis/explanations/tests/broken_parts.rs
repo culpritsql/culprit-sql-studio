@@ -28,6 +28,7 @@ fn refer(part: CasePart) -> Option<Refer> {
         CasePart::StatementText => |episode, text| {
             episode.report = Some(DiagnosticReport::OriginalObservation {
                 observation: episode.first.clone(),
+                compared_with: None,
                 peers: Vec::new(),
                 left_out: 0,
                 definitions: vec![text],

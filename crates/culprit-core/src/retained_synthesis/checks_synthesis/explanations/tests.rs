@@ -1,6 +1,5 @@
 use super::{
-    CaseExplanation, DiagnosticEpisode, DiagnosticLifecycle, DiagnosticSignal, IncidentExplanations, NativeProjection,
-    TelemetryRecord,
+    DiagnosticEpisode, DiagnosticLifecycle, DiagnosticSignal, IncidentExplanations, NativeProjection, TelemetryRecord,
 };
 use crate::telemetry::{EngineSignal, SessionNativeContext, SourceObservation};
 use crate::test_support::captures::{self, ReadOnlyFixture};
@@ -10,7 +9,8 @@ use culprit_mysql_knowledge::session_context::MysqlSessionContext;
 use culprit_protocol::{
     ActivityCondition,
     collector_fleet::ActivityPolicy,
-    diagnostic_revision::{EarlierIncident, NotFollowed, ReadLacks, UnseenEnd},
+    derived_diagnosis::explanation::IncidentExplanation,
+    diagnostic_revision::{EarlierIncident, NotFollowed, ReadLacks, RevisionEpisode, UnseenEnd},
 };
 
 mod blocking;
@@ -258,7 +258,7 @@ async fn a_page_wait_without_a_report_is_told_from_its_poll() {
     let mut unobserved = episode.clone();
     unobserved.lifecycle = DiagnosticLifecycle::NoLongerObserved;
     let last = IncidentExplanations::new(&[&poll]).for_episode_in(&unobserved, &roster).unwrap().explanation;
-    let says_all_of = |explanation: &CaseExplanation, episode: &DiagnosticEpisode| {
+    let says_all_of = |explanation: &IncidentExplanation, episode: &DiagnosticEpisode| {
         let said = culprit_checks::following::open_end(episode.history());
         assert!(!said.is_empty());
         said.iter().all(|sentence| explanation.limitations.contains(sentence))
