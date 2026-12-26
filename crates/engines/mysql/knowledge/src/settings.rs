@@ -12,6 +12,7 @@ use ts_rs::TS;
 use culprit_model::{
     EngineOwners, MeasurementScope, Platform, ProductDescriptor, Result,
     catalog::{MAX_NATIVE_SETTING_VALUE_BYTES, Setting},
+    i18n::CatalogKey,
 };
 
 use crate::{
@@ -30,7 +31,16 @@ pub const NON_CONFIG_SETTINGS: &[&str] = &[DIGEST_LOST, UNTRACKED_STATEMENTS, UN
 
 pub const SOURCE: &str = "global-variables";
 pub const NAMESPACE: &str = "global";
-pub const MAX_ROWS: u32 = 23;
+pub const MAX_ROWS: u32 = 24;
+
+pub(crate) const PAGE_CHECKSUMS: &str = "innodb_checksum_algorithm";
+pub const TURN_ON_CHECKSUMS: CatalogKey<'static> = culprit_model::catalog_key!("provider.mysql.page_checksums.turn_on");
+
+/// Whether the server compares each page that it reads with its checksum. With `none` it writes a fixed number instead.
+pub fn page_checksums(settings: &[Setting]) -> Option<bool> {
+    let algorithm = Setting::unique_server(settings, PAGE_CHECKSUMS)?.value.to_ascii_lowercase();
+    (!algorithm.is_empty()).then(|| !matches!(algorithm.as_str(), "none" | "strict_none"))
+}
 
 /// Global long_query_time is measured in seconds. A session override or another recorded
 /// value with the same name cannot establish the server's logging threshold.
@@ -276,6 +286,23 @@ mod tests {
         for value in ["", "-1", "unknown", "NaN", "inf", "1e308"] {
             assert_eq!(threshold(value), None, "{value}");
         }
+    }
+
+    #[test]
+    fn only_a_server_without_an_algorithm_leaves_its_pages_unchecked() {
+        let checked = |scope: &str, value: &str| {
+            page_checksums(&[Setting {
+                name: PAGE_CHECKSUMS.into(),
+                scope: scope.into(),
+                value: value.into(),
+                default_value: None,
+            }])
+        };
+        for algorithm in ["crc32", "strict_crc32", "full_crc32", "innodb"] {
+            assert_eq!(checked("server", algorithm), Some(true), "{algorithm}");
+        }
+        assert_eq!((checked("server", "none"), checked("server", "STRICT_NONE")), (Some(false), Some(false)));
+        assert_eq!((checked("server", ""), checked("session", "none"), page_checksums(&[])), (None, None, None));
     }
 
     #[test]

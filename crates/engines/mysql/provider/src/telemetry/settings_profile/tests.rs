@@ -403,7 +403,7 @@ async fn missing_or_cancelled_native_facts_and_retirement_keep_exact_failure_and
 fn profile_caps_preserve_stricter_settings_budgets() {
     let cap = bounded_budget(&CollectionBudget::upper_limits());
     assert_eq!(cap.max_queries, 18);
-    assert_eq!(cap.max_snapshot_rows, 23);
+    assert_eq!(cap.max_snapshot_rows, 24);
     for flavor in [crate::Flavor::Mysql, crate::Flavor::Mariadb] {
         assert!(culprit_mysql_knowledge::operations::setting_names(flavor).count() <= cap.max_snapshot_rows as usize);
     }

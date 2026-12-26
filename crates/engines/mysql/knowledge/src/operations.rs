@@ -57,6 +57,7 @@ const SETTINGS: &[(&str, Option<&str>, ProductDefault, ProductDefault)] = &[
     ("max_digest_length", Some("B"), Fixed("1024"), Fixed("1024")),
     ("innodb_buffer_pool_size", Some("B"), Fixed("134217728"), Fixed("134217728")),
     ("innodb_page_size", Some("B"), Fixed("16384"), Fixed("16384")),
+    (crate::settings::PAGE_CHECKSUMS, None, Fixed("crc32"), Variable),
     ("tmp_table_size", Some("B"), Fixed("16777216"), Fixed("16777216")),
     ("max_heap_table_size", Some("B"), Fixed("16777216"), Fixed("16777216")),
     ("internal_tmp_mem_storage_engine", None, Fixed("TempTable"), Absent),

@@ -73,9 +73,10 @@ pub(crate) fn bind(read: PostgresScan, options: &SnapshotOptions) -> Result<Snap
     if let Some(settings) = settings {
         native.observations.push(scan_fact(sources::SETTINGS, PostgresFact::SettingsRead(settings)));
     }
-    if let Some(count) = unencrypted_sessions {
-        let posture = Box::new(PostureSnapshot { unencrypted_sessions: Some(count), ..Default::default() });
-        native.observations.push(Observation::database(POSTURE_SOURCE, ObservationBody::Posture(posture)));
+    let page_checksums = culprit_postgres_knowledge::settings::page_checksums(&fields.settings);
+    let posture = PostureSnapshot { unencrypted_sessions, page_checksums, ..Default::default() };
+    if posture.has_any_observation() {
+        native.observations.push(Observation::database(POSTURE_SOURCE, ObservationBody::Posture(Box::new(posture))));
     }
     native.observations.push(Observation::database(
         sources::INDEXES,

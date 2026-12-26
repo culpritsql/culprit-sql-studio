@@ -82,6 +82,19 @@ fn a_database_without_a_recorded_check_is_told_so() {
     assert_eq!(finding.metrics[0].label, "Database age");
 }
 
+/// The server never says so by itself, so this is all that a person can read about it.
+#[test]
+fn pages_without_a_checksum_are_told_and_never_called_overdue() {
+    assert!(posture!(integrity_check_overdue, Production, page_checksums: true).is_empty());
+    let found = posture!(integrity_check_overdue, Production, page_checksums: false);
+    let [finding] = found.as_slice() else { panic!("{found:?}") };
+    assert_eq!(
+        (finding.severity, finding.title.as_str()),
+        (Severity::Low, "Nobody would notice a damaged page of orders")
+    );
+    assert!(finding.metrics.is_empty());
+}
+
 /// Each row is a rule's last value that is fine and the first that isn't, in production and in development.
 #[test]
 fn posture_is_graded_by_age_and_environment() {

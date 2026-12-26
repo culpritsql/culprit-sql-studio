@@ -54,6 +54,7 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     assess_statistics: |_| Default::default(),
     foreign_key_words: ForeignKeyWords::NONE,
     new_index_cost: |_| None,
+    turn_on_page_checksums: Some(crate::settings::TURN_ON_CHECKSUMS),
     modify_existing_index: crate::index_advice::modify_existing_index,
     plan: &PLAN_ANALYSIS_POLICY,
     brief_rules: &culprit_mysql_portable::BRIEF_RULES,

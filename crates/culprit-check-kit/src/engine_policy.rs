@@ -130,6 +130,8 @@ pub struct EngineAnalysisPolicy {
     pub foreign_key_words: ForeignKeyWords,
     /// What an index of such a kind of table costs beside its writes, and how its statements run.
     pub new_index_cost: fn(Option<&str>) -> Option<CatalogKey<'static>>,
+    /// How to make the server write a checksum with each page.
+    pub turn_on_page_checksums: Option<CatalogKey<'static>>,
     pub modify_existing_index: fn(&ExistingIndexChange<'_>) -> ExistingIndexAdvice,
     pub plan: &'static PlanAnalysisPolicy,
     pub brief_rules: &'static BriefRules,
@@ -154,6 +156,7 @@ impl EngineAnalysisPolicy {
             assess_statistics: |_| StatisticsAssessment::default(),
             foreign_key_words: ForeignKeyWords::NONE,
             new_index_cost: |_| None,
+            turn_on_page_checksums: None,
             modify_existing_index: |change| change.unsupported(),
             plan: &PlanAnalysisPolicy::DEFAULT,
             brief_rules: &BriefRules::EMPTY,

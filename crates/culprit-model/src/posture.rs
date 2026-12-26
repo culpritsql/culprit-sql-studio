@@ -69,6 +69,10 @@ pub struct PostureSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub days_without_integrity_check: Option<f64>,
+    /// Whether the server writes a checksum with each page, so that it notices when the disk gives a damaged one back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub page_checksums: Option<bool>,
     /// Non-secret coverage notes describing partial control-plane or catalog visibility.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub coverage_notes: Vec<LocalizedText>,
@@ -99,6 +103,7 @@ impl PostureSnapshot {
             || self.days_without_full_backup.is_some()
             || self.last_integrity_check_days.is_some()
             || self.days_without_integrity_check.is_some()
+            || self.page_checksums.is_some()
             || !self.coverage_notes.is_empty()
     }
 
@@ -166,6 +171,9 @@ impl PostureSnapshot {
         if self.days_without_integrity_check.is_none() {
             self.days_without_integrity_check = other.days_without_integrity_check;
         }
+        if self.page_checksums.is_none() {
+            self.page_checksums = other.page_checksums;
+        }
         for note in other.coverage_notes {
             self.record_coverage_note(note);
         }
@@ -206,6 +214,7 @@ mod tests {
             ("last_full_backup_days", PostureSnapshot { last_full_backup_days: Some(0.0), ..empty() }),
             ("days_without_full_backup", PostureSnapshot { days_without_full_backup: Some(0.0), ..empty() }),
             ("last_integrity_check_days", PostureSnapshot { last_integrity_check_days: Some(0.0), ..empty() }),
+            ("page_checksums", PostureSnapshot { page_checksums: Some(true), ..empty() }),
             (
                 "coverage_notes",
                 PostureSnapshot { coverage_notes: vec![crate::LocalizedText::engine("note")], ..empty() },

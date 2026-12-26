@@ -69,6 +69,7 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     assess_statistics: crate::stale_statistics::assess,
     foreign_key_words: ForeignKeyWords::NONE,
     new_index_cost: |_| None,
+    turn_on_page_checksums: None,
     modify_existing_index: crate::index_widening::modify_existing_index,
     plan: &PLAN_ANALYSIS_POLICY,
     brief_rules: &portable::BRIEF_RULES,

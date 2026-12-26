@@ -5,7 +5,7 @@ pub use cohort::settings_problem;
 
 use crate::family::settings::SettingsRead;
 use culprit_check_kit::query_health::{ImageCompression, StatementPolicy};
-use culprit_model::catalog::Setting;
+use culprit_model::{catalog::Setting, i18n::CatalogKey};
 
 pub const STATEMENT_POLICY: StatementPolicy = StatementPolicy {
     image_compression,
@@ -13,6 +13,20 @@ pub const STATEMENT_POLICY: StatementPolicy = StatementPolicy {
     family: crate::family::statement_family::POLICY,
     ..StatementPolicy::EMPTY
 };
+
+/// Fixed when the server's data was set up, or changed by a tool while the server is stopped.
+const PAGE_CHECKSUMS: &str = "data_checksums";
+pub const TURN_ON_CHECKSUMS: CatalogKey<'static> =
+    culprit_model::catalog_key!("provider.postgres.page_checksums.turn_on");
+
+/// Whether the server compares each page that it reads with its checksum. `None` also while they are turned on or off.
+pub fn page_checksums(settings: &[Setting]) -> Option<bool> {
+    match Setting::unique_server(settings, PAGE_CHECKSUMS)?.value.as_str() {
+        "on" => Some(true),
+        "off" => Some(false),
+        _ => None,
+    }
+}
 
 const WAL_COMPRESSION: &str = "wal_compression";
 
@@ -67,6 +81,7 @@ const SCAN_NAMES: &[&str] = &[
     "track_wal_io_timing",
     "log_lock_waits",
     "default_statistics_target",
+    PAGE_CHECKSUMS,
 ];
 const ADVICE_NAMES: &[&str] =
     &[WAL_COMPRESSION, culprit_postgres_portable::CONSTRAINT_EXCLUSION, "max_slot_wal_keep_size"];
@@ -113,4 +128,20 @@ pub fn normalize_version(raw_version: &str) -> Option<String> {
     } else {
         format!("{}.{}.{}", version / 10_000, version / 100 % 100, version % 100)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PAGE_CHECKSUMS, page_checksums};
+    use culprit_model::catalog::Setting;
+
+    #[test]
+    fn pages_are_checked_only_where_the_server_says_so() {
+        let checked = |value: &str| {
+            let (name, scope) = (PAGE_CHECKSUMS.into(), "server".into());
+            page_checksums(&[Setting { name, value: value.into(), default_value: None, scope }])
+        };
+        assert_eq!((checked("on"), checked("off")), (Some(true), Some(false)));
+        assert_eq!((checked("inprogress-on"), page_checksums(&[])), (None, None), "some pages have none yet");
+    }
 }

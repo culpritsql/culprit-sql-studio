@@ -58,6 +58,7 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     new_index_cost: |table_kind| {
         (table_kind == Some(portable::PARTITIONED_TABLE_KIND)).then_some(crate::index_advice::PARTITIONED_INDEX)
     },
+    turn_on_page_checksums: Some(crate::settings::TURN_ON_CHECKSUMS),
     modify_existing_index: crate::index_advice::modify_existing_index,
     plan: &PLAN_ANALYSIS_POLICY,
     brief_rules: &portable::BRIEF_RULES,

@@ -100,14 +100,11 @@ pub(crate) fn bind(input: MysqlAcquisition) -> Result<SnapshotAcquisition> {
             native_fact(MysqlFact::ClusterHealth(cluster)),
         ));
     }
-    if let Some(count) = unencrypted_sessions {
-        native.observations.push(Observation::database(
-            culprit_model::posture::POSTURE_SOURCE,
-            ObservationBody::Posture(Box::new(PostureSnapshot {
-                unencrypted_sessions: Some(count),
-                ..Default::default()
-            })),
-        ));
+    let page_checksums = culprit_mysql_knowledge::settings::page_checksums(&fields.settings);
+    let posture = PostureSnapshot { unencrypted_sessions, page_checksums, ..Default::default() };
+    if posture.has_any_observation() {
+        let body = ObservationBody::Posture(Box::new(posture));
+        native.observations.push(Observation::database(culprit_model::posture::POSTURE_SOURCE, body));
     }
     native.observations.extend(fenced_work);
     if let Some(log) = error_log {

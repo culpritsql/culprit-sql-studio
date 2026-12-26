@@ -1283,7 +1283,9 @@ fn posture_evidence<S: ScanEvidenceSource + ?Sized>(
                 || posture.days_without_full_backup.is_some()
         }
         PostureMeasure::IntegrityCheck => {
-            posture.last_integrity_check_days.is_some() || posture.days_without_integrity_check.is_some()
+            posture.last_integrity_check_days.is_some()
+                || posture.days_without_integrity_check.is_some()
+                || posture.page_checksums.is_some()
         }
     };
     if measured { Available } else { Insufficient(message!("evidence.posture_unmeasured").into()) }
