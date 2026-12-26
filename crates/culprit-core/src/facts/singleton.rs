@@ -4,7 +4,7 @@
 use super::{EngineFact, NativeFact, NativeSlot};
 use crate::ProviderAcquisitionSummary;
 use crate::observation::PROVIDER_ACQUISITION;
-use crate::telemetry::MaintenanceProgressSnapshot;
+use crate::telemetry::{CollectionDescription, MaintenanceProgressSnapshot};
 use crate::telemetry::StatementCounterSnapshot;
 use crate::{Observation, ObservationBody, SnapshotDraft};
 use culprit_model::catalog::IndexUsageScope;
@@ -179,7 +179,7 @@ impl SnapshotDraft {
 }
 
 impl HostScan for SnapshotDraft {
-    type Row = Observation;
+    type Source = CollectionDescription;
 }
 
 /// Lend each engine its own facts without naming the engine.

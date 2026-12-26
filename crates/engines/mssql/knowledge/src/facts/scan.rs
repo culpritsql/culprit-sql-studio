@@ -2,7 +2,7 @@
 
 use super::{
     MssqlFact,
-    snapshot::{FactIn, OwnRow, RequestIn, change_capture_has_originals, has_instance_resource_sources},
+    snapshot::{FactIn, OwnSource, RequestIn, change_capture_has_originals, has_instance_resource_sources},
 };
 use crate::{
     agent_jobs::MssqlAgentJobsSnapshot,
@@ -29,28 +29,34 @@ use crate::{
         numa_nodes::MSSQL_CPU_NODES_SOURCE,
         space::read::StorageRead,
     },
+    snapshot_facts::MssqlSnapshotFacts,
 };
 use culprit_model::{MeasurementScope, Result, ScanReference, SourceOutcome, coverage::sources::INDEXES};
 use culprit_mssql_portable::capture::{LabelledSection, MssqlChangeCaptureFamily};
 use culprit_protocol::{
     capture_history::{OperationalReceipt, RecordedRead, SavedCapture},
     captured_snapshot::CapturedSnapshotRead,
-    own_rows::HostRow,
-    own_scan::{HostScan, Place, SavedReads, ScanFacts},
+    own_rows::Lends,
+    own_scan::{HostScan, Place, RowOf, SavedReads, ScanFacts, ScanMeasures},
     settings::SettingObservation,
 };
 
 /// The host's scan, as SQL Server sees it.
-pub trait OwnScan: HostScan<Row: OwnRow> + ScanFacts<FactIn<<Self as HostScan>::Row>> {}
+pub trait OwnScan:
+    HostScan<Source: OwnSource> + ScanFacts<FactIn<RowOf<Self>>> + ScanMeasures + Lends<MssqlSnapshotFacts>
+{
+}
 
-impl<Scan> OwnScan for Scan where Scan: HostScan<Row: OwnRow> + ScanFacts<FactIn<Scan::Row>> {}
+impl<Scan> OwnScan for Scan where
+    Scan: HostScan<Source: OwnSource> + ScanFacts<FactIn<RowOf<Scan>>> + ScanMeasures + Lends<MssqlSnapshotFacts>
+{
+}
 
-type RowOf<Scan> = <Scan as HostScan>::Row;
-type SourceOf<Scan> = <RowOf<Scan> as HostRow>::Source;
-type RequestOf<Scan> = RequestIn<RowOf<Scan>>;
+pub(crate) type SourceOf<Scan> = <Scan as HostScan>::Source;
+pub(crate) type RequestOf<Scan> = RequestIn<RowOf<Scan>>;
 /// A saved capture with the rows of this scan's host.
 pub type ReadIn<Scan> = CapturedSnapshotRead<SourceOf<Scan>, RowOf<Scan>>;
-type SavedIn<Scan, Row = RowOf<Scan>> = RecordedRead<CapturedSnapshotRead<SourceOf<Scan>, Row>>;
+pub(crate) type SavedIn<Scan, Row = RowOf<Scan>> = RecordedRead<CapturedSnapshotRead<SourceOf<Scan>, Row>>;
 
 /// Name the fact of one place, and only the ways to reach it that somebody uses.
 macro_rules! places {

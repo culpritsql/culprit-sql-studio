@@ -1,7 +1,10 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{Capability, Engine, EngineId, MissingCapability, Platform, ProductDescriptor, ServerPolicyInput};
+use crate::{
+    Capability, Engine, EngineId, MissingCapability, Platform, ProductDescriptor, ServerPolicyInput,
+    identity::{DatabaseIdentity, DatabaseLocation},
+};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
 #[engine_owners(api = crate)]
@@ -47,6 +50,16 @@ impl ServerInfo {
     pub fn clean_banner(&mut self) {
         for text in [&mut self.product, &mut self.version].into_iter().chain(&mut self.edition).chain(&mut self.cloud) {
             *text = crate::without_secrets(text).into_owned();
+        }
+    }
+
+    /// The database by its name alone, for a scan that couldn't tell where the database is. It compares with nothing.
+    pub fn unplaced_database(&self) -> DatabaseIdentity {
+        DatabaseIdentity {
+            engine: self.engine.clone(),
+            database: self.database.clone(),
+            location: DatabaseLocation::Unknown,
+            incarnation: None,
         }
     }
 

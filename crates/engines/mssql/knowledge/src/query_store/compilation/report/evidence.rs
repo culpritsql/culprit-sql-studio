@@ -31,6 +31,24 @@ impl<'a> BoundCompilation<'a> {
         S::Record: From<&'a QueryDefinition>,
     {
         let definitions = definitions.map(|input| DefinitionIndex::for_compiler(input, context)).transpose()?;
+        Self::with_definitions(context, rows, source, definitions)
+    }
+
+    /// A scan reads no definitions of its own beside what it says about compiling.
+    pub fn without_definitions<Row: CompilationSample + 'a>(
+        context: Option<&'a NativeReadContext>,
+        rows: impl ExactSizeIterator<Item = &'a Row> + Clone,
+        source: Option<&'a SourceOutcome>,
+    ) -> Result<Self> {
+        Self::with_definitions(context, rows, source, None)
+    }
+
+    fn with_definitions<Row: CompilationSample + 'a>(
+        context: Option<&'a NativeReadContext>,
+        rows: impl ExactSizeIterator<Item = &'a Row> + Clone,
+        source: Option<&'a SourceOutcome>,
+        definitions: Option<DefinitionIndex<'a>>,
+    ) -> Result<Self> {
         if context.is_some_and(|context| !compilation_context_is_valid(context)) {
             return Err(culprit_model::locate_error!(invalid()));
         }

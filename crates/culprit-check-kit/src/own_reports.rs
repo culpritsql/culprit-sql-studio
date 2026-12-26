@@ -28,6 +28,11 @@ impl<'a> ReportContext<'a> {
     pub fn source(&self, id: &str) -> Option<&'a SourceOutcome> {
         self.sources.iter().find(|outcome| *outcome.source == *id)
     }
+
+    /// The database that was read. Without a known place it only has its name.
+    pub fn database(&self) -> DatabaseIdentity {
+        self.identity.cloned().unwrap_or_else(|| self.server.unplaced_database())
+    }
 }
 
 /// Facts that don't hold up. The report says so under the source that they came from.
@@ -263,6 +268,12 @@ mod tests {
         assert_eq!(state("first"), Some(SourceState::Collected));
         assert_eq!(state("second"), Some(SourceState::Partial));
         assert_eq!(state("third"), None);
+
+        let unplaced = context.database();
+        assert_eq!((&unplaced.engine, &unplaced.database), (&server.engine, &server.database));
+        assert!(!unplaced.comparison(&unplaced).allows_comparison());
+        let placed = DatabaseIdentity::server(server.engine.clone(), &server.database, "fixture.invalid", 1000, None);
+        assert_eq!(ReportContext { identity: Some(&placed), ..context }.database(), placed);
     }
 
     /// An engine that doesn't exist: one report about a whole river, and one for each saved read of a gauge.

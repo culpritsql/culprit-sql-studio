@@ -5,7 +5,7 @@
 
 use crate::{
     capture_history::{RecordedRead, SavedCapture},
-    own_rows::HostRow,
+    own_rows::HostSource,
 };
 use culprit_model::{
     MeasurementScope, Result,
@@ -25,10 +25,13 @@ pub enum Place<'a, Own> {
     Own(&'a dyn Fn(&Own) -> bool),
 }
 
-/// The host's scan. With its row, an engine names its fact from the scan alone.
+/// The host's scan. With the capture that its saved reads hold, an engine names its fact from the scan alone.
 pub trait HostScan {
-    type Row: HostRow;
+    type Source: HostSource;
 }
+
+/// The rows that the host saves, in a scan as in a capture.
+pub type RowOf<Scan> = <<Scan as HostScan>::Source as HostSource>::Row;
 
 /// The host's scan, as it lends one engine's facts.
 pub trait ScanFacts<Own> {
