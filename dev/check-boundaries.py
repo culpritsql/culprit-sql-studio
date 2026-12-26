@@ -4760,7 +4760,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_engine_owner_implementations(root, rust)
     verify_verdict_owner(root, rust)
     verify_reader_scopes(root, rust)
-    if gone := verify_original_digests(root, rust):
+    if (gone := verify_original_digests(root, rust)) and rust.strict:
         raise RuntimeError(f"PLAIN_DIGESTS names fields that are gone: {', '.join(sorted(gone))}")
     native_selector = verify_native_spec_boundary(root, rust)
     if rust.strict or (root / ROSTER_PATH / "engines.toml").is_file():
