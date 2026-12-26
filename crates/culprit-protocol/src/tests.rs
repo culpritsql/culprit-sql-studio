@@ -501,6 +501,7 @@ fn export_protocol_declarations() {
     diagnostic_revision::NotFollowed::export(&config).unwrap();
     diagnostic_revision::UnseenEnd::export(&config).unwrap();
     diagnostic_revision::ReadLacks::export(&config).unwrap();
+    crate::archive_metrics::ArchiveRootRead::export(&config).unwrap();
     crate::archive_metrics::DamagedRows::export(&config).unwrap();
     diagnostic_revision::EarlierIncident::export(&config).unwrap();
     diagnostic_revision::AnsweredPart::export(&config).unwrap();
