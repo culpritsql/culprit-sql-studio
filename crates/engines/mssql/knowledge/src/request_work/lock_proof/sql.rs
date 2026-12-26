@@ -35,6 +35,11 @@ const NO_ACCESS_TO_DATABASE: &str = "916";
 // get an error there. So nobody else asks for it, and an error costs only this part.
 // https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/sys-dm-exec-input-buffer-transact-sql
 //
+// The text of a parameterized statement begins with its parameters. SQL Server also writes such texts itself, and then
+// the names are digits. sys.dm_exec_procedure_stats shows that something is a procedure to a login that can't see it in
+// the catalog. Triggers, functions and natively compiled code aren't there under the handle of a plan. In an elastic pool
+// the view belongs to the whole server, and most logins are refused.
+//
 // Both catalog views run READ UNCOMMITTED, like every read. They then don't wait for somebody who alters the procedure.
 const TEMPLATE: &str = r#"
 DECLARE /* culprit */ @heads xml=CONVERT(xml,@P1),@most bigint=@P2,@held bigint,@clr int,@list varchar(10)='unknown';
@@ -51,8 +56,8 @@ INSERT @head SELECT n.value('@session[1]','smallint'),n.value('@ordinal[1]','int
  n.value('@wait_type[1]','nvarchar(60)'),n.value('@waits_for[1]','nvarchar(256)'),
  CONVERT(datetime2(7),n.value('@last_started[1]','varchar(40)'),126)
  FROM @heads.nodes('/heads/head') t(n);
-DECLARE @request table(session_id smallint PRIMARY KEY,command nvarchar(32),nest_level int);
-INSERT @request SELECT h.session_id,r.command,r.nest_level FROM @head h
+DECLARE @request table(session_id smallint PRIMARY KEY,command nvarchar(32),nest_level int,plan_handle varbinary(64));
+INSERT @request SELECT h.session_id,r.command,r.nest_level,r.plan_handle FROM @head h
  JOIN sys.dm_exec_sessions s ON s.session_id=h.session_id AND CONVERT(datetime2(7),s.login_time)=h.login_time
  JOIN sys.dm_exec_requests r ON r.session_id=h.session_id AND r.request_id=h.request_id
  AND r.transaction_id=h.transaction_id AND r.sql_handle=h.handle
@@ -82,7 +87,7 @@ IF @list<>'read' INSERT @cursor SELECT h.session_id,(SELECT COUNT(*) FROM sys.dm
  FROM @head h OPTION(MAXDOP 1);
 DECLARE @fact table(session_id smallint PRIMARY KEY,requests int,transaction_name nvarchar(32),transaction_type int,
  opened_by_user bit,enlisted bit,bound bit,module_type varchar(2),native bit,event_type nvarchar(256),sent_as_such bit,
- connections int,began_in_last_request bit);
+ named_parameters bit, connections int,began_in_last_request bit);
 BEGIN TRY
  INSERT @fact(session_id,requests,transaction_name,transaction_type,opened_by_user,enlisted,bound,module_type,native,
   connections,began_in_last_request)
@@ -97,6 +102,25 @@ BEGIN TRY
   LEFT JOIN sys.dm_tran_session_transactions s ON s.session_id=h.session_id AND s.transaction_id=h.transaction_id
   LEFT JOIN sys.objects o ON o.object_id=h.module_id AND h.module_database=DB_ID()
   LEFT JOIN sys.sql_modules m ON m.object_id=o.object_id OPTION(MAXDOP 1,LOOP JOIN);
+END TRY
+BEGIN CATCH
+ IF ERROR_NUMBER() NOT IN({MISSING_RIGHT_ERRORS}) THROW;
+END CATCH;
+BEGIN TRY
+ UPDATE f SET named_parameters=CASE WHEN x.text LIKE N'(@[^0-9]%' THEN 1 WHEN x.text IS NOT NULL THEN 0 END
+  FROM @fact f JOIN @head h ON h.session_id=f.session_id JOIN @request r ON r.session_id=f.session_id
+  CROSS APPLY sys.dm_exec_sql_text(CASE WHEN r.nest_level=2 AND h.handle<0x03 THEN h.handle END) x
+  OPTION(MAXDOP 1,LOOP JOIN);
+END TRY
+BEGIN CATCH
+ IF ERROR_NUMBER() NOT IN({MISSING_RIGHT_ERRORS}) THROW;
+END CATCH;
+BEGIN TRY
+ UPDATE f SET module_type=p.type,native=0
+  FROM @fact f JOIN @head h ON h.session_id=f.session_id JOIN @request r ON r.session_id=f.session_id
+  CROSS APPLY (SELECT TOP(1) RTRIM(s.type) COLLATE DATABASE_DEFAULT AS type FROM sys.dm_exec_procedure_stats s
+   WHERE s.plan_handle=r.plan_handle AND s.plan_handle>0x05 AND s.object_id=h.module_id) p
+  WHERE f.module_type IS NULL OPTION(MAXDOP 1,LOOP JOIN);
 END TRY
 BEGIN CATCH
  IF ERROR_NUMBER() NOT IN({MISSING_RIGHT_ERRORS}) THROW;
@@ -128,7 +152,7 @@ SELECT /* culprit */ h.ordinal,CONVERT(varchar(40),SYSUTCDATETIME(),126)+'Z' AS 
  CONVERT(bit,CASE WHEN EXISTS(SELECT 1 FROM sys.dm_exec_requests w WHERE w.blocking_session_id=h.session_id
  AND w.wait_type=h.wait_type AND RTRIM(w.wait_resource)=h.waits_for) THEN 1 ELSE 0 END) AS named_as_blocker,
  r.command,r.nest_level,f.requests,f.transaction_name,f.transaction_type,f.opened_by_user,f.enlisted,f.bound,
- f.module_type,f.native,f.event_type,f.sent_as_such,f.connections,f.began_in_last_request,c.cursors,
+ f.module_type,f.native,f.event_type,f.sent_as_such,f.named_parameters,f.connections,f.began_in_last_request,c.cursors,
  (SELECT l.mode,l.status,l.owner,CONVERT(varchar(20),l.owner_id) AS owner_id FROM @lock l
  WHERE l.session_id=h.session_id FOR JSON PATH) AS locks
  FROM @head h LEFT JOIN @request r ON r.session_id=h.session_id LEFT JOIN @fact f ON f.session_id=h.session_id

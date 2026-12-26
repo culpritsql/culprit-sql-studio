@@ -396,6 +396,8 @@ struct Look {
     native: Option<bool>,
     event_type: Option<String>,
     sent_as_such: Option<bool>,
+    /// Somebody else than SQL Server gave names to the parameters of the text. Only read on the second level.
+    named_parameters: Option<bool>,
     connections: Option<i64>,
     /// The transaction began later than the last request of the idle session.
     began_in_last_request: Option<bool>,
@@ -443,6 +445,7 @@ impl Look {
             native: optional_boolean(row, "native")?,
             event_type: optional_text(row, "event_type")?,
             sent_as_such: optional_boolean(row, "sent_as_such")?,
+            named_parameters: optional_boolean(row, "named_parameters")?,
             connections: optional_integer(row, "connections")?,
             began_in_last_request: optional_boolean(row, "began_in_last_request")?,
             cursors: optional_integer(row, "cursors")?,
@@ -586,8 +589,11 @@ impl Look {
         let level = self.nest_level.ok_or(UnknownTaker::Unclear)?;
         let statement = decode_statement_identity(statement).ok_or(UnknownTaker::Unclear)?;
         let sent_as_such = self.sent_as_such == Some(true);
-        // The second level is the one of a parameterized statement that the client sent, and of what a trigger calls.
-        let start_not_shown = level == 2 && self.started != Started::Shown;
+        // A trigger is the first level at least, sp_executesql in it the second and its text the third. So such a text on
+        // the second level has no statement around it.
+        let named_parameters = self.named_parameters == Some(true);
+        // Without names, it can also be what a trigger runs with EXEC.
+        let start_not_shown = level == 2 && !named_parameters && self.started != Started::Shown;
         if mssql_module_of_handle(statement.handle).is_some() {
             match (self.module_type.as_deref(), self.native) {
                 (Some("P"), Some(false)) => {}
@@ -600,7 +606,8 @@ impl Look {
         }
         // A trigger adds a level, and so does what it calls. A call from the client is the first level, and
         // sp_executesql takes one for itself and one for its text.
-        let direct = level <= 1 || level == 2 && (self.event_type.as_deref() == Some("RPC Event") || sent_as_such);
+        let called = self.event_type.as_deref() == Some("RPC Event");
+        let direct = level <= 1 || level == 2 && (called || sent_as_such || named_parameters);
         match direct {
             true => Ok(()),
             false if start_not_shown => Err(UnknownTaker::StartNotShown),

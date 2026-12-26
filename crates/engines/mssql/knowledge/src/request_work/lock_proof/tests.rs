@@ -16,6 +16,11 @@ const LOGIN: &str = "2026-12-25T14:05:09.9100000";
 const FROM_LOCKS: LockTaker = LockTaker::CurrentStatement(ShownBy::Locks);
 const FROM_TRANSACTION: LockTaker = LockTaker::CurrentStatement(ShownBy::Transaction);
 
+/// The same for a login on Azure SQL Database that doesn't own the database and doesn't see its definitions. A 2022 server
+/// played it with that edition in the statement, and the cases that begin with a letter were tried only there. The ones
+/// with `forced` ran in a database that replaces every constant by a parameter.
+const RECORDED_FOR_A_GUEST: &str = include_str!("recorded_for_a_guest.jsonl");
+
 /// Here the current statement took the lock.
 const TOOK_IT: &[&str] = &[
     "1a", "1b", "1c", "1d", "1e", "1f", "1g", "1i", "1k", "3c", "4a", "4b", "4c", "4d", "4e", "4f", "4g", "4h", "4i",
@@ -110,6 +115,7 @@ pub(crate) fn row(ordinal: i64, line: &Value) -> NativeRow {
         "native",
         "event_type",
         "sent_as_such",
+        "named_parameters",
         "connections",
         "began_in_last_request",
         "cursors",
@@ -177,6 +183,58 @@ fn start_not_shown(mut line: Value, started: &str, has_service_broker: bool) -> 
     line
 }
 
+/// A login that sees neither the start of a request nor the definitions still gets every answer that is certain, and never
+/// a wrong one.
+#[tokio::test]
+async fn a_guest_gets_no_statement_that_ran_inside_another_one() {
+    use UnknownTaker::{InsideAnotherStatement, OpenTransaction, StartNotShown, Unclear};
+    let mut seen = BTreeSet::new();
+    for line in RECORDED_FOR_A_GUEST.lines().map(|line| serde_json::from_str::<Value>(line).unwrap()) {
+        let case = line["case"].as_str().unwrap().to_owned();
+        let expected = match case.as_str() {
+            // One batch, one procedure and the parameterized statements, whoever sent them.
+            "1a" | "1b" | "1b forced" | "1c" | "1d" | "1i" | "4h" | "4i" | "4j" | "7c" | "kb" => FROM_LOCKS,
+            reason => LockTaker::Unknown(match reason {
+                // A trigger runs EXEC('UPDATE ...'). SQL Server parameterizes the text, and it looks like the client's.
+                "1n" | "1n forced" | "k5" | "k8" | "kk forced" => StartNotShown,
+                // The same without a trigger. The client's own text has no parameters, or a procedure calls it.
+                "1f" | "1g" | "1h" | "1j" | "kc" | "kc forced" => StartNotShown,
+                // A trigger runs a procedure, sp_executesql, sp_prepexec or sp_execute.
+                "k7" => StartNotShown,
+                "k1" | "k2" | "k2 forced" | "k3" | "k4" => InsideAnotherStatement,
+                "1q" | "1r" | "3a" | "7f" | "kd" => InsideAnotherStatement,
+                "8q" | "8r" => OpenTransaction,
+                // Nothing says that this is a procedure. The first is a trigger, and the other had never ended before.
+                "1l" | "1m" => Unclear,
+                _ => panic!("nobody has said what {case} proves"),
+            }),
+        };
+        assert_eq!(answer(&line).await, expected, "{case}, {}", line["what"]);
+        seen.insert(case);
+    }
+    assert!(["1n", "1n forced", "k1", "k5", "k8", "kk forced", "kb", "kc"].iter().all(|case| seen.contains(*case)));
+}
+
+/// The trigger's EXEC('UPDATE ...') has the same command, the same kind of plan and the same level as a statement that the
+/// client parameterized. SQL Server's own names for the parameters are the only difference.
+#[tokio::test]
+async fn a_string_that_a_trigger_runs_is_never_confirmed() {
+    let cases = ["1n", "1n forced", "k5", "k8", "kk forced"];
+    let lines = RECORDED_FOR_A_GUEST.lines().map(|line| serde_json::from_str::<Value>(line).unwrap());
+    let lines = lines.filter(|line| cases.contains(&line["case"].as_str().unwrap())).collect::<Vec<_>>();
+    assert_eq!(lines.len(), cases.len());
+    for line in lines {
+        assert_eq!((&line["look"]["nest_level"], &line["look"]["command"]), (&json!(2), &json!("UPDATE")));
+        let hidden = LockTaker::Unknown(UnknownTaker::StartNotShown);
+        assert_eq!(answer(&line).await, hidden, "{}", line["case"]);
+        assert_eq!(answer(&without_the_list(line.clone())).await, hidden, "{}, without the list", line["case"]);
+        // What tells the two apart.
+        let mut of_the_client = line;
+        of_the_client["look"]["named_parameters"] = json!(true);
+        assert_eq!(answer(&of_the_client).await, FROM_LOCKS);
+    }
+}
+
 /// Whoever took the lock in one of these cases, the answer never names another statement than with the whole look.
 #[tokio::test]
 async fn without_the_start_of_a_request_only_a_direct_call_is_proven() {
@@ -221,14 +279,15 @@ async fn clr_code_stays_in_question_without_the_start_of_a_request() {
     }
 }
 
-/// The statement about the start of a request has a TRY of its own after everything else that the proof needs. What the
+/// Each statement about how a request was started has a TRY of its own after everything else that the proof needs. What the
 /// server does with each error is tried on a real one.
 #[test]
 fn an_error_about_the_start_of_a_request_costs_nothing_else() {
     let sql = sql::query();
     let parts = sql.split("BEGIN TRY").collect::<Vec<_>>();
-    let [_, _, facts, start] = parts.as_slice() else { panic!("{} parts", parts.len()) };
-    assert!(facts.contains("INSERT @fact") && !facts.contains("dm_exec_input_buffer"));
+    let [_, _, facts, parameters, kind, start] = parts.as_slice() else { panic!("{} parts", parts.len()) };
+    assert!(facts.contains("INSERT @fact") && parameters.contains("dm_exec_sql_text"));
+    assert!(kind.contains("dm_exec_procedure_stats") && !kind.contains("dm_exec_input_buffer"));
     let (tried, caught) = start.split_once("END TRY").unwrap();
     assert!(tried.contains("dm_exec_input_buffer") && tried.trim_end().ends_with("SET @started='shown';"));
     let caught = caught.split_once("END CATCH").unwrap().0;
