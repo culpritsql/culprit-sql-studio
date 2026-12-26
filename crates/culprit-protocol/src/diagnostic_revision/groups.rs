@@ -255,6 +255,17 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
         self.acquisition.observed_at()
     }
 
+    /// The proof that the server was started again since then, and that the trouble ended with it. What the same read
+    /// shows of the new process is another trouble, even if it looks the same.
+    pub fn restart_proof<Source: DiagnosticSource, Report, Stages>(
+        &self,
+        scope: &DiagnosticScope<Source>,
+        history: &EpisodeHistory<Source, Signal, Report, Stages>,
+    ) -> Option<DiagnosticRecoveryProof> {
+        let OriginalAcquisition::Snapshot(inventory) = &self.acquisition else { return None };
+        history.ended_by_restart(scope, &self.input, inventory.server_started_at.as_ref())
+    }
+
     pub fn recovery_proof<Source: DiagnosticSource, Report, Stages>(
         &self,
         scope: &DiagnosticScope<Source>,

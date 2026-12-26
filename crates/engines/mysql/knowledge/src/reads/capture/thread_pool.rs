@@ -125,6 +125,8 @@ impl InstanceQuery for ThreadPool {
             return Err(CollectionStop::SourceChanged.error());
         }
         let (groups, coverage) = before.capture(reader, u32::try_from(limit).map_err(|_| native::invalid())?).await?;
+        // Nobody polls a server by itself, so this read has to say whether its queues are those of another process.
+        let coverage = coverage.with_server_start(local_context::started_at(before.member.started_second));
         let (after, until) = Pool::identify(reader).await?;
         if before != after || ObservationBounds::new(&from, &until).is_none() {
             return Err(CollectionStop::SourceChanged.error());

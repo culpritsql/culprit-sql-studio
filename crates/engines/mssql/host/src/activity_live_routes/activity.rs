@@ -424,6 +424,7 @@ async fn bound_replica_members_process_restarts_and_missing_authority_preserve_l
     assert_eq!(primary.logical_source_id().unwrap(), restarted.logical_source_id().unwrap());
     assert_ne!(primary.captured_range().unwrap().scope_id, restarted.captured_range().unwrap().scope_id);
     assert_ne!(primary.observation.activity().unwrap().epoch, restarted.observation.activity().unwrap().epoch);
+    assert!(restarted.server_started_at().is_some(), "the poll of the new process ends what lived in the old one");
 
     for missing in ["member", "process", "role"] {
         let context = match missing {
@@ -446,6 +447,7 @@ async fn bound_replica_members_process_restarts_and_missing_authority_preserve_l
         let (description, rows) = capture(context, row).await;
         assert_eq!(rows.len(), 1);
         assert!(!description.is_partition_qualified(), "{missing}");
+        assert_eq!(description.server_started_at(), None, "{missing}");
         assert!(description.partition_is_consistent());
         let native = description.observation.activity().unwrap();
         assert_eq!(native.coverage.state, SourceState::Partial);

@@ -542,7 +542,10 @@ impl Files {
         {
             let proof = revision.episode.recovery.as_ref().ok_or_else(|| rule_broken!())?;
             let episode = &revision.episode;
-            let verified = if matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. }) {
+            let verified = if matches!(proof, DiagnosticRecoveryProof::ServerRestarted { .. }) {
+                // The header alone says when the server started. The read can be one of another source than the incident.
+                episode.matches_recovery_header(proof, &current.source, &current.parent, *intent)
+            } else if matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. }) {
                 intent.is_none_or(|intent| intent.shared_owner.is_none())
                     && original_source.as_ref().is_some_and(|original| original.confirms_recovery(episode, proof))
             } else if matches!(proof, DiagnosticRecoveryProof::CompleteScope { .. }) {

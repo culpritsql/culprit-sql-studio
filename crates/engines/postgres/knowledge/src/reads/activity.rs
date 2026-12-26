@@ -20,7 +20,7 @@ use crate::{
     transaction_metadata::native_wait_class,
 };
 use culprit_model::{
-    ActivityScopeBasis, Error, ErrorCode, MeasurementScope, Result, SourceFailure, StateSourceCoverage, t,
+    ActivityScopeBasis, Error, ErrorCode, MeasurementScope, Result, SourceFailure, StateSourceCoverage, UtcInstant, t,
 };
 use culprit_protocol::text_query::{QueryRead, ReadBinding};
 use culprit_protocol::{
@@ -86,7 +86,8 @@ pub async fn capture<R: QueryRead>(
     let dates_waits = before.version >= DATED_LOCK_WAITS && read.unread_lock_waits.is_none();
     let mut coverage =
         StateSourceCoverage::observed(SOURCE.into(), observations.len() as u32, visible && qualified && !read.limited)
-            .with_unread_lock_waits(read.unread_lock_waits);
+            .with_unread_lock_waits(read.unread_lock_waits)
+            .with_server_start(UtcInstant::parse(&before.started_at).ok());
     if !completion.full_visibility {
         coverage = coverage.with_failure(Some(SourceFailure::missing(ALL_STATS)));
     }

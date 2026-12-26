@@ -333,6 +333,7 @@ async fn shared_instance_operational_exports_all_thirteen_records_and_refuses_cl
     let description = source.describe().await.unwrap();
     assert!(description.is_partition_qualified());
     assert_eq!(description.observation.snapshot().unwrap().records, 13);
+    assert!(description.server_started_at().is_some(), "nobody polls an instance by itself");
     let rows = drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await;
     assert_eq!(rows.len(), 13);
     for record in rows {

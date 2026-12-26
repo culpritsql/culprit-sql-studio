@@ -2614,6 +2614,7 @@ keys = [
   "view.incident_history.missing_step",
   "view.incident_history.no_room",
   "view.incident_history.native_scope",
+  "view.incident_history.ended_by_restart",
   "view.incident_history.no_longer_observed",
   "view.incident_history.not_followed",
   "view.incident_history.not_planned",

@@ -137,6 +137,7 @@ impl JobExecutionAssessment {
                     unread_transactions: None,
                     unread_texts: None,
                     unknown_rest: false,
+                    server_started_at: None,
                 }
                 .is_valid()
                     && sources.insert(&source.source)

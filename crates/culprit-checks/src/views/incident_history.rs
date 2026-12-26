@@ -334,6 +334,12 @@ pub fn no_longer_observed(last_seen_at: &UtcInstant) -> Message {
     let last = MessageValue::Timestamp(last_seen_at.to_string());
     message!("view.incident_history.no_longer_observed", last = last)
 }
+
+/// Nobody read that the trouble was over. It lived in a process that is gone, and the new one started at this time.
+pub fn ended_by_restart(at: &UtcInstant) -> Message {
+    message!("view.incident_history.ended_by_restart", at = MessageValue::Timestamp(at.to_string()))
+}
+
 fn recorded_reasons<E: ReportedEpisode>(
     revision: &DiagnosticRevision<E, E::Intent>,
     mut reasons: Vec<Message>,

@@ -224,9 +224,9 @@ impl CollectionDescription {
         }
     }
 
-    /// Whether an incident with this scope can have been seen in this capture.
-    pub(crate) fn is_in_scope(&self, scope: &DiagnosticScope) -> bool {
-        self.scope_like(scope).is_ok_and(|own| own.same_scope(scope))
+    /// Whether this incident can have been seen in this capture.
+    pub(crate) fn can_show(&self, episode: &DiagnosticEpisode) -> bool {
+        self.scope_like(&episode.scope).is_ok_and(|own| episode.history().is_known_in(&own))
     }
 
     /// Whether an incident that this capture opened got exactly this scope.

@@ -84,7 +84,8 @@ impl KnownCondition for ClickhouseCondition {
 
     /// Each read shows a table, a replica or a queue as it is now, and of the logs the last minutes.
     fn recovery_policy(&self) -> IncidentRecovery {
-        IncidentRecovery::Listed
+        let Self::Recorded(condition) = self;
+        IncidentRecovery::Listed(condition.incident.after_restart())
     }
 
     fn fits_measurement(&self, measured: MeasurementScope) -> bool {

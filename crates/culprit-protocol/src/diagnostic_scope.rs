@@ -170,6 +170,16 @@ impl<Source: DiagnosticSource> DiagnosticScope<Source> {
             && self.source == other.source
             && self.partition.same_member(&other.partition)
     }
+    /// Whether both name the same server, and not the same run of it as far as they say. One source can name a run in
+    /// another way than the next one, so only the start of the server shows that there was a restart in between.
+    pub(crate) fn can_be_another_run(&self, other: &Self) -> bool {
+        self.is_valid()
+            && other.is_valid()
+            && self.target.same_resource(&other.target)
+            && self.partition.member().is_some()
+            && self.partition.same_member(&other.partition)
+            && self.partition != other.partition
+    }
     /// The same history of the same database, which was restored or made anew since the other one. What belongs to the
     /// other one can't go on here. Without an ID on both sides, nobody knows that.
     pub fn replaces(&self, other: &Self) -> bool {

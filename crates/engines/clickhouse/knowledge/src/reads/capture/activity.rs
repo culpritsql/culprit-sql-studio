@@ -114,7 +114,8 @@ impl ActivityFrame {
             .collect();
         let observations = rows.len() as u32;
         // The native reader can omit other users. Absence cannot establish recovery.
-        let mut coverage = StateSourceCoverage::observed(CURRENT_REQUEST_WORK.source().into(), observations, false);
+        let mut coverage = StateSourceCoverage::observed(CURRENT_REQUEST_WORK.source().into(), observations, false)
+            .with_server_start(self.clocks.server_started_at());
         if self.capped {
             coverage.stopped = Some(CollectionStop::RowLimit);
         }

@@ -9,9 +9,9 @@ use culprit_protocol::{
     ActivityPopulation, CheckpointEpisode, CollectionTarget, DatasetFields, DiagnosticEvidenceRef,
     NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition, TelemetryStream, batch_id,
     diagnostic_revision::{
-        DiagnosticInvestigationOutcome, DiagnosticReferences, DiagnosticRevision, EpisodeHistory, FocusIntent,
-        HistoryOf, OldMoment, OriginalSpan, RecoveryBasis, ReportOrigin, RevisionEpisode, RevisionEvidence,
-        RevisionReport, RevisionSignal,
+        AfterRestart, DiagnosticInvestigationOutcome, DiagnosticReferences, DiagnosticRevision, EpisodeHistory,
+        FocusIntent, HistoryOf, OldMoment, OriginalSpan, RecoveryBasis, ReportOrigin, RevisionEpisode,
+        RevisionEvidence, RevisionReport, RevisionSignal,
     },
     diagnostic_scope::{DiagnosticPeriod, DiagnosticPopulation, DiagnosticScope, DiagnosticSource},
     replication_pressure::ReplicationMeasurement,
@@ -138,6 +138,9 @@ impl RevisionSignal for Waits {
     type Gauge = Never;
     fn recovery_basis(&self) -> RecoveryBasis<'_, Never> {
         RecoveryBasis::Population { quiet_for: std::time::Duration::ZERO }
+    }
+    fn after_restart(&self) -> Option<AfterRestart> {
+        Some(AfterRestart::Over)
     }
     fn old_moment(&self) -> Option<OldMoment> {
         None

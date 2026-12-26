@@ -81,6 +81,14 @@ impl CollectionDescription {
         Self { target, partition, source: source.into(), observation, continuity: SourceContinuity::Unverified }
     }
 
+    /// When the server that was read started, if it said it. An answer to a question says nothing about it.
+    pub fn server_started_at(&self) -> Option<&culprit_model::UtcInstant> {
+        match self.observation.activity() {
+            Some(poll) => poll.server_started_at(),
+            None => self.observation.snapshot()?.server_started_at(),
+        }
+    }
+
     pub fn accepts_blocking_frame(&self, frame: &ActivityFrameEvidence<'_>) -> bool {
         if self != frame.source() {
             return false;

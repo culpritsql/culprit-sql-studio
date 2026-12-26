@@ -9,7 +9,7 @@ use super::{
     native::{self, metadata},
     recipes::Registration,
 };
-use culprit_model::{MeasurementScope, Result, SourceFailure, StateSourceCoverage, time::canonical_time};
+use culprit_model::{MeasurementScope, Result, SourceFailure, StateSourceCoverage, UtcInstant, time::canonical_time};
 use culprit_protocol::text_query::NoticeRead;
 use culprit_protocol::{
     CollectionBudget, CollectionStop, NativeReadContext, SourcePartition,
@@ -86,7 +86,9 @@ pub async fn capture<R: NoticeRead>(
     let complete = visible && !read.limited && reader.notices() == notices;
     let source = format!("ysql-activity-{}", before.node);
     let observations: Vec<_> = read.rows.into_iter().flatten().collect();
-    let mut coverage = StateSourceCoverage::observed(source.clone(), observations.len() as u32, complete);
+    let started_at = before.probe.started.as_deref().and_then(|at| UtcInstant::parse(at).ok());
+    let mut coverage = StateSourceCoverage::observed(source.clone(), observations.len() as u32, complete)
+        .with_server_start(started_at);
     if before.probe.statement_role.is_some() || after.probe.statement_role.is_some() {
         coverage = coverage.with_failure(Some(SourceFailure::missing(ALL_STATS)));
     }

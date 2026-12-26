@@ -11,6 +11,7 @@ use culprit_protocol::blocking::Contended;
 use culprit_protocol::collector_diagnostics::WholePoll;
 use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
+use culprit_protocol::diagnostic_revision::AfterRestart;
 use culprit_protocol::diagnostic_scope::DiagnosticScope;
 use culprit_protocol::own_focus::SeenByRead;
 use culprit_protocol::recipes::Trigger;
@@ -185,6 +186,19 @@ impl OwnSignal for MssqlDiagnosticSignal {
 
     fn seen_by_read(&self) -> Option<SeenByRead<'_>> {
         self.task_point().map(|point| point.seen_by_read())
+    }
+
+    /// A request waits, and no request survives the process.
+    #[deny(clippy::wildcard_enum_match_arm)]
+    fn after_restart(&self) -> AfterRestart {
+        match self {
+            Self::PageWait { .. }
+            | Self::PageTaskWait { .. }
+            | Self::RequestMemory { .. }
+            | Self::CompilationAdmission { .. }
+            | Self::WorkerStarvation { .. }
+            | Self::LogRateGovernance { .. } => AfterRestart::Over,
+        }
     }
 
     fn fits_scope<Source>(&self, scope: &DiagnosticScope<Source>) -> bool {

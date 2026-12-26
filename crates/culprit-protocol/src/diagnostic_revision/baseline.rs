@@ -91,7 +91,7 @@ where
                     }
                 }
             } else if !history.lifecycle.has_ended()
-                && history.scope.same_scope(scope)
+                && history.is_known_in(scope)
                 && active.insert(history.signal.key()?, episode).is_some()
             {
                 return Err(culprit_model::locate_error!(invalid_page()));
@@ -338,8 +338,14 @@ where
         let scope = self.scope;
         self.review_absences(|episode| {
             let history = episode.history();
-            (history.signal.original_span().is_some() && history.scope.same_scope(scope))
-                .then(|| Absence { recovery: groups.recovery_proof(scope, history, &recovered), issue: None })
+            if history.signal.original_span().is_none() {
+                return None;
+            }
+            let restarted = groups.restart_proof(scope, history);
+            (restarted.is_some() || history.is_known_in(scope)).then(|| Absence {
+                recovery: restarted.or_else(|| groups.recovery_proof(scope, history, &recovered)),
+                issue: None,
+            })
         });
         let (scope, at) = (scope.key()?, self.at);
         let crowds = groups.crowds().map(|(source, key)| RecordedCrowd {

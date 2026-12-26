@@ -10,7 +10,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue, derived_diagnosis::explanation::IncidentExplanation,
-    diagnostic_scope::DiagnosticScope, own_focus::SeenByRead,
+    diagnostic_revision::AfterRestart, diagnostic_scope::DiagnosticScope, own_focus::SeenByRead,
 };
 
 /// How the history of incidents names a signal.
@@ -72,6 +72,8 @@ pub trait OwnSignal: Trouble {
     fn general_question(&self) -> GeneralQuestion;
     /// What it is about, if no poll shows that. It happened at one moment, so no poll can tell when it is over.
     fn seen_by_read(&self) -> Option<SeenByRead<'_>>;
+    /// What becomes of it when the server is started again.
+    fn after_restart(&self) -> AfterRestart;
     /// Whether an incident of this source can have it.
     fn fits_scope<Source>(&self, scope: &DiagnosticScope<Source>) -> bool;
     /// What there is to say while no answer has explained the case: at least that its cause is unknown, and what a person

@@ -19,6 +19,7 @@ fn read(from: u32, until: u32) -> RecoveryInventory {
         healthy: HashMap::new(),
         undecided: HashSet::new(),
         cleared_source: None,
+        server_started_at: None,
     }
 }
 

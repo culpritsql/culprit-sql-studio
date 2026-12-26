@@ -102,7 +102,7 @@ impl DiagnosticOriginalEvidence {
         let mut owned = BTreeSet::new();
         for episode in previous.into_iter().flat_map(|checkpoint| &checkpoint.episodes) {
             let Some(trigger) = episode.signal.replication_pressure() else { continue };
-            if episode.scope != *self.scope || episode.lifecycle.has_ended() {
+            if !episode.history().is_known_in(&self.scope) || episode.lifecycle.has_ended() {
                 continue;
             }
             let key = episode.signal.key()?;
@@ -188,7 +188,8 @@ impl DiagnosticOriginalEvidence {
             return false;
         };
         let has_texts = !definitions.is_empty();
-        if episode.scope != *self.scope || !episode.is_valid() || observation != &episode.latest || has_texts {
+        let is_known = episode.history().is_known_in(&self.scope);
+        if !is_known || !episode.is_valid() || observation != &episode.latest || has_texts {
             return false;
         }
         if let Some(interval) = episode.signal.counter_interval() {

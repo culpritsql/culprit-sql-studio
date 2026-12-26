@@ -6,6 +6,7 @@ use culprit_check_kit::incident_limit::{Extent, FailureLimit, IncidentLimit};
 use culprit_model::i18n::{Message, MessageValue};
 use culprit_model::message;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
+use culprit_protocol::diagnostic_revision::AfterRestart;
 use std::time::Duration;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -470,6 +471,54 @@ impl ClickHouseIncident {
             ("NO_ZOOKEEPER", Keeper),
         ];
         EXPLAINED.iter().copied().find(|(known, _)| *known == name)
+    }
+    /// What becomes of this trouble when the node is started again.
+    #[deny(clippy::wildcard_enum_match_arm)]
+    pub fn after_restart(self) -> AfterRestart {
+        match self {
+            // The load of the process, its queues, its locks and its session with Keeper.
+            Self::SustainedCpu
+            | Self::LowMemoryHeadroom
+            | Self::GlobalWorkerQueueDelay
+            | Self::MemoryLimit
+            | Self::ConcurrencyLimit
+            | Self::TaskSchedulingFailure
+            | Self::DeadlockAvoided
+            | Self::Timeout
+            | Self::ReplicaSessionExpired
+            | Self::MemoryOvercommitWait
+            | Self::WorkerQueueWait
+            | Self::CpuSlotWait
+            | Self::ThreadPoolLockWait
+            | Self::ReadWriteLockWait => AfterRestart::Over,
+            // Parts, disks and queues that are saved.
+            Self::GrowingMergeQueue
+            | Self::PartsLimit
+            | Self::DiskSpace
+            | Self::MutationFailure
+            | Self::ReplicaReadOnly
+            | Self::ReplicationRetry
+            | Self::DistributedSendBlocked
+            | Self::ReplicaDelay
+            // Another server has it.
+            | Self::Keeper
+            | Self::ReplicaUnavailable
+            | Self::NetworkFailure
+            // The query, the data or a setting is the reason, and all of them are the same afterwards.
+            | Self::RejectedQuery
+            | Self::QueryLimit
+            | Self::ReadOnlyWrite
+            | Self::AsyncInsertFailure
+            | Self::MaterializedViewFailure
+            | Self::SlowMaterializedView
+            | Self::DistributedQueryRegression
+            | Self::ExternalSort
+            | Self::ExternalAggregation
+            | Self::ExternalJoin
+            | Self::ExternalDistinct
+            | Self::ExternalSet
+            | Self::PackedPartWriterSpill => AfterRestart::GoesOn,
+        }
     }
     /// From when on this trouble opens an incident.
     #[deny(clippy::wildcard_enum_match_arm)]

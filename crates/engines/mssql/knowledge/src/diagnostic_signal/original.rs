@@ -9,7 +9,7 @@ use culprit_model::{
     ActivityKey, MeasurementScope, NativeActivityIdentity, NativeIdentity, ids::valid_evidence_key, message,
 };
 use culprit_protocol::{
-    diagnostic_revision::{IncidentRecovery, OldMoment},
+    diagnostic_revision::{AfterRestart, IncidentRecovery, OldMoment},
     own_failures::OwnFailures,
     recipes::Trigger,
 };
@@ -100,8 +100,9 @@ impl KnownCondition for MssqlOriginalCondition {
         match self {
             // The server keeps a record of the event alone, and the report lists what it keeps.
             Self::OutOfMemory | Self::ExtendedEvent { .. } => IncidentRecovery::Moment(OldMoment::ShownElsewhere),
-            Self::CleanupBoundary { .. } | Self::WorkerQueue => IncidentRecovery::CompleteScope,
-            Self::TemporarySpace { .. } => IncidentRecovery::Listed,
+            // The transaction, the queue and the request's pages in tempdb end with the process.
+            Self::CleanupBoundary { .. } | Self::WorkerQueue => IncidentRecovery::CompleteScope(AfterRestart::Over),
+            Self::TemporarySpace { .. } => IncidentRecovery::Listed(AfterRestart::Over),
         }
     }
 

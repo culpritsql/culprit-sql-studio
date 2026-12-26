@@ -105,15 +105,13 @@ impl<Source: ReplicationMemberSource> ReplicationHistoryFrame<Source> {
             .collect()
     }
 
+    /// The caller has checked that both are about the same server. A restart in between changes nothing about the lag.
     fn reading(&self, trigger: &ReplicationPressureTrigger<Source::Gauge>) -> Option<&ReplicationGaugeReading>
     where
         Source::Gauge: ReplicationMeasurement + Ord,
     {
         let reading = self.readings.for_subject(trigger.gauge, &trigger.binding)?;
-        (self.database_writable == trigger.database_writable
-            && reading.subject == trigger.subject
-            && self.references[reading.row].source_scope_id == trigger.confirmation.reference.source_scope_id)
-            .then_some(reading)
+        (self.database_writable == trigger.database_writable && reading.subject == trigger.subject).then_some(reading)
     }
 
     pub fn authenticates_opening(

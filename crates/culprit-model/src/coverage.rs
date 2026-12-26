@@ -5,7 +5,7 @@ use std::fmt::Display;
 use ts_rs::TS;
 
 use crate::{
-    Capability, Error, ErrorCode, LocalizedText, MissingCapability, ServerInfo,
+    Capability, Error, ErrorCode, LocalizedText, MissingCapability, ServerInfo, UtcInstant,
     error::{RefusedAnswer, SourceRefusal},
     error_detail::CollectionStop,
     ids::SourceId,
@@ -1086,8 +1086,20 @@ pub struct StateSourceCoverage {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub unknown_rest: bool,
+    /// When the server that answered was started, by its own clock. Set where a later read has to know whether it's still
+    /// the same process.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub server_started_at: Option<UtcInstant>,
 }
 impl StateSourceCoverage {
+    /// Many servers only say for how long they have run, so that two reads would calculate two times that are a little
+    /// apart. The start of the second is the same for both.
+    pub fn with_server_start(mut self, at: Option<UtcInstant>) -> Self {
+        self.server_started_at = at.and_then(|at| UtcInstant::from_millis(at.millis().div_euclid(1000) * 1000).ok());
+        self
+    }
+
     /// What the source did deliver stays.
     pub fn failure(&self) -> Option<SourceFailure> {
         self.error_code.map(|code| SourceFailure { code, missing_right: self.missing_right.clone() })
@@ -1292,6 +1304,7 @@ impl StateSourceCoverage {
             unread_transactions: None,
             unread_texts: None,
             unknown_rest: false,
+            server_started_at: None,
         }
     }
     pub fn unavailable(source: String, failure: impl Into<SourceFailure>, stopped: Option<CollectionStop>) -> Self {
@@ -1317,6 +1330,7 @@ impl StateSourceCoverage {
             unread_transactions: None,
             unread_texts: None,
             unknown_rest: false,
+            server_started_at: None,
         }
     }
     pub fn not_applicable(source: String) -> Self {
@@ -1341,6 +1355,7 @@ impl StateSourceCoverage {
             unread_transactions: None,
             unread_texts: None,
             unknown_rest: false,
+            server_started_at: None,
         }
     }
     /// A stopped source may have produced no rows. A partial read can supply a point only
@@ -1956,6 +1971,17 @@ mod tests {
             serde_json::to_string(&outcomes).unwrap(),
             r#"[{"source":"Custom stats","state":"empty","reason":null}]"#
         );
+    }
+
+    /// SQL Server and ClickHouse only say for how long they have run. Two polls of one process may not differ by that.
+    #[test]
+    fn two_reads_of_one_process_name_the_same_start() {
+        let read = |started: &str| {
+            StateSourceCoverage::collected("sessions".into(), 1).with_server_start(UtcInstant::parse(started).ok())
+        };
+        let first = read("2026-10-01T03:12:07.102Z");
+        assert_eq!(first, read("2026-10-01T03:12:07.988Z"));
+        assert_eq!(first.server_started_at, UtcInstant::parse("2026-10-01T03:12:07Z").ok());
     }
 
     #[test]

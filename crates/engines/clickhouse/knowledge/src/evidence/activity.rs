@@ -3,8 +3,8 @@ use super::*;
 use crate::reads::{Activity, DeclaredRead, Identity, ProcessRow};
 use culprit_check_kit::request_work::{OwnRequestWork, RequestWorkGuidance};
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, Counter, MaintenanceKind, NativeActivityIdentity, identity::FocusedRequestBinding,
-    plan::PayloadUnavailable,
+    ActivityKey, ActivityScopeBasis, Counter, MaintenanceKind, NativeActivityIdentity, UtcInstant,
+    identity::FocusedRequestBinding, plan::PayloadUnavailable,
 };
 use culprit_protocol::{
     activity::{ActivityWait, ActivityWaitClass},
@@ -168,6 +168,10 @@ impl ActivityClocks {
             processes: ClickHouseProcessInterval { before_seconds: before.uptime_s, after_seconds: after.uptime_s },
             boot,
         })
+    }
+    /// The server only says for how many whole seconds it has run. This is the latest start that fits.
+    pub fn server_started_at(&self) -> Option<UtcInstant> {
+        UtcInstant::from_millis(self.boot.latest.div_euclid(1000)).ok()
     }
     pub fn server_witness(&self, original: Option<&str>) -> Option<String> {
         let witness = if let Some(original) = original {

@@ -101,6 +101,9 @@ impl ReportedEpisode for DiagnosticEpisode {
             Some(DiagnosticRecoveryProof::HistoryReplaced { at, .. }) => {
                 guidance.signal_reasons.push(incident::replaced(at));
             }
+            Some(DiagnosticRecoveryProof::ServerRestarted { at, .. }) => {
+                guidance.signal_reasons.push(culprit_checks::views::incident_history::ended_by_restart(at));
+            }
             _ => {}
         }
         if let Some(trigger) = self.signal.replication_pressure() {

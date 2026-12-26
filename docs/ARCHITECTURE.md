@@ -696,7 +696,16 @@ retains episode lifecycle separately from analysis status. Recovery can precede 
 analysis debt. Revisions are separate operational facts; the full working-set checkpoint and input acknowledgement
 commit atomically in a derived capture. There are no inline blocker, activity-incident or activity-checkpoint streams.
 Missing or partial observations preserve uncertainty. Absence-based recovery is scoped to the native source,
-epoch, population and measurement scope; a different native epoch cannot resolve the old source.
+epoch, population and measurement scope; what a different native epoch no longer shows doesn't resolve the old source.
+
+[`IncidentRecovery`](../crates/culprit-protocol/src/diagnostic_revision/incident.rs) says for each kind of trouble what
+ends it, and the engine that records it answers. A moment, such as a job that failed, is over when it opens. Something
+that lasts ends when a complete read no longer shows it. For that kind the engine also says what a restart of the server
+does to it (`AfterRestart`). Sessions, locks, transactions, workers, queues and memory lived in the old process, so they
+are over. What is on a disk or on another server goes on, and the next complete read confirms or ends it. The proof is a
+later start of the same server, which the capture carries in `StateSourceCoverage::server_started_at`. A connection that
+fails or a source that can't say when its server started proves nothing. If the same trouble is there again in the new
+process, it's another incident.
 One-off page-wait investigations use the existing durable fleet scheduler, resource admission and cooldowns. Periodic
 work takes precedence; a focused attempt must fit its start window, native deadline, shutdown and resource gap before
 the next periodic deadline. A fresh baseline binds the selected saved route to its native source, epoch and population.

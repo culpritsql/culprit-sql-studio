@@ -8,7 +8,7 @@ use crate::session::{ReadError, SqlServerSession, stops_remaining_reads};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::{
     Error, ErrorCode, NativeIdentity, ObservationBounds, Result, SharedResourceIdentity, SharedResourceKind,
-    SourceFailure, UnplacedAnswer, error::DatabaseFailure,
+    SourceFailure, UnplacedAnswer, UtcInstant, error::DatabaseFailure,
 };
 use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
 #[cfg(any(test, feature = "native-test-support"))]
@@ -166,6 +166,13 @@ impl Context {
             context.epoch = None;
         }
         Ok(context)
+    }
+
+    /// When the process started that answered.
+    pub fn server_started_at(&self) -> Option<UtcInstant> {
+        let instance = self.instance.as_ref().map(instance::Context::ran_for_ms);
+        let ran_for = instance.or_else(|| self.process.as_ref().map(process::ProcessEpoch::ran_for_ms))?;
+        process::started_at(&self.activity.at, ran_for)
     }
 
     fn azure_member(&self) -> Option<NativeIdentity> {

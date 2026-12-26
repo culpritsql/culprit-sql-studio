@@ -1,10 +1,10 @@
 use super::{
-    ActivityObservation, CollectionDescription, DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticEvidenceRef,
-    DiagnosticLifecycle, DiagnosticSignal, ExportedRecord, NativeIdentity, SourceObservation, SourcePartition,
-    TelemetryRecord, actor, frame, lock_wait_actor, observe,
+    ActivityObservation, CollectionDescription, DiagnosticAnalysisIssue, DiagnosticCaptureRef, DiagnosticEpisode,
+    DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticRecoveryProof, DiagnosticSignal, ExportedRecord,
+    NativeIdentity, SourceObservation, SourcePartition, TelemetryRecord, actor, frame, lock_wait_actor, observe,
 };
 use crate::telemetry::{MssqlPrerequisite, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion};
-use culprit_model::{SharedResourceIdentity, SharedResourceKind};
+use culprit_model::{SharedResourceIdentity, SharedResourceKind, UtcInstant};
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::collector_fleet::MissingIdentity;
 
@@ -202,6 +202,58 @@ fn restarted_member_makes_only_its_own_old_generation_uncertain() {
     assert!(affected.recovery.is_none());
     let member_b = other.checkpoint.episodes.iter().find(|episode| episode.id != affected.id).unwrap();
     assert!(restarted.checkpoint.episodes.contains(member_b));
+}
+
+/// The first poll of a new process of the first member, which says that its server was started at this second.
+fn poll_after_restart(
+    started: &str,
+    rows: Vec<ActivityObservation>,
+) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {
+    let mut frame = local_frame(3, partition(Some("member-a"), Some("new-start")), rows);
+    let SourceObservation::Activity { snapshot, .. } = &mut frame.0.observation else { panic!("a poll") };
+    let started = UtcInstant::parse(&format!("2020-01-01T00:{started}Z")).unwrap();
+    snapshot.coverage = snapshot.coverage.clone().with_server_start(Some(started));
+    frame
+}
+
+#[test]
+fn the_first_poll_of_a_new_process_ends_what_lived_in_the_old_one() {
+    let first = observe(&local_frame(1, partition(Some("member-a"), Some("start")), vec![actor()]), None);
+    let opened = &first.checkpoint.episodes[0];
+    let poll = poll_after_restart("02:10", vec![]);
+    let next = observe(&poll, Some(&first.checkpoint));
+    let [revision] = next.revisions.as_slice() else { panic!("one incident ended") };
+    let ended = &revision.episode;
+    assert_eq!((&ended.id, ended.lifecycle), (&opened.id, DiagnosticLifecycle::Resolved));
+    let Some(proof @ DiagnosticRecoveryProof::ServerRestarted { at, .. }) = &ended.recovery else {
+        panic!("the restart is what ended it")
+    };
+    assert_eq!(at.as_str(), UtcInstant::parse("2020-01-01T00:02:10Z").unwrap().as_str());
+    assert_eq!(ended.issue, Some(DiagnosticAnalysisIssue::NativeContextGone), "nobody can ask the old process");
+    assert!(ended.matches_recovery_header(proof, &poll.0, &poll.1, None), "whoever stores it comes to the same result");
+    let mut other = poll.0.clone();
+    other.partition = partition(Some("member-b"), Some("new-start"));
+    assert!(!ended.matches_recovery_header(proof, &other, &poll.1, None));
+}
+
+#[test]
+fn the_same_trouble_in_the_new_process_is_another_incident() {
+    let first = observe(&local_frame(1, partition(Some("member-a"), Some("start")), vec![actor()]), None);
+    let opened = &first.checkpoint.episodes[0];
+    let next = observe(&poll_after_restart("02:10", vec![actor()]), Some(&first.checkpoint));
+    let of = |lifecycle| next.revisions.iter().find(|revision| revision.episode.lifecycle == lifecycle).unwrap();
+    assert_eq!(next.revisions.len(), 2);
+    assert_eq!(of(DiagnosticLifecycle::Resolved).episode.id, opened.id);
+    assert_ne!(of(DiagnosticLifecycle::Active).episode.id, opened.id);
+}
+
+/// Two names of one process, for example when a clock was set. The incident was seen after this start.
+#[test]
+fn a_start_before_the_incident_was_seen_last_ends_nothing() {
+    let first = observe(&local_frame(1, partition(Some("member-a"), Some("start")), vec![actor()]), None);
+    let next = observe(&poll_after_restart("00:30", vec![]), Some(&first.checkpoint));
+    let [revision] = next.revisions.as_slice() else { panic!("one incident") };
+    assert_eq!((revision.episode.lifecycle, &revision.episode.recovery), (DiagnosticLifecycle::Uncertain, &None));
 }
 
 #[test]

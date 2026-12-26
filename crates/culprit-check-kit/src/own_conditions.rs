@@ -47,7 +47,7 @@ pub trait KnownCondition {
     /// To what it happens, so that the next read of it shows the same trouble, whatever else has changed in it. `None` if
     /// nothing of it can change.
     fn happens_to(&self) -> Option<Vec<&str>>;
-    /// Whether it was a single moment, or how a later read shows that it's over.
+    /// Whether it was a single moment, or how a later read shows that it's over and what a restart of the server does to it.
     fn recovery_policy(&self) -> IncidentRecovery;
     /// Whether a capture that measures this can show it.
     fn fits_measurement(&self, measured: MeasurementScope) -> bool;

@@ -124,6 +124,10 @@ impl DiagnosticEpisode {
         {
             return intent.is_none() && self.can_end_in(source, proof) && self.accepts_recovery_receipt(proof);
         }
+        if matches!(proof, DiagnosticRecoveryProof::ServerRestarted { .. }) {
+            let restarted = |scope| self.history().ended_by_restart(&scope, capture, source.server_started_at());
+            return intent.is_none() && source.diagnostic_scope().ok().and_then(restarted).as_ref() == Some(proof);
+        }
         if matches!(self.signal, DiagnosticSignal::OriginalObservation { .. }) {
             return intent.is_none_or(|intent| intent.shared_owner.is_none())
                 && source.diagnostic_scope().is_ok_and(|scope| {
@@ -146,7 +150,8 @@ impl DiagnosticEpisode {
             DiagnosticRecoveryProof::ObservedHealthySubject { .. }
             | DiagnosticRecoveryProof::ReplicationGaugeReturned { .. }
             | DiagnosticRecoveryProof::QuietHours { .. }
-            | DiagnosticRecoveryProof::HistoryReplaced { .. } => false,
+            | DiagnosticRecoveryProof::HistoryReplaced { .. }
+            | DiagnosticRecoveryProof::ServerRestarted { .. } => false,
             DiagnosticRecoveryProof::CompleteScope { .. } => source.observation.activity().is_some_and(|snapshot| {
                 snapshot.is_valid()
                     && UtcInstant::parse(&snapshot.at).is_ok_and(|at| self.history().is_ended_by(proof, &at))

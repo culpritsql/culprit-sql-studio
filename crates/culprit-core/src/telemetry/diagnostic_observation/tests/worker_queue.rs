@@ -1,10 +1,10 @@
 //! A connection that waits for a worker has no request yet, so no poll sees it. The recorded read of the queue opens its
 //! incident, by the limits of every other wait.
 use super::{
-    CaptureIdentity, CaptureRevision, CollectionDescription, DatabaseIdentity, DiagnosticCheckpoint,
-    DiagnosticEvidenceRef, DiagnosticObservationUpdate, DiagnosticOriginalRow, ExportedRecord, NativeIdentity,
-    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
-    StateSourceCoverage, TelemetryRecord, digest,
+    ActivityPolicy, CaptureIdentity, CaptureRevision, CollectionDescription, DatabaseIdentity, DiagnosticCheckpoint,
+    DiagnosticEvidenceRef, DiagnosticObservationUpdate, DiagnosticOriginalRow, DiagnosticRecoveryProof, ExportedRecord,
+    NativeIdentity, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
+    StateSourceCoverage, TelemetryRecord, digest, observe_diagnostic_activity,
 };
 use crate::telemetry::{DiagnosticEpisode, DiagnosticReport, observe_diagnostic_original};
 use culprit_checks::{
@@ -68,6 +68,16 @@ fn of_a_pool(
     start: &str,
     before: Option<&DiagnosticCheckpoint>,
 ) -> DiagnosticObservationUpdate {
+    of_a_pool_since(minute, waiting, (start, None), before)
+}
+
+/// The start has a name. The read can also say in which minute it was.
+fn of_a_pool_since(
+    minute: u32,
+    waiting: &[u64],
+    (start, started): (&str, Option<u32>),
+    before: Option<&DiagnosticCheckpoint>,
+) -> DiagnosticObservationUpdate {
     let at = at(minute);
     let read = pool::fixture::of_process(&at, &at, Some(start));
     let place = Place {
@@ -75,6 +85,7 @@ fn of_a_pool(
         partition: read.partition(),
         source: pool::MSSQL_POOL_OPERATIONAL_SOURCE,
         pool: Some(read),
+        started,
     };
     observe(minute, place, rows_of(waiting), true, before)
 }
@@ -93,12 +104,13 @@ struct Place {
     partition: SourcePartition,
     source: &'static str,
     pool: Option<pool::MssqlPoolCurrentAuthority>,
+    started: Option<u32>,
 }
 
 impl Place {
     fn served(target: CollectionTarget, source: &'static str) -> Self {
         let partition = SourcePartition::InstanceLocal { member: Some(instance()), epoch: Some("startup".into()) };
-        Self { target, partition, source, pool: None }
+        Self { target, partition, source, pool: None, started: None }
     }
 }
 
@@ -122,18 +134,20 @@ fn observe(
     is_all: bool,
     before: Option<&DiagnosticCheckpoint>,
 ) -> DiagnosticObservationUpdate {
-    let at = at(minute);
+    let read_at = at(minute);
     let count = u32::try_from(rows.len()).unwrap();
     let observation = match place.pool {
         Some(authority) => {
-            let snapshot = pool::fixture::poll_of(&authority, &rows[0].source, count, is_all);
+            let mut snapshot = pool::fixture::poll_of(&authority, &rows[0].source, count, is_all);
+            let started = place.started.map(|minute| UtcInstant::parse(&at(minute)).unwrap());
+            snapshot.sources[0] = snapshot.sources[0].clone().with_server_start(started);
             let scope = crate::facts::MssqlFact::MssqlPoolCurrentScope { authority: Box::new(authority) };
             SourceObservation::engine_snapshot(snapshot, scope)
         }
         None => SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Operational,
-            observed_from: at.clone(),
-            observed_until: at.clone(),
+            observed_from: read_at.clone(),
+            observed_until: read_at.clone(),
             records: count,
             sources: vec![StateSourceCoverage::observed(rows[0].source.to_string(), count, is_all)],
         }),
@@ -155,13 +169,13 @@ fn observe(
         .zip(rows)
         .map(|(ordinal, row)| {
             let row = ExportedRecord::new_in(&source, &capture, TelemetryRecord::Operational(row), engine).unwrap();
-            let read = digest(at.as_bytes());
+            let read = digest(read_at.as_bytes());
             (DiagnosticEvidenceRef::from_export(&source, &read, &row, ordinal).unwrap(), row.record)
         })
         .collect();
     // The collector hands over every row of the read, also one that says that nobody waits.
     let handed: Vec<_> = rows.iter().map(|(reference, record)| DiagnosticOriginalRow { reference, record }).collect();
-    observe_diagnostic_original(&source, &rows[0].0.capture_ref(), &handed, before, &[], &at).unwrap()
+    observe_diagnostic_original(&source, &rows[0].0.capture_ref(), &handed, before, &[], &read_at).unwrap()
 }
 
 /// The open incidents after each read, every five minutes. A restarted collector knows only what the checkpoint says.
@@ -306,4 +320,53 @@ fn the_schedulers_of_a_pool_are_one_queue_of_the_pool_in_one_process() {
 
     let quiet = of_a_pool(20, &[0, 0, 0], "start", Some(&second.checkpoint));
     assert!(quiet.checkpoint.episodes.iter().all(|incident| incident.lifecycle.has_ended()));
+}
+
+/// Nobody polls a pool by itself. Its own read says when the process was started that it found.
+#[test]
+fn a_restart_ends_the_shortage_of_the_old_process_and_the_new_one_has_its_own() {
+    let first = of_a_pool(0, &[3, 0, 2], "start", None);
+    let second = of_a_pool(5, &[3, 0, 2], "start", Some(&first.checkpoint));
+    let old = &second.checkpoint.episodes[0].id;
+
+    let unproven = of_a_pool(10, &[0, 0, 0], "another start", Some(&second.checkpoint));
+    let goes_on = unproven.checkpoint.episodes.iter().all(|incident| !incident.lifecycle.has_ended());
+    assert!(goes_on, "the read doesn't say when the process was started");
+
+    let since = ("another start", Some(7));
+    let restarted = of_a_pool_since(10, &[3, 0, 2], since, Some(&second.checkpoint));
+    let [revision] = &restarted.revisions[..] else { panic!("only the old one ended") };
+    assert_eq!((&revision.episode.id, revision.episode.lifecycle), (old, DiagnosticLifecycle::Resolved));
+    let Some(DiagnosticRecoveryProof::ServerRestarted { at: ended, .. }) = &revision.episode.recovery else {
+        panic!("the restart is what ended it")
+    };
+    assert_eq!(*ended, UtcInstant::parse(&at(7)).unwrap());
+
+    let next = of_a_pool_since(15, &[3, 0, 2], since, Some(&restarted.checkpoint));
+    let open: Vec<_> = next.checkpoint.episodes.iter().filter(|incident| !incident.lifecycle.has_ended()).collect();
+    let [new] = &open[..] else { panic!("the new process has a shortage too") };
+    assert_ne!(new.id, *old);
+}
+
+#[test]
+fn a_poll_of_the_new_process_ends_the_shortage_that_another_read_of_the_database_had_seen() {
+    let seen = read(5, queue(NOBODY, (1, Some(1_000))), None).checkpoint;
+    let (mut source, mut input, _) = super::frame(20, vec![], true);
+    source.target = seen.episodes[0].scope.target.clone();
+    source.partition =
+        SourcePartition::InstanceLocal { member: Some(instance()), epoch: Some("another startup".into()) };
+    let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { panic!("a poll") };
+    snapshot.epoch = Some("another startup".into());
+    snapshot.database_writable = Some(true);
+    (snapshot.at, snapshot.observed_from, snapshot.observed_until) = (at(10), at(10), at(10));
+    let started = UtcInstant::parse(&at(7)).unwrap();
+    snapshot.coverage = snapshot.coverage.clone().with_server_start(Some(started.clone()));
+    input.source_scope_id = source.captured_range().unwrap().scope_id;
+    input.capture.revision =
+        Some(CaptureRevision { outbox_id: "outbox".into(), owner_epoch: "1".into(), sequence: "20".into() });
+    let policy = ActivityPolicy::default();
+    let next = observe_diagnostic_activity(&source, &input, &[], Some(&seen), &policy, &at(10)).unwrap();
+    let [revision] = &next.revisions[..] else { panic!("one shortage") };
+    let proof = DiagnosticRecoveryProof::ServerRestarted { capture: input, at: started };
+    assert_eq!((revision.episode.lifecycle, &revision.episode.recovery), (DiagnosticLifecycle::Resolved, &Some(proof)));
 }

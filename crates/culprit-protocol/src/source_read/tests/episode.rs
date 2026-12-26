@@ -6,8 +6,8 @@ use crate::{
     custody::EvidenceOrigin,
     derived_diagnosis::responsibility::Responsibility,
     diagnostic_revision::{
-        DiagnosticInvestigationOutcome, DiagnosticReferences, FocusIntent, HistoryOf, OldMoment, OriginalSpan,
-        RecoveryBasis, ReportOrigin, RevisionEvidence, RevisionReport, RevisionSignal,
+        AfterRestart, DiagnosticInvestigationOutcome, DiagnosticReferences, FocusIntent, HistoryOf, OldMoment,
+        OriginalSpan, RecoveryBasis, ReportOrigin, RevisionEvidence, RevisionReport, RevisionSignal,
     },
     diagnostic_scope::{DiagnosticPeriod, DiagnosticSource},
     replication_pressure::ReplicationMeasurement,
@@ -222,6 +222,13 @@ impl RevisionSignal for Signal {
             Self::Waits => RecoveryBasis::Population { quiet_for: std::time::Duration::ZERO },
             Self::OneCapture | Self::Moment | Self::LostMoment => RecoveryBasis::PointOnly,
             Self::Listed => RecoveryBasis::Listed(&TASK),
+        }
+    }
+    fn after_restart(&self) -> Option<AfterRestart> {
+        match self {
+            Self::Waits => Some(AfterRestart::Over),
+            Self::Listed => Some(AfterRestart::GoesOn),
+            Self::OneCapture | Self::Moment | Self::LostMoment => None,
         }
     }
     fn old_moment(&self) -> Option<OldMoment> {

@@ -12,6 +12,7 @@ use culprit_model::{
 use culprit_protocol::activity::ActivityPoint;
 use culprit_protocol::blocking::Contended;
 use culprit_protocol::derived_diagnosis::{explanation::IncidentExplanation, responsibility::Responsibility};
+use culprit_protocol::diagnostic_revision::AfterRestart;
 use culprit_protocol::diagnostic_scope::DiagnosticScope;
 use culprit_protocol::own_focus::SeenByRead;
 use culprit_protocol::recipes::Trigger;
@@ -85,6 +86,12 @@ impl OwnSignal for PostgresDiagnosticSignal {
     fn seen_by_read(&self) -> Option<SeenByRead<'_>> {
         let Self::TransactionMetadataWait { .. } = self;
         None
+    }
+
+    /// A request waits, and no request survives the server's processes.
+    fn after_restart(&self) -> AfterRestart {
+        let Self::TransactionMetadataWait { .. } = self;
+        AfterRestart::Over
     }
 
     fn fits_scope<Source>(&self, _: &DiagnosticScope<Source>) -> bool {

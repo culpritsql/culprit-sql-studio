@@ -8,7 +8,7 @@ use crate::row::invalid_data;
 use crate::session::SqlServerSession;
 use crate::{instance, local_source};
 use culprit_model::time::ObservationBounds;
-use culprit_model::{DatabaseIdentity, Error, ErrorCode, Result, SharedResourceKind};
+use culprit_model::{DatabaseIdentity, Error, ErrorCode, Result, SharedResourceKind, UtcInstant};
 use culprit_protocol::{CollectionStop, CollectionSubject, CollectionTarget, NativeReadContext, SourcePartition};
 
 #[derive(Clone, PartialEq)]
@@ -47,6 +47,19 @@ impl Identity {
             Self::PoolNative(context) => context.partition(),
             Self::Database { .. } | Self::Pool(_) | Self::PoolCurrent(_) => SourcePartition::Target,
         })
+    }
+    /// When the process started that `partition` names. `None` for an owner that no process is known for.
+    pub fn server_started_at(&self, read_at: &str) -> Option<UtcInstant> {
+        match self {
+            Self::LocalDatabase(context) => context.server_started_at(),
+            Self::Instance(context) => local_source::process::started_at(read_at, context.ran_for_ms()),
+            Self::PoolNative(context) => context.server_started_at(),
+            Self::Database { .. }
+            | Self::CatalogDatabase(_)
+            | Self::Pool(_)
+            | Self::PoolServed(_)
+            | Self::PoolCurrent(_) => None,
+        }
     }
     pub fn read_context(&self, from: &str, until: &str) -> Result<NativeReadContext> {
         let (from, writable) = match self {

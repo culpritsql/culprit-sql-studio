@@ -19,7 +19,7 @@ use crate::{
     statements::{RELATION_COLUMNS_SQL, TRUSTED_EXTENSION_FUNCTION_SQL, known_columns},
 };
 use culprit_check_kit::statement_changes::MAX_LISTED;
-use culprit_model::{DatabaseIdentity, SourceFailure, error::SourceRefusal};
+use culprit_model::{DatabaseIdentity, SourceFailure, UtcInstant, error::SourceRefusal};
 use culprit_protocol::{
     CollectionTarget, SnapshotScope, SourcePartition,
     query_definitions::seen::{SeenStatement, SeenStatements},
@@ -172,6 +172,8 @@ async fn run(route: Route, session: &mut Session, budget: CollectionBudget) -> R
                 let (frame, answer) = poll.with_last_question(session, last.as_ref(), Some(&Forgetful)).await?;
                 let coverage = frame.snapshot.coverage;
                 assert_eq!((coverage.unread_blockers, coverage.unread_texts), (None, None));
+                let started = UtcInstant::parse("2020-01-01T05:00:00Z").unwrap();
+                assert_eq!(coverage.server_started_at, Some(started), "a restart since the last poll ends every wait");
                 last = Some(answer);
             }
             Ok(())

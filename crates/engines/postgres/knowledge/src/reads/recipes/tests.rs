@@ -26,7 +26,7 @@ use crate::{
     retention::{self, RetentionCoverage},
     statements::shipped_catalog,
 };
-use culprit_model::{ActivityKey, NativeIdentity, error::SourceRefusal};
+use culprit_model::{ActivityKey, NativeIdentity, UtcInstant, error::SourceRefusal};
 use culprit_protocol::{
     CollectionSubject, CollectionTarget, LocalResourceReadScope, NativeReadContext,
     query_definitions::seen::{SeenStatement, SeenStatements},
@@ -363,6 +363,8 @@ async fn run(read: &Registration, session: &mut Session, host: Host) -> Result<(
             let poll = activity::capture(session, HOST, PORT, &budget, profile, None).await?;
             let coverage = poll.with_last_question(session, Some(&Forgetful)).await.snapshot.coverage;
             assert_eq!((coverage.unread_blockers, coverage.unread_texts), (None, None));
+            let started = UtcInstant::parse("2026-11-14T00:00:00Z").unwrap();
+            assert_eq!(coverage.server_started_at, Some(started), "a restart since the last poll ends every wait");
             Ok(())
         }
         Route::MaintenanceProgress | Route::CurrentRequestWork => {

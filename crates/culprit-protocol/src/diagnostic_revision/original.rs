@@ -57,6 +57,8 @@ pub struct RecoveryInventory {
     /// What still has a row, but none that can tell.
     undecided: HashSet<NativeRecordIdentity>,
     cleared_source: Option<String>,
+    /// When the server that was read started, if it said it.
+    pub(super) server_started_at: Option<UtcInstant>,
 }
 
 impl RecoveryInventory {
@@ -78,6 +80,7 @@ impl RecoveryInventory {
             healthy: HashMap::new(),
             undecided: HashSet::new(),
             cleared_source: None,
+            server_started_at: snapshot.server_started_at().cloned(),
         })
     }
 
@@ -141,7 +144,7 @@ impl RecoveryInventory {
         history: &EpisodeHistory<Source, Signal, Report, Stages>,
         proof: &DiagnosticRecoveryProof,
     ) -> bool {
-        if !history.scope.same_scope(scope) || !history.accepts_recovery(proof) {
+        if !history.is_known_in(scope) || !history.accepts_recovery(proof) {
             return false;
         }
         let Some(NativeRecordIdentity::Operational { source, .. } | NativeRecordIdentity::Replication { source, .. }) =
@@ -154,11 +157,12 @@ impl RecoveryInventory {
         if last_seen > self.until.datetime() {
             return false;
         }
-        // Without a run of the server, nothing but the time says which of two reads was the later one.
-        let read_afterwards = || scope.native_epoch.is_some() || last_seen <= self.from.datetime();
+        // Without one and the same run of the server, nothing but the time says which of two reads was the later one.
+        let is_same_run = scope.native_epoch.is_some() && history.scope.native_epoch == scope.native_epoch;
+        let read_afterwards = || is_same_run || last_seen <= self.from.datetime();
         match (proof, history.signal.recovery_basis()) {
             (DiagnosticRecoveryProof::CompleteScope { .. }, RecoveryBasis::Population { quiet_for }) => {
-                (self.until.datetime() - last_seen).to_std().unwrap_or_default() >= quiet_for
+                read_afterwards() && (self.until.datetime() - last_seen).to_std().unwrap_or_default() >= quiet_for
             }
             (DiagnosticRecoveryProof::CompleteScope { .. }, RecoveryBasis::Listed(_)) => read_afterwards(),
             (DiagnosticRecoveryProof::CompleteScope { .. }, _) => false,
@@ -168,8 +172,13 @@ impl RecoveryInventory {
             (DiagnosticRecoveryProof::ReplicationGaugeReturned { observed_at, .. }, _) => {
                 self.complete.len() == self.declared && observed_at == &self.until && last_seen <= self.from.datetime()
             }
-            // Hours come from a history, never from what a source has now.
-            (DiagnosticRecoveryProof::QuietHours { .. } | DiagnosticRecoveryProof::HistoryReplaced { .. }, _) => false,
+            // Hours come from a history, never from what a source has now. A restart needs no inventory.
+            (
+                DiagnosticRecoveryProof::QuietHours { .. }
+                | DiagnosticRecoveryProof::HistoryReplaced { .. }
+                | DiagnosticRecoveryProof::ServerRestarted { .. },
+                _,
+            ) => false,
         }
     }
 }

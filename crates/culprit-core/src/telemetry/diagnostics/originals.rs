@@ -18,7 +18,8 @@ use culprit_model::{
 };
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::diagnostic_revision::{
-    IncidentRecovery, Moment, OldMoment, OriginalAcquisition, RecoveryInventory, RevisionEpisode, episode_id,
+    AfterRestart, IncidentRecovery, Moment, OldMoment, OriginalAcquisition, RecoveryInventory, RevisionEpisode,
+    episode_id,
 };
 use culprit_protocol::recipes::{SharedTrigger, Trigger};
 use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticEvidenceRef, collector_fleet::DiagnosticAnalysisIssue};
@@ -337,7 +338,7 @@ impl DiagnosticOriginalCondition {
             Self::Engine(condition) => condition.known().recovery_policy(),
             Self::Provider { incident } => incident.native().recovery_policy(),
             // Its history says itself when the statement has been quiet for long enough.
-            Self::HeavyStatement { .. } => IncidentRecovery::CompleteScope,
+            Self::HeavyStatement { .. } => IncidentRecovery::CompleteScope(AfterRestart::GoesOn),
             // The log says when each of them was, and not whether there will be another one. The report lists all of them.
             Self::DeadlockEvent | Self::RepeatedFailure { .. } => IncidentRecovery::Moment(OldMoment::ShownElsewhere),
         }
@@ -419,9 +420,12 @@ impl DiagnosticSignal {
         })
     }
     /// The row in which a later read can show that it's over, if it ends in this way.
-    pub(super) fn row_that_ends_it(&self, way: IncidentRecovery) -> Option<&NativeRecordIdentity> {
+    pub(super) fn row_that_ends_it(
+        &self,
+        is_the_way: impl FnOnce(IncidentRecovery) -> bool,
+    ) -> Option<&NativeRecordIdentity> {
         match self {
-            Self::OriginalObservation { condition, native_key } if condition.recovery_policy() == way => {
+            Self::OriginalObservation { condition, native_key } if is_the_way(condition.recovery_policy()) => {
                 Some(native_key)
             }
             _ => None,
@@ -484,7 +488,7 @@ impl DiagnosticEpisode {
         };
         condition.accepts_identity(&row.native_identity())
             && (condition.groups_originals() || native_key == &row.native_identity())
-            && source.is_in_scope(&self.scope)
+            && source.can_show(self)
             && match condition {
                 DiagnosticOriginalCondition::Provider { incident } => incident.matches_point(source, row),
                 // Which statement a row belongs to is known to the analysis of the whole hour.

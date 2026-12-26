@@ -11,7 +11,7 @@ use culprit_model::{MeasurementScope, UtcInstant, i18n::MessageValue, native_cou
 use culprit_model::{i18n::Message, message};
 use culprit_protocol::NativeRecordIdentity;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
-use culprit_protocol::diagnostic_revision::{IncidentRecovery, NativeIncident, OldMoment};
+use culprit_protocol::diagnostic_revision::{AfterRestart, IncidentRecovery, NativeIncident, OldMoment};
 use culprit_protocol::own_incidents::{IncidentDetail, IncidentFamily, OwnIncident};
 use culprit_protocol::recipes::Trigger;
 use culprit_protocol::{CollectionTarget, SourcePartition};
@@ -158,7 +158,9 @@ impl NativeIncident for YugabyteDiagnosticIncident {
             Self::YsqlTermination { .. } | Self::TempFileLimit { .. } => {
                 IncidentRecovery::Moment(OldMoment::ShownElsewhere)
             }
-            Self::YsqlStorageWait { .. } | Self::TserverMemoryLimit { .. } => IncidentRecovery::Listed,
+            Self::YsqlStorageWait { .. } => IncidentRecovery::Listed(AfterRestart::Over),
+            // YSQL can be started again by itself, and the tablet server goes on with its memory.
+            Self::TserverMemoryLimit { .. } => IncidentRecovery::Listed(AfterRestart::GoesOn),
         }
     }
 
@@ -260,6 +262,6 @@ mod tests {
         assert_eq!(too_large("a").recovery_policy(), IncidentRecovery::Moment(OldMoment::ShownElsewhere));
         assert_ne!(too_large("a").happens_to(), too_large("b").happens_to());
         let full = YugabyteDiagnosticIncident::TserverMemoryLimit { node: "a".into() };
-        assert_eq!(full.recovery_policy(), IncidentRecovery::Listed);
+        assert_eq!(full.recovery_policy(), IncidentRecovery::Listed(AfterRestart::GoesOn));
     }
 }

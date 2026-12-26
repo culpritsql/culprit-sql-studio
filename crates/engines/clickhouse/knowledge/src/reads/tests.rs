@@ -468,6 +468,7 @@ fn activity_witness_cannot_bind_a_reused_request_or_restarted_node() {
     let before = fixture();
     let after = Identity { observed_at: "2026-01-02 03:04:01.000000".into(), uptime_s: 501, ..before.clone() };
     let clocks = ActivityClocks::read(&before, &after).unwrap();
+    assert_eq!(clocks.server_started_at(), UtcInstant::parse("2026-01-02T02:55:40Z").ok(), "500 seconds before");
     let process = ProcessRow {
         maintenance: String::new(),
         node: before.node.clone(),

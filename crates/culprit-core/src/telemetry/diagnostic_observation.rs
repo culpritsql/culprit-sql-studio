@@ -192,7 +192,13 @@ pub fn observe_diagnostic_activity<'l>(
     }
     let mut batch = batch.watched(watch.clone());
     let clock_went_back = batch.clock_went_back();
+    // The poll can be the first read of a new process. Then it speaks for everything that lived in the one before, also for
+    // what another source saw there.
     batch.review_absences(|episode| {
+        if let Some(restarted) = episode.history().ended_by_restart(&scope, input, native.server_started_at()) {
+            let issue = (episode.owes_primary_analysis() && !was_answered(episode)).then(|| too_late(episode));
+            return Some(culprit_protocol::diagnostic_revision::Absence { recovery: Some(restarted), issue });
+        }
         if !scope.partition.is_qualified() || episode.signal.is_capture_point() || !episode.scope.same_member(&scope) {
             return None;
         }
@@ -205,13 +211,8 @@ pub fn observe_diagnostic_activity<'l>(
             return None;
         }
         let issue = if gone {
-            // A request that ended can't be read any more. What an earlier read found or brought back still counts, and so
-            // does the reason of one that ran out of time.
-            let read = episode.analysis == DiagnosticAnalysisStatus::Collecting
-                || episode.analysis == DiagnosticAnalysisStatus::Partial && episode.brought_something();
-            (episode.owes_primary_analysis() && !read && !can_still_ask(episode))
-                .then(|| episode.issue.clone().filter(DiagnosticAnalysisIssue::is_not_in_time))
-                .map(|late| late.unwrap_or(DiagnosticAnalysisIssue::NativeContextGone))
+            (episode.owes_primary_analysis() && !was_answered(episode) && !can_still_ask(episode))
+                .then(|| too_late(episode))
         } else {
             matches!(&episode.signal, DiagnosticSignal::Activity { policy: original, .. } if original != policy)
                 .then_some(DiagnosticAnalysisIssue::PolicyChanged)
@@ -222,6 +223,18 @@ pub fn observe_diagnostic_activity<'l>(
         })
     });
     Ok(DiagnosticObservationUpdate { short_waits: too_short, ..batch.finish()?.with_focuses(focuses) })
+}
+
+/// A request that ended can't be read any more. What an earlier read found or brought back still counts.
+fn was_answered(episode: &DiagnosticEpisode) -> bool {
+    episode.analysis == DiagnosticAnalysisStatus::Collecting
+        || episode.analysis == DiagnosticAnalysisStatus::Partial && episode.brought_something()
+}
+
+/// Why nobody can ask about a request that ended. If a question ran out of time before, that stays the reason.
+fn too_late(episode: &DiagnosticEpisode) -> DiagnosticAnalysisIssue {
+    let late = episode.issue.clone().filter(DiagnosticAnalysisIssue::is_not_in_time);
+    late.unwrap_or(DiagnosticAnalysisIssue::NativeContextGone)
 }
 
 /// Who blocked whom is in the poll. The question about it also brings the statements, and a server that remembers them

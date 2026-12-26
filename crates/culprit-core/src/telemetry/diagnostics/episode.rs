@@ -1,18 +1,18 @@
 //! Episode lifecycle, evidence joins and the questions eligible for a later observation.
 use super::{
     ActivityCondition, ActivityRequestFocus, CollectionTarget, DiagnosticEpisode, DiagnosticFocus,
-    DiagnosticPopulation, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, DiagnosticScope,
-    DiagnosticSignal, DiagnosticSourceKind, Result,
+    DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision,
+    DiagnosticScope, DiagnosticSignal, DiagnosticSourceKind, Result,
 };
 use crate::telemetry::{ActivityObservation, EngineDiagnosis, EngineSignal, ReplicationGauge};
-use culprit_check_kit::incident_limit::Trouble;
+use culprit_check_kit::{incident_limit::Trouble, own_signals::OwnSignal};
 use culprit_checks::blocking::quiet_before_the_end;
 use culprit_model::{UtcInstant, i18n::Message, workload::family::StatementId};
 use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::NativeRecordIdentity;
 use culprit_protocol::diagnostic_revision::{
-    EpisodeHistory, IncidentRecovery, OldMoment, OriginalSpan, RecoveryBasis, Recurrence, ReportOrigin,
+    AfterRestart, EpisodeHistory, IncidentRecovery, OldMoment, OriginalSpan, RecoveryBasis, Recurrence, ReportOrigin,
     RevisionEpisode, RevisionEvidence, RevisionReport, RevisionSignal,
 };
 use culprit_protocol::own_focus::{AskingIncident, OwnAnswer};
@@ -32,9 +32,9 @@ impl RevisionSignal for DiagnosticSignal {
             RecoveryBasis::PointOnly
         } else if self.heavy_statement().is_some() {
             RecoveryBasis::QuietHours
-        } else if let Some(subject) = self.row_that_ends_it(IncidentRecovery::HealthySubject) {
+        } else if let Some(subject) = self.row_that_ends_it(|way| matches!(way, IncidentRecovery::HealthySubject(_))) {
             RecoveryBasis::Subject(subject)
-        } else if let Some(subject) = self.row_that_ends_it(IncidentRecovery::Listed) {
+        } else if let Some(subject) = self.row_that_ends_it(|way| matches!(way, IncidentRecovery::Listed(_))) {
             RecoveryBasis::Listed(subject)
         } else if let Some(trigger) = self.replication_pressure() {
             RecoveryBasis::Replication(trigger)
@@ -56,9 +56,9 @@ impl RevisionSignal for DiagnosticSignal {
         } else {
             match condition.recovery_policy() {
                 IncidentRecovery::Moment(_) | IncidentRecovery::PointOnly => OriginalSpan::Historical,
-                IncidentRecovery::CompleteScope | IncidentRecovery::HealthySubject | IncidentRecovery::Listed => {
-                    OriginalSpan::Current
-                }
+                IncidentRecovery::CompleteScope(_)
+                | IncidentRecovery::HealthySubject(_)
+                | IncidentRecovery::Listed(_) => OriginalSpan::Current,
             }
         })
     }
@@ -66,6 +66,17 @@ impl RevisionSignal for DiagnosticSignal {
     fn old_moment(&self) -> Option<OldMoment> {
         let Self::OriginalObservation { condition, .. } = self else { return None };
         condition.recovery_policy().old_moment()
+    }
+
+    fn after_restart(&self) -> Option<AfterRestart> {
+        match self {
+            // The hours that are read later show whether the statement still needs that much.
+            Self::OriginalObservation { condition: DiagnosticOriginalCondition::HeavyStatement { .. }, .. } => None,
+            Self::OriginalObservation { condition, .. } => condition.recovery_policy().after_restart(),
+            // No session survives the process, and neither do its request, its transaction and its locks.
+            Self::Activity { .. } | Self::LockWait { .. } | Self::ClientResultOutput { .. } => Some(AfterRestart::Over),
+            Self::Engine(signal) => Some(signal.after_restart()),
+        }
     }
 
     fn key(&self) -> Result<String> {

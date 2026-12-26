@@ -14,7 +14,7 @@ use culprit_model::{
 use culprit_model::{i18n::Message, message};
 use culprit_protocol::NativeRecordIdentity;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
-use culprit_protocol::diagnostic_revision::{IncidentRecovery, Moment, NativeIncident, OldMoment};
+use culprit_protocol::diagnostic_revision::{AfterRestart, IncidentRecovery, Moment, NativeIncident, OldMoment};
 use culprit_protocol::own_incidents::{IncidentDetail, OwnIncident};
 use culprit_protocol::recipes::Trigger;
 use serde::{Deserialize, Serialize};
@@ -182,16 +182,16 @@ impl NativeIncident for PostgresDiagnosticIncident {
 
     fn recovery_policy(&self) -> IncidentRecovery {
         match self {
-            Self::TimescaleMaterializationLate { .. } => IncidentRecovery::HealthySubject,
+            Self::TimescaleMaterializationLate { .. } => IncidentRecovery::HealthySubject(AfterRestart::GoesOn),
             // Each is an entry with a time of its own. The next good run or block says nothing about it. The list of the
             // jobs has the runs, and damaged pages stay a finding for as long as the server counts them.
             Self::TimescaleJobFailed { .. } | Self::ChecksumFailure { .. } => {
                 IncidentRecovery::Moment(OldMoment::ShownElsewhere)
             }
-            Self::SlotLost(_)
-            | Self::PostgresCleanupHorizon { .. }
-            | Self::SequenceBoundary { .. }
-            | Self::ArchiveFailure { .. } => IncidentRecovery::Listed,
+            Self::PostgresCleanupHorizon { pin } => IncidentRecovery::Listed(pin.after_restart()),
+            Self::SlotLost(_) | Self::SequenceBoundary { .. } | Self::ArchiveFailure { .. } => {
+                IncidentRecovery::Listed(AfterRestart::GoesOn)
+            }
             Self::PostgresReplicationErrors { .. } => IncidentRecovery::PointOnly,
         }
     }
@@ -346,7 +346,7 @@ mod tests {
         let failed = |wal: &str| PostgresDiagnosticIncident::ArchiveFailure { at: at.clone(), wal: wal.into() };
         let first = failed("000000010000000000000034");
         assert_eq!(first.moment(), None);
-        assert_eq!(first.recovery_policy(), IncidentRecovery::Listed);
+        assert_eq!(first.recovery_policy(), IncidentRecovery::Listed(AfterRestart::GoesOn));
         assert_eq!(first.happens_to(), failed("000000010000000000000035").happens_to(), "archiving still fails");
     }
 }

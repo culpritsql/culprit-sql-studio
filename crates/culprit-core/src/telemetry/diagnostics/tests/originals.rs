@@ -298,9 +298,9 @@ fn only_an_incident_that_should_carry_a_report_is_unresolved_without_one() {
 /// A moment that was long over when Culprit first read of it opens no incident. That loses nothing only if something else
 /// shows it, so each kind says here what does.
 #[test]
-fn every_kind_of_moment_says_what_shows_an_old_one_and_a_state_is_never_too_old() {
+fn every_kind_of_moment_says_what_shows_an_old_one_and_every_state_what_a_restart_does_to_it() {
     use culprit_model::{Digest, UtcInstant};
-    use culprit_protocol::diagnostic_revision::OldMoment;
+    use culprit_protocol::diagnostic_revision::{AfterRestart, OldMoment};
     use culprit_yugabyte_knowledge::diagnostic_incident::YugabyteDiagnosticIncident;
     use culprit_yugabyte_portable::reports::TerminationReason;
 
@@ -375,8 +375,16 @@ fn every_kind_of_moment_says_what_shows_an_old_one_and_a_state_is_never_too_old(
         assert_eq!(old, Some(OldMoment::ShownElsewhere), "{shown_by}: {condition:?}");
     }
 
-    let states = [
+    let moment = mssql(MssqlOriginalCondition::OutOfMemory).recovery_policy();
+    assert_eq!(moment.after_restart(), None, "it was over before");
+    let over = [
         mssql(MssqlOriginalCondition::WorkerQueue),
+        own(EngineIncident::Mysql(MysqlDiagnosticIncident::ThreadPoolGroupStalled { group: 1 })),
+        DiagnosticOriginalCondition::Engine(EngineCondition::Clickhouse(ClickhouseCondition::Recorded(
+            ClickHouseOriginalCondition { incident: ClickHouseIncident::ReadWriteLockWait, subject: None },
+        ))),
+    ];
+    let goes_on = [
         DiagnosticOriginalCondition::Engine(EngineCondition::Clickhouse(ClickhouseCondition::Recorded(
             ClickHouseOriginalCondition { incident: ClickHouseIncident::PartsLimit, subject: Some("a".repeat(64)) },
         ))),
@@ -405,8 +413,11 @@ fn every_kind_of_moment_says_what_shows_an_old_one_and_a_state_is_never_too_old(
         })),
         own(EngineIncident::Yugabyte(YugabyteDiagnosticIncident::TserverMemoryLimit { node: "a".into() })),
     ];
-    for condition in states {
-        assert_eq!(condition.recovery_policy().old_moment(), None, "what lasts can still be true: {condition:?}");
+    let over = over.map(|condition| (condition, AfterRestart::Over));
+    for (condition, expected) in over.into_iter().chain(goes_on.map(|condition| (condition, AfterRestart::GoesOn))) {
+        let policy = condition.recovery_policy();
+        assert_eq!(policy.old_moment(), None, "what lasts can still be true: {condition:?}");
+        assert_eq!(policy.after_restart(), Some(expected), "{condition:?}");
     }
 }
 

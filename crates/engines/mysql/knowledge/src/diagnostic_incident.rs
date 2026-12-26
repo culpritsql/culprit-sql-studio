@@ -14,7 +14,7 @@ use culprit_model::{NativeQueryIdentity, i18n::Message, message};
 use culprit_model::{ids::valid_evidence_key as valid_key, resources::LowSequenceHeadroom};
 use culprit_protocol::NativeRecordIdentity;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
-use culprit_protocol::diagnostic_revision::{IncidentRecovery, NativeIncident};
+use culprit_protocol::diagnostic_revision::{AfterRestart, IncidentRecovery, NativeIncident};
 use culprit_protocol::own_incidents::{IncidentDetail, OwnIncident};
 use culprit_protocol::recipes::Trigger;
 use serde::{Deserialize, Serialize};
@@ -201,18 +201,19 @@ impl NativeIncident for MysqlDiagnosticIncident {
 
     fn recovery_policy(&self) -> IncidentRecovery {
         match self {
+            Self::ThreadPoolGroupStalled { .. } => IncidentRecovery::CompleteScope(AfterRestart::Over),
+            // The server is started again, but the other members and the source of a channel are as they were.
             Self::ChannelStopped(_)
-            | Self::ThreadPoolGroupStalled { .. }
             | Self::GaleraNonPrimary
             | Self::GaleraDisconnected
             | Self::GroupMemberUnreachable { .. }
-            | Self::GroupMemberError { .. } => IncidentRecovery::CompleteScope,
+            | Self::GroupMemberError { .. } => IncidentRecovery::CompleteScope(AfterRestart::GoesOn),
             Self::MysqlDigestRegression { .. }
             | Self::ConnectionRefusals { .. }
             | Self::InnodbPurgeBacklog { .. }
             | Self::InnodbWaits { .. }
             | Self::ReplicationMemberChange { .. } => IncidentRecovery::PointOnly,
-            Self::AutoIncrementBoundary { .. } => IncidentRecovery::Listed,
+            Self::AutoIncrementBoundary { .. } => IncidentRecovery::Listed(AfterRestart::GoesOn),
         }
     }
 

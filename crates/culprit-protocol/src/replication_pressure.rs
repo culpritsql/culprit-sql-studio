@@ -1,6 +1,6 @@
 //! A replication-pressure episode retains its three source measurements unchanged.
 use crate::derived_diagnosis::responsibility::Responsibility;
-use crate::diagnostic_revision::{IncidentRecovery, NativeIncident};
+use crate::diagnostic_revision::{AfterRestart, IncidentRecovery, NativeIncident};
 use crate::recipes::{Asks, Trigger};
 use crate::{DiagnosticEvidenceRef, NativeRecordIdentity, valid_key};
 use culprit_model::{Counter, NativeIdentity};
@@ -104,7 +104,7 @@ impl<Gauge: ReplicationMeasurement> NativeIncident for ReplicationPressureTrigge
     }
 
     fn recovery_policy(&self) -> IncidentRecovery {
-        IncidentRecovery::CompleteScope
+        IncidentRecovery::CompleteScope(AfterRestart::GoesOn)
     }
 
     fn happens_to(&self) -> Option<Vec<&str>> {
@@ -163,10 +163,10 @@ impl<Gauge: ReplicationMeasurement> ReplicationPressureTrigger<Gauge> {
         value <= self.baseline.value.get()
     }
 
+    /// The incident itself says from which captures the point can be.
     pub fn accepts_recovery(&self, point: &ReplicationPressurePoint) -> bool {
         point.reference.is_valid()
             && self.gauge.accepts_identity(&point.reference.native_key)
-            && point.reference.source_scope_id == self.baseline.reference.source_scope_id
             && self.points().iter().all(|prior| prior.reference.capture != point.reference.capture)
             && self.returned_to_baseline(point.value.get())
     }

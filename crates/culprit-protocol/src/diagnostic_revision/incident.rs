@@ -13,11 +13,21 @@ pub enum IncidentRecovery {
     PointOnly,
     /// It lasts, and its source shows everything of its kind as it is now or as it was in the last minutes. A complete read
     /// shows that it's over if its row says so, or if the row isn't there any more.
-    Listed,
+    Listed(AfterRestart),
     /// The original resource needs an uninterrupted native inventory and a stable epoch.
-    CompleteScope,
+    CompleteScope(AfterRestart),
     /// The observation itself names a generation and its objective, even without a server epoch.
-    HealthySubject,
+    HealthySubject(AfterRestart),
+}
+
+/// What becomes of a trouble when its server is started again. Its engine says it for each kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AfterRestart {
+    /// It lived in the process that is gone: a session with its locks and its transaction, a worker, a queue, memory.
+    Over,
+    /// It is on a disk or on another server, such as a column that runs out of numbers, or a replica that lags. The next
+    /// complete read shows whether it's still so.
+    GoesOn,
 }
 
 /// What a person still sees of a moment that was long over when Culprit first read of it.
@@ -33,7 +43,15 @@ impl IncidentRecovery {
     pub fn old_moment(self) -> Option<OldMoment> {
         match self {
             Self::Moment(old) => Some(old),
-            Self::PointOnly | Self::Listed | Self::CompleteScope | Self::HealthySubject => None,
+            Self::PointOnly | Self::Listed(_) | Self::CompleteScope(_) | Self::HealthySubject(_) => None,
+        }
+    }
+
+    /// `None` for what doesn't last. A restart changes nothing about it.
+    pub fn after_restart(self) -> Option<AfterRestart> {
+        match self {
+            Self::Listed(after) | Self::CompleteScope(after) | Self::HealthySubject(after) => Some(after),
+            Self::Moment(_) | Self::PointOnly => None,
         }
     }
 

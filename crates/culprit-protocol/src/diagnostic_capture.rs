@@ -11,7 +11,6 @@ use crate::{
     blocking::{PollWatch, RecordedCrowd},
     capture_digest, capture_id,
     diagnostic_revision::{EndedStatement, RevisionEvidence, are_valid},
-    diagnostic_scope::DiagnosticScope,
     invalid_page,
     replication_pressure::ReplicationPressurePoint,
 };
@@ -159,6 +158,14 @@ pub enum DiagnosticRecoveryProof {
         /// When this hour ended.
         at: culprit_model::UtcInstant,
     },
+    /// The server was started again after the trouble was last seen, and the trouble lived in the process before. The
+    /// capture can be one of another source of the same server.
+    ServerRestarted {
+        /// The first read of the new process.
+        capture: DiagnosticCaptureRef,
+        /// When the new process started, as the server says it.
+        at: culprit_model::UtcInstant,
+    },
 }
 impl DiagnosticRecoveryProof {
     pub fn capture(&self) -> &DiagnosticCaptureRef {
@@ -167,7 +174,8 @@ impl DiagnosticRecoveryProof {
             | Self::ObservedHealthySubject { capture, .. }
             | Self::ReplicationGaugeReturned { capture, .. }
             | Self::QuietHours { capture, .. }
-            | Self::HistoryReplaced { capture, .. } => capture,
+            | Self::HistoryReplaced { capture, .. }
+            | Self::ServerRestarted { capture, .. } => capture,
         }
     }
     pub fn observation(&self) -> Option<&DiagnosticEvidenceRef> {
@@ -177,27 +185,30 @@ impl DiagnosticRecoveryProof {
             _ => None,
         }
     }
-    /// A positive observation cannot also witness its own disappearance, even under a different manifest. Hours can end an
-    /// incident in a later run of the server than the one that it was seen in. Everything else is about one run.
-    pub(crate) fn qualifies<Source>(&self, scope: &DiagnosticScope<Source>, original: &DiagnosticEvidenceRef) -> bool {
+    /// A positive observation cannot also witness its own disappearance, even under a different manifest. `spans` says
+    /// whether a capture with this scope ID can belong to the incident.
+    pub(crate) fn qualifies(&self, original: &DiagnosticEvidenceRef, spans: impl FnOnce(&str) -> bool) -> bool {
         let capture = self.capture();
         if !original.is_valid() || !capture.is_valid() || capture.capture == original.capture {
             return false;
         }
-        let is_same_run = capture.source_scope_id == original.source_scope_id;
-        let is_of_hours = || scope.spans_receipts(&original.source_scope_id, &capture.source_scope_id);
+        // Any read of the server can show that it was started again.
+        if matches!(self, Self::ServerRestarted { .. }) {
+            return true;
+        }
+        if !spans(&capture.source_scope_id) {
+            return false;
+        }
         match self {
-            Self::CompleteScope { .. } => is_same_run,
-            Self::HistoryReplaced { .. } => is_of_hours(),
-            Self::QuietHours { since, until, .. } => is_of_hours() && since < until,
+            Self::CompleteScope { .. } | Self::HistoryReplaced { .. } | Self::ServerRestarted { .. } => true,
+            Self::QuietHours { since, until, .. } => since < until,
             Self::ObservedHealthySubject { observation, .. } => {
-                is_same_run
-                    && observation.is_valid()
+                observation.is_valid()
                     && observation.belongs_to(capture)
                     && observation.native_key == original.native_key
             }
             Self::ReplicationGaugeReturned { point, .. } => {
-                is_same_run && point.reference.is_valid() && point.reference.belongs_to(capture)
+                point.reference.is_valid() && point.reference.belongs_to(capture)
             }
         }
     }

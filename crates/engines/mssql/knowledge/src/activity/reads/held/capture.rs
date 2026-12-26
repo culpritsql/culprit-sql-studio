@@ -237,7 +237,10 @@ impl PendingActivityFrame {
             baseline.coverage = baseline.coverage.with_failure(failure);
             baseline.coverage.stopped.get_or_insert(CollectionStop::SourceUnavailable);
         }
-        if !qualified {
+        if qualified {
+            let started_at = before.context.as_ref().and_then(Context::server_started_at);
+            baseline.coverage = baseline.coverage.with_server_start(started_at);
+        } else {
             baseline.coverage.unplaced = before.context.as_ref().and_then(Context::unplaced);
         }
         let observed_from = before

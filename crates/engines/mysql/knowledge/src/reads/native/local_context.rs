@@ -3,7 +3,7 @@ use crate::{
     reads::session::QueryRead,
     reads::{Flavor, session::Target},
 };
-use culprit_model::{ErrorCode, Result, SharedResourceIdentity, plan::digest, time::canonical_time};
+use culprit_model::{ErrorCode, Result, SharedResourceIdentity, UtcInstant, plan::digest, time::canonical_time};
 use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
 
 pub struct Context {
@@ -127,6 +127,11 @@ impl Context {
         };
         context.is_valid().then_some(context)
     }
+}
+
+/// When the server started. MySQL and MariaDB say for how many seconds they have run.
+pub fn started_at(started_second: u64) -> Option<UtcInstant> {
+    UtcInstant::from_millis(i64::try_from(started_second).ok()?.checked_mul(1000)?).ok()
 }
 
 pub fn process_epoch(started_second: u64) -> String {

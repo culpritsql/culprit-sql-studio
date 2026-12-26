@@ -1795,6 +1795,9 @@ macro_rules! engine_signals {
             fn seen_by_read(&self) -> ::std::option::Option<::culprit_protocol::own_focus::SeenByRead<'_>> {
                 match self { Self::Mssql(own) => ::culprit_check_kit::own_signals::OwnSignal::seen_by_read(own), Self::Postgres(own) => ::culprit_check_kit::own_signals::OwnSignal::seen_by_read(own), }
             }
+            fn after_restart(&self) -> ::culprit_protocol::diagnostic_revision::AfterRestart {
+                match self { Self::Mssql(own) => ::culprit_check_kit::own_signals::OwnSignal::after_restart(own), Self::Postgres(own) => ::culprit_check_kit::own_signals::OwnSignal::after_restart(own), }
+            }
             fn fits_scope<Origin>(&self, scope: &::culprit_protocol::diagnostic_scope::DiagnosticScope<Origin>) -> bool {
                 match self { Self::Mssql(own) => ::culprit_check_kit::own_signals::OwnSignal::fits_scope(own, scope), Self::Postgres(own) => ::culprit_check_kit::own_signals::OwnSignal::fits_scope(own, scope), }
             }

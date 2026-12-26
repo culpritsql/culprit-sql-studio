@@ -318,6 +318,7 @@ fn report_for(
             unread_transactions: None,
             unread_texts: None,
             unknown_rest: false,
+            server_started_at: None,
         },
         observations: observations.iter().map(|row| (*row).clone()).collect(),
     };

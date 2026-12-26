@@ -157,10 +157,20 @@ impl Capture {
         let owner = subject::Identity::PoolNative(Box::new(before.clone()));
         self.admit_profile(&owner)?;
         let profile_from = self.bind_profile(io, &owner, at, at)?;
-        let frame = pool::read(io, &before, &self.budget).await?;
+        let mut frame = pool::read(io, &before, &self.budget).await?;
+        frame.sources = name_start(frame.sources, before.server_started_at());
         self.observed = Some(Observed { owner, until: frame.context.observed_until.clone(), profile_from });
         Ok(frame)
     }
+}
+
+/// The queue of the workers is gone after a restart, so the capture says when its process started. One source says it for
+/// all of them.
+fn name_start(mut sources: Vec<StateSourceCoverage>, started_at: Option<UtcInstant>) -> Vec<StateSourceCoverage> {
+    if let Some(first) = sources.first_mut() {
+        *first = first.clone().with_server_start(started_at);
+    }
+    sources
 }
 
 struct Populations {
@@ -282,6 +292,7 @@ impl FrozenDeclaration for Capture {
             }
         }
         sources.extend(properties);
+        let sources = name_start(sources, owner.server_started_at(&from));
         if !owner.accepts_observation_bounds(&from, &until) {
             return Err(CollectionStop::SourceChanged.error());
         }

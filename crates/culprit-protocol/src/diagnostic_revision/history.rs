@@ -1,8 +1,8 @@
 //! The original evidence and its native clock survive acquisition, journal writes and reopened revisions.
 use super::kept_answers::{self, KeptAnswer};
 use super::{
-    DiagnosticRevision, EarlierIncident, FocusIntent, Moments, NotFollowed, OldMoment, Recurrence, RevisionEpisode,
-    StatementPause,
+    AfterRestart, DiagnosticRevision, EarlierIncident, FocusIntent, Moments, NotFollowed, OldMoment, Recurrence,
+    RevisionEpisode, StatementPause,
 };
 use crate::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 use crate::{
@@ -140,6 +140,9 @@ pub trait RevisionSignal: PartialEq + Serialize + super::DiagnosticReferences {
     fn is_moment(&self) -> bool {
         self.old_moment().is_some()
     }
+    /// What becomes of it when its server is started again. `None` for a moment, which was over before, and for what is
+    /// counted in hours: its history says whether they go on.
+    fn after_restart(&self) -> Option<AfterRestart>;
     fn original_span(&self) -> Option<super::OriginalSpan<'_>>;
     fn key(&self) -> culprit_model::Result<String>;
     /// The statement whose work this is about, if the incident isn't about sessions or a resource.
@@ -335,11 +338,10 @@ impl<Source: DiagnosticSource, Signal: Serialize, Report, Stages> EpisodeHistory
             && self.scope.accepts_receipt(&origin.source_scope_id)
             && self.expected_id().is_ok_and(|expected| expected == self.id)
             && matches_signal(&self.first)
-            && [Some(&self.latest), self.peak.as_ref()].into_iter().flatten().all(|other| {
-                self.scope.spans_receipts(&self.first.source_scope_id, &other.source_scope_id)
-                    && other.is_valid()
-                    && matches_signal(other)
-            })
+            && [Some(&self.latest), self.peak.as_ref()]
+                .into_iter()
+                .flatten()
+                .all(|other| self.spans_receipt(&other.source_scope_id) && other.is_valid() && matches_signal(other))
     }
 }
 
@@ -417,10 +419,32 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
         }
     }
 
+    /// Whether a capture with this scope ID can belong to the incident. As for a scope that outlives a run, only the
+    /// description of the capture proves it for a trouble that a restart doesn't end.
+    fn spans_receipt(&self, id: &str) -> bool {
+        self.scope.spans_receipts(&self.first.source_scope_id, id)
+            || self.signal.after_restart() == Some(AfterRestart::GoesOn)
+    }
+
+    /// The proof that the trouble went away with the process it lived in. `input` is a read of this scope, whose server
+    /// says that it was started at `started_at`. A failed connection proves nothing.
+    pub fn ended_by_restart(
+        &self,
+        scope: &DiagnosticScope<Source>,
+        input: &DiagnosticCaptureRef,
+        started_at: Option<&UtcInstant>,
+    ) -> Option<DiagnosticRecoveryProof>
+    where
+        Source: DiagnosticSource,
+    {
+        let proof = DiagnosticRecoveryProof::ServerRestarted { capture: input.clone(), at: started_at?.clone() };
+        (self.scope.can_be_another_run(scope) && self.accepts_recovery(&proof)).then_some(proof)
+    }
+
     /// The original, most recent and peak captures are positive evidence. None can double as recovery.
     pub fn accepts_recovery(&self, proof: &DiagnosticRecoveryProof) -> bool {
         if !self.scope.partition.is_qualified()
-            || !proof.qualifies(&self.scope, &self.first)
+            || !proof.qualifies(&self.first, |id| self.spans_receipt(id))
             || proof.capture().capture == self.latest.capture
             || self.peak.as_ref().is_some_and(|peak| proof.capture().capture == peak.capture)
         {
@@ -428,6 +452,9 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
         }
         let has_epoch = self.scope.native_epoch.is_some();
         match (self.signal.recovery_basis(), proof) {
+            (_, DiagnosticRecoveryProof::ServerRestarted { at, .. }) => {
+                self.signal.after_restart() == Some(AfterRestart::Over) && self.last_seen_at < *at
+            }
             (
                 RecoveryBasis::Subject(subject) | RecoveryBasis::Listed(subject),
                 DiagnosticRecoveryProof::ObservedHealthySubject { observation, observed_at, .. },
@@ -573,6 +600,9 @@ impl<Episode: RevisionEpisode<Intent = Intent>, Intent: FocusIntent<Episode = Ep
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod restart_tests;
 
 #[cfg(test)]
 mod tests {

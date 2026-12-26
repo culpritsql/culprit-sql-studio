@@ -185,6 +185,11 @@ pub struct StateSnapshotDescription<D> {
     pub sources: Vec<StateSourceCoverage>,
 }
 impl<D> StateSnapshotDescription<D> {
+    /// When the server that was read started, if one of the sources says it.
+    pub fn server_started_at(&self) -> Option<&UtcInstant> {
+        self.sources.iter().find_map(|source| started_before(source, &self.observed_until))
+    }
+
     /// The header of a read that brought this many rows between two moments. Every reader counts them here, because a
     /// number that doesn't fit has to stop the capture. Cut off, it would say that a large read saw almost nothing.
     pub fn of_rows(
@@ -287,6 +292,12 @@ pub(super) fn valid_coverage(records: u32, sources: &[StateSourceCoverage]) -> b
         && sources.len() <= MAX_SNAPSHOT_SOURCES
         && sources.iter().all(|source| source.is_valid() && names.insert(source.source.as_str()))
         && sources.iter().map(|source| u64::from(source.records)).sum::<u64>() == u64::from(records)
+}
+
+/// When the server of this read started. A clock that went back can put the start after the read, and then it proves nothing.
+pub(crate) fn started_before<'a>(source: &'a StateSourceCoverage, read_at: &str) -> Option<&'a UtcInstant> {
+    let started = source.server_started_at.as_ref()?;
+    UtcInstant::parse(read_at).is_ok_and(|read_at| *started <= read_at).then_some(started)
 }
 
 #[cfg(test)]

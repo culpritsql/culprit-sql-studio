@@ -1,15 +1,25 @@
 //! Process startup is an opaque local source epoch. It is neither a UTC timestamp nor a stable compute ID.
 use crate::row::{NativeRow, boolean, invalid_data, optional_counter, optional_text};
-use culprit_model::Result;
-use culprit_model::plan::digest;
+use culprit_model::{Result, UtcInstant, plan::digest};
 use serde::Serialize;
 
-#[derive(Clone, PartialEq, Eq, Serialize)]
+#[derive(Clone, Serialize)]
 pub struct ProcessEpoch {
     process_id: Option<String>,
     started_ticks: String,
     started_without_offset: String,
+    /// For how long the process has run. Every read of the same process finds another one.
+    #[serde(skip)]
+    ran_for_ms: u64,
 }
+impl PartialEq for ProcessEpoch {
+    fn eq(&self, other: &Self) -> bool {
+        self.process_id == other.process_id
+            && self.started_ticks == other.started_ticks
+            && self.started_without_offset == other.started_without_offset
+    }
+}
+impl Eq for ProcessEpoch {}
 
 impl ProcessEpoch {
     pub fn decode(row: &NativeRow) -> Result<Option<Self>> {
@@ -28,10 +38,16 @@ impl ProcessEpoch {
             return Ok(None);
         };
         let ticks = |value: &str| value.parse::<u64>().map_err(|_| invalid_data());
-        if process_id.as_deref().map(ticks).transpose()? == Some(0) || ticks(&started_ticks)? > ticks(&now_ticks)? {
+        let ran_for_ms = ticks(&now_ticks)?.checked_sub(ticks(&started_ticks)?).ok_or_else(invalid_data)?;
+        if process_id.as_deref().map(ticks).transpose()? == Some(0) {
             return Err(invalid_data());
         }
-        Ok(Some(Self { process_id, started_ticks, started_without_offset: crate::sql_time::native_time(&started)? }))
+        let started_without_offset = crate::sql_time::native_time(&started)?;
+        Ok(Some(Self { process_id, started_ticks, started_without_offset, ran_for_ms }))
+    }
+
+    pub(crate) fn ran_for_ms(&self) -> u64 {
+        self.ran_for_ms
     }
 
     /// Existing counter point columns supply the same process/startup witness without a second sys-info read.
@@ -52,6 +68,13 @@ impl ProcessEpoch {
     pub fn key(&self) -> Result<String> {
         serde_json::to_vec(self).map(|bytes| digest(&bytes)).map_err(|_| invalid_data())
     }
+}
+
+/// When a process started that had run for so long at `read_at`. SQL Server counts this without a jump, and its own start
+/// time doesn't say which time zone it is in.
+pub(crate) fn started_at(read_at: &str, ran_for_ms: u64) -> Option<UtcInstant> {
+    let read_at = UtcInstant::parse(read_at).ok()?.millis();
+    UtcInstant::from_millis(read_at.checked_sub(i64::try_from(ran_for_ms).ok()?)?).ok()
 }
 
 pub(crate) const COLUMNS: &str = "@local_process_id AS local_process_id,@local_started_ticks AS local_started_ticks,@local_now_ticks AS local_now_ticks,@local_started_without_offset AS local_started_without_offset,@local_epoch_visible AS local_epoch_visible";

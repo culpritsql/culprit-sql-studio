@@ -347,6 +347,11 @@ impl ActivitySnapshotDescription {
         }
     }
 
+    /// When the server that was polled started, if it said it.
+    pub fn server_started_at(&self) -> Option<&culprit_model::UtcInstant> {
+        crate::snapshot::started_before(&self.coverage, &self.at)
+    }
+
     /// Whether nothing but its limit kept this read from every session.
     fn lacks_only_the_rest(&self) -> bool {
         self.cut_off().is_some() && self.coverage.error_code.is_none()

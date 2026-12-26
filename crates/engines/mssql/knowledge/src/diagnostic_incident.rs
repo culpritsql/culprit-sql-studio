@@ -4,7 +4,7 @@ use crate::replication::samples::{AvailabilityMovement, AvailabilityReplicaSampl
 use culprit_check_kit::incident_limit::{Extent, IncidentLimit, LimitedIncident};
 use culprit_model::{i18n::Message, message};
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
-use culprit_protocol::diagnostic_revision::{IncidentRecovery, NativeIncident, OldMoment};
+use culprit_protocol::diagnostic_revision::{AfterRestart, IncidentRecovery, NativeIncident, OldMoment};
 use culprit_protocol::own_incidents::{IncidentDetail, IncidentFamily, OwnIncident};
 use culprit_protocol::recipes::Trigger;
 use culprit_protocol::{CollectionTarget, NativeRecordIdentity, SourcePartition};
@@ -115,7 +115,8 @@ impl NativeIncident for MssqlDiagnosticIncident {
 
     fn recovery_policy(&self) -> IncidentRecovery {
         match self {
-            Self::MovementSuspended { .. } => IncidentRecovery::CompleteScope,
+            // Only a person resumes it.
+            Self::MovementSuspended { .. } => IncidentRecovery::CompleteScope(AfterRestart::GoesOn),
             // The list of the jobs has its failed runs.
             Self::AgentJobFailed { .. } => IncidentRecovery::Moment(OldMoment::ShownElsewhere),
         }

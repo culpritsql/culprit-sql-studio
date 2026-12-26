@@ -52,7 +52,8 @@ pub async fn capture<R: QueryRead>(
     if let Some(profile) = host.profile() {
         profile.verify_final(&context, reader.connection_generation())?;
     }
-    let mut coverage = frame.coverage;
+    let started_at = before.started_second.and_then(native::local_context::started_at);
+    let mut coverage = frame.coverage.with_server_start(started_at);
     if !after.process_wide {
         coverage = coverage.with_failure(Some(SourceFailure::missing(PROCESS)));
         coverage.state = culprit_model::SourceState::Partial;

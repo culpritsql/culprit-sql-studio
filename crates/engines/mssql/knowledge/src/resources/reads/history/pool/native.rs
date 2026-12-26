@@ -26,6 +26,10 @@ pub struct Context {
     process: Option<process::ProcessEpoch>,
 }
 impl Context {
+    /// When the process started that serves this pool.
+    pub fn server_started_at(&self) -> Option<culprit_model::UtcInstant> {
+        process::started_at(&self.current.point.observed_at, self.process.as_ref()?.ran_for_ms())
+    }
     pub async fn read(reader: &mut impl SqlServerSession) -> Result<Self> {
         let current = CurrentContext::read_native(reader).await?;
         Self::with_current(reader, current).await

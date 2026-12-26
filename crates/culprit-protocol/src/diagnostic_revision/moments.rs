@@ -1,6 +1,6 @@
 //! Troubles that were over before anybody read about them, such as a job that failed. The engine says when each of them
 //! happened, and this decides whether a read shows one that is already known, or that it happened again.
-use super::{EpisodeHistory, HOURS_TO_COME_BACK, OldMoment, RevisionSignal};
+use super::{AfterRestart, EpisodeHistory, HOURS_TO_COME_BACK, OldMoment, RevisionSignal};
 use crate::{
     DiagnosticEvidenceRef, DiagnosticLifecycle,
     diagnostic_scope::{DiagnosticScope, DiagnosticSource},
@@ -244,12 +244,16 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
     }
 
     /// Whether a read of this scope can show the trouble again. A server that was started again still has its records of a
-    /// moment, and nothing of what lasts.
-    pub(super) fn is_known_in(&self, scope: &DiagnosticScope<Source>) -> bool
+    /// moment and what is on its disks, and nothing of what lived in its process.
+    pub fn is_known_in(&self, scope: &DiagnosticScope<Source>) -> bool
     where
         Source: DiagnosticSource,
     {
-        if self.signal.is_moment() { self.scope.same_records(scope) } else { self.scope.same_scope(scope) }
+        if self.signal.is_moment() || self.signal.after_restart() == Some(AfterRestart::GoesOn) {
+            self.scope.same_records(scope)
+        } else {
+            self.scope.same_scope(scope)
+        }
     }
 
     /// Of two incidents about the same moments: whether this one has the later ones. `None` for one and the same incident,

@@ -12,7 +12,10 @@ use culprit_model::{
     locate_error, message,
     resources::{CLEANUP_ATTENTION_AGE_SECONDS, CLEANUP_SLOT_ATTENTION_XIDS, CleanupHolder},
 };
-use culprit_protocol::{CollectionStop, CollectionTarget, DatasetFields, SourcePartition, StateSnapshotDescription};
+use culprit_protocol::{
+    CollectionStop, CollectionTarget, DatasetFields, SourcePartition, StateSnapshotDescription,
+    diagnostic_revision::AfterRestart,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;
@@ -39,6 +42,14 @@ impl PostgresCleanupPin {
             && !self.name.chars().any(char::is_control)
             && self.horizon != CleanupHorizon::SharedCatalog
             && self.native_xid.parse::<u32>().is_ok_and(|x| x >= 3 && x.to_string() == self.native_xid)
+    }
+
+    /// A session and its transaction end with the server. A slot and a prepared transaction are saved.
+    pub fn after_restart(&self) -> AfterRestart {
+        match self.holder {
+            CleanupHolder::Session => AfterRestart::Over,
+            CleanupHolder::ReplicationSlot | CleanupHolder::PreparedTransaction => AfterRestart::GoesOn,
+        }
     }
 
     pub fn title(&self) -> Message {

@@ -155,7 +155,7 @@ fn contributes_to_episode(
         let primary = (original.source(), &original.records()[position].row().record);
         return Ok(episode.report_matches_prerequisite(primary, (source, &row.record)));
     }
-    if primary.is_some() || source.is_in_scope(scope) {
+    if primary.is_some() || source.can_show(episode) {
         return Ok(true);
     }
     for (focus, answer) in episode.source_reads.answers() {

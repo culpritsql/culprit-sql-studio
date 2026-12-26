@@ -455,6 +455,8 @@ fn a_poll_of_every_session_hands_on_how_many_wait_even_if_the_release_cannot_cou
         let poll = complete(activity::capture(&mut session, &host, &CollectionBudget::default())).unwrap();
         let asks = session.sent.iter().any(|sql| sql.contains("AS waiting_sessions"));
         assert_eq!(poll.snapshot.counted.waiting_for_lock, Some(1), "{version}");
+        let started = culprit_model::UtcInstant::parse("2020-01-01T05:58:20Z").unwrap();
+        assert_eq!(poll.snapshot.coverage.server_started_at, Some(started), "100 seconds before: {version}");
         counted.insert(asks);
     }
     assert_eq!(counted, BTreeSet::from([false, true]), "the server counts them, or the poll does");
