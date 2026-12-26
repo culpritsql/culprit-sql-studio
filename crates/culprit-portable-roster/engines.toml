@@ -49,6 +49,7 @@ plan_rules = [
 # histories says that an engine compares its counters over several captures.
 # signal is the type of the signals that open and carry on a case of this engine alone.
 # gauge is the type of the numbers with which this engine shows that a replica falls behind.
+# recipe is the type of the focused questions that only this engine can ask.
 
 # The groups of questions that an engine's own facts answer. An engine answers a group whole or not at all: naming a
 # group in its `answers` makes the compiler ask it for every answer of that group.
@@ -93,6 +94,7 @@ over = ["Activity", "Source", "Row"]
 answers = ["samples", "request_work", "jobs", "failures", "questions", "recovery", "failure_files", "wording", "definitions", "investigations", "replication"]
 datasets = { dataset = "dataset::MssqlDataset", question = "source_read::MssqlQuestion" }
 signal = "diagnostic_signal::MssqlDiagnosticSignal"
+recipe = "focused_recipe::MssqlFocusedRecipeKind"
 reports = "own_reports::MssqlReport"
 prepared = "own_checks::MssqlPrepared"
 

@@ -176,7 +176,9 @@ impl OwnSignal for MssqlDiagnosticSignal {
             // The poll saw the request. Which task waited for which page comes from the page of tasks.
             Self::PageTaskWait { .. } => GeneralQuestion::AboutItsEvidence,
             Self::LogRateGovernance { .. } => GeneralQuestion::AboutThoseInvolved,
-            _ => match self.primary_questions(None)[0].map(|first| crate::focused_recipe::rules(first).whole_poll) {
+            _ => match self.primary_questions(None)[0]
+                .map(|first| crate::focused_recipe::rules(first).recipe.whole_poll)
+            {
                 Some(Some(WholePoll::Latest)) => GeneralQuestion::AboutTheRequestAndOthers,
                 Some(_) => GeneralQuestion::AboutTheRequest,
                 None => GeneralQuestion::Nothing,

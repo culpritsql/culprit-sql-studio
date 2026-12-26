@@ -103,8 +103,7 @@ impl RecipeSelector {
     /// The poll of which the question needs every row, and not only the one that it is about.
     pub fn whole_poll(&self) -> Option<WholePoll> {
         match self {
-            Self::Focused(FocusedRecipeKind::Blocking) => Some(WholePoll::Latest),
-            Self::Focused(FocusedRecipeKind::Mssql(kind)) => culprit_mssql::focused_recipe::rules(*kind).whole_poll,
+            Self::Focused(kind) => kind.rules().whole_poll,
             _ => None,
         }
     }

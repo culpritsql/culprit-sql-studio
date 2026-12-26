@@ -838,3 +838,27 @@ macro_rules! engine_gauges {
         }
     };
 }
+
+/// Declare the closed union of the focused questions. The host states the rules of those that every engine can ask,
+/// and leaving one out doesn't compile.
+#[macro_export]
+macro_rules! engine_recipes {
+    ($(#[$meta:meta])* $vis:vis enum $union:ident { $($shared:ident,)* } ruled by { $($ruled:ident => $rules:expr,)* }) => {
+        $(#[$meta])*
+        $vis enum $union {
+            $($shared,)*
+            #[serde(untagged)]
+            Mssql($crate::mssql::focused_recipe::MssqlFocusedRecipeKind),
+        }
+
+        impl $union {
+            pub(crate) fn rules(self) -> ::culprit_protocol::own_recipes::RecipeRules {
+                match self { $(Self::$ruled => $rules,)* Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_recipes::OwnRecipes>::rules(own), }
+            }
+
+            fn owner(&self) -> Option<::culprit_model::EngineId> {
+                match self { $(Self::$shared => None,)* Self::Mssql(_) => Some($crate::mssql::ID), }
+            }
+        }
+    };
+}

@@ -300,6 +300,14 @@ class EngineRosterTests(unittest.TestCase):
             channel = f"if let Some((own, value)) = <{path} as ::culprit_check_kit::replication::OwnGauge>::of_channel"
             self.assertEqual(gauges.count(channel), 1 if owner.knowledge.gauge else 0, owner.tag)
 
+    def test_only_the_engine_that_asks_a_focused_question_states_its_rules(self):
+        text = roster.render_knowledge_union(self.manifest)
+        recipes = text.split("macro_rules! engine_recipes")[1].split("macro_rules!")[0]
+        for owner in self.manifest.owners:
+            own = 0 if owner.knowledge.recipe is None else 1
+            self.assertEqual(recipes.count(f"Self::{owner.variant}(own) => "), own, owner.tag)
+            self.assertEqual(recipes.count(f"Self::{owner.variant}(_) => Some("), own, owner.tag)
+
     def test_manifest_rejects_bad_knowledge_declarations(self):
         cases = (
             ({"package": "culprit-core"}, "must name the engine's own package"),
@@ -314,6 +322,7 @@ class EngineRosterTests(unittest.TestCase):
             ({"histories": 2}, "histories must say whether"),
             ({"signal": "signal()"}, "must be the path of a Rust type"),
             ({"gauge": "gauge<Row>"}, "must be the path of a Rust type"),
+            ({"recipe": 7}, "must be the path of a Rust type"),
             ({"limit": 5}, "knowledge must declare"),
         )
         for change, message in cases:

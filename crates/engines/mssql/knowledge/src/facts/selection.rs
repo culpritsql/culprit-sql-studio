@@ -63,7 +63,7 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
     {
         let kind = question.recipe();
         if question.participant().target.engine() != crate::ID
-            || partition.is_some() && !focused_recipe::rules(kind).shared_execution
+            || partition.is_some() && !focused_recipe::rules(kind).recipe.shared_execution
         {
             return None;
         }

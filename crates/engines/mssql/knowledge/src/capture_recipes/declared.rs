@@ -1548,7 +1548,7 @@ const _: () = {
         }
         if let Selects::Focused(kind) = read.selects {
             assert!(
-                shared == focused_recipe::rules(kind).shared_execution,
+                shared == focused_recipe::rules(kind).recipe.shared_execution,
                 "a focused question runs on a shared resource only if both its rules and one of its recipes say so"
             );
         }

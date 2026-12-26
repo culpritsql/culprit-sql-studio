@@ -50,6 +50,7 @@ class Knowledge:
     histories: bool
     signal: str | None
     gauge: str | None
+    recipe: str | None
 
 
 @dataclass(frozen=True)
@@ -130,13 +131,13 @@ TYPE_PATH = re.compile(r"(?:[a-z][a-z0-9_]*::)*[A-Z][A-Za-z0-9]*")
 
 def parse_knowledge(tag: str, row: object) -> Knowledge:
     fields = {"package", "fact", "over", "answers"}
-    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"reports", "prepared", "datasets", "histories", "signal", "gauge"}:
+    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"reports", "prepared", "datasets", "histories", "signal", "gauge", "recipe"}:
         raise ValueError(f"{tag}: knowledge must declare {', '.join(sorted(fields))}")
     package, fact, reports = row["package"], row["fact"], row.get("reports")
-    prepared, signal, gauge = row.get("prepared"), row.get("signal"), row.get("gauge")
+    prepared, signal, gauge, recipe = row.get("prepared"), row.get("signal"), row.get("gauge"), row.get("recipe")
     if package not in (f"culprit-{tag}-knowledge", f"culprit-{tag}"):
         raise ValueError(f"{tag}: knowledge must name the engine's own package")
-    for field, path in (("fact", fact), ("reports", reports), ("prepared", prepared), ("signal", signal), ("gauge", gauge)):
+    for field, path in (("fact", fact), ("reports", reports), ("prepared", prepared), ("signal", signal), ("gauge", gauge), ("recipe", recipe)):
         if field in row and (not isinstance(path, str) or not TYPE_PATH.fullmatch(path)):
             raise ValueError(f"{tag}: {field} must be the path of a Rust type")
     for field in ("over", "answers"):
@@ -153,7 +154,7 @@ def parse_knowledge(tag: str, row: object) -> Knowledge:
     if type(row.get("histories", False)) is not bool:
         raise ValueError(f"{tag}: histories must say whether the engine compares its counters over several captures")
     return Knowledge(package, fact, tuple(row["over"]), tuple(row["answers"]), reports, prepared,
-                     Datasets(**datasets) if datasets else None, row.get("histories", False), signal, gauge)
+                     Datasets(**datasets) if datasets else None, row.get("histories", False), signal, gauge, recipe)
 
 
 def parse_owner(row: object) -> Owner:
@@ -1208,6 +1209,43 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "}",
         ]
 
+    def recipes() -> list[str]:
+        """The focused questions that only one engine can ask, beside the ones that every engine can ask."""
+        having = [(owner.variant, f"$crate::{owner.tag.replace('-', '_')}", owner.knowledge)
+                  for owner in owners if owner.knowledge.recipe]
+        form = "::culprit_protocol::own_recipes"
+
+        def answer(variant: str, module: str, knowledge: Knowledge) -> str:
+            over = f"<{', '.join('()' for _ in knowledge.over)}>" if knowledge.over else ""
+            return f"Self::{variant}(own) => <{module}::{knowledge.fact}{over} as {form}::OwnRecipes>::rules(own),"
+
+        return [
+            "",
+            "/// Declare the closed union of the focused questions. The host states the rules of those that every engine can ask,",
+            "/// and leaving one out doesn't compile.",
+            "#[macro_export]",
+            "macro_rules! engine_recipes {",
+            "    ($(#[$meta:meta])* $vis:vis enum $union:ident { $($shared:ident,)* } ruled by { $($ruled:ident => $rules:expr,)* }) => {",
+            "        $(#[$meta])*",
+            "        $vis enum $union {",
+            "            $($shared,)*",
+            *(line for variant, module, knowledge in having for line in (
+                "            #[serde(untagged)]", f"            {variant}({module}::{knowledge.recipe}),")),
+            "        }",
+            "",
+            "        impl $union {",
+            "            pub(crate) fn rules(self) -> ::culprit_protocol::own_recipes::RecipeRules {",
+            "                match self { $(Self::$ruled => $rules,)* " + " ".join(answer(*one) for one in having) + " }",
+            "            }",
+            "",
+            "            fn owner(&self) -> Option<::culprit_model::EngineId> {",
+            "                match self { $(Self::$shared => None,)* " + " ".join(f"Self::{variant}(_) => Some({module}::ID)," for variant, module, _ in having) + " }",
+            "            }",
+            "        }",
+            "    };",
+            "}",
+        ]
+
     arm(EVERY, owners, False)
     for group, doc in manifest.answer_groups.items():
         lines.append(f"    // {doc}")
@@ -1239,6 +1277,8 @@ def render_knowledge_union(manifest: Manifest) -> str:
         lines.extend(signals())
     if any(owner.knowledge.gauge for owner in owners):
         lines.extend(gauges())
+    if any(owner.knowledge.recipe for owner in owners):
+        lines.extend(recipes())
     return "\n".join([*lines, ""])
 
 
