@@ -250,8 +250,9 @@ impl<'a> IncidentExplanations<'a> {
             Some(poll) => self.originals.capture(&poll)?.map(|poll| poll.projection()),
             None => None,
         };
-        // One read has all of them.
-        let definitions = match report.definitions().first() {
+        // SQL that a session has shown came with the counters. One other read has all the other texts.
+        let is_elsewhere = |text: &&DiagnosticEvidenceRef| text.capture_ref() != report.evidence().capture_ref();
+        let definitions = match report.definitions().iter().find(is_elsewhere) {
             Some(text) => self.originals.resolve(text)?.map(|(original, _)| original),
             None => None,
         };

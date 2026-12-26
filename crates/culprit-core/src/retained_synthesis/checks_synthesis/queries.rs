@@ -165,11 +165,11 @@ impl Recorded<'_> {
         if !self.original.source().counted_history().is_some_and(is_of_history) {
             return Err(locate_error!(invalid()));
         }
-        // Without the texts nobody knows which entries are one statement.
-        let Some(definitions) = self.definitions else { return Ok(None) };
+        let originals: Vec<_> = [Some(self.original), self.definitions].into_iter().flatten().collect();
         let counters = CounterRoster::open::<NativeRange>(self.original)?;
         let Some(report) = crate::native_spec(engine.owner()).statements().report() else { return Ok(None) };
-        let projected = report.project_retained(&counters, &[self.original, definitions], rank)?;
+        // Without any text there is no report, because nobody knows which entries are one statement.
+        let projected = report.project_retained(&counters, &originals, rank)?;
         let Some(RetainedStatements { workload: Some(workload), query_evidence, .. }) = projected else {
             return Ok(None);
         };

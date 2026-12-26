@@ -25,11 +25,17 @@ fn queries() -> [NativeQueryIdentity; 4] {
 
 /// From ten to eleven, the orders took 900 seconds, and the stock took 100.
 async fn counters() -> EvidenceCapture {
-    counted(1_100, [605_000.0, 305_000.0, 105_000.0]).await
+    seal_counters(counted(1_100, BUSY)).await
+}
+
+const BUSY: [f64; 3] = [605_000.0, 305_000.0, 105_000.0];
+
+async fn seal_counters((source, rows): (CollectionDescription, Vec<TelemetryRecord>)) -> EvidenceCapture {
+    seal_stream(source, rows, EvidenceFamily::OperationalSamples, "2020-01-01T11:00:00Z", "2020-01-01T11:00:02Z").await
 }
 
 /// The counters at eleven. At ten there were 100 calls and 5 seconds for each query.
-async fn counted(calls: u64, times: [f64; 3]) -> EvidenceCapture {
+fn counted(calls: u64, times: [f64; 3]) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let rows = |at: &str, calls: u64, times: [f64; 3]| {
         let row = |(query, ms)| counter_row(query, at, calls, ms, 100, 20, calls);
         queries().into_iter().zip(times).map(row).collect::<Vec<_>>()
@@ -48,15 +54,20 @@ async fn counted(calls: u64, times: [f64; 3]) -> EvidenceCapture {
         (snapshot.observed_from.clone(), snapshot.observed_until.clone());
     let before = rows("2020-01-01T10:00:00Z", 100, [5_000.0, 5_000.0, 5_000.0]);
     let after = rows("2020-01-01T11:00:00Z", calls, times);
-    let (source, rows) = compared((source, after), &before);
-    seal_stream(source, rows, EvidenceFamily::OperationalSamples, "2020-01-01T11:00:00Z", "2020-01-01T11:00:02Z").await
+    compared((source, after), &before)
+}
+
+fn sql(text: &str) -> DefinitionPayload {
+    DefinitionPayload::sql_with_grammar(text, crate::fixture_admission::fixture_engine(engine_ids::POSTGRES).grammar())
 }
 
 async fn texts(counters: &EvidenceCapture) -> EvidenceCapture {
-    let grammar = crate::fixture_admission::fixture_engine(engine_ids::POSTGRES).grammar();
-    let texts = queries().into_iter().zip([ORDERS, ORDERS, STOCK, "SELECT 1"]);
-    let entries = texts
-        .map(|(query, sql)| (query, StatementOrigin::Application, DefinitionPayload::sql_with_grammar(sql, grammar)));
+    listed(counters, [ORDERS, ORDERS, STOCK, "SELECT 1"].map(sql)).await
+}
+
+/// The server's own list of the four queries.
+async fn listed(counters: &EvidenceCapture, texts: [DefinitionPayload; 4]) -> EvidenceCapture {
+    let entries = queries().into_iter().zip(texts).map(|(query, sql)| (query, StatementOrigin::Application, sql));
     let (from, until) = ("2020-01-01T10:50:00Z", "2020-01-01T10:50:01Z");
     let (source, rows) = definition_capture_from(counters.source(), from, until, entries.collect());
     seal_stream(source, rows, EvidenceFamily::ObjectDefinitions, from, until).await
@@ -144,9 +155,33 @@ async fn the_incident_of_a_busy_hour_names_its_statement_with_the_text_from_anot
     assert!(refused.entry.reasons.iter().any(|reason| reason == &says), "{:?}", refused.entry.reasons);
 }
 
+/// The server hides the text that belongs to the first user, and a session has shown it. The other user's is in the list.
+#[tokio::test]
+async fn an_incident_adds_up_its_statement_if_the_texts_come_from_two_reads() {
+    let (source, rows) = counted(1_100, BUSY);
+    let shown = definition(&source, queries()[0].clone(), StatementOrigin::Application, sql(ORDERS));
+    let counters = seal_counters(with_shown((source, rows), vec![shown])).await;
+    let hidden = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted };
+    let texts = listed(&counters, [hidden, sql(ORDERS), sql(STOCK), sql("SELECT 1")]).await;
+    let (hour_read, texts_read) = (counters.verified_original().unwrap(), texts.verified_original().unwrap());
+    let originals = [&hour_read, &texts_read];
+    let before = calm(&analyzed(&originals, &EarlierPages::default()).page);
+    let hour = analyzed(&originals, &EarlierPages { hours: before.clone(), ..Default::default() });
+    let incident = opened(&hour_read, &hour, before);
+    let both = [hour_read.reference(2).unwrap(), texts_read.reference(1).unwrap()];
+    assert_eq!(incident.report.as_ref().unwrap().definitions(), both);
+
+    let diagnosis = seal_diagnostics(incident, 8_400_004).await;
+    let answered = policy().synthesize_captures(&diagnosis, &[&counters, &texts], NOW, &display()).unwrap();
+    let [answered] = answered.incidents.as_slice() else { panic!("one incident") };
+    assert_eq!(answered.case.first_sql().as_deref(), Some(ORDERS));
+    let time = answered.case.impact.shares.iter().find(|share| share.measure == WorkMeasure::Elapsed).unwrap();
+    assert!((time.own / time.whole - 0.9).abs() < 1e-9, "the work of both users: {time:?}");
+}
+
 #[tokio::test]
 async fn an_hour_in_which_nothing_ran_is_known_to_be_quiet() {
-    let quiet = counted(100, [5_000.0; 3]).await;
+    let quiet = seal_counters(counted(100, [5_000.0; 3])).await;
     let texts = texts(&quiet).await;
     let (hour_read, texts_read) = (quiet.verified_original().unwrap(), texts.verified_original().unwrap());
     let hour = analyzed(&[&hour_read, &texts_read], &EarlierPages::default());
