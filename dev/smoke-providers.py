@@ -104,6 +104,7 @@ RESTART_TEST = "restarted_server_has_ended_a_cut_read"
 OPTIONAL_NATIVE_MODULES = {
     "culprit-postgres-provider": (RESTART_TEST,),
     "culprit-mysql-provider": (RESTART_TEST,),
+    "culprit-yugabyte-provider": (RESTART_TEST,),
     "culprit-workspace": (
         "registry::postgres::telemetry::native_tests::replication::",
         "registry::postgres::telemetry::native_tests::jobs::",
@@ -378,8 +379,13 @@ def run_tests(commands, crate, selection, environment, *, library=True, skip=Non
         raise RuntimeError(f"{crate} {selection} did not execute any live tests")
 
 
+# YugabyteDB syncs one file after another when it first starts, and gives up after 188 s. While other jobs use the disk it
+# can need longer than that. With its files in memory it was ready after 14 s. The size is a limit and reserves nothing.
+FILES_IN_MEMORY = ["--tmpfs", "/home/yugabyte/var:rw,mode=1777,size=4g"]
+
+
 class Database:
-    def __init__(self, fixture, *, launch_configuration=None):
+    def __init__(self, fixture, *, launch_configuration=None, files_on_disk=False):
         self.fixture = fixture
         self.owner = secrets.token_hex(12)
         self.name = f"culprit-smoke-{fixture.name}-{self.owner}"
@@ -400,6 +406,8 @@ class Database:
         # MariaDB makes its ID from the network card, and Docker gives a restarted container another one.
         card = ":".join(["02", *re.findall("..", self.owner[:10])])
         self.container_options = ["--mac-address", card] if fixture.name.startswith("mariadb") else []
+        if fixture.engine == "yugabyte" and not files_on_disk:
+            self.container_options += FILES_IN_MEMORY
         self.launch_configuration = launch_configuration
 
     def __enter__(self):
@@ -495,6 +503,8 @@ SELECT 1;"""
         return self.find_port()
 
     def restart_container(self):
+        if self.container_options == FILES_IN_MEMORY:
+            raise RuntimeError("a restart would empty this server, because its files are in memory")
         if not self.owns_container():
             raise RuntimeError("the owned fixture disappeared before restart")
         self.commands.run(["docker", "restart", self.name])
@@ -761,7 +771,7 @@ SELECT 1;"""
             self.test("culprit-yugabyte-provider", "wire_tests::live_ysql_")
             self.test("culprit-yugabyte-provider", "interactive_tests::wire::live::")
             self.test("culprit-workspace", "services::live_native_", library=False)
-        if fixture.engine != "mssql":
+        if fixture.engine not in ("mssql", "yugabyte"):
             self.test(f"culprit-{fixture.engine}-provider", RESTART_TEST)
 
     def owns_container(self, *, timeout=COMMAND_BUDGET):
@@ -1183,6 +1193,21 @@ def interrupted(*_):
     raise KeyboardInterrupt
 
 
+def servers(fixture, tests):
+    """Every server that this fixture needs, with its tests. `None` stands for all tests of the fixture.
+
+    A restart loses files that are in memory. So the test that restarts YugabyteDB gets a server with its files on disk.
+    """
+    if fixture.engine != "yugabyte":
+        return [(Database(fixture), tests)]
+    restarts = [("culprit-yugabyte-provider", RESTART_TEST)]
+    if tests:
+        restarts = [test for test in tests if RESTART_TEST in test[1]]
+        tests = [test for test in tests if RESTART_TEST not in test[1]]
+    needed = [] if tests == [] else [(Database(fixture), tests)]
+    return needed + ([(Database(fixture, files_on_disk=True), restarts)] if restarts else [])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixtures", nargs="+", choices=[f.name for f in FIXTURES + REPLICATION_FIXTURES]
@@ -1196,9 +1221,10 @@ def main():
     selected = FIXTURES if "all" in args.fixtures else [f for f in FIXTURES if f.name in args.fixtures]
     signal.signal(signal.SIGTERM, interrupted)
     for fixture in selected:
-        with Database(fixture) as database:
-            database.seed()
-            database.verify(args.test)
+        for server, tests in servers(fixture, args.test):
+            with server as database:
+                database.seed()
+                database.verify(tests)
     count = len(selected)
     for name, (fixture_type, allowed_cases) in MSSQL_DEDICATED_CASES.items():
         if name in args.fixtures:

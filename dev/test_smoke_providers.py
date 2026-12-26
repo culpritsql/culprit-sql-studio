@@ -1613,11 +1613,30 @@ class YugabyteSelections(unittest.TestCase):
             ("culprit-yugabyte-provider", "wire_tests::live_ysql_", True),
             ("culprit-yugabyte-provider", "interactive_tests::wire::live::", True),
             ("culprit-workspace", "services::live_native_", False),
-            ("culprit-yugabyte-provider", smoke.RESTART_TEST, True),
         ]
         defaults = self.selections(self.database)
         self.assertEqual([case[:3] for case in defaults], expected)
         self.assertEqual(self.selections(self.database, [case[:2] for case in expected]), defaults)
+
+    def test_only_the_test_of_a_restart_needs_the_files_of_its_server_on_disk(self):
+        restart, other = ["culprit-yugabyte-provider", smoke.RESTART_TEST], ["culprit-yugabyte-provider", "wire_tests::live_"]
+        for tests, expected in [(None, [(True, None), (False, [tuple(restart)])]), ([other], [(True, [other])]),
+                                ([restart], [(False, [restart])]),
+                                ([restart, other], [(True, [other]), (False, [restart])])]:
+            with self.subTest(tests=tests):
+                servers = smoke.servers(self.database.fixture, tests)
+                self.assertEqual([("--tmpfs" in server.container_options, tests) for server, tests in servers], expected)
+
+    def test_a_server_with_its_files_in_memory_is_never_restarted(self):
+        self.database.commands = Mock()
+        with self.assertRaisesRegex(RuntimeError, "in memory"):
+            self.database.restart()
+        self.database.commands.run.assert_not_called()
+        on_disk = smoke.Database(self.database.fixture, files_on_disk=True)
+        on_disk.commands = Mock()
+        on_disk.commands.run.return_value = (0, on_disk.owner)
+        on_disk.restart_container()
+        self.assertEqual(on_disk.commands.run.call_args.args[0], ["docker", "restart", on_disk.name])
 
     def test_cluster_defaults_and_explicit_filters_use_the_workspace_library(self):
         cluster = "registry::yugabyte::cluster_tests::"
