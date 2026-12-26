@@ -493,6 +493,8 @@ class EngineRosterTests(unittest.TestCase):
                 known = place in owner.knowledge.kept
                 self.assertEqual(f"{owner.variant}(Box<{path}>)" in union, known, (place, owner.tag))
                 self.assertEqual(f"Self::{owner.variant}(own) => ::culprit_model::own_facts::ShareOwn::share" in union, known)
+                self.assertEqual(f"Self::{owner.variant}(own) => ::culprit_model::own_facts::OwnTable::parts" in union,
+                                 known and place == "table")
 
     def test_each_engine_s_checks_reach_only_what_that_engine_keeps(self):
         checking = [owner for owner in self.manifest.owners if owner.knowledge.prepared]

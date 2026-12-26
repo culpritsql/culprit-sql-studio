@@ -6,7 +6,7 @@ use crate::scan::{ScanCatalog, ScanOperations};
 use culprit_model::{
     Counter, GrammarProfile, Result, SourceState,
     catalog::{TableDdlSource, TableStorage},
-    own_facts::ShareOwn,
+    own_facts::{OwnTable, ShareOwn},
     redact::public,
 };
 use culprit_postgres_portable::UNRESOLVED_TABLE_KIND;
@@ -254,6 +254,13 @@ impl ShareOwn for HypertableStorage {
     fn share(&mut self, _: &GrammarProfile) {
         let Self { chunks, compressed_chunks, dimensions, compression_enabled, chunk_details } = self;
         public((chunks, compressed_chunks, dimensions, compression_enabled, chunk_details));
+    }
+}
+
+/// A plan reads the chunks, not the hypertable.
+impl OwnTable for HypertableStorage {
+    fn parts(&self) -> Vec<(&str, &str)> {
+        self.chunk_details.iter().flatten().map(|chunk| (chunk.schema.as_str(), chunk.name.as_str())).collect()
     }
 }
 

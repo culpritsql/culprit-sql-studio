@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use culprit_model::{
     GrammarProfile, Result,
     catalog::{IndexStat, TableStat, TableStorage},
-    own_facts::ShareOwn,
+    own_facts::{OwnTable, ShareOwn},
     redact::public,
 };
 use culprit_protocol::NativeRow;
@@ -42,6 +42,13 @@ impl ShareOwn for DocdbTable {
     fn share(&mut self, _: &GrammarProfile) {
         let Self { tablets, hash_key_columns, colocated, tablegroup } = self;
         public((tablets, hash_key_columns, colocated, tablegroup));
+    }
+}
+
+/// A plan names the table. Its tablets have no names in SQL.
+impl OwnTable for DocdbTable {
+    fn parts(&self) -> Vec<(&str, &str)> {
+        Vec::new()
     }
 }
 

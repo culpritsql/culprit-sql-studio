@@ -7,7 +7,7 @@ use culprit_postgres_portable as portable;
 
 pub static PLAN_ANALYSIS_POLICY: PlanAnalysisPolicy = PlanAnalysisPolicy {
     insight_rules: crate::plan_labels::PLAN_RULES,
-    hypertable_chunk_table_kind: Some(portable::CHUNK_TABLE_KIND),
+    part_table_kind: Some(portable::CHUNK_TABLE_KIND),
     preserved_table_kinds: portable::PRESERVED_TABLE_KINDS,
     ..PlanAnalysisPolicy::DEFAULT
 };

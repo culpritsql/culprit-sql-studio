@@ -12,3 +12,8 @@ pub trait DescribesScan {
     /// Refuse facts of another database than the one that the scan names.
     fn validate(&self, server: &ServerInfo, identity: Option<&DatabaseIdentity>) -> Result<()>;
 }
+
+pub trait OwnTable {
+    /// The parts that a plan can name in place of the table, each by its schema and name.
+    fn parts(&self) -> Vec<(&str, &str)>;
+}

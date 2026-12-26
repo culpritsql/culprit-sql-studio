@@ -21,9 +21,3 @@ impl CollectionDescription {
         }
     }
 }
-
-impl crate::TableStat {
-    pub fn hypertable(&self) -> Option<&culprit_postgres_knowledge::timescale::HypertableStorage> {
-        self.own()
-    }
-}

@@ -1348,6 +1348,13 @@ def render_knowledge_union(manifest: Manifest) -> str:
                         "DescribesScan::validate(&**own, server, identity)"),
                 "        }",
             ]
+        if place == "table":
+            rows += [
+                "",
+                f"        impl {contract}::OwnTable for $union {{",
+                *answer("parts(&self) -> Vec<(&str, &str)>", "OwnTable::parts(&**own)"),
+                "        }",
+            ]
         for variant, path in having:
             rows += [
                 "",

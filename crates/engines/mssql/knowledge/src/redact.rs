@@ -9,7 +9,7 @@ use crate::catalog::index_operations::contention::{
 use crate::catalog::projection::{MssqlIndexExt, MssqlTableExt};
 use crate::query_store::compilation::{CompileHistory, baseline::CompilationBaseline};
 use crate::snapshot_facts::MssqlSnapshotFacts;
-use culprit_model::own_facts::ShareOwn;
+use culprit_model::own_facts::{OwnTable, ShareOwn};
 use culprit_model::redact::{public, redact_native_identity, redact_resource_identity};
 use culprit_model::sql::ProseSource;
 use culprit_model::{GrammarProfile, Result, hide_secrets, message, native_counters::NativeCounterSet};
@@ -191,6 +191,13 @@ impl ShareOwn for MssqlTableExt {
         let Self { full_text, storage_configuration, tracked_by_cdc, temporal_configuration, heap_configuration } =
             self;
         public((full_text, storage_configuration, tracked_by_cdc, temporal_configuration, heap_configuration));
+    }
+}
+
+/// A plan names the table, and says apart from it which partitions it reads.
+impl OwnTable for MssqlTableExt {
+    fn parts(&self) -> Vec<(&str, &str)> {
+        Vec::new()
     }
 }
 

@@ -63,8 +63,8 @@ pub struct PlanAnalysisPolicy {
     pub statistics_maintenance: fn(&str) -> Option<StatisticsMaintenance>,
     /// Add what the engine's catalog says about a plan and the plan leaves out.
     pub complete_plan: fn(&mut PortablePlan, PlanPolicy, &PlanCatalog<'_>),
-    /// Table kind attached to child chunks discovered from hypertable catalog metadata.
-    pub hypertable_chunk_table_kind: Option<&'static str>,
+    /// The kind of a part that the engine's own facts name for a table, see `OwnTable::parts` in the model.
+    pub part_table_kind: Option<&'static str>,
     /// Native table kinds retained when no current catalog record overrides the captured plan.
     pub preserved_table_kinds: &'static [&'static str],
 }
@@ -76,7 +76,7 @@ impl PlanAnalysisPolicy {
         synthetic_column_prefixes: &[],
         statistics_maintenance: |_| None,
         complete_plan: |_, _, _| {},
-        hypertable_chunk_table_kind: None,
+        part_table_kind: None,
         preserved_table_kinds: &[],
     };
 
@@ -376,7 +376,7 @@ mod tests {
             sql.strip_prefix("REFRESH STATS ")
                 .map(|target| super::StatisticsMaintenance { operation: "Refresh Stats", target: target.to_owned() })
         },
-        hypertable_chunk_table_kind: Some("time_shard"),
+        part_table_kind: Some("time_shard"),
         preserved_table_kinds: &["time_shard"],
         ..PlanAnalysisPolicy::DEFAULT
     };
@@ -450,9 +450,9 @@ mod tests {
             policies.plan_for_engine(base_engine).statement_handle_of("REFRESH STATS t", base_engine.grammar()),
             plan.statement_handle_of("REFRESH STATS t", admitted.grammar())
         );
-        assert_eq!(plan.hypertable_chunk_table_kind, Some("time_shard"));
+        assert_eq!(plan.part_table_kind, Some("time_shard"));
         assert_eq!(plan.preserved_table_kinds, &["time_shard"]);
-        assert_eq!(policies.plan_for_policy(admitted.plan_policy()).hypertable_chunk_table_kind, Some("time_shard"));
+        assert_eq!(policies.plan_for_policy(admitted.plan_policy()).part_table_kind, Some("time_shard"));
         assert_eq!(policies.plan_for_engine(admitted).synthetic_column_prefixes, &["computed_"]);
 
         let (owner_rules, all) = policies.brief_rules_with_owner(admitted);
@@ -466,7 +466,7 @@ mod tests {
         assert!(default_plan.synthetic_column_prefixes.is_empty());
         assert!(default_plan.insight(&hint).is_none());
         assert_eq!(default_plan.insight(&PortablePlanRule::ScanFilter.id()).unwrap().role, InsightRole::Covered);
-        assert!(default_plan.hypertable_chunk_table_kind.is_none());
+        assert!(default_plan.part_table_kind.is_none());
         assert!(default_plan.preserved_table_kinds.is_empty());
 
         assert!(matches!(

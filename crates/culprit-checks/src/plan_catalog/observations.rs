@@ -41,13 +41,13 @@ pub struct CatalogContext<'a> {
 }
 
 impl<'a> CatalogContext<'a> {
-    pub fn new<Chunks: IntoIterator<Item = (&'a str, &'a str)>>(
+    pub fn new<Parts: IntoIterator<Item = (&'a str, &'a str)>>(
         owner: Engine,
         policies: &'a AnalysisPolicies,
         database: &'a str,
         columns: &'a [ColumnInfo],
         settings: &'a [Setting],
-        tables: impl Iterator<Item = (&'a TableStat, Chunks)> + Clone,
+        tables: impl Iterator<Item = (&'a TableStat, Parts)> + Clone,
         indexes: impl Iterator<Item = SearchIndex<'a>>,
     ) -> Self {
         let case_ambiguous = owner.grammar().catalog_identifier_case_may_be_ambiguous;
@@ -57,7 +57,7 @@ impl<'a> CatalogContext<'a> {
         let parents = partition_candidates(tables.clone().map(|(table, _)| table));
         let mut relations = HashMap::new();
         let mut catalog = Vec::new();
-        for (table, chunks) in tables {
+        for (table, parts) in tables {
             if has_indexes {
                 catalog.push(CatalogTable {
                     schema: table.schema.clone(),
@@ -73,13 +73,13 @@ impl<'a> CatalogContext<'a> {
                 rows: table.rows.filter(|value| value.is_finite() && *value >= 0.0),
             };
             record(&mut relations, &table.schema, &table.name, case_ambiguous, original);
-            for (schema, name) in chunks {
+            for (schema, name) in parts {
                 record(
                     &mut relations,
                     schema,
                     name,
                     case_ambiguous,
-                    Relation { parent: relation_name(table), kind: analysis.hypertable_chunk_table_kind, rows: None },
+                    Relation { parent: relation_name(table), kind: analysis.part_table_kind, rows: None },
                 );
             }
         }
