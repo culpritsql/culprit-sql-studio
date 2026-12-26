@@ -151,8 +151,25 @@ impl NativeIncident for YugabyteDiagnosticIncident {
             }
     }
 
+    #[deny(clippy::wildcard_enum_match_arm)]
     fn recovery_policy(&self) -> IncidentRecovery {
-        IncidentRecovery::PointOnly
+        match self {
+            Self::YsqlTermination { .. } => IncidentRecovery::Moment,
+            Self::YsqlStorageWait { .. } | Self::TserverMemoryLimit { .. } | Self::TempFileLimit { .. } => {
+                IncidentRecovery::PointOnly
+            }
+        }
+    }
+
+    /// One that was killed has another cause than one that crashed.
+    #[deny(clippy::wildcard_enum_match_arm)]
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        match self {
+            Self::YsqlTermination { node, reason, .. } => {
+                Some(vec![node, if *reason == TerminationReason::Sigsegv { "crash" } else { "kill" }])
+            }
+            Self::YsqlStorageWait { .. } | Self::TserverMemoryLimit { .. } | Self::TempFileLimit { .. } => None,
+        }
     }
 
     fn group_namespace(&self) -> Option<&'static str> {
@@ -217,5 +234,32 @@ impl NativeIncident for YugabyteDiagnosticIncident {
             Self::TserverMemoryLimit { .. } => message!("incident.native.tserver.verify"),
             Self::TempFileLimit { .. } | Self::YsqlTermination { .. } => message!("incident.native.ysql.verify"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_next_crash_on_a_node_is_the_same_trouble_and_a_full_node_lasts() {
+        let ended = |node: &str, reason, at: &str| YugabyteDiagnosticIncident::YsqlTermination {
+            node: node.into(),
+            reason,
+            ended_at: UtcInstant::parse(at).unwrap(),
+        };
+        let crash = ended("a", TerminationReason::Sigsegv, "2026-10-01T03:12:00Z");
+        let next = ended("a", TerminationReason::Sigsegv, "2026-10-01T03:40:00Z");
+        assert_eq!(crash.happens_to(), next.happens_to());
+        assert_eq!(crash.recovery_policy(), IncidentRecovery::Moment);
+        for other in [
+            ended("b", TerminationReason::Sigsegv, "2026-10-01T03:12:00Z"),
+            ended("a", TerminationReason::Sigkill, "2026-10-01T03:12:00Z"),
+        ] {
+            assert_ne!(crash.happens_to(), other.happens_to());
+        }
+        let full = YugabyteDiagnosticIncident::TserverMemoryLimit { node: "a".into() };
+        assert_eq!(full.happens_to(), None);
+        assert_ne!(full.recovery_policy(), IncidentRecovery::Moment);
     }
 }

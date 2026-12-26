@@ -318,7 +318,8 @@ fn project_derived<D: ArchiveDomain>(
             DiagnosticLifecycle::Uncertain => uncertain_incidents = uncertain_incidents.saturating_add(1),
             DiagnosticLifecycle::Resolved
             | DiagnosticLifecycle::NoLongerObserved
-            | DiagnosticLifecycle::NotFollowed => {}
+            | DiagnosticLifecycle::NotFollowed
+            | DiagnosticLifecycle::Happened => {}
         }
     }
 

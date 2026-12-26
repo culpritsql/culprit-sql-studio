@@ -427,6 +427,16 @@ mod tests {
             let once = weight.map(|weight| matches!(weight, FailureWeight::Once(_)));
             assert_eq!(once, expected, "{sql_state}");
         }
+        let again = |sql_state: &str| {
+            [1, 2].map(|second| {
+                let timestamp_utc = Some(format!("2026-11-13T12:00:0{second}.000000000Z"));
+                let row = PostgresLogFailureObservation { sql_state: sql_state.into(), timestamp_utc, ..observation() };
+                crate::native_failures::incident_weight(&row)
+            })
+        };
+        let ([full, full_again], [deadlock, next_deadlock]) = (again("53100"), again("40P01"));
+        assert_eq!(full, full_again, "the disk is full again");
+        assert_ne!(deadlock, next_deadlock, "others take part in the next one");
     }
 
     #[test]

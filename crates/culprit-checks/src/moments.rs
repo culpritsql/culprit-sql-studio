@@ -1,0 +1,114 @@
+//! What an incident says about a trouble that was over at once: when it happened, and how often.
+use culprit_model::{
+    i18n::{Message, MessageKeyword, MessageValue},
+    message,
+};
+use culprit_protocol::diagnostic_revision::{MomentTime, Moments};
+
+/// Whoever reads of it has to see that it isn't still going on.
+pub fn happened(moments: &Moments) -> Vec<Message> {
+    let times = moments.times;
+    let (first, last) = (moments.first.at.as_ref(), moments.last.at.as_ref());
+    let sentence = match (first, last) {
+        (_, None) => message!("incident.moment.undated", times = times),
+        (_, Some(at)) if times == 1 => message!("incident.moment.once", clock = clock(at), at = time(at)),
+        (Some(first), Some(last)) => {
+            message!(
+                "incident.moment.again",
+                clock = clock(last),
+                times = times,
+                first = time(first),
+                last = time(last)
+            )
+        }
+        (None, Some(last)) => {
+            message!("incident.moment.again_undated", clock = clock(last), times = times, last = time(last))
+        }
+    };
+    let earlier = moments.before.as_ref().map(|before| match &before.last.at {
+        Some(at) => message!("incident.moment.before", clock = clock(at), at = time(at)),
+        None => message!("incident.moment.before_undated"),
+    });
+    [sentence].into_iter().chain(earlier).collect()
+}
+
+/// A server that doesn't say in which time zone it is can only tell its own time.
+fn clock(at: &MomentTime) -> MessageValue {
+    let clock = match at {
+        MomentTime::Utc(_) => "utc",
+        MomentTime::OfServer(_) => "server",
+    };
+    MessageValue::Keyword(MessageKeyword::new(clock))
+}
+
+fn time(at: &MomentTime) -> MessageValue {
+    MessageValue::Timestamp(match at {
+        MomentTime::Utc(at) => at.to_string(),
+        MomentTime::OfServer(at) => at.clone(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::UtcInstant;
+    use culprit_protocol::diagnostic_revision::{EarlierMoments, Moment};
+
+    fn at(time: &str) -> Moment {
+        Moment::at(&UtcInstant::parse(time).unwrap())
+    }
+
+    fn said(times: u32, first: Moment, last: Moment, before: Option<Moment>) -> Vec<String> {
+        let before = before.map(|last| EarlierMoments { id: "a".repeat(64), last });
+        happened(&Moments { times, first, last, before }).iter().map(Message::render).collect()
+    }
+
+    #[test]
+    fn an_incident_about_a_moment_says_when_it_was() {
+        let once = at("2026-10-01T03:12:00Z");
+        assert_eq!(
+            said(1, once.clone(), once.clone(), None),
+            ["This happened at 2026-10-01T03:12:00Z. It was over at once."]
+        );
+        let run = Moment::numbered(7, Some("2026-10-01T03:12:00".into()));
+        assert_eq!(
+            said(1, run.clone(), run, None),
+            ["This happened at 2026-10-01T03:12:00 on the server's clock. It was over at once."]
+        );
+        let again = said(3, once, at("2026-10-01T05:40:00Z"), None);
+        assert_eq!(
+            again,
+            [
+                "This happened 3 times: first at 2026-10-01T03:12:00Z and last at 2026-10-01T05:40:00Z. It was over at once each time."
+            ]
+        );
+    }
+
+    #[test]
+    fn a_time_that_the_server_lost_is_not_made_up() {
+        let lost = || Moment::numbered(7, None);
+        assert_eq!(
+            said(1, lost(), lost(), None),
+            ["This happened once and was over at once. The server has no time for it."]
+        );
+        let undated = said(4, lost(), lost(), None);
+        assert_eq!(
+            undated,
+            ["This happened 4 times and was over at once each time. The server has no time for the last one."]
+        );
+        let last = said(2, lost(), at("2026-10-01T05:40:00Z"), None);
+        assert_eq!(last, ["This happened 2 times, the last at 2026-10-01T05:40:00Z. It was over at once each time."]);
+    }
+
+    #[test]
+    fn a_new_incident_says_that_it_had_happened_before() {
+        let once = || at("2026-10-05T03:12:00Z");
+        let dated = said(1, once(), once(), Some(at("2026-10-01T03:12:00Z")));
+        assert_eq!(
+            dated[1],
+            "The same thing had happened before, the last time at 2026-10-01T03:12:00Z. It has an incident of its own."
+        );
+        let undated = said(1, once(), once(), Some(Moment::numbered(7, None)));
+        assert_eq!(undated[1], "The same thing had happened before. It has an incident of its own.");
+    }
+}

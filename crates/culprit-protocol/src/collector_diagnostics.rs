@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 mod leaving_out;
 mod transition;
-pub use transition::{CheckedTransition, IncidentViolation, UpdateViolation, forget_oldest};
+pub use transition::{CheckedTransition, IncidentViolation, UpdateViolation, forget_oldest, touched_by};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

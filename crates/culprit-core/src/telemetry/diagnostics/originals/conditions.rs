@@ -5,10 +5,14 @@ use crate::{
     facts::EngineFact,
     telemetry::{CollectionDescription, NativeDataset, TelemetryRecord},
 };
-use culprit_check_kit::own_conditions::{OwnCondition, OwnConditions, RecordedMeaning};
+use culprit_check_kit::{
+    incident_limit::LoggedFailure,
+    own_conditions::{OwnCondition, OwnConditions, RecordedMeaning},
+};
 use culprit_model::{EngineId, MeasurementScope, Result};
 use culprit_protocol::{
     DiagnosticInputIneligibility,
+    diagnostic_revision::Moment,
     own_rows::{Lends, RowView},
 };
 use serde::{Deserialize, Serialize};
@@ -60,7 +64,8 @@ trait ConditionRules: Send + Sync {
         source: &CollectionDescription,
         records: &[&'a TelemetryRecord],
     ) -> Option<&'a str>;
-    fn failure(&self) -> Option<EngineCondition>;
+    fn failure(&self, failed: LoggedFailure) -> Option<EngineCondition>;
+    fn moment(&self, condition: &EngineCondition, row: &Observation) -> Option<Moment>;
 }
 
 /// The engines whose records show a trouble. The generated list names them.
@@ -91,6 +96,7 @@ where
     EngineFact: Lends<Own>,
     Option<Own::Dataset>: From<NativeDataset>,
     for<'a> Option<&'a Family<Own>>: From<&'a EngineConditionSource>,
+    for<'a> Option<&'a Own::Condition>: From<&'a EngineCondition>,
     EngineConditionSource: From<Family<Own>>,
     EngineCondition: From<Own::Condition>,
 {
@@ -145,8 +151,12 @@ where
         Own::cleared(family, &read_of(source)?, &views_of(records))
     }
 
-    fn failure(&self) -> Option<EngineCondition> {
-        Own::failure().map(EngineCondition::from)
+    fn failure(&self, failed: LoggedFailure) -> Option<EngineCondition> {
+        Own::failure(failed).map(EngineCondition::from)
+    }
+
+    fn moment(&self, condition: &EngineCondition, row: &Observation) -> Option<Moment> {
+        Own::moment(Option::<&Own::Condition>::from(condition)?, &view_of(row))
     }
 }
 
@@ -177,8 +187,13 @@ pub(crate) fn recorded_meaning(
 }
 
 /// What an entry of a server's log is that counts even once.
-pub(crate) fn logged_failure(engine: &EngineId) -> Option<EngineCondition> {
-    rules_of(engine)?.failure()
+pub(crate) fn logged_failure(engine: &EngineId, failed: LoggedFailure) -> Option<EngineCondition> {
+    rules_of(engine)?.failure(failed)
+}
+
+/// When the row says that the condition happened. `None` for everything that lasts.
+pub(super) fn moment(condition: &EngineCondition, source: &CollectionDescription, row: &Observation) -> Option<Moment> {
+    rules_of(&source.target.engine())?.moment(condition, row)
 }
 
 impl EngineConditionSource {

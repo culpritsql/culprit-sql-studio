@@ -1,8 +1,9 @@
 //! Retained native server conditions and their diagnostic wording.
 
-use culprit_check_kit::incident_limit::{FailureWeight, RepeatedFailure};
+use culprit_check_kit::incident_limit::{FailureWeight, LoggedFailure, RepeatedFailure};
 use culprit_check_kit::sections::failures::{FailureView, LockFailure, RecordedFailure, entry};
-use culprit_model::{i18n::ReportText, message};
+use culprit_model::{UtcInstant, i18n::ReportText, message};
+use culprit_protocol::diagnostic_revision::Moment;
 pub mod log;
 pub mod structured_logs;
 
@@ -17,12 +18,16 @@ pub use culprit_postgres_portable::failure_kind::PostgresFailureKind;
 pub fn incident_weight(row: &log::PostgresLogFailureObservation) -> Option<FailureWeight> {
     use PostgresFailureKind::*;
     Some(match PostgresFailureKind::from_sql_state(&row.sql_state) {
-        DataCorrupted | IndexCorrupted => FailureWeight::Once("the data may be damaged"),
-        CrashShutdown => FailureWeight::Once("the server crashed"),
-        AllocationFailure => FailureWeight::Once("the server ran out of memory"),
-        DiskFull => FailureWeight::Once("the disk has no space left"),
-        SequenceLimit => FailureWeight::Once("no further row can be inserted"),
-        Deadlock => FailureWeight::Once("the server ended the work of one of them"),
+        DataCorrupted | IndexCorrupted => once(row, "the data may be damaged"),
+        CrashShutdown => once(row, "the server crashed"),
+        AllocationFailure => once(row, "the server ran out of memory"),
+        DiskFull => once(row, "the disk has no space left"),
+        SequenceLimit => once(row, "no further row can be inserted"),
+        Deadlock => FailureWeight::Once(LoggedFailure {
+            why: "the server ended the work of one of them",
+            error: row.sql_state.clone(),
+            only_at: Some(moment(row).mark),
+        }),
         TooManyConnections => {
             FailureWeight::Repeated(RepeatedFailure { error: row.sql_state.clone(), statement: None })
         }
@@ -40,6 +45,16 @@ pub fn incident_weight(row: &log::PostgresLogFailureObservation) -> Option<Failu
         | TransactionTimeout
         | Unclassified => return None,
     })
+}
+
+fn once(row: &log::PostgresLogFailureObservation, why: &'static str) -> FailureWeight {
+    FailureWeight::Once(LoggedFailure { why, error: row.sql_state.clone(), only_at: None })
+}
+
+/// When the server wrote the entry. Its place in a read is another one each time.
+pub fn moment(row: &log::PostgresLogFailureObservation) -> Moment {
+    let utc = row.timestamp_utc.as_deref().and_then(|at| UtcInstant::parse(at).ok());
+    utc.as_ref().map_or_else(|| Moment::on_the_servers_clock(Some(&row.timestamp)), Moment::at)
 }
 
 pub fn recorded_failure(row: &log::PostgresLogFailureObservation) -> RecordedFailure<'_> {

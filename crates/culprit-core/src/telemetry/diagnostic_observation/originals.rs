@@ -45,10 +45,13 @@ impl DiagnosticOriginalEvidence {
             kind.acquisition(&originals)?,
             |row| {
                 if let Some(condition) = classifier.condition(row.record) {
-                    OriginalState::Signal(DiagnosticSignal::OriginalObservation {
-                        condition,
-                        native_key: row.reference.native_key.clone(),
-                    })
+                    let moment = condition.moment(source, row.record);
+                    let native_key = row.reference.native_key.clone();
+                    let signal = DiagnosticSignal::OriginalObservation { condition, native_key };
+                    match moment {
+                        Some(moment) => OriginalState::Happened(signal, moment),
+                        None => OriginalState::Signal(signal),
+                    }
                 } else if let DiagnosticSourceKind::Provider(family) = kind
                     && family.observes_healthy(source, row.record)
                 {

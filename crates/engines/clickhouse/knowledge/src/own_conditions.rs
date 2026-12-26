@@ -9,13 +9,14 @@ use crate::{
     reads::{QualifiedOperationalPoint, ReadScope},
 };
 use culprit_check_kit::{
-    incident_limit::RecordedTrouble,
+    incident_limit::{LoggedFailure, RecordedTrouble},
     own_conditions::{ConditionFamily, ConditionTitle, KnownCondition, OwnCondition, OwnConditions, RecordedMeaning},
     own_incidents::{IncidentRead, Recorded},
 };
 use culprit_model::{MeasurementScope, Result, error_detail::DeliveryProblem, locate_error};
 use culprit_protocol::{
     CollectionDescriptionFields, CollectionTarget, DatasetFields, DiagnosticInputIneligibility, SourcePartition,
+    diagnostic_revision::{IncidentRecovery, Moment},
     own_rows::{OwnRows, RowSource, RowView, StoredRow},
 };
 use serde::{Deserialize, Serialize};
@@ -72,8 +73,13 @@ impl KnownCondition for ClickhouseCondition {
         condition.group_namespace()
     }
 
-    fn has_current_lifecycle(&self) -> bool {
-        false
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        None
+    }
+
+    /// A pattern of several failures, or a state of the node. No read shows yet that one of them is over.
+    fn recovery_policy(&self) -> IncidentRecovery {
+        IncidentRecovery::PointOnly
     }
 
     fn fits_measurement(&self, measured: MeasurementScope) -> bool {
@@ -147,7 +153,11 @@ impl<Source: RowSource<Row>, Row: StoredRow> OwnConditions<Source, Row> for Clic
     }
 
     /// Its log is a table, and a failure in it is a row like any other.
-    fn failure() -> Option<ClickhouseCondition> {
+    fn failure(_: LoggedFailure) -> Option<ClickhouseCondition> {
+        None
+    }
+
+    fn moment(_: &ClickhouseCondition, _: &RowView<'_, Self, Row>) -> Option<Moment> {
         None
     }
 }

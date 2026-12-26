@@ -101,10 +101,11 @@ fn asks_about_failed_queries() -> DiagnosticPolicies {
 #[test]
 fn qualified_positive_source_conditions_keep_exact_originals_without_creating_a_focus_or_current_owner() {
     for (case, count) in [
-        (Case::Memory, 2),
-        (Case::MemoryPool, 2),
-        // One entry has no code.
-        (Case::MysqlError, 3),
+        // Both rows are about the same moment.
+        (Case::Memory, 1),
+        (Case::MemoryPool, 1),
+        // Three entries of the same time with the same code, and one without a code.
+        (Case::MysqlError, 1),
         (Case::PostgresFailure, 2),
         // A client that gave up once is no incident.
         (Case::MssqlExtendedEvent, 2),
@@ -123,10 +124,18 @@ fn qualified_positive_source_conditions_keep_exact_originals_without_creating_a_
             assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Pending);
             assert!(episode.issue.is_none(), "policy planning has not run or admitted native work");
             assert!(matches!(episode.report, Some(DiagnosticReport::OriginalObservation { .. })));
-            if case != Case::Cleanup {
-                assert_eq!(episode.lifecycle, DiagnosticLifecycle::Uncertain);
-                assert!(episode.recovery.is_none());
-            }
+            // Space that a request holds can still be held. What a server wrote into its log is over.
+            let expected = match case {
+                Case::Cleanup => DiagnosticLifecycle::Active,
+                Case::Temporary => DiagnosticLifecycle::Uncertain,
+                _ => DiagnosticLifecycle::Happened,
+            };
+            assert_eq!(episode.lifecycle, expected, "{case:?}");
+            assert_eq!(
+                episode.moments.as_ref().map(|moments| moments.times),
+                (expected == DiagnosticLifecycle::Happened).then_some(1)
+            );
+            assert!(episode.recovery.is_none());
             assert!(episode.is_valid());
         }
         assert_eq!(rows, original);
@@ -158,63 +167,6 @@ fn genuine_zero_unknown_usage_native_regular_or_unknown_outcome_and_explicit_neg
         assert!(update.checkpoint.episodes.is_empty(), "{case:?}");
         assert!(update.focuses.is_empty());
     }
-}
-
-#[test]
-fn reobserved_native_failure_slots_and_replaced_values_revise_existing_groups_without_inventing_new_occurrences() {
-    let (mut source, rows) = diagnostic_original_evidence(Case::Memory);
-    let first = observe(&source, &rows, None, "original-buffer");
-    source_at(&mut source, 2);
-    let repeated = observe(&source, &rows, Some(&first.checkpoint), "repeated-buffer");
-    assert_eq!(repeated.checkpoint.episodes.len(), 2);
-    for episode in &repeated.checkpoint.episodes {
-        let before = first.checkpoint.episodes.iter().find(|old| old.id == episode.id).unwrap();
-        assert_eq!(episode.first, before.first);
-        assert_eq!(episode.revision.get(), 2);
-        let record = rows.iter().find(|record| record.native_identity() == episode.latest.native_key).unwrap();
-        let first = ExportedRecord::new(&source, &before.latest.capture, record.clone()).unwrap();
-        let latest = ExportedRecord::new(&source, &episode.latest.capture, record.clone()).unwrap();
-        assert_eq!(first.record, latest.record, "the exact native body and slot are unchanged");
-        assert_eq!(before.latest.payload_sha256, first.payload_sha256().unwrap());
-        assert_eq!(episode.latest.payload_sha256, latest.payload_sha256().unwrap());
-        assert_ne!(
-            episode.latest.payload_sha256, before.latest.payload_sha256,
-            "receipts bind distinct capture/batch identities"
-        );
-        assert_ne!(episode.latest.record_id, before.latest.record_id);
-        assert_ne!(episode.latest.capture, before.latest.capture);
-    }
-    let (_, changed) = diagnostic_original_evidence(Case::MemoryChanged);
-    source_at(&mut source, 4);
-    let replacement = observe(&source, &changed, Some(&repeated.checkpoint), "changed-slot-values");
-    assert_eq!(replacement.checkpoint.episodes.len(), 2);
-    let mut changed_bodies = 0;
-    for episode in &replacement.checkpoint.episodes {
-        let original = rows.iter().find(|record| record.native_identity() == episode.first.native_key).unwrap();
-        let later = changed.iter().find(|record| record.native_identity() == episode.latest.native_key).unwrap();
-        changed_bodies += usize::from(original != later);
-        assert_eq!(
-            episode.first.payload_sha256,
-            ExportedRecord::new(&source, &episode.first.capture, original.clone()).unwrap().payload_sha256().unwrap()
-        );
-        assert_eq!(
-            episode.latest.payload_sha256,
-            ExportedRecord::new(&source, &episode.latest.capture, later.clone()).unwrap().payload_sha256().unwrap()
-        );
-    }
-    assert_eq!(changed_bodies, 1, "one changed native slot body, independent of capture-bound receipt changes");
-    assert!(
-        replacement
-            .checkpoint
-            .episodes
-            .iter()
-            .all(|episode| episode.lifecycle == DiagnosticLifecycle::Uncertain && episode.recovery.is_none())
-    );
-    let (mut empty, rows) = diagnostic_original_evidence(Case::MemoryEmpty);
-    source_at(&mut empty, 6);
-    let absent = observe(&empty, &rows, Some(&replacement.checkpoint), "buffer-retention-empty");
-    assert_eq!(absent.checkpoint.episodes.len(), 2);
-    assert!(absent.checkpoint.episodes.iter().all(|episode| episode.recovery.is_none()));
 }
 
 #[test]
@@ -301,8 +253,8 @@ async fn actual_queue_reconciles_repeated_memory_and_history_sources_and_healthy
     let (mut failed, failures) = clickhouse_repeated_failures(&[941_122]);
     source_at(&mut failed, 0);
     let evidence = [
-        (diagnostic_original_evidence(Case::Memory), 2, false),
-        (diagnostic_original_evidence(Case::MemoryPool), 2, false),
+        (diagnostic_original_evidence(Case::Memory), 1, false),
+        (diagnostic_original_evidence(Case::MemoryPool), 1, false),
         ((failed, failures), 1, true),
     ];
     for ((source, records), expected, asks) in evidence {
@@ -326,13 +278,14 @@ async fn actual_queue_reconciles_repeated_memory_and_history_sources_and_healthy
         assert_eq!(ongoing.len(), if asks { expected } else { 0 });
         assert!(ongoing.iter().all(DiagnosticEpisode::has_owed_question));
         let repeated_episodes = harness.revisions(&repeated).await;
-        assert_eq!(repeated_episodes.len(), expected);
+        // The same moment read once more says nothing new, and the failures of a query can go on.
+        assert_eq!(repeated_episodes.len(), if asks { expected } else { 0 });
         for episode in repeated_episodes.into_iter().map(|revision| revision.episode) {
             assert!(original.iter().any(|before| before.id == episode.id && before.first == episode.first));
             assert_eq!(episode.revision.get(), 2);
         }
         assert_eq!(harness.revisions(&first).await.len(), expected);
-        assert_eq!(harness.revisions(&repeated).await.len(), expected);
+        assert_eq!(harness.revisions(&repeated).await.len(), if asks { expected } else { 0 });
         assert_eq!(harness.work(1).await, 0);
         assert_eq!(harness.calls.counts(), [2, 2, 2, 2]);
     }
@@ -573,47 +526,8 @@ fn shared_failures_belong_to_one_start_of_an_instance_or_a_pool_and_a_pool_witho
     let SourceObservation::Snapshot { snapshot, .. } = &mut partial.observation else { unreachable!() };
     snapshot.sources[0] = StateSourceCoverage::observed(snapshot.sources[0].source.clone(), 2, false);
     let update = observe(&partial, &rows, None, "partial-shared-buffer");
-    assert_eq!(update.checkpoint.episodes.len(), 2);
-    assert!(update.checkpoint.episodes.iter().all(|episode| episode.lifecycle == DiagnosticLifecycle::Uncertain));
-}
-
-#[test]
-fn a_shared_process_reset_or_changed_retained_slot_never_establishes_event_continuity_or_recovers_old_groups() {
-    let (mut source, rows) = diagnostic_original_evidence(Case::Memory);
-    let first = observe(&source, &rows, None, "before-shared-process-reset");
-    source_at(&mut source, 2);
-    let SourcePartition::InstanceLocal { epoch, .. } = &mut source.partition else { unreachable!() };
-    *epoch = Some(digest(b"new original native process"));
-    let reset = observe(&source, &rows, Some(&first.checkpoint), "after-shared-process-reset");
-    assert_eq!(reset.checkpoint.episodes.len(), 4);
-    let retained = reset
-        .checkpoint
-        .episodes
-        .iter()
-        .filter(|episode| first.checkpoint.episodes.iter().any(|before| before.id == episode.id))
-        .count();
-    assert_eq!(retained, 2);
-    assert!(
-        reset
-            .checkpoint
-            .episodes
-            .iter()
-            .all(|episode| { episode.lifecycle == DiagnosticLifecycle::Uncertain && episode.recovery.is_none() })
-    );
-    let mut rolled = rows;
-    let TelemetryRecord::Operational(row) = &mut rolled[0] else { unreachable!() };
-    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlOutOfMemory(failure),
-    )) = &mut row.body
-    else {
-        unreachable!()
-    };
-    failure.position = 2;
-    row.key = failure.key().unwrap();
-    source_at(&mut source, 4);
-    let rollover = observe(&source, &rolled, Some(&reset.checkpoint), "different-retained-slot");
-    assert_eq!(rollover.checkpoint.episodes.len(), 5);
-    assert!(rollover.checkpoint.episodes.iter().all(|episode| episode.recovery.is_none()));
+    assert_eq!(update.checkpoint.episodes.len(), 1);
+    assert_eq!(update.checkpoint.episodes[0].lifecycle, DiagnosticLifecycle::Happened);
 }
 
 #[tokio::test]
@@ -689,6 +603,7 @@ fn complete_original_definition_identity_accepts_unavailable_sql_but_rejects_mis
 
 mod busy_day;
 mod history_reconciliation;
+mod moments;
 mod replication;
 
 fn require_original_dataset(source: &CollectionDescription, rows: &[TelemetryRecord], other: SnapshotDataset) {
@@ -770,7 +685,8 @@ fn ysql_termination_replays_as_one_historical_observation_without_contacting_a_n
         let mut later = source.clone();
         source_at(&mut later, 2);
         let repeat = observe(&later, &rows, Some(&update.checkpoint), "ysql-replay");
-        assert_eq!(repeat.revisions[0].episode.id, episode.id);
+        assert!(repeat.revisions.is_empty() && repeat.refusals.is_empty(), "it ended once");
+        assert_eq!(repeat.checkpoint.episodes[0].id, episode.id);
     }
     for record in
         [row_for("different", reason), row_for(node, culprit_yugabyte_portable::reports::TerminationReason::Other)]

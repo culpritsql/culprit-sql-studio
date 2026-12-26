@@ -234,6 +234,13 @@ fn select_original(
     }
     if let Some((_, before)) = selected.get(key) {
         use culprit_protocol::diagnostic_revision::RevisionEpisode;
+        // The archive can still name the incident of an earlier time, while the queue already has the next one.
+        if let Some(is_later) = episode.history().happened_after(before.history()) {
+            if is_later {
+                selected.insert(key.to_owned(), (reference.clone(), episode.clone()));
+            }
+            return Ok(());
+        }
         before.history().check_origin(episode.history()).map_err(|_| locate_error!(integrity()))?;
         let now = episode.revision;
         let previous = before.revision;

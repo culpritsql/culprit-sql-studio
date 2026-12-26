@@ -141,7 +141,8 @@ async fn episode_counts(outbox: &Outbox, manifest: &CollectionManifest) -> Resul
                         DiagnosticLifecycle::Uncertain => counts.uncertain += 1,
                         DiagnosticLifecycle::Resolved
                         | DiagnosticLifecycle::NoLongerObserved
-                        | DiagnosticLifecycle::NotFollowed => {}
+                        | DiagnosticLifecycle::NotFollowed
+                        | DiagnosticLifecycle::Happened => {}
                     }
                 }
                 return Ok(Some(counts));

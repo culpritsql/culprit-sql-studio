@@ -1,7 +1,7 @@
 //! Native error-log records retain their source vocabulary; connection numbers never establish a query owner.
 use crate::reads::{Flavor, NativeEvidenceRow, row_integer, row_text};
 use chrono::{DateTime, Utc};
-use culprit_check_kit::incident_limit::{FailureWeight, RepeatedFailure};
+use culprit_check_kit::incident_limit::{FailureWeight, LoggedFailure, RepeatedFailure};
 use culprit_model::{Counter, Error, ErrorCode, Result, plan::MAX_NATIVE_FAILURE_OBSERVATIONS};
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
@@ -176,7 +176,7 @@ impl MysqlErrorLogObservation {
         let code = self.error_code.as_deref().unwrap_or_default();
         let once = COUNTS_ONCE.iter().find(|(_, codes)| codes.contains(&code));
         Some(match once {
-            Some((reason, _)) => FailureWeight::Once(reason),
+            Some((why, _)) => FailureWeight::Once(LoggedFailure { why, error: code.into(), only_at: None }),
             // The entry doesn't name the statement.
             None if !code.is_empty() => {
                 FailureWeight::Repeated(RepeatedFailure { error: code.into(), statement: None })

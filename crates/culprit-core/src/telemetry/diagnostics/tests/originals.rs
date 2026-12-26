@@ -163,7 +163,8 @@ fn every_sql_server_original_preserves_its_flat_record_and_requires_the_observed
     for original in [
         r#"{"kind":"mssql-out-of-memory"}"#,
         r#"{"kind":"mssql-worker-queue"}"#,
-        r#"{"kind":"mssql-extended-event"}"#,
+        r#"{"kind":"mssql-extended-event","error":"701"}"#,
+        r#"{"kind":"mssql-extended-event","error":"1205","only_at":"2026-10-01T03:12:00.000000000Z"}"#,
         r#"{"kind":"mssql-cleanup-boundary","session":{"id":"55","generation":"session-1"},"transaction":{"id":"117","generation":"transaction-1"}}"#,
         concat!(
             r#"{"kind":"mssql-temporary-space","request":{"session":{"id":"55","generation":"session-1"},"#,
@@ -178,6 +179,7 @@ fn every_sql_server_original_preserves_its_flat_record_and_requires_the_observed
     for invalid in [
         r#"{"kind":"mssql","data":{"kind":"mssql-worker-queue"}}"#,
         r#"{"kind":"mssql-work-queue"}"#,
+        r#"{"kind":"mssql-extended-event"}"#,
         r#"{"kind":"mssql-cleanup-boundary","session":{"id":"55","generation":"session-1"}}"#,
         r#"{"kind":"mssql-cleanup-boundary","session":{"id":"55","generation":"1"},"transaction":{"id":"117","generation":"1"},"unverified":true}"#,
     ] {
@@ -188,7 +190,7 @@ fn every_sql_server_original_preserves_its_flat_record_and_requires_the_observed
 #[test]
 fn a_failure_in_a_log_keeps_its_saved_name_and_its_engine() {
     for (saved, engine, other) in [("mysql-error", MYSQL, MSSQL), ("postgres-failure", POSTGRES, MYSQL)] {
-        let original = format!(r#"{{"kind":"{saved}"}}"#);
+        let original = format!(r#"{{"kind":"{saved}","error":"53200"}}"#);
         let condition: DiagnosticOriginalCondition = serde_json::from_str(&original).unwrap();
         assert_eq!(serde_json::to_string(&condition).unwrap(), original);
         culprit_model::OwnerVisitor::walk(&condition, &mut |id| *id == engine).unwrap();
@@ -267,8 +269,13 @@ fn only_an_incident_that_should_carry_a_report_is_unresolved_without_one() {
     let recorded = (DiagnosticAnalysisStatus::Recorded, None);
     for condition in [
         DiagnosticOriginalCondition::Engine(EngineCondition::Mssql(MssqlOriginalCondition::WorkerQueue)),
-        DiagnosticOriginalCondition::Engine(EngineCondition::Mysql(MysqlOriginalCondition::Error)),
-        DiagnosticOriginalCondition::Engine(EngineCondition::Postgres(PostgresOriginalCondition::Failure)),
+        DiagnosticOriginalCondition::Engine(EngineCondition::Mysql(MysqlOriginalCondition::Error {
+            error: "MY-010935".into(),
+        })),
+        DiagnosticOriginalCondition::Engine(EngineCondition::Postgres(PostgresOriginalCondition::Failure {
+            error: "53200".into(),
+            only_at: None,
+        })),
         DiagnosticOriginalCondition::DeadlockEvent,
     ] {
         for reported in [false, true] {

@@ -19,6 +19,7 @@ use culprit_check_kit::{
 use culprit_model::{ObservationBounds, i18n::Message, resources::capacity_steps};
 use culprit_protocol::{
     DatasetFields,
+    diagnostic_revision::Moment,
     own_rows::{RowSource, RowView, SharedBody, StoredRow},
     scheduler::SchedulerOriginal,
 };
@@ -158,6 +159,14 @@ where
         let PostgresDiagnosticIncident::PostgresCleanupHorizon { pin } = incident else { return None };
         let IncidentRow::Operational(row) = row else { return Some(false) };
         Some(cleanup(read).zip(cleanup_row(row)).is_some_and(|(capture, holder)| capture.matches_pin(holder, pin)))
+    }
+
+    fn moment(
+        incident: &PostgresDiagnosticIncident,
+        _: &IncidentRead<'_, Self, Source>,
+        _: &IncidentRow<'_, Self, Row>,
+    ) -> Option<Moment> {
+        incident.moment()
     }
 
     fn is_over(family: Family, read: &IncidentRead<'_, Self, Source>, row: &IncidentRow<'_, Self, Row>) -> bool {

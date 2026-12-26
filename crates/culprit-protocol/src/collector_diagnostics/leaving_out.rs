@@ -1,7 +1,10 @@
 //! One step of the history without the incidents that break a rule. This is the only place that takes an incident out
 //! of a step that is ready to be saved. [`ObservationBatch`](crate::diagnostic_revision::ObservationBatch) leaves out
 //! those whose rules it can check itself.
-use super::{DiagnosticUpdate, transition::after};
+use super::{
+    DiagnosticUpdate,
+    transition::{after, touched_by},
+};
 use crate::{
     DiagnosticCheckpoint, DiagnosticLifecycle, capture_digest,
     diagnostic_revision::{DiagnosticCommit, DiagnosticRevision, FocusIntent, RevisionEpisode},
@@ -22,7 +25,8 @@ where
         let is_left_out = |episode: &E| incidents.contains(&episode.history().id);
         let (left_out, revisions) =
             revisions.into_iter().partition::<Vec<_>, _>(|revision| is_left_out(&revision.episode));
-        historical_episodes.retain(|episode| !is_left_out(episode));
+        let touched = touched_by(&revisions);
+        historical_episodes.retain(|episode| touched.contains(episode.history().id.as_str()));
 
         // What the next samples remember of them holds no more than the incidents themselves do.
         let histories = || left_out.iter().map(|revision| revision.episode.history());

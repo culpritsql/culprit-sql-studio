@@ -1,13 +1,16 @@
 //! The original stream fixes the primary row, peer order and lifetime of a grouped observation.
-use super::{DiagnosticReport, EpisodeHistory, OriginalAcquisition, RevisionEpisode, RevisionSignal};
+use super::{
+    DiagnosticReport, EpisodeHistory, Moment, OriginalAcquisition, RevisionEpisode, RevisionSignal,
+    history::observed_lifecycle, moments,
+};
 use crate::{
     DiagnosticCaptureRef, DiagnosticRecoveryProof,
     blocking::SampledWait,
     replication_pressure::{ReplicationPressurePoint, ReplicationPressureTrigger},
 };
 use crate::{
-    DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticOriginalRow, DiagnosticOriginals, MAX_DIAGNOSTIC_INPUTS,
-    NativeRecordIdentity, RetainedRecord, capture_digest,
+    DiagnosticEvidenceRef, DiagnosticOriginalRow, DiagnosticOriginals, MAX_DIAGNOSTIC_INPUTS, NativeRecordIdentity,
+    RetainedRecord, capture_digest,
     diagnostic_scope::{DiagnosticScope, DiagnosticSource},
     invalid_page,
 };
@@ -48,13 +51,13 @@ impl OriginalSpan<'_> {
         matches!(self, Self::Historical | Self::Interval { .. })
     }
 
-    pub(super) fn accepts<S, Signal, Report, Stages>(
+    pub(super) fn accepts<S, Signal: RevisionSignal, Report, Stages>(
         self,
         history: &EpisodeHistory<S, Signal, Report, Stages>,
     ) -> bool {
         if self.is_point()
             && (history.peak.is_some()
-                || history.lifecycle != DiagnosticLifecycle::Uncertain
+                || history.lifecycle != observed_lifecycle(&history.signal)
                 || history.recovery.is_some())
         {
             return false;
@@ -67,8 +70,14 @@ impl OriginalSpan<'_> {
     }
 }
 
-fn group_key(scope: &str, signal: &str) -> Result<String> {
-    capture_digest(&("diagnostic-original-group-v1", scope, signal))
+/// `key` is that of the signal.
+fn group_key(
+    scope: &DiagnosticScope<impl DiagnosticSource>,
+    signal: &impl RevisionSignal,
+    key: &str,
+) -> Result<String> {
+    let scope = if signal.is_moment() { scope.records_key()? } else { scope.key()? };
+    capture_digest(&("diagnostic-original-group-v1", scope, key))
 }
 
 impl<S: DiagnosticSource, Signal: RevisionSignal, Report, Stages> EpisodeHistory<S, Signal, Report, Stages> {
@@ -76,7 +85,7 @@ impl<S: DiagnosticSource, Signal: RevisionSignal, Report, Stages> EpisodeHistory
         if !matches!(self.signal.original_span(), Some(OriginalSpan::Historical)) {
             return Ok(None);
         }
-        group_key(&self.scope.key()?, &self.signal.key()?).map(Some)
+        group_key(&self.scope, &self.signal, &self.signal.key()?).map(Some)
     }
 }
 
@@ -84,6 +93,8 @@ impl<S: DiagnosticSource, Signal: RevisionSignal, Report, Stages> EpisodeHistory
 pub enum OriginalState<Signal> {
     Healthy,
     Signal(Signal),
+    /// It was over by then, and this is when it happened.
+    Happened(Signal, Moment),
     Unclassified,
 }
 
@@ -99,6 +110,8 @@ pub struct GroupReport<'a, Signal, Verdict, Native> {
     pub signal: &'a Signal,
     pub opens_a_case: bool,
     pub sampled: Option<&'a SampledWait>,
+    /// When it happened, the earliest first. Empty for everything that lasts.
+    pub moments: &'a [Moment],
     pub report: DiagnosticReport<Verdict, Native>,
 }
 
@@ -122,6 +135,38 @@ struct Group<Signal, Verdict> {
     /// The source that shows many who wait at once, if the read has all of it.
     crowd_in: Option<String>,
     sampled: Option<SampledWait>,
+    moments: Vec<Moment>,
+}
+
+type Rows<'a, 'row, Signal, Row> = Vec<(Signal, &'a DiagnosticOriginalRow<'row, Row>)>;
+
+/// The rows of one read that show the same trouble.
+struct Found<'a, 'row, Signal, Row> {
+    rows: Rows<'a, 'row, Signal, Row>,
+    /// One for each row, or none at all.
+    moments: Vec<Moment>,
+}
+
+impl<Signal, Row> Default for Found<'_, '_, Signal, Row> {
+    fn default() -> Self {
+        Self { rows: Vec::new(), moments: Vec::new() }
+    }
+}
+
+impl<'a, 'row, Signal, Row> Found<'a, 'row, Signal, Row> {
+    /// The report of a trouble that happened several times begins with the last time. The moments keep their own order.
+    fn newest_first(mut self) -> Result<(Rows<'a, 'row, Signal, Row>, Vec<Moment>)> {
+        if self.moments.is_empty() {
+            return Ok((self.rows, self.moments));
+        }
+        if self.moments.len() != self.rows.len() {
+            return Err(invalid_page());
+        }
+        let mut dated: Vec<_> = self.moments.iter().zip(self.rows.drain(..)).collect();
+        dated.sort_by(|(one, _), (other, _)| other.mark.cmp(&one.mark));
+        let rows = dated.into_iter().map(|(_, row)| row).collect();
+        Ok((rows, moments::in_order(self.moments)))
+    }
 }
 
 impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, Verdict> {
@@ -138,16 +183,26 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
     ) -> Result<Self> {
         let mut rows: Vec<_> = originals.rows().iter().collect();
         rows.sort_unstable_by_key(|row| (row.reference.batch_id.as_str(), row.reference.row_ordinal));
-        let mut found: BTreeMap<String, Vec<(Signal, &DiagnosticOriginalRow<'_, Row>)>> = BTreeMap::new();
+        let mut found: BTreeMap<String, Found<'_, '_, Signal, Row>> = BTreeMap::new();
         for row in rows {
             match classify(row) {
                 OriginalState::Unclassified => {}
                 OriginalState::Healthy => acquisition.observe_healthy(row.reference)?,
-                OriginalState::Signal(signal) => found.entry(signal.key()?).or_default().push((signal, row)),
+                // A moment without its time could never be told from the next one.
+                OriginalState::Signal(signal) if !signal.is_moment() => {
+                    found.entry(signal.key()?).or_default().rows.push((signal, row));
+                }
+                OriginalState::Happened(signal, moment) if signal.is_moment() && moment.is_valid() => {
+                    let group = found.entry(signal.key()?).or_default();
+                    group.rows.push((signal, row));
+                    group.moments.push(moment);
+                }
+                OriginalState::Signal(_) | OriginalState::Happened(..) => return Err(invalid_page()),
             }
         }
         let mut groups = BTreeMap::new();
-        for (key, rows) in found {
+        for (key, group) in found {
+            let (rows, moments) = group.newest_first()?;
             let batches: BTreeSet<_> = rows.iter().map(|(_, row)| row.reference.batch_id.as_str()).collect();
             if batches.len() != 1 {
                 return Err(invalid_page());
@@ -174,6 +229,7 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
                 opens_a_case: extent.opens_a_case,
                 crowd_in,
                 sampled: extent.sampled,
+                moments,
             };
             groups.insert(key, group);
         }
@@ -217,6 +273,7 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
             opens_a_case,
             crowd_in: None,
             sampled: None,
+            moments: Vec::new(),
         });
         Ok(())
     }
@@ -259,33 +316,34 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
         })
     }
 
-    /// Leave out the historical groups that `known` says nothing about. True when there are any.
+    /// Leave out the historical groups that `known` says nothing about. True when there are any. A moment stays: leaving it
+    /// out would keep quiet about each further time, and only one incident can come twice this way.
     pub fn leave_out_unknown(
         &mut self,
         scope: &DiagnosticScope<impl DiagnosticSource>,
         known: impl Fn(&str) -> bool,
     ) -> Result<bool> {
-        let scope = scope.key()?;
         let mut unknown = Vec::new();
         for (key, group) in &self.groups {
             if matches!(group.signal.original_span(), Some(OriginalSpan::Historical))
-                && !known(&group_key(&scope, key)?)
+                && !known(&group_key(scope, &group.signal, key)?)
             {
                 unknown.push(key.clone());
             }
         }
         for key in &unknown {
-            self.groups.remove(key);
+            if self.groups.get(key).is_some_and(|group| group.moments.is_empty()) {
+                self.groups.remove(key);
+            }
         }
         Ok(!unknown.is_empty())
     }
 
     pub fn historical_keys(&self, scope: &DiagnosticScope<impl DiagnosticSource>) -> Result<Vec<String>> {
-        let scope = scope.key()?;
         self.groups
             .iter()
             .filter(|(_, group)| matches!(group.signal.original_span(), Some(OriginalSpan::Historical)))
-            .map(|(key, _)| group_key(&scope, key))
+            .map(|(key, group)| group_key(scope, &group.signal, key))
             .collect()
     }
 
@@ -297,7 +355,7 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
         for episode in historical {
             let history = episode.history();
             if !matches!(history.signal.original_span(), Some(OriginalSpan::Historical))
-                || !history.scope.same_scope(scope)
+                || !history.is_known_in(scope)
                 || !self.groups.contains_key(&history.signal.key()?)
                 || episode.checkpoint_identity().is_some()
             {
@@ -313,6 +371,7 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
             signal: &group.signal,
             opens_a_case: group.opens_a_case,
             sampled: group.sampled.as_ref(),
+            moments: &group.moments,
             report: DiagnosticReport::OriginalObservation {
                 verdict: group.verdict,
                 observation: group.observation.clone(),

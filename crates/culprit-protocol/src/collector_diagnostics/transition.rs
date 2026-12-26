@@ -3,7 +3,8 @@ use super::DiagnosticUpdate;
 use crate::{
     DiagnosticAncestryReference, DiagnosticCheckpoint, DiagnosticLifecycle, MAX_DIAGNOSTIC_EPISODES,
     diagnostic_revision::{
-        DiagnosticRevision, EarlierIncident, FocusIntent, RevisionEpisode, RevisionSignal, TransitionViolation,
+        DiagnosticRevision, EarlierIncident, EarlierMoments, FocusIntent, RevisionEpisode, RevisionSignal,
+        TransitionViolation,
     },
 };
 use culprit_model::UtcInstant;
@@ -79,10 +80,18 @@ fn continues<E: RevisionEpisode>(expected: &BTreeMap<&str, &E>, saved: &BTreeMap
         && kept.iter().filter_map(|episode| age(*episode)).all(|age| Some(age) > newest_gone)
 }
 
+/// The incidents that these steps change, and those that a new one names as the one before it. No other closed incident
+/// belongs to an update.
+pub fn touched_by<E: RevisionEpisode>(revisions: &[DiagnosticRevision<E, E::Intent>]) -> BTreeSet<&str> {
+    let histories = || revisions.iter().map(|revision| revision.episode.history());
+    let named = histories().filter_map(|history| Some(history.moments_before()?.id.as_str()));
+    histories().map(|history| history.id.as_str()).chain(named).collect()
+}
+
 /// The incidents that may go when there is no room, from the first to the last.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum MayGo {
-    /// It is over. It could only come back, or be named in the next one.
+    /// It is over. It could only come back, be named in the next one, or get the answer to a question that waits.
     Over,
     Uncertain,
     /// The server is being asked about it, and without the incident its answer reaches nobody.
@@ -94,8 +103,11 @@ fn age<E: RevisionEpisode>(episode: &E) -> Option<(MayGo, UtcInstant, &str)> {
     let history = episode.history();
     let (may_go, since) = match history.ended_but_kept() {
         Some(ended) => (MayGo::Over, ended),
-        None if history.lifecycle == DiagnosticLifecycle::Uncertain => (MayGo::Uncertain, history.last_seen_at.clone()),
-        None => return None,
+        None => match history.lifecycle {
+            DiagnosticLifecycle::Happened => (MayGo::Over, history.last_seen_at.clone()),
+            DiagnosticLifecycle::Uncertain => (MayGo::Uncertain, history.last_seen_at.clone()),
+            _ => return None,
+        },
     };
     Some((if history.awaits_answer() { MayGo::Asked } else { may_go }, since, history.id.as_str()))
 }
@@ -174,7 +186,8 @@ impl<E: RevisionEpisode<Intent = I>, I: FocusIntent<Episode = E>> DiagnosticUpda
         if !broken.is_empty() {
             return Err(UpdateViolation::Incidents(broken));
         }
-        if self.historical_episodes.iter().any(|episode| !changed.contains(episode.history().id.as_str())) {
+        let touched = touched_by(&self.revisions);
+        if self.historical_episodes.iter().any(|episode| !touched.contains(episode.history().id.as_str())) {
             return Err(UpdateViolation::History);
         }
         if !continues(&after(previous, &self.revisions), &indexed(&self.checkpoint)) {
@@ -207,6 +220,12 @@ impl<E: RevisionEpisode<Intent = I>, I: FocusIntent<Episode = E>> DiagnosticUpda
             prior.get(link.id.as_str()).is_some_and(|earlier| earlier.history().is_named_by(link))
         };
         if before.is_none() && !history.earlier.as_ref().is_none_or(is_true) {
+            return Err(IncidentViolation::Transition(TransitionViolation::EarlierIncident));
+        }
+        let is_before = |before: &EarlierMoments| {
+            prior.get(before.id.as_str()).is_some_and(|earlier| earlier.history().is_moments_before(before))
+        };
+        if before.is_none() && !history.moments_before().is_none_or(is_before) {
             return Err(IncidentViolation::Transition(TransitionViolation::EarlierIncident));
         }
         Ok(links)

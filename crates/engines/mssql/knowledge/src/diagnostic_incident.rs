@@ -108,14 +108,22 @@ impl NativeIncident for MssqlDiagnosticIncident {
             Self::MovementSuspended { group, database, replica, .. } => {
                 AvailabilityReplicaSample::matches_replica(group, database, replica, identity)
             }
-            Self::AgentJobFailed { run, .. } => MssqlAgentHistory::matches_run(run, identity),
+            // The next failed run of the job belongs to the same incident.
+            Self::AgentJobFailed { .. } => MssqlAgentHistory::is_a_record(identity),
         }
     }
 
     fn recovery_policy(&self) -> IncidentRecovery {
         match self {
             Self::MovementSuspended { .. } => IncidentRecovery::CompleteScope,
-            Self::AgentJobFailed { .. } => IncidentRecovery::PointOnly,
+            Self::AgentJobFailed { .. } => IncidentRecovery::Moment,
+        }
+    }
+
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        match self {
+            Self::AgentJobFailed { job, .. } => Some(vec![job]),
+            Self::MovementSuspended { .. } => None,
         }
     }
 
@@ -151,5 +159,27 @@ impl NativeIncident for MssqlDiagnosticIncident {
             Self::MovementSuspended { .. } => message!("incident.native.ag.verify"),
             Self::AgentJobFailed { .. } => message!("incident.native.job.verify"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_next_failed_run_of_a_job_is_the_same_trouble_and_a_suspended_copy_lasts() {
+        let failed =
+            |job: &str, run: &str| MssqlDiagnosticIncident::AgentJobFailed { job: job.into(), run: run.into() };
+        assert_eq!(failed("backup", "7").happens_to(), failed("backup", "9").happens_to());
+        assert_ne!(failed("backup", "7").happens_to(), failed("cleanup", "7").happens_to());
+        assert_eq!(failed("backup", "7").recovery_policy(), IncidentRecovery::Moment);
+        let suspended = MssqlDiagnosticIncident::MovementSuspended {
+            group: "orders".into(),
+            database: "shop".into(),
+            replica: "second".into(),
+            reason: None,
+        };
+        assert_eq!(suspended.happens_to(), None);
+        assert_ne!(suspended.recovery_policy(), IncidentRecovery::Moment);
     }
 }

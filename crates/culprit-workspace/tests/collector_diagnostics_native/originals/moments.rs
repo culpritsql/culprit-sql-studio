@@ -1,0 +1,211 @@
+//! What was over before anybody read about it: an incident says when it happened, counts the next times, and never stays
+//! open.
+use super::*;
+use culprit_core::{ObservationBody, facts::MssqlFact, telemetry::DiagnosticEpisode};
+use culprit_protocol::diagnostic_revision::{MomentTime, Moments};
+
+const FIRST: &str = "2020-01-01T10:30:00.003";
+
+/// The server ran out of memory at these times. Its list has them in these places.
+fn out_of_memory(at: &[(u32, &str)], observed_until: &str) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let (mut source, rows) = diagnostic_original_evidence(Case::Memory);
+    let rows: Vec<_> = at
+        .iter()
+        .map(|(position, time)| {
+            let mut record = rows[0].clone();
+            let TelemetryRecord::Operational(row) = &mut record else { panic!("an operational row") };
+            let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlOutOfMemory(failure))) = &mut row.body else {
+                panic!("a row about memory")
+            };
+            (failure.position, failure.event_time_without_offset) = (*position, (*time).into());
+            row.key = failure.key().unwrap();
+            record
+        })
+        .collect();
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!("a snapshot") };
+    snapshot.records = rows.len() as u32;
+    snapshot.sources[0] = StateSourceCoverage::observed(snapshot.sources[0].source.clone(), rows.len() as u32, true);
+    let until = chrono::DateTime::parse_from_rfc3339(observed_until).unwrap();
+    snapshot.observed_from = (until - chrono::Duration::seconds(1)).to_rfc3339();
+    snapshot.observed_until = until.to_rfc3339();
+    (source, rows)
+}
+
+fn moments(episode: &DiagnosticEpisode) -> &Moments {
+    assert_eq!(episode.lifecycle, DiagnosticLifecycle::Happened);
+    assert!(episode.is_valid() && episode.recovery.is_none());
+    episode.moments.as_ref().expect("an incident about a moment says when it was")
+}
+
+fn counted(episode: &DiagnosticEpisode) -> (u32, &str, &str) {
+    let moments = moments(episode);
+    (moments.times, &moments.first.mark, &moments.last.mark)
+}
+
+/// The incident of the times before, and the last of them.
+fn before(episode: &DiagnosticEpisode) -> Option<(&str, &str)> {
+    moments(episode).before.as_ref().map(|before| (before.id.as_str(), before.last.mark.as_str()))
+}
+
+fn only(update: &DiagnosticObservationUpdate) -> &DiagnosticEpisode {
+    assert!(update.refusals.is_empty(), "{:?}", update.refusals);
+    let [revision] = &update.revisions[..] else { panic!("{} revisions", update.revisions.len()) };
+    &revision.episode
+}
+
+#[test]
+fn a_time_that_the_server_still_lists_says_nothing_new_and_a_later_one_counts_on() {
+    let (source, rows) = out_of_memory(&[(0, FIRST)], "2020-01-01T12:00:01Z");
+    let first = observe(&source, &rows, None, "first");
+    let opened = only(&first).clone();
+    assert_eq!(counted(&opened), (1, FIRST, FIRST));
+    assert_eq!(moments(&opened).first.at, Some(MomentTime::OfServer(FIRST.into())));
+
+    // The next read lists it in another place, because a newer row came before it.
+    let (source, rows) = out_of_memory(&[(3, FIRST)], "2020-01-01T12:05:01Z");
+    let same = observe(&source, &rows, Some(&first.checkpoint), "same");
+    assert!(same.revisions.is_empty(), "the same one read once more");
+    assert_eq!(same.checkpoint.episodes, first.checkpoint.episodes);
+
+    let last = "2020-01-01T12:07:00.123";
+    let (source, rows) =
+        out_of_memory(&[(0, last), (1, "2020-01-01T12:06:00.000"), (2, FIRST)], "2020-01-01T12:10:01Z");
+    let again = observe(&source, &rows, Some(&same.checkpoint), "again");
+    let episode = only(&again);
+    assert_eq!((&episode.id, &episode.first), (&opened.id, &opened.first));
+    assert_eq!(counted(episode), (3, FIRST, last));
+    assert_eq!(episode.latest.native_key, rows[0].native_identity(), "the last time is the one that is shown");
+    assert!(episode.original_observation_matches(&source, &rows[0]));
+
+    // The server's list is empty again. Nothing about what happened changes.
+    let (source, rows) = out_of_memory(&[], "2020-01-01T12:15:01Z");
+    let empty = observe(&source, &rows, Some(&again.checkpoint), "empty");
+    assert!(empty.revisions.is_empty() && empty.refusals.is_empty());
+}
+
+#[test]
+fn a_first_read_that_shows_several_times_is_one_incident() {
+    let last = "2020-01-01T11:00:00.003";
+    let (source, rows) = out_of_memory(&[(0, last), (1, FIRST)], "2020-01-01T12:00:01Z");
+    let update = observe(&source, &rows, None, "several");
+    assert_eq!(counted(only(&update)), (2, FIRST, last));
+}
+
+#[test]
+fn more_than_two_days_later_it_is_a_new_incident_that_names_the_old_one() {
+    let (source, rows) = out_of_memory(&[(0, FIRST)], "2020-01-01T12:00:01Z");
+    let first = observe(&source, &rows, None, "first");
+    let opened = only(&first).clone();
+    let later = "2020-01-03T12:30:00.000";
+    let (source, rows) = out_of_memory(&[(0, later), (1, FIRST)], "2020-01-03T12:31:00Z");
+    let update = observe(&source, &rows, Some(&first.checkpoint), "later");
+    let new = only(&update);
+    assert_eq!(counted(new), (1, later, later), "the time that was known already isn't counted again");
+    assert_ne!(new.id, opened.id);
+    assert_eq!(before(new), Some((opened.id.as_str(), FIRST)));
+    // From now on only the new one speaks for this trouble.
+    assert_eq!(new.original_group_key().unwrap(), opened.original_group_key().unwrap());
+    let (source, rows) = out_of_memory(&[(0, "2020-01-03T13:00:00.000"), (1, later)], "2020-01-03T13:01:00Z");
+    let next = observe(&source, &rows, Some(&update.checkpoint), "next");
+    assert_eq!((&only(&next).id, counted(only(&next)).0), (&new.id, 2));
+}
+
+#[test]
+fn a_restart_of_the_server_reports_nothing_that_was_known_already() {
+    let (source, rows) = out_of_memory(&[(0, FIRST)], "2020-01-01T12:00:01Z");
+    let first = observe(&source, &rows, None, "before-the-restart");
+    let opened = only(&first).clone();
+    let (source, rows) = after_a_restart(&[(0, FIRST)], "2020-01-01T12:05:01Z");
+    let known = observe(&source, &rows, Some(&first.checkpoint), "after-the-restart");
+    assert!(known.revisions.is_empty() && known.refusals.is_empty());
+
+    let later = "2020-01-01T12:08:00.000";
+    let (source, rows) = after_a_restart(&[(0, later), (1, FIRST)], "2020-01-01T12:10:01Z");
+    let update = observe(&source, &rows, Some(&known.checkpoint), "a-new-one-after-the-restart");
+    let new = only(&update);
+    assert_eq!((counted(new), before(new)), ((1, later, later), Some((opened.id.as_str(), FIRST))));
+}
+
+fn after_a_restart(at: &[(u32, &str)], until: &str) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let (mut source, rows) = out_of_memory(at, until);
+    let SourcePartition::InstanceLocal { epoch, .. } = &mut source.partition else { panic!("a shared read") };
+    *epoch = Some(digest(b"another run of the server"));
+    (source, rows)
+}
+
+/// Each diagnosis goes into the archive before the next read, so the known incident comes back from there.
+#[tokio::test]
+async fn the_archive_takes_each_further_time_and_the_incident_that_comes_after_it() {
+    let mut history = history_reconciliation::History::new().await;
+    let mut read = async |(source, records): (CollectionDescription, Vec<TelemetryRecord>)| {
+        let (_, _, revisions) = history.process(Frame { source, records }).await;
+        assert!(revisions.len() <= 1, "{} revisions", revisions.len());
+        revisions.into_iter().next().map(|revision| revision.episode)
+    };
+    let first = read(out_of_memory(&[(0, FIRST)], "2020-01-01T12:00:01Z")).await.expect("the first time");
+    assert_eq!((counted(&first), first.revision.get()), ((1, FIRST, FIRST), 1));
+    assert!(read(out_of_memory(&[(0, FIRST)], "2020-01-01T12:05:01Z")).await.is_none(), "the same one once more");
+
+    let second = "2020-01-01T12:07:00.123";
+    let again = read(out_of_memory(&[(0, second), (1, FIRST)], "2020-01-01T12:10:01Z")).await.expect("the second time");
+    assert_eq!((&again.id, counted(&again), again.revision.get()), (&first.id, (2, FIRST, second), 2));
+
+    let third = "2020-01-03T13:00:00.000";
+    let later = read(out_of_memory(&[(0, third), (1, second)], "2020-01-03T13:01:00Z")).await.expect("two days later");
+    assert_ne!(later.id, first.id);
+    assert_eq!((counted(&later), before(&later)), ((1, third, third), Some((first.id.as_str(), second))));
+
+    assert!(read(after_a_restart(&[(0, third)], "2020-01-03T13:06:00Z")).await.is_none(), "known before the restart");
+    let fourth = "2020-01-03T13:09:00.000";
+    let restarted = read(after_a_restart(&[(0, fourth), (1, third)], "2020-01-03T13:11:00Z")).await.expect("a new one");
+    assert_eq!((counted(&restarted), before(&restarted)), ((1, fourth, fourth), Some((later.id.as_str(), third))));
+}
+
+/// The rows of a server's log with the time of each, and the place in which this read has them.
+fn logged(
+    case: Case,
+    second: u32,
+    change: impl Fn(&mut MssqlFactRow),
+) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let (mut source, mut rows) = diagnostic_original_evidence(case);
+    source_at(&mut source, second);
+    for record in &mut rows {
+        let TelemetryRecord::Operational(row) = record else { panic!("an operational row") };
+        let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlExtendedEvent(event))) = &mut row.body else {
+            panic!("an event")
+        };
+        change(event);
+        row.key = event.key().unwrap();
+    }
+    (source, rows)
+}
+type MssqlFactRow = culprit_mssql_portable::plan::MssqlExtendedEventObservation;
+
+#[test]
+fn each_deadlock_in_a_log_is_an_incident_of_its_own_and_none_is_reported_twice() {
+    use culprit_mssql_portable::plan::MssqlExtendedEventKind::DeadlockReport;
+    let at = |time: &'static str| {
+        move |event: &mut MssqlFactRow| {
+            if matches!(event.kind, DeadlockReport { .. }) {
+                (event.timestamp, event.timestamp_utc) = (Some(time.into()), Some(time.into()));
+            }
+        }
+    };
+    let deadlocks = |update: &DiagnosticObservationUpdate| {
+        assert!(update.refusals.is_empty(), "{:?}", update.refusals);
+        let is_one = |episode: &&DiagnosticEpisode| episode.moments.as_ref().unwrap().last.mark.contains("T03:");
+        update.revisions.iter().map(|it| &it.episode).filter(is_one).cloned().collect::<Vec<_>>()
+    };
+    let (source, rows) = logged(Case::MssqlExtendedEvent, 0, at("2020-01-01T03:12:00.000000000Z"));
+    let first = observe(&source, &rows, None, "first-deadlock");
+    let [one] = &deadlocks(&first)[..] else { panic!("one deadlock") };
+    let (source, rows) = logged(Case::MssqlExtendedEvent, 2, at("2020-01-01T03:12:00.000000000Z"));
+    let same = observe(&source, &rows, Some(&first.checkpoint), "same-deadlock");
+    assert!(deadlocks(&same).is_empty());
+    // The next one is in the very same place of the read, and other people take part in it.
+    let (source, rows) = logged(Case::MssqlExtendedEvent, 4, at("2020-01-01T03:40:00.000000000Z"));
+    let next = observe(&source, &rows, Some(&same.checkpoint), "next-deadlock");
+    let [other] = &deadlocks(&next)[..] else { panic!("one more deadlock") };
+    assert_ne!(one.id, other.id);
+    assert_eq!((counted(one).0, counted(other).0), (1, 1));
+}

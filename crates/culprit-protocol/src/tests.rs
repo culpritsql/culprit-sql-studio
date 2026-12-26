@@ -494,6 +494,9 @@ fn export_protocol_declarations() {
     diagnostic_revision::Recurrence::export(&config).unwrap();
     diagnostic_revision::StatementRecurrence::export(&config).unwrap();
     diagnostic_revision::StatementPause::export(&config).unwrap();
+    diagnostic_revision::Moment::export(&config).unwrap();
+    diagnostic_revision::MomentTime::export(&config).unwrap();
+    diagnostic_revision::Moments::export(&config).unwrap();
     diagnostic_revision::NotFollowed::export(&config).unwrap();
     diagnostic_revision::EarlierIncident::export(&config).unwrap();
     diagnostic_revision::AnsweredPart::export(&config).unwrap();

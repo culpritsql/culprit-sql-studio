@@ -29,11 +29,13 @@ pub enum DiagnosticLifecycle {
     /// Each further step of it broke one of Culprit's own rules, so nobody follows it any more. Whether the trouble is
     /// over isn't known. If it goes on, it opens a new incident.
     NotFollowed,
+    /// It was a single moment, such as a job that failed, so it was over before anybody read about it.
+    Happened,
 }
 impl DiagnosticLifecycle {
     /// In the order of the type. The warehouse's views only show an incident whose state is in this list.
-    pub const ALL: [Self; 5] =
-        [Self::Active, Self::Uncertain, Self::Resolved, Self::NoLongerObserved, Self::NotFollowed];
+    pub const ALL: [Self; 6] =
+        [Self::Active, Self::Uncertain, Self::Resolved, Self::NoLongerObserved, Self::NotFollowed, Self::Happened];
 
     /// Nobody can say whether the trouble is over. It is only that nothing more will be known about it here.
     pub fn ended_without_proof(self) -> bool {
@@ -42,7 +44,7 @@ impl DiagnosticLifecycle {
 
     /// Nothing that is read later belongs to this incident. Only quiet hours can turn out to be a pause.
     pub fn has_ended(self) -> bool {
-        self == Self::Resolved || self.ended_without_proof()
+        matches!(self, Self::Resolved | Self::Happened) || self.ended_without_proof()
     }
 }
 

@@ -7,7 +7,9 @@ use culprit_model::{NativeQueryIdentity, i18n::Message};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum IncidentRecovery {
-    /// An event, historical interval or irreversible outcome does not track current health.
+    /// It was over before anybody read about it, as a job that failed.
+    Moment,
+    /// It can still be so, but no read shows yet that it's over.
     PointOnly,
     /// The original resource needs an uninterrupted native inventory and a stable epoch.
     CompleteScope,
@@ -19,6 +21,10 @@ pub trait NativeIncident {
     fn is_valid(&self) -> bool;
     fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool;
     fn recovery_policy(&self) -> IncidentRecovery;
+
+    /// To what it happened, such as the job that failed. The next time it's the same trouble again. `None` for everything
+    /// that lasts.
+    fn happens_to(&self) -> Option<Vec<&str>>;
 
     fn group_namespace(&self) -> Option<&'static str> {
         None

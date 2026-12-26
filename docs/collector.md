@@ -2575,7 +2575,7 @@ These hard bounds do not establish production overhead under representative load
 After the native source has settled and its capture is sealed, the same source-independent diagnostic worker runs
 for fleet collection, the standalone monitor and offline recovery. It references original rows by capture, manifest,
 stream and ordinal instead of copying native evidence into an inline incident stream. Episode lifecycle
-(`active`, `uncertain`, `resolved`, `no-longer-observed`, `not-followed`) is independent of analysis status (`pending`,
+(`active`, `uncertain`, `resolved`, `no-longer-observed`, `not-followed`, `happened`) is independent of analysis status (`pending`,
 `deferred`, `collecting`, `partial`, `analyzed`, `unresolved`). Recovery closes an open question about the request itself, because it can't be read any more. Questions about
 recorded work can stay pending. Failed or partial absence cannot clear
 an episode. Absence-based recovery requires the matching native source, epoch, population and measurement scope;
@@ -3759,6 +3759,11 @@ shows, and its open questions end without an answer.
 If the trouble goes on, it opens a new incident. That one says in `earlier` which incident was about the same trouble, when
 it was first seen and since when nobody follows it. If the new one breaks a rule too within a day, it stays open, and each
 sample names it. Otherwise one cause would open and end an incident every few samples.
+
+Something that happened in a single moment, such as a failed job, a deadlock or an error in a server's log, has the state
+`happened` from the start. It was over before anybody read about it, so there is nothing to wait for, and only its
+questions can still bring something. Each engine declares which of its conditions are moments. Reading the same moment
+again changes nothing.
 
 The incidents of a database that no connection of the collector reads any more end as `no-longer-observed`. That happens
 after somebody restored the database under another ID, for example, or took it out of the collector's settings. It doesn't mean that the

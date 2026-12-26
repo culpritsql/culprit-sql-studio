@@ -90,7 +90,7 @@ async fn explicit_fleet_capture_needs_only_a_saved_route_and_reopens_the_origina
                             revision.episode.signal,
                             DiagnosticSignal::OriginalObservation {
                                 condition: DiagnosticOriginalCondition::Engine(EngineCondition::Postgres(
-                                    PostgresOriginalCondition::Failure
+                                    PostgresOriginalCondition::Failure { .. }
                                 )),
                                 ..
                             }

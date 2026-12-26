@@ -132,7 +132,7 @@ fn an_original_incident_must_belong_to_the_declared_native_failure_population() 
     };
     assert!(matches!(
         classify(&source, original.clone()),
-        Some(DiagnosticOriginalCondition::Engine(EngineCondition::Mysql(MysqlOriginalCondition::Error)))
+        Some(DiagnosticOriginalCondition::Engine(EngineCondition::Mysql(MysqlOriginalCondition::Error { .. })))
     ));
     let mut other = original.clone();
     other.source = "another-native-diagnostic".into();

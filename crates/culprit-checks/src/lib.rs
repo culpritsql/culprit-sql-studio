@@ -22,6 +22,7 @@ pub mod large_rows;
 pub mod ledger;
 pub mod lock_time;
 pub mod log_volume;
+pub mod moments;
 pub mod network_wait;
 pub mod operational_errors;
 pub mod pipeline;

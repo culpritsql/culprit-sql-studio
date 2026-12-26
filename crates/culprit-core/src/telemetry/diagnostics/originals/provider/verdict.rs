@@ -48,7 +48,7 @@ impl ProviderIncident {
         let Self::Engine(incident) = self else { return None };
         let verdict = own::rules_of(&source.target.engine())?.verdict(incident, source, record)?;
         let (family, _) = ProviderIncidentSource::classify(source)?;
-        (Self::from_record(family, source, record).as_ref() == Some(self)).then_some(verdict)
+        Self::from_record(family, source, record).filter(|shown| self.shows_again(shown)).map(|_| verdict)
     }
 }
 

@@ -1,7 +1,7 @@
 //! The original evidence and its native clock survive acquisition, journal writes and reopened revisions.
 use super::kept_answers::{self, KeptAnswer};
 use super::{
-    DiagnosticRevision, EarlierIncident, FocusIntent, NotFollowed, Recurrence, RevisionEpisode, StatementPause,
+    DiagnosticRevision, EarlierIncident, FocusIntent, Moments, NotFollowed, Recurrence, RevisionEpisode, StatementPause,
 };
 use crate::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 use crate::{
@@ -98,6 +98,10 @@ pub struct EpisodeHistory<Source, Signal, Report, Stages> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub goes_on_in: Option<CaseLink>,
+    /// When it happened. Only of a trouble that was a single moment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub moments: Option<Moments>,
     /// Only of an incident that ended because nobody could follow it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -130,6 +134,8 @@ pub trait RevisionSignal: PartialEq + Serialize + super::DiagnosticReferences {
     fn is_capture_point(&self) -> bool {
         matches!(self.recovery_basis(), RecoveryBasis::PointOnly)
     }
+    /// It was a single moment and can't go on. Every moment is a capture point too.
+    fn is_moment(&self) -> bool;
     fn original_span(&self) -> Option<super::OriginalSpan<'_>>;
     fn key(&self) -> culprit_model::Result<String>;
     /// The statement whose work this is about, if the incident isn't about sessions or a resource.
@@ -199,6 +205,7 @@ impl<Source: DiagnosticSource, Signal: RevisionSignal, Report, Stages: Default>
             has_every_text: false,
             can_be_named_later: false,
             goes_on_in: None,
+            moments: None,
             not_followed: None,
             earlier: None,
             query_history: None,
@@ -207,8 +214,14 @@ impl<Source: DiagnosticSource, Signal: RevisionSignal, Report, Stages: Default>
     }
 }
 
-fn observed_lifecycle(signal: &impl RevisionSignal) -> DiagnosticLifecycle {
-    if signal.is_capture_point() { DiagnosticLifecycle::Uncertain } else { DiagnosticLifecycle::Active }
+pub(super) fn observed_lifecycle(signal: &impl RevisionSignal) -> DiagnosticLifecycle {
+    if signal.is_moment() {
+        DiagnosticLifecycle::Happened
+    } else if signal.is_capture_point() {
+        DiagnosticLifecycle::Uncertain
+    } else {
+        DiagnosticLifecycle::Active
+    }
 }
 
 impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stages> {
@@ -309,6 +322,7 @@ impl<Source: DiagnosticSource, Signal: Serialize, Report, Stages> EpisodeHistory
             && self.investigation_event.as_deref().is_none_or(valid_digest)
             && self.recurrence.as_ref().is_none_or(Recurrence::is_valid)
             && self.following_is_consistent()
+            && self.moments_are_consistent()
             && kept_answers::are_valid(&self.answers)
             && self.first_seen_at <= self.last_seen_at
             && (self.first != self.latest || self.first_seen_at == self.last_seen_at)
@@ -493,6 +507,11 @@ impl<Source: PartialEq, Signal: PartialEq, Report, Stages> EpisodeHistory<Source
         if !recurrence_follows {
             return Err(TransitionViolation::Recurrence);
         }
+        let happened_again = match (&self.moments, &next.moments) {
+            (Some(before), Some(after)) if before.may_become(after, seen_again) => seen_again,
+            (None, None) => false,
+            _ => return Err(TransitionViolation::Recurrence),
+        };
         if !kept_answers::follow(&self.answers, &next.answers) {
             return Err(TransitionViolation::KeptAnswer);
         }
@@ -508,7 +527,7 @@ impl<Source: PartialEq, Signal: PartialEq, Report, Stages> EpisodeHistory<Source
         let ends_differently = next.lifecycle != self.lifecycle
             || self.recovery != next.recovery
             || self.not_followed != next.not_followed;
-        if self.lifecycle.has_ended() && !came_back && (ends_differently || !shows_nothing_new)
+        if self.lifecycle.has_ended() && !came_back && (ends_differently || !shows_nothing_new && !happened_again)
             || next.lifecycle.ended_without_proof() && !shows_nothing_new
         {
             return Err(TransitionViolation::Recovery);
@@ -607,6 +626,7 @@ mod tests {
             can_be_named_later: false,
             has_every_text: false,
             goes_on_in: None,
+            moments: None,
             not_followed: None,
             earlier: None,
             query_history: None,

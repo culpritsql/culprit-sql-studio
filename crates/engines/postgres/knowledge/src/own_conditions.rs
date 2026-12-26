@@ -2,28 +2,39 @@
 
 use crate::facts::PostgresFact;
 use culprit_check_kit::{
-    incident_limit::RecordedTrouble,
+    incident_limit::{LoggedFailure, RecordedTrouble},
     own_conditions::{ConditionTitle, KnownCondition, OwnCondition, OwnConditions, RecordedMeaning},
     own_incidents::IncidentRead,
 };
-use culprit_model::{MeasurementScope, Result};
-use culprit_protocol::own_rows::{OwnRows, RowView};
+use culprit_model::{MeasurementScope, Result, ids::valid_evidence_key};
+use culprit_protocol::{
+    diagnostic_revision::{IncidentRecovery, Moment},
+    own_rows::{OwnRows, RowView},
+};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, convert::Infallible};
 use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[serde(tag = "kind", deny_unknown_fields)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub enum PostgresOriginalCondition {
     /// A failure that is a trouble even once. One that has to repeat is grouped by its error and its statement.
     #[serde(rename = "postgres-failure")]
-    Failure,
+    Failure {
+        /// Its SQLSTATE.
+        error: String,
+        /// The mark of its moment, only if each one is a trouble of its own, as a deadlock is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        only_at: Option<String>,
+    },
 }
 
 impl KnownCondition for PostgresOriginalCondition {
     fn is_valid(&self) -> bool {
-        true
+        let Self::Failure { error, only_at } = self;
+        valid_evidence_key(error) && only_at.as_deref().is_none_or(valid_evidence_key)
     }
 
     fn declared(&self) -> RecordedTrouble {
@@ -38,8 +49,14 @@ impl KnownCondition for PostgresOriginalCondition {
         None
     }
 
-    fn has_current_lifecycle(&self) -> bool {
-        false
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        let Self::Failure { error, only_at } = self;
+        Some([error.as_str()].into_iter().chain(only_at.as_deref()).collect())
+    }
+
+    /// One entry of the log is the whole trouble, and nothing else says whether it goes on.
+    fn recovery_policy(&self) -> IncidentRecovery {
+        IncidentRecovery::Moment
     }
 
     fn fits_measurement(&self, _: MeasurementScope) -> bool {
@@ -99,7 +116,13 @@ where
         match family {}
     }
 
-    fn failure() -> Option<PostgresOriginalCondition> {
-        Some(PostgresOriginalCondition::Failure)
+    fn failure(failed: LoggedFailure) -> Option<PostgresOriginalCondition> {
+        let LoggedFailure { error, only_at, .. } = failed;
+        Some(PostgresOriginalCondition::Failure { error, only_at })
+    }
+
+    fn moment(_: &PostgresOriginalCondition, row: &RowView<'_, Self, Row>) -> Option<Moment> {
+        let PostgresFact::PostgresLog(entry) = row.own? else { return None };
+        Some(crate::native_failures::moment(entry))
     }
 }

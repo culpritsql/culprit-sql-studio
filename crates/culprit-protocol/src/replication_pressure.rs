@@ -107,6 +107,10 @@ impl<Gauge: ReplicationMeasurement> NativeIncident for ReplicationPressureTrigge
         IncidentRecovery::CompleteScope
     }
 
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        None
+    }
+
     fn title(&self) -> culprit_model::i18n::Message {
         self.gauge.change(&self.subject, self.baseline.value.get(), self.confirmation.value.get())
     }

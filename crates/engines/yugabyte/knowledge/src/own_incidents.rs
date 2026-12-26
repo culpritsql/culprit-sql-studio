@@ -12,6 +12,7 @@ use culprit_check_kit::{
 use culprit_model::{ObservationBounds, i18n::Message};
 use culprit_protocol::{
     DatasetFields,
+    diagnostic_revision::Moment,
     own_rows::{RowSource, RowView, SharedBody, StoredRow},
 };
 use std::convert::Infallible;
@@ -97,6 +98,15 @@ impl<Read, Source: RowSource<Row>, Row: StoredRow> OwnIncidents<Source, Row> for
         _: &IncidentRow<'_, Self, Row>,
     ) -> Option<bool> {
         None
+    }
+
+    fn moment(
+        incident: &YugabyteDiagnosticIncident,
+        _: &IncidentRead<'_, Self, Source>,
+        _: &IncidentRow<'_, Self, Row>,
+    ) -> Option<Moment> {
+        let YugabyteDiagnosticIncident::YsqlTermination { ended_at, .. } = incident else { return None };
+        Some(Moment::at(ended_at))
     }
 
     /// Samples and records of ended queries say only that something happened.

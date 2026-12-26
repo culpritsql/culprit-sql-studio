@@ -73,7 +73,7 @@ pub trait ReadQuestion: Copy + Eq {
     fn can_start_during(self, lifecycle: DiagnosticLifecycle) -> bool {
         match lifecycle {
             DiagnosticLifecycle::Active | DiagnosticLifecycle::Uncertain => true,
-            DiagnosticLifecycle::Resolved => !self.requires_live_episode(),
+            DiagnosticLifecycle::Resolved | DiagnosticLifecycle::Happened => !self.requires_live_episode(),
             DiagnosticLifecycle::NoLongerObserved | DiagnosticLifecycle::NotFollowed => false,
         }
     }

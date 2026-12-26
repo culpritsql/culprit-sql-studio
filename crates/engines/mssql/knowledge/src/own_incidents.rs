@@ -18,6 +18,7 @@ use culprit_model::i18n::Message;
 use culprit_protocol::{
     DatasetFields,
     activity::{ActivityFocusSource, ActivityLock, RequestPoint, RequestSession},
+    diagnostic_revision::Moment,
     own_rows::{RowSource, RowView, SharedBody, StoredRow},
     scheduler::SchedulerOriginal,
 };
@@ -81,6 +82,19 @@ where
         _: &IncidentRow<'_, Self, Row>,
     ) -> Option<bool> {
         None
+    }
+
+    /// The Agent's clock is the server's own, and its number counts on with every record.
+    fn moment(
+        incident: &MssqlDiagnosticIncident,
+        read: &IncidentRead<'_, Self, Source>,
+        row: &IncidentRow<'_, Self, Row>,
+    ) -> Option<Moment> {
+        let (MssqlDiagnosticIncident::AgentJobFailed { .. }, IncidentRow::Operational(row)) = (incident, row) else {
+            return None;
+        };
+        let run = agent_jobs(read)?.failed_run(row.row)?;
+        Some(Moment::numbered(run.instance_id.parse().ok()?, run.local_start()))
     }
 
     fn is_over(family: Family, _: &IncidentRead<'_, Self, Source>, row: &IncidentRow<'_, Self, Row>) -> bool {

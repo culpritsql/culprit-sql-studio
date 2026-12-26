@@ -139,6 +139,9 @@ impl RevisionSignal for Waits {
     fn recovery_basis(&self) -> RecoveryBasis<'_, Never> {
         RecoveryBasis::Population { quiet_for: std::time::Duration::ZERO }
     }
+    fn is_moment(&self) -> bool {
+        false
+    }
     fn original_identity(&self) -> Option<&NativeRecordIdentity> {
         None
     }

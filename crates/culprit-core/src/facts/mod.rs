@@ -146,7 +146,7 @@ impl EngineFact {
             FailureWeight::Repeated(same) => {
                 Condition::RepeatedFailure { error: same.error, statement: same.statement }
             }
-            FailureWeight::Once(_) => Condition::Engine(crate::telemetry::logged_failure(owner)?),
+            FailureWeight::Once(failed) => Condition::Engine(crate::telemetry::logged_failure(owner, failed)?),
         })
     }
 

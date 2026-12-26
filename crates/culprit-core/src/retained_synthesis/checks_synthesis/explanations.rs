@@ -347,7 +347,8 @@ impl<'a> IncidentExplanations<'a> {
         let whole_hour = culprit_checks::work_share::incident::whole_hour(&episode.whole_hour);
         let goes_on = episode.goes_on_in.as_ref().map(culprit_checks::blocking::goes_on_in);
         let earlier = episode.earlier.as_ref().map(culprit_checks::following::goes_on_from);
-        let sentences = whole_hour.into_iter().chain(how_often).chain(episode.normal_by_now());
+        let happened = episode.moments.iter().flat_map(culprit_checks::moments::happened);
+        let sentences = happened.chain(whole_hour).chain(how_often).chain(episode.normal_by_now());
         for sentence in sentences.chain(goes_on).chain(earlier) {
             case.claim(DerivedClaimKind::Observed, sentence);
         }

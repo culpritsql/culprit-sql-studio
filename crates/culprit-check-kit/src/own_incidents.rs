@@ -7,7 +7,7 @@ use crate::incident_limit::{Extent, LimitedIncident};
 use culprit_model::{i18n::Message, replication::NativeReplicationSample};
 use culprit_protocol::{
     DatasetFields,
-    diagnostic_revision::NativeIncident,
+    diagnostic_revision::{Moment, NativeIncident},
     own_incidents::OwnIncident,
     own_rows::{FactOwner, OwnRows, RowView},
 };
@@ -80,6 +80,13 @@ pub trait OwnIncidents<Source, Row>: OwnRows<Source, Row> {
         read: &IncidentRead<'_, Self, Source>,
         row: &IncidentRow<'_, Self, Row>,
     ) -> Option<bool>;
+
+    /// When the row says that it happened. `None` for everything that lasts.
+    fn moment(
+        incident: &Self::Incident,
+        read: &IncidentRead<'_, Self, Source>,
+        row: &IncidentRow<'_, Self, Row>,
+    ) -> Option<Moment>;
 
     /// Whether the row shows that an incident of this family is over. A row that is missing or that can't tell shows
     /// nothing.

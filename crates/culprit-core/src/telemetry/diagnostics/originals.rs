@@ -9,7 +9,7 @@ use culprit_check_kit::incident_limit::{IncidentLimit, LimitedIncident, Recorded
 use culprit_check_kit::{own_conditions::ConditionTitle, who};
 use culprit_checks::work_share::incident;
 use culprit_model::{
-    Digest,
+    Digest, UtcInstant,
     i18n::{Message, MessageValue},
     ids::valid_evidence_key,
     message,
@@ -17,7 +17,9 @@ use culprit_model::{
     workload::heavy::HeavyStatement,
 };
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
-use culprit_protocol::diagnostic_revision::{OriginalAcquisition, RecoveryInventory, RevisionEpisode, episode_id};
+use culprit_protocol::diagnostic_revision::{
+    IncidentRecovery, Moment, OriginalAcquisition, RecoveryInventory, RevisionEpisode, episode_id,
+};
 use culprit_protocol::recipes::{SharedTrigger, Trigger};
 use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticEvidenceRef, collector_fleet::DiagnosticAnalysisIssue};
 
@@ -260,6 +262,7 @@ impl DiagnosticOriginalCondition {
 
     pub(super) fn groups_originals(&self) -> bool {
         self.group_namespace().is_some()
+            || self.happens_to().is_some()
             || self.replication_pressure().is_some()
             || matches!(self, Self::HeavyStatement { .. })
     }
@@ -278,18 +281,54 @@ impl DiagnosticOriginalCondition {
             let same = ("diagnostic-heavy-statement-v2", &opened.statement, opened.text_rules, failures);
             return Some(culprit_protocol::capture_digest(&same));
         }
+        if let Some(subject) = self.happens_to() {
+            return Some(culprit_protocol::capture_digest(&("diagnostic-moment-v1", self.trigger().name(), subject)));
+        }
         self.group_namespace().map(|namespace| culprit_protocol::capture_digest(&(namespace, self)))
     }
 
-    pub(super) fn has_current_lifecycle(&self) -> bool {
+    /// To what it happened. `None` for everything that lasts, and for a deadlock: in each of them others take part.
+    fn happens_to(&self) -> Option<Vec<&str>> {
         match self {
-            Self::Engine(condition) => condition.known().has_current_lifecycle(),
-            Self::HeavyStatement { .. } => true,
-            Self::Provider { incident } => {
-                incident.native().recovery_policy()
-                    != culprit_protocol::diagnostic_revision::IncidentRecovery::PointOnly
+            Self::Engine(condition) => condition.known().happens_to(),
+            Self::Provider { incident } => incident.native().happens_to(),
+            Self::DeadlockEvent | Self::RepeatedFailure { .. } | Self::HeavyStatement { .. } => None,
+        }
+    }
+
+    /// Whether a row that shows `other` belongs to the same trouble. The next time of a moment has a time of its own.
+    pub(super) fn is_same_trouble(&self, other: &Self) -> bool {
+        match (self.happens_to(), other.happens_to()) {
+            (Some(one), Some(another)) => one == another && self.trigger().name() == other.trigger().name(),
+            _ => self == other,
+        }
+    }
+
+    /// When this row says that it happened. `None` for everything that lasts.
+    pub(in crate::telemetry) fn moment(
+        &self,
+        source: &CollectionDescription,
+        record: &TelemetryRecord,
+    ) -> Option<Moment> {
+        match (self, record) {
+            (Self::DeadlockEvent, TelemetryRecord::Deadlock(event)) => {
+                Some(Moment::at(&UtcInstant::parse(&event.at).ok()?))
             }
-            _ => false,
+            (Self::Engine(condition), TelemetryRecord::Operational(row)) => conditions::moment(condition, source, row),
+            (Self::Provider { incident }, record) => incident.moment(source, record),
+            _ => None,
+        }
+    }
+
+    /// Whether it was a single moment, or how a later read shows that it's over.
+    pub(super) fn recovery_policy(&self) -> IncidentRecovery {
+        match self {
+            Self::Engine(condition) => condition.known().recovery_policy(),
+            Self::Provider { incident } => incident.native().recovery_policy(),
+            // Its history says itself when the statement has been quiet for long enough.
+            Self::HeavyStatement { .. } => IncidentRecovery::CompleteScope,
+            Self::DeadlockEvent => IncidentRecovery::Moment,
+            Self::RepeatedFailure { .. } => IncidentRecovery::PointOnly,
         }
     }
     /// This classification is shared by the observer and authenticated journal validation.
@@ -371,8 +410,7 @@ impl DiagnosticSignal {
     pub(super) fn generation_bound_subject(&self) -> Option<&NativeRecordIdentity> {
         match self {
             Self::OriginalObservation { condition: DiagnosticOriginalCondition::Provider { incident }, native_key }
-                if incident.native().recovery_policy()
-                    == culprit_protocol::diagnostic_revision::IncidentRecovery::HealthySubject =>
+                if incident.native().recovery_policy() == IncidentRecovery::HealthySubject =>
             {
                 Some(native_key)
             }
@@ -434,7 +472,8 @@ impl DiagnosticEpisode {
                 DiagnosticOriginalCondition::Provider { incident } => incident.matches_point(source, row),
                 // Which statement a row belongs to is known to the analysis of the whole hour.
                 DiagnosticOriginalCondition::HeavyStatement { .. } => true,
-                _ => DiagnosticOriginalCondition::from_record(source, row).as_ref() == Some(condition),
+                _ => DiagnosticOriginalCondition::from_record(source, row)
+                    .is_some_and(|shown| condition.is_same_trouble(&shown)),
             }
     }
 }

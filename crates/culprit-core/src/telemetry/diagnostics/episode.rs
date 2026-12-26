@@ -12,8 +12,8 @@ use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::NativeRecordIdentity;
 use culprit_protocol::diagnostic_revision::{
-    EpisodeHistory, OriginalSpan, RecoveryBasis, Recurrence, ReportOrigin, RevisionEpisode, RevisionEvidence,
-    RevisionReport, RevisionSignal,
+    EpisodeHistory, IncidentRecovery, OriginalSpan, RecoveryBasis, Recurrence, ReportOrigin, RevisionEpisode,
+    RevisionEvidence, RevisionReport, RevisionSignal,
 };
 use culprit_protocol::own_focus::{AskingIncident, OwnAnswer};
 
@@ -51,11 +51,17 @@ impl RevisionSignal for DiagnosticSignal {
             OriginalSpan::Interval { after: interval.evidence().after }
         } else if let Some(trigger) = condition.replication_pressure() {
             OriginalSpan::Confirmed { confirmation: &trigger.confirmation.reference }
-        } else if condition.has_current_lifecycle() {
-            OriginalSpan::Current
         } else {
-            OriginalSpan::Historical
+            match condition.recovery_policy() {
+                IncidentRecovery::Moment | IncidentRecovery::PointOnly => OriginalSpan::Historical,
+                IncidentRecovery::CompleteScope | IncidentRecovery::HealthySubject => OriginalSpan::Current,
+            }
         })
+    }
+
+    fn is_moment(&self) -> bool {
+        matches!(self, Self::OriginalObservation { condition, .. }
+            if condition.recovery_policy() == IncidentRecovery::Moment)
     }
 
     fn key(&self) -> Result<String> {

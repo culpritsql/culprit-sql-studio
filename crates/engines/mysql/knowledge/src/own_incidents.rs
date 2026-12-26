@@ -18,6 +18,7 @@ use culprit_check_kit::{
 use culprit_model::{i18n::Message, resources::capacity_steps};
 use culprit_protocol::{
     DatasetFields, NativeReadContext,
+    diagnostic_revision::Moment,
     own_rows::{RowSource, RowView, SharedBody, StoredRow},
 };
 use std::num::NonZeroU16;
@@ -133,6 +134,15 @@ where
         _: &IncidentRead<'_, Self, Source>,
         _: &IncidentRow<'_, Self, Row>,
     ) -> Option<bool> {
+        None
+    }
+
+    /// It finds only what lasts. What happened once is in the server's log.
+    fn moment(
+        _: &MysqlDiagnosticIncident,
+        _: &IncidentRead<'_, Self, Source>,
+        _: &IncidentRow<'_, Self, Row>,
+    ) -> Option<Moment> {
         None
     }
 

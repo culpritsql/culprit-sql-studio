@@ -402,6 +402,7 @@ fn lifecycle(value: DiagnosticLifecycle) -> &'static str {
         DiagnosticLifecycle::Resolved => "resolved",
         DiagnosticLifecycle::NoLongerObserved => "no-longer-observed",
         DiagnosticLifecycle::NotFollowed => "not-followed",
+        DiagnosticLifecycle::Happened => "happened",
     }
 }
 fn analysis(value: DiagnosticAnalysisStatus) -> &'static str {

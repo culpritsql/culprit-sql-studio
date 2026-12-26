@@ -384,10 +384,10 @@ impl Files {
         let acknowledged = self.journal.with_conn(|conn| {
             stored::acknowledged(conn, &input.parent.capture.observation_id, input.controller_version)
         })?;
-        // Closed incidents still authenticate the input, but only those that this update continues belong to it. A later
-        // investigation continues one of them, and a sample from before their last sighting none.
-        let revised = update.revisions.iter().map(|revision| revision.episode.id.as_str()).collect::<BTreeSet<_>>();
-        let expected_history = input.historical_episodes.iter().filter(|prior| revised.contains(prior.id.as_str()));
+        // Closed incidents still authenticate the input, but only those that this update continues or names belong to it. A
+        // later investigation continues one of them, and a sample from before their last sighting none.
+        let touched = culprit_protocol::collector_diagnostics::touched_by(&update.revisions);
+        let expected_history = input.historical_episodes.iter().filter(|prior| touched.contains(prior.id.as_str()));
         if !update.historical_episodes.iter().eq(expected_history) {
             return Err(rule_broken!(DeliveryProblem::Conflict.error()));
         }

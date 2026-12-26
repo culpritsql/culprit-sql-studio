@@ -105,15 +105,23 @@ fn original_failure_points_keep_their_owner_and_the_owners_incident_verdict_on_r
     let fixtures = [
         (
             DiagnosticOriginalCase::MysqlError,
-            DiagnosticOriginalCondition::Engine(EngineCondition::Mysql(MysqlOriginalCondition::Error)),
+            DiagnosticOriginalCondition::Engine(EngineCondition::Mysql(MysqlOriginalCondition::Error {
+                error: "MY-010935".into(),
+            })),
         ),
         (
             DiagnosticOriginalCase::PostgresFailure,
-            DiagnosticOriginalCondition::Engine(EngineCondition::Postgres(PostgresOriginalCondition::Failure)),
+            DiagnosticOriginalCondition::Engine(EngineCondition::Postgres(PostgresOriginalCondition::Failure {
+                error: "53200".into(),
+                only_at: None,
+            })),
         ),
         (
             DiagnosticOriginalCase::MssqlExtendedEvent,
-            DiagnosticOriginalCondition::Engine(EngineCondition::Mssql(MssqlOriginalCondition::ExtendedEvent)),
+            DiagnosticOriginalCondition::Engine(EngineCondition::Mssql(MssqlOriginalCondition::ExtendedEvent {
+                error: "701".into(),
+                only_at: None,
+            })),
         ),
     ]
     .map(|(case, expected)| (diagnostic_original_evidence(case), expected));

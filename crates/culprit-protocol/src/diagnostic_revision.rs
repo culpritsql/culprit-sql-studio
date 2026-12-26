@@ -35,6 +35,8 @@ pub use history::{
     EpisodeHistory, HistoryOf, RecoveryBasis, ReportOrigin, RevisionReport, RevisionSignal, TransitionViolation,
     episode_id,
 };
+mod moments;
+pub use moments::{EarlierMoments, Moment, MomentTime, Moments};
 mod not_followed;
 pub use not_followed::{EarlierIncident, HOURS_TO_NAME_THE_EARLIER, NotFollowed};
 mod recurrence;

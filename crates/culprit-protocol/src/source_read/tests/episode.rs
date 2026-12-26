@@ -200,6 +200,8 @@ pub(crate) enum Signal {
     Waits,
     /// Every capture is an incident of its own.
     OneCapture,
+    /// Something that happened once.
+    Moment,
 }
 impl DiagnosticReferences for Signal {
     fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
@@ -211,8 +213,11 @@ impl RevisionSignal for Signal {
     fn recovery_basis(&self) -> RecoveryBasis<'_, Never> {
         match self {
             Self::Waits => RecoveryBasis::Population { quiet_for: std::time::Duration::ZERO },
-            Self::OneCapture => RecoveryBasis::PointOnly,
+            Self::OneCapture | Self::Moment => RecoveryBasis::PointOnly,
         }
+    }
+    fn is_moment(&self) -> bool {
+        *self == Self::Moment
     }
     fn original_identity(&self) -> Option<&NativeRecordIdentity> {
         None

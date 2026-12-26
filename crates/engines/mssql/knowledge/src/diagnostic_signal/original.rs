@@ -5,8 +5,10 @@ use culprit_check_kit::{
     own_conditions::{ConditionTitle, KnownCondition, OwnCondition},
     sections::failures::RecordedFailure,
 };
-use culprit_model::{ActivityKey, MeasurementScope, NativeActivityIdentity, NativeIdentity, message};
-use culprit_protocol::{own_failures::OwnFailures, recipes::Trigger};
+use culprit_model::{
+    ActivityKey, MeasurementScope, NativeActivityIdentity, NativeIdentity, ids::valid_evidence_key, message,
+};
+use culprit_protocol::{diagnostic_revision::IncidentRecovery, own_failures::OwnFailures, recipes::Trigger};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use ts_rs::TS;
@@ -22,7 +24,14 @@ pub enum MssqlOriginalCondition {
     WorkerQueue,
     /// An event that is a trouble even once. One that has to repeat is grouped by its error and its statement.
     #[serde(rename = "mssql-extended-event")]
-    ExtendedEvent,
+    ExtendedEvent {
+        /// The number of the error.
+        error: String,
+        /// The mark of its moment, only if each one is a trouble of its own, as a deadlock is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        only_at: Option<String>,
+    },
     #[serde(rename = "mssql-cleanup-boundary")]
     CleanupBoundary { session: NativeActivityIdentity, transaction: NativeActivityIdentity },
     /// A checked request cannot identify the statement which allocated earlier retained pages.
@@ -36,7 +45,7 @@ impl KnownCondition for MssqlOriginalCondition {
         let (limit, responsible) = match self {
             Self::OutOfMemory => (IncidentLimit::Once("the server ran out of memory"), who::OUT_OF_MEMORY),
             Self::WorkerQueue => (IncidentLimit::Wait(WaitLimit::WAIT), culprit_check_kit::who::WORKERS),
-            Self::ExtendedEvent => {
+            Self::ExtendedEvent { .. } => {
                 (IncidentLimit::Once("only events that count once become this condition"), who::RECORDED_EVENT)
             }
             Self::CleanupBoundary { .. } => (IncidentLimit::HOLDS_CLEANUP_BACK, who::VERSIONS),
@@ -59,7 +68,10 @@ impl KnownCondition for MssqlOriginalCondition {
             Self::TemporarySpace { request, statement_identity } => {
                 request.is_valid() && request.request.is_some() && statement_identity.is_valid()
             }
-            Self::OutOfMemory | Self::WorkerQueue | Self::ExtendedEvent => true,
+            Self::ExtendedEvent { error, only_at } => {
+                valid_evidence_key(error) && only_at.as_deref().is_none_or(valid_evidence_key)
+            }
+            Self::OutOfMemory | Self::WorkerQueue => true,
         }
     }
 
@@ -68,9 +80,25 @@ impl KnownCondition for MssqlOriginalCondition {
         matches!(self, Self::WorkerQueue).then_some("mssql-worker-queue-v1")
     }
 
-    /// Each complete read shows whether it is still so. The others are events, and those are over when they are read.
-    fn has_current_lifecycle(&self) -> bool {
-        matches!(self, Self::CleanupBoundary { .. } | Self::WorkerQueue)
+    #[deny(clippy::wildcard_enum_match_arm)]
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        match self {
+            Self::OutOfMemory => Some(Vec::new()),
+            Self::ExtendedEvent { error, only_at } => {
+                Some([error.as_str()].into_iter().chain(only_at.as_deref()).collect())
+            }
+            Self::WorkerQueue | Self::CleanupBoundary { .. } | Self::TemporarySpace { .. } => None,
+        }
+    }
+
+    #[deny(clippy::wildcard_enum_match_arm)]
+    fn recovery_policy(&self) -> IncidentRecovery {
+        match self {
+            // The server keeps a record of the event alone.
+            Self::OutOfMemory | Self::ExtendedEvent { .. } => IncidentRecovery::Moment,
+            Self::CleanupBoundary { .. } | Self::WorkerQueue => IncidentRecovery::CompleteScope,
+            Self::TemporarySpace { .. } => IncidentRecovery::PointOnly,
+        }
     }
 
     /// Its family already says what is measured.
@@ -88,7 +116,7 @@ impl OwnCondition for MssqlOriginalCondition {
             Self::WorkerQueue => Some(IncidentFamily::WorkerQueues),
             Self::CleanupBoundary { .. } => Some(IncidentFamily::Cleanup),
             Self::TemporarySpace { .. } => Some(IncidentFamily::TaskSpace),
-            Self::ExtendedEvent => None,
+            Self::ExtendedEvent { .. } => None,
         }
     }
 }

@@ -6,7 +6,7 @@ use crate::{
     diagnostic_revision::{DiagnosticRevision, EpisodeHistory, HistoryOf, NotFollowed, TransitionViolation},
     diagnostic_scope::{DiagnosticPopulation, DiagnosticScope},
 };
-use DiagnosticLifecycle::{Active, NoLongerObserved, Resolved, Uncertain};
+use DiagnosticLifecycle::{Active, Happened, NoLongerObserved, Resolved, Uncertain};
 use culprit_model::{ErrorCode, MeasurementScope, UtcInstant};
 
 pub(crate) mod episode;
@@ -270,9 +270,10 @@ fn no_other_change_ends_both_kinds_of_questions_in_one_step() {
 #[test]
 fn nothing_is_asked_about_an_unobserved_incident_and_a_part_is_all_that_anybody_will_know() {
     for question in [Question::Live, Question::Recorded] {
-        let states = [Active, Uncertain, Resolved, NoLongerObserved, DiagnosticLifecycle::NotFollowed];
+        let states = [Active, Uncertain, Resolved, Happened, NoLongerObserved, DiagnosticLifecycle::NotFollowed];
         let allowed = states.map(|state| question.can_start_during(state));
-        assert_eq!(allowed, [true, true, question == Question::Recorded, false, false], "{question:?}");
+        let recorded = question == Question::Recorded;
+        assert_eq!(allowed, [true, true, recorded, recorded, false, false], "{question:?}");
     }
     let owes = |lifecycle, analysis, report: bool, question| {
         let report = report.then(|| Report(evidence("report")));
@@ -281,7 +282,7 @@ fn nothing_is_asked_about_an_unobserved_incident_and_a_part_is_all_that_anybody_
     };
     for question in [EpisodeQuestion::Primary, EpisodeQuestion::Observation] {
         assert!(owes(Active, Status::Partial, true, question));
-        for ended in [Resolved, NoLongerObserved, DiagnosticLifecycle::NotFollowed] {
+        for ended in [Resolved, Happened, NoLongerObserved, DiagnosticLifecycle::NotFollowed] {
             assert!(!owes(ended, Status::Partial, true, question), "{ended:?}");
             assert!(owes(ended, Status::Partial, false, question), "{ended:?}");
             assert!(owes(ended, Status::Pending, true, question), "{ended:?}");

@@ -1,7 +1,7 @@
 //! Build one diagnostic checkpoint from immutable prior episodes and a batch of native observations.
 use super::{
     DiagnosticCommit, DiagnosticReport, DiagnosticRevision, EarlierIncident, EndedStatement, EpisodeHistory,
-    GroupReport, HistoryOf, NativeAnswer, OriginalGroups, Recurrence, RevisionEpisode, RevisionSignal,
+    GroupReport, HistoryOf, Moment, NativeAnswer, OriginalGroups, Recurrence, RevisionEpisode, RevisionSignal,
     StatementRecurrence, history::episode_id, recurrence,
 };
 use crate::{
@@ -33,6 +33,8 @@ pub struct ObservationBatch<'a, Episode: RevisionEpisode> {
     analyzed_at: &'a str,
     prior: BTreeMap<&'a str, &'a Episode>,
     active: BTreeMap<String, &'a Episode>,
+    /// The moments of this scope that an earlier read brought. The same one can be in every read of a server's history.
+    happened: BTreeMap<String, &'a Episode>,
     observed: BTreeSet<String>,
     /// What the polls have covered so far. Other evidence leaves it as it was.
     watch: Option<PollWatch>,
@@ -71,13 +73,23 @@ where
             return Err(culprit_model::locate_error!(invalid_page()));
         }
         let mut prior = BTreeMap::new();
-        let mut active = BTreeMap::new();
+        let (mut active, mut happened) = (BTreeMap::new(), BTreeMap::new());
         for episode in previous.into_iter().flat_map(|checkpoint| &checkpoint.episodes).chain(historical) {
             let history = episode.history();
-            if prior.insert(history.id.as_str(), episode).is_some()
-                || !history.lifecycle.has_ended()
-                    && history.scope.same_scope(scope)
-                    && active.insert(history.signal.key()?, episode).is_some()
+            if prior.insert(history.id.as_str(), episode).is_some() {
+                return Err(culprit_model::locate_error!(invalid_page()));
+            }
+            if history.lifecycle == DiagnosticLifecycle::Happened {
+                if history.is_known_in(scope) {
+                    let known: &mut &'a Episode = happened.entry(history.signal.key()?).or_insert(episode);
+                    // The older one of two stays here as long as a question about it is open.
+                    if history.happened_after(known.history()) == Some(true) {
+                        *known = episode;
+                    }
+                }
+            } else if !history.lifecycle.has_ended()
+                && history.scope.same_scope(scope)
+                && active.insert(history.signal.key()?, episode).is_some()
             {
                 return Err(culprit_model::locate_error!(invalid_page()));
             }
@@ -90,6 +102,7 @@ where
             analyzed_at,
             prior,
             active,
+            happened,
             observed: BTreeSet::new(),
             watch: previous.and_then(|checkpoint| checkpoint.watch.clone()),
             ended: previous.map(|checkpoint| checkpoint.ended.clone()).unwrap_or_default(),
@@ -288,7 +301,11 @@ where
             return Err(invalid_page());
         }
         groups.check_history(self.historical, self.scope)?;
-        for GroupReport { key, signal, opens_a_case, sampled, report } in groups.reports() {
+        for GroupReport { key, signal, opens_a_case, sampled, moments, report } in groups.reports() {
+            if signal.is_moment() {
+                self.happen(key, signal, opens_a_case, moments, report)?;
+                continue;
+            }
             let before = self.active.get(key).copied();
             let case = self.watch.as_ref().zip(sampled).and_then(|(watch, wait)| case_of(watch, wait));
             let opens = opens_its_own(opens_a_case, case.as_ref());
@@ -318,6 +335,46 @@ where
         });
         RecordedCrowd::remember(&mut self.recorded, &scope, |source| groups.has_all_of(source), crowds);
         self.finish()
+    }
+
+    /// A read shows when something happened. The times that are already known say nothing new about it.
+    fn happen<Verdict: Copy + PartialEq, Native: NativeAnswer>(
+        &mut self,
+        key: &str,
+        signal: &Episode::Signal,
+        opens_a_case: bool,
+        found: &[Moment],
+        report: DiagnosticReport<Verdict, Native>,
+    ) -> Result<()>
+    where
+        Episode: RevisionEpisode<Report = DiagnosticReport<Verdict, Native>>,
+    {
+        let before = self.happened.get(key).copied();
+        let known = before.and_then(|episode| episode.history().moments.as_ref());
+        let later = known.map_or(found, |known| known.later(found));
+        let same = before.filter(|episode| episode.history().can_happen_again(self.scope, self.at));
+        if later.is_empty() || same.is_none() && !opens_a_case {
+            return Ok(());
+        }
+        let id = self.incident_of(same, signal, report.evidence())?;
+        let next = match same {
+            Some(same) => {
+                let mut next = same.clone();
+                next.history_mut().happen_again(later, self.at, report.evidence()).map(|()| next)
+            }
+            None => {
+                EpisodeHistory::start(self.scope.clone(), signal.clone(), self.at.clone(), report.evidence().clone())
+                    .and_then(|history| {
+                        Episode::from_history(history.with_moments(later, before.map(Episode::history)))
+                    })
+            }
+        };
+        let next = next.map(|mut episode| {
+            episode.history_mut().report = Some(report);
+            episode
+        });
+        self.follow(id, signal, next);
+        Ok(())
     }
 
     /// The caller decides whether absence is meaningful under the actual native coverage.

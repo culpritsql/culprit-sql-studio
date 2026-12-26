@@ -485,7 +485,10 @@ async fn validate_original_history(
             for pointer in pointers {
                 let before = prior_original_episode(&prior.record(&pointer.reference)?.record)?;
                 let current = current_original_for_prior_group(&current_originals, &pointer.group_key)?;
-                validate_original_transition(before, current)?;
+                let is_new = current.previous_revision.is_none();
+                if !is_new || !current.episode.history().takes_over_from(before.history(), history_missing) {
+                    validate_original_transition(before, current)?;
+                }
             }
         }
         for (key, pointer) in lookup.entries() {

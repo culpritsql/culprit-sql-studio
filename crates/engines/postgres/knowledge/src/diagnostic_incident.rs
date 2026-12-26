@@ -14,7 +14,7 @@ use culprit_model::{
 use culprit_model::{i18n::Message, message};
 use culprit_protocol::NativeRecordIdentity;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
-use culprit_protocol::diagnostic_revision::{IncidentRecovery, NativeIncident};
+use culprit_protocol::diagnostic_revision::{IncidentRecovery, Moment, NativeIncident};
 use culprit_protocol::own_incidents::{IncidentDetail, OwnIncident};
 use culprit_protocol::recipes::Trigger;
 use serde::{Deserialize, Serialize};
@@ -88,6 +88,20 @@ impl PostgresDiagnosticIncident {
             CounterFailure::Checksum { at } => Self::ChecksumFailure { at: at.try_into().ok()? },
             CounterFailure::Archive { at, wal } => Self::ArchiveFailure { at: at.try_into().ok()?, wal },
         })
+    }
+
+    /// Each of them carries its own time.
+    #[deny(clippy::wildcard_enum_match_arm)]
+    pub(crate) fn moment(&self) -> Option<Moment> {
+        match self {
+            Self::ChecksumFailure { at } | Self::TimescaleJobFailed { finished_at: at, .. } => Some(Moment::at(at)),
+            Self::SlotLost(_)
+            | Self::PostgresCleanupHorizon { .. }
+            | Self::PostgresReplicationErrors { .. }
+            | Self::SequenceBoundary { .. }
+            | Self::ArchiveFailure { .. }
+            | Self::TimescaleMaterializationLate { .. } => None,
+        }
     }
 
     pub fn from_scheduler(incident: SchedulerIncident<'_>) -> Option<Self> {
@@ -169,18 +183,29 @@ impl NativeIncident for PostgresDiagnosticIncident {
     fn recovery_policy(&self) -> IncidentRecovery {
         match self {
             Self::TimescaleMaterializationLate { .. } => IncidentRecovery::HealthySubject,
-            Self::TimescaleJobFailed { .. }
-            | Self::SlotLost(_)
+            // Each is an entry with a time of its own. The next good run or block says nothing about it.
+            Self::TimescaleJobFailed { .. } | Self::ChecksumFailure { .. } => IncidentRecovery::Moment,
+            Self::SlotLost(_)
             | Self::PostgresCleanupHorizon { .. }
             | Self::PostgresReplicationErrors { .. }
-            | Self::ChecksumFailure { .. }
             | Self::SequenceBoundary { .. }
             | Self::ArchiveFailure { .. } => IncidentRecovery::PointOnly,
         }
     }
 
-    fn group_namespace(&self) -> Option<&'static str> {
-        matches!(self, Self::TimescaleJobFailed { .. }).then_some("diagnostic-timescale-run-v1")
+    /// A job number belongs to one installation of the extension.
+    #[deny(clippy::wildcard_enum_match_arm)]
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        match self {
+            Self::TimescaleJobFailed { job, extension, .. } => Some(vec![job, extension.as_str()]),
+            Self::ChecksumFailure { .. } => Some(Vec::new()),
+            Self::SlotLost(_)
+            | Self::PostgresCleanupHorizon { .. }
+            | Self::PostgresReplicationErrors { .. }
+            | Self::SequenceBoundary { .. }
+            | Self::ArchiveFailure { .. }
+            | Self::TimescaleMaterializationLate { .. } => None,
+        }
     }
 
     fn recorded_details(&self) -> Vec<Message> {
@@ -300,5 +325,23 @@ mod tests {
         assert!(!recorded("4294967296", "5", "22P02").is_valid());
         assert!(!recorded("17", "05", "22P02").is_valid());
         assert!(!recorded("17", "5", "22p02").is_valid());
+        // The next run that fails is the same trouble, whatever stopped it.
+        assert_eq!(recorded("17", "5", "22P02").happens_to(), recorded("17", "6", "57014").happens_to());
+        assert_ne!(recorded("17", "5", "22P02").happens_to(), recorded("18", "5", "22P02").happens_to());
+        assert!(maximum.moment().is_some() && maximum.recovery_policy() == IncidentRecovery::Moment);
+    }
+
+    #[test]
+    fn exactly_what_happens_once_has_a_time_and_something_that_it_happens_to() {
+        let at = UtcInstant::parse("2026-03-05T00:01:00Z").unwrap();
+        for (incident, is_moment) in [
+            (PostgresDiagnosticIncident::ChecksumFailure { at: at.clone() }, true),
+            // The next file can be archived, or not. A read says which of them it is.
+            (PostgresDiagnosticIncident::ArchiveFailure { at, wal: "000000010000000000000034".into() }, false),
+        ] {
+            assert_eq!(incident.moment().is_some(), is_moment, "{incident:?}");
+            assert_eq!(incident.happens_to().is_some(), is_moment, "{incident:?}");
+            assert_eq!(incident.recovery_policy() == IncidentRecovery::Moment, is_moment, "{incident:?}");
+        }
     }
 }

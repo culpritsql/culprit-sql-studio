@@ -186,6 +186,25 @@ impl<Source: DiagnosticSource> DiagnosticScope<Source> {
         self.native_epoch == other.native_epoch && self.same_but_for_epoch(other)
     }
 
+    /// The key of what the server itself wrote down. That outlives a restart, so the run of the server isn't part of it.
+    /// Without the name of the member nobody knows whether the next run is the same server.
+    pub(crate) fn records_key(&self) -> Result<String> {
+        let SourcePartition::InstanceLocal { member: Some(member), .. } = &self.partition else { return self.key() };
+        if !self.is_valid() {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
+        let place = (self.target.telemetry_id()?, member, &self.source);
+        capture_digest(&("diagnostic-records-v1", place, &self.population, self.measurement_scope))
+    }
+
+    /// Whether both read the same records, even if the server was started again in between.
+    pub(crate) fn same_records(&self, other: &Self) -> bool {
+        self.same_scope(other)
+            || self.population == other.population
+                && self.measurement_scope == other.measurement_scope
+                && self.same_member(other)
+    }
+
     /// Another history of the same database, for example the one of another server that counts only its own work. The IDs of
     /// their queries mean the same.
     pub fn is_beside(&self, other: &Self) -> bool {

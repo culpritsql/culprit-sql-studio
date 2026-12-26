@@ -2345,6 +2345,7 @@ prefixes = [
   "core.blocking.lock.",
   "core.blocking.transaction.",
   "engine.cached_plans.",
+  "incident.moment.",
   "view.advisor.cleanup.",
   "view.advisor.engine_built.",
   "view.advisor.foreign_key.",

@@ -5,7 +5,7 @@ use super::{
 };
 use culprit_check_kit::incident_limit::{Extent, IncidentLimit, LimitedIncident};
 use culprit_check_kit::replication::OwnGauge;
-use culprit_protocol::diagnostic_revision::NativeIncident;
+use culprit_protocol::diagnostic_revision::{Moment, NativeIncident};
 
 mod own;
 mod presentation;
@@ -98,8 +98,25 @@ impl ProviderIncident {
             Self::ReplicationPressure { trigger } => trigger.persists(source, row),
             Self::Engine(incident) => own::rules_of(&source.target.engine())
                 .and_then(|rules| rules.still_says(incident, source, row))
-                .unwrap_or_else(|| Self::from_record(self.source(), source, row).as_ref() == Some(self)),
+                .unwrap_or_else(|| {
+                    Self::from_record(self.source(), source, row).is_some_and(|shown| self.shows_again(&shown))
+                }),
         }
+    }
+
+    /// Whether a row that shows `other` belongs to this incident. A moment comes again to the same subject.
+    fn shows_again(&self, other: &Self) -> bool {
+        match (self.native().happens_to(), other.native().happens_to()) {
+            (Some(one), Some(another)) => {
+                one == another && self.native().trigger().name() == other.native().trigger().name()
+            }
+            _ => self == other,
+        }
+    }
+
+    pub(super) fn moment(&self, source: &CollectionDescription, record: &TelemetryRecord) -> Option<Moment> {
+        let Self::Engine(incident) = self else { return None };
+        own::rules_of(&source.target.engine())?.moment(incident, source, record)
     }
 
     pub(super) fn source(&self) -> ProviderIncidentSource {

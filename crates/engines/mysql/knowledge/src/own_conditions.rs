@@ -2,28 +2,35 @@
 
 use crate::facts::MysqlFact;
 use culprit_check_kit::{
-    incident_limit::RecordedTrouble,
+    incident_limit::{LoggedFailure, RecordedTrouble},
     own_conditions::{ConditionTitle, KnownCondition, OwnCondition, OwnConditions, RecordedMeaning},
     own_incidents::IncidentRead,
 };
-use culprit_model::{MeasurementScope, Result};
-use culprit_protocol::own_rows::{OwnRows, RowView};
+use culprit_model::{MeasurementScope, Result, UtcInstant, ids::valid_evidence_key};
+use culprit_protocol::{
+    diagnostic_revision::{IncidentRecovery, Moment},
+    own_rows::{OwnRows, RowView},
+};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, convert::Infallible};
 use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[serde(tag = "kind", deny_unknown_fields)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub enum MysqlOriginalCondition {
     /// A failure that is a trouble even once. One that has to repeat is grouped by its error and its statement.
     #[serde(rename = "mysql-error")]
-    Error,
+    Error {
+        /// The code of the error.
+        error: String,
+    },
 }
 
 impl KnownCondition for MysqlOriginalCondition {
     fn is_valid(&self) -> bool {
-        true
+        let Self::Error { error } = self;
+        valid_evidence_key(error)
     }
 
     fn declared(&self) -> RecordedTrouble {
@@ -38,8 +45,14 @@ impl KnownCondition for MysqlOriginalCondition {
         None
     }
 
-    fn has_current_lifecycle(&self) -> bool {
-        false
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        let Self::Error { error } = self;
+        Some(vec![error])
+    }
+
+    /// One entry of the log is the whole trouble, and nothing else says whether it goes on.
+    fn recovery_policy(&self) -> IncidentRecovery {
+        IncidentRecovery::Moment
     }
 
     fn fits_measurement(&self, _: MeasurementScope) -> bool {
@@ -98,7 +111,12 @@ where
         match family {}
     }
 
-    fn failure() -> Option<MysqlOriginalCondition> {
-        Some(MysqlOriginalCondition::Error)
+    fn failure(failed: LoggedFailure) -> Option<MysqlOriginalCondition> {
+        Some(MysqlOriginalCondition::Error { error: failed.error })
+    }
+
+    fn moment(_: &MysqlOriginalCondition, row: &RowView<'_, Self, Row>) -> Option<Moment> {
+        let MysqlFact::MysqlErrorLog(entry) = row.own? else { return None };
+        Some(Moment::at(&UtcInstant::parse(&entry.logged_at).ok()?))
     }
 }

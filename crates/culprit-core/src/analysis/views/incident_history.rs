@@ -83,6 +83,7 @@ impl ReportedEpisode for DiagnosticEpisode {
         if let Some(DiagnosticReport::OriginalObservation { peers, left_out: more @ 1.., .. }) = &self.report {
             guidance.signal_reasons.push(shortened_list(1 + peers.len(), *more));
         }
+        guidance.signal_reasons.extend(self.moments.iter().flat_map(culprit_checks::moments::happened));
         guidance.signal_reasons.extend(incident::whole_hour(&self.whole_hour));
         if let Some(Recurrence::Statement(returned)) = &self.recurrence {
             guidance.signal_reasons.extend(incident::came_back(returned));

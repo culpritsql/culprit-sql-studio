@@ -74,7 +74,7 @@ fn budget() -> CollectionBudget {
         ..Default::default()
     }
 }
-struct History {
+pub(super) struct History {
     archive: tempfile::TempDir,
     objects: Arc<FileObjects>,
     store: ObjectRecoveryStore,
@@ -83,7 +83,7 @@ struct History {
     harness: Harness,
 }
 impl History {
-    async fn new() -> Self {
+    pub(super) async fn new() -> Self {
         let archive = tempfile::tempdir().unwrap();
         let contract = Contract::new(
             "pipeline".into(),
@@ -151,7 +151,7 @@ impl History {
         assert_eq!(analyze_pending(outbox, policies, &cancellation, 1, Some(&self.store)).await.unwrap(), 1);
         self.harness.revisions(&native).await
     }
-    async fn process(&mut self, frame: Frame) -> (CommittedRange, CommittedRange, Vec<DiagnosticRevision>) {
+    pub(super) async fn process(&mut self, frame: Frame) -> (CommittedRange, CommittedRange, Vec<DiagnosticRevision>) {
         let native = self.harness.capture_with_budget(frame, budget()).await;
         let source = self.archive(&native).await;
         let before = self.harness.calls.counts();

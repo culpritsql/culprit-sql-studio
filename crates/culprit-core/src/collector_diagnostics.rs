@@ -9,6 +9,7 @@ use culprit_model::{
     locate_error,
 };
 use culprit_protocol::blocking::ShortWait;
+use culprit_protocol::collector_diagnostics::touched_by;
 use culprit_protocol::{DiagnosisRefusal, DiagnosticCaptureRef, DiagnosticEvidenceRef, capture_id};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -127,8 +128,7 @@ impl DiagnosticAnalysisInput<'_> {
             DiagnosticRoute::SourceRead => return Err(locate_error!(CollectionStop::InvalidPage.error())),
         };
         // An earlier incident that this sample can't be compared with isn't part of the update.
-        let continued =
-            |episode: &&DiagnosticEpisode| update.revisions.iter().any(|revision| revision.episode.id == episode.id);
+        let touched = touched_by(&update.revisions);
         Ok(Diagnosis {
             short_waits: update.short_waits,
             refusals: update
@@ -140,7 +140,12 @@ impl DiagnosticAnalysisInput<'_> {
                 step_id,
                 analyzed_at: culprit_model::UtcInstant::parse(analyzed_at)
                     .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?,
-                historical_episodes: self.historical_episodes.iter().filter(continued).cloned().collect(),
+                historical_episodes: self
+                    .historical_episodes
+                    .iter()
+                    .filter(|episode| touched.contains(episode.id.as_str()))
+                    .cloned()
+                    .collect(),
                 revisions: update.revisions,
                 checkpoint: update.checkpoint,
             },

@@ -3,13 +3,17 @@
 //! The host checks the receipt, the place and the shape of a row, and that the capture belongs to this engine. The
 //! engine says which of its captures can hold such a trouble, and which one a row shows.
 
-use crate::{incident_limit::RecordedTrouble, own_incidents::IncidentRead};
+use crate::{
+    incident_limit::{LoggedFailure, RecordedTrouble},
+    own_incidents::IncidentRead,
+};
 use culprit_model::{
     MeasurementScope, Result,
     i18n::{Message, ReportText},
 };
 use culprit_protocol::{
     CollectionTarget, DiagnosticInputIneligibility, SourcePartition,
+    diagnostic_revision::{IncidentRecovery, Moment},
     own_rows::{OwnRows, RowView},
 };
 use std::{collections::BTreeSet, convert::Infallible};
@@ -40,8 +44,10 @@ pub trait KnownCondition {
     fn title(&self) -> ConditionTitle;
     /// The rows of one read that show the same trouble together. `None` if each row is a trouble of its own.
     fn group_namespace(&self) -> Option<&'static str>;
-    /// Whether a later read can show that it's over.
-    fn has_current_lifecycle(&self) -> bool;
+    /// To what it happened, so that the next time is the same trouble again. `None` for everything that lasts.
+    fn happens_to(&self) -> Option<Vec<&str>>;
+    /// Whether it was a single moment, or how a later read shows that it's over.
+    fn recovery_policy(&self) -> IncidentRecovery;
     /// Whether a capture that measures this can show it.
     fn fits_measurement(&self, measured: MeasurementScope) -> bool;
 }
@@ -116,5 +122,8 @@ pub trait OwnConditions<Source, Row>: OwnRows<Source, Row> {
     ) -> Option<&'a str>;
 
     /// What an entry of the server's log is that counts even once. `None` if the engine reads no such log.
-    fn failure() -> Option<Self::Condition>;
+    fn failure(failed: LoggedFailure) -> Option<Self::Condition>;
+
+    /// When the row says that it happened. `None` for everything that lasts.
+    fn moment(condition: &Self::Condition, row: &RowView<'_, Self, Row>) -> Option<Moment>;
 }

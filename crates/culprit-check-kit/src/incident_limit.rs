@@ -150,10 +150,21 @@ pub fn is_empty_queue(parts: impl IntoIterator<Item = Extent>) -> bool {
 /// the application handled, has no weight.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FailureWeight {
-    /// It counts even once, for this reason.
-    Once(&'static str),
+    /// It counts even once.
+    Once(LoggedFailure),
     /// It counts only if the same one happens again and again.
     Repeated(RepeatedFailure),
+}
+
+/// An entry of a server's log that is a trouble by itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoggedFailure {
+    /// Why one is enough.
+    pub why: &'static str,
+    /// The server's own code or name for it. The same one again is the same trouble again.
+    pub error: String,
+    /// The mark of its moment, only if each one is a trouble of its own. In each deadlock others take part.
+    pub only_at: Option<String>,
 }
 
 /// What the same failures have in common.

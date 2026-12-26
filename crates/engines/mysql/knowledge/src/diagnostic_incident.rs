@@ -191,6 +191,10 @@ impl NativeIncident for MysqlDiagnosticIncident {
         }
     }
 
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        None
+    }
+
     fn recovery_policy(&self) -> IncidentRecovery {
         match self {
             Self::ChannelStopped(_)

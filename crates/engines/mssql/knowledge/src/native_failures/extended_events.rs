@@ -1,17 +1,17 @@
 //! SQL Server's rows from Extended Events. A shared copy keeps the client and loses the values of the statement.
 
 use culprit_check_kit::{
-    incident_limit::{FailureWeight, RepeatedFailure},
+    incident_limit::{FailureWeight, LoggedFailure, RepeatedFailure},
     sections::failures::{LockFailure, RecordedFailure},
 };
 #[cfg(test)]
 use culprit_model::SharedResourceIdentity;
 use culprit_model::{
-    DatabaseIdentity, Result,
+    DatabaseIdentity, Result, UtcInstant,
     coverage::{StateSourceCoverage, UnreadLog},
 };
 pub use culprit_mssql_portable::plan::{MssqlExtendedEventKind, MssqlExtendedEventObservation};
-use culprit_protocol::{CollectionTarget, DiagnosticInputIneligibility, SourcePartition};
+use culprit_protocol::{CollectionTarget, DiagnosticInputIneligibility, SourcePartition, diagnostic_revision::Moment};
 
 pub const MSSQL_SYSTEM_HEALTH_EVENTS_SOURCE: &str = "mssql-system-health-events";
 pub const MSSQL_DATABASE_EVENTS_SOURCE: &str = "mssql-database-events";
@@ -51,7 +51,7 @@ const FIRST_NUMBER_OF_AN_APPLICATION: u32 = 50_000;
 /// application handled, and for one that says something about a statement and nothing about the server.
 pub fn incident_weight(row: &MssqlExtendedEventObservation) -> Option<FailureWeight> {
     let (number, severity) = match row.kind {
-        MssqlExtendedEventKind::DeadlockReport { .. } => return Some(A_DEADLOCK),
+        MssqlExtendedEventKind::DeadlockReport { .. } => return Some(deadlock(row)),
         // The client gave up: it was cancelled, or its own limit was over.
         MssqlExtendedEventKind::Attention { .. } => return Some(repeated("attention".into(), row)),
         MssqlExtendedEventKind::ErrorReported { intercepted: Some(true), severity: ..=16, .. } => return None,
@@ -59,21 +59,37 @@ pub fn incident_weight(row: &MssqlExtendedEventObservation) -> Option<FailureWei
     };
     // https://learn.microsoft.com/en-us/sql/relational-databases/errors-events/database-engine-error-severities
     Some(match (number, severity) {
-        (1205, _) => A_DEADLOCK,
-        (701 | 802 | 1204 | 8628 | 8645 | 8651, _) => FailureWeight::Once("the server ran out of memory"),
-        (1101 | 1105 | 9002, _) => FailureWeight::Once("a file or the log has no space left"),
+        (1205, _) => deadlock(row),
+        (701 | 802 | 1204 | 8628 | 8645 | 8651, _) => once("the server ran out of memory", number),
+        (1101 | 1105 | 9002, _) => once("a file or the log has no space left", number),
         // A lock timeout that the client chose, and write conflicts under snapshot isolation, which it tries again.
         (1222 | 3960 | 3961, _) => repeated(number.to_string(), row),
         (FIRST_NUMBER_OF_AN_APPLICATION.., 17..) => repeated(number.to_string(), row),
         // It ends one connection, such as one that broke or sent something wrong.
         (_, 20) => repeated(number.to_string(), row),
-        (_, 17..=19) => FailureWeight::Once("the server lacks something that a user can't fix"),
-        (_, 21..) => FailureWeight::Once("the database or its data may be damaged"),
+        (_, 17..=19) => once("the server lacks something that a user can't fix", number),
+        (_, 21..) => once("the database or its data may be damaged", number),
         _ => return None,
     })
 }
 
-const A_DEADLOCK: FailureWeight = FailureWeight::Once("the server ended the work of one of them");
+fn once(why: &'static str, number: u32) -> FailureWeight {
+    FailureWeight::Once(LoggedFailure { why, error: number.to_string(), only_at: None })
+}
+
+fn deadlock(row: &MssqlExtendedEventObservation) -> FailureWeight {
+    FailureWeight::Once(LoggedFailure {
+        why: "the server ended the work of one of them",
+        error: "1205".into(),
+        only_at: Some(moment(row).mark),
+    })
+}
+
+/// When the server recorded the event. Its place in a read is another one each time.
+pub fn moment(row: &MssqlExtendedEventObservation) -> Moment {
+    let utc = row.timestamp_utc.as_deref().and_then(|at| UtcInstant::parse(at).ok());
+    utc.as_ref().map_or_else(|| Moment::on_the_servers_clock(row.timestamp.as_deref()), Moment::at)
+}
 
 fn repeated(error: String, row: &MssqlExtendedEventObservation) -> FailureWeight {
     FailureWeight::Repeated(RepeatedFailure { error, statement: row.statement.digest().cloned() })
@@ -385,6 +401,28 @@ mod tests {
         }
         assert_eq!(weight(MssqlExtendedEventKind::DeadlockReport { graphs: 1 }), Some(true));
         assert_eq!(weight(MssqlExtendedEventKind::Attention { native_duration: None }), Some(false));
+    }
+
+    #[test]
+    fn the_same_error_again_is_the_same_trouble_and_each_deadlock_is_one_of_its_own() {
+        let failed = |number, second: u32| {
+            let kind = MssqlExtendedEventKind::ErrorReported {
+                number,
+                severity: 17,
+                state: 1,
+                intercepted: None,
+                user_defined: None,
+            };
+            let at = Some(format!("2026-10-01T03:12:{second:02}Z"));
+            match incident_weight(&MssqlExtendedEventObservation { kind, timestamp_utc: at, ..event_row() }) {
+                Some(FailureWeight::Once(failed)) => failed,
+                other => panic!("one is enough: {other:?}"),
+            }
+        };
+        assert_eq!(failed(701, 1), failed(701, 2));
+        assert_ne!(failed(701, 1), failed(1105, 1), "no memory and no space aren't the same");
+        assert_eq!(failed(1205, 1), failed(1205, 1), "the same one read once more");
+        assert_ne!(failed(1205, 1), failed(1205, 2), "others take part in the next one");
     }
 
     #[test]

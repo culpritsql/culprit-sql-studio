@@ -40,6 +40,7 @@ fn an_entry_counts_once_only_if_it_names_damage_a_crash_or_a_lack_of_space_or_me
         assert!(matches!(weight("Error", Some(code)), Some(FailureWeight::Once(_))), "{code}");
         assert_eq!(weight("Warning", Some(code)), None, "{code}");
     }
+    assert_ne!(weight("Error", Some("MY-011906")), weight("Error", Some("MY-010934")), "each code is its own trouble");
     let repeated = RepeatedFailure { error: "MY-010584".into(), statement: None };
     assert_eq!(weight("Error", Some("MY-010584")), Some(FailureWeight::Repeated(repeated)));
     assert_eq!(weight("Error", None), None, "entries without a code can't be told apart");

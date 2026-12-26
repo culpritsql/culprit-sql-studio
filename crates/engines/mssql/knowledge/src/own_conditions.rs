@@ -11,7 +11,7 @@ use crate::{
     request_work::compiler::focus::CompilerEvidence,
 };
 use culprit_check_kit::{
-    incident_limit::is_empty_queue,
+    incident_limit::{LoggedFailure, is_empty_queue},
     own_conditions::{ConditionFamily, OwnCondition, OwnConditions, RecordedMeaning},
     own_incidents::{IncidentRead, OwnIncidents},
 };
@@ -19,6 +19,7 @@ use culprit_model::{MeasurementScope, Result};
 use culprit_protocol::{
     CollectionTarget, DiagnosticInputIneligibility, SourcePartition,
     activity::{ActivityFocusSource, ActivityIndex, ActivityLock, RequestPoint, RequestSession},
+    diagnostic_revision::Moment,
     own_rows::{RowSource, RowView, StoredRow},
 };
 use serde::Serialize;
@@ -131,7 +132,25 @@ where
         }
     }
 
-    fn failure() -> Option<MssqlOriginalCondition> {
-        Some(MssqlOriginalCondition::ExtendedEvent)
+    fn failure(failed: LoggedFailure) -> Option<MssqlOriginalCondition> {
+        let LoggedFailure { error, only_at, .. } = failed;
+        Some(MssqlOriginalCondition::ExtendedEvent { error, only_at })
+    }
+
+    #[deny(clippy::wildcard_enum_match_arm)]
+    fn moment(condition: &MssqlOriginalCondition, row: &RowView<'_, Self, Row>) -> Option<Moment> {
+        match condition {
+            MssqlOriginalCondition::ExtendedEvent { .. } => {
+                let MssqlFact::MssqlExtendedEvent(event) = row.own? else { return None };
+                Some(crate::native_failures::extended_events::moment(event))
+            }
+            MssqlOriginalCondition::OutOfMemory => {
+                let MssqlFact::MssqlOutOfMemory(event) = row.own? else { return None };
+                Some(Moment::on_the_servers_clock(Some(&event.event_time_without_offset)))
+            }
+            MssqlOriginalCondition::WorkerQueue
+            | MssqlOriginalCondition::CleanupBoundary { .. }
+            | MssqlOriginalCondition::TemporarySpace { .. } => None,
+        }
     }
 }
