@@ -689,17 +689,7 @@ impl culprit_workspace::ProviderReads for MarkedScan {
         unreachable!("a scan does not probe")
     }
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
-        use culprit_clickhouse_knowledge::evidence::{CapturedWorkload, ClickHouseAcquisition};
-        if self.engine.id() != culprit_portable_roster::engine_ids::CLICKHOUSE {
-            return culprit_core::SnapshotAcquisition::from_snapshot((*self.snapshot).clone());
-        }
-        // ClickHouse seals a scan of its own type.
-        let mut fields = self.snapshot.checked_pair()?.base().clone().into_fields();
-        let workload =
-            fields.workload.take().map(|workload| CapturedWorkload { workload, resources: Default::default() });
-        let base = culprit_model::SnapshotBase::assemble(fields, Default::default())?;
-        let input = ClickHouseAcquisition::new(base, workload, Vec::new())?;
-        Ok(culprit_core::SnapshotAcquisition::from_clickhouse(input))
+        culprit_core::SnapshotAcquisition::from_snapshot((*self.snapshot).clone())
     }
 }
 

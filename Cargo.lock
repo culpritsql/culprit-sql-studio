@@ -1383,7 +1383,6 @@ dependencies = [
  "chrono",
  "culprit-admission",
  "culprit-checks",
- "culprit-clickhouse-knowledge",
  "culprit-cloud",
  "culprit-core",
  "culprit-evidence",

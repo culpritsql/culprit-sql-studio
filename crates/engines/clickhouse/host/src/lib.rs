@@ -1,6 +1,7 @@
 //! Bind the driver's settled native replies to the host's provider interface.
 mod capture;
 mod recipes;
+mod snapshot;
 #[cfg(test)]
 mod tests;
 use std::sync::Arc;
@@ -85,7 +86,7 @@ impl ProviderReads for ClickHouseBinding {
         self.0.probe().await
     }
     async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
-        self.0.acquire(connection, options).await.map(SnapshotAcquisition::from_clickhouse)
+        self.0.acquire(connection, options).await.and_then(snapshot::bind)
     }
     async fn period_stats(
         &self,

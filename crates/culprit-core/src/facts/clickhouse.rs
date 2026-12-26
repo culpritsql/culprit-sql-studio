@@ -191,7 +191,7 @@ pub fn set_observations(snapshot: &mut Snapshot, points: Vec<ClickHouseObservati
 }
 
 /// Bind each native distribution to the exact original query position at snapshot assembly.
-pub(crate) fn split_workload(
+pub fn split_workload(
     captured: Option<culprit_clickhouse_knowledge::evidence::CapturedWorkload>,
 ) -> culprit_model::error::Result<(Option<culprit_model::workload::Workload>, crate::WorkloadNative)> {
     use crate::{NativeQueryCosts, QueryNative, WorkloadNative};
