@@ -250,7 +250,11 @@ impl NativeIncident for PostgresDiagnosticIncident {
                 message!("core.engines.postgres.checksum_failed", at = MessageValue::Timestamp(at.to_string()))
             }
             Self::ArchiveFailure { at, wal } => {
-                message!("core.engines.postgres.archive_failed", at = MessageValue::Timestamp(at.to_string()), wal = wal)
+                message!(
+                    "core.engines.postgres.archive_failed",
+                    at = MessageValue::Timestamp(at.to_string()),
+                    wal = wal
+                )
             }
             Self::PostgresCleanupHorizon { pin } => pin.title(),
             Self::PostgresReplicationErrors { interval } => interval.title(),
