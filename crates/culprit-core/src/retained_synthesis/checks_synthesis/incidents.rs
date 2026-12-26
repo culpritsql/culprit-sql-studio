@@ -40,11 +40,10 @@ impl<'a> Batch<'a> {
         Ok(Self { revisions, explanations, refused })
     }
 
-    /// From the first poll that saw one of them to the last.
-    pub(super) fn seen(&self) -> Option<(&UtcInstant, &UtcInstant)> {
-        let episodes = || self.revisions.entries().iter().map(|(revision, _)| &revision.episode);
-        let first = episodes().map(|episode| &episode.first_seen_at).min_by_key(|at| at.datetime())?;
-        Some((first, episodes().map(|episode| &episode.last_seen_at).max_by_key(|at| at.datetime())?))
+    /// From the beginning of the first one to the end of the last.
+    pub(super) fn seen(&self) -> Option<[UtcInstant; 2]> {
+        let seen = self.revisions.entries().iter().map(|(revision, _)| revision.episode.seen());
+        seen.reduce(|[from, until], [first, last]| [from.min(first), until.max(last)])
     }
 }
 

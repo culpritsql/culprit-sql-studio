@@ -55,6 +55,21 @@ fn it_is_over_from_the_start_and_says_when_it_happened() {
 }
 
 #[test]
+fn it_is_filed_under_the_time_at_which_it_happened_if_that_is_known() {
+    let on = |found: &[Moment]| incident(Signal::Moment).with_moments(found, None);
+    let read = incident(Signal::Moment);
+    let read = [read.first_seen_at, read.last_seen_at];
+    let before = |hours: i64| UtcInstant::from_datetime(read[0].datetime() - chrono::TimeDelta::hours(hours)).unwrap();
+    // After an outage, a read shows what happened hours ago.
+    let late = on(&[Moment::at(&before(5)), Moment::at(&before(2))]);
+    assert_eq!(late.seen(), [before(5), before(2)]);
+    assert_eq!([&late.first_seen_at, &late.last_seen_at], [&read[0], &read[1]], "when Culprit saw it stays as it was");
+    assert_eq!(on(&[run(12)]).seen(), read, "the server's own time says nothing about UTC");
+    assert_eq!(on(&[Moment::at(&before(-1))]).seen(), [read[1].clone(), read[1].clone()], "its clock is ahead");
+    assert_eq!(incident(Signal::Waits).seen(), read);
+}
+
+#[test]
 fn the_same_time_read_once_more_is_no_further_time() {
     let once = failed(&[12]);
     let known = once.moments.as_ref().unwrap();

@@ -41,6 +41,11 @@ impl DiagnosticLifecycle {
         matches!(self, Self::NoLongerObserved | Self::NotFollowed)
     }
 
+    /// It has no length, only a time at which it happened.
+    pub fn is_moment(self) -> bool {
+        self == Self::Happened
+    }
+
     /// Nothing that is read later belongs to this incident. Only quiet hours can turn out to be a pause.
     pub fn has_ended(self) -> bool {
         matches!(self, Self::Resolved | Self::Happened) || self.ended_without_proof()

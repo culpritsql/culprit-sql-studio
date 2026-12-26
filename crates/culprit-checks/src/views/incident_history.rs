@@ -112,8 +112,7 @@ impl<E: ReportedEpisode> HistoryRevision<'_, E> {
             && episode.analysis == entry.analysis
             && episode.issue == entry.issue
             && episode.moments == entry.moments
-            && episode.first_seen_at == entry.first_seen_at
-            && episode.last_seen_at == entry.last_seen_at
+            && episode.seen() == [entry.first_seen_at.clone(), entry.last_seen_at.clone()]
             && revision.analyzed_at == entry.recorded_at
             && revision.inputs.len() == entry.input_references as usize
             && intent.map(|intent| intent.recorded_recipe().0) == entry.followup_recipe.as_deref()
@@ -200,6 +199,7 @@ fn entry<E: ReportedEpisode>(
     let evidence = evidence_links(revision, provenance);
     let Guidance { condition, next_step, signal_reasons, read_reasons } = revision.episode.native_guidance();
     let reasons = recorded_reasons(revision, signal_reasons, read_reasons, predecessor_selected);
+    let [first_seen_at, last_seen_at] = episode.seen();
     Ok(IncidentHistoryEntry {
         controller_version: revision.controller_version,
         revision_id: revision.id.clone(),
@@ -241,8 +241,8 @@ fn entry<E: ReportedEpisode>(
         )
         .into(),
         moments: episode.moments.clone(),
-        first_seen_at: episode.first_seen_at.clone(),
-        last_seen_at: episode.last_seen_at.clone(),
+        first_seen_at,
+        last_seen_at,
         recorded_at: revision.analyzed_at.clone(),
         original: item.original.cloned(),
         evidence,

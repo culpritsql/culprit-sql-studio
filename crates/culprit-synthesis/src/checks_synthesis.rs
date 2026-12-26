@@ -119,9 +119,9 @@ fn publish<P: SynthesisProjection>(mut description: DerivedDiagnosisDescription,
 fn set_time(
     description: &mut DerivedDiagnosisDescription,
     server_time: Option<(&str, &str)>,
-    incidents: Option<(&UtcInstant, &UtcInstant)>,
+    incidents: Option<[UtcInstant; 2]>,
 ) -> Result<()> {
-    let incidents = incidents.map(|(first, last)| (first.as_str(), last.as_str()));
+    let incidents = incidents.as_ref().map(|[first, last]| (first.as_str(), last.as_str()));
     match server_time.or(incidents) {
         Some((from, until)) => {
             description.observed_from = canonical_time(from)?;

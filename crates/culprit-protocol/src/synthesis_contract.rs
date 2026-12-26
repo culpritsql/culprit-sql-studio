@@ -176,8 +176,8 @@ pub trait SynthesisProjection: Sized {
 
     fn context_issues(&self) -> Vec<DerivedContextIssue>;
     fn change_evaluations(&self) -> Result<Vec<DerivedChangeEvaluation>>;
-    /// When the polls saw the incidents of the original for the first and for the last time, by the server's clock.
-    fn incidents_seen(&self) -> Option<(&UtcInstant, &UtcInstant)>;
+    /// From the beginning of the first incident of the original to the end of the last one, by the server's clock.
+    fn incidents_seen(&self) -> Option<[UtcInstant; 2]>;
     /// Every row that the evidence supports, the most important ones first. Synthesis keeps those that there is room for.
     fn project(
         self,

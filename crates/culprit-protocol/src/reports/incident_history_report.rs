@@ -65,11 +65,12 @@ pub struct IncidentHistoryEntry {
     pub analysis: DiagnosticAnalysisStatus,
     pub title: ReportText,
     pub phase: ReportText,
-    /// When the trouble happened, if it was over at once. A list shows this time, and the two below only say when Culprit
-    /// read of it. `None` for everything that lasts.
+    /// When the trouble happened, if it was over at once. A list shows this time. `None` for everything that lasts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub moments: Option<Moments>,
+    /// From the first read that saw it to the last. Something that was over in a moment has the time at which it happened
+    /// instead, if the server says that in UTC.
     pub first_seen_at: culprit_model::UtcInstant,
     pub last_seen_at: culprit_model::UtcInstant,
     /// Collector analysis time, never an invented native recovery or event timestamp.

@@ -92,6 +92,14 @@ fn read_clock(time: &str) -> Option<&str> {
 }
 
 impl Moment {
+    /// `None` if the server doesn't say in which time zone it was, or nothing at all.
+    fn in_utc(&self) -> Option<&UtcInstant> {
+        match &self.at {
+            Some(MomentTime::Utc(at)) => Some(at),
+            Some(MomentTime::OfServer(_)) | None => None,
+        }
+    }
+
     /// Two of the same trouble at the very same time count as one.
     pub fn at(time: &UtcInstant) -> Self {
         Self { mark: time.canonical(), at: Some(MomentTime::Utc(time.clone())) }
@@ -206,6 +214,18 @@ impl Moments {
 }
 
 impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stages> {
+    /// Since when and until when the trouble went on, as far as anybody knows. A moment has the time at which it happened,
+    /// or else one that a late read shows would be missing from its own hour. Everything else has the times of the reads
+    /// that saw it, and so has a moment without a time in UTC. A server whose clock is ahead can't move it behind its read.
+    pub fn seen(&self) -> [UtcInstant; 2] {
+        let moments = self.moments.as_ref();
+        let happened =
+            |moment: Option<&Moment>, read: &UtcInstant| moment.and_then(Moment::in_utc).unwrap_or(read).clone();
+        let until = happened(moments.map(|moments| &moments.last), &self.last_seen_at).min(self.last_seen_at.clone());
+        let from = happened(moments.map(|moments| &moments.first), &self.first_seen_at).min(until.clone());
+        [from, until]
+    }
+
     /// It is about a moment exactly if it says when that was.
     pub(super) fn moments_are_consistent(&self) -> bool {
         self.moments.is_some() == self.signal.is_moment()

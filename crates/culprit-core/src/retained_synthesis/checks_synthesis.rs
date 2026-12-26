@@ -220,7 +220,7 @@ impl SynthesisProjection for NativeReplay<'_> {
         Ok(self.changes.evaluations())
     }
 
-    fn incidents_seen(&self) -> Option<(&UtcInstant, &UtcInstant)> {
+    fn incidents_seen(&self) -> Option<[UtcInstant; 2]> {
         self.revisions.as_ref()?.seen()
     }
 
