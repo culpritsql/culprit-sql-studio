@@ -110,7 +110,7 @@ async fn open_incident(outbox: &mut Outbox) {
     }
 }
 
-async fn reopen(outbox: Outbox, root: &Path, analysis: &AutomaticSynthesis) -> Outbox {
+pub(super) async fn reopen(outbox: Outbox, root: &Path, analysis: &AutomaticSynthesis) -> Outbox {
     drop(outbox);
     let mut outbox = Outbox::open(crate::collector::capture::test_capture_admission(), root).unwrap();
     outbox.recover().await.unwrap();

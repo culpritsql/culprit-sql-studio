@@ -1,5 +1,5 @@
 //! Which read of a cluster's nodes the analysis of an incident gets, and that it gets the same one after a restart.
-use super::{statement_incidents::diagnose, *};
+use super::{later_history::reopen, statement_incidents::diagnose, *};
 use crate::capture_fixtures::{
     diagnostic_originals::ysql_storage_wait_evidence,
     yugabyte_nodes::{NODE, Node, OTHER_NODE, node_reading},
@@ -38,7 +38,7 @@ async fn analyses(root: &Path, mut outbox: Outbox) -> Vec<Seen> {
     let analysis = QueueAnalysis { seen: seen.clone(), cancel: Some(cancellation.clone()) };
     let observer = AutomaticSynthesis::new(Arc::new(analysis), budget).unwrap();
     loop {
-        install(&mut outbox, &observer).await;
+        outbox = reopen(outbox, root, &observer).await;
         let owner = OperationGuard::new(budget.timeout).unwrap();
         let operation = owner.handle();
         *cancellation.lock().unwrap() = Some(owner);
@@ -47,9 +47,7 @@ async fn analyses(root: &Path, mut outbox: Outbox) -> Vec<Seen> {
             Ok(other) => panic!("the analysis was stopped: {other:?}"),
             Err(error) => assert_eq!(error.detail, CollectionStop::Cancelled.error().detail),
         }
-        drop(outbox);
-        outbox = Outbox::open(crate::collector::capture::test_capture_admission(), root).unwrap();
-        install(&mut outbox, &observer).await;
+        outbox = reopen(outbox, root, &observer).await;
         assert!(matches!(turn(&outbox, &observer).await, SynthesisTurn::Committed { .. }));
     }
     let seen = std::mem::take(&mut *seen.lock().unwrap());
@@ -119,7 +117,7 @@ async fn an_analysis_knows_when_the_nodes_were_read_if_that_read_can_not_be_used
     let opened = request_waits(&mut outbox, false).await;
     diagnose(&mut outbox).await;
     let whole = automatic(Arc::new(Mutex::new(vec![])), None);
-    install(&mut outbox, &whole).await;
+    let mut outbox = reopen(outbox, &root, &whole).await;
     assert!(turns(&outbox, &whole).await > 0);
     damage(&root, &closest);
     let (opened, closest) = (original(&root, &opened), original(&root, &closest));
