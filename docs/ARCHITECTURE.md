@@ -1700,10 +1700,10 @@ analyzes every demo scan again without each value and each source it has, so a c
 declaration names fails there. The test also lists the checks that report nothing in any demo, which it can't judge.
 
 A check whose number no reader gives is silent and looks fine, and its own tests fill that number by hand. So
-[three more tests](../crates/culprit-core/src/analysis/checks/missing_evidence/reach.rs) read the source of the readers.
+[four more tests](../crates/culprit-core/src/analysis/checks/missing_evidence/reach.rs) read the source of the readers.
 Neither a saved scan nor a test of an engine may hold what no reader of that engine writes. And each check has to report
 on each engine that runs it, from a scan with only what the readers of that engine write. What is left stands on a list
-with its reason.
+with its reason. A check may ask only for signals that the engine knows.
 
 | Rule | Where |
 |---|---|

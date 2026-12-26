@@ -11,7 +11,7 @@ use culprit_model::i18n::{Message, MessageValue};
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::plan::{DeadlockReport, PortablePlan};
 use culprit_model::posture::{AUDIT_TRAIL_SOURCE, POSTURE_SOURCE, PostureSnapshot};
-use culprit_model::resources::{Pressure, Signal, SignalStatus, StorageIdentities};
+use culprit_model::resources::{Pressure, Signal, SignalStatus, StorageIdentities, signal_id};
 use culprit_model::time::RATE_MIN_HOURS;
 use culprit_model::waits::{RecordedWait, SignalScope, WaitClass, WaitStat};
 use culprit_model::workload::{
@@ -40,6 +40,18 @@ pub enum NeededBy {
     Group(&'static [&'static str]),
 }
 
+/// How a server shows that each request got what it needs to run: a worker, or a connection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoomForRequests {
+    /// One signal counts the requests of the database that wait for a worker now. The other is the time that requests
+    /// have waited since the server started.
+    Queue { waiting: &'static str, waited: &'static str },
+    /// It keeps how many connections were open at once.
+    MostConnections,
+    /// It says how many connections are open now, and nothing about the time before.
+    ConnectionsNow,
+}
+
 /// What an engine declares about its own evidence for the portable rules.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EvidencePolicy {
@@ -49,6 +61,8 @@ pub struct EvidencePolicy {
     pub settings_sources: &'static [(&'static str, NeededBy)],
     /// Sources that qualify the operational counter population on this engine.
     pub operational_sources: &'static [&'static str],
+    /// `None` where no check asks for it.
+    pub room_for_requests: Option<RoomForRequests>,
     /// Engine-specific source ID that bounds per-node index-usage resets when
     /// `Profile::per_node_index_usage_resets()` is true.
     pub per_node_index_usage_source: Option<&'static str>,
@@ -159,6 +173,8 @@ pub enum Requirement<'a> {
     /// Numbers of a whole server, for a check whose finding is about the server. Each has to be measured, and at least
     /// one has to cover an hour: how many connections are open now says nothing about the time before.
     WholeServer(&'a [&'a str]),
+    /// Whether each request got a worker or a connection, as far as this engine shows it.
+    RoomForRequests,
     Pressure {
         signal: Option<&'a str>,
         timed_files: bool,
@@ -958,6 +974,25 @@ impl Requirement<'_> {
                 }
             }
             Self::WholeServer(keys) => whole_server(s.pressure(), keys),
+            Self::RoomForRequests => match policy.room_for_requests {
+                Some(RoomForRequests::Queue { waiting, waited }) => {
+                    match Requirement::CurrentDatabaseQueue(waiting).assess(s, engine, own, beside) {
+                        Available => total_since_start(s, waited),
+                        unknown => unknown,
+                    }
+                }
+                Some(RoomForRequests::MostConnections) => {
+                    whole_server(s.pressure(), &[signal_id::CONNECTIONS, signal_id::MAX_USED_CONNECTIONS])
+                }
+                Some(RoomForRequests::ConnectionsNow) => {
+                    match s.pressure().map(|pressure| pressure_signal(pressure, signal_id::CONNECTIONS)) {
+                        None => Unavailable(message!("evidence.pressure_missing").into()),
+                        Some(None) => insufficient(message!("evidence.pressure_signal_missing")),
+                        Some(Some(_)) => insufficient(message!("evidence.connections_now")),
+                    }
+                }
+                None => insufficient(message!("evidence.undeclared")),
+            },
             Self::Pressure { signal, timed_files, complete } => {
                 let Some(p) = s.pressure() else {
                     return Unavailable(message!("evidence.pressure_missing").into());
@@ -1062,6 +1097,17 @@ fn whole_server(pressure: Option<&Pressure>, keys: &[&str]) -> CheckEvidence {
     let Some(hours) = covered else { return insufficient(message!("evidence.whole_server_uncounted")) };
     let time = MessageValue::Duration(hours * 3_600_000.0);
     CheckEvidence::OfWholeServer(message!("evidence.whole_server", time = time).into())
+}
+
+/// A total answers for the time before this moment. That needs its start, and an hour of counting.
+fn total_since_start<S: ScanEvidenceSource + ?Sized>(s: &S, key: &str) -> CheckEvidence {
+    match s.pressure().and_then(|pressure| pressure_signal(pressure, key)) {
+        None => CheckEvidence::Insufficient(message!("evidence.pressure_signal_missing").into()),
+        Some(total) if total.hours_at_most(s.taken_at()).is_some_and(|hours| hours >= RATE_MIN_HOURS) => {
+            CheckEvidence::Available
+        }
+        Some(_) => CheckEvidence::Insufficient(message!("evidence.whole_server_uncounted").into()),
+    }
 }
 
 fn pressure_signal<'a>(pressure: &'a Pressure, key: &str) -> Option<&'a Signal> {

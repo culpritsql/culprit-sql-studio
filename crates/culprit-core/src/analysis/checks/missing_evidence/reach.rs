@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use culprit_check_kit::test_support::is_measured;
+use culprit_check_kit::test_support::{is_measured, signals_asked};
 
 use super::{Demo, analyze, given::Given};
 use crate::Report;
@@ -136,4 +136,24 @@ fn every_check_can_report_on_each_engine_that_runs_it() {
         "No scan shows that this check can find anything with what this engine's readers give. Read what it needs, or \
          add a scan in `fixtures`",
     );
+}
+
+/// A check that asks for a number of another engine's server never says that it found nothing. This finds a shared check
+/// that does so. It looks for the name of the signal, so it doesn't see an engine that names one and never reads it.
+#[test]
+fn every_signal_that_a_check_asks_for_is_known_to_each_engine_that_runs_it() {
+    let given = Given::read();
+    let roster = culprit_portable_roster::builtin_roster();
+    let admitted = culprit_model::CheckEngines::Admitted(&roster);
+    let mut unread = Vec::new();
+    for check in super::super::builtins() {
+        let declaration = check.declaration();
+        for engine in check.info_in(admitted).engines {
+            let policy = &crate::own_policies(&engine).evidence;
+            let asked = signals_asked(declaration.requires, policy).into_iter();
+            let missing = asked.filter(|key| !given.names_signal(engine.as_str(), key));
+            unread.extend(missing.map(|key| format!("{} on {engine} asks for {key}", declaration.id)));
+        }
+    }
+    assert!(unread.is_empty(), "Let the engine say what its server keeps instead: {unread:#?}");
 }

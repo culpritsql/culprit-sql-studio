@@ -14,6 +14,7 @@ static WITHOUT_CODE: OwnPolicies = OwnPolicies {
         declared: &[],
         settings_sources: &[],
         operational_sources: &[],
+        room_for_requests: None,
         per_node_index_usage_source: None,
         counts_cancelled_runs: false,
         plan_cache_source: None,

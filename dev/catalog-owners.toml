@@ -2129,6 +2129,7 @@ prefixes = [
 keys = [
   "evidence.archive.other_format",
   "evidence.captured_plans",
+  "evidence.connections_now",
   "evidence.deadlock_sample",
   "evidence.deadlocks.database_scope",
   "evidence.deadlocks.limited_history",

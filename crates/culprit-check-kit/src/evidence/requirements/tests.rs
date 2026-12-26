@@ -9,7 +9,7 @@ use culprit_model::plan::{
     DeadlockReport, NodeKind, PlanFacts, PlanKind, PlanNode, PlanNodeFacts, PlanNodeNames, PortablePlan,
 };
 use culprit_model::posture::PostureSnapshot;
-use culprit_model::resources::{FileIo, FileIoContext, Pressure, Signal, SignalStatus, SignalUnit};
+use culprit_model::resources::{FileIo, FileIoContext, Pressure, Signal, SignalStatus, SignalUnit, signal_id};
 use culprit_model::waits::{QueryWaitCoverage, WaitClass, WaitStat};
 use culprit_model::workload::{
     DistributionPopulation, ParallelWorkerCounts, PlanVariant, QueryCosts, QueryStat, QueryTrend, RequestEvidence,
@@ -24,9 +24,9 @@ use culprit_model::{
 };
 
 use super::{
-    Beside, EvidencePolicy, NeededBy, Observation, PostureMeasure, QueryMeasure, Requirement, ScanEvidenceSource,
-    TableMeasure, assess_in, assess_with, comparable_plans, index_catalog_for_table_with, index_catalog_with,
-    parameter_spread_is_measured, timeline_problem, variance_is_measured,
+    Beside, EvidencePolicy, NeededBy, Observation, PostureMeasure, QueryMeasure, Requirement, RoomForRequests,
+    ScanEvidenceSource, TableMeasure, assess_in, assess_with, comparable_plans, index_catalog_for_table_with,
+    index_catalog_with, parameter_spread_is_measured, timeline_problem, variance_is_measured,
 };
 use crate::{
     PlansOfDay,
@@ -676,6 +676,56 @@ fn numbers_of_a_whole_server_answer_after_an_hour_and_only_if_all_were_measured(
     let complete = assemble(SnapshotBaseFields { pressure: Some(complete), ..fields() });
     let also = [Requirement::WholeServer(&["waited"]), Requirement::Incomplete("evidence.incomplete_coverage")];
     assert!(matches!(assess_in(&also, &complete, owner), CheckEvidence::Insufficient(_)));
+}
+
+/// An empty queue answers for now, and only a dated total for the time before. Open connections answer only where the
+/// server also keeps how many there were at most.
+#[test]
+fn each_engine_shows_in_its_own_way_that_a_request_gets_a_worker_or_a_connection() {
+    let owner = EngineAccess::admitted(profile::engine());
+    let waited = |since: Option<&str>| Signal {
+        counted_from: since.map(|at| culprit_model::CountedFrom {
+            at: UtcInstant::parse(at).unwrap(),
+            proof: culprit_model::CounterStart::ServerStart,
+        }),
+        ..Signal::new("waited", "Waited", 0.0, SignalUnit::Milliseconds, SignalScope::Cumulative)
+    };
+    let signals = vec![
+        Signal {
+            measurement_scope: Some(MeasurementScope::Database),
+            ..Signal::new("waiting", "Waiting", 0.0, SignalUnit::Count, SignalScope::Now)
+        },
+        waited(Some("2026-10-11T11:00:00Z")),
+        Signal::new(signal_id::CONNECTIONS, "Connections", 20.0, SignalUnit::Percent, SignalScope::Now),
+        Signal::new(signal_id::MAX_USED_CONNECTIONS, "Most", 40.0, SignalUnit::Percent, SignalScope::SinceStartup)
+            .counted_for(Some(240.0)),
+    ];
+    let scan = |signals| {
+        assemble(SnapshotBaseFields { pressure: Some(Pressure { signals, ..Pressure::default() }), ..fields() })
+    };
+    let assess = |room_for_requests, scan: &_| {
+        let engine = EngineEvidence::declared(EvidencePolicy { room_for_requests, ..Default::default() });
+        assess_with(&[Requirement::RoomForRequests], scan, owner, &engine, Beside::default())
+    };
+    let queue = Some(RoomForRequests::Queue { waiting: "waiting", waited: "waited" });
+    let (most, now) = (Some(RoomForRequests::MostConnections), Some(RoomForRequests::ConnectionsNow));
+    let measured = scan(signals.clone());
+    assert!(matches!(assess(queue, &measured), CheckEvidence::Available));
+    assert!(matches!(assess(most, &measured), CheckEvidence::OfWholeServer(_)));
+    for (room, why) in [(now, t!("evidence.connections_now")), (None, t!("evidence.undeclared"))] {
+        assert!(matches!(assess(room, &measured), CheckEvidence::Insufficient(reason) if reason.text() == why));
+    }
+    for since in [None, Some("2026-10-11T11:00:01Z"), Some("2026-10-11T13:00:00Z")] {
+        let undated = scan(vec![signals[0].clone(), waited(since)]);
+        let uncounted = t!("evidence.whole_server_uncounted");
+        assert!(matches!(assess(queue, &undated), CheckEvidence::Insufficient(reason) if reason.text() == uncounted));
+    }
+    let unread = scan(Vec::new());
+    for room in [queue, most, now] {
+        let missing = t!("evidence.pressure_signal_missing");
+        assert!(matches!(assess(room, &unread), CheckEvidence::Insufficient(reason) if reason.text() == missing));
+        assert!(matches!(assess(room, &assemble(fields())), CheckEvidence::Unavailable(_)));
+    }
 }
 
 #[test]

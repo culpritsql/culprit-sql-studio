@@ -105,6 +105,7 @@ impl Captured {
             | Requirement::Additional(_)
             | Requirement::CurrentDatabaseQueue(_)
             | Requirement::WholeServer(_)
+            | Requirement::RoomForRequests
             | Requirement::Pressure { .. }
             | Requirement::Replicas
             | Requirement::RepeatedWaits

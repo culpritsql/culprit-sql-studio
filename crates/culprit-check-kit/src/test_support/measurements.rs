@@ -2,12 +2,14 @@
 
 use std::collections::BTreeMap;
 
-use culprit_model::{Coverage, SnapshotBase, SnapshotBaseFields, SourceState, catalog::Setting, coverage::sources};
+use culprit_model::{
+    Coverage, SnapshotBase, SnapshotBaseFields, SourceState, catalog::Setting, coverage::sources, resources::signal_id,
+};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use super::FixtureScan;
-use crate::evidence::requirements::{Observation, QueryMeasure, Requirement};
+use crate::evidence::requirements::{EvidencePolicy, Observation, QueryMeasure, Requirement, RoomForRequests};
 
 /// What keeps a check quiet when it is known. Without it the check may show the problem, but only as Low: how long the
 /// counters have been counting, that an index is too new to have been read, that only a foreign table lacks its part of
@@ -46,6 +48,7 @@ pub fn is_blanked(requires: &[Requirement<'_>]) -> bool {
         | Requirement::TimeAtLimits
         | Requirement::CurrentDatabaseQueue(_)
         | Requirement::WholeServer(_)
+        | Requirement::RoomForRequests
         | Requirement::Replicas
         | Requirement::Tables(_)
         | Requirement::IndexCatalog
@@ -67,6 +70,23 @@ pub fn is_blanked(requires: &[Requirement<'_>]) -> bool {
         | Requirement::Unknown
         | Requirement::Incomplete(_) => false,
     })
+}
+
+/// The signals that an engine with this policy has to read before a check can say that it found nothing.
+pub fn signals_asked<'a>(requires: &[Requirement<'a>], policy: &EvidencePolicy) -> Vec<&'a str> {
+    let asked = |requirement: &Requirement<'a>| match requirement {
+        Requirement::CurrentDatabaseQueue(key) | Requirement::Pressure { signal: Some(key), .. } => vec![*key],
+        Requirement::WholeServer(keys) => keys.to_vec(),
+        Requirement::RoomForRequests => match policy.room_for_requests {
+            Some(RoomForRequests::Queue { waiting, waited }) => vec![waiting, waited],
+            Some(RoomForRequests::MostConnections) => vec![signal_id::CONNECTIONS, signal_id::MAX_USED_CONNECTIONS],
+            Some(RoomForRequests::ConnectionsNow) => vec![signal_id::CONNECTIONS],
+            None => Vec::new(),
+        },
+        Requirement::Separate(questions) => signals_asked(questions, policy),
+        _ => Vec::new(),
+    };
+    requires.iter().flat_map(asked).collect()
 }
 
 /// Every place in a scan, by a path that is the same for all rows of a list and all operators of a plan.

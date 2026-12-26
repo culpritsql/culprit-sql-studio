@@ -25,6 +25,7 @@ pub const POLICY: EvidencePolicy = EvidencePolicy {
     declared: crate::scan_sources::ALL,
     settings_sources: &[],
     operational_sources: &[],
+    room_for_requests: None,
     per_node_index_usage_source: Some(crate::DocdbRead::IndexUsage.source().name),
     counts_cancelled_runs: false,
     plan_cache_source: None,

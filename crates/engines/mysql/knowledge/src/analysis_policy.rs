@@ -2,7 +2,7 @@
 
 use culprit_check_kit::SharedCheck;
 use culprit_check_kit::engine_policy::{EngineAnalysisPolicy, ForeignKeyWords, PlanAnalysisPolicy};
-use culprit_check_kit::evidence::requirements::{EvidencePolicy, NeededBy};
+use culprit_check_kit::evidence::requirements::{EvidencePolicy, NeededBy, RoomForRequests};
 
 pub static PLAN_ANALYSIS_POLICY: PlanAnalysisPolicy = PlanAnalysisPolicy {
     insight_rules: crate::plan_labels::PLAN_RULES,
@@ -76,6 +76,7 @@ pub const EVIDENCE_POLICY: EvidencePolicy = EvidencePolicy {
         (crate::reads::sources::GLOBAL_STATUS.name, NeededBy::Every),
     ],
     operational_sources: &[crate::reads::sources::REDO_PRESSURE.name],
+    room_for_requests: Some(RoomForRequests::MostConnections),
     per_node_index_usage_source: None,
     counts_cancelled_runs: false,
     plan_cache_source: None,

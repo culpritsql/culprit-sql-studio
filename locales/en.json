@@ -5484,6 +5484,7 @@
   "evidence.cli.workload_population": "Inspect only this execution group from the archived capture. Omit to analyze each group separately.",
   "evidence.compilation_policy_historical": "Retained compilation measurements establish historical work, not current pressure, individual compilation causes or runtime harm.",
   "evidence.compilation_policy_statement": "Some queries took long to compile, but no text of their statements was saved. Whether a statement asks for it remains unknown.",
+  "evidence.connections_now": "The server says how many connections are open now, but not how many were open before. So nobody knows whether it ever ran out of them.",
   "evidence.deadlock_sample": "A cumulative counter or a limited deadlock sample cannot verify the absence of this deadlock pattern.",
   "evidence.deadlocks.database_scope": "The source does not establish deadlock counts for this database. Recorded incidents remain available in deadlock history.",
   "evidence.deadlocks.limited_history": "Some deadlocks may be missing from the retained history.",
