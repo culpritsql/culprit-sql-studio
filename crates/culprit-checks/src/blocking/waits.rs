@@ -5,7 +5,7 @@
 use super::last_request::lock_start;
 use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity, wait_resources::WaitResourceKind};
 use culprit_protocol::{
-    ActivityBlockingStatus, ActivityWaitOwner, TransactionWaitOwner,
+    ActivityBlockingStatus, ActivityWaitOwner,
     activity::{ActivityFrameEntry, ActivityIndex, ActivityLock, ActivityPoint, ActivitySession, CountedWaiters},
     blocking::{BlockingClassifier, WaitHead, WaitNode, WaitPlace, WaitPosition},
 };
@@ -206,7 +206,7 @@ fn node<'a, S: ActivitySession, L: ActivityLock>(
     let rows = seen.cloned().unwrap_or_default();
     let position = if waits {
         WaitPosition::Waits
-    } else if has_no_session(&party)
+    } else if party.has_no_session()
         || complete && !rows.is_empty() && rows.iter().all(|row| is_known_to_wait_for_nobody(row))
     {
         WaitPosition::End
@@ -365,12 +365,6 @@ pub(super) fn is_own_request<S, L>(row: &ActivityPoint<S, L>) -> bool {
 
 fn is_of_this_database<S, L>(row: &ActivityPoint<S, L>) -> bool {
     !matches!(row.scope, ActivityScopeBasis::OtherDatabase | ActivityScopeBasis::BlockingReference)
-}
-
-/// Nothing runs in such a transaction, so it can't wait.
-fn has_no_session(party: &ActivityWaitOwner) -> bool {
-    use TransactionWaitOwner::{Orphaned, Prepared, Recovery};
-    matches!(party, ActivityWaitOwner::Transaction { owner: Orphaned | Prepared | Recovery, .. })
 }
 
 fn is_known_to_wait_for_nobody<S: ActivitySession, L: ActivityLock>(row: &ActivityPoint<S, L>) -> bool {

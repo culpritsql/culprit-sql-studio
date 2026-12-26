@@ -547,16 +547,13 @@ impl DerivedParticipant {
         self.statements.iter().flat_map(DerivedParticipantStatement::relations).chain(narrowed)
     }
 
-    /// Others waited for it, and no reading says what it did. So nothing shows that the chain ended with it.
+    /// Others waited for it, and no reading says what it did. So nothing shows that the chain ended with it, unless it's a
+    /// transaction in which nothing runs.
     fn is_only_named(&self) -> bool {
+        let Some(DerivedActor::WaitOwner(owner)) = &self.actor else { return false };
         self.sightings.is_empty()
-            && !self.is(Role::HeadBlocker)
-            && matches!(
-                self.actor,
-                Some(DerivedActor::WaitOwner(
-                    ActivityWaitOwner::Session { .. } | ActivityWaitOwner::Transaction { .. }
-                ))
-            )
+            && !matches!(owner, ActivityWaitOwner::Unknown { .. })
+            && (owner.has_no_session() || !self.is(Role::HeadBlocker))
     }
 
     /// Whether the row can be one of this session and this request. Only a row of the activity names them.

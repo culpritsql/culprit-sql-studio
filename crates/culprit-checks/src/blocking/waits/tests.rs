@@ -6,7 +6,7 @@ use crate::blocking::{
     },
 };
 use culprit_model::{Counter, derived_diagnosis::DerivedTransactionStart, wait_resources::ObservedWaitResource};
-use culprit_protocol::UnknownWaitOwner;
+use culprit_protocol::{TransactionWaitOwner, UnknownWaitOwner};
 
 fn waiting(id: &str, elapsed_ms: u64, owners: Vec<ActivityWaitOwner>) -> Point {
     let mut row = request(id);

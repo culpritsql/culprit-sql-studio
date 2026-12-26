@@ -114,6 +114,11 @@ impl ActivityWaitOwner {
             Self::Transaction { native_id, .. } | Self::Unknown { native_id, .. } => identifier(native_id),
         }
     }
+    /// Whether it's a transaction without a session. Nothing runs in it, so it can't wait, and a chain ends with it.
+    pub fn has_no_session(&self) -> bool {
+        use TransactionWaitOwner::{Orphaned, Prepared, Recovery};
+        matches!(self, Self::Transaction { owner: Orphaned | Prepared | Recovery, .. })
+    }
     /// A missing generation or the native zero placeholder cannot name a distinct owner.
     pub fn has_causal_identity(&self) -> bool {
         match self {

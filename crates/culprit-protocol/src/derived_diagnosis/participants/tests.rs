@@ -3,7 +3,7 @@ use crate::derived_diagnosis::{
     CaseVerdict, DerivedCase, DerivedConfidence, DerivedDiagnosisDescription, DerivedImpact, DerivedInputReference,
 };
 use crate::{
-    Look, NativeRecordIdentity, TelemetryStream,
+    Look, NativeRecordIdentity, TelemetryStream, TransactionWaitOwner,
     activity::{
         ActivitySessionContext, ActivityWait, CodeContent, CodeIdentity, CodePhase, PreviousRequest, RequestCode,
         RunKey, RunningRequest,
@@ -446,18 +446,21 @@ fn a_session_number_is_enough_where_one_look_is_all_there_is() {
 #[test]
 fn only_a_blocker_that_no_reading_shows_has_a_reason_why() {
     let session = ActivityWaitOwner::Session { id: "61".into(), generation: None };
-    let transaction =
-        ActivityWaitOwner::Transaction { native_id: "7001".into(), owner: crate::TransactionWaitOwner::Active };
+    let transaction = |owner| ActivityWaitOwner::Transaction { native_id: "7001".into(), owner };
     let unseen = |actor, role| {
         let mut entry = DerivedParticipant::new(Some(actor), DerivedWhen::look(FIRST), [role]);
         entry.unseen = Some(DerivedUnseen::OnNode { node: "node-2".into() });
         entry.evidence = vec![receipt("75")];
         DerivedParticipants::default().add(entry).is_ok()
     };
-    for owner in [session.clone(), transaction] {
+    for owner in [session, transaction(TransactionWaitOwner::Active)] {
         assert!(unseen(DerivedActor::WaitOwner(owner.clone()), Role::LastKnownBlocker), "{owner:?}");
+        assert!(!unseen(DerivedActor::WaitOwner(owner), Role::HeadBlocker), "nobody saw that the chain ended with it");
     }
-    assert!(!unseen(DerivedActor::WaitOwner(session), Role::HeadBlocker), "nobody saw that the chain ended with it");
+    for owner in [TransactionWaitOwner::Prepared, TransactionWaitOwner::Orphaned, TransactionWaitOwner::Recovery] {
+        let owner = DerivedActor::WaitOwner(transaction(owner));
+        assert!(unseen(owner, Role::HeadBlocker), "nothing runs in it, so it waits for nobody");
+    }
     assert!(!unseen(DerivedActor::Activity(key("61")), Role::LastKnownBlocker), "it has a row of its own");
     let mut seen = seen("61", Role::LastKnownBlocker, FIRST, None);
     seen.unseen = Some(DerivedUnseen::NotListed);
