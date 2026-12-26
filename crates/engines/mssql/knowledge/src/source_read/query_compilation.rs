@@ -206,6 +206,10 @@ impl QueryCompilationSelection {
         let mut selection = Self::NotObserved;
         for candidate in candidates {
             let (reference, native) = candidate?;
+            if !reference.native_key.is_operational_from(QUERY_COMPILATION.id) {
+                let refused = CollectionStop::InvalidPage.error();
+                return Err(locate_error!(refused, "source_read.query_compilation.row_of_another_source"));
+            }
             let counters = CompilationCounterPoint::from_compilation(&native.key()?, native);
             if !matches_receipt(reference, capture, &counters)
                 || reference.row_ordinal >= records

@@ -27,7 +27,8 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::{
-    CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, QueryIdGeneration, SourcePartition,
+    CollectionTarget, DiagnosisRefusal, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeRecordIdentity,
+    QueryIdGeneration, SourcePartition,
 };
 use culprit_protocol::{QueryHistoryDescription, QueryHistoryPopulationBinding, SourceReadHeader};
 
@@ -346,6 +347,24 @@ fn native_compilation_selection_bounds_the_complete_roster_before_filtering() {
     let mut invalid = values.capture;
     invalid.manifest_sha256 = Default::default();
     assert!(select(&invalid, 0).is_err());
+}
+
+/// Whoever reads that a check failed also reads its rule, and this one says what was wrong with the answer.
+#[test]
+fn a_compilation_of_another_source_is_refused_under_a_rule_that_says_so() {
+    let values = originals();
+    let point = point();
+    let (own, _) = &values.rows[0];
+    let mut foreign = own.clone();
+    foreign.native_key =
+        NativeRecordIdentity::Operational { source: "foreign-native-profile".into(), key: point.key().unwrap() };
+    let select = |reference| {
+        let candidates = std::iter::once(Ok((reference, &point)));
+        QueryCompilationSelection::from_candidates(&query(), &values.capture, 1, candidates)
+    };
+    assert!(matches!(select(own).unwrap(), QueryCompilationSelection::Observed { .. }));
+    let rule = DiagnosisRefusal::rule_of(&select(&foreign).unwrap_err());
+    assert_eq!(rule.as_deref(), Some("source_read.query_compilation.row_of_another_source"));
 }
 
 #[test]

@@ -446,7 +446,7 @@
           "The immediately preceding revision was not selected; the earlier transition chain remains incomplete.",
           "A source question retained its bounded answer.",
           "Read retained compilation context for the original Query Store query incarnation; this does not select an execution plan or test parameter sensitivity.",
-          "The retained compilation row has the same query number but a different native incarnation. It cannot replace the original query.",
+          "The number of the failed query now belongs to another query in Query Store, or Query Store recorded the query anew. So the compilations under this number say nothing about the runs that failed.",
           "These later compilation totals and their read clocks are independent of the original runtime interval. The acquisition member does not identify the historical executor or the plan used by the failed executions.",
           "Compilation context acquisition: 2020-01-01T12:00:02.000000000Z to 2020-01-01T12:00:03.000000000Z. Original runtime interval: 2020-01-01T06:00:00Z to 2020-01-01T07:00:00Z.",
           "The actual plan used by the failed execution population remains unestablished.",
