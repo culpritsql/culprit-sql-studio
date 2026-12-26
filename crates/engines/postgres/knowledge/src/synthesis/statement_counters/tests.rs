@@ -252,8 +252,8 @@ fn all(from: UtcInstant, until: UtcInstant) -> StatementPopulation {
             removals: Some(Counter::new(4)),
             totals: work(800),
             unchanged: 6,
-            nested: 1,
             unlisted,
+            nested: UnlistedStatements { statements: 1, totals: work(7), ..UnlistedStatements::none() },
         }),
     }
 }
@@ -335,7 +335,8 @@ fn all_work_of_an_interval_is_ranked_and_a_nested_statement_is_no_part_of_the_wh
         assert!(recorded.queries.iter().all(|query| query.text == Some("SELECT * FROM invoices")));
         assert_eq!(recorded.undescribed.iter().map(|work| work.calls).collect::<Vec<_>>(), [3.0]);
         let rest = recorded.unlisted.unwrap();
-        assert_eq!((rest.statements, rest.work.calls), (1, 5.0));
+        assert_eq!((rest.statements, rest.work.calls, rest.unidentified.calls), (2, 5.0, 5.0));
+        assert_eq!((rest.nested.calls, rest.unidentified_nested.calls), (7.0, 7.0));
         let ranked = RankedStatements {
             whole: vec![recorded.whole],
             statements: vec![],
@@ -382,6 +383,21 @@ fn the_longest_run_of_an_interval_is_known_only_for_a_statement_that_is_new_in_i
 }
 
 #[test]
+fn a_nested_statement_without_a_text_is_left_out_and_not_forgotten() {
+    let (context, population) = (context(3, 4), all(time(1, 30), time(3, 30)));
+    let mut listed = listed(&population.observed_at);
+    listed[1].0.identity.qualifiers.insert("toplevel".into(), "false".into());
+    let rows = rows(&listed);
+    let point = guarded(STATEMENTS, &context, &rows, Some(&population)).unwrap();
+    let intervals = point.intervals(None);
+    let recorded = recorded(intervals.current.as_ref().unwrap(), &Definitions::default()).unwrap().unwrap();
+    let rest = recorded.unlisted.unwrap();
+    assert_eq!((rest.statements, rest.work.calls, rest.nested.calls), (3, 5.0, 10.0));
+    assert_eq!(rest.unidentified_nested, rest.nested);
+    assert_eq!(recorded.whole.work.calls, 20.0, "its callers have its work");
+}
+
+#[test]
 fn the_work_of_statements_that_nobody_can_compare_is_never_nothing() {
     let (context, mut population) = (context(3, 4), all(time(1, 30), time(3, 30)));
     let unlisted = &mut population.since.as_mut().unwrap().unlisted;
@@ -392,7 +408,7 @@ fn the_work_of_statements_that_nobody_can_compare_is_never_nothing() {
     let intervals = point.intervals(None);
     let recorded = recorded(intervals.current.as_ref().unwrap(), &Definitions::default()).unwrap().unwrap();
     let rest = recorded.unlisted.unwrap();
-    assert_eq!((rest.statements, rest.work.extent), (1, WorkExtent::AtLeast));
+    assert_eq!((rest.statements, rest.work.extent, rest.nested.extent), (2, WorkExtent::AtLeast, WorkExtent::Exact));
     assert_eq!((recorded.whole.work.extent, recorded.whole.work.calls), (WorkExtent::AtLeast, 18.0));
 }
 

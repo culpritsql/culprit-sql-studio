@@ -110,7 +110,7 @@ fn what_the_ranking_left_out_is_an_upper_limit_for_every_other_statement() {
         statements: 7,
         work: RecordedWork { extent: WorkExtent::AtLeast, ..work(9.0, 4.0) },
         unidentified: RecordedWork { elapsed_ms: None, ..work(0.0, 1.0) },
-        same_hash: vec![],
+        ..OmittedStatements::nothing()
     };
     let page = page(&ranked(FROM, UNTIL, Some(rest))).unwrap();
     assert!(page.is_valid());
@@ -152,6 +152,25 @@ fn hours_from_before_and_after_a_restore_arent_compared() {
     for other in [&second, &before, &page(&ranked(FROM, UNTIL, None)).unwrap()] {
         assert_ne!(first.epoch, other.epoch);
     }
+}
+
+#[test]
+fn a_statement_that_others_called_is_never_nothing_only_because_the_list_left_it_out() {
+    let mut rest = OmittedStatements::nothing();
+    rest.add_nested(&work(9.0, 4.0), true);
+    let of = |rest: OmittedStatements| page(&ranked(FROM, UNTIL, Some(rest))).unwrap();
+    let left = |page: &HourPage, measure| page.left_out.get(&measure).map(|left| (left.value, left.unidentified));
+    let page = of(rest.clone());
+    assert!(page.is_valid());
+    assert_eq!(left(&page, LOCKS), Some((sum(4.0), 0.0)), "it can have waited that long");
+    let database = LedgerKey { subject: CauseSubject::Database, by: None, measure: LOCKS };
+    assert_eq!(page.entries[&database], sum(40.0), "its callers have that too");
+    rest.add(&work(1.0, 2.0), true);
+    rest.add_nested(&work(1.0, 1.0), false);
+    assert_eq!(left(&of(rest.clone()), LOCKS), Some((sum(7.0), 1.0)));
+    let uncounted = RecordedTotals { waits: None, ..RecordedTotals::nothing() };
+    rest.add_nested(&RecordedWork { totals: uncounted, ..work(1.0, 0.0) }, true);
+    assert_eq!(left(&of(rest), LOCKS).unwrap().0, sum(40.0), "nobody knows how long, so it can be all of it");
 }
 
 #[test]

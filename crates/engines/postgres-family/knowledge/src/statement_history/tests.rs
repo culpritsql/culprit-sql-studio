@@ -240,13 +240,19 @@ fn the_sum_of_the_others_says_whether_it_can_be_too_small() {
         assert_eq!((statements, next.listed.len()), (1, PLACES_BY_TIME));
         (without_earlier, totals.first().cloned(), extent)
     };
-    let mut nested = since(ran(9_000, 5), start);
-    nested.identity.qualifiers.insert("toplevel".into(), "false".into());
-    let rows: Vec<_> = long(1_000).chain([nested]).collect();
-    let next = read(first.memory.as_ref(), &epoch(4), &at(LATER, rows));
-    assert_eq!((next.since().nested, next.since().unlisted.statements), (1, 0), "its caller has the same work");
-
     let calls = |value| Some(count(RuntimeMetricKey::Executions, value));
+    let called = |id, calls| {
+        let mut nested = since(ran(id, calls), start);
+        nested.identity.qualifiers.insert("toplevel".into(), "false".into());
+        nested
+    };
+    let first_with_called = read(None, &epoch(4), &long(1).chain([called(9_000, 3)]).collect::<Vec<_>>());
+    let rows: Vec<_> = long(1_000).chain([called(9_000, 5)]).collect();
+    let next = read(first_with_called.memory.as_ref(), &epoch(4), &at(LATER, rows));
+    assert_eq!(next.since().unlisted, UnlistedStatements::none(), "its caller has the same work");
+    let nested = &next.since().nested;
+    assert_eq!((nested.statements, nested.totals.first().cloned(), nested.extent), (1, calls(2), WorkExtent::Exact));
+
     assert_eq!(others(4, since(ran(9_000, 5), start)), (0, calls(2), WorkExtent::Exact));
     assert_eq!(others(5, since(ran(9_000, 5), start)), (0, calls(2), WorkExtent::Exact), "it wasn't removed itself");
     let restarted = "2026-10-11T12:01:00Z";

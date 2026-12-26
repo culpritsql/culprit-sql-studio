@@ -76,9 +76,16 @@ pub fn page_of(read: ReadInterval, ranked: &RankedStatements) -> Result<Option<H
         followed: BTreeMap::new(),
     };
     if let Some(rest) = &ranked.omitted {
+        // A statement without an entry can be one of those that others called, too.
+        let mut all = rest.work.clone();
+        all.add(&rest.nested);
+        let mut unidentified = rest.unidentified.clone();
+        unidentified.add(&rest.unidentified_nested);
         for &measure in &measured {
-            let Some(value) = value_of(&rest.work, measure).filter(|value| value.size() > 0.0) else { continue };
-            let unidentified = value_of(&rest.unidentified, measure).unwrap_or(value).size().min(value.size());
+            // Where nobody counted the called ones, one of them can have done as much as the whole.
+            let value = value_of(&all, measure).or_else(|| value_of(&period.work, measure));
+            let Some(value) = value.filter(|value| value.size() > 0.0) else { continue };
+            let unidentified = value_of(&unidentified, measure).unwrap_or(value).size().min(value.size());
             page.left_out.insert(measure, LeftOut { subjects: rest.statements, value, unidentified });
         }
     }

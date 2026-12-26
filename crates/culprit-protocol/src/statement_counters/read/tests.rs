@@ -7,7 +7,6 @@ use culprit_model::{
     DatabaseIdentity, EngineId, MeasurementScope, NativeIdentity, NativeQueryIdentity, ResetMarker,
     SharedResourceIdentity, SharedResourceKind, UtcInstant,
     runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
-    workload::family::WorkExtent,
 };
 
 const BEFORE: &str = "2026-10-11T12:00:00Z";
@@ -45,13 +44,8 @@ fn covers(statements: u32, compared: [bool; 2]) -> Option<[bool; 2]> {
             removals: None,
             totals: calls(8),
             unchanged: 0,
-            nested: 0,
-            unlisted: UnlistedStatements {
-                statements: 0,
-                without_earlier: 0,
-                totals: vec![],
-                extent: WorkExtent::Exact,
-            },
+            unlisted: UnlistedStatements::none(),
+            nested: UnlistedStatements::none(),
         }),
     };
     let engine = EngineId::from_static("fixture-first");

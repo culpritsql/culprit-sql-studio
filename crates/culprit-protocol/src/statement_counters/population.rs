@@ -42,10 +42,10 @@ pub struct StatementsSince {
     pub totals: Vec<StatementCounter>,
     /// How many statements aren't listed because nothing of them has run since then.
     pub unchanged: u32,
-    /// How many statements have run within others since then and aren't listed. The server counts their work in the
-    /// statements that called them too, so it isn't in the sum of the unlisted ones.
-    pub nested: u32,
     pub unlisted: UnlistedStatements,
+    /// The same for the statements that ran within others. The server counts their work in the statements that called
+    /// them too, so it's a sum of its own.
+    pub nested: UnlistedStatements,
 }
 
 /// The statements that have run since the read before and aren't listed, because others did more. On a server with more
@@ -92,14 +92,23 @@ impl StatementPopulation {
 
 impl StatementsSince {
     fn is_valid(&self, until: &UtcInstant) -> bool {
-        let UnlistedStatements { statements, without_earlier, totals, extent: _ } = &self.unlisted;
         ObservationBounds::new(self.observed_at.as_str(), until.as_str())
             .is_some_and(|bounds| bounds.has_positive_duration())
-            && without_earlier <= statements
-            && (*statements > 0 || totals.is_empty())
-            && valid_totals(totals)
+            && self.unlisted.is_valid()
+            && self.nested.is_valid()
             && !self.totals.is_empty()
             && valid_totals(&self.totals)
+    }
+}
+
+impl UnlistedStatements {
+    pub fn none() -> Self {
+        Self { statements: 0, without_earlier: 0, totals: vec![], extent: WorkExtent::Exact }
+    }
+
+    fn is_valid(&self) -> bool {
+        let Self { statements, without_earlier, totals, extent: _ } = self;
+        without_earlier <= statements && (*statements > 0 || totals.is_empty()) && valid_totals(totals)
     }
 }
 
@@ -126,13 +135,13 @@ mod tests {
                 removals: Some(Counter::new(4)),
                 totals: calls(8_000),
                 unchanged: 20,
-                nested: 5,
                 unlisted: UnlistedStatements {
                     statements: 80,
                     without_earlier: 3,
                     totals: calls(120),
                     extent: WorkExtent::Exact,
                 },
+                nested: UnlistedStatements { statements: 5, totals: calls(9), ..UnlistedStatements::none() },
             }),
         }
     }
@@ -147,11 +156,9 @@ mod tests {
         assert!(valid(|_| ()));
         assert!(valid(|since| since.unlisted.without_earlier = 80));
         assert!(!valid(|since| since.unlisted.without_earlier = 81));
-        assert!(valid(|since| {
-            let extent = WorkExtent::Exact;
-            since.unlisted = UnlistedStatements { statements: 0, without_earlier: 0, totals: vec![], extent };
-        }));
+        assert!(valid(|since| since.unlisted = UnlistedStatements::none()));
         assert!(!valid(|since| since.unlisted.statements = 0), "nobody did this work");
+        assert!(!valid(|since| since.nested.statements = 0), "nor this");
         assert!(!valid(|since| since.unlisted.totals.extend(calls(1))), "the same counter twice");
         assert!(!valid(|since| since.totals.extend(calls(1))));
         assert!(!valid(|since| since.totals.clear()), "the read before had the sums as well");

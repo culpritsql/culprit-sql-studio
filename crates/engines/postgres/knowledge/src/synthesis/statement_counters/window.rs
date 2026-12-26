@@ -93,6 +93,7 @@ pub struct Interval<'a> {
     /// Without the ones for which nobody knows which part of their totals is new.
     pub(super) statements: BTreeMap<EntryKey, Work>,
     pub(super) unlisted: &'a UnlistedStatements,
+    pub(super) nested: &'a UnlistedStatements,
 }
 
 const MAX_COST_COMPARISON_HOURS: f64 = 1.0;
@@ -164,8 +165,8 @@ impl<'a> CounterPoint<'a> {
         let removed = removed_since(since.removals, all.removals);
         let known = self.rows.len() as u64
             + u64::from(since.unchanged)
-            + u64::from(since.nested)
-            + u64::from(since.unlisted.statements);
+            + u64::from(since.unlisted.statements)
+            + u64::from(since.nested.statements);
         // The work of a statement that the server removed is lost with it.
         let complete = !removed && known >= u64::from(all.statements);
         let mut extent = since.unlisted.extent.max(if complete { WorkExtent::Exact } else { WorkExtent::AtLeast });
@@ -190,6 +191,7 @@ impl<'a> CounterPoint<'a> {
             extent,
             statements,
             unlisted: &since.unlisted,
+            nested: &since.nested,
         })
     }
 }

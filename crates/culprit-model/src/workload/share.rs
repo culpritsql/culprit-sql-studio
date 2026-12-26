@@ -259,16 +259,59 @@ pub struct OmittedStatements {
     pub work: RecordedWork,
     /// The part of this work that can belong to a listed statement, because nobody knows whose it is.
     pub unidentified: RecordedWork,
+    /// The work of the ones that other statements called. Their callers have it too, so it's no part of the whole.
+    pub nested: RecordedWork,
+    /// The part of the nested work that can belong to a listed statement.
+    pub unidentified_nested: RecordedWork,
     /// Of these statements, some with the hash of a listed one. A later hour can have the hash alone.
     pub same_hash: Vec<StatementId>,
 }
 
 impl OmittedStatements {
+    pub fn nothing() -> Self {
+        let nothing = RecordedWork::nothing;
+        Self {
+            statements: 0,
+            work: nothing(),
+            unidentified: nothing(),
+            nested: nothing(),
+            unidentified_nested: nothing(),
+            same_hash: Vec::new(),
+        }
+    }
+
+    /// One more statement, which nobody called.
+    pub fn add(&mut self, work: &RecordedWork, identified: bool) {
+        self.statements = self.statements.saturating_add(1);
+        self.work.add(work);
+        if !identified {
+            self.unidentified.add(work);
+        }
+    }
+
+    /// One more statement, which others called.
+    pub fn add_nested(&mut self, work: &RecordedWork, identified: bool) {
+        self.statements = self.statements.saturating_add(1);
+        self.nested.add(work);
+        if !identified {
+            self.unidentified_nested.add(work);
+        }
+    }
+
+    /// The same statements in another interval, or others. Their number isn't known then.
+    pub fn add_work_of(&mut self, other: &Self) {
+        self.work.add(&other.work);
+        self.unidentified.add(&other.unidentified);
+        self.nested.add(&other.nested);
+        self.unidentified_nested.add(&other.unidentified_nested);
+    }
+
     fn is_valid(&self) -> bool {
+        let is_part =
+            |part: &RecordedWork, all: &RecordedWork| all.is_valid() && part.is_valid() && part.calls <= all.calls;
         self.statements > 0
-            && self.work.is_valid()
-            && self.unidentified.is_valid()
-            && self.unidentified.calls <= self.work.calls
+            && is_part(&self.unidentified, &self.work)
+            && is_part(&self.unidentified_nested, &self.nested)
     }
 }
 

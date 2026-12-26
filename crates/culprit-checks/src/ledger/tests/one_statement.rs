@@ -99,9 +99,10 @@ impl Collector {
             ranked.statements.push(family(seen, &interval));
         }
         if !same_hash.is_empty() {
-            let (work, unidentified) = (work(0.1), RecordedWork::nothing());
-            ranked.whole[0].work.add(&work);
-            ranked.omitted = Some(OmittedStatements { statements: 1, work, unidentified, same_hash });
+            let mut rest = OmittedStatements { same_hash, ..OmittedStatements::nothing() };
+            rest.add(&work(0.1), true);
+            ranked.whole[0].work.add(&rest.work);
+            ranked.omitted = Some(rest);
         }
         let read = ReadInterval {
             scope: "database-1".into(),

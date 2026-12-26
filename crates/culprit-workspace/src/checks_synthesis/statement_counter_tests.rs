@@ -10,7 +10,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable},
     runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
     time::{ResetMarker, canonical_time},
-    workload::{StatementOrigin, family::WorkExtent},
+    workload::StatementOrigin,
 };
 #[cfg(test)]
 use culprit_portable_roster::engine_ids;
@@ -384,13 +384,8 @@ fn compared(
             removals: Some(Counter::new(0)),
             totals: before[0].totals.clone(),
             unchanged: 0,
-            nested: 0,
-            unlisted: UnlistedStatements {
-                statements: 0,
-                without_earlier: 0,
-                totals: vec![],
-                extent: WorkExtent::Exact,
-            },
+            unlisted: UnlistedStatements::none(),
+            nested: UnlistedStatements::none(),
         }),
     };
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!("a snapshot") };

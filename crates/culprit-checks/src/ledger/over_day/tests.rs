@@ -87,8 +87,7 @@ fn an_hour_that_only_has_a_limit_for_the_statement_makes_its_share_a_lowest_one(
     before.omitted = Some(OmittedStatements {
         statements: 3,
         work: RecordedWork { calls: 5.0, elapsed_ms: Some(400.0), ..RecordedWork::nothing() },
-        unidentified: RecordedWork::nothing(),
-        same_hash: vec![],
+        ..OmittedStatements::nothing()
     });
     let ranked = after(hour_with(10.0, [300.0, 400.0], [0.0, 0.0]), [(1, before)]);
     let time = over_day(&ranked, WorkMeasure::Elapsed).unwrap();

@@ -25,9 +25,9 @@ pub(super) fn recorded<'a>(
     interval: &'a Interval<'_>,
     definitions: &Definitions<'a>,
 ) -> Result<Option<RecordedInterval<'a>>> {
-    let Some(unlisted) = sum_of_unlisted(interval.unlisted) else { return Ok(None) };
+    let Some(mut unlisted) = not_listed(interval) else { return Ok(None) };
     let mut whole = RecordedWork { extent: interval.extent, ..RecordedWork::nothing() };
-    unlisted.iter().for_each(|rest| whole.add(&rest.work));
+    whole.add(&unlisted.work);
     let (mut queries, mut undescribed) = (vec![], vec![]);
     for (key, Work { sample, extent, .. }) in &interval.statements {
         let definition = definitions.entries.get(key);
@@ -54,25 +54,38 @@ pub(super) fn recorded<'a>(
                 work,
             }),
             None if top_level => undescribed.push(work),
-            None => (),
+            None => unlisted.add_nested(&work, false),
         }
     }
     let (from, until) = (canonical_time(interval.from.as_str())?, canonical_time(interval.until.as_str())?);
     let interval = TelemetryInterval { native_id: format!("{from}/{until}"), from, until };
-    Ok(Some(RecordedInterval { whole: RecordedPeriod::one(interval, whole), queries, undescribed, unlisted }))
+    let whole = RecordedPeriod::one(interval, whole);
+    let unlisted = (unlisted.statements > 0).then_some(unlisted);
+    Ok(Some(RecordedInterval { whole, queries, undescribed, unlisted }))
 }
 
-fn sum_of_unlisted(rest: &UnlistedStatements) -> Option<Option<OmittedStatements>> {
+/// Each of them can be another entry of a listed statement, such as the one of another user.
+fn not_listed(interval: &Interval<'_>) -> Option<OmittedStatements> {
+    let (work, nested) = (sum(interval.unlisted)?, sum(interval.nested)?);
+    Some(OmittedStatements {
+        statements: interval.unlisted.statements.saturating_add(interval.nested.statements),
+        unidentified: work.clone(),
+        work,
+        unidentified_nested: nested.clone(),
+        nested,
+        same_hash: vec![],
+    })
+}
+
+fn sum(rest: &UnlistedStatements) -> Option<RecordedWork> {
     if rest.statements == 0 {
-        return Some(None);
+        return Some(RecordedWork::nothing());
     }
-    let work = match rest.totals.iter().find(|counter| counter.key == RuntimeMetricKey::Executions) {
+    Some(match rest.totals.iter().find(|counter| counter.key == RuntimeMetricKey::Executions) {
         Some(calls) => work(calls.total.exact_real()?, &rest.totals, None, rest.extent),
         // Nobody knows how much of their totals is new.
         None => RecordedWork { extent: WorkExtent::AtLeast, ..RecordedWork::nothing() },
-    };
-    // Each of them can be another entry of a listed statement, such as the one of another user.
-    Some(Some(OmittedStatements { statements: rest.statements, unidentified: work.clone(), work, same_hash: vec![] }))
+    })
 }
 
 fn work(calls: f64, totals: &[StatementCounter], longest_ms: Option<f64>, extent: WorkExtent) -> RecordedWork {

@@ -160,13 +160,39 @@ fn a_ranking_is_complete_and_within_its_limits() {
     repeat(&mut full, 33);
     assert!(!full.is_valid());
     let runs = |calls| RecordedWork { calls, ..RecordedWork::nothing() };
+    let valid = |omitted| RankedStatements { omitted: Some(omitted), ..hours(&HOURS) }.is_valid();
     let rest = |statements, unidentified| {
-        let omitted = Some(OmittedStatements { statements, work: runs(2.0), unidentified, same_hash: vec![] });
-        RankedStatements { omitted, ..hours(&HOURS) }.is_valid()
+        valid(OmittedStatements { statements, work: runs(2.0), unidentified, ..OmittedStatements::nothing() })
     };
     assert!(rest(1, runs(0.0)) && rest(1, runs(2.0)));
     // Whose work it is isn't known, but it's a part of what was left out.
     assert!(!rest(0, runs(0.0)) && !rest(1, runs(3.0)) && !rest(1, runs(0.5)));
+    let called = |unidentified_nested| {
+        valid(OmittedStatements {
+            statements: 1,
+            nested: runs(2.0),
+            unidentified_nested,
+            ..OmittedStatements::nothing()
+        })
+    };
+    assert!(called(runs(0.0)) && called(runs(2.0)) && !called(runs(3.0)));
+}
+
+#[test]
+fn what_is_left_out_keeps_the_work_that_others_have_too_apart() {
+    let runs = |calls| RecordedWork { calls, ..RecordedWork::nothing() };
+    let calls = |rest: &OmittedStatements| {
+        [&rest.work, &rest.unidentified, &rest.nested, &rest.unidentified_nested].map(|work| work.calls)
+    };
+    let mut rest = OmittedStatements::nothing();
+    rest.add(&runs(1.0), true);
+    rest.add(&runs(2.0), false);
+    rest.add_nested(&runs(4.0), true);
+    rest.add_nested(&runs(8.0), false);
+    assert_eq!((rest.statements, calls(&rest)), (4, [3.0, 2.0, 12.0, 8.0]));
+    let other = rest.clone();
+    rest.add_work_of(&other);
+    assert_eq!((rest.statements, calls(&rest)), (4, [6.0, 4.0, 24.0, 16.0]), "they can be the same statements");
 }
 
 fn earlier(compared: HourCompared) -> EarlierHours {

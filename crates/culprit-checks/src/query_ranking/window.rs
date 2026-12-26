@@ -1,12 +1,12 @@
 //! The main statements of several intervals together. Every amount is added up from what the intervals recorded, so the
 //! share of a window is never an average of the shares of its hours.
-use super::{keep, main_statements, nothing_omitted, put_in_order};
+use super::{keep, main_statements, put_in_order};
 use crate::ledger;
 use culprit_model::{
     Result, TelemetryInterval,
     workload::{
         family::{FamilyDifference, FamilyMember, MAX_FAMILY_PERIODS, RecordedPeriod, StatementFamily, StatementId},
-        share::RankedStatements,
+        share::{OmittedStatements, RankedStatements},
     },
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, btree_map, hash_map};
@@ -21,12 +21,11 @@ pub fn rank_window(intervals: Vec<RankedStatements>) -> Result<Option<RankedStat
     let left_out = left_out(&intervals, &listed);
     let intervals: Vec<_> = intervals.into_iter().map(|interval| keep(interval, &listed)).collect();
     let hours = ledger::of_window(&intervals)?;
-    let mut omitted = nothing_omitted();
+    let mut omitted = OmittedStatements::nothing();
     let mut parts = BTreeMap::<StatementId, Vec<StatementFamily>>::new();
     for interval in intervals {
         if let Some(rest) = interval.omitted {
-            omitted.work.add(&rest.work);
-            omitted.unidentified.add(&rest.unidentified);
+            omitted.add_work_of(&rest);
         }
         for statement in interval.statements {
             parts.entry(statement.id.clone()).or_default().push(statement);

@@ -206,8 +206,8 @@ pub struct StatementRead {
     lists_every: bool,
     changed: Vec<Changed>,
     unchanged: u32,
-    nested: u32,
     unlisted: UnlistedStatements,
+    nested: UnlistedStatements,
 }
 
 impl StatementRead {
@@ -218,8 +218,6 @@ impl StatementRead {
         before: Option<Arc<StatementMemory>>,
         surveyed: Option<SurveyedStatements>,
     ) -> Self {
-        let unlisted =
-            UnlistedStatements { statements: 0, without_earlier: 0, totals: vec![], extent: WorkExtent::Exact };
         Self {
             kinds,
             scope,
@@ -229,8 +227,8 @@ impl StatementRead {
             lists_every: true,
             changed: vec![],
             unchanged: 0,
-            nested: 0,
-            unlisted,
+            unlisted: UnlistedStatements::none(),
+            nested: UnlistedStatements::none(),
         }
     }
 
@@ -316,11 +314,7 @@ impl StatementRead {
             std::mem::take(&mut self.changed).into_iter().partition::<Vec<_>, _>(|_| listed.next() == Some(true));
         self.changed = changed;
         for Changed { growth, nested, .. } in unlisted {
-            if nested {
-                self.nested += 1;
-                continue;
-            }
-            let sum = &mut self.unlisted;
+            let sum = if nested { &mut self.nested } else { &mut self.unlisted };
             sum.statements += 1;
             sum.without_earlier += u32::from(growth.as_ref().is_none_or(|growth| !growth.continues));
             sum.extent = sum.extent.max(growth.as_ref().map_or(WorkExtent::AtLeast, |growth| growth.extent));
@@ -349,8 +343,8 @@ impl StatementRead {
                 removals: before.epoch.removals,
                 totals: before.totals.clone(),
                 unchanged: self.unchanged,
-                nested: self.nested,
                 unlisted: self.unlisted.clone(),
+                nested: self.nested.clone(),
             }),
         };
         if !population.is_valid() {
