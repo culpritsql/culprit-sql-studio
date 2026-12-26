@@ -8,6 +8,10 @@ use culprit_protocol::derived_diagnosis::participants::{
 use std::collections::BTreeSet;
 
 /// Whoever had less than this part of what the largest holder had doesn't stand out beside it: a tenth.
+///
+/// This limit, and the one that the large ones need more than all small ones together, come from a single storm on a test
+/// server, on 26 December 2026: 137 requests shared 1,045 MB. Two had 312 MB each, 135 had 3 MB each, and those had about
+/// 40% together. The next real case can correct both. Add it to the tests beside that storm.
 const SMALL_PART: u64 = 10;
 
 /// The places of those who had only little at one moment, and what they had together.
