@@ -92,6 +92,10 @@ impl BlockingClassifier for MadeUpEngine {
     fn lock_can_belong_to_session(&self, wait_type: Option<&str>, resource: Option<&str>) -> bool {
         wait_type == Some("NAMED_LOCK") || resource.is_some_and(|resource| resource.starts_with("NAME"))
     }
+
+    fn is_one_statement(&self, text: &str) -> bool {
+        !text.contains(';')
+    }
 }
 
 /// The wait of one request, for whatever the test says, and from when on it counts.
@@ -125,6 +129,7 @@ pub(crate) struct Details {
     transaction_log: Option<TransactionLog>,
     waiters: Option<CountedWaiters>,
     unseen: BTreeMap<String, DerivedUnseen>,
+    began_with_request: bool,
 }
 
 impl NativeSessionDetails for Details {
@@ -139,6 +144,10 @@ impl NativeSessionDetails for Details {
     }
     fn last_request(&self) -> Option<(&str, &str)> {
         self.last_request.as_ref().map(|[began, ended]| (began.as_str(), ended.as_str()))
+    }
+
+    fn transaction_began_with_request(&self) -> bool {
+        self.began_with_request
     }
 
     fn counted_waiters(&self) -> Option<CountedWaiters> {
@@ -230,6 +239,12 @@ pub(crate) fn text_of(sql: &DefinitionPayload) -> Option<&str> {
         DefinitionPayload::Available { text, .. } => Some(text),
         DefinitionPayload::Unavailable { .. } => None,
     }
+}
+
+/// Nothing else ran in the transaction before what the session runs or ran last.
+pub(crate) fn began_with_request<Lock>(point: Point<Lock>) -> Point<Lock> {
+    let details = Details { began_with_request: true, ..details_of(&point) };
+    with_details(point, details)
 }
 
 /// Says which transaction the session has open.

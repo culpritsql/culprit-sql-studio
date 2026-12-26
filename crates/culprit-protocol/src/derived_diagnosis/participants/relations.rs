@@ -85,6 +85,7 @@ impl DerivedStatementSupport {
             Self::HeldScarceResource => ShownFor::TheRequest,
             Self::WritesBlockedObject
             | Self::OwnTransaction
+            | Self::InRequest
             | Self::InLastRequest { .. }
             | Self::LastRequestChangesObject
             | Self::SeenOnObject { .. } => ShownFor::TheTransaction,

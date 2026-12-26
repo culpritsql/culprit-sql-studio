@@ -2,14 +2,16 @@
 //!
 //! It blames nobody. The end of a chain is a session, and the statement next to it is only what it ran at that moment.
 use super::earlier_texts;
-use super::last_request::transaction_start;
-use super::waits::{WaitGroup, Waits, is_own_request, session_party, waited_ms};
+use super::last_request::{took_the_lock, transaction_start};
+use super::waits::{WaitGroup, Waits, is_own_request, session_party, waited_ms, waits_for_lock};
 use crate::case::{may_be_responsible, shorten_texts};
 use culprit_check_kit::query_memory::{Having, Reservation, awaited_queue, had_at_most};
 use culprit_model::{
     ActivityKey, Counter, NativeIdentity, Result,
     coverage::QueryMemoryGap,
-    derived_diagnosis::{DerivedParticipantRole as Role, DerivedSessionState, DerivedUnseen, DerivedWaitBasis},
+    derived_diagnosis::{
+        DerivedLockBasis, DerivedParticipantRole as Role, DerivedSessionState, DerivedUnseen, DerivedWaitBasis,
+    },
     plan::{DefinitionPayload, PayloadUnavailable},
     wait_resources::{ObservedWaitResource, WaitResourceKind},
     waits::WaitMechanism,
@@ -155,9 +157,8 @@ pub fn taking_part<N: NativeSessionDetails + Clone, L: ActivityLock + Clone>(
 ) -> Result<DerivedParticipants> {
     let waits = Waits::for_anything(seen.index, seen.sees_every_waiter);
     let (groups, candidates) = candidates(seen, &waits, key, contended);
-    let start_times_round_to_ms = classifier.start_times_round_to_ms();
     let queue = awaited_memory(seen, key);
-    let case = Case { seen, contended, groups, candidates, queue, start_times_round_to_ms };
+    let case = Case { seen, contended, groups, candidates, queue, classifier };
     largest_that_fits(|most| case.listing(most))
 }
 
@@ -374,14 +375,14 @@ pub(crate) fn largest_that_fits(listing: impl Fn(usize) -> Result<DerivedPartici
     listed.find(|taken| taken.as_ref().map_or(true, DerivedParticipants::is_valid)).unwrap_or_else(|| listing(1))
 }
 
-struct Case<'c, 'f, 'a, N, L> {
+struct Case<'c, 'f, 'a, N, L, C: ?Sized> {
     seen: &'c SeenAt<'f, 'a, RequestPoint<N, L>>,
     contended: Option<&'c Contended>,
     groups: Vec<&'c WaitGroup<'a, RequestPoint<N, L>>>,
     candidates: Vec<Candidate<'a, RequestPoint<N, L>>>,
     /// In which the request itself waited for memory.
     queue: Option<NativeIdentity>,
-    start_times_round_to_ms: u64,
+    classifier: &'c C,
 }
 
 /// What somebody did that made something run short.
@@ -533,7 +534,9 @@ struct Listed<'c> {
     requests: BTreeMap<&'c ActivityKey, String>,
 }
 
-impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, N, L> {
+impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone, C: BlockingClassifier + ?Sized>
+    Case<'_, '_, '_, N, L, C>
+{
     fn listing(&self, most: usize) -> Result<DerivedParticipants> {
         let mut taken = DerivedParticipants::default();
         let mut listed = Listed::default();
@@ -601,12 +604,47 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, 
         }
         for transaction in participant.sightings.iter_mut().filter_map(|sighting| sighting.transaction.as_mut()) {
             transaction.id = row.open_transaction().map(str::to_owned);
-            transaction.began = transaction_start(row, self.start_times_round_to_ms);
+            transaction.began = transaction_start(row, self.classifier.start_times_round_to_ms());
         }
         Some(match self.seen.answers.lock_of(row) {
             Some((answer, read)) => with_lock(participant, answer, read.capture, &receipt),
-            None => Ok(participant),
+            None => self.with_the_lock_of_its_transaction(participant, one, &shown, &receipt),
         })
+    }
+
+    /// If its transaction began with its request, this look itself shows that nothing before that request took the lock.
+    fn with_the_lock_of_its_transaction(
+        &self,
+        participant: DerivedParticipant,
+        one: &Candidate<'_, RequestPoint<N, L>>,
+        row: &RequestPoint<N, L>,
+        receipt: &DiagnosticEvidenceRef,
+    ) -> Result<DerivedParticipant> {
+        let mut behind =
+            self.groups.iter().flat_map(|group| &group.edges).filter(|edge| edge.owner == Some(&one.party));
+        let is_end = one.waiters > 0 && one.waits == Some(false);
+        let took_it = |waiter: &RequestPoint<N, L>| {
+            waits_for_lock(waiter) && waiter.wait.as_ref().is_some_and(|wait| took_the_lock(wait, row, self.classifier))
+        };
+        if !is_end || !behind.all(|edge| took_it(edge.waiter)) {
+            return Ok(participant);
+        }
+        let own = participant.own_look();
+        let basis = DerivedLockBasis::ConcludedFromTransaction;
+        if row.idle {
+            return Ok(
+                participant.supported_by_its_last_request(own, &DerivedStatementSupport::InLastRequest { basis })
+            );
+        }
+        let is_one = match &row.statement {
+            DefinitionPayload::Available { text, is_cut, .. } => !is_cut && self.classifier.is_one_statement(text),
+            DefinitionPayload::Unavailable { .. } => false,
+        };
+        if !is_one {
+            return Ok(participant.supported_in(own, &DerivedStatementSupport::InRequest));
+        }
+        let proof = DerivedStatementProof::StatementTransaction { basis };
+        participant.responsible(&own, &proof, std::slice::from_ref(receipt))
     }
 
     /// A session that ran several requests at once shows none of their statements, because nobody knows which one the

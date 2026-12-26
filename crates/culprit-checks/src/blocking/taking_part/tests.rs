@@ -1,9 +1,9 @@
 use super::*;
 use crate::{
     blocking::made_up_engine::{
-        ANYBODY, ENGINE, Point, QUEUE, after_request, behind_unseen, capture, chain_read, focus_on, idle_session,
-        in_transaction, index, receipt, request, session_owner, text_of, waited_for, waits_for_memory, waits_on,
-        with_log, with_memory, with_memory_in, with_memory_of,
+        ANYBODY, ENGINE, Point, QUEUE, after_request, began_with_request, behind_unseen, capture, chain_read, focus_on,
+        idle_session, in_transaction, index, receipt, request, session_owner, text_of, waited_for, waits_for_memory,
+        waits_on, with_log, with_memory, with_memory_in, with_memory_of,
     },
     case::Case as WholeCase,
 };
@@ -863,6 +863,36 @@ fn only_a_statement_that_took_the_lock_is_responsible() {
                 .all(|one| { matches!(one, DerivedParticipantStatement::Suffered { .. }) })
         );
     }
+}
+
+/// The server opened the transaction for what the session runs or ran last, so the same look shows who took the lock.
+#[test]
+fn a_transaction_that_began_with_its_request_needs_no_second_question() {
+    let status = |end: Point, wait: &dyn Fn(&mut Point)| {
+        let mut waiter = behind("60", session("51"), 900);
+        wait(&mut waiter);
+        let mut case = WholeCase::default();
+        case.merge(read(&[waiter.clone(), end], true, &waiter.key, None)).unwrap();
+        case.judge(ANYBODY).verdict.status
+    };
+    let for_a_row = |waiter: &mut Point| *waiter = on_lock(waiter.clone(), "a row");
+    let runs = |text: &str| {
+        let statement = DefinitionPayload::from_redacted_text(text.into());
+        began_with_request(Point { statement, ..request("51") })
+    };
+    assert_eq!(status(runs("UPDATE orders"), &for_a_row), Status::StatementConfirmed);
+    let several = runs("BEGIN; UPDATE orders; UPDATE payments");
+    assert_eq!(status(several, &for_a_row), Status::CandidatesOnly, "one of them did it");
+    assert_eq!(status(without_text(runs("")), &for_a_row), Status::CandidatesOnly, "nobody read how many there are");
+    let ended = began_with_request(after_request(idle_session("51"), "10:58", "10:59"));
+    assert_eq!(status(ended, &for_a_row), Status::CandidatesOnly);
+
+    assert_eq!(status(request("51"), &for_a_row), Status::ActorOnly, "the transaction is older than its statement");
+    let for_a_name = |waiter: &mut Point| waiter.wait.as_mut().unwrap().native_type = Some("NAMED_LOCK".into());
+    let named = status(runs("UPDATE orders"), &for_a_name);
+    assert_eq!(named, Status::ActorOnly, "a session can have this lock from before its transaction");
+    let for_no_lock = |waiter: &mut Point| waiter.waiting_on_lock = Some(false);
+    assert_ne!(status(runs("UPDATE orders"), &for_no_lock), Status::StatementConfirmed);
 }
 
 /// The row of the poll shows only that the session was there. Who doubts the answer has to find the read that gave it.

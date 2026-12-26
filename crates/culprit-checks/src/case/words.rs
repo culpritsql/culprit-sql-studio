@@ -484,6 +484,7 @@ fn support_message(support: &DerivedStatementSupport) -> Message {
     match support {
         DerivedStatementSupport::WritesBlockedObject => message!("view.case.support.writes_blocked_object"),
         DerivedStatementSupport::OwnTransaction => message!("view.case.support.own_transaction"),
+        DerivedStatementSupport::InRequest => message!("view.case.support.in_request"),
         DerivedStatementSupport::InLastRequest { basis: DerivedLockBasis::ServerListed } => {
             message!("view.case.support.last_request_listed")
         }

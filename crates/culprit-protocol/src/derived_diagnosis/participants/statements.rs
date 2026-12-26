@@ -469,6 +469,9 @@ pub enum DerivedStatementSupport {
     /// The server opened its transaction for this one statement. Whether something else of the session has the lock, such as
     /// an open cursor, isn't known.
     OwnTransaction,
+    /// The transaction began in this request, which has several statements or whose text nobody read. So one of its
+    /// statements has the lock.
+    InRequest,
     /// The transaction began in this request, which has ended. So one of its statements has the lock.
     InLastRequest { basis: DerivedLockBasis },
     /// The transaction began before this request, which has ended and changes the object that the others wait for. An
@@ -496,6 +499,7 @@ impl DerivedStatementSupport {
         match self {
             Self::WritesBlockedObject
             | Self::OwnTransaction
+            | Self::InRequest
             | Self::LastRequestChangesObject
             | Self::HeldScarceResource
             | Self::WritesLog
@@ -512,6 +516,7 @@ impl DerivedStatementSupport {
         match self {
             Self::WritesBlockedObject
             | Self::OwnTransaction
+            | Self::InRequest
             | Self::InLastRequest { .. }
             | Self::LastRequestChangesObject
             | Self::HeldScarceResource

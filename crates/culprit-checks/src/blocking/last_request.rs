@@ -32,6 +32,16 @@ fn is_for_a_session_lock<L>(wait: &ActivityWait<L>, classifier: &(impl BlockingC
     resources.any(|resource| classifier.lock_can_belong_to_session(wait.native_type.as_deref(), resource))
 }
 
+/// Whether what the session runs, or ran last, took the lock that this wait is for: nothing else ran in its transaction,
+/// and that isn't a lock that a session can have without a transaction.
+pub(super) fn took_the_lock<S: ActivitySession, L: ActivityLock>(
+    wait: &ActivityWait<L>,
+    holder: &ActivityPoint<S, L>,
+    classifier: &(impl BlockingClassifier + ?Sized),
+) -> bool {
+    holder.session_context.transaction_began_with_request() && !is_for_a_session_lock(wait, classifier)
+}
+
 /// Whether a transaction is older than what its session runs, or ran last. Both ages are from one row, so they were
 /// measured at the same moment. Times that differ by no more than what the server rounds say nothing.
 pub(super) fn transaction_start<S, L>(

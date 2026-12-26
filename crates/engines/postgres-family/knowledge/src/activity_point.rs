@@ -45,6 +45,10 @@ pub struct BackendSample {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub transaction: Option<String>,
+    /// The transaction began with the query that the session runs or ran last, so nothing else ran in it before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub began_with_query: bool,
     /// How many wait for the session, if the server was asked for everybody who waits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -179,6 +183,10 @@ impl NativeSessionDetails for BackendSample {
         self.transaction.as_deref()
     }
 
+    fn transaction_began_with_request(&self) -> bool {
+        self.began_with_query
+    }
+
     fn counted_waiters(&self) -> Option<CountedWaiters> {
         self.waiters
     }
@@ -237,6 +245,7 @@ impl ActivityRow {
                 database_oid: self.database_oid,
                 database_name: self.database.clone(),
                 backend_type: self.backend_type,
+                began_with_query: self.began_with_query,
                 idle_ms: self.idle_ms,
                 ..BackendSample::default()
             },
@@ -411,6 +420,7 @@ mod tests {
             transaction_ms: Some(Counter::new(300_000)),
             idle_ms: Some(Counter::new(240_000)),
             open_transaction: true,
+            began_with_query: false,
             waited_lock: None,
             previous: None,
         };

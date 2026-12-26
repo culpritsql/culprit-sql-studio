@@ -89,6 +89,8 @@ pub trait BlockingClassifier {
     fn start_times_round_to_ms(&self) -> u64;
     /// Whether a session can hold the lock that somebody waits for without a transaction.
     fn lock_can_belong_to_session(&self, wait_type: Option<&str>, resource: Option<&str>) -> bool;
+    /// Whether this text is one statement. A client can send several of them together.
+    fn is_one_statement(&self, text: &str) -> bool;
 }
 
 impl BlockingClassifier for Profile {
@@ -139,6 +141,10 @@ impl BlockingClassifier for Profile {
 
     fn lock_can_belong_to_session(&self, wait_type: Option<&str>, resource: Option<&str>) -> bool {
         Profile::lock_can_belong_to_session(self, wait_type, resource)
+    }
+
+    fn is_one_statement(&self, text: &str) -> bool {
+        culprit_model::sql::single_statement_for_grammar(text, self.grammar()).is_ok()
     }
 }
 

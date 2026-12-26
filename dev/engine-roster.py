@@ -1613,6 +1613,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             *answer("has_established_generation(&self, key: &::culprit_model::ActivityKey) -> bool", "has_established_generation(own, key)"),
             *answer("open_transaction(&self) -> ::std::option::Option<&str>", "open_transaction(own)"),
             *answer("last_request(&self) -> ::std::option::Option<(&str, &str)>", "last_request(own)"),
+            *answer("transaction_began_with_request(&self) -> bool", "transaction_began_with_request(own)"),
             *answer(f"counted_waiters(&self) -> ::std::option::Option<{form}::CountedWaiters>", "counted_waiters(own)"),
             *answer("unseen_owner(&self, owner: &str) -> ::std::option::Option<&::culprit_model::derived_diagnosis::DerivedUnseen>",
                     "unseen_owner(own, owner)"),

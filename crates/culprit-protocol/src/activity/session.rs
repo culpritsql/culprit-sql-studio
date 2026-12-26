@@ -43,6 +43,11 @@ pub trait NativeSessionDetails: Sized {
     fn last_request(&self) -> Option<(&str, &str)> {
         None
     }
+    /// Whether nothing else ran in the open transaction before the request that the session runs or ran last, by the server's
+    /// own times. An engine says so only if its server keeps both of them exactly.
+    fn transaction_began_with_request(&self) -> bool {
+        false
+    }
     /// How many statements wait for this session. `None` if the server didn't count them.
     fn counted_waiters(&self) -> Option<CountedWaiters> {
         None
@@ -137,6 +142,10 @@ impl<S: BareSession> ActivitySession for S {
 
     fn last_request(&self) -> Option<(&str, &str)> {
         NativeSessionDetails::last_request(self)
+    }
+
+    fn transaction_began_with_request(&self) -> bool {
+        NativeSessionDetails::transaction_began_with_request(self)
     }
 
     fn counted_waiters(&self) -> Option<CountedWaiters> {
@@ -269,6 +278,10 @@ impl<Native: NativeSessionDetails> ActivitySession for ActivitySessionContext<Na
 
     fn last_request(&self) -> Option<(&str, &str)> {
         self.native.as_deref().and_then(Native::last_request)
+    }
+
+    fn transaction_began_with_request(&self) -> bool {
+        self.native.as_deref().is_some_and(Native::transaction_began_with_request)
     }
 
     fn counted_waiters(&self) -> Option<CountedWaiters> {

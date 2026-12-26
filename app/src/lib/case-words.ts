@@ -114,6 +114,7 @@ const ANSWERED: Record<AnsweredStatementKind, string> = {
 const SUPPORT: Record<Exclude<DerivedStatementSupport["kind"], "in-last-request">, string> = {
   "writes-blocked-object": key("view.case.support.writes_blocked_object"),
   "own-transaction": key("view.case.support.own_transaction"),
+  "in-request": key("view.case.support.in_request"),
   "last-request-changes-object": key("view.case.support.last_request_changes_object"),
   "seen-on-object": key("view.case.support.seen_on_object"),
   "held-scarce-resource": key("view.case.support.held_scarce_resource"),

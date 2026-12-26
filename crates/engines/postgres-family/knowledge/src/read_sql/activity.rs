@@ -7,7 +7,7 @@ use culprit_model::{
     derived_diagnosis::DerivedUnseen,
     i18n::{MessageValue, ReportText},
     identity::{ActivityKey, NativeActivityIdentity, NativeIdentity},
-    message,
+    message, parse_utc_instant,
     plan::{PayloadUnavailable, digest},
     time::canonical_time,
 };
@@ -58,10 +58,24 @@ pub struct ActivityRow {
     /// For how long the session has run nothing. None while it runs something.
     pub idle_ms: Option<Counter>,
     pub open_transaction: bool,
+    /// The transaction began with the query that the session runs or ran last, or during it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub began_with_query: bool,
     /// Which lock the session waits for. Two that wait for the same one have the same text here.
     pub waited_lock: Option<String>,
     /// What an idle session ran last. None when the query didn't ask for it.
     pub previous: Option<PreviousRequest>,
+}
+
+/// PostgreSQL takes both times from one clock reading for a query that a client sends as one text. `BEGIN` alone, and
+/// every part of a query that a driver sends in several messages, has a reading of its own, so the transaction is older
+/// then. A procedure that commits starts the next transaction after its own beginning.
+///
+/// A call of a function without a query has the text of the query before it, so nothing is said about one.
+fn began_with_query(row: &impl NativeRow) -> bool {
+    let time = |field| parse_utc_instant(row.value(field).flatten()?).ok();
+    time("transaction_start").zip(time("query_start")).is_some_and(|(transaction, query)| transaction >= query)
 }
 
 impl ActivityRow {
@@ -110,6 +124,7 @@ impl ActivityRow {
             transaction_ms: optional_counter(row, "transaction_ms")?,
             idle_ms: if active { None } else { optional_counter(row, "idle_ms")? },
             open_transaction: transaction.is_some(),
+            began_with_query: matches!(state, "active" | "idle in transaction") && began_with_query(row),
             waited_lock: row.value(WAITED_LOCK).flatten().map(str::to_owned),
             previous: if active {
                 None
@@ -624,6 +639,30 @@ mod tests {
             let failure = ready(acquire::<Row<0>, _>("42", grammar, 1, |_| std::future::ready(Err(reason.error()))));
             assert_eq!(CollectionStop::from_error(&failure.err().unwrap()), reason);
         }
+    }
+
+    /// Tried on PostgreSQL 14 and 18 and on YugabyteDB, with everything that a client can send before the statement that took
+    /// a lock, and with a procedure that commits.
+    #[test]
+    fn only_a_transaction_that_is_no_older_than_its_query_began_with_it() {
+        let began = |transaction: Option<&'static str>, query: Option<&'static str>, state: &'static str| {
+            let [at, pid, _, backend, _, oid, database, kind] = actor(NOW, Some("7"), state).0;
+            let of = [at, pid, ("state", Some(state)), backend, ("query_start", query), oid, database, kind];
+            let [a, b, c, d, e, f, g, h] = of;
+            let row = Row([a, b, c, d, e, f, g, h, ("transaction_start", transaction)]);
+            let found = ActivityRow::decode(&row, "42", culprit_yugabyte_portable::PROFILE.grammar()).unwrap().unwrap();
+            found.into_point().unwrap().session_context.began_with_query
+        };
+        let (earlier, later) = (Some("2026-01-17T10:12:06.999999Z"), Some("2026-01-17T10:12:07.000004Z"));
+        for state in ["active", "idle in transaction"] {
+            assert!(began(Some(NOW), Some(NOW), state), "{state}");
+            assert!(began(later, Some(NOW), state), "a procedure had committed: {state}");
+            assert!(!began(earlier, Some(NOW), state), "BEGIN came first: {state}");
+            assert!(!began(None, Some(NOW), state), "{state}");
+        }
+        assert!(!began(Some(NOW), None, "idle in transaction"));
+        assert!(!began(Some(NOW), Some(NOW), "fastpath function call"), "its text is that of the query before it");
+        assert!(!began(Some(NOW), Some(NOW), "idle in transaction (aborted)"), "it has no lock any more");
     }
 
     /// What a server answers that has more sessions than the poll takes, or exactly as many.

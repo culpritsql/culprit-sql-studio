@@ -44,6 +44,11 @@ pub trait ActivitySession {
     fn last_request(&self) -> Option<(&str, &str)> {
         None
     }
+    /// Whether nothing else ran in the open transaction before the request that the session runs or ran last, by the server's
+    /// own times. An engine says so only if its server keeps both of them exactly.
+    fn transaction_began_with_request(&self) -> bool {
+        false
+    }
     /// How many statements wait for this session. `None` if the server didn't count them.
     fn counted_waiters(&self) -> Option<CountedWaiters> {
         None
@@ -434,6 +439,10 @@ impl<S: ActivitySession> ActivitySession for Option<Box<S>> {
     }
     fn last_request(&self) -> Option<(&str, &str)> {
         self.as_deref().and_then(S::last_request)
+    }
+
+    fn transaction_began_with_request(&self) -> bool {
+        self.as_deref().is_some_and(S::transaction_began_with_request)
     }
 
     fn counted_waiters(&self) -> Option<CountedWaiters> {

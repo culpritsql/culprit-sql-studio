@@ -2279,6 +2279,9 @@ macro_rules! engine_sessions {
             fn last_request(&self) -> ::std::option::Option<(&str, &str)> {
                 match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::last_request(own), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::last_request(own), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::last_request(own), }
             }
+            fn transaction_began_with_request(&self) -> bool {
+                match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::transaction_began_with_request(own), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::transaction_began_with_request(own), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::transaction_began_with_request(own), }
+            }
             fn counted_waiters(&self) -> ::std::option::Option<::culprit_protocol::activity::CountedWaiters> {
                 match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::counted_waiters(own), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::counted_waiters(own), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::counted_waiters(own), }
             }

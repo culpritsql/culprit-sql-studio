@@ -198,6 +198,7 @@ fn a_statement_says_what_its_sql_may_be_used_for() {
     let supports = [
         DerivedStatementSupport::WritesBlockedObject,
         DerivedStatementSupport::OwnTransaction,
+        DerivedStatementSupport::InRequest,
         DerivedStatementSupport::InLastRequest { basis: DerivedLockBasis::ServerListed },
         DerivedStatementSupport::InLastRequest { basis: DerivedLockBasis::ConcludedFromTransaction },
         DerivedStatementSupport::SeenOnObject { observed_at: AT.into(), evidence: vec![receipt()] },
@@ -211,7 +212,7 @@ fn a_statement_says_what_its_sql_may_be_used_for() {
     ];
     let supports = all_differ(supports.map(|reason| Message::from(supported(reason))));
     assert!(supports.iter().all(|text| text.starts_with("This statement may be responsible. ")), "{supports:#?}");
-    assert!(supports[4].contains(AT));
+    assert!(supports[5].contains(AT));
 
     let proven = |proof: DerivedStatementProof| {
         let identity = DerivedStatementIdentity::Native(NativeIdentity::new("0xab"));
