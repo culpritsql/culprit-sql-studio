@@ -1,10 +1,10 @@
 //! A connection that waits for a worker has no request yet, so no poll sees it. The recorded read of the queue opens its
 //! incident, by the limits of every other wait.
 use super::{
-    CaptureIdentity, CollectionDescription, DatabaseIdentity, DiagnosticCheckpoint, DiagnosticEvidenceRef,
-    DiagnosticObservationUpdate, DiagnosticOriginalRow, ExportedRecord, NativeIdentity, SnapshotDataset,
-    SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage,
-    TelemetryRecord, digest,
+    CaptureIdentity, CaptureRevision, CollectionDescription, DatabaseIdentity, DiagnosticCheckpoint,
+    DiagnosticEvidenceRef, DiagnosticObservationUpdate, DiagnosticOriginalRow, ExportedRecord, NativeIdentity,
+    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
+    StateSourceCoverage, TelemetryRecord, digest,
 };
 use crate::telemetry::observe_diagnostic_original;
 use culprit_checks::blocking::watched;
@@ -52,10 +52,12 @@ fn read(minute: u32, queue: QueueSample, before: Option<&DiagnosticCheckpoint>) 
         }),
     };
     let roster = culprit_portable_roster::builtin_roster();
-    let somebody_waits = queue.has_waiting_workers(queue.kind.source_id());
+    // The collector numbers every capture that it keeps.
+    let revision =
+        CaptureRevision { outbox_id: "outbox".into(), owner_epoch: "1".into(), sequence: (minute + 1).to_string() };
     let row = ExportedRecord::new_in(
         &source,
-        &CaptureIdentity { observation_id: format!("queue-{minute}"), revision: None },
+        &CaptureIdentity { observation_id: format!("queue-{minute}"), revision: Some(revision) },
         TelemetryRecord::Operational(crate::Observation::engine_sample(
             queue.kind.source_id(),
             queue.kind.observation_key(),
@@ -65,8 +67,8 @@ fn read(minute: u32, queue: QueueSample, before: Option<&DiagnosticCheckpoint>) 
     )
     .unwrap();
     let reference = DiagnosticEvidenceRef::from_export(&source, &digest(at.as_bytes()), &row, 0).unwrap();
-    let original = DiagnosticOriginalRow { reference: &reference, record: &row.record };
-    let rows = Vec::from_iter(somebody_waits.then_some(original));
+    // The collector hands over every row of the read, also one that says that nobody waits.
+    let rows = [DiagnosticOriginalRow { reference: &reference, record: &row.record }];
     observe_diagnostic_original(&source, &reference.capture_ref(), &rows, before, &[], &at).unwrap()
 }
 
