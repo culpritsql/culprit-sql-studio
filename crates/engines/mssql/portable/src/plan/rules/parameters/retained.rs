@@ -23,7 +23,7 @@ pub fn retained_parameter_mechanism<F: NativePlanFacts>(view: PlanView<'_, F>) -
     let policy = view.policy();
     let context = plan.facts.parameter_context.as_ref().filter(|context| context.is_valid())?;
     let cx = Cx::new(plan, &policy);
-    if !cx.node_ids_unique || !has_runtime_evidence(&cx) {
+    if !cx.node_ids_unique || !cx.nodes.iter().any(|node| node.has_run()) {
         return None;
     }
     let lookup_nodes: std::collections::BTreeSet<u32> = cx
@@ -69,15 +69,6 @@ pub fn retained_parameter_mechanism<F: NativePlanFacts>(view: PlanView<'_, F>) -
         .map(|node| node.id)
         .collect();
     (!scan_nodes.is_empty()).then_some(RetainedParameterMechanism::CachedSelectiveScan { scan_nodes })
-}
-
-fn has_runtime_evidence(cx: &Cx) -> bool {
-    cx.nodes.iter().any(|node| {
-        node.act_rows.is_some_and(|rows| rows.is_finite() && rows >= 0.0)
-            && node
-                .act_executions
-                .is_some_and(|executions| executions.is_finite() && executions >= 1.0 && executions.fract() == 0.0)
-    })
 }
 
 fn cached_selective_scan(node: &PlanNode, context: &PlanParameterContext, grammar: &GrammarProfile) -> bool {

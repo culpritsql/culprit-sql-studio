@@ -40,7 +40,7 @@ pub(super) fn context(cx: &Cx) -> Vec<Draft> {
     let Some(context) = parameter_context_for(cx.input).filter(|context| context.is_valid()) else {
         return Vec::new();
     };
-    if cx.plan.kind != PlanKind::Actual || !has_runtime_evidence(cx) {
+    if cx.plan.kind != PlanKind::Actual || !cx.nodes.iter().any(|node| node.has_run()) {
         return Vec::new();
     }
     let differences: Vec<_> = context
@@ -168,13 +168,4 @@ fn parameter_label(parameter: &PlanParameter) -> Message {
         Some(data_type) => message!("insight.parameter_context.named_type", parameter = name, data_type = data_type),
         None => message!("insight.parameter_context.unknown_type", parameter = name),
     }
-}
-
-fn has_runtime_evidence(cx: &Cx) -> bool {
-    cx.nodes.iter().any(|node| {
-        node.act_rows.is_some_and(|rows| rows.is_finite() && rows >= 0.0)
-            && node
-                .act_executions
-                .is_some_and(|executions| executions.is_finite() && executions >= 1.0 && executions.fract() == 0.0)
-    })
 }

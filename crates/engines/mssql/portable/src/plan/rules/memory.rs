@@ -39,12 +39,7 @@ pub(in crate::plan) fn disabled_feedback(plan: &PortablePlan) -> Option<&PlanMem
         && feedback.is_valid()
         && feedback.runtime_observed
         && feedback.state == PlanMemoryGrantFeedbackState::DisabledUnstable
-        && plan.nodes().iter().any(|node| {
-            node.act_rows.is_some_and(|rows| rows.is_finite() && rows >= 0.0)
-                && node
-                    .act_executions
-                    .is_some_and(|executions| executions.is_finite() && executions >= 1.0 && executions.fract() == 0.0)
-        }))
+        && plan.nodes().iter().any(|node| node.has_run()))
     .then_some(feedback)
 }
 

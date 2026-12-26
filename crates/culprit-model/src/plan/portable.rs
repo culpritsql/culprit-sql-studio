@@ -261,6 +261,14 @@ impl PlanNode {
         self.est_rows * self.est_executions.max(1.0)
     }
 
+    /// Whether the plan has the rows and the runs of this operator from a real execution. A saved plan can claim to be an
+    /// actual one without them.
+    pub fn has_run(&self) -> bool {
+        // PostgreSQL gives the rows of one run on average, so all of them together can be a fraction.
+        self.act_rows.is_some_and(|rows| rows.is_finite() && rows >= 0.0)
+            && self.act_executions.is_some_and(|runs| super::access::exact_count(runs) && runs >= 1.0)
+    }
+
     /// How many times the operator ran, counted the way its estimate counts executions: measured when the plan has
     /// actual counts (0 when it never ran; a parallel operator that ran once on each thread counts once), else as
     /// estimated.
