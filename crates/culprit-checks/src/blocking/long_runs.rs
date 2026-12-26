@@ -6,35 +6,46 @@ use super::{
     recurring::{POLL_COVERS_MS, QUIET_MS},
     waits::{waited_ms, waits_for_lock},
 };
-use crate::ledger::KNOWN_RUN_LEAST_MS;
+use crate::ledger::{KNOWN_RUN_LEAST_MS, began_in};
 use culprit_model::{
     ActivityKey, Counter, UtcInstant,
     i18n::{Message, MessageValue},
+    ledger::UtcHour,
     message,
     workload::family::WorkExtent,
 };
 use culprit_protocol::{
     activity::{ActivityPoint, ActivitySession, RunKey},
-    blocking::{LongRequest, LongRun, LongRuns, MAX_LISTED_RUNS, MAX_LONG_REQUESTS, MAX_RUN_KEYS, PollWatch, UsualRun},
+    blocking::{
+        LongRequest, LongRun, LongRuns, MAX_LISTED_RUNS, MAX_LONG_REQUESTS, MAX_RUN_KEYS, PollWatch, UsualRun,
+        UsualRunOf,
+    },
     collector_fleet::ActivityPolicy,
 };
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
+
+/// One question for the ledger: how long did this work take before? The answer can depend on when a request began.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct EarlierRuns {
+    pub key: RunKey,
+    pub began: UtcHour,
+}
 
 /// What the time of a request is compared with.
 #[derive(Clone, Copy)]
 pub struct RunLimits<'a> {
     pub policy: &'a ActivityPolicy,
     /// What the ledger knows of the work that [`runs_to_look_up`] named.
-    known: Option<&'a BTreeMap<RunKey, UsualRun>>,
+    known: Option<&'a BTreeMap<EarlierRuns, UsualRun>>,
 }
 
 impl<'a> RunLimits<'a> {
-    pub fn with_earlier_runs(policy: &'a ActivityPolicy, known: &'a BTreeMap<RunKey, UsualRun>) -> Self {
+    pub fn with_earlier_runs(policy: &'a ActivityPolicy, known: &'a BTreeMap<EarlierRuns, UsualRun>) -> Self {
         Self { policy, known: Some(known) }
     }
 
-    pub fn known(&self) -> Option<&'a BTreeMap<RunKey, UsualRun>> {
+    pub fn known(&self) -> Option<&'a BTreeMap<EarlierRuns, UsualRun>> {
         self.known
     }
 }
@@ -51,14 +62,16 @@ impl<'a> From<&'a ActivityPolicy> for RunLimits<'a> {
 pub fn runs_to_look_up<'a, S: ActivitySession + 'a, L: 'a>(
     rows: impl IntoIterator<Item = &'a ActivityPoint<S, L>>,
     before: Option<&PollWatch>,
-) -> BTreeSet<RunKey> {
+    at: &UtcInstant,
+) -> BTreeSet<EarlierRuns> {
     let known = before.map(|last| last.long.as_slice()).unwrap_or_default();
     let mut wanted = BTreeSet::new();
     for row in rows.into_iter().filter(|row| runs_for_long(row)) {
         let earlier = find(known, &row.key);
-        if earlier.is_none_or(|one| one.usual.is_none()) {
-            wanted.extend(row.run_keys().into_iter().filter(|key| earlier.is_none_or(|one| !one.keys.contains(key))));
-        }
+        let Some(ran) = row.elapsed_ms.filter(|_| earlier.is_none_or(|one| one.usual.is_none())) else { continue };
+        let is_new = |key: &RunKey| earlier.is_none_or(|one| !one.keys.contains(key));
+        let began = began_in(at, ran);
+        wanted.extend(row.run_keys().into_iter().filter(is_new).map(|key| EarlierRuns { key, began }));
     }
     wanted
 }
@@ -95,7 +108,9 @@ pub fn long_requests<'a, S: ActivitySession + 'a, L: 'a>(
         }
         // The first look that finds an earlier run decides. The longest of everything that a request runs would be too long.
         let usual = earlier.and_then(|one| one.usual.clone());
-        let usual = usual.or_else(|| now.iter().find_map(|key| limits.known?.get(key).cloned()));
+        let began = began_in(&watch.at, row.elapsed_ms?);
+        let earlier_runs = |key: &RunKey| limits.known?.get(&EarlierRuns { key: key.clone(), began }).cloned();
+        let usual = usual.or_else(|| now.iter().find_map(earlier_runs));
         let longest = row.elapsed_ms?.max(earlier.map(|one| one.longest_ms).unwrap_or(Counter::new(0)));
         let waits = waited_ms(row).filter(|_| waits_for_lock(row)).map_or(0, Counter::get);
         // The poll before counted the wait up to then.
@@ -176,11 +191,18 @@ pub fn how_long(case: &LongRuns) -> Vec<Message> {
     let Some(ran) = case.runs.iter().map(|run| run.longest_ms).max().map(duration) else { return vec![] };
     let said = match &case.usual {
         None => message!("view.long_runs.no_earlier_run", ran = ran),
-        Some(UsualRun { longest_ms, extent, .. }) => {
+        Some(UsualRun { longest_ms, extent, of, .. }) => {
             let usual = duration(*longest_ms);
-            match extent {
-                WorkExtent::Exact => message!("view.long_runs.compared", ran = ran, usual = usual),
-                WorkExtent::AtLeast => message!("view.long_runs.compared_at_least", ran = ran, usual = usual),
+            match (of, extent) {
+                (UsualRunOf::Work, WorkExtent::Exact) => message!("view.long_runs.compared", ran = ran, usual = usual),
+                (UsualRunOf::Work, WorkExtent::AtLeast) => {
+                    message!("view.long_runs.compared_at_least", ran = ran, usual = usual)
+                }
+                // Only the polls know such a request, so they saw a part of its time at most.
+                (UsualRunOf::CallerAtThisHour, _) => {
+                    message!("view.long_runs.compared_caller_hour", ran = ran, usual = usual)
+                }
+                (UsualRunOf::Caller, _) => message!("view.long_runs.compared_caller", ran = ran, usual = usual),
             }
         }
     };

@@ -2182,10 +2182,18 @@ Culprit asks its own records only, and once for each request. What they know dep
 - SQL Server measures the whole request. If that is one statement, Query Store has its longest run by the same hash. If it's
   a procedure that the client called, or a batch of several statements, only the polls know how long it takes: at least as
   long as they saw it run. A procedure that was dropped and created again is a new one.
+- Inside a nested call, SQL Server names only the inner procedure or statement. Then Culprit compares the request with
+  earlier ones of the same login and program that ran the same part and began in the same hour of the day, or in the one
+  before or after. If it saw them in more than half of the hours of the day, all of them count. The same goes for a batch
+  whose text changes each time, for example because of a date in it. Without a login or a program, 5 minutes apply.
 - ClickHouse's requests aren't recognized yet, so 5 minutes apply.
 
 A run that spent more than half of its time waiting for a lock doesn't become normal, and neither does a request that
 pauses between its rounds. A job that runs less often than every 11 days counts as unknown each time.
+
+Two jobs with the same login and program that run the same part at about the same time look like one. If the shorter one
+hangs, its incident opens only after twice the time of the longer one. If it hangs because it waits for a lock, the wait
+opens an incident of its own after a second.
 
 Run `python3 -B dev/smoke-providers.py postgres-short-blocker` to replay this case on disposable PostgreSQL.
 The fixture holds a native lock for 20 seconds, samples once at 10 seconds, and uses the focused reader to

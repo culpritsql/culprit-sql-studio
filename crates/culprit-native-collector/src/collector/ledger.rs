@@ -71,7 +71,7 @@ pub(crate) fn save_runs<'r>(
     let scope = rules::scope_of_polls(database);
     let mut changed = BTreeSet::new();
     for run in runs {
-        let hour = rules::began_in(run);
+        let hour = rules::began_in(&run.seen_at, run.longest_ms);
         if is_closed(tx, &scope, hour)? {
             continue;
         }

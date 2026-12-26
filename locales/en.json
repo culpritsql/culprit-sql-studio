@@ -12666,6 +12666,8 @@
   "view.list.triggers": "triggers",
   "view.long_runs.compared": "The activity polls saw it run for {ran}. The longest earlier run took {usual}.",
   "view.long_runs.compared_at_least": "The activity polls saw it run for {ran}. The longest earlier run took at least {usual}.",
+  "view.long_runs.compared_caller": "The activity polls saw it run for {ran}. The longest request of the same login and program with the same procedure or statement in it took at least {usual}.",
+  "view.long_runs.compared_caller_hour": "The activity polls saw it run for {ran}. The longest request that the same login and program sent at about this hour, with the same procedure or statement in it, took at least {usual}.",
   "view.long_runs.no_earlier_run": "The activity polls saw it run for {ran}. No earlier run is known.",
   "view.maintenance.entry.blocking": "Native lock-wait references identify this session as blocking {count} observed requests. The current maintenance statement is session context; these references do not establish which statement acquired the locks.",
   "view.maintenance.entry.both": "This maintenance request is waiting on a native lock, and native lock-wait references identify its session as blocking {count} observed requests. These directions are independent; the current statement is not proven to have acquired those locks.",

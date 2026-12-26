@@ -811,6 +811,7 @@ fn export_protocol_declarations() {
     blocking::ShortWaits::export(&config).unwrap();
     blocking::UnmeasuredWait::export(&config).unwrap();
     blocking::UsualRun::export(&config).unwrap();
+    blocking::UsualRunOf::export(&config).unwrap();
     blocking::WaitCrowd::export(&config).unwrap();
     blocking::WaitHead::export(&config).unwrap();
     blocking::WaitRecurrence::export(&config).unwrap();

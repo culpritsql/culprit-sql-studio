@@ -16,6 +16,11 @@ pub enum CauseSubject {
     Code {
         id: CodeIdentity,
     },
+    /// What one login and one program send again and again. Only a part of what it runs is known, so the digest stands for
+    /// all three.
+    Request {
+        id: Digest,
+    },
     /// A table or a procedure. `part` names an index or a constraint of the table.
     Object {
         schema: String,
@@ -48,7 +53,7 @@ impl CauseSubject {
     pub fn is_valid(&self) -> bool {
         let named = |names: &[&str]| names.iter().all(|name| !name.is_empty());
         match self {
-            Self::Database | Self::Statement { .. } => true,
+            Self::Database | Self::Statement { .. } | Self::Request { .. } => true,
             Self::Code { id } => id.is_valid(),
             Self::Object { schema, name, part } => named(&[schema, name, part.as_deref().unwrap_or("-")]),
             Self::Shared { resource } => named(&[resource]),

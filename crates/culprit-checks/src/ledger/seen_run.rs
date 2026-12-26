@@ -1,7 +1,7 @@
 //! The longest runs that the polls saw, by the hour in which they began. No statistics say how long a procedure or a batch
 //! takes.
 use culprit_model::{
-    Digest, Result,
+    Counter, Digest, Result, UtcInstant,
     cause::CauseSubject,
     ledger::{Covered, HourPage, LedgerKey, LedgerMeasure, LedgerValue, UtcHour},
     workload::family::StatementId,
@@ -23,21 +23,21 @@ pub(super) fn is_of_polls(page: &HourPage) -> bool {
     page.source == SOURCE
 }
 
-/// The hour in which a run began.
-pub fn began_in(run: &LongRequest) -> UtcHour {
-    UtcHour(began_at(run).div_euclid(3_600))
+/// The hour in which a run began that had gone on for so long at this moment.
+pub fn began_in(seen_at: &UtcInstant, ran: Counter) -> UtcHour {
+    UtcHour(began_at(seen_at, ran).div_euclid(3_600))
 }
 
-fn began_at(run: &LongRequest) -> i64 {
-    let ran = i64::try_from(run.longest_ms.get() / 1_000).unwrap_or(i64::MAX);
-    run.seen_at.datetime().timestamp().saturating_sub(ran)
+fn began_at(seen_at: &UtcInstant, ran: Counter) -> i64 {
+    let ran = i64::try_from(ran.get() / 1_000).unwrap_or(i64::MAX);
+    seen_at.datetime().timestamp().saturating_sub(ran)
 }
 
 /// The page of this hour with a run that began in it. `None` if the page has all of it already.
 pub fn with_run(page: Option<HourPage>, scope: &str, run: &LongRequest) -> Result<Option<HourPage>> {
-    let hour = began_in(run);
+    let hour = began_in(&run.seen_at, run.longest_ms);
     let second = |at: i64| u16::try_from((at - hour.0 * 3_600).clamp(0, 3_600)).unwrap_or_default();
-    let began = began_at(run);
+    let began = began_at(&run.seen_at, run.longest_ms);
     let covered = Covered::part(second(began), second(began.max(run.seen_at.datetime().timestamp()) + 1))?;
     let input = Digest::json(run)
         .map_err(|_| culprit_model::Error::internal(culprit_model::t!("collection.invalid_source")))?;
@@ -83,6 +83,7 @@ fn subject(key: &RunKey) -> CauseSubject {
             CauseSubject::Statement { id: StatementId::HashOnly { hash: hash.clone(), schema: None } }
         }
         RunKey::Code { id } => CauseSubject::Code { id: id.clone() },
+        RunKey::Request { id } => CauseSubject::Request { id: id.clone() },
     }
 }
 

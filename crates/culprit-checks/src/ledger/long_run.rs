@@ -6,11 +6,19 @@ use culprit_model::{
     ledger::{LedgerMeasure, UtcHour},
     workload::family::{StatementId, WorkExtent},
 };
-use culprit_protocol::{activity::RunKey, blocking::UsualRun, collector_fleet::UNKNOWN_RUN_MS};
-use std::collections::BTreeMap;
+use culprit_protocol::{
+    activity::RunKey,
+    blocking::{UsualRun, UsualRunOf},
+    collector_fleet::UNKNOWN_RUN_MS,
+};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A run that is shorter is never long, however quick the work usually is.
 pub const KNOWN_RUN_LEAST_MS: u32 = 60_000;
+
+const HOURS_OF_DAY: i64 = 24;
+/// Work that was seen in more hours of the day than this isn't a job for one of them.
+const MOST_HOURS: usize = 12;
 
 /// The longest run of an hour.
 #[derive(Clone, Copy)]
@@ -19,11 +27,11 @@ struct Longest {
     extent: WorkExtent,
 }
 
-/// What the hours of these ledgers say about work with this key. Each of them is of one history of the database, or of its
-/// polls. `None` if none of them has a run that ended.
-pub fn usual_run(ledgers: &[Ledger], key: &RunKey) -> Option<UsualRun> {
+/// What the hours of these ledgers say about work with this key that began in this hour. Each of them is of one history of
+/// the database, or of its polls. `None` if none of them has a run that ended.
+pub fn usual_run(ledgers: &[Ledger], key: &RunKey, began: UtcHour) -> Option<UsualRun> {
     let growth = HeavyHour::LIMIT.growth;
-    let runs: Vec<_> = longest_of_each_hour(ledgers, key).into_values().collect();
+    let (of, runs) = runs_that_count(longest_of_each_hour(ledgers, key), key, began);
     let mut normal = Vec::new();
     for (at, &run) in runs.iter().enumerate() {
         // Nobody knows yet what is normal, or it's a run like others. One that is far above all of them can be a
@@ -39,7 +47,27 @@ pub fn usual_run(ledgers: &[Ledger], key: &RunKey) -> Option<UsualRun> {
     let is_known = normal.len() >= usize::from(growth.earlier_hours);
     let least = if is_known { KNOWN_RUN_LEAST_MS } else { UNKNOWN_RUN_MS };
     let longest_ms = Counter::new(longest.ms.ceil() as u64);
-    Some(UsualRun { longest_ms, extent: longest.extent, limit_ms: limit(longest.ms, least) })
+    Some(UsualRun { longest_ms, extent: longest.extent, of, limit_ms: limit(longest.ms, least) })
+}
+
+/// Of a request that is recognized by one of its parts, only those that began at about this time of the day count: in the
+/// same hour of the day or in the one before or after. A change of the clocks moves a job by an hour, too. What runs in most
+/// hours of the day belongs to no time of it.
+fn runs_that_count(runs: BTreeMap<UtcHour, Longest>, key: &RunKey, began: UtcHour) -> (UsualRunOf, Vec<Longest>) {
+    let of_day = |hour: UtcHour| hour.0.rem_euclid(HOURS_OF_DAY);
+    let is_near = |hour: UtcHour| {
+        let apart = (of_day(hour) - of_day(began)).rem_euclid(HOURS_OF_DAY);
+        apart.min(HOURS_OF_DAY - apart) <= 1
+    };
+    let is_exact = matches!(key, RunKey::Statement { .. } | RunKey::Code { .. });
+    let hours: BTreeSet<_> = runs.keys().map(|hour| of_day(*hour)).collect();
+    let of = match () {
+        () if is_exact => UsualRunOf::Work,
+        () if hours.len() > MOST_HOURS => UsualRunOf::Caller,
+        () => UsualRunOf::CallerAtThisHour,
+    };
+    let counts = |hour: UtcHour| of != UsualRunOf::CallerAtThisHour || is_near(hour);
+    (of, runs.into_iter().filter(|(hour, _)| counts(*hour)).map(|(_, run)| run).collect())
 }
 
 fn is_long(run: Longest, normal: &[Longest]) -> bool {
@@ -85,6 +113,7 @@ fn is_run_of(subject: &CauseSubject, wanted: &RunKey) -> bool {
             RunKey::Statement { hash: wanted },
         ) => hash == wanted,
         (CauseSubject::Code { id }, RunKey::Code { id: wanted }) => id == wanted,
+        (CauseSubject::Request { id }, RunKey::Request { id: wanted }) => id == wanted,
         _ => false,
     }
 }

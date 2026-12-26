@@ -19,7 +19,7 @@ pub use identity::{
     mssql_text_identity,
 };
 mod run_key;
-pub(crate) use run_key::run_key;
+pub(crate) use run_key::run_keys;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]

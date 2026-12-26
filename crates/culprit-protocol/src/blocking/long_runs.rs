@@ -42,8 +42,23 @@ pub struct UsualRun {
     pub longest_ms: Counter,
     /// `AtLeast` if only polls saw that run, because it went on after the last of them.
     pub extent: WorkExtent,
+    pub of: UsualRunOf,
     /// From here on, a run takes far longer than any before it.
     pub limit_ms: u32,
+}
+
+/// Which earlier runs count.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub enum UsualRunOf {
+    /// Those of the same work.
+    Work,
+    /// Requests of the same login and program that ran the same part at about this time of the day.
+    CallerAtThisHour,
+    /// The same, at any time, because it runs in most hours of the day.
+    Caller,
 }
 
 /// Runs of the same work that all took too long.

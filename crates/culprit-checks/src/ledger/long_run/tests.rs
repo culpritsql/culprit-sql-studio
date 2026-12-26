@@ -2,7 +2,10 @@ use super::{
     super::{HoursBefore, tests::*},
     *,
 };
-use culprit_model::ledger::{Covered, HourPage, LedgerKey};
+use culprit_model::{
+    Digest,
+    ledger::{Covered, HourPage, LedgerKey},
+};
 
 const MINUTE: f64 = 60_000.0;
 
@@ -13,7 +16,7 @@ fn longest(hour: i64, id: StatementId, minutes: f64) -> HourPage {
 }
 
 fn usual(pages: Vec<HourPage>) -> Option<UsualRun> {
-    usual_run(&[open(pages, HoursBefore { before: UtcHour(200), hours: 200 })], &statement("0A"))
+    usual_run(&[open(pages, HoursBefore { before: UtcHour(200), hours: 200 })], &statement("0A"), UtcHour(199))
 }
 
 fn statement(hash: &str) -> RunKey {
@@ -75,9 +78,55 @@ fn the_longest_of_the_statistics_and_the_polls_counts_and_only_the_polls_say_at_
     let both = |statistics, polls| {
         let ledgers = [vec![longest(100, with_text("SELECT 1"), statistics)], vec![of_polls(polls)]]
             .map(|pages| open(pages, window));
-        let run = usual_run(&ledgers, &statement("0A")).unwrap();
+        let run = usual_run(&ledgers, &statement("0A"), UtcHour(199)).unwrap();
         (run.longest_ms.get() as f64 / MINUTE, run.extent)
     };
     assert_eq!(both(9.0, 8.0), (9.0, WorkExtent::Exact));
     assert_eq!(both(9.0, 9.5), (9.5, WorkExtent::AtLeast));
+}
+
+/// Runs of one caller in these hours, all of which took so many minutes. What is known in the hour `began`, with its limit?
+fn of_caller(seen: impl IntoIterator<Item = (i64, f64)>, began: i64) -> Option<(f64, UsualRunOf)> {
+    let id = Digest::sha256(b"loader, jobs and a part");
+    let subject = CauseSubject::Request { id: id.clone() };
+    let key = LedgerKey { subject, by: None, measure: LedgerMeasure::LongestRun };
+    let pages = seen.into_iter().map(|(hour, minutes)| {
+        let value = super::super::tests::highest(minutes * MINUTE);
+        let page = page(1, Covered::whole(), &[(key.clone(), value)]);
+        HourPage { measured: [LedgerMeasure::LongestRun].into(), ..at(hour, page) }
+    });
+    let ledger = [open(pages.collect(), HoursBefore { before: UtcHour(began + 1), hours: 11 * 24 })];
+    let run = usual_run(&ledger, &RunKey::Request { id }, UtcHour(began))?;
+    Some((run.longest_ms.get() as f64 / MINUTE, run.of))
+}
+
+const NIGHT: i64 = 24 * 1_000;
+
+#[test]
+fn a_request_known_by_a_part_is_compared_with_those_at_about_the_same_hour_of_the_day() {
+    use UsualRunOf::CallerAtThisHour;
+    let at = |hour| of_caller([(NIGHT + 2, 40.0)], NIGHT + 24 + hour);
+    for hour in [1, 2, 3] {
+        assert_eq!(at(hour), Some((40.0, CallerAtThisHour)), "a change of the clocks moves it by one hour");
+    }
+    for hour in [0, 4, 14] {
+        assert_eq!(at(hour), None);
+    }
+}
+
+#[test]
+fn the_hour_before_midnight_is_next_to_the_one_after_it() {
+    let next_day = NIGHT + 24;
+    assert!(of_caller([(NIGHT + 23, 40.0)], next_day + 24).is_some());
+    assert!(of_caller([(NIGHT, 40.0)], next_day + 23).is_some());
+    assert!(of_caller([(NIGHT + 23, 40.0)], next_day + 25).is_none());
+}
+
+/// Then it's no job for one hour of the day, and one long run between many short ones stays an exception.
+#[test]
+fn what_runs_in_most_hours_of_the_day_is_compared_with_all_of_them() {
+    let runs = |hours: i64| (0..hours).map(|hour| (NIGHT + hour, if hour == 5 { 40.0 } else { 2.0 }));
+    assert_eq!(of_caller(runs(12), NIGHT + 24 + 5), Some((40.0, UsualRunOf::CallerAtThisHour)));
+    assert_eq!(of_caller(runs(13), NIGHT + 24 + 5), Some((2.0, UsualRunOf::Caller)));
+    assert_eq!(of_caller(runs(13), NIGHT + 24 + 18), Some((2.0, UsualRunOf::Caller)));
 }

@@ -42,7 +42,12 @@ fn statement(hash: &str) -> RunKey {
 
 fn usual(minutes: u64) -> UsualRun {
     let longest_ms = Counter::new(minutes * MINUTE);
-    UsualRun { longest_ms, extent: WorkExtent::Exact, limit_ms: 2 * longest_ms.get() as u32 }
+    UsualRun { longest_ms, extent: WorkExtent::Exact, of: UsualRunOf::Work, limit_ms: 2 * longest_ms.get() as u32 }
+}
+
+/// In the first hour of 13 November.
+fn began_at_midnight(key: RunKey) -> EarlierRuns {
+    EarlierRuns { key, began: UtcHour::containing(&UtcInstant::parse("2026-11-13T00:00:00Z").unwrap()) }
 }
 
 #[derive(Default)]
@@ -61,15 +66,15 @@ impl LedgerPages for Pages {
 
 impl Pages {
     fn save(&mut self, run: &LongRequest) {
-        let at = self.0.iter().position(|page| page.hour == began_in(run));
+        let at = self.0.iter().position(|page| page.hour == began_in(&run.seen_at, run.longest_ms));
         let page = at.map(|at| self.0.remove(at));
         self.0.extend(with_run(page.clone(), &scope_of_polls(DATABASE), run).unwrap().or(page));
     }
 
-    fn known(&self, wanted: BTreeSet<RunKey>, at: &UtcInstant) -> BTreeMap<RunKey, UsualRun> {
+    fn known(&self, wanted: BTreeSet<EarlierRuns>, at: &UtcInstant) -> BTreeMap<EarlierRuns, UsualRun> {
         let window = HoursBefore { before: UtcHour(UtcHour::containing(at).0 + 1), hours: 11 * 24 };
         let ledger = [Ledger::open(self, &scope_of_polls(DATABASE), window).unwrap()];
-        wanted.into_iter().filter_map(|key| Some((key.clone(), usual_run(&ledger, &key)?))).collect()
+        wanted.into_iter().filter_map(|run| Some((run.clone(), usual_run(&ledger, &run.key, run.began)?))).collect()
     }
 }
 
@@ -86,7 +91,7 @@ impl Polls {
         let (day, hour, minute) = (13 + minute / 1_440, minute / 60 % 24, minute % 60);
         let at = UtcInstant::parse(&format!("2026-11-{day}T{hour:02}:{minute:02}:00Z")).unwrap();
         let before = self.last.take();
-        let known = self.pages.known(runs_to_look_up(rows, before.as_ref()), &at);
+        let known = self.pages.known(runs_to_look_up(rows, before.as_ref(), &at), &at);
         let policy = ActivityPolicy::default();
         let mut watch = watched(before.as_ref(), &"a".repeat(64), &at, complete);
         watch_pauses(rows, complete, before.as_ref(), &mut watch);
@@ -112,8 +117,9 @@ impl Polls {
         }
         polls.take(minutes, true, &[]);
         let at = polls.last.unwrap().at;
-        let known = polls.pages.known([statement("0A")].into(), &at);
-        known.get(&statement("0A")).map(|run| run.longest_ms.get() / MINUTE)
+        let wanted = EarlierRuns { key: statement("0A"), began: UtcHour::containing(&at) };
+        let known = polls.pages.known([wanted].into(), &at);
+        known.values().next().map(|run| run.longest_ms.get() / MINUTE)
     }
 }
 
@@ -186,15 +192,16 @@ fn the_first_look_that_finds_an_earlier_run_decides() {
     let mut last: Option<PollWatch> = None;
     let mut look = |minute: u32, hash: &str, known: &[(&str, u64)]| {
         let rows = [runs("60", hash, u64::from(minute))];
-        let known: BTreeMap<_, _> = known.iter().map(|(hash, minutes)| (statement(hash), usual(*minutes))).collect();
         let at = UtcInstant::parse(&format!("2026-11-13T00:{minute:02}:00Z")).unwrap();
+        let known: BTreeMap<_, _> =
+            known.iter().map(|(hash, minutes)| (began_at_midnight(statement(hash)), usual(*minutes))).collect();
         let mut watch = watched(last.as_ref(), &"a".repeat(64), &at, true);
-        let asks = runs_to_look_up(&rows, last.as_ref());
+        let asks = runs_to_look_up(&rows, last.as_ref(), &at);
         let limits = RunLimits::with_earlier_runs(&policy, &known);
         let long = long_requests(&rows, true, last.as_ref(), limits, &mut watch);
         let limit = running_limit_ms(&rows[0], &policy, &long).map(|limit| u64::from(limit) / MINUTE);
         last = Some(watch);
-        (asks.into_iter().collect::<Vec<_>>(), limit)
+        (asks.into_iter().map(|run| run.key).collect::<Vec<_>>(), limit)
     };
     assert_eq!(look(1, "0A", &[]), (vec![statement("0A")], Some(5)));
     assert_eq!(look(2, "0A", &[]), (vec![], Some(5)), "it was asked already");
@@ -227,8 +234,9 @@ fn a_case_lists_its_last_runs_and_counts_the_others() {
     for id in 0..40_u32 {
         let row = runs(&id.to_string(), "0A", 45);
         let at = UtcInstant::parse(&format!("2026-11-13T00:{id:02}:00Z")).unwrap();
+        let began = began_in(&at, row.elapsed_ms.unwrap());
         let mut watch = watched(None, &"a".repeat(64), &at, true);
-        let known = [(statement("0A"), usual(20))].into();
+        let known = [(EarlierRuns { key: statement("0A"), began }, usual(20))].into();
         let long = long_requests([&row], true, None, RunLimits::with_earlier_runs(&policy, &known), &mut watch);
         let next = too_long_again(case.as_ref(), &[&row], &long, &watch);
         assert!(next.is_valid());
@@ -244,8 +252,8 @@ fn a_case_lists_its_last_runs_and_counts_the_others() {
 fn an_incident_says_what_it_was_compared_with() {
     let case = |usual: Option<UsualRun>| {
         let row = runs("60", "0A", 43);
-        let mut watch = watched(None, &"a".repeat(64), &UtcInstant::parse("2026-11-13T00:00:00Z").unwrap(), true);
-        let known: BTreeMap<_, _> = usual.map(|run| (statement("0A"), run)).into_iter().collect();
+        let mut watch = watched(None, &"a".repeat(64), &UtcInstant::parse("2026-11-13T00:50:00Z").unwrap(), true);
+        let known: BTreeMap<_, _> = usual.map(|run| (began_at_midnight(statement("0A")), run)).into_iter().collect();
         let policy = ActivityPolicy::default();
         let long = long_requests([&row], true, None, RunLimits::with_earlier_runs(&policy, &known), &mut watch);
         how_long(&too_long_again(None, &[&row], &long, &watch))
@@ -258,6 +266,19 @@ fn an_incident_says_what_it_was_compared_with() {
     assert_eq!(
         said(Some(UsualRun { extent: WorkExtent::AtLeast, ..usual(18) })),
         ["The activity polls saw it run for 43 min. The longest earlier run took at least 18 min."]
+    );
+    let of_caller = |of| said(Some(UsualRun { extent: WorkExtent::AtLeast, of, ..usual(18) }));
+    assert_eq!(
+        of_caller(UsualRunOf::CallerAtThisHour),
+        [
+            "The activity polls saw it run for 43 min. The longest request that the same login and program sent at about this \
+          hour, with the same procedure or statement in it, took at least 18 min."
+        ]
+    );
+    assert_eq!(
+        of_caller(UsualRunOf::Caller),
+        ["The activity polls saw it run for 43 min. The longest request of the same login and program with the same \
+          procedure or statement in it took at least 18 min."]
     );
     assert_eq!(said(None), ["The activity polls saw it run for 43 min. No earlier run is known."]);
 }

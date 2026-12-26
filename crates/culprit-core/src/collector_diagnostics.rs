@@ -2,16 +2,14 @@
 
 use crate::telemetry::diagnostic_custody::{DiagnosticRoute, diagnostic_route};
 use crate::telemetry::*;
-use culprit_checks::blocking::RunLimits;
+use culprit_checks::blocking::{EarlierRuns, RunLimits};
 use culprit_model::{
     Result,
     error_detail::{CollectionStop, DeliveryProblem},
     locate_error,
 };
 use culprit_protocol::collector_diagnostics::RetainedRoute;
-use culprit_protocol::{
-    DiagnosisRefusal, DiagnosticCaptureRef, DiagnosticEvidenceRef, activity::RunKey, capture_digest,
-};
+use culprit_protocol::{DiagnosisRefusal, DiagnosticCaptureRef, DiagnosticEvidenceRef, capture_digest};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub type DiagnosticUpdate =
@@ -48,13 +46,16 @@ pub struct DiagnosticAnalysisInput<'a> {
 
 impl DiagnosticAnalysisInput<'_> {
     /// The work of this poll whose earlier runs [`Self::analyze`] needs to know. Empty for any other capture.
-    pub fn runs_to_look_up(&self) -> Result<BTreeSet<RunKey>> {
+    pub fn runs_to_look_up(&self) -> Result<BTreeSet<EarlierRuns>> {
         if !matches!(diagnostic_route(self.source, self.investigation)?, Some(DiagnosticRoute::Activity)) {
             return Ok(BTreeSet::new());
         }
+        let Some(poll) = self.source.observation.activity() else { return Ok(BTreeSet::new()) };
+        let at = culprit_model::UtcInstant::parse(&poll.at)
+            .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?;
         let rows = DiagnosticActivityRow::from_originals(self.rows)?;
         let before = self.checkpoint.and_then(|checkpoint| checkpoint.watch.as_ref());
-        Ok(culprit_checks::blocking::runs_to_look_up(rows.iter().map(|row| row.observation), before))
+        Ok(culprit_checks::blocking::runs_to_look_up(rows.iter().map(|row| row.observation), before, &at))
     }
 
     fn step_id(&self, limits: RunLimits<'_>, route: &DiagnosticRoute<'_>) -> Result<String> {
@@ -76,8 +77,14 @@ impl DiagnosticAnalysisInput<'_> {
             self.checkpoint,
             self.original_history,
             self.historical_episodes,
-            matches!(route, DiagnosticRoute::Activity)
-                .then(|| (limits.policy, limits.known().map(|known| known.iter().collect::<Vec<_>>()))),
+            matches!(route, DiagnosticRoute::Activity).then(|| {
+                (
+                    limits.policy,
+                    limits.known().map(|known| {
+                        known.iter().map(|(run, usual)| (&run.key, run.began.0, usual)).collect::<Vec<_>>()
+                    }),
+                )
+            }),
         ))
     }
 

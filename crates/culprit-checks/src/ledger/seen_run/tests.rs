@@ -3,8 +3,7 @@ use super::{
     *,
 };
 use culprit_model::{
-    ActivityKey, Counter, NativeActivityIdentity, NativeIdentity, UtcInstant, request_code::CodeIdentity,
-    workload::family::WorkExtent,
+    ActivityKey, NativeActivityIdentity, NativeIdentity, request_code::CodeIdentity, workload::family::WorkExtent,
 };
 
 fn procedure(name: &str) -> RunKey {
@@ -64,7 +63,7 @@ fn a_procedure_is_known_from_the_polls_and_its_runs_are_no_part_of_a_history() {
     assert!(!is_history_of("shop", &scope));
     let window = HoursBefore { before: UtcHour(page.hour.0 + 24), hours: 48 };
     let ledger = [Ledger::open(&Saved(vec![page], vec![]), &scope, window).unwrap()];
-    let known = usual_run(&ledger, &procedure("load")).unwrap();
+    let known = usual_run(&ledger, &procedure("load"), UtcHour(0)).unwrap();
     assert_eq!((known.longest_ms.get(), known.extent, known.limit_ms), (2_400_000, WorkExtent::AtLeast, 4_800_000));
-    assert_eq!(usual_run(&ledger, &procedure("clean")), None);
+    assert_eq!(usual_run(&ledger, &procedure("clean"), UtcHour(0)), None);
 }

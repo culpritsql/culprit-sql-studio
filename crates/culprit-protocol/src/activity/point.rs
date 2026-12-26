@@ -177,7 +177,11 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
         if self.key.request.is_none() {
             return vec![];
         }
-        self.session_context.run_keys(RunningRequest { work: self.work(), query_hash: self.query_hash.as_deref() })
+        self.session_context.run_keys(RunningRequest {
+            work: self.work(),
+            query_hash: self.query_hash.as_deref(),
+            client: self.client.as_ref(),
+        })
     }
 
     pub fn work(&self) -> RequestWork<'_> {

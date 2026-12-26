@@ -246,7 +246,7 @@ impl NativeSessionDetails for MssqlSessionContext {
 
     fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey> {
         let level = self.request.as_ref().and_then(|running| running.nest_level.as_deref()?.parse().ok());
-        level.and_then(|level| run_key(level, request)).into_iter().collect()
+        level.map(|level| crate::request_work::run_keys(level, request)).unwrap_or_default()
     }
 }
 
