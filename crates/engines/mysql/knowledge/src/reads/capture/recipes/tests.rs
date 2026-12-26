@@ -542,7 +542,7 @@ fn every_read_sends_exactly_the_statements_of_its_row() {
 fn answer_within(limit: u32, host: Host, request: &BlockingRequest) -> Result<(BlockingCapture, u32)> {
     let host = Host { limit: Some(limit), ..host };
     let mut session = Session::new(host);
-    let budget = CollectionBudget::default();
+    let budget = blocking::bounded_budget(&CollectionBudget::default());
     let answer = complete(Box::pin(blocking::capture(&mut session, &host, request, &budget)))?;
     Ok((answer, session.charged))
 }
