@@ -28,7 +28,7 @@ impl ProviderIncidentSource {
     }
 
     /// The same for a failure and for the rows that show a good run or the work itself.
-    pub(super) fn work_digest(self, work: &[impl Serialize]) -> Result<String> {
+    pub(in crate::telemetry::diagnostics::originals) fn work_digest(self, work: &[impl Serialize]) -> Result<String> {
         capture_digest(&("diagnostic-failed-run-v1", self, work))
     }
 }

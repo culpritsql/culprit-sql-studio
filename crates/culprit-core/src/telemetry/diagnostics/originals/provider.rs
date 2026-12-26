@@ -5,7 +5,7 @@ use super::{
 };
 use culprit_check_kit::incident_limit::{Extent, IncidentLimit, LimitedIncident};
 use culprit_check_kit::replication::OwnGauge;
-use culprit_protocol::diagnostic_revision::{Moment, NativeIncident, WorkRow};
+use culprit_protocol::diagnostic_revision::{Moment, NativeIncident};
 
 mod own;
 mod presentation;
