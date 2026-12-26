@@ -88,12 +88,20 @@ async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &Cancell
     // The burst sends requests until `drain_burst`, so these captures find a queue however long they take.
     let shared_subject = CollectionSubject::Shared { resource: started.instance.clone() };
     let op_sel = CollectionSelection::plain_snapshot(SnapshotDataset::Operational);
-    let schedulers =
-        Box::pin(capture_subject(&mut captures, fixture, shared_subject.clone(), op_sel.clone(), cancellation))
-            .await
-            .inspect_err(|error| report_failure("worker scheduler burst capture", error))?;
-    let queue_during_burst = worker_queue_count(&schedulers)?;
-    assert!(queue_during_burst > 0, "the sealed scheduler original must observe native work queued during the burst");
+    // Nobody polls an instance, so these two reads alone have to open its incident.
+    let (mut of_the_instance, mut queue_during_burst, mut schedulers) = (None, Vec::new(), Vec::new());
+    for _ in 0..2 {
+        let read =
+            Box::pin(capture_subject(&mut captures, fixture, shared_subject.clone(), op_sel.clone(), cancellation))
+                .await
+                .inspect_err(|error| report_failure("worker scheduler burst capture", error))?;
+        queue_during_burst.push(worker_queue_count(&read)?);
+        of_the_instance = Some(observe_queue(&read, of_the_instance.as_ref())?.checkpoint);
+        schedulers.push(read);
+    }
+    let of_the_instance = of_the_instance.expect("two reads");
+    assert!(of_the_instance.watch.is_none(), "no poll took part");
+    assert_eq!(of_the_instance.episodes.len(), 1, "one incident for all schedulers: {queue_during_burst:?}");
 
     let mut waiting_tasks = Vec::new();
     let (basis, (episode, focus, execution)) = loop {
@@ -102,7 +110,7 @@ async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &Cancell
             .await
             .inspect_err(|error| report_failure("worker queue burst capture", error))?;
         waiting_tasks.push(tasks_without_a_worker(&read)?);
-        let update = observe_queue(&read, &checkpoint)?;
+        let update = observe_queue(&read, Some(&checkpoint))?;
         if let Some(question) = worker_question(&read, &update)
             .inspect_err(|error| report_failure("worker bind original queue row", error))?
         {
@@ -135,7 +143,7 @@ async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &Cancell
         "releasing the gate and resetting max worker threads must clear scheduler work_queue_count"
     );
 
-    for cap in [&polled, &schedulers, &basis, &worker_cap, &post_op] {
+    for cap in schedulers.iter().chain([&polled, &basis, &worker_cap, &post_op]) {
         Box::pin(captures.verify_retained(cap)).await?;
     }
 
@@ -238,7 +246,7 @@ async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &Cancell
         "observed_tasks": report.evidence.observed_tasks,
         "source_queries": [
             polled.manifest.source_queries,
-            schedulers.manifest.source_queries,
+            schedulers[0].manifest.source_queries,
             basis.manifest.source_queries,
             worker_cap.manifest.source_queries,
             post_op.manifest.source_queries,
@@ -348,12 +356,12 @@ fn tasks_without_a_worker(read: &Captured) -> Result<QueueSample> {
 }
 
 /// What the collector makes of this read after what it knew before.
-fn observe_queue(read: &Captured, before: &DiagnosticCheckpoint) -> Result<DiagnosticObservationUpdate> {
+fn observe_queue(read: &Captured, before: Option<&DiagnosticCheckpoint>) -> Result<DiagnosticObservationUpdate> {
     let refs = (0..read.records.len()).map(|i| read.reference(i)).collect::<Result<Vec<_>>>()?;
     let rows = read.records.iter().zip(&refs);
     let rows = rows.map(|(row, reference)| DiagnosticOriginalRow { reference, record: &row.record });
     let (rows, at) = (rows.collect::<Vec<_>>(), chrono::Utc::now().to_rfc3339());
-    observe_diagnostic_original(read.source()?, &read.capture_ref()?, &rows, Some(before), &[], &at)
+    observe_diagnostic_original(read.source()?, &read.capture_ref()?, &rows, before, &[], &at)
 }
 
 type WorkerQuestion = (DiagnosticEpisode, SourceReadFocus, SourceReadExecutionScope);
