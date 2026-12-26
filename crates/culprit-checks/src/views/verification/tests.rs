@@ -32,7 +32,7 @@ fn scan(findings: &[Finding], history: bool) -> Scan<'_, FindingFacts> {
         findings: findings.iter().collect(),
         history: history.then_some(History::Window { hours: 24.0 }),
         no_workload: None,
-        coverage: Coverage { locked: &[], assessments: &[], refinement: &[], capability_label: |_| String::new() },
+        coverage: Coverage { locked: &[], assessments: &[], refinement: &[], profile: None },
     }
 }
 
@@ -292,7 +292,7 @@ fn problem(
     queries: &[&str],
     baseline: bool,
 ) -> Option<String> {
-    let coverage = Coverage { locked: locks, assessments, refinement, capability_label: |_| "plans".into() };
+    let coverage = Coverage { locked: locks, assessments, refinement, profile: None };
     let retained = PlanBaseline { query: "q1".into(), mean_ms: 1.0, observed_until: "2026-10-01T00:00:00Z".into() };
     coverage.finding_absence_problem("the-finding", CHECK, queries, baseline.then_some(&retained), |_| {
         PlanRecovery::Confirmed
@@ -304,7 +304,7 @@ fn a_check_that_couldnt_run_proves_nothing() {
     let clean = [assessed(CHECK, CheckStatus::Assessed, None, &[])];
     assert_eq!(problem(&[], &clean, &[], &["q1"], false), None);
     assert_eq!(problem(&[locked("another")], &clean, &[], &["q1"], false), None);
-    assert_eq!(problem(&[locked(CHECK)], &clean, &[], &["q1"], false).as_deref(), Some("Needs plans."));
+    assert_eq!(problem(&[locked(CHECK)], &clean, &[], &["q1"], false).as_deref(), Some("Needs Query plans."));
     let another = [assessed("another", CheckStatus::Assessed, None, &[])];
     assert!(problem(&[], &another, &[], &["q1"], false).unwrap().contains("was not run"));
 }

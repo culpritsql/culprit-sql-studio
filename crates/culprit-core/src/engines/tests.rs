@@ -1,38 +1,13 @@
-//! Tests for Core native engine spec dispatch and recorded capability labels.
+//! Tests for Core native engine spec dispatch.
 
 use crate::test_support::granted_advice;
 use culprit_check_kit::SharedCheck;
 use culprit_model::identity::{NativeQueryIdentity, SharedResourceIdentity};
-use culprit_model::{Capability, EngineId, PartitionTail};
+use culprit_model::{EngineId, PartitionTail};
 use culprit_mysql_knowledge::activity::wait_category as mysql_wait_category;
 use culprit_yugabyte_knowledge::statements::node_member as ysql_node_member;
 
 mod connection_outcomes;
-
-#[test]
-fn recorded_capability_labels_match_english_defaults() {
-    for (capability, label) in [
-        (Capability::IntervalHistory, "Query Store"),
-        (Capability::PlanCache, "Plan cache statistics"),
-        (Capability::StatementStats, "pg_stat_statements"),
-        (Capability::PerformanceSchema, "performance_schema statement digests"),
-        (Capability::QueryPlans, "Query plans"),
-        (Capability::GenericPlans, "Generic plans"),
-        (Capability::TableStats, "Table statistics"),
-        (Capability::IndexUsage, "Index usage statistics"),
-        (Capability::MissingIndexes, "Missing-index suggestions"),
-        (Capability::Statistics, "Optimizer statistics"),
-        (Capability::WaitStats, "Wait statistics"),
-        (Capability::ResourceUsage, "Resource usage"),
-        (Capability::Sessions, "Sessions and blocking"),
-        (Capability::EstimatedPlans, "Estimated plans (SHOWPLAN)"),
-        (Capability::SlowLog, "Slow query log table"),
-        (Capability::QueryLog, "Application query log"),
-        (Capability::TerminalQueryLog, "ClickHouse query log"),
-    ] {
-        assert_eq!(super::recorded_capability_label(capability), label);
-    }
-}
 
 /// A check that an engine runs must not leave out what only this engine can say.
 #[test]

@@ -7,6 +7,38 @@ use culprit_model::{
 };
 use std::borrow::Cow;
 
+/// An engine that never offers a source has no name for it, and none of another engine.
+#[test]
+fn every_engine_calls_its_sources_by_its_own_names() {
+    use culprit_model::Capability::{
+        EstimatedPlans, IntervalHistory, PerformanceSchema, StatementStats, TerminalQueryLog,
+    };
+    use culprit_portable_roster::engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, SQLITE, YUGABYTE};
+    let own: [(_, &[_]); 6] = [
+        (MSSQL, &[(EstimatedPlans, "Estimated plans (SHOWPLAN)"), (IntervalHistory, "Query Store")]),
+        (POSTGRES, &[(EstimatedPlans, "Estimated plans (EXPLAIN)"), (StatementStats, "pg_stat_statements")]),
+        (YUGABYTE, &[(EstimatedPlans, "Estimated plans (EXPLAIN)"), (StatementStats, "pg_stat_statements")]),
+        (
+            MYSQL,
+            &[
+                (EstimatedPlans, "Estimated plans (EXPLAIN)"),
+                (PerformanceSchema, "performance_schema statement digests"),
+            ],
+        ),
+        (SQLITE, &[(EstimatedPlans, "Estimated plans (EXPLAIN QUERY PLAN)")]),
+        (CLICKHOUSE, &[(EstimatedPlans, "Estimated plans (EXPLAIN)"), (TerminalQueryLog, "ClickHouse query log")]),
+    ];
+    let roster = culprit_portable_roster::builtin_roster();
+    assert_eq!(own.each_ref().map(|(id, _)| id.clone()).to_vec(), roster.engines().map(|e| e.id()).collect::<Vec<_>>());
+    for (id, names) in own {
+        let profile = fixture_engine(&roster, &id).spec();
+        for source in [EstimatedPlans, IntervalHistory, PerformanceSchema, StatementStats, TerminalQueryLog] {
+            let name = names.iter().find(|(named, _)| *named == source).map(|(_, name)| (*name).to_owned());
+            assert_eq!(source.label_for_profile(Some(profile)), name.unwrap_or_else(|| source.id()), "{id:?}");
+        }
+    }
+}
+
 #[test]
 fn setting_literals_preserve_existing_advice_values() {
     let roster = culprit_portable_roster::builtin_roster();

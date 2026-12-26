@@ -137,7 +137,7 @@ mod telemetry_finding {
                 locked: &self.locked,
                 assessments: &self.assessments,
                 refinement: &self.refinement,
-                capability_label: crate::engines::recorded_capability_label,
+                profile: culprit_portable_roster::profile_for_id(&self.snapshot.server.engine),
             }
         }
 
