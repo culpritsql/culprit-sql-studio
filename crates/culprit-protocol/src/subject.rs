@@ -380,13 +380,21 @@ impl NativeReadContext {
     /// Exact known owner/updateability and ordered native observation bounds. Matching endpoints do not prove that the
     /// process, role or participant remained continuously unchanged between those observations.
     pub fn matches_earlier_scope(&self, original: &Self) -> bool {
-        self.same_qualified_owner(original) && ordered_bounds(&original.observed_until, &self.observed_from)
+        original.database_writable.is_some() && self.follows(original)
+    }
+
+    /// Like [`Self::matches_earlier_scope`], but two reads that both don't know the role match too. The caller knows
+    /// whether its servers have one.
+    pub fn follows(&self, original: &Self) -> bool {
+        self.same_owner_and_role(original) && ordered_bounds(&original.observed_until, &self.observed_from)
     }
 
     /// Confirm one already-acquired read owner while preserving its original start. This is neither data
     /// namespace qualification nor permission to run a source question on that member.
     pub fn completes_read(&self, original: &Self) -> bool {
-        self.same_qualified_owner(original) && self.preserves_read_window(original)
+        original.database_writable.is_some()
+            && self.same_owner_and_role(original)
+            && self.preserves_read_window(original)
     }
 
     /// The caller checks owner continuity under its own logical, local or shared authority.
@@ -395,10 +403,9 @@ impl NativeReadContext {
             && ordered_bounds(&original.observed_until, &self.observed_until)
     }
 
-    fn same_qualified_owner(&self, original: &Self) -> bool {
+    fn same_owner_and_role(&self, original: &Self) -> bool {
         self.has_qualified_local_owner()
             && original.has_qualified_local_owner()
-            && original.database_writable.is_some()
             && self.target == original.target
             && self.partition == original.partition
             && self.database_writable == original.database_writable

@@ -8,7 +8,7 @@ use super::{
 use crate::statement_selection::Work;
 use culprit_check_kit::statement_changes::{CountedStatements, StatementInterval, entry_key};
 use culprit_model::{
-    NativeQueryIdentity, Result, WorkloadKind,
+    LocalizedText, NativeQueryIdentity, Result, WorkloadKind,
     derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation},
     native_counters::MAX_EXACT_COUNT,
     plan::DefinitionPayload,
@@ -23,10 +23,12 @@ use culprit_model::{
 use culprit_protocol::{StatementContribution, StatementCounterSample, StatementQueryMetrics, UnlistedStatements};
 use std::collections::HashMap;
 
-pub struct Population {
+pub struct Population<Costs> {
     pub workload: Option<Workload>,
     /// The ranking of an interval that has no workload, such as one in which nothing ran.
     pub ranked: Option<RankedStatements>,
+    /// One for each query of the workload.
+    pub costs: Vec<Option<Costs>>,
     pub limitations: Vec<CollectedAnalysisLimitation>,
     pub partial: bool,
     pub evidence: Vec<StatementContribution>,
@@ -38,7 +40,7 @@ pub fn project_population<Server: CountedServer>(
     intervals: &Intervals<'_>,
     scoped_id: impl Fn(&NativeQueryIdentity) -> Result<String>,
     rank: impl Fn(RecordedInterval<'_>) -> Option<RecognizedStatements>,
-) -> Result<Population> {
+) -> Result<Population<Server::Costs>> {
     let mut limitations = Vec::new();
     let mut partial = false;
     let mut denominator = Some(ApplicationTotals::default());
@@ -51,6 +53,7 @@ pub fn project_population<Server: CountedServer>(
         }
     }
     let mut queries = Vec::new();
+    let mut costs = Vec::new();
     let mut evidence = Vec::new();
 
     for row in primary.rows.iter().filter(|row| !Work::is_nested(&row.sample.identity)) {
@@ -103,6 +106,7 @@ pub fn project_population<Server: CountedServer>(
         let preceding = preceding.transpose()?.flatten();
         evidence.push(StatementContribution { id, counter: row.position, definition: def.position, preceding });
         queries.push(query);
+        costs.push(Server::costs(&effective_sample.totals));
     }
 
     let mut workload = if queries.is_empty() {
@@ -138,7 +142,7 @@ pub fn project_population<Server: CountedServer>(
             history_inputs: vec![],
             counter_set: None,
             eviction_rounds: None,
-            source_label: None,
+            source_label: Server::source_label(primary.context).map(LocalizedText::new),
         })
     } else {
         limitations.push(CollectedAnalysisLimitation::new(None, CollectedAnalysisLimit::RuntimeDenominatorUnavailable));
@@ -165,7 +169,10 @@ pub fn project_population<Server: CountedServer>(
             ranked = found.map(|found| found.ranked);
         }
     }
-    Ok(Population { workload, ranked, limitations, partial, evidence })
+    if workload.is_none() {
+        costs.clear();
+    }
+    Ok(Population { workload, ranked, costs, limitations, partial, evidence })
 }
 
 #[derive(Default)]

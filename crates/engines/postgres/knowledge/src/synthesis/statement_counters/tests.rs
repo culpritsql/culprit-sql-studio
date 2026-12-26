@@ -461,6 +461,8 @@ fn a_read_that_is_compared_with_none_has_no_interval() {
     assert!(point(Some(&later)).is_none(), "outside of the read");
     let node = StatementPopulation { scope: MeasurementScope::Node, ..population.clone() };
     assert!(point(Some(&node)).is_none());
+    let unknown = NativeReadContext { database_writable: None, ..context.clone() };
+    assert!(guarded(STATEMENTS, &unknown, &[], Some(&population)).is_none(), "it may be a standby");
 }
 
 #[test]

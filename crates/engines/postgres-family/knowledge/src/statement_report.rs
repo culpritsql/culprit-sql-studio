@@ -9,11 +9,12 @@ pub use window::{CounterPoint, Definition, Definitions, Intervals};
 
 use culprit_model::{
     EngineId, MeasurementScope, Result,
+    i18n::Message,
     runtime_measurement::{MeasurementValue, RuntimeMetricKey, StatementCounter},
     waits::WaitStat,
     workload::ParallelWorkerCounts,
 };
-use culprit_protocol::StatementCounterSample;
+use culprit_protocol::{NativeReadContext, StatementCounterSample};
 
 /// What only the engine knows about the counters that its server keeps.
 pub trait CountedServer: Copy {
@@ -22,10 +23,14 @@ pub trait CountedServer: Copy {
     const SOURCE: &'static str;
     /// What the server counts for: the whole database, or one node.
     const SCOPE: MeasurementScope;
+    /// Whether a server can hold a copy of the database that nobody may write to. If so, a read has to say it.
+    const HAS_ROLE: bool;
     /// The counter of the time that the server spent on plans.
     const PLANNING: Option<&'static str> = None;
     /// All rows of one read have the same one.
     type Owner<'a>: PartialEq;
+    /// Work that only this engine counts.
+    type Costs;
 
     /// An error if the sample can't be one of this engine.
     fn owner(sample: &StatementCounterSample) -> Result<Self::Owner<'_>>;
@@ -34,6 +39,13 @@ pub trait CountedServer: Copy {
     }
     /// The wait for the data files, in the words of the report. `None` if it took no time that the server knows of.
     fn data_file_wait(_totals: &[StatementCounter]) -> Option<WaitStat> {
+        None
+    }
+    fn costs(_totals: &[StatementCounter]) -> Option<Self::Costs> {
+        None
+    }
+    /// What the reader calls the counters, if the name of their source doesn't say enough.
+    fn source_label(_context: &NativeReadContext) -> Option<Message> {
         None
     }
     fn parallel_workers(_totals: &[StatementCounter]) -> Option<ParallelWorkerCounts> {

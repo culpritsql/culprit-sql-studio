@@ -2,7 +2,7 @@
 use crate::{retries::StatementRetryCounts, row::Columns, statements};
 use culprit_model::{
     MeasurementScope, NativeQueryIdentity, Result, SharedResourceIdentity,
-    runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit},
+    runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit, StatementCounter},
 };
 use culprit_protocol::NativeRow;
 use serde::{Deserialize, Serialize};
@@ -180,6 +180,36 @@ pub struct DocdbStatementMetrics {
 }
 
 impl DocdbStatementMetrics {
+    /// `None` if the node counted none of it for this statement.
+    pub(crate) fn from_totals(totals: &[StatementCounter]) -> Option<Self> {
+        let total = |metric: Metric| {
+            let key = metric.point_key();
+            totals.iter().find(|counter| counter.key == key).map(|counter| &counter.total)
+        };
+        let number = |metric: Metric| total(metric)?.exact_real();
+        let count = |metric: Metric| total(metric)?.integer().map(culprit_model::Counter::new);
+        let metrics = Self {
+            read_requests: number(READ_RPCS),
+            write_requests: number(WRITE_RPCS),
+            read_operations: number(READ_OPS),
+            write_operations: number(WRITE_OPS),
+            rows_scanned: number(SCANNED),
+            rows_returned: number(RETURNED),
+            read_ms: number(READ_TIME),
+            write_ms: number(WRITE_TIME),
+            wait_ms: number(WAIT),
+            catalog_ms: number(CATALOG_WAIT),
+            retries: count(RETRIES),
+            conflict_retries: count(CONFLICTS),
+            read_restarts: count(RESTARTS),
+            obsolete_rows_scanned: number(OBSOLETE),
+            seeks: number(SEEKS),
+            nexts: number(NEXTS),
+            prevs: number(PREVS),
+        };
+        (metrics != Self::default()).then_some(metrics)
+    }
+
     pub fn query_retries(
         &self,
         query_id: &str,

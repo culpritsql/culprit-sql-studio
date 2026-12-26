@@ -98,8 +98,8 @@ impl<'a> CompanionSelection<'a> {
     }
 
     fn offer(&mut self, position: usize, candidate: &NativeReadContext) -> Result<()> {
+        // Whether the role has to be known is up to the engine. Some servers have none.
         if !self.primary.same_local_database_owner(candidate)
-            || self.primary.database_writable.is_none()
             || self.primary.database_writable != candidate.database_writable
         {
             return Ok(());
@@ -174,5 +174,20 @@ mod tests {
         fallback.offer(8, &context(12, 13)).unwrap();
         fallback.offer(9, &context(11, 12)).unwrap();
         assert_eq!(fallback.selected(), Some(9));
+    }
+
+    #[test]
+    fn a_read_that_does_not_know_its_role_only_goes_with_one_that_does_not_either() {
+        let without_role = |from, until| NativeReadContext { database_writable: None, ..context(from, until) };
+        for kind in [Companion::Definitions, Companion::PrecedingCounters] {
+            let goes_with = |primary: &NativeReadContext, other: &NativeReadContext| {
+                let mut selection = CompanionSelection::new(primary, kind).unwrap();
+                selection.offer(1, other).unwrap();
+                selection.selected().is_some()
+            };
+            assert!(goes_with(&without_role(10, 11), &without_role(8, 9)));
+            assert!(!goes_with(&without_role(10, 11), &context(8, 9)));
+            assert!(!goes_with(&context(10, 11), &without_role(8, 9)));
+        }
     }
 }

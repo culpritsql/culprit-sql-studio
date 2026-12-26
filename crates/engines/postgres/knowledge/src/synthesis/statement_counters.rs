@@ -13,6 +13,7 @@ use culprit_model::{
     workload::ParallelWorkerCounts,
 };
 use culprit_protocol::StatementCounterSample;
+use std::convert::Infallible;
 
 #[derive(Clone, Copy)]
 pub struct Statements;
@@ -22,8 +23,10 @@ impl CountedServer for Statements {
     const ENGINE: EngineId = crate::ID;
     const SOURCE: &'static str = STATEMENTS;
     const SCOPE: MeasurementScope = MeasurementScope::Database;
+    const HAS_ROLE: bool = true;
     const PLANNING: Option<&'static str> = Some("postgres.planning-duration");
     type Owner<'a> = StatementOwner<'a>;
+    type Costs = Infallible;
 
     fn owner(sample: &StatementCounterSample) -> Result<StatementOwner<'_>> {
         guarded_sample_owner(sample)

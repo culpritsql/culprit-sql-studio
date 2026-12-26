@@ -83,7 +83,7 @@ impl<'a, Server: CountedServer> CounterPoint<'a, Server> {
             || context.target.engine() != Server::ENGINE
             || context.target.database().is_none()
             || !context.has_qualified_local_owner()
-            || context.database_writable.is_none()
+            || context.database_writable.is_some() != Server::HAS_ROLE
             || all.is_some_and(|all| all.scope != Server::SCOPE || !bounds.contains(all.observed_at.as_str()))
         {
             return None;
@@ -106,7 +106,7 @@ impl<'a, Server: CountedServer> CounterPoint<'a, Server> {
         preceding: Option<CounterPoint<'_, Server>>,
         scoped_id: impl Fn(&NativeQueryIdentity) -> Result<String>,
         rank: impl Fn(RecordedInterval<'_>) -> Option<RecognizedStatements>,
-    ) -> Result<super::Population> {
+    ) -> Result<super::Population<Server::Costs>> {
         let definitions = Definitions::from_entries(entries)?;
         super::projection::project_population(self, &definitions, &self.intervals(preceding), scoped_id, rank)
     }
@@ -116,12 +116,10 @@ impl<'a, Server: CountedServer> CounterPoint<'a, Server> {
         'a: 'both,
     {
         let Some(current) = self.interval() else { return Intervals::default() };
-        let previous = preceding
-            .filter(|before| self.context.matches_earlier_scope(before.context))
-            .and_then(CounterPoint::interval)
-            .filter(|before| {
-                before.until == current.from && before.hours.max(current.hours) <= MAX_COST_COMPARISON_HOURS
-            });
+        let previous =
+            preceding.filter(|before| self.context.follows(before.context)).and_then(CounterPoint::interval).filter(
+                |before| before.until == current.from && before.hours.max(current.hours) <= MAX_COST_COMPARISON_HOURS,
+            );
         Intervals { current: Some(current), previous }
     }
 

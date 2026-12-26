@@ -283,7 +283,10 @@ fn an_earlier_scope_requires_exact_known_owner_role_target_and_ordered_native_bo
         assert!(!changed.matches_earlier_scope(&original), "{field}");
     }
     let unknown = NativeReadContext { database_writable: None, ..original };
-    assert!(!current.matches_earlier_scope(&unknown));
+    assert!(!current.matches_earlier_scope(&unknown) && !current.follows(&unknown));
+    let still_unknown = NativeReadContext { database_writable: None, ..current };
+    assert!(!still_unknown.matches_earlier_scope(&unknown));
+    assert!(still_unknown.follows(&unknown), "the caller knows whether there is a role");
 }
 
 #[test]

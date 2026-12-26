@@ -115,6 +115,17 @@ impl super::NativeStatementCounters for Yugabyte {
         let counts = culprit_yugabyte_knowledge::statement_metrics::statement_retries(point)?;
         Some((counts, culprit_yugabyte_knowledge::retries::outcome_metrics(&counts)))
     }
+
+    fn project_retained<'a>(
+        &self,
+        counters: &'a super::SavedCounters<'a>,
+        originals: &[&'a crate::evidence::NativeProjection<'a>],
+        rank: super::RankStatements<'_>,
+    ) -> culprit_model::Result<Option<crate::RetainedStatements>> {
+        use culprit_yugabyte_knowledge::statement_report::NodeStatements;
+        let native = crate::NativeQueryCosts::Yugabyte;
+        super::postgres_family::project_retained::<NodeStatements>(counters, originals, rank, native)
+    }
 }
 
 impl super::NativePressure for Yugabyte {

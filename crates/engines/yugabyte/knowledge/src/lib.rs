@@ -26,6 +26,7 @@ pub mod schema;
 pub mod settings;
 pub mod sql_lint;
 pub mod statement_metrics;
+pub mod statement_report;
 pub mod statements;
 pub mod wait_policy;
 
