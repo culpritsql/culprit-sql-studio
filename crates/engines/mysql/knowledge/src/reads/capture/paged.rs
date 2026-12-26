@@ -6,14 +6,14 @@ use crate::{
     reads::{
         Flavor,
         native::{self, metadata::Metadata},
-        session::{QueryRead, Rec, Value},
+        session::{QueryRead, Rec, Value, statement_limit},
         variables::VariableSet,
     },
 };
 use culprit_check_kit::statement_changes::listed_within;
 use culprit_model::{ErrorCode, Result, error::DeclaredRight};
-use culprit_protocol::{CollectionBudget, SnapshotScope};
-use std::sync::Arc;
+use culprit_protocol::{CollectionBudget, SnapshotScope, list_parts::ListLimits};
+use std::{sync::Arc, time::Duration};
 
 mod context;
 mod digests;
@@ -22,6 +22,7 @@ use digests::DigestRead;
 pub use digests::EarlierDigests;
 pub(super) mod statements;
 mod streams;
+mod table_list;
 use streams::NativeStreams;
 
 #[cfg(test)]
@@ -149,6 +150,9 @@ impl Recipe {
         let saved = budget.max_snapshot_rows as usize + 1;
         if let Self::Catalog(kind) = self { kind.native_rows(saved) } else { saved }
     }
+    fn list_in_parts(self) -> Option<native::catalog::Kind> {
+        if let Self::Catalog(kind) = self { kind.is_read_in_parts().then_some(kind) } else { None }
+    }
     fn reads_digests(self) -> bool {
         matches!(self, Self::Statements | Self::Definitions)
     }
@@ -255,6 +259,8 @@ pub struct Statement {
     pub sql: String,
     pub parameters: Vec<Value>,
     pub row_limit: usize,
+    /// How long the server rests before it.
+    pub pause: Duration,
 }
 
 /// Observations, layout and budget stay together for the entire paged read. The driver owns the stream.
@@ -271,22 +277,34 @@ pub struct PagedRead {
     budget: CollectionBudget,
 }
 
-/// The session's own setup, the native context at both ends and one list. A database with more tables or indexes than
-/// this keeps the first ones by name, and the capture says how many there are.
+/// The session's own setup and the native context at both ends.
+const CONTEXT_QUERIES: u32 = 16;
+/// The server prepares a statement with bound values, and then it executes it.
+const QUERIES_OF_A_STATEMENT: u32 = 2;
+
+/// The tables or the indexes of a schema, in parts if there are many. A database with more than this keeps the first ones
+/// by name, and the capture says how many there are.
 ///
 /// On MySQL 8.0 and 8.4 and MariaDB 10.6 to 11.8, each list of 2,000 tables with 8,000 columns of indexes took up to 0.1 s
-/// of CPU. With 20,000 tables MySQL needed 0.3 to 1.4 s. MariaDB opens each table for its part of the list and needed more
-/// than the second that it gets, so there the capture says that the read took too long.
+/// of CPU. With 20,000 tables MySQL needed 0.3 to 1.4 s. MariaDB opens each table for its part of the list and needed 4 to
+/// 8 s, in parts of at most 0.54 s.
 const CATALOG_LIMIT: CollectionBudget = CollectionBudget {
-    max_snapshot_rows: 10_000,
-    page_rows: 250,
+    page_rows: 1000,
     page_bytes: 4 * 1024 * 1024,
-    total_bytes: 32 * 1024 * 1024,
-    max_queries: 18,
+    total_bytes: 128 * 1024 * 1024,
+    max_queries: CONTEXT_QUERIES + 110 * QUERIES_OF_A_STATEMENT,
     statement_timeout_ms: 1000,
-    total_timeout_ms: 5000,
+    total_timeout_ms: 15_000,
     ..CollectionBudget::upper_limits()
 };
+
+fn list_limits(budget: &CollectionBudget) -> ListLimits {
+    ListLimits {
+        statement: statement_limit(budget),
+        read: Duration::from_millis(budget.total_timeout_ms.into()),
+        statements: budget.max_queries.saturating_sub(CONTEXT_QUERIES) / QUERIES_OF_A_STATEMENT,
+    }
+}
 
 pub(super) fn catalog_budget(requested: &CollectionBudget) -> CollectionBudget {
     requested.intersection(&CATALOG_LIMIT)
@@ -377,6 +395,7 @@ impl PagedRead {
             },
             sql,
             row_limit: digests.map_or(recipe.row_limit(&self.budget), |(_, _, limit)| limit as usize),
+            pause: Duration::ZERO,
         })
     }
 }

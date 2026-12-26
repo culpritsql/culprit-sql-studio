@@ -190,6 +190,9 @@ impl ReadSession {
         }
         stream.generation().filter(|generation| Some(*generation) == self.accounting.connection_generation())
     }
+    pub(crate) fn elapsed(&self) -> Duration {
+        self.accounting.time.elapsed()
+    }
     pub(crate) async fn begin_stream(&mut self, sql: &str, parameters: Vec<Value>, row_limit: usize) -> Result<()> {
         let generation = self.connection_generation();
         let budget = &self.accounting.budget;

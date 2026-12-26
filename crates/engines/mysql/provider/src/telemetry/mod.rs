@@ -30,13 +30,13 @@ use culprit_model::{Error, ErrorCode};
 use culprit_mysql_knowledge::paged_capture::{
     MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotKind, MysqlSnapshotRow,
 };
-use culprit_protocol::read_metrics::ClientReadMetrics;
-use culprit_protocol::{CollectionBudget, SourceShutdown};
+use culprit_protocol::{CollectionBudget, SourceShutdown, list_parts::Took, read_metrics::ClientReadMetrics};
 #[cfg(test)]
 use culprit_protocol::{CollectionStop, SnapshotScope};
 use culprit_protocol::{SnapshotRecheck, SnapshotRecord};
 use culprit_read::{NativePagedCapture, ReadBatch};
 use std::sync::Arc;
+use tokio::time::Instant;
 
 pub type FrozenReader = Box<
     dyn culprit_read::NativeFrozenCapture<
@@ -96,6 +96,7 @@ fn paged_native_source(
         connector,
         read: PagedRead::new(kind, budget).after(last.get()),
         last,
+        began: Instant::now(),
     })
 }
 
@@ -109,8 +110,13 @@ struct MysqlSnapshotReader<R = ReadSession> {
     connector: Arc<Connector>,
     read: PagedRead,
     last: LastDigests,
+    /// When it sent its last statement.
+    began: Instant,
 }
 impl<R: snapshot_io::SnapshotIo> MysqlSnapshotReader<R> {
+    fn took(&self) -> Took {
+        Took { statement: self.began.elapsed(), read: self.io.elapsed() }
+    }
     fn check_held_profile(&self) -> Result<()> {
         self.connector.check_profile()?;
         let generation = self.io.snapshot_generation();
@@ -145,13 +151,15 @@ impl<R: snapshot_io::SnapshotIo> NativePagedCapture for MysqlSnapshotReader<R> {
         loop {
             self.check_held_profile()?;
             if let Some(statement) = self.read.next_statement()? {
+                tokio::time::sleep(statement.pause).await;
+                self.began = Instant::now();
                 self.io.begin_stream(&statement.sql, statement.parameters, statement.row_limit).await?;
                 self.check_held_profile()?;
             }
             let batch = match self.io.next_batch().await {
                 Ok(batch) => batch,
                 Err(error) => {
-                    let complete = self.read.finish_stream(Err(error))?;
+                    let complete = self.read.finish_stream(Err(error), self.took())?;
                     self.check_held_profile()?;
                     if complete {
                         return Ok(ReadBatch { rows: vec![], complete });
@@ -161,7 +169,7 @@ impl<R: snapshot_io::SnapshotIo> NativePagedCapture for MysqlSnapshotReader<R> {
             };
             self.check_held_profile()?;
             let rows = self.read.decode(batch.rows, batch.complete, self.connector.owner.grammar())?;
-            let complete = batch.complete && self.read.finish_stream(Ok(()))?;
+            let complete = batch.complete && self.read.finish_stream(Ok(()), self.took())?;
             if rows.is_empty() && !complete {
                 continue;
             }

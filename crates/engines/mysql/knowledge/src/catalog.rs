@@ -56,6 +56,51 @@ pub fn schema_parameters(sql: &str, schema: &str) -> Vec<Value> {
     vec![Value::from(schema); sql.matches('?').count()]
 }
 
+/// The names of all tables and views of the schema. What kind of table a name belongs to stays out of it, because an older
+/// server opens each table to say that.
+pub(crate) const TABLE_NAMES: &str = "SELECT TABLE_NAME AS name FROM information_schema.TABLES
+    WHERE TABLE_SCHEMA=CAST(? AS BINARY) ORDER BY CAST(TABLE_NAME AS BINARY)";
+
+/// Which tables of the schema a part of a list is about, by their exact names. MariaDB opens each table for its row, but it
+/// looks at a condition on the name alone before that.
+#[derive(Clone, Copy)]
+pub(crate) enum OfTables<'a> {
+    Every,
+    /// These two and all between them.
+    Between(&'a str, &'a str),
+    /// One bound value has all names, so that the statement is the same for any number of them.
+    These(&'a [String]),
+}
+
+impl OfTables<'_> {
+    fn condition(self) -> &'static str {
+        match self {
+            Self::Every => "",
+            Self::Between(..) => " AND CAST(TABLE_NAME AS BINARY) BETWEEN CAST(? AS BINARY) AND CAST(? AS BINARY)",
+            Self::These(_) => " AND LOCATE(CONCAT(',', HEX(TABLE_NAME), ','), ?) > 0",
+        }
+    }
+
+    fn values(self) -> Vec<Value> {
+        match self {
+            Self::Every => vec![],
+            Self::Between(first, last) => [first, last].map(Value::from).into(),
+            Self::These(names) => {
+                let hex = |name: &String| name.bytes().map(|byte| format!("{byte:02X}")).collect::<String>();
+                vec![Value::from(format!(",{},", names.iter().map(hex).collect::<Vec<_>>().join(",")))]
+            }
+        }
+    }
+
+    /// The part of a statement about the whole schema that is about these tables, and its bound values.
+    pub(crate) fn part_of(self, every: &str, schema: &str) -> (String, Vec<Value>) {
+        const SCHEMA: &str = "CAST(? AS BINARY)";
+        let of_schema = || std::iter::once(Value::from(schema)).chain(self.values());
+        let parameters = every.matches(SCHEMA).flat_map(|_| of_schema()).collect();
+        (every.replace(SCHEMA, &format!("{SCHEMA}{}", self.condition())), parameters)
+    }
+}
+
 /// The table that a saved row is about. The row of a table itself has only a name.
 pub(crate) fn listed_table<'a>(row: SavedObject<'a>) -> Option<&'a str> {
     let properties = row.properties?;
@@ -258,6 +303,11 @@ impl Kind {
         matches!(self, Self::Indexes | Self::Statistics)
     }
 
+    /// Every report needs these two, and a database can have so many tables that one statement would take too long.
+    pub(crate) const fn is_read_in_parts(self) -> bool {
+        matches!(self, Self::Tables | Self::Indexes)
+    }
+
     /// How many rows of the server a read takes for so many saved ones. Few indexes have more than four columns.
     pub(crate) const fn native_rows(self, saved: usize) -> usize {
         if self.joins_rows() { 4 * saved } else { saved }
@@ -265,18 +315,11 @@ impl Kind {
 
     /// The first `limit` rows, in the same order each time. Without one the server picks which rows a limit keeps.
     pub fn query(self, flavor: Flavor, version: &str, limit: usize) -> String {
-        // How many rows a capture could save.
-        let count = if self.joins_rows() { "CASE WHEN SEQ_IN_INDEX=1 THEN 1 END" } else { "*" };
-        let counted = |sql: String| match flavor.has_window_functions(version) {
-            true => sql.replacen("SELECT ", &format!("SELECT COUNT({count}) OVER() AS all_rows, "), 1),
-            false => sql,
-        };
         let sql = match self {
-            Self::Tables => counted(tables_query()),
+            Self::Tables => tables_query(),
             Self::Histograms => histogram_query(flavor),
             Self::Columns => columns_query(false),
-            Self::Indexes => counted(indexes_query(flavor, version, false)),
-            Self::Statistics => indexes_query(flavor, version, false),
+            Self::Indexes | Self::Statistics => indexes_query(flavor, version, false),
             Self::ForeignKeys => foreign_keys_query(),
             Self::Checks => "SELECT TABLE_NAME AS table_name, CONSTRAINT_NAME AS name
                 FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=CAST(? AS BINARY) AND CONSTRAINT_TYPE='CHECK'"
@@ -304,7 +347,8 @@ impl Kind {
         let order = match self {
             // These statements have their order.
             Self::Columns | Self::Indexes | Self::Statistics | Self::ForeignKeys => "",
-            Self::Tables | Self::Triggers | Self::Sequences => " ORDER BY name",
+            Self::Tables => " ORDER BY CAST(t.TABLE_NAME AS BINARY)",
+            Self::Triggers | Self::Sequences => " ORDER BY name",
             Self::Histograms => " ORDER BY table_name, column_name",
             Self::Checks => " ORDER BY table_name, name",
             Self::Objects => " ORDER BY name, routine_type",
@@ -312,12 +356,6 @@ impl Kind {
         };
         format!("/* culprit */ {sql}{order} LIMIT {limit}")
     }
-}
-
-/// How many objects the list of this row has, also if the read has only the first ones. An old server can't count them
-/// beside the rows.
-pub(crate) fn all_rows(row: &impl crate::reads::NativeEvidenceRow) -> culprit_model::Result<Option<u64>> {
-    if row.has_column("all_rows") { crate::reads::row_integer(row, "all_rows").map(Some) } else { Ok(None) }
 }
 
 pub fn tables_query() -> String {

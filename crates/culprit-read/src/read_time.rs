@@ -40,6 +40,11 @@ impl ReadTime {
         self.end().saturating_duration_since(Instant::now())
     }
 
+    /// How much of it is over. A wait that comes on top doesn't count.
+    pub fn elapsed(&self) -> Duration {
+        self.total.saturating_sub(self.remaining())
+    }
+
     /// Does one step of the read. None if it takes longer than this, without the wait for a record that it writes.
     pub async fn limit<T>(&self, limit: Duration, step: impl Future<Output = T>) -> Option<T> {
         let (began, before) = (Instant::now(), self.waited());
@@ -134,9 +139,9 @@ mod tests {
         let (time, _) = ten_seconds(S(0));
         let part = time.clone();
         tokio::time::sleep(S(60)).await;
-        assert_eq!(time.remaining(), S(10));
+        assert_eq!((time.remaining(), time.elapsed()), (S(10), S(0)));
         tokio::time::sleep(S(4)).await;
-        assert_eq!(part.remaining(), S(6));
+        assert_eq!((part.remaining(), part.elapsed()), (S(6), S(4)));
         tokio::time::sleep(S(7)).await;
         assert_eq!((time.remaining(), part.remaining()), (S(0), S(0)));
     }

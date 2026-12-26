@@ -1,5 +1,5 @@
 //! What a paged read sends: the context of the server, the digest layout where it needs one, then its sources in order.
-use super::Recipe;
+use super::{Recipe, table_list};
 use crate::{
     digest_history::{DigestList, DigestOverview, LeastWork},
     instance,
@@ -37,7 +37,10 @@ pub(in crate::reads::capture) fn declared(read: &ReadDeclaration, server: Server
     }
     for recipe in recipes.iter().filter(|recipe| recipe.exists_on(server.flavor, server.version)) {
         let send = |digests| recipe.query(server.flavor, server.version, digests, &budget);
-        if recipe.reads_digests() {
+        if let Some(kind) = recipe.list_in_parts() {
+            let limit = budget.max_snapshot_rows as usize;
+            statements.extend(table_list::declared(kind, server.flavor, server.version, limit));
+        } else if recipe.reads_digests() {
             for (list, limit) in &lists {
                 statements.push(send(Some((&layout, list, *limit)))?);
             }

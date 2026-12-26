@@ -11,6 +11,7 @@ mod sample_history;
 pub use sample_history::{SampleHistoryDescription, SampleHistoryHeader};
 
 pub mod activity;
+pub mod list_parts;
 mod local_resource_scope;
 pub mod maintenance;
 pub mod maintenance_progress;

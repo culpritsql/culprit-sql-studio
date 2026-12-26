@@ -33,9 +33,10 @@ use culprit_model::{Error, ErrorCode};
 use culprit_protocol::{
     CollectionStop, LocalResourceReadScope, NativeReadContext, SourceShutdown,
     activity::{ActivityWaitOwner, AnswerPart, MissingPart, MissingReason, TransactionWaitOwner},
+    list_parts::Took,
     request_work::RequestOrigin,
 };
-use std::{collections::BTreeSet, sync::Arc};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
 const AT: &str = request::POINT;
 const FIRST_SEEN_US: u64 = 1_500_000_000_000_000;
@@ -50,8 +51,9 @@ struct Host {
     uptime_denied: bool,
     few_queries: bool,
     without_process: bool,
-    /// The schema has more digests than a read lists, and the server takes long to go through them.
-    many_digests: bool,
+    /// The schema has more digests than a read lists, and the server takes long to go through them. It also has more tables
+    /// than one statement asks for, and somebody creates another one during the read.
+    large: bool,
     /// A transaction without a session has the row that somebody waits for.
     prepared_owner: bool,
     /// Whoever is in front of the request waits in `GET_LOCK()`, and the server doesn't list who has that lock.
@@ -73,7 +75,7 @@ impl Host {
             Self { uptime_denied: true, ..usual },
             Self { few_queries: true, ..usual },
             Self { without_process: true, ..usual },
-            Self { many_digests: true, ..usual },
+            Self { large: true, ..usual },
             Self { prepared_owner: true, ..usual },
             Self { in_get_lock: true, ..usual },
             Self { in_get_lock: true, late_list: true, ..usual },
@@ -278,7 +280,7 @@ impl Session {
         let mut row: Vec<_> = amounts.map(|name| (name, "7".into())).collect();
         row.extend((0..5).map(|kind| (format!("w{kind}"), 7u64.into())));
         row.extend([
-            ("statements".into(), if self.host.many_digests { 1_048_576u32 } else { 1 }.into()),
+            ("statements".into(), if self.host.large { 1_048_576u32 } else { 1 }.into()),
             ("calls".into(), 0u64.into()),
             ("counted_since_us".into(), FIRST_SEEN_US.into()),
             ("first_seen_us".into(), FIRST_SEEN_US.into()),
@@ -290,6 +292,13 @@ impl Session {
         vec![Rec::from_values(
             row.iter().map(|(name, value): &(String, Value)| (name.as_str(), value.clone())).collect(),
         )]
+    }
+
+    /// The names of the tables. Each time that somebody asks there is another one.
+    fn tables(&self) -> Vec<Rec> {
+        let asked = self.sent.iter().filter(|sql| sql.contains(crate::catalog::TABLE_NAMES)).count();
+        let tables = if self.host.large { 501 + asked } else { 1 };
+        (0..tables).map(|table| named("name", format!("table_{table:04}"))).collect()
     }
 
     /// A later read of the same server.
@@ -400,6 +409,7 @@ async fn run(read: &ReadDeclaration, session: &mut Session, host: &Host) -> Resu
         ReadKind::Instance(InstanceRead::ThreadPool) => instance::<ThreadPool>(session, host, &budget).await,
         ReadKind::Snapshot(kind) => {
             let mut earlier = None;
+            let took = Took { statement: Duration::from_millis(1), read: Duration::from_millis(10) };
             for reads in 0..if matches!(kind, StatementCounters) { 2 } else { 1 } {
                 session.reads = reads;
                 let mut paged = PagedRead::new(kind, &budget).after(earlier);
@@ -407,10 +417,14 @@ async fn run(read: &ReadDeclaration, session: &mut Session, host: &Host) -> Resu
                 paged.begin()?;
                 loop {
                     let sql = paged.next_statement()?.ok_or_else(crate::invalid)?.sql;
-                    let rows = if sql.contains(" AS took_us") { session.digests() } else { vec![] };
+                    let rows = match sql {
+                        _ if sql.contains(" AS took_us") => session.digests(),
+                        _ if sql.contains(crate::catalog::TABLE_NAMES) => session.tables(),
+                        _ => vec![],
+                    };
                     session.sent.push(sql);
                     paged.decode(rows, true, host.owner().grammar())?;
-                    if paged.finish_stream(Ok(()))? {
+                    if paged.finish_stream(Ok(()), took)? {
                         break;
                     }
                 }

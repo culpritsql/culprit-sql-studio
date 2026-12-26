@@ -115,23 +115,35 @@ fn a_read_of_two_views_lists_the_tables_of_one_of_them_first() {
     assert_eq!(catalog::schema_parameters(&one, "Sales"), [Value::from("Sales")]);
 }
 
-/// An old server can't count the rows beside them, and the scan has no limit.
+/// Each view of the statement has the condition, so that the server opens no other table for any of them.
 #[test]
-fn a_list_with_a_limit_says_how_many_rows_there_are_if_the_server_can_count_them() {
-    for (kind, objects) in
-        [(catalog::Kind::Tables, "*"), (catalog::Kind::Indexes, "CASE WHEN SEQ_IN_INDEX=1 THEN 1 END")]
-    {
-        for (flavor, version, counts) in [
-            (Flavor::Mysql, "8.0.19", true),
-            (Flavor::Mariadb, "10.6.19-MariaDB", true),
-            (Flavor::Mysql, "5.7.44", false),
-        ] {
-            let sql = kind.query(flavor, version, 17);
-            assert_eq!(sql.contains(&format!("SELECT COUNT({objects}) OVER() AS all_rows, ")), counts, "{sql}");
-            assert!(sql.ends_with(" LIMIT 17"), "{sql}");
+fn a_part_of_a_list_names_its_tables_in_each_view_and_binds_every_name() {
+    use catalog::{Kind, OfTables};
+    let new = ["Orders".to_owned(), "a,b'?".to_owned()];
+    for flavor in [Flavor::Mysql, Flavor::Mariadb] {
+        for (kind, views) in [(Kind::Tables, 2), (Kind::Indexes, 1)] {
+            let every = kind.query(flavor, "10.6.19", 17);
+            for (of, condition, bound) in [
+                (OfTables::Every, "", vec![]),
+                (
+                    OfTables::Between("a", "b"),
+                    " AND CAST(TABLE_NAME AS BINARY) BETWEEN CAST(? AS BINARY) AND CAST(? AS BINARY)",
+                    vec![Value::from("a"), Value::from("b")],
+                ),
+                (
+                    OfTables::These(&new),
+                    " AND LOCATE(CONCAT(',', HEX(TABLE_NAME), ','), ?) > 0",
+                    vec![Value::from(",4F7264657273,612C62273F,")],
+                ),
+            ] {
+                let (sql, parameters) = of.part_of(&every, "Sales");
+                assert_eq!(sql.matches(&format!("CAST(? AS BINARY){condition}")).count(), views, "{sql}");
+                assert_eq!(sql.matches('?').count(), parameters.len(), "{sql}");
+                let once = [vec![Value::from("Sales")], bound].concat();
+                assert_eq!(parameters, vec![once; views].concat());
+            }
         }
     }
-    assert!(!catalog::tables_query().contains("all_rows"));
 }
 
 #[test]

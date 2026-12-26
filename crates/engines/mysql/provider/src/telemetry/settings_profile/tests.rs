@@ -75,6 +75,9 @@ impl snapshot_io::SnapshotIo for Stream {
             self.connection_generation()
         }
     }
+    fn elapsed(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
     async fn begin_stream(&mut self, sql: &str, parameters: Vec<Value>, limit: usize) -> Result<()> {
         let generation = self.connection_generation();
         let rows = self.read(sql, parameters, limit).await?;
@@ -189,6 +192,7 @@ async fn reader(
             connector,
             read: PagedRead::new(MysqlSnapshotKind::Settings, budget),
             last: Default::default(),
+            began: tokio::time::Instant::now(),
         },
         active,
     )
@@ -251,11 +255,10 @@ async fn settings_uses_eighteen_actual_phases_with_native_member_and_no_instrume
 /// what it lacks.
 #[tokio::test]
 async fn a_guarded_list_of_tables_names_its_server_and_says_how_many_there_are() {
-    use culprit_model::coverage::SourcePart;
+    use culprit_model::coverage::{ListedTables, SourcePart};
     use culprit_mysql_knowledge::catalog::Kind;
     let table = |name: &str| {
         Rec::from_values(vec![
-            ("all_rows", 2u64.into()),
             ("name", name.into()),
             ("engine", "InnoDB".into()),
             ("table_type", "BASE TABLE".into()),
@@ -265,19 +268,23 @@ async fn a_guarded_list_of_tables_names_its_server_and_says_how_many_there_are()
             ("has_pk", "1".into()),
         ])
     };
-    for (max_snapshot_rows, lacks) in [(2, None), (1, Some(SourcePart::FirstRows { of: Some(2) }))] {
+    let first = ListedTables::First { read: 1, of: 2, stopped: CollectionStop::RowLimit };
+    for (max_snapshot_rows, lacks) in [(2, None), (1, Some(SourcePart::Tables(first)))] {
         let budget = CollectionBudget { max_snapshot_rows, ..budget() };
         let (mut reader, _) = reader(&budget, false, true, true).await;
         reader.read = PagedRead::new(MysqlSnapshotKind::Catalog(Kind::Tables), &budget);
-        reader.io.native.replies[3] = Ok(vec![table("orders"), table("users")]);
+        let tables = || Ok(vec![table("orders"), table("users")]);
+        reader.io.native.replies[3] = tables();
+        reader.io.native.replies.insert(3, tables());
         let before = reader.describe().await.unwrap();
         assert_eq!(before.partition(), culprit_protocol::SourcePartition::Target);
         assert!(before.execution().unwrap().has_qualified_local_owner() && before.settings().is_none());
-        assert_eq!(drain(&mut reader).await.unwrap().len(), 2);
+        assert_eq!(drain(&mut reader).await.unwrap().len(), max_snapshot_rows as usize);
         let complete = reader.recheck().await.unwrap();
         assert!(complete.unchanged && complete.settings_context.is_none());
         assert!(complete.execution.unwrap().completes_read(before.execution().unwrap()));
-        assert_eq!(reader.query_count(), 18);
+        // The context at both ends, and each statement with a bound value counts twice.
+        assert_eq!(reader.query_count(), 16 + 2 * 2);
         let [culprit_protocol::SnapshotScope::Available { part, .. }] = &complete.scopes[..] else {
             panic!("one source")
         };

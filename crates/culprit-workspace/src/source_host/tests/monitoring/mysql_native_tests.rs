@@ -48,19 +48,27 @@ fn query_limit(schedule: &str) -> u32 {
     match schedule {
         "mysql.activity" => 20,
         "mysql.deadlock-history" => 25,
-        "mysql.settings" | "mysql.tables" | "mysql.indexes" => 18,
+        "mysql.settings" => 18,
+        // A long list needs more statements than the configured budget allows here.
+        "mysql.tables" | "mysql.indexes" => CollectionBudget::default().max_queries,
         "mysql.blocking" => MAX_QUERIES,
         _ => panic!("unselected native schedule"),
     }
 }
-/// Every read uses its whole limit, except that a server without a deadlock is not asked for its time zone. A question about
-/// a lock looks for the head of a queue only if there is one, and it has nobody else's text to read if the chain has ended.
+/// Most reads use their whole limit. A server without a deadlock is not asked for its time zone. A question about a lock
+/// looks for the head of a queue only if there is one, and it has nobody else's text to read if the chain has ended. A
+/// short list of tables or indexes comes with one statement and not in parts.
 fn assert_queries(schedule: &str, manifest: &culprit_core::telemetry::CollectionManifest) {
     let limit = query_limit(schedule);
     assert_eq!(manifest.request.budget.max_queries, limit, "{schedule}");
     let sent = manifest.source_queries;
-    let can_be_less = matches!(schedule, "mysql.deadlock-history" | "mysql.blocking");
-    assert!(if can_be_less { sent <= limit } else { sent == limit }, "{schedule}: {sent}");
+    let is_expected = match schedule {
+        "mysql.deadlock-history" | "mysql.blocking" => sent <= limit,
+        // Which tables there are, and their rows.
+        "mysql.tables" | "mysql.indexes" => sent == 20,
+        _ => sent == limit,
+    };
+    assert!(is_expected, "{schedule}: {sent}");
 }
 #[tokio::test]
 #[ignore = "requires explicit nonce-owned MySQL8.4 or MariaDB11.8 supervisor and private safety receipt directory"]

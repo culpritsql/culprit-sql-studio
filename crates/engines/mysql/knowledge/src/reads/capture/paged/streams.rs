@@ -3,62 +3,38 @@
 use super::{
     MysqlSnapshotRow, PagedRead, Recipe, Statement,
     joined::{Ends, JoinedRows},
+    list_limits,
+    table_list::{Schema, TableList},
 };
 use crate::reads::{
     native::{self, metadata::Metadata},
     session::{Rec, ended_at_time_limit, statement_limit},
 };
 use culprit_model::{Error, GrammarProfile, Result, SourceFailure, coverage::SourcePart};
-use culprit_protocol::{CollectionBudget, SnapshotRecord, SnapshotScope};
+use culprit_protocol::{CollectionBudget, SnapshotRecord, SnapshotScope, list_parts::Took};
 use std::{collections::VecDeque, time::Duration};
 
-pub(super) struct NativeStreams {
-    pending: VecDeque<Recipe>,
-    current: Option<Recipe>,
-    /// How many rows the current statement has delivered.
+/// The source that is being read.
+struct Source {
+    recipe: Recipe,
+    /// Whether its last statement has rows to send.
+    is_open: bool,
+    /// How many rows that statement has delivered.
     rows: usize,
-    /// How many objects its list has, if the server could count them.
-    all: Option<u64>,
     joined: JoinedRows,
-    /// How long the server works on one statement.
-    limit: Duration,
-    scopes: Vec<SnapshotScope>,
+    /// Only for a source that needs more than one statement.
+    list: Option<TableList>,
 }
-impl NativeStreams {
-    fn new(recipes: &[Recipe], meta: &Metadata, limit: Duration) -> Self {
-        let mut pending = VecDeque::new();
-        let scopes = recipes
-            .iter()
-            .map(|&recipe| {
-                let scope = recipe.scope(meta);
-                if matches!(scope, SnapshotScope::Available { .. }) {
-                    pending.push_back(recipe);
-                }
-                scope
-            })
-            .collect();
-        Self { pending, current: None, rows: 0, all: None, joined: JoinedRows::default(), limit, scopes }
+
+impl Source {
+    fn new(recipe: Recipe, budget: &CollectionBudget) -> Self {
+        let limit = budget.max_snapshot_rows as usize;
+        let list = recipe.list_in_parts().map(|kind| TableList::new(kind, list_limits(budget), limit));
+        Self { recipe, is_open: false, rows: 0, joined: JoinedRows::default(), list }
     }
 
-    fn active(&self) -> Result<Recipe> {
-        self.current.ok_or_else(native::invalid)
-    }
-
-    /// Why this one source has no rows. Any other error ends the whole read.
-    fn unread(&self, recipe: Recipe, error: Error) -> Result<SourceFailure> {
-        if recipe.accepts_partial(error.code) {
-            Ok(SourceFailure::of(&error, recipe.rights()))
-        } else if recipe.can_be_too_slow() && self.rows == 0 && ended_at_time_limit(&error) {
-            Ok(SourceFailure::not_in_time(self.limit))
-        } else {
-            Err(error)
-        }
-    }
-
-    fn begin(&mut self) -> Result<Recipe> {
-        let recipe = self.pending.pop_front().ok_or_else(native::invalid)?;
-        (self.current, self.rows, self.all) = (Some(recipe), 0, None);
-        Ok(recipe)
+    fn has_rows(&self) -> bool {
+        self.list.as_ref().map_or(self.rows > 0, TableList::has_rows)
     }
 
     /// The saved row of each object of a catalog that these rows complete.
@@ -69,13 +45,13 @@ impl NativeStreams {
         database: &str,
         budget: &CollectionBudget,
     ) -> Result<Vec<MysqlSnapshotRow>> {
-        let Recipe::Catalog(kind) = self.active()? else { return Err(native::invalid()) };
-        if let (None, Some(row)) = (self.all, rows.first()) {
-            self.all = crate::catalog::all_rows(row)?;
+        if let Some(list) = &mut self.list {
+            return list.rows(rows, last, database);
         }
+        let Recipe::Catalog(kind) = self.recipe else { return Err(native::invalid()) };
         let ends = match last {
             false => Ends::Later,
-            true if self.rows < self.active()?.row_limit(budget) => Ends::Complete,
+            true if self.rows < self.recipe.row_limit(budget) => Ends::Complete,
             true => Ends::Cut,
         };
         let objects = if kind.joins_rows() {
@@ -88,18 +64,87 @@ impl NativeStreams {
     }
 
     /// What the list of a catalog lacks.
-    fn part(&self, recipe: Recipe, budget: &CollectionBudget) -> Option<SourcePart> {
-        let saved = u64::from(budget.max_snapshot_rows);
-        let more = self.rows >= recipe.row_limit(budget) || self.all.is_some_and(|all| all > saved);
-        (matches!(recipe, Recipe::Catalog(_)) && more).then_some(SourcePart::FirstRows { of: self.all })
+    fn part(&self, budget: &CollectionBudget) -> Option<SourcePart> {
+        match (&self.list, self.recipe) {
+            (Some(list), _) => list.part(),
+            (None, Recipe::Catalog(_)) if self.rows >= self.recipe.row_limit(budget) => {
+                Some(SourcePart::FirstRows { of: None })
+            }
+            (None, _) => None,
+        }
     }
 
-    fn finish(&mut self, result: Result<()>, budget: &CollectionBudget) -> Result<bool> {
-        let recipe = self.active()?;
-        let ended = match result {
-            Ok(()) => Ok(self.part(recipe, budget)),
-            Err(error) => Err(self.unread(recipe, error)?),
+    /// Why this one source has no rows. Any other error ends the whole read.
+    fn unread(&self, error: Error, limit: Duration) -> Result<SourceFailure> {
+        if self.recipe.accepts_partial(error.code) {
+            Ok(SourceFailure::of(&error, self.recipe.rights()))
+        } else if self.recipe.can_be_too_slow() && !self.has_rows() && ended_at_time_limit(&error) {
+            Ok(SourceFailure::not_in_time(limit))
+        } else {
+            Err(error)
+        }
+    }
+}
+
+pub(super) struct NativeStreams {
+    pending: VecDeque<Recipe>,
+    current: Option<Source>,
+    scopes: Vec<SnapshotScope>,
+}
+impl NativeStreams {
+    fn new(recipes: &[Recipe], meta: &Metadata) -> Self {
+        let mut pending = VecDeque::new();
+        let scopes = recipes
+            .iter()
+            .map(|&recipe| {
+                let scope = recipe.scope(meta);
+                if matches!(scope, SnapshotScope::Available { .. }) {
+                    pending.push_back(recipe);
+                }
+                scope
+            })
+            .collect();
+        Self { pending, current: None, scopes }
+    }
+
+    fn active(&mut self) -> Result<&mut Source> {
+        self.current.as_mut().filter(|source| source.is_open).ok_or_else(native::invalid)
+    }
+
+    /// The source of the next statement. None while the last one still has rows to send.
+    fn begin(&mut self, budget: &CollectionBudget) -> Result<Option<&Source>> {
+        if self.current.as_ref().is_some_and(|source| source.is_open) {
+            return Ok(None);
+        }
+        if self.current.is_none() {
+            let recipe = self.pending.pop_front().ok_or_else(native::invalid)?;
+            self.current = Some(Source::new(recipe, budget));
+        }
+        let source = self.current.as_mut().ok_or_else(native::invalid)?;
+        source.is_open = true;
+        Ok(Some(source))
+    }
+
+    /// Whether every source has ended.
+    fn finish(&mut self, result: Result<()>, took: Took, budget: &CollectionBudget) -> Result<bool> {
+        let source = self.active()?;
+        source.is_open = false;
+        let result = match (&mut source.list, result) {
+            (Some(list), Ok(())) => {
+                list.complete(took);
+                Ok(())
+            }
+            (Some(list), Err(error)) => list.stop(error),
+            (None, result) => result,
         };
+        if result.is_ok() && source.list.as_ref().is_some_and(|list| !list.has_ended()) {
+            return Ok(false);
+        }
+        let ended = match result {
+            Ok(()) => Ok(source.part(budget)),
+            Err(error) => Err(source.unread(error, statement_limit(budget))?),
+        };
+        let recipe = source.recipe;
         let scope =
             self.scopes.iter_mut().find(|scope| scope.source() == recipe.source()).ok_or_else(native::invalid)?;
         match ended {
@@ -119,21 +164,20 @@ impl PagedRead {
         if self.streams.is_some() {
             return Err(native::invalid());
         }
-        self.streams = Some(NativeStreams::new(&self.declared, self.metadata()?, statement_limit(&self.budget)));
+        self.streams = Some(NativeStreams::new(&self.declared, self.metadata()?));
         Ok(())
-    }
-
-    fn streams_mut(&mut self) -> Result<&mut NativeStreams> {
-        self.streams.as_mut().ok_or_else(native::invalid)
     }
 
     /// None means the driver must continue polling the already opened result.
     pub fn next_statement(&mut self) -> Result<Option<Statement>> {
-        let streams = self.streams_mut()?;
-        if streams.current.is_some() {
-            return Ok(None);
+        let streams = self.streams.as_mut().ok_or_else(native::invalid)?;
+        let Some(source) = streams.begin(&self.budget)? else { return Ok(None) };
+        if let Some(list) = &source.list {
+            let meta = &self.metadata.as_ref().ok_or_else(native::invalid)?.connection;
+            let schema = Schema { flavor: meta.flavor, version: &meta.version, name: &meta.database_name };
+            return list.statement(schema).map(Some);
         }
-        let recipe = streams.begin()?;
+        let recipe = source.recipe;
         self.statement(recipe).map(Some)
     }
 
@@ -144,9 +188,9 @@ impl PagedRead {
         last: bool,
         grammar: &GrammarProfile,
     ) -> Result<Vec<SnapshotRecord<MysqlSnapshotRow>>> {
-        let streams = self.streams.as_mut().ok_or_else(native::invalid)?;
-        streams.rows += rows.len();
-        let recipe = streams.active()?;
+        let source = self.streams.as_mut().ok_or_else(native::invalid)?.active()?;
+        source.rows += rows.len();
+        let recipe = source.recipe;
         let meta = self.metadata.as_ref().ok_or_else(native::invalid)?;
         if recipe.reads_digests() {
             self.digests.as_mut().ok_or_else(native::invalid)?.count(&rows)?;
@@ -157,7 +201,7 @@ impl PagedRead {
                 let (layout, read) = self.layout.as_ref().zip(self.digests.as_mut()).ok_or_else(native::invalid)?;
                 read.counters(&rows, last, layout, database)?
             }
-            Recipe::Catalog(_) => streams.objects(rows, last, database, &self.budget)?,
+            Recipe::Catalog(_) => source.objects(rows, last, database, &self.budget)?,
             _ => rows.iter().map(|row| recipe.decode(row, meta, &self.budget, grammar)).collect::<Result<_>>()?,
         };
         let complete_scope = recipe.complete_scope(meta);
@@ -165,13 +209,14 @@ impl PagedRead {
         Ok(records.into_iter().map(record).collect())
     }
 
-    /// A permission refusal or a time limit can leave a source unavailable only where its declaration allows it.
-    pub fn finish_stream(&mut self, result: Result<()>) -> Result<bool> {
-        self.streams.as_mut().ok_or_else(native::invalid)?.finish(result, &self.budget)
+    /// A permission refusal or a time limit can leave a source unavailable only where its declaration allows it. Says
+    /// whether that was the last statement.
+    pub fn finish_stream(&mut self, result: Result<()>, took: Took) -> Result<bool> {
+        self.streams.as_mut().ok_or_else(native::invalid)?.finish(result, took, &self.budget)
     }
 
     pub(super) fn completed_scopes(&mut self) -> Result<Vec<SnapshotScope>> {
-        let streams = self.streams_mut()?;
+        let streams = self.streams.as_mut().ok_or_else(native::invalid)?;
         if streams.current.is_some() || !streams.pending.is_empty() || streams.scopes.is_empty() {
             return Err(native::invalid());
         }
@@ -182,24 +227,45 @@ impl PagedRead {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_model::{Error, ErrorCode, MissingRight, StateSourceCoverage, catalog::CatalogEvidence};
+    use culprit_model::{ErrorCode, MissingRight, StateSourceCoverage, catalog::CatalogEvidence};
+    use culprit_model::{coverage::ListedTables, error_detail::CollectionStop};
     use native::{catalog::Kind, operational::Kind as Operational};
 
-    const LIMIT: Duration = Duration::from_millis(900);
+    const TOOK: Took = Took { statement: Duration::from_millis(1), read: Duration::from_millis(10) };
+    const INDEXES: Recipe = Recipe::Catalog(Kind::Indexes);
 
     /// Two saved rows, so twelve of the server for the indexes.
     fn budget() -> CollectionBudget {
-        CollectionBudget { max_snapshot_rows: 2, ..Default::default() }
+        CollectionBudget {
+            max_snapshot_rows: 2,
+            ..CollectionBudget::upper_limits().intersection(&super::super::CATALOG_LIMIT)
+        }
     }
 
     fn started(recipe: Recipe) -> NativeStreams {
-        let mut streams = NativeStreams::new(&[recipe], &native::activity::test_support::metadata(), LIMIT);
-        streams.begin().unwrap();
+        let mut streams = NativeStreams::new(&[recipe], &native::activity::test_support::metadata());
+        assert!(streams.begin(&budget()).unwrap().is_some());
         streams
     }
 
-    fn index_column(table: &str, index: &str, seq: u32, all: Option<u32>) -> Rec {
-        let mut row = vec![
+    /// The server has already said which tables there are, and works on their rows.
+    fn listing(recipe: Recipe, tables: &[&str]) -> NativeStreams {
+        let mut streams = started(recipe);
+        let names = tables.iter().map(|&name| Rec::from_values(vec![("name", name.into())])).collect();
+        assert!(objects(&mut streams, names, true).unwrap().is_empty());
+        assert!(!streams.finish(Ok(()), TOOK, &budget()).unwrap());
+        assert!(streams.begin(&budget()).unwrap().is_some());
+        streams
+    }
+
+    fn objects(streams: &mut NativeStreams, rows: Vec<Rec>, last: bool) -> Result<Vec<MysqlSnapshotRow>> {
+        let source = streams.active().unwrap();
+        source.rows += rows.len();
+        source.objects(rows, last, "shop", &budget())
+    }
+
+    fn index_column(table: &str, index: &str, seq: u32) -> Rec {
+        Rec::from_values(vec![
             ("table_name", table.into()),
             ("index_name", index.into()),
             ("non_unique", "1".into()),
@@ -210,15 +276,12 @@ mod tests {
             ("index_type", "BTREE".into()),
             ("visible", "YES".into()),
             ("cardinality", (10 * seq).into()),
-        ];
-        row.extend(all.map(|all| ("all_rows", all.into())));
-        Rec::from_values(row)
+        ])
     }
 
     /// Each saved index as its table, its name and the number of its columns.
     fn saved(streams: &mut NativeStreams, rows: Vec<Rec>, last: bool) -> Vec<(String, String, usize)> {
-        streams.rows += rows.len();
-        let rows = streams.objects(rows, last, "shop", &budget()).unwrap();
+        let rows = objects(streams, rows, last).unwrap();
         rows.iter()
             .map(|row| {
                 let MysqlSnapshotRow::Catalog(Kind::Indexes, CatalogEvidence::Counters(row)) = row else { panic!() };
@@ -228,75 +291,106 @@ mod tests {
             .collect()
     }
 
+    fn named(table: &str, index: &str, columns: usize) -> (String, String, usize) {
+        (table.into(), index.into(), columns)
+    }
+
+    fn part(streams: &NativeStreams) -> Option<&SourcePart> {
+        let [SnapshotScope::Available { part, .. }] = &streams.scopes[..] else { panic!("one source") };
+        part.as_ref()
+    }
+
+    /// The name of an index is unique only in its table, and two tables can differ only in the case of their names.
     #[test]
     fn an_index_is_one_saved_row_also_if_its_columns_come_in_two_batches() {
-        let mut streams = started(Recipe::Catalog(Kind::Indexes));
-        let row = |table, index, seq| index_column(table, index, seq, Some(2));
-        let named = |table: &str, index: &str, columns| (table.to_owned(), index.to_owned(), columns);
-        // The name of an index is unique only in its table, and two tables can differ only in the case of their names.
-        let first = vec![row("Orders", "by_day", 1), row("orders", "by_day", 1), row("orders", "by_day", 2)];
+        let mut streams = listing(INDEXES, &["orders", "Orders"]);
+        let first = ["Orders", "orders", "orders"].into_iter().zip([1, 1, 2]);
+        let first = first.map(|(table, seq)| index_column(table, "by_day", seq)).collect();
         assert_eq!(saved(&mut streams, first, false), [named("Orders", "by_day", 1)]);
-        assert_eq!(saved(&mut streams, vec![row("orders", "by_day", 3)], true), [named("orders", "by_day", 3)]);
-        assert!(streams.finish(Ok(()), &budget()).unwrap());
+        let last = vec![index_column("orders", "by_day", 3)];
+        assert_eq!(saved(&mut streams, last, true), [named("orders", "by_day", 3)]);
+        assert!(streams.finish(Ok(()), TOOK, &budget()).unwrap());
         assert!(matches!(&streams.scopes[..], [SnapshotScope::Available { part: None, complete: true, .. }]));
     }
 
     #[test]
-    fn a_list_that_ends_at_the_limit_of_rows_leaves_out_the_index_that_it_cuts_and_says_how_many_there_are() {
-        for all in [Some(3), None] {
-            let mut streams = started(Recipe::Catalog(Kind::Indexes));
-            let columns = |index, columns| (1..=columns).map(move |seq| index_column("orders", index, seq, all));
-            let rows: Vec<_> = columns("by_customer", 5).chain(columns("by_day", 7)).collect();
-            assert_eq!(rows.len(), Recipe::Catalog(Kind::Indexes).row_limit(&budget()));
-            assert_eq!(saved(&mut streams, rows, true), [("orders".into(), "by_customer".into(), 5)]);
-            assert!(streams.finish(Ok(()), &budget()).unwrap());
-            let [SnapshotScope::Available { part, .. }] = &streams.scopes[..] else { panic!("one source") };
-            assert_eq!(part, &Some(SourcePart::FirstRows { of: all.map(u64::from) }));
-        }
+    fn a_list_that_ends_at_the_limit_of_rows_leaves_out_what_it_cuts_and_says_how_many_tables_it_has() {
+        let columns = |table, index, columns| (1..=columns).map(move |seq| index_column(table, index, seq));
+        let cut = |rows: Vec<Rec>| {
+            let mut streams = listing(INDEXES, &["customers", "orders"]);
+            let saved = saved(&mut streams, rows, true);
+            assert!(streams.finish(Ok(()), TOOK, &budget()).unwrap());
+            let first = ListedTables::First { read: 1, of: 2, stopped: CollectionStop::RowLimit };
+            assert_eq!(part(&streams), Some(&SourcePart::Tables(first)));
+            saved
+        };
+        // The statement ends at its own limit of rows, in the middle of an index.
+        let rows: Vec<_> = columns("customers", "by_name", 5).chain(columns("orders", "by_day", 7)).collect();
+        assert_eq!(rows.len(), Kind::Indexes.native_rows(3));
+        assert_eq!(cut(rows), [named("customers", "by_name", 5)]);
+        // The statement is whole, but the capture has no place for its last index.
+        let rows = columns("customers", "by_name", 2);
+        let rows = rows.chain(columns("orders", "by_day", 1)).chain(columns("orders", "by_id", 1)).collect();
+        assert_eq!(cut(rows), [named("customers", "by_name", 2), named("orders", "by_day", 1)]);
     }
 
     #[test]
     fn rows_of_one_index_that_contradict_each_other_are_no_answer() {
-        let mut streams = started(Recipe::Catalog(Kind::Indexes));
-        let other = index_column("orders", "by_day", 2, None).with_fields(&[("non_unique", "0".into())]);
-        assert!(
-            streams.objects(vec![index_column("orders", "by_day", 1, None), other], true, "shop", &budget()).is_err()
-        );
+        let mut streams = listing(INDEXES, &["orders"]);
+        let other = index_column("orders", "by_day", 2).with_fields(&[("non_unique", "0".into())]);
+        assert!(objects(&mut streams, vec![index_column("orders", "by_day", 1), other], true).is_err());
+    }
+
+    fn ended(number: Option<u32>) -> Error {
+        use culprit_model::error::{DatabaseCode, DatabaseFailure};
+        Error::database(ErrorCode::Timeout, DatabaseFailure::Timeout, number.map(DatabaseCode::Number))
     }
 
     /// The server answers with its number, and only then the session goes on.
     #[test]
     fn a_source_that_took_too_long_is_not_read_and_says_how_long_it_was_allowed_to_take() {
-        use culprit_model::error::{DatabaseCode, DatabaseFailure};
-        let ended = |number: Option<u32>| {
-            Error::database(ErrorCode::Timeout, DatabaseFailure::Timeout, number.map(DatabaseCode::Number))
-        };
-        let tables = Recipe::Catalog(Kind::Tables);
         for number in [3024, 1969] {
-            let mut streams = started(tables);
-            assert!(streams.finish(Err(ended(Some(number))), &budget()).unwrap());
-            let [SnapshotScope::Unavailable { source, failure }] = streams.scopes.as_slice() else { panic!("unread") };
-            assert_eq!(failure, &SourceFailure::not_in_time(LIMIT));
-            let coverage = StateSourceCoverage::unavailable(source.clone(), failure.clone(), None);
-            assert!(coverage.is_valid());
-            let said = coverage.failure_message(|_| unreachable!("the limit says more")).unwrap().render();
-            assert!(said.contains("more than 900 ms for information_schema.tables"), "{said}");
+            for mut streams in
+                [started(INDEXES), listing(INDEXES, &["orders"]), started(Recipe::Catalog(Kind::Columns))]
+            {
+                assert!(streams.finish(Err(ended(Some(number))), TOOK, &budget()).unwrap());
+                let [SnapshotScope::Unavailable { source, failure }] = &streams.scopes[..] else { panic!("unread") };
+                assert_eq!(failure, &SourceFailure::not_in_time(Duration::from_millis(900)));
+                let coverage = StateSourceCoverage::unavailable(source.clone(), failure.clone(), None);
+                assert!(coverage.is_valid());
+                let said = coverage.failure_message(|_| unreachable!("the limit says more")).unwrap().render();
+                assert!(said.contains(&format!("more than 900 ms for {source}")), "{said}");
+            }
         }
-        // A lock, a lost connection and the client's own limit end the read. So does a list that had begun to come.
+        // A lock, a lost connection and the client's own limit end the read. So does one statement that had begun to answer.
         for number in [Some(1205), None] {
-            assert!(started(tables).finish(Err(ended(number)), &budget()).is_err());
+            assert!(started(INDEXES).finish(Err(ended(number)), TOOK, &budget()).is_err());
         }
-        let mut begun = started(tables);
-        begun.rows = 1;
-        assert!(begun.finish(Err(ended(Some(3024))), &budget()).is_err());
-        assert!(started(Recipe::Statements).finish(Err(ended(Some(3024))), &budget()).is_err());
+        let mut begun = started(Recipe::Catalog(Kind::Columns));
+        begun.active().unwrap().rows = 1;
+        assert!(begun.finish(Err(ended(Some(3024))), TOOK, &budget()).is_err());
+        assert!(started(Recipe::Statements).finish(Err(ended(Some(3024))), TOOK, &budget()).is_err());
+    }
+
+    /// The rows of the tables before are there, and nobody has to throw them away.
+    #[test]
+    fn a_list_whose_statement_took_too_long_keeps_the_tables_that_it_has() {
+        let mut streams = listing(INDEXES, &["customers", "orders"]);
+        let rows = vec![index_column("customers", "by_name", 1), index_column("orders", "by_day", 1)];
+        assert_eq!(saved(&mut streams, rows, false), [named("customers", "by_name", 1)]);
+        assert!(streams.finish(Err(ended(Some(3024))), TOOK, &budget()).unwrap());
+        let first = ListedTables::First { read: 1, of: 2, stopped: CollectionStop::TimedOut };
+        assert_eq!(part(&streams), Some(&SourcePart::Tables(first)));
+        let mut lost = listing(INDEXES, &["customers", "orders"]);
+        assert!(objects(&mut lost, vec![index_column("customers", "by_name", 1)], false).unwrap().is_empty());
+        assert!(lost.finish(Err(ended(None)), TOOK, &budget()).is_err(), "the session is gone");
     }
 
     #[test]
     fn a_denied_source_names_the_right_that_it_needs_and_not_those_of_the_whole_read() {
         let after = |recipe: Recipe, error: Error| {
             let mut streams = started(recipe);
-            assert!(streams.finish(Err(error), &budget()).unwrap());
+            assert!(streams.finish(Err(error), TOOK, &budget()).unwrap());
             let [SnapshotScope::Unavailable { failure, .. }] = streams.scopes.as_slice() else {
                 panic!("one unread source")
             };
