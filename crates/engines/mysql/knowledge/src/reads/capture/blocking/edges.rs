@@ -131,8 +131,8 @@ pub(super) fn correlate(
                 status = BlockingClosureStatus::DepthLimit;
             }
             // Unlike a poll, this read always has InnoDB's transactions beside the state of the thread. Whoever waits for a
-            // row or a table is seen waiting.
-            if row.wait.is_none() {
+            // row or a table is seen waiting. Only a lock of the application can have an owner that nobody names.
+            if row.wait.is_none() && !row.state.eq_ignore_ascii_case(crate::activity::APPLICATION_LOCK_STATE) {
                 row.blocking_status = ActivityBlockingStatus::Known;
             }
             if !observed.iter().any(|known: &MysqlActivityPoint| known.key == row.key) {

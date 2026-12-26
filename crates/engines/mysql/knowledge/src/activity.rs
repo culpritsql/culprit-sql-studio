@@ -14,6 +14,11 @@ pub type MysqlActivityPoint = culprit_protocol::activity::ActivityPoint<
 
 pub const SOURCE: &str = "mysql-current-activity";
 
+/// "The thread is going to request or is waiting for an advisory lock requested with a `GET_LOCK()` call." No read says who
+/// has that lock.
+/// <https://dev.mysql.com/doc/refman/8.4/en/general-thread-states.html>
+pub(crate) const APPLICATION_LOCK_STATE: &str = "User lock";
+
 /// `known_wait` if another source than the process list says so: InnoDB, or an owner that was read already.
 pub fn waiting_on_lock(state: Option<&str>, known_wait: bool) -> Option<bool> {
     (known_wait || state.is_some_and(|state| LOCK_WAIT_STATES.iter().any(|known| state.eq_ignore_ascii_case(known))))

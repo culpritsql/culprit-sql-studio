@@ -255,11 +255,14 @@ async fn an_update_that_waits_for_a_row_names_the_idle_session_with_its_transact
 #[cfg(test)]
 #[tokio::test]
 async fn an_owner_that_works_waits_for_nobody_unless_it_is_seen_waiting() {
-    for (waited_ms, told) in [(None, ActivityBlockingStatus::Known), (Some(5_000), ActivityBlockingStatus::Unknown)] {
+    use ActivityBlockingStatus::{Known, Unknown};
+    for (state, waited_ms, told) in
+        [("executing", None, Known), ("executing", Some(5_000), Unknown), ("User lock", None, Unknown)]
+    {
         let (_, mut reader) = row_lock(false).await;
         for participants in [8, 11] {
             let rows = reader.io.replies[participants].as_mut().unwrap();
-            let working = actor::row_with(2, "Query", true, &[]);
+            let working = actor::row_with(2, "Query", true, &[("state", state.into())]);
             let working = actor::in_transaction(working, 420, 90_000, waited_ms);
             let at = rows[0].native_text("observed_at").unwrap().unwrap();
             rows[1] = working.with_fields(&[("observed_at", at.into())]);
@@ -267,7 +270,7 @@ async fn an_owner_that_works_waits_for_nobody_unless_it_is_seen_waiting() {
         let capture = observe_blocking(&mut reader).await.unwrap();
         let owner = capture.frame.rows.iter().find(|row| row.key.session.id == "2").unwrap();
         assert!(!owner.idle && owner.key.request.is_some());
-        assert_eq!(owner.blocking_status, told, "{waited_ms:?}");
+        assert_eq!(owner.blocking_status, told, "{state} {waited_ms:?}");
         assert_eq!(capture.closure.status.is_limited(), waited_ms.is_some(), "what it waits for was never asked");
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
