@@ -204,7 +204,15 @@ pub(super) async fn capture(
     selection: CollectionSelection,
     cancellation: &CancellationToken,
 ) -> Result<Box<Captured>> {
-    let factory = FixtureSource::new(endpoint);
+    capture_from(captures, FixtureSource::new(endpoint), selection, cancellation).await
+}
+
+pub(super) async fn capture_from(
+    captures: &mut OwnedCaptures,
+    factory: FixtureSource,
+    selection: CollectionSelection,
+    cancellation: &CancellationToken,
+) -> Result<Box<Captured>> {
     let request = capture_request(CollectionSubject::Database, selection)?;
     let cap = Box::new(
         Box::pin(captures.capture("owned-mssql-output-retention", request, cancellation, move |_| factory)).await?,

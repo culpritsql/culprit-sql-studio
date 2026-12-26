@@ -2,8 +2,9 @@
 //! somebody changes a procedure that takes part. The incident still names the session that everybody waits for and says
 //! why its statement is missing. The next question gets the statement.
 
-use super::native_mssql_output_retention::{capture, lock_wait, reopen_all, synthesize};
+use super::native_mssql_output_retention::{capture, capture_from, lock_wait, reopen_all, synthesize};
 use super::*;
+use crate::registry::mssql::fixture_source::FixtureSource;
 use culprit_core::DerivedIncident;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_mssql::activity::reads::held::telemetry::participants::MAX_ROW_LOCK_QUERIES;
@@ -37,10 +38,11 @@ async fn prove(fixture: &mut LateTextFixture<'_>, cancellation: &CancellationTok
 
     fixture.begin_the_change().await?;
     eprintln!("the procedure is being changed, and the follow-up asks for its text");
-    let first = capture(&mut captures, &endpoint, question.clone(), cancellation).await;
+    let ask = || FixtureSource::about(&endpoint, &case);
+    let first = capture_from(&mut captures, ask(), question.clone(), cancellation).await;
     fixture.undo_the_change().await?;
     let first = first?;
-    let second = capture(&mut captures, &endpoint, question, cancellation).await?;
+    let second = capture_from(&mut captures, ask(), question, cancellation).await?;
     fixture.finish().await?;
     for answer in [&first, &second] {
         eprintln!("the follow-up sent {} queries", answer.manifest.source_queries);
