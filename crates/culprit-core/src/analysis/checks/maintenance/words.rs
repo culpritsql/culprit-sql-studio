@@ -573,19 +573,7 @@ verify: Re-scan after VACUUM (ANALYZE): the dead-row count should fall below the
     ),
     (
         "scale-factor",
-        r#"dead-rows:scale-factor:public.customers · Low · High · OptionalImprovement · score 8.00
-title: customers (5.5M rows) waits for 1.1M dead rows before autovacuum starts
-summary: public.customers has 5.5M live rows. With `autovacuum_vacuum_scale_factor` at 20%, updates and deletes can leave about 1.1M dead rows before autovacuum starts.
-impact: trigger 1.1M rows
-metric: Live rows
-metric: Dead rows
-metric: Autovacuum trigger
-fix: Lower the vacuum scale factor for public.customers so autovacuum can run sooner.
-sql: ALTER TABLE public.customers SET (autovacuum_vacuum_scale_factor = 0.01);
-cost: Setting per-table storage parameters is a fast metadata change and does not rewrite the table.
-verify: Scan again and check that the autovacuum threshold for public.customers has fallen.
---
-dead-rows:scale-factor:public.events · Low · High · OptionalImprovement · score 8.00
+        r#"dead-rows:scale-factor:public.events · Low · High · OptionalImprovement · score 8.00
 title: events (6.0M rows) waits for 1.2M dead rows before autovacuum starts
 summary: public.events has 6.0M live rows. With `autovacuum_vacuum_scale_factor` at 20%, updates and deletes can leave about 1.2M dead rows before autovacuum starts.
 impact: trigger 1.2M rows
@@ -595,7 +583,19 @@ metric: Autovacuum trigger
 fix: Lower the vacuum scale factor for public.events so autovacuum can run sooner.
 sql: ALTER TABLE public.events SET (autovacuum_vacuum_scale_factor = 0.01);
 cost: Setting per-table storage parameters is a fast metadata change and does not rewrite the table.
-verify: Scan again and check that the autovacuum threshold for public.events has fallen."#,
+verify: Scan again and check that the autovacuum threshold for public.events has fallen.
+--
+dead-rows:scale-factor:public.customers · Low · High · OptionalImprovement · score 8.00
+title: customers (5.5M rows) waits for 1.1M dead rows before autovacuum starts
+summary: public.customers has 5.5M live rows. With `autovacuum_vacuum_scale_factor` at 20%, updates and deletes can leave about 1.1M dead rows before autovacuum starts.
+impact: trigger 1.1M rows
+metric: Live rows
+metric: Dead rows
+metric: Autovacuum trigger
+fix: Lower the vacuum scale factor for public.customers so autovacuum can run sooner.
+sql: ALTER TABLE public.customers SET (autovacuum_vacuum_scale_factor = 0.01);
+cost: Setting per-table storage parameters is a fast metadata change and does not rewrite the table.
+verify: Scan again and check that the autovacuum threshold for public.customers has fallen."#,
     ),
     (
         "disabled",

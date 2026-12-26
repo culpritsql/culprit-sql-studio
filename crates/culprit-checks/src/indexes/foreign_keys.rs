@@ -81,20 +81,36 @@ impl<'a, Covered: Fn(&ForeignKey) -> bool + Send + Sync> Diagnosis for ForeignKe
         let unindexed = self.catalog.review.unindexed_keys(enforced.iter().copied(), &self.covered, |key| {
             base.table(&key.schema, &key.table).map(|row| (row.partition_of.is_some(), row.rows))
         });
-        let mut cases = Vec::new();
-        for key in &unindexed {
-            if let Some(rows) = key.large_table() {
-                let finding = unindexed_key(&self.catalog, key, rows, profile, self.plans, self.words.opt_in.is_some());
-                cases.push(UnindexedFk::Key(Box::new(finding)));
-            }
-        }
+        let on_large_tables = unindexed.iter().filter_map(|key| Some((key, key.large_table()?)));
+        let mut keys: Vec<_> = on_large_tables
+            .map(|(key, rows)| {
+                unindexed_key(&self.catalog, key, rows, profile, self.plans, self.words.opt_in.is_some())
+            })
+            .collect();
+        keys.sort_by(|a, b| b.severity.cmp(&a.severity).then_with(|| b.score.total_cmp(&a.score)));
+        let mut cases: Vec<_> = keys.into_iter().map(|key| UnindexedFk::Key(Box::new(key))).collect();
         cases
             .extend(unindexed_fk_pattern(&self.catalog, &unindexed, enforced.len(), profile).map(UnindexedFk::Pattern));
         if self.catalog.available {
-            cases.extend(fk_type_mismatches(base, profile, &enforced).into_iter().map(UnindexedFk::TypeMismatch));
-            cases.extend(uuid_text_indexed_columns(base, profile).into_iter().map(UnindexedFk::UuidText));
+            let rows = |mismatch: &TypeMismatch<'_>| base.table(mismatch.child_table.0, mismatch.child_table.1)?.rows;
+            let mismatches = largest_first(fk_type_mismatches(base, profile, &enforced), rows);
+            cases.extend(mismatches.into_iter().map(UnindexedFk::TypeMismatch));
+            let texts = largest_first(uuid_text_indexed_columns(base, profile), |column| Some(column.rows));
+            cases.extend(texts.into_iter().map(UnindexedFk::UuidText));
         }
         Ok(cases.into_iter().map(decision).collect())
+    }
+
+    /// A schema that never indexed its keys, or chose one wrong type for all of them, has one habit and not hundreds of
+    /// problems.
+    fn list(&self, case: &Self::Case<'_>) -> Option<WorstCases> {
+        let of = match case.value {
+            UnindexedFk::Key(_) => "without-index",
+            UnindexedFk::TypeMismatch(_) => "type-mismatch",
+            UnindexedFk::UuidText(_) => "uuid-text",
+            UnindexedFk::Pattern(_) => return None,
+        };
+        Some(WorstCases { most: MOST_LISTED, of })
     }
 
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict {

@@ -8,7 +8,7 @@ use crate::maintenance_advice::{alter_table, vacuum};
 use crate::settings::cohort::PostgresConfigurationAdvice;
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan,
-    ScoreBasis, Verdict, Wording, Words,
+    ScoreBasis, Verdict, Wording, Words, WorstCases,
     evidence::requirements::{Requirement, TableMeasure},
     maintenance::cleanup_holders_phrase,
     severity_score,
@@ -64,6 +64,16 @@ impl Diagnosis for DeadRowsDiagnosis {
         let holders = scan.contribution(&self.holders)?;
         let configuration = self.configuration.as_ref().map(|read| scan.contribution(read)).transpose()?;
         Ok(decide(scan.base(), holders, configuration).into_iter().map(evidence).collect())
+    }
+
+    /// Where autovacuum can't keep up, or its server-wide setting fits none of the large tables, one habit is behind all of
+    /// them.
+    fn list(&self, case: &DeadRows<'_>) -> Option<WorstCases> {
+        Some(match case {
+            DeadRows::Backlog(_) => WorstCases { most: 20, of: "backlog" },
+            DeadRows::ScaleFactor(_) => WorstCases { most: 5, of: "scale-factor" },
+            DeadRows::Disabled(_) => WorstCases { most: 20, of: "disabled" },
+        })
     }
 
     fn verdict(&self, case: &DeadRows<'_>) -> Verdict {
@@ -181,21 +191,28 @@ fn decide<'s>(
         if let Some(setting) =
             crate::checks::disabled_autovacuum(table, matches!(assessment, Some(VacuumDecision::Backlog(_))))
         {
-            disabled.push(DeadRows::Disabled(Disabled { table, setting }));
+            disabled.push(Disabled { table, setting });
         }
         match assessment {
             Some(VacuumDecision::Backlog(measurement)) => {
-                backlogs.push(DeadRows::Backlog(backlog(table, measurement, fields.taken_at.as_str(), holders)));
+                backlogs.push(backlog(table, measurement, fields.taken_at.as_str(), holders));
             }
             Some(VacuumDecision::TableScale { live, dead, trigger, factor }) => {
-                scales.push(DeadRows::ScaleFactor(ScaleFactor { table, live, dead, trigger, factor }));
+                scales.push(ScaleFactor { table, live, dead, trigger, factor });
             }
             Some(VacuumDecision::ServerScale { .. }) | None => {}
         }
     }
-    backlogs.extend(scales);
-    backlogs.extend(disabled);
-    backlogs
+    backlogs.sort_by(|a, b| b.severity.cmp(&a.severity).then_with(|| b.dead.total_cmp(&a.dead)));
+    scales.sort_by(|a, b| b.live.total_cmp(&a.live));
+    let size = |row: &Disabled<'_>| row.live().unwrap_or(0.0);
+    disabled.sort_by(|a, b| {
+        let by_severity = b.setting.verdict.severity.cmp(&a.setting.verdict.severity);
+        by_severity.then_with(|| size(b).total_cmp(&size(a)))
+    });
+    let backlogs = backlogs.into_iter().map(DeadRows::Backlog);
+    let others = scales.into_iter().map(DeadRows::ScaleFactor).chain(disabled.into_iter().map(DeadRows::Disabled));
+    backlogs.chain(others).collect()
 }
 
 fn backlog<'s>(
@@ -448,6 +465,7 @@ fn disabled_words(d: &Disabled<'_>) -> Words {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_check_kit::test_support::ScanFixture;
 
     #[test]
     fn a_disabled_table_keeps_measured_zeroes_without_inventing_missing_rows() {
@@ -493,5 +511,39 @@ mod tests {
         };
         assert!(matches!(cause(&[]), Cause::RecentVacuum));
         assert!(matches!(cause(&observed), Cause::Held(holders) if holders == observed));
+    }
+
+    /// Each kind is cut on its own, so tables that wait for a vacuum never hide one that has none. The others keep their
+    /// IDs, so nobody takes them for fixed.
+    #[test]
+    fn a_server_that_falls_behind_lists_its_worst_tables_and_not_all_of_them() {
+        let fixture = (0..25_u32).fold(ScanFixture::of(&culprit_postgres_portable::PROFILE), |scan, at| {
+            let size = f64::from(at + 1);
+            let busy = |table: &mut TableStat| {
+                (table.rows, table.updates) = (Some(6_000_000.0 + size), Some(300_000.0));
+            };
+            let behind = |table: &mut TableStat| {
+                (table.rows, table.dead_rows) = (Some(100_000.0), Some(50_000.0 + size));
+            };
+            let off = |table: &mut TableStat| {
+                table.rows = Some(size);
+                table.storage.get_or_insert_default().options = vec!["autovacuum_enabled=off".into()];
+            };
+            scan.table(&format!("behind{at:02}"), behind)
+                .table(&format!("busy{at:02}"), busy)
+                .table(&format!("off{at:02}"), off)
+        });
+        let fixture = fixture.setting("autovacuum", "on").admit();
+        let check = DeadRowsDiagnosis::bind(fixture.contributed(Vec::new()));
+        let found = culprit_check_kit::Check::run(&check, &fixture.scan()).unwrap();
+        let listed = |kind: &str| {
+            let of_kind = found.listed.iter().map(|finding| finding.subject.name.clone());
+            of_kind.filter(|name| name.contains(kind)).collect::<Vec<_>>()
+        };
+        assert_eq!(["behind", "busy", "off"].map(|kind| listed(kind).len()), [20, 5, 20]);
+        assert!(listed("behind")[0].ends_with("behind24") && listed("behind")[19].ends_with("behind05"));
+        assert!(listed("busy")[0].ends_with("busy24") && listed("busy")[4].ends_with("busy20"));
+        assert!(listed("off")[0].ends_with("off24") && listed("off")[19].ends_with("off05"));
+        assert_eq!(found.unlisted.len(), 5 + 20 + 5);
     }
 }

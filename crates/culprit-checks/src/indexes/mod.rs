@@ -49,6 +49,9 @@ pub struct CatalogFacts<'a> {
     pub usage: Usage,
 }
 
+/// The most that one check lists where one habit can stand behind hundreds of cases.
+const MOST_LISTED: usize = 20;
+
 #[derive(Clone, Copy)]
 pub enum CatalogRule {
     Duplicate,
@@ -259,10 +262,8 @@ impl<'a> Diagnosis for CatalogCheck<'a> {
         };
         let unread_cleanup = |position: usize| catalog.usage.allow(cleanup(position));
         Ok(match self.rule {
-            CatalogRule::Duplicate => catalog
-                .covered()
-                .iter()
-                .copied()
+            CatalogRule::Duplicate => largest_first(catalog.covered().to_vec(), |&(a, _)| index(a).size_bytes)
+                .into_iter()
                 .map(|(a, b)| {
                     let (index, keeper) = (index(a), index(b));
                     let row = &catalog.rows[a];
@@ -304,10 +305,15 @@ impl<'a> Diagnosis for CatalogCheck<'a> {
         })
     }
 
-    /// Half a schema can look unread on a server that answers few of its queries. The index advisor lists them all.
+    /// Half a schema can look unread on a server that answers few of its queries, and a tool that writes the schema can give
+    /// every table the same index twice. The index advisor lists them all.
     fn list(&self, case: &Self::Case<'_>) -> Option<WorstCases> {
-        let by_reads = matches!(case, CatalogCase::Overlapping(_) | CatalogCase::Unused(_));
-        (by_reads && !self.catalog.usage().counts_every_reader()).then(|| WorstCases::first(20))
+        let is_one_habit = match case {
+            CatalogCase::Duplicate(_) => true,
+            CatalogCase::Overlapping(_) | CatalogCase::Unused(_) => !self.catalog.usage().counts_every_reader(),
+            CatalogCase::OverIndexed(_) => false,
+        };
+        is_one_habit.then(|| WorstCases::first(MOST_LISTED))
     }
 
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict {

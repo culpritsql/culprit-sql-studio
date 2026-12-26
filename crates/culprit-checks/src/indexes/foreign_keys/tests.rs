@@ -98,6 +98,31 @@ fn only_an_unindexed_key_needs_the_size_of_its_table() {
     }
 }
 
+/// The keys of the largest tables are listed, and as many wrong types. The others keep their IDs, so nobody takes them for
+/// fixed.
+#[test]
+fn a_schema_that_never_indexed_its_keys_lists_twenty_of_them_and_not_hundreds() {
+    let scan = (0..22).fold(
+        ScanFixture::of(&PROFILE).table("customers", |_| {}).column("customers", "id", "bigint"),
+        |scan, at| {
+            let table = format!("t{at:02}");
+            scan.table(&table, |table| table.rows = Some(20_000.0 * f64::from(at + 1)))
+                .column(&table, "customer_id", "int")
+                .foreign_key(&table, "customer_id", "customers", |_| {})
+        },
+    );
+    let fixture = scan.admit();
+    let check = ForeignKeyCheck::bind(admitted_catalog(&fixture, 10.0), |_| true, fixture.plans(), fixture.policies());
+    let found = culprit_check_kit::Check::run(&check, &fixture.scan()).unwrap();
+    let mut left: Vec<_> = found.unlisted.into_iter().map(culprit_model::FindingId::into_string).collect();
+    left.sort();
+    assert_eq!(found.listed.len(), 40);
+    let smallest = ["", "type-mismatch:"].map(|kind| ["t00", "t01"].map(|table| (kind, table)));
+    let smallest =
+        smallest.concat().into_iter().map(|(kind, table)| format!("unindexed-fk:{kind}app.{table}(customer_id)"));
+    assert_eq!(left, smallest.collect::<Vec<_>>());
+}
+
 /// Two catalog tables with one name can't say which of them a key belongs to.
 #[test]
 fn a_key_needs_one_table_at_each_end() {

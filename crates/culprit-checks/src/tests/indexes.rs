@@ -168,6 +168,26 @@ fn a_server_that_reads_little_lists_its_twenty_largest_unread_indexes() {
     }
 }
 
+/// A tool that writes the schema gives every table the same index twice, on any server.
+#[test]
+fn a_schema_with_every_index_twice_lists_the_twenty_largest_and_not_hundreds() {
+    let fixture = (0..22).fold(ScanFixture::healthy(), |scan, at| {
+        let table = format!("t{at:02}");
+        ["ix_a", "ix_b"].into_iter().fold(scan.table(&table, |_| {}), |scan, name| {
+            scan.index(&table, name, &["a"], |index| index.size_bytes = Some(f64::from(at + 1) * MB))
+        })
+    });
+    let fixture = fixture.admit();
+    for scope in [IndexUsageScope::ConnectedMember, IndexUsageScope::AllReadMembers] {
+        let check = CatalogCheck::bind(catalog_counted_on(&fixture, scope, 10.0), CatalogRule::Duplicate);
+        let found = check.run(&fixture.scan()).unwrap();
+        let mut left: Vec<_> = found.unlisted.into_iter().map(culprit_model::FindingId::into_string).collect();
+        left.sort();
+        assert_eq!(found.listed.len(), 20);
+        assert_eq!(left, ["duplicate-index:app.t00.ix_b", "duplicate-index:app.t01.ix_b"]);
+    }
+}
+
 #[test]
 fn an_index_is_unused_only_after_a_week_of_counting() {
     let unread = |size, days| severity(catalog(unread(size), CatalogRule::Unused, days));
