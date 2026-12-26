@@ -13,7 +13,11 @@ fn a_saved_run_keeps_its_name_and_refuses_a_field_that_it_does_not_know() {
         assert!(serde_json::from_str::<TimescaleRunIdentity>(&more).is_err(), "{more}");
     }
     let said = TimescaleRunDiagnostics::State(TimescaleExecutionDiagnostics { sql_state: Some("40P01".into()) });
-    assert_eq!(serde_json::to_value(said).unwrap(), serde_json::json!({ "kind": "postgres", "sql_state": "40P01" }));
+    let mut saved = serde_json::to_value(&said).unwrap();
+    assert_eq!(saved, serde_json::json!({ "kind": "postgres", "sql_state": "40P01" }));
+    assert_eq!(serde_json::from_value::<TimescaleRunDiagnostics>(saved.clone()).unwrap(), said);
+    saved["schema"] = "public".into();
+    assert!(serde_json::from_value::<TimescaleRunDiagnostics>(saved).is_err());
 }
 
 #[test]

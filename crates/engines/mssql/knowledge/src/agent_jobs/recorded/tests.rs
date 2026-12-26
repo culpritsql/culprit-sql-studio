@@ -34,15 +34,24 @@ fn a_saved_run_keeps_its_name_and_refuses_a_field_that_it_does_not_know() {
         let more = saved.replacen('{', r#"{"position":1,"#, 1);
         assert!(serde_json::from_str::<AgentRunIdentity>(&more).is_err(), "{more}");
     }
-    assert_eq!(serde_json::to_value(active(None, None)).unwrap()["kind"], "mssql-agent-active");
-    assert_eq!(serde_json::to_value(history()).unwrap()["kind"], "mssql-local");
+    for (clock, kind) in [(active(None, None), "mssql-agent-active"), (history(), "mssql-local")] {
+        let mut saved = serde_json::to_value(&clock).unwrap();
+        assert_eq!(saved["kind"], kind);
+        assert_eq!(serde_json::from_value::<AgentRunTime>(saved.clone()).unwrap(), clock);
+        saved["position"] = 1.into();
+        assert!(serde_json::from_value::<AgentRunTime>(saved).is_err(), "{kind}");
+    }
     let said = AgentRunDiagnostics::Message(AgentExecutionDiagnostics {
         sql_message_id: "1205".into(),
         sql_severity: "13".into(),
         retries_attempted: "0".into(),
         native_status: 0,
     });
-    assert_eq!(serde_json::to_value(said).unwrap()["kind"], "mssql");
+    let mut saved = serde_json::to_value(&said).unwrap();
+    assert_eq!(saved["kind"], "mssql");
+    assert_eq!(serde_json::from_value::<AgentRunDiagnostics>(saved.clone()).unwrap(), said);
+    saved["position"] = 1.into();
+    assert!(serde_json::from_value::<AgentRunDiagnostics>(saved).is_err());
 }
 
 #[test]

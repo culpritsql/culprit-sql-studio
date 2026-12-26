@@ -139,6 +139,91 @@ mod job_execution_tests {
         assert!(serde_json::from_value::<JobExecutionIdentity>(value).is_err());
     }
 
+    /// The engines' parts have no tag of their own here, so only their types can refuse a field. Whoever reads the archive
+    /// sees the same as for any other damaged row: serde's own words, which can quote the row, never leave the reader.
+    #[test]
+    fn a_damaged_run_of_every_engine_is_refused_where_it_is_stored() {
+        use crate::{JobExecutionDiagnostics, JobExecutionTime};
+        use culprit_protocol::{EXPORT_FORMAT_VERSION, ExportedRecord, REPRESENTATION_VERSION};
+        use serde_json::{Value, from_value, json, to_value};
+
+        fn stored<T: serde::de::DeserializeOwned + serde::Serialize>(saved: &Value) -> bool {
+            from_value::<T>(saved.clone()).is_ok_and(|read| to_value(read).unwrap() == *saved)
+        }
+        type Reads = fn(&Value) -> bool;
+        let (run, clock, said): (Reads, Reads, Reads) =
+            (stored::<JobExecutionIdentity>, stored::<JobExecutionTime>, stored::<JobExecutionDiagnostics>);
+        let at = "2026-10-11T12:00:00Z";
+        let runs = [
+            json!({ "kind": "mssql-agent-history", "job_id": "a", "history_id": "1", "step_id": "1",
+                "run_date": "20261011", "run_time": "120000" }),
+            json!({ "kind": "mssql-agent-active", "job_id": "a", "agent_session_id": "7",
+                "started_without_offset": "2026-10-11T12:00:00.000" }),
+            json!({ "kind": "timescale-history", "job_id": "1001", "run_id": "123", "started_at": at }),
+            json!({ "kind": "timescale-error", "job_id": "1001", "position": 1, "started_at": at }),
+            json!({ "kind": "mysql-last-start", "schema": "shop", "name": "purge", "created_without_offset": null,
+                "altered_without_offset": null, "started_without_offset": "2026-10-11 12:00:00" }),
+        ];
+        let clocks = [
+            json!({ "kind": "utc", "started_at": at, "reported_until": null }),
+            json!({ "kind": "mssql-agent-active", "observed_from": null, "observed_at": at, "observed_until": null,
+                "started_without_offset": "2026-10-11T12:00:00.000", "last_executed_step_id": null,
+                "last_executed_step_without_offset": null }),
+            json!({ "kind": "mssql-local", "run_date": "20261011", "run_time": "120000", "run_duration": "5",
+                "started_without_offset": null, "duration_seconds": "5", "history_written_time": false }),
+            json!({ "kind": "event-local", "started_without_offset": "2026-10-11 12:00:00", "event_time_zone": null,
+                "catalog_time_zone": null }),
+        ];
+        let words = [
+            json!({ "kind": "mssql", "sql_message_id": "0", "sql_severity": "0", "retries_attempted": "0",
+                "native_status": 1 }),
+            json!({ "kind": "postgres", "sql_state": null }),
+        ];
+        for (reads, saved) in [(run, &runs[..]), (clock, &clocks), (said, &words)] {
+            for saved in saved {
+                assert!(reads(saved), "{saved}");
+                let mut damaged = vec![saved.clone(); 2];
+                damaged[0]["unknown"] = json!(1);
+                damaged[1]["kind"] = json!("another");
+                let fields = saved.as_object().unwrap().keys();
+                damaged.extend(fields.filter(|field| *field != "kind").map(|field| {
+                    let mut wrong = saved.clone();
+                    wrong[field] = json!([]);
+                    wrong
+                }));
+                for damaged in damaged {
+                    assert!(!reads(&damaged), "{damaged}");
+                }
+            }
+        }
+
+        let read = |row: &Value| ExportedRecord::<ChangeEvent>::decode_current(&serde_json::to_vec(row).unwrap());
+        let damaged = |place: &str, value: Value| {
+            let mut row = json!({
+                "format_version": EXPORT_FORMAT_VERSION,
+                "representation_version": REPRESENTATION_VERSION,
+                "capture": { "observation_id": digest(b"observation"), "revision": null },
+                "batch_id": digest(b"batch"),
+                "record_id": null,
+                "record": event(JobExecutionStatus::Failed, "2026-10-11T14:00:01Z"),
+            });
+            assert!(read(&row).is_ok());
+            let mut at = &mut row;
+            for part in place.split('.') {
+                at = &mut at[part];
+            }
+            *at = value;
+            let error = read(&row).unwrap_err();
+            (error.message.clone(), error.diagnostic().unwrap().locator().map(str::to_owned))
+        };
+        let in_shared = damaged("record.at", json!([]));
+        assert_eq!(in_shared.1.as_deref(), Some("evidence.export.row_json"));
+        for field in ["position", "run_id", "kind"] {
+            let place = format!("record.job_execution.reference.native.{field}");
+            assert_eq!(damaged(&place, json!([])), in_shared, "{field}");
+        }
+    }
+
     #[test]
     fn reobserving_a_native_slot_selects_only_a_later_recorded_verdict_and_withholds_equal_clock_conflicts() {
         let first = event(JobExecutionStatus::Unknown, "2026-10-11T14:00:01Z");

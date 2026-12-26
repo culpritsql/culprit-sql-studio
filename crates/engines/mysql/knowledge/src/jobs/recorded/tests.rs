@@ -2,7 +2,7 @@
 use super::*;
 
 #[test]
-fn a_saved_last_start_keeps_its_name_and_never_reaches_the_timeline() {
+fn a_saved_last_start_keeps_its_name_refuses_an_unknown_field_and_never_reaches_the_timeline() {
     let saved = r#"{"kind":"mysql-last-start","schema":"shop","name":"purge","created_without_offset":null,"altered_without_offset":null,"started_without_offset":"2026-10-01 02:00:00"}"#;
     let run: EventRunIdentity = serde_json::from_str(saved).unwrap();
     assert_eq!(serde_json::to_string(&run).unwrap(), saved);
@@ -17,6 +17,10 @@ fn a_saved_last_start_keeps_its_name_and_never_reaches_the_timeline() {
         event_time_zone: None,
         catalog_time_zone: None,
     });
-    assert_eq!(serde_json::to_value(&time).unwrap()["kind"], "event-local");
+    let mut saved = serde_json::to_value(&time).unwrap();
+    assert_eq!(saved["kind"], "event-local");
+    assert_eq!(serde_json::from_value::<EventRunTime>(saved.clone()).unwrap(), time);
+    saved["position"] = 1.into();
+    assert!(serde_json::from_value::<EventRunTime>(saved).is_err());
     assert_eq!(time.active_window(), None);
 }
