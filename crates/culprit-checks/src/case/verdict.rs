@@ -5,12 +5,16 @@ use super::{
 };
 use culprit_check_kit::{severity_score, share_score};
 use culprit_model::{
-    Counter, Severity,
+    Counter, Severity, Unit,
     derived_diagnosis::DerivedWaitBasis,
     finding::Confidence,
     i18n::{Message, MessageValue},
     message,
-    workload::share::RecordedShare,
+    time::ObservationBounds,
+    workload::{
+        family::{FamilyMember, StatementFamily},
+        share::RecordedShare,
+    },
 };
 use culprit_protocol::{
     EvidenceOrigin,
@@ -24,8 +28,9 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
-/// All waiting of one moment added up. So much of it counts as much as a statement that did all the work of its hour.
-const WAITED_LIKE_ALL_WORK_MS: f64 = 5.0 * 60_000.0;
+/// So much time counts as all the work of an hour, whether it's the waiting of one moment added up or the time of one
+/// statement. In an hour in which less ran, even most of it is little.
+const ALL_WORK_MS: f64 = 5.0 * 60_000.0;
 /// More of them would repeat what stands with each participant.
 const MOST_REASONS: usize = 6;
 /// So many are named in the headline.
@@ -236,10 +241,36 @@ pub(super) fn within_scale(score: f64) -> f64 {
     if score.is_finite() { score.clamp(0.0, 100.0) } else { 0.0 }
 }
 
+/// The score of a finding about what a statement did. A check compares it with the rest of its hour only.
+pub(super) fn of_work(score: f64, statement: &StatementFamily) -> f64 {
+    let Some(own_ms) = statement.work().elapsed_ms else { return score };
+    let read = |member: &FamilyMember| {
+        let intervals = member.periods.iter().map(|period| &period.interval);
+        intervals.map(|interval| hours(&interval.from, &interval.until)).sum::<f64>()
+    };
+    let hours = statement.members.iter().map(read).fold(0.0, f64::max);
+    if hours > 0.0 { score.min(share_score(own_ms / (ALL_WORK_MS * hours))) } else { score }
+}
+
+/// The part that the statement had, or how little that was.
+fn weight(share: &RecordedShare) -> f64 {
+    let read = f64::from(share.periods) / f64::from(share.expected_periods);
+    let least = match share.measure.unit() {
+        Unit::Ms => ALL_WORK_MS * hours(&share.from, &share.until) * read,
+        _ => 0.0,
+    };
+    share.own / share.whole.max(least)
+}
+
+fn hours(from: &str, until: &str) -> f64 {
+    let duration = ObservationBounds::new(from, until).and_then(|bounds| bounds.duration());
+    duration.map_or(0.0, |duration| duration.as_secs_f64() / 3_600.0)
+}
+
 /// The worst of what was measured: `None` if nobody measured how long it took, and no share if nobody measured the work.
 fn score<'s>(waited_ms: Option<u64>, shares: impl Iterator<Item = &'s RecordedShare>) -> f64 {
-    let waited = waited_ms.map(|waited| waited as f64 / WAITED_LIKE_ALL_WORK_MS);
-    let parts = waited.into_iter().chain(shares.map(RecordedShare::ratio));
+    let waited = waited_ms.map(|waited| waited as f64 / ALL_WORK_MS);
+    let parts = waited.into_iter().chain(shares.map(weight));
     parts.map(share_score).reduce(f64::max).unwrap_or_else(|| severity_score(Severity::Medium))
 }
 

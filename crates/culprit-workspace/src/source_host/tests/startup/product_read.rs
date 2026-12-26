@@ -84,3 +84,14 @@ pub(super) fn answers(pages: &[WarehouseWindowReport]) -> Vec<&RankedAnswer> {
     last.sort_by(|one, other| other.score.total_cmp(&one.score));
     last
 }
+
+/// The whole list as a person would see it, and what the pages say is missing. For a test that fails.
+pub(super) fn list(pages: &[WarehouseWindowReport]) -> String {
+    let line = |answer: &RankedAnswer| {
+        let RankedAnswer { score, kind, status, title, readings, .. } = answer;
+        format!("{score:5.1} {kind:?} {status:?} {title:?} {:?} {:?}, {readings} times", role(answer), sql(answer))
+    };
+    let answers = answers(pages).into_iter().map(line);
+    let gaps = pages.iter().flat_map(|page| &page.gaps).map(|gap| format!("gap: {gap:?}"));
+    answers.chain(gaps).collect::<Vec<_>>().join("\n")
+}

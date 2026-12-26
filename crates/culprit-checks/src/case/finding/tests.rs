@@ -426,9 +426,10 @@ fn incident_of(finding: &Finding) -> JudgedExplanation {
 
 #[test]
 fn an_incident_and_the_finding_of_its_hour_say_the_same_about_the_statement() {
-    let did_it = (insert(|_| {}), Role::Contributor, Status::StatementConfirmed);
-    let waited = (held_up(WaitClass::Lock, 38_518.0, 40_000.0), Role::Affected, Status::Unestablished);
-    for (finding, role, status) in [did_it, waited] {
+    let did_it = (insert(|_| {}), Role::Contributor, Status::StatementConfirmed, 2_736_669.0 / 4_970_067.0);
+    // Nearly all waits for locks, but only 38 seconds in an hour.
+    let waited = (held_up(WaitClass::Lock, 38_518.0, 40_000.0), Role::Affected, Status::Unestablished, 38.518 / 300.0);
+    for (finding, role, status, weight) in [did_it, waited] {
         let (case, incident) = (judged(&finding, Some(definition("41"))), incident_of(&finding));
         assert_eq!(incident.explanation.participants, case.participants);
         assert_eq!(only(&case).0, [role]);
@@ -436,8 +437,7 @@ fn an_incident_and_the_finding_of_its_hour_say_the_same_about_the_statement() {
         let impact = incident.verdict.impact;
         assert!(!impact.shares.is_empty());
         assert_eq!(impact.shares, case.impact.shares);
-        let largest = impact.shares.iter().map(|share| share.ratio()).fold(0.0, f64::max);
-        assert_eq!(impact.score, share_score(largest));
+        assert_eq!(impact.score.round(), share_score(weight).round());
     }
 }
 
@@ -486,5 +486,22 @@ fn an_incident_keeps_its_shares_until_another_hour_is_measured() {
     let mut unmeasured = after(CaseExplanation::default().judge(ANYBODY));
     let small: Vec<_> = newer.into_iter().map(|share| RecordedShare { own: share.whole / 100.0, ..share }).collect();
     unmeasured.add(IncidentExplanation { shares: small, ..IncidentExplanation::default() }).unwrap();
-    assert_eq!(unmeasured.judge(ANYBODY).verdict.impact.score.round(), 10.0);
+    assert_eq!(unmeasured.judge(ANYBODY).verdict.impact.score.round(), 4.0);
+}
+
+/// Half of all work is a lot in a busy hour. In an hour in which hardly anything ran, it comes after a chain of sessions
+/// that waited for a minute.
+#[test]
+fn most_of_the_work_of_an_idle_hour_is_little() {
+    let half_of = |all_ms: f64| {
+        let half = work(100.0, all_ms / 2.0, &[]);
+        let scan = ScanFixture::healthy().query("41", INSERT, |_| {}).recorded_statement("0A", &[("41", half.clone())]);
+        let mut finding = share_of(scan.recorded_elsewhere(&half));
+        finding.impact.score = share_score(0.5);
+        let scores = [judged(&finding, Some(definition("41"))).impact, incident_of(&finding).verdict.impact];
+        scores.map(|impact| impact.score.round())
+    };
+    assert_eq!(half_of(18_000.0), [17.0, 17.0]);
+    assert_eq!(half_of(300_000.0), [71.0, 71.0]);
+    assert_eq!(half_of(9_000_000.0), [71.0, 71.0]);
 }

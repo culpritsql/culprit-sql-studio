@@ -97,12 +97,14 @@ pub fn of_finding<Facts>(
     let (case, who_held_it_up) = held_up.add_to(case, rule)?;
     claims.extend(who_held_it_up.map(|text| DerivedClaim { kind: DerivedClaimKind::Observed, text: text.into() }));
     let judged = case.judge(rule);
+    let score = finding.impact.score;
+    let score = recorded.map_or(score, |recorded| verdict::of_work(score, &recorded.statement));
     let verdict = CaseVerdict {
         status: judged.verdict.status,
         // The title says it.
         headline: None,
         confidence: DerivedConfidence { level: finding.confidence, reasons: judged.verdict.confidence.reasons },
-        impact: DerivedImpact { score: verdict::within_scale(finding.impact.score), waiting: None, shares, over_day },
+        impact: DerivedImpact { score: verdict::within_scale(score), waiting: None, shares, over_day },
     };
     Ok(DerivedCase::new(verdict, claims, judged.participants))
 }

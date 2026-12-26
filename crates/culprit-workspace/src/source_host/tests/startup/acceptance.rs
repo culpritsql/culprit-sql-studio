@@ -200,9 +200,8 @@ async fn a_chain_that_is_gone_before_anybody_asks_is_one_case_with_its_head_and_
     assert_eq!(lock_waits(&case), [(4_849.0, 4_955.0)], "{case:?}");
     let pages = collector.told_about(SHOP, 2).await;
     let told = answers(&pages);
-    assert!(!told.is_empty());
-    let first = told[0];
-    assert!(sql(first).unwrap().contains("dbo.stock_days"), "{first:?}");
+    let first = told.first().and_then(|first| sql(first)).unwrap_or_default();
+    assert!(first.contains("dbo.stock_days"), "{}", list(&pages));
     assert!(!format!("{pages:?}").contains("shop_id = 17"), "a value of a customer's statement");
 }
 
