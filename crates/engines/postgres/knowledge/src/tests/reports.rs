@@ -119,8 +119,9 @@ fn transaction_ids_that_vacuum_leaves_to_age_report() {
             .setting("autovacuum_freeze_max_age", "200000000")
     };
     assert_eq!(severity(judged(oldest_table())), Some(Severity::Medium));
-    let both = oldest_table().setting(DATABASE_FROZEN_XID_AGE, "0");
-    assert_eq!(severity(judged(both)), None, "the database's own age counts first");
+    // The oldest can be a table that the list doesn't have, like one of the server's own.
+    let older_than_the_list = oldest_table().setting(DATABASE_FROZEN_XID_AGE, &(1_200.0 * MILLION).to_string());
+    assert_eq!(severity(judged(older_than_the_list)), Some(Severity::High));
 }
 
 /// The age of a healthy database goes up until VACUUM has gone through its oldest table, and then it falls.
