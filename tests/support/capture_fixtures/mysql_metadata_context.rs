@@ -276,6 +276,7 @@ fn actor(id: u32, idle: bool) -> ActivityObservation {
             thread_type: Some("FOREGROUND".into()),
             thread_name: Some("thread/sql/one_connection".into()),
             last_statement_ms: None,
+            unseen_owners: Default::default(),
         }))),
     }));
     actor.client = Some(ActivityClient {
