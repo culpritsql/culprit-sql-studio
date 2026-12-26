@@ -494,18 +494,21 @@ fn capture_failure_issue(
     {
         return DiagnosticAnalysisIssue::Capacity;
     }
-    refused_issue(error.diagnostic())
+    withheld_issue(error.diagnostic())
         .unwrap_or_else(|| stopped_issue(CollectionStop::from_error(error), Some(error.code)))
 }
 
 /// Why an unfinished read has no answer.
 pub(super) fn event_issue(event: &FleetCollectionEvent) -> Option<DiagnosticAnalysisIssue> {
     let CollectionStatus::Incomplete(stopped) = event.status else { return None };
-    Some(refused_issue(event.diagnostic.as_ref()).unwrap_or_else(|| stopped_issue(stopped, event.error_code)))
+    Some(withheld_issue(event.diagnostic.as_ref()).unwrap_or_else(|| stopped_issue(stopped, event.error_code)))
 }
 
-fn refused_issue(diagnostic: Option<&culprit_model::error::ErrorDiagnostic>) -> Option<DiagnosticAnalysisIssue> {
-    diagnostic?.refusal.clone().map(|refusal| DiagnosticAnalysisIssue::Refused { refusal })
+/// `None` if neither the server nor the check of its load kept the answer back.
+fn withheld_issue(diagnostic: Option<&culprit_model::error::ErrorDiagnostic>) -> Option<DiagnosticAnalysisIssue> {
+    let diagnostic = diagnostic?;
+    let refused = diagnostic.refusal.clone().map(|refusal| DiagnosticAnalysisIssue::Refused { refusal });
+    refused.or_else(|| diagnostic.pressure.clone().map(|load| DiagnosticAnalysisIssue::PutOff { load }))
 }
 
 fn stopped_issue(stopped: CollectionStop, code: Option<culprit_model::ErrorCode>) -> DiagnosticAnalysisIssue {

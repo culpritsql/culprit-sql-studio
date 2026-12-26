@@ -1777,6 +1777,8 @@ share it wait.
   counters that the server keeps in memory, and somebody has to say what keeps the CPU busy. On a test server that was 69
   to 99 percent busy it took up to 35 ms of CPU, and up to 120 ms the first time.
 - A load that couldn't be measured stops every read that asks for it, whatever the read uses.
+- An incident whose question was stopped this way says what was measured, the value and Culprit's limit, or that nobody
+  could measure the load. Its question goes out again after a newer measurement below the limit.
 
 These investigations say what causes a shortage, and they are asked while it lasts:
 

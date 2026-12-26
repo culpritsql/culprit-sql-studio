@@ -437,6 +437,13 @@ pub(crate) fn issue_message(issue: &DiagnosticAnalysisIssue) -> Message {
             MissingIdentity::Holder => "identity-holder",
         },
         DiagnosticAnalysisIssue::Refused { refusal } => return refusal.message(),
+        DiagnosticAnalysisIssue::PutOff { load } => {
+            let measured = MessageValue::Message(Box::new(load.message()));
+            return match load.is_known() {
+                true => message!("view.incident_history.put_off", load = measured),
+                false => message!("view.incident_history.put_off.unknown", load = measured),
+            };
+        }
         DiagnosticAnalysisIssue::NotPlanned { rule } => {
             return message!("view.incident_history.not_planned", rule = rule.as_deref().unwrap_or("unknown"));
         }

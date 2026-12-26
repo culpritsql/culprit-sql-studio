@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 /// After a refusal the collector may ask the same question again. After any other stop it doesn't.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api=culprit_model,id=culprit_model::EngineId)]

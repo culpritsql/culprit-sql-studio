@@ -1,6 +1,6 @@
 //! Real planner/scheduler/Outbox answer ownership over controlled native-shaped inputs; no native approval.
 
-use super::super::support::{assert_no_lost_change, missing_right};
+use super::super::support::{assert_no_lost_change, missing_right, too_busy};
 use super::*;
 use crate::capture_fixtures::worker_starvation::worker_starvation_basis;
 use crate::capture_fixtures::worker_starvation::worker_starvation_result;
@@ -336,6 +336,27 @@ async fn an_unapproved_release_is_the_reason_in_the_incident() {
     runtime.finish(result.outcome).await;
     assert_eq!(reasons(&runtime).await, [DiagnosticAnalysisIssue::Refused { refusal: unapproved_release() }]);
     runtime.complete_empty_baseline().await;
+}
+#[tokio::test]
+async fn a_question_that_a_high_load_put_off_names_the_load_and_is_asked_again_when_there_is_room() {
+    let mut fixture = fixture(false, true).await;
+    fixture.inventory.targets[0].schedules[0].every_seconds = 24 * 60 * 60;
+    fixture.backend.focus_failure = Some(CollectionStop::Pressure);
+    let mut runtime = Runtime::from_fixture(fixture).await;
+    assert!(runtime.enroll().await);
+    let job = runtime.take_focus().await;
+    let result = runtime.execute(&job).await;
+    assert!(matches!(&result.outcome, Outcome::FocusedRetry { reason: FocusRetry::Pressure, .. }));
+    runtime.finish(result.outcome).await;
+    assert_eq!(reasons(&runtime).await, [DiagnosticAnalysisIssue::PutOff { load: too_busy() }]);
+
+    runtime.fixture.backend.focus_failure = None;
+    let again = runtime.take_focus().await;
+    assert_eq!(again.key, job.key);
+    let result = runtime.execute(&again).await;
+    assert_eq!(result.event.status, CollectionStatus::Complete);
+    runtime.finish(result.outcome).await;
+    assert_eq!(reasons(&runtime).await, []);
 }
 /// The reason why each incident has no answer to its worker question.
 async fn reasons(runtime: &Runtime) -> Vec<DiagnosticAnalysisIssue> {

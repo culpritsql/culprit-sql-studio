@@ -30,6 +30,7 @@ impl DiagnosticAnalysisIssue {
             | Self::NativeContextGone
             | Self::OnlyStatements
             | Self::SourceChanged
+            | Self::PutOff { .. }
             | Self::BudgetExhausted
             | Self::Unsupported
             | Self::EvidenceUnavailable
@@ -72,6 +73,7 @@ impl DiagnosticAnalysisIssue {
             | Self::NoGapBetweenPolls
             | Self::PoolRests { .. }
             | Self::NotPlanned { .. }
+            | Self::PutOff { .. }
             | Self::BudgetExhausted
             | Self::Interrupted => false,
         }

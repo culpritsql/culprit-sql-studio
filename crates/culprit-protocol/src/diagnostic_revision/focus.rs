@@ -7,7 +7,7 @@ use culprit_model::Result;
 
 /// Only a positive plan carries a verified focus. Preserve the reason for an unavailable
 /// question when binding a native participant into the installed diagnostic roster.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum FocusPlan<Focus> {
     Ready(Box<Focus>),
     Unavailable(DiagnosticAnalysisIssue),

@@ -2,7 +2,10 @@ use crate::{
     DiagnosticAnalysisStatus,
     collector_fleet::{DiagnosticAnalysisIssue, MissingIdentity},
 };
-use culprit_model::{ErrorCode, error::SourceRefusal};
+use culprit_model::{
+    ErrorCode, MeasurementScope,
+    error::{PressureReading, SourceRefusal},
+};
 
 #[test]
 fn only_a_question_that_was_refused_or_is_tried_again_may_be_asked_again() {
@@ -25,6 +28,7 @@ fn only_a_question_that_was_refused_or_is_tried_again_may_be_asked_again() {
         Issue::EvidenceUnavailable,
         Issue::SourceChanged,
         Issue::Interrupted,
+        Issue::PutOff { load: PressureReading::without_sample(MeasurementScope::Server, None) },
         Issue::GivenUp { rule: "fixture".into(), tries: 6 },
     ] {
         assert_eq!((ended.may_be_asked_again(), ended.is_tried_again()), (false, false), "{ended:?}");
@@ -54,7 +58,10 @@ fn all() -> Vec<DiagnosticAnalysisIssue> {
                 Issue::SourceUnavailable { code: Some(ErrorCode::PermissionDenied), stopped: None }
             }
             Issue::SourceUnavailable { code: Some(_), .. } => Issue::Refused { refusal: SourceRefusal::ReadOnly },
-            Issue::Refused { .. } => Issue::BudgetExhausted,
+            Issue::Refused { .. } => {
+                Issue::PutOff { load: PressureReading::without_sample(MeasurementScope::Server, None) }
+            }
+            Issue::PutOff { .. } => Issue::BudgetExhausted,
             Issue::BudgetExhausted => Issue::Unsupported,
             Issue::Unsupported => Issue::EvidenceUnavailable,
             Issue::EvidenceUnavailable => Issue::ConnectionUnproven,

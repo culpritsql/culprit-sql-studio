@@ -136,7 +136,8 @@ impl ObservationReader<BuiltinCaptureFiles> for Reader {
         self.queries += 1;
         self.calls.observed.fetch_add(1, Ordering::SeqCst);
         if let Some(failure) = self.failure {
-            return Err(failure.error());
+            let is_busy = failure == CollectionStop::Pressure;
+            return Err(if is_busy { too_busy().refusal() } else { failure.error() });
         }
         Ok(FrozenObservation { description: self.frame.source.clone(), records: self.frame.records.clone() })
     }
@@ -1230,6 +1231,18 @@ const FIXTURE_RIGHTS: &[culprit_model::error::DeclaredRight] =
 
 pub(in crate::collector::fleet::investigations) fn missing_right() -> culprit_model::error::SourceRefusal {
     culprit_model::error::SourceRefusal::missing_right(FIXTURE_RIGHTS)
+}
+
+/// What a server's check of its load says if a question stops with [`CollectionStop::Pressure`].
+pub(in crate::collector::fleet::investigations) fn too_busy() -> culprit_model::error::PressureReading {
+    culprit_model::error::PressureReading {
+        scope: culprit_model::MeasurementScope::Server,
+        resource: Some(culprit_model::LimitedResource::Cpu),
+        metric: Some("avg_instance_cpu_percent".into()),
+        value: Some(92.0),
+        limit: Some(80.0),
+        sample_age_seconds: Some(12),
+    }
 }
 
 /// What a server answers with [`culprit_model::ErrorCode::Unsupported`] as its refusal.

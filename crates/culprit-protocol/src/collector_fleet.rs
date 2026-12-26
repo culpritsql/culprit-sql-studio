@@ -2,7 +2,10 @@
 use chrono::{DateTime, Utc};
 use culprit_model::{
     CaptureIdentity, DatabaseIdentity, Error, ErrorCode, OriginalDigest, Result, TelemetryInterval,
-    error::SourceRefusal, ids::valid_evidence_key, parse_utc_instant, t, time::canonical_time,
+    error::{PressureReading, SourceRefusal},
+    ids::valid_evidence_key,
+    parse_utc_instant, t,
+    time::canonical_time,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -439,7 +442,7 @@ pub enum MissingIdentity {
     Holder,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
@@ -475,6 +478,11 @@ pub enum DiagnosticAnalysisIssue {
     SourceUnavailable {
         code: Option<ErrorCode>,
         stopped: Option<CollectionStop>,
+    },
+    /// A check of the server's load put it off, before the read or between two parts of it. The load says what was
+    /// measured, or what is missing.
+    PutOff {
+        load: PressureReading,
     },
     /// The server is healthy, and it says what keeps it from answering this one question.
     Refused {

@@ -2699,6 +2699,8 @@ keys = [
   "view.incident_history.not_planned",
   "view.incident_history.phase",
   "view.incident_history.pool_rests",
+  "view.incident_history.put_off",
+  "view.incident_history.put_off.unknown",
   "view.incident_history.revision",
   "view.incident_history.selected_scope",
   "view.incident_history.shared_answer",
@@ -3492,6 +3494,7 @@ prefixes = [
 [owners."model"]
 fragment = "crates/culprit-model/locales/model"
 prefixes = [
+  "collection.load.",
   "collection.no_connection.",
   "collection.read_refused.",
   "collection.unplaced.",

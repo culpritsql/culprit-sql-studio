@@ -2,10 +2,11 @@
 use super::*;
 use IncidentHistoryProvenance::{AuthenticatedCapture, ImportedArtifact};
 use culprit_model::{
-    ComponentVersion, ErrorCode, MeasurementScope,
+    ComponentVersion, ErrorCode, LimitedResource, MeasurementScope,
     analysis_provenance::AnalysisOrigin,
     coverage::MissingRight,
     derived_diagnosis::{DerivedDisplayContext, DerivedOutputCoverage, DerivedOutputCoverageSet},
+    error::PressureReading,
     plan::digest,
 };
 use culprit_protocol::{
@@ -413,6 +414,31 @@ fn a_question_that_the_load_stopped_says_so_and_what_happens_next() {
     );
     assert_eq!(said(Some(CollectionStop::TimedOut)), "This follow-up ran out of time before it had everything.");
     assert_eq!(said(None), "The source was unavailable.");
+}
+
+#[test]
+fn a_question_that_a_measured_load_put_off_names_the_number_and_the_limit() {
+    let unknown = PressureReading::without_sample(MeasurementScope::Server, None);
+    let busy = PressureReading {
+        resource: Some(LimitedResource::Cpu),
+        metric: Some("avg_instance_cpu_percent".into()),
+        value: Some(92.0),
+        limit: Some(80.0),
+        sample_age_seconds: Some(12),
+        ..unknown.clone()
+    };
+    let said = |load| issue_message(&DiagnosticAnalysisIssue::PutOff { load }).render();
+    assert_eq!(
+        said(busy),
+        "This follow-up has no answer yet. The CPU load on the server was too high for this read: \
+         avg_instance_cpu_percent was 92, and Culprit's limit is 80. The sample was 12.0 s old. Culprit asks again once a \
+         newer sample is below the limit."
+    );
+    assert_eq!(
+        said(unknown),
+        "This follow-up has no answer yet. The load was unknown: the server gave no usable sample. Culprit asks again once \
+         a sample shows that the load is low enough."
+    );
 }
 
 #[test]

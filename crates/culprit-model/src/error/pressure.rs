@@ -1,5 +1,10 @@
 //! What a check of the server's load saw when it put off a read.
-use crate::{Error, LimitedResource, MeasuredLoad, MeasurementScope, error_detail::CollectionStop};
+use crate::{
+    Error, LimitedResource, MeasuredLoad, MeasurementScope,
+    error_detail::CollectionStop,
+    i18n::{Message, MessageValue},
+    message,
+};
 use serde::{Deserialize, Deserializer, Serialize};
 use ts_rs::TS;
 
@@ -43,11 +48,52 @@ impl PressureReading {
         self.resource.map(|resource| MeasuredLoad { scope: self.scope, resource })
     }
 
+    /// Whether it says which load was too high. Otherwise nobody knows how high it was.
+    pub fn is_known(&self) -> bool {
+        self.load().is_some() && self.metric.is_some()
+    }
+
     /// The reading is above its limit, or it says too little to go on.
     pub fn refusal(self) -> Error {
-        let known = self.load().is_some() && self.metric.is_some();
-        let stop = if known { CollectionStop::Pressure } else { CollectionStop::PressureUnavailable };
+        let stop = if self.is_known() { CollectionStop::Pressure } else { CollectionStop::PressureUnavailable };
         stop.error().with_pressure(self)
+    }
+
+    /// What was measured, or what is missing, for whoever asks why a read was put off.
+    pub fn message(&self) -> Message {
+        let scope = MessageValue::keyword(match self.scope {
+            MeasurementScope::Database => "database",
+            MeasurementScope::Pool => "pool",
+            _ => "server",
+        });
+        let age = self.sample_age_seconds.map(|age| MessageValue::Duration(f64::from(age) * 1_000.0));
+        // The name is the server's own word for a counter, never a text of its users.
+        let metric = self.metric.as_deref().map(MessageValue::name);
+        match (metric, self.value.zip(self.limit), age) {
+            (Some(metric), Some((value, limit)), Some(age)) => message!(
+                "collection.load.high",
+                resource = MessageValue::keyword(self.resource.map_or("other", resource_word)),
+                scope = scope,
+                metric = metric,
+                value = MessageValue::Count(value),
+                limit = MessageValue::Count(limit),
+                age = age
+            ),
+            (Some(metric), None, _) => message!("collection.load.no_value", metric = metric, scope = scope),
+            (_, _, Some(age)) => message!("collection.load.old_sample", scope = scope, age = age),
+            (_, _, None) => message!("collection.load.no_sample", scope = scope),
+        }
+    }
+}
+
+fn resource_word(resource: LimitedResource) -> &'static str {
+    match resource {
+        LimitedResource::Cpu => "cpu",
+        LimitedResource::ServerMemory => "memory",
+        LimitedResource::Workers => "workers",
+        LimitedResource::DataReads => "reads",
+        LimitedResource::LogWrites => "log",
+        LimitedResource::MemoryGrants => "grants",
     }
 }
 
