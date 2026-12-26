@@ -32,7 +32,8 @@ pub fn deadlock(statement: String) -> (CollectionDescription, TelemetryRecord) {
         file_id: digest(b"native file"),
         file_offset: "0".into(),
         graph_ordinal: 0,
-        at: "2020-01-01T11:55:30Z".into(),
+        // With nine digits, as every reader of SQL Server's events writes it.
+        at: "2020-01-01T11:55:30.000000000Z".into(),
         processes: vec![process],
         resources: vec![],
         pattern: DeadlockPattern::Cycle,
