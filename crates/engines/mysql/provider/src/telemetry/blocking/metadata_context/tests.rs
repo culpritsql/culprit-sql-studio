@@ -98,14 +98,15 @@ async fn unknown_event_changed_ticket_ended_request_prefix_and_conversion_preser
 #[cfg(test)]
 #[tokio::test]
 async fn stricter_query_rows_and_final_native_owner_cannot_be_repaired_by_the_deep_profile() {
-    {
+    // The texts take the last two of 39. Without room for them it still answers, but never without the closing bound.
+    for (limit, is_refused) in [(37, false), (36, true)] {
         let mut request = request("8.4.6").await;
-        request.budget.max_queries = 38;
+        request.budget.max_queries = limit;
         let mut reader = reader(&request, "8.4.6");
-        reader.io = reader.io.with_query_budget(38, 7);
-        assert_eq!(CollectionStop::from_error(&reader.observe().await.err().unwrap()), CollectionStop::QueryLimit);
-        assert!(reader.verified.is_none());
-        assert_eq!(reader.query_count(), 38);
+        reader.io = reader.io.with_query_budget(limit, 7);
+        let stopped = reader.observe().await.err().map(|error| CollectionStop::from_error(&error));
+        assert_eq!(stopped, is_refused.then_some(CollectionStop::QueryLimit), "{limit}");
+        assert_eq!((reader.verified.is_none(), reader.query_count()), (is_refused, limit));
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
     for defect in ["member", "role", "process", "transport", "permission", "rows"] {
