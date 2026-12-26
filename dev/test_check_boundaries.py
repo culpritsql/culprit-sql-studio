@@ -2124,7 +2124,8 @@ class WasmDistributionBoundaryTests(unittest.TestCase):
 
     def test_verified_wasm_bytes_cannot_exceed_budget(self):
         binary = self.output / "native/culprit_wasm_bg.wasm"
-        with patch.object(BOUNDARIES, "WASM_MAX_BYTES", binary.stat().st_size - 1):
+        with (patch.object(BOUNDARIES, "WASM_MAX_BYTES", binary.stat().st_size - 1),
+              patch.object(BOUNDARIES, "verify_wasm_catalog")):
             with self.assertRaisesRegex(RuntimeError, "above the .*byte budget"):
                 BOUNDARIES.verify_wasm_artifacts(self.root)
 

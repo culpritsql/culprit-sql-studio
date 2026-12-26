@@ -104,10 +104,9 @@ FLEET = STORES | RECOVERY | COLLECTION
 LOCAL_DATABASE_FILES = {"tempfile", "rusqlite"}
 WASM_TARGET = "wasm32-unknown-unknown"
 WASM_STACK_BYTES = 32 * 1024 * 1024
-# The browser catalog package has about 25,000 bytes of headroom.
-# Raw executable bytes, including all six engines. Allow compiler variation
-# without losing the saving from the streaming plan reader.
-WASM_MAX_BYTES = 3_200_000
+# Raw executable bytes, including all six engines: 3,136,000 once each key brought its message, and 25,000 for
+# compiler variation and new facts. Above it, look for what the browser doesn't need before you raise it.
+WASM_MAX_BYTES = 3_161_000
 # These connection-only strings were linked when a plan parser used PROFILE.
 WASM_CONNECTION_MARKERS = (b"trustServerCertificateCA", b"hostNameInCertificate",
                            b"Enterprise Edition: Core-based Licensing (64-bit)")
@@ -1003,9 +1002,6 @@ def verify_wasm_report(root, files):
         if (report["artifacts"][name].get("bytes") != len(body)
                 or report["artifacts"][name].get("sha256") != hashlib.sha256(body).hexdigest()):
             raise RuntimeError(f"Wasm executable/report digest mismatch: {name}")
-    size = report["artifacts"]["native/culprit_wasm_bg.wasm"]["bytes"]
-    if size > WASM_MAX_BYTES:
-        raise RuntimeError(f"packaged Wasm is {size} bytes, above the {WASM_MAX_BYTES}-byte budget")
     models = report.get("models", [])
     names = [row["name"] for row in models]
     if (not WASM_MODEL_ROOTS <= set(names) or len(names) != len(set(names))
@@ -1074,6 +1070,9 @@ def verify_wasm_artifacts(root=ROOT):
     if any(marker in binary for marker in WASM_CONNECTION_MARKERS):
         raise RuntimeError("packaged Wasm contains native connection profile data")
     verify_wasm_catalog(root, binary, json.loads(files["build-report.json"].read_text()).get("catalog"))
+    # Last: the checks above can name the reason for a large module, and this one knows only the number.
+    if len(binary) > WASM_MAX_BYTES:
+        raise RuntimeError(f"packaged Wasm is {len(binary)} bytes, above the {WASM_MAX_BYTES}-byte budget")
     print("culprit-wasm: closed standalone package, generated models and executable digests verified")
 
 
