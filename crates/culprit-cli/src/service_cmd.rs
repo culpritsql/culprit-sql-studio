@@ -420,17 +420,32 @@ impl ServiceReporter for Reporter<'_> {
         }
     }
     fn synthesis(&self, turn: &culprit_native_collector::collector::synthesis::SynthesisTurn) -> Result<()> {
-        use culprit_native_collector::collector::synthesis::SynthesisTurn;
+        use culprit_native_collector::collector::synthesis::{RefusedIncident, SynthesisTurn};
         match turn {
-            SynthesisTurn::Committed { primary, output, queue_retired, lost } if self.out.format() == Format::Json => {
+            SynthesisTurn::Committed { primary, output, queue_retired, lost, refused }
+                if self.out.format() == Format::Json =>
+            {
                 self.out.event(serde_json::json!({
                     "kind": "synthesis", "primary": primary, "output": output, "queue_retired": queue_retired,
-                    "lost": lost,
+                    "lost": lost, "refused": refused,
                 }))
             }
-            SynthesisTurn::Failed { primary, code } => {
+            SynthesisTurn::Committed { refused, .. } => {
+                for RefusedIncident { incident, rule } in refused {
+                    self.out.warning(&culprit_model::t!(
+                        "service.synthesis.evidence_refused",
+                        incident = incident.as_str(),
+                        rule = rule.as_str()
+                    ));
+                }
+                Ok(())
+            }
+            SynthesisTurn::Failed { primary, code, rule } => {
                 if self.out.format() == Format::Json {
-                    self.out.event(serde_json::json!({"kind": "synthesis-error", "primary": primary, "code": code}))
+                    let error = serde_json::json!({
+                        "kind": "synthesis-error", "primary": primary, "code": code, "rule": rule
+                    });
+                    self.out.event(error)
                 } else {
                     self.out
                         .error(&culprit_model::error::Error::new(*code, culprit_model::t!("service.synthesis.failed")));

@@ -290,6 +290,37 @@ async fn an_incident_that_takes_over_the_live_plan_of_another_request_shows_its_
     assert!(!moved.asked_about(ours.source(), &our_row));
 }
 
+/// One incident of a poll refers to the counters of another request. That costs only this one.
+#[tokio::test]
+async fn an_incident_with_the_evidence_of_another_one_costs_only_itself() {
+    let observed = |focus: &SourceReadFocus, execution: &SourceReadExecutionScope| {
+        current_execution_profile_result(focus, execution, ExecutionProfileCase::Observed)
+    };
+    let fixture = session_with_plan("42", "00000000000000AB");
+    let (basis, work, profile, asked) = captures_from_fixture(fixture, 890_051, false, observed).await;
+    let own = slow_request(session_with_plan("43", "00000000000000AB"), 890_061).await;
+    let mut wrong = own.episode.clone();
+    let observation = work.verified_original().unwrap().reference(0).unwrap();
+    wrong.report = Some(DiagnosticReport::CurrentRequestWork { observation });
+    let revisions = [revision(&asked), wrong.clone()]
+        .map(|episode| DiagnosticRevision::between(None, episode, "2020-01-01T12:00:20Z").unwrap().unwrap());
+    let recorded = history_revisions(revisions.into(), 890_065).await;
+
+    let captures = [&recorded, &basis, &work, &profile, &own.basis, &own.work];
+    let diagnosis = project(&captures, vec![]).unwrap();
+    diagnosis.validate().unwrap();
+    let of = |id: &str| diagnosis.incidents.iter().find(|incident| incident.entry.episode_id == id).unwrap();
+    let (whole, wrong) = (of(&revision(&asked).id), of(&wrong.id));
+    assert_eq!(diagnosis.incidents.len(), 2);
+    is_the_profiled_request(whole, &basis, &profile);
+    assert!(whole.claimed().contains("9007199254740993") && !goes_without_evidence(whole));
+
+    assert!(goes_without_evidence(wrong) && wrong.blames_no_statement());
+    let sessions = wrong.case.participants.entries.iter().map(|entry| entry.id()).collect::<Vec<_>>();
+    assert_eq!(sessions, ["43"], "it shows what the poll saw, and never the other request");
+    assert!(wrong.captures().all(|capture| capture.capture == *own.basis.capture()));
+}
+
 mod relational_inputs;
 
 mod operator_context;

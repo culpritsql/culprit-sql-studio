@@ -292,6 +292,7 @@
       "service.monitoring.summary": "897ddcfc720fc4074751681023c306a6f921f9f17278f46a285d4eaecec49f02",
       "service.monitoring.undeclared": "5b10b6e0ebe05ce60bb15fd89a43fa59d7fb3db09d617ba6eb989ec71b9c9627",
       "service.monitoring.unqualified": "7a8fc462163ebb1c89581cedc78f7eda73ca88079f5bfef566a00692e6d02a46",
+      "service.synthesis.evidence_refused": "e65bdb3d5a0ad942a14eeafc2f93cb2b1d0c3941ed81fa6c1f4da8bad32a85f8",
       "service.synthesis.failed": "096e61302b0470af67e5d5c3552cd59f4d18d16ed19a6f283bad8ddd1cffd2bb"
     }
   },
@@ -586,5 +587,6 @@
   "service.monitoring.summary": "Supervisión estándar: {automatic, plural, one {# fuente programada} other {# fuentes programadas}}, {explicit, plural, one {# programación explícita} other {# programaciones explícitas}}, {gaps, plural, one {# carencia de cobertura} other {# carencias de cobertura}}.",
   "service.monitoring.undeclared": "{target}: este proveedor no declara ninguna fuente básica aplicable.",
   "service.monitoring.unqualified": "{target} / {recipe}: el coste de la fuente nativa no está validado; se retiene la recopilación automática.",
+  "service.synthesis.evidence_refused": "El incidente {incident} se explica sin su evidencia, porque una parte pertenece a otra cosa. Es un error de Culprit. La comprobación que lo encontró: {rule}.",
   "service.synthesis.failed": "No se pudo analizar la evidencia recopilada. Comprueba el estado de diagnóstico del recopilador."
 }

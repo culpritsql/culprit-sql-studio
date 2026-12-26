@@ -206,6 +206,7 @@ impl SynthesisProjection for NativeReplay<'_> {
     ) -> Result<ProjectedEvidence<Self>> {
         let incidents =
             self.revisions.as_ref().map(|batch| incidents::project(&self, batch, description, budget)).transpose()?;
+        let (incidents, refused) = incidents.unzip();
         let Self {
             selection,
             revisions: _,
@@ -255,7 +256,7 @@ impl SynthesisProjection for NativeReplay<'_> {
             collected_evidence::own::without_findings(primary.source())
         };
         let changes = changes.project(description, engine.owner().grammar(), budget)?;
-        Ok(ProjectedEvidence { incidents, findings, changes, hours })
+        Ok(ProjectedEvidence { incidents, findings, changes, hours, refused: refused.unwrap_or_default() })
     }
 }
 

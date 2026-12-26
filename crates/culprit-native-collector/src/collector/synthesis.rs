@@ -9,7 +9,9 @@ use culprit_model::locate_error;
 use culprit_model::{
     derived_diagnosis::DerivedDisplayContext, error_detail::DeliveryProblem, ledger::EarlierPages, time::canonical_time,
 };
-use culprit_protocol::{AnalyzedHour, DiagnosticCaptureRef, MAX_SYNTHESIS_CAPTURES as MAX_DERIVED_CAPTURES};
+use culprit_protocol::{
+    AnalyzedHour, DiagnosticCaptureRef, MAX_SYNTHESIS_CAPTURES as MAX_DERIVED_CAPTURES, RefusedEvidence,
+};
 mod automatic;
 mod context;
 pub(crate) mod store;
@@ -30,12 +32,13 @@ pub struct Synthesis {
     /// For later captures. Empty if the original is neither a closed interval of recorded statements nor says how much of
     /// a limit was used.
     pub hours: Vec<AnalyzedHour>,
+    pub refused: Vec<RefusedEvidence>,
 }
 
 /// Of an original that says nothing about an hour.
 impl From<DerivedDiagnosis> for Synthesis {
     fn from(diagnosis: DerivedDiagnosis) -> Self {
-        Self { diagnosis, hours: Vec::new() }
+        Self { diagnosis, hours: Vec::new(), refused: Vec::new() }
     }
 }
 
@@ -55,6 +58,13 @@ pub(crate) struct Kept {
     pub hours: Vec<AnalyzedHour>,
     pub answers: Vec<NewAnswer>,
     pub recorded_at: String,
+}
+
+/// A finished analysis.
+pub(crate) struct Synthesized {
+    pub output: DiagnosticCaptureRef,
+    pub kept: Kept,
+    pub refused: Vec<RefusedEvidence>,
 }
 
 impl Kept {

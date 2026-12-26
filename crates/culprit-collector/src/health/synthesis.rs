@@ -18,6 +18,7 @@ pub(super) struct SynthesisHealth {
     retirement_pending: u64,
     lost_hours: u64,
     lost_answers: u64,
+    without_evidence: u64,
     pub(super) deferred: Option<SynthesisDeferral>,
 }
 impl CollectorHealth {
@@ -29,8 +30,9 @@ impl CollectorHealth {
             let synthesis = state.synthesis.get_or_insert_default();
             synthesis.deferred = None;
             match turn {
-                SynthesisTurn::Committed { queue_retired, lost, .. } => {
+                SynthesisTurn::Committed { queue_retired, lost, refused, .. } => {
                     synthesis.completed = synthesis.completed.saturating_add(1);
+                    synthesis.without_evidence = synthesis.without_evidence.saturating_add(refused.len() as u64);
                     match lost {
                         Some(LostMemory::Hours) => synthesis.lost_hours = synthesis.lost_hours.saturating_add(1),
                         Some(LostMemory::IncidentAnswers) => {
@@ -90,6 +92,7 @@ impl SynthesisHealth {
             ("pending_retirement_total", self.retirement_pending),
             ("lost_comparison_hours_total", self.lost_hours),
             ("lost_incident_answers_total", self.lost_answers),
+            ("incidents_without_evidence_total", self.without_evidence),
         ] {
             writeln!(body, "culprit_collector_synthesis_{name} {value}").map_err(|_| locate_error!(metric_error()))?;
         }
@@ -132,7 +135,7 @@ impl SynthesisHealth {
 mod tests {
     use super::super::readiness::tests::reasons;
     use super::*;
-    use crate::synthesis_health::SynthesisQueuedCapture;
+    use crate::synthesis_health::{RefusedIncident, SynthesisQueuedCapture};
 
     fn initialized() -> CollectorHealth {
         let health = super::super::tests::health();
@@ -195,6 +198,7 @@ mod tests {
             output: fixture_reference(),
             queue_retired: true,
             lost,
+            refused: vec![RefusedIncident { incident: "an incident".into(), rule: "a rule".into() }],
         };
         for lost in [None, Some(LostMemory::Hours), Some(LostMemory::IncidentAnswers), Some(LostMemory::Hours)] {
             health.synthesis(&committed(lost)).unwrap();
@@ -203,6 +207,8 @@ mod tests {
         assert!(body.contains("culprit_collector_synthesis_completed_analyses_total 4"));
         assert!(body.contains("culprit_collector_synthesis_lost_comparison_hours_total 2"));
         assert!(body.contains("culprit_collector_synthesis_lost_incident_answers_total 1"));
+        assert!(body.contains("culprit_collector_synthesis_incidents_without_evidence_total 4"));
+        assert!(body.contains("culprit_collector_synthesis_failed_analyses_total 0"));
     }
 
     #[test]
@@ -254,7 +260,9 @@ mod failure_tests {
         health.synthesis_backlog(&empty()).unwrap();
         assert!(health.ready().unwrap());
         let failure = failure();
-        health.synthesis(&SynthesisTurn::Failed { primary: failure.primary, code: failure.code }).unwrap();
+        health
+            .synthesis(&SynthesisTurn::Failed { primary: failure.primary, code: failure.code, rule: "a rule".into() })
+            .unwrap();
         health.synthesis_backlog(&empty()).unwrap();
         health.synthesis(&SynthesisTurn::Idle).unwrap();
         assert_eq!(reasons(&health), (true, vec!["analysis-failed".into()]));

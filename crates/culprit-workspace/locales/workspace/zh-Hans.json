@@ -21,7 +21,8 @@
       "engine.workspace.wait_sample_duration": "ae9d842a5b0893747252839af6e94f7fc3231fde0c2d42a4c782abaf98f847dd",
       "service.cli.send_again": "f939727b70a92c2121d18fb337715f992111229e5a30bd87fae2ec7628cfd8c2",
       "service.cli.sent_again": "b4474d88f58dd2dac5820740f34585e20567347b59e8b6d863b25fcda850a09a",
-      "service.cli.still_running": "268fa4a4918c211784ec868cab879f8a682d1f4655ee3aee05f28c06a00c8e6c"
+      "service.cli.still_running": "268fa4a4918c211784ec868cab879f8a682d1f4655ee3aee05f28c06a00c8e6c",
+      "service.synthesis.evidence_refused": "e65bdb3d5a0ad942a14eeafc2f93cb2b1d0c3941ed81fa6c1f4da8bad32a85f8"
     }
   },
   "engine.agent.capture_requires_query": "此捕获分析需要查询级访问权限。",
@@ -44,5 +45,6 @@
   "engine.workspace.wait_sample_duration": "请将等待采样时长设为 {min} 至 {max} 秒。",
   "service.cli.send_again": "让下次启动重新发送交付时搁置的捕获。请先停止收集器。",
   "service.cli.sent_again": "收集器下次启动时重新发送的捕获：{count} 个。",
-  "service.cli.still_running": "仍有收集器在使用此状态目录。请先将其停止。"
+  "service.cli.still_running": "仍有收集器在使用此状态目录。请先将其停止。",
+  "service.synthesis.evidence_refused": "事件 {incident} 在没有证据的情况下进行解释，因为部分证据属于其他对象。这是 Culprit 的缺陷。发现它的检查：{rule}。"
 }

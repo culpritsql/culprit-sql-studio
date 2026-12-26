@@ -206,13 +206,13 @@ async fn scoped_worker_rejects_a_foreign_analyzer_reply_before_reserving_output(
         let manifest = captured_fixture(&mut outbox, source, rows).await;
         let expected = original(&root, &manifest);
         match turn(&outbox, &automatic).await {
-            SynthesisTurn::Failed { primary, code } if foreign => {
+            SynthesisTurn::Failed { primary, code, .. } if foreign => {
                 assert_eq!(primary, expected);
                 assert_eq!(code, roster.require(&engine_ids::MSSQL).unwrap_err().code);
                 assert_eq!(counts(&outbox).await, (0, 1, 0, 0));
                 assert_eq!(outbox.status(20, None).await.unwrap().entries.len(), 1);
             }
-            SynthesisTurn::Committed { primary, output, queue_retired: true, lost: None } if !foreign => {
+            SynthesisTurn::Committed { primary, output, queue_retired: true, lost: None, .. } if !foreign => {
                 assert_eq!(primary, expected);
                 assert_eq!(counts(&outbox).await, (0, 1, 1, 0));
                 assert_eq!(
@@ -373,7 +373,7 @@ async fn an_incident_is_saved_only_with_the_engine_that_its_evidence_was_read_fr
 
         let state = turn(&outbox, &worker).await;
         if mismatched {
-            let SynthesisTurn::Failed { primary, code } = state else {
+            let SynthesisTurn::Failed { primary, code, .. } = state else {
                 panic!("expected a refusal of the other engine: {state:?}")
             };
             assert_eq!(primary.capture, diagnostic);

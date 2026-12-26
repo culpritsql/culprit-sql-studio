@@ -11,6 +11,7 @@ use crate::collector::outbox::{
 };
 use crate::collector::synthesis::*;
 use crate::collector::{answers, ledger};
+use culprit_collector::failing::rule_of;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem};
 use culprit_model::locate_error;
 use culprit_model::{Result, limits::OperationHandle};
@@ -121,7 +122,7 @@ impl OutboxDelivery {
                 files.synthesize_input(&mut read, input, analyzer.as_ref(), Some(&registration), roster.as_deref())
             })();
             match attempted {
-                Ok((output, kept)) => {
+                Ok(Synthesized { output, kept, refused }) => {
                     // Once output commit is known, cancellation or an acknowledgement failure cannot erase it.
                     let limits = files.journal.limits().clone();
                     let lost = kept.lost();
@@ -140,7 +141,8 @@ impl OutboxDelivery {
                         is_kept || files.journal.with_accounted_tx(|tx| journal::complete(tx, &job, &output)).is_ok();
                     let lost = lost.filter(|_| !is_kept && queue_retired);
                     let primary = job.primary;
-                    let turn = SynthesisTurn::Committed { primary, output, queue_retired, lost };
+                    let refused = refused.into_iter().map(Into::into).collect();
+                    let turn = SynthesisTurn::Committed { primary, output, queue_retired, lost, refused };
                     Ok(CaptureWork::Committed(turn))
                 }
                 Err(error) => {
@@ -174,7 +176,8 @@ impl OutboxDelivery {
                     files.journal.with_accounted_tx(|tx| journal::failed(tx, &job, failure.code))?;
                     // This is a known FAILED metadata commit, never a successful diagnosis. Its receipt
                     // must survive the read deadline just as a known output commit survives cancellation.
-                    Ok(CaptureWork::Committed(SynthesisTurn::Failed { primary: job.primary, code: failure.code }))
+                    let (code, rule) = (failure.code, rule_of(&failure));
+                    Ok(CaptureWork::Committed(SynthesisTurn::Failed { primary: job.primary, code, rule }))
                 }
             }
         })

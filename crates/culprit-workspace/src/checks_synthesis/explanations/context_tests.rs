@@ -168,54 +168,70 @@ async fn history(episode: DiagnosticEpisode, sequence: u64) -> EvidenceCapture {
     history_revision(revision, sequence).await
 }
 async fn history_revision(revision: DiagnosticRevision, sequence: u64) -> EvidenceCapture {
-    let parent = revision.episode.latest.capture_ref();
-    let checkpoint = active_checkpoint(&revision);
+    history_revisions(vec![revision], sequence).await
+}
+/// The incidents of one poll, all of the same scope.
+async fn history_revisions(revisions: Vec<DiagnosticRevision>, sequence: u64) -> EvidenceCapture {
+    let checkpoint = active_checkpoint(&revisions);
+    let first = &revisions[0];
     let source = CollectionDescription {
-        target: revision.episode.scope.target.clone(),
+        target: first.episode.scope.target.clone(),
         partition: SourcePartition::Target,
         source: DIAGNOSTICS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
             refusals: Default::default(),
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
-            parent,
+            parent: checkpoint.input.clone(),
             step_id: digest(b"incident-context-original-step"),
-            analyzed_at: revision.analyzed_at.clone(),
-            records: 1,
+            analyzed_at: first.analyzed_at.clone(),
+            records: revisions.len() as u32,
             checkpoint_records: 1,
-            scope_bindings: [(revision.episode.scope.key().unwrap(), revision.episode.scope.clone())].into(),
+            scope_bindings: [(first.episode.scope.key().unwrap(), first.episode.scope.clone())].into(),
         }),
     };
-    retained(
-        source,
-        vec![
-            TelemetryRecord::Operational(culprit_core::Observation::sample(
-                DIAGNOSTICS_SOURCE,
-                revision.id.clone(),
-                culprit_core::ObservationBody::DiagnosticRevision(Box::new(revision)),
-            )),
-            TelemetryRecord::DiagnosticCheckpoint(checkpoint),
-        ],
-        sequence,
-    )
-    .await
+    let rows = revisions.into_iter().map(|revision| {
+        TelemetryRecord::Operational(culprit_core::Observation::sample(
+            DIAGNOSTICS_SOURCE,
+            revision.id.clone(),
+            culprit_core::ObservationBody::DiagnosticRevision(Box::new(revision)),
+        ))
+    });
+    retained(source, rows.chain([TelemetryRecord::DiagnosticCheckpoint(checkpoint)]).collect(), sequence).await
 }
 // The immutable revision is history; only the model's current working episodes belong in the private checkpoint.
-fn active_checkpoint(revision: &DiagnosticRevision) -> DiagnosticCheckpointPart {
+fn active_checkpoint(revisions: &[DiagnosticRevision]) -> DiagnosticCheckpointPart {
+    let latest = &revisions[revisions.len() - 1].episode;
+    let episodes = revisions.iter().map(|revision| revision.episode.clone());
     let mut checkpoint = DiagnosticCheckpointPart {
         id: String::new(),
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
-        target: revision.episode.scope.target.clone(),
-        input: revision.episode.latest.capture_ref(),
+        target: latest.scope.target.clone(),
+        input: latest.latest.capture_ref(),
         part: 0,
         parts: 1,
         watch: None,
         ended: vec![],
-        episodes: std::iter::once(revision.episode.clone()).filter(DiagnosticEpisode::retained_in_checkpoint).collect(),
+        episodes: episodes.filter(DiagnosticEpisode::retained_in_checkpoint).collect(),
     };
     checkpoint.id = checkpoint.expected_id().unwrap();
     assert!(checkpoint.is_valid(), "the canonical fixture must respect working-set retirement");
     checkpoint
+}
+/// The only incident of these originals. A part of its evidence belongs to something else, so it blames nobody with it.
+fn without_evidence(captures: &[&EvidenceCapture]) -> DerivedIncident {
+    let mut diagnosis = project(captures, vec![]).unwrap();
+    diagnosis.validate().unwrap();
+    let incident = diagnosis.incidents.pop().unwrap();
+    assert!(diagnosis.incidents.is_empty());
+    assert!(goes_without_evidence(&incident), "{:?}", incident.entry.reasons);
+    assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
+    assert!(incident.blames_no_statement());
+    incident
+}
+fn goes_without_evidence(incident: &DerivedIncident) -> bool {
+    let says = t!("view.synthesis.limit.evidence_refused");
+    incident.entry.reasons.iter().any(|reason| reason == &says)
 }
 fn project(captures: &[&EvidenceCapture], issues: Vec<DerivedContextIssue>) -> Result<DerivedDiagnosis> {
     project_at(captures, issues, "2020-01-01T12:01:00Z")
@@ -356,13 +372,13 @@ async fn task_point_incident_uses_its_authenticated_activity_parent_for_the_vict
     assert!(incident.others().is_empty());
     assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
     let wrong_revision = history(wrong_episode, 850_004).await;
-    assert!(project(&[&wrong_revision, &activity, &pages], vec![]).is_err());
+    assert!(without_evidence(&[&wrong_revision, &activity, &pages]).case.participants.is_empty());
     let missing = project(&[&revisions, &pages], vec![DerivedContextIssue::MissingOriginal]).unwrap();
     assert!(missing.incidents[0].case.participants.is_empty());
     let TelemetryRecord::Activity(changed) = &mut changed_records[0] else { panic!() };
     changed.key.session.generation = "a-different-native-login".into();
     let changed = retained(changed_source, changed_records, 850_001).await;
-    assert!(project(&[&revisions, &changed, &pages], vec![]).is_err());
+    assert!(without_evidence(&[&revisions, &changed, &pages]).case.participants.is_empty());
 }
 
 async fn temporary(
@@ -529,10 +545,8 @@ async fn a_full_task_roster_cannot_back_an_answer_that_omits_a_checked_request_o
     for (index, forged) in [omitted, partial].into_iter().enumerate() {
         assert!(forged.is_valid(), "the mismatch requires the independently reopened result");
         let revisions = history(answered(episode.clone(), forged), 860_011 + index as u64).await;
-        assert!(
-            project(&[&revisions, &basis, &result], vec![]).is_err(),
-            "a self-consistent saved claim must agree with the complete original roster"
-        );
+        // A self-consistent saved claim must agree with the complete original roster.
+        without_evidence(&[&revisions, &basis, &result]);
     }
 }
 
@@ -599,7 +613,7 @@ async fn tempdb_answer_cannot_promote_an_unchecked_or_missing_request_by_asserti
     answer.checked_task_contexts = vec![original.reference(position).unwrap()];
     assert!(answer.is_valid(), "structural reference membership alone is not native request qualification");
     let revisions = history(answered(episode, answer), 860_004).await;
-    assert!(project(&[&revisions, &basis, &result], vec![]).is_err());
+    without_evidence(&[&revisions, &basis, &result]);
 }
 
 #[tokio::test]
@@ -633,7 +647,7 @@ async fn a_missing_first_task_row_does_not_hide_an_independently_authenticated_c
         TemporaryResourceContribution::Unresolved { mechanism };
     assert!(hidden.is_valid());
     let forged = history(answered(episode, hidden), 860_006).await;
-    assert!(project(&[&forged, &basis, &partial], vec![]).is_err());
+    without_evidence(&[&forged, &basis, &partial]);
 }
 
 #[tokio::test]

@@ -12,7 +12,8 @@ use culprit_model::{
     time::canonical_time,
 };
 use culprit_protocol::{
-    AnalyzedHour, MAX_SYNTHESIS_CAPTURES, ProjectedFindings, ReplayOrigin, ReplaySource, SynthesisProjection,
+    AnalyzedHour, MAX_SYNTHESIS_CAPTURES, ProjectedFindings, RefusedEvidence, ReplayOrigin, ReplaySource,
+    SynthesisProjection,
     derived_diagnosis::{DerivedDiagnosis, DerivedDiagnosisDescription, DerivedInputReference},
     synthesis_output_budget::OutputBudget,
 };
@@ -24,6 +25,7 @@ pub type SynthesisOutput<P> =
 pub struct Replayed<P: SynthesisProjection> {
     pub diagnosis: SynthesisOutput<P>,
     pub hours: Vec<AnalyzedHour>,
+    pub refused: Vec<RefusedEvidence>,
 }
 
 pub struct SynthesisRequest<'a, D: culprit_protocol::RetainedRecord> {
@@ -93,7 +95,7 @@ fn publish<P: SynthesisProjection>(mut description: DerivedDiagnosisDescription,
     budget.admit_header_growth(&output.description, &description)?;
     output.description = description;
     output.validate()?;
-    Ok(Replayed { diagnosis: output, hours: projected.hours })
+    Ok(Replayed { diagnosis: output, hours: projected.hours, refused: projected.refused })
 }
 
 fn description<D: culprit_protocol::RetainedRecord>(

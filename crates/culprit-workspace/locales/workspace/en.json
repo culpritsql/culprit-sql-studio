@@ -316,5 +316,6 @@
   "service.monitoring.summary": "Standard monitoring: {automatic, plural, one {# enrolled source} other {# enrolled sources}}, {explicit, plural, one {# explicit schedule} other {# explicit schedules}}, {gaps, plural, one {# coverage gap} other {# coverage gaps}}.",
   "service.monitoring.undeclared": "{target}: this provider declares no applicable baseline source.",
   "service.monitoring.unqualified": "{target} / {recipe}: native source cost is unqualified; automatic collection is withheld.",
+  "service.synthesis.evidence_refused": "Incident {incident} is explained without its evidence, because a part of it belongs to something else. This is a fault in Culprit. The check that found it: {rule}.",
   "service.synthesis.failed": "Captured evidence could not be analyzed. Check the collector's diagnosis status."
 }

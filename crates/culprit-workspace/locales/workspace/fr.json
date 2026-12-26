@@ -292,6 +292,7 @@
       "service.monitoring.summary": "897ddcfc720fc4074751681023c306a6f921f9f17278f46a285d4eaecec49f02",
       "service.monitoring.undeclared": "5b10b6e0ebe05ce60bb15fd89a43fa59d7fb3db09d617ba6eb989ec71b9c9627",
       "service.monitoring.unqualified": "7a8fc462163ebb1c89581cedc78f7eda73ca88079f5bfef566a00692e6d02a46",
+      "service.synthesis.evidence_refused": "e65bdb3d5a0ad942a14eeafc2f93cb2b1d0c3941ed81fa6c1f4da8bad32a85f8",
       "service.synthesis.failed": "096e61302b0470af67e5d5c3552cd59f4d18d16ed19a6f283bad8ddd1cffd2bb"
     }
   },
@@ -586,5 +587,6 @@
   "service.monitoring.summary": "Surveillance standard : {automatic, plural, one {# source planifiée} other {# sources planifiées}}, {explicit, plural, one {# planification explicite} other {# planifications explicites}}, {gaps, plural, one {# lacune de couverture} other {# lacunes de couverture}}.",
   "service.monitoring.undeclared": "{target} : ce fournisseur ne déclare aucune source de base applicable.",
   "service.monitoring.unqualified": "{target} / {recipe} : le coût de la source native n’est pas qualifié ; la collecte automatique est suspendue.",
+  "service.synthesis.evidence_refused": "L’incident {incident} est expliqué sans ses éléments, car une partie appartient à autre chose. C’est une erreur de Culprit. Le contrôle qui l’a trouvée : {rule}.",
   "service.synthesis.failed": "Les éléments collectés n’ont pas pu être analysés. Consultez l’état du diagnostic du collecteur."
 }

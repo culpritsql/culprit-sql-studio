@@ -154,6 +154,16 @@ pub struct ProjectedEvidence<P: SynthesisProjection> {
     /// What is known of closed hours, for later ones to be compared with and for the incidents of their statements. It's
     /// no part of the diagnosis itself.
     pub hours: Vec<AnalyzedHour>,
+    pub refused: Vec<RefusedEvidence>,
+}
+
+/// An incident that is explained without its evidence, because a part of it doesn't belong to it. The others of the same
+/// original lose nothing.
+#[derive(Clone, Debug)]
+pub struct RefusedEvidence {
+    pub incident: String,
+    /// Where the check is that it didn't pass.
+    pub error: culprit_model::Error,
 }
 
 /// A native interpretation supplies its concrete records. Synthesis owns the header,

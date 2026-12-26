@@ -21,7 +21,8 @@
       "engine.workspace.wait_sample_duration": "ae9d842a5b0893747252839af6e94f7fc3231fde0c2d42a4c782abaf98f847dd",
       "service.cli.send_again": "f939727b70a92c2121d18fb337715f992111229e5a30bd87fae2ec7628cfd8c2",
       "service.cli.sent_again": "b4474d88f58dd2dac5820740f34585e20567347b59e8b6d863b25fcda850a09a",
-      "service.cli.still_running": "268fa4a4918c211784ec868cab879f8a682d1f4655ee3aee05f28c06a00c8e6c"
+      "service.cli.still_running": "268fa4a4918c211784ec868cab879f8a682d1f4655ee3aee05f28c06a00c8e6c",
+      "service.synthesis.evidence_refused": "e65bdb3d5a0ad942a14eeafc2f93cb2b1d0c3941ed81fa6c1f4da8bad32a85f8"
     }
   },
   "engine.agent.capture_requires_query": "このキャプチャ分析にはクエリレベルのアクセスが必要です。",
@@ -44,5 +45,6 @@
   "engine.workspace.wait_sample_duration": "待機のサンプリング時間を {min} 秒から {max} 秒の範囲で指定してください。",
   "service.cli.send_again": "配信が保留したキャプチャを次回の起動時に再送します。先にコレクターを停止してください。",
   "service.cli.sent_again": "コレクターの次回の起動時に再送されるキャプチャ: {count} 件。",
-  "service.cli.still_running": "コレクターがまだこの状態ディレクトリを使用しています。先に停止してください。"
+  "service.cli.still_running": "コレクターがまだこの状態ディレクトリを使用しています。先に停止してください。",
+  "service.synthesis.evidence_refused": "インシデント {incident} は、証拠の一部が別のものに属しているため、証拠なしで説明されています。これは Culprit の不具合です。検出したチェック: {rule}。"
 }

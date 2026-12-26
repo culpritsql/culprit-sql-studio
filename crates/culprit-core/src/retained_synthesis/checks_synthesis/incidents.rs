@@ -5,9 +5,12 @@ use super::{
 use crate::evidence::NativeProjection;
 use crate::telemetry::{DiagnosticOriginalRow, DiagnosticRevision};
 use culprit_checks::case::JudgedExplanation;
+use culprit_model::{Error, ErrorDetail, error_detail::DeliveryProblem};
 use culprit_protocol::{
-    DiagnosticEvidenceRef, IncidentDatabaseSelector, derived_diagnosis::DerivedDiagnosisDescription,
+    DiagnosticAncestryReference, DiagnosticAncestryRole, DiagnosticAncestryTarget, DiagnosticEvidenceRef,
+    IncidentDatabaseSelector, RefusedEvidence, derived_diagnosis::DerivedDiagnosisDescription,
 };
+use std::collections::HashMap;
 
 use culprit_evidence::original_projection::references::ReferencedRows;
 use culprit_model::locate_error;
@@ -15,6 +18,15 @@ use culprit_model::locate_error;
 pub(super) struct Batch<'a> {
     revisions: ReferencedRows<'a, DiagnosticRevision>,
     explanations: explanations::IncidentExplanations<'a>,
+    /// The revisions with evidence that belongs to something else.
+    refused: HashMap<String, Error>,
+}
+
+/// Whether evidence doesn't belong to its incident, or contradicts it. That says nothing about the other incidents. Every
+/// other error is about the whole original.
+pub(super) fn is_refusal(error: &Error) -> bool {
+    use DeliveryProblem::{Integrity, InvalidContract};
+    matches!(error.detail, Some(ErrorDetail::Delivery(Integrity | InvalidContract)))
 }
 
 impl<'a> Batch<'a> {
@@ -24,41 +36,47 @@ impl<'a> Batch<'a> {
         earlier: Option<&'a EarlierAnswers>,
     ) -> Result<Self> {
         let explanations = explanations::IncidentExplanations::new(originals).after(earlier);
-        validate_contributing_originals(&revisions, &explanations)?;
-        Ok(Self { revisions, explanations })
+        let refused = refused_originals(&revisions, &explanations)?;
+        Ok(Self { revisions, explanations, refused })
     }
 }
 
-fn validate_contributing_originals(
+fn refused_originals(
     revisions: &ReferencedRows<'_, DiagnosticRevision>,
     explanations: &explanations::IncidentExplanations<'_>,
-) -> Result<()> {
+) -> Result<HashMap<String, Error>> {
     // Historical revisions often carry the same answer unchanged. Verify the
     // full response once, never reusing that result for a changed claim.
-    let mut verified = std::collections::HashMap::new();
+    let mut verified = HashMap::new();
+    let mut refused = HashMap::new();
     for (revision, _) in revisions.entries() {
-        let episode = &revision.episode;
-        for (focus, answer) in episode.source_reads.answers() {
+        let (episode, links) = (&revision.episode, revision.referenced_evidence()?);
+        let mut answers = episode.source_reads.answers();
+        let checked = answers.try_for_each(|(focus, answer)| {
             let capture = &answer.result().capture;
             if verified.get(capture) != Some(&(focus, answer)) {
                 explanations::source_answers::verify_answer(&explanations.originals, focus, answer)?;
                 verified.insert(capture, (focus, answer));
             }
+            Ok(())
+        });
+        match checked.and_then(|()| explanations.validate_ancestry(episode, links)) {
+            Err(error) if is_refusal(&error) => {
+                refused.insert(revision.id.clone(), error);
+            }
+            checked => checked?,
         }
-        explanations.validate_ancestry(episode, revision.referenced_evidence()?)?;
     }
-    Ok(())
+    Ok(refused)
 }
 
 impl explanations::IncidentExplanations<'_> {
     pub(super) fn validate_ancestry(
         &self,
         episode: &DiagnosticEpisode,
-        links: Vec<culprit_protocol::DiagnosticAncestryReference<'_>>,
+        links: Vec<DiagnosticAncestryReference<'_>>,
     ) -> Result<()> {
-        self.originals.verify_ancestry(episode.scope.target.engine(), links, |reference, source, row| {
-            contributes_to_episode(episode, reference, source, row, &self.originals)
-        })?;
+        self.validate_links(episode, links)?;
         // A complete-scope recovery can legitimately have no rows. Its actual
         // native coverage and clock must still be able to settle this episode.
         if let Some(proof @ culprit_protocol::DiagnosticRecoveryProof::CompleteScope { capture }) = &episode.recovery
@@ -81,6 +99,23 @@ impl explanations::IncidentExplanations<'_> {
             }
         }
         Ok(())
+    }
+
+    fn validate_links<'r>(
+        &self,
+        episode: &DiagnosticEpisode,
+        links: impl IntoIterator<Item = DiagnosticAncestryReference<'r>>,
+    ) -> Result<()> {
+        self.originals.verify_ancestry(episode.scope.target.engine(), links, |reference, source, row| {
+            contributes_to_episode(episode, reference, source, row, &self.originals)
+        })
+    }
+
+    /// One row by itself, whatever else the incident refers to.
+    pub(super) fn is_its_own(&self, episode: &DiagnosticEpisode, row: &DiagnosticEvidenceRef) -> bool {
+        let target = DiagnosticAncestryTarget::Record(row);
+        let link = DiagnosticAncestryReference { role: DiagnosticAncestryRole::FirstObservation, target };
+        self.validate_links(episode, [link]).is_ok()
     }
 }
 
@@ -152,8 +187,8 @@ pub(super) fn project(
     batch: &Batch<'_>,
     description: &DerivedDiagnosisDescription,
     budget: &mut OutputBudget,
-) -> Result<Vec<DerivedIncident>> {
-    let Batch { revisions, explanations } = batch;
+) -> Result<(Vec<DerivedIncident>, Vec<RefusedEvidence>)> {
+    let Batch { revisions, explanations, refused } = batch;
     let primary = replay.selection.primary();
     let history = crate::retained_synthesis::incident_history::explain_revisions(
         revisions.entries(),
@@ -162,23 +197,34 @@ pub(super) fn project(
     let database = primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
     let query_history = crate::native_spec(replay.engine.owner()).query_history();
     let mut output = Vec::with_capacity(history.entries.len());
+    let mut without_evidence = Vec::new();
     for entry in history.entries {
         let original = entry.original.as_ref().ok_or_else(|| locate_error!(invalid()))?;
         let revision = revisions.resolve(original)?;
         let episode = &revision.episode;
-        let JudgedExplanation { explanation, verdict } = explanations.for_replay(replay, episode)?;
+        let explained = match refused.get(&revision.id) {
+            Some(error) => Err(error.clone()),
+            None => explanations.for_replay(replay, episode),
+        };
+        let (JudgedExplanation { explanation, verdict }, earlier) = match explained {
+            Err(error) if is_refusal(&error) => {
+                without_evidence.push(RefusedEvidence { incident: episode.id.clone(), error });
+                explanations.without_evidence(replay, episode)?
+            }
+            explained => (explained?, explanations.earlier_answer(episode)?.map(|(earlier, _)| earlier)),
+        };
         let original_interval = query_history.episode_interval(episode);
         let engine = replay.engine.id();
         let mut incident =
             explanation.finish(verdict, engine, entry, description, database.clone(), original_interval)?;
-        if let Some((earlier, _)) = explanations.earlier_answer(episode)? {
+        if let Some(earlier) = earlier {
             incident.take_over_from(earlier, description);
         }
         incident.redact_for_grammar(replay.engine.owner().grammar())?;
         budget.admit(&incident)?;
         output.push(incident);
     }
-    Ok(output)
+    Ok((output, without_evidence))
 }
 
 #[cfg(test)]

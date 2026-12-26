@@ -1,5 +1,5 @@
 use super::super::{
-    CaseExplanation, JudgedExplanation, Originals, Role, Status,
+    CaseExplanation, JudgedExplanation, Originals, Role, Status, still_holds,
     tests::{
         FIRST, LATER, OWN_TRANSACTION, affected, case, edge, head, look, native, proven_for, responsible, seen, with,
     },
@@ -12,7 +12,7 @@ use culprit_model::{
 };
 use culprit_protocol::derived_diagnosis::{
     explanation::IncidentExplanation,
-    participants::{DerivedParticipants, DerivedStatementProof},
+    participants::{DerivedActor, DerivedParticipant, DerivedParticipants, DerivedStatementProof, DerivedTransaction},
 };
 
 fn waited(session: &'static str, ms: f64) -> Message {
@@ -193,4 +193,58 @@ fn an_answer_that_there_was_no_room_for_is_missed_from_then_on() {
         answer = CaseExplanation::after(explanation, verdict.impact, originals).unwrap().judge(ANYBODY);
     }
     assert!(answer.explanation.limitations.contains(&limit));
+}
+
+/// Session 61 as a later poll sees it.
+fn later_head(change: impl FnOnce(&mut DerivedParticipant)) -> DerivedParticipants {
+    let mut now = seen("61", Role::HeadBlocker, LATER, Some(false));
+    change(&mut now);
+    DerivedParticipants { entries: vec![now, seen("75", Role::Affected, LATER, Some(true))], ..Default::default() }
+}
+
+fn works_in(participant: &mut DerivedParticipant, transaction: &str) {
+    let open = DerivedTransaction { id: Some(transaction.into()), ..DerivedTransaction::default() };
+    participant.sightings[0].transaction = Some(open);
+}
+
+/// The number of a session can be used again, and a session can begin another transaction.
+#[test]
+fn an_answer_holds_only_while_the_same_session_is_there_in_the_same_transaction() {
+    let mut answer = blocked();
+    works_in(&mut answer.entries[0], "900");
+    let same = later_head(|head| works_in(head, "900"));
+    assert!(still_holds(&answer, Some(&same)));
+    assert!(!still_holds(&answer, Some(&later_head(|head| works_in(head, "901")))), "another transaction");
+    assert!(!still_holds(&answer, Some(&later_head(|head| head.sightings[0].transaction = None))), "it has ended");
+    let another_login = later_head(|head| {
+        works_in(head, "900");
+        let Some(DerivedActor::Activity(key)) = &mut head.actor else { panic!() };
+        key.session.generation = "another login".into();
+    });
+    assert!(!still_holds(&answer, Some(&another_login)));
+    let without_it = DerivedParticipants { entries: vec![same.entries[1].clone()], ..Default::default() };
+    assert!(!still_holds(&answer, Some(&without_it)), "it is gone");
+    assert!(!still_holds(&answer, None), "nobody can say whether it is still there");
+
+    // Without a transaction, only the same request is known to be the same work.
+    assert!(still_holds(&blocked(), Some(&later_head(|_| {}))));
+    let next_request = later_head(|head| {
+        let Some(DerivedActor::Activity(key)) = &mut head.actor else { panic!() };
+        key.request.as_mut().unwrap().generation = "the next request".into();
+    });
+    assert!(!still_holds(&blocked(), Some(&next_request)));
+    // Who only waited isn't what the answer is about.
+    assert!(still_holds(&case([affected("75")]).participants, None));
+}
+
+/// The words of the earlier answer stay, but not with the reason that belongs to lost originals.
+#[test]
+fn an_answer_that_goes_without_its_evidence_says_so() {
+    let JudgedExplanation { explanation, verdict } = first_answer();
+    let mut next = CaseExplanation::after(explanation, verdict.impact, Originals::OneIsRefused).unwrap();
+    next.go_without_evidence();
+    let next = next.judge();
+    assert_eq!(next.verdict.status, Status::StatementConfirmed);
+    assert_eq!(next.explanation.claims, first_answer().explanation.claims);
+    assert_eq!(next.explanation.limitations, [message!("view.synthesis.limit.evidence_refused")]);
 }

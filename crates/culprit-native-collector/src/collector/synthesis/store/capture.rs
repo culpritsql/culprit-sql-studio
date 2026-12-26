@@ -7,7 +7,7 @@ use crate::collector::{
         artifacts::VerificationObserver,
         completed_capture::{CaptureWork, CompletedCapture, CompletedCaptureRead},
     },
-    synthesis::{Kept, Synthesis, SynthesisInput, SynthesisRequest, Synthesizer},
+    synthesis::{Kept, Synthesis, SynthesisInput, SynthesisRequest, Synthesized, Synthesizer},
 };
 use culprit_core::telemetry::*;
 use culprit_model::error_detail::DeliveryProblem;
@@ -96,8 +96,8 @@ impl OutboxDelivery {
     ) -> Result<DiagnosticCaptureRef> {
         self.with_synthesis_worker(request, operation, worker_guard, move |files, read, input| {
             // Only the queue keeps hours and answers, because it sees each original once and in order.
-            let (output, _) = files.synthesize_input(read, input, synthesizer.as_ref(), None, None)?;
-            Ok(CaptureWork::Committed(output))
+            let done = files.synthesize_input(read, input, synthesizer.as_ref(), None, None)?;
+            Ok(CaptureWork::Committed(done.output))
         })
         .await
     }
@@ -138,7 +138,7 @@ impl Files {
         synthesizer: &dyn Synthesizer,
         registration: Option<&crate::collector::synthesis::SynthesisRegistration>,
         roster: Option<&culprit_model::Roster>,
-    ) -> Result<(DiagnosticCaptureRef, Kept)> {
+    ) -> Result<Synthesized> {
         if registration.is_some_and(|identity| !identity.matches(&synthesizer.analyzer(), synthesizer.rules_version()))
         {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
@@ -152,7 +152,8 @@ impl Files {
         let input = input.with_earlier_hours(hours).with_earlier_answers(answers);
         let analyzer = synthesizer.analyzer();
         let rules_version = synthesizer.rules_version().to_owned();
-        let Synthesis { diagnosis, hours } = culprit_model::i18n::scope("en", || synthesizer.synthesize(&input))?;
+        let Synthesis { diagnosis, hours, refused } =
+            culprit_model::i18n::scope("en", || synthesizer.synthesize(&input))?;
         if diagnosis.description.rules_version != rules_version
             || synthesizer.analyzer() != analyzer
             || synthesizer.rules_version() != rules_version
@@ -165,7 +166,7 @@ impl Files {
         let answers = answers::of(input.primary().records(), &diagnosis.incidents);
         let kept = Kept { hours, answers, recorded_at: input.recorded_at().into() };
         let output = self.commit_synthesized_output(&input, diagnosis, &analyzer, roster, &|| read.check())?;
-        Ok((output, kept))
+        Ok(Synthesized { output, kept, refused })
     }
 }
 

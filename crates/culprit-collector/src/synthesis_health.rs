@@ -1,6 +1,7 @@
 //! Status of the durable synthesis queue, independent of evidence payloads.
+use crate::failing::rule_of;
 use culprit_model::time::canonical_time;
-use culprit_protocol::DiagnosticCaptureRef;
+use culprit_protocol::{DiagnosticCaptureRef, RefusedEvidence};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug)]
@@ -15,11 +16,25 @@ pub enum SynthesisTurn {
         queue_retired: bool,
         /// What later analyses will miss of it. An analysis that stays queued tries to save it again.
         lost: Option<LostMemory>,
+        /// The incidents that had to go without their evidence. The analysis itself went well.
+        refused: Vec<RefusedIncident>,
     },
     Failed {
         primary: DiagnosticCaptureRef,
         code: culprit_model::ErrorCode,
+        rule: String,
     },
+}
+/// An incident whose evidence belongs to something else, which is a fault in Culprit, and the rule that found it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RefusedIncident {
+    pub incident: String,
+    pub rule: String,
+}
+impl From<RefusedEvidence> for RefusedIncident {
+    fn from(refused: RefusedEvidence) -> Self {
+        Self { incident: refused.incident, rule: rule_of(&refused.error) }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]

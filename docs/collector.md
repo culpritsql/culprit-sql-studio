@@ -3030,6 +3030,12 @@ in `earlier`. If an original is gone, it also says so in its limits. A new proof
 neither, and both stay named. To repeat the analysis elsewhere with the same result, give it the answer that `earlier`
 names. The metric `culprit_collector_synthesis_lost_incident_answers_total` counts analyses whose answer couldn't be saved.
 
+Each piece of evidence has to belong to its incident. If one doesn't, that is a fault in Culprit, and it costs only this
+incident: its answer shows what the poll saw and says that the rest is missing. The last answer stays with it as long as
+everybody who held others up is still there, as the same session in the same transaction. The log names the incident and
+the rule in `refused`, and `culprit_collector_synthesis_incidents_without_evidence_total` counts them. If the analysis of
+a whole sample fails, the event `synthesis-error` names its rule.
+
 An active investigation keeps its original connection receipt in the local journal until its last
 dependent input retires. The receipt counts against the outbox byte limit. A restart can use it to
 verify the connection and the exact archived capture before a follow-up. If the journal is lost,

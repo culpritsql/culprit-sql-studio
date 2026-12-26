@@ -192,7 +192,7 @@ async fn automatic_synthesis_records_a_failed_job_instead_of_publishing_an_inven
     install(&mut outbox, &automatic).await;
     let manifest = informational_capture(&mut outbox).await;
     let primary = original(&root, &manifest);
-    let SynthesisTurn::Failed { primary: actual, code } = turn(&outbox, &automatic).await else {
+    let SynthesisTurn::Failed { primary: actual, code, .. } = turn(&outbox, &automatic).await else {
         panic!("an invented emitted reference cannot produce a successful diagnosis")
     };
     assert_eq!(actual, primary);

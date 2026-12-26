@@ -50,7 +50,7 @@ async fn context_selection_refuses_the_excluded_original_before_pure_analysis() 
     let manifest = captured_fixture(&mut outbox, original_fixture.source, original_fixture.records).await;
 
     let expected = original(&root, &manifest);
-    let SynthesisTurn::Failed { primary, code } = turn(&outbox, &observer).await else {
+    let SynthesisTurn::Failed { primary, code, .. } = turn(&outbox, &observer).await else {
         panic!("expected an excluded original to stop automatic synthesis");
     };
     assert_eq!(primary, expected);
@@ -645,7 +645,7 @@ async fn frozen_points_check_role_and_owner_binding_before_disclosing_membership
                 .unwrap();
             let result = turn(&outbox, &worker).await;
             if !point_role || wrong_target || excluded {
-                let SynthesisTurn::Failed { code, primary: selected } = result else {
+                let SynthesisTurn::Failed { code, primary: selected, .. } = result else {
                     panic!("expected a refusal: {result:?}")
                 };
                 let expected = if point_role && !wrong_target {
@@ -852,7 +852,7 @@ async fn corrupt_frozen_plan(roster: Option<Arc<culprit_model::Roster>>) -> culp
     bytes.pop().unwrap();
     fs::write(&path, bytes).unwrap();
 
-    let SynthesisTurn::Failed { primary, code } = turn(&outbox, &observer).await else {
+    let SynthesisTurn::Failed { primary, code, .. } = turn(&outbox, &observer).await else {
         panic!("corrupt replay must fail");
     };
     assert_eq!(primary, primary_ref);
@@ -1004,7 +1004,7 @@ async fn fresh_context_checks_verified_row_links_before_disclosing_the_primary_o
         .await
         .unwrap();
     assert_eq!(outbox.verify(&capture.observation_id).await.unwrap().status, CollectionStatus::Complete);
-    let SynthesisTurn::Failed { primary, code } = turn(&outbox, &observer).await else {
+    let SynthesisTurn::Failed { primary, code, .. } = turn(&outbox, &observer).await else {
         panic!("missing row must fail synthesis");
     };
     assert_eq!(primary.capture, capture);
@@ -1057,7 +1057,7 @@ async fn refused_worker_does_not_restore_an_excluded_retention_head() {
             .await
             .unwrap();
         match turn(&outbox, &worker).await {
-            SynthesisTurn::Failed { primary: selected, code } if exclude => {
+            SynthesisTurn::Failed { primary: selected, code, .. } if exclude => {
                 assert_eq!(selected, primary);
                 assert_eq!(Some(code), denial);
                 assert!(seen.lock().unwrap().is_empty());

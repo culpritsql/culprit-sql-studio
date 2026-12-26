@@ -249,7 +249,7 @@ async fn sessionless_shared_trigger_never_invents_a_database_or_victim_and_retai
         })
         .expect("the immutable terminal revision survives canonical reopening");
     assert!(
-        active_checkpoint(retained_revision).episodes.is_empty(),
+        active_checkpoint(std::slice::from_ref(retained_revision)).episodes.is_empty(),
         "an answered shared capture-point is retired only from working state"
     );
     assert!(

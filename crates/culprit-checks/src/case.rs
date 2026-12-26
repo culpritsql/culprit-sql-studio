@@ -27,7 +27,7 @@ use culprit_protocol::{
 mod attribution;
 mod disputes;
 mod earlier;
-pub use earlier::Originals;
+pub use earlier::{Originals, still_holds};
 mod explanation;
 mod finding;
 mod limits;
@@ -172,7 +172,6 @@ impl Case {
     /// A proof or a reason that counts for no time at which its session had a part leaves only what the session ran.
     fn drop_what_counts_for_nothing(&mut self) {
         let case = &self.participants;
-        let had_part = |role: Role| !matches!(role, Role::Affected | Role::Context);
         let stands: Vec<(Vec<bool>, Vec<bool>)> = case
             .entries
             .iter()
@@ -216,12 +215,17 @@ fn fits_its_roles(entry: &DerivedParticipant) -> bool {
     let had = |fits: &dyn Fn(Role) -> bool| entry.all_roles().into_iter().any(fits);
     let statements = entry.statements.iter().all(|known| match known {
         Statement::Suffered { .. } | Statement::Current { .. } | Statement::Previous { .. } => true,
-        Statement::Supported { .. } => had(&|role| !matches!(role, Role::Affected | Role::Context)),
+        Statement::Supported { .. } => had(&had_part),
         Statement::Responsible { statement } | Statement::Disputed { statement, .. } => {
             had(&|role| proves(statement.proof(), role))
         }
     });
     statements && (entry.narrowed.is_empty() || had(&holds))
+}
+
+/// It didn't only wait, or was only there.
+fn had_part(role: Role) -> bool {
+    !matches!(role, Role::Affected | Role::Context)
 }
 
 /// Others waited for what it had.

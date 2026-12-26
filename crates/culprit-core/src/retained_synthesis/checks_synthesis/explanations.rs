@@ -8,7 +8,7 @@ use crate::telemetry::{
 use culprit_check_kit::incident_limit::Trouble;
 use culprit_checks::{
     blocking::SeenAt,
-    case::{CaseExplanation, JudgedExplanation, Originals},
+    case::{CaseExplanation, JudgedExplanation, Originals, still_holds},
     views::retained_failures::FailurePoint,
 };
 use culprit_protocol::DeadlockEvent;
@@ -16,6 +16,7 @@ use culprit_protocol::DeadlockEvent;
 pub(crate) mod job_history;
 pub mod mssql;
 use super::IncidentReferences;
+use super::incidents::is_refusal;
 use super::queries;
 use super::{
     DerivedIncident, DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal,
@@ -27,11 +28,15 @@ use culprit_model::{
 };
 pub use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation as Explanation;
 use culprit_protocol::{
-    DiagnosticCaptureRef, DiagnosticLifecycle,
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle,
     activity::{ChainRead, ChainReads},
     derived_diagnosis::participants::DerivedParticipants,
     diagnostic_revision::{Recurrence, RevisionEvidence},
 };
+
+/// What follow-ups brought back about a chain: the answers for this case, the earliest first, and the texts of a read
+/// before it.
+type Texts<'r> = (Vec<ChainRead<'r, ActivityObservation>>, Option<ChainRead<'r, ActivityObservation>>);
 
 pub(super) mod source_answers;
 #[cfg(test)]
@@ -100,13 +105,7 @@ impl<'a> IncidentExplanations<'a> {
         &self,
         episode: &DiagnosticEpisode,
     ) -> Result<Option<(&'a DerivedIncident, Originals)>> {
-        let is_before = |answer: &&DerivedIncident| {
-            answer.entry.episode_id == episode.id && answer.entry.revision < episode.revision
-        };
-        let kept = self.earlier.iter().flat_map(|earlier| &earlier.kept);
-        let Some(earlier) = kept.filter(is_before).max_by_key(|answer| answer.entry.revision) else {
-            return Ok(None);
-        };
+        let Some(earlier) = self.last_answer(episode) else { return Ok(None) };
         let mut linked = Vec::new();
         for link in RevisionEvidence::episode_links(episode)? {
             let capture = link.target.capture_ref();
@@ -117,6 +116,14 @@ impl<'a> IncidentExplanations<'a> {
         }
         let has_more = earlier.captures().any(|capture| !linked.contains(&capture));
         Ok(has_more.then_some((earlier, Originals::AllAreHere)))
+    }
+
+    fn last_answer(&self, episode: &DiagnosticEpisode) -> Option<&'a DerivedIncident> {
+        let is_before = |answer: &&DerivedIncident| {
+            answer.entry.episode_id == episode.id && answer.entry.revision < episode.revision
+        };
+        let kept = self.earlier.iter().flat_map(|earlier| &earlier.kept);
+        kept.filter(is_before).max_by_key(|answer| answer.entry.revision)
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -139,6 +146,49 @@ impl<'a> IncidentExplanations<'a> {
         episode: &DiagnosticEpisode,
     ) -> Result<JudgedExplanation> {
         self.explain(episode, self.select_report(episode)?, replay.engine.roster(), Some(replay.builder))
+    }
+
+    /// What is left of an incident if a part of its evidence belongs to something else: the poll that found it, and the
+    /// last answer if that still holds. Nothing that a follow-up brought is used, because it could be about somebody else.
+    pub(super) fn without_evidence(
+        &self,
+        replay: &super::NativeReplay<'_>,
+        episode: &DiagnosticEpisode,
+    ) -> Result<(JudgedExplanation, Option<&'a DerivedIncident>)> {
+        let (mut case, earlier) = match self.poll_alone(episode, replay.engine.roster()) {
+            Err(error) if is_refusal(&error) => Default::default(),
+            alone => alone?,
+        };
+        case.go_without_evidence();
+        Ok((case.judge(), earlier))
+    }
+
+    fn poll_alone(
+        &self,
+        episode: &DiagnosticEpisode,
+        roster: &Roster,
+    ) -> Result<(CaseExplanation, Option<&'a DerivedIncident>)> {
+        let polls = [opened_in(episode), &episode.latest];
+        if !polls.into_iter().all(|row| self.is_its_own(episode, row)) {
+            return Ok(Default::default());
+        }
+        let now = match self.taking_part(episode, &episode.latest, roster, Texts::default()) {
+            Err(error) if is_refusal(&error) => None,
+            now => now?.map(|(now, _)| now),
+        };
+        let holds = |last: &&DerivedIncident| still_holds(&last.case.participants, now.as_ref());
+        let earlier = self.last_answer(episode).filter(holds);
+        let mut case = match earlier {
+            Some(last) => {
+                let impact = last.case.impact.clone();
+                CaseExplanation::after(Explanation::said_in(last), impact, Originals::OneIsRefused)?
+            }
+            None => CaseExplanation::default(),
+        };
+        let (opening, hit_most_often) = self.opening(episode, roster, Texts::default())?;
+        case.add(opening)?;
+        hit_most_often.into_iter().for_each(|sentence| case.claim(DerivedClaimKind::Observed, sentence));
+        Ok((case, earlier))
     }
 
     fn select_report<'r>(&self, episode: &'r DiagnosticEpisode) -> Result<Option<SelectedReport<'a, 'r>>> {
@@ -200,7 +250,8 @@ impl<'a> IncidentExplanations<'a> {
             case.miss_the_earlier_answer();
         }
         // Whoever was there when it opened keeps its place. Every later answer adds to it.
-        let (opening, hit_most_often) = self.opening(episode, roster)?;
+        let texts = (self.answers(episode)?, self.chain_read(episode.earlier_texts.as_ref())?);
+        let (opening, hit_most_often) = self.opening(episode, roster, texts)?;
         case.add(opening)?;
         if let Some(selected) = report {
             case.add(from_report(selected, episode, &self.jobs, roster, rankings)?)?;
@@ -261,10 +312,15 @@ impl<'a> IncidentExplanations<'a> {
 
     /// What was there when the incident opened, also if every later question found nothing: everybody whom the poll saw,
     /// or the statement that was measured. The sentence says whom a wait for the same thing hit most often.
-    fn opening(&self, episode: &DiagnosticEpisode, roster: &Roster) -> Result<(Explanation, Option<Message>)> {
+    fn opening(
+        &self,
+        episode: &DiagnosticEpisode,
+        roster: &Roster,
+        texts: Texts<'_>,
+    ) -> Result<(Explanation, Option<Message>)> {
         let mut opening = Explanation::default();
         let mut hit_most_often = None;
-        if let Some((seen, most)) = self.first_reading(episode, roster)? {
+        if let Some((seen, most)) = self.taking_part(episode, opened_in(episode), roster, texts)? {
             opening.participants = seen;
             hit_most_often = most;
         } else if episode.signal.heavy_statement().is_none()
@@ -276,15 +332,15 @@ impl<'a> IncidentExplanations<'a> {
         Ok((opening, hit_most_often))
     }
 
-    fn first_reading(
+    /// Everybody whom this poll saw. No other request can stand in for the one of the incident.
+    fn taking_part(
         &self,
         episode: &DiagnosticEpisode,
+        seen_in: &DiagnosticEvidenceRef,
         roster: &Roster,
+        (answers, earlier): Texts<'_>,
     ) -> Result<Option<(DerivedParticipants, Option<Message>)>> {
-        // An incident about one task starts at its page. The request belongs to the poll that the page was read for, and
-        // no later request can stand in for it.
-        let opened = episode.signal.task_point().map_or(&episode.first, |point| point.parent);
-        let Some((poll, position)) = self.originals.resolve(opened)? else { return Ok(None) };
+        let Some((poll, position)) = self.originals.resolve(seen_in)? else { return Ok(None) };
         let TelemetryRecord::Activity(actor) = &poll.records()[position].row().record else { return Ok(None) };
         if episode.signal.activity_key() != Some(&actor.key) {
             return Err(locate_error!(invalid()));
@@ -294,8 +350,6 @@ impl<'a> IncidentExplanations<'a> {
         let frame = recorded.frame()?;
         let contended = episode.signal.contended();
         let contended = contended.as_ref();
-        let answers = self.answers(episode)?;
-        let earlier = self.chain_read(episode.earlier_texts.as_ref())?;
         let seen = SeenAt::from(&frame).with_answers(&answers).with_earlier(earlier);
         let most = contended.and_then(|contended| culprit_checks::blocking::hit_most_often(&seen, contended));
         Ok(Some((culprit_checks::blocking::taking_part(&seen, &actor.key, contended, owner.spec())?, most)))
@@ -321,6 +375,11 @@ impl<'a> IncidentExplanations<'a> {
         let found = read.source().observation.focused_blocking_result();
         Ok(found.map(|(point, result)| result.read(rows, &point.observed_until, capture)))
     }
+}
+
+/// An incident about one task starts at its page. The request belongs to the poll that the page was read for.
+fn opened_in(episode: &DiagnosticEpisode) -> &DiagnosticEvidenceRef {
+    episode.signal.task_point().map_or(&episode.first, |point| point.parent)
 }
 
 fn from_report<'a>(

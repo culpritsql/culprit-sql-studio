@@ -126,7 +126,7 @@ async fn explicit_local_budget_failures_retire_only_that_job_and_the_next_origin
         let second = complete(&mut outbox).await;
         let first = original(&root, &first);
         let second = original(&root, &second);
-        let SynthesisTurn::Failed { primary, code } = turn(&outbox, &automatic).await else { panic!() };
+        let SynthesisTurn::Failed { primary, code, .. } = turn(&outbox, &automatic).await else { panic!() };
         assert_eq!(primary, first);
         assert_eq!(code, reason.error().code);
         let state = backlog(&outbox).await;
@@ -198,7 +198,7 @@ async fn an_actual_local_deadline_is_a_durable_failed_job_without_expiring_the_o
         *mutex.lock().unwrap() = true;
         ready.notify_one();
     }
-    let SynthesisTurn::Failed { primary, code } = synthesis.await.unwrap() else { panic!() };
+    let SynthesisTurn::Failed { primary, code, .. } = synthesis.await.unwrap() else { panic!() };
     assert_eq!(primary, original(&root, &first));
     assert_eq!(code, culprit_model::ErrorCode::Timeout);
     assert!(!owner.handle().is_cancelled());
