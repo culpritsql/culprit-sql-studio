@@ -238,12 +238,32 @@ async fn retire_a_released_baseline(lost: bool) {
     let left = left.iter().map(|entry| (&entry.capture.observation_id, entry.state)).collect::<Vec<_>>();
     assert_eq!(left, [(&first.capture.observation_id, OutboxCaptureState::Quarantined)]);
     let told = delivery.take_quarantined();
-    let told = told.iter().map(|(id, rule)| (id, rule.clone())).collect::<Vec<_>>();
+    let told = told.iter().map(|capture| (&capture.observation_id, capture.rule.clone())).collect::<Vec<_>>();
     assert_eq!(
         told,
         [(&first.capture.observation_id, culprit_collector::quarantine::only_copy())],
         "once, although it stays"
     );
+}
+
+/// The delivery is often the first that opens a capture again, so it's also the first that misses one.
+#[tokio::test]
+async fn a_capture_that_the_delivery_finds_gone_is_named_once_with_its_connection() {
+    let root = tempfile::tempdir().unwrap();
+    let (_store, _owner, contract, mut outbox) = remote_box(root.path()).await;
+    let lost = complete(&mut outbox).await.capture.observation_id;
+    std::fs::remove_dir_all(root.path().join("outbox/captures").join(&lost)).unwrap();
+    let delivery = outbox.delivery();
+    for told in [1, 0] {
+        assert!(delivery.prepare(&lost, contract.clone(), vec![]).await.is_err());
+        let named = delivery.take_quarantined();
+        assert_eq!(named.len(), told, "whoever finds it says so once");
+        for capture in named {
+            assert_eq!((&capture.observation_id, capture.connection.as_str()), (&lost, "fixture"));
+            assert_eq!(capture.rule.unwrap().to_string(), "outbox.artifacts.directory_metadata");
+        }
+    }
+    assert_eq!(outbox.status(1, None).await.unwrap().entries[0].state, OutboxCaptureState::Quarantined);
 }
 
 #[tokio::test]

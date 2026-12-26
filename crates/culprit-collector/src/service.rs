@@ -4,7 +4,7 @@ use crate::{
     ending::Ended,
     failing::{Failed, Fate, Stage, rule_of},
 };
-use culprit_model::{CaptureIdentity, DatabaseIdentity, DatabaseLocation, Error, Result, error::NamedRule};
+use culprit_model::{CaptureIdentity, DatabaseIdentity, DatabaseLocation, Error, Result};
 use culprit_model::{format, t};
 use culprit_protocol::lost_read::{EndUnknown, ReadEnd};
 use culprit_protocol::{
@@ -130,8 +130,8 @@ pub trait ServiceReporter: Sync {
     fn evidence_unusable(&self, _evidence: &UnusableEvidence) -> Result<()> {
         Ok(())
     }
-    /// The archive has no usable copy of this capture, so it stays in the queue until an operator discards it.
-    fn capture_quarantined(&self, _observation: &str, _rule: Option<&NamedRule>) -> Result<()> {
+    /// Its copy here is damaged, or the archive has no usable one, so it stays in the queue until an operator discards it.
+    fn capture_quarantined(&self, _capture: &QuarantinedCapture) -> Result<()> {
         Ok(())
     }
     /// The archive doesn't answer, or answers again.

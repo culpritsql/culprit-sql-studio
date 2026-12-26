@@ -1084,6 +1084,7 @@ async fn startup_reports_existing_and_new_outbox_quarantines_once() {
             assert_eq!(omitted, 0);
             assert_eq!(rules.by_rule.values().copied().collect::<Vec<_>>(), [2]);
             for entry in entries {
+                assert_eq!(entry.connection, "fixture");
                 assert_eq!(entry.rule.as_ref().unwrap().to_string(), "outbox.record_file.size_matches");
                 ids.push(entry.observation_id.clone());
             }
@@ -1118,6 +1119,7 @@ async fn startup_reports_existing_and_new_outbox_quarantines_once() {
     assert_eq!(recovery.quarantined, 1);
     assert_eq!(recovery.quarantine_details[0].observation_id, new);
     assert_eq!(reporter.0.into_inner().unwrap(), [old, new]);
+    assert_eq!(outbox.delivery().take_quarantined(), [], "a running collector doesn't tell of them again");
 }
 
 #[tokio::test]

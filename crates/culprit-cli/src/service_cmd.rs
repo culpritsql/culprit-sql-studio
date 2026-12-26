@@ -366,7 +366,7 @@ impl ServiceReporter for Reporter<'_> {
         self.out.warning(&culprit_model::t!("collector.quarantine.outbox"));
         for line in entries
             .iter()
-            .map(|entry| capture_quarantine_line(&entry.observation_id, entry.rule.as_ref()))
+            .map(capture_quarantine_line)
             .chain(quarantine_counts_lines(rules))
             .chain(omitted_quarantine_line(omitted))
         {
@@ -578,13 +578,14 @@ impl ServiceReporter for Reporter<'_> {
         self.out.warning(&work.sentence());
         Ok(())
     }
-    fn capture_quarantined(&self, observation: &str, rule: Option<&culprit_model::error::NamedRule>) -> Result<()> {
+    fn capture_quarantined(&self, capture: &QuarantinedCapture) -> Result<()> {
         if self.out.format() == Format::Json {
+            let QuarantinedCapture { observation_id, connection, rule } = capture;
             return self.out.event(serde_json::json!({
-                "kind":"capture-quarantined","observation_id":observation,"rule":rule
+                "kind":"capture-quarantined","connection":connection,"observation_id":observation_id,"rule":rule
             }));
         }
-        self.out.warning(&quarantined_text(observation, rule));
+        self.out.warning(&quarantined_text(capture));
         Ok(())
     }
     fn archive(&self, outage: Option<ArchiveOutage>) -> Result<()> {
@@ -768,11 +769,18 @@ fn archive_outage(outage: &ArchiveOutage) -> String {
 }
 
 /// Of a capture that is damaged here, the archive may have a complete copy.
-fn quarantined_text(observation: &str, rule: Option<&culprit_model::error::NamedRule>) -> String {
+fn quarantined_text(capture: &QuarantinedCapture) -> String {
+    let QuarantinedCapture { observation_id, connection, rule } = capture;
+    let rule = rule.as_ref();
     if is_only_copy(rule) {
-        culprit_model::t!("outbox.only_copy", observation = observation, rule = rule_text(rule))
+        culprit_model::t!(
+            "outbox.only_copy",
+            observation = observation_id,
+            connection = connection,
+            rule = rule_text(rule)
+        )
     } else {
-        capture_quarantine_line(observation, rule)
+        capture_quarantine_line(capture)
     }
 }
 fn delivery_error(range_id: Option<&str>, error: &culprit_model::error::Error) -> serde_json::Value {
@@ -1145,16 +1153,21 @@ mod tests {
         let rule = rule.diagnostic().and_then(culprit_model::error::ErrorDiagnostic::code_rule);
         let output = tempfile::tempfile().unwrap();
         let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
-        Reporter::new(&out).capture_quarantined("sample", rule.as_ref()).unwrap();
+        let of = |rule: &Option<culprit_model::error::NamedRule>| QuarantinedCapture {
+            observation_id: "sample".into(),
+            connection: "orders".into(),
+            rule: rule.clone(),
+        };
+        Reporter::new(&out).capture_quarantined(&of(&rule)).unwrap();
         let expected = serde_json::json!({
-            "kind":"capture-quarantined","observation_id":"sample","rule":"delivery.archive.only_copy"
+            "kind":"capture-quarantined","connection":"orders","observation_id":"sample","rule":"delivery.archive.only_copy"
         });
         assert_eq!(read_events(output), [expected]);
-        assert!(quarantined_text("sample", rule.as_ref()).contains("no usable copy"));
+        assert!(quarantined_text(&of(&rule)).contains("no usable copy of capture sample of orders"));
         let damaged = culprit_model::locate_error!(DeliveryProblem::Integrity.error(), "outbox.fixture.file_matches");
         let damaged = damaged.diagnostic().and_then(culprit_model::error::ErrorDiagnostic::code_rule);
-        let text = quarantined_text("sample", damaged.as_ref());
-        assert!(text.contains("outbox.fixture.file_matches") && !text.contains("no usable copy"), "{text}");
+        let text = quarantined_text(&of(&damaged));
+        assert_eq!(text, "Capture sample of orders is quarantined. Rule: outbox.fixture.file_matches.");
 
         let mut discarded = DiscardedQuarantine {
             observation_id: "sample".into(),
@@ -1308,7 +1321,11 @@ mod tests {
         let reporter = Reporter::new(&out);
         let counts = QuarantineCounts { unknown: 130, ..Default::default() };
         let captures = (0..128)
-            .map(|index| QuarantinedCapture { observation_id: format!("{index:032x}"), rule: None })
+            .map(|index| QuarantinedCapture {
+                observation_id: format!("{index:032x}"),
+                connection: "orders".into(),
+                rule: None,
+            })
             .collect::<Vec<_>>();
         let range = DeliveryEntry {
             range_id: "range".into(),

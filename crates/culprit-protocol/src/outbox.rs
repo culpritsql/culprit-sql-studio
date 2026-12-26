@@ -71,10 +71,12 @@ pub struct OutboxRecovery {
     pub source_debts: u32,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 pub struct QuarantinedCapture {
     pub observation_id: String,
+    /// As the queue knows it, so that its status can be searched for it.
+    pub connection: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub rule: Option<culprit_model::error::NamedRule>,

@@ -107,15 +107,9 @@ struct Identity {
     id: String,
     authority: RevisionAuthority,
 }
-/// What a diagnosis couldn't read. The operator hasn't heard of it yet.
-#[derive(Default)]
-pub(crate) struct Losses {
-    /// The captures that turned out to be damaged.
-    pub(crate) quarantined: Vec<runtime::QuarantinedCapture>,
-    /// The diagnoses that nobody can make any more, and the incidents that had to go while the server was being asked
-    /// about them: the connection, its database and why.
-    pub(crate) diagnoses: Vec<(String, culprit_protocol::CollectionTarget, culprit_protocol::DiagnosisRefusal)>,
-}
+/// The diagnoses that nobody can make any more, and the incidents that had to go while the server was being asked about
+/// them: the connection, its database and why. The operator hasn't heard of them yet.
+pub(crate) type LostDiagnoses = Vec<(String, culprit_protocol::CollectionTarget, culprit_protocol::DiagnosisRefusal)>;
 
 /// Nobody has this capture any more, or its copy here is an operator's.
 pub(crate) fn is_missing(error: &culprit_model::Error) -> bool {
@@ -129,7 +123,9 @@ pub(crate) struct CaptureStore {
     pub(crate) lifecycle: StoreLifecycle,
     pub(crate) authority: RevisionAuthority,
     recovery_quarantines: Option<OutboxQuarantines>,
-    pub(crate) losses: Losses,
+    /// Those that a recovery didn't report, until the operator hears of them.
+    quarantined: tokio::sync::watch::Sender<Vec<QuarantinedCapture>>,
+    pub(crate) lost_diagnoses: LostDiagnoses,
     pub(crate) kept: Kept,
     pub(crate) refused_in_a_row: refused_in_a_row::RefusedInARow,
     /// What a test lets go wrong when an incident changes.
@@ -302,7 +298,8 @@ impl Files {
                 lifecycle: StoreLifecycle::initial(),
                 authority: identity.authority,
                 recovery_quarantines: None,
-                losses: Losses::default(),
+                quarantined: Default::default(),
+                lost_diagnoses: LostDiagnoses::default(),
                 kept: Kept::default(),
                 refused_in_a_row: Default::default(),
                 #[cfg(test)]
@@ -337,7 +334,8 @@ impl Files {
                 lifecycle: StoreLifecycle::initial(),
                 authority: identity.authority,
                 recovery_quarantines: None,
-                losses: Losses::default(),
+                quarantined: Default::default(),
+                lost_diagnoses: LostDiagnoses::default(),
                 kept: Kept::default(),
                 refused_in_a_row: Default::default(),
                 #[cfg(test)]
@@ -470,6 +468,7 @@ impl Files {
                 records::connection_control::distrust(tx, id)
             },
         )?;
+        self.report_quarantined(&capture, rule);
         Ok(true)
     }
     pub fn verify(&mut self, observation_id: &str) -> Result<CollectionManifest> {
@@ -575,18 +574,27 @@ impl CaptureStore {
             None,
             rule,
         )?;
-        if let Some(report) = &mut self.recovery_quarantines {
-            crate::collector::quarantine::count_rule(&mut report.quarantine_rules, rule.cloned());
-            if report.entries.len() < crate::collector::quarantine::MAX_REPORTED_ENTRIES {
-                report.entries.push(QuarantinedCapture {
-                    observation_id: capture.identity.observation_id.clone(),
-                    rule: rule.cloned(),
-                });
-            } else {
-                report.omitted += 1;
-            }
-        }
+        self.report_quarantined(capture, rule);
         Ok(())
+    }
+    /// Whatever sets a capture aside says so here, so that the operator hears of each one once: from the recovery that
+    /// found it, or from the running collector.
+    fn report_quarantined(&mut self, capture: &repository::Capture, rule: Option<&culprit_model::error::NamedRule>) {
+        let quarantined = QuarantinedCapture {
+            observation_id: capture.identity.observation_id.clone(),
+            connection: capture.connection.clone(),
+            rule: rule.cloned(),
+        };
+        let Some(report) = &mut self.recovery_quarantines else {
+            self.quarantined.send_modify(|captures| captures.push(quarantined));
+            return;
+        };
+        crate::collector::quarantine::count_rule(&mut report.quarantine_rules, rule.cloned());
+        if report.entries.len() < crate::collector::quarantine::MAX_REPORTED_ENTRIES {
+            report.entries.push(quarantined);
+        } else {
+            report.omitted += 1;
+        }
     }
 
     fn fail_capture(

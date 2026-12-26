@@ -18,8 +18,8 @@ impl LostAnswers {
     /// Tells what was lost since the last call.
     pub fn tell(&mut self, outbox: &OutboxDelivery, reporter: &dyn ServiceReporter) -> Result<()> {
         self.refused(outbox.refused_diagnoses(), reporter)?;
-        for (observation, rule) in outbox.take_quarantined() {
-            reporter.capture_quarantined(&observation, rule.as_ref())?;
+        for capture in outbox.take_quarantined() {
+            reporter.capture_quarantined(&capture)?;
         }
         for work in outbox.records().take_untold() {
             reporter.work_failed(&work)?;

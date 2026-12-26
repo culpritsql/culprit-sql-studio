@@ -162,7 +162,7 @@ impl CaptureStore {
             return Err(error);
         };
         self.journal.with_tx(|tx| stored::discard(tx, id))?;
-        self.losses.diagnoses.push((connection, target, DiagnosisRefusal::Quarantined { rule }));
+        self.lost_diagnoses.push((connection, target, DiagnosisRefusal::Quarantined { rule }));
         Ok(None)
     }
 

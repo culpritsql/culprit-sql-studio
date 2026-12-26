@@ -7,10 +7,9 @@ use super::shard::{self, Accepted, Held, Samples};
 use super::short_waits::{OVER_THE_LIMIT_MS, PAGES, QUIET_POLLS, Recorded, seen_in, settled};
 use super::*;
 use culprit_collector::clock;
-use culprit_model::error::NamedRule;
 use culprit_mssql_provider::native_test_support::scripted::ClosingHour;
 use culprit_protocol::blocking::MAX_EARLIER_READS;
-use culprit_protocol::{CollectionStatus, CollectionTarget, DeliveryPhase, DiagnosisRefusal};
+use culprit_protocol::{CollectionStatus, CollectionTarget, DeliveryPhase, DiagnosisRefusal, QuarantinedCapture};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Mutex,
@@ -73,8 +72,8 @@ impl ServiceReporter for Log {
     fn diagnosis_refused(&self, connection: &str, refusal: &DiagnosisRefusal, _: u64) -> Result<()> {
         panic!("{connection} has a sample without a diagnosis: {refusal:?}")
     }
-    fn capture_quarantined(&self, observation: &str, rule: Option<&NamedRule>) -> Result<()> {
-        panic!("{observation} can't be read: {rule:?}")
+    fn capture_quarantined(&self, capture: &QuarantinedCapture) -> Result<()> {
+        panic!("{capture:?} can't be read")
     }
     fn delivery(&self, _: Option<&DeliveryEntry>, entry: Result<DeliveryEntry>) -> Result<()> {
         let entry = entry.expect("nothing fails while rows are late");

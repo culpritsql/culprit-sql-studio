@@ -21,14 +21,13 @@ use culprit_protocol::connection_control::CollectorCaptureOutcome;
 use culprit_protocol::{ArchiveOutbox, ArchivedCapture, SourceShutdown};
 use culprit_protocol::{
     CapturedRange, DiagnosisRefusal, DiscardedQuarantine, HeldCaptures, OutboxLimits, OutboxRecovery, OutboxReplay,
-    RefusalCause, SourceWorkState, collector_fleet::DiagnosticAttemptReceipt,
+    QuarantinedCapture, RefusalCause, SourceWorkState, collector_fleet::DiagnosticAttemptReceipt,
 };
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 /// The observation that analysis can't get past and what moved under it. Health reads it beside the writer.
 type StaleSlot = tokio::sync::watch::Sender<Option<(String, Option<culprit_model::error::NamedRule>)>>;
 
-pub(super) type QuarantinedCapture = (String, Option<culprit_model::error::NamedRule>);
 /// What samples miss since the start, by connection and cause.
 pub(crate) type RefusedDiagnoses = std::collections::BTreeMap<(String, RefusalCause), RefusedSamples>;
 
@@ -168,6 +167,7 @@ impl Outbox {
             super::RevisionAuthority::Recovery { store_id } => Some(store_id.clone()),
         };
         let root = Arc::from(files.root.as_path());
+        let quarantined = files.quarantined.clone();
         let files = BlockingState::new(files, || locate_error!(problem(OutboxProblem::Storage)));
         Ok(Self {
             records: saved.beside(files.clone()),
@@ -177,7 +177,7 @@ impl Outbox {
             room: Room::default(),
             stale_input: StaleSlot::new(None),
             refused_diagnoses: Default::default(),
-            quarantined: Default::default(),
+            quarantined,
             set_aside: vec![],
             holds_evidence: true,
             unusable: Default::default(),
@@ -243,12 +243,8 @@ impl Outbox {
     ) {
         self.refused_sample(connection, target, [refusal]);
     }
-    pub(crate) fn tell(&self, losses: super::Losses) {
-        let super::Losses { quarantined, diagnoses } = losses;
-        if !quarantined.is_empty() {
-            self.quarantined.send_modify(|captures| captures.extend(quarantined));
-        }
-        for (connection, target, refusal) in diagnoses {
+    pub(crate) fn tell(&self, lost: super::LostDiagnoses) {
+        for (connection, target, refusal) in lost {
             self.refused_diagnosis(&connection, &target, refusal);
         }
     }
@@ -466,18 +462,12 @@ impl Outbox {
         capture: &CaptureIdentity,
         rule: Option<culprit_model::error::NamedRule>,
     ) -> Result<bool> {
-        let distrusted = self
-            .files
+        self.files
             .run(|| {
                 let (connection, capture, rule) = (connection.to_owned(), capture.clone(), rule.clone());
                 move |files| files.distrust(&connection, &capture, rule.as_ref())
             })
-            .await?;
-        if distrusted {
-            let id = capture.observation_id.clone();
-            self.quarantined.send_modify(|captures| captures.push((id, rule)));
-        }
-        Ok(distrusted)
+            .await
     }
     /// Observe an already-scheduled baseline attempt using frozen configured metadata, without native work.
     /// Without a saved connection nobody could settle a lost read, so only tests may leave it out.
@@ -590,8 +580,7 @@ impl OutboxDelivery {
     pub(crate) fn refusal(&self) -> Option<Error> {
         self.room.refusal()
     }
-    /// Since the last call: the captures that the archive couldn't take or has lost, those that a provider mixed up, and
-    /// those that a diagnosis found damaged.
+    /// The captures that were set aside since the last call. Those that a recovery found are in its own report.
     pub(crate) fn take_quarantined(&self) -> Vec<QuarantinedCapture> {
         self.quarantined.send_replace(Vec::new())
     }
@@ -649,17 +638,12 @@ impl OutboxDelivery {
         id: &str,
         rule: Option<culprit_model::error::NamedRule>,
     ) -> Result<()> {
-        let quarantined = self
-            .files
+        self.files
             .run(|| {
                 let (id, rule) = (id.to_owned(), rule.clone());
                 move |files| files.quarantine_archive(&id, rule.as_ref())
             })
-            .await?;
-        if quarantined {
-            self.quarantined.send_modify(|captures| captures.push((id.to_owned(), rule)));
-        }
-        Ok(())
+            .await
     }
     pub fn recovery_store_id(&self) -> Option<&str> {
         self.recovery_store_id.as_deref()

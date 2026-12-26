@@ -85,17 +85,12 @@ impl CaptureStore {
     ) -> Result<(ValidatedCapture, CanonicalRows)> {
         let mut read =
             DiagnosticRows { rows: CanonicalRows::new(MAX_CANONICAL_ROWS), selection, selected: false, focus: None };
-        let mut capture = self.journal.capture(id)?;
+        let capture = self.journal.capture(id)?;
         if capture.state != OutboxCaptureState::Quarantined {
             match self.validated_capture_observed(&capture, None, &mut read) {
                 Ok(validated) => return Ok((validated, read.rows)),
-                Err(error) => {
-                    capture = self.journal.capture(id)?;
-                    if capture.state != OutboxCaptureState::Quarantined {
-                        return Err(error);
-                    }
-                    self.losses.quarantined.push((id.to_owned(), capture.quarantine_rule));
-                }
+                Err(error) if !self.is_quarantined(id)? => return Err(error),
+                Err(_) => (),
             }
         }
         // It is damaged, or the archive has lost it, and this copy is an operator's now. Diagnoses go on without it.
@@ -184,17 +179,17 @@ mod tests {
         for told in [1, 0] {
             let observation_id = id.clone();
             let read = || {
-                move |files: &mut Files| {
-                    let read = files.validated_rows(&observation_id, RowSelection::Diagnostic).map(|_| ());
-                    Ok((read, std::mem::take(&mut files.losses)))
-                }
+                move |files: &mut Files| Ok(files.validated_rows(&observation_id, RowSelection::Diagnostic).map(|_| ()))
             };
-            let (read, losses) = outbox.files.run(read).await.unwrap();
+            let read = outbox.files.run(read).await.unwrap();
             let missing = Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::MissingCapture));
             assert_eq!(read.unwrap_err().detail, missing);
-            assert_eq!(losses.quarantined.len(), told, "whoever finds it says so once");
-            let rules = losses.quarantined.iter().map(|(capture, rule)| (capture, rule.as_ref().unwrap().to_string()));
-            assert!(rules.into_iter().all(|found| found == (&id, "outbox.diagnostic_rows.source_present".to_owned())));
+            let quarantined = outbox.delivery().take_quarantined();
+            assert_eq!(quarantined.len(), told, "whoever finds it says so once");
+            for capture in quarantined {
+                assert_eq!((&capture.observation_id, capture.connection.as_str()), (&id, "fixture"));
+                assert_eq!(capture.rule.unwrap().to_string(), "outbox.diagnostic_rows.source_present");
+            }
         }
         let status = outbox.status(1, None).await.unwrap();
         assert_eq!(status.entries[0].capture.observation_id, id);

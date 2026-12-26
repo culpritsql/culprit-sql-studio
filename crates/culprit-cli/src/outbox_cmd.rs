@@ -7,7 +7,7 @@ use culprit_native_collector::collector::{
 };
 use culprit_protocol::{
     DiscardedQuarantine, OutboxCaptureState, OutboxEntry, OutboxLimits, OutboxRecovery, OutboxStatus, QuarantineCounts,
-    SourceWorkState,
+    QuarantinedCapture, SourceWorkState,
 };
 use culprit_workspace::Workspace;
 use std::path::PathBuf;
@@ -147,8 +147,13 @@ pub(crate) fn rule_text(rule: Option<&NamedRule>) -> String {
     rule.map_or_else(|| culprit_model::t!("collector.quarantine.unknown"), NamedRule::to_string)
 }
 
-pub(crate) fn capture_quarantine_line(observation: &str, rule: Option<&NamedRule>) -> String {
-    culprit_model::t!("collector.quarantine.capture", observation = observation, rule = rule_text(rule))
+pub(crate) fn capture_quarantine_line(capture: &QuarantinedCapture) -> String {
+    culprit_model::t!(
+        "collector.quarantine.capture",
+        observation = &capture.observation_id,
+        connection = &capture.connection,
+        rule = rule_text(capture.rule.as_ref())
+    )
 }
 
 /// What waits for somebody, one line for each.
@@ -165,8 +170,13 @@ fn status_lines<Request>(status: &OutboxStatus<Request>, now_ms: i64) -> impl It
 /// Why this capture waits for an operator.
 fn held_lines<Request>(entry: &OutboxEntry<Request>) -> impl Iterator<Item = String> {
     let observation = &entry.capture.observation_id;
-    let quarantined = (entry.state == OutboxCaptureState::Quarantined)
-        .then(|| capture_quarantine_line(observation, entry.quarantine_rule.as_ref()));
+    let quarantined = (entry.state == OutboxCaptureState::Quarantined).then(|| {
+        capture_quarantine_line(&QuarantinedCapture {
+            observation_id: observation.clone(),
+            connection: entry.connection.clone(),
+            rule: entry.quarantine_rule.clone(),
+        })
+    });
     let unconfirmed = (entry.source_work == SourceWorkState::Unconfirmed).then(|| {
         culprit_model::t!("outbox.cli.unconfirmed_capture", observation = observation, connection = &entry.connection)
     });
@@ -229,7 +239,7 @@ pub(crate) fn recovery_text(report: &OutboxRecovery) -> String {
     let lines = report
         .quarantine_details
         .iter()
-        .map(|entry| capture_quarantine_line(&entry.observation_id, entry.rule.as_ref()))
+        .map(capture_quarantine_line)
         .chain(quarantine_counts_lines(&report.quarantine_rules))
         .chain(omitted_quarantine_line(report.omitted_quarantine_details));
     join_lines(message, lines)

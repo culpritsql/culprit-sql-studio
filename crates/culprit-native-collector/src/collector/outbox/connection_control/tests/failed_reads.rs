@@ -7,7 +7,7 @@ use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::mutations::Fence;
 use culprit_evidence::delivery::range::{MAX_CAPTURE_FILES, PartialFile};
 use culprit_evidence::delivery::recovery::{PayloadObject, RecoveryRead as _};
-use culprit_protocol::{ArchiveOutbox as _, connection_control::AttemptPurpose};
+use culprit_protocol::{ArchiveOutbox as _, QuarantinedCapture, connection_control::AttemptPurpose};
 use tokio::io::AsyncReadExt;
 
 struct Archive {
@@ -241,7 +241,9 @@ async fn a_capture_that_its_provider_mixed_up_is_put_aside_until_its_source_is_s
         assert!(outbox.distrust_attempt("configured-route", &capture, None).await.unwrap());
         assert!(!outbox.distrust_attempt("configured-route", &capture, None).await.unwrap(), "it is set aside already");
         assert_eq!(held(&outbox).await, (1, 1));
-        assert_eq!(outbox.delivery().take_quarantined(), [(capture.observation_id.clone(), None)]);
+        let (observation_id, connection) = (capture.observation_id.clone(), "configured-route".into());
+        let named = QuarantinedCapture { observation_id, connection, rule: None };
+        assert_eq!(outbox.delivery().take_quarantined(), [named]);
         outbox.settle_source(&capture.observation_id).await.unwrap();
         assert_eq!(held(&outbox).await, (0, 1), "an operator decides about the capture");
     }

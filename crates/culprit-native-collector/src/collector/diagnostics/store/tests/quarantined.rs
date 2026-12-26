@@ -11,7 +11,7 @@ use crate::collector::{
 };
 use culprit_collector::diagnostics::{DiagnosticQueue, DiagnosticTurn};
 use culprit_core::telemetry::fixture::{cases::GroupReplicationCase, recorded::group_replication_evidence};
-use culprit_protocol::{DiagnosisRefusal, OutboxCaptureState};
+use culprit_protocol::{DiagnosisRefusal, OutboxCaptureState, QuarantinedCapture};
 use std::{collections::BTreeMap, path::Path};
 use tokio_util::sync::CancellationToken;
 
@@ -65,8 +65,8 @@ async fn a_damaged_capture_loses_only_its_own_diagnosis_and_is_named_once() {
         let refusal = DiagnosisRefusal::Quarantined { rule: Some(rule.as_ref().unwrap().to_string()) };
         let delivery = outbox.delivery();
         assert_eq!(delivery.newest_refusals(), BTreeMap::from([(("fixture".to_owned(), refusal), 1)]));
-        let told = if is_known { vec![] } else { vec![(samples[2].clone(), rule)] };
-        assert_eq!(delivery.take_quarantined(), told, "whoever finds it names it");
+        let named = QuarantinedCapture { observation_id: samples[2].clone(), connection: "fixture".into(), rule };
+        assert_eq!(delivery.take_quarantined(), [named], "whoever finds it names it, and nobody else does");
     }
 }
 

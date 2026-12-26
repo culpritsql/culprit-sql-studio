@@ -136,7 +136,7 @@ fn the_status_names_every_capture_that_waits_for_an_operator_and_why() {
         };
         held_lines(&entry).collect::<Vec<_>>()
     };
-    let quarantined = capture_quarantine_line("aabb", None);
+    let quarantined = "Capture aabb of orders is quarantined. Rule: no recorded rule.".to_owned();
     let unconfirmed = "Capture aabb of orders: its database work isn't confirmed to have stopped.".to_owned();
     let (failed, stopped) = (OutboxCaptureState::Quarantined, OutboxCaptureState::Interrupted);
     assert_eq!(lines(failed, SourceWorkState::Quiescent), std::slice::from_ref(&quarantined));

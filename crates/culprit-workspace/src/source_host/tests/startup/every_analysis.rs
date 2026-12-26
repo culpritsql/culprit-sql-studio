@@ -5,7 +5,7 @@ use culprit_collector::{
     service::{ArchiveOutage, DeliveryJournalRole, FailedWork, ServiceReporter, SourceNotice, UnusableEvidence},
     synthesis_health::SynthesisTurn,
 };
-use culprit_model::{Error, Result, error::NamedRule};
+use culprit_model::{Error, Result};
 use culprit_protocol::{
     DeliveryBacklog, DeliveryEntry, DiagnosisRefusal, DiscardedQuarantine, FleetCollectionEvent, FleetScheduleRetry,
     HeldCaptures, MonitoringEnrollmentSummary, MonitoringGap, QuarantineCounts, QuarantinedCapture,
@@ -45,7 +45,7 @@ impl ServiceReporter for EveryAnalysis<'_> {
         outbox_full(error: &Error, held: HeldCaptures);
         diagnosis_refused(connection: &str, refusal: &DiagnosisRefusal, samples: u64);
         evidence_unusable(evidence: &UnusableEvidence);
-        capture_quarantined(observation: &str, rule: Option<&NamedRule>);
+        capture_quarantined(capture: &QuarantinedCapture);
         archive(outage: Option<ArchiveOutage>);
         outbox_unconfirmed(captures: u32);
         captures_held(connection: &str, held: HeldCaptures);

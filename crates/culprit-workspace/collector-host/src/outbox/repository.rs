@@ -1520,15 +1520,18 @@ impl<D: CaptureDomain> CaptureJournal<D> {
 
 fn read_quarantines(conn: &Connection, detail_limit: usize) -> Result<OutboxQuarantines> {
     let mut statement = conn
-        .prepare("SELECT quarantine_rule,observation_id FROM captures WHERE state=?1 ORDER BY rowid")
+        .prepare("SELECT quarantine_rule,observation_id,connection FROM captures WHERE state=?1 ORDER BY rowid")
         .map_err(failed_here!())?;
     let mut rows = statement.query([encode(&OutboxCaptureState::Quarantined)?]).map_err(failed_here!())?;
     let mut report = OutboxQuarantines::default();
     while let Some(row) = rows.next().map_err(failed_here!())? {
         let rule = quarantine::read_rule(row.get_ref(0).map_err(failed_here!())?);
         if report.entries.len() < detail_limit {
-            let observation_id = row.get(1).map_err(failed_here!())?;
-            report.entries.push(QuarantinedCapture { observation_id, rule: rule.clone() });
+            report.entries.push(QuarantinedCapture {
+                observation_id: row.get(1).map_err(failed_here!())?,
+                connection: row.get(2).map_err(failed_here!())?,
+                rule: rule.clone(),
+            });
         } else {
             report.omitted += 1;
         }

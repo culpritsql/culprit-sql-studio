@@ -20,7 +20,6 @@ use culprit_evidence::delivery::{
 };
 use culprit_model::{
     Error, ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind, coverage::StateSourceCoverage,
-    error::NamedRule,
 };
 use culprit_native_collector::collector::analytical::test_support::{QualificationFixture, QualificationFixtureCase};
 use culprit_native_collector::collector::delivery::file_sink::FileTelemetrySink;
@@ -29,7 +28,7 @@ use culprit_native_collector::collector::delivery::sink::{Publication, Submissio
 use culprit_native_collector::collector::service::ArchiveOutage;
 use culprit_native_collector::collector_service::OpenSink;
 use culprit_portable_roster::engine_ids;
-use culprit_protocol::{CollectionStatus, DiagnosisRefusal, HeldCaptures};
+use culprit_protocol::{CollectionStatus, DiagnosisRefusal, HeldCaptures, QuarantinedCapture};
 use culprit_protocol::{
     CollectionTarget, EventHistoryDescription, SampleHistoryDescription, SourcePartition, SourceShutdown,
     StateSnapshotDescription, TelemetryStream, collector_fleet::UNKNOWN_RUN_MS, source_observation::SourceObservation,
@@ -713,7 +712,7 @@ pub(super) struct Samples {
     /// The recipes of the reads of each database that have ended, also when the server refused one.
     ended: Mutex<BTreeMap<String, Vec<String>>>,
     pub(super) refused: Mutex<Vec<(String, DiagnosisRefusal, u64)>>,
-    pub(super) quarantined: Mutex<Vec<(String, String)>>,
+    pub(super) quarantined: Mutex<Vec<QuarantinedCapture>>,
     /// Every message about the archive.
     pub(super) outages: Mutex<Vec<Option<ArchiveOutage>>>,
     /// The limit that new work waits for.
@@ -746,8 +745,8 @@ impl ServiceReporter for Samples {
         self.refused.lock().unwrap().push((connection.into(), refusal.clone(), samples));
         Ok(())
     }
-    fn capture_quarantined(&self, observation: &str, rule: Option<&NamedRule>) -> Result<()> {
-        self.quarantined.lock().unwrap().push((observation.into(), rule.unwrap().to_string()));
+    fn capture_quarantined(&self, capture: &QuarantinedCapture) -> Result<()> {
+        self.quarantined.lock().unwrap().push(capture.clone());
         Ok(())
     }
     fn outbox_full(&self, error: &Error, _: HeldCaptures) -> Result<()> {

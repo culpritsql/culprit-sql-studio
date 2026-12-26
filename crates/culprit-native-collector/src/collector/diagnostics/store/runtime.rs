@@ -349,16 +349,16 @@ impl Outbox {
         waiting: PassedOver,
         passed: i64,
     ) -> Result<Option<(i64, ChosenInput)>> {
-        let (next, losses) = self
+        let (next, lost) = self
             .files
             .run(|| {
                 move |files| {
                     let next = files.next_diagnostic_input_beside(controller_version, inputs, &waiting, passed);
-                    Ok((next, std::mem::take(&mut files.losses)))
+                    Ok((next, std::mem::take(&mut files.lost_diagnoses)))
                 }
             })
             .await?;
-        self.tell(losses);
+        self.tell(lost);
         next
     }
 

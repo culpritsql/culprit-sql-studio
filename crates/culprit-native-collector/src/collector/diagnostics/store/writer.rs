@@ -355,7 +355,7 @@ impl Files {
             let refusal = DiagnosisRefusal::Forgotten { incident: incident.to_owned(), opened_by: kind.to_owned() };
             (input.connection.clone(), input.source.target.clone(), refusal)
         });
-        self.losses.diagnoses.extend(forgotten);
+        self.lost_diagnoses.extend(forgotten);
         Ok(Commit::Step(HistoryStep::Saved(identity)))
     }
 

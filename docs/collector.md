@@ -3763,7 +3763,8 @@ without an answer. If the collector reads this database again and the trouble is
 - A database that can't be reached is still read. Its incidents stay open, however long that takes.
 - As long as one connection has never shown which database it leads to, no incident ends this way.
 
-A capture in the outbox that turns out to be damaged goes into quarantine, and the event `capture-quarantined` names it.
+A capture in the outbox that turns out to be damaged goes into quarantine, and the event `capture-quarantined` names it
+with its connection.
 It stays there, because nothing else may have a copy of it. Its own diagnosis is lost, and everything that would build on
 it goes on without it: a question about it isn't asked, and an incident that only this capture had recorded isn't
 continued. Discard it as described below if you can do without it. Damage to the outbox's journal still stops the

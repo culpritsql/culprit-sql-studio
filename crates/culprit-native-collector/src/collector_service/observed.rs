@@ -12,10 +12,10 @@ use culprit_collector::{
     failing::Stage,
     service::{FailedWork, SourceNotice},
 };
-use culprit_model::{ErrorDetail, Result, error::NamedRule};
+use culprit_model::{ErrorDetail, Result};
 use culprit_protocol::{
     DeliveryEntry, DiagnosisRefusal, FleetCollectionEvent, FleetScheduleRetry, HeldCaptures,
-    MonitoringEnrollmentSummary, MonitoringGap, UnreadDatabase,
+    MonitoringEnrollmentSummary, MonitoringGap, QuarantinedCapture, UnreadDatabase,
 };
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
@@ -98,8 +98,8 @@ impl ServiceReporter for ObservedReporter<'_> {
         self.health.unusable_evidence(&evidence.connection, evidence.problem)?;
         self.delegate.evidence_unusable(evidence)
     }
-    fn capture_quarantined(&self, observation: &str, rule: Option<&NamedRule>) -> Result<()> {
-        self.delegate.capture_quarantined(observation, rule)
+    fn capture_quarantined(&self, capture: &QuarantinedCapture) -> Result<()> {
+        self.delegate.capture_quarantined(capture)
     }
     fn delivery(&self, previous: Option<&DeliveryEntry>, result: Result<DeliveryEntry>) -> Result<()> {
         self.health.delivery(&result)?;
