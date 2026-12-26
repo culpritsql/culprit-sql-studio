@@ -1697,6 +1697,14 @@ step collects the missing facts within the existing read budgets. In particular,
 an index's waits, not the page, latch mode, holder or query. Insert counts cannot distinguish last-page contention
 from hot-row updates, and enabling insert pacing does not prove that remaining waits are resolved.
 
+A check that finds too much work of one statement declares which work, with `work` in its `CheckDecl`. The measured row of
+that statement then proves who did it, for a scan as for a capture and an incident. One rule for all of them, in
+[Check Kit](../crates/culprit-check-kit/src/statement_work.rs), makes two exceptions: a statement that waited for others for
+most of its time only had the trouble, and rows that share nothing but a hash can be several statements. A finding about
+the shape of a plan declares no work, so its statement stays a candidate. That a scan can't say when most of the work
+happened is a limit of the time and changes nothing about who did it. [A test](../crates/culprit-core/src/analysis/checks/own/tests.rs)
+fails if a check that expects only a statement declares no work.
+
 One read can't know what another read of the same incident proves. So whoever writes a sentence that doubts a statement
 also hands in what is said once that is proven, as a [`Doubt`](../crates/culprit-protocol/src/derived_diagnosis/explanation.rs).
 The [case](../crates/culprit-checks/src/case/doubts.rs) settles all of them after its last answer.

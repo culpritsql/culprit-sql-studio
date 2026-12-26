@@ -167,6 +167,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
         },
     );
     decl.refine_role = Some(FindingRole::HeavyQuery);
+    decl.work = Some(culprit_model::workload::share::WorkMeasure::Elapsed);
     decl
 });
 

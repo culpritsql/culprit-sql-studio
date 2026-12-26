@@ -26,7 +26,7 @@ use culprit_model::workload::{PlanVariant, QueryStat, Workload};
 
 pub const ID: &str = MssqlCheck::PlanRegression.name();
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    declaration(
+    let mut decl = declaration(
         MssqlCheck::PlanRegression,
         FindingRole::PlanRegression,
         culprit_check_kit::who::MEASURED_STATEMENT,
@@ -35,7 +35,9 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             title: culprit_model::t!("check.plan_regression.info.title"),
             description: culprit_model::t!("check.plan_regression.info.description"),
         },
-    )
+    );
+    decl.work = Some(culprit_model::workload::share::WorkMeasure::Elapsed);
+    decl
 });
 
 #[derive(Clone)]

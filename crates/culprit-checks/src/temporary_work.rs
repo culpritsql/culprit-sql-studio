@@ -20,7 +20,7 @@ use crate::temporary_work_evidence::{self, Measurement, TemporaryWorkEvidence};
 const MIN_QUERY_CONTEXT_SHARE: f64 = 0.01;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    CheckDecl::new(
+    let mut decl = CheckDecl::new(
         SharedCheck::TempSpill,
         Category::Queries,
         culprit_check_kit::who::MEASURED_STATEMENT,
@@ -29,7 +29,9 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             title: culprit_model::t!("check.temp_spill.info.title"),
             description: culprit_model::t!("check.temp_spill.info.description"),
         },
-    )
+    );
+    decl.work = Some(culprit_model::workload::share::WorkMeasure::TemporaryBytes);
+    decl
 });
 
 pub struct TemporaryWorkDiagnosis;

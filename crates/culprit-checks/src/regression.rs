@@ -254,6 +254,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     declaration.applicability = Applicability::OptIn;
     declaration.refine_role = Some(FindingRole::Regression);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
+    declaration.work = Some(culprit_model::workload::share::WorkMeasure::Elapsed);
     declaration
 });
 

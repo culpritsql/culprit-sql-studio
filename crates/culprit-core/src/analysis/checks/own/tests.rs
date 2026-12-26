@@ -17,6 +17,7 @@ use culprit_portable_roster::{
     AnyNativePlan,
     engine_ids::{MSSQL, POSTGRES, YUGABYTE},
 };
+use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_yugabyte_portable::plan::{DocdbMetrics, YugabytePlanFacts};
 use std::collections::BTreeSet;
 
@@ -77,6 +78,41 @@ fn every_check_in_an_engine_s_list_runs() {
         let missing: Vec<_> = engine.listed().into_iter().filter(|name| !runs.contains(name)).collect();
         assert!(missing.is_empty(), "{} lists {missing:?} but doesn't run them", engine.id());
     }
+}
+
+/// A check that expects nobody but a statement, because of the work that was measured, says which work that is. Without it
+/// each of its findings would only suspect a statement whose part in the title is a measured number.
+#[test]
+fn every_check_about_the_work_of_a_statement_says_which_work_it_is() {
+    let shows_no_work_of_one_statement = BTreeSet::from([
+        // The shape of a plan, or a warning in it.
+        "plan-insights",
+        "plan-warnings",
+        "tuning-advice",
+        // Samples of sessions. Nobody measured how long they ran.
+        "sampled-share",
+        // Several statements together.
+        "query-family",
+        // The rows of the plan cache are found by their hash, and two statements can have the same.
+        "memory-grant",
+        "query-spills",
+        // The table is what has to change.
+        "lock-escalations",
+        // Another transaction was first.
+        "internal-retries",
+    ]);
+    let only_by_its_work: Responsibility = culprit_check_kit::who::MEASURED_STATEMENT;
+    let Responsibility::OneOf { who: only_by_its_work, .. } = only_by_its_work else { panic!() };
+    let silent: BTreeSet<_> = super::super::builtins()
+        .map(|check| check.declaration())
+        .filter(|declaration| {
+            let expected =
+                matches!(declaration.responsible, Responsibility::OneOf { who, .. } if who == only_by_its_work);
+            expected && declaration.work.is_none()
+        })
+        .map(|declaration| declaration.id.as_str())
+        .collect();
+    assert_eq!(silent, shows_no_work_of_one_statement);
 }
 
 #[test]

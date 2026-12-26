@@ -39,6 +39,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     decl.applicability = Applicability::OptIn;
     decl.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     decl.refine_role = Some(FindingRole::ChattyQuery);
+    decl.work = Some(culprit_model::workload::share::WorkMeasure::Calls);
     decl
 });
 

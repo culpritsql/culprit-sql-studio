@@ -32,6 +32,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     );
     declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
+    declaration.work = Some(culprit_model::workload::share::WorkMeasure::Elapsed);
     declaration
 });
 

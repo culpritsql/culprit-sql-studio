@@ -9,6 +9,7 @@ use culprit_model::{
     i18n::MessageValue,
     outlook::LimitReading,
     t,
+    workload::share::WorkMeasure,
 };
 
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
@@ -22,6 +23,7 @@ use crate::{
         requirements::{self, Requirement},
     },
     outlook::fullest,
+    statement_work,
 };
 
 #[derive(Clone, Copy)]
@@ -98,6 +100,9 @@ pub struct CheckDecl {
     pub needs_hours: Option<SavedHours>,
     pub capabilities: &'static [Capability],
     pub requires: &'static [Requirement<'static>],
+    /// Its findings are about so much of this work of one statement, and the measured row of that statement proves who did
+    /// it. `None` if they show something else, such as the shape of a plan.
+    pub work: Option<WorkMeasure>,
     pub refine_role: Option<FindingRole>,
     pub dashboard_slot: Option<DashboardSignalSlot>,
     pub explains_elapsed_time: Option<ElapsedTimeExplanation>,
@@ -124,6 +129,7 @@ impl CheckDecl {
             needs_hours: None,
             capabilities: &[],
             requires,
+            work: None,
             refine_role: None,
             dashboard_slot: None,
             explains_elapsed_time: None,
@@ -465,7 +471,7 @@ fn word_listed<'s, D: Diagnosis>(
             words.summary = [words.summary, every_database_of(server)].join(" ");
         }
         words.caveats.extend(cut.map(CutList::said));
-        build_finding(diagnosis.declaration(), id.clone(), &decision, verdict, words)
+        build_finding(diagnosis.declaration(), scan, id.clone(), &decision, verdict, words)
     };
     let mut finding = word()?;
     let (recorded, recording) = culprit_model::i18n::record(word);
@@ -486,6 +492,7 @@ fn every_database_of(server: &SharedResourceIdentity) -> String {
 
 fn build_finding<Case>(
     declaration: &CheckDecl,
+    scan: &Scan<'_>,
     id: FindingId,
     decision: &Decision<Case>,
     verdict: Verdict,
@@ -499,6 +506,8 @@ fn build_finding<Case>(
     }
     let mut facts = decision.facts.clone();
     declaration.apply_facts(&mut facts);
+    let measured = || statement_work::part_of(scan, &decision.evidence.queries, declaration.work?);
+    facts.query_part = facts.query_part.or_else(measured);
     facts.plan_timeline = words.plan_timeline;
     facts.messages = words.messages;
     for (index, metric) in (0..).zip(&evidence.metrics) {

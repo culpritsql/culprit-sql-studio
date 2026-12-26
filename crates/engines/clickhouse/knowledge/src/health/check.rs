@@ -11,11 +11,11 @@ use culprit_check_kit::{
 use culprit_model::{
     EngineId, Fix, Result, SectionProvenance, Severity,
     finding::{
-        Actionability, CatalogObjectRef, Category, Confidence, DashboardSignalSlot, FindingFacts, QueryRef, Subject,
-        SubjectKind,
+        Actionability, CatalogObjectRef, Category, Confidence, DashboardSignalSlot, FindingFacts, QueryPart, QueryRef,
+        Subject, SubjectKind,
     },
     i18n::Message,
-    workload::Workload,
+    workload::{Workload, family::FamilyBasis},
 };
 
 use crate::evidence::{ClickHouseIncident, ClickHouseObservation, ClickHousePartsMinute, ClickHouseReplicationTask};
@@ -198,7 +198,10 @@ pub(crate) fn decision(case: Case) -> Decision<Case> {
         },
         facts: FindingFacts {
             catalog_refs: case.relations(),
-            query_had_the_trouble: case.query.is_some() && !case.incident.is_the_work_of_the_query(),
+            query_part: case.query.is_some().then(|| match case.incident.is_the_work_of_the_query() {
+                true => QueryPart::DidTheWork { basis: FamilyBasis::VerifiedDefinition },
+                false => QueryPart::HadTheTrouble,
+            }),
             ..Default::default()
         },
         rate_basis: Default::default(),
@@ -252,7 +255,7 @@ mod tests {
 
     #[test]
     fn a_query_that_waited_had_the_trouble_and_one_that_wrote_to_disk_made_it() {
-        let had_it = |event, value, query| {
+        let part = |event, value, query| {
             let request = ClickHouseRequestIdentity {
                 node: "node-a".into(),
                 database: "shop".into(),
@@ -265,12 +268,14 @@ mod tests {
             let mut cases = select_cases(None::<&Workload>, &[&ClickHouseObservation::ExecutionPressure(row)]);
             let mut case = cases.remove(0);
             case.query = query;
-            decision(case).facts.query_had_the_trouble
+            decision(case).facts.query_part
         };
         let query = || Some(QueryRef { id: "42".into(), plan_node: None, note: None });
-        assert!(had_it(ClickHousePressureEvent::RWLockReadersWaitMilliseconds, 1000, query()));
-        assert!(!had_it(ClickHousePressureEvent::ExternalSortCompressedBytes, 64 << 20, query()));
-        assert!(!had_it(ClickHousePressureEvent::RWLockReadersWaitMilliseconds, 1000, None), "nobody knows the query");
+        let waited = ClickHousePressureEvent::RWLockReadersWaitMilliseconds;
+        assert_eq!(part(waited, 1000, query()), Some(QueryPart::HadTheTrouble));
+        let worked = QueryPart::DidTheWork { basis: FamilyBasis::VerifiedDefinition };
+        assert_eq!(part(ClickHousePressureEvent::ExternalSortCompressedBytes, 64 << 20, query()), Some(worked));
+        assert_eq!(part(waited, 1000, None), None, "nobody knows the query");
     }
 
     #[test]

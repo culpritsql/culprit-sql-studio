@@ -8,16 +8,17 @@ use crate::{
 use culprit_check_kit::{
     share_score,
     test_support::{ScanFixture, findings, unworded_finding},
+    who,
 };
 use culprit_model::{
     NativeIdentity, NativePlanIdentity, NativeQueryIdentity, UtcInstant, WaitClass,
     derived_diagnosis::DerivedClaimKind,
-    finding::{Confidence, Finding, FindingLockWait, Subject, SubjectKind},
+    finding::{Confidence, Finding, FindingLockWait, QueryPart, Subject, SubjectKind},
     i18n::Message,
     plan::{DefinitionPayload, digest},
     workload::{
         RecordedTotals, RecordedWaits,
-        family::{RecordedWork, StatementFamily, WorkExtent},
+        family::{FamilyBasis, RecordedWork, StatementFamily, WorkExtent},
         heavy::{HeavyMeasure, HeavyStatement, HeavyWork},
         share::{RecordedShare, WorkMeasure},
     },
@@ -197,7 +198,7 @@ fn a_statement_whose_server_only_counts_is_named_with_the_text_of_another_read()
 fn equal_hashes_name_a_likely_statement_and_confirm_none() {
     let finding = insert(|family| {
         family.id = culprit_model::workload::family::StatementId::HashOnly { hash: "0A".into(), schema: None };
-        family.basis = culprit_model::workload::family::FamilyBasis::QueryHashOnly;
+        family.basis = FamilyBasis::QueryHashOnly;
         family.text_digest = None;
     });
     let case = judged(&finding, Some(definition("41")));
@@ -333,7 +334,7 @@ fn a_finding_about_lock_waits_never_blames_the_statement_that_waited() {
 #[test]
 fn a_query_that_failed_or_had_to_wait_is_not_blamed_for_it() {
     let mut finding = about(SubjectKind::Query, "41");
-    finding.facts.query_had_the_trouble = true;
+    finding.facts.query_part = Some(QueryPart::HadTheTrouble);
     let case = judged(&finding, Some(counted("41")));
     assert_eq!(case.status, Status::Unestablished);
     let (roles, known) = only(&case);
@@ -346,7 +347,7 @@ fn about(kind: SubjectKind, name: &str) -> Finding {
 }
 
 #[test]
-fn the_query_of_a_source_without_whole_statements_is_what_the_check_found() {
+fn a_query_that_a_check_names_for_something_else_than_its_work_is_only_what_the_check_found() {
     let finding = about(SubjectKind::Query, "41");
     let case = judged(&finding, Some(counted("41")));
     assert_eq!(case.status, Status::CandidatesOnly);
@@ -360,6 +361,32 @@ fn the_query_of_a_source_without_whole_statements_is_what_the_check_found() {
     let of_history = judged(&finding, Some(definition("41")));
     let identity = &only(&of_history).1.statement().identity;
     assert!(matches!(identity, Some(DerivedStatementIdentity::QueryHistory(_))));
+}
+
+/// A scan, or a source that doesn't say which of its queries are one statement. The finding is about one of them, and the
+/// source measured exactly that one.
+#[test]
+fn a_query_whose_own_work_was_measured_is_confirmed_without_the_rest_of_its_statement() {
+    let mut finding = about(SubjectKind::Query, "41");
+    let judged_as = |finding: &Finding, measured: Option<DiagnosticEvidenceRef>| {
+        of_finding(finding, &finding.facts, Some(counted("41")), measured, &hour(), who::HEAVY_STATEMENT, &[]).unwrap()
+    };
+    finding.facts.query_part = Some(QueryPart::DidTheWork { basis: FamilyBasis::VerifiedDefinition });
+    let case = judged_as(&finding, Some(measured()));
+    assert_eq!(case.status, Status::StatementConfirmed);
+    let (roles, known) = only(&case);
+    assert_eq!(roles, [Role::Contributor]);
+    let Statement::Responsible { statement } = known else { panic!("{known:?}") };
+    assert_eq!(statement.proof(), &DerivedStatementProof::MeasuredWork);
+    assert_eq!(statement.evidence(), [measured(), counted("41").reference]);
+    assert_eq!(statement.relations()[0].when, hour(), "nothing else tells when it was");
+
+    assert_eq!(judged_as(&finding, None).status, Status::CandidatesOnly, "no row shows how much it did");
+    finding.facts.query_part = Some(QueryPart::DidTheWork { basis: FamilyBasis::QueryHashOnly });
+    let several = judged_as(&finding, Some(measured()));
+    assert_eq!(several.status, Status::CandidatesOnly);
+    let Statement::Supported { support, .. } = only(&several).1 else { panic!("{several:?}") };
+    assert_eq!(support[0].why, DerivedStatementSupport::MeasuredWork);
 }
 
 #[test]

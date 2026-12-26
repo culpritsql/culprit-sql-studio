@@ -29,6 +29,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     );
     declaration.applicability = Applicability::OptIn;
     declaration.capabilities = &[Capability::QueryLog];
+    declaration.work = Some(culprit_model::workload::share::WorkMeasure::Calls);
     declaration
 });
 

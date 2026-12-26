@@ -7,16 +7,17 @@ use super::{
     verdict,
 };
 use crate::work_share::room::shorten_until;
+use culprit_check_kit::statement_work::{is_own_work, mostly_waited};
 use culprit_model::{
-    NativeQueryIdentity, Result, WaitClass,
+    NativeQueryIdentity, Result,
     derived_diagnosis::{DerivedClaimKind, DerivedPartKind},
-    finding::{Confidence, Finding, FindingFacts, FindingStatement, SubjectKind},
+    finding::{Confidence, Finding, FindingFacts, FindingStatement, QueryPart, SubjectKind},
     i18n::MessageValue,
     message,
     plan::{DefinitionPayload, PayloadUnavailable},
     serialization::json_size,
     workload::{
-        family::{FamilyBasis, RecordedWork, StatementFamily},
+        family::{FamilyBasis, StatementFamily},
         heavy::HeavyStatement,
         share::{CallPattern, WorkMeasure},
     },
@@ -35,9 +36,6 @@ use culprit_protocol::{
         responsibility::Responsibility,
     },
 };
-
-/// If waiting took more than this part of its time, a long time isn't its own work.
-const MOSTLY_WAITED: f64 = 0.5;
 
 /// What a case has for the queries and hours of its statement. Its text and the rows that show both need the rest.
 const MAX_STATEMENT_BYTES: usize = MAX_PARTICIPANT_BYTES - MAX_DERIVED_SQL_BYTES - 8 * 1024;
@@ -77,12 +75,12 @@ pub fn of_finding<Facts>(
             }
         }
         (None, Some(text)) if subject == SubjectKind::Query => {
-            let had_it = facts.query_had_the_trouble || facts.lock_wait.is_some();
-            case.add(found_by_check(text, measured.clone(), had_it, looked_at))?;
+            let waited = facts.lock_wait.is_some().then_some(QueryPart::HadTheTrouble);
+            case.add(found_query(text, measured.clone(), waited.or(facts.query_part), looked_at)?)?;
         }
         // The trouble is with something else, and this statement had it.
         (None, Some(text)) => {
-            case.add(found_by_check(text, None, true, looked_at))?;
+            case.add(found_query(text, None, Some(QueryPart::HadTheTrouble), looked_at)?)?;
         }
         (None, None) => {}
     }
@@ -152,50 +150,16 @@ fn who_held_up<'a>(
     HeldUp::of(&members.chain(text.map(|text| &text.identity)).collect::<Vec<_>>(), seen)
 }
 
-/// Whether it did the work that it is named for. If it stands out only by the time in which it waited for others, somebody
-/// else held it up.
+/// Whether it did the work that it is named for.
 fn did_the_work(recorded: &FindingStatement) -> bool {
-    let waited = mostly_waited(&recorded.statement.work());
+    let work = recorded.statement.work();
+    let waited = work
+        .elapsed_ms
+        .zip(work.totals.waits)
+        .is_some_and(|(elapsed, waits)| mostly_waited(elapsed, waits.known_ms.into_iter()));
     // Without a main share its check looked at its run time.
-    (recorded.shares.is_empty() && !waited)
-        || recorded.shares.iter().any(|share| match share.measure {
-            WorkMeasure::Elapsed => !waited,
-            WorkMeasure::Wait { class } => !is_held_up(class),
-            WorkMeasure::Cpu
-            | WorkMeasure::Calls
-            | WorkMeasure::Rows
-            | WorkMeasure::LogicalReads
-            | WorkMeasure::PhysicalReads
-            | WorkMeasure::LogBytes
-            | WorkMeasure::TemporaryBytes
-            | WorkMeasure::Planning
-            | WorkMeasure::Io => true,
-        })
-}
-
-/// `false` also when nobody recorded its waits, because then nothing says that others held it up.
-fn mostly_waited(work: &RecordedWork) -> bool {
-    work.elapsed_ms.zip(work.totals.waits.as_ref()).is_some_and(|(elapsed, waits)| {
-        let held_up = waits.known_ms.iter().filter(|(class, _)| is_held_up(**class));
-        held_up.map(|(_, ms)| ms).sum::<f64>() > elapsed * MOSTLY_WAITED
-    })
-}
-
-/// Somebody else had what it waited for. The other waits are for its own reads, its own log or its own workers.
-fn is_held_up(class: WaitClass) -> bool {
-    match class {
-        WaitClass::Lock | WaitClass::Latch | WaitClass::Memory | WaitClass::Workers | WaitClass::Network => true,
-        WaitClass::Cpu
-        | WaitClass::Rpc
-        | WaitClass::Storage
-        | WaitClass::Io
-        | WaitClass::Rows
-        | WaitClass::Log
-        | WaitClass::LogGovernance
-        | WaitClass::Parallelism
-        | WaitClass::Compilation
-        | WaitClass::Other => false,
-    }
+    (recorded.shares.is_empty() && is_own_work(WorkMeasure::Elapsed, waited))
+        || recorded.shares.iter().any(|share| is_own_work(share.measure, waited))
 }
 
 /// The statement with every query that its source recorded for it. If it only had the trouble, because it mostly waited or
@@ -211,37 +175,42 @@ fn measured_statement(
     let when = recorded_time(family).unwrap_or_else(|| looked_at.clone());
     let mut evidence = vec![measured];
     let sql = add_definition(text, &mut evidence);
-    let identity = DerivedStatementIdentity::Recorded(family.id.clone());
     let history = DerivedHistoryMatch::Recorded { family: Box::new(family.clone()), evidence: evidence.clone() };
-    let statement =
-        DerivedStatement { identity: Some(identity.clone()), history: Some(history), ..DerivedStatement::new(sql) };
-    let (role, known) = if had_the_trouble {
-        (Role::Affected, Statement::Suffered { statement })
-    } else {
-        let known = match family.basis {
-            FamilyBasis::VerifiedDefinition => Statement::Responsible {
-                statement: ResponsibleStatement::new(
-                    identity,
-                    statement,
-                    vec![DerivedRelation::at(when.clone())],
-                    DerivedStatementProof::MeasuredWork,
-                    evidence.clone(),
-                )?,
-            },
-            FamilyBasis::QueryHashOnly => {
-                Statement::Supported { statement, support: reason(DerivedStatementSupport::MeasuredWork, &when) }
-            }
-        };
-        (Role::Contributor, known)
+    let statement = DerivedStatement { history: Some(history), ..DerivedStatement::new(sql) };
+    let part = if had_the_trouble { QueryPart::HadTheTrouble } else { QueryPart::DidTheWork { basis: family.basis } };
+    taking_part(DerivedStatementIdentity::Recorded(family.id.clone()), statement, Some(part), when, evidence)
+}
+
+/// One statement with the part that it had. `part` is `None` if its check found something else in it than how much it did.
+fn taking_part(
+    identity: DerivedStatementIdentity,
+    statement: DerivedStatement,
+    part: Option<QueryPart>,
+    when: DerivedWhen,
+    evidence: Vec<DiagnosticEvidenceRef>,
+) -> Result<DerivedParticipant> {
+    let statement = DerivedStatement { identity: Some(identity.clone()), ..statement };
+    let supported = |statement, why| Statement::Supported {
+        statement,
+        support: vec![DerivedReason { why, relations: vec![DerivedRelation::at(when.clone())] }],
+    };
+    let (role, known) = match part {
+        Some(QueryPart::HadTheTrouble) => (Role::Affected, Statement::Suffered { statement }),
+        Some(QueryPart::DidTheWork { basis: FamilyBasis::VerifiedDefinition }) => {
+            let relations = vec![DerivedRelation::at(when.clone())];
+            let proof = DerivedStatementProof::MeasuredWork;
+            let statement = ResponsibleStatement::new(identity, statement, relations, proof, evidence.clone())?;
+            (Role::Contributor, Statement::Responsible { statement })
+        }
+        Some(QueryPart::DidTheWork { basis: FamilyBasis::QueryHashOnly }) => {
+            (Role::Contributor, supported(statement, DerivedStatementSupport::MeasuredWork))
+        }
+        None => (Role::Contributor, supported(statement, DerivedStatementSupport::FoundByCheck)),
     };
     let mut participant = DerivedParticipant::new(None, when, [role]);
     participant.statements.push(known);
     participant.evidence = evidence;
     Ok(participant)
-}
-
-fn reason(why: DerivedStatementSupport, when: &DerivedWhen) -> Vec<DerivedReason> {
-    vec![DerivedReason { why, relations: vec![DerivedRelation::at(when.clone())] }]
 }
 
 /// From the first interval that its source recorded to the last one.
@@ -252,27 +221,18 @@ fn recorded_time(family: &StatementFamily) -> Option<DerivedWhen> {
     DerivedWhen::measured(from, until)
 }
 
-/// The query that a check names, for a source that doesn't tell which of its queries are one statement.
-fn found_by_check(
+/// The one query that a check names. Without the row that measured it, nothing proves its part.
+fn found_query(
     text: DefinedQuery,
     measured: Option<DiagnosticEvidenceRef>,
-    had_the_trouble: bool,
+    part: Option<QueryPart>,
     looked_at: &DerivedWhen,
-) -> DerivedParticipant {
+) -> Result<DerivedParticipant> {
+    let part = part.filter(|part| measured.is_some() || *part == QueryPart::HadTheTrouble);
     let mut evidence: Vec<_> = measured.into_iter().collect();
     let identity = known_as(&text);
     let sql = add_definition(Some(text), &mut evidence);
-    let statement = DerivedStatement { identity: Some(identity), ..DerivedStatement::new(sql) };
-    let (role, known) = if had_the_trouble {
-        (Role::Affected, Statement::Suffered { statement })
-    } else {
-        let support = reason(DerivedStatementSupport::FoundByCheck, looked_at);
-        (Role::Contributor, Statement::Supported { statement, support })
-    };
-    let mut participant = DerivedParticipant::new(None, looked_at.clone(), [role]);
-    participant.statements.push(known);
-    participant.evidence = evidence;
-    participant
+    taking_part(identity, DerivedStatement::new(sql), part, looked_at.clone(), evidence)
 }
 
 fn known_as(text: &DefinedQuery) -> DerivedStatementIdentity {

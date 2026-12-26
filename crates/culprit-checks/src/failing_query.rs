@@ -152,7 +152,7 @@ impl Diagnosis for FailureDiagnosis<'_> {
             let mut facts = culprit_model::finding::FindingFacts::default();
             facts.advice.diagnostic_cleanup = matches!(fix, FailingFix::CaptureErrors(_));
             facts.advice.running_totals_explained = !workload.is_windowed();
-            facts.query_had_the_trouble = true;
+            facts.query_part = Some(culprit_model::finding::QueryPart::HadTheTrouble);
             let tense =
                 if query_stopped(workload, query, complete).is_some() { Tense::Historical } else { Tense::Current };
             decisions.push(Decision {

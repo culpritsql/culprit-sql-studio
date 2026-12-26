@@ -33,6 +33,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     );
     declaration.applicability = Applicability::OptIn;
     declaration.needs_hours = Some(SavedHours::GrowingWork);
+    declaration.work = Some(culprit_model::workload::share::WorkMeasure::Elapsed);
     declaration
 });
 

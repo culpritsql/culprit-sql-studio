@@ -35,6 +35,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
         },
     );
     declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
+    declaration.work = Some(culprit_model::workload::share::WorkMeasure::Planning);
     declaration
 });
 
