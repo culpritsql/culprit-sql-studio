@@ -428,6 +428,7 @@ mod evidence {
                 id: "q-orders".into(),
                 query_hash: None,
                 text: "SELECT id FROM orders WHERE customer_id = ?".into(),
+                text_is_cut: false,
                 parameters: None,
                 object_name: None,
                 executions: 140.0,

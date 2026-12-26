@@ -141,6 +141,7 @@ impl StatementQueryMetrics {
     pub fn into_query<P, C, V, W>(self, id: String, text: String, costs: Option<C>) -> QueryStat<P, C, V, W> {
         QueryStat {
             recompile_on_execution: None,
+            text_is_cut: false,
             native_identity: None,
             native_plan_identity: None,
             statement: None,

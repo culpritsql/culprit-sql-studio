@@ -146,7 +146,9 @@ impl Diagnosis for LockTimeDiagnosis<'_> {
                 no_rate: daily_ms.is_none(),
                 complete: statement.queries.iter().all(|query| query.measured_wait_ms(WaitClass::Lock).is_some()),
                 versioning_candidate: versioning_disabled
-                    && row_versioning_candidate(&query.text, query.plan.as_ref(), scan.engine().spec()),
+                    && query
+                        .whole_text()
+                        .is_some_and(|text| row_versioning_candidate(text, query.plan.as_ref(), scan.engine().spec())),
                 recorded: statement.family.and_then(|family| work_share::facts(workload, family)),
                 statement,
             });

@@ -110,6 +110,9 @@ fn rows_examined_need_a_table_with_rows() {
     assert_eq!(examined_reads_whole(&COUNTS_ROWS_EXAMINED, touch, TABLE_ROWS), Some(true));
     assert_eq!(examined_reads_whole(&COUNTS_ROWS_EXAMINED, touch, 0.0), None);
     assert_eq!(examined_reads_whole(&PROFILE, touch, TABLE_ROWS), None);
+    let cut = QueryStat { text_is_cut: true, ..touch.query.clone() };
+    let touch = QueryTouch { query: &cut, ..touch };
+    assert_eq!(examined_reads_whole(&COUNTS_ROWS_EXAMINED, touch, TABLE_ROWS), None, "it can name more tables");
 }
 
 /// A report that wants every row isn't a missing index.
@@ -127,6 +130,9 @@ fn reads_without_a_filter_are_on_purpose() {
     assert!(every_row(1_000.0, |scan| scan.query("q1", FILTERED, |_| {})).unwrap().contains("on purpose"));
     let unplanned = |scan: ScanFixture| scan.workload(|workload| workload.queries[0].plan = None);
     assert!(every_row(1_000.0, unplanned).unwrap().contains("on purpose"), "nothing shows how it read them");
+    let cut = |scan: ScanFixture| scan.workload(|workload| workload.queries[0].text_is_cut = true);
+    let summary = every_row(1_000.0, cut).expect("its filter can be behind the cut");
+    assert!(!summary.contains("on purpose"), "{summary}");
 }
 
 /// How the summary says that statements were shown to read the table.

@@ -53,6 +53,7 @@ pub(super) fn to_query_stat(
         }),
         text: sql,
         recompile_on_execution,
+        text_is_cut: false,
         parameters,
         object_name: text.and_then(|definition| definition.object_name.clone()),
         executions,

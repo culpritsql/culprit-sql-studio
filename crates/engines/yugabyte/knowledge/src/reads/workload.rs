@@ -333,6 +333,7 @@ fn decode_statement(row: &Row, instruments: Instruments) -> Result<Option<QueryS
     let measurements = instruments.measurements(row)?;
     Ok(Some(QueryStat {
         recompile_on_execution: None,
+        text_is_cut: false,
         id: columns.text("id")?.to_owned(),
         text: columns.value("text")?.unwrap_or_default().to_owned(),
         executions: calls,

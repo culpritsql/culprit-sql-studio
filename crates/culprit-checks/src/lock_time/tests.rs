@@ -246,9 +246,12 @@ fn row_versioning_is_suggested_only_for_a_read() {
         statements: StatementPolicy { read_versioning_disabled: |_| true, ..StatementPolicy::EMPTY },
         ..EngineAnalysisPolicy::default_for(PROFILE.id)
     };
-    let candidate = |text: &str, policies: Option<AnalysisPolicies>| {
+    let candidate_of = |text: &str, text_is_cut: bool, policies: Option<AnalysisPolicies>| {
         let mut scan = ScanFixture::healthy()
-            .query("orders", text, |query| query.spread = Some(Spread { lock_ms: Some(MINUTE), ..Default::default() }))
+            .query("orders", text, |query| {
+                query.spread = Some(Spread { lock_ms: Some(MINUTE), ..Default::default() });
+                query.text_is_cut = text_is_cut;
+            })
             .admit();
         if let Some(policies) = policies {
             scan = scan.with_policies(policies);
@@ -258,11 +261,13 @@ fn row_versioning_is_suggested_only_for_a_read() {
         assert_eq!(finding.facts.lock_wait.unwrap().versioning_candidate, advised);
         advised
     };
+    let candidate = |text, policies| candidate_of(text, false, policies);
     let owner = || Some(AnalysisPolicies::new([&OWNER]).unwrap());
     let (read, write) = ("SELECT id FROM app.orders", "UPDATE app.orders SET state = 1 WHERE id = 7");
     assert!(candidate(read, owner()));
     assert!(!candidate(write, owner()));
     assert!(!candidate(read, None), "the engine already keeps row versions");
+    assert!(!candidate_of(read, true, owner()), "FOR UPDATE can be behind the cut");
 }
 
 /// Each ID waited less than a finding needs. One of them has no proof of its own.

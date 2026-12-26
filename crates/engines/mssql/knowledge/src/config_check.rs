@@ -348,7 +348,8 @@ impl<'s> ReadLocks<'s> {
         let mut observed = false;
         let mut qualified = true;
         for (_, query) in scan.application_queries() {
-            if !row_versioning_candidate(&query.text, query.plan.as_ref(), profile) {
+            let is_candidate = |text| row_versioning_candidate(text, query.plan.as_ref(), profile);
+            if !query.whole_text().is_some_and(is_candidate) {
                 continue;
             }
             observed = true;

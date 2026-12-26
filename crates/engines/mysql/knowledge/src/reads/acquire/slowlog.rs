@@ -305,6 +305,7 @@ pub fn workload(
             let trend = timeline.as_ref().map(|(t, _)| query_trend(runs, &prints, &g.key, t));
             QueryStat {
                 recompile_on_execution: None,
+                text_is_cut: false,
                 native_identity: None,
                 native_plan_identity: None,
                 statement: None,

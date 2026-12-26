@@ -531,6 +531,7 @@ fn recorded_hour(work: RecordedWork) -> RecordedPeriod {
 fn query(id: &str, text: &str) -> QueryStat {
     QueryStat {
         recompile_on_execution: None,
+        text_is_cut: false,
         native_identity: None,
         native_plan_identity: None,
         statement: None,

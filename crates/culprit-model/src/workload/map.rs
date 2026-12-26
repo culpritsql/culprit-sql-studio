@@ -77,6 +77,7 @@ impl<P, C, V, W> QueryStat<P, C, V, W> {
             query_hash: self.query_hash,
             text: self.text,
             recompile_on_execution: self.recompile_on_execution,
+            text_is_cut: self.text_is_cut,
             parameters: self.parameters,
             object_name: self.object_name,
             executions: self.executions,

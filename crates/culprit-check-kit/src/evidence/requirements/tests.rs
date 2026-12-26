@@ -131,6 +131,7 @@ fn portable_plan() -> PortablePlan {
 fn query(id: &str) -> QueryStat {
     QueryStat {
         recompile_on_execution: None,
+        text_is_cut: false,
         native_identity: None,
         native_plan_identity: None,
         statement: None,

@@ -76,7 +76,7 @@ pub(super) fn project<Row, Pages: RuntimePageStatistics, F: NativePlanFacts, C, 
         .sort_by(|left, right| right.total_time_ms.total_cmp(&left.total_time_ms).then_with(|| left.id.cmp(&right.id)));
     let (plan_id, plan) = captured.map(|(_, id, plan)| (Some(id), plan)).unwrap_or_default();
     let history = super::plan_history(source, plan_id.as_deref());
-    let DefinitionPayload::Available { text, .. } = &first.query.sql else { return Err(locate_error!(invalid())) };
+    let text = first.query.sql.shown_text().ok_or_else(|| locate_error!(invalid()))?.into_owned();
     let temporary_work = runtime_temporary_space(fragments.iter().map(|(_, row)| *row), source);
     if temporary_work.is_none()
         && fragments.iter().any(|(_, row)| row.metric(&RuntimeMetricKey::TemporaryStorage).is_some())
@@ -92,11 +92,12 @@ pub(super) fn project<Row, Pages: RuntimePageStatistics, F: NativePlanFacts, C, 
     let Some((executions, total_time_ms, mean_time_ms)) = total.stats.known_runtime() else { return Ok(None) };
     Ok(Some(QueryStat {
         recompile_on_execution: None,
+        text_is_cut: first.query.sql.is_cut_by_source(),
         native_identity: Some(first.query.identity.clone()),
         native_plan_identity,
         statement: None,
         id: id.into(),
-        text: text.clone(),
+        text,
         query_hash: None,
         parameters: None,
         object_name: None,

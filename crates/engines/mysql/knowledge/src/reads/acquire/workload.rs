@@ -244,6 +244,7 @@ fn digest(r: &Rec, has_cpu: bool, columns: &BTreeSet<String>) -> Result<Digest> 
     Ok(Digest {
         stat: QueryStat {
             recompile_on_execution: None,
+            text_is_cut: false,
             native_identity: None,
             native_plan_identity: None,
             statement: None,
@@ -845,6 +846,7 @@ pub(super) mod tests {
         Digest {
             stat: QueryStat {
                 recompile_on_execution: None,
+                text_is_cut: false,
                 native_identity: None,
                 native_plan_identity: None,
                 statement: None,

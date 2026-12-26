@@ -1118,6 +1118,10 @@ pub struct QueryStat<P = PortablePlan, C = QueryCosts, V = PlanVariant, W = Wait
     pub id: String,
     pub query_hash: Option<String>,
     pub text: String,
+    /// The server keeps only the beginning of a long statement. What `text` doesn't show can still be in the statement.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub text_is_cut: bool,
     /// Statement-level recompile recorded from the original text at ingress. Absent stays unknown;
     /// redaction never derives this from `text`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1507,6 +1511,11 @@ pub enum PlanHistoryKind {
 }
 
 impl<P, C, V, W> QueryStat<P, C, V, W> {
+    /// The text for a rule that concludes something from what a statement doesn't say.
+    pub fn whole_text(&self) -> Option<&str> {
+        (!self.text_is_cut).then_some(self.text.as_str())
+    }
+
     pub fn plan_history_matches_workload(&self) -> bool {
         self.plan_history.as_ref().is_none_or(|history| history.kind == PlanHistoryKind::Workload)
     }

@@ -139,6 +139,7 @@ fn statement_fixture() -> (ServerInfo, TableStat, Workload) {
         query_hash: None,
         text: "UPDATE archive.orders SET x = 1".into(),
         recompile_on_execution: None,
+        text_is_cut: false,
         parameters: None,
         object_name: None,
         executions: 1.0,

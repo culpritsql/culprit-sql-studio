@@ -79,6 +79,7 @@ impl ClickHouseQueryFamily {
     pub fn statement(&self, text: String) -> QueryStat {
         QueryStat {
             recompile_on_execution: None,
+            text_is_cut: false,
             id: self.family.clone(),
             query_hash: Some(self.family.clone()),
             text,
