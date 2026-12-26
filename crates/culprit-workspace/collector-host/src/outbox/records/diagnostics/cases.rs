@@ -22,7 +22,8 @@ const READ_OWNER: &str = "later-read:";
 /// The state in which a step left an incident.
 pub struct CaseStep<'a, E> {
     pub incident: &'a str,
-    pub revision: EpisodeRevision,
+    /// The newest revision that says something new. The queue analyzes no other one.
+    pub news: EpisodeRevision,
     /// The whole incident if it's over. Any other one is in the checkpoint of its database.
     pub over: Option<&'a E>,
     /// The ID of the server on which it was seen, if the read knew it.
@@ -47,11 +48,12 @@ pub struct WaitingCase<A, E> {
     pub over: Option<E>,
 }
 
-/// Belongs to the transaction that replaces the checkpoint. `open` are the incidents that the new one has. One that left
+/// Belongs to the transaction that replaces the checkpoint. `capture` has these steps. `open` are the incidents that the new one has. One that left
 /// it without an end can't be continued, so nothing is kept of it. Neither is it of one that is too large.
 pub fn follow_cases<E: serde::Serialize>(
     tx: &CaptureTx<'_>,
     controller_key: &str,
+    capture: &str,
     open: &BTreeSet<&str>,
     steps: &[CaseStep<'_, E>],
     now: &UtcInstant,
@@ -65,11 +67,12 @@ pub fn follow_cases<E: serde::Serialize>(
         }
         tx.db()
             .execute(
-                "INSERT INTO diagnostic_cases(incident,controller_key,changed_at,revision,episode,server)
-                 VALUES(?1,?2,?3,?4,?5,?6)
-                 ON CONFLICT(incident) DO UPDATE SET changed_at=excluded.changed_at,revision=excluded.revision,
-                   episode=excluded.episode,server=excluded.server",
-                params![step.incident, controller_key, millis(now), number(step.revision)?, over, step.server],
+                "INSERT INTO diagnostic_cases(incident,controller_key,changed_at,revision,episode,server,news_in)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7)
+                 ON CONFLICT(incident) DO UPDATE SET changed_at=excluded.changed_at,
+                   news_in=CASE WHEN excluded.revision>revision THEN excluded.news_in ELSE news_in END,
+                   revision=excluded.revision,episode=excluded.episode,server=excluded.server",
+                params![step.incident, controller_key, millis(now), number(step.news)?, over, step.server, capture],
             )
             .map_err(failed_here!())?;
     }
@@ -77,6 +80,21 @@ pub fn follow_cases<E: serde::Serialize>(
         forget(tx, incident)?;
     }
     tidy(tx, now)
+}
+
+/// Whether nobody was told the last news about this incident and nobody will be: its analysis failed, or it was lost before
+/// a reader had it. Then the next step goes out, also if it says nothing new itself. `capture` has that step.
+///
+/// A queue that starts again from the archive doesn't know what was told, so there the first step goes out too.
+pub fn is_owed(conn: &JournalRead<'_>, incident: &str, capture: &str) -> Result<bool> {
+    let was_told = answers::was_told("c");
+    let query = format!(
+        "SELECT NOT {was_told} AND NOT EXISTS(
+           SELECT 1 FROM synthesis_jobs WHERE primary_id=c.news_in AND primary_id<>?2)
+         FROM diagnostic_cases c WHERE c.incident=?1"
+    );
+    let is_owed = conn.db().query_row(&query, [incident, capture], |row| row.get(0)).optional();
+    Ok(is_owed.map_err(failed_here!())?.unwrap_or(true))
 }
 
 /// An incident that is over, as its last step left it.

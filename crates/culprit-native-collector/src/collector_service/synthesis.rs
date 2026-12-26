@@ -78,13 +78,13 @@ async fn turn(
         Err(error) => deferral(error)?,
         Ok(turn) => turn,
     };
-    if matches!(turn, SynthesisTurn::Committed { .. } | SynthesisTurn::Failed { .. }) {
+    if turn.ended().is_some() {
         delivery.free_room();
     }
     health.synthesis(&turn)?;
     reporter.synthesis(&turn)?;
     report_backlog(delivery, cancellation, health, reporter).await?;
-    Ok(matches!(turn, SynthesisTurn::Committed { queue_retired: true, .. }))
+    Ok(matches!(turn, SynthesisTurn::Committed { queue_retired: true, .. } | SynthesisTurn::NothingNew { .. }))
 }
 
 /// What waits, also while the analyses themselves rest. Otherwise it would look as if nobody worked on them any more.

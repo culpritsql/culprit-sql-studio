@@ -2,7 +2,7 @@
 
 use super::*;
 pub(super) use crate::collector::outbox::records::queue::{
-    Job, backfill, backlog, complete, failed, install, next, registration, store_plan,
+    Job, backfill, backlog, complete, failed, install, next, nothing_new, registration, store_plan,
 };
 pub(crate) use crate::collector::outbox::records::queue::{before_remove, pending};
 use crate::collector::outbox::records::queue::{eligible, enroll};

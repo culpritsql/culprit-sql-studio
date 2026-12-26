@@ -27,6 +27,21 @@ pub enum SynthesisTurn {
         code: culprit_model::ErrorCode,
         rule: String,
     },
+    /// Its incidents went on without anything that a reader doesn't know yet. The archive has their steps all the same.
+    NothingNew {
+        primary: DiagnosticCaptureRef,
+    },
+}
+impl SynthesisTurn {
+    /// The capture that doesn't wait for an analysis any more. Its room can be used again.
+    pub fn ended(&self) -> Option<&DiagnosticCaptureRef> {
+        match self {
+            Self::Committed { primary, .. } | Self::Failed { primary, .. } | Self::NothingNew { primary } => {
+                Some(primary)
+            }
+            Self::Idle | Self::Deferred { .. } => None,
+        }
+    }
 }
 /// An incident whose evidence belongs to something else, which is a fault in Culprit, and the rule that found it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

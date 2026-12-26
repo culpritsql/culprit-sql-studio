@@ -101,7 +101,7 @@ fn complete_step(tx: &CaptureTx<'_>, capture: &capture_journal::Capture, validat
     stored::complete_step(tx, &input_id, checkpoint.controller_version, &result, broken_rule)?;
     let openings = update.revisions.iter().map(|revision| revision.episode.opened_in());
     stored::opened_incidents(tx, openings.map(|opened| opened.capture.observation_id.as_str()))?;
-    follow_cases(tx, &scope, &update)?;
+    follow_cases(tx, &scope, &capture.identity.observation_id, &update)?;
     if is_first && is_history_read(tx, &input_id)? {
         stored::add_later_read(tx, &scope, &input_id, &update.analyzed_at)?;
     }
@@ -124,7 +124,7 @@ fn is_history_read(tx: &CaptureTx<'_>, input_id: &str) -> Result<bool> {
 
 /// A later read of the query history can say more about the incidents of this step. Also about one that was a single
 /// moment: a deadlock often names a statement only by its hash, and the hour in which it ran has the text.
-fn follow_cases(tx: &CaptureTx<'_>, scope: &str, update: &DiagnosticUpdate) -> Result<()> {
+fn follow_cases(tx: &CaptureTx<'_>, scope: &str, capture: &str, update: &DiagnosticUpdate) -> Result<()> {
     let open = update.checkpoint.episodes.iter().map(|episode| episode.id.as_str()).collect();
     let steps: Vec<_> = update
         .revisions
@@ -133,13 +133,13 @@ fn follow_cases(tx: &CaptureTx<'_>, scope: &str, update: &DiagnosticUpdate) -> R
         .map(|episode| {
             Ok(stored::CaseStep {
                 incident: &episode.id,
-                revision: episode.revision,
+                news: episode.told.revision,
                 over: (!episode.retained_in_checkpoint()).then_some(episode),
                 server: episode.scope.partition.member().map(|server| server.telemetry_id()).transpose()?,
             })
         })
         .collect::<Result<_>>()?;
-    stored::follow_cases(tx, scope, &open, &steps, &update.analyzed_at)
+    stored::follow_cases(tx, scope, capture, &open, &steps, &update.analyzed_at)
 }
 
 pub(super) fn validate_transition<'a>(

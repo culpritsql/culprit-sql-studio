@@ -84,7 +84,15 @@ pub(crate) fn of(rows: &[ExportedRecord], incidents: &[DerivedIncident]) -> Vec<
 
 /// The caller's transaction also takes the original off the queue. So an analysis that is repeated starts from the same
 /// answers and gives the same result.
-pub(crate) fn save(tx: &CaptureTx<'_>, answers: &[NewAnswer], at: &str, journal: &OutboxLimits) -> Result<()> {
+///
+/// `output` is the capture that takes them to their readers.
+pub(crate) fn save(
+    tx: &CaptureTx<'_>,
+    answers: &[NewAnswer],
+    output: &str,
+    at: &str,
+    journal: &OutboxLimits,
+) -> Result<()> {
     if answers.is_empty() {
         return Ok(());
     }
@@ -92,7 +100,7 @@ pub(crate) fn save(tx: &CaptureTx<'_>, answers: &[NewAnswer], at: &str, journal:
     for NewAnswer { incident, is_open } in answers {
         let (episode_id, revision) = (&incident.entry.episode_id, incident.entry.revision.get());
         let answer = &encode(incident)?;
-        saved::save(tx, &SavedAnswer { episode_id, revision, saved_at, is_open: *is_open, answer })?;
+        saved::save(tx, &SavedAnswer { episode_id, revision, saved_at, is_open: *is_open, answer, output })?;
     }
     saved::forget_ended_before(tx, saved_at - SECONDS_KEPT)?;
     saved::make_room(tx, room(journal))

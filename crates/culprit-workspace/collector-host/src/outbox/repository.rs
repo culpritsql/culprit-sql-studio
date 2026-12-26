@@ -1,5 +1,5 @@
 //! SQLite owns revision allocation, artifact receipts and exact-range heads in one transaction.
-use super::records::{connection_control, diagnostics, file_feeds, heads, outputs, queue};
+use super::records::{answers, connection_control, diagnostics, file_feeds, heads, outputs, queue};
 use super::{
     CAPTURE_ACCOUNTING, CAPTURE_ALLOWANCE, MAX_REQUEST_BYTES, OutboxQuarantines, problem, room::Space, storage,
     valid_id, validate_limits,
@@ -702,6 +702,9 @@ impl<D: CaptureDomain> CaptureJournal<D> {
             ],
         )
         .map_err(failed_here!())?;
+        if state == OutboxCaptureState::Quarantined {
+            answers::output_is_lost(&CaptureTx::new(&tx), &capture.identity.observation_id)?;
+        }
         Ok(tx)
     }
     pub fn acknowledge(&mut self, id: &str) -> Result<()> {

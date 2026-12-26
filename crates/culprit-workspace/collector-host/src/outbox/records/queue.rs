@@ -27,8 +27,14 @@ pub struct Job<P> {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(tag = "outcome", rename_all = "kebab-case", deny_unknown_fields)]
 enum Terminal {
-    Committed { output: DiagnosticCaptureRef },
-    Failed { code: culprit_model::ErrorCode },
+    Committed {
+        output: DiagnosticCaptureRef,
+    },
+    Failed {
+        code: culprit_model::ErrorCode,
+    },
+    /// No reader needs an analysis of it.
+    NothingNew,
 }
 
 pub fn registration(conn: &JournalRead<'_>) -> Result<Option<SynthesisRegistration>> {
@@ -302,6 +308,9 @@ pub fn complete<P>(tx: &CaptureTx<'_>, job: &Job<P>, output: &DiagnosticCaptureR
 pub fn failed<P>(tx: &CaptureTx<'_>, job: &Job<P>, code: culprit_model::ErrorCode) -> Result<()> {
     finish(tx, job, &Terminal::Failed { code })
 }
+pub fn nothing_new<P>(tx: &CaptureTx<'_>, job: &Job<P>) -> Result<()> {
+    finish(tx, job, &Terminal::NothingNew)
+}
 /// What these rules made of the capture.
 fn remember(tx: &CaptureTx<'_>, id: &str, policy: &str, terminal: &Terminal) -> Result<()> {
     let statement = "INSERT INTO synthesis_processed VALUES(?1,?2,?3)
@@ -405,6 +414,7 @@ pub fn backlog(conn: &JournalRead<'_>, limit: u32, check: &dyn Fn() -> Result<()
         match terminal {
             Terminal::Committed { output } if output.is_valid() => (),
             Terminal::Committed { .. } => return Err(locate_error!(integrity())),
+            Terminal::NothingNew => (),
             Terminal::Failed { .. } => failed += 1,
         }
     }

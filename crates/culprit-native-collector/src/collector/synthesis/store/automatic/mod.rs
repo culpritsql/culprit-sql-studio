@@ -21,6 +21,7 @@ mod catalog;
 mod context;
 mod heads;
 mod journal;
+mod news;
 mod points;
 mod refused;
 use context::{ContextPlan, decode_plan, encode_plan};
@@ -86,7 +87,7 @@ impl OutboxDelivery {
         match self.attempt(automatic, resting, operation, worker_guard).await? {
             Attempt::Ended(turn) => {
                 // Whatever its result is, there was time for this one.
-                if let SynthesisTurn::Committed { primary, .. } | SynthesisTurn::Failed { primary, .. } = &turn {
+                if let Some(primary) = turn.ended() {
                     records.went_well(Stage::Synthesis, &primary.capture.observation_id).await?;
                 }
                 Ok(turn)
@@ -142,6 +143,9 @@ impl OutboxDelivery {
                 let primary = files
                     .synthesis_capture(&mut read)
                     .map_err(|error| in_step(error, |error| locate_error!(error, "synthesis.step.sample")))?;
+                if files.journal.with_conn(|conn| news::is_nothing_new(conn, &primary))? {
+                    return Ok(None);
+                }
                 let context = match &job.plan {
                     Some(plan) => files
                         .replay_synthesis_plan(primary, plan, &mut read, roster.as_deref())
@@ -160,10 +164,17 @@ impl OutboxDelivery {
                     }
                     read.check()
                 })?;
-                files.synthesize_input(&mut read, input, analyzer.as_ref(), Some(&registration), roster.as_deref())
+                files
+                    .synthesize_input(&mut read, input, analyzer.as_ref(), Some(&registration), roster.as_deref())
+                    .map(Some)
             })();
             match attempted {
-                Ok(Synthesized { output, kept, refused, refused_captures }) => {
+                Ok(None) => {
+                    files.journal.with_accounted_tx(|tx| journal::nothing_new(tx, &job))?;
+                    let turn = SynthesisTurn::NothingNew { primary: job.primary };
+                    Ok(CaptureWork::Committed(Attempt::Ended(turn)))
+                }
+                Ok(Some(Synthesized { output, kept, refused, refused_captures })) => {
                     // Once output commit is known, cancellation or an acknowledgement failure cannot erase it.
                     let limits = files.journal.limits().clone();
                     let lost = kept.lost();
@@ -174,7 +185,7 @@ impl OutboxDelivery {
                         }
                         let pages = kept.hours.into_iter().flat_map(|hour| std::iter::once(hour.page).chain(hour.next));
                         ledger::save(tx, pages.collect(), &limits)?;
-                        answers::save(tx, &kept.answers, &kept.recorded_at, &limits)
+                        answers::save(tx, &kept.answers, &output.capture.observation_id, &kept.recorded_at, &limits)
                     });
                     // Later analyses say what they miss. It doesn't stop the queue.
                     let is_kept = retired.is_ok();

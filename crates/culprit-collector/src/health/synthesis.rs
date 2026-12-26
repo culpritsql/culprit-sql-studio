@@ -14,6 +14,7 @@ pub(super) struct SynthesisHealth {
     oldest_queued_at: Option<chrono::DateTime<chrono::Utc>>,
     pub(super) updated_at: Option<Instant>,
     completed: u64,
+    without_news: u64,
     pub(super) failures: u64,
     retirement_pending: u64,
     lost_hours: u64,
@@ -50,6 +51,7 @@ impl CollectorHealth {
                     }
                 }
                 SynthesisTurn::Failed { .. } => synthesis.failures = synthesis.failures.saturating_add(1),
+                SynthesisTurn::NothingNew { .. } => synthesis.without_news = synthesis.without_news.saturating_add(1),
                 SynthesisTurn::Deferred { reason } => synthesis.deferred = Some(*reason),
                 SynthesisTurn::Idle => {}
             }
@@ -92,6 +94,7 @@ impl SynthesisHealth {
             ("pending_captures", u64::from(self.pending)),
             ("failed_captures", u64::from(self.failed)),
             ("completed_analyses_total", self.completed),
+            ("captures_without_news_total", self.without_news),
             ("failed_analyses_total", self.failures),
             ("durable_failed_analyses_total", self.failure_watermark.total),
             ("pending_retirement_total", self.retirement_pending),
