@@ -53,7 +53,6 @@ pub(super) fn named_update() -> ActivityObservation {
             statement_context: query.qualifiers.get("context_settings_id").cloned(),
             plan_hash: plan.qualifiers.get("plan_hash").cloned(),
             reserved_memory_bytes: None,
-            held: None,
         }),
         transaction: None,
     };

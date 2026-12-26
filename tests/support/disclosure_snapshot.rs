@@ -127,6 +127,7 @@ fn plant_catalog(snapshot: &mut SnapshotDraft) {
         is_disabled: false,
         state: None,
         maintained: None,
+        missing_parts: None,
         has_statistics: None,
         size_bytes: None,
         reads: None,

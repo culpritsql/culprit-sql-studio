@@ -1,7 +1,7 @@
 //! One original MariaDB node corpus for all offline consumers, without a provider/native qualification claim.
 use super::{
     CollectionDescription, ExportedRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription,
-    TelemetryRecord, galera_context,
+    TelemetryRecord,
 };
 use culprit_core::telemetry::NativeDataset;
 pub use culprit_core::telemetry::fixture::cases::GaleraCase;
@@ -128,7 +128,7 @@ pub fn galera_evidence(case: GaleraCase) -> (CollectionDescription, Vec<Telemetr
             },
         ),
     };
-    assert!(galera_context(&description).is_ok());
+    super::assert_replication_capture(&description);
     for record in &records {
         assert!(
             ExportedRecord::new_in(

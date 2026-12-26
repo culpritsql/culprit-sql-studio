@@ -137,6 +137,16 @@ pub mod worker_starvation;
 
 pub use culprit_core::telemetry::fixture::{ReadOnlyFixture, Recovery};
 
+/// MySQL and MariaDB recognize this capture as one read of a replication group, with the frame that it was read in.
+fn assert_replication_capture(source: &CollectionDescription) {
+    let SourceObservation::Snapshot { snapshot, scope: Some(culprit_core::facts::EngineFact::Mysql(fact)), .. } =
+        &source.observation
+    else {
+        panic!("a read with the scope of its engine")
+    };
+    assert!(fact.replication_capture(source, snapshot).is_some());
+}
+
 /// A read as the collector captured it, for a report that holds it. Tests of the Outbox and the stores check receipts.
 pub fn captured_read(
     source: CollectionDescription,

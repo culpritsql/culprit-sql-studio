@@ -2,8 +2,8 @@ use super::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnap
 use crate::capture_fixtures::database_properties::{DatabasePropertiesCase, database_properties_evidence};
 use culprit_model::coverage::StateSourceCoverage;
 use culprit_mssql::catalog::tables::{
-    MssqlFullTextChangeTracking, MssqlFullTextIndex, MssqlTableFullText, MssqlTableSizeSource, MssqlTableSnapshot,
-    MssqlTableStorageConfiguration, MssqlTableTemporalConfiguration,
+    MssqlFullTextChangeTracking, MssqlFullTextIndex, MssqlTableFullText, MssqlTableIndexOperation,
+    MssqlTableSizeSource, MssqlTableSnapshot, MssqlTableStorageConfiguration, MssqlTableTemporalConfiguration,
 };
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability;
@@ -74,6 +74,10 @@ pub fn table_full_text_evidence(case: TableFullTextCase) -> (CollectionDescripti
         is_heap: Some(false),
         size_source: MssqlTableSizeSource::Unavailable,
         tracked_by_cdc: Some(false),
+        index_operation: MssqlTableIndexOperation {
+            availability: MssqlCatalogAvailability::Available,
+            unfinished: None,
+        },
         full_text: MssqlTableFullText { availability, index },
         storage_configuration: MssqlTableStorageConfiguration {
             memory_optimized: Some(false),

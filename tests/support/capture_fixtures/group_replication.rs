@@ -1,7 +1,7 @@
 //! One exact original group/member corpus drives SDK, stores and local consumers without a provider.
 use super::{
     CollectionDescription, ExportedRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription,
-    TelemetryRecord, group_replication_context,
+    TelemetryRecord,
 };
 use culprit_core::telemetry::NativeDataset;
 pub use culprit_core::telemetry::fixture::cases::GroupReplicationCase;
@@ -149,7 +149,7 @@ pub fn group_replication_evidence(case: GroupReplicationCase) -> (CollectionDesc
             culprit_core::facts::MysqlFact::GroupReplicationScope { metadata: Box::new(metadata) },
         ),
     };
-    assert!(group_replication_context(&description).is_ok());
+    super::assert_replication_capture(&description);
     for record in &records {
         assert!(
             ExportedRecord::new_in(
