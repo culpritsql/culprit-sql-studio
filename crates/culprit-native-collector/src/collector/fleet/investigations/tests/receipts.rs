@@ -222,8 +222,13 @@ async fn a_read_that_has_ended_without_a_receipt_holds_nothing_and_is_not_asked_
             let questions = reads.iter().filter(|read| read.is_question).map(|read| read.at).collect::<Vec<_>>();
             let rest = Duration::from_secs(u64::from(super::super::FOCUSED_COOLDOWN_SECONDS));
             assert!(questions.windows(2).all(|pair| pair[1] - pair[0] >= rest), "{stop:?}: {questions:?}");
-            // An answer is there, although its incident doesn't name the read.
-            assert!(!questions.is_empty() && (stop.is_some() || questions.len() == 1), "{stop:?}: {questions:?}");
+            assert!(!questions.is_empty());
+            if stop.is_none() {
+                // The answers are there, although their incident doesn't name the reads. They came too late for a page
+                // that many wait for, so the 2nd, 4th, 8th and 16th poll and so on ask again.
+                let polls = polls_of(&reads, "saved-source").len();
+                assert!(questions.len() <= 1 + polls.ilog2() as usize, "{polls} polls: {questions:?}");
+            }
         }
     }
 }

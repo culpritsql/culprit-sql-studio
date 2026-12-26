@@ -2242,7 +2242,8 @@ the collector that takes one more poll. The incident still shows how long the se
 Everybody who waits behind the same session is one incident, for as long as that session's transaction goes on. Everybody
 who waits for the same page is one incident too. Such waits come and go within milliseconds, so one poll without them
 says little: the incident ends when the polls have covered 15 minutes without a wait for the page. If the wait returns
-later, a new incident names the previous one.
+later, a new incident names the previous one. A follow-up about the page that comes too late is asked again when the
+2nd, 4th, 8th, 16th poll and so on has seen the wait, until one finds it.
 
 An incident can owe several different follow-up questions. Each keeps its own original evidence, admission,
 result and answer. Completing one question does not discard another or replace the original analysis. All questions
@@ -2257,8 +2258,8 @@ the reason of the one that gave it first, and only that one replaces it. After a
 connection of an incident leads to another server and no other saved connection leads back to the first one, the incident
 says that its server no longer answers there. The collector doesn't ask the other server.
 
-A question that got an answer isn't asked a second time. If the answer lacks something, the incident goes on saying what
-was missing, also while later polls still see the request.
+A question that got an answer isn't asked a second time, except about a page that many wait for. If the answer lacks
+something, the incident goes on saying what was missing, also while later polls still see the request.
 
 A later activity sample that loses a statement token cannot cancel an unanswered question about an already pinned
 original. A token missing from the original remains missing. The native reader still checks the original request

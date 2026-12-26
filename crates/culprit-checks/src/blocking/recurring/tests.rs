@@ -164,6 +164,20 @@ fn a_question_that_came_too_late_is_asked_again_less_and_less_often() {
     assert_eq!(asked, [1, 2, 4, 8, 16, 32]);
 }
 
+/// Otherwise the poll that asks again would find the question closed, and nobody would ever ask it.
+#[test]
+fn a_question_stays_open_for_every_poll_that_may_ask_it_again() {
+    let late = Some(&DiagnosticAnalysisIssue::NativeContextGone);
+    let other = Some(&DiagnosticAnalysisIssue::EvidenceUnavailable);
+    let queued = Some(&DiagnosticAnalysisIssue::Queued);
+    for (is_open, issue, stays) in
+        [(false, late, true), (true, late, true), (true, queued, true), (true, None, true), (false, other, false)]
+    {
+        assert_eq!(may_ask_again(false, is_open, issue), stays, "{is_open} {issue:?}");
+        assert!(!may_ask_again(true, is_open, issue), "it has an answer");
+    }
+}
+
 #[test]
 fn the_words_count_samples_and_claim_nothing_about_the_time_between_them() {
     let mut polls = Polls::default();

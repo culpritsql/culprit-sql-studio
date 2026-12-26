@@ -137,11 +137,13 @@ async fn a_question_that_breaks_a_rule_at_every_try_says_so_in_the_end() {
             let issues = runtime.issues().await.into_iter().collect::<BTreeMap<_, _>>();
             let expected = if tries < 6 { Queued } else { GivenUp { rule: rule.to_owned(), tries: 6 } };
             assert_eq!(issues[refused], Some(expected), "{rule}, minute {minute}");
-            if is_answered {
-                assert_eq!(issues[neighbour.unwrap()], Some(NativeContextGone), "minute {minute}");
+            // It never waits for a question that nobody asks.
+            if let Some(neighbour) = neighbour {
+                assert_eq!(issues[neighbour], Some(NativeContextGone), "minute {minute}");
             }
         }
-        assert_eq!((tries, answers), (6, usize::from(has_neighbour)));
+        // The first question, and one more each time that twice as many polls have seen the page.
+        assert_eq!((tries, answers), (6, if has_neighbour { 5 } else { 0 }));
         let failing = runtime.fixture.outbox.records().failing();
         assert_eq!(failing.given_up_in_all(Stage::Questions), 1);
         let now = culprit_collector::clock::now().timestamp_millis();

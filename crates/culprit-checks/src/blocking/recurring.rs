@@ -128,8 +128,17 @@ pub fn is_over(case: &WaitRecurrence, watch: &PollWatch) -> bool {
 /// Whether to ask once more what an earlier question came too late for, when this poll saw the wait again. A page that is
 /// contended for hours gets only a few more questions.
 pub fn asks_again(case: &WaitRecurrence, has_answer: bool, issue: Option<&DiagnosticAnalysisIssue>) -> bool {
-    let came_too_late = matches!(issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
-    !has_answer && came_too_late && case.samples.is_power_of_two()
+    !has_answer && came_too_late(issue) && case.samples.is_power_of_two()
+}
+
+/// Whether the question stays open for such a poll after a read that brought no answer. `is_open` if a poll has asked again
+/// already.
+pub fn may_ask_again(has_answer: bool, is_open: bool, issue: Option<&DiagnosticAnalysisIssue>) -> bool {
+    !has_answer && (is_open || came_too_late(issue))
+}
+
+fn came_too_late(issue: Option<&DiagnosticAnalysisIssue>) -> bool {
+    matches!(issue, Some(DiagnosticAnalysisIssue::NativeContextGone))
 }
 
 /// How often the polls saw it. They don't see what happens between them.

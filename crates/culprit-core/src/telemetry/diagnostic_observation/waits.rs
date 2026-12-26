@@ -2,8 +2,8 @@
 use crate::telemetry::{ActivityFrameEvidence, ActivityObservation, DiagnosticEpisode, DiagnosticSignal};
 use culprit_check_kit::incident_limit::Trouble;
 use culprit_checks::blocking::{
-    Candidate, OpenCase, SharedWait, WaitCase, Waiting, Waits, asks_again, is_same_trouble, seen_again, shared_waits,
-    worth_opening,
+    Candidate, OpenCase, SharedWait, WaitCase, Waiting, Waits, asks_again, is_same_trouble, may_ask_again, seen_again,
+    shared_waits, worth_opening,
 };
 use culprit_protocol::{
     DiagnosticAnalysisStatus, NativeRecordIdentity, blocking::PollWatch, diagnostic_revision::Recurrence,
@@ -81,6 +81,12 @@ impl DiagnosticEpisode {
             (self.analysis, self.issue) = (DiagnosticAnalysisStatus::Pending, None);
         }
         self.recurrence = Some(Recurrence::Wait(case));
+    }
+
+    /// Whether a later poll can raise its general question once more, although a read for it has ended.
+    pub fn may_ask_again(&self) -> bool {
+        self.seen_waits().is_some()
+            && may_ask_again(self.report.is_some(), self.analysis.needs_work(), self.issue.as_ref())
     }
 }
 

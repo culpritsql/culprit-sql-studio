@@ -324,7 +324,7 @@ impl Investigations {
                 Use::Unknown => return Ok(()),
                 Use::Over => {
                     was_answered(owners.storage.outbox, intent, &state.job).await?;
-                    None
+                    came_too_late(owners.storage.outbox, intent).await?
                 }
                 Use::Impossible(issue) => Some(issue),
             };
@@ -684,6 +684,21 @@ pub(super) fn check_record(
 /// Its answer was used, so what went wrong on the way to it doesn't count any more.
 async fn was_answered(outbox: &Outbox, intent: &DiagnosticInvestigationIntent, job: &FocusedJob) -> Result<()> {
     outbox.records().went_well(Stage::Questions, &planning::saved_piece(&job.target, intent)?).await
+}
+
+/// A page that many wait for is still waited for when one read about it came too late. The journal keeps such a question
+/// open, so that it is asked again when its incident raises it. Without the incident nobody does.
+async fn came_too_late(
+    outbox: &Outbox,
+    intent: &DiagnosticInvestigationIntent,
+) -> Result<Option<DiagnosticAnalysisIssue>> {
+    // A shared question has a wider target than the incident that raised it.
+    let Some(asked_about) = intent.focus.activity_participant() else { return Ok(None) };
+    let checkpoint = outbox.diagnostic_checkpoint(&asked_about.target, DIAGNOSTIC_CONTROLLER_VERSION).await?;
+    let incidents = checkpoint.iter().flat_map(|checkpoint| &checkpoint.episodes);
+    let mut own = incidents.filter(|incident| incident.id == intent.episode_id);
+    let is_open = own.any(DiagnosticEpisode::may_ask_again);
+    Ok(is_open.then_some(DiagnosticAnalysisIssue::NativeContextGone))
 }
 
 /// This question breaks a rule. Returns what its incident says about it.

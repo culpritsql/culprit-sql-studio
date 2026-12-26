@@ -481,9 +481,13 @@ async fn admitted_missing_focus_keeps_lineage_and_original_after_terminal_retire
     assert!(runtime.scheduler.focused_keys().is_empty());
     assert!(runtime.fixture.outbox.investigation_parent_keys().await.unwrap().is_empty());
     let stage = intent.episode_stage_key().unwrap();
+    let remembers = |stage: Option<FocusedStage>| {
+        let Some(FocusedStage::Cancelled { key: asked, may_be_asked_again: false }) = stage else { return false };
+        asked == key
+    };
     assert!(
-        matches!(runtime.fixture.journal.focused_stage(&stage).await.unwrap(), Some(FocusedStage::Completed)),
-        "the incident is still open, so it remembers what was asked"
+        remembers(runtime.fixture.journal.focused_stage(&stage).await.unwrap()),
+        "only a later poll of the page can ask again"
     );
 
     let Harness { _directory: directory, inventory, outbox, journal, backend, .. } = runtime.fixture;
@@ -519,7 +523,7 @@ async fn admitted_missing_focus_keeps_lineage_and_original_after_terminal_retire
     let journal =
         crate::collector::fleet::FleetJournal::open(&directory.path().join("fleet"), &inventory, "one").await.unwrap();
     assert!(journal.focused_intents().await.unwrap().is_empty());
-    assert!(matches!(journal.focused_stage(&stage).await.unwrap(), Some(FocusedStage::Completed)));
+    assert!(remembers(journal.focused_stage(&stage).await.unwrap()));
     assert_eq!(backend.calls.captured.load(Ordering::SeqCst), 2);
 }
 

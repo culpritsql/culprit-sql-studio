@@ -838,6 +838,20 @@ fn an_answer_that_lacks_something_keeps_its_reason_whatever_a_search_finds() {
     assert_eq!(queued.issue, Some(DiagnosticAnalysisIssue::Queued), "another question is on its way");
 }
 
+/// Only a page that many wait for is worth another read after one that came too late.
+#[test]
+fn only_the_question_about_a_contended_page_stays_open_after_a_read_that_came_too_late() {
+    let mut episode = scenario().episode;
+    let late = Some(DiagnosticAnalysisIssue::NativeContextGone);
+    (episode.analysis, episode.issue) = (DiagnosticAnalysisStatus::Unresolved, late);
+    assert!(episode.seen_waits().is_some() && episode.may_ask_again());
+    let mut without_answer = episode.clone();
+    without_answer.issue = Some(DiagnosticAnalysisIssue::EvidenceUnavailable);
+    assert!(!without_answer.may_ask_again(), "another read would bring the same");
+    episode.recurrence = None;
+    assert!(!episode.may_ask_again());
+}
+
 #[test]
 fn a_result_that_cannot_be_used_ends_its_question_without_an_answer() {
     let (scenario, at) = (scenario(), "2020-01-01T01:00:00Z");

@@ -31,7 +31,8 @@ pub use output::output_blocking;
 pub(crate) use participants::around_the_waiter;
 pub use queue::metadata_queue;
 pub use recurring::{
-    SharedWait, asks_again, how_often, is_over, is_same_trouble, nobody_waits_for, seen_again, shared_waits, watched,
+    SharedWait, asks_again, how_often, is_over, is_same_trouble, may_ask_again, nobody_waits_for, seen_again,
+    shared_waits, watched,
 };
 pub use rounds::{is_long_at_work, watch_pauses};
 pub use seen::seen_in_hour;
