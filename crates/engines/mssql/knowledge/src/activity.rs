@@ -55,11 +55,10 @@ pub fn waits_sql(scope: WaitScope) -> String {
     let pool = matches!(scope, WaitScope::ElasticPool);
     let view = scope.view_name();
     let top = if pool { "/* culprit */ TOP (@P1) " } else { "" };
-    let order = if pool { "ORDER BY wait_type " } else { "" };
     format!(
         "SELECT {top}wait_type, waiting_tasks_count, wait_time_ms, signal_wait_time_ms, max_wait_time_ms FROM {view}
 WHERE waiting_tasks_count > 0 OR wait_time_ms > 0 OR signal_wait_time_ms > 0 OR max_wait_time_ms > 0
-{order}OPTION (MAXDOP 1)"
+OPTION (MAXDOP 1)"
     )
 }
 
