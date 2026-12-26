@@ -204,6 +204,13 @@ impl Context {
         Ok(SourcePartition::InstanceLocal { member: self.source_instance(), epoch: self.capture_context()?.epoch })
     }
 
+    /// This database's server read as the process of its pool. A process serves one pool, and a database that leaves the
+    /// pool gets another process, so the start of the process says whether it is still the same pool.
+    pub fn partition_of_pool(&self, pool: &SharedResourceIdentity) -> Result<SourcePartition> {
+        let process = self.process.as_ref().ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
+        Ok(crate::resources::pool::partition_of(pool, Some(&process.key()?)))
+    }
+
     pub fn connection_changed(&self, other: &Self) -> bool {
         self.connection_generation != other.connection_generation
     }

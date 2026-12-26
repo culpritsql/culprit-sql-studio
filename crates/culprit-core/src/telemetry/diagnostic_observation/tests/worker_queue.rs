@@ -12,7 +12,10 @@ use culprit_checks::{
     views::incident_history::{ReportedEpisode, shortened_list},
 };
 use culprit_model::{Counter, MeasurementScope, SharedResourceIdentity, SharedResourceKind, UtcInstant};
-use culprit_mssql::operations::queues::{QueueKind, QueueSample};
+use culprit_mssql::{
+    operations::queues::{QueueKind, QueueSample},
+    resources::pool,
+};
 use culprit_portable_roster::engine_ids::MSSQL;
 use culprit_protocol::CollectionTarget;
 
@@ -39,7 +42,7 @@ fn read(minute: u32, queue: QueueSample, before: Option<&DiagnosticCheckpoint>) 
         queue.kind.observation_key(),
         crate::facts::MssqlFact::Queue(queue).into(),
     );
-    observe(minute, database.into(), "operational-state", vec![row], true, before)
+    observe(minute, Place::served(database.into(), "operational-state"), vec![row], true, before)
 }
 
 /// The schedulers of an instance that several databases share. At each one so many tasks wait. Nobody polls it.
@@ -54,11 +57,53 @@ fn of_schedulers(
     is_all: bool,
     before: Option<&DiagnosticCheckpoint>,
 ) -> DiagnosticObservationUpdate {
+    let place = Place::served(CollectionTarget::Shared(instance()), "shared-operational-state");
+    observe(minute, place, rows_of(waiting), is_all, before)
+}
+
+/// The schedulers of the process that serves an elastic pool.
+fn of_a_pool(
+    minute: u32,
+    waiting: &[u64],
+    start: &str,
+    before: Option<&DiagnosticCheckpoint>,
+) -> DiagnosticObservationUpdate {
+    let at = at(minute);
+    let read = pool::fixture::of_process(&at, &at, Some(start));
+    let place = Place {
+        target: CollectionTarget::Shared(read.before.pool.clone()),
+        partition: read.partition(),
+        source: pool::MSSQL_POOL_OPERATIONAL_SOURCE,
+        pool: Some(read),
+    };
+    observe(minute, place, rows_of(waiting), true, before)
+}
+
+fn rows_of(waiting: &[u64]) -> Vec<crate::Observation> {
     let rows = (0..).zip(waiting).map(|(id, tasks)| {
         let sample = culprit_mssql::resources::schedulers::fixture::with_waiting(id, *tasks);
         crate::Observation::from_counters(culprit_mssql::read_sources::resources::SCHEDULERS.id, sample).unwrap()
     });
-    observe(minute, CollectionTarget::Shared(instance()), "shared-operational-state", rows.collect(), is_all, before)
+    rows.collect()
+}
+
+/// Whose read it is, and in which process.
+struct Place {
+    target: CollectionTarget,
+    partition: SourcePartition,
+    source: &'static str,
+    pool: Option<pool::MssqlPoolCurrentAuthority>,
+}
+
+impl Place {
+    fn served(target: CollectionTarget, source: &'static str) -> Self {
+        let partition = SourcePartition::InstanceLocal { member: Some(instance()), epoch: Some("startup".into()) };
+        Self { target, partition, source, pool: None }
+    }
+}
+
+fn at(minute: u32) -> String {
+    format!("2020-01-01T12:{minute:02}:00Z")
 }
 
 fn instance() -> SharedResourceIdentity {
@@ -72,26 +117,38 @@ fn instance() -> SharedResourceIdentity {
 
 fn observe(
     minute: u32,
-    target: CollectionTarget,
-    source: &str,
+    place: Place,
     rows: Vec<crate::Observation>,
     is_all: bool,
     before: Option<&DiagnosticCheckpoint>,
 ) -> DiagnosticObservationUpdate {
-    let at = format!("2020-01-01T12:{minute:02}:00Z");
+    let at = at(minute);
     let count = u32::try_from(rows.len()).unwrap();
+    let mut snapshot = StateSnapshotDescription {
+        dataset: SnapshotDataset::Operational,
+        observed_from: at.clone(),
+        observed_until: at.clone(),
+        records: count,
+        sources: vec![StateSourceCoverage::observed(rows[0].source.to_string(), count, is_all)],
+    };
+    let observation = match place.pool {
+        Some(authority) => {
+            let unread = pool::MSSQL_POOL_OPERATIONAL_SOURCES.iter().filter(|source| **source != rows[0].source);
+            let unsupported = |source: &&str| {
+                StateSourceCoverage::unavailable((*source).into(), culprit_model::ErrorCode::Unsupported, None)
+            };
+            snapshot.sources.extend(unread.map(unsupported));
+            let scope = crate::facts::MssqlFact::MssqlPoolCurrentScope { authority: Box::new(authority) };
+            SourceObservation::engine_snapshot(snapshot, scope.into())
+        }
+        None => SourceObservation::plain_snapshot(snapshot),
+    };
     let source = CollectionDescription {
-        target,
-        partition: SourcePartition::InstanceLocal { member: Some(instance()), epoch: Some("startup".into()) },
-        source: source.into(),
+        target: place.target,
+        partition: place.partition,
+        source: place.source.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::Operational,
-            observed_from: at.clone(),
-            observed_until: at.clone(),
-            records: count,
-            sources: vec![StateSourceCoverage::observed(rows[0].source.to_string(), count, is_all)],
-        }),
+        observation,
     };
     let roster = culprit_portable_roster::builtin_roster();
     // The collector numbers every capture that it keeps.
@@ -225,4 +282,21 @@ fn a_server_with_very_many_schedulers_lists_the_longest_queues_and_says_so() {
     assert_eq!(listed, (172..300).collect::<Vec<_>>(), "in the order of the read");
     assert_eq!(*left_out, 172);
     assert!(incident.native_guidance().signal_reasons.contains(&shortened_list(128, 172)));
+}
+
+#[test]
+fn the_schedulers_of_a_pool_are_one_queue_of_the_pool_in_one_process() {
+    let first = of_a_pool(0, &[3, 0, 2], "start", None);
+    assert!(first.checkpoint.episodes.is_empty());
+    let second = of_a_pool(5, &[3, 0, 2], "start", Some(&first.checkpoint));
+    let [incident] = &second.checkpoint.episodes[..] else { panic!("one shortage is one incident") };
+    let pool = pool::fixture::authority(&at(0), &at(0)).before.pool;
+    assert_eq!(incident.scope.target, CollectionTarget::Shared(pool));
+    assert_eq!(incident.scope.measurement_scope, MeasurementScope::Pool);
+
+    let restarted = of_a_pool(5, &[3, 0, 2], "another start", Some(&first.checkpoint));
+    assert!(restarted.checkpoint.episodes.is_empty(), "the first read of a new process");
+
+    let quiet = of_a_pool(20, &[0, 0, 0], "start", Some(&second.checkpoint));
+    assert!(quiet.checkpoint.episodes.iter().all(|incident| incident.lifecycle.has_ended()));
 }

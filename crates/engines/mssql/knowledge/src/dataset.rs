@@ -203,16 +203,13 @@ impl IncidentFamily {
         if target.engine() != crate::ID {
             return Err(Issue::UnsupportedSource);
         }
+        let in_a_pool = matches!(target, CollectionTarget::Shared(owner) if owner.kind == SharedResourceKind::Pool);
         let measurement = match (self, target) {
             // SQL Server withheld when the pool's process started. Then two reads can't be told to be of one process.
-            (Self::MemoryFailures, CollectionTarget::Shared(owner))
-                if owner.kind == SharedResourceKind::Pool && *partition == SourcePartition::Target =>
-            {
+            (Self::MemoryFailures | Self::WorkerQueues, _) if in_a_pool && *partition == SourcePartition::Target => {
                 return Err(Issue::NativeEpochUnavailable);
             }
-            (Self::MemoryFailures, CollectionTarget::Shared(owner)) if owner.kind == SharedResourceKind::Pool => {
-                MeasurementScope::Pool
-            }
+            (Self::MemoryFailures | Self::WorkerQueues, _) if in_a_pool => MeasurementScope::Pool,
             (Self::MemoryFailures, CollectionTarget::Shared(_))
             | (Self::WorkerQueues, CollectionTarget::Database(_) | CollectionTarget::Shared(_)) => {
                 MeasurementScope::Server
@@ -223,7 +220,7 @@ impl IncidentFamily {
         };
         partition.diagnostic_member(target, |kind| match kind {
             SharedResourceKind::Instance => true,
-            SharedResourceKind::Pool => self == Self::MemoryFailures,
+            SharedResourceKind::Pool => matches!(self, Self::MemoryFailures | Self::WorkerQueues),
             SharedResourceKind::Node if self == Self::WorkerQueues => true,
             SharedResourceKind::Node if self == Self::Cleanup => crate::replica::is_database_copy(target, partition),
             _ => false,
@@ -316,7 +313,7 @@ mod tests {
     }
 
     #[test]
-    fn memory_events_of_a_pool_belong_to_the_pool_and_the_start_of_its_process() {
+    fn the_counts_of_a_pool_belong_to_the_pool_and_the_start_of_its_process() {
         use culprit_model::{NativeIdentity, SharedResourceIdentity};
         let owner = |kind| SharedResourceIdentity {
             engine: crate::ID,
@@ -330,24 +327,24 @@ mod tests {
             member: Some(pool.clone()),
             epoch: epoch.map(str::to_owned),
         };
-        let failures = IncidentFamily::MemoryFailures;
-        assert_eq!(failures.qualify(&target, &process(Some("start"))), Ok(MeasurementScope::Pool));
-        for hidden in [SourcePartition::Target, process(None)] {
-            let refused = failures.qualify(&target, &hidden);
-            assert_eq!(refused, Err(DiagnosticInputIneligibility::NativeEpochUnavailable), "{hidden:?}");
-        }
-        assert_eq!(
-            IncidentFamily::WorkerQueues.qualify(&target, &process(Some("start"))),
-            Err(DiagnosticInputIneligibility::SharedOwnershipUnavailable)
-        );
-
         let server = owner(SharedResourceKind::Instance);
         let served = SourcePartition::InstanceLocal { member: Some(server.clone()), epoch: Some("start".into()) };
         let server = CollectionTarget::Shared(server);
-        assert_eq!(failures.qualify(&server, &served), Ok(MeasurementScope::Server));
+        for family in [IncidentFamily::MemoryFailures, IncidentFamily::WorkerQueues] {
+            assert_eq!(family.qualify(&target, &process(Some("start"))), Ok(MeasurementScope::Pool), "{family:?}");
+            for hidden in [SourcePartition::Target, process(None)] {
+                let refused = family.qualify(&target, &hidden);
+                assert_eq!(refused, Err(DiagnosticInputIneligibility::NativeEpochUnavailable), "{hidden:?}");
+            }
+            assert_eq!(family.qualify(&server, &served), Ok(MeasurementScope::Server));
+            assert_eq!(
+                family.qualify(&server, &SourcePartition::Target),
+                Err(DiagnosticInputIneligibility::SharedOwnershipUnavailable)
+            );
+        }
         assert_eq!(
-            failures.qualify(&server, &SourcePartition::Target),
-            Err(DiagnosticInputIneligibility::SharedOwnershipUnavailable)
+            IncidentFamily::Cleanup.qualify(&target, &process(Some("start"))),
+            Err(DiagnosticInputIneligibility::DatabaseReadOwnerUnavailable)
         );
     }
 }

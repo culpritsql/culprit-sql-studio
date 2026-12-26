@@ -115,6 +115,44 @@ async fn permission_unknown_role_and_transport_generation_change_cannot_publish_
     assert!(reader.capture_worker_starvation(&expected).await.is_err());
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
+#[tokio::test]
+async fn a_pool_is_asked_only_in_the_process_that_was_read_as_its_own() {
+    use culprit_model::{NativeIdentity, SharedResourceIdentity};
+    use culprit_protocol::source_read::SharedReadAuthority;
+
+    let pool = SharedResourceIdentity {
+        engine: crate::ID,
+        kind: SharedResourceKind::Pool,
+        namespace: NativeIdentity::new("fixture-server"),
+        native: NativeIdentity::new("fixture-pool"),
+    };
+    let mut io = FakeRead::new(replies(5)).with_generation(1);
+    let owner = crate::local_source::Context::read(&mut io, "fixture.invalid", 1433).await.unwrap();
+    let served = NativeReadContext {
+        target: CollectionTarget::Shared(pool.clone()),
+        partition: owner.partition_of_pool(&pool).unwrap(),
+        observed_from: owner.activity.at.clone(),
+        observed_until: owner.activity.at.clone(),
+        database_writable: None,
+    };
+    let asked = |context: &NativeReadContext| {
+        WorkerReadScope::Shared(crate::source_read::SharedResourceReadScope::from_context(context).unwrap())
+    };
+    let mut reader = activity_reader(replies(5));
+    let point = reader.capture_worker_starvation(&asked(&served)).await.unwrap().point;
+    assert_eq!((&point.worker_scope, &point.context.target), (&pool, &served.target));
+    assert_eq!(point.context.partition, served.partition);
+    assert_eq!(point.tasks.len(), 1);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+
+    let another = SourcePartition::InstanceLocal { member: Some(pool), epoch: Some("another start".into()) };
+    let restarted = NativeReadContext { partition: another, ..served };
+    let mut reader = activity_reader(replies(5));
+    let refused = reader.capture_worker_starvation(&asked(&restarted)).await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&refused), CollectionStop::SourceChanged);
+    assert!(reader.session().calls.iter().all(|call| !call.sql.contains("sys.dm_os_workers")));
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
 /// The collector's login has rights on its databases alone, and a pool shows its workers only to a server role.
 #[tokio::test]
 async fn a_login_without_server_rights_learns_which_right_shows_the_workers() {

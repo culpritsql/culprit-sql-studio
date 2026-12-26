@@ -201,7 +201,8 @@ impl SharedResourceReadScope {
 
 impl SharedReadAuthority for SharedResourceReadScope {
     fn accepts_target(target: &SharedResourceIdentity) -> bool {
-        target.engine == crate::ID && matches!(target.kind, SharedResourceKind::Instance | SharedResourceKind::Node)
+        target.engine == crate::ID
+            && matches!(target.kind, SharedResourceKind::Instance | SharedResourceKind::Node | SharedResourceKind::Pool)
     }
 
     fn from_context(context: &NativeReadContext) -> Result<Self> {

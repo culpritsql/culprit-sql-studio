@@ -63,7 +63,7 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.focused-request-memory", 9),
             ("mssql.cache-entry-memory", 3),
             ("mssql.task-space", 7),
-            ("mssql.worker-starvation", 2),
+            ("mssql.worker-starvation", 3),
             ("mssql.cleanup", 5),
             ("mssql.columnstore-rowgroups", 3),
             ("mssql.cdc", 3),
@@ -797,7 +797,7 @@ fn boxed_cpu_recipe_is_explicit_shared_instance_only_and_reserves_setup_inside_t
 #[test]
 fn worker_starvation_is_question_only_unqualified_and_preserves_the_setup_in_its_total() {
     let recipe = declarations().into_iter().find(|recipe| recipe.id == "mssql.worker-starvation").unwrap();
-    assert_eq!(recipe.version, 2);
+    assert_eq!(recipe.version, 3);
     assert_eq!(recipe.selector, SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation).selector());
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
@@ -806,7 +806,8 @@ fn worker_starvation_is_question_only_unqualified_and_preserves_the_setup_in_its
         vec![
             RecipeSubject::Database,
             RecipeSubject::Shared(SharedResourceKind::Instance),
-            RecipeSubject::Shared(SharedResourceKind::Node)
+            RecipeSubject::Shared(SharedResourceKind::Node),
+            RecipeSubject::Shared(SharedResourceKind::Pool)
         ]
     );
     assert_eq!(recipe.budget.max_queries, 14);
@@ -833,6 +834,15 @@ fn declared_node_followup_does_not_open_an_ordinary_or_foreign_provider_source()
     resource.engine = engine_ids::POSTGRES;
     assert!(!registrations().any(|entry| entry.accepts(&request)));
     assert!(unused_provider("fixture.invalid").telemetry_source(TelemetryRequest::Ordinary(&request)).is_err());
+}
+
+#[test]
+fn the_databases_of_a_pool_answer_for_the_workers_that_they_share() {
+    let registration = registrations().find(|entry| entry.read.id == "mssql.worker-starvation").unwrap();
+    let request = worker_request(&subject(RecipeSubject::Shared(SharedResourceKind::Pool)));
+    assert!(registration.accepts(&request));
+    let source = unused_provider("fixture.invalid").telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
+    assert_eq!(source.query_count(), 0);
 }
 
 #[test]

@@ -545,13 +545,14 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.worker-starvation",
-        version: 2,
+        version: 3,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Question(MssqlQuestion::WorkerStarvation),
         subjects: &[
             RecipeSubject::Database,
             RecipeSubject::Shared(SharedResourceKind::Instance),
             RecipeSubject::Shared(SharedResourceKind::Node),
+            RecipeSubject::Shared(SharedResourceKind::Pool),
         ],
         editions: platform::CATALOG_EDITIONS,
         sources: &[WORKER_QUEUE.id],

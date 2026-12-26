@@ -366,12 +366,17 @@ impl<Request: WorkerRequestObservation> MssqlWorkerStarvationPoint<Request> {
             && self.worker_scope.is_valid()
             && self.worker_scope.engine == crate::ID
             && matches!(&self.context.partition,SourcePartition::InstanceLocal{member:Some(member),epoch:Some(_)} if member==&self.worker_scope)
-            && matches!(self.worker_scope.kind, SharedResourceKind::Instance | SharedResourceKind::Node)
             && match &self.context.target {
-                CollectionTarget::Database(_) => self.context.database_writable.is_some(),
+                // The workers of a pool belong to the pool, whichever database the question was asked in.
+                CollectionTarget::Database(_) => {
+                    matches!(self.worker_scope.kind, SharedResourceKind::Instance | SharedResourceKind::Node)
+                        && self.context.database_writable.is_some()
+                }
                 CollectionTarget::ConfiguredConnection(_) => false,
                 CollectionTarget::Shared(owner) => {
-                    owner == &self.worker_scope && self.context.database_writable.is_none()
+                    owner == &self.worker_scope
+                        && crate::source_read::SharedResourceReadScope::accepts_target(owner)
+                        && self.context.database_writable.is_none()
                 }
             }
             && ObservationBounds::new(&self.context.observed_from, &self.context.observed_until)

@@ -15,7 +15,7 @@ use crate::row::{boolean, decode_row, integer, invalid_data};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::plan::PayloadUnavailable;
-use culprit_model::{ActivityKey, Error, ErrorCode, ObservationBounds, Result, t};
+use culprit_model::{ActivityKey, Error, ErrorCode, ObservationBounds, Result, SharedResourceKind, t};
 use culprit_protocol::activity::ActivityDetailStatus;
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
 use std::collections::{BTreeMap, BTreeSet};
@@ -78,7 +78,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let requests = checked_requests(population.frame, &before, &after);
         let final_owner = super::database_context::recheck(self, &owner).await?;
         let context = execution_context(&owner, &final_owner, expected)?;
-        let worker_scope = owner.source_instance().ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
+        let worker_scope = match &context.target {
+            CollectionTarget::Shared(shared) => shared.clone(),
+            _ => owner.source_instance().ok_or_else(|| CollectionStop::SourceUnavailable.error())?,
+        };
         let point = NativeWorkerStarvationPoint {
             context,
             worker_scope,
@@ -225,7 +228,13 @@ fn execution_context(
     expected: &WorkerReadScope,
 ) -> Result<NativeReadContext> {
     let mut context = before.completed(after)?;
-    if matches!(expected, WorkerReadScope::Shared(_)) {
+    if let WorkerReadScope::Shared(scope) = expected
+        && scope.target.kind == SharedResourceKind::Pool
+    {
+        context.partition = before.partition_of_pool(&scope.target)?;
+        context.target = CollectionTarget::Shared(scope.target.clone());
+        context.database_writable = None;
+    } else if matches!(expected, WorkerReadScope::Shared(_)) {
         let owner = before.source_instance().ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
         let partition = if let Some(instance) = &before.instance {
             if after.instance.as_ref() != Some(instance) {
