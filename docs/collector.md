@@ -1260,7 +1260,8 @@ Roll out a new pod to apply a configuration or connection change. The Helm chart
 in the pod template.
 
 Keep the projected AWS or Azure identity token on a dedicated read-only volume so it can rotate during a run.
-When a refresh fails, the collector goes on with its last credential until that one expires.
+An Azure token is renewed while the last one is still in use, so nothing waits for the identity service unless that
+token has expired. When a refresh fails, the collector goes on with its last credential until that one expires.
 Use an absolute token path. Each refresh reopens that path and reads at most 32 KiB of token data. On Unix,
 the two links used for a Kubernetes projection must stay under the token's parent directory. On a writable
 local volume the projection must belong to root or the runtime user and exclude group and other write access.
