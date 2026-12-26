@@ -27,7 +27,7 @@ impl Runtime {
     }
 
     /// Asks the only question in the queue and analyzes the answer.
-    async fn ask(&mut self) -> DiagnosticInvestigationIntent {
+    async fn ask_and_analyze(&mut self) -> DiagnosticInvestigationIntent {
         let intents = self.fixture.journal.focused_intents().await.unwrap();
         let [intent] = intents.try_into().expect("one question");
         let job = self.take_focus().await;
@@ -83,7 +83,7 @@ async fn a_page_is_asked_about_again_after_two_four_and_eight_polls_until_a_ques
                 }
                 let job = &runtime.scheduler.focused_state(&key).unwrap().job;
                 let first_seen_at = job.live.as_ref().expect("the wait can end at any moment").first_seen_at;
-                let question = runtime.ask().await;
+                let question = runtime.ask_and_analyze().await;
                 let request = question.focus.activity_participant().unwrap();
                 let TelemetryRecord::Activity(waits) = &runtime.fixture.backend.activity.records[0] else { panic!() };
                 assert_eq!(request.original.key, waits.key, "{case}: it's about the wait that this poll saw");
