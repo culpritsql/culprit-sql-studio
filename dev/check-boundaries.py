@@ -4170,7 +4170,7 @@ PLAIN_DIGESTS = {
     },
     "it covers names, IDs or the shape of a plan": {
         "ClickHouseOperatorShape.fingerprint", "MssqlAgentCapability.columns_sha256",
-        "SynthesisEngines.owners_sha256", "WorkName.sha256",
+        "SynthesisEngines.owners_sha256",
     },
     "it covers what Culprit itself wrote": {
         "BuiltinRecipeSafety.templates_sha256", "CaptureContext.schema_digest",
@@ -4184,6 +4184,21 @@ PLAIN_DIGESTS = {
 WRITTEN_TYPE = re.compile(r"#\[derive\([^\]]*\bSerialize\b[^\]]*\)\][^{;]*?\b(?:struct|enum)\s+(\w+)[^{;]*\{")
 PLAIN_DIGEST = re.compile(r"\b(\w*(?:sha256|digest|md5|fingerprint|definition_version|record_id)\w*)\s*:\s*(?:Option\s*<\s*)?(?:&\s*(?:'\w+\s*)?)?"
                           r"(?:culprit_model\s*::\s*)?(?:String|str|Digest|Value)\b")
+
+
+# SQL Server's handles hold a hash of the text with its values, so a field that somebody could be shown has the type for them.
+HANDLE_OWNER = Path("crates/engines/mssql")
+PLAIN_HANDLE = re.compile(r"\b(\w*handle)\s*:\s*(?:Option\s*<\s*)?(?:&\s*(?:'\w+\s*)?)?(?:String|str)\b")
+
+
+def verify_handles(root, rust):
+    """A handle of SQL Server is a `Handle` wherever it's written, and never plain text."""
+    for _, relative, module in modules_outside(root, rust):
+        if not relative.is_relative_to(HANDLE_OWNER): continue
+        for written in WRITTEN_TYPE.finditer(module.syntax):
+            end = after_balanced(module.syntax, written.end(), BRACES, "{")
+            refuse_found(PLAIN_HANDLE.search(module.syntax, written.end(), end), relative, module, rust,
+                         f"{written[1]} would show a handle, which holds a hash of a text with its values; use Handle")
 
 
 def verify_original_digests(root, rust):
@@ -4734,6 +4749,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_engine_owner_implementations(root, rust)
     verify_verdict_owner(root, rust)
     verify_reader_scopes(root, rust)
+    verify_handles(root, rust)
     if (gone := verify_shown_names(root, rust)) and rust.strict:
         raise RuntimeError(f"SHOWN_NAMES lists functions that are gone: {sorted(gone)}")
     if (gone := verify_original_digests(root, rust)) and rust.strict:

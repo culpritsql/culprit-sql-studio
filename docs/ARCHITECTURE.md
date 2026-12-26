@@ -1452,6 +1452,14 @@ captures stay apart by the ID of their read and their place in it. An ID proves 
 exchanged compares the reference itself or its `proof`, which covers the digests and has the type `OriginalDigest`.
 `dev/check-boundaries.py` refuses a digest in place of these IDs.
 
+SQL Server names texts and plans by handles, and most of them hold a hash of the text with its values. All of them have the
+type `Handle` ([`handle.rs`](../crates/engines/mssql/portable/src/handle.rs)). Every reader sees the handle of a procedure, a
+function or a trigger, which has nothing of the text. In place of any other one, a reader without the originals gets
+`withheld-1`, `withheld-2` and so on, and within one answer the same number is the same text. Such a reader still finds the
+statement on the server by its `query_hash`, its plan hash or its ID in Query Store. A shared type keeps such a name in the
+`original` of a `NativeIdentity` or in a `NativeValue`, and the engine's package decides which names go there. Two cached
+statements that differ only in their handles get numbers, so that their keys differ and still say nothing about the text.
+
 What is written for a reader never gets into a store. A surface opens the scope of a reader, and without one its writer
 assumes a reader without the originals (`for_any_reader`). Whatever writes a file, a journal, a warehouse row or a digest does
 it with `for_the_store`, which leaves that scope. `dev/check-boundaries.py` refuses a reader's scope in any other package.

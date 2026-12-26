@@ -1869,9 +1869,29 @@ class OriginalDigestTests(unittest.TestCase):
         self.verify("#[derive(Serialize)]\npub struct Row { pub id: String }\nfn of(row_sha256: String) {}")
 
     def test_a_reason_goes_with_its_field(self):
-        gone = self.verify("#[derive(Serialize)]\npub struct WorkName { pub sha256: Digest }")
-        self.assertNotIn("WorkName.sha256", gone)
+        gone = self.verify("#[derive(Serialize)]\npub struct Sql { pub sha256: Digest }")
+        self.assertNotIn("Sql.sha256", gone)
         self.assertIn("RowReceipt.payload_digest", gone)
+
+
+class HandleTests(unittest.TestCase):
+    def verify(self, source, package="engines/mssql/knowledge"):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "crates" / package / "src").mkdir(parents=True)
+            (root / "crates" / package / "Cargo.toml").write_text('[package]\nname = "tested"\n')
+            (root / "crates" / package / "src/lib.rs").write_text(source)
+            BOUNDARIES.verify_handles(root, BOUNDARIES.RustSources(root))
+
+    def test_a_handle_is_written_only_with_its_own_type(self):
+        for field in ("pub sql_handle: String", "plan_handle: Option<String>", "pub last_handle: &'a str"):
+            with self.subTest(field=field), self.assertRaisesRegex(RuntimeError, "use Handle"):
+                self.verify(f"#[derive(Clone, Serialize)]\npub struct Row<'a> {{ pub id: String, {field} }}")
+        for source in ("#[derive(Serialize)]\npub struct Row { pub sql_handle: Handle, plan_handle: Option<Handle> }",
+                       "pub struct Asked { sql_handle: String }"):
+            with self.subTest(source=source):
+                self.verify(source)
+        self.verify("#[derive(Serialize)]\npub struct Row { pub handle: String }", "culprit-model")
 
 
 class ShownNameTests(unittest.TestCase):
