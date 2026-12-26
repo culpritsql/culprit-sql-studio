@@ -1,6 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
+      "incident.unanswered.clickhouse.long_request": "3a91bfde6dc748a04815cd6811a1751ef18278a0201f8e3da6830a19c446c11b",
       "provider.clickhouse.check": "534f3dfbed17c71419356a570c569090c4d4d1032b1f3e411868da05fef45168",
       "provider.clickhouse.check_description": "2b32d4012e4d959e8a198ab46ceb4a24d1a86b443f1aab9c22039dc943cd5e98",
       "provider.clickhouse.compare": "60fa4a06c95e071230095dae592d35e2f5ee660ab09f4fbe693970d339ce20fc",
@@ -77,6 +78,7 @@
       "provider.clickhouse.verify": "4257f10964089be46263b039b8e839704d0709d8d5833e81679555a138f2dea7"
     }
   },
+  "incident.unanswered.clickhouse.long_request": "system.query_log contient ses exécutions précédentes. Comparez le nombre de lignes qu’elles ont lues et la mémoire qu’elles ont utilisée.",
   "provider.clickhouse.check": "Défaillances opérationnelles ClickHouse",
   "provider.clickhouse.check_description": "Exceptions de requêtes initiales, mutations en échec, anomalies de réplica et insertions asynchrones rejetées enregistrées par le nœud observé.",
   "provider.clickhouse.compare": "Les familles comparées représentent {share} du temps de requête enregistré.",

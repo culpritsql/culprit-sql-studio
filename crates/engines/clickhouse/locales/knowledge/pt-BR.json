@@ -1,6 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
+      "incident.unanswered.clickhouse.long_request": "3a91bfde6dc748a04815cd6811a1751ef18278a0201f8e3da6830a19c446c11b",
       "provider.clickhouse.copied": "893a0840f09729d8276cd7bf77cda112be79cd3c0cd5d7a6829cc8098f98eca4",
       "provider.clickhouse.copy_selection": "640e437c3ed8b0609bea6d76d96086b59a69ba1100ed51a1059b98ee43841b54",
       "provider.clickhouse.counted_failures": "868c1b0847dd1ea8a572e31498fe217a59b1e57af0ec76185bb6d474fa19b36a",
@@ -11,6 +12,7 @@
       "provider.clickhouse.part_context": "f4168d7f986eb99fa3af1b5a621aadb86ec317e185a878deb3da9d0359de5293"
     }
   },
+  "incident.unanswered.clickhouse.long_request": "system.query_log tem as execuções anteriores. Compare quantas linhas elas leram e quanta memória usaram.",
   "provider.clickhouse.copied": "Seleção copiada para esta execução.",
   "provider.clickhouse.copy_selection": "Copiar seleção do coletor",
   "provider.clickhouse.counted_failures": "No período lido, a instrução falhou dessa forma em {failures} das suas {runs} execuções.",
