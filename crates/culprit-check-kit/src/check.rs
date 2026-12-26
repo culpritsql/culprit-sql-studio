@@ -5,6 +5,7 @@ use culprit_model::{
         Actionability, Category, CheckInfo, Confidence, DashboardSignalSlot, ElapsedTimeExplanation, Finding,
         FindingFacts, FindingRole, Impact, IndexAdviceRole, QueryRef, Subject, SubjectKind, VerificationBasis,
     },
+    format,
     i18n::MessageValue,
     outlook::LimitReading,
     t,
@@ -438,7 +439,8 @@ struct CutList {
 
 impl CutList {
     fn said(self) -> String {
-        t!("check.list.worst_of", listed = self.listed.to_string(), found = self.found.to_string())
+        let [listed, found] = [self.listed, self.found].map(|cases| format::count(cases as f64));
+        t!("check.list.worst_of", listed = listed, found = found)
     }
 }
 
