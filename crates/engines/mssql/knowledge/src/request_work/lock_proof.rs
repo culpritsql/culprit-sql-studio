@@ -9,7 +9,10 @@
 //!
 //! The list of locks shows whose lock it is. Without it, the session can also hold the lock through an open cursor.
 use super::{decode_statement_identity, mssql_module_of_handle};
-use crate::activity::locks::MssqlObjectLockMode;
+use crate::activity::locks::{
+    MssqlObjectLockMode,
+    list::{LockList, MAX_LISTED_LOCKS},
+};
 use crate::row::{
     NativeRow, boolean, integer, invalid_data, only, optional_boolean, optional_integer, optional_text, text,
 };
@@ -26,8 +29,6 @@ pub(crate) mod tests;
 
 /// One read asks about this many heads.
 pub const MAX_LOCK_HEADS: usize = 12;
-/// SQL Server lists all locks of the server for each read of them. This many cost about 0.3 seconds of CPU.
-pub const MAX_LISTED_LOCKS: u64 = 250_000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LockTakers {
@@ -47,19 +48,6 @@ impl LockTakers {
         let takers = vec![LockTaker::Unknown(reason); heads];
         Self { takers, held: vec![None; heads], list: LockList::Unknown, read_at: None, failed: None }
     }
-}
-
-/// Whether SQL Server gave the list of its locks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LockList {
-    Read,
-    /// The login lacks the right that [`missing_right`](crate::activity::reads::visibility::missing_right) names.
-    Refused,
-    /// The server holds more locks than Culprit lists.
-    TooLong {
-        held: u64,
-    },
-    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -411,16 +399,9 @@ const READ_ONLY: i64 = 2;
 impl Look {
     fn read(row: &NativeRow) -> Result<Self> {
         let locks = optional_text(row, "locks")?;
-        let held = optional_integer(row, "locks_held")?.and_then(|held| u64::try_from(held).ok());
         Ok(Self {
             at: canonical_time(&text(row, "read_at")?)?,
-            list: match (text(row, "list")?.as_str(), held) {
-                ("read", _) => LockList::Read,
-                ("refused", _) => LockList::Refused,
-                ("too-long", Some(held)) => LockList::TooLong { held },
-                ("unknown", _) => LockList::Unknown,
-                _ => return Err(invalid_data()),
-            },
+            list: LockList::read(row)?,
             all_visible: boolean(row, "all_visible")?,
             clr_enabled: optional_integer(row, "clr_enabled")?,
             started: match text(row, "started")?.as_str() {

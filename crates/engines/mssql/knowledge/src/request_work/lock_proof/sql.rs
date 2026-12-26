@@ -1,8 +1,10 @@
 //! One look at the current request of each head, its transaction and its locks on the resource that others wait for.
+use crate::activity::locks::list::if_short_enough;
 use crate::activity::reads::visibility::{MISSING_RIGHT_ERRORS, SERVER_STATE};
 
 pub fn query() -> String {
     TEMPLATE
+        .replace("{LISTED}", &if_short_enough(LISTED))
         .replace("{SERVER_STATE}", SERVER_STATE)
         .replace("{MISSING_RIGHT_ERRORS}", MISSING_RIGHT_ERRORS)
         .replace("{NO_ACCESS_TO_DATABASE}", NO_ACCESS_TO_DATABASE)
@@ -12,12 +14,14 @@ pub fn query() -> String {
 /// `master`, although the login may read everything else here.
 const NO_ACCESS_TO_DATABASE: &str = "916";
 
-// SQL Server builds all rows of sys.dm_tran_locks before a filter applies, and it also does that once more for each
-// join with the same view. So the view is read once for all heads, and only after a counter has said how many locks the
-// server holds. The hints keep it on the outer side.
-// SQL Server 2025 brings that counter up to date only while somebody takes many locks. It can stay high for a while
-// after they are gone, and then the list isn't read although it could be.
-//
+/// The locks of all heads. The hints keep the list on the outer side.
+const LISTED: &str =
+    "  INSERT @lock SELECT h.session_id,l.request_mode,l.request_status,l.request_owner_type,l.request_owner_id
+   FROM sys.dm_tran_locks l JOIN @head h ON h.session_id=l.request_session_id
+   AND l.resource_type=h.kind AND l.resource_database_id=h.database_id AND l.resource_description=h.description
+   AND (h.entity_id IS NULL OR l.resource_associated_entity_id=h.entity_id)
+   AND (h.partition_id IS NULL OR l.resource_lock_partition=h.partition_id) OPTION(FORCE ORDER,LOOP JOIN,MAXDOP 1);";
+
 // A refused view costs only its own answer. sys.dm_exec_cursors refuses nothing: it returns no rows, as for a session
 // without a cursor. `all_visible` tells the two apart.
 //
@@ -65,18 +69,7 @@ INSERT @request SELECT h.session_id,r.command,r.nest_level,r.plan_handle FROM @h
 SELECT @clr=CONVERT(int,value_in_use) FROM sys.configurations WHERE name=N'clr enabled';
 DECLARE @lock table(session_id smallint,mode nvarchar(60),status nvarchar(60),owner nvarchar(60),owner_id bigint);
 BEGIN TRY
- SELECT @held=MAX(cntr_value) FROM sys.dm_os_performance_counters
-  WHERE counter_name=N'Lock Blocks' AND object_name LIKE N'%:Memory Manager%';
- IF @held>@most SET @list='too-long';
- IF @held<=@most
- BEGIN
-  INSERT @lock SELECT h.session_id,l.request_mode,l.request_status,l.request_owner_type,l.request_owner_id
-   FROM sys.dm_tran_locks l JOIN @head h ON h.session_id=l.request_session_id
-   AND l.resource_type=h.kind AND l.resource_database_id=h.database_id AND l.resource_description=h.description
-   AND (h.entity_id IS NULL OR l.resource_associated_entity_id=h.entity_id)
-   AND (h.partition_id IS NULL OR l.resource_lock_partition=h.partition_id) OPTION(FORCE ORDER,LOOP JOIN,MAXDOP 1);
-  SET @list='read';
- END;
+{LISTED}
 END TRY
 BEGIN CATCH
  IF ERROR_NUMBER() NOT IN({MISSING_RIGHT_ERRORS}) THROW;
