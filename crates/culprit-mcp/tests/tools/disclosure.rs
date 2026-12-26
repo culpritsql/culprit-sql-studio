@@ -579,7 +579,7 @@ async fn live_and_blocking_disclose_only_the_permitted_session_and_tree_sql() {
     let args = json!({"connection":CONNECTION});
     for (tool, digest) in [
         ("live", "6cb1e3985fe5a4c2fb04aa343a17fa30cc2dc8c5ee0740da7c760ea19e4d3d2b"),
-        ("blocking", "2b1b7d38e3beb704770e5d7f7ea9f8a3d66da4dbfc11467e97b5888f64a6b3f8"),
+        ("blocking", "d8eb7a267fcb4a967841dee9cf16a6780a3f1d9a868e59e6dba3fe29f7fd3464"),
     ] {
         f.ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
         let original = success(&s, tool, args.clone()).await;

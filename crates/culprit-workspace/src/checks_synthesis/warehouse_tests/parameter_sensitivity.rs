@@ -678,6 +678,7 @@ async fn recycled_incarnations_vanished_plans_and_compilation_followups_preserve
         assert!(incident.entry.reasons.iter().any(|text| text.as_str() == expected_reason));
     }
 
+    let (mut compiled, mut unmatched) = (vec![], vec![]);
     for (idx, case) in QueryCompilationFollowupCase::ALL.iter().copied().enumerate() {
         let seq = 8_850_500 + idx as u64 * 10;
         let orig = query_compilation_followup_original();
@@ -807,12 +808,24 @@ async fn recycled_incarnations_vanished_plans_and_compilation_followups_preserve
         assert_eq!(incident.with(Role::Affected).len(), 1);
         assert!(incident.others().is_empty(), "{case:?}");
         assert!(incident.original_interval.is_some());
+        let claims: std::collections::BTreeSet<_> =
+            incident.case.claims.iter().map(|claim| claim.text.text().to_owned()).collect();
         if matches!(case, QueryCompilationFollowupCase::Exact | QueryCompilationFollowupCase::Partial) {
-            assert!(!incident.claimed().is_empty(), "{case:?}");
+            compiled.push((case, claims));
             assert!(incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.compilation.limit.lifetime")));
         } else {
-            assert!(incident.claimed().is_empty(), "changed/missing/unavailable {case:?} attaches no foreign entry");
+            unmatched.push((case, claims));
         }
+    }
+    // The hour says how often the statement failed. Only a compilation of the same query adds something to that.
+    let [(_, failures), others @ ..] = unmatched.as_slice() else { panic!() };
+    assert!(!failures.is_empty());
+    for (case, claims) in others {
+        assert_eq!(claims, failures, "changed/missing/unavailable {case:?} attaches no foreign entry");
+    }
+    assert_eq!(compiled.len(), 2);
+    for (case, claims) in &compiled {
+        assert!(claims.is_superset(failures) && claims.len() > failures.len(), "{case:?}: {claims:?}");
     }
 }
 
