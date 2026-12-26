@@ -1,12 +1,14 @@
 //! Which procedures a wait hit most often. Whoever waits is affected, and that says nothing about who caused the wait.
-use super::taking_part::{SeenAt, waits_for};
+use super::taking_part::SeenAt;
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
     request_code::CodeContent,
-    wait_resources::ObservedWaitResource,
 };
-use culprit_protocol::activity::{ActivityLock, NativeSessionDetails, RequestPoint};
+use culprit_protocol::{
+    activity::{ActivityLock, NativeSessionDetails, RequestPoint},
+    blocking::Contended,
+};
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
@@ -15,9 +17,9 @@ const MAX_NAMED: usize = 3;
 /// Counted from the rows of one poll. `None` if only one request waited, or if nobody knows the name of a procedure.
 pub fn hit_most_often<N: NativeSessionDetails + Clone, L: ActivityLock + Clone>(
     seen: &SeenAt<'_, '_, RequestPoint<N, L>>,
-    resource: &ObservedWaitResource,
+    contended: &Contended,
 ) -> Option<Message> {
-    let waiting = seen.index.by_key().values().filter(|row| waits_for(row, resource));
+    let waiting = seen.index.by_key().values().filter(|row| row.waits_for(contended));
     let mut procedures = BTreeMap::<String, u32>::new();
     let mut all = 0_u32;
     // Somebody whose procedure isn't known, or whom the poll missed, can have run one of those that are named.

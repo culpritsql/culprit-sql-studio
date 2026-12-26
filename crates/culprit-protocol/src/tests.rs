@@ -817,6 +817,7 @@ fn export_protocol_declarations() {
     blocking::HeadKind::export(&config).unwrap();
     blocking::CaseLink::export(&config).unwrap();
     blocking::EarlierTexts::export(&config).unwrap();
+    blocking::Contended::export(&config).unwrap();
     blocking::EndedCase::export(&config).unwrap();
     blocking::LongRequest::export(&config).unwrap();
     blocking::LongRun::export(&config).unwrap();

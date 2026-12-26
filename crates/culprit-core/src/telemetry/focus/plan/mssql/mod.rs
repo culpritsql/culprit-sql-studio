@@ -61,7 +61,7 @@ impl DiagnosticEpisode {
         if original.scope != ActivityScopeBasis::RequestDatabase {
             return Ok(MissingIdentity::Database.into());
         }
-        if signal.work() == RequestWork::Unnamed {
+        if original.work() == RequestWork::Unnamed {
             return Ok(MissingIdentity::Statement.into());
         }
         let question = if compilation {

@@ -6,9 +6,12 @@
 use culprit_model::{
     Counter, Digest,
     resources::{CLEANUP_ATTENTION_AGE_SECONDS, REPLICA_BEHIND_BYTES},
-    wait_resources::ObservedWaitResource,
 };
-use culprit_protocol::{blocking::SampledWait, derived_diagnosis::responsibility::Responsibility, recipes::Trigger};
+use culprit_protocol::{
+    blocking::{Contended, SampledWait},
+    derived_diagnosis::responsibility::Responsibility,
+    recipes::Trigger,
+};
 use std::{borrow::Cow, time::Duration};
 
 /// From so many new errors between two reads on, a counter says that something is wrong now.
@@ -200,8 +203,9 @@ pub trait Trouble {
     /// What this request has in common with others in the same trouble, in the words of its owner. It is only compared.
     /// `None` if it shares nothing.
     fn shared_trouble(&self) -> Option<Cow<'_, str>>;
-    /// What many requests wait for at once, each of them only for a moment. One poll without such a wait says little.
-    fn contended_resource(&self) -> Option<&ObservedWaitResource>;
+    /// What many requests wait for at once, each of them only for a moment. One poll without such a wait says little. Then
+    /// everybody who waits for it has the same incident.
+    fn contended(&self) -> Option<Contended>;
 }
 
 /// Either of the two is enough. Many sessions that wait at once count only if they still do in the next poll, because

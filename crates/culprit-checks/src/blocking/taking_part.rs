@@ -17,7 +17,7 @@ use culprit_protocol::{
         AskedChain, ChainAnswer, ChainMember, ChainRead, ChainReads, LockTaker, NativeSessionDetails, PreviousRequest,
         RequestCode, RequestPoint, RequestWork, SessionKind, WorkText,
     },
-    blocking::{BlockingClassifier, WaitNode, WaitPosition},
+    blocking::{BlockingClassifier, Contended, WaitNode, WaitPosition},
     derived_diagnosis::participants::{
         DerivedActor, DerivedEarlierText, DerivedParticipant, DerivedParticipants, DerivedRelation, DerivedSharedWait,
         DerivedSighting, DerivedStatementProof, DerivedStatementSupport, DerivedWaitBlocker, DerivedWaitCount,
@@ -112,41 +112,40 @@ fn with_text<N, L>(mut row: RequestPoint<N, L>, text: WorkText<'_>) -> RequestPo
     row
 }
 
-/// Everybody whom waits connect with `key`, and everybody who waits for `resource`. If the request itself waited for the
-/// memory of a query, also everybody who had some.
+/// Everybody whom waits connect with `key`, and everybody who waits for the same as others in this case. If the request
+/// itself waited for the memory of a query, also everybody who had some.
 ///
-/// One case has a fixed size. The request itself comes first, then those at the end of a chain, those in the middle, and
-/// the ones who waited longest. The others are counted.
+/// One case has a fixed size. The request itself comes first, then those at the end of a chain, those in the middle, those
+/// with the most memory, and the ones who waited longest. The others are counted.
 pub fn taking_part<N: NativeSessionDetails + Clone, L: ActivityLock + Clone>(
     seen: &SeenAt<'_, '_, RequestPoint<N, L>>,
     key: &ActivityKey,
-    resource: Option<&ObservedWaitResource>,
+    contended: Option<&Contended>,
     classifier: &(impl BlockingClassifier + ?Sized),
 ) -> Result<DerivedParticipants> {
     let waits = Waits::for_anything(seen.index, seen.sees_every_waiter);
-    let (groups, candidates) = candidates(seen, &waits, key, resource);
-    let holding_memory = holding_memory(seen, key, &candidates);
-    let case = Case {
-        seen,
-        groups,
-        candidates,
-        holding_memory,
-        start_times_round_to_ms: classifier.start_times_round_to_ms(),
-    };
+    let (groups, mut candidates) = candidates(seen, &waits, key, contended);
+    let mut holding_memory = holding_memory(seen, key, &candidates);
+    // However many wait, the case has room for those who had what they wait for.
+    let first = candidates.partition_point(|one| one.rank(key) < ONLY_WAITS);
+    let largest = holding_memory.drain(..holding_memory.len().min(LARGEST_WITH_MEMORY)).collect::<Vec<_>>();
+    candidates.splice(first..first, largest);
+    candidates.append(&mut holding_memory);
+    let case = Case { seen, groups, candidates, start_times_round_to_ms: classifier.start_times_round_to_ms() };
     largest_that_fits(|most| case.listing(most))
 }
 
-/// The others that a follow-up asks about: those of the chain, and those who wait for `resource`. Those who blocked come
+/// The others that a follow-up asks about: those of the chain, and those who wait for the same. Those who blocked come
 /// first, because one question has room for few of them. Of those who only wait and all run the same, one is enough: its text is the text of all.
 ///
 /// A server that forgets what has ended can't answer, so nobody is asked about there.
 pub fn rest_of_the_chain<N: NativeSessionDetails + Clone, L: ActivityLock + Clone>(
     seen: &SeenAt<'_, '_, RequestPoint<N, L>>,
     key: &ActivityKey,
-    resource: Option<&ObservedWaitResource>,
+    contended: Option<&Contended>,
 ) -> AskedChain {
     let waits = Waits::for_anything(seen.index, seen.sees_every_waiter);
-    let (_, candidates) = candidates(seen, &waits, key, resource);
+    let (_, candidates) = candidates(seen, &waits, key, contended);
     let mut known: Vec<_> = seen.index.by_key().get(key).map(|row| row.work()).into_iter().collect();
     let mut others = Vec::new();
     for one in &candidates {
@@ -161,6 +160,11 @@ pub fn rest_of_the_chain<N: NativeSessionDetails + Clone, L: ActivityLock + Clon
     AskedChain::of(others)
 }
 
+/// The rank of somebody whom nobody waits for.
+const ONLY_WAITS: u8 = 3;
+/// So many of those who had memory come before the ones who only wait.
+const LARGEST_WITH_MEMORY: usize = 8;
+
 /// The groups of a case, and everybody in it.
 type Concerned<'w, 'a, Row> = (Vec<&'w WaitGroup<'a, Row>>, Vec<Candidate<'a, Row>>);
 
@@ -169,10 +173,10 @@ fn candidates<'w, 'a, N: NativeSessionDetails, L: ActivityLock>(
     seen: &SeenAt<'_, 'a, RequestPoint<N, L>>,
     waits: &'w Waits<'a, RequestPoint<N, L>>,
     key: &ActivityKey,
-    resource: Option<&ObservedWaitResource>,
+    contended: Option<&Contended>,
 ) -> Concerned<'w, 'a, RequestPoint<N, L>> {
     let own = session_party(&key.session);
-    let wanted = |row: &RequestPoint<N, L>| resource.is_some_and(|resource| waits_for(row, resource));
+    let wanted = |row: &RequestPoint<N, L>| contended.is_some_and(|contended| row.waits_for(contended));
     let concerns = |group: &&WaitGroup<'_, RequestPoint<N, L>>| {
         group.node(&own).is_some() || group.edges.iter().any(|edge| wanted(edge.waiter))
     };
@@ -216,7 +220,6 @@ struct Case<'c, 'f, 'a, N, L> {
     seen: &'c SeenAt<'f, 'a, RequestPoint<N, L>>,
     groups: Vec<&'c WaitGroup<'a, RequestPoint<N, L>>>,
     candidates: Vec<Candidate<'a, RequestPoint<N, L>>>,
-    holding_memory: Vec<Candidate<'a, RequestPoint<N, L>>>,
     start_times_round_to_ms: u64,
 }
 
@@ -352,7 +355,7 @@ impl<'a, N, L> Candidate<'a, RequestPoint<N, L>> {
         } else if self.waiters > 0 {
             2
         } else {
-            3
+            ONLY_WAITS
         }
     }
 
@@ -377,7 +380,7 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, 
     fn listing(&self, most: usize) -> Result<DerivedParticipants> {
         let mut taken = DerivedParticipants::default();
         let mut listed = Listed::default();
-        for one in self.candidates.iter().chain(&self.holding_memory).take(most) {
+        for one in self.candidates.iter().take(most) {
             let Some(participant) = self.participant(one) else { continue };
             let id = taken.add(participant?)?;
             if one.waiters > 0 {
@@ -387,7 +390,7 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, 
                 listed.requests.insert(&row.key, id);
             }
         }
-        taken.omitted_entries = count(self.candidates.len() + self.holding_memory.len() - taken.entries.len());
+        taken.omitted_entries = count(self.candidates.len() - taken.entries.len());
         self.connect(&listed, &mut taken)?;
         self.share(&mut taken)?;
         Ok(taken)
@@ -590,10 +593,6 @@ fn with_lock(
         // Without the lock that it is about, an answer proves nothing.
         (None, _) | (Some(_), None) => Ok(participant),
     }
-}
-
-pub(super) fn waits_for<N, L>(row: &RequestPoint<N, L>, resource: &ObservedWaitResource) -> bool {
-    row.request_wait().is_some_and(|wait| wait.identified_resources.contains(resource))
 }
 
 fn count(number: usize) -> u32 {

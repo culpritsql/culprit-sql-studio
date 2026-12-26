@@ -1720,9 +1720,10 @@ to 17 seconds after the poll, because other polls that are due at the same momen
 its start, with three exceptions. One that has waited 8 minutes for its turn, or that is late, may hold it up for 15
 seconds at most. After its pool has refused a follow-up, one read can go first, as described above. So can a read whose
 pool has waited ten minutes. A first follow-up that was refused because the server is at its limit stays a first one. A repeated one waits 60 seconds. When a complete
-poll shows that the request has ended, its open question is closed as gone and nothing is read for it. A page that many
-requests wait for is different: one poll easily misses such a wait, so its question stays open until the page was quiet
-for 15 minutes.
+poll shows that the request has ended, its open question is closed as gone and nothing is read for it. A page, query
+memory, compiling, a worker or the log rate is different, because many requests can wait for it one after the other, and
+one poll easily misses such a wait. So the question stays open until nobody was seen to wait for 15 minutes, and it can
+be asked about any request that waits.
 
 The first follow-up about a lock wait also goes before the polls that are due, because the statement that took the lock
 can be gone in seconds. It does that once after each activity poll of its database, and only if every poll still starts
@@ -2221,7 +2222,8 @@ question fails, the poll keeps its sessions and says that the blockers weren't r
 
 Every busy database has short waits, aborted runs and single errors. They stay in the captured rows, in the reports and
 in the evidence of other incidents. They open no incident and ask no question until they reach a limit. An open incident
-goes on below its limit.
+goes on below its limit. Everybody who waits for the same page, or for query memory, compiling, a worker or the log rate,
+has one incident together. It names all of them, and it ends when no complete poll saw such a wait for 15 minutes.
 
 | Trouble | Opens an incident |
 |---|---|

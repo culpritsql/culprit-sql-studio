@@ -48,8 +48,8 @@ impl DiagnosticEpisode {
         let seen = seen.ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
         let plan = self.plan_focus(frame.source(), seen.observation, &self.latest)?;
         let DiagnosticFocusPlan::Ready(mut question) = plan else { return Ok(plan) };
-        let resource = self.signal.contended_resource();
-        let others = culprit_checks::blocking::rest_of_the_chain(&frame.into(), key, resource);
+        let contended = self.signal.contended();
+        let others = culprit_checks::blocking::rest_of_the_chain(&frame.into(), key, contended.as_ref());
         // A question about a lock also asks who has it. Any other would only bring the same texts again.
         let brings_more = matches!(self.signal, DiagnosticSignal::LockWait { .. });
         if brings_more || !self.has_every_text && self.answers.is_empty() {

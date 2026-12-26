@@ -18,7 +18,6 @@ use culprit_model::{
     ActivityKey, UtcInstant,
     error_detail::CollectionStop,
     identity::{FocusedRequestBinding, NativeIdentity},
-    wait_resources::ObservedWaitResource,
 };
 
 pub type NativeDiagnosticReport = culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
@@ -30,7 +29,7 @@ use culprit_protocol::recipes::{SharedTrigger, Trigger};
 use culprit_protocol::{
     ActivityCondition, CollectionTarget, NativeReadContext, NativeRecordIdentity, SourcePartition,
     activity::SessionKind,
-    blocking::{LongRuns, WaitHead},
+    blocking::{Contended, LongRuns, WaitHead},
     collector_fleet::ActivityPolicy,
 };
 use std::borrow::Cow;
@@ -282,8 +281,8 @@ impl Trouble for DiagnosticSignal {
         }
     }
 
-    fn contended_resource(&self) -> Option<&ObservedWaitResource> {
-        self.of_its_engine()?.contended_resource()
+    fn contended(&self) -> Option<Contended> {
+        self.of_its_engine()?.contended()
     }
 }
 
@@ -295,7 +294,7 @@ fn shows_lock_wait(head: Option<&WaitHead>, row: &ActivityKey) -> bool {
 impl DiagnosticSignal {
     /// Whether the question about it also names the others, so their statements belong to the incident.
     pub fn asks_about_others(&self) -> bool {
-        matches!(self, Self::LockWait { .. }) || self.contended_resource().is_some()
+        matches!(self, Self::LockWait { .. }) || matches!(self.contended(), Some(Contended::Resource(_)))
     }
 
     pub fn own(signal: impl Into<EngineSignal>) -> Self {
@@ -368,15 +367,15 @@ impl DiagnosticSignal {
     pub(crate) fn can_be_shown_by(&self, request: &ActivityKey) -> bool {
         match self {
             Self::LockWait { head: head @ Some(_), .. } => shows_lock_wait(head.as_ref(), request),
-            _ if self.contended_resource().is_some() => request.request.is_some(),
+            _ if self.contended().is_some() => request.request.is_some(),
             _ => self.activity_key() == Some(request),
         }
     }
     /// Only a poll with everybody who runs something can show that the request is gone. If nobody knew whom it waited for,
     /// it is enough that it stopped waiting. A case behind a session is judged by [`DiagnosticEpisode::has_ended`].
     pub(super) fn has_ended(&self, frame: &super::ActivityFrameEvidence<'_>) -> bool {
-        if let Some(resource) = self.contended_resource() {
-            return nobody_waits_for(frame.index(), frame.sees_all(SessionKind::Waits), resource);
+        if let Some(contended) = self.contended() {
+            return nobody_waits_for(frame.index(), frame.sees_all(SessionKind::Waits), &contended);
         }
         match self {
             Self::LockWait { key, .. } => {

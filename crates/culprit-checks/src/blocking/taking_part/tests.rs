@@ -12,7 +12,7 @@ use culprit_model::{
         DerivedAttributionStatus as Status, DerivedLockBasis, DerivedObjectKind, DerivedTransactionStart,
     },
     plan::{ActivityClient, PayloadUnavailable},
-    wait_resources::WaitResourceKind,
+    wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
 use culprit_protocol::{
     TransactionWaitOwner, UnknownWaitOwner,
@@ -32,8 +32,8 @@ fn seen<T>(rows: &[Point], complete: bool, look: impl FnOnce(SeenAt<'_, '_, Poin
     look(SeenAt::new(&index, &receipts, AT, complete))
 }
 
-fn read(rows: &[Point], complete: bool, key: &ActivityKey, page: Option<&ObservedWaitResource>) -> DerivedParticipants {
-    let taken = seen(rows, complete, |seen| taking_part(&seen, key, page, &ENGINE).unwrap());
+fn read(rows: &[Point], complete: bool, key: &ActivityKey, same: Option<&Contended>) -> DerivedParticipants {
+    let taken = seen(rows, complete, |seen| taking_part(&seen, key, same, &ENGINE).unwrap());
     assert!(taken.is_valid());
     taken
 }
@@ -56,6 +56,10 @@ fn invisible(id: &str) -> ActivityWaitOwner {
 
 fn page(id: &str) -> ObservedWaitResource {
     ObservedWaitResource { kind: WaitResourceKind::MemoryPage, native: NativeIdentity::new(id) }
+}
+
+fn same_page(id: &str) -> Contended {
+    Contended::Resource(page(id))
 }
 
 fn on_page(mut row: Point, id: &str, latch: &str) -> Point {
@@ -149,6 +153,46 @@ fn only_a_wait_for_memory_asks_who_had_some() {
     assert_eq!(taken.entries.len(), 2);
 }
 
+/// The server says only that they wait for memory. That is what they have in common.
+#[test]
+fn everybody_who_waits_for_memory_takes_part_and_nobody_who_waits_for_something_else() {
+    let waited = |id: &str, ms: u64, class: ActivityWaitClass| {
+        let mut row = waits_for_memory(id);
+        let wait = row.wait.as_mut().unwrap();
+        (wait.elapsed_ms, wait.class) = (Some(Counter::new(ms)), Some(class));
+        row
+    };
+    let memory = ActivityWaitClass::ExecutionGrant;
+    let rows = [
+        waited("60", 10, memory),
+        waited("61", 7_000, memory),
+        waited("62", 9_000, memory),
+        waited("63", 9_500, ActivityWaitClass::CompilationAdmission),
+        with_memory(request("64"), 4_096),
+    ];
+    let listed = |same: Option<&Contended>| {
+        let taken = read(&rows, true, &rows[0].key, same);
+        assert_eq!(roles(&taken, Role::Context), ["64"], "the one who had some");
+        roles(&taken, Role::Affected).into_iter().map(str::to_owned).collect::<Vec<_>>()
+    };
+    assert_eq!(listed(Some(&Contended::Shortage(memory))), ["60", "62", "61"], "the longest wait right after the own");
+    assert_eq!(listed(None), ["60"]);
+}
+
+#[test]
+fn a_crowd_that_waits_for_memory_leaves_room_for_those_who_have_it() {
+    let waiting = (0..60).map(|number| waits_for_memory(&(200 + number).to_string()));
+    let holding = (0..40).map(|number| with_memory(request(&(100 + number).to_string()), 1_000 + number));
+    let rows: Vec<_> = waiting.chain(holding).collect();
+    let memory = Contended::Shortage(ActivityWaitClass::ExecutionGrant);
+    let taken = read(&rows, true, &rows[0].key, Some(&memory));
+    assert_eq!(taken.entries.len() + taken.omitted_entries as usize, rows.len());
+    assert_eq!(taken.entries[0].id(), "200");
+    let holding = roles(&taken, Role::Context);
+    assert_eq!((holding.len(), holding[0]), (LARGEST_WITH_MEMORY, "139"));
+    assert!(roles(&taken, Role::Affected).len() > 1);
+}
+
 /// A few hold most of the memory. The case has room for them, and counts the others.
 #[test]
 fn a_crowd_with_memory_is_counted_and_the_largest_stay() {
@@ -167,7 +211,7 @@ fn eighteen_sessions_behind_one_that_no_login_sees_keep_it_as_the_blocker() {
         on_page(behind(&id.to_string(), invisible("1200"), u64::from(id)), "2:1:128", latch)
     };
     let rows: Vec<_> = (60..78).map(waits).collect();
-    let taken = read(&rows, true, &rows[4].key, Some(&page("2:1:128")));
+    let taken = read(&rows, true, &rows[4].key, Some(&same_page("2:1:128")));
     assert_eq!((taken.entries.len(), roles(&taken, Role::Affected).len(), taken.edges.len()), (19, 18, 18));
     assert_eq!(taken.entries[0].id(), "64");
     assert!(roles(&taken, Role::HeadBlocker).is_empty() && roles(&taken, Role::IntermediateBlocker).is_empty());
@@ -253,7 +297,7 @@ fn everybody_who_waits_for_the_page_takes_part_and_nobody_else() {
         row
     };
     let rows = [waits("60", "2:1:128"), waits("61", "2:1:128"), waits("62", "2:1:900"), request("70")];
-    let taken = read(&rows, true, &rows[0].key, Some(&page("2:1:128")));
+    let taken = read(&rows, true, &rows[0].key, Some(&same_page("2:1:128")));
     assert_eq!(roles(&taken, Role::Affected), ["60", "61"]);
     assert_eq!((taken.entries.len(), taken.edges.len(), taken.shared_waits.len()), (2, 0, 1));
 }
@@ -694,11 +738,11 @@ fn a_question_about_a_page_names_everybody_who_waits_for_it() {
         waits("63", "2:1:122", "second"),
         waits("64", "2:1:4145", "third"),
     ];
-    let ids = |resource: Option<&ObservedWaitResource>| {
-        let others = seen(&rows, true, |seen| rest_of_the_chain(&seen, &rows[0].key, resource));
+    let ids = |same: Option<&Contended>| {
+        let others = seen(&rows, true, |seen| rest_of_the_chain(&seen, &rows[0].key, same));
         others.members.into_iter().map(|member| member.key.session.id).collect::<Vec<_>>()
     };
-    assert_eq!(ids(Some(&page("2:1:122"))), ["61", "63"], "one of those who ran the same is enough");
+    assert_eq!(ids(Some(&same_page("2:1:122"))), ["61", "63"], "one of those who ran the same is enough");
     assert!(ids(None).is_empty(), "nobody blocks anybody here");
 }
 

@@ -1,6 +1,7 @@
 //! One activity row before and after the host binds its session and lock evidence.
 
 use super::selection::ActivityTiming;
+use crate::blocking::Contended;
 use culprit_model::redact::public;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, Counter, NativeIdentity, StatementMaintenance,
@@ -163,6 +164,14 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
             return None;
         }
         self.wait.as_ref()
+    }
+
+    /// Whether it waits for the same as others.
+    pub fn waits_for(&self, contended: &Contended) -> bool {
+        self.request_wait().is_some_and(|wait| match contended {
+            Contended::Resource(resource) => wait.identified_resources.contains(resource),
+            Contended::Shortage(class) => wait.class == Some(*class),
+        })
     }
 
     /// Nobody makes this request wait. Its own statement asked for a pause.
@@ -654,6 +663,36 @@ mod tests {
         running.waiting_on_lock = Some(true);
         assert_eq!(added(all, &running), counted([Some(2), Some(2), Some(2), Some(1)]));
         assert_eq!(added([Some(1), None, None, None], &running), counted([Some(2), None, None, None]));
+    }
+
+    #[test]
+    fn requests_wait_for_the_same_if_the_server_names_the_same_thing_or_the_same_kind_of_shortage() {
+        use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
+        let page =
+            |id: &str| ObservedWaitResource { kind: WaitResourceKind::MemoryPage, native: NativeIdentity::new(id) };
+        let mut row = Row { idle: false, ..idle_row() };
+        row.wait = Some(ActivityWait {
+            class: Some(ActivityWaitClass::WorkerQueue),
+            identified_resources: vec![page("1:7")],
+            native_type: None,
+            elapsed_ms: None,
+            owners: vec![],
+            resources: None,
+        });
+        let waits = |row: &Row| {
+            [
+                Contended::Resource(page("1:7")),
+                Contended::Shortage(ActivityWaitClass::WorkerQueue),
+                Contended::Resource(page("1:8")),
+                Contended::Shortage(ActivityWaitClass::ExecutionGrant),
+            ]
+            .map(|contended| row.waits_for(&contended))
+        };
+        assert_eq!(waits(&row), [false; 4], "a session without a request waits for nothing");
+        row.key.request = Some(NativeActivityIdentity { id: "1".into(), generation: "1".into() });
+        assert_eq!(waits(&row), [true, true, false, false]);
+        row.scope = ActivityScopeBasis::OtherDatabase;
+        assert_eq!(waits(&row), [false; 4], "a request of another database");
     }
 
     #[test]

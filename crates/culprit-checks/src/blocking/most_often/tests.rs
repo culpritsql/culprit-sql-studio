@@ -1,6 +1,10 @@
 use super::*;
 use crate::blocking::made_up_engine::{Point, focus_on, index, receipt, request, waits_on};
-use culprit_model::{NativeIdentity, plan::DefinitionPayload, wait_resources::WaitResourceKind};
+use culprit_model::{
+    NativeIdentity,
+    plan::DefinitionPayload,
+    wait_resources::{ObservedWaitResource, WaitResourceKind},
+};
 use culprit_protocol::activity::{ChainAnswer, ChainMember, CodeIdentity, CodePhase, RequestCode};
 
 const AT: &str = "2026-11-13T11:00:00.1Z";
@@ -43,7 +47,7 @@ fn said(rows: &[Point], names: &[(&str, &str)], sees_every_waiter: bool) -> Opti
     let capture = receipt(&rows[0]).capture_ref();
     let reads = [result.read(Vec::new(), AT, &capture)];
     let seen = SeenAt::new(&index, &receipts, AT, sees_every_waiter).with_answers(&reads);
-    hit_most_often(&seen, &page("2:1:122")).map(|said| said.render())
+    hit_most_often(&seen, &Contended::Resource(page("2:1:122"))).map(|said| said.render())
 }
 
 /// So many sessions for each of these codes.

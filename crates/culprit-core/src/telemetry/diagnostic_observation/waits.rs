@@ -40,23 +40,25 @@ pub(super) fn behind_sessions<'a, 'e>(
     waits.cases(ongoing.filter_map(|episode| open_case(episode, frame))).into_iter().map(signal).collect()
 }
 
-/// One case for everybody who waits for the same resource, and one for all runs of the same work that take too long. It
-/// goes on with the signal that opened it. Every other signal is about its own request.
+/// One case for everybody who waits for the same, and one for all runs of the same work that take too long. It goes on
+/// with the signal that opened it. Every other signal is about its own request.
 pub(super) fn of_requests<'a>(
     signals: Vec<(DiagnosticSignal, &'a ActivityObservation)>,
     long: &[LongRequest],
     ongoing: &[&DiagnosticEpisode],
 ) -> Vec<Seen<'a>> {
     let (contended, others): (Vec<_>, Vec<_>) =
-        signals.into_iter().partition(|(signal, _)| signal.contended_resource().is_some());
+        signals.into_iter().partition(|(signal, _)| signal.contended().is_some());
     let (slow, own): (Vec<_>, Vec<_>) = others.into_iter().partition(|(signal, _)| signal.is_only_slow());
-    let shared = shared_waits(contended, DiagnosticSignal::contended_resource).into_iter().map(|shared| {
+    let shared = shared_waits(contended, DiagnosticSignal::contended).into_iter().map(|shared| {
+        let contended = shared.wait.contended();
         let goes_on = |episode: &&&DiagnosticEpisode| {
-            let resource = shared.wait.contended_resource();
-            episode.seen_waits().zip(resource).is_some_and(|(case, resource)| is_same_trouble(case, resource))
+            episode.seen_waits().zip(contended.as_ref()).is_some_and(|(case, same)| is_same_trouble(case, same))
         };
-        let opened = ongoing.iter().find(goes_on).map(|episode| episode.signal.clone());
-        Seen { wait: opened.unwrap_or(shared.wait), ..shared }
+        match ongoing.iter().find(goes_on) {
+            Some(episode) => shared.of_case(episode.signal.clone(), episode.signal.activity_key()),
+            None => shared,
+        }
     });
     let own = own.into_iter().map(|(signal, row)| Seen::of_one(signal, row));
     own.chain(shared).chain(slow_work(slow, long, ongoing)).collect()
@@ -106,7 +108,7 @@ impl DiagnosticEpisode {
         }
     }
 
-    /// One more poll saw somebody wait for the resource of this case, or a request that this case is about take too long.
+    /// One more poll saw somebody wait for the same as this case, or a request that this case is about take too long.
     pub(super) fn count_sample(&mut self, seen: &[&ActivityObservation], long: &[LongRequest], watch: &PollWatch) {
         if self.signal.is_only_slow() {
             let case = too_long_again(self.long_runs(), seen, long, watch);
@@ -116,10 +118,10 @@ impl DiagnosticEpisode {
             self.recurrence = Some(Recurrence::Runs(case));
             return;
         }
-        let Some(resource) = self.signal.contended_resource() else { return };
+        let Some(contended) = self.signal.contended() else { return };
         let waiters = u32::try_from(seen.len()).unwrap_or(u32::MAX);
-        let case = seen_again(self.seen_waits(), resource, waiters, watch);
-        if asks_again(&case, self.has_answer(), self.issue.as_ref()) {
+        let case = seen_again(self.seen_waits(), contended, waiters, watch);
+        if self.signal.asks_about_its_request() && asks_again(&case, self.has_answer(), self.issue.as_ref()) {
             (self.analysis, self.issue) = (DiagnosticAnalysisStatus::Pending, None);
         }
         self.recurrence = Some(Recurrence::Wait(case));
@@ -128,7 +130,8 @@ impl DiagnosticEpisode {
     /// Whether a later poll can raise its general question once more, although a read for it has ended.
     pub fn may_ask_again(&self) -> bool {
         let comes_back = self.seen_waits().is_some() || self.long_runs().is_some_and(|runs| !runs.keys.is_empty());
-        comes_back && may_ask_again(self.has_answer(), self.analysis.needs_work(), self.issue.as_ref())
+        let has_question = self.signal.asks_about_its_request();
+        comes_back && has_question && may_ask_again(self.has_answer(), self.analysis.needs_work(), self.issue.as_ref())
     }
 }
 

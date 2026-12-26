@@ -10,7 +10,7 @@ use culprit_model::{
     NativeIdentity,
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
-use culprit_protocol::{ActivityWaitClass as Class, NativeRecordIdentity, TelemetryStream};
+use culprit_protocol::{ActivityWaitClass as Class, NativeRecordIdentity, TelemetryStream, blocking::Contended};
 
 /// A request of the database, or of the whole instance, in a wait of this class.
 fn waiting(class: Option<Class>, scope: ActivityScopeBasis) -> MssqlActivityPoint {
@@ -86,7 +86,7 @@ fn only_a_worker_wait_is_asked_about_without_an_enrolled_request() {
         let general = matches!(class, Class::ExecutionGrant | Class::CompilationAdmission);
         let general = if general { GeneralQuestion::AboutTheRequest } else { GeneralQuestion::Nothing };
         assert_eq!(signal.general_question(), general, "{class:?}");
-        assert_eq!(signal.contended_resource(), None, "{class:?}");
+        assert_eq!(signal.contended(), Some(Contended::Shortage(class)), "what all who wait like this have in common");
     }
 }
 
@@ -109,6 +109,33 @@ fn a_short_wait_for_memory_compiling_a_worker_or_the_log_is_no_incident_by_itsel
     assert_eq!(troubles.len(), classes.len(), "{troubles:?}");
 }
 
+/// The request that opened the incident can have ended long before somebody asks.
+#[test]
+fn anybody_who_waits_for_the_same_can_be_asked_about_a_shortage() {
+    use crate::request_work::participant::MssqlRequestFocus as _;
+    let opened = |class| {
+        let mut request = waiting(Some(class), RequestDatabase);
+        request.key = page_waits::request("43").key;
+        Signal::request(&request).unwrap()
+    };
+    let mut other = page_waits::identified_request();
+    let mut accepted = |opened: &Signal, class: Option<Class>, native: &str| {
+        let wait = other.original.wait.as_mut().unwrap();
+        (wait.class, wait.native_type, wait.identified_resources) = (class, Some(native.into()), vec![]);
+        assert_ne!(opened.activity_key(), &other.original.key);
+        [opened.matches_request_memory(&other), opened.matches_compilation_admission(&other)]
+    };
+    let (memory, compiling) = (Class::ExecutionGrant, Class::CompilationAdmission);
+    let (for_memory, for_compiling) = ("RESOURCE_SEMAPHORE", "RESOURCE_SEMAPHORE_QUERY_COMPILE");
+    assert_eq!(accepted(&opened(memory), Some(memory), for_memory), [true, false]);
+    assert_eq!(accepted(&opened(compiling), Some(compiling), for_compiling), [false, true]);
+    assert_eq!(accepted(&opened(memory), Some(compiling), for_compiling), [false, false]);
+    assert_eq!(accepted(&opened(compiling), Some(memory), for_memory), [false, false]);
+    // The question about a grant also serves a request whose client doesn't fetch its rows. That one lacks no memory.
+    assert_eq!(accepted(&opened(memory), None, "ASYNC_NETWORK_IO"), [false, false]);
+    assert!(other.is_request_memory_focus());
+}
+
 #[test]
 fn every_page_a_request_waits_for_is_followed() {
     let mut request = waiting(None, RequestDatabase);
@@ -125,7 +152,7 @@ fn every_page_a_request_waits_for_is_followed() {
     });
     assert_eq!(named.collect::<Vec<_>>(), ["5:1:42", "5:1:44"]);
     for signal in &followed {
-        assert!(signal.is_valid() && signal.contended_resource().is_some());
+        assert!(signal.is_valid() && matches!(signal.contended(), Some(Contended::Resource(_))));
         assert_eq!((signal.activity_key(), question(signal).as_str()), (&request.key, "page"));
         assert_eq!(signal.unenrolled_wait_question(), None);
         assert_eq!(signal.general_question(), GeneralQuestion::AboutTheRequest);
@@ -244,7 +271,7 @@ fn a_waiting_task_is_known_by_the_page_that_was_read_with_it() {
         task: Box::new(focus.task.clone()),
         database_writable: true,
     };
-    assert!(signal.is_valid() && signal.contended_resource().is_none());
+    assert!(signal.is_valid() && signal.contended().is_none());
     assert_eq!(question(&signal), "task-page");
     assert_eq!(signal.general_question(), GeneralQuestion::AboutItsEvidence, "the poll's row doesn't have the task");
     type Change = fn(&mut Signal);

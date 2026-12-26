@@ -4,8 +4,9 @@ use culprit_check_kit::{
     incident_limit::{IncidentLimit, Trouble, WaitLimit},
     own_signals::{GeneralQuestion, OwnSignal, SignalName},
 };
-use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity, wait_resources::ObservedWaitResource};
+use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity};
 use culprit_protocol::activity::ActivityPoint;
+use culprit_protocol::blocking::Contended;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::recipes::Trigger;
 use serde::{Deserialize, Serialize};
@@ -101,9 +102,9 @@ impl Trouble for PostgresDiagnosticSignal {
         }))
     }
 
-    /// The poll names no resource for it.
-    fn contended_resource(&self) -> Option<&ObservedWaitResource> {
-        None
+    fn contended(&self) -> Option<Contended> {
+        let Self::TransactionMetadataWait { mechanism, .. } = self;
+        Some(Contended::Shortage(mechanism.class()))
     }
 }
 

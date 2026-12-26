@@ -450,8 +450,8 @@ macro_rules! engine_signals {
             fn shared_trouble(&self) -> ::std::option::Option<::std::borrow::Cow<'_, str>> {
                 match self { Self::Mssql(own) => ::culprit_check_kit::incident_limit::Trouble::shared_trouble(own), Self::Postgres(own) => ::culprit_check_kit::incident_limit::Trouble::shared_trouble(own), }
             }
-            fn contended_resource(&self) -> ::std::option::Option<&::culprit_model::wait_resources::ObservedWaitResource> {
-                match self { Self::Mssql(own) => ::culprit_check_kit::incident_limit::Trouble::contended_resource(own), Self::Postgres(own) => ::culprit_check_kit::incident_limit::Trouble::contended_resource(own), }
+            fn contended(&self) -> ::std::option::Option<::culprit_protocol::blocking::Contended> {
+                match self { Self::Mssql(own) => ::culprit_check_kit::incident_limit::Trouble::contended(own), Self::Postgres(own) => ::culprit_check_kit::incident_limit::Trouble::contended(own), }
             }
         }
 

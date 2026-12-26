@@ -1,10 +1,13 @@
 use super::*;
 use crate::blocking::made_up_engine::{Point, request, waits_on};
-use culprit_model::{NativeIdentity, wait_resources::WaitResourceKind};
+use culprit_model::{
+    NativeIdentity,
+    wait_resources::{ObservedWaitResource, WaitResourceKind},
+};
 use culprit_protocol::blocking::EndedCase;
 
-fn page(id: &str) -> ObservedWaitResource {
-    ObservedWaitResource { kind: WaitResourceKind::MemoryPage, native: NativeIdentity::new(id) }
+fn page(id: &str) -> Contended {
+    Contended::Resource(ObservedWaitResource { kind: WaitResourceKind::MemoryPage, native: NativeIdentity::new(id) })
 }
 
 fn waiter(id: &str, waited_ms: u64) -> Point {
@@ -41,11 +44,11 @@ impl Polls {
         if let Seen(waiters) = poll {
             let id = self.open.as_ref().map_or(self.ended.len() as u32 + 1, |(id, _)| *id);
             let case = self.open.as_ref().map(|(_, case)| case);
-            self.open = Some((id, seen_again(case, &page("7:1:4144"), *waiters, &watch)));
+            self.open = Some((id, seen_again(case, page("7:1:4144"), *waiters, &watch)));
             self.last_seen = Some(at);
         } else if let Some((id, case)) = self.open.take_if(|(_, case)| is_over(case, &watch)) {
             let last_seen_at = self.last_seen.clone().unwrap();
-            watch.remember(EndedCase { id: id.to_string(), resource: case.resource.clone(), last_seen_at });
+            watch.remember(EndedCase { id: id.to_string(), waited_for: case.waited_for.clone(), last_seen_at });
             self.ended.push((id, case));
         }
         self.watch = Some(watch);
@@ -138,7 +141,7 @@ fn another_server_counts_its_own_polls() {
     let other = watched(polls.watch.as_ref(), "other", &at, true);
     assert_eq!((other.reached.polls, other.reached.covered_ms.get(), other.ended.len()), (1, 0, 0));
     let (_, case) = polls.open.unwrap();
-    let again = seen_again(Some(&case), &case.resource, 1, &other);
+    let again = seen_again(Some(&case), case.waited_for.clone(), 1, &other);
     assert_eq!((again.samples, again.polls), (31, 31));
     assert!(!is_over(&case, &other));
 }
@@ -147,9 +150,10 @@ fn another_server_counts_its_own_polls() {
 fn everybody_who_waits_for_one_page_is_one_group_and_the_longest_wait_shows_it() {
     let rows = [waiter("61", 5), waiter("62", 40), waiter("63", 9), waiter("64", 7)];
     let pages = [page("7:1:4144"), page("7:1:4144"), page("7:1:4144"), page("7:1:9")];
-    let shared = shared_waits(pages.iter().zip(&rows), |page| Some(*page));
-    let told =
-        shared.iter().map(|one| (one.wait.native.id.as_str(), one.shown_by.key.session.id.as_str(), one.waiting.len()));
+    let shared = shared_waits(pages.iter().zip(&rows), |page| Some((*page).clone()));
+    let told = shared.iter().map(|one| {
+        (one.wait.resource().unwrap().native.id.as_str(), one.shown_by.key.session.id.as_str(), one.waiting.len())
+    });
     assert_eq!(told.collect::<Vec<_>>(), [("7:1:4144", "62", 3), ("7:1:9", "64", 1)]);
 }
 
@@ -206,4 +210,30 @@ fn the_words_count_samples_and_claim_nothing_about_the_time_between_them() {
             "The same wait was last seen at 2026-08-01T16:39:00Z, in an incident that had ended before this one began.",
         ]
     );
+}
+
+/// The request that opened the case can still wait when others have waited longer.
+#[test]
+fn a_case_is_shown_by_the_request_that_opened_it_as_long_as_that_one_waits() {
+    let rows = [waiter("61", 5), waiter("62", 40)];
+    let shown = |opened: &Point| {
+        let shared = shared_waits(rows.iter().map(|row| ((), row)), |()| None);
+        let [shared] = <[_; 1]>::try_from(shared).unwrap_or_else(|_| panic!("one group"));
+        let case = shared.of_case((), Some(&opened.key));
+        assert_eq!(case.waiting.len(), 2);
+        case.shown_by.key.session.id.clone()
+    };
+    assert_eq!((shown(&rows[0]), shown(&waiter("70", 5))), ("61".into(), "62".into()));
+}
+
+#[test]
+fn a_shortage_goes_on_as_long_as_somebody_waits_for_the_same_kind_of_thing() {
+    use culprit_protocol::activity::ActivityWaitClass::{CompilationAdmission, ExecutionGrant};
+    let mut row = waiter("61", 5);
+    row.wait.as_mut().unwrap().class = Some(ExecutionGrant);
+    let rows = [row];
+    let index = crate::blocking::made_up_engine::index(&rows);
+    let (memory, compiling) = (Contended::Shortage(ExecutionGrant), Contended::Shortage(CompilationAdmission));
+    assert!(!nobody_waits_for(&index, true, &memory) && nobody_waits_for(&index, true, &compiling));
+    assert!(!nobody_waits_for(&index, false, &compiling), "somebody can be missing");
 }

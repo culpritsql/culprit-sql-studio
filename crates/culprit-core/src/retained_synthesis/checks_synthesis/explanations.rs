@@ -292,12 +292,13 @@ impl<'a> IncidentExplanations<'a> {
         let owner = roster.require(&poll.source().target.engine())?;
         let recorded = activity::recorded(poll)?;
         let frame = recorded.frame()?;
-        let resource = episode.signal.contended_resource();
+        let contended = episode.signal.contended();
+        let contended = contended.as_ref();
         let answers = self.answers(episode)?;
         let earlier = self.chain_read(episode.earlier_texts.as_ref())?;
         let seen = SeenAt::from(&frame).with_answers(&answers).with_earlier(earlier);
-        let most = resource.and_then(|resource| culprit_checks::blocking::hit_most_often(&seen, resource));
-        Ok(Some((culprit_checks::blocking::taking_part(&seen, &actor.key, resource, owner.spec())?, most)))
+        let most = contended.and_then(|contended| culprit_checks::blocking::hit_most_often(&seen, contended));
+        Ok(Some((culprit_checks::blocking::taking_part(&seen, &actor.key, contended, owner.spec())?, most)))
     }
 
     /// What the server said about the chain when it was asked for this incident, the earliest answer first.

@@ -317,7 +317,7 @@ where
             {
                 watch.remember(EndedCase {
                     id: history.id.clone(),
-                    resource: seen.resource.clone(),
+                    waited_for: seen.waited_for.clone(),
                     last_seen_at: history.last_seen_at.clone(),
                 });
             }

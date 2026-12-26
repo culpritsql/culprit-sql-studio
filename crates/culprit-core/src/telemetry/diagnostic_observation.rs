@@ -152,8 +152,8 @@ pub fn observe_diagnostic_activity<'l>(
                 if episode.signal.asks_about_others() {
                     episode.can_be_named_later = waiting.iter().any(|row| row.can_be_named_later());
                     if before.is_none() {
-                        let resource = signal.contended_resource();
-                        let earlier = earlier_texts(&watch, &(&frame).into(), &row.key, resource)?;
+                        let contended = signal.contended();
+                        let earlier = earlier_texts(&watch, &(&frame).into(), &row.key, contended.as_ref())?;
                         episode.has_every_text = earlier.as_ref().is_some_and(|earlier| earlier.has_every_text);
                         episode.earlier_texts = earlier.map(|earlier| earlier.capture);
                     }

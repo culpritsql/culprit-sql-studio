@@ -154,8 +154,9 @@ async fn prove(fixture: &mut PageFixture<'_>) -> Result<()> {
 /// The question that an incident asks: it also names everybody else who waited for the same page.
 fn question_about_everybody(original: &Captured, focus: &ActivityWaitFocus) -> Result<CollectionSelection> {
     let waiters = original.with_activity_frame(|frame| {
-        let (key, page) = (&focus.participant.original.key, Some(&focus.resource));
-        Ok(culprit_checks::blocking::rest_of_the_chain(&frame.into(), key, page))
+        let (key, page) =
+            (&focus.participant.original.key, culprit_protocol::blocking::Contended::Resource(focus.resource.clone()));
+        Ok(culprit_checks::blocking::rest_of_the_chain(&frame.into(), key, Some(&page)))
     })?;
     let question = MssqlDiagnosticFocus::PageWait { focus: Box::new(focus.clone()), waiters: Some(waiters) };
     let selection = DiagnosticFocus::Mssql(question).activity_selection();

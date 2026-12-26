@@ -792,8 +792,8 @@ def render_knowledge_union(manifest: Manifest) -> str:
             *answer("trigger(&self) -> ::culprit_protocol::recipes::Trigger", f"{trouble}::Trouble::trigger(own)"),
             *answer(f"incident_limit(&self) -> ::std::option::Option<{trouble}::IncidentLimit>", f"{trouble}::Trouble::incident_limit(own)"),
             *answer("shared_trouble(&self) -> ::std::option::Option<::std::borrow::Cow<'_, str>>", f"{trouble}::Trouble::shared_trouble(own)"),
-            *answer("contended_resource(&self) -> ::std::option::Option<&::culprit_model::wait_resources::ObservedWaitResource>",
-                    f"{trouble}::Trouble::contended_resource(own)"),
+            *answer("contended(&self) -> ::std::option::Option<::culprit_protocol::blocking::Contended>",
+                    f"{trouble}::Trouble::contended(own)"),
             "        }",
             *(line for variant, path in having for line in (
                 "",

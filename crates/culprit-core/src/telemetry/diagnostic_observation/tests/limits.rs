@@ -7,6 +7,7 @@ use culprit_model::Counter;
 use culprit_model::dialect::{MaintenanceKind, StatementMaintenance};
 use culprit_portable_roster::engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, YUGABYTE};
 use culprit_protocol::{ActivityBlockingStatus, ActivityWaitClass, ActivityWaitOwner};
+use std::collections::BTreeSet;
 
 fn page_waiters(first: u32, count: u32, waited_ms: u64) -> Vec<ActivityObservation> {
     (first..first + count).map(|id| page_waiter(&id.to_string(), waited_ms)).collect()
@@ -127,8 +128,8 @@ fn without_a_measured_time_the_same_request_has_to_wait_in_two_polls() {
 }
 
 /// Requests of SQL Server that wait for something of the whole server or the database, and for no page.
-fn resource_waiters(class: ActivityWaitClass, count: u32, waited_ms: u64) -> Vec<ActivityObservation> {
-    let mut rows = page_waiters(60, count, waited_ms);
+fn resource_waiters(class: ActivityWaitClass, first: u32, count: u32, waited_ms: u64) -> Vec<ActivityObservation> {
+    let mut rows = page_waiters(first, count, waited_ms);
     for wait in rows.iter_mut().filter_map(|row| row.wait.as_mut()) {
         (wait.class, wait.native_type) = (Some(class), Some("native-wait".into()));
         wait.identified_resources.clear();
@@ -141,13 +142,32 @@ fn a_moment_without_query_memory_a_compile_gate_a_worker_or_log_rate_opens_nothi
     use ActivityWaitClass::{CompilationAdmission, ExecutionGrant, LogRateGovernance, WorkerQueue};
     for class in [ExecutionGrant, CompilationAdmission, WorkerQueue, LogRateGovernance] {
         let polls = |count, waited_ms| {
-            let rows = || resource_waiters(class, count, waited_ms);
+            let rows = || resource_waiters(class, 60, count, waited_ms);
             after(vec![(1, rows(), true), (2, rows(), true)]).iter().map(|poll| opens(poll).0).collect::<Vec<_>>()
         };
         assert_eq!(polls(4, 999), [0, 0], "{class:?}");
         assert_eq!(polls(1, 1_000), [1, 1], "{class:?}");
         assert_eq!(polls(5, 3), [0, 1], "{class:?}: five in two polls");
     }
+}
+
+/// Each request waits for a moment, and the next poll sees others. The shortage is the same one all the time.
+#[test]
+fn a_crowd_that_lasts_for_half_an_hour_is_one_incident() {
+    use ActivityWaitClass::{CompilationAdmission, ExecutionGrant, LogRateGovernance, WorkerQueue};
+    for class in [ExecutionGrant, CompilationAdmission, WorkerQueue, LogRateGovernance] {
+        let polls = after((1..=30).map(|minute| (minute, crowd(class, minute as u32 * 10), true)).collect());
+        let opened = polls.iter().flat_map(|poll| &poll.checkpoint.episodes).map(|one| &one.id);
+        assert_eq!(opened.collect::<BTreeSet<_>>().len(), 1, "{class:?}");
+        let [case] = polls.last().unwrap().checkpoint.episodes.as_slice() else { panic!("{class:?}") };
+        let seen = case.seen_waits().unwrap();
+        // The first poll only remembers the crowd.
+        assert_eq!((seen.samples, seen.polls, seen.most_waiting), (29, 29, 5), "{class:?}");
+    }
+}
+
+fn crowd(class: ActivityWaitClass, first: u32) -> Vec<ActivityObservation> {
+    resource_waiters(class, first, 5, 3)
 }
 
 /// Short waits, statements that run for minutes, a long backup, a transaction that is open for a moment, and a job that

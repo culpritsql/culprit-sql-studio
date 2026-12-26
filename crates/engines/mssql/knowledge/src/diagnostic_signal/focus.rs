@@ -34,25 +34,29 @@ impl MssqlDiagnosticSignal {
 
     /// Anybody who waits for the page can be asked about it.
     pub fn identifies_page_wait<N, L>(&self, focus: &ActivityWaitFocus<RequestPoint<N, L>>) -> bool {
-        focus.participant().target.engine() == crate::ID && self.contended_resource() == Some(&focus.resource)
+        focus.participant().target.engine() == crate::ID
+            && matches!(self, Self::PageWait { resource, .. } if *resource == focus.resource)
     }
 
+    /// Anybody who waits for memory can be asked about it, also when the request that opened the incident has ended.
     pub fn matches_request_memory<N: RequestSession, L: ActivityLock>(
         &self,
         focus: &ActivityRequestFocus<RequestPoint<N, L>>,
     ) -> bool {
-        matches!(self, Self::RequestMemory { key, .. }
-            if key == &focus.original.key && self.work().goes_on_as(focus.original.work()))
-            && focus.is_request_memory_focus()
+        matches!(self, Self::RequestMemory { .. }) && self.is_shared_by(focus) && focus.is_request_memory_focus()
     }
 
     pub fn matches_compilation_admission<N: RequestSession, L: ActivityLock>(
         &self,
         focus: &ActivityRequestFocus<RequestPoint<N, L>>,
     ) -> bool {
-        matches!(self, Self::CompilationAdmission { key, .. }
-            if key == &focus.original.key && self.work().goes_on_as(focus.original.work()))
+        matches!(self, Self::CompilationAdmission { .. })
+            && self.is_shared_by(focus)
             && focus.is_compilation_admission_focus()
+    }
+
+    fn is_shared_by<N, L>(&self, focus: &ActivityRequestFocus<RequestPoint<N, L>>) -> bool {
+        self.contended().is_some_and(|contended| focus.original.waits_for(&contended))
     }
 
     pub fn plan_page_wait<N, L>(

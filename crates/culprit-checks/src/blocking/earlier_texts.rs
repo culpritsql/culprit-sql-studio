@@ -8,7 +8,6 @@ use culprit_model::{
     ActivityKey, Result, UtcInstant,
     i18n::{Message, MessageValue},
     message,
-    wait_resources::ObservedWaitResource,
 };
 use culprit_protocol::{
     DiagnosticCaptureRef,
@@ -16,7 +15,7 @@ use culprit_protocol::{
         ActivityLock, ChainAnswer, ChainMember, ChainRead, NativeSessionDetails, RequestPoint, WorkKind, WorkName,
         WorkText,
     },
-    blocking::{EarlierTexts, PollWatch},
+    blocking::{Contended, EarlierTexts, PollWatch},
     derived_diagnosis::participants::{DerivedEarlierText, DerivedParticipants},
 };
 use std::collections::BTreeSet;
@@ -56,18 +55,18 @@ pub struct Earlier {
     pub has_every_text: bool,
 }
 
-/// The earlier read that has the most texts of this chain, or of those who wait for `resource`. One incident refers to one
-/// of them.
+/// The earlier read that has the most texts of this chain, or of those who wait for the same. One incident refers to one of
+/// them.
 pub fn earlier_texts<N: NativeSessionDetails + Clone, L: ActivityLock + Clone>(
     watch: &PollWatch,
     seen: &SeenAt<'_, '_, RequestPoint<N, L>>,
     key: &ActivityKey,
-    resource: Option<&ObservedWaitResource>,
+    contended: Option<&Contended>,
 ) -> Result<Option<Earlier>> {
     if watch.texts.is_empty() {
         return Ok(None);
     }
-    let others = rest_of_the_chain(seen, key, resource);
+    let others = rest_of_the_chain(seen, key, contended);
     let own = seen.index.by_key().get(key).map(|row| ChainMember::of(row));
     let asked = own.iter().chain(&others.members);
     let names: Vec<_> = asked.map(|one| Name::of(one.work_name(), one.query_hash.as_deref())).collect();

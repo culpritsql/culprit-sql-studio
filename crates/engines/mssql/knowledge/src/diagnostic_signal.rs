@@ -7,6 +7,7 @@ use culprit_check_kit::{
 use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
 use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity};
 use culprit_protocol::activity::{ActivityPoint, CodeIdentity, RequestWork};
+use culprit_protocol::blocking::Contended;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::recipes::Trigger;
 use culprit_protocol::{ActivityWaitClass, DiagnosticEvidenceRef, NativeRecordIdentity, TelemetryStream};
@@ -234,11 +235,17 @@ impl Trouble for MssqlDiagnosticSignal {
         }
     }
 
-    fn contended_resource(&self) -> Option<&ObservedWaitResource> {
-        match self {
-            Self::PageWait { resource, .. } => Some(resource),
-            _ => None,
-        }
+    #[deny(clippy::wildcard_enum_match_arm)]
+    fn contended(&self) -> Option<Contended> {
+        Some(match self {
+            Self::PageWait { resource, .. } => Contended::Resource(resource.clone()),
+            // It is about one task, and only a follow-up read shows its page.
+            Self::PageTaskWait { .. } => return None,
+            Self::RequestMemory { .. } => Contended::Shortage(ActivityWaitClass::ExecutionGrant),
+            Self::CompilationAdmission { .. } => Contended::Shortage(ActivityWaitClass::CompilationAdmission),
+            Self::WorkerStarvation { .. } => Contended::Shortage(ActivityWaitClass::WorkerQueue),
+            Self::LogRateGovernance { .. } => Contended::Shortage(ActivityWaitClass::LogRateGovernance),
+        })
     }
 
     #[deny(clippy::wildcard_enum_match_arm)]

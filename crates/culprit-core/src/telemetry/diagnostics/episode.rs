@@ -103,7 +103,7 @@ impl DiagnosticEpisode {
 
     fn envelope_is_valid(&self) -> bool {
         let is_about_signal = match &self.recurrence {
-            Some(Recurrence::Wait(seen)) => self.signal.contended_resource() == Some(&seen.resource),
+            Some(Recurrence::Wait(seen)) => self.signal.contended().as_ref() == Some(&seen.waited_for),
             Some(Recurrence::Statement(_)) => self.signal.heavy_statement().is_some(),
             Some(Recurrence::Runs(_)) => self.signal.is_only_slow(),
             None => true,

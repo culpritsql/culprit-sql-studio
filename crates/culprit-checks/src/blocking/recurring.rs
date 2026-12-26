@@ -1,17 +1,17 @@
 //! One case for a wait that comes and goes.
 //!
-//! Requests that contend for the same page wait milliseconds each, thousands of times an hour. A poll sees one of these
-//! waits by chance, and the next one sees none. So one poll without it says nothing, and only a quiet time ends the case.
+//! Requests that contend for the same page, or for the memory that is left, wait milliseconds each, thousands of times an
+//! hour. A poll sees one of these waits by chance, and the next one sees others or none. So one poll without it says
+//! nothing, and only a quiet time ends the case.
 use super::spoken_for::still_asked_for;
 use culprit_model::{
-    Counter, UtcInstant,
+    ActivityKey, Counter, UtcInstant,
     i18n::{Message, MessageValue},
     message,
-    wait_resources::ObservedWaitResource,
 };
 use culprit_protocol::{
     activity::{ActivityIndex, ActivityLock, ActivityPoint, ActivitySession, CountedWaiters},
-    blocking::{EarlierTexts, PollWatch, WaitRecurrence, WatchMark},
+    blocking::{Contended, EarlierTexts, PollWatch, WaitRecurrence, WatchMark},
     collector_fleet::DiagnosticAnalysisIssue,
 };
 use std::cmp::Reverse;
@@ -29,7 +29,7 @@ const TEXTS_LAST_HOURS: i64 = 25;
 pub struct SharedWait<'a, Wait, Row> {
     /// Of the request that shows it.
     pub wait: Wait,
-    /// The request that shows it, which waited longest.
+    /// The request that shows it, which waited longest or opened the case.
     pub shown_by: &'a Row,
     pub waiting: Vec<&'a Row>,
     /// How many wait, if the server counted them. They can be more than the poll saw.
@@ -39,6 +39,15 @@ pub struct SharedWait<'a, Wait, Row> {
 impl<'a, Wait, Row> SharedWait<'a, Wait, Row> {
     pub fn of_one(wait: Wait, row: &'a Row) -> Self {
         Self { wait, shown_by: row, waiting: vec![row], counted: None }
+    }
+}
+
+impl<'a, Wait, S, L> SharedWait<'a, Wait, ActivityPoint<S, L>> {
+    /// The wait of a case that `opened` began with `wait`. As long as that request waits, it goes on showing the case,
+    /// because a second look at the same request says more than one at another.
+    pub fn of_case(self, wait: Wait, opened: Option<&ActivityKey>) -> Self {
+        let opener = self.waiting.iter().find(|row| Some(&row.key) == opened);
+        Self { wait, shown_by: opener.copied().unwrap_or(self.shown_by), ..self }
     }
 }
 
@@ -73,14 +82,15 @@ fn still_useful(texts: &[EarlierTexts], at: &UtcInstant) -> Vec<EarlierTexts> {
 /// Joins the requests that wait for the same thing.
 pub fn shared_waits<'a, Wait, S, L>(
     waits: impl IntoIterator<Item = (Wait, &'a ActivityPoint<S, L>)>,
-    resource: impl Fn(&Wait) -> Option<&ObservedWaitResource>,
+    contended: impl Fn(&Wait) -> Option<Contended>,
 ) -> Vec<SharedWait<'a, Wait, ActivityPoint<S, L>>> {
     let waited = |row: &ActivityPoint<S, L>| row.wait.as_ref().and_then(|wait| wait.elapsed_ms);
     let mut waits: Vec<_> = waits.into_iter().collect();
     waits.sort_by_key(|(_, row)| (Reverse(waited(row)), &row.key));
     let mut shared: Vec<SharedWait<'a, Wait, ActivityPoint<S, L>>> = Vec::new();
     for (wait, row) in waits {
-        match shared.iter_mut().find(|one| resource(&one.wait) == resource(&wait)) {
+        let same = contended(&wait);
+        match shared.iter_mut().find(|one| contended(&one.wait) == same) {
             Some(one) => one.waiting.push(row),
             None => shared.push(SharedWait::of_one(wait, row)),
         }
@@ -88,27 +98,24 @@ pub fn shared_waits<'a, Wait, S, L>(
     shared
 }
 
-/// Whether a read shows that nobody waits for `resource` at that moment.
+/// Whether a read shows that nobody waits for it at that moment.
 pub fn nobody_waits_for<S: ActivitySession, L: ActivityLock>(
     index: &ActivityIndex<'_, ActivityPoint<S, L>>,
     sees_every_waiter: bool,
-    resource: &ObservedWaitResource,
+    contended: &Contended,
 ) -> bool {
-    let waits = |row: &&ActivityPoint<S, L>| {
-        row.request_wait().is_some_and(|wait| wait.identified_resources.contains(resource))
-    };
-    sees_every_waiter && !index.by_key().values().any(waits)
+    sees_every_waiter && !index.by_key().values().any(|row| row.waits_for(contended))
 }
 
-/// Whether a wait for `resource` belongs to this case.
-pub fn is_same_trouble(case: &WaitRecurrence, resource: &ObservedWaitResource) -> bool {
-    case.resource == *resource
+/// Whether a wait for this belongs to the case.
+pub fn is_same_trouble(case: &WaitRecurrence, contended: &Contended) -> bool {
+    case.waited_for == *contended
 }
 
 /// The case with one more poll that saw the wait. Without a case it is the first poll of a new one.
 pub fn seen_again(
     case: Option<&WaitRecurrence>,
-    resource: &ObservedWaitResource,
+    contended: Contended,
     waiters: u32,
     watch: &PollWatch,
 ) -> WaitRecurrence {
@@ -122,13 +129,13 @@ pub fn seen_again(
             ..case.clone()
         },
         None => WaitRecurrence {
-            resource: resource.clone(),
+            earlier: watch.ended.iter().rev().find(|ended| ended.waited_for == contended).cloned(),
+            waited_for: contended,
             samples: 1,
             polls: 1,
             most_waiting: waiters,
             waiting: waiters,
             last: watch.reached,
-            earlier: watch.ended.iter().rev().find(|ended| ended.resource == *resource).cloned(),
         },
     }
 }

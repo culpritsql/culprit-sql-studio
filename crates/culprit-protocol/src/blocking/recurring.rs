@@ -4,7 +4,7 @@ use super::{
     long_runs::{LongRequest, MAX_LONG_REQUESTS},
     spoken_for::{MAX_SPOKEN_FOR, SpokenFor},
 };
-use crate::DiagnosticCaptureRef;
+use crate::{ActivityWaitClass, DiagnosticCaptureRef};
 use culprit_model::{
     ActivityKey, Counter, UtcInstant, identity::valid_activity_label, valid_digest,
     wait_resources::ObservedWaitResource,
@@ -102,13 +102,25 @@ pub struct WatchMark {
     pub covered_ms: Counter,
 }
 
+/// What several requests wait for at the same time.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", content = "data", rename_all = "kebab-case", deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub enum Contended {
+    /// One thing that the server names, such as a page.
+    Resource(ObservedWaitResource),
+    /// Something that all of them need, such as memory for their queries. The server says only what kind of wait it is.
+    Shortage(ActivityWaitClass),
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct EndedCase {
     pub id: String,
-    pub resource: ObservedWaitResource,
+    pub waited_for: Contended,
     pub last_seen_at: UtcInstant,
 }
 
@@ -119,7 +131,7 @@ pub struct EndedCase {
 #[engine_owners(api = culprit_model)]
 pub struct WaitRecurrence {
     /// What the requests waited for.
-    pub resource: ObservedWaitResource,
+    pub waited_for: Contended,
     /// How many polls saw somebody wait for it.
     pub samples: u32,
     /// How many polls were taken from the first of them to the last one.
@@ -130,7 +142,7 @@ pub struct WaitRecurrence {
     pub waiting: u32,
     /// Where the polls were when they last saw it.
     pub last: WatchMark,
-    /// The case of the same resource that ended before this one began.
+    /// The case about the same that ended before this one began.
     pub earlier: Option<EndedCase>,
 }
 
@@ -200,15 +212,32 @@ fn keep<T: PartialEq>(kept: &mut Vec<T>, one: T) -> u32 {
     0
 }
 
+impl Contended {
+    pub fn is_valid(&self) -> bool {
+        match self {
+            Self::Resource(resource) => resource.is_valid(),
+            Self::Shortage(_) => true,
+        }
+    }
+
+    /// `None` if the server doesn't name what they wait for.
+    pub fn resource(&self) -> Option<&ObservedWaitResource> {
+        match self {
+            Self::Resource(resource) => Some(resource),
+            Self::Shortage(_) => None,
+        }
+    }
+}
+
 impl EndedCase {
     fn is_valid(&self) -> bool {
-        valid_digest(&self.id) && self.resource.is_valid()
+        valid_digest(&self.id) && self.waited_for.is_valid()
     }
 }
 
 impl WaitRecurrence {
     pub fn is_valid(&self) -> bool {
-        self.resource.is_valid()
+        self.waited_for.is_valid()
             && (1..=self.polls).contains(&self.samples)
             && self.most_waiting > 0
             && self.waiting >= self.most_waiting.max(self.samples)
@@ -221,7 +250,7 @@ impl WaitRecurrence {
         if !seen_again {
             return self == next;
         }
-        self.resource == next.resource
+        self.waited_for == next.waited_for
             && self.earlier == next.earlier
             && self.samples.saturating_add(1) == next.samples
             && self.polls < next.polls
@@ -237,10 +266,10 @@ mod tests {
 
     fn seen() -> WaitRecurrence {
         WaitRecurrence {
-            resource: ObservedWaitResource {
+            waited_for: Contended::Resource(ObservedWaitResource {
                 kind: WaitResourceKind::MemoryPage,
                 native: NativeIdentity::new("7:1:4144").qualified("database_id", "7"),
-            },
+            }),
             samples: 3,
             polls: 9,
             most_waiting: 4,
@@ -271,7 +300,7 @@ mod tests {
         assert!(seen().may_become(&again, true) && seen().may_become(&seen(), false));
         assert!(!seen().may_become(&again, false), "nobody saw the wait");
         let mut elsewhere = again.clone();
-        elsewhere.resource.native.id = "7:1:4145".into();
+        elsewhere.waited_for = Contended::Shortage(ActivityWaitClass::ExecutionGrant);
         for wrong in [
             seen(),
             WaitRecurrence { samples: 5, ..again.clone() },
@@ -300,7 +329,7 @@ mod tests {
         assert!(watch.is_valid());
         for number in 0..=MAX_ENDED_CASES {
             let last_seen_at = UtcInstant::parse("2026-08-02T09:00:00Z").unwrap();
-            watch.remember(EndedCase { id: format!("{number:064x}"), resource: seen().resource, last_seen_at });
+            watch.remember(EndedCase { id: format!("{number:064x}"), waited_for: seen().waited_for, last_seen_at });
         }
         assert!(watch.is_valid());
         assert_eq!(watch.ended.len(), MAX_ENDED_CASES);
