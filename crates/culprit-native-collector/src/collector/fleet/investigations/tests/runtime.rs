@@ -1,5 +1,5 @@
 use super::super::{Investigations, QueueOwners, RoundTime};
-use super::support::Harness;
+use super::support::{Harness, too_busy};
 use crate::collector::delivery::recovery::RecoveryStore;
 use crate::collector::diagnostics::DiagnosticPolicies;
 use crate::collector::diagnostics::analyze_pending;
@@ -683,6 +683,35 @@ async fn route_replacement_after_enrollment_withholds_before_factory_or_capture(
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Deferred);
     assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::SourceChanged));
     runtime.finish(result.outcome).await;
+}
+
+/// Shortly after the trouble a read can still find what the sessions ran, so a busy server is asked a while longer. The
+/// samples of this test are years old, so its first try after the trouble is the last one.
+#[tokio::test]
+async fn a_busy_server_ends_the_general_question_only_long_after_the_trouble() {
+    let mut runtime = Runtime::new().await;
+    assert!(runtime.enroll().await);
+    runtime.fixture.backend.focus_failure = Some(CollectionStop::Pressure);
+    let put_off = Some(DiagnosticAnalysisIssue::PutOff { load: too_busy() });
+    for _ in 0..8 {
+        let job = runtime.take_focus().await;
+        let result = runtime.execute(&job).await;
+        runtime.finish(result.outcome).await;
+        runtime.reconcile().await;
+        let incident = runtime.only_incident().await;
+        assert_eq!((incident.analysis, &incident.issue), (DiagnosticAnalysisStatus::Deferred, &put_off));
+    }
+    runtime.complete_empty_baseline().await;
+    let over = runtime.only_incident().await;
+    assert_eq!((over.lifecycle, &over.issue), (DiagnosticLifecycle::Resolved, &put_off));
+    assert!(over.has_owed_question());
+
+    let job = runtime.take_focus().await;
+    let result = runtime.execute(&job).await;
+    runtime.finish(result.outcome).await;
+    runtime.reconcile().await;
+    assert!(runtime.issues().await.is_empty(), "nothing is owed any more");
+    assert!(runtime.fixture.journal.focused_intents().await.unwrap().is_empty());
 }
 
 #[tokio::test]

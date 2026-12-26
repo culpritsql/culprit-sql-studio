@@ -358,6 +358,33 @@ async fn a_question_that_a_high_load_put_off_names_the_load_and_is_asked_again_w
     runtime.finish(result.outcome).await;
     assert_eq!(reasons(&runtime).await, []);
 }
+/// A server can be busy for hours. Its tries aren't counted, so nobody gives the question up. But once the trouble is
+/// over, nobody goes on with it either.
+#[tokio::test]
+async fn a_busy_server_is_asked_again_as_often_as_it_takes_but_not_after_the_trouble() {
+    let mut fixture = fixture(false, true).await;
+    fixture.inventory.targets[0].schedules[0].every_seconds = 24 * 60 * 60;
+    fixture.backend.focus_failure = Some(CollectionStop::Pressure);
+    let mut runtime = Runtime::from_fixture(fixture).await;
+    assert!(runtime.enroll().await);
+    let put_off = DiagnosticAnalysisIssue::PutOff { load: too_busy() };
+    for attempt in 1..=8 {
+        let job = runtime.take_focus().await;
+        let result = runtime.execute(&job).await;
+        assert!(result.event.refused_followup.is_none(), "{attempt}: a load is no refusal that lasts");
+        runtime.finish(result.outcome).await;
+        runtime.reconcile().await;
+        assert_eq!(reasons(&runtime).await, std::slice::from_ref(&put_off), "{attempt}");
+    }
+    runtime.fifteen_quiet_minutes().await;
+    let incident = answered(&runtime).await;
+    assert_eq!(incident.lifecycle, DiagnosticLifecycle::Resolved);
+    let stage = incident.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation)).unwrap();
+    assert_eq!(stage.state, SourceReadStageState::Refused { issue: put_off }, "it says why there is no answer");
+    assert!(!incident.has_owed_question());
+    runtime.reconcile().await;
+    assert!(runtime.fixture.journal.focused_intents().await.unwrap().is_empty());
+}
 /// The reason why each incident has no answer to its worker question.
 async fn reasons(runtime: &Runtime) -> Vec<DiagnosticAnalysisIssue> {
     owed(runtime)

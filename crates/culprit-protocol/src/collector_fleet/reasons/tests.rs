@@ -16,10 +16,17 @@ fn only_a_question_that_was_refused_or_is_tried_again_may_be_asked_again() {
         failed(Some(ErrorCode::Unsupported)),
         Issue::Refused { refusal: SourceRefusal::ReadOnly },
     ] {
-        assert_eq!((refused.may_be_asked_again(), refused.is_tried_again()), (true, false), "{refused:?}");
+        assert_eq!(
+            (refused.may_be_asked_again(), refused.is_tried_again(), refused.outlives_its_incident()),
+            (true, false, false),
+            "{refused:?}"
+        );
     }
-    for again in [Issue::NotPlanned { rule: Some("fixture".into()) }, put_off(Some(92.0))] {
-        assert_eq!((again.may_be_asked_again(), again.is_tried_again()), (true, true), "{again:?}");
+    // Only the tries of the first one are counted, so only they end by themselves.
+    for (again, outlives) in [(Issue::NotPlanned { rule: Some("fixture".into()) }, true), (put_off(Some(92.0)), false)]
+    {
+        let said = (again.may_be_asked_again(), again.is_tried_again(), again.outlives_its_incident());
+        assert_eq!(said, (true, true, outlives), "{again:?}");
     }
     for ended in [
         failed(None),
@@ -31,7 +38,11 @@ fn only_a_question_that_was_refused_or_is_tried_again_may_be_asked_again() {
         Issue::Interrupted,
         Issue::GivenUp { rule: "fixture".into(), tries: 6 },
     ] {
-        assert_eq!((ended.may_be_asked_again(), ended.is_tried_again()), (false, false), "{ended:?}");
+        assert_eq!(
+            (ended.may_be_asked_again(), ended.is_tried_again(), ended.outlives_its_incident()),
+            (false, false, false),
+            "{ended:?}"
+        );
     }
 }
 

@@ -234,15 +234,17 @@ fn actual_wait_survives_resolution_and_completion_retires_only_its_own_question(
     assert!(answered.owes_primary_analysis(), "nobody has asked yet who wrote the log");
 }
 
-/// The server would refuse it again, and its incident doesn't stay open for that. A broken rule says nothing about the
-/// server.
+/// The server would refuse it again, or it can be busy for hours, and its incident doesn't stay open for that. A question
+/// whose try broke a rule is given up after a few tries.
 #[test]
-fn only_a_question_that_is_tried_again_may_start_after_its_incident() {
+fn only_a_question_whose_tries_are_counted_may_start_after_its_incident() {
     let value = original_log_wait();
     let refusal = culprit_model::error::SourceRefusal::missing_right(&[]);
+    let busy = culprit_model::error::PressureReading::without_sample(culprit_model::MeasurementScope::Server, None);
     for (issue, may_start) in [
         (DiagnosticAnalysisIssue::NotPlanned { rule: Some("fixture".into()) }, true),
         (DiagnosticAnalysisIssue::Refused { refusal }, false),
+        (DiagnosticAnalysisIssue::PutOff { load: busy }, false),
     ] {
         let enrolled = value.episode.enroll_source_read(value.focus.clone()).unwrap();
         let asked = enrolled.transition_source_read(&value.focus, SourceReadStageState::Collecting).unwrap();

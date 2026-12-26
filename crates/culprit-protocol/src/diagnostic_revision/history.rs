@@ -22,6 +22,9 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use ts_rs::TS;
 
+/// So long after the trouble a server that is too busy is still asked what the sessions ran.
+const MINUTES_TO_ASK_AFTER_THE_END: i64 = 60;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TransitionViolation {
     PreviousRevision,
@@ -327,6 +330,15 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
     /// It isn't over yet, or a question about it still needs its answer.
     pub fn goes_on(&self, owes_question: bool) -> bool {
         owes_question || !self.signal.is_capture_point() && !self.lifecycle.has_ended()
+    }
+
+    /// Whether nobody tries its general question again, because the server is still too busy long after the trouble.
+    /// Until then it's worth it: a read can often still find what the sessions ran.
+    pub fn stops_waiting_for_room(&self, now: &UtcInstant) -> bool {
+        let over_for = now.datetime() - self.last_seen_at.datetime();
+        self.lifecycle == DiagnosticLifecycle::Resolved
+            && matches!(self.issue, Some(DiagnosticAnalysisIssue::PutOff { .. }))
+            && over_for > chrono::TimeDelta::minutes(MINUTES_TO_ASK_AFTER_THE_END)
     }
 
     /// One that ended with quiet hours stays for a while, because it can come back. One that nobody could follow stays

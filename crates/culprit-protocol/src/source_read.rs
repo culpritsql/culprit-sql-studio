@@ -306,22 +306,21 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStage<Focus, Answer> {
         )
     }
 
-    /// Whether the server did. A question that the collector tries again by itself has only a few tries, and it may use
-    /// them whatever becomes of its incident.
-    fn was_refused(&self) -> bool {
-        matches!(&self.state, SourceReadStageState::Refused { issue } if !issue.is_tried_again())
+    /// Whether its last try had a reason to which nobody knows an end: the server refused it, or was too busy.
+    fn waits_for_the_server(&self) -> bool {
+        matches!(&self.state, SourceReadStageState::Refused { issue } if !issue.outlives_its_incident())
     }
 
-    /// A refused question isn't asked again once its incident is over, so that this incident doesn't stay open for it.
+    /// Such a question isn't asked again once its incident is over, so that this incident doesn't stay open for it.
     fn cannot_start(&self, lifecycle: DiagnosticLifecycle) -> bool {
         self.needs_admission()
             && (!self.focus.question().can_start_during(lifecycle)
-                || self.was_refused() && lifecycle == DiagnosticLifecycle::Resolved)
+                || self.waits_for_the_server() && lifecycle == DiagnosticLifecycle::Resolved)
     }
 
-    /// One that the server has refused keeps this as its reason.
+    /// One that had no answer because of the server keeps this as its reason.
     fn awaits_recovery(&self, lifecycle: DiagnosticLifecycle) -> bool {
-        self.cannot_start(lifecycle) && !self.was_refused()
+        self.cannot_start(lifecycle) && !self.waits_for_the_server()
     }
 
     pub fn owes_work(&self, lifecycle: DiagnosticLifecycle) -> bool {

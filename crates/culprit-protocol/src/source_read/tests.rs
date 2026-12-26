@@ -291,3 +291,20 @@ fn nothing_is_asked_about_an_unobserved_incident_and_a_part_is_all_that_anybody_
         }
     }
 }
+
+/// Shortly after the trouble a read can still find what the sessions ran, so a busy server is asked a while longer.
+#[test]
+fn a_busy_server_is_asked_for_an_hour_after_the_trouble() {
+    let busy = || Issue::PutOff { load: PressureReading::without_sample(MeasurementScope::Server, None) };
+    let after = |lifecycle, issue: Issue, minutes: i64| {
+        let mut history = incident(Signal::Waits);
+        (history.lifecycle, history.issue) = (lifecycle, Some(issue));
+        let now = history.last_seen_at.datetime() + chrono::TimeDelta::minutes(minutes);
+        history.stops_waiting_for_room(&UtcInstant::from_datetime(now).unwrap())
+    };
+    use DiagnosticLifecycle::{Active, Happened, Resolved};
+    assert!(!after(Resolved, busy(), 60) && after(Resolved, busy(), 61));
+    for (lifecycle, issue) in [(Active, busy()), (Happened, busy()), (Resolved, denied()), (Resolved, Issue::Queued)] {
+        assert!(!after(lifecycle, issue.clone(), 24 * 60), "{lifecycle:?} {issue:?}");
+    }
+}

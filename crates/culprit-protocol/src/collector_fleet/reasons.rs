@@ -48,8 +48,14 @@ impl DiagnosticAnalysisIssue {
     }
 
     /// Whether the collector itself asks again after a pause. The reason changes once it gives up.
-    pub fn is_tried_again(&self) -> bool {
+    fn is_tried_again(&self) -> bool {
         matches!(self, Self::NotPlanned { .. } | Self::PutOff { .. })
+    }
+
+    /// Whether the question goes on after its incident is over. That is so only if its tries are counted, because then
+    /// they end soon. A server can be busy for hours, and it can refuse a question for ever.
+    pub fn outlives_its_incident(&self) -> bool {
+        matches!(self, Self::NotPlanned { .. })
     }
 
     /// Whether the incident goes on saying this while the question is asked again. It tells why a try had no answer, and

@@ -62,6 +62,10 @@ impl DiagnosticEpisode {
                         &event.outcome,
                         self.issue.as_ref(),
                     );
+                    let now = UtcInstant::parse(at).map_err(|_| culprit_model::locate_error!(invalid()))?;
+                    if next.stops_waiting_for_room(&now) {
+                        next.analysis = Status::Unresolved;
+                    }
                 }
                 next
             }
