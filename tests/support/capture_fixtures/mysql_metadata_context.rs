@@ -30,12 +30,13 @@ use culprit_mysql_knowledge::metadata_locks::{
     MysqlMetadataLockTicket, MysqlMetadataTransactionEvent,
 };
 use culprit_mysql_knowledge::session_context::MysqlSessionContext;
-use culprit_mysql_knowledge::source_question::{MetadataLockSelection, MysqlQuestion};
+use culprit_mysql_knowledge::source_question::MysqlQuestion;
 use culprit_protocol::{
     ActivityPopulation, ActivitySnapshotDescription, DiagnosticEvidenceRef, MAX_BLOCKING_LOOKUPS,
     MAX_BLOCKING_PARTICIPANTS, NativeReadContext,
     activity::{ActivityCounters, BlockingClosureDescription, BlockingClosureStatus},
     collector_fleet::ActivityPolicy,
+    source_read::AsksAboutRequest,
 };
 
 pub struct MetadataLockOriginal {
@@ -109,7 +110,7 @@ pub fn metadata_lock_context_result(
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
     use MetadataLockContextCase::*;
-    let original = focus.metadata_lock_request().unwrap();
+    let original = focus.asked_request().unwrap();
     let mut root = original.original.clone();
     let mut gate = actor(702, false);
     let holder = actor(703, true);
@@ -350,13 +351,14 @@ mod original_statement_controls {
     };
     use crate::capture_fixtures::mysql_metadata_context::metadata_lock_original;
     use culprit_model::{identity::NativeIdentity, plan::DefinitionPayload};
-    use culprit_mysql_knowledge::source_question::{MetadataLockSelection, MysqlQuestion};
+    use culprit_mysql_knowledge::source_question::MysqlQuestion;
+    use culprit_protocol::source_read::AsksAboutRequest;
     #[test]
     fn native_lock_signal_uses_its_exact_original_focus_and_receipt_without_a_second_statement_token() {
         let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
         let original = metadata_lock_original();
         assert!(
-            matches!(&original.episode.signal,DiagnosticSignal::LockWait {key, ..} if key==&original.focus.metadata_lock_request().unwrap().original.key)
+            matches!(&original.episode.signal,DiagnosticSignal::LockWait {key, ..} if key==&original.focus.asked_request().unwrap().original.key)
         );
         let mut focus = original.focus.clone();
         let SourceReadPrerequisite::Mysql(MysqlPrerequisite::ObservedMetadataLockWait { request }) =

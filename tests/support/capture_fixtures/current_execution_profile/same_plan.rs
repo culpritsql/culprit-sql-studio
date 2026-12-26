@@ -7,6 +7,7 @@ use super::{
 use crate::capture_fixtures::activity::running_mssql_session;
 use culprit_core::telemetry::{MssqlAnswer, SourceReadAnswer, SourceReadStageState};
 use culprit_mssql::activity::session_context::MssqlRequestExecution;
+use culprit_protocol::source_read::AsksAboutRequest;
 
 /// The incident of one session, and what a live plan of its request says. SQL Server names the plan by a hash.
 pub fn session_with_plan(session: &str, plan: &str) -> ExecutionProfileFixture {
@@ -58,6 +59,6 @@ impl ExecutionProfileFixture {
     }
 
     pub fn request(&self) -> &ActivityRequestFocus {
-        &self.focus.execution_prerequisite().unwrap().request
+        self.focus.asked_request().unwrap()
     }
 }

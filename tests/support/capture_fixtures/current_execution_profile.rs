@@ -32,6 +32,7 @@ use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     ActivityCondition, ActivityPopulation, ActivitySnapshotDescription, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
     DiagnosticEvidenceRef, NativeReadContext, SourcePartition, collector_fleet::ActivityPolicy,
+    source_read::AsksAboutRequest,
 };
 #[derive(Clone, Copy, Debug)]
 pub enum ExecutionProfileCase {
@@ -176,7 +177,7 @@ pub fn current_execution_profile_result(
     case: ExecutionProfileCase,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
-    let request = focus.execution_prerequisite().unwrap().request.as_ref();
+    let request = focus.asked_request().unwrap();
     let context = NativeReadContext {
         target: focus.target.clone(),
         partition: execution.partition().clone(),
