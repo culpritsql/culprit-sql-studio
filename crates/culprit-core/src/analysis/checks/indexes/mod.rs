@@ -182,15 +182,6 @@ pub(crate) fn index_write_cost(
     )
 }
 
-pub(crate) fn measured_writes(snapshot: &Snapshot, schema: &str, table: &str) -> Option<(f64, f64)> {
-    culprit_check_kit::index_findings::measured_table_writes(
-        snapshot.table(schema, table).map(|row| &row.base),
-        snapshot.indexes_on(schema, table).map(|row| &row.base),
-        snapshot.pressure.as_ref().and_then(|pressure| pressure.uptime_hours),
-        &snapshot.taken_at,
-    )
-}
-
 #[cfg(test)]
 fn is_unused(snapshot: &Snapshot, index: &IndexStat) -> bool {
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
