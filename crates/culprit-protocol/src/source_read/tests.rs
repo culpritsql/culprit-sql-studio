@@ -117,8 +117,10 @@ fn an_incident_that_nobody_observed_never_goes_on() {
         assert_eq!(next(&|next| next.lifecycle = again, &ended), Err(TransitionViolation::Recovery), "{again:?}");
     }
     assert!(ended.clone().observe(&at(1), &evidence("second")).is_err());
-    assert!(ended.clone().mark_absent(None).is_err());
-    assert!(before.clone().observe(&at(1), &evidence("second")).is_ok() && before.clone().mark_absent(None).is_ok());
+    assert!(ended.clone().mark_absent(None, None).is_err());
+    assert!(
+        before.clone().observe(&at(1), &evidence("second")).is_ok() && before.clone().mark_absent(None, None).is_ok()
+    );
 }
 
 /// It ends like one that nobody observes, and it says which rule broke. Its questions say the same.
@@ -199,7 +201,7 @@ fn both_kinds_of_questions_end_in_one_step_and_a_running_read_keeps_its_place() 
 fn over(before: &HistoryOf<Episode>) -> HistoryOf<Episode> {
     let mut after = Episode(before.clone());
     let proof = DiagnosticRecoveryProof::CompleteScope { capture: evidence("quiet").capture_ref() };
-    after.0.mark_absent(Some(proof)).unwrap();
+    after.0.mark_absent(Some(proof), None).unwrap();
     let mut after = after.settle_recovery().unwrap().0;
     (after.analysis, after.issue) = (Status::Unresolved, Some(Issue::NativeContextGone));
     after

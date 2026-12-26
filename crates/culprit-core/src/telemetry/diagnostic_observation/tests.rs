@@ -2,7 +2,7 @@ use super::{
     ActivityBlockingStatus, ActivityCondition, ActivityObservation, ActivityPolicy, ActivityScopeBasis,
     CollectionDescription, DiagnosticActivityRow, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus,
     DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticObservationUpdate, DiagnosticRecoveryProof, DiagnosticSignal,
-    TelemetryRecord, observe_diagnostic_activity,
+    TelemetryRecord, UnseenEnd, observe_diagnostic_activity,
 };
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
@@ -819,6 +819,41 @@ fn partial_absence_never_resolves_and_later_qualified_evidence_can_finish_recove
     assert!(episode.has_owed_question(), "the request may still be there");
     let recovered = observe(&frame(3, vec![], true), Some(&partial.checkpoint));
     assert_eq!(recovered.revisions[0].episode.lifecycle, DiagnosticLifecycle::Resolved);
+}
+
+/// The poll that saw the trouble had everybody. The next one doesn't show it, and lacks sessions in one way or another.
+#[test]
+fn a_poll_that_lacks_sessions_says_why_the_incident_that_it_misses_stays_open() {
+    type Change = fn(&mut ActivitySnapshotDescription);
+    let first = observe(&frame(1, vec![lock_wait_actor()], true), None);
+    let told = |update: &DiagnosticObservationUpdate| {
+        let episode = &update.checkpoint.episodes[0];
+        (episode.lifecycle, episode.unseen_end.clone())
+    };
+    assert_eq!(told(&first), (DiagnosticLifecycle::Active, None));
+    let lacks = |sequence, change: Change| {
+        let mut poll = frame(sequence, vec![], false);
+        let SourceObservation::Activity { snapshot, .. } = &mut poll.0.observation else { panic!("a poll") };
+        change(snapshot);
+        poll
+    };
+    let at_its_limit: Change = |poll| {
+        (poll.native_rows, poll.coverage.stopped) = (700, Some(culprit_protocol::CollectionStop::RowLimit));
+    };
+    // The server counted who runs a request, and 700 of them are more than a poll takes.
+    let all_run: Change = |poll| {
+        (poll.native_rows, poll.coverage.stopped) = (700, Some(culprit_protocol::CollectionStop::RowLimit));
+        poll.counted.running = Some(700);
+    };
+    let limit = UnseenEnd::Limit { taken: 0 };
+    for (change, why) in [(at_its_limit, limit.clone()), (all_run, limit), (|_| (), UnseenEnd::Part)] {
+        let missed = observe(&lacks(2, change), Some(&first.checkpoint));
+        assert_eq!(told(&missed), (DiagnosticLifecycle::Uncertain, Some(why)));
+        assert!(observe(&lacks(3, change), Some(&missed.checkpoint)).revisions.is_empty(), "it says nothing new");
+        let recovered = observe(&frame(3, vec![], true), Some(&missed.checkpoint));
+        let ended = &recovered.revisions[0].episode;
+        assert_eq!((ended.lifecycle, &ended.unseen_end), (DiagnosticLifecycle::Resolved, &None));
+    }
 }
 
 #[test]

@@ -244,6 +244,7 @@ impl<Source, Signal, Report, Focus: ReadFocus<Answer>, Answer: PartialEq>
         self.source_reads.stop_unasked(issue, self.lifecycle)?;
         if self.can_end() {
             self.lifecycle = lifecycle;
+            self.unseen_end = None;
         }
         Ok(())
     }

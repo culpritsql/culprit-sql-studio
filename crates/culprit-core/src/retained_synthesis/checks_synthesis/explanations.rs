@@ -415,7 +415,7 @@ impl<'a> IncidentExplanations<'a> {
         for reason in self.originals.refused().values().filter(|reason| !answer.knows(reason)).collect::<Vec<_>>() {
             answer.go_without(CasePart::Other, reason.clone());
         }
-        say_if_nobody_looks(episode, &mut answer.case);
+        say_if_the_end_is_unseen(episode, &mut answer.case);
         let Answer { case, refused } = answer;
         let explained = case.judge(episode.signal.responsible());
         Ok(Answered { explained, earlier, history, interval, refused })
@@ -535,13 +535,16 @@ struct SeenInPoll {
     hit_most_often: Option<Message>,
 }
 
-/// The trouble may still be there, so the answer keeps what to do about it. But nobody has looked since.
-fn say_if_nobody_looks(episode: &DiagnosticEpisode, case: &mut CaseExplanation) {
+/// The trouble may still be there, so the answer keeps what to do about it. But nobody has seen how it went on.
+fn say_if_the_end_is_unseen(episode: &DiagnosticEpisode, case: &mut CaseExplanation) {
     if episode.lifecycle == DiagnosticLifecycle::NoLongerObserved {
         case.add_limitation(culprit_checks::views::incident_history::no_longer_observed(&episode.last_seen_at));
     }
     if let Some(ended) = &episode.not_followed {
         case.add_limitation(culprit_checks::following::ended(ended, &episode.last_seen_at));
+    }
+    if let Some(why) = &episode.unseen_end {
+        case.add_limitation(culprit_checks::following::end_is_unseen(why));
     }
 }
 

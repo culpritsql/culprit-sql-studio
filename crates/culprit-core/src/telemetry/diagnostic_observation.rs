@@ -13,7 +13,7 @@ use culprit_checks::blocking::{
     watch_pauses, watched, worth_a_case,
 };
 use culprit_model::{ActivityKey, ActivityScopeBasis, error_detail::CollectionStop, waits::WaitMechanism};
-use culprit_protocol::diagnostic_revision::{RevisionEpisode, RevisionSignal};
+use culprit_protocol::diagnostic_revision::{Absence, RevisionEpisode, RevisionSignal, UnseenEnd};
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
     activity::SessionKind,
@@ -197,13 +197,14 @@ pub fn observe_diagnostic_activity<'l>(
     batch.review_absences(|episode| {
         if let Some(ended) = episode.history().ended_by_new_process(&scope, input, &at, native.server_started_at()) {
             let issue = (episode.owes_primary_analysis() && !was_answered(episode)).then(|| too_late(episode));
-            return Some(culprit_protocol::diagnostic_revision::Absence { recovery: Some(ended), issue });
+            return Some(Absence { recovery: Some(ended), issue, unseen_end: None });
         }
         if !scope.partition.is_qualified() || episode.signal.is_capture_point() || !episode.scope.same_member(&scope) {
             return None;
         }
         // Only a missing actor in a complete native inventory can prove recovery.
-        let gone = episode.scope.same_scope(&scope) && episode.has_ended(&frame, &waits);
+        let is_about_these = episode.scope.same_scope(&scope);
+        let gone = is_about_these && episode.has_ended(&frame, &waits);
         // A wait that comes and goes isn't over because one poll missed it.
         let is_still_open = episode.seen_waits().is_some_and(|case| !is_over(case, &watch))
             || episode.long_runs().is_some_and(|case| !runs_are_over(case, &watch));
@@ -217,9 +218,10 @@ pub fn observe_diagnostic_activity<'l>(
             matches!(&episode.signal, DiagnosticSignal::Activity { policy: original, .. } if original != policy)
                 .then_some(DiagnosticAnalysisIssue::PolicyChanged)
         };
-        Some(culprit_protocol::diagnostic_revision::Absence {
+        Some(Absence {
             recovery: gone.then(|| DiagnosticRecoveryProof::CompleteScope { capture: input.clone() }),
             issue,
+            unseen_end: if is_about_these && !gone { UnseenEnd::of(native) } else { None },
         })
     });
     Ok(DiagnosticObservationUpdate { short_waits: too_short, ..batch.finish()?.with_focuses(focuses) })

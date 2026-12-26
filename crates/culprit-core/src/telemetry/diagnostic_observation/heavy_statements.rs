@@ -137,6 +137,7 @@ impl<'a> HeavyStatementEvidence<'a> {
                         at: self.recorded.until.clone(),
                     }),
                     issue: None,
+                    unseen_end: None,
                 });
             }
             let recovery = match after.get(&episode.id)? {
@@ -148,7 +149,7 @@ impl<'a> HeavyStatementEvidence<'a> {
                     until: quiet.end.start()?,
                 }),
             };
-            Some(Absence { recovery, issue: None })
+            Some(Absence { recovery, issue: None, unseen_end: None })
         });
         let update = batch.finish()?.with_focuses(Vec::new());
         Ok((!update.revisions.is_empty() || !update.refusals.is_empty()).then_some(update))

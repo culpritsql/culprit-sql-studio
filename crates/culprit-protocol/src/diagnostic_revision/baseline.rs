@@ -2,7 +2,7 @@
 use super::{
     DiagnosticCommit, DiagnosticReport, DiagnosticRevision, EarlierIncident, EndedStatement, EpisodeHistory,
     GroupReport, HistoryOf, Moment, NativeAnswer, OriginalGroups, Recurrence, RevisionEpisode, RevisionSignal,
-    StatementRecurrence, history::episode_id, moments, recurrence,
+    StatementRecurrence, UnseenEnd, history::episode_id, moments, recurrence,
 };
 use crate::{
     DiagnosisRefusal, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef,
@@ -22,6 +22,8 @@ pub struct Absence {
     pub recovery: Option<DiagnosticRecoveryProof>,
     /// With a recovery, why the open question about it can't be answered any more.
     pub issue: Option<DiagnosticAnalysisIssue>,
+    /// Without a recovery, why this observation can't show one.
+    pub unseen_end: Option<UnseenEnd>,
 }
 
 /// One observation can advance a given episode at most once. Unchanged episodes stay borrowed until publication.
@@ -271,18 +273,15 @@ where
                 // Without its proof, the request may still be there, so the reason that came with it doesn't hold.
                 let issue = absence.issue.filter(|_| recovery.is_some() == had_proof);
                 let history = episode.history();
-                self.follow(history.id.clone(), &history.signal, Self::absent(episode, recovery, issue));
+                let next = Self::absent(episode, Absence { recovery, issue, ..absence });
+                self.follow(history.id.clone(), &history.signal, next);
             }
         }
     }
 
-    fn absent(
-        episode: &Episode,
-        recovery: Option<DiagnosticRecoveryProof>,
-        issue: Option<DiagnosticAnalysisIssue>,
-    ) -> Result<Episode> {
+    fn absent(episode: &Episode, Absence { recovery, issue, unseen_end }: Absence) -> Result<Episode> {
         let mut next = episode.clone();
-        next.history_mut().mark_absent(recovery)?;
+        next.history_mut().mark_absent(recovery, unseen_end)?;
         if next.history().lifecycle == DiagnosticLifecycle::Resolved {
             next = next.settle_recovery()?;
             if issue.is_some() {
@@ -345,6 +344,7 @@ where
             (ended.is_some() || history.is_known_in(scope)).then(|| Absence {
                 recovery: ended.or_else(|| groups.recovery_proof(scope, history, &recovered)),
                 issue: None,
+                unseen_end: None,
             })
         });
         let (scope, at) = (scope.key()?, self.at);
@@ -499,6 +499,8 @@ fn opens_its_own(reaches_its_limit: bool, followed_by: Option<&CaseLink>) -> boo
 
 #[cfg(test)]
 mod places;
+#[cfg(test)]
+mod unseen_end;
 #[cfg(test)]
 mod tests {
     use super::*;

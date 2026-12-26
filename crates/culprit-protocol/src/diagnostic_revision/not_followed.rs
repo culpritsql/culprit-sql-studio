@@ -62,9 +62,11 @@ impl<Source, Signal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stag
             && self.not_followed.as_ref().is_some_and(|ended| ended.since == link.not_followed_since)
     }
 
-    /// Only such an incident says why nobody follows it, and none comes after itself.
+    /// Only such an incident says why nobody follows it, and none comes after itself. Only an uncertain one says why
+    /// nobody sees its end.
     pub fn following_is_consistent(&self) -> bool {
         self.not_followed.is_some() == (self.lifecycle == DiagnosticLifecycle::NotFollowed)
+            && (self.unseen_end.is_none() || self.lifecycle == DiagnosticLifecycle::Uncertain)
             && self.earlier.as_ref().is_none_or(|earlier| valid_digest(&earlier.id) && earlier.id != self.id)
     }
 }

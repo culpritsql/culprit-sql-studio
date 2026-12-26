@@ -1,4 +1,5 @@
-//! When nobody should follow an incident any more, because its steps keep breaking a rule of Culprit itself.
+//! When nobody can follow an incident to its end: its steps keep breaking a rule of Culprit itself, or the last poll
+//! can't show whether the trouble is over.
 use culprit_model::{
     UtcInstant,
     i18n::{Message, MessageValue},
@@ -6,7 +7,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DiagnosisRefusal,
-    diagnostic_revision::{EarlierIncident, NotFollowed},
+    diagnostic_revision::{EarlierIncident, NotFollowed, UnseenEnd},
 };
 
 /// What one sample or two of them show can be an exception.
@@ -23,6 +24,21 @@ pub fn stops(refused: u32, earlier: Option<&EarlierIncident>, now: &UtcInstant) 
 /// Nobody can use the later samples, so nobody can say that the trouble is over.
 pub fn ended(ended: &NotFollowed, last_seen_at: &UtcInstant) -> Message {
     message!("view.incident_history.not_followed", rule = named(ended.rule.as_deref()), last = time(last_seen_at))
+}
+
+/// The last poll didn't show the trouble, and it can't show either that it's over.
+pub fn end_is_unseen(why: &UnseenEnd) -> Message {
+    let rights = match why {
+        UnseenEnd::Limit { taken } => {
+            return message!("view.incident_history.end_unseen.limit", taken = MessageValue::Count((*taken).into()));
+        }
+        UnseenEnd::Right { right } => right.names(),
+        UnseenEnd::Part => None,
+    };
+    match rights {
+        Some(rights) => message!("view.incident_history.end_unseen.right", rights = rights),
+        None => message!("view.incident_history.end_unseen.part"),
+    }
 }
 
 /// What the new incident says about the one before it.

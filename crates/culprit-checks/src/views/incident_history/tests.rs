@@ -4,12 +4,14 @@ use IncidentHistoryProvenance::{AuthenticatedCapture, ImportedArtifact};
 use culprit_model::{
     ComponentVersion, ErrorCode, MeasurementScope,
     analysis_provenance::AnalysisOrigin,
+    coverage::MissingRight,
     derived_diagnosis::{DerivedDisplayContext, DerivedOutputCoverage, DerivedOutputCoverageSet},
     plan::digest,
 };
 use culprit_protocol::{
-    DiagnosticRecoveryProof, TelemetryStream, collector_fleet::DiagnosticAttemptReceipt,
-    diagnostic_revision::DiagnosticInvestigationEvent, diagnostic_revision::NotFollowed,
+    DiagnosticRecoveryProof, TelemetryStream,
+    collector_fleet::DiagnosticAttemptReceipt,
+    diagnostic_revision::{DiagnosticInvestigationEvent, NotFollowed, UnseenEnd},
 };
 use episode::{Question, Report, after, at, opened, reference, waiting_in};
 
@@ -235,6 +237,34 @@ fn an_incident_that_nobody_follows_names_the_rule_and_not_that_it_is_over() {
     let expected = "Culprit doesn't follow it any more, so nobody knows whether the trouble is over.";
     assert!(entry.phase.to_string().starts_with(expected), "{}", entry.phase);
     assert!(entry.reasons.contains(&crate::following::ended(&ended, &entry.last_seen_at).into()));
+}
+
+/// Without the reason, a person would only read that it's uncertain.
+#[test]
+fn an_uncertain_incident_says_why_the_last_poll_cannot_show_its_end() {
+    let reasons = |why: Option<UnseenEnd>| {
+        let revision = after(&opened(), |history| {
+            history.lifecycle = DiagnosticLifecycle::Uncertain;
+            history.unseen_end = why;
+        });
+        imported(&revision, true).entries.remove(0).reasons.iter().map(ToString::to_string).collect::<Vec<_>>()
+    };
+    let named = MissingRight::Named { rights: vec!["PROCESS".into()] };
+    for (why, begins) in [
+        (
+            UnseenEnd::Limit { taken: 500 },
+            "The last poll stopped at its limit after 500 sessions, and the server had more.",
+        ),
+        (UnseenEnd::Right { right: named }, "The login can't see every session, because it lacks PROCESS."),
+        (UnseenEnd::Right { right: MissingRight::NotKnown }, "The last poll can't say that it saw every session"),
+        (UnseenEnd::Part, "The last poll can't say that it saw every session"),
+    ] {
+        let said = reasons(Some(why));
+        let said = said.iter().filter(|reason| reason.starts_with(begins)).collect::<Vec<_>>();
+        let [said] = said[..] else { panic!("{begins}: {said:?}") };
+        assert!(said.contains("Culprit can't see whether the trouble is over, and the incident stays open."), "{said}");
+    }
+    assert!(reasons(None).iter().all(|reason| !reason.contains("whether the trouble is over")));
 }
 
 /// A refused question names the right that it needs. A failure of any other kind doesn't.

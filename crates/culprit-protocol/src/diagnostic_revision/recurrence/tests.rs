@@ -84,6 +84,7 @@ fn open() -> History {
         goes_on_in: None,
         moments: None,
         not_followed: None,
+        unseen_end: None,
         earlier: None,
         investigation_event: None,
     }

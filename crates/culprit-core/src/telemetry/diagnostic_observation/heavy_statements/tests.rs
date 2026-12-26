@@ -398,7 +398,7 @@ fn an_incident_that_breaks_a_rule_costs_the_others_of_its_hour_nothing() {
         });
         assert!(!batch.observe(&orders.0, orders.1, |_, _| Err(locate_error!(invalid()))).unwrap());
         assert!(!sees_stock || batch.observe(&stock.0, stock.1, |_, _| Ok(())).unwrap());
-        batch.review_absences(|_| Some(Absence { recovery: None, issue: None }));
+        batch.review_absences(|_| Some(Absence { recovery: None, issue: None, unseen_end: None }));
         batch.finish().unwrap()
     };
     let hour = busy(0);

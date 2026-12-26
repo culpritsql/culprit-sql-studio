@@ -359,6 +359,7 @@ fn recorded_reasons<E: ReportedEpisode>(
         reasons.push(no_longer_observed(&episode.last_seen_at));
     }
     reasons.extend(episode.not_followed.as_ref().map(|ended| following::ended(ended, &episode.last_seen_at)));
+    reasons.extend(episode.unseen_end.as_ref().map(following::end_is_unseen));
     if let Some(issue) = &episode.issue {
         reasons.push(issue_message(issue));
     }

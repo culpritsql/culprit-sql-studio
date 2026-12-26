@@ -2686,7 +2686,9 @@ of each kind:
 | ClickHouse and earlier releases of MySQL and MariaDB | None | Nothing |
 
 If the poll has as many sessions of a kind as it counted, nobody of that kind is missing. If one is missing, the
-incident stays open. On PostgreSQL and YugabyteDB, a login that doesn't see every session, or a session with
+incident stays open. An uncertain incident says why the last poll couldn't show its end: the poll stopped at its limit,
+the login lacks a right, or the server doesn't say that it showed every session. A higher `max_snapshot_rows` lets a
+poll take more sessions. On PostgreSQL and YugabyteDB, a login that doesn't see every session, or a session with
 `track_activities` off, leaves the number unknown. On PostgreSQL, so does a blocker that the poll had left out and then
 read on its own, for the kinds that it belongs to by then.
 

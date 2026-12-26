@@ -2,7 +2,7 @@
 use super::kept_answers::{self, KeptAnswer};
 use super::{
     AfterRestart, DiagnosticRevision, EarlierIncident, FocusIntent, Moments, NotFollowed, OldMoment, Recurrence,
-    RevisionEpisode, StatementPause,
+    RevisionEpisode, StatementPause, UnseenEnd,
 };
 use crate::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 use crate::{
@@ -107,6 +107,10 @@ pub struct EpisodeHistory<Source, Signal, Report, Stages> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub not_followed: Option<NotFollowed>,
+    /// Only of an uncertain incident, if the last poll didn't show its trouble and can't show either that it's over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unseen_end: Option<UnseenEnd>,
     /// The one before it about the same trouble, if that one ended so. It is known when this incident opens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -218,6 +222,7 @@ impl<Source: DiagnosticSource, Signal: RevisionSignal, Report, Stages: Default>
             goes_on_in: None,
             moments: None,
             not_followed: None,
+            unseen_end: None,
             earlier: None,
             query_history: None,
             investigation_event: None,
@@ -262,6 +267,7 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
             return Err(culprit_model::locate_error!(crate::invalid_page()));
         }
         self.lifecycle = observed_lifecycle(&self.signal);
+        self.unseen_end = None;
         self.latest.clone_from(reference);
         self.last_seen_at.clone_from(at);
         Ok(())
@@ -285,12 +291,18 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
 
     /// Recovery is permanent, except that quiet hours can be a pause. A later recurrence of anything else needs an
     /// independent opening receipt.
-    pub fn mark_absent(&mut self, recovery: Option<DiagnosticRecoveryProof>) -> culprit_model::Result<()> {
+    pub fn mark_absent(
+        &mut self,
+        recovery: Option<DiagnosticRecoveryProof>,
+        unseen_end: Option<UnseenEnd>,
+    ) -> culprit_model::Result<()> {
         if self.lifecycle.has_ended() {
             return Err(culprit_model::locate_error!(crate::invalid_page()));
         }
         self.lifecycle =
             if recovery.is_some() { DiagnosticLifecycle::Resolved } else { DiagnosticLifecycle::Uncertain };
+        let before = self.unseen_end.take();
+        self.unseen_end = unseen_end.filter(|_| recovery.is_none()).map(|why| why.after(before));
         self.recovery = recovery;
         Ok(())
     }
@@ -689,6 +701,7 @@ mod tests {
             goes_on_in: None,
             moments: None,
             not_followed: None,
+            unseen_end: None,
             earlier: None,
             query_history: None,
             investigation_event: None,

@@ -430,7 +430,7 @@ pub fn qualify_live_in<N: RequestSession, L: ActivityLock, Source>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::CollectionStop;
     use crate::collector_fleet::ActivityPolicy;
@@ -459,7 +459,7 @@ mod tests {
         assert!(!frame.is_valid());
     }
 
-    fn description(records: u32, complete: bool) -> ActivitySnapshotDescription {
+    pub(crate) fn description(records: u32, complete: bool) -> ActivitySnapshotDescription {
         ActivitySnapshotDescription {
             database_writable: None,
             epoch: Some("native-process-epoch".into()),

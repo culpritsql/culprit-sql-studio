@@ -9,7 +9,7 @@ use culprit_mysql_knowledge::session_context::MysqlSessionContext;
 use culprit_protocol::{
     ActivityCondition,
     collector_fleet::ActivityPolicy,
-    diagnostic_revision::{EarlierIncident, NotFollowed},
+    diagnostic_revision::{EarlierIncident, NotFollowed, UnseenEnd},
 };
 
 mod blocking;
@@ -261,13 +261,23 @@ async fn a_page_wait_without_a_report_is_told_from_its_poll() {
     assert!(!explanation.limitations.contains(&nobody_looked) && last.limitations.contains(&nobody_looked));
     assert_eq!((&last.action, &last.claims), (&explanation.action, &explanation.claims));
 
-    // The same when Culprit itself can't go on with it, and the incident after it names this one.
+    // The same when Culprit itself can't go on with it.
     let stopped = NotFollowed { rule: Some("diagnostic.commit.size".into()), since: episode.last_seen_at.clone() };
     let mut ended = episode.clone();
     (ended.lifecycle, ended.not_followed) = (DiagnosticLifecycle::NotFollowed, Some(stopped.clone()));
     let last = IncidentExplanations::new(&[&poll]).for_episode_in(&ended, &roster).unwrap().explanation;
     assert!(last.limitations.contains(&culprit_checks::following::ended(&stopped, &episode.last_seen_at)));
     assert_eq!((&last.action, &last.claims), (&explanation.action, &explanation.claims));
+
+    // As long as a poll can't show the end, the open incident gives the reason.
+    let mut open = episode.clone();
+    let why = UnseenEnd::Limit { taken: 500 };
+    let unseen = culprit_checks::following::end_is_unseen(&why);
+    (open.lifecycle, open.unseen_end) = (DiagnosticLifecycle::Uncertain, Some(why));
+    let last = IncidentExplanations::new(&[&poll]).for_episode_in(&open, &roster).unwrap().explanation;
+    assert!(!explanation.limitations.contains(&unseen) && last.limitations.contains(&unseen));
+
+    // The incident after one that nobody could follow names it.
     let earlier = EarlierIncident {
         id: ended.id.clone(),
         first_seen_at: ended.first_seen_at.clone(),
