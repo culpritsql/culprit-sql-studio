@@ -7,7 +7,7 @@ use crate::analytical::{
     envelope::Envelope,
     evidence::{
         EvidenceDomain, EvidenceReader, FleetResourceQuery, IncidentCandidateSelection, IncidentDiscoveryRequest,
-        PublishedResourceClock, PublishedResourceQuery,
+        PublishedResourceClock, PublishedResourceQuery, WindowPartsQuery,
     },
     indexes::{ExpectedRow, IndexKey, ProjectionIndexWriter},
     projection, publication,
