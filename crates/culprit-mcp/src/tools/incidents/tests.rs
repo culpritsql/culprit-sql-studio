@@ -401,13 +401,17 @@ async fn an_incident_tells_nobody_which_hidden_value_a_definition_in_its_evidenc
     for value in TWO_VALUES {
         let mut incident = report(&host.database());
         let evidence = &mut incident.incidents[0].case.participants.entries[0].evidence;
-        evidence.push(definition_with(value, &evidence[0]));
+        let definition = definition_with(value, &evidence[0]);
+        // The row that opened an incident gives the incident its ID.
+        let id = definition.key().unwrap();
+        evidence.push(definition);
+        incident.incidents[0].entry.episode_id = id;
         let (server, _) = host.install(reader_with(&host, incident));
         let answer = server.handle("fixture", INCIDENT_TOOL, arguments(&host)).await;
         assert_ne!(answer.is_error, Some(true), "{:?}", body(&answer));
         answers.push(answer.content[0].as_text().unwrap().text.clone());
     }
-    assert!(answers[0].contains("object-definitions"));
+    assert!(answers[0].contains("object-definitions") && answers[0].contains("episode_id"));
     assert_look_the_same(INCIDENT_TOOL, [&answers[0], &answers[1]]);
 }
 #[tokio::test]

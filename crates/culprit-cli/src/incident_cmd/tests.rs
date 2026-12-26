@@ -260,11 +260,15 @@ fn an_incident_tells_nobody_which_hidden_value_a_definition_in_its_evidence_had(
     let [first, other] = TWO_VALUES.map(|value| {
         let mut report = incident_report();
         let evidence = &mut report.incidents[0].case.participants.entries[0].evidence;
-        evidence.push(definition_with(value, &evidence[0]));
+        let definition = definition_with(value, &evidence[0]);
+        // The row that opened an incident gives the incident its ID.
+        let id = definition.key().unwrap();
+        evidence.push(definition);
+        report.incidents[0].entry.episode_id = id;
         let written = bounded_output::warehouse_json(&report, bounded_output::DEFAULT_JSON_BYTES, &roster).unwrap();
         [native::incidents(&report), String::from_utf8(written).unwrap()]
     });
-    assert!(first[1].contains("object-definitions"));
+    assert!(first[1].contains("object-definitions") && first[1].contains("episode_id"));
     assert_look_the_same("the incident as text", [&first[0], &other[0]]);
     assert_look_the_same("the incident as JSON", [&first[1], &other[1]]);
 }
