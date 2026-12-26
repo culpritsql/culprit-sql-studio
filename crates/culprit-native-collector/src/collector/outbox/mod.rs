@@ -61,6 +61,7 @@ mod runtime;
 pub use runtime::{CaptureLease, CapturePublication, Outbox, OutboxDelivery};
 pub(crate) use runtime::{RefusedDiagnoses, RefusedSamples};
 mod service_records;
+pub use culprit_collector::failing::sentence as failed_work_sentence;
 pub use service_records::ServiceRecords;
 #[cfg(test)]
 pub(crate) use service_records::pass;
@@ -71,6 +72,10 @@ pub use culprit_collector::capture_binding::is_capture_binding_mismatch;
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+fn status(journal: &repository::Journal, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
+    Ok(domain::status(journal.status(limit, cursor)?, service_records::failed_work(journal)?))
+}
 
 use crate::collector::capture::CaptureAdmission;
 use crate::collector::durable_fs;
@@ -341,16 +346,11 @@ impl Files {
     }
     pub(crate) fn inspect_with_metadata(path: &Path, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
         let identity = read_identity(path)?;
-        repository::Journal::open(
-            &path.join(crate::collector::journal_open::CAPTURE_JOURNAL_FILENAME),
-            &identity.id,
-            false,
-        )?
-        .status(limit, cursor)
-        .map(domain::status)
+        let file = path.join(crate::collector::journal_open::CAPTURE_JOURNAL_FILENAME);
+        status(&repository::Journal::open(&file, &identity.id, false)?, limit, cursor)
     }
     pub fn status(&self, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
-        self.journal.status(limit, cursor).map(domain::status)
+        status(&self.journal, limit, cursor)
     }
 
     pub fn recover(&mut self) -> Result<OutboxRecovery> {

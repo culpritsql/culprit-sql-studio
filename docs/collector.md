@@ -3425,6 +3425,10 @@ record of a failed read, what that read had fetched goes too. A capture that a r
 diagnosis needs is refused. The next start of the collector logs what was discarded as `outbox-discarded`, with the ID,
 the rule and the time. The `outbox-full` event and `culprit collect outbox status` count the quarantined captures.
 
+`culprit collect outbox status` also says in which stages work on the captures of this outbox failed lately, with the
+sentences of `/ready`, and it works beside a running collector. The stages `archive`, `eviction` and `delivery` have
+their own journal, so only `/ready` and `/metrics` show those.
+
 After reopening, `culprit collect outbox status` shows the rule beside each quarantined capture on its page and counts
 across the whole Outbox. `culprit collect outbox recover` shows the counts and rules of captures it quarantined during
 recovery. Service startup reports the current Outbox, archive and delivery quarantines, including each capture

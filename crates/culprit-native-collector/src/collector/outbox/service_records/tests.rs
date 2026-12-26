@@ -5,7 +5,7 @@ use culprit_collector::{
     runs::EndReason,
 };
 use culprit_model::{Error, Result, error_detail::DeliveryProblem, locate_error};
-use culprit_protocol::OutboxLimits;
+use culprit_protocol::{FailedPiece, FailedStage, OutboxLimits};
 
 #[tokio::test]
 async fn a_restart_knows_what_failed_and_how_the_last_run_ended() {
@@ -62,6 +62,48 @@ async fn a_piece_is_told_once_however_often_it_fails() {
     records.failed(last, &Error::invalid("odd")).await.unwrap();
     let told = records.take_untold().into_iter().map(|work| (work.piece, work.given_up)).collect::<Vec<_>>();
     assert_eq!(told, [("range".to_owned(), true)]);
+}
+
+/// `culprit collect outbox status` reads the file beside the collector that writes it.
+#[tokio::test]
+async fn the_status_of_a_running_outbox_names_what_failed_and_nothing_else() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("outbox");
+    let outbox = Outbox::create(test_capture_admission(), &path, OutboxLimits::default()).unwrap();
+    let failed_work = || async { Outbox::inspect(&path, 50, None).await.unwrap().failed_work };
+    assert_eq!(failed_work().await, []);
+
+    let records = outbox.records();
+    let odd = || Error::invalid("odd");
+    let last = Failed { is_final: true, ..Failed::new(Stage::Questions, "question") };
+    records.failed(last, &locate_error!(odd(), "test.question")).await.unwrap();
+    records.failed(Failed::new(Stage::Analysis, "sample"), &locate_error!(odd(), "test.sample")).await.unwrap();
+    let example = |piece: &str, rule: &str| Some(FailedPiece { piece: piece.into(), rule: rule.into() });
+    let analysis = FailedStage {
+        stage: "analysis".into(),
+        resting: 1,
+        example: example("sample", "test.sample"),
+        ..FailedStage::default()
+    };
+    let questions = FailedStage {
+        stage: "questions".into(),
+        given_up_today: 1,
+        given_up: 1,
+        example: example("question", "test.question"),
+        ..FailedStage::default()
+    };
+    assert_eq!(failed_work().await, [analysis, questions.clone()]);
+    assert_eq!(outbox.status(50, None).await.unwrap().failed_work, failed_work().await);
+
+    records.went_well(Stage::Analysis, "sample").await.unwrap();
+    assert_eq!(failed_work().await, [questions]);
+    super::pass(std::time::Duration::from_secs(25 * 60 * 60)).await;
+    assert_eq!(failed_work().await, [], "that was yesterday");
+    for piece in ["a", "b", "c"] {
+        records.failed(Failed::new(Stage::Questions, piece), &locate_error!(odd(), "test.broken")).await.unwrap();
+    }
+    let broken = failed_work().await;
+    assert_eq!((broken.len(), broken[0].broken.as_deref()), (1, Some("test.broken")));
 }
 
 #[tokio::test]

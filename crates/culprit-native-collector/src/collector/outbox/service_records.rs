@@ -1,14 +1,15 @@
 //! What the collector knows about its own work, saved beside the captures so that it outlives a restart. The writer, the
 //! analysis and whoever reports about them share it.
-use super::{Files, records::service};
+use super::{Files, records::service, repository::Journal};
 use crate::collector::blocking_state::BlockingState;
 use culprit_collector::{
     ending::Ended,
-    failing::{Failed, Failing, Fate, Piece, SharedFailing, Stage},
+    failing::{Failed, Failing, Fate, Piece, SharedFailing, Stage, stages},
     runs::{End, Runs},
     service::FailedWork,
 };
 use culprit_model::{Error, Result};
+use culprit_protocol::FailedStage;
 
 const FAILING: &str = "failing";
 const RUNS: &str = "runs";
@@ -33,7 +34,7 @@ pub(super) struct SavedRecords {
 impl SavedRecords {
     pub fn read(files: &Files) -> Result<Self> {
         let read = |name| files.journal.with_conn(|conn| service::read(conn, name));
-        let failing = SharedFailing::from_json(read(FAILING)?.as_deref().unwrap_or_default());
+        let failing = saved_failures(&files.journal)?;
         // A damaged value only means that nobody knows about the runs before.
         let runs = read(RUNS)?.and_then(|saved| serde_json::from_str(&saved).ok()).unwrap_or_default();
         Ok(Self { failing, runs })
@@ -43,6 +44,19 @@ impl SavedRecords {
         let connections = std::sync::Arc::new(1.into());
         ServiceRecords { files, failing: self.failing, runs, untold: Default::default(), connections }
     }
+}
+
+fn saved_failures(journal: &Journal) -> Result<SharedFailing> {
+    let saved = journal.with_conn(|conn| service::read(conn, FAILING))?;
+    Ok(SharedFailing::from_json(saved.as_deref().unwrap_or_default()))
+}
+
+/// The stages in which something failed lately. A command can ask beside a running collector.
+pub(super) fn failed_work(journal: &Journal) -> Result<Vec<FailedStage>> {
+    let failing = saved_failures(journal)?.lock().clone();
+    let mut failed = stages(&[failing], culprit_collector::clock::now().timestamp_millis());
+    failed.retain(|stage| stage.broken.is_some() || stage.example.is_some());
+    Ok(failed)
 }
 
 impl ServiceRecords {

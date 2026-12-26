@@ -2,7 +2,10 @@ use crate::output::{Format, Out};
 use clap::Subcommand;
 use culprit_model::error::Result;
 use culprit_native_collector::collector::delivery::recovery::ONLY_COPY;
-use culprit_native_collector::collector::{fleet::settle_outbox, outbox::Outbox};
+use culprit_native_collector::collector::{
+    fleet::settle_outbox,
+    outbox::{Outbox, failed_work_sentence},
+};
 use culprit_protocol::{
     DiscardedQuarantine, OutboxCaptureState, OutboxEntry, OutboxLimits, OutboxRecovery, QuarantineCounts,
     SourceWorkState,
@@ -85,8 +88,12 @@ pub(crate) async fn run(
                 quarantined = format::count(f64::from(status.held().quarantined)),
                 debts = format::count(status.source_debts as f64)
             );
-            let lines =
-                status.entries.iter().flat_map(held_lines).chain(quarantine_counts_lines(&status.quarantine_rules));
+            let lines = status
+                .entries
+                .iter()
+                .flat_map(held_lines)
+                .chain(quarantine_counts_lines(&status.quarantine_rules))
+                .chain(status.failed_work.iter().filter_map(failed_work_sentence));
             (encode(&status)?, join_lines(message, lines))
         }
         OutboxCommand::Recover { directory } => {

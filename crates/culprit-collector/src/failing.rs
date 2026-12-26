@@ -9,7 +9,9 @@ use culprit_model::{
     Error, ErrorDetail,
     error::FailureClass,
     error_detail::{DeliveryProblem, OutboxProblem},
+    format, t,
 };
+use culprit_protocol::{FailedPiece, FailedStage};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -383,6 +385,41 @@ impl Failing {
         let failures = self.0.get(&stage)?;
         (failures.streak.is_broken && failures.is_recent(now_ms)).then_some(failures.streak.rule.as_str())
     }
+}
+
+/// Every stage, with what failed in it. Each stage is in one of these lists.
+pub fn stages(lists: &[Failing], now_ms: i64) -> Vec<FailedStage> {
+    let example = |(piece, failed): (&str, &Piece)| FailedPiece { piece: piece.into(), rule: failed.rule.clone() };
+    let of = |&stage: &Stage| {
+        let resting = || lists.iter().flat_map(|list| list.resting(stage, now_ms));
+        let given_up = || lists.iter().flat_map(|list| list.given_up_today(stage, now_ms));
+        FailedStage {
+            stage: stage.word().into(),
+            broken: lists.iter().find_map(|list| list.broken(stage, now_ms)).map(str::to_owned),
+            resting: resting().count() as u32,
+            given_up_today: given_up().count() as u32,
+            given_up: lists.iter().map(|list| list.given_up_in_all(stage)).sum(),
+            example: resting().next().or_else(|| given_up().last()).map(example),
+        }
+    };
+    Stage::ALL.iter().map(of).collect()
+}
+
+/// What an operator reads about a stage in which something failed lately.
+pub fn sentence(failed: &FailedStage) -> Option<String> {
+    let stage = failed.stage.as_str();
+    if let Some(rule) = &failed.broken {
+        return Some(t!("collector.ready.work_broken", stage = stage, rule = rule.as_str()));
+    }
+    let FailedPiece { piece, rule } = failed.example.as_ref()?;
+    Some(t!(
+        "collector.ready.work_failing",
+        stage = stage,
+        resting = format::count(f64::from(failed.resting)),
+        given_up = format::count(f64::from(failed.given_up_today)),
+        piece = piece.as_str(),
+        rule = rule.as_str()
+    ))
 }
 
 /// The list, shared by whoever works on the pieces and whoever reports about them. Its journal saves it.

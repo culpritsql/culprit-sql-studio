@@ -128,6 +128,8 @@ pub struct OutboxStatus<Req> {
     pub charged_bytes: u64,
     /// For each connection, how many kinds of saved capture its analyses miss because the outbox needed the room.
     pub dropped_context: BTreeMap<String, u32>,
+    /// The stages of the collector whose work on these captures failed.
+    pub failed_work: Vec<FailedStage>,
     pub entries: Vec<OutboxEntry<Req>>,
     pub next_cursor: Option<String>,
 }
@@ -138,6 +140,32 @@ impl<Req> OutboxStatus<Req> {
         let quarantined = by_rule.values().sum::<u32>() + unknown + overflow;
         HeldCaptures { unconfirmed: self.unconfirmed_sources, quarantined }
     }
+}
+
+/// What failed in one stage of the collector's own work.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
+#[ts(export)]
+pub struct FailedStage {
+    /// The word that `/ready` and `/metrics` have for it.
+    pub stage: String,
+    /// The place in the code at which every piece fails now. Nothing is given up then.
+    pub broken: Option<String>,
+    /// How many are to be tried again.
+    pub resting: u32,
+    pub given_up_today: u32,
+    /// Since this machine keeps the list.
+    #[ts(type = "number")]
+    pub given_up: u64,
+    /// One that is to be tried again, or the newest that was given up.
+    pub example: Option<FailedPiece>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[ts(export)]
+pub struct FailedPiece {
+    pub piece: String,
+    /// The place in the code at which it failed last.
+    pub rule: String,
 }
 
 /// A quarantined capture that an operator gave up.
