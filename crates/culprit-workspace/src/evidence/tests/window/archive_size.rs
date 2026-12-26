@@ -18,19 +18,21 @@ fn quiet(found: &DerivedDiagnosis, alias: &str, from: chrono::DateTime<chrono::U
     description.display.connection_alias = alias.into();
     description.observed_from = from.to_rfc3339();
     description.observed_until = (from + chrono::Duration::minutes(5)).to_rfc3339();
-    sealed(quiet)
+    sealed(quiet, format!("quiet-{}", from.timestamp()))
 }
 
 /// The same analysis with only some of its findings.
 fn with_findings(found: &DerivedDiagnosis, kept: std::ops::Range<usize>) -> DerivedDiagnosis {
-    let mut part = found.clone();
+    let (mut part, name) = (found.clone(), format!("part-{}", kept.start));
     part.findings = found.findings[kept].to_vec();
     part.description.counts.findings = u32::try_from(part.findings.len()).unwrap();
-    sealed(part)
+    sealed(part, name)
 }
 
-fn sealed(mut diagnosis: DerivedDiagnosis) -> DerivedDiagnosis {
+/// All of them were made from the same captures, so only their name keeps one analysis from being a copy of another.
+fn sealed(mut diagnosis: DerivedDiagnosis, name: String) -> DerivedDiagnosis {
     let description = &mut diagnosis.description;
+    description.analyzer.revision = Some(name);
     description.analysis_id = description.expected_analysis_id().unwrap();
     for finding in &mut diagnosis.findings {
         finding.analysis_id.clone_from(&description.analysis_id);
@@ -57,7 +59,7 @@ async fn fleet(analyses_of_each: u32) -> (Fixture, WarehouseWindowQuery) {
             0 => window + chrono::Duration::minutes(analysis % 60),
             _ => window - chrono::Duration::days(analysis),
         };
-        publish_analysis(&fixture, observed, quiet(&found, &alias, looked_at), 100_000 + u64::from(number)).await;
+        publish_analysis(&fixture, observed, quiet(&found, &alias, looked_at), 100_001 + u64::from(number)).await;
     }
     (fixture, request)
 }
