@@ -334,7 +334,7 @@ mod tests {
             let latest = LastStatements::found(HashMap::from([("8".to_owned(), "SELECT 42".to_owned())]));
             live.project("2026-01-01T00:00:00Z".into(), blocking, latest, culprit_mysql_portable::PROFILE.grammar())
         };
-        assert_eq!(project(false).notes, vec![], "the note about the list says why");
+        assert!(project(false).notes.is_empty(), "the note about the list says why");
         let result = project(true);
         assert_eq!(result.wait_counts, vec![("Lock".into(), 1)]);
         assert_eq!(result.notes, vec![unresolved_metadata_lock()]);

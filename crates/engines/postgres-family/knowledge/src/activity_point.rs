@@ -316,6 +316,7 @@ pub async fn acquire_with_locks<
 mod tests {
     use super::*;
     use culprit_model::NativeActivityIdentity;
+    use culprit_protocol::activity::ActivitySession as _;
 
     #[test]
     fn a_session_names_its_transaction_and_says_who_waits_for_it_only_if_the_server_did() {

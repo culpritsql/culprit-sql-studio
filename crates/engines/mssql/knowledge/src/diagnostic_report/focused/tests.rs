@@ -8,7 +8,7 @@ fn a_question_that_came_too_late_says_so_and_one_without_an_answer_does_not() {
     use DiagnosticAnalysisIssue::{EvidenceUnavailable, NativeContextGone, SourceChanged};
     use FocusSourceState::{Changed, Matched, Unverified};
     let (writers, context, _) = writer();
-    let (latest, focus) = (writers.page, writers.waiter.participant);
+    let focus = writers.waiter.participant;
     let snapshot = StateSnapshotDescription {
         dataset: (),
         observed_from: context.observed_from.clone(),
@@ -49,7 +49,7 @@ fn a_question_that_came_too_late_says_so_and_one_without_an_answer_does_not() {
             others: None,
         };
         let expected = FocusResult::unresolved(None, issue);
-        assert_eq!(compiling.gateway_analysis(&snapshot, None), expected, "{source:?}");
-        assert_eq!(memory.grant_analysis(None, &latest).unwrap(), expected, "{source:?}");
+        assert_eq!(compiling.compiler_analysis(&snapshot, None), expected, "{source:?}");
+        assert_eq!(memory.memory_analysis(None), expected, "{source:?}");
     }
 }

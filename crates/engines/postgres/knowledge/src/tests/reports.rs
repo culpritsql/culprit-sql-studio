@@ -10,10 +10,10 @@ use culprit_check_kit::{
     },
 };
 use culprit_model::{
-    AdviceDisclosure, AttachedIndexPart, Counter, Finding, IndexState, MissingIndexPart, MissingIndexParts, PartOwner,
+    AdviceDisclosure, AttachedIndexPart, Counter, IndexState, MissingIndexPart, MissingIndexParts, PartOwner,
     PartitionKind, RelationName, Severity,
     catalog::{TableStat, TableStorage},
-    finding::{Category, Confidence},
+    finding::{Category, Confidence, Finding},
     resources::{SignalUnit, signal_id},
     workload::{ParallelWorkerCounts, QueryCosts},
 };

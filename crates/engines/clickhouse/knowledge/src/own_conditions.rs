@@ -16,7 +16,7 @@ use culprit_check_kit::{
 use culprit_model::{MeasurementScope, Result, error_detail::DeliveryProblem, locate_error};
 use culprit_protocol::{
     CollectionDescriptionFields, CollectionTarget, DatasetFields, DiagnosticInputIneligibility, SourcePartition,
-    own_rows::{RowSource, RowView, StoredRow},
+    own_rows::{OwnRows, RowSource, RowView, StoredRow},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;

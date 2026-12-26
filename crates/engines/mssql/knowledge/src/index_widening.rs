@@ -503,7 +503,7 @@ mod tests {
     #[test]
     fn a_disabled_index_that_may_be_getting_a_new_build_is_only_looked_at() {
         let roster = Roster::new([&PROFILE], &[]).unwrap();
-        let policies = AnalysisPolicies::new([&crate::ANALYSIS_POLICY]).unwrap();
+        let policies = AnalysisPolicies::new([&crate::analysis_policy::ANALYSIS_POLICY]).unwrap();
         let advice = |state| {
             let mut index: IndexStat = serde_json::from_value(serde_json::json!({
                 "schema": "sales", "table": "orders", "name": "ix_orders", "kind": "nonclustered",
