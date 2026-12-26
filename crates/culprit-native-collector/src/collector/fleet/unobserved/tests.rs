@@ -82,6 +82,7 @@ async fn one_read_is_enough_to_know_where_a_connection_leads_and_a_shared_resour
     let mut inventory = test_support::database_and_pool_inventory();
     let mut second = inventory.targets[0].schedules[0].clone();
     second.id = "another".into();
+    second.collection = ScheduledCollection::Snapshot { dataset: SnapshotDataset::Settings };
     inventory.targets[0].schedules.push(second);
     let journal = FleetJournal::open(&root.path().join("state"), &inventory, "one").await.unwrap();
     let mut outbox = test_support::outbox(&root.path().join("outbox")).await;
