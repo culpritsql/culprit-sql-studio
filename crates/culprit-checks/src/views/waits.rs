@@ -65,6 +65,7 @@ where
 pub struct WaitsInput<'a, P, C, V, W, SW> {
     pub engine: Engine,
     pub server: &'a ServerInfo,
+    pub taken_at: &'a str,
     pub waits: &'a [SW],
     pub workload: Option<&'a Workload<P, C, V, W>>,
     pub pressure: Option<&'a Pressure>,
@@ -86,7 +87,7 @@ pub fn explain<P, C, V, W: WaitReading, SW: WaitReading>(input: WaitsInput<'_, P
     let period = WaitPolicyPeriod {
         server,
         workload_hours: input.workload.and_then(Workload::measurement_hours),
-        uptime_hours: input.pressure.and_then(|pressure| pressure.uptime_hours),
+        hours_up: input.server.hours_up(input.taken_at),
     };
     let attributed = attribute(input.workload, profile);
     let (scope, source) = profile.wait_report_scope_and_source(period, !attributed.is_empty())?;

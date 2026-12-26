@@ -1,6 +1,9 @@
 use super::snapshot_with;
-use crate::{Pressure, WaitStat};
-use culprit_model::{Capability, Platform, WaitScope};
+use crate::WaitStat;
+use culprit_model::{
+    Capability, Platform, WaitScope,
+    format::{epoch_seconds, iso_from_epoch},
+};
 
 #[test]
 fn wait_periods_keep_recorded_clocks_and_each_engines_missing_data_policy() {
@@ -10,7 +13,9 @@ fn wait_periods_keep_recorded_clocks_and_each_engines_missing_data_policy() {
             let mut snapshot = snapshot_with(engine.clone());
             snapshot.server.set_platform_in(None, owner).unwrap();
             snapshot.server.capabilities.clear();
-            snapshot.pressure = None;
+            snapshot.server.started_at = None;
+            let taken_at = epoch_seconds(&snapshot.taken_at).unwrap();
+            let half_an_hour_before = Some(iso_from_epoch(taken_at - 1_800.0));
             let wait =
                 WaitStat { mechanism: None, category: "CPU".into(), wait_type: None, wait_ms: Some(10.0), tasks: None };
             snapshot.waits = vec![wait.clone()];
@@ -32,10 +37,7 @@ fn wait_periods_keep_recorded_clocks_and_each_engines_missing_data_policy() {
                         let owner = roster.require(&server.engine).unwrap();
                         server.set_platform_in(Some(Platform::AzureSqlManagedInstance), owner).unwrap()
                     };
-                    snapshot.pressure = Some(Pressure {
-                        base: culprit_model::resources::Pressure { uptime_hours: Some(0.5), ..Default::default() },
-                        ..Default::default()
-                    });
+                    snapshot.server.started_at = half_an_hour_before.clone();
                     assert_source(&snapshot, WaitScope::SinceStartup, &format!("{server} 30 minutes ago"));
                     {
                         let server = &mut snapshot.server;
@@ -45,7 +47,7 @@ fn wait_periods_keep_recorded_clocks_and_each_engines_missing_data_policy() {
                         server.set_platform_in(Some(Platform::AzureSqlDatabase), owner).unwrap()
                     };
                     assert_source(&snapshot, WaitScope::SinceStartup, &format!("{database} over 30 minutes"));
-                    snapshot.pressure = None;
+                    snapshot.server.started_at = None;
                     assert_source(&snapshot, WaitScope::SinceStartup, database);
                     workload.window_hours = Some(48.0);
                     workload.queries[0].waits = vec![wait];
@@ -69,10 +71,7 @@ fn wait_periods_keep_recorded_clocks_and_each_engines_missing_data_policy() {
                     snapshot.server.product = "MariaDB 11.8.9".into();
                     workload.window_hours = Some(2.0);
                     snapshot.workload = Some(workload);
-                    snapshot.pressure = Some(Pressure {
-                        base: culprit_model::resources::Pressure { uptime_hours: Some(0.5), ..Default::default() },
-                        ..Default::default()
-                    });
+                    snapshot.server.started_at = half_an_hour_before.clone();
                     assert_source(
                         &snapshot,
                         WaitScope::Statements,

@@ -21,6 +21,7 @@ impl crate::ResolvedSnapshot<'_> {
         culprit_checks::views::waits::explain(WaitsInput {
             engine,
             server: &snapshot.server,
+            taken_at: &snapshot.taken_at,
             waits: &snapshot.waits,
             workload: snapshot.workload.as_ref(),
             pressure: snapshot.pressure.as_ref().map(|pressure| &pressure.base),

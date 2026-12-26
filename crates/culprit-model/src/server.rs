@@ -64,6 +64,13 @@ impl ServerInfo {
         })
     }
 
+    /// How long the server had been up at that time.
+    pub fn hours_up(&self, at: &str) -> Option<f64> {
+        let started = crate::format::epoch_seconds(self.started_at.as_deref()?)?;
+        let hours = (crate::format::epoch_seconds(at)? - started) / 3_600.0;
+        (hours >= 0.0).then_some(hours)
+    }
+
     pub fn has(&self, capability: Capability) -> bool {
         self.capabilities.contains(&capability)
     }

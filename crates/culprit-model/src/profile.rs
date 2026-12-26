@@ -729,7 +729,8 @@ pub struct ConnectionSignalInput<'a> {
 pub struct WaitPolicyPeriod<'a> {
     pub server: ServerPolicyInput<'a>,
     pub workload_hours: Option<f64>,
-    pub uptime_hours: Option<f64>,
+    /// Since the server started.
+    pub hours_up: Option<f64>,
 }
 
 pub type TypeParameters = Option<(u32, Option<u32>)>;

@@ -855,14 +855,14 @@ fn wait_report_scope_and_source(period: WaitPolicyPeriod<'_>, _: bool) -> (WaitS
     let name = period.server.name();
     (
         WaitScope::SinceStartup,
-        match period.uptime_hours {
-            Some(uptime) => {
+        match period.hours_up {
+            Some(hours) => {
                 let keys = [
                     catalog_key!("view.waits.source.performance_schema_days_ago"),
                     catalog_key!("view.waits.source.performance_schema_hours_ago"),
                     catalog_key!("view.waits.source.performance_schema_minutes_ago"),
                 ];
-                wait_per_unit(uptime, keys, &[("server", culprit_model::i18n::Arg::from(name))])
+                wait_per_unit(hours, keys, &[("server", culprit_model::i18n::Arg::from(name))])
             }
             None => t!("view.waits.source.performance_schema", server = name),
         },

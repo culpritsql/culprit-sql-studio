@@ -14,10 +14,10 @@ use culprit_model::reports::dashboard::{ItemKind, MetricFormat, Tile, TileItem, 
 
 /// Waiting of `ms` is a real amount over the stretch the report covers: about a minute a day, over at least an hour of
 /// it. A sample taken just now needs a second of waiting in it.
-fn material(workload_hours: Option<f64>, uptime_hours: Option<f64>, scope: WaitScope, ms: f64) -> bool {
+fn material(workload_hours: Option<f64>, hours_up: Option<f64>, scope: WaitScope, ms: f64) -> bool {
     let hours = match scope {
         WaitScope::Window | WaitScope::Statements => workload_hours,
-        WaitScope::SinceStartup => uptime_hours,
+        WaitScope::SinceStartup => hours_up,
         WaitScope::Sampled => return ms >= 1_000.0,
     };
     hours.filter(|h| *h >= RATE_MIN_HOURS).is_some_and(|h| ms / h * 24.0 >= MEDIUM_MS_A_DAY)
@@ -221,7 +221,7 @@ impl DashboardReadings<'_> {
             && r.total_ms.is_some_and(|ms| {
                 material(
                     workload.and_then(|w| w.measurement_hours()),
-                    self.pressure.and_then(|p| p.uptime_hours),
+                    self.server.hours_up(self.taken_at),
                     r.scope,
                     contended * ms,
                 )

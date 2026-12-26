@@ -878,14 +878,14 @@ fn wait_report_scope_and_source(period: WaitPolicyPeriod<'_>, attributed: bool) 
     if period.server.on(Platform::AzureSqlDatabase) {
         return (
             WaitScope::SinceStartup,
-            match period.uptime_hours {
-                Some(uptime) => {
+            match period.hours_up {
+                Some(hours) => {
                     let keys = [
                         catalog_key!("view.waits.source.database_totals_days_ago"),
                         catalog_key!("view.waits.source.database_totals_hours_ago"),
                         catalog_key!("view.waits.source.database_totals_minutes_ago"),
                     ];
-                    wait_per_unit(uptime, keys, &[])
+                    wait_per_unit(hours, keys, &[])
                 }
                 None => t!("view.waits.source.database_totals"),
             },
@@ -893,14 +893,14 @@ fn wait_report_scope_and_source(period: WaitPolicyPeriod<'_>, attributed: bool) 
     }
     (
         WaitScope::SinceStartup,
-        match period.uptime_hours {
-            Some(uptime) => {
+        match period.hours_up {
+            Some(hours) => {
                 let keys = [
                     catalog_key!("view.waits.source.server_totals_days_ago"),
                     catalog_key!("view.waits.source.server_totals_hours_ago"),
                     catalog_key!("view.waits.source.server_totals_minutes_ago"),
                 ];
-                wait_per_unit(uptime, keys, &[])
+                wait_per_unit(hours, keys, &[])
             }
             None => t!("view.waits.source.server_totals"),
         },

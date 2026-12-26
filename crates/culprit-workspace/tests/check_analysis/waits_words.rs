@@ -25,6 +25,13 @@ fn snapshot(name: &str) -> Snapshot {
     s
 }
 
+/// The server started so many hours before the scan.
+fn up_for(s: &mut Snapshot, hours: f64) {
+    use culprit_model::format::{epoch_seconds, iso_from_epoch};
+    let taken_at = epoch_seconds(&s.taken_at).expect("taken_at");
+    s.server.started_at = Some(iso_from_epoch(taken_at - hours * 3600.0));
+}
+
 fn wait(category: &str, ms: f64) -> WaitStat {
     WaitStat {
         mechanism: None,
@@ -149,9 +156,10 @@ memory: 3 queries were waiting for memory when the scan ran."#,
 fn sql_server_totals_say_why_they_are_not_per_query() {
     let mut s = snapshot("mssql-demo.json");
     s.waits = vec![wait("CPU", 100.0)];
+    s.server.started_at = None;
     let note = |s: &Snapshot| said(&observations(s).unwrap());
     let mut out = vec![note(&s)];
-    culprit_core::dated_counters::counted_for(&mut s, 300.0);
+    up_for(&mut s, 300.0);
     set(&mut s, "query_store_options.wait_stats_capture_mode_desc", "OFF");
     out.push(note(&s));
     set(&mut s, "query_store_options.actual_state_desc", "OFF");
@@ -353,8 +361,9 @@ io: -"#,
 fn mysql_says_what_performance_schema_counts() {
     let mut s = snapshot("mysql-demo.json");
     s.waits = vec![wait("Table IO", 900.0), wait("Lock", 100.0)];
+    s.server.started_at = None;
     let mut out = vec![said(&observations(&s).unwrap())];
-    culprit_core::dated_counters::counted_for(&mut s, 5.0);
+    up_for(&mut s, 5.0);
     out.push(said(&observations(&s).unwrap()));
     s.server.capabilities.retain(|c| *c != Capability::PerformanceSchema);
     out.push(said(&observations(&s).unwrap()));

@@ -121,14 +121,14 @@ fn mysql_performance_schema_wait_report_names_mysql() {
         );
         let profile = fixture_engine(&roster, &info.engine).spec();
         let server = profile.server_policy(&info).unwrap();
-        for (uptime_hours, expected) in [
+        for (hours_up, expected) in [
             (None, "performance_schema totals since MySQL started"),
             (Some(3.0), "performance_schema totals since MySQL started 3 hours ago"),
         ] {
-            let period = WaitPolicyPeriod { server, workload_hours: Some(2.0), uptime_hours };
+            let period = WaitPolicyPeriod { server, workload_hours: Some(2.0), hours_up };
             let (scope, source) = profile.wait_report_scope_and_source(period, true).expect("native wait profile");
             assert_eq!(scope, culprit_model::waits::WaitScope::SinceStartup);
-            assert_eq!(source, expected, "MySQL Performance Schema, uptime {uptime_hours:?}");
+            assert_eq!(source, expected, "MySQL Performance Schema, up for {hours_up:?} hours");
         }
     });
 }

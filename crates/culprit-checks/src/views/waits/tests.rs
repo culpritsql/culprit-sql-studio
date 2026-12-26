@@ -77,6 +77,7 @@ fn explained(scan: &FixtureScan, activity: Option<ActivityReport>) -> Option<Wai
     explain(WaitsInput {
         engine: scan.engine(),
         server: &fields.server,
+        taken_at: fields.taken_at.as_str(),
         waits: &fields.waits,
         workload: fields.workload.as_ref(),
         pressure: fields.pressure.as_ref(),
