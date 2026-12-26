@@ -431,7 +431,7 @@ async fn a_prepared_transaction_is_named_in_the_view_or_the_view_says_why_not() 
         let mut replies = a_wait();
         replies[2] = Ok(vec![row(&[("pid", Some("42")), ("owners", Some("[0]"))])]);
         // No session has the process ID 0, so nobody looks for one.
-        replies.remove(3);
+        drop(replies.remove(3));
         replies.insert(4, answer);
         let mut reader = Reader { replies: replies.into(), ..Default::default() };
         let live = view(&mut reader, Environment::Production).await.unwrap();

@@ -57,7 +57,7 @@ fn row(Node(name, available, busy): &Node) -> TelemetryRecord {
     let counters = NativeCounterSet {
         ratios: vec![],
         ratio_gaps: vec![],
-        identity: NativeIdentity::new(*name).qualified("node", name),
+        identity: NativeIdentity::new(*name).qualified("node", *name),
         scope,
         counters: vec![
             share("cpu-user-fraction", *busy),

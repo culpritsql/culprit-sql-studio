@@ -335,7 +335,7 @@ fn a_poll_is_complete_unless_a_row_policy_can_hide_requests_from_the_login() {
     let hidden = coverage(policy_reply(&[ONLY_ITS_OWN]));
     assert!(!hidden.fully_observed());
     let right = MissingRight::Named { rights: vec!["ROW POLICY ON system.processes USING 1".into()] };
-    assert_eq!(hidden.failure().unwrap().missing_right, Some(right));
+    assert_eq!(hidden.missing_right, Some(right));
 
     for unknown in [policy_reply(&[]), policy_reply(&["Expression"]), policy_reply(&[EVERYBODY, EVERYBODY])] {
         let unknown = coverage(unknown);

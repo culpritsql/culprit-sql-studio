@@ -495,7 +495,7 @@ async fn a_queue_in_front_of_the_request_costs_four_more_queries_and_names_its_h
 #[tokio::test]
 async fn a_transaction_without_a_session_beside_an_owner_that_waits_fits_into_the_declared_queries() {
     const WAITS: &str = "Waiting for table metadata lock";
-    let (_, mut reader) = row_lock(false).await;
+    let (_, mut reader) = row_lock(RowHolder::Asleep).await;
     for (edges, sessions, at) in [(9, 11, "2020-01-01T06:00:01.300000Z"), (6, 8, "2020-01-01T06:00:01.200000Z")] {
         let queued = row_edge().with_fields(&[("blocker_state", WAITS.into())]);
         let prepared = row_edge().with_fields(&[
