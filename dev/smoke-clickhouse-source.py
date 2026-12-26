@@ -17,6 +17,8 @@ from restart_on_request import restarts_on_request
 from telemetry_fixture import run_test, test_binary
 from test_workspace import launcher
 
+# For the protocols of ClickHouse itself, MySQL and PostgreSQL. The server opens them without being told.
+OTHER_PORTS = [9000, 9004, 9005]
 SQL = Path(__file__).resolve().parents[1] / "crates/engines/clickhouse/knowledge/src/reads/sql"
 
 
@@ -62,7 +64,8 @@ class Server:
 
 @contextmanager
 def server(image, http, *, cpus="2", settings_xml=""):
-    network = ["-p", "127.0.0.1::8123"] if http else ["--network", "none"]
+    ports = [f"-p=127.0.0.1::{port}" for port in [8123, *OTHER_PORTS]]
+    network = ports if http else ["--network", "none"]
     container = subprocess.check_output(
         ["docker", "create", "-e", "CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1", *network, "--memory", "2g", "--cpus", cpus, image], text=True,
     ).strip()
@@ -292,8 +295,8 @@ def report_pressure_read_cost(db):
     print(f"Native execution-pressure reads: {json.dumps(samples)}", flush=True)
 
 
-def published_port(container):
-    return subprocess.check_output(["docker", "port", container, "8123/tcp"], text=True).strip().rsplit(":", 1)[1]
+def published_port(container, port=8123):
+    return subprocess.check_output(["docker", "port", container, f"{port}/tcp"], text=True).strip().rsplit(":", 1)[1]
 
 
 def begin_restart(container):
@@ -473,6 +476,15 @@ def verify_logins_with_a_fixed_lock_limit(db, question_test, env, password):
                  env | {"CULPRIT_SMOKE_LIMITED_USER": user, "CULPRIT_SMOKE_LIMITED_PASSWORD": password})
 
 
+def verify_answers_that_never_block(db, question_test, env, password):
+    db.run(f"CREATE USER one_row_reader IDENTIFIED BY '{password}' SETTINGS max_result_rows=1")
+    ports = ",".join(published_port(db.container, port) for port in OTHER_PORTS)
+    run_test(question_test, "native_tests::a_wrong_port_and_a_result_that_is_too_large_never_block_the_connection",
+             env | {"CULPRIT_TEST_CLICKHOUSE_OTHER_PORTS": ports, "CULPRIT_SMOKE_USER": "source_reader",
+                    "CULPRIT_SMOKE_PASSWORD": password, "CULPRIT_SMOKE_LIMITED_USER": "one_row_reader",
+                    "CULPRIT_SMOKE_LIMITED_PASSWORD": password})
+
+
 def verify_table_lock_contention(db):
     db.run("CREATE TABLE orders.lock_probe (n UInt64) ENGINE=Memory")
     db.run("INSERT INTO orders.lock_probe SELECT number FROM numbers(1600000)")
@@ -632,6 +644,7 @@ def verify(image, provider_test, question_test, cli):
         if provider_test:
             verify_read_behind_a_table_lock(db, question_test, env, password)
             verify_logins_with_a_fixed_lock_limit(db, question_test, env, password)
+            verify_answers_that_never_block(db, question_test, env, password)
             # Last, because Docker gives the restarted container another port.
             with restarts_on_request(lambda: begin_restart(db.container)) as restarts:
                 verify_lost_read_question(question_test, env | restarts, password,
