@@ -6,6 +6,7 @@ SELECT hostName() AS node, currentDatabase() AS database, query_id, initial_quer
     read_rows, read_bytes, memory_usage, exception_code
 FROM system.query_log
 PREWHERE event_date BETWEEN toDate({since:DateTime64(6, 'UTC')}, timezone()) AND toDate({until:DateTime64(6, 'UTC')}, timezone())
+    AND event_time >= toDateTime({since:DateTime64(6, 'UTC')}) AND event_time <= toDateTime({until:DateTime64(6, 'UTC')})
     AND event_time_microseconds >= {since:DateTime64(6, 'UTC')} AND event_time_microseconds < {until:DateTime64(6, 'UTC')}
     AND is_initial_query = 0
     AND type IN ('QueryFinish','ExceptionWhileProcessing','ExceptionBeforeStart')

@@ -8,6 +8,7 @@ WITH requests AS (
         mapFilter((k,v) -> has(splitByChar(',', {profile_events:String}), k), ProfileEvents) AS counters
     FROM system.query_log
 PREWHERE event_date >= toDate({since:DateTime64(6, 'UTC')}, timezone()) AND event_date <= toDate({until:DateTime64(6, 'UTC')}, timezone())
+    AND event_time >= toDateTime({since:DateTime64(6, 'UTC')}) AND event_time <= toDateTime({until:DateTime64(6, 'UTC')})
 WHERE event_time_microseconds >= {since:DateTime64(6, 'UTC')} AND event_time_microseconds < {until:DateTime64(6, 'UTC')}
     AND type IN ('QueryFinish', 'ExceptionWhileProcessing', 'ExceptionBeforeStart')
     AND is_initial_query = 1 AND databases = [currentDatabase()]

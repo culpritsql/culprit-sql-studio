@@ -61,6 +61,7 @@ This version is about one question: something is wrong with a database, so who i
 - **Indexes of partitioned tables.** On PostgreSQL, an index that some partitions still lack is no longer called a failed build. Culprit names those partitions and gives the SQL that completes it.
 - **Hidden values.** Shared reports keep the names of procedures and SQL Server's query hints. They no longer have checksums from which somebody could confirm a guessed value.
 - **ClickHouse.** Your own statements have limits of their own, and leaving one stops it on the server.
+- **ClickHouse's query log.** On older servers, a read of 15 minutes went over the log of the whole day. From about a million statements a day, ClickHouse refused such reads later in the day, so failures, slow statements and the timeline were missing. Now a read goes over only the minutes that it asks for.
 - **Tempdb space of running tasks.** On SQL Server, `culprit scan --collect-task-space` now prints this section too, and the Markdown report has it. Until now, only the app and the JSON showed it.
 - **SQLite.** A scan lists the rows that break a foreign key.
 - **Who holds query memory.** On SQL Server, the session that held the memory, or one that waited for it, was sometimes missing from the answer, at random. Culprit now names it. It also says how much each session held, puts the one with the most first, and sums up many small ones in one line instead of blaming them.

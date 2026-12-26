@@ -4,6 +4,7 @@ SELECT hostName() AS node, currentDatabase() AS database, view_name, view_target
     toString(status) AS outcome, exception_code, read_rows, written_rows
 FROM system.query_views_log
 PREWHERE event_date BETWEEN toDate({since:DateTime64(6, 'UTC')}, timezone()) AND toDate({until:DateTime64(6, 'UTC')}, timezone())
+    AND event_time >= toDateTime({since:DateTime64(6, 'UTC')}) AND event_time <= toDateTime({until:DateTime64(6, 'UTC')})
 WHERE event_time_microseconds >= {since:DateTime64(6, 'UTC')} AND event_time_microseconds < {until:DateTime64(6, 'UTC')}
     AND view_type = 'Materialized'
     AND view_name IN (SELECT concat(database, '.', name) FROM system.tables WHERE database = currentDatabase() AND engine = 'MaterializedView')

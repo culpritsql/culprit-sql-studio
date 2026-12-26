@@ -202,6 +202,22 @@ fn a_recipe_names_the_tables_that_its_statements_read() {
     }
 }
 
+/// ClickHouse sorts its logs by date and `event_time`. Without that column it goes over the whole day, however few
+/// minutes the microseconds ask for.
+#[test]
+fn a_read_of_a_log_goes_over_no_more_than_the_time_that_it_asks_for() {
+    let count =
+        |statement: &str, parts: &[&str]| parts.iter().map(|part| statement.matches(part).count()).sum::<usize>();
+    for (read, statement) in
+        READS.iter().flat_map(|read| read.statements.iter().map(move |statement| (read, statement)))
+    {
+        let logs = statement.split("FROM system.").skip(1).filter_map(|rest| rest.split_whitespace().next());
+        let logs = logs.filter(|table| table.ends_with("_log")).count();
+        let (from, until) = (["event_time >= ", "event_time = "], ["event_time < ", "event_time <= ", "event_time = "]);
+        assert_eq!((count(statement, &from), count(statement, &until)), (logs, logs), "{}", read.source.name);
+    }
+}
+
 #[test]
 fn coverage_distinguishes_permission_denied_partial_and_completed_zero() {
     let denied = Error::new(ErrorCode::PermissionDenied, culprit_model::message!("provider.clickhouse.response"));

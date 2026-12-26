@@ -4,6 +4,7 @@ SELECT hostName() AS node, database, table, query_id, nullIf(system.asynchronous
     nullIf(toUnixTimestamp64Micro(flush_time_microseconds), 0) AS flushed_us, bytes
 FROM system.asynchronous_insert_log
 PREWHERE event_date >= toDate({since:DateTime64(6, 'UTC')}, timezone()) AND event_date <= toDate({until:DateTime64(6, 'UTC')}, timezone())
+    AND event_time >= toDateTime({since:DateTime64(6, 'UTC')}) AND event_time <= toDateTime({until:DateTime64(6, 'UTC')})
 WHERE database = currentDatabase() AND event_time_microseconds >= {since:DateTime64(6, 'UTC')}
     AND event_time_microseconds < {until:DateTime64(6, 'UTC')}
 ORDER BY event_time_microseconds DESC, query_id, flush_query_id

@@ -14,6 +14,7 @@ SELECT hostName() AS node, currentDatabase() AS database, toString(normalized_qu
     tuple(recent_witness.3, recent_witness.4, recent_witness.2) AS example
 FROM system.query_log
 PREWHERE event_date BETWEEN toDate(lower, timezone()) AND toDate(upper, timezone())
+    AND event_time >= toDateTime(lower) AND event_time <= toDateTime(upper)
     AND event_time_microseconds >= lower AND event_time_microseconds < upper
     AND is_initial_query = 1 AND type = 'QueryFinish' AND databases = [currentDatabase()]
     AND (hasAny(used_table_functions, ['remote','remoteSecure','cluster','clusterAllReplicas'])

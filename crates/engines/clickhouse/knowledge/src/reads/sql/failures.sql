@@ -13,6 +13,7 @@ WITH (
                         sum(count()) OVER (PARTITION BY kind) AS runs
                     FROM system.query_log
                     PREWHERE event_date >= toDate({since:DateTime64(6, 'UTC')}, timezone()) AND event_date <= toDate({until:DateTime64(6, 'UTC')}, timezone())
+                        AND event_time >= toDateTime({since:DateTime64(6, 'UTC')}) AND event_time <= toDateTime({until:DateTime64(6, 'UTC')})
                         AND event_time_microseconds >= {since:DateTime64(6, 'UTC')} AND event_time_microseconds < {until:DateTime64(6, 'UTC')}
                         AND type != 'QueryStart' AND is_initial_query = 1
                     WHERE databases = [currentDatabase()]
@@ -20,6 +21,7 @@ WITH (
                 WHERE failures > 0) AS counted
             ON normalized_query_hash = kind AND exception_code = code
             PREWHERE event_date >= toDate({since:DateTime64(6, 'UTC')}, timezone()) AND event_date <= toDate({until:DateTime64(6, 'UTC')}, timezone())
+                AND event_time >= toDateTime({since:DateTime64(6, 'UTC')}) AND event_time <= toDateTime({until:DateTime64(6, 'UTC')})
                 AND event_time_microseconds >= {since:DateTime64(6, 'UTC')} AND event_time_microseconds < {until:DateTime64(6, 'UTC')}
                 AND type IN ('ExceptionWhileProcessing', 'ExceptionBeforeStart') AND is_initial_query = 1
             WHERE databases = [currentDatabase()] AND NOT match(query_id, {culprit_id_pattern:String}) AND NOT startsWith(query, '/* culprit */'))
@@ -37,6 +39,7 @@ SELECT hostName() AS node, currentDatabase() AS database, query_id, initial_quer
     mapFilter((k, v) -> has(splitByChar(',', {profile_events:String}), k), ProfileEvents) AS profile
 FROM system.query_log
 PREWHERE event_date >= toDate({since:DateTime64(6, 'UTC')}, timezone()) AND event_date <= toDate({until:DateTime64(6, 'UTC')}, timezone())
+    AND event_time >= toDateTime({since:DateTime64(6, 'UTC')}) AND event_time <= toDateTime({until:DateTime64(6, 'UTC')})
     AND event_time_microseconds >= {since:DateTime64(6, 'UTC')} AND event_time_microseconds < {until:DateTime64(6, 'UTC')}
     AND type IN ('ExceptionWhileProcessing', 'ExceptionBeforeStart') AND is_initial_query = 1
     AND nth > 0
