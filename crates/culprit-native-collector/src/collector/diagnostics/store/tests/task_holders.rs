@@ -8,8 +8,8 @@ use culprit_model::{
 };
 use culprit_mssql::request_work::page_waits::capture::{AskedRequests, MAX_ASKED_REQUESTS, can_be_asked};
 use culprit_protocol::{
-    CollectionBudget, CollectionSubject, CollectionTarget, DiagnosticCaptureRef, NativeReadContext, OutboxLimits,
-    SourcePartition, SourceWorkState, activity::MAX_ACTIVITY_FRAME_OBSERVATIONS,
+    CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticCaptureRef, NativeReadContext,
+    OutboxLimits, SourcePartition, SourceWorkState, activity::MAX_ACTIVITY_FRAME_OBSERVATIONS,
 };
 
 fn request(
@@ -194,17 +194,14 @@ fn holder_native_reservation_pins_both_exact_original_captures_and_rejects_a_sub
             .is_err()
     );
     assert_eq!(files.journal.ids().unwrap(), before);
-    let reservation = files
-        .reserve(
-            "fixture",
-            &CollectionRequest {
-                subject: CollectionSubject::Database,
-                selection: culprit_core::facts::mssql::page_task_holders_selection(focus),
-                budget: Default::default(),
-            },
-        )
-        .unwrap();
-    let owner = format!("focus:{}", reservation.entry.identity.observation_id);
+    let request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: culprit_core::facts::mssql::page_task_holders_selection(focus),
+        budget: Default::default(),
+    };
+    let reservation = files.reserve("fixture", &request).unwrap();
+    let identity = reservation.entry.identity.clone();
+    let owner = format!("focus:{}", identity.observation_id);
     let pinned: std::collections::BTreeSet<String> = {
         let mut query =
             files.journal.test_conn().prepare("SELECT observation_id FROM diagnostic_pins WHERE owner=?1").unwrap();
@@ -214,6 +211,12 @@ fn holder_native_reservation_pins_both_exact_original_captures_and_rejects_a_sub
         pinned,
         std::collections::BTreeSet::from([input.parent.capture.observation_id, page.parent.capture.observation_id])
     );
+    // A read that ends without an answer needs them no longer.
+    let writer =
+        crate::collector::record_verification::create(&reservation.directory, request, identity, None).unwrap();
+    assert!(matches!(writer.finish(0).unwrap().status, CollectionStatus::Incomplete(_)));
+    files.finish(reservation).unwrap();
+    assert!(!super::focus::pin(&files, &owner));
 }
 
 #[test]

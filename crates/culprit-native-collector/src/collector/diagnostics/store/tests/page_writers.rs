@@ -31,7 +31,7 @@ pub(super) struct WriterInvestigation {
 }
 
 impl WriterInvestigation {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let files = Files::create(
             crate::collector::capture::test_capture_admission(),
@@ -231,12 +231,16 @@ impl WriterInvestigation {
         Self { root, files, original, page, focus, intent, source, records }
     }
 
-    pub(super) fn native(&mut self) -> CaptureIdentity {
-        let request = CollectionRequest {
+    pub(super) fn request(&self) -> CollectionRequest {
+        CollectionRequest {
             subject: self.intent.subject(),
             selection: self.intent.selection().unwrap(),
             budget: self.intent.qualification.budget().clone(),
-        };
+        }
+    }
+
+    pub(super) fn native(&mut self) -> CaptureIdentity {
+        let request = self.request();
         seal(
             &mut self.files,
             request,
@@ -246,7 +250,7 @@ impl WriterInvestigation {
         )
     }
 
-    fn proposal(&self, input: &DiagnosticInput) -> DiagnosticUpdate {
+    pub(super) fn proposal(&self, input: &DiagnosticInput) -> DiagnosticUpdate {
         let rows = input.original_rows();
         let analyzed = analyze_diagnostic_page_writers(
             &input.source,
@@ -492,11 +496,7 @@ fn failed_pre_authentication_writer_attempt_retains_full_question_and_both_paren
         outcome: DiagnosticInvestigationOutcome::Admitted,
     };
     fixture.event(admitted.clone(), true, "2020-01-01T12:00:01.100000000Z");
-    let request = CollectionRequest {
-        subject: fixture.intent.subject(),
-        selection: fixture.intent.selection().unwrap(),
-        budget: fixture.intent.qualification.budget().clone(),
-    };
+    let request = fixture.request();
     let owner = DiagnosticInvestigationLineage::from_intent(&fixture.intent).unwrap();
     let reservation = fixture.files.reserve("fixture", &request).unwrap();
     let capture = reservation.entry.identity.clone();
