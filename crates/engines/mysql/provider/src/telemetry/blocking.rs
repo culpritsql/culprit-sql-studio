@@ -30,7 +30,7 @@ use culprit_mysql_knowledge::reads::capture::blocking::{MAX_QUERIES, METADATA_MA
 #[cfg(feature = "native-test-support")]
 pub use metadata_context::acquire_blocking_fixture;
 #[cfg(feature = "native-test-support")]
-pub use tests::acquire_row_lock_fixture;
+pub use tests::{RowHolder, acquire_row_lock_fixture};
 pub(super) fn native_source(
     connector: Arc<Connector>,
     focus: BlockingRequest,

@@ -856,10 +856,9 @@ mod execution_profiles;
 mod profile_reuse;
 mod workers;
 
-#[cfg(feature = "mysql-native-tests")]
-mod mysql_row_lock;
 mod output_blocking;
 mod output_grant;
+mod row_lock;
 
 #[cfg(feature = "mssql-native-tests")]
 mod native_mssql_late_text;

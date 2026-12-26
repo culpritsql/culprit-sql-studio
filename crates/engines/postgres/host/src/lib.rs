@@ -33,6 +33,12 @@ pub fn declaration() -> ProviderDeclaration {
     }
 }
 
+/// For the tests of other packages. The boundary guard keeps it out of every program.
+#[cfg(feature = "test-support")]
+pub mod test_support {
+    pub use crate::captures::{bind_postgres_activity, bind_postgres_blocking};
+}
+
 struct PostgresBinding(PostgresProvider);
 
 impl PostgresBinding {

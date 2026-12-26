@@ -65,6 +65,57 @@ pub fn actor_with_pid(pid: &str, backend: &str, query: &str) -> Row {
         ("current_sql", Some("CREATE INDEX ix ON shop_items(id)")),
     ])
 }
+/// The lock that session 42 waits for, and by process ID who is in front of it and whether the read has that session.
+pub fn lock_point(locktype: &str, mode: &str, owners: &[(&str, bool)]) -> Row {
+    let waited_ms = if locktype == "relation" { "60000" } else { "1" };
+    lock_point_at(AT, waited_ms, locktype, mode, owners)
+}
+pub fn lock_point_at(at: &str, waited_ms: &str, locktype: &str, mode: &str, owners: &[(&str, bool)]) -> Row {
+    let relation = locktype == "relation";
+    let matched_owners = owners.iter().filter(|(_, matched)| *matched).count();
+    let snapshot_rows = (matched_owners + 1).to_string();
+    let blockers = owners
+        .iter()
+        .map(|(pid, matched)| {
+            serde_json::json!({
+                "pid": pid,
+                "actor_matches": matched,
+                "single_backend": matched,
+                "active": false,
+                "wait_event_type": null,
+                "wait_event": null,
+                "granted": if relation && *matched { vec!["AccessShareLock"] } else { vec![] },
+                "waiting": Vec::<String>::new(),
+            })
+        })
+        .collect::<Vec<_>>();
+    let blockers = serde_json::to_string(&blockers).unwrap();
+    row(&[
+        ("pid", Some("42")),
+        ("observed_at", Some(at)),
+        ("waiter_matches", Some("true")),
+        ("single_backend", Some("true")),
+        ("actor_rows", Some(&snapshot_rows)),
+        ("snapshot_rows", Some(&snapshot_rows)),
+        ("blockers_complete", Some("true")),
+        ("mode", Some(mode)),
+        ("locktype", Some(locktype)),
+        ("database_oid", relation.then_some("16384")),
+        ("relation_oid", relation.then_some("16420")),
+        ("object", relation.then_some("public.orders")),
+        ("index_name", None),
+        ("elapsed_ms", Some(waited_ms)),
+        ("owners", Some(&blockers)),
+    ])
+}
+pub fn statement_of(pid: &str, text: &str, cut: bool) -> Row {
+    row(&[
+        ("pid", Some(pid)),
+        ("query", Some(text)),
+        ("query_bytes", Some(&text.len().to_string())),
+        ("query_cut", Some(if cut { "true" } else { "false" })),
+    ])
+}
 pub fn progress() -> Row {
     native_progress(&[
         ("index_oid", Some("0")),

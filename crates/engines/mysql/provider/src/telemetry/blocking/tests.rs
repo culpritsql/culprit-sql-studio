@@ -222,9 +222,18 @@ fn row_edge() -> Rec {
         ("blocking_transaction_id", 420u64.into()),
     ])
 }
-/// Session 1 has waited 40 seconds for a row that session 2 changed before it went to sleep. The process list calls the
-/// waiting one "updating". With `gone`, nobody holds the row anymore when the question about it is asked.
-async fn row_lock(gone: bool) -> (Fixture, Reader<Read>) {
+/// Who holds the row when the question about it is asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowHolder {
+    /// Session 2, which changed it and went to sleep in its transaction.
+    Asleep,
+    /// A transaction that somebody prepared for a two-phase commit as 'order-7'. No session works in it.
+    Prepared,
+    /// Nobody anymore.
+    Gone,
+}
+/// Session 1 has waited 40 seconds for a row. The process list calls it "updating".
+async fn row_lock(held_by: RowHolder) -> (Fixture, Reader<Read>) {
     let updating = |at: &str, payload| {
         let row = waiter(at, payload).with_fields(&[("state", "updating".into())]);
         actor::in_transaction(row, 421, 45_000, Some(40_000))
@@ -237,20 +246,39 @@ async fn row_lock(gone: bool) -> (Fixture, Reader<Read>) {
     reader.io.replies[5] = Ok(vec![updating("2020-01-01T06:00:01.100000Z", true)]);
     for (edges, participants, at) in [(6, 8, "2020-01-01T06:00:01.200000Z"), (9, 11, "2020-01-01T06:00:01.300000Z")] {
         reader.io.replies[edges + 1] = Ok(vec![]);
-        (reader.io.replies[edges], reader.io.replies[participants]) = if gone {
-            let working = updating(at, false).with_fields(&[("transaction_state", "RUNNING".into())]);
-            (Ok(vec![]), Ok(vec![working.with_fields(&[("row_wait_ms", Value::Null)])]))
-        } else {
-            (Ok(vec![row_edge()]), Ok(vec![updating(at, false), holder(at, 102)]))
+        let (in_front, sessions) = match held_by {
+            RowHolder::Asleep => (vec![row_edge()], vec![updating(at, false), holder(at, 102)]),
+            RowHolder::Prepared => {
+                let nowhere = [
+                    ("blocking", 0u64.into()),
+                    ("blocking_native_thread", Value::Null),
+                    ("blocking_transaction_state", "RUNNING".into()),
+                ];
+                (vec![row_edge().with_fields(&nowhere)], vec![updating(at, false)])
+            }
+            RowHolder::Gone => {
+                let working = updating(at, false).with_fields(&[("transaction_state", "RUNNING".into())]);
+                (vec![], vec![working.with_fields(&[("row_wait_ms", Value::Null)])])
+            }
         };
+        (reader.io.replies[edges], reader.io.replies[participants]) = (Ok(in_front), Ok(sessions));
+    }
+    if held_by == RowHolder::Prepared {
+        // Nobody ran a statement in it that the server still has, so the last question is for its name.
+        reader.io.replies[15] = Ok(vec![Rec::from_values(vec![
+            ("formatID", 1u64.into()),
+            ("gtrid_length", 7u64.into()),
+            ("bqual_length", 0u64.into()),
+            ("data", "0x6F726465722D37".into()),
+        ])]);
     }
     (request, reader)
 }
 #[cfg(feature = "native-test-support")]
 pub async fn acquire_row_lock_fixture(
-    gone: bool,
+    held_by: RowHolder,
 ) -> Result<(Box<Original>, Box<culprit_mysql_knowledge::blocking_capture::BlockingCapture>)> {
-    let (request, mut reader) = row_lock(gone).await;
+    let (request, mut reader) = row_lock(held_by).await;
     let capture = observe_blocking(&mut reader).await?;
     assert!(reader.verify().await.unwrap());
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -259,7 +287,7 @@ pub async fn acquire_row_lock_fixture(
 #[cfg(test)]
 #[tokio::test]
 async fn an_update_that_waits_for_a_row_names_the_idle_session_with_its_transaction_and_its_last_statement() {
-    let (request, mut reader) = row_lock(false).await;
+    let (request, mut reader) = row_lock(RowHolder::Asleep).await;
     let polled = &request.original.rows[0];
     assert_eq!((polled.waiting_on_lock, polled.state.as_str()), (Some(true), "updating"));
     let capture = observe_blocking(&mut reader).await.unwrap();
@@ -284,7 +312,7 @@ async fn an_owner_that_works_waits_for_nobody_unless_it_is_seen_waiting() {
     for (state, waited_ms, told) in
         [("executing", None, Known), ("executing", Some(5_000), Unknown), ("User lock", None, Unknown)]
     {
-        let (_, mut reader) = row_lock(false).await;
+        let (_, mut reader) = row_lock(RowHolder::Asleep).await;
         for participants in [8, 11] {
             let rows = reader.io.replies[participants].as_mut().unwrap();
             let working = actor::row_with(2, "Query", true, &[("state", state.into())]);
@@ -303,7 +331,7 @@ async fn an_owner_that_works_waits_for_nobody_unless_it_is_seen_waiting() {
 #[cfg(test)]
 #[tokio::test]
 async fn a_server_that_records_no_metadata_locks_still_names_who_holds_a_row() {
-    let (_, mut reader) = row_lock(false).await;
+    let (_, mut reader) = row_lock(RowHolder::Asleep).await;
     reader.io.replies[4] = Ok(vec![Rec::from_values(vec![("enabled", "NO".into())])]);
     for metadata_locks in [10, 7] {
         reader.io.replies.remove(metadata_locks);
@@ -318,7 +346,7 @@ async fn a_server_that_records_no_metadata_locks_still_names_who_holds_a_row() {
 #[cfg(test)]
 #[tokio::test]
 async fn a_row_that_nobody_holds_anymore_leaves_the_wait_of_the_poll_and_no_owner() {
-    let (request, mut reader) = row_lock(true).await;
+    let (request, mut reader) = row_lock(RowHolder::Gone).await;
     let capture = observe_blocking(&mut reader).await.unwrap();
     assert_eq!(request.original.rows[0].waiting_on_lock, Some(true));
     assert!(capture.closure.status.is_limited());
