@@ -35,14 +35,15 @@ fn baseline_budget_is_shared_by_native_and_frozen_owners_without_loosening_tight
     assert_eq!(bounded_budget(&strict), strict);
 }
 
-pub(super) async fn script(read: &CaptureRead, server: Server, shared: bool) -> Captured {
+pub(super) async fn script(read: &CaptureRead, server: Server, shared: bool, lacks_memory_hint: bool) -> Captured {
     let (scope, basis) = if shared {
         (CensusScope::Instance(Box::new(super::instance(server).await.0)), 6)
     } else {
         (CensusScope::Database, 1)
     };
     let session = server.reports(&replace(&metadata(42), &[("scope_basis", Val::Int(basis))]));
-    let session = server.answering(vec![(&["sys.dm_exec_sessions"], vec![session])]);
+    let mut session = server.answering(vec![(&["sys.dm_exec_sessions"], vec![session])]);
+    session.lacks_memory_hint = lacks_memory_hint;
     let sources = |frame: &<Census as HeldRequest>::Frame| vec![frame.snapshot.coverage.source.clone()];
     capture(read, Census { scope, profile: None }, session, sources).await
 }

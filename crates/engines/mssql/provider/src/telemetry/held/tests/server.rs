@@ -7,7 +7,7 @@ use crate::value::{Rec, Val};
 use culprit_model::ErrorCode;
 use culprit_mssql_knowledge::plan_cache::reads::grants::fixture::platform;
 use culprit_mssql_knowledge::{
-    activity::reads::page_server_reads::Availability,
+    activity::{MEMORY_HINT, reads::page_server_reads::Availability},
     instance::AUTHORITY_CHECKS,
     local_source::{self, Detail},
     safety::Admission,
@@ -123,6 +123,7 @@ impl Server {
             server: self,
             answers,
             refuses: None,
+            lacks_memory_hint: false,
             query_limit: u32::MAX,
             sent: Vec::new(),
             stream: Vec::new(),
@@ -138,6 +139,8 @@ pub(in crate::telemetry) struct ScriptedSession {
     answers: Vec<Answer>,
     /// The login lacks the right for every statement with this part.
     pub(super) refuses: Option<&'static str>,
+    /// It runs nothing of a statement with the hint, and is asked once more without it.
+    pub(super) lacks_memory_hint: bool,
     pub(in crate::telemetry) query_limit: u32,
     pub(in crate::telemetry) sent: Vec<String>,
     stream: Vec<Rec>,
@@ -175,6 +178,9 @@ impl SqlServerSession for ScriptedSession {
         self.sent.push(sql.to_owned());
         if let Some(row) = self.server.proves(sql) {
             return Ok(vec![row]);
+        }
+        if self.lacks_memory_hint && sql.contains(MEMORY_HINT) {
+            return Err(refusal(ErrorCode::QueryFailed, 10715));
         }
         if self.refuses.is_some_and(|part| sql.contains(part)) {
             return Err(refusal(ErrorCode::PermissionDenied, 300));
