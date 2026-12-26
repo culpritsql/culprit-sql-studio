@@ -134,6 +134,7 @@ pub mod transaction_metadata_xmin;
 pub mod tuning;
 pub mod wait_counters;
 pub mod window;
+#[cfg(any(test, feature = "collector"))]
 pub mod window_parts;
 pub mod worker_starvation;
 pub mod yugabyte_nodes;
