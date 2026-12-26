@@ -36,7 +36,7 @@ name-lookups = 36
 # Struct fields, functions, enums, types and constants in the packages all engines share (Model, Protocol, Check Kit,
 # Checks, Plans, Evidence and Core) that name one engine and no other. What only one engine needs belongs to its owner.
 # Files named after an engine don't count here. engine-lines counts them.
-one-engine-code = 133
+one-engine-code = 132
 # Functions of Core's native traits that one engine answers itself while every other keeps the default. The default is
 # silent, so a new engine isn't told about the question. Why these stay:
 # - NativeSamples, NativeSourceScope, NativeSettings, NativeDiagnosticInputs, NativeOperationalReports,
@@ -45,14 +45,14 @@ one-engine-code = 133
 #   incident rows of its own has to answer it: validate_dataset.
 # - NativeSnapshotRedaction: the default withholds the value.
 # - NativeChecks, NativeCheckEvidence, NativePressure, NativeCommitPipeline, NativeDigest, NativeHistory,
-#   NativeCensus, NativeRequests, NativeReplication, NativeSections: a reading that only one engine offers today, such
+#   NativeCensus, NativeRequests, NativeSections: a reading that only one engine offers today, such
 #   as SQL Server's worker queue or its plan cache. Without it the report has one part less.
 # - NativeCachedPlans: SQL Server keeps statements with their cached plans. Shared code may name an engine's data set
 #   or call its code only through a question.
-# - NativeCatalogPolicy, NativeCleanup, NativeRetainedSettings, NativeSourceVocabulary, NativeStatementCounters: one
-#   engine differs from the rule all others share, such as YugabyteDB's hash keys.
-one-engine-questions = 56
-# This one doesn't have to reach 0. About 145 are values that an engine states about itself, such as its quote
+# - NativeCatalogPolicy, NativeCleanup, NativeRetainedSettings, NativeStatementCounters: one engine differs from the
+#   rule all others share, such as YugabyteDB's hash keys.
+one-engine-questions = 48
+# This one doesn't have to reach 0. About 170 are values that an engine states about itself, such as its quote
 # characters, and a shared rule reads them without knowing the engine. About ten switch on code that only one engine
 # needs. That code moves to its engine.
 #
@@ -69,14 +69,17 @@ one-engine-questions = 56
 #   from the rest today.
 # - EvidencePolicy: the one source or counter that a shared evidence rule must not overlook. Only SQL Server judges its
 #   plan cache and counts cancelled runs apart, and only YugabyteDB counts the use of an index on each node.
+# - OwnPolicies and the structs in it: what one server does or records and no other. Only SQL Server's requests wait
+#   between two statements, only MySQL's scan names the error of a statement, only YugabyteDB says which node counted.
+# - SqlLintContribution: the grammar of ALTER TABLE. GenericDecl: only SQL Server has sections of labels and values.
 # - ReportingProfile and the structs with one or two fields: a word or a limit of one engine in a shared sentence.
-one-engine-settings = 150
+one-engine-settings = 182
 
 # Lines of code of a single engine, for each package that all engines share, without comments and tests. A line counts if
 # it names an engine or sits in a file named after one. The goal is 0. A package that isn't listed has none.
 [limits.engine-lines]
 "crates/culprit-cloud" = 0
-"crates/culprit-core" = 11044
+"crates/culprit-core" = 10529
 "crates/culprit-native-collector" = 33
 "crates/culprit-workspace" = 1589
 
@@ -89,7 +92,7 @@ one-engine-settings = 150
 # Uses of names that only one engine needs, though the name doesn't say so. Whoever finds another one adds it to NEUTRAL
 # in dev/budgets.py.
 [limits.neutral-names]
-"OperationalSpace" = 25
+"OperationalSpace" = 24
 "SuspectPages" = 9
 "TuningFact" = 24
 "TuningObservation" = 14
@@ -127,6 +130,6 @@ one-engine-settings = 150
 guard-lines = { to = 17778, reason = "The guard for changed rules goes on with what the last run of a pull request left. Before, a large one never got to its largest packages. And only culprit-checks may decide how far a cause is known. That guard and its tests are 72 lines. And only tests may switch on what leads past the usual start of an engine's adapter: 18 lines. And only culprit-checks and Core may build the answer to a case, so that no surface has a second one: 24 lines. And only an engine's adapter may build captures through Core: 32 lines. And nobody counts the rows of a capture by hand: 20 lines. And that guard has to know an empty value of each new type that a rule returns: one line. And one test needs somebody who makes a wait on a real server: two lines. And a digest that could confirm a guess withholds itself or has a reason not to, and only a surface writes for a reader: 134 lines. And the guard that silences the answers of an engine has to find them in that engine's own package: five lines. And nobody decides by the name of an error's place or by its text: 59 lines." }
 one-engine-code = { to = 315, reason = "Only SQL Server names a request before it names a statement of it, so only its incidents go on from one to the other." }
 one-engine-lines = { reason = "engine-lines replaces it. It counts every shared package, and also single lines in shared files." }
-one-engine-settings = { to = 157, reason = "It now looks at EvidencePolicy too, which every engine fills in as well: three fields more." }
+one-engine-settings = { to = 182, reason = "It now looks at EvidencePolicy too, which every engine fills in as well: three fields more. And at OwnPolicies and the structs in it, where the answers of eight questions of Core went: eight fields. The older structs in it, such as the rules for SQL lint, were never counted: 24 fields." }
 swallowed-reads = { reason = "It reached its goal, none. check-boundaries.py now refuses a read in an engine or in culprit-cloud that drops its error." }
 timestamp-files = { reason = "It reached its goal, one file. check-boundaries.py now names that file and refuses any other." }
