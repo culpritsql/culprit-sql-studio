@@ -732,9 +732,14 @@ pub struct CostliestPart {
 }
 
 impl CostliestPart {
-    fn message(self, source: &str) -> crate::i18n::Message {
+    fn message(self, source: &str, at_least: bool) -> crate::i18n::Message {
         let count = |entries: u64| crate::i18n::MessageValue::Count(entries as f64);
-        crate::message!("collection.costliest_part", source = source, read = count(self.read), of = count(self.of))
+        let (read, of) = (count(self.read), count(self.of));
+        if at_least {
+            crate::message!("collection.costliest_part.at_least", source = source, read = read, of = of)
+        } else {
+            crate::message!("collection.costliest_part", source = source, read = read, of = of)
+        }
     }
 }
 
@@ -780,6 +785,8 @@ impl CallsWithoutEntry {
 pub enum SourcePart {
     Catalog(CatalogPart),
     Costliest(CostliestPart),
+    /// The list of the entries ended at its own row limit, so there are at least this many.
+    CostliestOfMore(CostliestPart),
     /// The first rows up to a row limit. The source has more, and the server didn't say how many.
     FirstRows,
     /// The first rows up to a limit of bytes. The next one had no room any more.
@@ -797,7 +804,12 @@ pub enum SourcePart {
 impl SourcePart {
     pub fn leaves_something_out(&self) -> bool {
         match self {
-            Self::Catalog(_) | Self::Costliest(_) | Self::FirstRows | Self::FirstBytes | Self::UnknownRest => true,
+            Self::Catalog(_)
+            | Self::Costliest(_)
+            | Self::CostliestOfMore(_)
+            | Self::FirstRows
+            | Self::FirstBytes
+            | Self::UnknownRest => true,
             Self::FullList { calls, costliest } => costliest.is_some() || calls.leaves_something_out(),
         }
     }
@@ -1104,6 +1116,10 @@ impl StateSourceCoverage {
         (self.part, self.costliest, self.calls_without_entry) = match part {
             Some(SourcePart::Catalog(part)) => (Some(part), None, None),
             Some(SourcePart::Costliest(part)) => (None, Some(part), None),
+            Some(SourcePart::CostliestOfMore(part)) => {
+                self.stopped = Some(CollectionStop::RowLimit);
+                (None, Some(part), None)
+            }
             Some(SourcePart::FullList { calls, costliest }) => (None, costliest, Some(calls)),
             Some(SourcePart::FirstRows) => {
                 self.stopped = Some(CollectionStop::RowLimit);
@@ -1137,7 +1153,7 @@ impl StateSourceCoverage {
     pub fn missing_rows_message(&self) -> Option<crate::i18n::Message> {
         let rest = self.unknown_rest.then(|| crate::message!("collection.unknown_rest", source = self.source.as_str()));
         let part = self.part.as_ref().map(|part| part.message(&self.source));
-        let costliest = self.costliest.map(|part| part.message(&self.source));
+        let costliest = self.costliest.map(|part| part.message(&self.source, self.has_more_than_listed()));
         let without_entry = self.calls_without_entry.map(|calls| calls.message(&self.source));
         let log = self.unread_log.as_ref().map(|log| log.message(&self.source));
         let refused = self.refused.as_ref().map(RefusedAnswer::message);
@@ -1156,6 +1172,11 @@ impl StateSourceCoverage {
         let known = [rest, part, costliest, without_entry, log, counts, refused, right].into_iter().chain(of_sessions);
         let messages = known.flatten().collect::<Vec<_>>();
         (!messages.is_empty()).then(|| crate::i18n::Message::paragraph(messages))
+    }
+
+    /// Whether the list of the entries, from which the costliest were taken, ended at its own limit.
+    pub fn has_more_than_listed(&self) -> bool {
+        self.costliest.is_some() && self.stopped == Some(CollectionStop::RowLimit)
     }
 
     /// What a source that ended at a limit of rows or bytes says about the rows that it lacks, unless it knows more about
@@ -1301,7 +1322,10 @@ impl StateSourceCoverage {
                 .as_ref()
                 .is_none_or(|right| self.error_code == Some(ErrorCode::PermissionDenied) && right.is_valid())
             && self.part.as_ref().is_none_or(|part| self.state == SourceState::Partial && part.is_valid())
-            && self.costliest.is_none_or(|part| self.state == SourceState::Partial && part.read < part.of)
+            && self.costliest.is_none_or(|part| {
+                let leaves_out = part.read < part.of || part.read == part.of && self.has_more_than_listed();
+                self.state == SourceState::Partial && leaves_out
+            })
             && self.calls_without_entry.is_none_or(|calls| {
                 calls.is_valid() && (self.state == SourceState::Partial || !calls.leaves_something_out())
             })
@@ -1756,6 +1780,25 @@ mod tests {
         );
         assert!(!read(4_900, 4_900).is_valid(), "all of them are no part");
         assert!(serde_json::to_value(source.with_part(None)).unwrap().get("costliest").is_none());
+    }
+
+    #[test]
+    fn a_read_whose_list_of_entries_ended_early_says_that_there_are_at_least_so_many() {
+        let read = |read, of| {
+            let part = SourcePart::CostliestOfMore(CostliestPart { read, of });
+            StateSourceCoverage::collected("sys.dm_exec_query_stats".into(), 2).with_part(Some(part))
+        };
+        let source = read(2, 900);
+        assert!(source.is_valid() && !source.fully_observed() && source.has_more_than_listed());
+        assert_eq!(
+            source.missing_rows_message().unwrap().render(),
+            "Culprit read 2 of at least 900 entries of sys.dm_exec_query_stats, beginning with those that cost the most."
+        );
+        assert!(read(2, 2).is_valid(), "the list itself has left something out");
+        assert!(!read(3, 2).is_valid());
+        let counted = SourcePart::Costliest(CostliestPart { read: 2, of: 900 });
+        let counted = StateSourceCoverage::collected("sys.dm_exec_query_stats".into(), 2).with_part(Some(counted));
+        assert!(!counted.has_more_than_listed());
     }
 
     #[test]

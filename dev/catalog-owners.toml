@@ -3384,6 +3384,7 @@ keys = [
   "collection.calls_without_entry",
   "collection.calls_without_entry.since",
   "collection.costliest_part",
+  "collection.costliest_part.at_least",
   "collection.invalid_source",
   "collection.more_rows",
   "collection.refused_column",
