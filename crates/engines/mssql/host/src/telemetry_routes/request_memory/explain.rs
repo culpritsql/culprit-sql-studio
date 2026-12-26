@@ -212,7 +212,7 @@ async fn bound_native_shortfall_accepts_composed_reservation_advice_without_losi
 }
 
 #[tokio::test]
-async fn bound_focused_memory_filters_subject_peers_unverified_absent_masked_and_row_limit() {
+async fn bound_focused_memory_filters_subject_peers_unverified_absent_and_masked() {
     let (_, focus) =
         activity_focus(waiting_row(), "original-execution-grant-wait", b"original execution-grant native manifest")
             .await;
@@ -228,7 +228,7 @@ async fn bound_focused_memory_filters_subject_peers_unverified_absent_masked_and
         culprit_mssql_provider::capture_budgets::bounded("mssql.focused-request-memory", &CollectionBudget::default());
 
     let peer = replace(&waiting_row(), &[("session_id", Val::Int(43)), ("grant_session_id", Val::Int(43))]);
-    let request = make_request(focus.clone(), default_budget.clone());
+    let request = make_request(focus.clone(), default_budget);
     let (mut captured, _) = source(grant_replies(vec![waiting_row(), peer.clone()], true), &request, None);
     let description = captured.describe().await.unwrap();
     assert!(description.matches_request(&request).is_ok());
@@ -303,12 +303,6 @@ async fn bound_focused_memory_filters_subject_peers_unverified_absent_masked_and
         assert_eq!(result.resource.is_none(), masked);
         assert!(result.matches_observations(&grants));
     }
-
-    let one_row_request = make_request(focus.clone(), CollectionBudget { max_snapshot_rows: 1, ..default_budget });
-    let (mut overflow, _) = source(grant_replies(vec![waiting_row(), peer], false), &one_row_request, None);
-    assert_eq!(CollectionStop::from_error(&overflow.describe().await.unwrap_err()), CollectionStop::RowLimit);
-    assert_eq!(overflow.query_count(), 4);
-    assert_eq!(overflow.close().await, SourceShutdown::Quiescent);
 
     let changed_owner = replace(
         &database_context(5),

@@ -6,7 +6,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::RequestMemoryMembership;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 
-fn waiting_grant_row() -> NativeRow {
+pub(super) fn waiting_grant_row() -> NativeRow {
     replace(
         &grant_row(),
         &[

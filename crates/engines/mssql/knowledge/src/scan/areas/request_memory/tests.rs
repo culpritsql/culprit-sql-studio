@@ -4,7 +4,10 @@ use crate::activity::reads::held::memory::fixture::{
     closed, columns, context, reader, reader_with_options, row, set_shutdown, successful,
 };
 use crate::activity::reads::held::{IdentityDetail, ReadOptions};
+use crate::request_work::memory::capture::fixture::{crowded, listed, native_row_of};
 use crate::row::{Val, replace};
+use crate::session::scripted::FakeRead;
+use crate::sql_parameter::SqlParameter;
 use culprit_model::{Counter, SourceState};
 use culprit_protocol::{CollectionStop, SourceShutdown};
 
@@ -27,7 +30,7 @@ fn native_profile_caps_default_and_expanded_requests_without_widening_stricter_c
         actual.validate().unwrap();
         assert_eq!(actual.max_snapshot_rows, 200);
         assert_eq!(actual.page_rows, 200);
-        assert_eq!(actual.max_queries, 9);
+        assert_eq!(actual.max_queries, 11, "nine, and two more for a queue that is longer than one read");
         assert_eq!(actual.page_bytes, 4 * 1024 * 1024);
         assert_eq!(actual.total_bytes, 64 * 1024 * 1024);
         assert_eq!(actual.max_sql_bytes, 16 * 1024);
@@ -48,6 +51,24 @@ fn native_profile_caps_default_and_expanded_requests_without_widening_stricter_c
     };
     strict.validate().unwrap();
     assert_eq!(bounded_budget(&strict), strict);
+}
+
+#[tokio::test]
+async fn a_scan_of_a_long_queue_shows_the_most_memory_and_says_how_many_requests_there_were() {
+    let list = (1..=300).map(|session| listed(session, Some(session), false));
+    let found = (101..=300).map(native_row_of);
+    let io = FakeRead::new(crowded(200, list.collect(), found.collect()));
+    let options =
+        ReadOptions { budget: bounded_budget(&CollectionBudget::default()), identity: IdentityDetail::AzureDatabase };
+    let mut reader = reader_with_options(io, options);
+    let (rows, coverage) = collect_from(&mut reader).await;
+    assert_eq!(rows.unwrap().observations.len(), 200);
+    assert_eq!(state(&coverage), SourceState::Partial);
+    let outcomes = coverage.outcomes();
+    let said = outcomes.iter().find_map(|outcome| outcome.reason_text()).unwrap();
+    assert!(said.starts_with("300 requests had query memory or waited for it"), "{said}");
+    let SqlParameter::Text(asked) = &reader.session().calls[5].parameters[1] else { panic!("the chosen requests") };
+    assert!(asked.starts_with(",101:0,") && asked.ends_with(",300:0,"), "{asked}");
 }
 
 #[tokio::test]
@@ -102,11 +123,10 @@ async fn an_unconfirmed_shutdown_discards_staged_grants_and_terminal_reads_never
     }
 }
 
-fn boxed_reader(caller: &CollectionBudget) -> ActivityReader<crate::session::scripted::FakeRead> {
+fn boxed_reader(caller: &CollectionBudget) -> ActivityReader<FakeRead> {
     use crate::activity::reads::held::ReadOptions;
     use crate::activity::reads::held::fixture::details;
     use crate::instance::fixture::{epoch, metadata};
-    use crate::session::scripted::FakeRead;
     let budget = bounded_budget(caller);
     let authority = crate::activity::reads::held::database_context::fixture::row(3);
     let native = replace(&row(), &[("edition", Val::Int(3)), ("major", Val::Int(16))]);
@@ -135,8 +155,7 @@ async fn the_boxed_profile_finishes_at_nine_native_phases_without_replacing_its_
     assert!(capture.is_valid());
     assert!(capture.context.has_qualified_local_owner());
     assert_eq!(capture.observations.len(), 1);
-    assert_eq!(reader.query_count(), MAX_QUERIES);
-    assert_eq!(MAX_QUERIES, 9);
+    assert_eq!(reader.query_count(), 9, "a short queue needs no list");
     assert_eq!(closed(&reader), 1);
     assert_eq!(state(&coverage), SourceState::Collected);
 }

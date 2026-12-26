@@ -127,13 +127,15 @@ pub(crate) fn compiler(admission: Admission) -> Vec<String> {
 
 pub(crate) fn request_memory() -> Vec<String> {
     let [database, instances @ ..] = memory::fields::Layout::declared_layouts();
-    let mut statements = projections(|identity, fields| memory::sql::observation(&database, identity, fields));
-    statements.extend(
-        instances
-            .iter()
-            .map(|layout| memory::sql::observation(layout, IdentityDetail::Endpoint, Availability::NotApplicable)),
-    );
+    let mut statements = Vec::new();
+    for described in [memory::sql::Described::Everybody, memory::sql::Described::Chosen] {
+        let of = |layout, identity, fields| memory::sql::observation(layout, identity, fields, described);
+        statements.extend(projections(|identity, fields| of(&database, identity, fields)));
+        let instances = instances.iter();
+        statements.extend(instances.map(|layout| of(layout, IdentityDetail::Endpoint, Availability::NotApplicable)));
+    }
     statements.extend([
+        memory::sql::reservations(),
         memory::fields::inventory_sql(false, false),
         memory::fields::inventory_sql(true, false),
         memory::fields::inventory_sql(true, true),

@@ -139,6 +139,7 @@ pub(super) async fn capture(
                 &layout,
                 IdentityDetail::Endpoint,
                 frame.context.request_page_server_read_capability,
+                super::super::sql::Described::Everybody,
             ),
             selectors: frame.activity().text_selectors(&targets, 16 * 1024)?,
         };

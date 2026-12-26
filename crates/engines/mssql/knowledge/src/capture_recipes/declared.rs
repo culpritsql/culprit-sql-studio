@@ -488,7 +488,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.current-request-memory",
-        version: 8,
+        version: 9,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Dataset(Native(MssqlDataset::CurrentRequestMemory)),
         subjects: &[RecipeSubject::Database],
@@ -507,7 +507,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.focused-request-memory",
-        version: 9,
+        version: 10,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Focused(MssqlFocusedRecipeKind::RequestMemory),
         subjects: &[RecipeSubject::Database],

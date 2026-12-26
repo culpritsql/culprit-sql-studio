@@ -17,6 +17,7 @@ use std::collections::BTreeSet;
 use ts_rs::TS;
 
 pub mod capture;
+pub mod choice;
 pub mod focus;
 pub mod focused;
 pub mod incident;
@@ -28,6 +29,15 @@ mod workload_group_tempdb;
 pub use workload_group_tempdb::{MssqlStoredTempdbDataLimits, MssqlWorkloadGroupTempdbObservation};
 
 pub const MAX_REQUEST_MEMORY_OBSERVATIONS: usize = 4096;
+
+/// The queue in which a request waits for memory. Without the IDs of its pool and semaphore nobody knows who else is in it.
+pub fn admission_resource(pool: Option<String>, semaphore: Option<String>) -> Option<NativeIdentity> {
+    pool.zip(semaphore).map(|(pool, semaphore)| {
+        NativeIdentity::new(pool)
+            .qualified("resource_semaphore_id", semaphore)
+            .qualified("kind", "sql-server-resource-governor")
+    })
+}
 
 /// The source and its native point clock remain available for empty reads and embedding-provider sources.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]

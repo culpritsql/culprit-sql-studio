@@ -7,7 +7,10 @@ use crate::{
         request_memory::{access, associated, context, observation},
     },
 };
-use culprit_model::NativeIdentity;
+use culprit_model::{
+    NativeIdentity,
+    coverage::{CostliestPart, SourcePart},
+};
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_protocol::{
     NativeRecordIdentity, activity::ActivityWait, derived_diagnosis::participants::DerivedParticipantStatement,
@@ -82,4 +85,21 @@ fn a_statement_is_a_candidate_only_if_the_memory_was_reserved_for_it() {
         assert!(entry.is(Role::Contributor) && !entry.statements.is_empty());
         assert_eq!(entry.statements.iter().any(supported), is_candidate, "{relationship:?}");
     }
+}
+
+#[test]
+fn an_incident_says_first_how_many_requests_it_does_not_describe() {
+    let waiter = grant("41", ExecutionGrantState::Waiting);
+    let receipt = NativeRecordIdentity::Operational { source: waiter.source.clone(), key: waiter.key().unwrap() };
+    let receipt = reference(receipt, 0);
+    let said = |part| {
+        let coverage = StateSourceCoverage::observed(waiter.source.clone(), 1, true).with_part(part);
+        let rows = [(&receipt, &waiter)];
+        let incident = reservations(&waiter.key().unwrap(), &context(), &coverage, true, &rows, access()).unwrap();
+        incident.limitations[0].render()
+    };
+    let part = CostliestPart { read: 1, of: 300 };
+    assert!(said(Some(SourcePart::Costliest(part))).starts_with("300 requests had query memory or waited for it"));
+    assert!(said(Some(SourcePart::CostliestOfMore(part))).starts_with("At least 300 requests had query memory"));
+    assert!(!said(None).contains("had query memory or waited"));
 }

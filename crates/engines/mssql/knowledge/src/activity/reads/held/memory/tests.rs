@@ -492,15 +492,13 @@ async fn empty_visible_native_grants_and_unavailable_optional_sql_keep_different
 
 #[tokio::test]
 async fn overflow_terminal_enrichment_and_retired_calls_never_reopen_or_verify_native_work() {
-    let mut overflow = reader(vec![
-        Ok(vec![crate::plan_cache::reads::grants::fixture::platform()]),
-        Ok(vec![context()]),
-        Ok(columns()),
-        Ok(vec![row(), row()]),
-    ]);
+    let platform = crate::plan_cache::reads::grants::fixture::platform();
+    let refused = ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture list failed"));
+    let mut overflow =
+        reader(vec![Ok(vec![platform]), Ok(vec![context()]), Ok(columns()), Ok(vec![row(), row()]), Err(refused)]);
     overflow.fixture_options_mut().budget.max_snapshot_rows = 1;
-    assert_eq!(CollectionStop::from_error(&overflow.observe_memory().await.err().unwrap()), CollectionStop::RowLimit);
-    assert_eq!(overflow.query_count(), 4);
+    assert_eq!(overflow.observe_memory().await.err().unwrap().code, ErrorCode::PermissionDenied);
+    assert_eq!(overflow.query_count(), 5, "without the list nobody can choose whom to describe");
     let ends_it = |code| (ReadError::Source(Error::new(code, "fixture enrichment failed")), code);
     let over = (ReadError::Stopped(CollectionStop::TimedOut), CollectionStop::TimedOut.error().code);
     for (error, code) in

@@ -1,11 +1,15 @@
 //! Original request coordinates and rows from the held execution-grant source.
-use super::{NativeExecutionGrant, focused::ActivityRequestMemoryFocusResult};
+use super::{
+    NativeExecutionGrant,
+    choice::{Choice, RequestNumber},
+    focused::ActivityRequestMemoryFocusResult,
+};
 use crate::activity::reads::held::blocking::RecordedWork;
 use crate::request_work::{
     asked_texts::{self, AskedTexts},
     participant::{MssqlRequestFocus, is_result_output},
 };
-use culprit_model::{NativeIdentity, Result};
+use culprit_model::{NativeIdentity, Result, coverage::SourcePart};
 use culprit_mssql_portable::reports::focus::{FocusSourceState, RequestMemoryMembership};
 use culprit_protocol::activity::{
     ACTIVITY_SESSIONS_SOURCE, ActivityLock, ActivityRequestFocus, AskedChain, RequestPoint, RequestSession,
@@ -34,6 +38,8 @@ pub struct GrantRead {
     pub context: NativeReadContext,
     pub complete_scope: bool,
     pub participants: Option<GrantParticipants>,
+    /// Set if there were more requests than the read describes.
+    pub choice: Option<Choice>,
     pub grants: Vec<NativeExecutionGrant>,
     pub unread_counts: Vec<culprit_model::coverage::UnreadCount>,
     /// What everybody ran whom the question names. `None` if nobody asked.
@@ -48,11 +54,33 @@ impl GrantRead {
             records,
             self.complete_scope,
         )
+        .with_part(self.part(records))
         .with_unread_counts(self.unread_counts.clone()))
     }
 }
 
+impl GrantRead {
+    /// A question is about the memory for which its request waits, so only those with the same one were left out of it.
+    fn part(&self, records: u32) -> Option<SourcePart> {
+        let choice = self.choice.as_ref()?;
+        match &self.participants {
+            None => choice.part(records, None),
+            Some(GrantParticipants::Observed { resource: Some(resource), .. }) => choice.part(records, Some(resource)),
+            Some(_) => None,
+        }
+    }
+}
+
 impl GrantLookup {
+    /// The request of the incident first, and then everybody whom the question names and who ran a request.
+    pub fn asked_requests(&self) -> Result<Vec<RequestNumber>> {
+        let origin = self.origin.as_origin();
+        let named = self.ran.iter().flatten().map(RecordedWork::key);
+        let asked = std::iter::once(origin.actor).chain(named).filter_map(|key| Some((key, key.request.as_ref()?)));
+        let number = |id: &str| id.parse::<i64>().map_err(|_| crate::row::invalid_data());
+        asked.map(|(key, request)| Ok((number(&key.session.id)?, number(&request.id)?))).collect()
+    }
+
     pub fn for_request<N: RequestSession, L: ActivityLock>(
         focus: &ActivityRequestFocus<RequestPoint<N, L>>,
         others: Option<&AskedChain>,

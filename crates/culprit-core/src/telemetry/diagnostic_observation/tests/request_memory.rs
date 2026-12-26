@@ -17,6 +17,7 @@ use crate::telemetry::{
 };
 use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_model::Counter;
+use culprit_model::coverage::{CostliestPart, SourcePart};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql::activity::session_context::MssqlRequestExecution;
 use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
@@ -239,10 +240,13 @@ fn references(
         .collect()
 }
 
-fn with_peers(
-    original: ActivityRequestFocus,
-    peers: usize,
-) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ExecutionGrantObservation)>) {
+type Captured = (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ExecutionGrantObservation)>);
+
+fn with_peers(original: ActivityRequestFocus, peers: usize) -> Captured {
+    with_part_of_them(original, peers, None)
+}
+
+fn with_part_of_them(original: ActivityRequestFocus, peers: usize, part: Option<SourcePart>) -> Captured {
     let (mut source, mut input, rows) = captured(original, RequestMemoryMembership::Observed);
     let mut subject = rows[0].1.clone();
     subject.resource = Some(NativeIdentity::new("native-resource").qualified("semaphore", "0"));
@@ -272,7 +276,7 @@ fn with_peers(
     result.peers = observations.len() as u32;
     observations.push(subject);
     snapshot.records = observations.len() as u32;
-    snapshot.sources[0] = StateSourceCoverage::observed(source.source.clone(), snapshot.records, true);
+    snapshot.sources[0] = StateSourceCoverage::observed(source.source.clone(), snapshot.records, true).with_part(part);
     input.source_scope_id = source.captured_range().unwrap().scope_id;
     let rows = references(&source, &input, observations);
     (source, input, rows)
@@ -378,6 +382,31 @@ fn the_original_subject_is_found_by_native_identity_and_every_peer_receipt_enter
     assert!(described(199) < described(1) + 16, "a long queue has room in the file that describes its capture");
     assert_eq!(revision.episode.lifecycle, baseline.checkpoint.episodes[0].lifecycle);
     assert_eq!(revision.episode.latest, baseline.checkpoint.episodes[0].latest);
+}
+
+/// The server had more requests in the queue than one read describes.
+#[test]
+fn an_answer_about_a_part_of_a_long_queue_names_everybody_whom_it_read() {
+    let baseline = observe(&memory_frame(1, vec![memory_actor()], true), None);
+    for of in [SourcePart::Costliest, SourcePart::CostliestOfMore] {
+        let part = of(CostliestPart { read: 200, of: 5_000 });
+        let (source, input, rows) = with_part_of_them(focus(&baseline), 199, Some(part));
+        let records = grant_records(&rows);
+        let native = super::original_rows(&rows, &records);
+        let update =
+            analyze_diagnostic_memory(&source, &input, &native, &baseline.checkpoint, "2020-01-01T01:00:00Z", None)
+                .unwrap();
+        let episode = &update.revisions[0].episode;
+        assert_eq!((episode.analysis, episode.issue.as_ref()), (DiagnosticAnalysisStatus::Analyzed, None));
+        let Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::RequestMemory {
+            peers, ..
+        }))) = &episode.report
+        else {
+            panic!("the memory report")
+        };
+        assert_eq!(peers.len(), 199);
+        assert!(update.revisions[0].is_valid());
+    }
 }
 
 #[test]

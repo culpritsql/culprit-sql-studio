@@ -163,6 +163,7 @@ impl HeldRequest for GrantRequest {
                 context,
                 complete_scope: captured.complete_scope,
                 participants,
+                choice: captured.choice,
                 grants: captured.observations,
                 unread_counts: captured.unread_counts,
                 texts,

@@ -2568,6 +2568,8 @@
   "view.request_memory.granted.title.amount": "A request held a {granted} KiB execution-memory reservation",
   "view.request_memory.invalid_capture": "The supplied request-memory observations or source coverage are inconsistent.",
   "view.request_memory.limit.clock": "Native request and grant times have no UTC offset. They remain separate from the UTC observation time.",
+  "view.request_memory.limit.left_out": "{of} requests had query memory or waited for it, so Culprit describes only {read} of them. It begins with the request in question, the next in the queue and those with the most memory.",
+  "view.request_memory.limit.left_out.at_least": "At least {of} requests had query memory or waited for it, so Culprit describes only {read} of them. It begins with the request in question, the next in the queue and those with the most memory.",
   "view.request_memory.limit.measurements": "Reserved, used and peak memory have different meanings. Unavailable or native NULL values remain unknown.",
   "view.request_memory.limit.observation": "The read covers its own bounded observation. Requests outside its visibility or observation time may be missing.",
   "view.request_memory.limit.owner": "The native member or generation is unavailable, so this read cannot link grants to a shared admission resource.",

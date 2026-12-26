@@ -7,11 +7,11 @@ use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mssql_provider::GrantRequest;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 
-fn output_row() -> NativeRow {
+pub(super) fn output_row() -> NativeRow {
     replace(&grant_row(), &[("wait_type", Val::Text("ASYNC_NETWORK_IO".into())), ("blocking_session_id", Val::Int(0))])
 }
 
-async fn output_request() -> CollectionRequest {
+pub(super) async fn output_request() -> CollectionRequest {
     let (original, native) =
         activity_focus(output_row(), "native-output-original", b"native-output-original-manifest").await;
     let execution = SourceReadExecutionScope::from_context(

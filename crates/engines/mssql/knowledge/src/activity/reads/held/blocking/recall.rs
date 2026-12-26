@@ -48,6 +48,10 @@ impl RecordedWork {
         Some(Self { asked: asked.clone(), work })
     }
 
+    pub(crate) fn key(&self) -> &ActivityKey {
+        &self.asked.key
+    }
+
     fn recorded(&self) -> RequestWork<'_> {
         match &self.work {
             Work::Statement(statement) => RequestWork::Statement(statement),

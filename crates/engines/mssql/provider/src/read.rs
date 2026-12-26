@@ -962,11 +962,11 @@ mod tests {
 
     #[test]
     fn collection_profile_totals_intersect_the_original_caller_and_reserve_setup_once() {
-        for maximum in [1, 2, 9, 10, 11] {
+        for maximum in [1, 2, 11, 12, 13] {
             let caller = CollectionBudget { max_queries: maximum, ..Default::default() };
             let native = culprit_mssql_knowledge::scan::areas::request_memory::bounded_budget(&caller);
             let total = ReadSession::budget_including_setup(&caller, native);
-            assert_eq!(total.max_queries, maximum.min(10));
+            assert_eq!(total.max_queries, maximum.min(12));
             let rebound = ReadSession::budget_including_setup(
                 &total,
                 culprit_mssql_knowledge::scan::areas::request_memory::bounded_budget(&total),
@@ -975,7 +975,7 @@ mod tests {
             if maximum > 1 {
                 let reader =
                     ReadSession::collection(Arc::new(Pool::new(tiberius::Config::new(), None)), total).unwrap();
-                assert_eq!(reader.budget.max_queries, maximum.min(10) - ReadSession::SESSION_SETUP_QUERIES);
+                assert_eq!(reader.budget.max_queries, maximum.min(12) - ReadSession::SESSION_SETUP_QUERIES);
                 assert_eq!(reader.queries(), 0);
                 assert!(reader.source_metrics().is_none_or(|metrics| {
                     metrics.client.templates.is_empty()

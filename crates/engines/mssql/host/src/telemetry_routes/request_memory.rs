@@ -1,6 +1,7 @@
 //! Composed SQL Server request-memory tests driven through the installed SQL Server binding.
 mod admission;
 mod basic;
+mod crowd;
 mod explain;
 mod focused;
 pub(super) mod output;

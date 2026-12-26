@@ -2278,7 +2278,10 @@ thread to avoid diagnostic hash grants, following Microsoft's
 [memory-grant troubleshooting guidance](https://learn.microsoft.com/en-us/troubleshoot/sql/database-engine/performance/troubleshoot-memory-grant-issues).
 SQL detail uses the existing guarded activity reader;
 identity checks and confirmed shutdown precede accepting the result. Scan and collector limits are 200 rows,
-nine queries (at most six on Azure), three seconds per statement and ten seconds overall. These limits do not prove
+nine queries (at most six on Azure), three seconds per statement and ten seconds overall. If more than 200 requests of
+the database have or await query memory, two more queries follow. The first one lists up to 5,000 of them with a few
+numbers and without a sort. The second one describes 200: the request in question and those named with it, the next in
+each queue, and then those with the most memory. The report says how many there were. These limits do not prove
 low server cost: qualify the source under representative load before scheduling it. Native application, login and host labels follow the
 existing activity collection policy; SQL literals are redacted. A shared snapshot keeps the labels.
 

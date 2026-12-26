@@ -15,16 +15,19 @@ use crate::request_work::memory::NativeExecutionGrant;
 use crate::request_work::memory::{
     ExecutionGrantQueue, ExecutionGrantResourceObservation, ExecutionGrantState, GrantStatementRelationship,
     MAX_REQUEST_MEMORY_OBSERVATIONS, MssqlStoredTempdbDataLimits, MssqlWorkloadGroupTempdbObservation,
-    RequestGrantAssociation,
+    RequestGrantAssociation, admission_resource,
+    capture::GrantLookup,
+    choice::{Choice, Reservation, listed_at_most},
 };
 use crate::row::{
-    NativeRow, RowError, decode_row, integer, invalid_data, optional_count, optional_counter, optional_text,
+    NativeRow, RowError, decode_row, decode_rows, integer, invalid_data, optional_boolean, optional_count,
+    optional_counter, optional_text,
 };
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::coverage::UnreadCount;
 use culprit_model::plan::DefinitionPayload;
-use culprit_model::{MeasurementScope, NativeIdentity, Result, SharedResourceKind};
+use culprit_model::{Counter, MeasurementScope, NativeIdentity, Result, SharedResourceKind};
 use culprit_protocol::activity::ActivityDetailStatus;
 use culprit_protocol::{CollectionStop, NativeReadContext};
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,6 +39,8 @@ pub struct MemoryFrame {
     pub owner: crate::local_source::Context,
     pub context: ActivityContext,
     pub complete_scope: bool,
+    /// Set if there were more requests than the read describes.
+    choice: Option<Choice>,
     activity: ActivityFrame,
     grants: Vec<NativeExecutionGrant>,
     /// The columns whose number a grant or its request lacks.
@@ -45,6 +50,8 @@ pub struct MemoryCapture {
     pub owner: crate::local_source::Context,
     pub context: ActivityContext,
     pub complete_scope: bool,
+    /// Set if there were more requests than the read describes.
+    pub choice: Option<Choice>,
     pub observations: Vec<NativeExecutionGrant>,
     pub unread_counts: Vec<UnreadCount>,
 }
@@ -56,13 +63,15 @@ impl MemoryFrame {
         &self.activity
     }
 
-    pub fn finish(self) -> Result<MemoryCapture> {
+    pub fn finish(mut self) -> Result<MemoryCapture> {
+        let choice = self.choice.take();
         let context = self.context.clone();
         let owner = self.owner.clone();
         let complete_scope = self.complete_scope;
         let unread_counts =
             crate::row::unread_counts(self.grants.iter().filter_map(|grant| self.unread.get(&grant.identity)));
-        Ok(MemoryCapture { context, owner, complete_scope, observations: self.into_observations()?, unread_counts })
+        let observations = self.into_observations()?;
+        Ok(MemoryCapture { context, owner, complete_scope, choice, observations, unread_counts })
     }
     pub fn into_observations(self) -> Result<Vec<NativeExecutionGrant>> {
         let mut requests = self
@@ -102,10 +111,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
     pub async fn observe_memory(&mut self) -> Result<MemoryFrame> {
         self.observe_memory_for(None).await
     }
-    async fn observe_memory_for(
-        &mut self,
-        focus: Option<&crate::request_work::memory::capture::GrantLookup>,
-    ) -> Result<MemoryFrame> {
+    async fn observe_memory_for(&mut self, focus: Option<&GrantLookup>) -> Result<MemoryFrame> {
         if self.observed {
             return Err(invalid_data());
         }
@@ -141,15 +147,27 @@ impl<R: SqlServerSession> ActivityReader<R> {
         }
         let layout = fields::Layout::read(&mut self.io, &initial).await?;
         let limit = (self.options.budget.max_snapshot_rows as usize).min(MAX_REQUEST_MEMORY_OBSERVATIONS);
-        let native = self
+        let observation = |described| {
+            sql::observation(&layout, identity, initial.activity.request_page_server_read_capability, described)
+        };
+        let most = SqlParameter::Integer((limit + 1) as i64);
+        let mut choice = None;
+        let mut native = self
             .io
-            .query(
-                &sql::observation(&layout, identity, initial.activity.request_page_server_read_capability),
-                vec![SqlParameter::Integer((limit + 1) as i64)],
-                limit + 1,
-            )
+            .query(&observation(sql::Described::Everybody), vec![most.clone()], limit + 1)
             .await
             .map_err(ReadError::into_error)?;
+        if native.len() > limit {
+            let chosen = self.choose_requests(focus, limit).await?;
+            let requests = chosen.requests.iter().map(|(session, request)| format!("{session}:{request},"));
+            let requests = SqlParameter::Text(std::iter::once(",".to_owned()).chain(requests).collect());
+            native = self
+                .io
+                .query(&observation(sql::Described::Chosen), vec![most, requests], limit + 1)
+                .await
+                .map_err(ReadError::into_error)?;
+            choice = Some(chosen);
+        }
         let context = self.decode_memory_context(native.first().ok_or_else(invalid_data)?, identity)?;
         if !initial.activity.same_source(&context) {
             return Err(CollectionStop::SourceChanged.error());
@@ -181,7 +199,27 @@ impl<R: SqlServerSession> ActivityReader<R> {
         activity.validate()?;
         let complete_scope = initial.is_qualified()
             && grants.iter().all(|row| row.request_association == RequestGrantAssociation::GenerationChecked);
-        Ok(MemoryFrame { context, owner: initial, complete_scope, activity, grants, unread })
+        Ok(MemoryFrame { context, owner: initial, complete_scope, choice, activity, grants, unread })
+    }
+    /// The list has no sort and no texts, because a statement that needs memory would wait behind those that it is about.
+    async fn choose_requests(&mut self, focus: Option<&GrantLookup>, described: usize) -> Result<Choice> {
+        let most = listed_at_most(described) + 1;
+        let rows = self
+            .io
+            .query(&sql::reservations(), vec![SqlParameter::Integer(most as i64)], most)
+            .await
+            .map_err(ReadError::into_error)?;
+        // Memory that can't be read counts as none here. If the request is described, its answer names the column.
+        let reservations = decode_rows(&rows, &mut Vec::new(), |row| {
+            Ok(Reservation {
+                request: (integer(row, "session_id")?, integer(row, "request_id")?),
+                resource: admission_resource(optional_counter(row, "pool_id")?, optional_counter(row, "semaphore_id")?),
+                granted_kibibytes: optional_count(row, "granted_memory_kb")?.map_or(0, Counter::get),
+                is_next: optional_boolean(row, "is_next_candidate")? == Some(true),
+            })
+        })?;
+        let asked = focus.map(GrantLookup::asked_requests).transpose()?.unwrap_or_default();
+        Ok(Choice::of(&asked, reservations, described))
     }
     pub async fn enrich_memory(&mut self, frame: &mut MemoryFrame) -> Result<ActivityDetailStatus> {
         let selected = frame.activity.keys();
@@ -288,11 +326,7 @@ fn decode(
     };
     let pool = optional_counter(row, "grant_pool_id")?;
     let semaphore = optional_counter(row, "grant_semaphore_id")?;
-    let resource = pool.zip(semaphore).map(|(pool, semaphore)| {
-        NativeIdentity::new(pool)
-            .qualified("resource_semaphore_id", semaphore)
-            .qualified("kind", "sql-server-resource-governor")
-    });
+    let resource = admission_resource(pool, semaphore);
     let mut grant = NativeExecutionGrant {
         source: crate::sources::CURRENT_REQUEST_MEMORY.name.into(),
         identity: NativeIdentity::new(format!("{session}:{request_id}"))

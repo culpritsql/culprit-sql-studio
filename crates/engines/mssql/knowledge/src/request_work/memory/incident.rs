@@ -1,11 +1,12 @@
 //! A reservation and the statement currently running on its request are independent claims.
 //! Only peers from the selected participant's qualified admission resource can contribute.
-use super::{participants::invalid, receipts::RecordedGrant, report::RequestMemoryEvidence};
+use super::{choice, participants::invalid, receipts::RecordedGrant, report::RequestMemoryEvidence};
 use culprit_model::{
     Result, StateSourceCoverage,
     coverage::read_outcome,
     derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole as Role},
     engine_access::EngineAccess,
+    i18n::ReportText,
     reports::memory_participants::{
         MemoryParticipantExplanation, MemoryParticipantMechanism, MemoryParticipantsReport,
     },
@@ -30,7 +31,9 @@ pub(crate) fn report<N: NativeSessionDetails, L: ActivityLock>(
 ) -> Result<MemoryParticipantsReport> {
     let source = read_outcome(coverage, rows.len(), complete)?;
     let observations = rows.iter().map(|(_, grant)| *grant).collect::<Vec<_>>();
-    RequestMemoryEvidence { context, observations: &observations }.explain_capture(&source, engine)
+    let mut report = RequestMemoryEvidence { context, observations: &observations }.explain_capture(&source, engine)?;
+    report.limitations.splice(..0, choice::left_out(coverage).map(ReportText::from));
+    Ok(report)
 }
 
 pub fn reservations<N: NativeSessionDetails, L: ActivityLock>(

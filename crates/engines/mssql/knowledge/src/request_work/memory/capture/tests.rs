@@ -1,4 +1,4 @@
-use super::fixture::{native_row, replies};
+use super::fixture::{crowded, listed, native_row, native_row_of, replies};
 use super::*;
 use crate::activity::reads::held::fixture::details;
 use crate::activity::reads::held::memory::fixture::{context, reader_with_identity};
@@ -10,7 +10,7 @@ use crate::session::{
     scripted::{Pinned, refusal},
 };
 use crate::sql_parameter::SqlParameter;
-use culprit_model::{Counter, ErrorCode, plan::DefinitionPayload};
+use culprit_model::{Counter, ErrorCode, coverage::CostliestPart, plan::DefinitionPayload};
 use culprit_protocol::activity::{ActivityWaitClass, AnswerPart, ChainMember};
 use culprit_protocol::request_work::RequestOrigin;
 use culprit_protocol::{CollectionBudget, SourceShutdown};
@@ -178,19 +178,45 @@ async fn only_verified_same_resource_peers_survive_and_masked_resources_never_ga
 }
 
 #[tokio::test]
-async fn one_row_cost_approval_cannot_read_or_publish_a_larger_native_set_by_filtering_it() {
-    let peer = replace(&native_row(), &[("session_id", Val::Int(43)), ("grant_session_id", Val::Int(43))]);
-    let io = crate::session::scripted::FakeRead::new(replies(vec![native_row(), peer], false));
+async fn a_read_that_may_describe_one_request_describes_the_asked_one_and_counts_the_others() {
+    let queue = vec![listed(43, Some(65_536), false), listed(42, None, false)];
+    let io = crate::session::scripted::FakeRead::new(crowded(1, queue, vec![native_row()]));
     let options = crate::activity::reads::held::ReadOptions {
         budget: CollectionBudget { max_snapshot_rows: 1, ..Default::default() },
         identity: IdentityDetail::AzureDatabase,
     };
     let mut reader = crate::activity::reads::held::memory::fixture::reader_with_options(io, options);
-    let error = reader.capture_grant_participants(&native_lookup()).await.err().unwrap();
-    assert_eq!(CollectionStop::from_error(&error), CollectionStop::RowLimit);
-    assert_eq!(reader.query_count(), 4, "the limit applies before selection and SQL enrichment");
-    assert_eq!(reader.session().calls[3].limit, 2, "one native allowance plus its overflow sentinel");
+    let (capture, participants, _) = reader.capture_grant_participants(&native_lookup()).await.unwrap();
+    let GrantParticipants::Observed { resource, peers, .. } = participants else { panic!() };
+    assert_eq!((capture.observations.len(), peers), (1, 0));
+    let part = capture.choice.unwrap().part(1, resource.as_ref());
+    assert_eq!(part, Some(SourcePart::Costliest(CostliestPart { read: 1, of: 2 })));
+    let calls = &reader.session().calls;
+    assert_eq!((calls[3].limit, calls[5].limit), (2, 2), "one native allowance plus its overflow sentinel");
+    assert_eq!(calls[4].limit, 26, "the list is longer, and it ends too");
+    assert_eq!(calls[5].parameters[1], SqlParameter::Text(",42:0,".into()));
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn the_second_query_asks_for_those_who_were_chosen_and_one_who_has_ended_is_no_error() {
+    let others = (301..=500).map(|session| listed(session, None, false));
+    let everybody = [listed(200, Some(4096), false), listed(250, None, true)].into_iter().chain(others);
+    let options = crate::activity::reads::held::ReadOptions {
+        budget: CollectionBudget { max_snapshot_rows: 5, ..Default::default() },
+        identity: IdentityDetail::AzureDatabase,
+    };
+    let found = vec![native_row(), native_row_of(200), native_row_of(250)];
+    let io = crate::session::scripted::FakeRead::new(crowded(5, everybody.collect(), found));
+    let mut reader = crate::activity::reads::held::memory::fixture::reader_with_options(io, options);
+    let (capture, participants, _) = reader.capture_grant_participants(&with_two_others()).await.unwrap();
+    let GrantParticipants::Observed { peers, resource, .. } = participants else { panic!() };
+    assert_eq!((capture.observations.len(), peers), (3, 2));
+    let SqlParameter::Text(asked) = &reader.session().calls[5].parameters[1] else { panic!() };
+    assert_eq!(asked, ",42:0,43:0,44:0,200:0,250:0,");
+    // The list ends at 125 rows. Two of them were chosen, and sessions 43 and 44 aren't among them.
+    let part = CostliestPart { read: 3, of: 3 + 123 };
+    assert_eq!(capture.choice.unwrap().part(3, resource.as_ref()), Some(SourcePart::CostliestOfMore(part)));
 }
 
 /// Session 43 had or awaited memory with another statement, and session 44 with the same one as the request itself.
