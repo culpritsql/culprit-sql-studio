@@ -5,4 +5,4 @@ import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
 /**
  * Why a statement may be responsible. The list is closed: that a session ran it is no reason.
  */
-export type DerivedStatementSupport = { "kind": "writes-blocked-object" } | { "kind": "own-transaction" } | { "kind": "in-last-request", basis: DerivedLockBasis, } | { "kind": "seen-on-object", observed_at: string, evidence: Array<DiagnosticEvidenceRef>, } | { "kind": "held-scarce-resource" };
+export type DerivedStatementSupport = { "kind": "writes-blocked-object" } | { "kind": "own-transaction" } | { "kind": "in-last-request", basis: DerivedLockBasis, } | { "kind": "seen-on-object", observed_at: string, evidence: Array<DiagnosticEvidenceRef>, } | { "kind": "waited-in-ring" } | { "kind": "held-scarce-resource" } | { "kind": "own-plan" } | { "kind": "measured-work" } | { "kind": "found-by-check" };

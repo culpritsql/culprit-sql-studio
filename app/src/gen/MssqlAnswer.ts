@@ -5,7 +5,8 @@ import type { OutputGrantRetentionAnswer } from "./OutputGrantRetentionAnswer";
 import type { QueryCompilationAnswer } from "./QueryCompilationAnswer";
 import type { RecentCompilationsAnswer } from "./RecentCompilationsAnswer";
 import type { RelationalInputAnswer } from "./RelationalInputAnswer";
+import type { StatementDefinitionsAnswer } from "./StatementDefinitionsAnswer";
 import type { TemporaryResourceAnswer } from "./TemporaryResourceAnswer";
 import type { WorkerStarvationAnswer } from "./WorkerStarvationAnswer";
 
-export type MssqlAnswer = { "kind": "temporary-resources", "answer": TemporaryResourceAnswer } | { "kind": "recent-compilations", "answer": RecentCompilationsAnswer } | { "kind": "query-compilation", "answer": QueryCompilationAnswer } | { "kind": "log-rate", "answer": LogRateAnswer } | { "kind": "worker-starvation", "answer": WorkerStarvationAnswer } | { "kind": "relational-inputs", "answer": RelationalInputAnswer } | { "kind": "current-execution-profile", "answer": CurrentExecutionProfileAnswer } | { "kind": "output-grant-retention", "answer": OutputGrantRetentionAnswer };
+export type MssqlAnswer = { "kind": "temporary-resources", "answer": TemporaryResourceAnswer } | { "kind": "recent-compilations", "answer": RecentCompilationsAnswer } | { "kind": "query-compilation", "answer": QueryCompilationAnswer } | { "kind": "log-rate", "answer": LogRateAnswer } | { "kind": "worker-starvation", "answer": WorkerStarvationAnswer } | { "kind": "relational-inputs", "answer": RelationalInputAnswer } | { "kind": "current-execution-profile", "answer": CurrentExecutionProfileAnswer } | { "kind": "output-grant-retention", "answer": OutputGrantRetentionAnswer } | { "kind": "statement-definitions", "answer": StatementDefinitionsAnswer };

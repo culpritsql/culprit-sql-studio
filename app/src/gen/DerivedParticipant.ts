@@ -3,10 +3,10 @@ import type { ActivityClient } from "./ActivityClient";
 import type { ClientName } from "./ClientName";
 import type { DerivedActor } from "./DerivedActor";
 import type { DerivedNarrowing } from "./DerivedNarrowing";
-import type { DerivedParticipantRole } from "./DerivedParticipantRole";
 import type { DerivedParticipantStatement } from "./DerivedParticipantStatement";
+import type { DerivedRolesAt } from "./DerivedRolesAt";
 import type { DerivedSighting } from "./DerivedSighting";
-import type { DerivedUnproven } from "./DerivedUnproven";
+import type { DerivedUnprovenAt } from "./DerivedUnprovenAt";
 import type { DerivedUnseen } from "./DerivedUnseen";
 import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
 
@@ -18,7 +18,11 @@ id: string,
 /**
  * `None` for a statement that only the query history knows.
  */
-actor: DerivedActor | null, roles: Array<DerivedParticipantRole>, 
+actor: DerivedActor | null, 
+/**
+ * What it did at each time. The same session can be the head at one look and wait for somebody at the next.
+ */
+roles: Array<DerivedRolesAt>, 
 /**
  * What each reading saw of it. Empty if others only named it.
  */
@@ -32,10 +36,12 @@ unseen: DerivedUnseen | null, statements: Array<DerivedParticipantStatement>,
  */
 narrowed: Array<DerivedNarrowing>, 
 /**
- * Why none of its statements could be proven, if somebody tried.
+ * Why none of its statements could be proven, if somebody tried. Each reason belongs to the times for which it was
+ * tried.
  */
-unproven: DerivedUnproven | null, client: ActivityClient | null, client_library: ClientName | null, client_process_id: string | null, 
+unproven: Array<DerivedUnprovenAt>, client: ActivityClient | null, client_library: ClientName | null, client_process_id: string | null, 
 /**
- * The rows of others that name it, such as the row of a session that waited for it.
+ * The rows of others that name it, such as the row of a session that waited for it. In a judged case they stand only
+ * with that session or its wait, if it is listed.
  */
 evidence: Array<DiagnosticEvidenceRef>, };

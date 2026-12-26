@@ -25,4 +25,8 @@ object: string | null, index: string | null, object_kind: DerivedObjectKind | nu
 /**
  * Whether the blocker changed the object itself, such as its definition. Only a reading of the locks knows it.
  */
-being_changed: boolean | null, elapsed_ms: Counter | null, basis: DerivedWaitBasis, evidence: Array<DiagnosticEvidenceRef>, };
+being_changed: boolean | null, elapsed_ms: Counter | null, basis: DerivedWaitBasis, 
+/**
+ * The rows that show it, without the one that shows its waiter at this moment.
+ */
+evidence: Array<DiagnosticEvidenceRef>, };

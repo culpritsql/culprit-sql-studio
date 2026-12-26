@@ -12,4 +12,9 @@ parts: Array<ResponsiblePart>,
 /**
  * At least this many more took part, waited for each other or were waited for, and aren't listed.
  */
-omitted_entries: number, omitted_edges: number, omitted_shared_waits: number, };
+omitted_entries: number, omitted_edges: number, omitted_shared_waits: number, 
+/**
+ * Those who are listed were seen more often than it says here. The first and the last look at whatever was seen of them
+ * stay.
+ */
+omits_looks: boolean, };

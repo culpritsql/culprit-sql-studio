@@ -3,6 +3,7 @@ import type { DerivedHistoryPlan } from "./DerivedHistoryPlan";
 import type { DiagnosticCaptureRef } from "./DiagnosticCaptureRef";
 import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
 import type { NativeQueryIdentity } from "./NativeQueryIdentity";
+import type { StatementFamily } from "./StatementFamily";
 
 /**
  * How a statement was found in the query history, from the weakest match to the strongest.
@@ -15,4 +16,4 @@ omitted_queries: number, evidence: Array<DiagnosticEvidenceRef>, } | { "kind": "
 /**
  * How many more there are.
  */
-omitted_queries: number, evidence: Array<DiagnosticEvidenceRef>, } | { "kind": "exact", query: NativeQueryIdentity, plans: Array<DerivedHistoryPlan>, evidence: Array<DiagnosticEvidenceRef>, };
+omitted_queries: number, evidence: Array<DiagnosticEvidenceRef>, } | { "kind": "exact", query: NativeQueryIdentity, plans: Array<DerivedHistoryPlan>, evidence: Array<DiagnosticEvidenceRef>, } | { "kind": "recorded", family: StatementFamily, evidence: Array<DiagnosticEvidenceRef>, };
