@@ -9,7 +9,10 @@ use culprit_model::{
     },
     native_counters::counter_number,
 };
-use culprit_protocol::{ProjectedCatalog as Projection, ProjectedCatalogRow as Row};
+use culprit_protocol::{
+    DatasetFields, ProjectedCatalog as Projection, ProjectedCatalogRow as Row, own_rows::FactOwner,
+    saved_catalog::CatalogRead,
+};
 use std::collections::BTreeMap;
 
 impl Kind {
