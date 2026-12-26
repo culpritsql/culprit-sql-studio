@@ -69,6 +69,10 @@ impl CatalogContext {
             coverage: CatalogCoverage::with_issues(selected.issues),
             ..Default::default()
         };
+        for original in &selected.incomplete {
+            let native = original.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
+            context.coverage.record_incomplete(native, original.is_read_complete())?;
+        }
         for selected in &selected.originals {
             if selected.original.source().observation.snapshot_dataset() == Some(SnapshotDataset::Settings) {
                 context.read_settings(selected.input, selected.original, owner)?;

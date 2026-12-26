@@ -97,6 +97,45 @@ async fn postgresql_reports_an_index_with_the_tables_that_were_saved_before_it()
     assert_eq!(found(indexes, DUPLICATE), [("public.users.users_email_2", 2)]);
 }
 
+/// No check judges a part of a catalog. Each one that got nothing for that reason says which read was cut, where, and how
+/// many rows there are.
+#[tokio::test]
+async fn each_check_without_its_catalog_names_the_read_its_limit_and_how_many_rows_there_are() {
+    let cut = |(mut source, rows): Saved| {
+        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+        let first = SourcePart::FirstRows { of: Some(50_000) };
+        snapshot.sources[0] = snapshot.sources[0].clone().with_part(Some(first));
+        (source, rows)
+    };
+    let [tables, columns, keys, indexes] = postgres_database(&[USERS]);
+    let of_indexes = [tables.clone(), columns.clone(), keys.clone(), cut(indexes.clone())];
+    let of_tables = [cut(tables), columns, keys, indexes];
+    for (captures, why, checks) in [
+        (
+            of_indexes,
+            "Only the first 2 of the 50000 rows of pg_stat_user_indexes were read. One read takes no more.",
+            &[DUPLICATE, "unused-index", "overlapping-index"][..],
+        ),
+        (
+            of_tables,
+            "Only the first 1 of the 50000 rows of pg_stat_user_tables were read. One read takes no more.",
+            &["over-indexed"][..],
+        ),
+    ] {
+        let reports = reports(in_turn(captures)).await;
+        let report = &reports[3];
+        let told = &report.description.finding_evaluations.checks;
+        let told: Vec<_> =
+            told.iter().map(|check| (check.check.as_str(), check.status, check.reason.as_deref())).collect();
+        for check in checks {
+            assert!(found(report, check).is_empty(), "{check}");
+            let said = told.iter().find(|(name, ..)| name == check);
+            assert_eq!(said, Some(&(*check, culprit_model::CheckStatus::Insufficient, Some(why))), "{told:#?}");
+        }
+        assert!(report.description.context_issues.contains(&DerivedContextIssue::PartialCatalog));
+    }
+}
+
 /// The new database has the same name and the same table. Its indexes are never judged by the old table.
 #[tokio::test]
 async fn postgresql_never_compares_a_database_with_the_one_that_had_its_name_before() {

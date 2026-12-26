@@ -115,6 +115,25 @@ impl<D> CatalogCoverage<D> {
 }
 
 impl<D> CatalogCoverage<DatasetFields<D>> {
+    /// The checks know a catalog by its canonical source. If its capture has only a part, each check that needs it says why.
+    pub fn record_incomplete(
+        &mut self,
+        native: &StateSnapshotDescription<DatasetFields<D>>,
+        read_complete: bool,
+    ) -> Result<()> {
+        let outcomes = native.sources.iter().map(|source| read_outcome(source, source.records as usize, read_complete));
+        let outcomes = outcomes.collect::<Result<Vec<_>>>()?;
+        let gap =
+            outcomes.into_iter().find(|outcome| !matches!(outcome.state, SourceState::Collected | SourceState::Empty));
+        let (state, reason) = gap.map_or((SourceState::Partial, None), |gap| (gap.state, gap.reason));
+        for source in canonical_sources(&native.dataset) {
+            let reason = reason.clone().or_else(|| Some(projection_limit()));
+            let outcome = SourceOutcome { source: SourceId::from_static(source), state, reason };
+            replace_or_insert(&mut self.canonical, outcome);
+        }
+        Ok(())
+    }
+
     /// A registered interpreter can supply these canonical sources. Native-only
     /// observations retain the outcomes from their own snapshot instead.
     pub fn record_declared(&mut self, dataset: DatasetFields<D>, input: u16, complete: bool, empty: bool) {
@@ -248,6 +267,39 @@ mod tests {
         assert_eq!(coverage.issues(), [Issue::PartialCatalog]);
         assert!(coverage.datasets().is_empty());
         assert_eq!(coverage.inputs(), [4]);
+    }
+
+    /// The number of rows, the limit and the source are in the words. A right that the login lacks is too.
+    #[test]
+    fn a_catalog_that_was_left_out_says_why_under_the_name_that_the_checks_know() {
+        use culprit_model::coverage::{SourceFailure, SourcePart};
+        let first = SourcePart::FirstRows { of: Some(23_456) };
+        let cut = StateSourceCoverage::observed("pg_stat_user_tables".into(), 10_000, true).with_part(Some(first));
+        let denied = SourceFailure::missing(&["SEE STATE"]);
+        let denied = StateSourceCoverage::unavailable("pg_stat_user_tables".into(), denied, None);
+        let whole = StateSourceCoverage::collected("pg_stat_user_tables".into(), 7);
+        for (source, read_complete, state, word) in [
+            (cut, true, SourceState::Partial, "first 10000 of the 23456 rows of pg_stat_user_tables"),
+            (denied, true, SourceState::Unavailable, "SEE STATE"),
+            (whole, false, SourceState::Partial, "incomplete"),
+        ] {
+            let native = StateSnapshotDescription {
+                dataset: DatasetFields::<()>::Tables,
+                observed_from: "2020-01-01T10:00:00Z".into(),
+                observed_until: "2020-01-01T10:00:01Z".into(),
+                records: source.records,
+                sources: vec![source],
+            };
+            let mut coverage = CatalogCoverage::default();
+            coverage.record_incomplete(&native, read_complete).unwrap();
+            let mut sources = Vec::new();
+            coverage.apply_to(&mut sources);
+            let [outcome] = &sources[..] else { panic!("{sources:?}") };
+            assert_eq!((outcome.source.as_str(), outcome.state), (sources::TABLES, state));
+            let said = outcome.reason_text().unwrap();
+            assert!(said.contains(word), "{said}");
+            assert!(coverage.datasets().is_empty() && coverage.inputs().is_empty(), "no check gets its rows");
+        }
     }
 
     #[test]

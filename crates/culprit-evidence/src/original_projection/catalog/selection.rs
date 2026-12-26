@@ -176,6 +176,7 @@ where
             primary: self.primary,
             role: self.role,
             originals: Vec::new(),
+            incomplete: Vec::new(),
             issues,
             left_out: BTreeMap::new(),
         };
@@ -185,6 +186,7 @@ where
             if complete_catalog(original) {
                 selected.originals.push((head.input, original));
             } else {
+                selected.incomplete.push(original);
                 selected.partial();
             }
         }
@@ -201,6 +203,8 @@ pub struct CatalogSelection<'a, Row: RetainedRecord> {
     primary: Original<'a, Row>,
     role: CatalogRole,
     originals: Vec<(u16, Original<'a, Row>)>,
+    /// The newest capture of a catalog that doesn't have all of it. No check gets its rows.
+    incomplete: Vec<Original<'a, Row>>,
     issues: Vec<Issue>,
     /// In each original, the rows about tables that are not the same ones in all captures.
     left_out: BTreeMap<u16, BTreeSet<usize>>,
@@ -264,13 +268,13 @@ where
     }
 
     pub fn into_parts(self) -> SelectedCatalogs<'a, Row> {
-        let mut left_out = self.left_out;
+        let Self { originals, incomplete, issues, mut left_out, .. } = self;
         let selected = |(input, original)| SelectedCatalog {
             input,
             original,
             left_out: left_out.remove(&input).unwrap_or_default(),
         };
-        SelectedCatalogs { originals: self.originals.into_iter().map(selected).collect(), issues: self.issues }
+        SelectedCatalogs { originals: originals.into_iter().map(selected).collect(), incomplete, issues }
     }
 }
 
@@ -319,6 +323,7 @@ where
 
 pub struct SelectedCatalogs<'a, Row: RetainedRecord> {
     pub originals: Vec<SelectedCatalog<'a, Row>>,
+    pub incomplete: Vec<Original<'a, Row>>,
     pub issues: Vec<Issue>,
 }
 
