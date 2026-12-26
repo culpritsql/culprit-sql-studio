@@ -251,7 +251,7 @@ impl<EvidenceRef> CompletedSpillReference<EvidenceRef> {
 
 #[cfg(test)]
 mod tests {
-    use super::CachedStatementIdentity;
+    use super::{CachedStatementIdentity, names_an_entry, valid_handle, valid_statement_range};
 
     #[test]
     fn statement_comparison_uses_canonical_coordinates_and_never_equates_two_rejected_keys() {
@@ -273,5 +273,30 @@ mod tests {
         current.statement_start_bytes = 1;
         assert!(current.key().is_err());
         assert!(!current.same_statement(&current));
+    }
+
+    #[test]
+    fn a_statement_begins_and_ends_on_a_whole_character_and_never_ends_before_it_begins() {
+        for (start, end) in [(0, -1), (6, -1), (0, 0), (6, 6), (6, 8), (0, i32::MAX - 1)] {
+            assert!(valid_statement_range(start, end), "{start} to {end}");
+        }
+        for (start, end) in [(1, -1), (7, 8), (0, 7), (0, i32::MAX), (8, 6), (2, 0), (0, -2), (0, i32::MIN)] {
+            assert!(!valid_statement_range(start, end), "{start} to {end}");
+        }
+    }
+
+    #[test]
+    fn a_handle_is_whole_bytes_in_hex_and_names_an_entry_unless_it_is_only_zeros() {
+        let longest = format!("0x{}", "aF".repeat(64));
+        for handle in ["0x01", "0x020000009c", longest.as_str()] {
+            assert!(valid_handle(handle) && names_an_entry(handle), "{handle}");
+        }
+        for zeros in ["0x00", "0x0000"] {
+            assert!(valid_handle(zeros) && !names_an_entry(zeros), "{zeros}");
+        }
+        let too_long = format!("{longest}01");
+        for wrong in ["", "0x", "02", "0x1", "0x012", "0x0g", "0X01", " 0x01", "0x01 0", too_long.as_str()] {
+            assert!(!valid_handle(wrong) && !names_an_entry(wrong), "{wrong}");
+        }
     }
 }

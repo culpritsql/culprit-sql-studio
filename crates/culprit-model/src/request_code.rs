@@ -142,6 +142,32 @@ mod tests {
     }
 
     #[test]
+    fn a_name_has_at_most_1024_bytes() {
+        let object = || NativeIdentity::new("42");
+        let kept = |bytes: usize| {
+            let CodeContent::Module { name, .. } = CodeContent::module(object(), Some("a".repeat(bytes)), None) else {
+                unreachable!()
+            };
+            name.is_some()
+        };
+        assert!(kept(1_024));
+        assert!(!kept(1_025));
+    }
+
+    #[test]
+    fn a_statement_belongs_to_the_code_with_its_handle_and_with_everything_that_qualifies_the_code() {
+        let code = code("AB").0.qualified("kind", "batch");
+        let statement = code.clone().qualified("start", "0").qualified("end", "-1");
+        let contains = |statement: &NativeIdentity| CodeIdentity::new(code.clone()).contains(statement);
+        assert!(contains(&statement));
+        assert!(contains(&code));
+        assert!(!contains(&NativeIdentity { id: "CD".into(), ..statement.clone() }), "another handle");
+        assert!(!contains(&statement.clone().qualified("database", "8")), "the same handle in another database");
+        assert!(!contains(&NativeIdentity::new("AB").qualified("database", "7")), "nobody knows what kind it is");
+        assert!(!contains(&NativeIdentity::new("AB")));
+    }
+
+    #[test]
     fn code_needs_a_handle_and_a_name_that_can_be_shown() {
         let content = |content| RequestCode { identity: code("AB"), content, phase: CodePhase::Unknown };
         let nameless = CodeIdentity::new(NativeIdentity::new(""));
