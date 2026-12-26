@@ -1,4 +1,5 @@
 use super::fixture;
+use crate::telemetry::EngineFocus;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     ActivityFrameEvidence, ActivityObservation, ActivitySessionContext, DiagnosticFocus, DiagnosticFocusPlan,
@@ -154,7 +155,9 @@ impl Scenario {
 fn explicit_task_question_uses_both_original_receipts_without_creating_a_coordinator_wait_or_incident() {
     let scenario = Scenario::new();
     let DiagnosticFocusPlan::Ready(question) = scenario.plan(true).unwrap() else { panic!("qualified original task") };
-    let DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus }) = &*question else {
+    let DiagnosticFocus::Engine(EngineFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus })) =
+        &*question
+    else {
         panic!("native task question")
     };
     assert_eq!(focus.participant.parent, scenario.refs[0]);
@@ -173,7 +176,9 @@ fn holder_session_authority_is_checked_against_every_original_mars_peer() {
     for lifecycle in [SessionLifecycle::Unknown, SessionLifecycle::Connecting, SessionLifecycle::PoolResetPrelogin] {
         let mut scenario = Scenario::new();
         let DiagnosticFocusPlan::Ready(question) = scenario.plan(true).unwrap() else { panic!("original holder") };
-        let DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageTaskHolders { mut focus }) = *question
+        let DiagnosticFocus::Engine(EngineFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageTaskHolders {
+            mut focus,
+        })) = *question
         else {
             panic!("holder question")
         };
@@ -401,8 +406,9 @@ fn a_paired_page_cannot_replace_its_original_with_an_identical_native_actor_from
     let roster = culprit_portable_roster::builtin_roster();
     let mut scenario = Scenario::new();
     let DiagnosticFocusPlan::Ready(original_question) = scenario.plan(true).unwrap() else { panic!() };
-    let DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus: original_focus }) =
-        *original_question
+    let DiagnosticFocus::Engine(EngineFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageTaskHolders {
+        focus: original_focus,
+    })) = *original_question
     else {
         panic!()
     };

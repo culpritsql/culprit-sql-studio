@@ -10,7 +10,7 @@ use culprit_protocol::{
 
 use super::{
     ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityRequestFocus, CurrentRequestWorkProfile, Deserialize,
-    DiagnosticFocus, DiagnosticScope, FocusedRequestResult, NativeSettingsContext, Result, Serialize,
+    DiagnosticFocus, DiagnosticScope, EngineFocus, FocusedRequestResult, NativeSettingsContext, Result, Serialize,
     SnapshotCompletionHeader, SnapshotDataset, SourceCompletion, SourceReadExecutionScope, SourceReadFocus,
     StateSnapshotDescription, TS,
 };
@@ -134,7 +134,9 @@ impl CollectionDescription {
                 .as_deref()
                 .map(|focus| DiagnosticFocus::CurrentRequestWork { focus: Box::new(focus.clone()) }),
 
-            SourceObservation::Snapshot { header: None, scope: Some(scope), .. } => scope.scope_diagnostic_focus(),
+            SourceObservation::Snapshot { header: None, scope: Some(scope), .. } => {
+                EngineFocus::of_answer(scope).map(DiagnosticFocus::Engine)
+            }
             _ => None,
         }
     }

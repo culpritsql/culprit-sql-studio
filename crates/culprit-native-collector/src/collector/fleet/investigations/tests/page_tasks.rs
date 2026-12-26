@@ -1,5 +1,6 @@
 //! Existing scheduler/Outbox owners run sealed synthetic native facts. These are not native cost approvals.
 
+use culprit_core::telemetry::EngineFocus;
 use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_mssql::request_work::mssql_request_statement_identity;
 
@@ -287,11 +288,11 @@ async fn incident_uses_its_first_authenticated_frame_and_existing_queue_then_ret
     assert!(runtime.enroll().await);
     assert!(!runtime.enroll().await);
     let intent = intent(&runtime).await;
-    let DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitTasks {
+    let DiagnosticFocus::Engine(EngineFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitTasks {
         focus,
         original_context,
         ..
-    }) = &intent.focus
+    })) = &intent.focus
     else {
         panic!()
     };
@@ -381,7 +382,9 @@ async fn the_tasks_are_asked_about_even_when_the_general_question_may_not_run() 
     assert!(runtime.enroll().await);
     assert!(matches!(
         intent(&runtime).await.focus,
-        DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitTasks { .. })
+        DiagnosticFocus::Engine(EngineFocus::Mssql(
+            culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitTasks { .. }
+        ))
     ));
 }
 
@@ -400,11 +403,11 @@ async fn an_empty_partial_population_keeps_its_header_original_and_unresolved_in
     let mut runtime = Runtime::from_fixture(fixture(true, false).await).await;
     assert!(runtime.enroll().await);
     let intent = intent(&runtime).await;
-    let DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitTasks {
+    let DiagnosticFocus::Engine(EngineFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitTasks {
         focus,
         original_context,
         ..
-    }) = &intent.focus
+    })) = &intent.focus
     else {
         panic!()
     };
@@ -455,7 +458,11 @@ async fn the_history_says_that_no_task_waited_only_after_a_complete_read() {
         let mut runtime = Runtime::from_fixture(fixture(true, false).await).await;
         assert!(runtime.enroll().await);
         let intent = intent(&runtime).await;
-        let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks { focus, original_context, .. }) = &intent.focus
+        let DiagnosticFocus::Engine(EngineFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks {
+            focus,
+            original_context,
+            ..
+        })) = &intent.focus
         else {
             panic!()
         };
@@ -472,7 +479,9 @@ async fn the_history_says_that_no_task_waited_only_after_a_complete_read() {
         let found = |question: &DiagnosticFocus| question.found(&answer.source, &answer.records).unwrap();
         assert_eq!(found(&intent.focus), expected, "{waits} {stopped:?}");
         let mut another = intent.focus.clone();
-        let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks { focus: other, .. }) = &mut another else {
+        let DiagnosticFocus::Engine(EngineFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks { focus: other, .. })) =
+            &mut another
+        else {
             panic!()
         };
         other.original.key.session.id = "999".into();
@@ -555,9 +564,10 @@ async fn pending_question_reopens_with_its_exact_first_frame_context_and_pin_wit
         .diagnostic_input(&intent.focus.parent().capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
         .await
         .unwrap();
-    let DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitTasks {
-        original_context, ..
-    }) = &intent.focus
+    let DiagnosticFocus::Engine(EngineFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitTasks {
+        original_context,
+        ..
+    })) = &intent.focus
     else {
         panic!()
     };

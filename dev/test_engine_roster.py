@@ -232,6 +232,7 @@ class EngineRosterTests(unittest.TestCase):
         nobody = deepcopy(self.data)
         for row in nobody["engines"]:
             row["knowledge"].pop("signal", None)
+            row["knowledge"].pop("focus", None)
         self.assertNotIn("engine_signals", roster.render_knowledge_union(roster.parse_manifest(nobody)))
 
     def test_only_an_engine_with_datasets_of_its_own_has_a_place_among_them(self):
@@ -339,6 +340,30 @@ class EngineRosterTests(unittest.TestCase):
             self.assertEqual(recipes.count(f"Self::{owner.variant}(own) => "), own, owner.tag)
             self.assertEqual(recipes.count(f"Self::{owner.variant}(_) => Some("), own, owner.tag)
 
+    def test_only_the_engine_that_asks_a_question_of_its_own_answers_for_it(self):
+        text = roster.render_knowledge_union(self.manifest)
+        questions = text.split("macro_rules! engine_focuses")[1].split("macro_rules!")[0]
+        asked = [line for line in questions.splitlines() if "match self {" in line]
+        for owner in self.manifest.owners:
+            path, module = owner.knowledge.focus, f"$crate::{owner.tag.replace('-', '_')}"
+            self.assertEqual(questions.count(f"            {owner.variant}({module}::{path}<$Request>),"), 1 if path else 0, owner.tag)
+            for line in asked:
+                self.assertEqual(f"Self::{owner.variant}(" in line, path is not None, (owner.tag, line))
+            for place, values in (("$Dataset", ["dataset"]), ("$Fact", ["target", "scope"])):
+                places = sum(questions.count(f"                match {value} {{\n") for value in values)
+                arms = questions.count(f"                    {place}::{owner.variant}(own) => ")
+                self.assertTrue(places)
+                self.assertEqual(arms, places if path else 0, (owner.tag, place))
+        for needed in ("recipe", "signal"):
+            without = deepcopy(self.data)
+            del next(row for row in without["engines"] if row["tag"] == "mssql")["knowledge"][needed]
+            with self.assertRaisesRegex(ValueError, "a focus needs the recipe that asks it and the signal that it follows"):
+                roster.parse_manifest(without)
+        nobody = deepcopy(self.data)
+        for row in nobody["engines"]:
+            row["knowledge"].pop("focus", None)
+        self.assertNotIn("engine_focuses", roster.render_knowledge_union(roster.parse_manifest(nobody)))
+
     def test_each_engine_has_a_place_only_where_it_knows_something_alone(self):
         unions = roster.render_knowledge_union(self.manifest).split("macro_rules! engine_kept")[1]
         for place in roster.KEPT:
@@ -364,6 +389,8 @@ class EngineRosterTests(unittest.TestCase):
             ({"signal": "signal()"}, "must be the path of a Rust type"),
             ({"gauge": "gauge<Row>"}, "must be the path of a Rust type"),
             ({"recipe": 7}, "must be the path of a Rust type"),
+            ({"focus": "Question<Row>"}, "focus must be the path of a Rust type"),
+            ({"recipe": None, "focus": "question::Question"}, "recipe must be the path of a Rust type"),
             ({"incidents": {"incident": "incidents::Own"}}, "incidents must be the paths of two Rust types"),
             ({"incidents": {"incident": "incidents::Own", "family": "own()"}}, "incidents must be the paths of two Rust types"),
             ({"kept": {"table": "table()"}}, "table must be the path of a Rust type"),

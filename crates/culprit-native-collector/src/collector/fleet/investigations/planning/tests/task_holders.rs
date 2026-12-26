@@ -1,5 +1,6 @@
 use super::*;
 use crate::collector::fleet::investigations::tests::page_task_holders::{paired_harness, task_episode};
+use culprit_core::telemetry::EngineFocus;
 use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_protocol::batch_id;
 use tokio_util::sync::CancellationToken;
@@ -17,8 +18,9 @@ async fn a_task_point_prepares_only_its_holder_question_from_the_two_exact_origi
     let before = harness.backend.calls.opened.load(Ordering::SeqCst);
     let prepared = harness.prepare(&CancellationToken::new()).await.unwrap();
     let [candidate] = prepared.as_slice() else { panic!("one native task question") };
-    let DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus }) =
-        &candidate.intent.focus
+    let DiagnosticFocus::Engine(EngineFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageTaskHolders {
+        focus,
+    })) = &candidate.intent.focus
     else {
         panic!()
     };

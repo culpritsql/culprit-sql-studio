@@ -802,7 +802,7 @@ fn enrolling_separate_source_debt_cannot_reopen_an_analyzed_gateway_question() {
         panic!()
     };
     let TelemetryRecord::Activity(actor) = &original.row.record else { panic!() };
-    let gateway = DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::CompilationAdmission {
+    let gateway = DiagnosticFocus::own(crate::telemetry::MssqlDiagnosticFocus::CompilationAdmission {
         focus: Box::new(ActivityRequestFocus {
             parent: original.focus.basis.as_ref().clone(),
             target: original.source.target.clone(),

@@ -4,6 +4,7 @@ use super::{
     MeasurementScope, NativeIdentity, Scenario, activity_scope, actor, after_fifteen_quiet_minutes, completed_result,
     digest, frame, observe, result_source, scenario,
 };
+use crate::telemetry::EngineFocus;
 use crate::telemetry::{
     DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint, DiagnosticFocus, DiagnosticInvestigationEvent,
     DiagnosticInvestigationOutcome, DiagnosticRevision, MssqlDiagnosticFocus,
@@ -185,7 +186,8 @@ fn event_relation_requires_the_original_native_focus_scope_and_monotonic_episode
                     MeasurementScope::Server
             }
             _ => {
-                let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWait { focus, .. }) = &mut other.intent.focus
+                let DiagnosticFocus::Engine(EngineFocus::Mssql(MssqlDiagnosticFocus::PageWait { focus, .. })) =
+                    &mut other.intent.focus
                 else {
                     panic!("the question is about a page")
                 };

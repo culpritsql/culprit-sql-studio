@@ -4937,7 +4937,7 @@ def verify_typed_capture_envelopes(root, rust):
         ("crates/culprit-core/src/telemetry/source_read.rs", "SourceReadAnswer",
          ENGINE_VARIANTS | {"ReadableSecondaryRecovery"}),
         ("crates/culprit-core/src/telemetry/focus/question.rs", "DiagnosticFocus",
-         {"RecordedExecution", "SourceRead", "CurrentRequestWork", "Blocking"} | ENGINE_VARIANTS),
+         {"RecordedExecution", "SourceRead", "CurrentRequestWork", "Blocking", "Engine"}),
         ("crates/culprit-core/src/telemetry/recipes.rs", "FocusedRecipeKind",
          {"RecordedExecution", "MaintenanceProgress", "CurrentRequestWork", "Blocking"} | ENGINE_VARIANTS),
         ("crates/culprit-core/src/local_capture_analysis.rs", "LocalCaptureAnalysisKind",

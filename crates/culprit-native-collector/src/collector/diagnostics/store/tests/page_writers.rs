@@ -196,7 +196,7 @@ impl WriterInvestigation {
         let intent = DiagnosticInvestigationIntent::new(
             episode,
             &recipe,
-            DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitWriters {
+            DiagnosticFocus::own(culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitWriters {
                 focus: Box::new(focus.clone()),
             }),
             &component,

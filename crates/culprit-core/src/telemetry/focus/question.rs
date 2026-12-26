@@ -1,13 +1,14 @@
 //! Implemented questions retain an exact original receipt; only request questions carry an Activity participant.
+use crate::facts::EngineFact;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::SnapshotInput;
 #[cfg(test)]
-export_bindings!(DiagnosticFocus,);
+export_bindings!(DiagnosticFocus, EngineFocus,);
 
 use super::{
     ActivityObservation, ActivityRequestFocus, CollectionDescription, CollectionTarget, Deserialize,
-    DiagnosticEvidenceRef, MssqlDiagnosticFocus, RecordedExecutionFocus, Serialize, TS,
+    DiagnosticEvidenceRef, RecordedExecutionFocus, Serialize, TS,
 };
 use crate::telemetry::{
     CollectionSelection, DiagnosticEpisode, FocusedRecipeKind, RecipeSelector, SnapshotDataset, SnapshotSelectionFocus,
@@ -38,7 +39,15 @@ pub enum DiagnosticFocus {
         focus: Box<ActivityRequestFocus>,
     },
     #[serde(untagged)]
-    Mssql(MssqlDiagnosticFocus),
+    Engine(EngineFocus),
+}
+
+culprit_knowledge_roster::engine_focuses! {
+    /// A question that only its own engine asks. Its fields already say which one it is.
+    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+    #[serde(untagged)]
+    pub enum EngineFocus about ActivityObservation, asked by DiagnosticEpisode,
+    selected from NativeDataset with FocusedRecipeKind as CollectionSelection, answered by EngineFact
 }
 
 /// What a question starts from: a recorded execution, a saved source, or a request that was seen running.
@@ -49,18 +58,22 @@ enum Origin<'a> {
 }
 
 impl DiagnosticFocus {
+    pub fn own(question: impl Into<EngineFocus>) -> Self {
+        Self::Engine(question.into())
+    }
+
     fn origin(&self) -> Origin<'_> {
         match self {
             Self::RecordedExecution { focus } => Origin::Execution(focus),
             Self::SourceRead { focus } => Origin::Source(focus),
             Self::Blocking { focus, .. } | Self::CurrentRequestWork { focus } => Origin::Request(focus),
-            Self::Mssql(focus) => Origin::Request(focus.participant()),
+            Self::Engine(question) => Origin::Request(question.participant()),
         }
     }
 
     fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         match self {
-            Self::Mssql(_) => Some(crate::engines::admission_ids::MSSQL),
+            Self::Engine(question) => Some(question.owner()),
             Self::RecordedExecution { .. }
             | Self::SourceRead { .. }
             | Self::Blocking { .. }
@@ -95,7 +108,27 @@ impl DiagnosticFocus {
         match self {
             Self::RecordedExecution { .. } | Self::SourceRead { .. } => None,
             Self::Blocking { focus, .. } | Self::CurrentRequestWork { focus } => Some(focus),
-            Self::Mssql(focus) => Some(focus.participant_mut()),
+            Self::Engine(question) => Some(question.participant_mut()),
+        }
+    }
+    /// The request that justifies a question about every request of its poll.
+    pub fn population_participant(&self) -> Option<&ActivityRequestFocus> {
+        let Self::Engine(question) = self else { return None };
+        question.whole_poll().map(|_| question.participant())
+    }
+    pub(super) fn ask_about(&mut self, others: AskedChain) {
+        match self {
+            Self::Blocking { chain, .. } => *chain = others,
+            Self::Engine(question) => question.ask_about(others),
+            Self::RecordedExecution { .. } | Self::SourceRead { .. } | Self::CurrentRequestWork { .. } => {}
+        }
+    }
+    /// What the login needs before the source answers this question.
+    pub fn missing_right(&self) -> Option<Message> {
+        match self {
+            Self::SourceRead { focus } => focus.question.missing_right(),
+            Self::Engine(question) => question.missing_right(),
+            Self::RecordedExecution { .. } | Self::Blocking { .. } | Self::CurrentRequestWork { .. } => None,
         }
     }
     pub fn parent(&self) -> &DiagnosticEvidenceRef {
@@ -118,7 +151,7 @@ impl DiagnosticFocus {
             Self::SourceRead { focus } => focus.question.selector(),
             Self::Blocking { .. } => RecipeSelector::Focused(FocusedRecipeKind::Blocking),
             Self::CurrentRequestWork { .. } => RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork),
-            Self::Mssql(focus) => RecipeSelector::Focused(FocusedRecipeKind::Mssql(focus.recipe())),
+            Self::Engine(question) => RecipeSelector::Focused(question.recipe()),
         }
     }
     pub fn is_valid(&self) -> bool {
@@ -127,7 +160,7 @@ impl DiagnosticFocus {
             Self::SourceRead { focus } => focus.is_valid(),
             Self::Blocking { focus, chain } => focus.has_others_to_ask_about() && focus.accepts_chain(chain),
             Self::CurrentRequestWork { focus } => focus.is_current_request_work_focus(),
-            Self::Mssql(focus) => focus.is_valid(),
+            Self::Engine(question) => question.is_valid(),
         }
     }
     pub fn activity_selection(&self) -> Option<CollectionSelection> {
@@ -138,7 +171,7 @@ impl DiagnosticFocus {
             Self::CurrentRequestWork { focus } => {
                 CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestWork, focus.clone())
             }
-            Self::Mssql(focus) => return Self::mssql_selection(focus, None),
+            Self::Engine(question) => return question.selection(None),
         })
     }
     pub fn from_selection(selection: &CollectionSelection) -> Option<Self> {
@@ -148,15 +181,15 @@ impl DiagnosticFocus {
                 Some(Self::Blocking { focus: focus.clone(), chain: chain.clone() })
             }
             CollectionSelection::Snapshot {
-                dataset: SnapshotDataset::Native(NativeDataset::Mssql(dataset)),
+                dataset: SnapshotDataset::Native(dataset),
                 input: Some(SnapshotInput::Focused { focus, partition }),
-            } => Self::from_mssql_selection(*dataset, focus, partition.as_ref()),
+            } => EngineFocus::of_request(*dataset, focus, partition.as_ref()).map(Self::Engine),
             CollectionSelection::Snapshot {
                 dataset: SnapshotDataset::CurrentRequestWork,
                 input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(focus), partition: None }),
             } => Some(Self::CurrentRequestWork { focus: focus.clone() }),
             CollectionSelection::Snapshot { dataset, input: Some(SnapshotInput::Target(target)) } => {
-                target.selection_diagnostic_focus(*dataset)
+                EngineFocus::of_target(target, *dataset).map(Self::Engine)
             }
             _ => None,
         }
@@ -172,8 +205,8 @@ impl DiagnosticFocus {
                 .activity_participant()
                 .is_some_and(|participant| participant.matches_parent(source, original, reference))
             && match self {
-                Self::Mssql(focus) => focus
-                    .original_context()
+                Self::Engine(question) => question
+                    .whole_poll()
                     .is_none_or(|original| source.activity_read_context().is_ok_and(|context| context == *original)),
                 _ => true,
             }
@@ -186,13 +219,15 @@ impl DiagnosticFocus {
         records: impl IntoIterator<Item = &'a TelemetryRecord>,
     ) -> Result<Option<u32>> {
         let Some(read) = source.observation.snapshot() else { return Ok(None) };
-        let bodies = records.into_iter().filter_map(|record| Some(&record.operational()?.body));
         match self {
             Self::RecordedExecution { .. }
             | Self::SourceRead { .. }
             | Self::Blocking { .. }
             | Self::CurrentRequestWork { .. } => Ok(None),
-            Self::Mssql(focus) => focus.found(&read.sources, bodies.filter_map(|body| body.page_wait())),
+            Self::Engine(question) => {
+                let facts = records.into_iter().filter_map(|record| record.operational()?.body.engine_fact());
+                question.found(&read.sources, &facts.collect::<Vec<_>>())
+            }
         }
     }
     /// The words for what [`Self::found`] counted.
@@ -202,14 +237,14 @@ impl DiagnosticFocus {
             | Self::SourceRead { .. }
             | Self::Blocking { .. }
             | Self::CurrentRequestWork { .. } => None,
-            Self::Mssql(focus) => focus.finding(found),
+            Self::Engine(question) => question.finding(found),
         }
     }
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
         let mut seen = Vec::new();
         let originals = match self {
             Self::SourceRead { focus } => focus.references().collect(),
-            Self::Mssql(focus) => focus.references(),
+            Self::Engine(question) => question.references(),
             // The others of a chain stand in the same original.
             Self::RecordedExecution { .. } | Self::Blocking { .. } | Self::CurrentRequestWork { .. } => {
                 vec![self.parent()]

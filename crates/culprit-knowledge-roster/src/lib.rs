@@ -1520,9 +1520,25 @@ macro_rules! engine_signals {
             }
         }
 
+        /// Its own, if it is this engine's.
+        impl<'a> From<&'a $union> for Option<&'a $crate::mssql::diagnostic_signal::MssqlDiagnosticSignal> {
+            fn from(any: &'a $union) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may have some")]
+                match any { $union::Mssql(own) => Some(own), _ => None }
+            }
+        }
+
         impl From<$crate::postgres::diagnostic_signal::PostgresDiagnosticSignal> for $union {
             fn from(own: $crate::postgres::diagnostic_signal::PostgresDiagnosticSignal) -> Self {
                 Self::Postgres(own)
+            }
+        }
+
+        /// Its own, if it is this engine's.
+        impl<'a> From<&'a $union> for Option<&'a $crate::postgres::diagnostic_signal::PostgresDiagnosticSignal> {
+            fn from(any: &'a $union) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may have some")]
+                match any { $union::Postgres(own) => Some(own), _ => None }
             }
         }
     };
@@ -1611,6 +1627,126 @@ macro_rules! engine_recipes {
 
             fn owner(&self) -> Option<::culprit_model::EngineId> {
                 match self { $(Self::$shared => None,)* Self::Mssql(_) => Some($crate::mssql::ID), }
+            }
+        }
+    };
+}
+
+/// Declare the closed union of the follow-up questions that only one engine asks, and what they answer.
+#[macro_export]
+macro_rules! engine_focuses {
+    ($(#[$meta:meta])* $vis:vis enum $union:ident about $Request:ident, asked by $Incident:ident, selected from $Dataset:ident with $Recipe:ident as $Selection:ident, answered by $Fact:ident) => {
+        $(#[$meta])*
+        $vis enum $union {
+            Mssql($crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request>),
+        }
+
+        impl $union {
+            fn owner(&self) -> ::culprit_model::EngineId {
+                match self { Self::Mssql(_) => $crate::mssql::ID, }
+            }
+
+            pub(crate) fn recipe(&self) -> $Recipe {
+                match self { Self::Mssql(own) => $Recipe::Mssql(::culprit_protocol::own_focus::FocusedQuestion::recipe(own)), }
+            }
+
+            pub(crate) fn is_valid(&self) -> bool {
+                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::FocusedQuestion::is_valid(own), }
+            }
+
+            pub(crate) fn participant(&self) -> &::culprit_protocol::activity::ActivityRequestFocus<$Request> {
+                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::FocusedQuestion::participant(own), }
+            }
+
+            pub(crate) fn participant_mut(&mut self) -> &mut ::culprit_protocol::activity::ActivityRequestFocus<$Request> {
+                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::FocusedQuestion::participant_mut(own), }
+            }
+
+            pub(crate) fn whole_poll(&self) -> Option<&::culprit_protocol::NativeReadContext> {
+                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::FocusedQuestion::whole_poll(own), }
+            }
+
+            pub(crate) fn references(&self) -> Vec<&::culprit_protocol::DiagnosticEvidenceRef> {
+                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::FocusedQuestion::references(own), }
+            }
+
+            pub(crate) fn ask_about(&mut self, others: ::culprit_protocol::activity::AskedChain) {
+                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::FocusedQuestion::ask_about(own, others), }
+            }
+
+            pub(crate) fn missing_right(&self) -> Option<::culprit_model::i18n::Message> {
+                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::FocusedQuestion::missing_right(own), }
+            }
+
+            pub(crate) fn finding(&self, found: Option<u32>) -> Option<::culprit_model::i18n::Message> {
+                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::FocusedQuestion::finding(own, found), }
+            }
+
+            pub(crate) fn is_asked_by(&self, incident: &$Incident) -> bool {
+                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::FocusedQuestion::is_asked_by(own, incident), }
+            }
+
+            pub(crate) fn selection(&self, partition: Option<&::culprit_protocol::SourcePartition>) -> Option<$Selection> {
+                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::QuestionRead::selection(own, partition, $Fact::Mssql), }
+            }
+
+            pub(crate) fn found(&self, sources: &[::culprit_model::StateSourceCoverage], rows: &[&$Fact]) -> ::culprit_model::Result<Option<u32>> {
+                match self { Self::Mssql(own) => { let own_rows: Vec<_> = rows.iter().filter_map(|fact| match fact { $Fact::Mssql(own) => Some(own), _ => None }).collect(); ::culprit_protocol::own_focus::QuestionRead::found(own, sources, &own_rows) }, }
+            }
+
+            pub(crate) fn of_request(dataset: $Dataset, focus: &::culprit_protocol::activity::SnapshotSelectionFocus<$Request>, partition: Option<&::culprit_protocol::SourcePartition>) -> Option<Self> {
+                #[allow(unreachable_patterns, reason = "One engine alone may ask such questions")]
+                match dataset {
+                    $Dataset::Mssql(own) => <$crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request> as ::culprit_protocol::own_focus::FocusedQuestion>::of_request(own, focus, partition).map(Self::Mssql),
+                    _ => None,
+                }
+            }
+
+            pub(crate) fn recipe_of_request(dataset: $Dataset, focus: &::culprit_protocol::activity::SnapshotSelectionFocus<$Request>, partition: Option<&::culprit_protocol::SourcePartition>) -> Option<$Recipe> {
+                #[allow(unreachable_patterns, reason = "One engine alone may ask such questions")]
+                match dataset {
+                    $Dataset::Mssql(own) => <$crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request> as ::culprit_protocol::own_focus::FocusedQuestion>::recipe_of_request(own, focus, partition).map($Recipe::Mssql),
+                    _ => None,
+                }
+            }
+
+            /// `None` if no engine asks anything of this dataset.
+            pub(crate) fn admit_request(dataset: $Dataset, focus: &::culprit_protocol::activity::SnapshotSelectionFocus<$Request>, partition: Option<&::culprit_protocol::SourcePartition>, subject: &::culprit_protocol::CollectionSubject) -> Option<::culprit_model::Result<()>> {
+                #[allow(unreachable_patterns, reason = "One engine alone may ask such questions")]
+                match dataset {
+                    $Dataset::Mssql(own) => Some(<$crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request> as ::culprit_protocol::own_focus::FocusedQuestion>::admit_request(own, focus, partition, subject)),
+                    _ => None,
+                }
+            }
+
+            pub(crate) fn of_target(target: &$Fact, dataset: ::culprit_protocol::DatasetFields<$Dataset>) -> Option<Self> {
+                #[allow(unreachable_patterns, reason = "One engine alone may ask such questions")]
+                match target {
+                    $Fact::Mssql(own) => <$crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request> as ::culprit_protocol::own_focus::QuestionRead<_>>::of_target(own, dataset.try_map_native(|dataset| match dataset { $Dataset::Mssql(own) => Some(own), _ => None })?).map(Self::Mssql),
+                    _ => None,
+                }
+            }
+
+            pub(crate) fn of_answer(scope: &$Fact) -> Option<Self> {
+                #[allow(unreachable_patterns, reason = "One engine alone may ask such questions")]
+                match scope {
+                    $Fact::Mssql(own) => <$crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request> as ::culprit_protocol::own_focus::QuestionRead<_>>::of_answer(own).map(Self::Mssql),
+                    _ => None,
+                }
+            }
+        }
+
+        impl From<$crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request>> for $union {
+            fn from(own: $crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request>) -> Self {
+                Self::Mssql(own)
+            }
+        }
+
+        /// Its own, if it is this engine's.
+        impl<'a> From<&'a $union> for Option<&'a $crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request>> {
+            fn from(any: &'a $union) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may have some")]
+                match any { $union::Mssql(own) => Some(own), _ => None }
             }
         }
     };

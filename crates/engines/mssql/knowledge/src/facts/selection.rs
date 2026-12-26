@@ -4,14 +4,14 @@ use super::MssqlFact;
 use crate::{
     columnstore_rowgroups::ColumnstoreSelection,
     dataset::MssqlDataset,
-    focused_recipe::{self, MssqlFocusedRecipeKind, diagnostic::MssqlDiagnosticFocus},
+    focused_recipe::{self, MssqlFocusedRecipeKind},
     operations::full_text_populations::FullTextSelection,
     request_work::page_waits::capture::can_be_asked,
 };
 use culprit_protocol::{
-    CollectionSubject, DatasetFields, SourcePartition,
-    activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession, SnapshotSelectionFocus},
-    collection_selection::{CollectionSelection, SelectionTarget, SnapshotInput},
+    CollectionSubject, DatasetFields,
+    activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
+    collection_selection::SelectionTarget,
 };
 use serde::Serialize;
 
@@ -36,70 +36,6 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
         (dataset == DatasetFields::Native(focused_recipe::rules(kind).dataset.into())).then_some(kind)
     }
 
-    pub fn selection_diagnostic_focus(
-        &self,
-        dataset: DatasetFields<MssqlDataset>,
-    ) -> Option<MssqlDiagnosticFocus<Request>>
-    where
-        Request: Clone,
-    {
-        self.selection_recipe_kind(dataset)?;
-        match self {
-            Self::PageWaitWritersSelection(focus) => {
-                Some(MssqlDiagnosticFocus::PageWaitWriters { focus: focus.clone() })
-            }
-            Self::PageTaskHoldersSelection(focus) => {
-                Some(MssqlDiagnosticFocus::PageTaskHolders { focus: focus.clone() })
-            }
-            _ => None,
-        }
-    }
-
-    pub fn diagnostic_selection<D, Target, Focus, Execution>(
-        question: &MssqlDiagnosticFocus<Request>,
-        partition: Option<&SourcePartition>,
-    ) -> Option<CollectionSelection<D, Request, Target, Focus, Execution>>
-    where
-        Request: Clone,
-        D: From<MssqlDataset>,
-        Target: From<Self>,
-    {
-        let kind = question.recipe();
-        if question.participant().target.engine() != crate::ID
-            || partition.is_some() && !focused_recipe::rules(kind).recipe.shared_execution
-        {
-            return None;
-        }
-        let dataset = DatasetFields::Native(focused_recipe::rules(kind).dataset.into());
-        let target = |fact: Self| SnapshotInput::Target(Box::new(fact.into()));
-        let input = match question {
-            MssqlDiagnosticFocus::PageWait { focus, waiters } => SnapshotInput::Focused {
-                focus: SnapshotSelectionFocus::Wait { focus: focus.clone(), waiters: waiters.clone() },
-                partition: partition.cloned(),
-            },
-            MssqlDiagnosticFocus::CompilationAdmission { focus, waiters: Some(others) }
-            | MssqlDiagnosticFocus::RequestMemory { focus, others: Some(others) } => SnapshotInput::Focused {
-                focus: SnapshotSelectionFocus::RequestAmongOthers { focus: focus.clone(), others: others.clone() },
-                partition: partition.cloned(),
-            },
-            MssqlDiagnosticFocus::CompilationAdmission { focus, waiters: None }
-            | MssqlDiagnosticFocus::RequestMemory { focus, others: None } => SnapshotInput::Focused {
-                focus: SnapshotSelectionFocus::Request(focus.clone()),
-                partition: partition.cloned(),
-            },
-            MssqlDiagnosticFocus::PageWaitWriters { focus } => target(Self::PageWaitWritersSelection(focus.clone())),
-            MssqlDiagnosticFocus::PageTaskHolders { focus } => target(Self::PageTaskHoldersSelection(focus.clone())),
-            MssqlDiagnosticFocus::PageWaitTasks { focus, original_context, original_requests } => {
-                target(Self::PageWaitTasksSelection {
-                    activity: focus.parent.capture_ref(),
-                    original_context: original_context.clone(),
-                    original_requests: original_requests.clone(),
-                })
-            }
-        };
-        Some(CollectionSelection::Snapshot { dataset, input: Some(input) })
-    }
-
     pub fn scope_activity_focus(&self) -> Option<&ActivityRequestFocus<Request>> {
         match self {
             Self::FocusedRequestMemoryScope { result } => Some(&result.focus),
@@ -110,32 +46,8 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
             _ => None,
         }
     }
-
-    pub fn scope_diagnostic_focus(&self) -> Option<MssqlDiagnosticFocus<Request>>
-    where
-        Request: Clone,
-    {
-        match self {
-            Self::FocusedRequestMemoryScope { result } => {
-                Some(MssqlDiagnosticFocus::RequestMemory { focus: Box::new(result.focus.clone()), others: None })
-            }
-            Self::FocusedCompilationAdmissionScope { result } => {
-                let focus = Box::new(result.focus.clone());
-                Some(MssqlDiagnosticFocus::CompilationAdmission { focus, waiters: None })
-            }
-            Self::FocusedPageWaitScope { result } => {
-                Some(MssqlDiagnosticFocus::PageWait { focus: Box::new(result.focus.clone()), waiters: None })
-            }
-            Self::PageWaitWritersScope { focus, .. } => {
-                Some(MssqlDiagnosticFocus::PageWaitWriters { focus: focus.clone() })
-            }
-            Self::PageTaskHoldersScope { focus, .. } => {
-                Some(MssqlDiagnosticFocus::PageTaskHolders { focus: focus.clone() })
-            }
-            _ => None,
-        }
-    }
 }
+
 impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, L>, Source, Row> {
     pub fn scope_focus_key(&self) -> culprit_model::Result<Option<String>>
     where

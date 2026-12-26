@@ -1,5 +1,6 @@
 //! Shared execution is separately qualified; its result still belongs to the original database incident.
 
+use culprit_core::telemetry::EngineFocus;
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::SnapshotInput;
 use culprit_mssql::request_work::page_waits::{PageWaitRequestState, PageWaitResolution};
@@ -218,7 +219,9 @@ async fn database_outside_scope_result_can_progress_to_a_distinct_explicit_share
     assert!(shared_intent.shared_owner.is_some());
     assert_eq!(shared_intent.episode_id, database_intent.episode_id);
     let of_a_page = |focus: &DiagnosticFocus| match focus {
-        DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWait { focus, waiters }) => (focus.clone(), waiters.clone()),
+        DiagnosticFocus::Engine(EngineFocus::Mssql(MssqlDiagnosticFocus::PageWait { focus, waiters })) => {
+            (focus.clone(), waiters.clone())
+        }
         other => panic!("{other:?}"),
     };
     let (asked_page, asked_texts) = of_a_page(&database_intent.focus);

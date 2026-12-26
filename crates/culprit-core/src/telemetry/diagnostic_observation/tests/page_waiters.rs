@@ -5,6 +5,7 @@ use super::{
     FocusSourceState, NativeIdentity, PageWaitRelation, PageWaitRequestState, SourceObservation, actor,
     analyze_diagnostic_page_wait, focus_frame, frame, observe,
 };
+use crate::telemetry::EngineFocus;
 use crate::telemetry::{ActivityFrameEvidence, DiagnosticFocusPlan, MssqlDiagnosticFocus};
 use culprit_protocol::activity::{AnswerPart, AskedChain, ChainAnswer, ChainAnswers, MissingPart, MissingReason};
 
@@ -32,7 +33,8 @@ fn question(checkpoint: &DiagnosticCheckpoint, poll: &Poll) -> (ActivityWaitFocu
         panic!("the incident still asks about its page")
     };
     assert!(question.is_valid());
-    let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWait { focus, waiters }) = *question else {
+    let DiagnosticFocus::Engine(EngineFocus::Mssql(MssqlDiagnosticFocus::PageWait { focus, waiters })) = *question
+    else {
         panic!("the question is about the page")
     };
     (*focus, waiters)

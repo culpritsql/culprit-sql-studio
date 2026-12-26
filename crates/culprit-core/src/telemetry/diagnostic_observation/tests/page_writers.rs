@@ -7,6 +7,7 @@ use super::{
     StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, WaitResourceKind, actor,
     analyze_diagnostic_page_wait, digest, focus_frame, frame, observe,
 };
+use crate::telemetry::EngineFocus;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     ActivityFrameEvidence, ActivityFrameRow, DiagnosticFocus, DiagnosticInvestigationEvent,
@@ -218,7 +219,9 @@ fn writer_focus(scenario: &Scenario) -> PageWaitWriterFocus {
     else {
         panic!("a mapped qualified rowstore page owes a distinct writer question")
     };
-    let DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageWaitWriters { focus }) = *focus else {
+    let DiagnosticFocus::Engine(EngineFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageWaitWriters { focus })) =
+        *focus
+    else {
         panic!()
     };
     *focus
@@ -345,7 +348,7 @@ fn a_mapped_rowstore_page_advances_the_same_incident_to_a_bounded_original_write
     assert!(focus.candidates.iter().all(|candidate| candidate.parent.capture_ref() == scenario.baseline.1));
     assert!(focus.matches_page(&scenario.page_source, &scenario.page, &scenario.page_ref));
     let question =
-        DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageWaitWriters { focus: Box::new(focus) });
+        DiagnosticFocus::own(crate::telemetry::MssqlDiagnosticFocus::PageWaitWriters { focus: Box::new(focus) });
     assert_eq!(
         question.selector(),
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(

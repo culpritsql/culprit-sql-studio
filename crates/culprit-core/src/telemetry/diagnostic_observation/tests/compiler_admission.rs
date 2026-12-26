@@ -5,6 +5,7 @@ use super::{
     StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, limits::resource_waiters, observe,
     request_memory,
 };
+use crate::telemetry::EngineFocus;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{
@@ -34,9 +35,9 @@ fn question() -> (DiagnosticCheckpoint, ActivityRequestFocus) {
         .focuses
         .into_iter()
         .find_map(|(_, focus)| match focus {
-            DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::CompilationAdmission { focus, .. }) => {
-                Some(*focus)
-            }
+            DiagnosticFocus::Engine(EngineFocus::Mssql(
+                crate::telemetry::MssqlDiagnosticFocus::CompilationAdmission { focus, .. },
+            )) => Some(*focus),
             _ => None,
         })
         .unwrap();
@@ -299,7 +300,7 @@ fn a_batch_that_starts_to_run_stays_the_same_incident() {
         update.focuses.iter().any(|(_, focus)| {
             matches!(
                 focus,
-                DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::CompilationAdmission { focus, .. })
+                DiagnosticFocus::own(crate::telemetry::MssqlDiagnosticFocus::CompilationAdmission { focus, .. })
                     if focus.is_compilation_admission_focus()
             )
         })
@@ -333,7 +334,9 @@ fn an_incident_about_compiling_knows_what_everybody_ran_also_if_nobody_waits_any
         assert!(question.is_valid());
         let selection = question.activity_selection().unwrap();
         assert_eq!(DiagnosticFocus::from_selection(&selection).as_ref(), Some(&*question));
-        let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::CompilationAdmission { focus, waiters }) = *question else {
+        let DiagnosticFocus::Engine(EngineFocus::Mssql(MssqlDiagnosticFocus::CompilationAdmission { focus, waiters })) =
+            *question
+        else {
             panic!("a question about compiling")
         };
         (*focus, waiters)

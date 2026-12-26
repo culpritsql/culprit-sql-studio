@@ -4,6 +4,7 @@
 use super::activity_routes::page_targets::{holder_focus, writer_focus};
 use culprit_admission::durable_fs;
 use culprit_collector::{capture_binding::ManifestWithBinding, collection_files::MAX_MANIFEST_BYTES};
+use culprit_core::telemetry::EngineFocus;
 use culprit_core::telemetry::{
     ActivityRequestFocus, CollectionManifest, CollectionRequest, CollectionSelection, CurrentExecutionPrerequisite,
     DiagnosticFocus, DiagnosticInvestigationLineage, MssqlDiagnosticFocus, MssqlPrerequisite, SourceReadFocus,
@@ -81,7 +82,7 @@ fn largest_answer(focus: &DiagnosticFocus) -> usize {
     match focus {
         DiagnosticFocus::Blocking { .. } => MAX_ANSWER_BYTES,
         DiagnosticFocus::CurrentRequestWork { .. } | DiagnosticFocus::RecordedExecution { .. } => identities(2),
-        DiagnosticFocus::Mssql(focus) => match focus {
+        DiagnosticFocus::Engine(EngineFocus::Mssql(focus)) => match focus {
             // The page, the memory and the gateways stand in the rows of the capture. This is what everybody ran whom the
             // question names.
             MssqlDiagnosticFocus::PageWait { .. } | MssqlDiagnosticFocus::CompilationAdmission { .. } => {
@@ -185,7 +186,7 @@ fn size_of(focus: &DiagnosticFocus, poll: &NativeReadContext) -> usize {
     let mut repeated = focus.clone();
     match &mut repeated {
         DiagnosticFocus::Blocking { chain, .. } => *chain = AskedChain::none(),
-        DiagnosticFocus::Mssql(focus) => match focus {
+        DiagnosticFocus::Engine(EngineFocus::Mssql(focus)) => match focus {
             MssqlDiagnosticFocus::PageWait { waiters: list, .. }
             | MssqlDiagnosticFocus::RequestMemory { others: list, .. }
             | MssqlDiagnosticFocus::CompilationAdmission { waiters: list, .. } => *list = None,
@@ -231,7 +232,7 @@ async fn a_compile_answer_with_every_gateway_and_everybodys_texts_fits_into_the_
         waiters: Some(said),
     };
     assert!(answer.is_valid() && answer.answers(Some(&waiters)));
-    let question = DiagnosticFocus::Mssql(MssqlDiagnosticFocus::CompilationAdmission {
+    let question = DiagnosticFocus::own(MssqlDiagnosticFocus::CompilationAdmission {
         focus: Box::new(waiter.clone()),
         waiters: Some(waiters),
     });
@@ -283,21 +284,15 @@ async fn the_largest_question_of_every_kind_fits_into_the_file_of_its_capture() 
     let questions = [
         DiagnosticFocus::Blocking { focus: request(), chain: everybody.clone() },
         DiagnosticFocus::CurrentRequestWork { focus: request() },
-        DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWait {
+        DiagnosticFocus::own(MssqlDiagnosticFocus::PageWait {
             focus: Box::new(waiter),
             waiters: Some(everybody.clone()),
         }),
-        DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitWriters { focus: Box::new(writers) }),
-        DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageTaskHolders { focus: Box::new(holders) }),
-        DiagnosticFocus::Mssql(MssqlDiagnosticFocus::RequestMemory {
-            focus: request(),
-            others: Some(everybody.clone()),
-        }),
-        DiagnosticFocus::Mssql(MssqlDiagnosticFocus::CompilationAdmission {
-            focus: request(),
-            waiters: Some(everybody),
-        }),
-        DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks {
+        DiagnosticFocus::own(MssqlDiagnosticFocus::PageWaitWriters { focus: Box::new(writers) }),
+        DiagnosticFocus::own(MssqlDiagnosticFocus::PageTaskHolders { focus: Box::new(holders) }),
+        DiagnosticFocus::own(MssqlDiagnosticFocus::RequestMemory { focus: request(), others: Some(everybody.clone()) }),
+        DiagnosticFocus::own(MssqlDiagnosticFocus::CompilationAdmission { focus: request(), waiters: Some(everybody) }),
+        DiagnosticFocus::own(MssqlDiagnosticFocus::PageWaitTasks {
             focus: request(),
             original_context: Box::new(poll.clone()),
             original_requests: requests,

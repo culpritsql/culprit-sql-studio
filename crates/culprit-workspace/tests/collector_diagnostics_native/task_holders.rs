@@ -2,6 +2,7 @@ use super::*;
 use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;
 use crate::capture_fixtures::page_task_holders::PageTaskHolderFixture;
 use crate::capture_fixtures::page_task_holders::page_task_holder_fixture;
+use culprit_core::telemetry::EngineFocus;
 use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_evidence::delivery::contract::Contract;
@@ -65,8 +66,9 @@ impl Scenario {
         .unwrap() else {
             panic!("actual paired original receipts")
         };
-        let DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus }) =
-            *question
+        let DiagnosticFocus::Engine(EngineFocus::Mssql(
+            culprit_core::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus },
+        )) = *question
         else {
             panic!()
         };

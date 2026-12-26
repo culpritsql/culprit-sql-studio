@@ -4,7 +4,7 @@ use crate::{
     activity::MssqlActivityPoint,
     dataset::MssqlDataset,
     facts::pages::PageSelection,
-    focused_recipe::MssqlFocusedRecipeKind,
+    focused_recipe::{MssqlFocusedRecipeKind, diagnostic::MssqlDiagnosticFocus},
     request_work::page_waits::capture::{ActivityRequestSelector, AskedRequests},
 };
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
@@ -13,6 +13,7 @@ use culprit_protocol::{
     DatasetFields::{self, Native},
     SourcePartition,
     collection_selection::SelectionTarget,
+    own_focus::QuestionRead,
 };
 
 const OPERATIONAL: DatasetFields<MssqlDataset> = DatasetFields::Operational;
@@ -104,8 +105,8 @@ fn a_page_follow_up_needs_the_read_it_started_from() {
         assert_eq!(target.selection_requires_authenticated_parent(), page, "{kind:?}");
         let participant = matches!(kind, Kind::PageWaitWriters | Kind::PageTaskHolders);
         assert_eq!(target.selection_activity_focus().is_some(), participant, "{kind:?}");
-        assert_eq!(selection.selection_diagnostic_focus(Native(dataset)).is_some(), participant, "{kind:?}");
-        assert!(selection.selection_diagnostic_focus(OPERATIONAL).is_none());
+        assert_eq!(MssqlDiagnosticFocus::of_target(&selection, Native(dataset)).is_some(), participant, "{kind:?}");
+        assert!(MssqlDiagnosticFocus::of_target(&selection, OPERATIONAL).is_none());
         let target = selection.page_target(dataset);
         assert_eq!(target.is_some(), page, "{kind:?}");
         if let Some(target) = target {

@@ -1,5 +1,6 @@
 //! Capture the exact native page writer requests and reject ended or foreign targets.
 
+use culprit_core::telemetry::EngineFocus;
 use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::request_work::page_waits::{
     PageWaitRequestState,
@@ -123,7 +124,9 @@ async fn accept_native_writers(fixture: &mut PageFixture<'_>) -> Result<()> {
             report_phase(started, "writer-question-unavailable", attempt, &outcomes);
             continue;
         };
-        let DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitWriters { focus }) = *planned
+        let DiagnosticFocus::Engine(EngineFocus::Mssql(
+            culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitWriters { focus },
+        )) = *planned
         else {
             return Err(invalid("native writer planner returned another question"));
         };

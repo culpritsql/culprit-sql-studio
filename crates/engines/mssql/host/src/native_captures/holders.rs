@@ -1,6 +1,6 @@
 //! Authenticate the actual paired page-task original and its exact native holder request.
 
-use culprit_core::telemetry::MssqlDiagnosticFocus;
+use culprit_core::telemetry::{EngineFocus, MssqlDiagnosticFocus};
 use culprit_mssql::request_work::page_waits::{PageWaitResolution, capture::PagePopulation};
 
 use super::{Captured, OwnedCaptures, require_readable_capture};
@@ -350,7 +350,9 @@ fn original_focus(
             frame,
         )? {
             DiagnosticFocusPlan::Ready(focus) => match *focus {
-                DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageTaskHolders { focus }) => Ok(Some(*focus)),
+                DiagnosticFocus::Engine(EngineFocus::Mssql(MssqlDiagnosticFocus::PageTaskHolders { focus })) => {
+                    Ok(Some(*focus))
+                }
                 _ => Err(invalid("native page planner selected a different question")),
             },
             DiagnosticFocusPlan::NotRequired => {

@@ -159,7 +159,7 @@ fn question_about_everybody(original: &Captured, focus: &ActivityWaitFocus) -> R
         Ok(culprit_checks::blocking::rest_of_the_chain(&frame.into(), key, Some(&page)))
     })?;
     let question = MssqlDiagnosticFocus::PageWait { focus: Box::new(focus.clone()), waiters: Some(waiters) };
-    let selection = DiagnosticFocus::Mssql(question).activity_selection();
+    let selection = DiagnosticFocus::own(question).activity_selection();
     selection.ok_or_else(|| Error::invalid("a question about a page has a selection"))
 }
 

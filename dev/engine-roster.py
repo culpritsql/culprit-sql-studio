@@ -68,6 +68,7 @@ class Knowledge:
     signal: str | None
     gauge: str | None
     recipe: str | None
+    focus: str | None
     incidents: Incidents | None
     conditions: Conditions | None
     kept: dict[str, str]
@@ -151,16 +152,17 @@ TYPE_PATH = re.compile(r"(?:[a-z][a-z0-9_]*::)*[A-Z][A-Za-z0-9]*")
 
 def parse_knowledge(tag: str, row: object) -> Knowledge:
     fields = {"package", "fact", "over", "answers"}
-    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"reports", "prepared", "datasets", "histories", "signal", "gauge", "recipe", "incidents", "kept", "conditions"}:
+    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"reports", "prepared", "datasets", "histories", "signal", "gauge", "recipe", "focus", "incidents", "kept", "conditions"}:
         raise ValueError(f"{tag}: knowledge must declare {', '.join(sorted(fields))}")
     package, fact, reports = row["package"], row["fact"], row.get("reports")
     prepared, signal, gauge, recipe = row.get("prepared"), row.get("signal"), row.get("gauge"), row.get("recipe")
+    focus = row.get("focus")
     kept = row.get("kept", {})
     if not isinstance(kept, dict) or not kept.keys() <= set(KEPT):
         raise ValueError(f"{tag}: kept must name types for {', '.join(KEPT)}")
     if package not in (f"culprit-{tag}-knowledge", f"culprit-{tag}"):
         raise ValueError(f"{tag}: knowledge must name the engine's own package")
-    for field, path in (("fact", fact), ("reports", reports), ("prepared", prepared), ("signal", signal), ("gauge", gauge), ("recipe", recipe),
+    for field, path in (("fact", fact), ("reports", reports), ("prepared", prepared), ("signal", signal), ("gauge", gauge), ("recipe", recipe), ("focus", focus),
                         *kept.items()):
         if field in {*row, *kept} and (not isinstance(path, str) or not TYPE_PATH.fullmatch(path)):
             raise ValueError(f"{tag}: {field} must be the path of a Rust type")
@@ -183,10 +185,12 @@ def parse_knowledge(tag: str, row: object) -> Knowledge:
     if "conditions" in row and (not isinstance(conditions, dict) or not {"condition"} <= conditions.keys() <= {"condition", "family"}
                                 or not all(isinstance(path, str) and TYPE_PATH.fullmatch(path) for path in conditions.values())):
         raise ValueError(f"{tag}: conditions must be the path of a Rust type, condition, and may have a family")
+    if focus and not (recipe and signal):
+        raise ValueError(f"{tag}: a focus needs the recipe that asks it and the signal that it follows")
     if type(row.get("histories", False)) is not bool:
         raise ValueError(f"{tag}: histories must say whether the engine compares its counters over several captures")
     return Knowledge(package, fact, tuple(row["over"]), tuple(row["answers"]), reports, prepared,
-                     Datasets(**datasets) if datasets else None, row.get("histories", False), signal, gauge, recipe,
+                     Datasets(**datasets) if datasets else None, row.get("histories", False), signal, gauge, recipe, focus,
                      Incidents(**incidents) if incidents else None, Conditions(**conditions) if conditions else None, kept)
 
 
@@ -1262,14 +1266,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             *answer("contended(&self) -> ::std::option::Option<::culprit_protocol::blocking::Contended>",
                     f"{trouble}::Trouble::contended(own)"),
             "        }",
-            *(line for variant, path in having for line in (
-                "",
-                f"        impl From<{path}> for $union {{",
-                f"            fn from(own: {path}) -> Self {{",
-                f"                Self::{variant}(own)",
-                "            }",
-                "        }",
-            )),
+            *lifts("$union", having),
             "    };",
             "}",
         ]
@@ -1522,6 +1519,74 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "}",
         ]
 
+    def focuses() -> list[str]:
+        """The questions that only one engine asks about a request of a poll. What they are about is their owner's."""
+        having = [(owner.variant, f"$crate::{owner.tag.replace('-', '_')}", owner.knowledge) for owner in owners if owner.knowledge.focus]
+        form, wire = "::culprit_protocol::own_focus", "::culprit_protocol"
+        question, read = f"{form}::FocusedQuestion", f"{form}::QuestionRead"
+        paths = [(variant, f"{module}::{knowledge.focus}<$Request>") for variant, module, knowledge in having]
+        about = f"focus: &{wire}::activity::SnapshotSelectionFocus<$Request>, partition: Option<&{wire}::SourcePartition>"
+
+        def answer(head: str, call: str) -> list[str]:
+            arms = " ".join(f"Self::{variant}(own) => {call.replace('{variant}', variant)}," for variant, _ in paths)
+            return [f"            pub(crate) fn {head} {{", f"                match self {{ {arms} }}", "            }", ""]
+
+        def by(head: str, value: str, union: str, call: str) -> list[str]:
+            """Only the engine that owns the value may answer."""
+            return [
+                f"            pub(crate) fn {head} {{",
+                '                #[allow(unreachable_patterns, reason = "One engine alone may ask such questions")]',
+                f"                match {value} {{",
+                *(f"                    {union}::{variant}(own) => {call.replace('{variant}', variant).replace('{path}', path)}," for variant, path in paths),
+                "                    _ => None,",
+                "                }",
+                "            }",
+                "",
+            ]
+
+        return [
+            "",
+            "/// Declare the closed union of the follow-up questions that only one engine asks, and what they answer.",
+            "#[macro_export]",
+            "macro_rules! engine_focuses {",
+            "    ($(#[$meta:meta])* $vis:vis enum $union:ident about $Request:ident, asked by $Incident:ident, selected from $Dataset:ident with $Recipe:ident as $Selection:ident, answered by $Fact:ident) => {",
+            "        $(#[$meta])*",
+            "        $vis enum $union {",
+            *(f"            {variant}({path})," for variant, path in paths),
+            "        }",
+            "",
+            "        impl $union {",
+            "            fn owner(&self) -> ::culprit_model::EngineId {",
+            "                match self { " + " ".join(f"Self::{variant}(_) => {module}::ID," for variant, module, _ in having) + " }",
+            "            }",
+            "",
+            *answer("recipe(&self) -> $Recipe", f"$Recipe::{{variant}}({question}::recipe(own))"),
+            *answer("is_valid(&self) -> bool", f"{question}::is_valid(own)"),
+            *answer(f"participant(&self) -> &{wire}::activity::ActivityRequestFocus<$Request>", f"{question}::participant(own)"),
+            *answer(f"participant_mut(&mut self) -> &mut {wire}::activity::ActivityRequestFocus<$Request>", f"{question}::participant_mut(own)"),
+            *answer(f"whole_poll(&self) -> Option<&{wire}::NativeReadContext>", f"{question}::whole_poll(own)"),
+            *answer(f"references(&self) -> Vec<&{wire}::DiagnosticEvidenceRef>", f"{question}::references(own)"),
+            *answer(f"ask_about(&mut self, others: {wire}::activity::AskedChain)", f"{question}::ask_about(own, others)"),
+            *answer("missing_right(&self) -> Option<::culprit_model::i18n::Message>", f"{question}::missing_right(own)"),
+            *answer("finding(&self, found: Option<u32>) -> Option<::culprit_model::i18n::Message>", f"{question}::finding(own, found)"),
+            *answer("is_asked_by(&self, incident: &$Incident) -> bool", f"{question}::is_asked_by(own, incident)"),
+            *answer(f"selection(&self, partition: Option<&{wire}::SourcePartition>) -> Option<$Selection>", f"{read}::selection(own, partition, $Fact::{{variant}})"),
+            *answer("found(&self, sources: &[::culprit_model::StateSourceCoverage], rows: &[&$Fact]) -> ::culprit_model::Result<Option<u32>>",
+                    f"{{ let own_rows: Vec<_> = rows.iter().filter_map(|fact| match fact {{ $Fact::{{variant}}(own) => Some(own), _ => None }}).collect(); {read}::found(own, sources, &own_rows) }}"),
+            *by(f"of_request(dataset: $Dataset, {about}) -> Option<Self>", "dataset", "$Dataset", f"<{{path}} as {question}>::of_request(own, focus, partition).map(Self::{{variant}})"),
+            *by(f"recipe_of_request(dataset: $Dataset, {about}) -> Option<$Recipe>", "dataset", "$Dataset", f"<{{path}} as {question}>::recipe_of_request(own, focus, partition).map($Recipe::{{variant}})"),
+            "            /// `None` if no engine asks anything of this dataset.",
+            *by(f"admit_request(dataset: $Dataset, {about}, subject: &{wire}::CollectionSubject) -> Option<::culprit_model::Result<()>>", "dataset", "$Dataset",
+                f"Some(<{{path}} as {question}>::admit_request(own, focus, partition, subject))"),
+            *by(f"of_target(target: &$Fact, dataset: {wire}::DatasetFields<$Dataset>) -> Option<Self>", "target", "$Fact",
+                f"<{{path}} as {read}<_>>::of_target(own, dataset.try_map_native(|dataset| match dataset {{ $Dataset::{{variant}}(own) => Some(own), _ => None }})?).map(Self::{{variant}})"),
+            *by("of_answer(scope: &$Fact) -> Option<Self>", "scope", "$Fact", f"<{{path}} as {read}<_>>::of_answer(own).map(Self::{{variant}})")[:-1],
+            "        }",
+            *lifts("$union", paths),
+            "    };",
+            "}",
+        ]
+
     arm(EVERY, owners, False)
     for group, doc in manifest.answer_groups.items():
         lines.append(f"    // {doc}")
@@ -1573,6 +1638,8 @@ def render_knowledge_union(manifest: Manifest) -> str:
         lines.extend(gauges())
     if any(owner.knowledge.recipe for owner in owners):
         lines.extend(recipes())
+    if any(owner.knowledge.focus for owner in owners):
+        lines.extend(focuses())
     return "\n".join([*lines, ""])
 
 

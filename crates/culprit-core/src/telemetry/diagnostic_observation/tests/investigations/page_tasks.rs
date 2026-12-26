@@ -8,13 +8,13 @@ use super::{
 };
 use crate::telemetry::ActivityWait;
 use crate::telemetry::DiagnosticFocusPlan;
-use crate::telemetry::MssqlDiagnosticFocus;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::SnapshotInput;
 use crate::telemetry::{
     ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint,
     DiagnosticFocus, DiagnosticInvestigationOutcome,
 };
+use crate::telemetry::{EngineFocus, MssqlDiagnosticFocus};
 use culprit_model::{DatabaseIdentity, ErrorCode};
 use culprit_mssql::request_work::mssql_request_statement_identity;
 use culprit_mssql::request_work::page_waits::capture::{AskedRequests, can_be_asked};
@@ -197,8 +197,11 @@ impl PopulationCase {
 fn paired_question_retains_the_full_native_frame_context_and_only_the_coordinators_own_wait() {
     let case = PopulationCase::new();
     let question = case.question(0);
-    let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks { focus, original_context, original_requests }) =
-        &question
+    let DiagnosticFocus::Engine(EngineFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks {
+        focus,
+        original_context,
+        original_requests,
+    })) = &question
     else {
         panic!()
     };
@@ -454,7 +457,9 @@ fn the_population_roster_contains_every_eligible_first_frame_request_without_sta
     let case = PopulationCase::new();
     let frame = population_evidence(&case.source, &case.rows);
     let expected = MssqlDiagnosticFocus::page_wait_task_requests(&frame).unwrap().asked_about(&case.rows[0].1.key);
-    let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks { original_requests, .. }) = case.question(0) else {
+    let DiagnosticFocus::Engine(EngineFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks { original_requests, .. })) =
+        case.question(0)
+    else {
         panic!()
     };
     assert_eq!(original_requests, expected);

@@ -2,7 +2,7 @@ use super::shared::seal;
 use super::*;
 use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;
 use crate::capture_fixtures::page_task_holders::page_task_holder_fixture;
-use culprit_core::telemetry::MssqlDiagnosticFocus;
+use culprit_core::telemetry::{EngineFocus, MssqlDiagnosticFocus};
 use culprit_model::{
     coverage::StateSourceCoverage, error_detail::CollectionStop, identity::NativeIdentity, plan::digest,
 };
@@ -175,7 +175,9 @@ fn holder_native_reservation_pins_both_exact_original_captures_and_rejects_a_sub
     .unwrap() else {
         panic!()
     };
-    let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageTaskHolders { focus }) = *question else { panic!() };
+    let DiagnosticFocus::Engine(EngineFocus::Mssql(MssqlDiagnosticFocus::PageTaskHolders { focus })) = *question else {
+        panic!()
+    };
     let mut forged = focus.clone();
     forged.page.payload_sha256 = digest(b"substituted-page").into();
     let before = files.journal.ids().unwrap();

@@ -29,20 +29,6 @@ pub use snapshot::{
 };
 
 impl EngineFact {
-    pub(crate) fn scope_diagnostic_focus(&self) -> Option<crate::telemetry::DiagnosticFocus> {
-        let Self::Mssql(fact) = self else { return None };
-        fact.scope_diagnostic_focus().map(crate::telemetry::DiagnosticFocus::Mssql)
-    }
-
-    pub(crate) fn selection_diagnostic_focus(
-        &self,
-        dataset: crate::telemetry::SnapshotDataset,
-    ) -> Option<crate::telemetry::DiagnosticFocus> {
-        let Self::Mssql(fact) = self else { return None };
-        fact.selection_diagnostic_focus(dataset.try_map_native(crate::telemetry::NativeDataset::mssql)?)
-            .map(crate::telemetry::DiagnosticFocus::Mssql)
-    }
-
     pub(crate) fn tuning_evidence(&self) -> Option<culprit_mssql::workload_advice::capture::TuningEvidence<'_>> {
         let Self::Mssql(fact) = self else { return None };
         fact.tuning_evidence()

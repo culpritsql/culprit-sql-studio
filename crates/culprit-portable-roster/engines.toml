@@ -102,6 +102,7 @@ answers = ["samples", "request_work", "jobs", "failures", "questions", "recovery
 datasets = { dataset = "dataset::MssqlDataset", question = "source_read::MssqlQuestion" }
 signal = "diagnostic_signal::MssqlDiagnosticSignal"
 recipe = "focused_recipe::MssqlFocusedRecipeKind"
+focus = "focused_recipe::diagnostic::MssqlDiagnosticFocus"
 incidents = { incident = "diagnostic_incident::MssqlDiagnosticIncident", family = "diagnostic_incident::MssqlIncidentFamily" }
 conditions = { condition = "diagnostic_signal::original::MssqlOriginalCondition", family = "dataset::IncidentFamily" }
 reports = "own_reports::MssqlReport"

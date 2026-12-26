@@ -9,6 +9,7 @@ use crate::capture_fixtures::page_task_holders::page_task_holder_fixture;
 use crate::collector::diagnostics::DiagnosticPolicies;
 use crate::collector::diagnostics::drain_pending;
 use crate::collector::fleet::scheduler::Outcome;
+use culprit_core::telemetry::EngineFocus;
 use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_core::telemetry::*;
 use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
@@ -131,8 +132,9 @@ async fn exact_task_question_uses_existing_one_outstanding_queue_and_its_own_nat
     assert!(!runtime.enroll().await, "one task point has one outstanding question");
     let job = runtime.take_focus().await;
     let intent = runtime.fixture.journal.focused_intent(&job.key).await.unwrap().unwrap();
-    let DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus }) =
-        &intent.focus
+    let DiagnosticFocus::Engine(EngineFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageTaskHolders {
+        focus,
+    })) = &intent.focus
     else {
         panic!()
     };

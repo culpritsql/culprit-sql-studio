@@ -41,7 +41,7 @@ pub fn missing_right(kind: MssqlFocusedRecipeKind) -> Option<Message> {
 
 /// How many tasks of the query waited for a page, or that the follow-up didn't see all of them. Then how many other
 /// requests of the poll the question had no room for.
-fn waiting_tasks(found: Option<u32>, left_out: u32) -> Message {
+pub(crate) fn waiting_tasks(found: Option<u32>, left_out: u32) -> Message {
     let finding = match found {
         Some(0) => message!("view.page_tasks.none_waited"),
         Some(n) => message!("view.page_tasks.waited", n = n, count = culprit_model::format::count(f64::from(n))),

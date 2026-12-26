@@ -1,7 +1,7 @@
 //! Synthetic native inputs use the existing manifest writer and actual recovery commit/EOF verification.
 
-use culprit_core::telemetry::MssqlDiagnosticFocus;
 use culprit_core::telemetry::NativeDataset;
+use culprit_core::telemetry::{EngineFocus, MssqlDiagnosticFocus};
 use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_mssql::request_work::mssql_request_statement_identity;
 
@@ -148,7 +148,10 @@ impl ManualArchive {
         else {
             panic!()
         };
-        let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageTaskHolders { focus }) = *question else { panic!() };
+        let DiagnosticFocus::Engine(EngineFocus::Mssql(MssqlDiagnosticFocus::PageTaskHolders { focus })) = *question
+        else {
+            panic!()
+        };
         Self {
             root,
             store,
@@ -305,7 +308,9 @@ async fn cold_paired_question_authenticates_the_full_original_frame_and_rejects_
     assert_eq!(serde_json::to_vec(&lineage.checked_intent().unwrap().selection().unwrap()).unwrap(), selection_bytes);
     for change in ["omitted", "injected", "token"] {
         let mut changed = intent.clone();
-        let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks { original_requests, .. }) = &mut changed.focus
+        let DiagnosticFocus::Engine(EngineFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks {
+            original_requests, ..
+        })) = &mut changed.focus
         else {
             panic!()
         };
@@ -336,7 +341,8 @@ async fn cold_paired_question_authenticates_the_full_original_frame_and_rejects_
         );
     }
     let mut changed = intent;
-    let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks { original_context, .. }) = &mut changed.focus
+    let DiagnosticFocus::Engine(EngineFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks { original_context, .. })) =
+        &mut changed.focus
     else {
         panic!()
     };

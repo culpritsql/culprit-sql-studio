@@ -1,5 +1,6 @@
 //! Sealed native fixture facts exercise two-stage ownership; no receipt here qualifies production query cost.
 
+use culprit_core::telemetry::EngineFocus;
 use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_mssql::request_work::page_waits::{
     PageWaitRelation, PageWaitRequestState, PageWaitResolution, writers::MssqlPageWritePlanProof,
@@ -225,8 +226,9 @@ async fn a_completed_mapping_dispatches_a_distinct_writer_question_with_original
     let intents = runtime.fixture.journal.focused_intents().await.unwrap();
     let [intent] = intents.as_slice() else { panic!() };
     let intent = intent.clone();
-    let DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitWriters { focus }) =
-        &intent.focus
+    let DiagnosticFocus::Engine(EngineFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitWriters {
+        focus,
+    })) = &intent.focus
     else {
         panic!()
     };

@@ -44,7 +44,7 @@ impl DiagnosticEpisode {
         if matches!(signal, MssqlDiagnosticSignal::PageWait { .. }) {
             return Ok(self
                 .plan_page_wait_focus(source, original, reference)?
-                .bind(|focus| DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWait { focus, waiters: None })));
+                .bind(|focus| DiagnosticFocus::own(MssqlDiagnosticFocus::PageWait { focus, waiters: None })));
         }
         let Some(about) = signal.question_about_request() else { return Ok(DiagnosticFocusPlan::NotRequired) };
         let focus = match self.original_request_focus(source, original, reference)? {
@@ -60,7 +60,7 @@ impl DiagnosticEpisode {
         if original.work() == RequestWork::Unnamed {
             return Ok(MissingIdentity::Statement.into());
         }
-        let question = DiagnosticFocus::Mssql(about(Box::new(focus)));
+        let question = DiagnosticFocus::own(about(Box::new(focus)));
         if !question.matches_parent(source, original, reference) || !self.matches_focus(&question) {
             return Err(culprit_model::locate_error!(invalid()));
         }
@@ -116,7 +116,7 @@ pub fn plan_page_task_holder_focus(
 ) -> Result<DiagnosticFocusPlan> {
     let page = original_page(page_source, record, reference)?;
     Ok(PageTaskHolderFocus::plan(page_source, page, reference, frame)?
-        .bind(|focus| DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageTaskHolders { focus })))
+        .bind(|focus| DiagnosticFocus::own(MssqlDiagnosticFocus::PageTaskHolders { focus })))
 }
 
 /// The incident of the same task, also when the login may not see its page and no question can be planned.
@@ -146,7 +146,7 @@ pub fn plan_page_wait_writer_focus(
     }
 
     Ok(PageWaitWriterFocus::plan(page_source, page, reference, original, frame)?
-        .bind(|focus| DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitWriters { focus })))
+        .bind(|focus| DiagnosticFocus::own(MssqlDiagnosticFocus::PageWaitWriters { focus })))
 }
 
 impl DiagnosticEpisode {

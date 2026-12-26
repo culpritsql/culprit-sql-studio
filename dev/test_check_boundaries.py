@@ -5854,16 +5854,16 @@ class SemanticBoundaryTests(unittest.TestCase):
                     BOUNDARIES.verify_semantic_boundaries(root)
 
     def test_native_questions_proofs_and_answers_cannot_join_the_shared_catalog(self):
-        for file, name in (("source_read/question.rs", "SourceReadQuestion"),
-                           ("source_read.rs", "SourceReadPrerequisite"),
-                           ("source_read.rs", "SourceReadAnswer")):
+        for file, name, variants in (("source_read/question.rs", "SourceReadQuestion", "Mssql, NativeProbe"),
+                                     ("source_read.rs", "SourceReadPrerequisite", "Mssql, NativeProbe"),
+                                     ("source_read.rs", "SourceReadAnswer", "Mssql, NativeProbe"),
+                                     ("focus/question.rs", "DiagnosticFocus", "Engine, Mssql")):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
-                root = Path(temporary)
-                model = root / "crates/culprit-core/src/telemetry" / file
+                model = Path(temporary, "crates/culprit-core/src/telemetry", file)
                 model.parent.mkdir(parents=True)
-                model.write_text(f"pub enum {name} {{ Mssql(MssqlItem), NativeProbe }}")
-                with self.assertRaisesRegex(RuntimeError, f"non-portable variant.*{name}"):
-                    BOUNDARIES.verify_semantic_boundaries(root)
+                model.write_text(f"pub enum {name} {{ {variants} }}")
+                with self.assertRaisesRegex(RuntimeError, rf"to {name}: \['{variants.split()[-1]}'\]"):
+                    BOUNDARIES.verify_semantic_boundaries(Path(temporary))
 
     def test_hosts_delegate_native_datasets_and_analysis_menus(self):
         for crate in ("core", "checks", "collector", "evidence", "warehouse", "synthesis", "cli", "mcp", "workspace"):

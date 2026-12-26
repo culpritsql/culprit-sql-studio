@@ -4,6 +4,7 @@ use super::{
     TelemetryStream,
 };
 use crate::telemetry::ActivityObservation;
+use crate::telemetry::EngineFocus;
 use crate::telemetry::{
     ActivityWait, CollectionRequest, CollectionSelection, DIAGNOSTIC_CONTROLLER_VERSION, SnapshotDataset,
     SourceObservation, StateSnapshotDescription,
@@ -421,6 +422,23 @@ fn qualify_page_request(original: &mut ActivityRequestFocus) {
     };
 }
 
+/// The union adds nothing to what is saved, so the fields of the question alone say whose it is.
+#[test]
+fn a_question_of_one_engine_keeps_its_saved_form_and_its_engine() {
+    let question = super::DiagnosticFocus::from(focus());
+    let own = Option::<&super::MssqlDiagnosticFocus>::from(match &question {
+        super::DiagnosticFocus::Engine(own) => own,
+        other => panic!("{other:?}"),
+    });
+    let saved = serde_json::to_value(&question).unwrap();
+    assert_eq!(saved["kind"], "page-wait");
+    assert_eq!(saved, serde_json::to_value(own.unwrap()).unwrap());
+    assert_eq!(serde_json::from_value::<super::DiagnosticFocus>(saved).unwrap(), question);
+    let mssql = culprit_portable_roster::engine_ids::MSSQL;
+    culprit_model::OwnerVisitor::walk(&question, &mut |id| *id == mssql).unwrap();
+    assert!(culprit_model::OwnerVisitor::walk(&question, &mut |_| false).is_err());
+}
+
 #[test]
 fn page_and_task_questions_require_an_original_sql_server_request() {
     use super::{DiagnosticFocus, MssqlDiagnosticFocus};
@@ -439,7 +457,7 @@ fn page_and_task_questions_require_an_original_sql_server_request() {
             database_writable: request.database_writable,
         };
         assert!(context.has_qualified_local_owner());
-        let tasks = DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks {
+        let tasks = DiagnosticFocus::own(MssqlDiagnosticFocus::PageWaitTasks {
             original_requests: only(ActivityRequestSelector {
                 key: request.original.key.clone(),
                 statement_identity: request.statement_identity.clone().unwrap(),
@@ -452,8 +470,11 @@ fn page_and_task_questions_require_an_original_sql_server_request() {
         assert_eq!((page.is_valid(), tasks.is_valid()), (expected, expected));
 
         // The serialized request can be submitted without constructing a DiagnosticFocus.
-        let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks { focus, original_context, original_requests }) =
-            &tasks
+        let DiagnosticFocus::Engine(EngineFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks {
+            focus,
+            original_context,
+            original_requests,
+        })) = &tasks
         else {
             unreachable!()
         };

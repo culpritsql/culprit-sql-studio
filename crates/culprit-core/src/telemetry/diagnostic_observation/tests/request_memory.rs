@@ -7,6 +7,7 @@ use super::{
     limits::resource_waiters, observe,
 };
 use crate::telemetry::DiagnosticFocusPlan;
+use crate::telemetry::EngineFocus;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{
@@ -88,8 +89,10 @@ pub(super) fn memory_frame(sequence: u64, rows: Vec<ActivityObservation>, comple
 }
 
 fn focus(update: &DiagnosticObservationUpdate) -> ActivityRequestFocus {
-    let DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::RequestMemory { focus, .. }) =
-        &update.focuses[0].1
+    let DiagnosticFocus::Engine(EngineFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::RequestMemory {
+        focus,
+        ..
+    })) = &update.focuses[0].1
     else {
         panic!()
     };
@@ -615,7 +618,9 @@ fn an_incident_about_memory_knows_what_those_ran_who_had_it_and_who_awaited_it()
         assert!(question.is_valid());
         let selection = question.activity_selection().unwrap();
         assert_eq!(DiagnosticFocus::from_selection(&selection).as_ref(), Some(&*question));
-        let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::RequestMemory { focus, others }) = *question else {
+        let DiagnosticFocus::Engine(EngineFocus::Mssql(MssqlDiagnosticFocus::RequestMemory { focus, others })) =
+            *question
+        else {
             panic!("a question about memory")
         };
         (*focus, others)

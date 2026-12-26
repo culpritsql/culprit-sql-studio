@@ -52,6 +52,7 @@ pub mod operations;
 pub mod own_checks;
 mod own_conditions;
 mod own_failures;
+pub mod own_focus;
 mod own_incidents;
 mod own_logs;
 pub mod own_reports;

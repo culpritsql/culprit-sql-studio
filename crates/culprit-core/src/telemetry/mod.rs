@@ -214,9 +214,9 @@ pub use diagnostics::{
 pub use fleet::{FleetInventory, FleetSchedule, FleetTarget, ScheduledCollection};
 pub use focus::{
     ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, ActivityRequestMemoryFocusResult, ActivityWaitFocus,
-    ActivityWaitFocusResult, DiagnosticFocus, DiagnosticFocusPlan, MssqlDiagnosticFocus, PageWaitFocusPlan,
-    RecordedExecutionFocus, RecordedExecutionLookup, RequestFocusPolicy, plan_page_task_holder_focus,
-    plan_page_wait_writer_focus,
+    ActivityWaitFocusResult, DiagnosticFocus, DiagnosticFocusPlan, EngineFocus, MssqlDiagnosticFocus,
+    PageWaitFocusPlan, RecordedExecutionFocus, RecordedExecutionLookup, RequestFocusPolicy,
+    plan_page_task_holder_focus, plan_page_wait_writer_focus,
 };
 pub use focused_request::FocusedRequestResult;
 pub use identity::ExportedRecord;
@@ -274,7 +274,13 @@ pub use wait_semantics::{WaitCounterBinding, checked_wait_counters};
 enum FocusedSnapshot<'a> {
     Maintenance(&'a ActivityRequestFocus),
     CurrentWork(&'a ActivityRequestFocus),
-    Mssql(culprit_mssql::dataset::FocusedSelection<'a, ActivityObservation>),
+    /// A question that only one engine asks. That engine admits it.
+    Engine {
+        recipe: FocusedRecipeKind,
+        dataset: NativeDataset,
+        focus: &'a SnapshotSelectionFocus,
+        partition: Option<&'a culprit_protocol::SourcePartition>,
+    },
 }
 
 impl<'a> FocusedSnapshot<'a> {
@@ -284,8 +290,9 @@ impl<'a> FocusedSnapshot<'a> {
         partition: Option<&'a culprit_protocol::SourcePartition>,
     ) -> Option<Self> {
         match (dataset, focus, partition) {
-            (SnapshotDataset::Native(NativeDataset::Mssql(dataset)), focus, partition) => {
-                culprit_mssql::dataset::FocusedSelection::from_parts(dataset, focus, partition).map(Self::Mssql)
+            (SnapshotDataset::Native(dataset), focus, partition) => {
+                let recipe = EngineFocus::recipe_of_request(dataset, focus, partition)?;
+                Some(Self::Engine { recipe, dataset, focus, partition })
             }
             (SnapshotDataset::MaintenanceProgress, SnapshotSelectionFocus::Request(request), None) => {
                 Some(Self::Maintenance(request))
@@ -300,12 +307,17 @@ impl<'a> FocusedSnapshot<'a> {
         match self {
             Self::Maintenance(_) => FocusedRecipeKind::MaintenanceProgress,
             Self::CurrentWork(_) => FocusedRecipeKind::CurrentRequestWork,
-            Self::Mssql(selection) => FocusedRecipeKind::Mssql(selection.recipe()),
+            Self::Engine { recipe, .. } => *recipe,
         }
     }
     fn validate(&self, subject: &CollectionSubject) -> Result<()> {
         let eligible = match self {
-            Self::Mssql(selection) => return selection.validate(subject),
+            Self::Engine { dataset, focus, partition, .. } => {
+                match EngineFocus::admit_request(*dataset, focus, *partition, subject) {
+                    Some(admitted) => return admitted,
+                    None => false,
+                }
+            }
             Self::Maintenance(request) => {
                 subject.require_database()?;
                 request.is_valid()

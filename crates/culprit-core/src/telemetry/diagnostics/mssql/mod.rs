@@ -3,8 +3,8 @@ use super::{
     CollectionDescription, DiagnosticEpisode, DiagnosticFocus, DiagnosticSignal, EngineSignal, Result,
     SourceObservation,
 };
-use crate::telemetry::{ActivityFrameEvidence, FocusedRecipeKind, MssqlDiagnosticFocus, RecipeSelector};
-use culprit_model::{error_detail::DeliveryProblem, i18n::Message};
+use crate::telemetry::{ActivityFrameEvidence, EngineFocus, FocusedRecipeKind, MssqlDiagnosticFocus, RecipeSelector};
+use culprit_model::error_detail::DeliveryProblem;
 use culprit_mssql::diagnostic_signal::BEFORE_CURRENT_WORK;
 use culprit_protocol::{ActivityCondition, PageInvestigation, PagePrerequisite};
 mod participants;
@@ -46,16 +46,8 @@ impl crate::facts::EngineFact {
 }
 
 impl DiagnosticFocus {
-    /// What the login needs before the source answers this question.
-    pub fn missing_right(&self) -> Option<Message> {
-        match self {
-            Self::SourceRead { focus } => focus.question.missing_right(),
-            Self::Mssql(focus) => culprit_mssql::focused_recipe::missing_right(focus.recipe()),
-            Self::RecordedExecution { .. } | Self::Blocking { .. } | Self::CurrentRequestWork { .. } => None,
-        }
-    }
     pub fn page_prerequisite(&self) -> Option<super::PageFocusPrerequisite<'_>> {
-        let Self::Mssql(focus) = self else { return None };
+        let Self::Engine(EngineFocus::Mssql(focus)) = self else { return None };
         Some(match focus {
             MssqlDiagnosticFocus::PageWaitWriters { focus } => PagePrerequisite::Writers(focus),
             MssqlDiagnosticFocus::PageTaskHolders { focus } => PagePrerequisite::Holders(focus),
