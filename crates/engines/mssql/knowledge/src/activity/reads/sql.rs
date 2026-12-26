@@ -119,7 +119,7 @@ pub fn request_columns(availability: Availability) -> String {
 }
 
 pub fn metadata(identity: IdentityDetail, fields: RequestFields) -> String {
-    let rows = metadata_rows(fields, "", "");
+    let rows = census_rows(fields, "", "", true);
     request_frame_query(&rows, identity, QueryPolicy::Activity)
 }
 
@@ -135,11 +135,30 @@ pub(crate) fn census_query(identity: IdentityDetail, fields: RequestFields, data
     super::idle_connections::query(identity, fields, database_scope)
 }
 
-pub fn metadata_rows(fields: RequestFields, extra_columns: &str, extra_relation: &str) -> String {
-    census_rows(fields, extra_columns, extra_relation, true)
+/// The rows of a lock wait. Sorted by the blocker, whole rows of 450 sessions didn't fit into the memory of their sort. So
+/// each request finds its blocker while the rows are still short.
+pub fn blocked_rows(fields: RequestFields, extra_columns: &str, extra_relation: &str) -> String {
+    let requests = " LEFT MERGE JOIN (sys.dm_exec_requests r
+   LEFT MERGE JOIN sys.dm_exec_sessions b ON b.session_id=r.blocking_session_id)
+  ON r.session_id=s.session_id AND (@P2=0 OR r.database_id=DB_ID())";
+    session_rows(fields, extra_columns, extra_relation, true, requests)
 }
 
 pub fn census_rows(fields: RequestFields, extra_columns: &str, extra_relation: &str, database_scope: bool) -> String {
+    // The other order asks for more than 5 MB in the poll of a whole instance.
+    let requests =
+        " LEFT MERGE JOIN sys.dm_exec_requests r ON r.session_id=s.session_id AND (@P2=0 OR r.database_id=DB_ID())
+ LEFT MERGE JOIN sys.dm_exec_sessions b ON b.session_id=r.blocking_session_id";
+    session_rows(fields, extra_columns, extra_relation, database_scope, requests)
+}
+
+fn session_rows(
+    fields: RequestFields,
+    extra_columns: &str,
+    extra_relation: &str,
+    database_scope: bool,
+    requests: &str,
+) -> String {
     let columns = request_columns(fields.page_server_reads);
     let scope_basis = if database_scope {
         "CASE WHEN r.request_id IS NOT NULL THEN CASE WHEN r.database_id=DB_ID() THEN 1
@@ -172,8 +191,7 @@ pub fn census_rows(fields: RequestFields, extra_columns: &str, extra_relation: &
    actor(session_id,has_request,blocks_request,blocks_database)
   WHERE actor.session_id>0 GROUP BY actor.session_id
  ) roles ON roles.session_id=s.session_id
- LEFT MERGE JOIN sys.dm_exec_requests r ON r.session_id=s.session_id AND (@P2=0 OR r.database_id=DB_ID())
- LEFT MERGE JOIN sys.dm_exec_sessions b ON b.session_id=r.blocking_session_id
+{requests}
  LEFT MERGE JOIN (
   SELECT st.session_id,st.transaction_id,st.is_user_transaction,at.transaction_begin_time AS transaction_start,
    dt.database_id,

@@ -83,6 +83,18 @@ async fn one_batched_original_cohort_precedes_count_and_preserves_the_ordinary_m
     assert!(!ordinary.contains("output_owner_"));
 }
 
+/// Joined last, the blocker makes SQL Server sort whole rows a second time, and with 450 sessions that sort spills. A poll
+/// of the whole instance asks for less memory the other way.
+#[test]
+fn a_request_finds_its_blocker_before_the_rows_get_wide() {
+    let blocker = "LEFT MERGE JOIN sys.dm_exec_sessions b ON b.session_id=r.blocking_session_id)\n  ON r.session_id=";
+    let blocking = super::statement(IdentityDetail::Endpoint, RequestFields::COMMON);
+    assert_eq!(blocking.matches(blocker).count(), 1, "{blocking}");
+    assert!(blocking.contains("LEFT MERGE JOIN (sys.dm_exec_requests r"));
+    let ordinary = sql::metadata(IdentityDetail::Endpoint, RequestFields::COMMON);
+    assert!(!ordinary.contains(blocker) && ordinary.contains("b ON b.session_id=r.blocking_session_id"));
+}
+
 #[tokio::test]
 async fn the_same_focused_reader_retains_native_session_output_and_one_request_without_an_extra_dispatch() {
     let lookup = native_lookup().await;
