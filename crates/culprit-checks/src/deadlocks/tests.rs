@@ -260,7 +260,7 @@ fn a_deadlock_that_an_incident_tells_is_no_finding_until_it_is_a_pattern() {
 #[test]
 fn a_deadlock_that_no_incident_tells_is_a_finding_the_first_time() {
     let [once] = &after_a_day(1, false)[..] else { panic!("nobody else says it") };
-    assert!(once.title.starts_with("Two queries deadlocked once in the last day ("), "{}", once.title);
+    assert!(once.title.starts_with("Two queries deadlocked at least once in the last day ("), "{}", once.title);
     assert_eq!(once.severity, Severity::Low);
 }
 

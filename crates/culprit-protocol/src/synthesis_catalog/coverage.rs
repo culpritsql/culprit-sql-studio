@@ -333,7 +333,7 @@ mod tests {
                 [SourceState::Partial, SourceState::Collected]
             );
             let reason = sources[0].reason.as_ref().unwrap().to_string();
-            assert!(reason.contains("1,200") && reason.contains("changed between two reads"), "{reason}");
+            assert!(reason.contains("All 1.2K rows") && reason.contains("changed between two reads"), "{reason}");
         }
     }
 
