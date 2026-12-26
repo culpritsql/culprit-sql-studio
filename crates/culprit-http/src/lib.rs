@@ -8,6 +8,7 @@ use chrono::{DateTime, Utc};
 use culprit_model::error::{FailureClass, HttpFailure};
 use culprit_model::proxy_endpoint::{self, ProxyEndpoint, ProxyScheme};
 use std::{
+    cell::RefCell,
     ffi::OsString,
     sync::Arc,
     time::{Duration, Instant},
@@ -228,7 +229,30 @@ impl<T: Connector> Connector for Marking<T> {
     }
 }
 
-/// Refuses the first answer of a connection by its first bytes, if they aren't those of HTTP.
+thread_local! {
+    /// What the request on this thread asks before it sends anything.
+    static MAY_SEND: RefCell<Option<Box<dyn Fn() -> bool>>> = const { RefCell::new(None) };
+}
+
+/// Make a request that asks `may_send` once its connection is open, right before each part of it is sent. Opening one can
+/// take long, and by then nobody may want the request any more. The answer `false` closes the connection, and the
+/// request counts as unserved. Only an agent of [`HttpClientOptions::marks_unserved`] asks.
+///
+/// ureq has no place for this in a request. It does all of its work on the calling thread, so the question waits there.
+pub fn send_if<T>(may_send: impl Fn() -> bool + 'static, request: impl FnOnce() -> T) -> T {
+    struct Forget;
+    impl Drop for Forget {
+        fn drop(&mut self) {
+            MAY_SEND.take();
+        }
+    }
+    MAY_SEND.set(Some(Box::new(may_send)));
+    let _forget = Forget;
+    request()
+}
+
+/// Asks whether a request may still be sent, and refuses the first answer of a connection by its first bytes, if they
+/// aren't those of HTTP.
 #[derive(Debug)]
 struct OnlyHttp<T> {
     transport: T,
@@ -240,6 +264,9 @@ impl<T: Transport> Transport for OnlyHttp<T> {
         self.transport.buffers()
     }
     fn transmit_output(&mut self, amount: usize, timeout: NextTimeout) -> std::result::Result<(), ureq::Error> {
+        if !MAY_SEND.with_borrow(|ask| ask.as_ref().is_none_or(|may_send| may_send())) {
+            return Err(unserved(ureq::Error::Other(Box::new(NotWanted))));
+        }
         self.transport.transmit_output(amount, timeout)
     }
     fn await_input(&mut self, timeout: NextTimeout) -> std::result::Result<bool, ureq::Error> {
@@ -268,6 +295,17 @@ fn begins_as_http(answer: &[u8]) -> Option<bool> {
     let first = &answer[start..answer.len().min(start + STATUS_LINE.len())];
     if STATUS_LINE.starts_with(first) { (first.len() == STATUS_LINE.len()).then_some(true) } else { Some(false) }
 }
+
+#[derive(Debug)]
+struct NotWanted;
+
+impl std::fmt::Display for NotWanted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("nobody waits for this request any more")
+    }
+}
+
+impl std::error::Error for NotWanted {}
 
 #[derive(Debug)]
 struct NotHttp;
@@ -700,6 +738,22 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgtbM+UC2rjjmIKEB+\n\
         let (unserved, error) = send(&plain, format!("http://127.0.0.1:{refused}/"));
         assert!(!unserved, "this agent doesn't tell");
         assert_eq!(crate::safe_error_reason(&error), "connection refused");
+    }
+
+    #[test]
+    fn a_request_that_nobody_wants_any_more_is_never_sent() {
+        let marking = HttpClientOptions::direct(Duration::from_secs(5)).https_only(false).marks_unserved().build();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/", listener.local_addr().unwrap());
+        let (unserved, error) = take_unserved(send_if(|| false, || marking.post(&address).send("x")).unwrap_err());
+        assert!(unserved, "{error}");
+        let (mut opened, _) = listener.accept().unwrap();
+        assert_eq!(opened.read(&mut [0; 16]).unwrap(), 0, "the connection was closed without a byte");
+
+        let served = format!("http://127.0.0.1:{}/", answer_once("HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n"));
+        assert!(send_if(|| true, || marking.post(&served).send("x")).is_ok());
+        let served = format!("http://127.0.0.1:{}/", answer_once("HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n"));
+        assert!(marking.post(&served).send("x").is_ok(), "the question belongs to one request");
     }
 
     #[test]

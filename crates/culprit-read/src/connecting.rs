@@ -21,7 +21,7 @@ pub enum ConnectionStep {
     /// The server has answered and checks the login. Its owner can have code that runs for every login, for example a
     /// trigger. That is no statement of Culprit, and every other application starts it as well.
     SigningIn = 1,
-    /// The settings of a session and the question who it is are statements, too.
+    /// Statements are sent from here on. The settings of a session and the question who it is are some, too.
     SettingUp = 2,
 }
 

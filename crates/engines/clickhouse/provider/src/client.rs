@@ -17,7 +17,7 @@ use culprit_protocol::{
     lost_read::{ReadCheck, RecordedSessions, SessionJournal},
 };
 use culprit_read::{
-    Ended, QuestionSessions, ReadApproval, ReadFence, ReadTime, SessionRecord, StatementObserver, until_ended,
+    Connecting, ConnectionStep, Ended, QuestionSessions, ReadApproval, ReadFence, ReadTime, SessionRecord, StatementObserver, until_ended,
 };
 use ring::rand::{SecureRandom, SystemRandom};
 use std::{
@@ -114,6 +114,7 @@ fn request_id() -> Result<String> {
 }
 struct Endpoint {
     url: String,
+    address: String,
     endpoint_labels: String,
     user: String,
     password: Secret,
@@ -209,6 +210,7 @@ impl Client {
             endpoint: Arc::new(Endpoint {
                 endpoint_labels,
                 url: format!("{scheme}://{host}:{port}/"),
+                address: format!("{host}:{port}"),
                 user: user.into(),
                 password: password.into(),
                 database: spec.database.clone().unwrap_or_else(|| "default".into()),
@@ -289,11 +291,17 @@ impl Client {
         if !*named {
             journal.opening().await?;
             let sql = format!("{}\nFORMAT JSON", lost_read::IDENTIFY);
-            let name = match client.run(sql, vec![], QueryOutput::Native).await {
+            let connecting = client.connecting();
+            let name = match client.run_on(&connecting, sql, vec![], QueryOutput::Native).await {
                 Ok(answer) => lost_read::session(&answer, session.statements())?,
                 // It can still be read on, but nobody can ask about it later.
                 Err(error) if error.diagnostic().is_some_and(|diagnostic| diagnostic.native_code().is_some()) => None,
-                Err(error) => return Err(error),
+                Err(error) => {
+                    if !connecting.may_run() {
+                        journal.nothing_sent().await;
+                    }
+                    return Err(error);
+                }
             };
             journal.opened(name).await?;
             *named = true;
@@ -318,46 +326,67 @@ impl Client {
     }
 
     async fn run(&self, sql: String, parameters: Parameters, output: QueryOutput) -> Result<Vec<u8>> {
+        self.run_on(&self.connecting(), sql, parameters, output).await
+    }
+
+    /// For one statement. It can wait for a free thread before it begins, and an open connection may be used again.
+    fn connecting(&self) -> Connecting {
+        Connecting::waiting(&*self.endpoint.address)
+    }
+
+    async fn run_on(
+        &self,
+        connecting: &Connecting,
+        sql: String,
+        parameters: Parameters,
+        output: QueryOutput,
+    ) -> Result<Vec<u8>> {
         self.check_admission()?;
         let own = Instant::now() + self.timeout;
         let until = self.time.as_ref().map_or(own, |time| own.min(time.end().into_std()));
         let limit = remaining(until)?;
         let id = self.session.as_ref().map_or_else(request_id, |session| Ok(session.next_statement()))?;
         let statement = Statement { sql, parameters, output, id, until };
-        // Nobody waits for the proof of a caller that leaves, so its own work stays unconfirmed.
-        let caller = self.endpoint.fence.start_work()?;
+        // Nobody waits for the proof of a caller that leaves, so its own work stays unconfirmed once it was sent.
+        let caller = self.endpoint.fence.start_connecting(connecting)?;
         let worker = self.endpoint.fence.start_work()?;
         let (owner, cancelled) = oneshot::channel();
-        let (client, language) = (self.clone(), LanguageContext::current());
+        let (client, language, attempt) = (self.clone(), LanguageContext::current(), connecting.clone());
         // Dropping the caller stops the statement on the server. This task stays until ClickHouse has answered.
         let task = tokio::spawn(async move {
-            let (ended, reply) = language.run_async(client.settle(statement, limit, cancelled)).await;
+            let (ended, reply) = language.run_async(client.settle(statement, limit, attempt, cancelled)).await;
             worker.complete(shutdown_of(ended));
             (ended, reply)
         });
         let (ended, reply) = task.await.map_err(|_| CollectionStop::CancellationUnconfirmed.error())?;
         drop(owner);
         caller.complete(shutdown_of(ended));
-        if ended {
+        // Without a request there is an error that says why.
+        if ended && connecting.may_run() {
             self.check_admission()?;
         }
         reply
     }
 
     /// Send a statement and wait for its answer. Stop it when `limit` is over or its caller has gone.
-    async fn settle(&self, statement: Statement, limit: Duration, mut cancelled: oneshot::Receiver<()>) -> Reply {
+    async fn settle(
+        &self,
+        statement: Statement,
+        limit: Duration,
+        connecting: Connecting,
+        mut cancelled: oneshot::Receiver<()>,
+    ) -> Reply {
         let id = statement.id.clone();
-        // Whoever takes the turn decides: the worker to send the statement, or this task that nobody sends it any more.
-        let turn = Arc::new(AtomicBool::new(false));
         let mut unsent = false;
         let mut worker = None;
         let answer = async {
-            let (client, turn, language) = (self.clone(), turn.clone(), LanguageContext::current());
-            let send = move || language.run(|| client.send(&statement, &turn));
+            let (client, attempt, language) = (self.clone(), connecting.clone(), LanguageContext::current());
+            let send = move || language.run(|| client.send(&statement, &attempt));
             worker.insert(tokio::task::spawn_blocking(send)).await
         };
         let stopping = || {
-            unsent = !turn.swap(true, Ordering::AcqRel);
+            // From here on, the worker sends nothing that it hasn't begun to send. It closes the connection instead.
+            unsent = !connecting.leave().may_run();
             // ClickHouse answers when the statement has ended, so no rows are on their way.
             false
         };
@@ -365,7 +394,7 @@ impl Client {
             Ended::Itself(Ok(reply)) => return reply,
             Ended::Itself(Err(_)) => return (false, Err(CollectionStop::CancellationUnconfirmed.error())),
             Ended::Unsent(reason) => (reason, true),
-            Ended::Stopped(reason, _) if unsent => (reason, true),
+            Ended::Stopped(reason, _) if unsent => return (true, Err(connecting.given_up(reason))),
             Ended::Stopped(reason, Some(reply)) => (reason, reply.is_ok_and(|(ended, _)| ended)),
             Ended::Stopped(reason, None) => match worker {
                 Some(worker) => (reason, self.stop(&id, worker).await),
@@ -402,15 +431,15 @@ impl Client {
         let _ = self.post(&own, READ_SETTINGS, limits::STOP_CONFIRMATION_TIMEOUT).send(statement);
     }
 
-    fn send(&self, statement: &Statement, turn: &AtomicBool) -> Reply {
+    fn send(&self, statement: &Statement, connecting: &Connecting) -> Reply {
         if let Err(error) = self.check_admission().and_then(|()| remaining(statement.until)) {
             return (true, Err(error));
         }
-        if turn.swap(true, Ordering::AcqRel) {
+        if !connecting.reached(ConnectionStep::Connecting) {
             return (true, Err(CollectionStop::Cancelled.error()));
         }
         let settle = self.endpoint.observer.as_ref().map(|observer| observer.statement_started(self.engine()));
-        let (ended, reply) = self.request(statement);
+        let (ended, reply) = self.request(statement, connecting);
         if let Some(settle) = settle {
             settle(shutdown_of(ended));
         }
@@ -596,7 +625,10 @@ impl Client {
         for &(name, value) in settings {
             request = request.query(name, value);
         }
-        request.config().timeout_global(Some(limit + limits::STOP_CONFIRMATION_TIMEOUT)).build()
+        // A server that answers no connection doesn't get the additional time, which is for the end of a statement.
+        let connect = Some(limit.min(culprit_http::DEFAULT_CONNECT_TIMEOUT));
+        let config = request.config().timeout_global(Some(limit + limits::STOP_CONFIRMATION_TIMEOUT));
+        config.timeout_resolve(connect).timeout_connect(connect).build()
     }
 
     /// Whether a statement gets a limit for its wait for the lock of a table. Such a wait looks neither at
@@ -609,29 +641,32 @@ impl Client {
     /// ClickHouse refuses a setting before it starts the statement, so the same one can be sent again without it. Only
     /// if ClickHouse then takes the statement was it this setting. Another one, or a statement that writes, is refused
     /// again.
-    fn request(&self, statement: &Statement) -> Reply {
+    fn request(&self, statement: &Statement, connecting: &Connecting) -> Reply {
         let refused = |(_, reply): &Reply| {
             let code = reply.as_ref().err().and_then(Error::diagnostic).and_then(|diagnostic| diagnostic.native_code());
             matches!(code, Some(DatabaseCode::Number(READONLY | SETTING_CONSTRAINT_VIOLATION)))
         };
         let gives_up_locks = self.gives_up_locks();
-        let reply = self.request_once(statement, gives_up_locks);
+        let reply = self.request_once(statement, connecting, gives_up_locks);
         if !gives_up_locks || !refused(&reply) {
             return reply;
         }
-        let reply = self.request_once(statement, false);
+        let reply = self.request_once(statement, connecting, false);
         if !refused(&reply) {
             self.endpoint.lock_limit_refused.store(true, Ordering::Release);
         }
         reply
     }
 
-    fn request_once(&self, statement: &Statement, gives_up_locks: bool) -> Reply {
+    fn request_once(&self, statement: &Statement, connecting: &Connecting, gives_up_locks: bool) -> Reply {
         let Statement { sql, parameters, output, id, until } = statement;
         let limit = match self.check_admission().and_then(|()| remaining(*until)) {
             Ok(limit) => limit,
             Err(error) => return (true, Err(error)),
         };
+        if !connecting.reached(ConnectionStep::Connecting) {
+            return (true, Err(CollectionStop::Cancelled.error()));
+        }
         let mut request = self.post(id, self.settings, limit);
         // Half of the time leaves the other half for the work, and lets ClickHouse say what the statement waited for
         // before Culprit gives up.
@@ -654,7 +689,10 @@ impl Client {
         for (key, value) in parameters {
             request = request.query(format!("param_{key}"), escaped(value));
         }
-        let mut reply = match request.send(sql) {
+        // The TLS handshake belongs to the connection. The login comes with the statement itself.
+        let attempt = connecting.clone();
+        let may_send = move || attempt.reached(ConnectionStep::SettingUp);
+        let mut reply = match culprit_http::send_if(may_send, || request.send(sql)) {
             Ok(reply) => reply,
             Err(error) => {
                 // ClickHouse's ports for other protocols count too: none of them runs a statement that comes as HTTP.
@@ -668,6 +706,9 @@ impl Client {
                     | ureq::Error::Io(_) => DatabaseFailure::Unavailable,
                     _ => DatabaseFailure::Other,
                 };
+                if class == DatabaseFailure::Timeout && !connecting.may_run() {
+                    return (true, Err(connecting.given_up(CollectionStop::TimedOut)));
+                }
                 return (
                     unserved,
                     Err(Error::database(ErrorCode::ConnectionFailed, class, None)
@@ -908,6 +949,65 @@ mod failure_tests {
         assert_eq!(client.shutdown(), SourceShutdown::Unconfirmed);
         let refused = client.dispatch("SELECT 2".into(), vec![], QueryOutput::Native).await.unwrap_err();
         assert_eq!(CollectionStop::from_error(&refused), CollectionStop::CancellationUnconfirmed);
+    }
+
+    /// The server's side of a connection whose TLS handshake gets no answer. Nothing else may arrive here.
+    fn silent_server() -> (std::net::TcpListener, Client, Arc<QuestionSessions>) {
+        let server = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let spec = ConnectionSpec {
+            host: "127.0.0.1".into(),
+            port: Some(server.local_addr().unwrap().port()),
+            engine: Some(culprit_clickhouse_portable::ID),
+            options: [("sslmode".to_owned(), "verify-full".to_owned())].into(),
+            ..Default::default()
+        };
+        let client = Client::new(&spec, crate::DRIVER.owner(), None).unwrap();
+        let journal = Arc::new(QuestionSessions::default());
+        client.journal_sessions(journal.clone());
+        (server, client, journal)
+    }
+
+    /// Culprit closed this many connections, and none of them carried more than the beginning of a handshake.
+    fn closed_without_a_request(server: &std::net::TcpListener, connections: usize) {
+        use std::io::Read;
+        const HANDSHAKE: u8 = 22;
+        for _ in 0..connections {
+            let (mut socket, _) = server.accept().unwrap();
+            socket.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+            let mut received = vec![];
+            socket.read_to_end(&mut received).unwrap();
+            assert_eq!(received.first(), Some(&HANDSHAKE));
+            let length = usize::from(u16::from_be_bytes([received[3], received[4]]));
+            assert!(received.len() <= 5 + length + 7, "a request came after the handshake");
+        }
+        server.set_nonblocking(true).unwrap();
+        assert_eq!(server.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock, "nobody was asked to stop it");
+    }
+
+    #[tokio::test]
+    async fn a_server_that_opens_no_connection_was_sent_nothing() {
+        let (server, client, journal) = silent_server();
+        let budget = CollectionBudget { total_timeout_ms: 300, statement_timeout_ms: 5000, ..Default::default() };
+        for _ in 0..2 {
+            let limited = client.with_budget(&budget, None).unwrap();
+            let error = limited.dispatch("SELECT 1".into(), vec![], QueryOutput::Native).await.unwrap_err();
+            assert_eq!(CollectionStop::from_error(&error), CollectionStop::NoConnection);
+            assert!(error.message.contains(&*client.endpoint.address), "{}", error.message);
+            assert_eq!(client.shutdown(), SourceShutdown::Quiescent);
+            let sessions = journal.sessions();
+            assert_eq!((sessions.opening, sessions.known.len()), (0, 0));
+        }
+        tokio::task::spawn_blocking(move || closed_without_a_request(&server, 2)).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_caller_that_leaves_before_the_connection_is_open_leaves_nothing_behind() {
+        let (server, client, _) = silent_server();
+        let person = client.for_person(Duration::from_secs(1));
+        let left = person.dispatch("SELECT 1".into(), vec![], QueryOutput::Display { rows: 1 });
+        assert!(tokio::time::timeout(Duration::from_millis(200), left).await.is_err());
+        assert_eq!(client.shutdown(), SourceShutdown::Quiescent, "the next statement may run");
+        tokio::task::spawn_blocking(move || closed_without_a_request(&server, 1)).await.unwrap();
     }
 
     #[test]
