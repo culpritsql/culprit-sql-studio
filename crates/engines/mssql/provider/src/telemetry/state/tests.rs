@@ -612,24 +612,28 @@ async fn terminal_optional_index_associations_stop_before_the_final_clock_and_id
 }
 
 #[tokio::test]
-async fn total_snapshot_row_exhaustion_stops_without_another_native_probe_or_final_clock() {
+async fn groups_of_a_database_without_room_are_not_asked_about_and_the_one_before_them_stays() {
     let budget = CollectionBudget { max_snapshot_rows: 1, ..budget() };
     let mut source = operational(
         FakeRead::new(vec![
             Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
             Ok(vec![identity()]),
             Ok(vec![property_clock(true, "2020-01-01T06:02:00Z")]),
-            Ok(vec![pressure(false)]),
-            Ok(vec![space_row()]),
+            Ok(vec![clock(true, "2020-01-01T06:02:01Z")]),
+            Ok(vec![identity()]),
         ]),
         &CollectionSubject::Database,
         &budget,
     )
     .unwrap();
-    assert_eq!(CollectionStop::from_error(&source.observe().await.err().unwrap()), CollectionStop::RowLimit);
-
-    assert!(source.verify().await.is_err());
-    assert_eq!(source.query_count(), 3);
+    let frame = source.observe().await.unwrap();
+    let (kept, unread): (Vec<_>, Vec<_>) = frame.sources.iter().partition(|source| source.records > 0);
+    assert_eq!(kept.iter().map(|source| source.source.as_str()).collect::<Vec<_>>(), [DATABASE_PROPERTIES_SOURCE]);
+    assert!(unread.iter().any(|source| source.stopped == Some(CollectionStop::RowLimit)));
+    let answered = [SourceState::Collected, SourceState::Empty];
+    assert!(unread.iter().all(|source| !answered.contains(&source.state)), "nobody may take them for empty");
+    assert_eq!(source.query_count(), 4, "beside the first row only the server's identity and its clock");
+    assert!(source.verify().await.unwrap());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 

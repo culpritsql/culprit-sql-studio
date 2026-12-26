@@ -281,7 +281,7 @@ async fn empty_and_recycled_incarnations_keep_explicit_answer_gaps_without_fallb
 }
 
 #[tokio::test]
-async fn bigint_and_caller_row_bounds_remain_exact_and_foreign_query_rows_refuse() {
+async fn a_selected_query_keeps_its_exact_number_and_the_rows_that_fit_and_refuses_another_query() {
     let original = original_query(&i64::MAX.to_string());
     let row = replace(&compilation::row(), &[("query_id", Val::Int(i64::MAX))]);
     let (mut source, trace) = selected_source(&original.request, vec![batch(row, true)], SourceShutdown::Quiescent);
@@ -295,14 +295,23 @@ async fn bigint_and_caller_row_bounds_remain_exact_and_foreign_query_rows_refuse
     let rows = vec![compilation::row(); 2];
     let (mut source, trace) =
         selected_source(&original.request, vec![Ok(ReadBatch { rows, complete: true })], SourceShutdown::Quiescent);
-    source.describe().await.unwrap();
-    assert_eq!(
-        CollectionStop::from_error(&source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap_err()),
-        CollectionStop::RowLimit
-    );
+    let initial = source.describe().await.unwrap();
+    let CollectionRead::Page { records, next_cursor } =
+        source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!((records.len(), next_cursor), (1, None));
     assert_selected_call(&trace, "3", 2);
-    assert!(source.finish().await.is_err());
-    assert_eq!(source.query_count(), 6, "no final or replacement query after overflow");
+    let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
+    let coverage = &completed.observation.snapshot().unwrap().sources[0];
+    assert_eq!(
+        (coverage.records, coverage.stopped),
+        (1, Some(CollectionStop::RowLimit)),
+        "it says that there are more"
+    );
+    assert!(!coverage.complete_scope);
+    assert_eq!(source.query_count(), 9, "the end is checked as always, and nothing is read again");
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     let row = replace(&compilation::row(), &[("query_id", Val::Int(4))]);
     let (mut source, _) = selected_source(&original.request, vec![batch(row, true)], SourceShutdown::Quiescent);
