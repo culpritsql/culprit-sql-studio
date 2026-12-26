@@ -1,6 +1,6 @@
 use super::*;
 use crate::deadlock_history::reads::fixture::{FILE, file_end, file_row};
-use crate::plan_capture::fixture::event;
+use crate::plan_capture::fixture::{event, event_of, whole_graph};
 use crate::row::{Val, replace};
 use crate::session::scripted::FakeRead;
 
@@ -92,6 +92,38 @@ async fn a_deadlock_in_two_windows_counts_once_also_after_a_restart_or_when_its_
         Poll::new(vec![file_end(Some(4096), None)], same.0.next.as_deref(), ("11:59:50", "12:30:00")).run().await;
     let position: Position = serde_json::from_str(third.next.as_deref().unwrap()).unwrap();
     assert_eq!((position.after, position.delivered), (Some(4096), vec![]));
+}
+
+/// Only a deadlock with the same clocks counts as delivered. If a graph has none, the time of its event decides.
+#[tokio::test]
+async fn two_deadlocks_of_the_same_sessions_a_minute_apart_both_arrive() {
+    let without_clocks = |graph: &str| {
+        let graph =
+            graph.replace("lasttranstarted=", "not-a-clock=").replace("lastbatchstarted=", "not-a-clock-either=");
+        assert!(!graph.contains("started="), "{graph}");
+        graph
+    };
+    let first = whole_graph("A7");
+    let next = first.replace("2026-10-11T12:04:", "2026-10-11T12:05:");
+    let another_value = whole_graph("B9");
+    let found = |time: &str, graph: &str| {
+        let at = format!("2026-10-11T{time}Z");
+        file_row(&at, &event_of(&at, graph))
+    };
+    for (first, next, again) in [
+        (first.clone(), next.clone(), another_value.clone()),
+        (without_clocks(&first), without_clocks(&next), without_clocks(&another_value)),
+    ] {
+        let known = Poll::new(vec![found("12:05:00", &first)], None, ("12:00:50", "12:05:50")).run().await.0;
+        assert_eq!(times(&known), ["12:05:00"]);
+        // The server has started again, so the poll goes back by time and finds the first one once more.
+        let answer = vec![found("12:05:00", &again), found("12:06:00", &next)];
+        let poll = Poll::new(answer, known.next.as_deref(), ("12:02:50", "12:06:50"));
+        let both = Poll { epoch: "second start", ..poll }.run().await.0;
+        assert_eq!(times(&both), ["12:06:00"], "the first one was there already, whatever its values are");
+        let ids: Vec<_> = known.events.iter().chain(&both.events).flat_map(Event::ids).collect();
+        assert!(ids.len() == 2 && ids[0] != ids[1], "{ids:?}");
+    }
 }
 
 /// The server has thrown away the file with the position, or never opened an older one.

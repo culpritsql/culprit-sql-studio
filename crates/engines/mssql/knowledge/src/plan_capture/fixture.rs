@@ -180,9 +180,12 @@ pub const KEY_LOOKUP_XDL: &str = r#"<deadlock-list><deadlock victim="process61">
 </deadlock></deadlock-list>"#;
 
 pub fn event(at: &str) -> String {
+    event_of(at, &KEY_LOOKUP_XDL.replace("<deadlock-list>", "").replace("</deadlock-list>", ""))
+}
+
+pub fn event_of(at: &str, graph: &str) -> String {
     format!(
-        r#"<event name="xml_deadlock_report" timestamp="{at}"><data name="xml_report"><value>{}</value></data></event>"#,
-        KEY_LOOKUP_XDL.replace("<deadlock-list>", "").replace("</deadlock-list>", "")
+        r#"<event name="xml_deadlock_report" timestamp="{at}"><data name="xml_report"><value>{graph}</value></data></event>"#
     )
 }
 
