@@ -85,7 +85,7 @@ pub fn statement_grant_evidence(case: StatementGrantCase) -> (CollectionDescript
                 assert!(row.is_valid());
                 TelemetryRecord::Operational(culprit_core::Observation::sample(
                     culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id,
-                    row.context.identity.key().unwrap(),
+                    row.context.identity.row_name().unwrap().into_text(),
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
                         culprit_core::facts::MssqlFact::MssqlStatementGrants(Box::new(row)),
                     )),

@@ -102,7 +102,8 @@ async fn two_shared_copies_never_have_the_same_statement_even_if_both_call_one_w
     }
     let [one, other] = &copies[..] else { unreachable!() };
     for (left, right) in statements(one).iter().zip(statements(other)) {
-        assert_eq!(left.key().unwrap(), right.key().unwrap(), "a reader sees the same of both");
+        let name = |statement: &CachedStatementIdentity| statement.row_name().unwrap().into_text();
+        assert_eq!(name(left), name(right), "a reader sees the same of both");
         assert!(!left.same_statement(right));
         let handles =
             |statement: &CachedStatementIdentity| [statement.sql_handle.clone(), statement.plan_handle.clone()];

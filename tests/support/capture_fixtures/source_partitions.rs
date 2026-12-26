@@ -255,7 +255,7 @@ fn workload_record(original: &TelemetryRecord, index: u32, twins: &mut Twins) ->
             else {
                 unreachable!()
             };
-            row.key = runtime.context.identity.key().unwrap();
+            row.key = runtime.context.identity.row_name().unwrap().into_text();
             TelemetryRecord::Operational(row)
         }
         TelemetryRecord::ObjectDefinition(row) => {
