@@ -33,6 +33,11 @@ impl UtcHour {
         self.second(0)
     }
 
+    /// In which second of this hour that was. A time outside of it gives the first or the last one.
+    pub fn second_of(self, at: &UtcInstant) -> u16 {
+        at.datetime().timestamp().saturating_sub(self.0.saturating_mul(3600)).clamp(0, 3_599) as u16
+    }
+
     /// A time in this hour, or its end.
     fn second(self, second: u16) -> Option<UtcInstant> {
         let seconds = self.0.checked_mul(3600)?.checked_add(second.into())?;

@@ -1,7 +1,7 @@
 //! Database-scoped Operational, Cleanup, PlanCacheSummary, WaitCounters, Activity, and DeadlockHistory captures feed pure checks without a connection.
 
 use super::{
-    AnalysisOrigin, AnalysisPolicy, Result, RetainedAccess, RetainedCoverage, Roster, catalogs, crowds,
+    AnalysisOrigin, AnalysisPolicy, Result, RetainedAccess, RetainedCoverage, Roster, catalogs, crowds, deadlocks,
     finish_retained_report, invalid,
     own::{Beside, write_limits},
 };
@@ -146,7 +146,7 @@ pub(crate) fn analyze_operational_original_registered(
         let outcome = SourceState::Collected.recorded_outcome(SourceId::parse(&source.source)?, complete);
         RetainedCoverage::record(&mut snapshot.sources, outcome);
     } else if source.observation.events().is_some() {
-        populate_deadlocks(original, &mut snapshot, engine, &mut measured)?;
+        deadlocks::read(original, engine, &mut snapshot, &mut measured)?;
     } else {
         return Err(locate_error!(invalid()));
     }
@@ -159,25 +159,4 @@ pub(crate) fn analyze_operational_original_registered(
         &mut limitations,
     );
     Ok(RetainedOperationalAnalysis { report, limitations, measured, hours })
-}
-
-fn populate_deadlocks(
-    original: &NativeProjection<'_>,
-    snapshot: &mut Snapshot,
-    engine: RetainedAccess<'_>,
-    measured: &mut OperationalEvidence,
-) -> Result<()> {
-    let history = original.source().retained_deadlocks(engine.owner())?;
-    let events = original.records().iter().map(|row| match &row.row().record {
-        TelemetryRecord::Deadlock(event) => Ok((row.row_ordinal(), event)),
-        _ => Err(locate_error!(invalid())),
-    });
-    let complete = original.is_read_complete();
-    snapshot.deadlocks = history.report(events, complete, measured)?;
-    let outcome = culprit_evidence::original_projection::deadlocks::History::source_outcome(
-        snapshot.deadlocks.as_ref(),
-        complete,
-    )?;
-    RetainedCoverage::record(&mut snapshot.sources, outcome);
-    Ok(())
 }

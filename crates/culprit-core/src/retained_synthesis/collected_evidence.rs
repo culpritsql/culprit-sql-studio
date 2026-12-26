@@ -36,6 +36,7 @@ use culprit_protocol::{
 pub mod catalog_findings;
 pub mod catalogs;
 pub(super) mod crowds;
+mod deadlocks;
 mod history;
 mod index_reads;
 pub mod native_operations;

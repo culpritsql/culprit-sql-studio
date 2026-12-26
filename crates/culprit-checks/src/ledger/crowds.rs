@@ -1,7 +1,10 @@
 //! In how many hours of a day many sessions waited for the same thing at once.
 //!
 //! A poll sees one moment. Only a moment with many sessions is kept, so an hour without one isn't known to be quiet.
-use super::{HoursBefore, Ledger, ReadInterval, take};
+use super::{
+    HoursBefore, Ledger, ReadInterval,
+    again::{self, HOURS, SeenIn, with_saved},
+};
 use crate::cause::Places;
 use culprit_model::{
     Result, UtcInstant,
@@ -9,12 +12,10 @@ use culprit_model::{
     ledger::{Covered, HourPage, LedgerKey, LedgerMeasure, LedgerValue, Reading, UtcHour},
     wait_resources::{RepeatedWait, SharedThing},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// Raise it when the number means something else than before, so that nobody compares the two.
 const WAITING_AT_ONCE: &str = "waiting-at-once-1";
-/// The hour of the poll and those before it.
-const HOURS: u16 = 24;
 
 /// What many sessions waited for at one moment.
 #[derive(Clone, Debug, PartialEq)]
@@ -35,7 +36,7 @@ pub struct SeenCrowds {
 }
 
 pub fn hours_for_crowds(at: &UtcInstant) -> HoursBefore {
-    HoursBefore { before: UtcHour(UtcHour::containing(at).0 + 1), hours: HOURS }
+    again::hours_until(at)
 }
 
 /// `server` is the telemetry ID of the server that the database runs on, if it's known. `started` names its last start,
@@ -71,41 +72,22 @@ fn page(
     crowds: &[&SeenCrowd],
 ) -> Result<HourPage> {
     let hour = UtcHour::containing(at);
-    let second = (at.datetime().timestamp() - hour.0 * 3_600).clamp(0, 3_599) as u16;
-    Ok(HourPage {
-        scope: scope.to_owned(),
-        source: read.source.clone(),
+    let second = hour.second_of(at);
+    let seen = SeenIn {
+        scope,
         hour,
-        epoch: format!("{WAITING_AT_ONCE}/{}", started.unwrap_or("unknown")),
-        text_rules: None,
-        read_at: read.read_at.clone(),
-        input: read.input.clone(),
         covered: Covered::part(second, second + 1)?,
-        skipped: false,
-        measured: [LedgerMeasure::WaitingAtOnce].into(),
-        entries: crowds.iter().flat_map(|crowd| entries(crowd)).collect(),
-        left_out: BTreeMap::new(),
-        partly_listed: BTreeSet::new(),
-        large_so_far: BTreeSet::new(),
-        matching_calls: BTreeMap::new(),
-        plans: BTreeMap::new(),
-        followed: BTreeMap::new(),
-    })
+        epoch: format!("{WAITING_AT_ONCE}/{}", started.unwrap_or("unknown")),
+    };
+    let entries = crowds.iter().flat_map(|crowd| entries(crowd)).collect();
+    Ok(again::page(read, seen, entries))
 }
 
 fn new_hours(page: &HourPage, at: &UtcInstant, crowds: &[&SeenCrowd], saved: &[HourPage]) -> Vec<RepeatedWait> {
-    let of_waits = |known: &&HourPage| known.scope == page.scope && known.epoch == page.epoch;
-    let mut known: Vec<_> = saved.iter().filter(of_waits).cloned().collect();
-    let was_seen = |crowd: &&&SeenCrowd| known.iter().any(|earlier| is_before(earlier, page, &crowd.thing.subject));
-    let new: Vec<_> = crowds.iter().filter(|crowd| !was_seen(crowd)).map(|crowd| &crowd.thing).collect();
-    match known.iter_mut().find(|known| known.hour == page.hour && known.source == page.source) {
-        Some(known) => {
-            take(known, page.clone());
-        }
-        None => known.push(page.clone()),
-    }
-    let ledger = Ledger::of(known, hours_for_crowds(at));
-    new.into_iter().filter_map(|thing| hours_with(&ledger, thing)).collect()
+    let was_seen = |crowd: &&&SeenCrowd| saved.iter().any(|earlier| is_before(earlier, page, &crowd.thing.subject));
+    let new = crowds.iter().filter(|crowd| !was_seen(crowd)).map(|crowd| &crowd.thing);
+    let ledger = Ledger::of(with_saved(page, saved), hours_for_crowds(at));
+    new.filter_map(|thing| hours_with(&ledger, thing)).collect()
 }
 
 fn entries(crowd: &SeenCrowd) -> Vec<(LedgerKey, LedgerValue)> {
@@ -121,7 +103,7 @@ fn entries(crowd: &SeenCrowd) -> Vec<(LedgerKey, LedgerValue)> {
 /// Whether an earlier moment of the same hour had it. The same poll can be judged twice.
 fn is_before(earlier: &HourPage, page: &HourPage, thing: &CauseSubject) -> bool {
     let starts = |page: &HourPage| page.covered.parts().first().map(|&(from, _)| from);
-    earlier.hour == page.hour
+    (&earlier.scope, &earlier.epoch, earlier.hour) == (&page.scope, &page.epoch, page.hour)
         && earlier.entries.keys().any(|key| key.subject == *thing)
         && starts(earlier).zip(starts(page)).is_some_and(|(earlier, now)| earlier < now)
 }
