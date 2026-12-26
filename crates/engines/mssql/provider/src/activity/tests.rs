@@ -47,18 +47,18 @@ async fn live_and_baseline_share_all_request_facts_without_baseline_sql_enrichme
     assert_eq!(frame.snapshot.coverage.records, 2);
     assert!(frame.snapshot.coverage.complete_scope);
     assert_eq!(frame.snapshot.population, ActivityPopulation::UserSessionsCurrentRequestsAndBlockers);
-    assert_eq!(exporting.query_count(), 3);
-    assert!(exporting.session().calls[2].sql.contains("WHERE sd.name=@culprit_catalog_current_name"));
-    assert!(exporting.session().calls[2].sql.contains("@culprit_catalog_current_id int=DB_ID()"));
+    assert_eq!(exporting.query_count(), 4);
+    assert!(exporting.session().calls[3].sql.contains("WHERE sd.name=@culprit_catalog_current_name"));
+    assert!(exporting.session().calls[3].sql.contains("@culprit_catalog_current_id int=DB_ID()"));
     assert!(!exporting.session().calls.iter().any(|call| call.sql.contains("sys.dm_exec_sql_text")));
-    assert!(xml_parameter(&interactive.session().calls[1]).contains("ordinal=\"1\" handle=\"CD12\""));
+    assert!(xml_parameter(&interactive.session().calls[2]).contains("ordinal=\"1\" handle=\"CD12\""));
 }
 #[tokio::test]
 async fn idle_previous_batches_are_separate_from_the_metadata_baseline() {
     let last = "UPDATE dbo.orders SET status=N'previous-batch-canary'";
     let rows = vec![metadata(42), idle(55)];
     let mut interactive =
-        reader(vec![Ok(rows.clone()), Ok(vec![details(0, "SELECT 1"), details(1, last)])], IdentityDetail::Endpoint);
+        reader(vec![Ok(rows.clone()), Ok(vec![details(1, "SELECT 1"), details(0, last)])], IdentityDetail::Endpoint);
     let (live, _) = crate::live::collect_native_from(&mut interactive, false).await.unwrap();
     let sleeper = live.census.rows.iter().find(|row| row.point.key.session.id == "55").unwrap();
     assert_eq!(sleeper.sql.as_deref(), Ok(last));
@@ -66,10 +66,10 @@ async fn idle_previous_batches_are_separate_from_the_metadata_baseline() {
     assert_eq!(sleeper.point.elapsed_ms, None, "a prior batch has no current-request elapsed time");
     assert_eq!(sleeper.point.transaction_age_ms, Some(culprit_model::Counter::new(90_000)));
     assert_eq!(sleeper.point.session_counters.cpu_ms, Some(culprit_model::Counter::new(1000)));
-    assert_eq!(interactive.query_count(), 2, "one read brings the running statements and the last batches");
-    assert_eq!(interactive.session().calls[1].sql, query());
+    assert_eq!(interactive.query_count(), 3, "one read brings the running statements and the last batches");
+    assert_eq!(interactive.session().calls[2].sql, query());
     let began = "session=\"55\" login=\"2020-01-01T07:00:00.1533333\" began=\"2020-01-01T07:55:00.0000000\"";
-    assert!(xml_parameter(&interactive.session().calls[1]).contains(began));
+    assert!(xml_parameter(&interactive.session().calls[2]).contains(began));
     let mut exporting = baseline_reader(rows);
     let frame = crate::activity::census::capture(&mut exporting, None).await.unwrap();
     let sleeper = frame.rows.iter().find(|row| row.key.session.id == "55").unwrap();
@@ -81,7 +81,7 @@ async fn idle_previous_batches_are_separate_from_the_metadata_baseline() {
     assert_eq!(sleeper.statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
     assert!(sleeper.statement_identity.is_none());
     assert!(!format!("{:?}", frame.rows).contains("previous-batch-canary"));
-    assert_eq!(exporting.query_count(), 3);
+    assert_eq!(exporting.query_count(), 4);
 }
 #[tokio::test]
 async fn sql_handles_and_offsets_allow_statements_without_query_hashes() {
@@ -93,7 +93,7 @@ async fn sql_handles_and_offsets_allow_statements_without_query_hashes() {
         );
         let (live, _) = crate::live::collect_native_from(&mut reader, false).await.unwrap();
         assert_eq!(live.census.rows[0].sql.as_deref(), Ok("WAITFOR DELAY '00:00:10'"));
-        let selectors = xml_parameter(&reader.session().calls[1]);
+        let selectors = xml_parameter(&reader.session().calls[2]);
         assert!(selectors.contains("handle=\"ABAB"));
         assert!(selectors.contains("begin=\"0\" end=\"-1\""));
     }
@@ -122,7 +122,7 @@ async fn restricted_or_overflowed_activity_never_looks_like_a_clean_empty_databa
     reader.fixture_options_mut().budget.max_snapshot_rows = 1;
     let error = crate::live::collect_native_from(&mut reader, false).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::RowLimit);
-    assert_eq!(reader.session().calls[0].limit, 2);
+    assert_eq!(reader.session().calls[1].limit, 2);
 }
 #[tokio::test]
 async fn optional_detail_failure_retains_metadata_with_explicit_unavailability() {
@@ -148,7 +148,7 @@ async fn stopped_or_unconfirmed_reads_close_owned_work_and_never_return_fresh_li
         let mut reader = reader(vec![Ok(vec![metadata(42)]), Err(ReadError::Stopped(stop))], IdentityDetail::Endpoint);
         let error = crate::live::collect_native_from(&mut reader, false).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), stop);
-        assert_eq!((reader.query_count(), reader.session().closed), (2, 1), "nothing follows {stop:?}");
+        assert_eq!((reader.query_count(), reader.session().closed), (3, 1), "nothing follows {stop:?}");
     }
     let mut reader =
         reader(vec![Ok(vec![replace(&metadata(42), &[("session_id", Val::Null)])])], IdentityDetail::Endpoint);
@@ -181,8 +181,11 @@ async fn endpoint_projection_works_for_sql_server_without_azure_database_identit
     let mut reader = reader(vec![Ok(vec![row]), Ok(vec![details(0, "SELECT 1")])], IdentityDetail::Endpoint);
     let (live, _) = crate::live::collect_native_from(&mut reader, false).await.unwrap();
     assert_eq!(live.census.rows.len(), 1);
-    assert_eq!(reader.session().calls[0].sql, sql::metadata(IdentityDetail::Endpoint, sql::RequestFields::COMMON));
-    assert_eq!(reader.query_count(), 2);
+    assert_eq!(
+        reader.session().calls[1].sql,
+        sql::chosen_sessions(IdentityDetail::Endpoint, sql::RequestFields::COMMON)
+    );
+    assert_eq!(reader.query_count(), 3);
 }
 
 /// While SQL Server compiles a batch for the first time, it names the batch and no statement of it. A live reading keeps
@@ -204,8 +207,8 @@ async fn requests_without_a_statement_get_their_batch_from_one_live_read_and_non
         };
         assert_eq!((sql.is_err(), text.as_str()), (true, batch));
     }
-    assert_eq!(interactive.query_count(), 2);
-    let read = &interactive.session().calls[1];
+    assert_eq!(interactive.query_count(), 3);
+    let read = &interactive.session().calls[2];
     assert_eq!((&read.sql, read.limit), (&query(), 1), "both run the same batch");
     let most = CollectionBudget::default().max_sql_bytes;
     assert!(xml_parameter(read).contains(&format!("largest=\"{most}\"")));
@@ -218,7 +221,7 @@ async fn requests_without_a_statement_get_their_batch_from_one_live_read_and_non
         assert_eq!(row.statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing });
         assert_eq!(row.code.as_ref().unwrap().content, CodeContent::Batch { text: not_read.clone() });
     }
-    assert_eq!(exporting.query_count(), 3);
+    assert_eq!(exporting.query_count(), 4);
     assert!(!exporting.session().calls.iter().any(|call| call.sql.contains("sys.dm_exec_sql_text")));
 }
 
@@ -234,13 +237,13 @@ async fn native_requests_without_a_statement_position_preserve_counters_without_
     let LiveParticipant { point, sql } = &live.census.rows[0];
     assert_eq!(point.request_counters.as_ref().unwrap().cpu_ms, Some(culprit_model::Counter::new(10)));
     assert_eq!((sql, &point.code), (&Err(PayloadUnavailable::Missing), &None));
-    assert_eq!(interactive.query_count(), 1);
+    assert_eq!(interactive.query_count(), 2);
     let mut exporting = baseline_reader(vec![metadata]);
     let frame = crate::activity::census::capture(&mut exporting, None).await.unwrap();
     assert_eq!(frame.rows.len(), 1);
     assert_eq!(frame.rows[0].request_counters.as_ref().unwrap().cpu_ms, Some(culprit_model::Counter::new(10)));
     assert_eq!(frame.rows[0].statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing });
-    assert_eq!(exporting.query_count(), 3);
+    assert_eq!(exporting.query_count(), 4);
 }
 
 #[tokio::test]
@@ -293,8 +296,8 @@ async fn page_wait_targets_share_the_request_identity_without_inventing_a_holder
         let wait = frame.rows[0].wait.as_ref().unwrap();
         assert_eq!(&wait.identified_resources, targets);
         assert!(wait.owners.iter().all(|owner| !owner.is_blocker()));
-        assert_eq!(interactive.query_count(), 2);
-        assert_eq!(exporting.query_count(), 3);
+        assert_eq!(interactive.query_count(), 3);
+        assert_eq!(exporting.query_count(), 4);
     }
 }
 

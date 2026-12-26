@@ -26,14 +26,13 @@ pub fn query(
 }
 
 pub(crate) fn statement(identity: super::super::IdentityDetail, fields: super::super::sql::RequestFields) -> String {
-    use crate::activity::{BLOCKING_OUTPUT_COLUMNS, BLOCKING_OUTPUT_RELATION};
-    let rows =
-        super::super::sql::blocked_rows(fields, &format!(",{BLOCKING_OUTPUT_COLUMNS}"), BLOCKING_OUTPUT_RELATION);
+    use crate::activity::{BLOCKING_OUTPUT_COLUMNS, BLOCKING_OUTPUT_CONTEXT, BLOCKING_OUTPUT_RELATION};
+    let rows = super::super::sql::chosen_rows(fields, &format!(",{BLOCKING_OUTPUT_COLUMNS}"), BLOCKING_OUTPUT_RELATION);
     format!(
-        "{}DECLARE /* culprit */ @output_cohort xml=CONVERT(xml,@P3), @output_population_visible bit=CASE WHEN HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER PERFORMANCE STATE')=1 THEN 1 ELSE 0 END;\n{}{}",
+        "{}DECLARE /* culprit */ @output_cohort xml=CONVERT(xml,@P4), @output_population_visible bit=CASE WHEN HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER PERFORMANCE STATE')=1 THEN 1 ELSE 0 END;\n{}{}",
         super::super::sql::FRAME_CLOCK,
         COHORT_SESSIONS,
-        super::super::sql::request_frame_select_with_context(&rows, identity, fields.policy(), "")
+        super::super::sql::request_frame_select_with_context(&rows, identity, BLOCKING_OUTPUT_CONTEXT)
     )
 }
 pub fn cohort(focus: &BlockingLookup) -> Result<String> {

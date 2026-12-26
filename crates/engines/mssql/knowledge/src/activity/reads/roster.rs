@@ -1,0 +1,245 @@
+//! Who is on the server, as the first of the two statements of a poll sees it.
+//!
+//! The first statement goes once through each view and returns short lists: this roster. Culprit picks the sessions that
+//! matter most from it, and the second statement looks up only their details. Neither needs workspace memory, so a poll
+//! also gets its answer while other queries wait for that memory.
+use super::idle_connections::{self, IdleConnections};
+use super::transactions::{self, OpenTransactions};
+use super::{IdentityDetail, text_list};
+use crate::activity::session_context::{MssqlIdleSessionConnection, MssqlSessionContext, MssqlSessionTransaction};
+use crate::row::{NativeRow, boolean, integer, invalid_data, text};
+use crate::sql_time::native_time;
+use culprit_model::{ActivityScopeBasis, Result, coverage::UnreadAnswer};
+use std::collections::{BTreeMap, BTreeSet};
+
+mod chosen;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+pub use chosen::Chosen;
+
+/// SQL Server numbers its sessions from 1 to 32,767.
+pub type SessionNumber = u16;
+
+/// SQL Server allows no more connections, and a session has seldom more than one request. If a list has more entries, the
+/// poll says that it isn't complete. An entry takes about 60 bytes for a session and 100 for a request. With 5,000
+/// sessions the whole answer had 620 KB, and even the longest lists stay below the 8 MB that a poll may return.
+const MOST_ENTRIES: usize = 32_767;
+
+const AT: &str = "native_observed_at";
+const DATABASE: &str = "database_id";
+const SESSIONS: &str = "sessions";
+const REQUESTS: &str = "requests";
+
+/// The first statement. Its only parameter says whether it looks at the database of the login or at everybody.
+///
+/// The clock is read before the lists. What had begun by then can't belong to somebody who signed in later.
+pub fn query(connections: Option<IdentityDetail>) -> String {
+    let list = |values: &[&str], rest: &str| text_list::select(MOST_ENTRIES + 1, values, rest);
+    format!(
+        "DECLARE /* culprit */ @{AT} datetime2=SYSDATETIME(),@{SESSIONS} varchar(max),@{REQUESTS} varchar(max);
+SELECT @{SESSIONS}={sessions} OPTION(MAXDOP 1);
+SELECT @{REQUESTS}={requests} OPTION(MAXDOP 1);
+{read_transactions}{read_connections}SELECT /* culprit */ CONVERT(varchar(40),@{AT},126) AS {AT},CONVERT(int,DB_ID()) AS {DATABASE},
+ @{SESSIONS} AS {SESSIONS},@{REQUESTS} AS {REQUESTS}{transactions}{connections} OPTION(MAXDOP 1)",
+        sessions = list(
+            &[
+                "s.session_id",
+                "s.database_id",
+                "s.open_transaction_count",
+                "CONVERT(varchar(40),CAST(s.login_time AS datetime2),126)",
+                "s.status",
+            ],
+            "FROM sys.dm_exec_sessions s WHERE s.is_user_process=1 AND s.session_id<>@@SPID",
+        ),
+        requests = list(
+            &[
+                "r.session_id",
+                "r.request_id",
+                "ISNULL(r.database_id,0)",
+                "ISNULL(r.blocking_session_id,0)",
+                "r.wait_type",
+                "r.wait_time",
+                "r.total_elapsed_time",
+                "CONVERT(varchar(40),CAST(r.start_time AS datetime2),126)",
+                "r.status",
+            ],
+            "FROM sys.dm_exec_requests r WHERE r.session_id<>@@SPID",
+        ),
+        read_transactions = transactions::declaration(),
+        read_connections = connections.map(idle_connections::declaration).unwrap_or_default(),
+        transactions = transactions::columns(),
+        connections = connections.map(|_| idle_connections::columns()).unwrap_or_default(),
+    )
+}
+
+#[derive(Debug)]
+struct SeenSession {
+    number: SessionNumber,
+    database: i64,
+    open_transactions: i64,
+    login: String,
+    state: String,
+}
+
+#[derive(Debug)]
+struct SeenRequest {
+    session: SessionNumber,
+    id: i64,
+    database: i64,
+    /// Whoever it waits for. SQL Server has negative numbers for somebody without a session. The workers of a parallel
+    /// request wait for each other, and that isn't somebody else, so it's zero then.
+    waits_for: i64,
+    wait: Option<String>,
+    wait_ms: i64,
+    elapsed_ms: i64,
+    started: String,
+    state: String,
+}
+
+impl SeenSession {
+    fn of([number, database, open_transactions, login, state]: [&str; 5]) -> Option<Self> {
+        Some(Self {
+            number: number.parse().ok()?,
+            database: database.parse().ok()?,
+            open_transactions: open_transactions.parse().ok()?,
+            login: native_time(login).ok()?,
+            state: state.into(),
+        })
+    }
+
+    fn is_signed_in(&self) -> bool {
+        let lifecycle = MssqlSessionContext::lifecycle_from_native_state(&self.state);
+        MssqlSessionContext::login_is_established(&self.login, lifecycle)
+    }
+}
+
+impl SeenRequest {
+    fn of([session, id, database, waits_for, wait, wait_ms, elapsed_ms, started, state]: [&str; 9]) -> Option<Self> {
+        let session: SessionNumber = session.parse().ok()?;
+        let waits_for: i64 = waits_for.parse().ok()?;
+        Some(Self {
+            session,
+            id: id.parse().ok()?,
+            database: database.parse().ok()?,
+            waits_for: if waits_for == i64::from(session) { 0 } else { waits_for },
+            wait: (!wait.is_empty()).then(|| wait.into()),
+            wait_ms: wait_ms.parse().ok()?,
+            elapsed_ms: elapsed_ms.parse().ok()?,
+            started: native_time(started).ok()?,
+            state: state.into(),
+        })
+    }
+
+    fn waits(&self) -> bool {
+        self.wait.is_some() || self.waits_for != 0
+    }
+}
+
+/// Where the session of a row belongs, and what a read knows about it besides the columns of the row.
+#[derive(Clone, Debug)]
+pub struct Presence {
+    pub scope: ActivityScopeBasis,
+    /// Whether the session runs something, also in a database that the poll doesn't look at.
+    pub has_request: bool,
+    pub transaction: Option<MssqlSessionTransaction>,
+    pub connection: Option<MssqlIdleSessionConnection>,
+    /// The session or its request was over before its details were read.
+    pub moved_on: bool,
+    /// The session has begun a request that this poll doesn't show, and that one waits for somebody. So nobody may say that
+    /// the session itself waits for nobody.
+    pub waits_unseen: bool,
+}
+
+impl Presence {
+    /// A read that looks up requests that it already knows needs no roster. Its rows say this themselves.
+    pub fn in_row(row: &NativeRow) -> Result<Self> {
+        let scope = match integer(row, "scope_basis")? {
+            1 => ActivityScopeBasis::RequestDatabase,
+            5 => ActivityScopeBasis::OtherDatabase,
+            _ => return Err(invalid_data()),
+        };
+        let has_request = !boolean(row, "no_current_request")?;
+        Ok(Self { scope, has_request, transaction: None, connection: None, moved_on: false, waits_unseen: false })
+    }
+}
+
+/// Everybody that the first statement saw.
+#[derive(Debug)]
+pub struct Roster {
+    at: String,
+    /// The database of the login.
+    own_database: i64,
+    /// The one that the poll looks at. `None` if it looks at the whole instance.
+    database: Option<i64>,
+    sessions: BTreeMap<SessionNumber, SeenSession>,
+    requests: BTreeMap<SessionNumber, Vec<SeenRequest>>,
+    /// A list reached its limit, so somebody is missing who can matter more than those that are there.
+    is_cut_off: bool,
+    transactions: std::result::Result<OpenTransactions, UnreadAnswer>,
+    connections: IdleConnections,
+}
+
+impl Roster {
+    pub fn read(answer: &NativeRow, of_database: bool) -> Result<Self> {
+        let list = |name| text_list::text(answer, name).ok_or_else(invalid_data);
+        let sessions = text_list::entries(list(SESSIONS)?).ok_or_else(invalid_data)?;
+        let requests = text_list::entries(list(REQUESTS)?).ok_or_else(invalid_data)?;
+        let is_cut_off = sessions.len() > MOST_ENTRIES || requests.len() > MOST_ENTRIES;
+        let sessions =
+            sessions.into_iter().map(SeenSession::of).collect::<Option<Vec<_>>>().ok_or_else(invalid_data)?;
+        let requests =
+            requests.into_iter().map(SeenRequest::of).collect::<Option<Vec<_>>>().ok_or_else(invalid_data)?;
+        // SQL Server lists nobody twice, so there would be no telling which of the two entries is right.
+        let numbers: BTreeSet<_> = sessions.iter().map(|session| session.number).collect();
+        let running: BTreeSet<_> = requests.iter().map(|request| (request.session, request.id)).collect();
+        if numbers.len() < sessions.len() || running.len() < requests.len() {
+            return Err(invalid_data());
+        }
+        let mut by_session = BTreeMap::<_, Vec<_>>::new();
+        for request in requests {
+            by_session.entry(request.session).or_default().push(request);
+        }
+        let own_database = integer(answer, DATABASE)?;
+        Ok(Self {
+            at: native_time(&text(answer, AT)?)?,
+            own_database,
+            database: of_database.then_some(own_database),
+            sessions: sessions.into_iter().map(|session| (session.number, session)).collect(),
+            requests: by_session,
+            is_cut_off,
+            transactions: OpenTransactions::read(answer),
+            connections: IdleConnections::read(answer)?,
+        })
+    }
+
+    /// Why no session of this poll says which transaction it has open.
+    pub fn unread_transactions(&self) -> Option<&UnreadAnswer> {
+        self.transactions.as_ref().err()
+    }
+
+    fn transaction(&self, session: SessionNumber) -> Option<&MssqlSessionTransaction> {
+        self.transactions.as_ref().ok()?.of(session)
+    }
+
+    /// What the session runs in the database that the poll looks at.
+    fn requests_here(&self, session: SessionNumber) -> impl Iterator<Item = &SeenRequest> {
+        let is_here = |request: &&SeenRequest| self.database.is_none_or(|database| request.database == database);
+        self.requests.get(&session).into_iter().flatten().filter(is_here)
+    }
+
+    /// Why a session without a request here belongs to this poll, if it does.
+    fn idle_scope(&self, session: &SeenSession, blocks_here: bool) -> Option<ActivityScopeBasis> {
+        let Some(database) = self.database else { return Some(ActivityScopeBasis::InstanceMember) };
+        let (is_here, has_begun_here) = (session.database == database, self.transaction(session.number).is_some());
+        if !is_here && !blocks_here && !(has_begun_here && session.open_transactions > 0) {
+            return None;
+        }
+        Some(if has_begun_here {
+            ActivityScopeBasis::TransactionDatabase
+        } else if is_here {
+            ActivityScopeBasis::SessionDatabase
+        } else {
+            ActivityScopeBasis::BlockingReference
+        })
+    }
+}

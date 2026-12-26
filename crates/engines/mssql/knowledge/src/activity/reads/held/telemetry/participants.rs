@@ -5,7 +5,7 @@ use crate::{
         MssqlActivityPoint,
         blocking::{BlockingLookup, BlockingRead},
         profile::ActivityBinding,
-        reads::{census_scope::CensusScope, held::census, optional_parts::OptionalPart},
+        reads::{census_scope::CensusScope, held::census},
     },
     row::invalid_data,
 };
@@ -13,12 +13,11 @@ use culprit_model::Result;
 use culprit_protocol::{CollectionBudget, NativeReadContext, activity::ActivityFrame};
 
 const MAX_BASELINE_ROWS: u32 = 500;
-pub const MAX_BASELINE_READER_QUERIES: u32 = 7;
-/// A server that refuses the statement of a poll for one of its optional parts has run nothing of it, and is asked again
-/// without that part.
-pub const MAX_POLL_QUERIES: u32 = MAX_BASELINE_READER_QUERIES + OptionalPart::ALL.len() as u32;
-/// Two local authority checks, the activity, and one participant recheck.
-const CLOSURE_QUERIES: u32 = 8;
+/// What a poll sends at most. The two proofs of the server take up to three each, and the poll itself asks twice: first who
+/// is there, and then for the details of those that matter most.
+pub const MAX_POLL_QUERIES: u32 = 8;
+/// The same for a follow-up about a lock wait, which then looks at the one request again.
+const CLOSURE_QUERIES: u32 = MAX_POLL_QUERIES + 1;
 /// Two additional endpoint snapshots for a selected schema-lock victim.
 const SCHEMA_LOCK_QUERIES: u32 = 2;
 /// The texts of the chain, which are read twice if somebody begins to change a procedure in between, who took the lock,
@@ -26,10 +25,12 @@ const SCHEMA_LOCK_QUERIES: u32 = 2;
 const CHAIN_QUERIES: u32 = 4;
 /// If one of them runs out of time, the driver asks for the state of the session before the next one.
 const AFTER_A_STOP_QUERIES: u32 = 1;
-/// What a follow-up sends at most while the request still waits for a lock on rows or pages.
+/// What a follow-up sends at most while the request still waits for a lock on rows or pages: 14, as everybody around it is
+/// asked about in two statements.
 pub const MAX_ROW_LOCK_QUERIES: u32 = CLOSURE_QUERIES + CHAIN_QUERIES + AFTER_A_STOP_QUERIES;
-/// What it sends at most if the request is gone. The poll had named the chain, so its questions are still asked.
-pub const MAX_ENDED_WAIT_QUERIES: u32 = MAX_BASELINE_READER_QUERIES + CHAIN_QUERIES + AFTER_A_STOP_QUERIES;
+/// What it sends at most if the request is gone: 13. The poll had named the chain, so its questions are still asked.
+pub const MAX_ENDED_WAIT_QUERIES: u32 = MAX_POLL_QUERIES + CHAIN_QUERIES + AFTER_A_STOP_QUERIES;
+/// The most of any follow-up is 16, with the two lists of schema locks.
 pub const MAX_BLOCKING_READER_QUERIES: u32 = MAX_ROW_LOCK_QUERIES + SCHEMA_LOCK_QUERIES;
 
 pub fn census_budget(requested: &CollectionBudget) -> CollectionBudget {

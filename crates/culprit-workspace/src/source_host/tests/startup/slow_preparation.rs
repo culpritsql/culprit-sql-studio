@@ -92,7 +92,7 @@ async fn on(disk: Disk, waits: Vec<Vec<Wait>>, needed: usize) -> Seen {
             tokio::time::sleep(MS(20)).await;
             let polls = of(SHOP, |server| server.censuses);
             seen = seen.or_else(|| (polls > 0).then(Instant::now));
-            let questions = of(SHOP, |server| server.asked(3));
+            let questions = of(SHOP, |server| server.page_questions);
             asked = asked.or_else(|| (questions > 0).then(Instant::now));
             if questions >= needed && until == usize::MAX {
                 until = polls + LATER_POLLS;
@@ -102,7 +102,7 @@ async fn on(disk: Disk, waits: Vec<Vec<Wait>>, needed: usize) -> Seen {
                 gap = gap.max(last.replace(Instant::now()).map_or(Duration::ZERO, |last: Instant| last.elapsed()));
             }
         }
-        (of(SHOP, |server| server.asked(3)), asked.zip(seen).map(|(asked, seen)| asked - seen), gap)
+        (of(SHOP, |server| server.page_questions), asked.zip(seen).map(|(asked, seen)| asked - seen), gap)
     };
     let (asked, after, gap) = super::shard::during(&collector.runtime, &collector.config, &log, script).await;
     slow::becomes(Disk::default());

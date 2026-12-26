@@ -65,7 +65,7 @@ async fn taker(read: Read<'_>) -> LockTaker {
     values.extend([Ok(vec![last]), Ok(vec![row(0, &look)]), Ok(name.into_iter().collect())]);
     let mut current = reader(values, CollectionBudget::default());
     let found = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
-    assert_eq!(current.query_count(), 10, "the texts, the lock and the name, as before");
+    assert_eq!(current.query_count(), 11, "the texts, the lock and the name, as before");
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
     found.answers.into_iter().find(|answer| answer.key.session.id == "55").unwrap().lock.unwrap()
 }

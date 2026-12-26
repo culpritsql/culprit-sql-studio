@@ -20,38 +20,6 @@ pub mod session_context;
 pub mod waiting_tasks;
 pub mod waits;
 
-/// After a sort that was short of a few pages SQL Server asked for up to 6,544 KB in every later run of a poll. Above
-/// 5,120 KB a statement waits in the queue for large grants, behind the very queries that the poll has to see.
-macro_rules! memory_hint {
-    () => {
-        ",USE HINT('DISABLE_ROW_MODE_MEMORY_GRANT_FEEDBACK')"
-    };
-}
-pub const MEMORY_HINT: &str = memory_hint!();
-
-#[derive(Clone, Copy)]
-pub enum QueryPolicy {
-    Activity {
-        /// The server knows the hint against raising the memory of a statement from run to run.
-        keeps_memory: bool,
-    },
-    /// This diagnostic must not request execution workspace memory while investigating grant pressure.
-    MemoryDiagnostic,
-    /// Bounded opt-in metadata lookup avoids the diagnostic itself requesting hash/sort workspace memory.
-    SerialMetadata,
-}
-impl QueryPolicy {
-    pub fn hints(self) -> &'static str {
-        match self {
-            Self::Activity { keeps_memory: true } => {
-                concat!("OPTION(MAXDOP 1", memory_hint!(), ")")
-            }
-            Self::Activity { keeps_memory: false } => "OPTION(MAXDOP 1)",
-            Self::MemoryDiagnostic | Self::SerialMetadata => "OPTION(MAXDOP 1, LOOP JOIN)",
-        }
-    }
-}
-
 pub const REQUEST_COLUMNS: &str = r#"s.session_id,CONVERT(varchar(40),CAST(s.login_time AS datetime2),126) AS session_generation,
   r.request_id,CONVERT(varchar(40),CAST(r.start_time AS datetime2),126) AS request_generation,
   DB_NAME(COALESCE(r.database_id,s.database_id)) AS session_database,r.command,COALESCE(r.status,s.status) AS state,
@@ -190,23 +158,26 @@ pub fn supports_page_info(edition: i64, major: u32, available: bool) -> bool {
             .is_ok_and(|edition| edition.is_managed() || edition.is_boxed() && major >= 15)
 }
 
-pub const BLOCKING_OUTPUT_COLUMNS: &str = "1 AS output_context_collected,@output_population_visible AS output_request_population_visible,output_roster.current_requests AS output_owner_current_requests,output_roster.request_id AS output_owner_request_id,CONVERT(varchar(40),CAST(output_roster.request_generation AS datetime2),126) AS output_owner_request_generation,output_roster.wait_type AS output_owner_wait_type,output_roster.wait_ms AS output_owner_wait_ms,output_roster.sql_handle AS output_owner_sql_handle,output_roster.statement_start AS output_owner_statement_start,output_roster.statement_end AS output_owner_statement_end,output_roster.request_database_id AS output_owner_request_database_id";
-// The cohort is applied before aggregation; no selected-database predicate can hide a MARS sibling.
-pub const BLOCKING_OUTPUT_RELATION: &str = r#" LEFT JOIN (
- SELECT os.session_id,os.login_time,COUNT_BIG(*) AS current_requests,
-  CASE WHEN COUNT_BIG(*)=1 THEN MAX(orr.request_id) END AS request_id,
-  CASE WHEN COUNT_BIG(*)=1 THEN MAX(orr.start_time) END AS request_generation,
-  CASE WHEN COUNT_BIG(*)=1 THEN MAX(orr.wait_type) END AS wait_type,
-  CASE WHEN COUNT_BIG(*)=1 THEN MAX(CASE WHEN orr.wait_type IS NOT NULL THEN orr.wait_time END) END AS wait_ms,
-  CASE WHEN COUNT_BIG(*)=1 THEN MAX(CONVERT(varchar(128),orr.sql_handle,2)) END AS sql_handle,
-  CASE WHEN COUNT_BIG(*)=1 THEN MAX(orr.statement_start_offset) END AS statement_start,
-  CASE WHEN COUNT_BIG(*)=1 THEN MAX(orr.statement_end_offset) END AS statement_end,
-  CASE WHEN COUNT_BIG(*)=1 THEN MAX(orr.database_id) END AS request_database_id
- FROM @output_sessions oc
- JOIN sys.dm_exec_sessions os ON os.session_id=oc.session_id AND os.login_time=oc.login_time
- JOIN sys.dm_exec_requests orr ON orr.session_id=os.session_id AND @output_population_visible=1
- GROUP BY os.session_id,os.login_time) output_roster
- ON output_roster.session_id=b.session_id AND output_roster.login_time=b.login_time"#;
+/// Whether the answer says anything about the requests of others. This belongs to the answer and not to one session.
+pub const BLOCKING_OUTPUT_CONTEXT: &str =
+    "1 AS output_context_collected,@output_population_visible AS output_request_population_visible,";
+pub const BLOCKING_OUTPUT_COLUMNS: &str = "output_roster.current_requests AS output_owner_current_requests,output_roster.request_id AS output_owner_request_id,CONVERT(varchar(40),CAST(output_roster.request_generation AS datetime2),126) AS output_owner_request_generation,output_roster.wait_type AS output_owner_wait_type,output_roster.wait_ms AS output_owner_wait_ms,output_roster.sql_handle AS output_owner_sql_handle,output_roster.statement_start AS output_owner_statement_start,output_roster.statement_end AS output_owner_statement_end,output_roster.request_database_id AS output_owner_request_database_id";
+/// The one request that a session of the cohort runs. No selected database can hide a second one here, and without a
+/// group nothing has to be sorted: for a session outside of the cohort the count is missing.
+pub const BLOCKING_OUTPUT_RELATION: &str = r#"
+ OUTER APPLY (
+  SELECT NULLIF(COUNT_BIG(*),0) AS current_requests,
+   CASE WHEN COUNT_BIG(*)=1 THEN MAX(orr.request_id) END AS request_id,
+   CASE WHEN COUNT_BIG(*)=1 THEN MAX(orr.start_time) END AS request_generation,
+   CASE WHEN COUNT_BIG(*)=1 THEN MAX(orr.wait_type) END AS wait_type,
+   CASE WHEN COUNT_BIG(*)=1 THEN MAX(CASE WHEN orr.wait_type IS NOT NULL THEN orr.wait_time END) END AS wait_ms,
+   CASE WHEN COUNT_BIG(*)=1 THEN MAX(CONVERT(varchar(128),orr.sql_handle,2)) END AS sql_handle,
+   CASE WHEN COUNT_BIG(*)=1 THEN MAX(orr.statement_start_offset) END AS statement_start,
+   CASE WHEN COUNT_BIG(*)=1 THEN MAX(orr.statement_end_offset) END AS statement_end,
+   CASE WHEN COUNT_BIG(*)=1 THEN MAX(orr.database_id) END AS request_database_id
+  FROM @output_sessions oc
+  JOIN sys.dm_exec_requests orr ON orr.session_id=oc.session_id AND @output_population_visible=1
+  WHERE oc.session_id=b.session_id AND oc.login_time=b.login_time) output_roster"#;
 
 pub fn checked_page_wait_participants(columns: &str) -> String {
     let declared = waiting_tasks::DECLARED;

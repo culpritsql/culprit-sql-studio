@@ -70,7 +70,7 @@ async fn a_chain_that_is_gone_still_brings_the_texts_of_what_the_poll_saw() {
     assert!(!last.statement.is_available(), "a whole batch isn't the statement");
     let last = text_of(last.code.as_ref().and_then(RequestCode::batch).unwrap());
     assert!(last.contains("dbo.orders") && !last.contains("private"), "{last}");
-    assert_eq!(current.query_count(), 8, "one query more, whatever the number of sessions");
+    assert_eq!(current.query_count(), 9, "one query more, whatever the number of sessions");
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
 }
 
@@ -117,7 +117,7 @@ async fn a_text_that_the_sessions_still_show_is_not_read_twice() {
     let mut current = reader(replies(vec![waiter(), owner()], true, true), CollectionBudget::default());
     let read = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
     assert!(read.answers.is_empty());
-    assert_eq!(current.query_count(), 9);
+    assert_eq!(current.query_count(), 10);
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
 }
 
@@ -153,7 +153,7 @@ async fn a_text_that_takes_too_long_costs_the_read_only_if_nobody_confirms_the_s
         let mut current = reader(values, CollectionBudget::default());
         current.fixture_session_mut().shutdown = shutdown;
         let read = current.capture_focused_blocking_with_profile(&lookup, None).await;
-        assert_eq!(current.query_count(), 8);
+        assert_eq!(current.query_count(), 9);
         if stop == CollectionStop::TimedOut {
             let read = read.unwrap();
             assert_eq!(read.outcome.binding, FocusedRequestBinding::ParticipantMissing);

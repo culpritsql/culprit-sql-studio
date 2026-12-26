@@ -7,7 +7,7 @@ use crate::value::{Rec, Val};
 use culprit_model::ErrorCode;
 use culprit_mssql_knowledge::plan_cache::reads::grants::fixture::platform;
 use culprit_mssql_knowledge::{
-    activity::reads::{optional_parts::OptionalPart, page_server_reads::Availability},
+    activity::reads::{page_server_reads::Availability, roster},
     instance::AUTHORITY_CHECKS,
     local_source::{self, Detail},
     safety::Admission,
@@ -123,7 +123,7 @@ impl Server {
             server: self,
             answers,
             refuses: None,
-            lacks: &[],
+            hides_transactions: false,
             query_limit: u32::MAX,
             sent: Vec::new(),
             stream: Vec::new(),
@@ -139,8 +139,8 @@ pub(in crate::telemetry) struct ScriptedSession {
     answers: Vec<Answer>,
     /// The login lacks the right for every statement with this part.
     pub(super) refuses: Option<&'static str>,
-    /// It runs nothing of a statement with one of these parts, and is asked again without it.
-    pub(super) lacks: &'static [OptionalPart],
+    /// The login may not read the views about transactions.
+    pub(super) hides_transactions: bool,
     pub(in crate::telemetry) query_limit: u32,
     pub(in crate::telemetry) sent: Vec<String>,
     stream: Vec<Rec>,
@@ -182,12 +182,6 @@ impl SqlServerSession for ScriptedSession {
         if let Some(row) = self.server.proves(sql) {
             return Ok(vec![row]);
         }
-        if let Some(part) = self.lacks.iter().find(|part| part.taken_out_of(sql) != sql) {
-            return Err(match part {
-                OptionalPart::MemoryHint => refusal(ErrorCode::QueryFailed, 10715),
-                OptionalPart::Transactions => refusal(ErrorCode::PermissionDenied, 300),
-            });
-        }
         if self.refuses.is_some_and(|part| sql.contains(part)) {
             return Err(refusal(ErrorCode::PermissionDenied, 300));
         }
@@ -197,22 +191,16 @@ impl SqlServerSession for ScriptedSession {
         });
         let answer = self.answers.iter().find(|(parts, _)| parts.iter().all(|part| asked.contains(part)));
         let mut rows = answer.unwrap_or_else(|| panic!("the script has no answer for:\n{asked}")).1.clone();
+        if roster::fixture::asks_who_is_there(sql) {
+            let everybody = roster::fixture::of(&rows);
+            let refused = roster::fixture::without_transactions;
+            return Ok(vec![if self.hides_transactions { refused(&everybody) } else { everybody }]);
+        }
         // A statement that lists its IDs gets the rows of those alone.
         if sql.contains(") ids(id)") {
             let listed =
                 |id| parameters.iter().any(|one| matches!(one, SqlParameter::Integer(listed) if *listed == id));
             rows.retain(|row| listed(crate::read::integer(row, "id").unwrap()));
-        }
-        if self.lacks.contains(&OptionalPart::Transactions) {
-            let unknown =
-                ["transaction_id", "transaction_start", "transaction_opened_by_user", "transaction_log_bytes"];
-            let without = |row: &Rec| {
-                let row = replace(row, &unknown.map(|column| (column, Val::Null)));
-                // The database of the transaction comes first, and then the one of its session.
-                let is_listed_for_it = crate::read::integer(&row, "scope_basis").is_ok_and(|basis| basis == 2);
-                if is_listed_for_it { replace(&row, &[("scope_basis", Val::Int(3))]) } else { row }
-            };
-            rows = rows.iter().map(without).collect();
         }
         Ok(rows)
     }

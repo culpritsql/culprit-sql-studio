@@ -27,6 +27,7 @@ use culprit_model::{
 use culprit_model::{error::ErrorCode, wait_resources::WaitResourceKind};
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::native_test_support::scripted::{self, page_targets as native, replace};
+use culprit_protocol::activity::CountedSessions;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, NativeReadContext, ReadQueryMetrics, SourceShutdown,
     TelemetryStream, collector_fleet::DiagnosticAnalysisIssue,
@@ -69,6 +70,7 @@ impl RetainedScenario {
         };
         native.native_rows = self.rows.len() as u32;
         native.observations = self.rows.len() as u32;
+        native.counted = CountedSessions::default();
         native.coverage = StateSourceCoverage::collected(self.activity_source.source.clone(), native.observations);
         let capture = CaptureIdentity {
             observation_id: "controlled-identity-witness-original".into(),

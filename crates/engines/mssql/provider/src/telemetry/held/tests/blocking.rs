@@ -6,6 +6,7 @@ use crate::value::{Rec, Val};
 use culprit_mssql_knowledge::activity::reads::held::blocking::fixture::{bound, owner, reader, replies, waiter};
 use culprit_mssql_knowledge::activity::reads::held::fixture::details;
 use culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::participant;
+use culprit_mssql_knowledge::activity::reads::roster::fixture::position;
 use culprit_mssql_knowledge::{
     activity::{
         blocking::{BlockingLookup, BlockingRead},
@@ -65,10 +66,10 @@ async fn seen_by<R: SqlServerSession>(mut original: ActivityReader<R>) -> (Block
 #[test]
 fn the_follow_up_may_send_every_query_that_a_chain_can_need_and_keeps_every_tighter_limit() {
     let budget = bounded_budget(&CollectionBudget::default());
-    assert_eq!(budget.max_queries, 16);
+    assert_eq!(budget.max_queries, 17);
     let poll = bounded("mssql.activity", &CollectionBudget::default()).max_queries;
-    assert_eq!(poll, 10, "only the tries without a part that the server refused are beyond eight");
-    assert_eq!(ReadSession::budget_after_setup(budget.clone()).unwrap().max_queries, 15);
+    assert_eq!(poll, 9);
+    assert_eq!(ReadSession::budget_after_setup(budget.clone()).unwrap().max_queries, 16);
     assert_eq!(budget.statement_timeout_ms, 1_000);
     assert_eq!(budget.total_timeout_ms, 15_000);
     assert_eq!(budget.max_snapshot_rows, 500);
@@ -113,7 +114,7 @@ async fn the_real_blocking_reader_observes_once_and_reuses_its_completed_native_
     assert_eq!(capture.query_count(), 0);
     let read = capture.observe().await.unwrap();
     let captured_queries = capture.query_count();
-    assert_eq!(captured_queries, 9);
+    assert_eq!(captured_queries, 10);
     assert_eq!(read.frame.rows.len(), 2);
     assert!(capture.verify().await.unwrap());
     assert_eq!(capture.query_count(), captured_queries, "verification cannot start a second native read");
@@ -163,7 +164,7 @@ async fn focused_safety_profile_checks_the_selected_source_and_the_original_conn
             let read = result.unwrap();
             assert_eq!(read.frame.rows.len(), 2);
             assert!(capture.verify().await.unwrap());
-            assert_eq!(capture.query_count(), 9);
+            assert_eq!(capture.query_count(), 10);
         }
         assert_eq!(capture.close().await, SourceShutdown::Quiescent);
     }
@@ -202,8 +203,8 @@ pub(super) fn answers(server: Server) -> Vec<Answer> {
                 culprit_mssql_knowledge::activity::reads::held::blocking::metadata_locks::fixture::entries(),
             ),
         ),
-        (&["sys.dm_exec_sql_text("], vec![details(0, "SELECT id FROM dbo.orders")]),
-        (&["sys.dm_exec_sessions", "@targets xml"], vec![participant(0, &sessions[0])]),
+        (&["sys.dm_exec_sql_text("], vec![details(1, "SELECT id FROM dbo.orders")]),
+        (&["sys.dm_exec_sessions", "@targets xml"], vec![participant(position(&sessions, "42"), &sessions[0])]),
         (&["sys.dm_exec_sessions"], sessions),
     ]
 }
@@ -215,9 +216,8 @@ pub(super) async fn question(server: Server) -> BlockingRequest {
     BlockingRequest { lookup: seen_by(census).await.0, profile: None }
 }
 
-pub(super) async fn script(read: &CaptureRead, server: Server, lacks: &'static [OptionalPart]) -> Captured {
+pub(super) async fn script(read: &CaptureRead, server: Server) -> Captured {
     let sources = |read: &BlockingRead| vec![read.frame.snapshot.coverage.source.clone()];
-    let mut session = server.answering(answers(server));
-    session.lacks = lacks;
+    let session = server.answering(answers(server));
     capture(read, question(server).await, session, sources).await
 }

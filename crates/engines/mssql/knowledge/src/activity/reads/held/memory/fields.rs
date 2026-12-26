@@ -77,7 +77,7 @@ pub fn inventory_sql(shared_scope: bool, workload_group_scope: bool) -> String {
     if workload_group_scope {
         probes.push(workload_group::inventory_sql());
     }
-    format!("{} {}", probes.join(" UNION ALL "), super::super::sql::QueryPolicy::MemoryDiagnostic.hints())
+    format!("{} {}", probes.join(" UNION ALL "), super::super::sql::LOOP_JOINS_ONLY)
 }
 impl Layout {
     pub async fn read<R: SqlServerSession>(reader: &mut R, owner: &crate::local_source::Context) -> Result<Self> {

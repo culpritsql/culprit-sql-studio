@@ -26,7 +26,7 @@ pub fn reservations() -> String {
         r#"SELECT TOP (@P1) /* culprit */ mg.session_id,mg.request_id,mg.pool_id,mg.resource_semaphore_id AS semaphore_id,
   mg.granted_memory_kb,mg.is_next_candidate
 {REQUESTS}{OF_THIS_DATABASE} {hints}"#,
-        hints = super::super::sql::QueryPolicy::MemoryDiagnostic.hints()
+        hints = super::super::sql::LOOP_JOINS_ONLY
     )
 }
 
@@ -47,7 +47,6 @@ pub fn observation(
         r#"SELECT {request},
   CASE WHEN r.request_id IS NULL THEN 1 ELSE 0 END AS no_current_request,
   CASE WHEN r.database_id=DB_ID() THEN 1 ELSE 5 END AS scope_basis,
-  CAST(NULL AS bigint) AS transaction_id,CAST(NULL AS varchar(40)) AS transaction_start,
   mg.session_id AS grant_session_id,mg.request_id AS grant_request_id,
   CONVERT(varchar(40),CAST(mg.request_time AS datetime2),126) AS grant_requested_without_offset,
   CONVERT(varchar(40),CAST(mg.grant_time AS datetime2),126) AS grant_granted_without_offset,
@@ -66,5 +65,5 @@ pub fn observation(
     );
     // No ranking, grouping, plans or full text in the current-grant probe. Those could add a memory grant to the
     // diagnostic itself. The row cap still does not bound all work of native DMV/session/request joins.
-    super::super::sql::request_frame_query(&rows, identity, super::super::sql::QueryPolicy::MemoryDiagnostic)
+    super::super::sql::request_frame_query(&rows, identity)
 }

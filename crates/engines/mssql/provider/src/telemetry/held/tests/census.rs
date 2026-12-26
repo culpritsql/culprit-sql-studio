@@ -6,7 +6,7 @@ use culprit_model::ActivityScopeBasis;
 use culprit_mssql_knowledge::activity::reads::held::fixture::{census_row, metadata};
 use culprit_mssql_knowledge::activity::reads::{
     census_scope::CensusScope,
-    held::telemetry::participants::{Census, MAX_BASELINE_READER_QUERIES, MAX_POLL_QUERIES},
+    held::telemetry::participants::{Census, MAX_POLL_QUERIES},
 };
 use culprit_mssql_knowledge::session::scripted::refusal;
 
@@ -36,13 +36,7 @@ fn baseline_budget_is_shared_by_native_and_frozen_owners_without_loosening_tight
     assert_eq!(bounded_budget(&strict), strict);
 }
 
-pub(super) async fn script(
-    read: &CaptureRead,
-    server: Server,
-    shared: bool,
-    lacks: &'static [OptionalPart],
-    refused: &Arc<RefusedParts>,
-) -> Captured {
+pub(super) async fn script(read: &CaptureRead, server: Server, shared: bool, hides_transactions: bool) -> Captured {
     let (scope, basis) = if shared {
         (CensusScope::Instance(Box::new(super::instance(server).await.0)), 6)
     } else {
@@ -50,38 +44,22 @@ pub(super) async fn script(
     };
     let session = server.reports(&replace(&metadata(42), &[("scope_basis", Val::Int(basis))]));
     let mut session = server.answering(vec![(&["sys.dm_exec_sessions"], vec![session])]);
-    session.lacks = lacks;
+    session.hides_transactions = hides_transactions;
     let sources = |frame: &<Census as HeldRequest>::Frame| vec![frame.snapshot.coverage.source.clone()];
-    capture_sharing(refused, read, Census { scope, profile: None }, session, sources).await
+    capture(read, Census { scope, profile: None }, session, sources).await
 }
 
-/// Each statement beyond those of a healthy poll replaces one that the server refused before it ran.
+/// A login without the right loses the transactions and nothing else, so the poll doesn't ask again.
 #[tokio::test]
-async fn a_poll_asks_again_only_without_what_the_server_refused_and_remembers_it() {
+async fn a_poll_sends_the_same_statements_whatever_the_server_refuses() {
     for (id, shared) in [("mssql.activity", false), ("mssql.instance-activity", true)] {
         let read = row(id);
         let servers = if shared { &[Server::Boxed(16)][..] } else { Server::admitted_by(read.sql.admission) };
         for &server in servers {
-            let healthy = script(read, server, shared, &[], &Arc::default()).await.statements;
-            assert!(healthy.len() <= MAX_BASELINE_READER_QUERIES as usize, "{id} sends {server:?} {}", healthy.len());
-            let has_every_part = |sql: &String| OptionalPart::ALL.iter().all(|part| part.taken_out_of(sql) != *sql);
-            let at = healthy.iter().position(has_every_part).unwrap();
-            for lacks in REFUSED {
-                let refused = Arc::default();
-                let mut tries = vec![healthy[at].clone()];
-                for part in lacks {
-                    tries.push(part.taken_out_of(tries.last().unwrap()));
-                }
-                let mut first = healthy.clone();
-                drop(first.splice(at..=at, tries.clone()));
-                assert!(first.len() <= MAX_POLL_QUERIES as usize);
-                let mut next = healthy.clone();
-                next[at] = tries.pop().unwrap();
-                for (poll, expected) in [("first", &first), ("next", &next), ("third", &next)] {
-                    let sent = script(read, server, shared, lacks, &refused).await.statements;
-                    assert_eq!(sent, *expected, "{id}, {server:?} refuses {lacks:?}, {poll} poll");
-                }
-            }
+            let healthy = script(read, server, shared, false).await.statements;
+            assert!(healthy.len() <= MAX_POLL_QUERIES as usize, "{id} sends {server:?} {}", healthy.len());
+            let refused = script(read, server, shared, true).await.statements;
+            assert_eq!(refused, healthy, "{id}, {server:?}");
         }
     }
 }
@@ -89,11 +67,11 @@ async fn a_poll_asks_again_only_without_what_the_server_refused_and_remembers_it
 /// One poll of a database on SQL Server, which reports this row.
 async fn poll(
     session: &Rec,
-    lacks: &'static [OptionalPart],
+    hides_transactions: bool,
     refuses: Option<&'static str>,
 ) -> culprit_model::Result<<Census as HeldRequest>::Frame> {
     let mut io = Server::Boxed(16).answering(vec![(&["sys.dm_exec_sessions"], vec![session.clone()])]);
-    (io.lacks, io.refuses) = (lacks, refuses);
+    (io.hides_transactions, io.refuses) = (hides_transactions, refuses);
     let budget = crate::capture_budgets::after_setup(budget(row("mssql.activity"))).unwrap();
     io.query_limit = budget.max_queries;
     let options = ReadOptions { budget, identity: IdentityDetail::Endpoint };
@@ -128,7 +106,7 @@ fn in_transaction() -> [Rec; 2] {
 #[tokio::test]
 async fn a_poll_without_the_transactions_lists_everybody_and_names_the_right_that_it_lacks() {
     for session in in_transaction() {
-        let healthy = poll(&session, &[], None).await.unwrap();
+        let healthy = poll(&session, false, None).await.unwrap();
         assert_eq!(healthy.snapshot.coverage.unread_transactions, None);
         let mut known = healthy.rows;
         let [one] = known.as_mut_slice() else { panic!("{known:?}") };
@@ -140,15 +118,13 @@ async fn a_poll_without_the_transactions_lists_everybody_and_names_the_right_tha
             one.scope = ActivityScopeBasis::SessionDatabase;
         }
         assert_eq!(one.open_transactions, Some(1));
-        for lacks in [REFUSED[2], REFUSED[3]] {
-            let read = poll(&session, lacks, None).await.unwrap();
-            assert_eq!(read.rows, known, "only the transaction is missing");
-            let coverage = &read.snapshot.coverage;
-            assert!(coverage.is_valid() && coverage.fully_observed(), "nobody is missing");
-            assert_eq!(read.snapshot.counted.idle_in_transaction, None);
-            let said = coverage.missing_rows_message().unwrap().render();
-            assert!(said.contains("which transactions") && said.contains("VIEW SERVER STATE"), "{said}");
-        }
+        let read = poll(&session, true, None).await.unwrap();
+        assert_eq!(read.rows, known, "only the transaction is missing");
+        let coverage = &read.snapshot.coverage;
+        assert!(coverage.is_valid() && coverage.fully_observed(), "nobody is missing");
+        assert_eq!(read.snapshot.counted.idle_in_transaction, None);
+        let said = coverage.missing_rows_message().unwrap().render();
+        assert!(said.contains("which transactions") && said.contains("VIEW SERVER STATE"), "{said}");
     }
 }
 
@@ -156,20 +132,16 @@ async fn a_poll_without_the_transactions_lists_everybody_and_names_the_right_tha
 /// as if nobody waited.
 #[tokio::test]
 async fn a_login_that_sees_only_itself_gets_an_error_with_the_right_and_no_empty_poll() {
-    for lacks in [REFUSED[2], REFUSED[3]] {
-        let error = poll(&session(0), lacks, None).await.err().unwrap();
-        assert_eq!(error.code, culprit_model::ErrorCode::PermissionDenied);
-        assert!(error.message.contains("sees no session but its own"), "{}", error.message);
-        assert!(error.message.contains("VIEW SERVER"), "{}", error.message);
-    }
+    let error = poll(&session(0), true, None).await.err().unwrap();
+    assert_eq!(error.code, culprit_model::ErrorCode::PermissionDenied);
+    assert!(error.message.contains("sees no session but its own"), "{}", error.message);
+    assert!(error.message.contains("VIEW SERVER"), "{}", error.message);
 }
 
 /// Without the sessions there is no poll, so its answer has to be the refusal and never the limit.
 #[tokio::test]
 async fn a_server_that_refuses_the_sessions_too_still_says_what_it_refuses() {
     let expected = refusal(culprit_model::ErrorCode::PermissionDenied, 300).into_error();
-    for lacks in REFUSED {
-        let error = poll(&session(1), lacks, Some("sys.dm_exec_sessions")).await.err().unwrap();
-        assert_eq!(error.code, expected.code, "{lacks:?}");
-    }
+    let error = poll(&session(1), true, Some("sys.dm_exec_sessions")).await.err().unwrap();
+    assert_eq!(error.code, expected.code);
 }

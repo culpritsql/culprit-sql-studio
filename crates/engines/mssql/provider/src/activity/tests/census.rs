@@ -8,7 +8,7 @@ use culprit_protocol::activity::ActivityBlockingStatus;
 async fn quiet_user_sessions_keep_library_lifetimes_and_exact_counters_without_a_sql_text_read() {
     let mut reader = reader(vec![Ok(vec![census_row(55, None, "Sleeping")])], IdentityDetail::Endpoint);
     let (live, _) = crate::live::collect_native_from(&mut reader, false).await.unwrap();
-    assert_eq!(reader.query_count(), 1);
+    assert_eq!(reader.query_count(), 2);
     assert_eq!(reader.session().closed, 1);
     assert!(!reader.session().calls.iter().any(|call| call.sql.contains("sys.dm_exec_sql_text")));
     let participant = &live.census.rows[0];
@@ -27,7 +27,7 @@ async fn quiet_user_sessions_keep_library_lifetimes_and_exact_counters_without_a
     assert!(native.tds_protocol_version.is_none() && native.request_connection_id.is_none());
     assert_eq!(native.elapsed_ms.as_deref(), Some("123456"));
     assert_ne!(native.elapsed_ms, context.login_age_ms.map(String::from));
-    assert!(reader.session().calls[0].sql.contains("s.total_elapsed_time AS session_elapsed_ms"));
+    assert!(reader.session().calls[1].sql.contains("s.total_elapsed_time AS session_elapsed_ms"));
     assert_eq!(native.session_database_id.as_deref(), Some("7"));
     assert_eq!(native.session_database_name.as_deref(), Some("shop"));
     assert!(native.request_database_id.is_none());
@@ -45,10 +45,10 @@ async fn quiet_rows_do_not_expand_the_existing_active_request_sql_enrichment_pop
     );
     let (live, _) = crate::live::collect_native_from(&mut reader, false).await.unwrap();
     assert_eq!(live.census.rows.len(), 2);
-    assert_eq!(reader.query_count(), 2);
+    assert_eq!(reader.query_count(), 3);
     assert_eq!(reader.session().closed, 1);
-    assert_eq!(reader.session().calls[1].sql, culprit_mssql_knowledge::statement_texts::query());
-    assert!(!xml_parameter(&reader.session().calls[1]).contains("session="), "nobody asks for the last batch");
+    assert_eq!(reader.session().calls[2].sql, culprit_mssql_knowledge::statement_texts::query());
+    assert!(!xml_parameter(&reader.session().calls[2]).contains("session="), "nobody asks for the last batch");
     let active = live.census.rows.iter().find(|row| row.point.key.session.id == "42").unwrap();
     assert!(active.point.key.request.is_some());
     assert_eq!(active.sql.as_deref(), Ok("SELECT 1"));
@@ -70,7 +70,7 @@ async fn same_session_projection_preserves_signed_native_elapsed_zero_unknown_an
         let (live, _) = result.unwrap();
         let native = live.census.rows[0].point.session_context.as_ref().unwrap().native.as_deref().unwrap();
         assert_eq!(native.elapsed_ms.as_deref(), expected);
-        assert_eq!(reader.query_count(), 1);
+        assert_eq!(reader.query_count(), 2);
     }
 }
 
@@ -94,6 +94,6 @@ async fn malformed_or_missing_native_elapsed_is_refused_and_the_original_source_
         let result = crate::live::collect_native_from(&mut reader, false).await;
         assert_eq!(reader.session().closed, 1);
         assert!(result.is_err());
-        assert_eq!(reader.query_count(), 1);
+        assert_eq!(reader.query_count(), 2);
     }
 }

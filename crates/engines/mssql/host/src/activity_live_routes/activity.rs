@@ -197,7 +197,7 @@ async fn bound_live_projects_current_prior_quiet_page_waits_and_detail_notes() {
         1433,
         culprit_model::Environment::Production,
         Some(1),
-        vec![Ok(vec![azure_row(42), idle_blocker]), Ok(vec![details(0, "SELECT 1"), details(1, last)])],
+        vec![Ok(vec![azure_row(42), idle_blocker]), Ok(vec![details(0, last), details(1, "SELECT 1")])],
     )
     .unwrap();
     let live = MssqlBinding(driver).live().await.unwrap();
@@ -300,8 +300,6 @@ async fn the_live_row_names_a_blocker_exactly_when_the_census_has_one() {
 
 #[tokio::test]
 async fn bound_activity_census_preserves_selection_mars_and_idle_connection_evidence() {
-    let other =
-        replace(&azure_row(42), &[("scope_basis", Val::Int(5)), ("session_database", Val::Text("elsewhere".into()))]);
     let unknown = replace(
         &azure_row(43),
         &[
@@ -313,8 +311,7 @@ async fn bound_activity_census_preserves_selection_mars_and_idle_connection_evid
         ],
     );
     let request = plain_activity_request();
-    let (mut source, _) =
-        open_source(azure_census_replies(database_context(5), vec![other, unknown]), &request, Some(1));
+    let (mut source, _) = open_source(azure_census_replies(database_context(5), vec![unknown]), &request, Some(1));
     let description = source.describe().await.unwrap();
     let rows = observations(drain(source.as_mut(), TelemetryStream::ActivityObservations).await);
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
@@ -493,7 +490,7 @@ async fn bound_measured_profile_admission_enforces_exact_owner_and_retirement_th
         assert_eq!(description.observation.activity().unwrap().database_writable, Some(writable));
         let _ = drain(source.as_mut(), TelemetryStream::ActivityObservations).await;
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-        assert_eq!(source.query_count(), 4);
+        assert_eq!(source.query_count(), 5);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         assert_eq!(trace.close_count(), 1);
     }

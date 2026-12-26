@@ -68,31 +68,18 @@ async fn one_batched_original_cohort_precedes_count_and_preserves_the_ordinary_m
     assert!(unpacking.contains("oc.x.value('@id[1]','int')") && unpacking.contains("oc.x.value('@login[1]'"));
     // With the XML list inside, SQL Server prices the statement so high that in a memory incident it never gets its memory.
     assert!(!metadata.contains(".nodes("), "{metadata}");
-    let group = metadata.split("FROM @output_sessions oc").nth(1).unwrap().split(") output_roster").next().unwrap();
-    assert!(group.contains("os.session_id=oc.session_id AND os.login_time=oc.login_time"));
-    assert!(!group.contains("database_id=DB_ID()"));
-    assert!(!group.contains("TOP"));
-    assert!(!group.contains("OVER("));
+    let requests = metadata.split("FROM @output_sessions oc").nth(1).unwrap().split(") output_roster").next().unwrap();
+    assert!(requests.contains("oc.session_id=b.session_id AND oc.login_time=b.login_time"));
+    assert!(!requests.contains("database_id=DB_ID()"));
+    assert!(!requests.contains("TOP"));
     assert!(cohort.matches("<session ").count() <= MAX_COHORT_SESSIONS);
     assert!(cohort.contains(&format!("id=\"{}\"", lookup.origin.as_origin().actor.session.id)));
     for owner in &lookup.owner_sessions {
         assert!(cohort.contains(&format!("id=\"{}\"", owner.id)));
     }
-    let ordinary = sql::metadata(IdentityDetail::Endpoint, RequestFields::COMMON);
+    let ordinary = sql::chosen_sessions(IdentityDetail::Endpoint, RequestFields::COMMON);
     assert!(!ordinary.contains("output_cohort"));
     assert!(!ordinary.contains("output_owner_"));
-}
-
-/// Joined last, the blocker makes SQL Server sort whole rows a second time, and with 450 sessions that sort spills. A poll
-/// of the whole instance asks for less memory the other way.
-#[test]
-fn a_request_finds_its_blocker_before_the_rows_get_wide() {
-    let blocker = "LEFT MERGE JOIN sys.dm_exec_sessions b ON b.session_id=r.blocking_session_id)\n  ON r.session_id=";
-    let blocking = super::statement(IdentityDetail::Endpoint, RequestFields::COMMON);
-    assert_eq!(blocking.matches(blocker).count(), 1, "{blocking}");
-    assert!(blocking.contains("LEFT MERGE JOIN (sys.dm_exec_requests r"));
-    let ordinary = sql::metadata(IdentityDetail::Endpoint, RequestFields::COMMON);
-    assert!(!ordinary.contains(blocker) && ordinary.contains("b ON b.session_id=r.blocking_session_id"));
 }
 
 #[tokio::test]
@@ -101,7 +88,7 @@ async fn the_same_focused_reader_retains_native_session_output_and_one_request_w
     let mut reader =
         reader(replies(vec![native_waiter(Some(1)), native_owner()], true, true), CollectionBudget::default());
     let capture = reader.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
-    assert_eq!(reader.query_count(), 9);
+    assert_eq!(reader.query_count(), 10);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     let point = blocking_session_point(&capture.frame.rows);
     let [owner] = point.owners.as_slice() else { panic!() };
@@ -120,7 +107,7 @@ async fn null_or_multiple_native_requests_keep_session_blocking_without_output_r
         let mut reader =
             reader(replies(vec![native_waiter(count), native_owner()], true, true), CollectionBudget::default());
         let capture = reader.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
-        assert_eq!(reader.query_count(), 9);
+        assert_eq!(reader.query_count(), 10);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         let point = blocking_session_point(&capture.frame.rows);
         let [owner] = point.owners.as_slice() else { panic!() };
@@ -139,7 +126,7 @@ async fn unsupported_or_null_complete_visibility_never_promotes_a_visible_single
         let row = replace(&native_waiter(Some(1)), &[("output_request_population_visible", visibility)]);
         let mut reader = reader(replies(vec![row, native_owner()], true, true), CollectionBudget::default());
         let captured = reader.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
-        assert_eq!(reader.query_count(), 9);
+        assert_eq!(reader.query_count(), 10);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         let point = blocking_session_point(&captured.frame.rows);
         let [owner] = point.owners.as_slice() else { panic!() };

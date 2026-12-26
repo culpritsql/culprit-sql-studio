@@ -31,9 +31,9 @@ impl SqlServerSession for ObservedRead {
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         let integers = parameters
             .iter()
-            .map(|parameter| match parameter {
-                Parameter::Integer(value) => *value,
-                _ => panic!("this controlled native metadata fixture expects only integer arguments"),
+            .filter_map(|parameter| match parameter {
+                Parameter::Integer(value) => Some(*value),
+                _ => None,
             })
             .collect();
         self.calls.lock().unwrap().push((integers, limit));
@@ -123,16 +123,16 @@ async fn actual_reader_uses_all_instance_parameter_preserves_cross_database_mars
     for actor in &frame.rows {
         assert_eq!(actor.scope, ActivityScopeBasis::InstanceMember);
     }
-    assert_eq!(reader.query_count(), 7, "the real source additionally pays SET1 under the unchanged8 ceiling");
+    assert_eq!(reader.query_count(), 8);
     assert!(reader.verify().await.unwrap());
-    assert_eq!(reader.query_count(), 7);
-    assert_eq!(calls.lock().unwrap()[3], (vec![501, 0], 501));
+    assert_eq!(reader.query_count(), 8);
+    assert_eq!(calls.lock().unwrap()[3..5], [(vec![0], 1), (vec![1000, 0], 1000)]);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
 async fn wrong_requested_member_edition_unknown_role_or_native_process_stops_without_promoting_a_database_frame() {
-    for case in ["target", "edition", "role", "process", "frame-population"] {
+    for case in ["target", "edition", "role", "process"] {
         let mut resource = instance().await;
         let mut replies = script(8, vec![actor(0, "other_db", 8)]);
         match case {
@@ -143,7 +143,6 @@ async fn wrong_requested_member_edition_unknown_role_or_native_process_stops_wit
                 replies[1] =
                     Ok(vec![replace(&crate::instance::test_support::epoch(100), &[("started_at_ticks", Val::Null)])])
             }
-            "frame-population" => replies[3] = Ok(vec![replace(&actor(0, "shop", 7), &[("scope_basis", Val::Int(1))])]),
             _ => unreachable!(),
         }
         let subject = CollectionSubject::Shared { resource };
@@ -157,7 +156,7 @@ async fn wrong_requested_member_edition_unknown_role_or_native_process_stops_wit
 
 #[tokio::test]
 async fn process_role_recovery_or_transport_changes_and_late_errors_do_not_complete_an_instance_census() {
-    for case in ["process", "role", "recovery", "transport", "late-error", "caller7"] {
+    for case in ["process", "role", "recovery", "transport", "late-error", "caller8"] {
         let subject = CollectionSubject::Shared { resource: instance().await };
         let mut budget = bounded_budget(&CollectionBudget::default());
         let mut replies = script(8, vec![actor(0, "other_db", 8)]);
@@ -178,11 +177,11 @@ async fn process_role_recovery_or_transport_changes_and_late_errors_do_not_compl
         }
         let mut io = FakeRead::new(replies).with_generation(1);
         if case == "transport" {
-            io = io.change_generation_at(4);
+            io = io.change_generation_at(5);
         }
-        if case == "caller7" {
-            budget.max_queries = 7;
-            io = io.with_query_limit(6);
+        if case == "caller8" {
+            budget.max_queries = 8;
+            io = io.with_query_limit(7);
         }
         if case == "late-error" {
             io.shutdown = SourceShutdown::Unconfirmed;
@@ -190,7 +189,7 @@ async fn process_role_recovery_or_transport_changes_and_late_errors_do_not_compl
         let (mut reader, _) = observed_reader(io, &subject, &budget);
         assert!(reader.observe().await.is_err(), "{case}");
         if case == "transport" {
-            assert_eq!(reader.query_count(), 4, "no native dispatch under a replacement transport");
+            assert_eq!(reader.query_count(), 5, "no native dispatch under a replacement transport");
         }
         assert_eq!(
             reader.close().await,
@@ -222,13 +221,13 @@ async fn empty_partial_prefix_and_cancelled_census_keep_native_coverage_and_unco
         assert!(reader.verify().await.unwrap());
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
-    let mut io = FakeRead::new(script(8, vec![actor(0, "shop", 7)])).with_generation(1).pause_on_query(4);
+    let mut io = FakeRead::new(script(8, vec![actor(0, "shop", 7)])).with_generation(1).pause_on_query(5);
     io.shutdown = SourceShutdown::Unconfirmed;
     let (mut reader, _) = observed_reader(io, &subject, &budget);
     assert!(tokio::time::timeout(std::time::Duration::from_millis(10), reader.observe()).await.is_err());
-    assert_eq!(reader.query_count(), 4);
+    assert_eq!(reader.query_count(), 5);
     assert_eq!(reader.close().await, SourceShutdown::Unconfirmed);
-    assert_eq!(reader.query_count(), 4);
+    assert_eq!(reader.query_count(), 5);
 }
 
 #[tokio::test]
@@ -245,7 +244,7 @@ async fn limited_visibility_retains_instance_rows_only_as_an_explicit_partial_po
     assert_eq!(frame.snapshot.coverage.error_code, Some(ErrorCode::PermissionDenied));
     assert_eq!(frame.snapshot.coverage.stopped, Some(CollectionStop::SourceUnavailable));
     assert_eq!(frame.rows.len(), 1);
-    assert_eq!(reader.query_count(), 7);
+    assert_eq!(reader.query_count(), 8);
     assert!(reader.verify().await.unwrap());
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
@@ -273,8 +272,8 @@ async fn boxed_and_managed_instance_census_uses_the_same_known_native_profile_ro
             assert_eq!(frame.snapshot.database_writable, None);
             assert_eq!(frame.rows.len(), 1);
             assert!(reader.verify().await.unwrap());
-            assert_eq!(reader.query_count(), 7);
-            assert_eq!(calls.lock().unwrap()[3], (vec![501, 0], 501));
+            assert_eq!(reader.query_count(), 8);
+            assert_eq!(calls.lock().unwrap()[3..5], [(vec![0], 1), (vec![1000, 0], 1000)]);
             assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         }
     }
@@ -294,7 +293,7 @@ async fn unknown_azure_or_older_native_profile_never_becomes_an_instance_census_
         assert!(reader.observe().await.is_err(), "native{edition}/{major}");
         assert!(reader.query_count() <= 2);
         assert!(
-            calls.lock().unwrap().iter().all(|(parameters, _)| parameters != &[501, 0]),
+            calls.lock().unwrap().iter().all(|(parameters, _)| parameters.is_empty()),
             "no instance census was dispatched for native{edition}/{major}",
         );
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -312,7 +311,7 @@ async fn boxed_instance_keeps_exact_database_acquisition_witness_final_fences_an
         "changed-process",
         "changed-transport",
         "late-error",
-        "caller7",
+        "caller8",
     ] {
         let mut resource = instance_on(3).await;
         let mut budget = bounded_budget(&CollectionBudget::default());
@@ -337,11 +336,11 @@ async fn boxed_instance_keeps_exact_database_acquisition_witness_final_fences_an
         }
         let mut io = FakeRead::new(replies).with_generation(1);
         if case == "changed-transport" {
-            io = io.change_generation_at(4);
+            io = io.change_generation_at(5);
         }
-        if case == "caller7" {
-            budget.max_queries = 7;
-            io = io.with_query_limit(6);
+        if case == "caller8" {
+            budget.max_queries = 8;
+            io = io.with_query_limit(7);
         }
         if case == "late-error" {
             io.shutdown = SourceShutdown::Unconfirmed;
@@ -350,7 +349,7 @@ async fn boxed_instance_keeps_exact_database_acquisition_witness_final_fences_an
         let (mut reader, _) = observed_reader(io, &subject, &budget);
         assert!(reader.observe().await.is_err(), "{case}");
         if case == "changed-transport" {
-            assert_eq!(reader.query_count(), 4);
+            assert_eq!(reader.query_count(), 5);
         }
         assert_eq!(
             reader.close().await,

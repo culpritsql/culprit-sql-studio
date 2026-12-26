@@ -1,7 +1,7 @@
 //! Installed SQL Server Live binding and session-action qualification tests through `MssqlBinding`.
 use super::super::super::MssqlBinding;
 use culprit_model::{Environment, SessionAction, error::ErrorCode};
-use culprit_mssql::activity::reads::held::fixture::details;
+use culprit_mssql::activity::reads::held::fixture::{details, idle};
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::native_test_support::scripted::{self, activity_metadata, replace};
 use culprit_provider_contract::Provider;
@@ -43,7 +43,7 @@ async fn production_live_binding_keeps_census_and_omits_action_authority() {
     assert!(live.session_actions.is_empty());
     assert!(live.session_action_route.is_none());
     assert_eq!(live.sessions[0].sql.as_deref(), Some("SELECT original_statement"));
-    assert_eq!(trace.calls().len(), 2);
+    assert_eq!(trace.calls().len(), 3);
     assert_eq!(trace.close_count(), 1);
 }
 
@@ -64,7 +64,7 @@ async fn a_live_view_keeps_its_sessions_if_their_sql_does_not_come() {
         assert_eq!((live.sessions.len(), live.sessions[0].reads), (1, Some(20.0)));
         assert!(live.sessions[0].sql.is_none());
         assert_eq!(live.notes.iter().map(|note| note.as_str()).collect::<Vec<_>>(), [says]);
-        assert_eq!((trace.calls().len(), trace.close_count()), (2, 1));
+        assert_eq!((trace.calls().len(), trace.close_count()), (3, 1));
     }
 }
 
@@ -92,7 +92,7 @@ async fn nonproduction_live_binding_retains_verified_action_target_and_terminate
     assert_eq!(action.context.target.database(), database.as_ref());
     assert!(action.statement.is_some(), "retain the original native handle and offsets");
     assert_eq!(live.session_actions, vec![SessionAction::Terminate]);
-    assert_eq!(trace.calls().len(), 5);
+    assert_eq!(trace.calls().len(), 6);
     assert_eq!(trace.close_count(), 1);
 }
 
@@ -131,25 +131,27 @@ async fn missing_member_or_denied_authority_keeps_live_sessions_without_action_t
 }
 
 #[tokio::test]
-async fn foreign_database_sessions_remain_visible_without_action_targets() {
+async fn a_blocker_in_another_database_is_shown_without_an_action_target() {
     let authority = live_authority();
-    let foreign = replace(
-        &activity_metadata(42),
-        &[("session_database", Val::Text("other_database".into())), ("scope_basis", Val::Int(5))],
-    );
+    let elsewhere = [
+        ("session_database", Val::Text("other_database".into())),
+        ("scope_basis", Val::Int(4)),
+        ("transaction_id", Val::Null),
+    ];
+    let foreign = replace(&idle(55), &elsewhere);
     let replies = vec![
         Ok(vec![live_platform()]),
         Ok(vec![authority.clone()]),
-        Ok(vec![foreign]),
+        Ok(vec![activity_metadata(42), foreign]),
         Ok(vec![authority]),
-        Ok(vec![details(0, "SELECT foreign_context")]),
+        Ok(vec![details(0, "SELECT foreign_context"), details(1, "SELECT original_statement")]),
     ];
     let (driver, trace) =
         scripted::provider_in_environment("fixture.invalid", 1433, Environment::Development, Some(1), replies).unwrap();
     let (live, _) = MssqlBinding(driver).live_with_database().await.unwrap();
-    assert_eq!(live.sessions[0].database.as_deref(), Some("other_database"));
-    assert!(live.sessions[0].action_target.is_none());
-    assert!(live.session_actions.is_empty());
-    assert_eq!(trace.calls().len(), 5);
+    let session = |id: &str| live.sessions.iter().find(|session| session.id == id).unwrap();
+    assert_eq!(session("55").database.as_deref(), Some("other_database"));
+    assert!(session("55").action_target.is_none() && session("42").action_target.is_some());
+    assert_eq!(trace.calls().len(), 6);
     assert_eq!(trace.close_count(), 1);
 }

@@ -54,8 +54,7 @@ pub fn observation_for(identity: IdentityDetail, availability: Availability, sel
     };
     let requests = format!(
         r#"{},CASE WHEN r.request_id IS NULL THEN 1 ELSE 0 END AS no_current_request,
- CASE WHEN r.database_id=DB_ID() THEN 1 ELSE 5 END AS scope_basis,
- CAST(NULL AS bigint) AS transaction_id,CAST(NULL AS varchar(40)) AS transaction_start"#,
+ CASE WHEN r.database_id=DB_ID() THEN 1 ELSE 5 END AS scope_basis"#,
         sql::request_columns(availability)
     );
     let of_task = waiting_tasks::of_task();
@@ -84,12 +83,7 @@ pub fn observation_for(identity: IdentityDetail, availability: Availability, sel
     // SQL Server decides itself whether it shows its workers. The documented right only tells whether an answer has them
     // all, and a successful filtered request join never proves actor absence or full visibility.
     let permission = super::super::visibility::SERVER_STATE;
-    let select = sql::request_frame_select_with_context(
-        &rows,
-        identity,
-        sql::QueryPolicy::SerialMetadata,
-        "@worker_visibility AS worker_visibility,",
-    );
+    let select = sql::request_frame_select_with_context(&rows, identity, "@worker_visibility AS worker_visibility,");
     format!(
         "{clock}DECLARE /* culprit */ @worker_visibility bit={permission};\n{declared}{listed}{select}",
         clock = sql::FRAME_CLOCK,

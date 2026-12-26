@@ -23,10 +23,12 @@ pub const CURRENT_DATABASE_SCOPE: i64 = 1;
 pub mod census_scope;
 pub mod fields;
 mod idle_connections;
-pub mod optional_parts;
 pub mod page_server_reads;
+pub mod roster;
 pub mod session_context;
 pub mod sql;
+mod text_list;
+mod transactions;
 pub mod visibility;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum IdentityDetail {

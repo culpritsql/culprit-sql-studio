@@ -1,5 +1,5 @@
-use crate::activity::reads::IdentityDetail;
 use crate::activity::reads::held::{ActivityReader, ReadOptions};
+use crate::activity::reads::{IdentityDetail, roster};
 use crate::row::{NativeRow, Val};
 use crate::session::{ReadResult, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
@@ -166,6 +166,9 @@ impl SqlServerSession for FakeRead {
         row_limit: usize,
     ) -> ReadResult<Vec<NativeRow>> {
         self.calls.push(Call { sql: sql.to_owned(), parameters, limit: row_limit });
+        if let Some(everybody) = roster::fixture::answer(sql, self.replies.front()) {
+            return Ok(everybody);
+        }
         self.replies.pop_front().expect("unexpected native read")
     }
     fn queries(&self) -> u32 {

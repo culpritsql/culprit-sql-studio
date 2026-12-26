@@ -2,7 +2,9 @@ use crate::activity::MssqlActivityPoint;
 use crate::activity::blocking::BlockingLookup;
 use crate::activity::reads::held::database_context::fixture::row as authority;
 use crate::activity::reads::held::fixture::{details, metadata, with_session};
+use crate::activity::reads::held::page_targets::fixture::participant;
 use crate::activity::reads::held::{ActivityReader, IdentityDetail, ReadOptions};
+use crate::activity::reads::roster::fixture::position;
 use crate::instance::fixture::{epoch, metadata as platform};
 use crate::row::{NativeRow, Val, replace};
 use crate::session::ReadResult;
@@ -69,13 +71,13 @@ impl Answers {
 
 pub fn replies(rows: Vec<NativeRow>, observed: bool, enrich: bool) -> Vec<Reply> {
     let nobody = || vec![replace(&authority(3), &[("replica_id", Val::Null)])];
-    let check = || Ok(vec![crate::activity::reads::held::page_targets::fixture::participant(0, &waiter())]);
+    let check = observed.then(|| Ok(vec![participant(position(&rows, "42"), &waiter())]));
     let text = || Ok(vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")]);
     Answers {
         server: bound,
         sessions: Ok(if rows.is_empty() { nobody() } else { rows }),
         locks: Vec::new(),
-        check: observed.then(check),
+        check,
         parts: enrich.then(text).into_iter().collect(),
     }
     .in_order()

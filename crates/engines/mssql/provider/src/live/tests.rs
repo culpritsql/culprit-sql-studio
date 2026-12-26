@@ -33,7 +33,7 @@ async fn production_live_reads_keep_the_original_query_count_and_do_not_acquire_
     ]);
     let (live, database) = collect_native_from(&mut reader, false).await.unwrap();
     assert_eq!(live.census.context.target.database(), Some(&database));
-    assert_eq!(reader.query_count(), 2);
+    assert_eq!(reader.query_count(), 3);
     assert!(live.action_context.is_none());
     assert_eq!(live.census.rows[0].sql.as_deref(), Ok("SELECT original_statement"));
 }
@@ -55,7 +55,7 @@ async fn nonproduction_targets_keep_the_original_native_key_and_verified_member_
     assert_eq!(context, &target().context);
     assert_eq!(live.census.rows[0].point.key, target().activity);
     assert!(live.census.rows[0].point.statement_identity.is_some(), "retain the original native handle and offsets");
-    assert_eq!(reader.query_count(), 5);
+    assert_eq!(reader.query_count(), 6);
 }
 
 #[tokio::test]
@@ -137,7 +137,7 @@ async fn a_late_or_refused_question_about_the_sql_costs_only_the_sql() {
         replies.extend([Ok(vec![authority()]), reply]);
         let mut reader = activity_reader(replies);
         let (live, _) = collect_native_from(&mut reader, true).await.unwrap();
-        assert_eq!((live.census.rows.len(), reader.query_count()), (1, 5));
+        assert_eq!((live.census.rows.len(), reader.query_count()), (1, 6));
         assert!(live.census.rows[0].sql.is_err());
         assert_eq!(live.missing, [MissingPart { part: AnswerPart::Statements, reason }]);
         assert!(live.action_context.is_some() && live.notes.is_empty());
@@ -151,7 +151,7 @@ async fn sessions_of_a_server_that_is_too_slow_for_its_second_check_stay_but_nob
     replies.push(Err(ReadError::Stopped(CollectionStop::TimedOut)));
     let mut reader = activity_reader(replies);
     let (live, _) = collect_native_from(&mut reader, true).await.unwrap();
-    assert_eq!((live.census.rows.len(), reader.query_count()), (1, 4));
+    assert_eq!((live.census.rows.len(), reader.query_count()), (1, 5));
     assert!(live.action_context.is_none());
     assert_eq!(live.notes.len(), 1);
     assert_eq!(live.missing, [MissingPart { part: AnswerPart::Statements, reason: MissingReason::NotInTime }]);

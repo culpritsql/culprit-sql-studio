@@ -1697,7 +1697,7 @@ mod tests {
         assert_eq!(outcome.state, SourceState::Collected);
         let said = outcome.reason_text().unwrap();
         assert!(said.starts_with("The server didn't show which transactions the sessions have open"), "{said}");
-        assert!(said.contains("asks for it again after an hour") && said.contains("the right SEE TRANSACTIONS"));
+        assert!(said.contains("the right SEE TRANSACTIONS"), "{said}");
         let nobody = StateSourceCoverage::collected("sessions".into(), 0);
         assert!(!nobody.with_unread_transactions(Some(refused)).is_valid(), "nobody was there to have one");
     }

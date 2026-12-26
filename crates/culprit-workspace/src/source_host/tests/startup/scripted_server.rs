@@ -12,6 +12,7 @@ use culprit_core::telemetry::{ExportedRecord, RecipeSelector};
 use culprit_evidence::analytical::{catalog::LogicalCatalog, envelope::Envelope};
 use culprit_evidence::delivery::recovery::{TypedRecoveryRecords, reopen};
 use culprit_mssql::activity::reads::held::fixture::{awaiting_command, census_row, details, without_statement};
+use culprit_mssql::activity::reads::roster;
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql::sql_parameter::SqlParameter;
 use culprit_mssql::statement_texts;
@@ -133,6 +134,8 @@ pub(super) struct Server {
     pub(super) chains_last: bool,
     /// The rows of the chain in the last poll.
     chained: Vec<NativeRow>,
+    /// Who was there when somebody asked. The next statement is about them.
+    seen: Vec<NativeRow>,
     /// `None` if nobody set up the event session.
     pub(super) deadlocks: Option<Vec<ScriptedDeadlock>>,
     /// The first statement that fits runs into its time limit. The server confirms its end.
@@ -152,6 +155,8 @@ pub(super) struct Server {
     /// Each scripted investigation that somebody asked, and when.
     pub(super) investigated: Vec<(&'static str, DateTime<Utc>)>,
     pub(super) statements: Vec<(String, usize)>,
+    /// How often somebody asked about a request that waited for a page.
+    pub(super) page_questions: usize,
 }
 
 impl Server {
@@ -173,6 +178,7 @@ impl Server {
             chains: vec![],
             chains_last: false,
             chained: vec![],
+            seen: vec![],
             deadlocks: None,
             stalls: None,
             followup,
@@ -184,6 +190,7 @@ impl Server {
             plans: BTreeMap::new(),
             investigated: vec![],
             statements,
+            page_questions: 0,
         }
     }
 
@@ -350,6 +357,10 @@ impl Server {
                 };
                 asked.split("<row ").skip(1).filter_map(checked).collect()
             }
+            1 if roster::fixture::asks_who_is_there(sql) => {
+                self.seen = self.everybody(sql.contains("idle_connection_scope"), now);
+                vec![roster::fixture::of(&self.seen)]
+            }
             1 => {
                 let rights = [
                     ("page_info_available", Val::Int(1)),
@@ -359,27 +370,9 @@ impl Server {
                 ];
                 vec![self.row(&with(&context, &rights), now)]
             }
-            2 if !sql.contains("idle_connection_scope") && self.chains_last && !self.chained.is_empty() => {
-                self.chained.iter().map(|row| self.row(row, now)).collect()
-            }
-            // The whole question about a chain begins with the same view as a poll, and by then its sessions are gone.
-            2 if !sql.contains("idle_connection_scope") => vec![self.row(&census_row(NAMED, None, "Sleeping"), now)],
-            2 => {
-                if self.hour.is_some() {
-                    self.first_census = None;
-                }
-                self.first_census.get_or_insert(now);
-                let waits = self.waits.get(self.censuses).map_or(&[][..], Vec::as_slice);
-                let named = self.row(&census_row(NAMED, None, "Sleeping"), now);
-                let chained = self.chains.iter().filter(|chain| chain.seen_by == self.censuses);
-                let chained = chained.flat_map(|chain| chain.rows(self, now)).collect::<Vec<_>>();
-                let rows = waits.iter().map(|wait| self.waiting(wait, now)).chain([named]).chain(chained.clone());
-                let rows = rows.map(self.as_polled).collect();
-                self.chained = chained;
-                self.censuses += 1;
-                rows
-            }
+            3 if matches!(parameters[2], SqlParameter::Text(_)) => std::mem::take(&mut self.seen),
             3 => {
+                self.page_questions += 1;
                 let [_, SqlParameter::Integer(session), _] = parameters else { panic!("{parameters:?}") };
                 let last =
                     self.waits.get(self.censuses - 1).into_iter().flatten().find(|wait| wait.session == *session);
@@ -400,6 +393,31 @@ impl Server {
             }
             _ => panic!("nobody expected {sql}"),
         }
+    }
+
+    /// Everybody whom a poll sees, or the question about a chain. Whoever asks picks from them, and the next statement
+    /// is about those.
+    fn everybody(&mut self, is_poll: bool, now: DateTime<Utc>) -> Vec<NativeRow> {
+        if !is_poll && self.chains_last && !self.chained.is_empty() {
+            return self.chained.iter().map(|row| self.row(row, now)).collect();
+        }
+        let named = self.row(&census_row(NAMED, None, "Sleeping"), now);
+        if !is_poll {
+            // By then the sessions of the chain are gone.
+            return vec![named];
+        }
+        if self.hour.is_some() {
+            self.first_census = None;
+        }
+        self.first_census.get_or_insert(now);
+        let waits = self.waits.get(self.censuses).map_or(&[][..], Vec::as_slice);
+        let chained = self.chains.iter().filter(|chain| chain.seen_by == self.censuses);
+        let chained = chained.flat_map(|chain| chain.rows(self, now)).collect::<Vec<_>>();
+        let rows = waits.iter().map(|wait| self.waiting(wait, now)).chain([named]).chain(chained.clone());
+        let rows = rows.map(self.as_polled).collect();
+        self.chained = chained;
+        self.censuses += 1;
+        rows
     }
 
     /// The requests that may write to a page are those of the last poll. The reader asks in the middle of its question
@@ -425,10 +443,6 @@ impl Server {
     /// How often somebody asked for the counters of the hour.
     pub(super) fn reads_of_the_hour(&self) -> usize {
         self.statements.iter().filter(|(sql, _)| ClosingHour::is_counted_by(sql)).count()
-    }
-
-    pub(super) fn asked(&self, parameters: usize) -> usize {
-        self.statements.iter().filter(|(_, count)| *count == parameters).count()
     }
 }
 

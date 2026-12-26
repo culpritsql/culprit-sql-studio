@@ -1,11 +1,10 @@
 //! Only the ordinary census requests these native session facts. Focused request projections stay unchanged.
 use super::fields::{age, value};
-use crate::activity::session_context::{
-    MssqlRequestExecution, MssqlSessionContext, MssqlSessionTimeTokens, MssqlSessionTransaction,
-};
+use super::roster::Presence;
+use crate::activity::session_context::{MssqlRequestExecution, MssqlSessionContext, MssqlSessionTimeTokens};
 use crate::row::{
-    NativeRow, RowError, integer, invalid_data, optional_boolean, optional_count, optional_counter,
-    optional_signed_integer, optional_text, text,
+    NativeRow, RowError, integer, invalid_data, optional_count, optional_counter, optional_signed_integer,
+    optional_text, text,
 };
 use crate::sql_time::native_time;
 use culprit_model::identity::SessionLifecycle;
@@ -24,8 +23,7 @@ const COLUMNS: &str = "1 AS session_context_collected,s.database_id AS session_d
  CONVERT(varchar(36),r.connection_id) AS request_connection_id,\
  r.transaction_id AS request_transaction_id,r.nest_level AS request_nest_level,\
  CONVERT(varchar(16),r.query_plan_hash,2) AS request_plan_hash,\
- r.granted_query_memory AS request_reserved_pages,\
- tx.is_user_transaction AS transaction_opened_by_user,tx.log_bytes AS transaction_log_bytes";
+ r.granted_query_memory AS request_reserved_pages";
 /// What Query Store calls a running statement. SQL Server 2012 doesn't have these columns.
 const STATEMENT_NAMES: &str = "CONVERT(varchar(128),r.statement_sql_handle,2) AS request_statement_handle,\
  r.statement_context_id AS request_statement_context";
@@ -45,7 +43,7 @@ pub fn decode(
     row: &NativeRow,
     key: &ActivityKey,
     idle: bool,
-    no_current_request: bool,
+    presence: &Presence,
 ) -> Result<Option<ActivitySessionContext<MssqlSessionContext>>, RowError> {
     if value(row, "session_context_collected").is_err() {
         return Ok(None);
@@ -70,11 +68,11 @@ pub fn decode(
             session_database_id: optional_counter(row, "session_database_id")?,
             session_database_name: optional_text(row, "session_database_name")?,
             request_database_id: optional_counter(row, "request_database_id")?,
-            has_current_request: key.request.is_some() || !no_current_request,
+            has_current_request: key.request.is_some() || presence.has_request,
             request_connection_id: optional_text(row, "request_connection_id")?,
-            idle_connection: super::idle_connections::decode(row, idle && established && key.request.is_none())?,
+            idle_connection: presence.connection.clone().filter(|_| idle && established),
             request: key.request.is_some().then(|| request(row)).transpose()?,
-            transaction: transaction(row)?,
+            transaction: presence.transaction.clone(),
             times: MssqlSessionTimeTokens {
                 login_without_offset: key.session.generation.clone(),
                 last_request_start_without_offset: optional_text(row, "last_request_start")?
@@ -105,18 +103,6 @@ fn request(row: &NativeRow) -> Result<MssqlRequestExecution, RowError> {
         plan_hash: optional_text(row, "request_plan_hash")?,
         reserved_memory_bytes: reserved_pages.map(|pages| Counter::new(pages.get().saturating_mul(PAGE_BYTES))),
     })
-}
-
-fn transaction(row: &NativeRow) -> Result<Option<MssqlSessionTransaction>, RowError> {
-    let Some(id) = optional_counter(row, "transaction_id")? else {
-        return Ok(None);
-    };
-    Ok(Some(MssqlSessionTransaction {
-        id,
-        began_without_offset: optional_text(row, "transaction_start")?.map(|value| native_time(&value)).transpose()?,
-        opened_by_user: optional_boolean(row, "transaction_opened_by_user")?,
-        log_bytes: optional_count(row, "transaction_log_bytes")?,
-    }))
 }
 
 pub fn established_login(native: &str) -> bool {

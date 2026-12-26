@@ -1,0 +1,288 @@
+//! Which sessions of the roster a poll shows, and what each of them was doing.
+//!
+//! The two statements of a poll see two moments, and SQL Server gives the number of a session that ended to the next one.
+//! So the details belong to a session only if its login time is the same, and to a request only if its number and its
+//! start are the same too. Otherwise the poll shows what the roster says, and that the session has moved on.
+//! If a session waits by then in a request that nobody shows, the chain can go on behind it, and its row says so.
+use super::{Presence, Roster, SeenRequest, SeenSession, SessionNumber};
+use crate::activity::waits::is_lock_wait_type;
+use crate::row::{NativeRow, Val, invalid_data, optional_counter, optional_signed_integer, optional_text};
+use crate::sql_time::native_time;
+use culprit_model::{ActivityScopeBasis, Result};
+use culprit_protocol::activity::CountedSessions;
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet},
+};
+
+/// In the order in which a poll keeps them.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Matters {
+    HoldsOthersUp,
+    WaitsForSomebody,
+    Waits,
+    Runs,
+    HasATransaction,
+    Nothing,
+}
+
+struct Actor<'a> {
+    session: &'a SeenSession,
+    request: Option<&'a SeenRequest>,
+    scope: ActivityScopeBasis,
+}
+
+/// The sessions that a poll shows.
+pub struct Chosen<'a> {
+    roster: &'a Roster,
+    actors: Vec<Actor<'a>>,
+    /// How many it would show without a limit.
+    pub in_scope: usize,
+    pub counted: CountedSessions,
+}
+
+impl Roster {
+    /// The sessions that matter most, and how many there are of each kind.
+    ///
+    /// Whoever holds others up comes first, so a session that waits is never shown without the one that it waits for, as
+    /// long as SQL Server shows that one at all. Then come those that wait for another session, the longest wait first,
+    /// those that wait for something else, those that run, those that only have a transaction open, the oldest first, and
+    /// at last everybody else.
+    pub fn choose(&self, most: usize) -> Chosen<'_> {
+        let blockers: BTreeSet<_> = self.requests.values().flatten().map(|request| request.waits_for).collect();
+        let here = self.sessions.keys().flat_map(|session| self.requests_here(*session));
+        let blockers_here: BTreeSet<_> = here.map(|request| request.waits_for).collect();
+        let (mut waiting, mut running, mut idle_in_transaction) = (0, 0, 0);
+        let mut actors = Vec::new();
+        for session in self.sessions.values() {
+            let transaction = self.transaction(session.number);
+            let since = transaction.and_then(|open| open.began_without_offset.as_deref());
+            let number = i64::from(session.number);
+            let place = |matters, lasts: Option<i64>, request: Option<&SeenRequest>| {
+                let matters = if blockers.contains(&number) { Matters::HoldsOthersUp } else { matters };
+                (matters, Reverse(lasts), since.is_none(), since, session.number, request.map(|request| request.id))
+            };
+            let mut runs_here = false;
+            for request in self.requests_here(session.number) {
+                runs_here = true;
+                running += 1;
+                waiting += u32::from(request.waits());
+                let (matters, lasts) = if request.waits_for != 0 {
+                    (Matters::WaitsForSomebody, request.wait.is_some().then_some(request.wait_ms))
+                } else if request.wait.is_some() {
+                    (Matters::Waits, Some(request.elapsed_ms))
+                } else {
+                    (Matters::Runs, Some(request.elapsed_ms))
+                };
+                let scope = match self.database {
+                    Some(_) => ActivityScopeBasis::RequestDatabase,
+                    None => ActivityScopeBasis::InstanceMember,
+                };
+                let request = Some(request);
+                actors.push((place(matters, lasts, request), Actor { session, request, scope }));
+            }
+            let idle_scope = || self.idle_scope(session, blockers_here.contains(&number));
+            let Some(scope) = (!runs_here).then(idle_scope).flatten() else { continue };
+            idle_in_transaction += u32::from(transaction.is_some() || session.open_transactions > 0);
+            let matters = if session.open_transactions > 0 { Matters::HasATransaction } else { Matters::Nothing };
+            actors.push((place(matters, None, None), Actor { session, request: None, scope }));
+        }
+        let in_scope = actors.len();
+        actors.sort_by(|(one, _), (other, _)| one.cmp(other));
+        actors.truncate(most);
+        let counted = CountedSessions {
+            // A request can wait for another reason than a lock, so that kind has no count of its own.
+            waiting_for_lock: None,
+            waiting: Some(waiting),
+            running: Some(running),
+            // Without its transactions the roster also leaves out sessions that have one here and are in another database.
+            idle_in_transaction: self.transactions.is_ok().then_some(idle_in_transaction),
+        };
+        Chosen { roster: self, actors: actors.into_iter().map(|(_, actor)| actor).collect(), in_scope, counted }
+    }
+}
+
+/// Who a session is. That stays the same as long as it is signed in, whatever it runs.
+const WHO: [&str; 6] =
+    ["program_name", "login_name", "host_name", "client_interface_name", "host_process_id", "client_version"];
+
+impl Chosen<'_> {
+    /// Whether the server has more sessions than these.
+    pub fn is_cut_off(&self) -> bool {
+        self.roster.is_cut_off || self.in_scope > self.actors.len()
+    }
+
+    /// The parameter that names these sessions for the second statement: a 1 at the position of each number, and a 0 for
+    /// everybody else. With a list of numbers the server would go through the whole list for each of its sessions.
+    pub fn parameter(&self) -> String {
+        let mut wanted = Vec::new();
+        for position in self.actors.iter().map(|actor| usize::from(actor.session.number)) {
+            wanted.resize(wanted.len().max(position), '0');
+            if let Some(this) = position.checked_sub(1).and_then(|index| wanted.get_mut(index)) {
+                *this = '1';
+            }
+        }
+        wanted.into_iter().collect()
+    }
+
+    /// One row for each of these sessions, from the answer to the second statement.
+    pub fn rows(&self, answer: &[NativeRow]) -> Result<Vec<(NativeRow, Presence)>> {
+        let details = Details::of(answer, self.roster.own_database)?;
+        let (mut rows, mut known) = (Vec::with_capacity(self.actors.len()), BTreeSet::new());
+        for actor in &self.actors {
+            let session = (actor.session.number.to_string(), actor.session.login.clone());
+            let same_session = details.by_session.get(&session).map_or(&[][..], Vec::as_slice);
+            let (row, presence) = self.row(actor, same_session, &details)?;
+            // If a session has ended, none of its requests can be proven any more. It is still there only once.
+            if known.insert((actor.session.number, optional_counter(&row, "request_id")?)) {
+                rows.push((row, presence));
+            }
+        }
+        Ok(rows)
+    }
+
+    fn row(
+        &self,
+        actor: &Actor<'_>,
+        same_session: &[&NativeRow],
+        details: &Details<'_>,
+    ) -> Result<(NativeRow, Presence)> {
+        let (roster, session) = (self.roster, actor.session);
+        // Between two sights of the same login the number was never somebody else's.
+        let is_its_own = |began: &str| !same_session.is_empty() || began <= roster.at.as_str();
+        let transaction = roster.transaction(session.number);
+        let transaction = transaction.filter(|open| open.began_without_offset.as_deref().is_some_and(is_its_own));
+        let waits_unseen = self.waits_unseen(session.number, same_session)?;
+        let mut presence = Presence {
+            scope: actor.scope,
+            has_request: waits_unseen || roster.requests.contains_key(&session.number),
+            transaction: transaction.cloned(),
+            connection: None,
+            moved_on: false,
+            waits_unseen,
+        };
+        for row in same_session {
+            if actor.is_in(row)? {
+                presence.connection = roster.connections.of(session.number);
+                return Ok(((*row).clone(), presence));
+            }
+        }
+        presence.moved_on = true;
+        // SQL Server resets a pooled session before its next login, and has already ended its request by then.
+        let request = actor.request.filter(|request| session.is_signed_in() && is_its_own(&request.started));
+        Ok((self.as_seen(session, request, same_session.first().copied(), details), presence))
+    }
+
+    /// Whether one of these rows of a session waits for somebody and belongs to a request that isn't shown.
+    fn waits_unseen(&self, session: SessionNumber, same_session: &[&NativeRow]) -> Result<bool> {
+        for row in same_session {
+            if !waits_for_somebody(session, row)? {
+                continue;
+            }
+            let mut is_shown = false;
+            for actor in self.actors.iter().filter(|actor| actor.session.number == session) {
+                is_shown |= actor.is_in(row)?;
+            }
+            if !is_shown {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// What the roster says, in the columns of the second statement. Those before the number of the session describe the
+    /// server, and all others the session.
+    fn as_seen(
+        &self,
+        session: &SeenSession,
+        request: Option<&SeenRequest>,
+        who: Option<&NativeRow>,
+        details: &Details<'_>,
+    ) -> NativeRow {
+        let words = |value: &str| Val::Text(value.into());
+        let name_of = |database| details.databases.get(&database).cloned().unwrap_or(Val::Null);
+        let mut seen = BTreeMap::from([
+            ("session_id", Val::Int(session.number.into())),
+            ("session_generation", words(&session.login)),
+            ("open_transaction_count", Val::Int(session.open_transactions)),
+            ("state", words(request.map_or(&session.state, |request| &request.state))),
+            ("session_context_collected", Val::Int(1)),
+            ("native_session_state", words(&session.state)),
+            ("session_database_id", Val::Int(session.database)),
+            ("session_database_name", name_of(session.database)),
+            ("session_database", name_of(request.map_or(session.database, |request| request.database))),
+        ]);
+        if let Some(request) = request {
+            seen.extend([
+                ("request_id", Val::Int(request.id)),
+                ("request_generation", words(&request.started)),
+                ("request_database_id", Val::Int(request.database)),
+                ("elapsed_ms", Val::Int(request.elapsed_ms)),
+                ("blocking_session_id", Val::Int(request.waits_for)),
+            ]);
+            if let Some(wait) = &request.wait {
+                seen.extend([("wait_type", words(wait)), ("wait_ms", Val::Int(request.wait_ms))]);
+            }
+            let blocker = SessionNumber::try_from(request.waits_for).ok();
+            if let Some(blocker) = blocker.and_then(|number| self.roster.sessions.get(&number)) {
+                seen.insert("blocker_generation", words(&blocker.login));
+            }
+        }
+        let mut of_the_session = false;
+        NativeRow::new(details.template.columns().map(|(name, value)| {
+            of_the_session |= name == "session_id";
+            let known = || seen.get(name).or_else(|| who.filter(|_| WHO.contains(&name))?.get(name));
+            let value = if of_the_session { known().unwrap_or(&Val::Null) } else { value };
+            (name, value.clone())
+        }))
+    }
+}
+
+/// A request whose own threads wait for each other names its own session.
+fn waits_for_somebody(session: SessionNumber, row: &NativeRow) -> Result<bool> {
+    let blocker = optional_signed_integer(row, "blocking_session_id")?.unwrap_or(0);
+    let wait = optional_text(row, "wait_type")?;
+    Ok(blocker != 0 && blocker != i64::from(session) || wait.is_some_and(|wait| is_lock_wait_type(&wait)))
+}
+
+/// The answer to the second statement.
+struct Details<'a> {
+    /// The server answers with a row even if none of the sessions is left.
+    template: &'a NativeRow,
+    /// By the number and the login time.
+    by_session: BTreeMap<(String, String), Vec<&'a NativeRow>>,
+    /// The names of the databases that the answer mentions.
+    databases: BTreeMap<i64, Val>,
+}
+
+impl<'a> Details<'a> {
+    fn of(answer: &'a [NativeRow], own_database: i64) -> Result<Self> {
+        let template = answer.first().ok_or_else(invalid_data)?;
+        let own_name = template.get("database_name").cloned().unwrap_or(Val::Null);
+        let mut databases = BTreeMap::from([(own_database, own_name)]);
+        let mut by_session = BTreeMap::<_, Vec<_>>::new();
+        for row in answer {
+            let session = (optional_counter(row, "session_id")?, optional_text(row, "session_generation")?);
+            let (Some(number), Some(login)) = session else { continue };
+            by_session.entry((number, native_time(&login)?)).or_default().push(row);
+            if let (Some(Val::Int(id)), Some(name)) = (row.get("session_database_id"), row.get("session_database_name"))
+            {
+                databases.entry(*id).or_insert_with(|| name.clone());
+            }
+        }
+        Ok(Self { template, by_session, databases })
+    }
+}
+
+impl Actor<'_> {
+    /// Whether this row of the same session is about the same request, or about none like the roster.
+    fn is_in(&self, row: &NativeRow) -> Result<bool> {
+        let id = optional_counter(row, "request_id")?;
+        let Some(request) = self.request else { return Ok(id.is_none()) };
+        let started = optional_text(row, "request_generation")?.map(|at| native_time(&at)).transpose()?;
+        Ok(id == Some(request.id.to_string()) && started.as_deref() == Some(&request.started))
+    }
+}
+
+#[cfg(test)]
+mod tests;

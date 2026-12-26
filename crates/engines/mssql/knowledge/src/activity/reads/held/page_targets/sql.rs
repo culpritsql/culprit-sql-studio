@@ -26,7 +26,6 @@ pub fn observation(
         r#"SELECT {request},
  CASE WHEN r.request_id IS NULL THEN 1 ELSE 0 END AS no_current_request,
  CASE WHEN r.database_id=DB_ID() THEN 1 ELSE 5 END AS scope_basis,
- CAST(NULL AS bigint) AS transaction_id,CAST(NULL AS varchar(40)) AS transaction_start,
  {task}
  FROM sys.dm_exec_requests r
  JOIN sys.dm_exec_sessions s ON s.session_id=r.session_id
@@ -42,7 +41,6 @@ pub fn observation(
     // https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-os-tasks-transact-sql
     let tasks = format!(
         r#"SELECT {request},0 AS no_current_request,1 AS scope_basis,
- CAST(NULL AS bigint) AS transaction_id,CAST(NULL AS varchar(40)) AS transaction_start,
  {task}
  FROM @waiting w
  JOIN sys.dm_os_tasks task ON task.task_address=w.task_address
@@ -55,14 +53,7 @@ pub fn observation(
         task = super::task_waits::projection(),
     );
     let rows = format!("{requests}\nUNION ALL\n{tasks}");
-    let select = |rows: &str| {
-        super::super::sql::request_frame_select_with_context(
-            rows,
-            identity,
-            super::super::sql::QueryPolicy::SerialMetadata,
-            TASK_COLUMNS,
-        )
-    };
+    let select = |rows: &str| super::super::sql::request_frame_select_with_context(rows, identity, TASK_COLUMNS);
     // Azure's role-specific documentation demonstrates this membership function in user databases, while
     // the general function documentation says it can return 0 there. Only a positive result grants admission;
     // 0/NULL never establish task absence. No virtual-master or owner-name probe is made.
@@ -95,15 +86,14 @@ pub fn focused_observation(
     let rows = format!(
         r#"SELECT {request},
  CASE WHEN r.request_id IS NULL THEN 1 ELSE 0 END AS no_current_request,
- CASE WHEN r.database_id=DB_ID() THEN 1 ELSE 5 END AS scope_basis,
- CAST(NULL AS bigint) AS transaction_id,CAST(NULL AS varchar(40)) AS transaction_start
+ CASE WHEN r.database_id=DB_ID() THEN 1 ELSE 5 END AS scope_basis
  FROM sys.dm_exec_requests r
  JOIN sys.dm_exec_sessions s ON s.session_id=r.session_id
  LEFT JOIN sys.dm_exec_sessions b ON b.session_id=r.blocking_session_id
  WHERE r.session_id=@P2 AND r.request_id=@P3 AND r.session_id<>@@SPID AND s.is_user_process=1"#,
         request = super::super::sql::request_columns(availability)
     );
-    super::super::sql::request_frame_query(&rows, identity, super::super::sql::QueryPolicy::SerialMetadata)
+    super::super::sql::request_frame_query(&rows, identity)
 }
 
 pub fn headers() -> String {

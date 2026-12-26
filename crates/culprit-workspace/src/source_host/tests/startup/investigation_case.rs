@@ -30,10 +30,10 @@ pub(super) const POLLS: usize = 3;
 /// Which of two equal incidents is asked about first isn't fixed, and a restart takes time. So the last question can come
 /// after the third poll. One that hasn't come by this poll is missing.
 const MOST_POLLS: usize = 6;
-/// Two for the source, one for the requests and one more for the source. Outside Azure SQL Database both ends of a read
+/// Two for the source, one for who is there, one for their details and one more for the source. Outside Azure SQL Database both ends of a read
 /// ask three times: which server it is, when it started, and which database.
 fn statements_of_a_poll(edition: i64) -> usize {
-    if edition == AZURE { 4 } else { 7 }
+    if edition == AZURE { 5 } else { 8 }
 }
 
 pub(super) struct Case {

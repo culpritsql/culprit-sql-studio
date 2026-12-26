@@ -4,18 +4,16 @@ use crate::activity::MssqlActivityPoint;
 use crate::request_work::mssql_code_phase;
 use crate::row::{NativeRow, Val};
 use crate::row::{
-    RowError, boolean, decode_row, integer, invalid_data, optional_code, optional_count, optional_counter,
-    optional_text, text,
+    RowError, decode_row, invalid_data, optional_code, optional_count, optional_counter, optional_text, text,
 };
 use crate::sql_time::native_time;
 use culprit_model::plan::{ActivityClient, DefinitionPayload, PayloadUnavailable};
-use culprit_model::{
-    ActivityKey, ActivityScopeBasis, ClientName, Engine, NativeActivityIdentity, Result, StatementMaintenance,
-};
+use culprit_model::{ActivityKey, ClientName, Engine, NativeActivityIdentity, Result, StatementMaintenance};
 use culprit_protocol::activity::{ActivityCounters, ActivityWait};
 use culprit_protocol::{ActivityBlockingStatus, ActivityWaitOwner, TransactionWaitOwner, UnknownWaitOwner};
 
 pub use crate::activity::reads::fields::{age, value};
+use crate::activity::reads::{fields::age_since, roster::Presence};
 
 fn generation(row: &NativeRow, name: &str) -> Result<String> {
     native_time(&text(row, name)?)
@@ -30,7 +28,7 @@ fn counters(row: &NativeRow, prefix: &str) -> Result<ActivityCounters, RowError>
     })
 }
 pub fn record(row: &NativeRow) -> Result<Option<ActivityRecord>, RowError> {
-    record_using(row, &culprit_mssql_portable::GRAMMAR)
+    record_using(row, None, &culprit_mssql_portable::GRAMMAR)
 }
 
 /// The request or session of one row. A number that is out of range costs only itself, and the record names its column.
@@ -42,22 +40,39 @@ pub fn request(row: &NativeRow, engine: Engine) -> Result<Option<ActivityRecord>
 pub fn request_with<T>(
     row: &NativeRow,
     engine: Engine,
+    decode_rest: impl FnMut(&NativeRow) -> Result<T, RowError>,
+) -> Result<Option<(ActivityRecord, T)>> {
+    request_of(row, None, engine, decode_rest)
+}
+
+/// The same for a poll, which knows from its first statement whom it asked about.
+pub(super) fn polled(row: &NativeRow, presence: &Presence, engine: Engine) -> Result<Option<ActivityRecord>> {
+    Ok(request_of(row, Some(presence), engine, |_| Ok(()))?.map(|(record, ())| record))
+}
+
+fn request_of<T>(
+    row: &NativeRow,
+    known: Option<&Presence>,
+    engine: Engine,
     mut decode_rest: impl FnMut(&NativeRow) -> Result<T, RowError>,
 ) -> Result<Option<(ActivityRecord, T)>> {
     let (read, unread) = decode_row(row, |row| {
-        let Some(record) = record_using(row, engine.grammar())? else { return Ok(None) };
+        let Some(record) = record_using(row, known, engine.grammar())? else { return Ok(None) };
         Ok(Some((record, decode_rest(row)?)))
     })?;
     Ok(read.map(|(record, rest)| (ActivityRecord { unread, ..record }, rest)))
 }
 
+/// Without a roster the row itself says where its session belongs.
 fn record_using(
     row: &NativeRow,
+    known: Option<&Presence>,
     grammar: &'static culprit_model::dialect::GrammarProfile,
 ) -> Result<Option<ActivityRecord>, RowError> {
     let Some(session) = optional_counter(row, "session_id")? else {
         return Ok(None);
     };
+    let presence = &known.map_or_else(|| Presence::in_row(row), |known| Ok(known.clone()))?;
     let request = optional_counter(row, "request_id")?
         .map(|id| {
             Ok::<_, culprit_model::Error>(NativeActivityIdentity {
@@ -66,10 +81,7 @@ fn record_using(
             })
         })
         .transpose()?;
-    let no_current_request = boolean(row, "no_current_request")?;
-    // DMV reads are not atomic: a request observed in the join can end before the separate absence probe.
-    // Preserve that positive observation; the SQL enrichment guard will refuse a statement that has ended.
-    let idle = request.is_none() && no_current_request;
+    let idle = request.is_none() && !presence.has_request;
     let native_type = optional_text(row, "wait_type")?;
     let waiting_on_lock =
         native_type.as_deref().filter(|wait| crate::activity::waits::is_lock_wait_type(wait)).map(|_| true);
@@ -98,25 +110,22 @@ fn record_using(
     }
     let key = ActivityKey {
         session: NativeActivityIdentity { id: session, generation: generation(row, "session_generation")? },
-        transaction: if request.is_none() { optional_counter(row, "transaction_id")? } else { None },
+        transaction: presence.transaction.as_ref().filter(|_| request.is_none()).map(|open| open.id.clone()),
         request: request.clone(),
     };
-    let session_context = super::session_context::decode(row, &key, idle, no_current_request)?.map(Box::new);
+    let session_context = super::session_context::decode(row, &key, idle, presence)?.map(Box::new);
+    let transaction_start = presence.transaction.as_ref().and_then(|open| open.began_without_offset.as_deref());
     let mut observation = MssqlActivityPoint {
         session_context,
         waiting_on_lock,
-        blocking_status: ActivityBlockingStatus::Known,
+        blocking_status: if presence.waits_unseen {
+            ActivityBlockingStatus::Unknown
+        } else {
+            ActivityBlockingStatus::Known
+        },
         key,
         idle,
-        scope: match integer(row, "scope_basis")? {
-            1 => ActivityScopeBasis::RequestDatabase,
-            2 => ActivityScopeBasis::TransactionDatabase,
-            3 => ActivityScopeBasis::SessionDatabase,
-            4 => ActivityScopeBasis::BlockingReference,
-            5 => ActivityScopeBasis::OtherDatabase,
-            6 => ActivityScopeBasis::InstanceMember,
-            _ => return Err(invalid_data().into()),
-        },
+        scope: presence.scope.clone(),
         state: text(row, "state")?,
         database: optional_text(row, "session_database")?,
         statement_maintenance: command
@@ -127,7 +136,7 @@ fn record_using(
         last_request_age_ms: age(row, "last_request_start")?,
         open_transactions: optional_code(row, "open_transaction_count")?,
         elapsed_ms: optional_count(row, "elapsed_ms")?,
-        transaction_age_ms: age(row, "transaction_start")?,
+        transaction_age_ms: transaction_start.map(|start| age_since(row, start)).transpose()?.flatten(),
         session_counters: counters(row, "session")?,
         request_counters: if request.is_some() { Some(request_counters(row)?) } else { None },
         wait,
@@ -147,15 +156,14 @@ fn record_using(
         return Err(invalid_data().into());
     }
     let previous_locator = if observation.idle && request.is_none() { previous_locator(row)? } else { None };
+    let not_asked =
+        if presence.moved_on { PayloadUnavailable::SessionMovedOn } else { PayloadUnavailable::NotCollected };
+    let has_no_text = !presence.moved_on && request.is_some() && current_locator.is_none();
     Ok(Some(ActivityRecord {
         facts: observation,
         grammar,
-        current_sql: NativeStatement::Unavailable(if request.is_none() || current_locator.is_some() {
-            PayloadUnavailable::NotCollected
-        } else {
-            PayloadUnavailable::Missing
-        }),
-        previous_sql: NativeStatement::Unavailable(PayloadUnavailable::NotCollected),
+        current_sql: NativeStatement::Unavailable(if has_no_text { PayloadUnavailable::Missing } else { not_asked }),
+        previous_sql: NativeStatement::Unavailable(not_asked),
         current_locator,
         previous_locator,
         unread: vec![],

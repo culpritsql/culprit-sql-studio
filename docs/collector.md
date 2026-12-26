@@ -2370,8 +2370,13 @@ they have ended by then.
 ## Session and request census
 
 SQL Server Activity retains selected-database user sessions, including idle and dormant rows, together with their
-current requests and required blocker context. The same bounded metadata query prioritizes current requests, open
-transactions and blockers before quiet rows; a truncated or permission-limited population stays partial. Native
+current requests and required blocker context. Such a poll asks twice. The first statement goes once through each view and
+returns short lists of everybody. Culprit picks blockers, current requests and open transactions from them before quiet
+sessions, and the second statement returns the details of those. Neither needs query memory, so a poll also gets its
+answer while other queries wait for some. If a session has ended or runs something else by the second statement, it stays
+in the poll with what the first one saw. Its details are named as missing, and it never gets the SQL or the transaction of
+somebody else who has its number by then. If it waits by then in a request that the poll doesn't show, the poll says that
+the chain can go on behind it. A truncated or permission-limited population stays partial. Native
 client-library, client-reported process, TDS protocol and login/last-request clock facts remain session context.
 Native times without a UTC offset remain explicit tokens. They are not reassigned a time zone or an execution epoch.
 
@@ -2587,8 +2592,8 @@ request was already running at the last poll, less than 15 minutes ago, and no p
 the collector that takes one more poll. The incident still shows how long the server says that the request has run.
 
 A poll takes at most 500 sessions by default. If the server has more, the poll takes first those who block, wait or run
-something, and stops at its limit. It can still end an incident, because the server counts in the same query how many
-sessions there are of each kind:
+something, and stops at its limit. It can still end an incident, because the same poll counts how many sessions there are
+of each kind:
 
 | Engine | Counted | What a poll can then end although it stopped at its limit |
 |---|---|---|
@@ -2597,7 +2602,7 @@ sessions there are of each kind:
 | MySQL 8.0 and MariaDB 10.2, or later | Sessions that wait for a lock, if the login has the PROCESS privilege | Lock waits |
 | YugabyteDB, ClickHouse and earlier releases of MySQL and MariaDB | None | Nothing |
 
-If the poll has as many sessions of a kind as the server counted, nobody of that kind is missing. If one is missing, the
+If the poll has as many sessions of a kind as it counted, nobody of that kind is missing. If one is missing, the
 incident stays open.
 
 A statement can spend most of an hour in such waits. So the collector keeps the longest lock waits that the polls of an

@@ -114,7 +114,7 @@ async fn missing_member_native_epoch_or_role_preserves_positive_rows_without_cur
         assert!(!frame.snapshot.coverage.complete_scope);
         assert_eq!(frame.snapshot.coverage.stopped, Some(CollectionStop::SourceUnavailable));
         assert!(frame.snapshot.epoch.is_none());
-        assert_eq!(owner.query_count(), 3);
+        assert_eq!(owner.query_count(), 4);
         assert_eq!(owner.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -134,7 +134,7 @@ async fn member_role_and_native_process_changes_during_one_reader_stop_publicati
         let mut owner = reader(native, IdentityDetail::AzureDatabase);
         let error = crate::activity::reads::held::census::capture(&mut owner, None).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged, "{field}");
-        assert_eq!(owner.query_count(), 3);
+        assert_eq!(owner.query_count(), 4);
         assert_eq!(owner.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -169,10 +169,10 @@ impl SqlServerSession for Reconnecting {
 async fn reconnecting_to_the_same_native_member_and_process_cannot_reuse_an_earlier_reader_authority() {
     let base = reader(replies(metadata(42)), IdentityDetail::AzureDatabase);
     let (inner, options) = base.fixture_parts();
-    let mut owner = ActivityReader::new(Reconnecting { inner, after: 2 }, options, "fixture.invalid".into(), 1433);
+    let mut owner = ActivityReader::new(Reconnecting { inner, after: 3 }, options, "fixture.invalid".into(), 1433);
     let error = crate::activity::reads::held::census::capture(&mut owner, None).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
-    assert_eq!(owner.query_count(), 3);
+    assert_eq!(owner.query_count(), 4);
     assert_eq!(owner.close().await, SourceShutdown::Quiescent);
 }
 
@@ -215,7 +215,8 @@ async fn terminal_authority_and_replica_baseline_cancellation_preserve_source_fe
         owner.fixture_session_mut().shutdown = SourceShutdown::Unconfirmed;
         let error = crate::activity::reads::held::census::capture(&mut owner, None).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
-        assert_eq!(owner.query_count(), stage as u32 + 1);
+        // Two queries read the sessions, and one reply answers both.
+        assert_eq!(owner.query_count(), stage as u32 + 1 + u32::from(stage == 2));
         assert_eq!(owner.close().await, SourceShutdown::Unconfirmed);
         assert_eq!(owner.session().closed, 1);
     }

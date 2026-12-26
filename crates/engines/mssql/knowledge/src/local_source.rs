@@ -423,10 +423,8 @@ pub fn query(identity: IdentityDetail, detail: Detail) -> String {
             if identity == IdentityDetail::AzureDatabase { process::COLUMNS } else { process::UNAVAILABLE_COLUMNS }
     );
     let query = match detail {
-        Detail::Authority => sql::frame_query(&rows, identity, sql::QueryPolicy::SerialMetadata),
-        Detail::Activity | Detail::PageLookup | Detail::TaskSpace => {
-            sql::request_frame_query(&rows, identity, sql::QueryPolicy::SerialMetadata)
-        }
+        Detail::Authority => sql::frame_query(&rows, identity),
+        Detail::Activity | Detail::PageLookup | Detail::TaskSpace => sql::request_frame_query(&rows, identity),
     };
     if identity == IdentityDetail::AzureDatabase { format!("{}{query}", process::AZURE_READ) } else { query }
 }

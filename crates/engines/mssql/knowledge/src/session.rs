@@ -169,13 +169,6 @@ pub fn is_lock_timeout(error: &Error) -> bool {
     is_refusal(error, LOCK_TIMEOUT)
 }
 
-/// SQL Server doesn't know a hint of the statement. It ran nothing of it.
-const UNKNOWN_HINT: u32 = 10715;
-
-pub fn is_unknown_hint(error: &Error) -> bool {
-    is_refusal(error, UNKNOWN_HINT)
-}
-
 fn is_refusal(error: &Error, number: u32) -> bool {
     let code = error.diagnostic().and_then(|diagnostic| diagnostic.native_code());
     code == Some(culprit_model::error::DatabaseCode::Number(number))

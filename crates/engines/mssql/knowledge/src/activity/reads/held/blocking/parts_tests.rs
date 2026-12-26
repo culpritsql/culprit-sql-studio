@@ -121,7 +121,7 @@ async fn a_question_that_runs_out_of_time_or_is_refused_costs_only_its_own_part(
     let (sessions, replies) = everything_arrives();
     let (whole, queries) = follow_up(&sessions, replies).await;
     assert_eq!((whole.closure.status, whole.frame.rows.len()), (BlockingClosureStatus::Observed, 3));
-    assert_eq!((whole.missing.len(), queries), (0, 13));
+    assert_eq!((whole.missing.len(), queries), (0, 14));
     for (position, part) in QUESTIONS {
         let denied = MissingReason::Refused { code: ErrorCode::PermissionDenied };
         for (error, reason) in [(late(), LATE), (refusal(ErrorCode::PermissionDenied, 300), denied)] {
@@ -154,7 +154,8 @@ async fn any_other_stop_ends_the_question_and_nothing_more_is_sent() {
             let (read, queries) = ask(&sessions, replies).await;
             let error = read.err().unwrap_or_else(|| panic!("question {position} goes on after {stop:?}"));
             assert_eq!(CollectionStop::from_error(&error), stop, "question {position}");
-            assert_eq!(queries as usize, position + 1, "{stop:?}");
+            // Two queries read the sessions, and one reply answers both.
+            assert_eq!(queries as usize, position + 2, "{stop:?}");
         }
     }
 }
@@ -188,5 +189,5 @@ async fn a_wait_that_is_over_keeps_the_other_parts_too() {
     assert_eq!(read.missing, [MissingPart { part: AnswerPart::Statements, reason: LATE }]);
     assert!(read.answers.iter().any(|answer| answer.held.is_some() && answer.lock.is_some()));
     assert!(read.answers.iter().any(|answer| answer.waited_for.is_some()));
-    assert_eq!(queries, 11);
+    assert_eq!(queries, 12);
 }

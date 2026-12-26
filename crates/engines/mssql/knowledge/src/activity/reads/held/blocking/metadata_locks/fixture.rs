@@ -3,6 +3,7 @@ use crate::activity::reads::held::blocking::fixture::{Answers, bound};
 use crate::activity::reads::held::blocking::metadata_locks::data::{NativeEntry, NativeLock, NativeTask};
 use crate::activity::reads::held::fixture::details;
 use crate::activity::reads::held::page_targets::fixture::participant;
+use crate::activity::reads::roster::fixture::position;
 use crate::row::{NativeRow, Val, replace};
 use crate::session::ReadResult;
 
@@ -97,10 +98,11 @@ pub fn endpoint(entries: Vec<NativeEntry>) -> Vec<NativeRow> {
         ("locks_held", Val::Int(43)),
         ("lock_payload", Val::Text(serde_json::to_string(&entries).unwrap())),
     ])];
-    for (ordinal, row) in actors().iter().enumerate() {
-        let session = [42, 55, 66][ordinal];
-        let checked = participant(ordinal, row);
-        let checked = if ordinal == 2 {
+    let actors = actors();
+    for (row, session) in actors.iter().zip([42, 55, 66]) {
+        let checked = participant(position(&actors, &session.to_string()), row);
+        let is_idle = session == 66;
+        let checked = if is_idle {
             fields(
                 &checked,
                 &[
@@ -126,8 +128,8 @@ pub fn endpoint(entries: Vec<NativeEntry>) -> Vec<NativeRow> {
             &[
                 ("native_session_id", Val::Int(session)),
                 ("native_login", Val::Text("2020-01-01T07:00:00.1533333".into())),
-                ("current_requests", Val::Int(if ordinal == 2 { 0 } else { 1 })),
-                ("request_transaction_id", if ordinal == 2 { Val::Null } else { Val::Int(1000 + session) }),
+                ("current_requests", Val::Int(if is_idle { 0 } else { 1 })),
+                ("request_transaction_id", if is_idle { Val::Null } else { Val::Int(1000 + session) }),
                 ("population_visible", Val::Bool(true)),
                 ("lock_payload", Val::Null),
             ],
@@ -141,8 +143,8 @@ pub fn replies(first: Vec<NativeRow>, last: Vec<NativeRow>) -> Vec<ReadResult<Ve
         server: bound,
         sessions: Ok(actors()),
         locks: vec![Ok(first), Ok(last)],
-        check: Some(Ok(vec![participant(0, &actors()[0])])),
-        parts: vec![Ok(vec![details(0, "SELECT id FROM dbo.orders")])],
+        check: Some(Ok(vec![participant(position(&actors(), "42"), &actors()[0])])),
+        parts: vec![Ok(vec![details(1, "SELECT id FROM dbo.orders")])],
     }
     .in_order()
 }

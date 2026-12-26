@@ -8,6 +8,7 @@ use culprit_model::{
 use culprit_mssql::activity::blocking::SOURCE as BLOCKING_SOURCE;
 use culprit_mssql::activity::reads::held::blocking::fixture::Answers;
 use culprit_mssql::activity::reads::held::fixture::details;
+use culprit_mssql::activity::reads::roster::fixture::position;
 use culprit_protocol::{
     ActivityPopulation, CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourceShutdown, TelemetryStream,
 };
@@ -65,11 +66,12 @@ fn participant(ordinal: i64, row: &NativeRow) -> NativeRow {
 }
 
 fn blocking_replies(rows: Vec<NativeRow>, observed: bool, enrich: bool) -> Replies {
+    let check = observed.then(|| Ok(vec![participant(position(&rows, "42") as i64, &waiter())]));
     Answers {
         server: bound,
         sessions: Ok(rows),
         locks: Vec::new(),
-        check: observed.then(|| Ok(vec![participant(0, &waiter())])),
+        check,
         parts: enrich.then(|| Ok(vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")])).into_iter().collect(),
     }
     .in_order()
@@ -220,7 +222,7 @@ async fn focused_safety_profile_checks_the_selected_source_and_the_original_conn
             assert_eq!(records.len(), 2);
             assert!(next_cursor.is_none());
             assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-            assert_eq!(source.query_count(), 9);
+            assert_eq!(source.query_count(), 10);
         }
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
@@ -255,7 +257,8 @@ async fn tighter_allowance_and_incomplete_final_proof_never_publish_a_verified_c
             CollectionStop::from_error(&source.describe().await.unwrap_err()),
             CollectionStop::CancellationUnconfirmed
         );
-        assert_eq!(source.query_count() as usize, unconfirmed + 1, "nothing follows a stop that nobody confirmed");
+        // Two queries read the sessions, and one reply answers both.
+        assert_eq!(source.query_count() as usize, unconfirmed + 2, "nothing follows a stop that nobody confirmed");
         assert!(source.finish().await.is_err());
         assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
     }

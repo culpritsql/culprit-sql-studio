@@ -200,7 +200,8 @@ impl SqlServerSession for FakeRead {
         if self.pause_at == Some(self.calls.len()) {
             std::future::pending::<()>().await;
         }
-        let reply = self.replies.pop_front().expect("unexpected native resource read");
+        let everybody = crate::activity::reads::roster::fixture::answer(sql, self.replies.front()).map(Ok);
+        let reply = everybody.or_else(|| self.replies.pop_front()).expect("unexpected native resource read");
         self.held.after_query(&reply, self.binding.as_deref());
         reply
     }

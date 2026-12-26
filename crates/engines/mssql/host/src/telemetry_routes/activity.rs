@@ -74,7 +74,7 @@ fn instance_request(resource: SharedResourceIdentity) -> CollectionRequest {
 
 #[tokio::test]
 async fn process_role_recovery_or_transport_changes_and_late_errors_do_not_complete_or_reopen_an_instance_census() {
-    for case in ["process", "role", "recovery", "transport", "late-error", "caller7"] {
+    for case in ["process", "role", "recovery", "transport", "late-error", "caller8"] {
         let mut req = instance_request(instance_resource());
         let mut replies = script(8, vec![actor(8, "other_db", 8)]);
         match case {
@@ -90,7 +90,7 @@ async fn process_role_recovery_or_transport_changes_and_late_errors_do_not_compl
                 )])
             }
             "late-error" => replies[6] = Err(ScriptError::Stopped(CollectionStop::CancellationUnconfirmed)),
-            "caller7" => req.budget.max_queries = 7,
+            "caller8" => req.budget.max_queries = 8,
             _ => (),
         }
         let (mut source, _) = stream_source(
@@ -100,13 +100,13 @@ async fn process_role_recovery_or_transport_changes_and_late_errors_do_not_compl
                 pause_batches: false,
                 unconfirmed_shutdown: case == "late-error",
                 generation: Some(1),
-                change_generation_at: (case == "transport").then_some(4),
+                change_generation_at: (case == "transport").then_some(5),
             },
             &req,
         );
         assert!(source.describe().await.is_err(), "{case}");
         if case == "transport" {
-            assert_eq!(source.query_count(), 4, "no native dispatch under a replacement transport");
+            assert_eq!(source.query_count(), 5, "no native dispatch under a replacement transport");
         }
         let count = source.query_count();
         assert!(source.describe().await.is_err());
@@ -139,13 +139,13 @@ async fn empty_partial_prefix_and_cancelled_census_keep_native_coverage_and_orig
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
     let (mut source, trace) = source(script(8, vec![actor(8, "shop", 7)]), &req, Some(1));
-    trace.pause_on_query(4);
+    trace.pause_on_query(5);
     trace.unconfirmed_shutdown();
     assert!(tokio::time::timeout(std::time::Duration::from_millis(10), source.describe()).await.is_err());
-    assert_eq!(source.query_count(), 4);
+    assert_eq!(source.query_count(), 5);
     assert!(source.describe().await.is_err());
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
-    assert_eq!(source.query_count(), 4);
+    assert_eq!(source.query_count(), 5);
 }
 
 #[tokio::test]
@@ -163,7 +163,7 @@ async fn limited_visibility_retains_instance_rows_only_as_an_explicit_partial_po
     assert_eq!(frame.coverage.error_code, Some(ErrorCode::PermissionDenied));
     assert_eq!(frame.coverage.stopped, Some(CollectionStop::SourceUnavailable));
     assert_eq!(drain_stream(source.as_mut(), TelemetryStream::ActivityObservations).await.len(), 1);
-    assert_eq!(source.query_count(), 7);
+    assert_eq!(source.query_count(), 8);
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
@@ -192,7 +192,7 @@ async fn boxed_and_managed_instance_census_uses_the_same_known_native_profile_ro
             let rows = drain_stream(source.as_mut(), TelemetryStream::ActivityObservations).await;
             assert_eq!(rows.len(), 1);
             assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-            assert_eq!(source.query_count(), 7);
+            assert_eq!(source.query_count(), 8);
             assert_eq!(source.close().await, SourceShutdown::Quiescent);
         }
     }

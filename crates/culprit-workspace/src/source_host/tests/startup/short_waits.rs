@@ -283,14 +283,14 @@ async fn a_short_page_wait_keeps_its_evidence_until_its_last_revision_is_deliver
     assert!(!polled.contains(ITS_STATEMENT), "nobody asked for the statement");
     assert!(told.contains(&format!("{ITS_STATEMENT}'?'")), "a person can't see what the requests ran");
 
-    // However many requests wait, one poll sends the same four statements, and one follow-up its seven. If it knows
+    // However many requests wait, one poll sends the same five statements, and one follow-up its seven. If it knows
     // whom to ask what they ran, one more brings the texts of all of them.
     let servers = collector.servers.lock().unwrap();
-    let poll = |database: &str| servers[database].statements[..4].to_vec();
+    let poll = |database: &str| servers[database].statements[..5].to_vec();
     assert_eq!(poll(SHOP), poll(STORE));
     for server in [&servers[SHOP], &servers[STORE]] {
         let texts = server.statements.iter().filter(|(sql, _)| *sql == statement_texts::query()).count();
-        assert!((1..=server.asked(3)).contains(&texts), "{texts}");
-        assert_eq!(server.statements.len(), 4 * server.asked(2) + 7 * server.asked(3) + texts);
+        assert!((1..=server.page_questions).contains(&texts), "{texts}");
+        assert_eq!(server.statements.len(), 5 * server.censuses + 7 * server.page_questions + texts);
     }
 }

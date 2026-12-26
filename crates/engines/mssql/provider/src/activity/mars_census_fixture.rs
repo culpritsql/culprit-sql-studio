@@ -338,7 +338,7 @@ async fn measure<A: CensusArchive>(
 ) -> Result<()> {
     let CensusCostRound { identities, controls, population, round, controls_idle, root } = case;
     let budget = CollectionBudget {
-        max_queries: 7,
+        max_queries: 8,
         max_snapshot_rows: 500,
         page_rows: 500,
         statement_timeout_ms: 1000,
@@ -380,7 +380,7 @@ async fn measure<A: CensusArchive>(
         return Err(CollectionStop::CancellationUnconfirmed.error());
     }
     saved?;
-    if reader.session().report()["measurement_complete"] != true || !valid_metrics || reader.query_count() != 7 {
+    if reader.session().report()["measurement_complete"] != true || !valid_metrics || reader.query_count() != 8 {
         return Err(invalid_data());
     }
     A::validate_frame(&read)?;

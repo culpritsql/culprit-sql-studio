@@ -9,7 +9,7 @@ use culprit_model::{
     identity::{FocusedRequestBinding, FocusedRequestMembership},
 };
 use culprit_mssql::activity::reads::held::telemetry::participants::{
-    MAX_BASELINE_READER_QUERIES, MAX_BLOCKING_READER_QUERIES, MAX_ENDED_WAIT_QUERIES,
+    MAX_BLOCKING_READER_QUERIES, MAX_ENDED_WAIT_QUERIES, MAX_POLL_QUERIES,
 };
 use culprit_mssql_provider::native_test_support::{
     GATE_APP, OTHER_APP, PageFixture, VICTIM_APP, finish_case, receipt_directory, require_active, run_page_case,
@@ -22,7 +22,7 @@ use tokio_util::sync::CancellationToken;
 const CASE_TIMEOUT: Duration = Duration::from_secs(60);
 const FIXTURE_DISPATCH_CAP: u32 = 22;
 /// The poll, the follow-up and the one after the end, each with its SET.
-const SOURCE_TOTAL_CAP: u32 = MAX_BASELINE_READER_QUERIES + MAX_BLOCKING_READER_QUERIES + MAX_ENDED_WAIT_QUERIES + 3;
+const SOURCE_TOTAL_CAP: u32 = MAX_POLL_QUERIES + MAX_BLOCKING_READER_QUERIES + MAX_ENDED_WAIT_QUERIES + 3;
 #[tokio::test]
 #[ignore = "requires nonce-owned SQL16 edition3 loopback supervisor, seeded guard database and explicit private receipt directory; correctness only, no automatic/cost admission"]
 async fn same_owned_schema_queue_excludes_the_other_object_and_ended_request() {
@@ -132,7 +132,7 @@ async fn prove(fixture: &mut PageFixture<'_>, cancellation: &CancellationToken) 
             return Err(unexpected());
         }
     }
-    if original.manifest.source_queries > MAX_BASELINE_READER_QUERIES
+    if original.manifest.source_queries > MAX_POLL_QUERIES
         || current.manifest.source_queries > MAX_BLOCKING_READER_QUERIES
         || ended.manifest.source_queries > MAX_ENDED_WAIT_QUERIES
     {

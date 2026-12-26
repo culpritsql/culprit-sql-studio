@@ -1,9 +1,7 @@
 //! Compile the same held activity projections as the installed bounded routes. Runtime values
 //! such as session IDs stay bound parameters and never participate in a declaration.
 use super::Admission;
-use crate::activity::reads::{
-    IdentityDetail, held, optional_parts::OptionalPart, page_server_reads::Availability, sql,
-};
+use crate::activity::reads::{IdentityDetail, held, page_server_reads::Availability, roster, sql};
 use crate::catalog::reads::index_operations;
 use crate::replication::reads::native::guarded_sql;
 use crate::request_work::progress::reads::sql as progress;
@@ -26,31 +24,32 @@ fn projections(build: impl Fn(IdentityDetail, Availability) -> String) -> Vec<St
 }
 
 pub(crate) fn census(admission: Admission) -> Vec<String> {
-    request_fields(page_servers(admission))
-        .chain([SQL_SERVER_2012])
-        .map(|fields| sql::census_query(IdentityDetail::Endpoint, fields, true))
-        .flat_map(also_without_transactions)
-        .collect()
+    every_session(page_servers(admission))
 }
 
 pub(crate) fn instance_census() -> Vec<String> {
-    request_fields(&[Availability::NotApplicable])
-        .chain([SQL_SERVER_2012])
-        .map(|fields| sql::census_query(IdentityDetail::Endpoint, fields, false))
-        .flat_map(also_without_transactions)
-        .collect()
+    every_session(&[Availability::NotApplicable])
+}
+
+/// First who is there, and then what those are doing that matter most.
+fn every_session(page_servers: &[Availability]) -> Vec<String> {
+    let mut statements = vec![roster::query(Some(IdentityDetail::Endpoint))];
+    statements.extend(chosen_sessions(request_fields(page_servers).chain([SQL_SERVER_2012])));
+    statements
+}
+
+fn chosen_sessions(fields: impl Iterator<Item = sql::RequestFields>) -> impl Iterator<Item = String> {
+    fields.map(|fields| sql::chosen_sessions(IdentityDetail::Endpoint, fields))
 }
 
 /// Only an instance shows the output of its other sessions and its schema locks.
 pub(crate) fn blocking(admission: Admission) -> Vec<String> {
-    let mut statements: Vec<_> = request_fields(page_servers(admission))
-        .map(|fields| sql::metadata(IdentityDetail::Endpoint, fields))
-        .chain(
-            request_fields(&[Availability::NotApplicable])
-                .map(|fields| blocking::output_context::statement(IdentityDetail::Endpoint, fields)),
-        )
-        .flat_map(also_without_transactions)
-        .collect();
+    let mut statements = vec![roster::query(None)];
+    statements.extend(chosen_sessions(request_fields(page_servers(admission))));
+    statements.extend(
+        request_fields(&[Availability::NotApplicable])
+            .map(|fields| blocking::output_context::statement(IdentityDetail::Endpoint, fields)),
+    );
     statements.extend([
         blocking::metadata_locks::sql::query(),
         crate::resources::reads::sql::DATABASE.latest(),
@@ -101,22 +100,13 @@ fn page_servers(admission: Admission) -> &'static [Availability] {
     }
 }
 
-/// A login that may not read the views about transactions is asked again without them.
-fn also_without_transactions(statement: String) -> [String; 2] {
-    let smaller = OptionalPart::Transactions.taken_out_of(&statement);
-    [statement, smaller]
-}
-
-/// SQL Server 2014 to 2017 don't know the hint, and a server that refuses it is asked again without.
 fn request_fields(page_servers: &[Availability]) -> impl Iterator<Item = sql::RequestFields> + '_ {
-    page_servers.iter().flat_map(|&page_server_reads| {
-        [true, false].map(|memory_hint| sql::RequestFields { page_server_reads, statement_names: true, memory_hint })
-    })
+    page_servers.iter().map(|&page_server_reads| sql::RequestFields { page_server_reads, statement_names: true })
 }
 
 /// It lacks the names that Query Store gives a running statement. No other read of the requests admits it.
 const SQL_SERVER_2012: sql::RequestFields =
-    sql::RequestFields { page_server_reads: Availability::NotApplicable, statement_names: false, memory_hint: false };
+    sql::RequestFields { page_server_reads: Availability::NotApplicable, statement_names: false };
 
 pub(crate) fn compiler(admission: Admission) -> Vec<String> {
     let mut statements = page_requests(admission, pages::sql::focused_observation);

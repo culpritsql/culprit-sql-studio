@@ -10,12 +10,9 @@ use crate::telemetry::streamed::tests::declared as streamed;
 use culprit_model::SharedResourceIdentity;
 use culprit_mssql_knowledge::activity::reads::held::fixture::{details, waiter_row};
 use culprit_mssql_knowledge::{
-    activity::reads::{
-        held::telemetry::{
-            pages::{HolderRequest, WriterRequest},
-            resources::{GrantRequest, TaskSpaceRequest},
-        },
-        optional_parts::{OptionalPart, RefusedParts},
+    activity::reads::held::telemetry::{
+        pages::{HolderRequest, WriterRequest},
+        resources::{GrantRequest, TaskSpaceRequest},
     },
     capture_recipes::{self, DECLARED},
     request_work::compiler::{CompilerLookup, CompilerRead, reads::fixture as gateways},
@@ -38,14 +35,6 @@ pub(in crate::telemetry) mod server;
 mod task_space;
 mod worker_starvation;
 
-/// What a server can refuse of the statement that lists the sessions: nothing, one part, or both.
-const REFUSED: [&[OptionalPart]; 4] = [
-    &[],
-    &[OptionalPart::MemoryHint],
-    &[OptionalPart::Transactions],
-    &[OptionalPart::MemoryHint, OptionalPart::Transactions],
-];
-
 pub(in crate::telemetry) struct Captured {
     /// The server that the script plays.
     pub(in crate::telemetry) server: String,
@@ -57,24 +46,13 @@ pub(in crate::telemetry) struct Captured {
 async fn capture<D: HeldRequest>(
     read: &CaptureRead,
     request: D,
-    session: ScriptedSession,
-    sources: impl Fn(&D::Frame) -> Vec<String>,
-) -> Captured {
-    capture_sharing(&Arc::default(), read, request, session, sources).await
-}
-
-/// One of several captures over the same connection.
-async fn capture_sharing<D: HeldRequest>(
-    refused: &Arc<RefusedParts>,
-    read: &CaptureRead,
-    request: D,
     mut session: ScriptedSession,
     sources: impl Fn(&D::Frame) -> Vec<String>,
 ) -> Captured {
     let budget = crate::capture_budgets::after_setup(budget(read)).unwrap();
     session.query_limit = budget.max_queries;
     let options = ReadOptions { budget, identity: IdentityDetail::Endpoint };
-    let reader = ActivityReader::new(session, options, HOST.into(), PORT).sharing(refused.clone());
+    let reader = ActivityReader::new(session, options, HOST.into(), PORT);
     let mut capture = HeldCapture::new(reader, request);
     let frame = capture.observe().await.unwrap();
     assert!(capture.verify().await.unwrap());
@@ -159,25 +137,9 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
         Reader::ColumnstoreRowgroups => frozen::objects::columnstore(read).await,
         Reader::FullTextPopulations => frozen::objects::full_text(read).await,
         Reader::TableMemory => frozen::objects::table_memory(read).await,
-        Reader::Blocking => {
-            held(read, async |server| {
-                let mut captured = Vec::new();
-                for lacks in REFUSED {
-                    captured.push(blocking::script(read, server, lacks).await);
-                }
-                captured
-            })
-            .await
-        }
+        Reader::Blocking => held(read, async |server| vec![blocking::script(read, server).await]).await,
         Reader::Census => {
-            held_since_2012(read, async |server| {
-                let mut captured = Vec::new();
-                for lacks in REFUSED {
-                    captured.push(census::script(read, server, shared, lacks, &Arc::default()).await);
-                }
-                captured
-            })
-            .await
+            held_since_2012(read, async |server| vec![census::script(read, server, shared, false).await]).await
         }
         Reader::Cleanup => frozen::cleanup(read).await,
         Reader::Deadlocks => history::deadlocks(read, shared).await,

@@ -3,7 +3,7 @@ use super::*;
 use crate::activity::reads::held::rows;
 use crate::row::{NativeRow, Val};
 use crate::session::scripted::refusal;
-use culprit_model::{ActivityScopeBasis, SourceState};
+use culprit_model::SourceState;
 use culprit_protocol::SourcePartition;
 
 mod census;
@@ -28,7 +28,7 @@ async fn native_readable_replica_baselines_keep_their_actual_member_epoch_and_ro
     };
     assert_eq!(member.native.id, "91487244-730d-4b83-8e49-d482241c7288");
     assert_eq!(Some(epoch), frame.snapshot.epoch.as_ref());
-    assert_eq!(reader.query_count(), 3);
+    assert_eq!(reader.query_count(), 4);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 async fn enriched(reader: &mut ActivityReader<FakeRead>) -> (ActivityDetailStatus, Vec<MssqlActivityPoint>) {
@@ -73,7 +73,7 @@ async fn quiet_and_short_request_baselines_never_fetch_sql_or_drop_normal_rows()
         let frame = crate::activity::reads::held::census::capture(&mut reader, None).await.unwrap();
         assert_eq!(frame.rows.len(), expected);
         assert_eq!(frame.snapshot.coverage.records, expected as u32);
-        assert_eq!(reader.query_count(), 3);
+        assert_eq!(reader.query_count(), 4);
         assert!(reader.session().calls.iter().all(|call| !call.sql.contains("sys.dm_exec_sql_text")));
     }
 }
@@ -108,7 +108,7 @@ async fn a_text_belongs_to_the_statement_that_the_poll_saw() {
             let missing = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
             assert_eq!(observations[0].statement, missing);
         }
-        let SqlParameter::Text(xml) = &reader.session().calls[1].parameters[0] else { panic!() };
+        let SqlParameter::Text(xml) = &reader.session().calls[2].parameters[0] else { panic!() };
         assert!(xml.contains(&format!("handle=\"{}\" begin=\"0\" end=\"-1\"", "AB".repeat(64))), "{xml}");
     }
 }
@@ -160,9 +160,7 @@ async fn multiple_requests_on_one_session_keep_their_own_text_even_when_results_
     assert!(format!("{:?}", observations[0].statement).contains("first_request"));
 }
 #[tokio::test]
-async fn baseline_retains_other_database_context_and_unknown_owners_without_promoting_incidents() {
-    let other =
-        replace(&metadata(42), &[("scope_basis", Val::Int(5)), ("session_database", Val::Text("elsewhere".into()))]);
+async fn baseline_retains_unknown_owners_without_promoting_incidents() {
     let unknown = replace(
         &healthy(43),
         &[
@@ -171,11 +169,10 @@ async fn baseline_retains_other_database_context_and_unknown_owners_without_prom
             ("blocking_session_id", Val::Int(-5)),
         ],
     );
-    let mut reader = baseline_reader(vec![other, unknown]);
+    let mut reader = baseline_reader(vec![unknown]);
     let frame = crate::activity::reads::held::census::capture(&mut reader, None).await.unwrap();
-    assert_eq!(frame.rows.len(), 2);
-    assert_eq!(frame.rows[0].scope, ActivityScopeBasis::OtherDatabase);
-    assert!(frame.rows[1].wait.as_ref().unwrap().owners.iter().all(|owner| !owner.is_blocker()));
+    assert_eq!(frame.rows.len(), 1);
+    assert!(frame.rows[0].wait.as_ref().unwrap().owners.iter().all(|owner| !owner.is_blocker()));
     for id in [-2, -3, -4, -5, -6] {
         let row = replace(&metadata(42), &[("blocking_session_id", Val::Int(id))]);
         let owner = rows::record(&row).unwrap().unwrap().facts.wait.unwrap().owners.remove(0);
@@ -255,7 +252,7 @@ async fn an_unidentified_page_stays_unknown_and_invalid_native_identifiers_canno
                 .and_then(crate::activity::reads::held::ActivityBaseline::into_complete)
                 .is_err()
         );
-        assert_eq!(reader.query_count(), 1);
+        assert_eq!(reader.query_count(), 2);
     }
 }
 
@@ -271,8 +268,9 @@ async fn baseline_retains_prefix_and_permission_limited_positives_without_absenc
     assert_eq!(frame.snapshot.coverage.state, SourceState::Partial);
     assert_eq!(frame.snapshot.coverage.stopped, Some(CollectionStop::RowLimit));
     assert!(!frame.snapshot.coverage.complete_scope);
-    assert_eq!(prefix.session().calls[1].limit, 2);
-    assert_eq!(prefix.query_count(), 3);
+    // A session that was chosen can have begun another request by now, and that one doesn't cut anybody off.
+    assert_eq!(prefix.session().calls[2].limit, 2);
+    assert_eq!(prefix.query_count(), 4);
     let mut restricted = baseline_reader(vec![replace(&healthy(42), &[("database_wide", Val::Int(0))])]);
     let frame = crate::activity::reads::held::census::capture(&mut restricted, None).await.unwrap();
     assert_eq!(frame.rows.len(), 1);
@@ -281,17 +279,14 @@ async fn baseline_retains_prefix_and_permission_limited_positives_without_absenc
     assert!(!frame.snapshot.coverage.complete_scope);
 }
 
+/// SQL Server declares that no session lacks its login time. Without the session, a damaged answer would look complete.
 #[tokio::test]
-async fn baseline_does_not_invent_generations_or_known_transaction_counts_for_masked_rows() {
+async fn an_answer_with_a_session_that_has_no_login_time_is_refused() {
     let missing = replace(&healthy(42), &[("session_generation", Val::Null)]);
-    let unknown_transactions = replace(&healthy(43), &[("open_transaction_count", Val::Null)]);
-    let mut reader = baseline_reader(vec![missing, unknown_transactions]);
-    let frame = crate::activity::reads::held::census::capture(&mut reader, None).await.unwrap();
-    assert_eq!(frame.rows.len(), 1);
-    assert_eq!(frame.rows[0].key.session.id, "43");
-    assert!(frame.rows[0].open_transactions.is_none());
-    assert_eq!(frame.snapshot.native_rows, 2);
-    assert!(!frame.snapshot.coverage.complete_scope);
+    let mut reader = baseline_reader(vec![missing, healthy(43)]);
+    let error = crate::activity::reads::held::census::capture(&mut reader, None).await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
+    assert_eq!(reader.query_count(), 2, "nobody asks for the details of a damaged list");
 }
 
 #[tokio::test]
@@ -308,7 +303,7 @@ async fn a_forty_second_native_lock_wait_is_retained_without_a_visible_owner_or_
     assert_eq!(row.wait.as_ref().unwrap().elapsed_ms, Some(culprit_model::Counter::new(40_000)));
     assert!(row.wait.as_ref().unwrap().owners.is_empty());
     assert!(matches!(row.statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }));
-    assert_eq!(reader.query_count(), 3);
+    assert_eq!(reader.query_count(), 4);
     assert!(reader.session().calls.iter().all(|call| !call.sql.contains("sys.dm_exec_sql_text")
         && !call.sql.contains("sys.dm_db_page_info")
         && !call.sql.contains("sys.dm_tran_locks")));
@@ -338,7 +333,7 @@ async fn baseline_final_identity_clock_and_terminal_read_failures_cannot_commit_
         reader.fixture_session_mut().replies.push_back(Ok(vec![after]));
         let error = crate::activity::reads::held::census::capture(&mut reader, None).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
-        assert_eq!(reader.query_count(), 3);
+        assert_eq!(reader.query_count(), 4);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
     for stop in [CollectionStop::Cancelled, CollectionStop::TimedOut, CollectionStop::CancellationUnconfirmed] {
@@ -347,7 +342,7 @@ async fn baseline_final_identity_clock_and_terminal_read_failures_cannot_commit_
         reader.fixture_session_mut().replies.push_back(Err(ReadError::Stopped(stop)));
         let error = crate::activity::reads::held::census::capture(&mut reader, None).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), stop);
-        assert_eq!(reader.query_count(), 3);
+        assert_eq!(reader.query_count(), 4);
         assert!(reader.session().replies.is_empty());
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
@@ -372,7 +367,7 @@ async fn denied_optional_authority_retains_native_actors_but_cannot_authorize_fo
         let owner = culprit_model::SourceFailure::missing(crate::rights::SERVER_STATE);
         assert_eq!(frame.snapshot.coverage.failure(), Some(owner));
         assert!(!frame.snapshot.coverage.complete_scope);
-        assert_eq!(reader.query_count(), 3);
+        assert_eq!(reader.query_count(), 4);
     }
     let mut reader = reader(vec![Err(ReadError::Stopped(CollectionStop::Cancelled))], IdentityDetail::AzureDatabase);
     let error = crate::activity::reads::held::census::capture(&mut reader, None).await.err().unwrap();
@@ -385,42 +380,19 @@ async fn selected_database_reader_keeps_the_existing_native_template_and_fixed_s
     let mut owner = reader(vec![Ok(vec![metadata(42)])], IdentityDetail::Endpoint);
     let baseline = owner.observe_baseline().await.unwrap();
     baseline.into_complete().unwrap();
-    assert_eq!(owner.session().calls.len(), 1);
-    assert_eq!(owner.session().calls[0].sql, sql::metadata(IdentityDetail::Endpoint, sql::RequestFields::COMMON));
-    assert!(
-        matches!(&owner.session().calls[0].parameters[1], SqlParameter::Integer(value) if *value == CURRENT_DATABASE_SCOPE)
-    );
+    let [everybody, chosen] = owner.session().calls.as_slice() else { panic!("two statements") };
+    assert_eq!(everybody.sql, roster::query(None));
+    assert_eq!(chosen.sql, sql::chosen_sessions(IdentityDetail::Endpoint, sql::RequestFields::COMMON));
+    let of_this_database = SqlParameter::Integer(CURRENT_DATABASE_SCOPE);
+    assert_eq!((&everybody.parameters[0], &chosen.parameters[1]), (&of_this_database, &of_this_database));
     assert_eq!(CURRENT_DATABASE_SCOPE, 1);
     assert_eq!(owner.close().await, SourceShutdown::Quiescent);
-}
-
-/// The poll of an instance has a second form for a login that may not see the connections, and it sorts as much.
-#[test]
-fn every_form_of_a_poll_and_the_question_about_a_lock_wait_keep_their_memory() {
-    let without = sql::RequestFields::COMMON;
-    let with = sql::RequestFields { memory_hint: true, ..without };
-    let hint = "OPTION(MAXDOP 1,USE HINT('DISABLE_ROW_MODE_MEMORY_GRANT_FEEDBACK'))";
-    for identity in [IdentityDetail::Endpoint, IdentityDetail::AzureDatabase] {
-        let forms: [(&dyn Fn(sql::RequestFields) -> String, usize); 4] = [
-            (&|fields| sql::census_query(identity, fields, true), 2),
-            (&|fields| sql::census_query(identity, fields, false), 2),
-            (&|fields| sql::metadata(identity, fields), 1),
-            (&|fields| blocking::output_context::statement(identity, fields), 1),
-        ];
-        for (form, most) in forms {
-            let (plain, kept) = (form(without), form(with));
-            let sorts = plain.matches("OPTION(MAXDOP 1)").count();
-            assert!((1..=most).contains(&sorts) && !plain.contains("USE HINT"), "{plain}");
-            assert_eq!(kept.matches(hint).count(), sorts, "{kept}");
-            assert_eq!(kept.replace(crate::activity::MEMORY_HINT, ""), plain);
-        }
-    }
 }
 
 #[test]
 fn current_activity_frames_keep_current_dmv_filters_and_select_catalog_context_by_original_name() {
     for identity in [IdentityDetail::Endpoint, IdentityDetail::AzureDatabase] {
-        let native = sql::metadata(identity, sql::RequestFields::COMMON);
+        let native = sql::chosen_sessions(identity, sql::RequestFields::COMMON);
         assert_eq!(native.matches(crate::database_identity::catalog::BINDING).count(), 1);
         assert!(native.contains("FROM sys.databases WHERE name=@culprit_catalog_current_name) AS compatibility_level"));
         assert!(native.contains("FROM (SELECT @culprit_catalog_current_name AS database_name) d"));

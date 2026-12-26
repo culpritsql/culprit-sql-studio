@@ -4,7 +4,7 @@ use super::*;
 pub fn requests(metadata: bool, availability: crate::activity::reads::held::page_server_reads::Availability) -> String {
     let columns = if metadata {
         format!(
-            ",{},{} AS request_page_server_read_capability,CONVERT(varchar(40),SYSDATETIME(),126) AS native_observed_at,0 AS no_current_request,CASE WHEN r.database_id=DB_ID() THEN 1 ELSE 5 END AS scope_basis,CAST(NULL AS bigint) AS transaction_id,CAST(NULL AS varchar(40)) AS transaction_start",
+            ",{},{} AS request_page_server_read_capability,CONVERT(varchar(40),SYSDATETIME(),126) AS native_observed_at,0 AS no_current_request,CASE WHEN r.database_id=DB_ID() THEN 1 ELSE 5 END AS scope_basis",
             crate::activity::reads::held::sql::request_columns(availability),
             crate::activity::reads::held::page_server_reads::CAPABILITY,
         )

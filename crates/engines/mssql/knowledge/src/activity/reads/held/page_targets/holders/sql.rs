@@ -1,6 +1,6 @@
 use crate::activity::reads::held::IdentityDetail;
 use crate::activity::reads::held::page_targets::sql::{TASK_COLUMNS, declared};
-use crate::activity::reads::held::sql::{self as activity, QueryPolicy};
+use crate::activity::reads::held::sql as activity;
 use crate::activity::waiting_tasks;
 
 /// Only the original task slot and its natively reported blocking-task pointer are considered. Native DMVs
@@ -35,9 +35,7 @@ OUTER APPLY(
 ) holder"#,
         ),
     );
-    let select = |rows: &str| {
-        activity::request_frame_select_with_context(rows, identity, QueryPolicy::SerialMetadata, TASK_COLUMNS)
-    };
+    let select = |rows: &str| activity::request_frame_select_with_context(rows, identity, TASK_COLUMNS);
     format!(
         "{clock}{declared}{listed}{rows}",
         clock = activity::FRAME_CLOCK,
@@ -52,7 +50,6 @@ fn actors(availability: crate::activity::reads::held::page_server_reads::Availab
         r#"SELECT {request},
  CASE WHEN r.request_id IS NULL THEN 1 ELSE 0 END AS no_current_request,
  CASE WHEN r.database_id=DB_ID() THEN 1 ELSE 5 END AS scope_basis,
- CAST(NULL AS bigint) AS transaction_id,CAST(NULL AS varchar(40)) AS transaction_start,
  {checks},selected.*,
  CONVERT(varchar(16),holder.task_address,2) AS holder_task_address,
  holder.session_id AS holder_session_id,holder.request_id AS holder_request_id,
