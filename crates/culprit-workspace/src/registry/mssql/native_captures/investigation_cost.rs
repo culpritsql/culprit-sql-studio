@@ -272,7 +272,7 @@ async fn question(
             Box::pin(followup(captures, &activity, MssqlQuestion::CurrentExecutionProfile)).await?
         }
         selector if *selector == SourceReadQuestion::Mssql(MssqlQuestion::StatementDefinitions).selector() => {
-            Box::pin(statement_question(captures)).await?
+            Box::pin(statement_question(captures, &activity)).await?
         }
         selector if *selector == SourceReadQuestion::ReadableSecondaryRecovery.selector() => {
             return Err(missing("this server has no readable secondary"));
@@ -437,7 +437,7 @@ async fn worker_question(
 }
 
 /// As many statements of the cache as one question may name.
-async fn statement_question(captures: &mut OwnedCaptures) -> Result<CollectionSelection> {
+async fn statement_question(captures: &mut OwnedCaptures, activity: &Captured) -> Result<CollectionSelection> {
     let runtime = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime));
     let cancellation = CancellationToken::new();
     let page = Box::pin(captures.capture(CollectionSelection::plain_snapshot(runtime), &cancellation)).await?;
@@ -451,14 +451,16 @@ async fn statement_question(captures: &mut OwnedCaptures) -> Result<CollectionSe
             statements.push(locator);
         }
     }
-    let (question, source) = (SourceReadQuestion::Mssql(MssqlQuestion::StatementDefinitions), page.source()?);
+    // A capture of the plan cache doesn't say whether the database is writable, and a question has to know that. The poll does.
+    let (question, context) =
+        (SourceReadQuestion::Mssql(MssqlQuestion::StatementDefinitions), activity.activity_context()?);
     let focus = SourceReadFocus {
-        basis: Box::new(page.reference(0)?),
-        target: source.target.clone(),
+        basis: Box::new(activity.reference(0)?),
+        target: context.target.clone(),
         question,
         prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedStatements { statements }),
     };
-    let execution = SourceReadExecutionScope::from_context(question, &source.snapshot_read_context()?)?;
+    let execution = SourceReadExecutionScope::from_context(question, &context)?;
     Ok(CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) })
 }
 
