@@ -297,7 +297,7 @@ pub(super) async fn question() -> (&'static str, CollectionRequest, Replies) {
 }
 
 #[tokio::test]
-async fn one_setup_is_inside_fourteen_and_a_tighter_caller_cannot_spend_it_on_final_verification() {
+async fn one_setup_is_inside_the_total_and_a_tighter_caller_cannot_spend_it_on_final_verification() {
     let base = database_worker_request(3, true).await;
     assert!(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation).selector().matches(&base));
     assert!(

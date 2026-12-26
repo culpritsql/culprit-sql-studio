@@ -104,10 +104,10 @@ async fn an_activity_read_that_stops_says_whether_it_had_its_rows() {
 }
 
 #[tokio::test]
-async fn one_setup_is_inside_fourteen_and_a_tighter_caller_cannot_spend_it_on_final_verification() {
+async fn one_setup_is_inside_the_total_and_a_tighter_caller_cannot_spend_it_on_final_verification() {
     let budget = bounded_budget(&CollectionBudget::upper_limits());
-    assert_eq!(budget.max_queries, 14);
-    assert_eq!(ReadSession::budget_after_setup(budget.clone()).unwrap().max_queries, 13);
+    assert_eq!(budget.max_queries, 16);
+    assert_eq!(ReadSession::budget_after_setup(budget.clone()).unwrap().max_queries, 15);
     for (total, verified) in [(14, true), (13, false)] {
         let mut budget = budget.clone();
         budget.max_queries = total;

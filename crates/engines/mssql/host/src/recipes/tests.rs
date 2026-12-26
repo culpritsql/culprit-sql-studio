@@ -823,8 +823,8 @@ fn worker_starvation_is_question_only_unqualified_and_preserves_the_setup_in_its
             RecipeSubject::Shared(SharedResourceKind::Pool)
         ]
     );
-    assert_eq!(recipe.budget.max_queries, 14);
-    assert_eq!(budgets::after_setup(recipe.budget).unwrap().max_queries, 13);
+    assert_eq!(recipe.budget.max_queries, 16);
+    assert_eq!(budgets::after_setup(recipe.budget).unwrap().max_queries, 15);
 }
 
 #[test]
