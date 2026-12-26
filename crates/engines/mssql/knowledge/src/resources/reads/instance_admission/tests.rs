@@ -285,11 +285,14 @@ async fn denied_missing_and_all_lifecycle_stops_remain_fail_closed_without_follo
 #[test]
 fn native_population_caps_precede_all_classification_and_aggregation() {
     let query = instance_pressure_sql();
-    assert!(!query.contains("WHERE"), "a filtered native census can scan unlimited unrelated rows before TOP");
+    let filters = query.matches("WHERE").count();
+    assert_eq!(
+        filters, 1,
+        "a filter can scan any number of other rows before TOP, and only waiting tasks have a bound"
+    );
     for raw_population in [
         "FROM (SELECT TOP(1025) status,is_online,runnable_tasks_count,work_queue_count,failed_to_create_worker FROM sys.dm_os_schedulers) native",
         "FROM (SELECT TOP(257) grant_time FROM sys.dm_exec_query_memory_grants) native",
-        "FROM (SELECT TOP(257) wait_type,wait_duration_ms FROM sys.dm_os_waiting_tasks) native",
     ] {
         assert!(query.contains(raw_population), "TOP must apply to the raw native population before classification");
     }
@@ -350,5 +353,48 @@ async fn unknown_metadata_in_an_unmatched_native_task_prefix_is_still_unavailabl
         let point = read_instance_pressure(&mut reader).await.unwrap();
         assert_eq!(point.io_waits.observed_rows, 0);
         assert_eq!(CollectionStop::from_error(&point.admit().unwrap_err()), CollectionStop::PressureUnavailable);
+    }
+}
+
+/// Hundreds of tasks wait for a lock or for a worker during just the incidents that somebody has to explain. They aren't
+/// judged, so they must not take the places of those that are.
+#[test]
+fn only_a_task_whose_wait_is_judged_or_unknown_takes_a_place_among_the_waiting_ones() {
+    let query = instance_pressure_sql();
+    let (_, from) =
+        query.split_once("(SELECT TOP(257) wait_type,wait_duration_ms FROM sys.dm_os_waiting_tasks").unwrap();
+    let (taken, rest) = from.split_once(") native").unwrap();
+    let judged = |text: &str| text.split_once("wait_type IN(").unwrap().1.split_once(')').unwrap().0.to_owned();
+    let taken_waits = judged(taken);
+    assert_eq!(
+        taken.split_whitespace().collect::<Vec<_>>().join(" "),
+        format!("WHERE wait_type IS NULL OR LEN(wait_type)=0 OR wait_type IN({taken_waits})")
+    );
+    assert_eq!(judged(rest), taken_waits, "what is judged is what is read");
+    for wait in
+        ["PAGEIOLATCH_SH", "PAGEIOLATCH_EX", "PAGEIOLATCH_UP", "IO_COMPLETION", "ASYNC_IO_COMPLETION", "WRITELOG"]
+    {
+        assert!(taken_waits.contains(&format!("N'{wait}'")), "{wait}");
+    }
+}
+
+/// 300 tasks that wait for a lock aren't in the census, so the load is known. As many that wait for I/O don't fit, and
+/// nothing is read while nobody knows the load.
+#[tokio::test]
+async fn a_blocked_server_has_a_known_load_and_more_waits_for_io_than_fit_make_it_unknown() {
+    let waits = |tasks: i64, longest| {
+        let longest = ("longest_io_related_wait_ms", longest);
+        [("io_waiter_population_rows", Val::Int(tasks)), ("io_waiter_rows", Val::Int(tasks)), longest]
+    };
+    for (changes, expected) in [
+        (waits(0, Val::Null), Ok(())),
+        (waits(256, Val::Int(999)), Ok(())),
+        (waits(256, Val::Int(1000)), Err(CollectionStop::Pressure)),
+        (waits(257, Val::Int(1)), Err(CollectionStop::PressureUnavailable)),
+    ] {
+        let mut reader = FakeRead::new(vec![Ok(vec![replace(&instance_pressure_row(), &changes)])]);
+        let point = read_instance_pressure(&mut reader).await.unwrap();
+        let answer = point.admit().map(drop).map_err(|error| CollectionStop::from_error(&error));
+        assert_eq!(answer, expected, "{changes:?}");
     }
 }

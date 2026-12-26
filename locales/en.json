@@ -12804,7 +12804,7 @@
   "view.instance_resources.field.failed_worker_creations": "Sampled schedulers reporting failed worker creation",
   "view.instance_resources.field.grant_rows": "Sampled native execution-grant rows",
   "view.instance_resources.field.grant_waiters": "Waiting memory grants in sampled rows",
-  "view.instance_resources.field.io_wait_population_rows": "Sampled native waiting-task rows",
+  "view.instance_resources.field.io_wait_population_rows": "Sampled tasks with an I/O-related or unknown wait",
   "view.instance_resources.field.io_wait_rows": "Sampled tasks with a supported I/O-related wait",
   "view.instance_resources.field.io_wait_unknown_types": "Sampled tasks with unknown wait types",
   "view.instance_resources.field.io_wait_unknowns": "Sampled tasks with unknown wait durations",

@@ -59,7 +59,7 @@ pub struct PendingIoPressurePoint {
 }
 #[derive(Debug)]
 pub struct IoWaitPressurePoint {
-    /// Full native waiting-task prefix, before I/O-family classification.
+    /// The native tasks with an I/O-related or unknown wait, up to the bound.
     pub population_rows: u64,
     pub unknown_types: u64,
     pub observed_rows: u64,
