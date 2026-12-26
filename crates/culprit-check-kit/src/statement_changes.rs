@@ -199,7 +199,7 @@ pub fn earlier_reading<'a>(
 #[derive(Clone, Debug, PartialEq)]
 pub enum StatementRecord {
     Listed(StatementCounterBlock),
-    All(StatementPopulation),
+    All(Box<StatementPopulation>),
 }
 
 /// The entries without a place in the list, as their sum and as the work of each statement.
@@ -411,7 +411,7 @@ impl<Engine: CountedStatements> StatementRead<Engine> {
             return Err(invalid());
         }
         let blocks = blocks.into_iter().map(StatementRecord::Listed);
-        Ok(blocks.chain([StatementRecord::All(population)]).collect())
+        Ok(blocks.chain([StatementRecord::All(Box::new(population))]).collect())
     }
 
     /// What the next read needs, once all rows have come in and the server is still the same. None if there was nothing.

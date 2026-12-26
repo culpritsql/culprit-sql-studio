@@ -131,7 +131,7 @@ fn read_in_parts(
                     listed.push((sample.identity.query_id, calls.get(), earlier));
                 }
             }
-            StatementRecord::All(population) => assert!(all.replace(population).is_none(), "one for each read"),
+            StatementRecord::All(population) => assert!(all.replace(*population).is_none(), "one for each read"),
         }
     }
     Done { listed, all, memory: read.remembered().map(Arc::new) }
