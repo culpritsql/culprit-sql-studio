@@ -40,7 +40,7 @@ impl Decoder {
 
 impl PartialEq for Decoder {
     fn eq(&self, other: &Self) -> bool {
-        (self.engine(), self.0.format()) == (other.engine(), other.0.format())
+        (self.engine(), self.0.option()) == (other.engine(), other.0.option())
     }
 }
 
@@ -48,7 +48,7 @@ impl Eq for Decoder {}
 
 impl fmt::Debug for Decoder {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(out, "{} {}", self.engine(), self.0.format())
+        write!(out, "{} {}", self.engine(), self.0.option())
     }
 }
 
