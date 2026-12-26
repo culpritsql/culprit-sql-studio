@@ -68,9 +68,24 @@ async fn texts(counters: &EvidenceCapture) -> EvidenceCapture {
 
 /// The server's own list of the four queries.
 async fn listed(counters: &EvidenceCapture, texts: [DefinitionPayload; 4]) -> EvidenceCapture {
+    listed_with(counters, texts, "numbers").await
+}
+
+/// The reader saves with each text what the server puts into an ID for a table: its number, or from version 18 its name.
+fn with_tables(definition: QueryDefinition, tables: &str) -> QueryDefinition {
+    QueryDefinition { context: [("queryid-tables".into(), tables.into())].into(), ..definition }
+}
+
+async fn listed_with(counters: &EvidenceCapture, texts: [DefinitionPayload; 4], tables: &str) -> EvidenceCapture {
     let entries = queries().into_iter().zip(texts).map(|(query, sql)| (query, StatementOrigin::Application, sql));
     let (from, until) = ("2020-01-01T10:50:00Z", "2020-01-01T10:50:01Z");
-    let (source, rows) = definition_capture_from(counters.source(), from, until, entries.collect());
+    let (source, mut rows) = definition_capture_from(counters.source(), from, until, entries.collect());
+    for row in &mut rows {
+        let TelemetryRecord::ObjectDefinition(one) = row else { panic!("a text") };
+        let ObjectDefinitionFact::Statement(text) = one.fact.clone() else { panic!("a statement") };
+        let fact = ObjectDefinitionFact::Statement(Box::new(with_tables(*text, tables)));
+        *row = TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(one.source.clone(), fact).unwrap());
+    }
     seal_stream(source, rows, EvidenceFamily::ObjectDefinitions, from, until).await
 }
 
@@ -162,6 +177,7 @@ async fn the_incident_of_a_busy_hour_names_its_statement_with_the_text_from_anot
 async fn an_incident_adds_up_its_statement_if_the_texts_come_from_two_reads() {
     let (source, rows) = counted(1_100, BUSY);
     let shown = definition(&source, queries()[0].clone(), StatementOrigin::Application, sql(ORDERS));
+    let shown = with_tables(shown, "numbers");
     let counters = seal_counters(with_shown((source, rows), vec![shown])).await;
     let hidden = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted };
     let texts = listed(&counters, [hidden, sql(ORDERS), sql(STOCK), sql("SELECT 1")]).await;
@@ -179,6 +195,23 @@ async fn an_incident_adds_up_its_statement_if_the_texts_come_from_two_reads() {
     assert_eq!(answered.case.first_sql().as_deref(), Some(ORDERS));
     let time = answered.case.impact.shares.iter().find(|share| share.measure == WorkMeasure::Elapsed).unwrap();
     assert!((time.own / time.whole - 0.9).abs() < 1e-9, "the work of both users: {time:?}");
+}
+
+/// Two tables can have one name in two schemas, and then two statements have one ID there.
+#[tokio::test]
+async fn a_statement_stays_only_possible_if_its_id_does_not_say_which_tables_it_reads() {
+    let counters = counters().await;
+    let texts = listed_with(&counters, [ORDERS, ORDERS, STOCK, "SELECT 1"].map(sql), "names").await;
+    let (hour_read, texts_read) = (counters.verified_original().unwrap(), texts.verified_original().unwrap());
+    let originals = [&hour_read, &texts_read];
+    let before = calm(&analyzed(&originals, &EarlierPages::default()).page);
+    let hour = analyzed(&originals, &EarlierPages { hours: before.clone(), ..Default::default() });
+    let diagnosis = seal_diagnostics(opened(&hour_read, &hour, before), 8_400_005).await;
+
+    let answered = policy().synthesize_captures(&diagnosis, &[&counters, &texts], NOW, &display()).unwrap();
+    let [answered] = answered.incidents.as_slice() else { panic!("one incident") };
+    assert_eq!(answered.case.status, DerivedAttributionStatus::CandidatesOnly, "{:#?}", answered.case);
+    assert_eq!(answered.case.first_sql().as_deref(), Some(ORDERS));
 }
 
 #[tokio::test]
