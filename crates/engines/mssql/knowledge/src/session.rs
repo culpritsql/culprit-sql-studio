@@ -297,6 +297,10 @@ pub async fn one<R: SqlServerSession>(reader: &mut R, sql: &str) -> Result<Nativ
     crate::row::only(&rows).cloned()
 }
 
+/// Whether a statement that was stopped left a transaction open. Its own reply can't say this, because the rest of it is
+/// thrown away unread.
+pub const TRANSACTION_COUNT: &str = "SELECT /* culprit */ @@TRANCOUNT AS open_transactions";
+
 pub const CLOCK: &str = r#"SELECT /* culprit */ CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at,
  HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION') AS metadata_visibility"#;
 

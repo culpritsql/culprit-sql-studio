@@ -1,5 +1,7 @@
 #[cfg(test)]
 mod admission_prerequisites;
+mod after_stop;
+use after_stop::AfterStop;
 pub(crate) mod connection_work;
 mod frozen;
 pub(crate) use frozen::FrozenReader;
@@ -169,6 +171,7 @@ pub(crate) struct ReadSession {
     active: Option<OwnedRead>,
     acquiring: bool,
     cancellation_confirmed: bool,
+    after_stop: AfterStop,
     metrics: crate::read_metrics::Metrics,
     streaming: Option<StreamingCursor<Rec>>,
     connection_generation: u64,
@@ -262,6 +265,7 @@ impl ReadSession {
             active: None,
             acquiring: false,
             cancellation_confirmed: true,
+            after_stop: AfterStop::default(),
             metrics: crate::read_metrics::Metrics::with_grammar(grammar),
             streaming: None,
             connection_generation: 0,
@@ -359,6 +363,16 @@ impl ReadSession {
         if self.script.is_some() {
             return self.scripted_query(sql, parameters, row_limit).await;
         }
+        self.prove_no_transaction().await?;
+        self.run(sql, parameters, row_limit, dispatch).await
+    }
+    async fn run(
+        &mut self,
+        sql: &str,
+        parameters: Vec<Parameter>,
+        row_limit: usize,
+        dispatch: QueryDispatch,
+    ) -> ReadResult<Vec<Rec>> {
         let owner = self
             .start(sql, parameters, row_limit, self.budget.page_bytes as usize, Output::buffered(), dispatch)
             .await?;
@@ -374,6 +388,9 @@ impl ReadSession {
     ) -> ReadResult<()> {
         if self.streaming.is_some() {
             return Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
+        }
+        if self.after_stop != AfterStop::Nothing {
+            return Err(ReadError::Stopped(CollectionStop::TimedOut));
         }
         let (output, receiver) = Output::streaming(self.budget.page_rows as usize, self.budget.page_bytes as usize);
         #[cfg(all(feature = "native-test-support", debug_assertions))]
@@ -458,6 +475,8 @@ impl ReadSession {
         self.client = client;
         if self.client.is_none() {
             self.session_ended(&result);
+        } else if result.as_ref().is_err_and(|error| error.stop() == Some(CollectionStop::TimedOut)) {
+            self.after_stop = self.after_stop.stopped_at(self.next_limit);
         }
         self.observe_work();
         result
@@ -486,6 +505,9 @@ impl ReadSession {
         }
         if !self.cancellation_confirmed {
             return Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
+        }
+        if self.after_stop == AfterStop::Ended {
+            return Err(ReadError::Stopped(CollectionStop::TimedOut));
         }
         if let Some(profile) = &self.profile {
             profile.check_connection(self.owned_connection_generation()).map_err(ReadError::Source)?;
@@ -578,8 +600,10 @@ impl ReadSession {
         {
             self.cancellation_confirmed = false;
         }
+        // A session with a stopped statement served its own question. No other one gets it.
         if let Some(client) = self.client.take()
             && self.cancellation_confirmed
+            && self.after_stop == AfterStop::Nothing
         {
             self.pool.put(client);
         }
@@ -747,6 +771,7 @@ async fn read_owned(
     let started = std::time::Instant::now();
     let progress = Arc::new(crate::read_metrics::Progress::default());
     let retention = query.output.retention_control();
+    let holds_session = query.profile.is_some();
     let outcome = if query.profile.as_ref().is_some_and(|profile| profile.ensure_active().is_err()) {
         ReadOutcome::QuiescentStop(CollectionStop::SourceChanged)
     } else {
@@ -755,7 +780,10 @@ async fn read_owned(
     let mut accounting = crate::read_metrics::requested(&outcome);
     let (client, result) = match outcome {
         ReadOutcome::Completed(rows) => (Some(client), Ok(rows)),
-        ReadOutcome::QuiescentStop(reason) => (None, Err(ReadError::Stopped(reason))),
+        ReadOutcome::QuiescentStop(reason) => {
+            let keep = holds_session && reason == CollectionStop::TimedOut && stop::confirmed(&mut client).await;
+            (keep.then_some(client), Err(ReadError::Stopped(reason)))
+        }
         ReadOutcome::NeedsAttention(error) if progress.drained.load(std::sync::atomic::Ordering::Relaxed) => {
             (None, Err(error))
         }
@@ -767,7 +795,8 @@ async fn read_owned(
         }
         ReadOutcome::NeedsAttention(error) => {
             if stop::confirmed(&mut client).await {
-                (None, Err(error))
+                let keep = holds_session && matches!(error, ReadError::Stopped(CollectionStop::TimedOut));
+                (keep.then_some(client), Err(error))
             } else {
                 (None, Err(unconfirmed(error)))
             }
