@@ -316,7 +316,6 @@ pub async fn acquire_with_locks<
 mod tests {
     use super::*;
     use culprit_model::NativeActivityIdentity;
-    use culprit_protocol::activity::ActivitySession as _;
 
     #[test]
     fn a_session_names_its_transaction_and_says_who_waits_for_it_only_if_the_server_did() {
@@ -347,6 +346,7 @@ mod tests {
         assert_eq!(serde_json::from_str::<BackendSample>(&saved).unwrap(), known);
 
         let valid = |change: &dyn Fn(&mut BackendSample)| {
+            use culprit_protocol::activity::ActivitySession as _;
             let mut sample = known.clone();
             change(&mut sample);
             sample.is_valid(&key, true)
@@ -370,6 +370,7 @@ mod tests {
 
     #[test]
     fn backend_sample_generation_authority_requires_established_utc_generation() {
+        use culprit_protocol::activity::ActivitySession as _;
         let sample = BackendSample {
             database_oid: Some("42".into()),
             database_name: Some("shop".into()),
