@@ -21,7 +21,8 @@ use culprit_protocol::{
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
 const NATIVE_CONNECTION: &str = "owned-builtin-pg";
-const BASELINES: [&str; 3] = ["postgres.activity", "postgres.settings", "postgres.statement-counters"];
+const BASELINES: [&str; 5] =
+    ["postgres.activity", "postgres.indexes", "postgres.settings", "postgres.statement-counters", "postgres.tables"];
 const SOURCE_CAPTURE_CAP: usize = BASELINES.len() + 2; // One blocking investigation and one recovery sample.
 
 /// The statement counters can ask one question more: which statements to list on a crowded server.
@@ -158,11 +159,12 @@ async fn step_within(
     );
 }
 
-/// The settings and the statement counters may take their turn while an incident waits for its question or its next poll.
+/// Everything but another poll may take its turn while an incident waits for its question or its next poll.
 /// Another poll in between would mean that the first one opened no incident.
 fn only_baselines_may_come_between(events: &[FleetCollectionEvent]) {
     let schedules: Vec<_> = events.iter().map(|event| event.schedule.as_str()).collect();
-    assert!(matches!(schedules.last(), Some(&("postgres.settings" | "postgres.statement-counters"))), "{schedules:?}");
+    let others = BASELINES.iter().filter(|read| **read != "postgres.activity");
+    assert!(schedules.last().is_some_and(|last| others.clone().any(|read| read == last)), "{schedules:?}");
 }
 
 async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: bool) {

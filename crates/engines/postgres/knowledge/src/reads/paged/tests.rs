@@ -324,12 +324,13 @@ async fn a_reset_a_restart_or_a_broken_full_list_brings_every_statement_again_ri
 #[tokio::test]
 async fn a_statement_that_left_out_rows_leaves_no_source_complete() {
     let server = metadata(180_000);
-    let scopes = async |recipe, rows: usize| {
+    let scopes = async |recipe, rows: usize, all| {
         let budget = CollectionBudget { max_snapshot_rows: 2, ..CollectionBudget::upper_limits() };
         let request = PageRequest { budget, ..request(recipe) };
         let (_, statement, mut page) = request.describe(&mut Reader::default(), server.clone(), None).await.unwrap();
         assert_eq!(statement.limit, 3, "one row more says whether there are more");
         page.rows_read = rows;
+        page.all_rows = all;
         let told = page.recheck(&mut Reader::default(), server.clone()).await.unwrap().scopes.into_iter();
         let told = told.map(|scope| match scope {
             SnapshotScope::Available { complete, part, .. } => (complete, part),
@@ -337,10 +338,11 @@ async fn a_statement_that_left_out_rows_leaves_no_source_complete() {
         });
         told.collect::<Vec<_>>()
     };
-    assert_eq!(scopes(Recipe::Tables, 2).await, [(true, None)]);
-    assert_eq!(scopes(Recipe::Tables, 3).await, [(false, Some(SourcePart::FirstRows { of: None }))]);
+    assert_eq!(scopes(Recipe::Tables, 2, Some(2)).await, [(true, None)]);
+    let first = SourcePart::FirstRows { of: Some(20_000) };
+    assert_eq!(scopes(Recipe::Tables, 3, Some(20_000)).await, [(false, Some(first))]);
     for (rows, all) in [(2, (true, None)), (3, (false, Some(SourcePart::UnknownRest)))] {
-        let told = scopes(Recipe::Operational, rows).await;
+        let told = scopes(Recipe::Operational, rows, None).await;
         assert!(told.len() > 1 && told.iter().all(|scope| *scope == all), "{told:?}");
     }
 }
@@ -349,17 +351,40 @@ async fn a_statement_that_left_out_rows_leaves_no_source_complete() {
 #[test]
 fn a_list_with_a_limit_has_the_same_first_rows_each_time() {
     use crate::catalog_scan::{SizeRead, index_query, sequence_query, table_query};
-    let limited = |limit| {
-        [
-            table_query(180_000, SizeRead::CatalogEstimate, limit),
-            index_query(180_000, false, limit),
-            sequence_query(limit),
-        ]
-    };
-    for sql in limited(Some(7)) {
-        assert!(sql.ends_with(".oid LIMIT 7") && sql.contains("ORDER BY"), "{sql}");
+    let tables = |limit| table_query(180_000, SizeRead::CatalogEstimate, limit);
+    let indexes = |limit| index_query(180_000, false, limit);
+    // At the end of the statement a limit made PostgreSQL look up every relation for each index.
+    for list in [tables(Some(7)), indexes(Some(7))] {
+        let (before, rest) = list.split_once("FROM (SELECT k.oid FROM ").unwrap();
+        let (relations, after) = rest.split_once(" ORDER BY k.oid LIMIT 7) listed").unwrap();
+        assert!(before.contains(&format!("(SELECT count(*) FROM {relations}) AS all_rows")), "it counts what it lists");
+        assert!(!after.contains(" LIMIT 7"), "{after}");
     }
-    assert!(limited(None).iter().all(|sql| !sql.ends_with(".oid")), "a scan sorts its rows itself");
+    for (list, whole) in [(tables(Some(7)), tables(None)), (indexes(Some(7)), indexes(None))] {
+        assert_eq!(list.replace(" LIMIT 7", ""), whole, "a scan reads the same rows as the collector");
+    }
+    assert!(sequence_query(Some(7)).ends_with(".oid LIMIT 7"));
+}
+
+/// The rows of a page can be fewer than the source has, so each of them names all.
+#[tokio::test]
+async fn a_list_of_tables_says_how_many_there_are_and_a_row_without_the_number_is_refused() {
+    let server = metadata(180_000);
+    let read = async |all: Option<&str>| {
+        let budget = CollectionBudget { max_snapshot_rows: 1, ..CollectionBudget::upper_limits() };
+        let request = PageRequest { budget, ..request(Recipe::Tables) };
+        let (_, _, mut page) = request.describe(&mut Reader::default(), server.clone(), None).await.unwrap();
+        let table = |id| {
+            let stats = [("native_stats", Some("{\"seq_scan\":1}")), ("schema_name", Some("public"))];
+            fields(&[&stats[..], &[("relation_id", Some(id)), ("table_name", Some("t")), ("all_rows", all)]].concat())
+        };
+        page.decode(&[table("7"), table("8")], true)?;
+        let told = page.recheck(&mut Reader::default(), server.clone()).await?.scopes.remove(0);
+        let SnapshotScope::Available { part, .. } = told else { panic!("the server has it") };
+        Ok::<_, culprit_model::Error>(part)
+    };
+    assert_eq!(read(Some("12345")).await.unwrap(), Some(SourcePart::FirstRows { of: Some(12_345) }));
+    assert_eq!(CollectionStop::from_error(&read(None).await.unwrap_err()), CollectionStop::InvalidPage);
 }
 
 /// Two captures of the same server, and the first one left out a statement. In the second one it isn't a new statement.

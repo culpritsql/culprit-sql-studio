@@ -173,7 +173,7 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
     others.sort_unstable();
     assert_eq!(
         others,
-        ["postgres.settings", "postgres.statement-counters"],
+        BASELINES.iter().filter(|name| **name != ACTIVITY).copied().collect::<Vec<_>>(),
         "each of them runs once between the polls"
     );
     let baseline_capture =

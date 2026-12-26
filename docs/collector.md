@@ -1334,6 +1334,8 @@ another release is refused, and the refusal names these:
 | `postgres.blocking` | yes | yes | yes | yes | yes |
 | `postgres.statement-counters` | yes | yes | yes | yes | yes |
 | `postgres.settings` | yes | yes | yes | yes | yes |
+| `postgres.tables` | yes | yes | yes | yes | yes |
+| `postgres.indexes` | yes | yes | yes | yes | yes |
 
 Two reads leave out older releases. `postgres.readable-secondary-recovery` needs `stats_fetch_consistency`, which came
 with PostgreSQL 15, and it hasn't been run on 15 to 17 yet. `postgres.transaction-metadata` needs
@@ -2002,6 +2004,11 @@ of them.
 
 An incomplete source never shows that an object doesn't exist, was dropped or has started to count again. Captures are only
 compared with each other if both are complete.
+
+`postgres.tables` and `postgres.indexes` run by themselves every six hours and take up to 10,000 rows in one second. In a
+database with more tables or indexes than that, the source says how many there are. No check judges a part of a catalog, so
+each check that needs this one reports that it had no evidence, with the read, its limit and the number of rows as the
+reason. SQL Server's catalogs that were read only in part say the same.
 
 The same holds for `total_bytes`, the size of the file with 1 KB around each row. A row that is too large for a page ends
 its source. Three cases still fail as a whole: a capture without room for even one row, one that needs more than

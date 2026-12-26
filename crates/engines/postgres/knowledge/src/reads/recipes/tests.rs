@@ -477,7 +477,7 @@ fn each_capture_keeps_its_queries_and_its_deadline() {
         assert_eq!(read.guarded_templates().is_ok(), read.is_guarded(), "{}", read.id);
         read.limit.validate().unwrap();
         let queries = match read.route {
-            Route::Snapshot(Settings | Definitions) => 6,
+            Route::Snapshot(Settings | Definitions | Tables | Indexes) => 6,
             Route::Activity | Route::Snapshot(Statements) => 7,
             Route::CurrentRequestWork => 8,
             Route::ReadableSecondaryRecovery | Route::Jobs => 9,
@@ -530,7 +530,7 @@ fn a_row_names_the_right_that_opens_what_its_statements_read() {
 #[test]
 fn a_read_without_a_policy_is_approved_for_no_release() {
     assert_eq!(approved("postgres.transaction-metadata"), &[16, 17, 18]);
-    for read in ["postgres.tables", "postgres.unknown"] {
+    for read in ["postgres.sequences", "postgres.unknown"] {
         assert!(approved(read).is_empty(), "{read}");
     }
 }

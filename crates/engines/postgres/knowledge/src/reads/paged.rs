@@ -64,6 +64,8 @@ pub struct PageObservation {
     memory_access: native::memory::Access,
     acquisition: Option<native::local_context::Context>,
     rows_read: usize,
+    /// How many rows the server has. Only a list of tables or indexes says so.
+    all_rows: Option<u64>,
     /// Only for the statement counters.
     statements: Option<StatementRead>,
     unread_texts: Option<UnreadAnswer>,
@@ -97,10 +99,21 @@ pub(super) const SETTINGS_LIMIT: CollectionBudget = CollectionBudget {
     ..TELEMETRY
 };
 
+/// The session's own setup, two database and member bounds, and one list. A database with more tables or indexes than this
+/// keeps those with the lowest OIDs, and the capture says how many there are. COSTS
+pub(super) const CATALOG_LIMIT: CollectionBudget = CollectionBudget {
+    max_snapshot_rows: 10_000,
+    page_rows: 250,
+    page_bytes: 4 * 1024 * 1024,
+    total_bytes: 32 * 1024 * 1024,
+    max_queries: 6,
+    ..TELEMETRY
+};
+
 /// The read whose releases a profile for this page may use. The definitions come from the view of the counters.
 fn measured_with(page: Recipe) -> Option<Recipe> {
     match page {
-        Recipe::Settings => Some(Recipe::Settings),
+        Recipe::Settings | Recipe::Tables | Recipe::Indexes => Some(page),
         Recipe::Statements | Recipe::Definitions => Some(Recipe::Statements),
         _ => None,
     }
@@ -134,7 +147,7 @@ impl PageRequest {
     fn verify_profile_native(&self, metadata: &Metadata) -> Result<()> {
         let measured = Route::Snapshot(measured_with(self.recipe).ok_or_else(native::invalid)?).declared().approved;
         check_release(Some(measured), metadata.version)?;
-        if !matches!(self.recipe, Recipe::Settings) {
+        if matches!(self.recipe, Recipe::Statements | Recipe::Definitions) {
             native::statements::validate_guarded_counters(metadata, MAX_NATIVE_ENTRIES)?;
         }
         check_release(self.approved, metadata.version)
@@ -296,6 +309,7 @@ impl PageRequest {
             memory_access,
             acquisition,
             rows_read: 0,
+            all_rows: None,
             statements,
             unread_texts: None,
         };
@@ -336,6 +350,9 @@ impl PageObservation {
         self.rows_read += rows.len();
         if let Some(read) = &mut self.statements {
             return rows::statements(read, rows, last, &self.metadata, self.acquisition.is_some());
+        }
+        if matches!(request.recipe, Recipe::Tables | Recipe::Indexes) && self.all_rows.is_none() {
+            self.all_rows = rows.first().map(crate::catalog_scan::all_rows).transpose()?;
         }
         rows.iter()
             .map(|row| {
@@ -381,7 +398,7 @@ impl PageObservation {
         let complete_scope = visible && !cut;
         // One statement reads all sources of a recipe, so a row that it left out can belong to any of them.
         let part = cut.then_some(if sources.len() == 1 {
-            SourcePart::FirstRows { of: None }
+            SourcePart::FirstRows { of: self.all_rows }
         } else {
             SourcePart::UnknownRest
         });

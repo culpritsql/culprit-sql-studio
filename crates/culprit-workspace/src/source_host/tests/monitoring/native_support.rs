@@ -9,6 +9,7 @@ pub(super) mod synthesis;
 pub(super) fn default_period(schedule: &str) -> u32 {
     match schedule.split_once('.') {
         Some((_, "activity" | "deadlock-history")) => MIN_ACTIVITY_POLL_SECONDS,
+        Some((_, "tables" | "indexes")) => CATALOG_PERIOD_SECONDS,
         _ => STANDARD_PERIOD_SECONDS,
     }
 }

@@ -1236,7 +1236,16 @@ fn standard_builtin_pg_profile_selectors_enroll_activity_settings_and_text_disab
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     let mut enrolled: Vec<&str> = plan.summary.automatic.iter().map(|entry| entry.recipe_id.as_str()).collect();
     enrolled.sort_unstable();
-    assert_eq!(enrolled, ["postgres.activity", "postgres.settings", "postgres.statement-counters"]);
+    assert_eq!(
+        enrolled,
+        [
+            "postgres.activity",
+            "postgres.indexes",
+            "postgres.settings",
+            "postgres.statement-counters",
+            "postgres.tables"
+        ]
+    );
     assert!(
         plan.profiles.values().all(|profile| profile.qualification().is_none() && profile.builtin_policy().is_some())
     );
