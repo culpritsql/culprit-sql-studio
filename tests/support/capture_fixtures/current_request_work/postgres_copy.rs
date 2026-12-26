@@ -131,7 +131,7 @@ fn evidence(case: CopyCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
         vec![TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
             "pg_stat_progress_copy",
             point.key().unwrap(),
-            point.into(),
+            culprit_core::facts::PostgresFact::CurrentRequestWork(Box::new(point)).into(),
         ))]
     } else {
         vec![]

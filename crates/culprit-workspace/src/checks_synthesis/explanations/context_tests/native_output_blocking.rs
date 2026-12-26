@@ -4,7 +4,7 @@
 use super::*;
 use crate::{Provider, TelemetryRequest};
 use culprit_check_kit::incident_limit::WaitLimit;
-use culprit_core::blocking::{OutputBlockingDependency, OutputBlockingEvidence};
+use culprit_core::blocking::{NativeLockResource, OutputBlockingDependency, OutputBlockingEvidence};
 use culprit_model::{blocking::OutputBlockingStatus, limits::OperationGuard};
 use culprit_model::{
     error::Result,
@@ -231,8 +231,9 @@ fn verify_native(capture: &Captured, evidence: &OutputBlockingEvidence, fixture:
     else {
         panic!("actual granted relation required, not only a session edge");
     };
-    assert_eq!(resource.database_oid, fixture.database_oid());
-    assert_eq!(resource.relation_oid, fixture.relation_oid());
+    let NativeLockResource::Postgres(relation) = resource else { panic!("a relation of PostgreSQL: {resource:?}") };
+    assert_eq!(relation.database_oid, fixture.database_oid());
+    assert_eq!(relation.relation_oid, fixture.relation_oid());
     assert_eq!(requested_mode, "AccessExclusiveLock");
     assert_eq!(granted_modes, &["AccessShareLock"]);
     assert_eq!(capture.records.len(), 2);

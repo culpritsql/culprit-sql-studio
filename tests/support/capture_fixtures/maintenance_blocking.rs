@@ -77,7 +77,7 @@ pub fn maintenance_blocking_evidence(case: MaintenanceBlockingCase) -> Maintenan
         vec![TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
             "pg_stat_progress_create_index",
             point.key().unwrap(),
-            point.into(),
+            culprit_core::facts::PostgresFact::MaintenanceProgress(Box::new(point)).into(),
         ))]
     };
     let coverage = if case == MaintenanceBlockingCase::ProgressUnavailable {
