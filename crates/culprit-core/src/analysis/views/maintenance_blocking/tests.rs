@@ -91,8 +91,11 @@ impl Pair {
             ),
         };
         let (native, result) = source.observation.maintenance_progress_result().unwrap();
-        let obs =
-            crate::Observation::engine_sample(native.sources[0].source.as_str(), point.key().unwrap(), point.into());
+        let obs = crate::Observation::engine_sample(
+            native.sources[0].source.as_str(),
+            point.key().unwrap(),
+            crate::facts::PostgresFact::MaintenanceProgress(Box::new(point)).into(),
+        );
         let snapshot = MaintenanceProgressSnapshot {
             source: native.sources[0].source.clone(),
             context: result.read_context(&source, native),

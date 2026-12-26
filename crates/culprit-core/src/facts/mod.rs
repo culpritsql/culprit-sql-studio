@@ -41,10 +41,8 @@ use culprit_protocol::redact::FactShareDisposition;
 use culprit_protocol::required_answers::RequiredAnswers;
 use culprit_protocol::{CollectionStop, SampleHistoryHeader};
 pub use mssql::MssqlFact;
-use mssql::MssqlHostFact;
 pub use mysql::MysqlFact;
 pub use postgres::PostgresFact;
-use postgres::PostgresRecords;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -531,7 +529,7 @@ impl EngineFact {
 mod publication;
 
 impl EngineFact {
-    /// Verify and project an unowned offline native-failures batch (`PostgresLog` or `ExtendedEvents`) for display.
+    /// Prepare the failures of a log file that this engine read, for a reader without a connection to its server.
     pub fn project_unowned_native_failures(
         &mut self,
         expected_engine: &culprit_model::EngineId,
@@ -540,6 +538,12 @@ impl EngineFact {
         if &self.engine() != expected_engine {
             return false;
         }
-        ask!(failure_files, self, |fact| fact.project_unowned_failures(disclosure), false)
+        fn share<Own>(own: &mut Own, disclosure: culprit_model::AdviceDisclosure) -> bool
+        where
+            Own: culprit_protocol::own_logs::OwnLogs<crate::JobExecutionIdentity>,
+        {
+            own.share_log_file(disclosure)
+        }
+        ask!(failure_files, self, |fact| share(fact, disclosure), false)
     }
 }

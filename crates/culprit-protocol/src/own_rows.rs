@@ -7,7 +7,7 @@
 use crate::{
     CapturedRange, CollectionDescriptionFields, CollectionStop, CollectionTarget, DatasetFields, NativeReadContext,
     ObservedSample, SourcePartition,
-    activity::{ActivityLock, RequestSession},
+    activity::{ActivityLock, RequestPoint, RequestSession},
     captured_snapshot::OperationalSource,
     settings::SettingObservation,
     source_observation::CollectionSource,
@@ -126,6 +126,9 @@ pub trait HostRow: StoredRow + Clone + PartialEq {
     type Lock: ActivityLock;
     type Source;
 }
+
+/// A request with the host's types for its session and its locks.
+pub type RequestIn<Row> = RequestPoint<<Row as HostRow>::Session, <Row as HostRow>::Lock>;
 
 /// The host's capture with its rows. It lends the scope that a snapshot or a bounded history recorded, unless the
 /// read answered a question of its own.

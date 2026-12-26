@@ -75,36 +75,8 @@ pub(crate) type RequestOf<Scan> = RequestIn<RowOf<Scan>>;
 pub type ReadIn<Scan> = CapturedSnapshotRead<SourceOf<Scan>, RowOf<Scan>>;
 pub(crate) type SavedIn<Scan, Row = RowOf<Scan>> = RecordedRead<CapturedSnapshotRead<SourceOf<Scan>, Row>>;
 
-/// Name the fact of one place, and only the ways to reach it that somebody uses.
-macro_rules! places {
-    ($($kind:ident($ty:ty) $(at $place:expr)? => $get:ident $(, edit $edit:ident)? $(, set $set:ident($input:ty))?;)+) => {
-        // The place of a fact is one expression by now, so that each of its functions can name it.
-        $(places!(@fact places!(@place $kind $($place)?), $kind($ty) => $get $(, edit $edit)? $(, set $set($input))?);)+
-    };
-    (@fact $place:expr, $kind:ident($ty:ty) => $get:ident $(, edit $edit:ident)? $(, set $set:ident($input:ty))?) => {
-        pub fn $get<Scan: OwnScan>(scan: &Scan) -> Option<&$ty> {
-            match scan.place($place).ok()?? {
-                MssqlFact::$kind(value) => Some(value),
-                _ => None,
-            }
-        }
-
-        $(pub fn $edit<Scan: OwnScan>(scan: &mut Scan) -> Option<&mut $ty> {
-            match scan.place_mut($place).ok()?? {
-                MssqlFact::$kind(value) => Some(value),
-                _ => None,
-            }
-        })?
-
-        $(pub fn $set<Scan: OwnScan>(scan: &mut Scan, value: Option<$input>) -> Result<()> {
-            scan.fill($place, value.map(|value| MssqlFact::$kind(value.into())))
-        })?
-    };
-    (@place $kind:ident) => { Place::Own(&|fact| matches!(fact, MssqlFact::$kind(_))) };
-    (@place $kind:ident $place:expr) => { $place };
-}
-
-places! {
+culprit_protocol::scan_places! {
+    MssqlFact in OwnScan;
     IndexedViews(MssqlIndexedViewCatalog) => indexed_views,
         edit indexed_views_mut, set set_indexed_views(Box<MssqlIndexedViewCatalog>);
     ManagedInstanceResources(SavedIn<Scan, MssqlManagedInstanceResourceSample>) => managed_instance_resources,

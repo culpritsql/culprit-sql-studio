@@ -1,4 +1,7 @@
 //! PostgreSQL and TimescaleDB's closed catalog of native originals.
+pub mod rows;
+pub mod scan;
+
 use crate::family::maintenance_command::MaintenanceCommand;
 use crate::maintenance_progress::PostgresIndexBuildWait;
 use crate::timescale::jobs::evidence::{
@@ -13,7 +16,6 @@ use culprit_check_kit::sections::failures::RecordedFailure;
 use culprit_model::MeasurementScope;
 use culprit_model::{Error, locate_error};
 use culprit_protocol::StateSnapshotDescription;
-use culprit_protocol::own_scan::{Place, ScanFacts};
 use culprit_protocol::reports::maintenance_progress_report::MaintenanceProgressEntry;
 use culprit_protocol::secondary_recovery::SecondaryRecoveryPoint;
 use family_knowledge::maintenance_progress::MaintenanceProgressSnapshot;
@@ -110,31 +112,8 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
         }
     }
 
-    /// What held cleanup back when the scan ran. Two such reads are refused, and so is one of another engine.
-    pub fn retention_in<Scan: ScanFacts<Self>>(scan: &Scan) -> Option<&RetentionSnapshot> {
-        scan.place(Place::Own(&Self::is_retention_read)).ok()??.retention()
-    }
-
-    pub fn retention_in_mut<Scan: ScanFacts<Self>>(scan: &mut Scan) -> Option<&mut RetentionSnapshot> {
-        match scan.place_mut(Place::Own(&Self::is_retention_read)).ok()?? {
-            Self::RetentionRead(read) => Some(read),
-            _ => None,
-        }
-    }
-
-    pub fn set_retention<Scan: ScanFacts<Self>>(
-        scan: &mut Scan,
-        read: Option<RetentionSnapshot>,
-    ) -> culprit_model::Result<()> {
-        scan.fill(Place::Own(&Self::is_retention_read), read.map(|read| Self::RetentionRead(Box::new(read))))
-    }
-
     pub fn retention(&self) -> Option<&RetentionSnapshot> {
         if let Self::RetentionRead(read) = self { Some(read) } else { None }
-    }
-
-    fn is_retention_read(&self) -> bool {
-        self.retention().is_some()
     }
 
     pub fn record_definitions<'a>(&'a self, fields: &mut culprit_protocol::DefinitionFields<'a, '_>)

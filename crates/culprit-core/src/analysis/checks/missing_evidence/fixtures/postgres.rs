@@ -57,7 +57,7 @@ pub(super) fn aging() -> SnapshotDraft {
         SUBSCRIPTION_ERRORS.name,
     ];
     let mut scan = draft(fixture(&culprit_postgres_portable::PROFILE), &read);
-    crate::facts::postgres::set_multixacts(
+    crate::analysis::postgres_settings_fixture::set_multixacts(
         &mut scan,
         vec![FreezeAge { subject: "app.orders".into(), age: 600_000_000.0, freeze_max_age: Some(200_000_000.0) }],
     );

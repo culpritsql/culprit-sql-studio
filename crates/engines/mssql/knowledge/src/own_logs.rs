@@ -1,6 +1,7 @@
 //! The Extended Events files that a person can supply.
 
-use crate::{facts::MssqlFact, native_failures::extended_events::decode_supplied};
+use crate::{facts::MssqlFact, native_failures::extended_events::decode_supplied, redact::redact_extended_events};
+use culprit_model::AdviceDisclosure;
 use culprit_mssql_portable::plan::{EVENT_XEL, EVENT_XML, ExtendedEventsFormat};
 use culprit_protocol::own_logs::{LogFormat, LogNames, OwnLogs};
 
@@ -34,4 +35,15 @@ where
             follow: None,
         },
     ];
+
+    fn share_log_file(&mut self, disclosure: AdviceDisclosure) -> bool {
+        let Self::ExtendedEvents(failures) = self else { return false };
+        if failures.resource.is_some() {
+            return false;
+        }
+        if !disclosure.allows_original() {
+            redact_extended_events(failures);
+        }
+        true
+    }
 }

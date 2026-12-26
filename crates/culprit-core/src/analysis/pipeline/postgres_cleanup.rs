@@ -7,7 +7,7 @@ use culprit_postgres_knowledge::{cleanup_view, retention::RetentionSnapshot};
 use std::collections::BTreeSet;
 
 pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<CleanupReport> {
-    let original = crate::facts::PostgresFact::retention_in(snapshot)?;
+    let original = crate::facts::postgres::scan::retention(snapshot)?;
     let mut sources = selected_sources(snapshot, original);
     let mut invalid = BTreeSet::new();
     let retention =
@@ -16,7 +16,10 @@ pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<CleanupReport> {
         original
             .recover_holders(&snapshot.server.database, &mut invalid)
             .into_iter()
-            .map(|(key, holder)| crate::Observation::engine_sample(holder.source.clone(), key, holder.clone().into()))
+            .map(|(key, holder)| {
+                let fact = crate::facts::PostgresFact::Retention(Box::new(holder.clone()));
+                crate::Observation::engine_sample(holder.source.clone(), key, fact.into())
+            })
             .collect::<Vec<_>>()
     } else {
         Vec::new()

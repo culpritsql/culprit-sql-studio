@@ -50,7 +50,11 @@ fn copy() -> CurrentRequestWorkSnapshot {
             tuples_skipped: None,
         }),
     };
-    input.observations = vec![crate::Observation::engine_sample(input.source.as_str(), obs.key().unwrap(), obs.into())];
+    input.observations = vec![crate::Observation::engine_sample(
+        input.source.as_str(),
+        obs.key().unwrap(),
+        crate::facts::PostgresFact::CurrentRequestWork(Box::new(obs)).into(),
+    )];
     input
 }
 

@@ -464,7 +464,7 @@ mod leak {
     use super::shared_report::LISTED;
     use culprit_core::{
         ChangeEvent, LiveState, Observation, ObservationBody, QueryProgress, SnapshotDraft,
-        facts::{EngineFact, MssqlFact, PostgresFact},
+        facts::{EngineFact, MssqlFact, PostgresFact, postgres},
         telemetry::{
             CollectionDescription, TaskSpaceSnapshot, TelemetryRecord,
             fixture::cases::{
@@ -845,7 +845,7 @@ mod leak {
                     code_ownership: PayloadUnavailable::NotCollected,
                 }],
             };
-            PostgresFact::set_retention(snapshot, Some(read)).unwrap();
+            postgres::scan::set_retention(snapshot, Some(read)).unwrap();
         }
     }
 

@@ -82,6 +82,45 @@ pub struct LentPlan<'a, Own> {
     pub own: &'a Own,
 }
 
+/// Name the facts of a scan that each have a place of their own, and only the ways to reach them that somebody uses.
+///
+/// The engine gives its view of a scan: a trait for a [`HostScan`] that also lends and takes the engine's own facts, with
+/// the host's types filled in. The compiler accepts the names only for such a view, because the scan itself then says how
+/// long the host's types live.
+#[macro_export]
+macro_rules! scan_places {
+    ($own:ident in $seen:ident;
+     $($kind:ident($ty:ty) $(at $place:expr)? => $get:ident $(, edit $edit:ident)? $(, set $set:ident($input:ty))?;)+) => {
+        // The place of a fact is one expression by now, so that each of its functions can name it.
+        $($crate::scan_places!(
+            @fact $own in $seen, $crate::scan_places!(@place $own $kind $($place)?),
+            $kind($ty) => $get $(, edit $edit)? $(, set $set($input))?
+        );)+
+    };
+    (@fact $own:ident in $seen:ident, $place:expr,
+     $kind:ident($ty:ty) => $get:ident $(, edit $edit:ident)? $(, set $set:ident($input:ty))?) => {
+        pub fn $get<Scan: $seen>(scan: &Scan) -> Option<&$ty> {
+            match scan.place($place).ok()?? {
+                $own::$kind(value) => Some(value),
+                _ => None,
+            }
+        }
+
+        $(pub fn $edit<Scan: $seen>(scan: &mut Scan) -> Option<&mut $ty> {
+            match scan.place_mut($place).ok()?? {
+                $own::$kind(value) => Some(value),
+                _ => None,
+            }
+        })?
+
+        $(pub fn $set<Scan: $seen>(scan: &mut Scan, value: Option<$input>) -> culprit_model::Result<()> {
+            scan.fill($place, value.map(|value| $own::$kind(value.into())))
+        })?
+    };
+    (@place $own:ident $kind:ident) => { $crate::own_scan::Place::Own(&|fact| matches!(fact, $own::$kind(_))) };
+    (@place $own:ident $kind:ident $place:expr) => { $place };
+}
+
 /// A kind of saved read that a scan can have several of: where it is read from, and the fact that holds it.
 pub struct SavedReads<Own, Read> {
     pub source: &'static str,

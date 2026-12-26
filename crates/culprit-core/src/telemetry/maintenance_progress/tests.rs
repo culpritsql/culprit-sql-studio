@@ -104,7 +104,7 @@ fn snapshot() -> MaintenanceProgressSnapshot {
         observations: vec![crate::Observation::engine_sample(
             "pg_stat_progress_create_index",
             base_pg_point().key().unwrap(),
-            base_pg_point().into(),
+            crate::facts::PostgresFact::MaintenanceProgress(Box::new(base_pg_point())).into(),
         )],
     }
 }
@@ -602,7 +602,7 @@ fn private_progress() -> MaintenanceProgressSnapshot {
 fn with_progress(point: MaintenanceProgressSnapshot) -> crate::SnapshotDraft {
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
-    crate::facts::postgres::set_maintenance_progress_read(&mut snapshot, Some(point)).unwrap();
+    snapshot.set_own_fact(crate::facts::PostgresFact::MaintenanceProgressRead(Box::new(point)).into()).unwrap();
     snapshot
 }
 

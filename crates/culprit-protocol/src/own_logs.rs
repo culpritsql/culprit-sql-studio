@@ -7,7 +7,7 @@
 
 use crate::own_failures::OwnFailures;
 use culprit_model::{
-    Result,
+    AdviceDisclosure, Result,
     events::ChangeEvent,
     plan::{ImportedEventDeadlock, ImportedEventLocation, NativeLogIssue, NativeLogLimits, NativeLogProblem},
 };
@@ -15,6 +15,10 @@ use culprit_model::{
 /// An engine whose failures can also come from a log file. `Job` is how the host refers to a job.
 pub trait OwnLogs<Job: 'static>: OwnFailures + 'static {
     const FORMATS: &'static [LogFormat<Self, Job>];
+
+    /// Prepare the failures of a log file for a reader without a connection to the server that wrote it. `false` if this
+    /// fact is something else, or a server's own list of failures.
+    fn share_log_file(&mut self, disclosure: AdviceDisclosure) -> bool;
 }
 
 /// Reads the next page of a log that the server still writes.

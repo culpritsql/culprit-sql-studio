@@ -1,4 +1,4 @@
-use crate::facts::PostgresFact;
+use crate::facts::postgres;
 use culprit_model::Counter;
 use culprit_model::plan::{ActivityClient, PayloadUnavailable};
 use culprit_model::{
@@ -207,7 +207,7 @@ fn a_retention_holder_keeps_its_client_and_no_wrapper_can_relabel_its_source() {
     assert!(!relabeled.is_valid());
     let mut captured: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../../fixtures/postgres-demo.json")).unwrap();
-    PostgresFact::set_retention(&mut captured, Some(snapshot(vec![row.clone()]))).unwrap();
+    postgres::scan::set_retention(&mut captured, Some(snapshot(vec![row.clone()]))).unwrap();
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &captured)).unwrap();
-    assert_eq!(PostgresFact::retention_in(&shared).unwrap().holders[0].client, row.client);
+    assert_eq!(postgres::scan::retention(&shared).unwrap().holders[0].client, row.client);
 }

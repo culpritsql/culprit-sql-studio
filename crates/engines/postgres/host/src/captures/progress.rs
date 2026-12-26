@@ -2,6 +2,7 @@
 
 use culprit_core::Observation;
 use culprit_core::adapter_capture::{current_work_frame, current_work_snapshot, request_frame};
+use culprit_core::facts::PostgresFact;
 use culprit_core::read_adapter::FrozenObservation;
 use culprit_core::telemetry::*;
 use culprit_model::error::Result;
@@ -49,10 +50,10 @@ pub fn bind_postgres_progress(
     Ok(PostgresProgressRead { progress, actor: read.actor, sql: read.sql })
 }
 fn bind_maintenance(point: PostgresMaintenanceProgressObservation, source: ObservedSourceId) -> Result<Observation> {
-    Ok(Observation::engine_sample(source, point.key()?, point.into()))
+    Ok(Observation::engine_sample(source, point.key()?, PostgresFact::MaintenanceProgress(Box::new(point)).into()))
 }
 fn bind_copy(point: PostgresCopyWorkObservation, source: ObservedSourceId) -> Result<Observation> {
-    Ok(Observation::engine_sample(source, point.key()?, point.into()))
+    Ok(Observation::engine_sample(source, point.key()?, PostgresFact::CurrentRequestWork(Box::new(point)).into()))
 }
 
 use culprit_postgres_knowledge::request_work::acquisition::{FocusedProgress, MAINTENANCE_SOURCE};

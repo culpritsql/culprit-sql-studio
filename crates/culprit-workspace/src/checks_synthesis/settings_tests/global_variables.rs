@@ -131,7 +131,7 @@ impl culprit_core::analysis::pipeline::Prepare for GlobalWitness {
         snapshot: &mut SnapshotDraft,
         context: culprit_core::analysis::PrepareContext<'_>,
     ) -> culprit_model::error::Result<()> {
-        assert!(snapshot.workload.is_none() && culprit_core::facts::postgres::settings_read(snapshot).is_none());
+        assert!(snapshot.workload.is_none() && culprit_core::facts::postgres::scan::settings(snapshot).is_none());
         assert!(snapshot.server.capabilities.is_empty());
         assert!(snapshot.server.cloud.is_none() && snapshot.server.platform.is_none());
         assert_eq!(snapshot.setting("performance_schema").unwrap().value, "OFF");

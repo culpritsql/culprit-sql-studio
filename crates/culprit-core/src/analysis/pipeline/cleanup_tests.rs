@@ -1,7 +1,7 @@
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::cleanup;
 use crate::analysis::waits::snapshot_with;
-use crate::{facts::PostgresFact, source_id, telemetry::*};
+use crate::{facts::postgres, source_id, telemetry::*};
 use culprit_model::Counter;
 use culprit_model::MeasurementScope;
 use culprit_model::SourceOutcome;
@@ -144,7 +144,7 @@ fn install_retention(snapshot: &mut Snapshot, holders: Vec<RetentionObservation>
         },
         holders,
     };
-    PostgresFact::set_retention(snapshot, Some(read)).unwrap();
+    postgres::scan::set_retention(snapshot, Some(read)).unwrap();
     snapshot.sources.push(outcome(&source, SourceState::Collected));
 }
 
@@ -155,7 +155,7 @@ fn analyze(snapshot: Snapshot) -> crate::Report {
 }
 
 fn retention(snapshot: &Snapshot) -> Option<&RetentionSnapshot> {
-    PostgresFact::retention_in(snapshot)
+    postgres::scan::retention(snapshot)
 }
 
 fn assert_matches_pure_view(mut snapshot: Snapshot) -> CleanupReport {
@@ -336,7 +336,7 @@ fn unknown_retention_qualification_preserves_native_holders_without_claiming_a_c
     let mut snapshot = snapshot(POSTGRES);
     let original = holder(&snapshot, "42");
     install_retention(&mut snapshot, vec![original.clone()]);
-    PostgresFact::retention_in_mut(&mut snapshot).unwrap().coverage.native_sources.clear();
+    postgres::scan::retention_mut(&mut snapshot).unwrap().coverage.native_sources.clear();
     let raw = retention(&snapshot).cloned();
     let report = analyze(snapshot);
     let explained = report.sections.cleanup().unwrap();

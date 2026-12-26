@@ -183,9 +183,9 @@ fn a_shared_scan_keeps_the_settings_it_read_and_no_password() {
     application.scope = MeasurementScope::Session;
     read.observations.push(application);
     let mut set = |read: &PostgresSettingsRead| {
-        crate::facts::postgres::set_settings_read(&mut snapshot, Some(Box::new(read.clone()))).unwrap();
+        crate::facts::postgres::scan::set_settings(&mut snapshot, Some(Box::new(read.clone()))).unwrap();
         let shared = crate::test_support::shared(&snapshot);
-        crate::facts::postgres::settings_read(&shared).unwrap().clone()
+        crate::facts::postgres::scan::settings(&shared).unwrap().clone()
     };
     let shared = set(&read);
     assert_eq!(shared.observations[1].value_in_use.as_deref(), Some("billing password=…"));

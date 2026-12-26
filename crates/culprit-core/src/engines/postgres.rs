@@ -63,7 +63,7 @@ impl super::NativeCleanup for Postgres {
         &self,
         source: crate::ResolvedSnapshot<'_>,
     ) -> culprit_model::error::Result<Vec<culprit_check_kit::maintenance::RetainedCleanup>> {
-        let retention = crate::facts::PostgresFact::retention_in(source.wire());
+        let retention = crate::facts::postgres::scan::retention(source.wire());
         Ok(retention.map(culprit_postgres_knowledge::retention::diagnosis_holders).unwrap_or_default())
     }
 
@@ -87,7 +87,7 @@ impl super::NativeCleanup for Postgres {
                 &source.target,
                 &source.partition,
                 native,
-                rows.map(culprit_postgres_knowledge::retention::cleanup::RetentionRow::retention_row),
+                rows.map(culprit_postgres_knowledge::retention::cleanup::cleanup_row),
             )
         } else {
             Err(culprit_model::error_detail::DeliveryProblem::Integrity.error())
@@ -124,7 +124,7 @@ impl super::NativeCheckEvidence for Postgres {
     }
 
     fn refinement_inputs(&self, snapshot: &crate::SnapshotDraft) -> culprit_checks::refine::RefinementInputs {
-        let retention_slots = crate::facts::PostgresFact::retention_in(snapshot)
+        let retention_slots = crate::facts::postgres::scan::retention(snapshot)
             .map(culprit_postgres_knowledge::retention::RetentionSnapshot::unique_slot_proofs)
             .unwrap_or_default();
         culprit_checks::refine::RefinementInputs { retention_slots, ..Default::default() }
@@ -152,7 +152,12 @@ impl super::NativeRetainedSettings for Postgres {
             database,
         )
         .ok_or_else(|| culprit_model::locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error()))?;
-        Ok(crate::PreparedSettings { recorded, native: Some(read.into()) })
+        let fact = crate::facts::PostgresFact::SettingsRead(Box::new(read));
+        let native = crate::Observation::database(
+            culprit_model::coverage::sources::SETTINGS,
+            crate::ObservationBody::Engine(fact.into()),
+        );
+        Ok(crate::PreparedSettings { recorded, native: Some(native) })
     }
 
     fn catalog_advice(
@@ -174,7 +179,7 @@ impl super::NativeScan for Postgres {
         use crate::{SnapshotOptIn::*, facts::postgres};
         match opt_in {
             NativeFailures => {
-                postgres::log_failures(snapshot).is_some() || postgres::timescale_jobs(snapshot).is_some()
+                postgres::scan::log_failures(snapshot).is_some() || postgres::scan::timescale_jobs(snapshot).is_some()
             }
             RequestMemory | SessionMemory | PageWaitTargets | TaskSpace | MemoryFailures | SharedResources => false,
         }

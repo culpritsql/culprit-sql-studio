@@ -4,6 +4,7 @@ use super::{
     CleanupHorizon, MAX_RETENTION_HOLDERS, RetentionCoverage, RetentionObservation, RetentionSnapshot,
     RetentionSourceCoverage, every_distance_known, oldest_retention_holders, read,
 };
+use crate::facts::{PostgresFact, rows::OwnRow};
 use culprit_model::{
     ObservationBounds, Result, StateSourceCoverage,
     coverage::read_outcome,
@@ -238,9 +239,15 @@ impl<'a> CleanupCapture<'a> {
     }
 }
 
-/// A host's row, as the cleanup reads take it.
-pub trait RetentionRow {
-    fn retention_row(&self) -> Option<CleanupRow<'_>>;
+/// What the host's row says about cleanup. `None` is a row of another read.
+pub fn cleanup_row<Row: OwnRow>(row: &Row) -> Option<CleanupRow<'_>> {
+    let sample = row.sample();
+    let (source, key) = (sample.source.as_str(), sample.key);
+    match row.lend()? {
+        PostgresFact::RetentionCoverage(coverage) => Some(CleanupRow::Coverage { source, key, coverage }),
+        PostgresFact::Retention(holder) => Some(CleanupRow::Holder { source, key, holder }),
+        _ => None,
+    }
 }
 
 impl RetentionSnapshot {

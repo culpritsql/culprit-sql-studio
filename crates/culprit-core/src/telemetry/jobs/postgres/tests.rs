@@ -344,9 +344,9 @@ fn a_shared_job_read_keeps_its_server_its_owner_and_its_measurements() {
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/postgres-demo.json")))
             .unwrap();
-    crate::facts::postgres::set_timescale_jobs(&mut snapshot, Some((Box::new(original.clone()), true))).unwrap();
+    crate::facts::postgres::scan::set_timescale_jobs(&mut snapshot, Some((Box::new(original.clone()), true))).unwrap();
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-    let (read, shared_complete) = crate::facts::postgres::timescale_jobs(&shared).unwrap();
+    let (read, shared_complete) = crate::facts::postgres::scan::timescale_jobs(&shared).unwrap();
     assert!(read.is_valid_read(shared_complete));
     let json = serde_json::to_string(read).unwrap();
     for name in
@@ -360,9 +360,9 @@ fn a_shared_job_read_keeps_its_server_its_owner_and_its_measurements() {
     let reshared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap();
     assert_eq!(
         serde_json::to_value(read).unwrap(),
-        serde_json::to_value(crate::facts::postgres::timescale_jobs(&reshared).unwrap().0).unwrap()
+        serde_json::to_value(crate::facts::postgres::scan::timescale_jobs(&reshared).unwrap().0).unwrap()
     );
-    let (native, read_complete) = crate::facts::postgres::timescale_jobs(&snapshot).unwrap();
+    let (native, read_complete) = crate::facts::postgres::scan::timescale_jobs(&snapshot).unwrap();
     assert_eq!(native, &original);
     assert!(read_complete);
 }

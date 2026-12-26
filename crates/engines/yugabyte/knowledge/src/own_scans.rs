@@ -3,7 +3,9 @@
 use crate::{
     YugabyteCheck,
     evidence::{
-        TerminationSample, YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE, YugabyteFact, ysql_operational_node,
+        YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE, YugabyteFact,
+        rows::{OwnRow, ended_query},
+        ysql_operational_node,
     },
     operational::{OperationalRead, Unsampled, active_samples, saved_node},
     reads::terminations,
@@ -32,7 +34,7 @@ impl<Read, Source, Row> SavedScans<Source, Row> for YugabyteFact<Read>
 where
     Read: 'static,
     Source: RowSource<Row> + 'static,
-    Row: TerminationSample + SavedRow + 'static,
+    Row: OwnRow + SavedRow + 'static,
 {
     type Recorded = Infallible;
     type Catalog = Self;
@@ -107,7 +109,7 @@ const DECIDED: &[(&str, RowUse)] = &[
 ];
 
 /// What this node saw in the minutes before the capture.
-fn operational<Read, Source: RowSource<Row>, Row: TerminationSample + SavedRow>(
+fn operational<Read, Source: RowSource<Row>, Row: OwnRow + SavedRow>(
     capture: &SavedCapture<'_, YugabyteFact<Read>, Source, Row>,
 ) -> Result<ScanParts<YugabyteFact<Read>, Infallible>> {
     let header = capture.source.operational_header().ok_or_else(|| locate_error!(invalid()))?;
@@ -130,14 +132,14 @@ fn operational<Read, Source: RowSource<Row>, Row: TerminationSample + SavedRow>(
 }
 
 /// The queries that the node ended.
-fn ended_queries<Read, Source, Row: TerminationSample>(
+fn ended_queries<Read, Source, Row: OwnRow>(
     capture: &SavedCapture<'_, YugabyteFact<Read>, Source, Row>,
     node: &str,
     observed_from: &str,
     read: &StateSourceCoverage,
     parts: &mut ScanParts<YugabyteFact<Read>, Infallible>,
 ) -> Result<SourceOutcome> {
-    let rows = || capture.rows.iter().filter_map(|&(position, row)| Some((position, row.terminated_query()?)));
+    let rows = || capture.rows.iter().filter_map(|&(position, row)| Some((position, ended_query(row)?)));
     let events: Vec<_> = rows().map(|(_, ended)| ended.event()).collect();
     // A scan reads them under another name.
     let read = StateSourceCoverage { source: TERMINATIONS.name.into(), ..read.clone() };
@@ -155,18 +157,19 @@ fn ended_queries<Read, Source, Row: TerminationSample>(
 }
 
 /// The memory that the node had left. It stands beside the queries that were killed there and never says why they were.
-fn node_state<Read, Source: RowSource<Row>, Row: TerminationSample + SavedRow>(
+fn node_state<Read, Source: RowSource<Row>, Row: OwnRow + SavedRow>(
     capture: &SavedCapture<'_, YugabyteFact<Read>, Source, Row>,
     (observed_from, observed_until): (&str, &str),
     read: &StateSourceCoverage,
     parts: &mut ScanParts<YugabyteFact<Read>, Infallible>,
 ) -> Result<SourceOutcome> {
-    let rows = capture.rows.iter().filter(|(_, row)| row.sample().source.as_str() == YB_SERVERS_METRICS_SOURCE);
+    let rows =
+        capture.rows.iter().filter(|(_, row)| SavedRow::sample(*row).source.as_str() == YB_SERVERS_METRICS_SOURCE);
     let rows: Vec<_> = rows.filter_map(|&(position, row)| Some((position, saved_node(row.counters()?)))).collect();
     // A scan reads it under another name.
     let read = StateSourceCoverage { source: NODE_RESOURCES.name.into(), ..read.clone() };
     let outcome = read_outcome(&read, rows.len(), capture.complete)?;
-    let ended = capture.rows.iter().filter_map(|(_, row)| row.terminated_query());
+    let ended = capture.rows.iter().filter_map(|(_, row)| ended_query(*row));
     let killed: BTreeSet<_> = ended
         .filter(|ended| ended.reason == TerminationReason::Sigkill)
         .map(|ended| (ended.emitter_node.as_deref(), subject_key(ended.reason, ended.query_id.as_deref())))
@@ -195,7 +198,7 @@ fn sampled_sessions<Read, Source, Row: SavedRow>(
     read: &StateSourceCoverage,
     parts: &mut ScanParts<YugabyteFact<Read>, Infallible>,
 ) -> Result<SourceOutcome> {
-    let rows = capture.rows.iter().filter(|(_, row)| row.sample().source.as_str() == YSQL_ASH_SOURCE);
+    let rows = capture.rows.iter().filter(|(_, row)| SavedRow::sample(*row).source.as_str() == YSQL_ASH_SOURCE);
     let rows: Vec<_> = rows.filter_map(|&(position, row)| Some((position, row.counters()?))).collect();
     let is_all_there = rows.len() == read.records as usize;
     // A scan reads them under another name.

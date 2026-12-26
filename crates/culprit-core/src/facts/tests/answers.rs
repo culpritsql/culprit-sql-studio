@@ -73,12 +73,12 @@ fn the_health_an_engine_records_reaches_the_counters_summary() {
 fn yugabyte_history_loses_its_recorded_wording_and_gets_it_back_in_the_reader_language() {
     let mut recorded: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/yugabyte-demo.json")).unwrap();
-    crate::facts::yugabyte::node_resources_mut(&mut recorded).unwrap().source =
+    crate::facts::yugabyte::scan::node_resources_mut(&mut recorded).unwrap().source =
         culprit_model::LocalizedText::new(culprit_model::message!("provider.yugabyte.resources.source"));
     let mut snapshot = recorded.clone();
     snapshot.clear_observation_recorded_text();
     let source =
-        |snapshot: &SnapshotDraft| crate::facts::yugabyte::node_resources(snapshot).unwrap().source.to_string();
+        |snapshot: &SnapshotDraft| crate::facts::yugabyte::scan::node_resources(snapshot).unwrap().source.to_string();
     assert_eq!(source(&snapshot), "");
     snapshot.render_observation_messages();
     assert_eq!(source(&snapshot), source(&recorded));

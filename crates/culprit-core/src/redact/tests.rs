@@ -60,7 +60,7 @@ fn a_shared_scan_names_its_node_and_its_role() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut snapshot: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/yugabyte-demo.json")).unwrap();
-    let node = crate::facts::yugabyte::node_resources(&snapshot).unwrap().nodes[0].node.clone();
+    let node = crate::facts::yugabyte::scan::node_resources(&snapshot).unwrap().nodes[0].node.clone();
     let scope = format!("node {node}, role 4294000001 only");
     let w = snapshot.workload.as_mut().unwrap();
     w.source = scope.clone();
@@ -77,7 +77,7 @@ fn a_shared_scan_names_its_node_and_its_role() {
             h.source = culprit_model::LocalizedText::engine(&scope);
         }
     }
-    let h = crate::facts::yugabyte::activity_history_mut(&mut snapshot).unwrap();
+    let h = crate::facts::yugabyte::scan::activity_history_mut(&mut snapshot).unwrap();
     h.period.source = culprit_model::LocalizedText::engine(&scope);
     h.period.source.set(culprit_model::message!(
         "model.observation.source.ysql",
@@ -87,7 +87,7 @@ fn a_shared_scan_names_its_node_and_its_role() {
         limited = "yes",
         role = "4294000001"
     ));
-    let h = crate::facts::yugabyte::termination_history_mut(&mut snapshot).unwrap();
+    let h = crate::facts::yugabyte::scan::termination_history_mut(&mut snapshot).unwrap();
     h.source = culprit_model::LocalizedText::engine(&scope);
     h.visibility = culprit_model::LocalizedText::engine(&scope);
     h.visibility.set(culprit_model::message!("provider.yugabyte.terminations.role_visibility", role = "4294000001"));
@@ -100,13 +100,13 @@ fn a_shared_scan_names_its_node_and_its_role() {
         None,
     ));
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-    assert_eq!(crate::facts::yugabyte::node_resources(&shared).unwrap().nodes[0].node, node);
+    assert_eq!(crate::facts::yugabyte::scan::node_resources(&shared).unwrap().nodes[0].node, node);
     let w = shared.workload.as_ref().unwrap();
     assert!(w.counter_set.as_ref().unwrap().members.contains_key(&node));
     assert_eq!(w.source, scope);
-    let h = crate::facts::yugabyte::activity_history(&shared).unwrap();
+    let h = crate::facts::yugabyte::scan::activity_history(&shared).unwrap();
     assert!(h.period.nodes.contains(&node) && h.events.iter().all(|e| e.node.as_ref() == Some(&node)));
-    let h = crate::facts::yugabyte::termination_history(&shared).unwrap();
+    let h = crate::facts::yugabyte::scan::termination_history(&shared).unwrap();
     assert!(h.nodes.contains(&node) && h.events.iter().all(|e| e.node.as_ref() == Some(&node)));
     assert_eq!(
         serde_json::to_value(&shared).unwrap(),
@@ -2369,7 +2369,7 @@ fn a_text_argument_of_any_message_is_withheld_unless_it_names_something() {
     }
     assert!(!tampered_notes.is_empty());
 
-    let activity = crate::facts::yugabyte::activity_history_mut(&mut snapshot).unwrap();
+    let activity = crate::facts::yugabyte::scan::activity_history_mut(&mut snapshot).unwrap();
     activity.period.notes = tampered_notes;
     let mut shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     shared.render_observation_messages();
@@ -2445,7 +2445,7 @@ fn tampered_snapshot_with_nested_and_raw_message_text_leaves_redacts_cleanly() {
     }));
     tampered_notes.push(LocalizedText::engine(CANARY));
 
-    let activity = crate::facts::yugabyte::activity_history_mut(&mut snapshot).unwrap();
+    let activity = crate::facts::yugabyte::scan::activity_history_mut(&mut snapshot).unwrap();
     activity.period.notes = tampered_notes;
 
     let mut shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();

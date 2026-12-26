@@ -2,7 +2,7 @@
 
 use crate::{
     PostgresCheck,
-    facts::PostgresFact,
+    facts::{PostgresFact, rows::OwnRow},
     lock_capture::saved_deadlocks,
     maintenance::{Checkpoints, FreezeAge},
     memory,
@@ -12,7 +12,7 @@ use crate::{
     },
     reads::native::replication::project,
     replication::{self, concerns_database},
-    retention::{self, RetentionCoverage, RetentionSnapshot, cleanup::RetentionRow},
+    retention::{self, RetentionCoverage, RetentionSnapshot, cleanup::cleanup_row},
     scan::{
         PostgresAcquisition,
         pressure::{ScanPressure, project_cleanup, push_checkpoint_signals},
@@ -117,7 +117,7 @@ impl<Observed, Focus, Actor, Original, Conflicts, Replay, Source, Row> SavedScan
 where
     Self: 'static,
     Source: OperationalSource<Row> + 'static,
-    Row: SavedRow + RetentionRow + 'static,
+    Row: SavedRow + OwnRow + 'static,
 {
     type Recorded = PostgresParts;
     type Catalog = Self;
@@ -297,12 +297,12 @@ fn checkpoints<Own, Source: OperationalSource<Row>, Row: SavedRow>(
     Ok(usize::from(row.is_some()))
 }
 
-fn cleanup<Own, Source: OperationalSource<Row>, Row: RetentionRow>(
+fn cleanup<Own, Source: OperationalSource<Row>, Row: OwnRow>(
     capture: &SavedCapture<'_, Own, Source, Row>,
     fact: fn(RetentionSnapshot) -> Own,
 ) -> Result<ScanParts<Own, PostgresParts>> {
     let mut parts = ScanParts::new(ScanSources::AsRead);
-    let rows = capture.rows().map(RetentionRow::retention_row);
+    let rows = capture.rows().map(cleanup_row);
     let Some(retention) = RetentionSnapshot::from_rows(coverage(capture)?, rows, capture.complete)? else {
         return Ok(parts);
     };

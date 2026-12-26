@@ -79,8 +79,11 @@ pub(in crate::telemetry) fn copy_snapshot() -> CurrentRequestWorkSnapshot {
             tuples_skipped: None,
         }),
     };
-    input.observations =
-        vec![crate::Observation::engine_sample(input.source.as_str(), point.key().unwrap(), point.into())];
+    input.observations = vec![crate::Observation::engine_sample(
+        input.source.as_str(),
+        point.key().unwrap(),
+        crate::facts::PostgresFact::CurrentRequestWork(Box::new(point)).into(),
+    )];
     input
 }
 

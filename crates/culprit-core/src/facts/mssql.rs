@@ -66,25 +66,6 @@ lends_saved! {
     SuspectPageSample, crate::ObservationBody::DeclaredSample(DeclaredSample::SuspectPages(sample)) => sample;
 }
 
-pub(crate) trait MssqlHostFact {
-    fn project_unowned_failures(&mut self, disclosure: culprit_model::AdviceDisclosure) -> bool;
-}
-
-impl MssqlHostFact for MssqlFact {
-    fn project_unowned_failures(&mut self, disclosure: culprit_model::AdviceDisclosure) -> bool {
-        let Self::ExtendedEvents(input) = self else {
-            return false;
-        };
-        if input.resource.is_some() {
-            return false;
-        }
-        if !disclosure.allows_original() {
-            input.redact_for_sharing();
-        }
-        true
-    }
-}
-
 impl From<culprit_mssql::focused_recipe::MssqlFocusedRecipeKind> for FocusedRecipeKind {
     fn from(kind: culprit_mssql::focused_recipe::MssqlFocusedRecipeKind) -> Self {
         Self::Mssql(kind)

@@ -10,7 +10,7 @@ impl Snapshot {
         if self.server.engine != culprit_portable_roster::engine_ids::POSTGRES {
             return None;
         }
-        Some(PostgresSettingsRead::advice(crate::facts::postgres::settings_read(self), self.identity.as_ref()))
+        Some(PostgresSettingsRead::advice(crate::facts::postgres::scan::settings(self), self.identity.as_ref()))
     }
 }
 

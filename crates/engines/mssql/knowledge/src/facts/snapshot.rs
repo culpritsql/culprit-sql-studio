@@ -4,13 +4,12 @@ use super::MssqlFact;
 use crate::{dataset::MssqlDataset, resources::space::OperationalSpace, suspect_pages::SuspectPageSample};
 use culprit_protocol::{
     ObservedSample,
-    activity::RequestPoint,
     own_rows::{HostRow, HostSource, Lends, LendsMut, StoredRow},
 };
 use std::collections::BTreeSet;
 
-/// A request with the host's types for its session and its locks.
-pub type RequestIn<Row> = RequestPoint<<Row as HostRow>::Session, <Row as HostRow>::Lock>;
+pub use culprit_protocol::own_rows::RequestIn;
+
 /// SQL Server's facts with the types of the host that keeps them in this row.
 pub type FactIn<Row> = MssqlFact<RequestIn<Row>, <Row as HostRow>::Source, Row>;
 

@@ -18,6 +18,8 @@ use culprit_yugabyte_portable::reports::{
 };
 
 pub mod incidents;
+pub mod rows;
+pub mod scan;
 
 pub const YSQL_OPERATIONAL_SOURCE_PREFIX: &str = "ysql-operational-";
 pub const YB_TERMINATED_QUERIES_SOURCE: &str = "yb_terminated_queries";
@@ -45,11 +47,6 @@ pub struct YsqlTerminationObservation {
     pub ended_at: String,
     pub reason: TerminationReason,
     pub history_complete: bool,
-}
-
-/// A host's row, for the captures that keep ended queries among their rows.
-pub trait TerminationSample {
-    fn terminated_query(&self) -> Option<&YsqlTerminationObservation>;
 }
 
 impl YsqlTerminationObservation {

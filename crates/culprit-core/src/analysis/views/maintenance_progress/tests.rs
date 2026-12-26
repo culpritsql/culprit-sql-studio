@@ -92,7 +92,11 @@ fn snapshot() -> MaintenanceProgressSnapshot {
             binding: FocusedRequestBinding::Independent,
             membership: FocusedRequestMembership::Observed,
         },
-        observations: vec![crate::Observation::engine_sample(source, pg_point().key().unwrap(), pg_point().into())],
+        observations: vec![crate::Observation::engine_sample(
+            source,
+            pg_point().key().unwrap(),
+            crate::facts::PostgresFact::MaintenanceProgress(Box::new(pg_point())).into(),
+        )],
     }
 }
 

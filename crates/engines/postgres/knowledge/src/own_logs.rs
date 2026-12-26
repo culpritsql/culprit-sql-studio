@@ -6,8 +6,9 @@ use crate::{
         log::PostgresLogFailureObservation,
         structured_logs::{decode_page, decode_supplied},
     },
+    redact::redact_log_failures,
 };
-use culprit_model::Result;
+use culprit_model::{AdviceDisclosure, Result};
 use culprit_postgres_portable::capture::PostgresLogFormat;
 use culprit_protocol::own_logs::{LogFormat, LogNames, LogPage, OwnLogs, PageRows};
 
@@ -39,6 +40,17 @@ where
             follow: Some(|page| follow(page, PostgresLogFormat::Csv, Self::PostgresLog)),
         },
     ];
+
+    fn share_log_file(&mut self, disclosure: AdviceDisclosure) -> bool {
+        let Self::LogFailures(failures) = self else { return false };
+        if failures.resource.is_some() {
+            return false;
+        }
+        if !disclosure.allows_original() {
+            redact_log_failures(failures);
+        }
+        true
+    }
 }
 
 /// The failures of a page, each under the key of its place in the page.

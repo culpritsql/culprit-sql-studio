@@ -1,7 +1,7 @@
 //! Small native controls for the demo snapshots used by these integration tests.
 use culprit_core::{
     SnapshotDraft,
-    facts::{EngineFact, PostgresFact},
+    facts::{EngineFact, PostgresFact, postgres},
     telemetry::StatementGrantSnapshot,
 };
 use culprit_model::{coverage::SourceOutcome, resources::OpenTransaction};
@@ -28,7 +28,7 @@ pub(super) fn replication_slot(snapshot: &mut SnapshotDraft, input: &str, displa
     assert_eq!(slot.activity, display.activity);
     assert_eq!(slot.holder, display.holder);
     assert!(read.is_valid());
-    PostgresFact::set_retention(snapshot, Some(read)).unwrap();
+    postgres::scan::set_retention(snapshot, Some(read)).unwrap();
     snapshot.pressure.get_or_insert_default().oldest_transaction = Some(display);
 }
 

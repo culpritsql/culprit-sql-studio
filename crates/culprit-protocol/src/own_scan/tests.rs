@@ -105,3 +105,89 @@ fn a_refused_read_leaves_the_scan_as_it_was() {
     assert!(SAVED.append(&mut scan, original("2", 0)).is_err(), "an original that isn't valid");
     assert_eq!(scan.0, before);
 }
+
+/// An engine that has one place for its settings, and keeps its log in the place that every engine's failures share.
+mod named {
+    use super::*;
+
+    #[derive(Clone, Debug, PartialEq)]
+    pub enum Own {
+        Settings(Box<u32>),
+        Log(Box<String>),
+        OtherLog,
+    }
+
+    #[derive(Debug, Default, PartialEq)]
+    struct Host(Vec<Own>);
+
+    fn belongs(place: &Place<'_, Own>, fact: &Own) -> bool {
+        match place {
+            Place::Jobs => false,
+            Place::Failures => matches!(fact, Own::Log(_) | Own::OtherLog),
+            Place::Own(rule) => rule(fact),
+        }
+    }
+
+    impl ScanFacts<Own> for Host {
+        fn facts<'a>(&'a self) -> impl Iterator<Item = &'a Own>
+        where
+            Own: 'a,
+        {
+            self.0.iter()
+        }
+
+        fn place(&self, place: Place<'_, Own>) -> Result<Option<&Own>> {
+            Ok(self.0.iter().find(|fact| belongs(&place, fact)))
+        }
+
+        fn place_mut(&mut self, place: Place<'_, Own>) -> Result<Option<&mut Own>> {
+            Ok(self.0.iter_mut().find(|fact| belongs(&place, fact)))
+        }
+
+        fn fill(&mut self, place: Place<'_, Own>, fact: Option<Own>) -> Result<()> {
+            self.0.retain(|other| !belongs(&place, other));
+            self.0.extend(fact);
+            Ok(())
+        }
+
+        fn add(&mut self, _: &str, _: MeasurementScope, fact: Own) {
+            self.0.push(fact);
+        }
+
+        fn remove(&mut self, unwanted: &dyn Fn(&Own) -> bool) {
+            self.0.retain(|fact| !unwanted(fact));
+        }
+    }
+
+    pub trait Seen: ScanFacts<Own> {}
+
+    impl<Scan: ScanFacts<Own>> Seen for Scan {}
+
+    crate::scan_places! {
+        Own in Seen;
+        Settings(u32) => settings, edit settings_mut, set set_settings(u32);
+        Log(String) at Place::Failures => log, set set_log(Box<String>);
+    }
+
+    #[test]
+    fn each_name_reaches_only_the_place_of_its_own_fact() {
+        let mut scan = Host::default();
+        assert_eq!(settings(&scan), None);
+        set_settings(&mut scan, Some(1)).unwrap();
+        set_log(&mut scan, Some(Box::new("full".into()))).unwrap();
+        *settings_mut(&mut scan).unwrap() += 1;
+        assert_eq!((settings(&scan), log(&scan).map(String::as_str)), (Some(&2), Some("full")));
+        set_settings(&mut scan, Some(3)).unwrap();
+        assert_eq!(scan.0, [Own::Log(Box::new("full".into())), Own::Settings(Box::new(3))], "one fact for each place");
+        set_settings(&mut scan, None).unwrap();
+        assert_eq!((settings(&scan), log(&scan).is_some()), (None, true));
+    }
+
+    #[test]
+    fn another_fact_in_a_shared_place_is_not_read_under_this_name_but_makes_room_for_it() {
+        let mut scan = Host(vec![Own::OtherLog]);
+        assert_eq!(log(&scan), None);
+        set_log(&mut scan, Some(Box::new("full".into()))).unwrap();
+        assert_eq!(scan.0, [Own::Log(Box::new("full".into()))]);
+    }
+}

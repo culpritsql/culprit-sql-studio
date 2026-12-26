@@ -1,4 +1,9 @@
-use crate::{SnapshotDraft, facts::PostgresFact, redact::redact_snapshot_in, telemetry::WaitCounterSnapshot};
+use crate::{
+    SnapshotDraft,
+    facts::{PostgresFact, postgres},
+    redact::redact_snapshot_in,
+    telemetry::WaitCounterSnapshot,
+};
 use culprit_model::Counter;
 use culprit_model::{
     CollectorNote,
@@ -103,7 +108,7 @@ fn original() -> SnapshotDraft {
         observations: vec![],
         read_complete: true,
     }));
-    PostgresFact::set_retention(&mut snapshot, Some(retention)).unwrap();
+    postgres::scan::set_retention(&mut snapshot, Some(retention)).unwrap();
     snapshot.sources.push(SourceOutcome {
         source: SourceId::parse(SOURCE).unwrap(),
         state: SourceState::Collected,
@@ -123,7 +128,7 @@ fn shared_holders_keep_their_names_ties_and_references() {
     let snapshot = original();
     let copy = shared(&snapshot);
     let pressure = copy.pressure.as_ref().unwrap();
-    let read = PostgresFact::retention_in(&copy).unwrap();
+    let read = postgres::scan::retention(&copy).unwrap();
     assert!(read.is_valid());
     assert_eq!(read.oldest_observed(CleanupHorizon::Data).len(), 2);
     assert_eq!([&read.holders[0].name, &read.holders[1].name], [PRIVATE, &pressure.replicas[1].name]);
@@ -134,22 +139,22 @@ fn shared_holders_keep_their_names_ties_and_references() {
     assert_eq!(holder.horizons[0].native_value, "123");
     assert_eq!(holder.transactions_behind(CleanupHorizon::Data), Some(73482));
     assert_eq!(holder.age_seconds, Some(23.0));
-    assert_eq!(holder.client, PostgresFact::retention_in(&snapshot).unwrap().holders[0].client);
+    assert_eq!(holder.client, postgres::scan::retention(&snapshot).unwrap().holders[0].client);
     assert!(holder.native_state.is_none(), "it holds more than letters");
     assert_eq!(read.holders[1].native_state.as_deref(), Some("idle in a later version"));
     assert_eq!(pressure.native.wait_counters.as_ref().unwrap().sources[0].source, holder.source);
     assert!(copy.sources.iter().any(|outcome| outcome.source.as_str() == holder.source));
     assert!(copy.notes.iter().any(|note| note.collector == holder.source));
-    assert_eq!(PostgresFact::retention_in(&shared(&copy)), Some(read));
+    assert_eq!(postgres::scan::retention(&shared(&copy)), Some(read));
 }
 
 #[test]
 fn a_holder_of_another_database_is_no_evidence_about_this_one() {
     let mut snapshot = original();
-    PostgresFact::retention_in_mut(&mut snapshot).unwrap().holders[0].database = Some("private_retainer_other".into());
+    postgres::scan::retention_mut(&mut snapshot).unwrap().holders[0].database = Some("private_retainer_other".into());
     let copy = shared(&snapshot);
     assert!(!serde_json::to_string(&copy).unwrap().contains("private_retainer_other"));
-    assert!(PostgresFact::retention_in(&copy).is_none());
+    assert!(postgres::scan::retention(&copy).is_none());
     assert_eq!(copy.source_outcome(RetentionCoverage::SOURCE).unwrap().state, SourceState::Unavailable);
 }
 
@@ -160,7 +165,11 @@ fn loose_rows_of_the_collector_stay_out_of_a_shared_scan() {
     // A standalone capture is qualified by its own source and identity digest.
     let mut holder = slot(PRIVATE, &snapshot.server.database);
     holder.source = Reader::Slot.source().into();
-    let observation = Observation::engine_sample(holder.source.clone(), holder.key().unwrap(), holder.into());
+    let observation = Observation::engine_sample(
+        holder.source.clone(),
+        holder.key().unwrap(),
+        PostgresFact::Retention(Box::new(holder)).into(),
+    );
     assert!(observation.is_valid());
     snapshot.observations.push(observation);
     let coverage = RetentionCoverage {

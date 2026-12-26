@@ -2,6 +2,7 @@ use super::{
     ActivityRequestFocus, EngineFact, MssqlReadableSecondaryRecoveryPoint, PostgresReadableSecondaryRecoveryPoint,
     SecondaryRecoveryPoint, SourceReadFocus, SourceReadQuestion, recovery_source_read,
 };
+use crate::facts::PostgresFact;
 use crate::telemetry::{
     CurrentRequestWorkSnapshot, SourceReadPrerequisite,
     current_request_work::tests::{focus, mssql, postgres},
@@ -33,7 +34,10 @@ fn a_reader_that_left_the_replica_is_published_by_reference_and_answers_only_its
     let postgres: PostgresReadableSecondaryRecoveryPoint = departed_reader(postgres::copy_snapshot());
     let mssql: MssqlReadableSecondaryRecoveryPoint = departed_reader(mssql::input());
     let requests = [postgres.focus.clone(), mssql.focus.clone()];
-    for (fact, request) in [EngineFact::from(postgres), EngineFact::from(mssql)].into_iter().zip(requests) {
+    for (fact, request) in [PostgresFact::ReadableSecondaryRecovery(Box::new(postgres)).into(), EngineFact::from(mssql)]
+        .into_iter()
+        .zip(requests)
+    {
         let engine = fact.engine();
         let question = SourceReadFocus {
             basis: Box::new(request.parent.clone()),

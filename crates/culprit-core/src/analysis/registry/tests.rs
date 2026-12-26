@@ -273,7 +273,7 @@ fn five_native_gates_distinguish_measured_zero_missing_bindings_and_partial_read
     verify_native_observation(cluster, &culprit_mysql_knowledge::checks::CLUSTER_HEALTH);
 
     let mut transactions = snapshot_with(POSTGRES);
-    crate::facts::postgres::set_multixacts(
+    crate::analysis::postgres_settings_fixture::set_multixacts(
         &mut transactions,
         vec![FreezeAge { subject: "table public.orders".into(), age: 0.0, freeze_max_age: Some(400_000_000.0) }],
     );

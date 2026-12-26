@@ -6,7 +6,7 @@ use culprit_postgres_knowledge::retention::{
     RetentionSourceCoverage,
 };
 
-use crate::{SnapshotDraft as Snapshot, facts::PostgresFact};
+use crate::{SnapshotDraft as Snapshot, facts::postgres};
 use culprit_model::MeasurementScope;
 use culprit_model::{
     NativeActivityIdentity,
@@ -71,6 +71,6 @@ pub(crate) fn install(snapshot: &mut Snapshot, display: OpenTransaction) {
         holders: vec![holder],
         sources,
     };
-    PostgresFact::set_retention(snapshot, Some(read)).unwrap();
+    postgres::scan::set_retention(snapshot, Some(read)).unwrap();
     snapshot.pressure.get_or_insert_default().oldest_transaction = Some(display);
 }

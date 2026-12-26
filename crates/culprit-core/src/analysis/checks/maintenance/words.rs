@@ -73,7 +73,7 @@ fn said_slot(id: &str, snapshot: &Snapshot) -> String {
 fn multixact_age_words() {
     let ages = |ages: &[(f64, Option<f64>)]| {
         let mut s = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
-        crate::facts::postgres::set_multixacts(
+        crate::analysis::postgres_settings_fixture::set_multixacts(
             &mut s,
             ages.iter()
                 .enumerate()
@@ -140,7 +140,7 @@ fn registered_freeze_checks_replay_and_preserve_unavailable_evidence() {
 
     let mut snapshot = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     set(&mut snapshot, "datfrozenxid_age", "1300000000");
-    crate::facts::postgres::set_multixacts(
+    crate::analysis::postgres_settings_fixture::set_multixacts(
         &mut snapshot,
         vec![FreezeAge {
             subject: "table public.orders".into(),
@@ -179,7 +179,7 @@ fn registered_freeze_checks_replay_and_preserve_unavailable_evidence() {
         state: culprit_model::coverage::SourceState::Unavailable,
         reason: None,
     });
-    crate::facts::postgres::set_multixacts(&mut snapshot, vec![]);
+    crate::analysis::postgres_settings_fixture::set_multixacts(&mut snapshot, vec![]);
     let denied = replay(snapshot);
     assert_eq!(findings(&denied).len(), 1);
     let status = denied.assessments.iter().find(|assessment| assessment.check == "multixact-age").unwrap().status;

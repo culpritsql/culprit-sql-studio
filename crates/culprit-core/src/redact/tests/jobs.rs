@@ -198,7 +198,7 @@ fn snapshot(read: Box<TimescaleJobsSnapshot>) -> SnapshotDraft {
     let mut snapshot: SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/postgres-demo.json")))
             .unwrap();
-    crate::facts::postgres::set_timescale_jobs(&mut snapshot, Some((read, false))).unwrap();
+    crate::facts::postgres::scan::set_timescale_jobs(&mut snapshot, Some((read, false))).unwrap();
     snapshot
         .sources
         .retain(|source| source.source != TIMESCALE_JOBS_SOURCE && source.source != TIMESCALE_JOB_RUNS_SOURCE);
@@ -211,7 +211,7 @@ fn snapshot(read: Box<TimescaleJobsSnapshot>) -> SnapshotDraft {
 }
 fn assert_unavailable(snapshot: &SnapshotDraft) -> SourceOutcome {
     assert!(
-        crate::facts::postgres::timescale_jobs(snapshot).is_none(),
+        crate::facts::postgres::scan::timescale_jobs(snapshot).is_none(),
         "invalid original rows must be withheld, not repaired or partially published"
     );
     let markers = snapshot.sources.iter().filter(|source| source.source == TIMESCALE_JOBS_SOURCE).collect::<Vec<_>>();
