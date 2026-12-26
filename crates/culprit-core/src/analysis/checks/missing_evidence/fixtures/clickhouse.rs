@@ -4,56 +4,45 @@ use culprit_clickhouse_knowledge::{
 };
 use culprit_model::Result;
 use culprit_protocol::SourceShutdown;
-use serde_json::json;
 
 use super::{draft, fixture};
 use crate::{Observation, ObservationBody, SnapshotDraft};
 
-const NODE: &str = "node-a";
 const DATABASE: &str = "sales";
-const OBSERVED_US: i64 = 1_577_880_000_500_000;
+
+/// What ClickHouse 26.8.36.3 answered to this read. The table got `parts_to_delay_insert=60` and
+/// `parts_to_throw_insert=200`, then no merges and 80 inserts. With the second limit at 70, the next insert failed.
+const PART_LIMITS: &str = include_str!("clickhouse/part_limits.json");
 
 /// A node whose only local disk is 95% full.
 pub(super) fn on_a_full_disk() -> SnapshotDraft {
     scan_of(vec![ClickHouseObservation::DiskSpace(ClickHouseDiskSpace {
-        node: NODE.into(),
+        node: "node-a".into(),
         database: DATABASE.into(),
-        observed_us: OBSERVED_US,
+        observed_us: 1_577_880_000_500_000,
         disk: "default".into(),
         available_bytes: 5 << 30,
         total_bytes: 100 << 30,
     })])
 }
 
-/// A table with 1,200 parts in one partition. Each insert waits from 1,000 on and fails from 3,000 on.
+/// A table with so many parts that each insert waits.
 pub(super) fn with_a_crowded_partition() -> SnapshotDraft {
-    let answer = json!({ "data": [{
-        "node": NODE,
-        "database": DATABASE,
-        "observed_us": OBSERVED_US,
-        "table": "orders",
-        "partition_id": "all",
-        "active_parts": 1_200,
-        "bytes_on_disk": 1_200_000,
-        "slows_from": 1_000,
-        "refuses_from": 3_000,
-        "largest_average_bytes": 1_u64 << 30,
-    }] });
-    let server = Answers(answer.to_string());
     let owner = Identity {
-        node: NODE.into(),
+        node: "ed71ed9743c3".into(),
         database: DATABASE.into(),
         database_uuid: "00000000-0000-0000-0000-000000000000".into(),
         server_uuid: "00000000-0000-0000-0000-000000000001".into(),
         uptime_s: 864_000,
         version: "26.8.36.3".into(),
-        observed_at: "2020-01-01 12:00:00.500000".into(),
+        observed_at: "2026-12-26 20:44:51.659438".into(),
         timezone: "UTC".into(),
     };
     let window = Window::ending(owner.clock().unwrap(), 60).unwrap();
     let read = PartLimits::READ;
     let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
-    let capture = runtime.block_on(read.capture_health(&server, &owner, &window, read.row_limit)).unwrap();
+    let capture = runtime.block_on(read.capture_health(&Answers(PART_LIMITS), &owner, &window, read.row_limit));
+    let capture = capture.unwrap();
     assert!(capture.complete);
     scan_of(capture.rows)
 }
@@ -68,7 +57,7 @@ fn scan_of(rows: Vec<ClickHouseObservation>) -> SnapshotDraft {
 }
 
 /// A server that gives the same answer to each question.
-struct Answers(String);
+struct Answers(&'static str);
 
 impl Session for Answers {
     fn endpoint_labels(&self) -> &str {
@@ -86,6 +75,6 @@ impl Session for Answers {
     }
 
     async fn query(&self, _: &'static str, _: Parameters) -> Result<Vec<u8>> {
-        Ok(self.0.clone().into_bytes())
+        Ok(self.0.as_bytes().to_vec())
     }
 }
