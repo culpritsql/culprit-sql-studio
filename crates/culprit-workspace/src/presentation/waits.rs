@@ -1,8 +1,6 @@
 //! Select retained wait drill-downs for the shared presentation boundary.
 
-use crate::reports::mssql::{
-    CompilationReport, CompletedSpillReport, InstanceResourceReport, PageWaitReport, PerformanceCounterReport,
-};
+use crate::reports::mssql::{CompilationReport, CompletedSpillReport, InstanceResourceReport, PageWaitReport};
 use culprit_core::{
     Report, ResolvedReport, StatementWorkReport,
     facts::mssql::{own_reports, scan},
@@ -10,7 +8,7 @@ use culprit_core::{
     telemetry::StatementCounterSnapshot,
 };
 use culprit_model::{cleanup_report::CleanupReport, coverage::SourceOutcome, t};
-use culprit_mssql_portable::reports::{admission::CompilerAdmissionReport, performance::PERFORMANCE_COUNTERS_SOURCE};
+use culprit_mssql_portable::reports::admission::CompilerAdmissionReport;
 use culprit_protocol::reports::{
     connection_outcome_report::ConnectionOutcomeReport, wait_counter_report::WaitCounterReport,
 };
@@ -106,16 +104,6 @@ fn wait_counters(report: &Report) -> Result<Option<&WaitCounterReport>, String> 
         || report.snapshot.source_problem(&[source_id::WAITS]).is_some()
     {
         Err(t!("view.wait_counters.invalid"))
-    } else {
-        Ok(None)
-    }
-}
-
-fn performance_counters(report: &Report) -> Result<Option<&[PerformanceCounterReport]>, String> {
-    if let Some(reports) = report.sections.performance_counters().filter(|reports| !reports.is_empty()) {
-        Ok(Some(reports))
-    } else if report.snapshot.sources.iter().any(|source| source.source == PERFORMANCE_COUNTERS_SOURCE) {
-        Err(t!("view.performance_counters.invalid"))
     } else {
         Ok(None)
     }

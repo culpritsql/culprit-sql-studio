@@ -1,83 +1,49 @@
 //! An original's scope decides which identities, clocks and populations can authorize its rows.
 use super::{
-    PerformanceCounterPopulation, PerformanceCounterReport, append_historical_limitation, append_owner_limitation,
-    append_pool_scope_limitation, captured_source_outcome, invalid, render_samples,
+    PerformanceCounterPopulation, PerformanceCounterReport, append_owner_limitation, append_pool_scope_limitation,
+    captured_source_outcome, invalid, render_samples,
 };
 use crate::{
     dataset::MssqlDataset,
-    facts::snapshot::OwnSource,
-    read_sources::resources::PERFORMANCE_COUNTERS,
+    facts::snapshot::FactIn,
     resources::{
         performance::{
-            DatabaseCounterRead, MssqlResourceGovernorCounterSet, profile_for_owner, recorded_read,
+            DatabaseCounterRead, MssqlResourceGovernorCounterSet, PROFILE, database::lent_read,
             resource_governor_candidate,
         },
-        pool::{MssqlPoolCurrentAuthority, is_mssql_pool_shared_target, recorded_authority},
+        pool::{MssqlPoolCurrentAuthority, is_mssql_pool_shared_target, lent_authority},
     },
 };
-use culprit_model::{
-    ObservationBounds, Result, StateSourceCoverage, engine_access::EngineAccess, locate_error,
-    native_counters::NativeCounterSet, profile::Profile,
-};
+use culprit_model::{ObservationBounds, Result, StateSourceCoverage, locate_error, native_counters::NativeCounterSet};
 use culprit_protocol::{
     CollectionBudget, DatasetFields, NativeReadContext, ObservationReadContext,
-    captured_snapshot::CapturedSnapshotRead,
-    own_rows::{SharedBody, StoredRow},
+    own_rows::{HostRow, SharedBody},
+    saved_report::{OwnRead, ReadBody, ReadRow},
 };
 
-/// The counters of one capture, whether it reached the server, its pool or one database.
-pub fn explain_source<Source: OwnSource>(
-    source: &Source,
-    coverage: &StateSourceCoverage,
-    observations: &[&Source::Row],
-    read_complete: bool,
-    engine: EngineAccess,
-) -> Result<PerformanceCounterReport> {
-    engine.require_owner(source.target_partition().0.engine())?;
-    let context = source.operational_context().map_err(|_| locate_error!(invalid()))?;
-    let snapshot = source.operational_header().ok_or_else(|| locate_error!(invalid()))?;
-    // A complete warehouse read may still describe a partial original source.
-    if !snapshot.sources.contains(coverage) {
-        return Err(locate_error!(invalid()));
-    }
+/// The counters of one capture, whether it reached the server, its pool or one database. The report is about this source
+/// only.
+pub fn explain<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Result<PerformanceCounterReport> {
     let database;
-    let original = if snapshot.dataset == DatasetFields::Native(MssqlDataset::DatabasePerformanceCounters.into()) {
-        database = recorded_read(source).map_err(|_| locate_error!(invalid()))?;
+    let original = if read.dataset == DatasetFields::Native(MssqlDataset::DatabasePerformanceCounters) {
+        database = lent_read(read).map_err(|_| locate_error!(invalid()))?;
         CapturedCounters::Database(&database)
-    } else if snapshot.dataset == DatasetFields::Operational {
-        match recorded_authority(source)? {
-            Some(authority) => CapturedCounters::Pool { context: &context, authority },
-            None => CapturedCounters::Server(&context),
+    } else if read.dataset == DatasetFields::Operational {
+        match lent_authority(read)? {
+            Some(authority) => CapturedCounters::Pool { context: &read.context, authority },
+            None => CapturedCounters::Server(&read.context),
         }
     } else {
         return Err(locate_error!(invalid()));
     };
-    let rows = observations.iter().map(|&row| counter_set(row, coverage));
-    original.explain(engine.resolved().spec(), coverage, rows, read_complete)
+    let [coverage] = read.sources else { return Err(locate_error!(invalid())) };
+    original.explain(coverage, read.rows.iter().map(counter_set), read.is_complete())
 }
 
-/// The counters of one database, independent of a later scan's namespace, member and clocks.
-pub fn explain_database_captured<Source: OwnSource>(
-    read: &CapturedSnapshotRead<Source, Source::Row>,
-    engine: EngineAccess,
-) -> Result<PerformanceCounterReport> {
-    let of_a_database = DatasetFields::Native(MssqlDataset::DatabasePerformanceCounters.into());
-    if !read.is_valid() || read.description.operational_header().is_none_or(|header| header.dataset != of_a_database) {
-        return Err(locate_error!(invalid()));
-    }
-    let coverage = read.source_coverage(PERFORMANCE_COUNTERS.id).ok_or_else(|| locate_error!(invalid()))?;
-    let rows: Vec<_> = read.observations.iter().collect();
-    let mut report = explain_source(&read.description, coverage, &rows, read.read_complete, engine)?;
-    append_historical_limitation(&mut report.limitations);
-    Ok(report)
-}
-
-/// A row of this source that holds counters. Any other row makes the capture invalid.
-pub fn counter_set<'a>(row: &'a impl StoredRow, coverage: &StateSourceCoverage) -> Result<&'a NativeCounterSet> {
-    match row.shared_body() {
-        Some(SharedBody::Counters(sample)) if row.sample().source.as_str() == coverage.source && row.is_valid() => {
-            Ok(sample)
-        }
+/// A row of this source holds counters. Any other row makes the capture invalid.
+pub fn counter_set<'a, Fact>(row: &ReadRow<'a, Fact>) -> Result<&'a NativeCounterSet> {
+    match row.body {
+        ReadBody::Shared(SharedBody::Counters(sample)) => Ok(sample),
         _ => Err(locate_error!(invalid())),
     }
 }
@@ -92,12 +58,11 @@ pub enum CapturedCounters<'a> {
 impl CapturedCounters<'_> {
     pub fn explain<'a>(
         self,
-        owner: &Profile,
         coverage: &StateSourceCoverage,
         observations: impl ExactSizeIterator<Item = Result<&'a NativeCounterSet>>,
         read_complete: bool,
     ) -> Result<PerformanceCounterReport> {
-        let profile = profile_for_owner(owner).ok_or_else(|| locate_error!(invalid()))?;
+        let profile = &PROFILE;
         let (context, population) = self.population(coverage)?;
         if !context.is_valid()
             || context.target.engine() != crate::ID

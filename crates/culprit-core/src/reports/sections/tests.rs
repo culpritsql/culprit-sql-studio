@@ -1,4 +1,4 @@
-use super::{EngineReport, NativeDetail, ReportSection, SectionSet, SharedDetail};
+use super::{EngineReport, ReportSection, SectionSet, SharedDetail};
 use culprit_model::{LocalizedText, SectionProvenance, SourceId, SourceOutcome, SourceState, UtcInstant, message};
 use culprit_mssql::own_reports::MssqlReport;
 use serde_json::{Value, json};
@@ -13,7 +13,7 @@ fn counters(state: SourceState, reason: LocalizedText) -> ReportSection {
         reason: Some(reason),
     };
     let report = culprit_mssql::resources::performance::ratios::explain(&[], Some(&source), true).unwrap();
-    NativeDetail::CounterRatios(Box::new(report)).bind(origin()).unwrap()
+    EngineReport::from(MssqlReport::CounterRatios(Box::new(report))).bind(origin()).unwrap()
 }
 
 fn origin() -> SectionProvenance {
@@ -127,7 +127,7 @@ fn repeated_historical_sources_keep_their_own_title_and_message_positions() {
             &second,
         ),
     ];
-    let section = NativeDetail::PerformanceCounters(reports).bind(origin()).unwrap();
+    let section = EngineReport::from(MssqlReport::PerformanceCounters(reports)).bind(origin()).unwrap();
     let mut wire = serde_json::to_value(section).unwrap();
     let restored = reload(wire.clone()).unwrap();
     let header = restored.iter().next().unwrap().header();
@@ -138,7 +138,7 @@ fn repeated_historical_sources_keep_their_own_title_and_message_positions() {
     assert_eq!(reasons[0].message.source(), Some(&first));
     assert_eq!(reasons[1].message.source(), Some(&second));
     let mut different_title = wire.clone();
-    let bodies = &mut different_title["detail"]["body"];
+    let bodies = &mut different_title["detail"]["report"]["body"];
     assert_eq!(bodies[1]["title"], header.title.text());
     bodies[1]["title"] = json!(message!("view.task_space.title").render());
     assert!(reload(different_title).is_err());
@@ -184,15 +184,17 @@ fn recorded_source_reasons_survive_display_only_detail_replay() {
     let reason = message!("view.performance_counters.summary.unavailable");
     for state in [SourceState::Partial, SourceState::Unavailable] {
         let saved = serde_json::to_value(counters(state, reason.clone().into())).unwrap();
-        assert_eq!(saved["detail"]["body"]["source_reason"], reason.render());
+        assert_eq!(saved["detail"]["report"]["body"]["source_reason"], reason.render());
         let restored = reload(saved).unwrap();
         let header = restored.iter().next().unwrap().header();
         let recorded =
             if state == SourceState::Partial { &header.limitations[0] } else { &header.unavailable_reasons[0].message };
         assert_eq!(recorded.source(), Some(&reason));
         assert_eq!(recorded.text(), reason.render());
-        let shown = restored.counter_ratios().unwrap().source_reason.as_ref().unwrap();
-        assert!(shown.source().is_none());
+        let Some(EngineReport::Mssql(MssqlReport::CounterRatios(shown))) = restored.engine_reports().next() else {
+            panic!()
+        };
+        assert!(shown.source_reason.as_ref().unwrap().source().is_none());
     }
 }
 
@@ -201,7 +203,7 @@ fn coverage_rejects_stale_words_hidden_arguments_and_mismatched_metadata() {
     let reason = message!("view.performance_counters.summary.unavailable");
     let saved = serde_json::to_value(counters(SourceState::Unavailable, reason.into())).unwrap();
     let mut wording = saved.clone();
-    wording["detail"]["body"]["source_reason"] = json!("foreign words");
+    wording["detail"]["report"]["body"]["source_reason"] = json!("foreign words");
     let mut hidden = saved.clone();
     hidden["header"]["unavailable_reasons"][0]["message"]["source"]["arguments"]["unexpected"] =
         json!({"kind": "text", "value": "hidden-argument"});

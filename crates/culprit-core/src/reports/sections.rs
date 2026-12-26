@@ -298,11 +298,9 @@ details! {
 
 details! {
     Native, NativeDetail {
-        counter_ratios => CounterRatios(Box<culprit_mssql_portable::reports::performance::CounterRatioReport>) via sql_server,
         numa_nodes => NumaNodes(Vec<culprit_mssql::resources::instance::report::InstanceResourceReport>) via sql_server,
         instance_resources => InstanceResources(Box<culprit_mssql::resources::instance::report::InstanceResourceReport>) via sql_server,
         storage => Storage(Box<culprit_mssql::resources::space::report::StorageReport>) via sql_server,
-        performance_counters => PerformanceCounters(Vec<culprit_mssql::resources::performance::report::PerformanceCounterReport>) via sql_server,
         managed_instance_resources => ManagedInstanceResources(Box<culprit_mssql_portable::reports::managed_instance::ManagedInstanceResourceReport>) via sql_server,
         completed_spills => CompletedSpills(Box<culprit_mssql::plan_cache::runtime::spills_report::CompletedSpillReport>) via sql_server,
         page_server_reads => PageServerReads(Box<crate::page_server_read_report::PageServerReadReport>) via sql_server,

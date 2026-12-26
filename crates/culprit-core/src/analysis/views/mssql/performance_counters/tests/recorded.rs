@@ -1,13 +1,15 @@
 use super::{
-    CollectionTarget, MeasurementScope, MeasurementValue, Snapshot, SnapshotDataset, SourceObservation,
-    SourcePartition, SourceState, database_evidence, digest, outcome, sample, t,
+    CollectionTarget, MeasurementScope, MeasurementValue, MssqlDataset, PerformanceCounterReport, Result, Snapshot,
+    SnapshotDataset, SourceObservation, SourcePartition, SourceState, database_evidence, digest, outcome, owner,
+    sample, t,
 };
 use crate::telemetry::{CapturedOperationalRead, RecordedOperationalRead, TelemetryRecord};
+use crate::test_support::performance_counters;
 use culprit_model::identity::{CaptureIdentity, CaptureRevision};
-use culprit_mssql::{own_reports::performance_counters, resources::performance::report::explain_database_captured};
 use culprit_mssql_portable::reports::performance::PerformanceCounterPopulation;
-use culprit_protocol::DiagnosticCaptureRef;
-use culprit_protocol::captured_snapshot::CapturedSnapshotPosition;
+use culprit_protocol::{
+    DatasetFields, DiagnosticCaptureRef, captured_snapshot::CapturedSnapshotPosition, saved_report::LendsRead,
+};
 
 fn original() -> CapturedOperationalRead {
     let (description, row) = database_evidence();
@@ -46,23 +48,81 @@ fn snapshot(recorded: RecordedOperationalRead) -> Snapshot {
     culprit_mssql::facts::scan::set_database_performance_counters(&mut snapshot, Some(recorded)).unwrap();
     snapshot
 }
+fn explained(read: &CapturedOperationalRead) -> Result<PerformanceCounterReport> {
+    owner::explain::<crate::Observation>(
+        &read.lend_read(DatasetFields::Native(MssqlDataset::DatabasePerformanceCounters))?,
+    )
+}
 fn captured(read: CapturedOperationalRead) -> RecordedOperationalRead {
     RecordedOperationalRead::Captured { read: Box::new(read) }
+}
+
+/// What can be wrong with a read that a scan kept.
+const CAUSES: [&str; 7] = ["scope", "member", "epoch", "clock", "body", "receipt", "dataset"];
+
+fn broken(cause: &str) -> CapturedOperationalRead {
+    let mut read = original();
+    match cause {
+        "scope" => {
+            let CollectionTarget::Database(database) = &mut read.description.target else { panic!() };
+            database.database = "foreign".into();
+        }
+        "member" => {
+            let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut read.description.partition else {
+                panic!()
+            };
+            member.native.id = "foreign".into();
+        }
+        "epoch" => read.description.partition = SourcePartition::Target,
+        "clock" => {
+            let SourceObservation::Snapshot {
+                snapshot,
+                header: None,
+                scope:
+                    Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::DatabasePerformanceCountersScope {
+                        ..
+                    })),
+            } = &mut read.description.observation
+            else {
+                panic!()
+            };
+            snapshot.observed_until = "2030-01-01T00:00:00Z".into();
+        }
+        "body" => {
+            let crate::ObservationBody::CounterSet(set) = &mut read.observations[0].body else { panic!() };
+            set.counters[0].value = MeasurementValue::count(1);
+        }
+        "receipt" => read.origin.positions[0].payload_sha256 = digest(b"foreign-body").into(),
+        _ => {
+            let SourceObservation::Snapshot {
+                snapshot,
+                header: None,
+                scope:
+                    Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::DatabasePerformanceCountersScope {
+                        ..
+                    })),
+            } = &mut read.description.observation
+            else {
+                panic!()
+            };
+            snapshot.dataset = SnapshotDataset::Operational;
+        }
+    }
+    read
 }
 
 #[test]
 fn saved_counter_populations_keep_distinct_original_counts_scope_and_clocks() {
     let original = original();
-    let expected =
-        explain_database_captured(&original, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
-            .unwrap();
+    let mut expected = explained(&original).unwrap();
+    owner::append_historical_limitation(&mut expected.limitations);
     let mut scan = snapshot(captured(original.clone()));
     scan.server.database = "a-new-current-database".into();
     scan.identity = None;
     let report = analyzed(scan);
-    assert_eq!(report.sections.performance_counters().unwrap_or_default().len(), 2);
-    let shared = &report.sections.performance_counters().unwrap_or_default()[0];
-    let selected = &report.sections.performance_counters().unwrap_or_default()[1];
+    assert_eq!(performance_counters(&report.sections).len(), 2);
+    let shared = &performance_counters(&report.sections)[0];
+    let selected = &performance_counters(&report.sections)[1];
     assert_eq!(shared.population, PerformanceCounterPopulation::SharedServer);
     assert_eq!(selected.population, PerformanceCounterPopulation::SelectedDatabase);
     assert_eq!(shared.observed_counter_rows, 2);
@@ -77,60 +137,9 @@ fn saved_counter_populations_keep_distinct_original_counts_scope_and_clocks() {
 
 #[test]
 fn edited_original_scope_member_epoch_clock_body_and_receipt_withdraw_only_the_selected_population() {
-    for cause in ["scope", "member", "epoch", "clock", "body", "receipt", "dataset"] {
-        let mut read = original();
-        match cause {
-            "scope" => {
-                let CollectionTarget::Database(database) = &mut read.description.target else { panic!() };
-                database.database = "foreign".into();
-            }
-            "member" => {
-                let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut read.description.partition
-                else {
-                    panic!()
-                };
-                member.native.id = "foreign".into();
-            }
-            "epoch" => read.description.partition = SourcePartition::Target,
-            "clock" => {
-                let SourceObservation::Snapshot {
-                    snapshot,
-                    header: None,
-                    scope:
-                        Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::DatabasePerformanceCountersScope {
-                            ..
-                        })),
-                } = &mut read.description.observation
-                else {
-                    panic!()
-                };
-                snapshot.observed_until = "2030-01-01T00:00:00Z".into();
-            }
-            "body" => {
-                let crate::ObservationBody::CounterSet(set) = &mut read.observations[0].body else { panic!() };
-                set.counters[0].value = MeasurementValue::count(1);
-            }
-            "receipt" => read.origin.positions[0].payload_sha256 = digest(b"foreign-body").into(),
-            _ => {
-                let SourceObservation::Snapshot {
-                    snapshot,
-                    header: None,
-                    scope:
-                        Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::DatabasePerformanceCountersScope {
-                            ..
-                        })),
-                } = &mut read.description.observation
-                else {
-                    panic!()
-                };
-                snapshot.dataset = SnapshotDataset::Operational;
-            }
-        }
-        assert!(
-            explain_database_captured(&read, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
-                .is_err(),
-            "{cause}"
-        );
+    for cause in CAUSES {
+        let read = broken(cause);
+        assert!(explained(&read).is_err(), "{cause}");
         let scan = snapshot(captured(read));
         let original_source = scan.sources[0].clone();
         let report = {
@@ -140,52 +149,40 @@ fn edited_original_scope_member_epoch_clock_body_and_receipt_withdraw_only_the_s
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        assert_eq!(report.sections.performance_counters().unwrap_or_default().len(), 2, "{cause}");
+        assert_eq!(performance_counters(&report.sections).len(), 2, "{cause}");
         assert_eq!(
             report.snapshot.sources.iter().find(|source| source.source == original_source.source),
             Some(&original_source)
         );
-        assert_eq!(
-            report.sections.performance_counters().unwrap_or_default()[0].source_state,
-            Some(SourceState::Collected)
-        );
-        let unavailable = &report.sections.performance_counters().unwrap_or_default()[1];
+        assert_eq!(performance_counters(&report.sections)[0].source_state, Some(SourceState::Collected));
+        let unavailable = &performance_counters(&report.sections)[1];
         assert_eq!(unavailable.population, PerformanceCounterPopulation::SelectedDatabase);
         assert_eq!(unavailable.source_state, Some(SourceState::Unavailable));
         assert_eq!(unavailable.native_observations, None);
         assert!(unavailable.database.is_none() && unavailable.context.is_none() && unavailable.entries.is_empty());
-        assert!(matches!(
-            culprit_mssql::facts::scan::database_performance_counters(&report.snapshot),
-            Some(RecordedOperationalRead::Unavailable { .. })
-        ));
+        // The scan keeps what it was given, and every reader proves it for itself. A shared copy says that it was refused.
+        let kept = culprit_mssql::facts::scan::database_performance_counters;
+        assert!(matches!(kept(&report.snapshot), Some(RecordedOperationalRead::Captured { .. })), "{cause}");
+        let shared = crate::test_support::shared(&report.snapshot);
+        assert!(matches!(kept(&shared), Some(RecordedOperationalRead::Unavailable { .. })), "{cause}");
     }
 }
 
-/// Whoever reads the scan later never finds counters that don't hold up. The section needs no such order: it proves the
-/// read itself.
+/// Only its own section reads it. A check that wants to judge by it has to prove it first, and changes this test.
 #[test]
-fn the_section_says_the_same_before_and_after_a_read_that_does_not_hold_up_leaves_the_scan() {
-    let mut read = original();
-    read.origin.positions[0].payload_sha256 = digest(b"foreign-body").into();
-    let mut scan = snapshot(captured(read));
-    let access = crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL);
-    let section = |scan: &Snapshot| {
-        let context = culprit_check_kit::own_reports::ReportContext {
-            server: &scan.server,
-            identity: scan.identity.as_ref(),
-            taken_at: &scan.taken_at,
-            sources: &scan.sources,
-            access,
-        };
-        let reports = performance_counters::scanned(&context, scan);
-        reports.into_iter().map(|report| serde_json::to_value(report.ok().unwrap()).unwrap()).collect::<Vec<_>>()
+fn no_check_of_a_scan_judges_by_the_counters_that_were_saved_beside_it() {
+    let judged = |recorded: Option<RecordedOperationalRead>| {
+        let mut scan = snapshot(captured(original()));
+        culprit_mssql::facts::scan::set_database_performance_counters(&mut scan, recorded).unwrap();
+        let report = analyzed(scan);
+        assert!(!report.assessments.is_empty());
+        serde_json::to_value((&report.findings, &report.assessments)).unwrap()
     };
-    let before = section(&scan);
-    assert_eq!(before[1]["source_state"], "unavailable");
-    performance_counters::withdraw_unproven(&mut scan, access);
-    let left = culprit_mssql::facts::scan::database_performance_counters(&scan);
-    assert!(matches!(left, Some(RecordedOperationalRead::Unavailable { .. })));
-    assert_eq!(section(&scan), before);
+    let without = judged(None);
+    assert_eq!(judged(Some(captured(original()))), without);
+    for cause in CAUSES {
+        assert_eq!(judged(Some(captured(broken(cause)))), without, "{cause}");
+    }
 }
 
 #[test]
@@ -195,9 +192,7 @@ fn missing_original_body_preserves_native_counts_without_zero_or_a_counter_lifet
     read.origin.positions.clear();
     read.read_complete = false;
     assert!(read.is_valid());
-    let report =
-        explain_database_captured(&read, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
-            .unwrap();
+    let report = explained(&read).unwrap();
     assert_eq!(report.population, PerformanceCounterPopulation::SelectedDatabase);
     assert_eq!(report.source_state, Some(SourceState::Partial));
     assert_eq!(report.native_observations, Some(1));
@@ -221,7 +216,7 @@ fn unavailable_marker_roundtrips_without_acquiring_original_identity_or_shared_s
     let recorded =
         RecordedOperationalRead::Unavailable { reason: culprit_model::message!("view.performance_counters.invalid") };
     let decoded = serde_json::from_slice(&serde_json::to_vec(&recorded).unwrap()).unwrap();
-    let report = analyzed(snapshot(decoded)).sections.performance_counters().unwrap().last().unwrap().clone();
+    let report = performance_counters(&analyzed(snapshot(decoded)).sections).last().unwrap().clone();
     assert_eq!(report.population, PerformanceCounterPopulation::SelectedDatabase);
     assert_eq!(report.source_state, Some(SourceState::Unavailable));
     assert_eq!(report.native_counter_rows, None);
@@ -233,22 +228,13 @@ fn malformed_shared_counter_rows_cannot_withdraw_or_relabel_an_authenticated_sel
     let mut scan = snapshot(captured(original()));
     scan.pressure.as_mut().unwrap().native.resource_counters.as_mut().unwrap()[0].scope = MeasurementScope::Database;
     let report = analyzed(scan);
-    assert_eq!(report.sections.performance_counters().unwrap_or_default().len(), 2);
-    assert_eq!(
-        report.sections.performance_counters().unwrap_or_default()[0].population,
-        PerformanceCounterPopulation::SharedServer
-    );
-    assert_eq!(
-        report.sections.performance_counters().unwrap_or_default()[0].source_state,
-        Some(SourceState::Unavailable)
-    );
-    assert!(report.sections.performance_counters().unwrap_or_default()[0].entries.is_empty());
-    assert_eq!(
-        report.sections.performance_counters().unwrap_or_default()[1].population,
-        PerformanceCounterPopulation::SelectedDatabase
-    );
-    assert_eq!(report.sections.performance_counters().unwrap_or_default()[1].source_state, Some(SourceState::Partial));
-    assert_eq!(report.sections.performance_counters().unwrap_or_default()[1].entries.len(), 1);
+    assert_eq!(performance_counters(&report.sections).len(), 2);
+    assert_eq!(performance_counters(&report.sections)[0].population, PerformanceCounterPopulation::SharedServer);
+    assert_eq!(performance_counters(&report.sections)[0].source_state, Some(SourceState::Unavailable));
+    assert!(performance_counters(&report.sections)[0].entries.is_empty());
+    assert_eq!(performance_counters(&report.sections)[1].population, PerformanceCounterPopulation::SelectedDatabase);
+    assert_eq!(performance_counters(&report.sections)[1].source_state, Some(SourceState::Partial));
+    assert_eq!(performance_counters(&report.sections)[1].entries.len(), 1);
     assert!(matches!(
         culprit_mssql::facts::scan::database_performance_counters(&report.snapshot),
         Some(RecordedOperationalRead::Captured { .. })

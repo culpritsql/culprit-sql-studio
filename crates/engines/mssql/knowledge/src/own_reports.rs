@@ -5,7 +5,7 @@ pub mod change_capture;
 mod columnstore_rowgroups;
 pub mod compiler_admission;
 pub mod completed_spills;
-pub mod counter_ratios;
+mod counter_ratios;
 mod database_properties;
 pub mod full_text_populations;
 pub mod index_configuration;
@@ -16,7 +16,7 @@ pub mod memory_failures;
 mod names;
 pub mod page_server_reads;
 pub mod page_waits;
-pub mod performance_counters;
+mod performance_counters;
 pub mod query_compilation;
 pub mod request_memory;
 pub mod storage;
@@ -44,14 +44,19 @@ use crate::{
         cdc::CdcReport, change_feed::ChangeFeedReport, full_text_populations::FullTextPopulationReport,
         table_memory::TableMemoryReport,
     },
+    read_sources::resources::PERFORMANCE_COUNTERS,
     report_sections,
+    resources::performance::report::PerformanceCounterReport,
 };
 use culprit_check_kit::own_reports::{OwnReports, Refused, ReportDecl};
 use culprit_model::{
-    Result,
+    Result, SharedResourceKind,
     i18n::{Message, MessageValue},
 };
-use culprit_mssql_portable::{capture::MssqlDataset, reports::task_space::TaskSpaceReport};
+use culprit_mssql_portable::{
+    capture::MssqlDataset,
+    reports::{performance::CounterRatioReport, task_space::TaskSpaceReport},
+};
 use culprit_protocol::{
     DatasetFields,
     activity::{ActivityLock, RequestPoint, RequestSession},
@@ -93,6 +98,12 @@ culprit_check_kit::own_reports! {
             text: columnstore_rowgroups::text,
             shown: columnstore_rowgroups::shown,
         },
+        counter_ratios => CounterRatios(Box<CounterRatioReport>) {
+            own_screen: "each entry has its own clock, its own object and a list of what is wrong with it",
+            header: report_sections::counter_ratios,
+            text: counter_ratios::text,
+            shown: counter_ratios::shown,
+        },
         database_properties => DatabaseProperties(Box<DatabasePropertiesReport>) {
             own_screen: "each meaning stands beside the engine's own code and description",
             header: report_sections::database_properties,
@@ -116,6 +127,12 @@ culprit_check_kit::own_reports! {
             header: report_sections::indexed_views,
             text: indexed_views::text,
             shown: indexed_views::shown,
+        },
+        performance_counters => PerformanceCounters(Vec<PerformanceCounterReport>) {
+            own_screen: "each entry has a second level of native details, and the ratios come below",
+            header: report_sections::performance_counters,
+            text: performance_counters::text,
+            shown: performance_counters::shown,
         },
         table_full_text => TableFullText(Box<TableFullTextReport>) {
             own_screen: "each entry is a tag on its table",
@@ -150,16 +167,21 @@ impl<Scan: OwnScan + 'static> OwnReports<Scan> for FactIn<RowOf<Scan>> {
     const REPORTS: &'static [ReportDecl<Scan, MssqlReport>] = &[
         ReportDecl { slot: slot::CDC, explain: change_capture::scanned::<CdcReport, _> },
         ReportDecl { slot: slot::CHANGE_FEED, explain: change_capture::scanned::<ChangeFeedReport, _> },
+        ReportDecl { slot: slot::COUNTER_RATIOS, explain: counter_ratios::scanned },
         ReportDecl { slot: slot::FULL_TEXT_POPULATIONS, explain: full_text_populations::scanned },
         ReportDecl { slot: slot::DATABASE_PROPERTIES, explain: database_properties::scanned },
         ReportDecl { slot: slot::INDEX_CONFIGURATION, explain: index_configuration::scanned },
         ReportDecl { slot: slot::INDEXED_VIEWS, explain: indexed_views::scanned },
+        ReportDecl { slot: slot::PERFORMANCE_COUNTERS, explain: performance_counters::scanned },
         ReportDecl { slot: slot::TABLE_FULL_TEXT, explain: table_full_text::scanned },
         ReportDecl { slot: slot::TABLE_MEMORY, explain: table_memory::scanned },
         ReportDecl { slot: slot::TABLE_TEMPORAL, explain: table_temporal::scanned },
         ReportDecl { slot: slot::TASK_SPACE, explain: task_space::scanned },
     ];
 }
+
+/// The same read reaches a server through one of its databases, an instance or a pool.
+const OF_THE_SERVER: ReportPlace = ReportPlace::DatabaseOr(&[SharedResourceKind::Instance, SharedResourceKind::Pool]);
 
 /// What one saved capture makes of its rows.
 impl<Session, Lock, Source, Row> SavedReports for MssqlFact<RequestPoint<Session, Lock>, Source, Row>
@@ -224,6 +246,15 @@ where
             explain: columnstore_rowgroups::saved,
         },
         SavedReportDecl {
+            kind: MssqlReportKind::CounterRatios,
+            datasets: &[DatasetFields::Operational],
+            place: OF_THE_SERVER,
+            sources: ReadSources::Only(PERFORMANCE_COUNTERS.id),
+            archive: Archive::Masked("counter-ratios"),
+            local: None,
+            explain: counter_ratios::saved,
+        },
+        SavedReportDecl {
             kind: MssqlReportKind::DatabaseProperties,
             datasets: &[DatasetFields::Operational],
             place: ReportPlace::Database,
@@ -273,6 +304,18 @@ where
             explain: indexed_views::saved,
         },
         SavedReportDecl {
+            kind: MssqlReportKind::PerformanceCounters,
+            datasets: &[DatasetFields::Operational, performance_counters::OF_A_DATABASE],
+            place: OF_THE_SERVER,
+            sources: ReadSources::Only(PERFORMANCE_COUNTERS.id),
+            archive: Archive::Masked("performance-counters"),
+            local: Some(LocalReport {
+                without_query_grant: WithoutQueryGrant::Refused,
+                json: performance_counters::local,
+            }),
+            explain: performance_counters::saved,
+        },
+        SavedReportDecl {
             kind: MssqlReportKind::TableFullText,
             datasets: &[DatasetFields::Tables],
             place: ReportPlace::Database,
@@ -316,7 +359,7 @@ where
 
     fn keep<Scan: ScanFacts<Self>>(
         kind: MssqlReportKind,
-        _: DatasetFields<MssqlDataset>,
+        dataset: DatasetFields<MssqlDataset>,
     ) -> Option<Keep<Scan, Self::Read>> {
         match kind {
             MssqlReportKind::Cdc => Some(change_capture::keep::<CdcReport, _, _>),
@@ -328,10 +371,16 @@ where
                 Some(|scan, read| SavedOriginals::IndexConfigurations.append(scan, read))
             }
             MssqlReportKind::IndexedViews => Some(|scan, read| SavedOriginals::IndexedViews.append(scan, read)),
+            MssqlReportKind::PerformanceCounters if dataset == performance_counters::OF_A_DATABASE => {
+                Some(performance_counters::keep)
+            }
             MssqlReportKind::TableMemory => Some(|scan, read| SavedOriginals::TableMemory.append(scan, read)),
-            // A scan reads its tables itself.
-            MssqlReportKind::TableFullText | MssqlReportKind::TableTemporal => None,
+            // A scan reads its tables and the counters of its server itself.
+            MssqlReportKind::PerformanceCounters | MssqlReportKind::TableFullText | MssqlReportKind::TableTemporal => {
+                None
+            }
             MssqlReportKind::BackupHistory
+            | MssqlReportKind::CounterRatios
             | MssqlReportKind::DatabaseProperties
             | MssqlReportKind::ColumnstoreRowgroups
             | MssqlReportKind::TaskSpace => None,

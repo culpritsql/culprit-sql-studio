@@ -1,7 +1,7 @@
 //! Keep the storage and client contract typed. The CLI's version-one JSON
 //! field layout is an output projection of the same disclosed payloads.
 use culprit_check_kit::own_reports::{OwnReport, ReportBody};
-use culprit_core::{NativeDetail, Report, ReportSection, SectionSet, SharedDetail};
+use culprit_core::{Report, ReportSection, SectionSet, SharedDetail};
 use serde::ser::{Serialize, SerializeMap, Serializer};
 
 #[derive(serde::Serialize)]
@@ -57,9 +57,8 @@ impl Serialize for CliSections<'_> {
         if !generic.is_empty() {
             map.serialize_entry("sections", &generic)?;
         }
-        // These arrays were mandatory in the initial public schema.
+        // This array was mandatory in the initial public schema.
         map.serialize_entry("source_acquisitions", sections.source_acquisitions().unwrap_or_default())?;
-        map.serialize_entry("performance_counters", sections.performance_counters().unwrap_or_default())?;
         for section in sections.iter() {
             match section {
                 ReportSection::Generic(_) => {}
@@ -69,10 +68,7 @@ impl Serialize for CliSections<'_> {
                     SharedDetail::JobHistory(report) => map.serialize_entry("jobs", report)?,
                     other => map.serialize_entry(other.id(), &other.body())?,
                 },
-                ReportSection::Native { detail, .. } => match detail {
-                    NativeDetail::PerformanceCounters(_) => {}
-                    other => map.serialize_entry(other.id(), &other.body())?,
-                },
+                ReportSection::Native { detail, .. } => map.serialize_entry(detail.id(), &detail.body())?,
                 ReportSection::Engine { detail, .. } => map.serialize_entry(detail.id(), &ReportBody(detail))?,
             }
         }

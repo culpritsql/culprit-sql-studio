@@ -57,10 +57,6 @@ pub(super) fn originals(analysis: Analysis) -> (Original, Option<Original>) {
         Analysis::CurrentRequestWork => current_request_work_evidence_cases().remove(0),
         Analysis::Replication => replication_original(),
         Analysis::ConnectionOutcomes => connection_outcome_original(),
-        Analysis::CounterRatios => {
-            cases::counter_ratios::counter_ratio_evidence(cases::counter_ratios::CounterRatioCase::Exact)
-        }
-        Analysis::PerformanceCounters => performance_counter_evidence(PerformanceCounterCase::Exact),
         Analysis::InstanceResources => instance_resource_evidence(InstanceResourceCase::Exact),
         Analysis::ManagedInstanceResources => managed_instance_resource_case(ManagedInstanceResourceCase::Complete),
         Analysis::Storage => storage_evidence(StorageCase::Exact),
@@ -72,10 +68,14 @@ pub(super) fn originals(analysis: Analysis) -> (Original, Option<Original>) {
             "columnstore-rowgroups" => columnstore_rowgroup_evidence(ColumnstoreRowgroupCase::States),
             "cdc" => cdc_evidence(CdcCase::ErrorAndProgress),
             "change-feed" => change_feed_evidence(ChangeFeedCase::ProgressAndError),
+            "counter-ratios" => {
+                cases::counter_ratios::counter_ratio_evidence(cases::counter_ratios::CounterRatioCase::Exact)
+            }
             "database-properties" => database_properties_evidence(DatabasePropertiesCase::Exact),
             "full-text-populations" => full_text_population_evidence(FullTextPopulationCase::Processing),
             "index-configuration" => index_configuration_evidence(IndexConfigurationCase::Mixed),
             "indexed-views" => indexed_views_evidence(IndexedViewsCase::Present),
+            "performance-counters" => performance_counter_evidence(PerformanceCounterCase::Exact),
             "table-full-text" => table_full_text_evidence(TableFullTextCase::Enabled),
             "table-temporal" => table_temporal_evidence(TableTemporalCase::Ordinary),
             "table-memory" => table_memory_evidence(TableMemoryCase::Exact),

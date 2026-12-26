@@ -5,14 +5,13 @@ use culprit_model::native_counters::CounterUnit;
 use culprit_model::{
     MeasurementScope,
     coverage::SourceState,
-    engine_access::EngineAccess,
     error::ErrorCode,
     error_detail::CollectionStop,
     resources::FileScope,
     time::{ResetMarker, SourceContinuity},
 };
+use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
 use culprit_mssql::resources::{pool, space::StoragePopulation};
-use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourceShutdown, TelemetryStream};
 
 fn operational_request() -> CollectionRequest {
@@ -401,21 +400,17 @@ async fn pool_operational_composes_pool_read_performance_and_resource_views() {
     let observations = operational_rows(&rows);
     let native = original.observation.snapshot().unwrap();
     assert!(authority.operational_population(native).unwrap().accepts_read(&observations, true));
-    let perf = native
-        .sources
-        .iter()
-        .find(|source| source.source == culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id)
-        .unwrap();
-    let perfs = observations.iter().filter(|row| row.source == perf.source).collect::<Vec<_>>();
-    let owner = culprit_portable_roster::builtin_roster().require(&engine_ids::MSSQL).unwrap();
-    let report = culprit_mssql::resources::performance::report::explain_source(
+    let report = culprit_core::retained_synthesis::operational_reports::explain_rows(
+        culprit_core::EngineReportKind::Mssql(MssqlReportKind::PerformanceCounters),
         &original,
-        perf,
-        &perfs,
+        &observations,
         true,
-        EngineAccess::admitted(owner),
     )
     .unwrap();
+    let culprit_core::EngineReport::Mssql(MssqlReport::PerformanceCounters(reports)) = report else {
+        panic!("the counters of this capture")
+    };
+    let [report] = reports.as_slice() else { panic!("one capture is one report") };
     assert_eq!(
         report.population,
         culprit_mssql_portable::reports::performance::PerformanceCounterPopulation::SharedPool

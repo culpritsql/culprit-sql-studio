@@ -27,11 +27,6 @@ pub(in crate::analysis::pipeline) const STEPS: &[Step] = &[
         .bind(|report| report.scanned(own::query_compilation::scanned, NativeDetail::QueryCompilation)),
     slot::COMPILER_ADMISSION
         .bind(|report| report.scanned(own::compiler_admission::scanned, NativeDetail::CompilerAdmission)),
-    slot::PERFORMANCE_COUNTERS.bind(|report| {
-        own::performance_counters::withdraw_unproven(report.snapshot, report.access);
-        report.all_scanned(own::performance_counters::scanned, NativeDetail::PerformanceCounters);
-    }),
-    slot::COUNTER_RATIOS.bind(|report| report.scanned(own::counter_ratios::scanned, NativeDetail::CounterRatios)),
     slot::MANAGED_INSTANCE_RESOURCES
         .bind(|report| report.scanned(own::managed_instance::scanned, NativeDetail::ManagedInstanceResources)),
     slot::STORAGE.bind(|report| report.scanned(own::storage::scanned, NativeDetail::Storage)),

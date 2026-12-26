@@ -9,8 +9,8 @@ use culprit_model::{
     time::{ObservationBounds, SourceContinuity, canonical_time},
 };
 use culprit_protocol::{
-    CollectionStop, CollectionTarget, DatasetFields, NativeReadContext, SourcePartition,
-    wait_semantics::WaitCounterObservation,
+    CollectionStop, CollectionTarget, DatasetFields, NativeReadContext, SourcePartition, StateSnapshotDescription,
+    own_rows::HostRow, saved_report::OwnRead, wait_semantics::WaitCounterObservation,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -276,17 +276,39 @@ pub mod fixture;
 /// The pool that a capture asked about. `None` for a capture that asked about something else.
 pub fn recorded_authority<Source: OwnSource>(source: &Source) -> Result<Option<&MssqlPoolCurrentAuthority>> {
     let scope: Option<&FactIn<Source::Row>> = source.lend();
-    let snapshot = source.operational_header();
+    let target = source.target_partition().0;
+    proven_authority(scope, source.operational_header(), target, |authority, snapshot| {
+        authority.fits_capture(source, snapshot)
+    })
+}
+
+/// The same for a capture that the host lends.
+pub fn lent_authority<'a, Row: HostRow>(
+    read: &OwnRead<'a, FactIn<Row>>,
+) -> Result<Option<&'a MssqlPoolCurrentAuthority>> {
+    let NativeReadContext { target, partition, .. } = &read.context;
+    proven_authority(read.scope, Some(&read.header()), target, |authority, snapshot| {
+        authority.matches_original(target, read.source, partition, read.continuity)
+            && authority.matches_snapshot(snapshot)
+    })
+}
+
+fn proven_authority<'a, Request, Source, Row, D: PartialEq>(
+    scope: Option<&'a MssqlFact<Request, Source, Row>>,
+    snapshot: Option<&StateSnapshotDescription<DatasetFields<D>>>,
+    target: &CollectionTarget,
+    fits: impl FnOnce(&MssqlPoolCurrentAuthority, &StateSnapshotDescription<DatasetFields<D>>) -> bool,
+) -> Result<Option<&'a MssqlPoolCurrentAuthority>> {
     let (Some(MssqlFact::MssqlPoolCurrentScope { authority }), Some(snapshot)) = (scope, snapshot) else {
         let needs_a_pool = snapshot.is_some_and(|snapshot| snapshot.dataset == DatasetFields::Operational)
-            && is_mssql_pool_shared_target(source.target_partition().0);
+            && is_mssql_pool_shared_target(target);
         return if needs_a_pool {
             Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
         } else {
             Ok(None)
         };
     };
-    if !authority.fits_capture(source, snapshot) {
+    if !fits(authority, snapshot) {
         return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
     }
     Ok(Some(authority))

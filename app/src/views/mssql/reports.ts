@@ -19,7 +19,7 @@ export type TableMemoryReport = OwnBody<"table_memory">[number];
 
 export type InstanceResourceReport = NativeBody<"instance_resources">;
 export type NumaNodeReport = NonNullable<InstanceResourceReport["numa_nodes"]>;
-export type PerformanceCounterReport = NativeBody<"performance_counters">[number];
+export type PerformanceCounterReport = OwnBody<"performance_counters">[number];
 
 export type CompilationReport = NativeBody<"query_compilation">;
 export type QueryStoreStatementExplanation = NonNullable<CompilationReport["entries"][number]["statement"]>;

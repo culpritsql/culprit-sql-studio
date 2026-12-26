@@ -8,7 +8,7 @@ use crate::{
     request_work::compiler::focus::CompilerEvidence,
     resources::{performance::DatabaseCounterRead, sample::ResourceSample},
 };
-use culprit_model::{ObservationBounds, Result};
+use culprit_model::{ObservationBounds, Result, StateSourceCoverage};
 use culprit_protocol::{
     DatasetFields, NativeReadContext, StateSnapshotDescription,
     activity::{ActivityFocusSource, ActivityLock, RequestPoint, RequestSession},
@@ -125,15 +125,23 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
         snapshot: &'a StateSnapshotDescription<DatasetFields<D>>,
         source: &impl CollectionSource,
     ) -> Result<DatabaseCounterRead<'a>> {
-        let Self::DatabasePerformanceCountersScope { native_database, database_writable } = self else {
-            return invalid();
-        };
+        let (target, partition) = source.target_partition();
+        let context = snapshot.read_context(target, partition, self.scope_database_writable());
+        self.bound_database_counters(snapshot, context, &snapshot.sources)
+    }
+
+    /// `sources` are those of the snapshot, for a caller whose snapshot doesn't outlive the read.
+    pub(crate) fn bound_database_counters<'a, D: From<MssqlDataset> + PartialEq>(
+        &'a self,
+        snapshot: &StateSnapshotDescription<DatasetFields<D>>,
+        context: NativeReadContext,
+        sources: &'a [StateSourceCoverage],
+    ) -> Result<DatabaseCounterRead<'a>> {
+        let Self::DatabasePerformanceCountersScope { native_database, .. } = self else { return invalid() };
         if !self.snapshot_scope_covers_request(snapshot) {
             return invalid();
         }
-        let (target, partition) = source.target_partition();
-        let context = snapshot.read_context(target, partition, Some(*database_writable));
-        DatabaseCounterRead::bind(context, native_database, &snapshot.sources)
+        DatabaseCounterRead::bind(context, native_database, sources)
     }
 }
 

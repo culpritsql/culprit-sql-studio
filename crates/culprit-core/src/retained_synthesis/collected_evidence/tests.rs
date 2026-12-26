@@ -38,7 +38,7 @@ use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition, Tel
 use std::sync::Arc;
 
 use crate::test_support::captures::{self, ReadOnlyFixture};
-use crate::test_support::{DATABASE_PROPERTIES, own_report};
+use crate::test_support::{DATABASE_PROPERTIES, own_report, performance_counters};
 
 #[tokio::test]
 async fn registering_native_ids_does_not_add_unavailable_sources_to_unrelated_archives() {
@@ -130,7 +130,7 @@ async fn registering_native_ids_does_not_add_unavailable_sources_to_unrelated_ar
         assert_eq!(own_report(sections, DATABASE_PROPERTIES).is_some(), owns_sections);
         assert_eq!(sections.section("memory_clerks").is_some(), owns_sections);
         assert_eq!(sections.instance_resources().is_some(), owns_sections);
-        assert_eq!(sections.performance_counters().is_some_and(|reports| !reports.is_empty()), owns_sections);
+        assert_eq!(!performance_counters(sections).is_empty(), owns_sections);
         assert_eq!(sections.section(culprit_mssql::suspect_pages::SOURCE).is_some(), owns_sections);
     }
 }

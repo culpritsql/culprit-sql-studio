@@ -3,8 +3,12 @@ use culprit_model::{Metric, Result, format, locate_error, t};
 use culprit_model::{
     coverage::{SourceOutcome, SourceState},
     native_counters::{CounterRatioIssue, CounterRatioKind, NativeCounterRatio, NativeCounterSet},
+    time::ObservationBounds,
 };
 use culprit_mssql_portable::reports::performance::{CounterRatioEntry, CounterRatioReport};
+use culprit_protocol::{own_rows::HostRow, saved_report::OwnRead};
+
+use crate::facts::snapshot::FactIn;
 
 pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
     culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.counter_ratios.title"));
@@ -35,6 +39,21 @@ pub fn explain<'a>(
         return Err(locate_error!(invalid()));
     }
     Ok(ratios.report(source, read_complete))
+}
+
+/// The ratios of one capture. The report is about this source only.
+pub fn explain_captured<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Result<CounterRatioReport> {
+    let bounds = ObservationBounds::new(&read.context.observed_from, &read.context.observed_until)
+        .ok_or_else(|| locate_error!(invalid()))?;
+    let mut samples = Vec::with_capacity(read.rows.len());
+    for row in &read.rows {
+        let sample = super::report::counter_set(row)?;
+        if sample.ratios.iter().any(|ratio| ratio.observed_at.as_deref().is_some_and(|at| !bounds.contains(at))) {
+            return Err(locate_error!(invalid()));
+        }
+        samples.push(sample);
+    }
+    explain(samples, Some(&read.only_outcome()?), read.is_complete())
 }
 
 /// Both ratio-only reads and counter reports validate their complete input before publishing.

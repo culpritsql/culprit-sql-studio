@@ -1,4 +1,4 @@
-import { sectionBody } from "../../lib/report-sections";
+import { ownReport, sectionBody } from "../../lib/report-sections";
 import { CounterRatios } from "./CounterRatios";
 import { ObservationExplanationIssue, ObservationSourceIssue, observationReadIssue } from "../../components/ObservationList";
 import { SOURCE_IDS } from "../../lib/health-sources";
@@ -11,11 +11,11 @@ import { PerformanceCounters } from "./PerformanceCounters";
 
 export function instanceHealth({ report, pressure, hasResourceOriginals }: InstanceHealthProps): HealthSection {
   const sources = report.snapshot.sources ?? [];
-  const performanceCounters = sectionBody(report, "native", "performance_counters") ?? [];
+  const performanceCounters = ownReport(report, "mssql", "performance_counters") ?? [];
   const hasSharedPerformanceCounters = performanceCounters.some((counters) => counters.population === "shared-server");
   const performanceRecorded = sources.some((source) => source.source === SOURCE_IDS.PERFORMANCE_COUNTERS);
   const performanceIssue = observationReadIssue(SOURCE_IDS.PERFORMANCE_COUNTERS, sources, performanceRecorded);
-  const counterRatios = sectionBody(report, "native", "counter_ratios");
+  const counterRatios = ownReport(report, "mssql", "counter_ratios");
   const counterRatioRead = pressure?.resource_counters?.some((sample) => sample.ratios.length > 0) ?? false;
   const counterRatioIssue = observationReadIssue(SOURCE_IDS.PERFORMANCE_COUNTERS, sources);
   const instanceResources = sectionBody(report, "native", "instance_resources");

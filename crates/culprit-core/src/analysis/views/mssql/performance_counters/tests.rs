@@ -1,4 +1,5 @@
 use crate::SnapshotDraft as Snapshot;
+use crate::retained_synthesis::operational_reports::explain_rows;
 use crate::telemetry::{
     CollectionDescription, NativeDataset, SnapshotDataset, SourceObservation, StateSnapshotDescription,
 };
@@ -16,9 +17,9 @@ use culprit_model::{
     runtime_measurement::MeasurementValue,
     time::SourceContinuity,
 };
-use culprit_mssql::resources::performance::report::{
-    self as owner, PerformanceCounterReport, counter_set, explain_source,
-};
+use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
+use culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS;
+use culprit_mssql::resources::performance::report::{self as owner, PerformanceCounterReport};
 use culprit_mssql::resources::performance::{
     DATABASE_PERFORMANCE_COUNTER_PROFILE, DATABASE_PERFORMANCE_NAME_PROPERTY, MSSQL_RESOURCE_GOVERNOR_COUNTER_KIND,
     MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE, MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY,
@@ -31,8 +32,8 @@ use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition, own
 use std::collections::BTreeMap;
 
 fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<PerformanceCounterReport>> {
-    let access = crate::analysis::test_engine_access(snapshot);
-    owner::snapshot(access.resolved().spec(), ScanMeasures::counters(snapshot), &snapshot.sources)
+    let source = snapshot.sources.iter().find(|source| source.source == PERFORMANCE_COUNTERS.id);
+    owner::snapshot(ScanMeasures::counters(snapshot), source)
 }
 
 fn captured(
@@ -41,13 +42,22 @@ fn captured(
     observations: &[&crate::Observation],
     read_complete: bool,
 ) -> Result<PerformanceCounterReport> {
-    let engine = crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL);
-    owner::CapturedCounters::Server(context).explain(
-        engine.resolved().spec(),
-        coverage,
-        observations.iter().map(|&row| counter_set(row, coverage)),
-        read_complete,
-    )
+    let sets = observations.iter().map(|row| match &row.body {
+        crate::ObservationBody::CounterSet(set) => Ok(set.as_ref()),
+        _ => panic!("only counters"),
+    });
+    owner::CapturedCounters::Server(context).explain(coverage, sets, read_complete)
+}
+
+/// What the owner says of one saved capture.
+fn explained(source: &CollectionDescription, rows: &[crate::Observation]) -> Result<PerformanceCounterReport> {
+    let kind = crate::EngineReportKind::Mssql(MssqlReportKind::PerformanceCounters);
+    let crate::EngineReport::Mssql(MssqlReport::PerformanceCounters(mut reports)) =
+        explain_rows(kind, source, rows, true)?
+    else {
+        panic!("another report")
+    };
+    Ok(reports.pop().expect("one capture is one report"))
 }
 
 #[test]
@@ -93,12 +103,9 @@ fn original_governor_rows_and_request_marker_refuse_another_member_process_or_cl
         ("group_id".into(), "3".into()),
         ("pool_id".into(), "2".into()),
     ]);
-    let coverage =
-        StateSourceCoverage::collected(culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id.into(), 1);
+    let coverage = StateSourceCoverage::collected(PERFORMANCE_COUNTERS.id.into(), 1);
     for set in [marked, governed] {
-        let row =
-            crate::Observation::from_counters(culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id, set)
-                .unwrap();
+        let row = crate::Observation::from_counters(PERFORMANCE_COUNTERS.id, set).unwrap();
         let interpret = |owner: &NativeReadContext| captured(owner, &coverage, &[&row], true);
         let report = interpret(&context).unwrap();
         assert!(report.database.is_none() && report.native_database_id.is_none());
@@ -166,23 +173,19 @@ fn sample() -> NativeCounterSet {
 }
 fn outcome(state: SourceState) -> SourceOutcome {
     SourceOutcome {
-        source: culprit_model::SourceId::parse(culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id)
-            .expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(PERFORMANCE_COUNTERS.id).expect("a valid source identifier"),
         state,
         reason: None,
     }
 }
 fn explain_sample(set: &NativeCounterSet) -> Result<PerformanceCounterReport> {
-    let engine = crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL);
-    owner::snapshot(engine.resolved().spec(), std::slice::from_ref(set), &[outcome(SourceState::Collected)])
+    owner::snapshot(std::slice::from_ref(set), Some(&outcome(SourceState::Collected)))
         .map(|report| report.expect("one counter set from its declared source"))
 }
 
 #[test]
 fn all_native_sets_are_validated_even_after_the_last_visible_counter() {
-    let engine = crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL);
-    let interpret =
-        |sets: &[NativeCounterSet]| owner::snapshot(engine.resolved().spec(), sets, &[outcome(SourceState::Collected)]);
+    let interpret = |sets: &[NativeCounterSet]| owner::snapshot(sets, Some(&outcome(SourceState::Collected)));
     let count = owner::MAX_PERFORMANCE_COUNTER_ENTRIES / sample().counters.len() + 1;
     let mut sets = (0..count)
         .map(|position| {
@@ -253,17 +256,14 @@ fn native_partial_source_and_missing_warehouse_body_keep_original_counts_and_no_
         database_writable: None,
     };
     let set = sample();
-    let row = crate::Observation::from_counters(culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id, set)
-        .unwrap();
-    let partial =
-        StateSourceCoverage::observed(culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id.into(), 1, false);
+    let row = crate::Observation::from_counters(PERFORMANCE_COUNTERS.id, set).unwrap();
+    let partial = StateSourceCoverage::observed(PERFORMANCE_COUNTERS.id.into(), 1, false);
     let report = captured(&context, &partial, &[&row], true).unwrap();
     assert_eq!(report.native_observations, Some(1));
     assert_eq!(report.observed_counter_rows, 2);
     assert_eq!(report.source_state, Some(SourceState::Partial));
     assert_eq!(report.read_complete, Some(true));
-    let coverage =
-        StateSourceCoverage::collected(culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id.into(), 1);
+    let coverage = StateSourceCoverage::collected(PERFORMANCE_COUNTERS.id.into(), 1);
     let missing = captured(&context, &coverage, &[], false).unwrap();
     assert_eq!(missing.native_observations, Some(1));
     assert_eq!(missing.native_counter_rows, None);
@@ -340,8 +340,7 @@ fn a_shared_scan_explains_the_same_counters() {
         refused
             .sources
             .iter()
-            .any(|source| source.source == culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id
-                && source.state == SourceState::Unavailable)
+            .any(|source| source.source == PERFORMANCE_COUNTERS.id && source.state == SourceState::Unavailable)
     );
     assert!(explained(&refused).entries.is_empty());
 }
@@ -452,11 +451,7 @@ fn database_evidence() -> (CollectionDescription, crate::Observation) {
                 observed_from: "2020-01-01T12:00:00Z".into(),
                 observed_until: "2020-01-01T12:00:01Z".into(),
                 records: 1,
-                sources: vec![StateSourceCoverage::observed(
-                    culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id.into(),
-                    1,
-                    false,
-                )],
+                sources: vec![StateSourceCoverage::observed(PERFORMANCE_COUNTERS.id.into(), 1, false)],
             },
             header: None,
             scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::DatabasePerformanceCountersScope {
@@ -465,22 +460,13 @@ fn database_evidence() -> (CollectionDescription, crate::Observation) {
             })),
         },
     };
-    let row = crate::Observation::from_counters(culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id, set)
-        .unwrap();
+    let row = crate::Observation::from_counters(PERFORMANCE_COUNTERS.id, set).unwrap();
     (source, row)
 }
 #[test]
 fn selected_database_report_keeps_only_its_three_fields_and_never_infers_a_rate_or_shared_population() {
     let (source, row) = database_evidence();
-    let coverage = &source.observation.snapshot().unwrap().sources[0];
-    let report = explain_source(
-        &source,
-        coverage,
-        &[&row],
-        true,
-        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
-    )
-    .unwrap();
+    let report = explained(&source, &[row]).unwrap();
     assert_eq!(report.database.as_deref(), Some("app"));
     assert_eq!(report.native_database_id.as_deref(), Some("7"));
     assert_eq!(report.entries.len(), 1);
@@ -518,18 +504,7 @@ fn selected_report_refuses_foreign_source_counter_clock_or_native_database_befor
             }
             _ => source.observation = SourceObservation::plain_snapshot(source.observation.snapshot().unwrap().clone()),
         }
-        let coverage = &source.observation.snapshot().unwrap().sources[0];
-        assert!(
-            explain_source(
-                &source,
-                coverage,
-                &[&row],
-                true,
-                crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL)
-            )
-            .is_err(),
-            "{cause}"
-        );
+        assert!(explained(&source, &[row]).is_err(), "{cause}");
     }
 }
 

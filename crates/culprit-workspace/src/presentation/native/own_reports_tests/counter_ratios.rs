@@ -1,38 +1,20 @@
 use super::*;
-use crate::capture_fixtures::counter_ratios::CounterRatioCase;
-use crate::capture_fixtures::counter_ratios::counter_ratio_evidence;
-use culprit_core::telemetry::*;
-use culprit_model::coverage::SourceOutcome;
+use crate::capture_fixtures::counter_ratios::{CounterRatioCase, counter_ratio_evidence};
 use culprit_mssql_portable::reports::performance::CounterRatioReport;
 
 fn report(case: CounterRatioCase) -> CounterRatioReport {
     let (source, records) = counter_ratio_evidence(case);
-    let samples = records
-        .into_iter()
-        .map(|record| {
-            let TelemetryRecord::Operational(culprit_core::Observation {
-                body: culprit_core::ObservationBody::CounterSet(sample),
-                ..
-            }) = record
-            else {
-                panic!()
-            };
-            *sample
-        })
-        .collect::<Vec<_>>();
-    let native = &source.observation.snapshot().unwrap().sources[0];
-    let outcome = SourceOutcome {
-        source: culprit_model::SourceId::parse(&native.source).expect("a valid source identifier"),
-        state: native.state,
-        reason: None,
-    };
-    culprit_mssql::resources::performance::ratios::explain(&samples, Some(&outcome), true).unwrap()
+    own_reports::counter_ratios::explained(&source, &records)
+}
+
+fn words(report: &CounterRatioReport) -> String {
+    text(own_reports::counter_ratios::finished(report.clone()))
 }
 
 #[test]
 fn counter_ratio_text_keeps_exact_native_values_original_clock_and_every_aggregate_qualification() {
     let report = report(CounterRatioCase::Exact);
-    let text = counter_ratios(&report);
+    let text = words(&report);
     assert!(text.contains("9007199254740993"));
     assert!(!text.contains("9007199254740992"));
     assert!(text.contains("99.99%"));
@@ -46,8 +28,8 @@ fn counter_ratio_text_keeps_exact_native_values_original_clock_and_every_aggrega
 
 #[test]
 fn missing_negative_zero_and_permission_states_are_distinct_and_never_manufacture_a_percentage() {
-    assert!(counter_ratios(&report(CounterRatioCase::ZeroNumerator)).contains("0.00%"));
-    assert!(counter_ratios(&report(CounterRatioCase::Negative)).contains("-1"));
+    assert!(words(&report(CounterRatioCase::ZeroNumerator)).contains("0.00%"));
+    assert!(words(&report(CounterRatioCase::Negative)).contains("-1"));
     for case in [
         CounterRatioCase::ZeroBase,
         CounterRatioCase::MissingBase,
@@ -57,7 +39,7 @@ fn missing_negative_zero_and_permission_states_are_distinct_and_never_manufactur
         CounterRatioCase::PermissionDenied,
     ] {
         let report = report(case);
-        let text = counter_ratios(&report);
+        let text = words(&report);
         assert!(!text.contains("100.00%"));
         assert!(!text.contains("0.00%"));
         assert!(text.contains(&report.summary));

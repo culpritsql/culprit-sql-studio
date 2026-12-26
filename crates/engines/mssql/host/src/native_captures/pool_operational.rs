@@ -5,6 +5,7 @@ use culprit_core::analysis::labelled::explain_captured;
 use culprit_core::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::error_detail::{CollectionStop, OutboxProblem};
+use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
 use culprit_mssql_portable::capture::LabelledSection;
 use culprit_mssql_provider::native_test_support::pool_operational_fixture;
 use culprit_native_collector::collector::outbox::{CompletedCaptureBudget, Outbox};
@@ -59,18 +60,17 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
     let scan_report =
         culprit_core::analysis::labelled::explain_scan(LabelledSection::MemoryClerks, &scan).unwrap().unwrap();
     assert_eq!(scan_report.body.entries.len(), clerks.body.entries.len());
-    let coverage = original.source_coverage(culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id).unwrap();
-    let rows = original.observations.iter().filter(|row| row.source == coverage.source).collect::<Vec<_>>();
-    let counters = culprit_mssql::resources::performance::report::explain_source(
+    let report = culprit_core::retained_synthesis::operational_reports::explain_rows(
+        culprit_core::EngineReportKind::Mssql(MssqlReportKind::PerformanceCounters),
         &original.description,
-        coverage,
-        &rows,
+        &original.observations,
         true,
-        culprit_model::engine_access::EngineAccess::admitted(
-            roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
-        ),
     )
     .unwrap();
+    let culprit_core::EngineReport::Mssql(MssqlReport::PerformanceCounters(reports)) = report else {
+        panic!("the counters of this capture")
+    };
+    let [counters] = reports.as_slice() else { panic!("one capture is one report") };
     assert_eq!(
         counters.population,
         culprit_mssql_portable::reports::performance::PerformanceCounterPopulation::SharedPool

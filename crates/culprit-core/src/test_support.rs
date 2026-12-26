@@ -161,3 +161,14 @@ pub(crate) fn own_report(sections: &crate::SectionSet, kind: crate::EngineReport
 
 pub(crate) const DATABASE_PROPERTIES: crate::EngineReportKind =
     crate::EngineReportKind::Mssql(culprit_mssql::own_reports::MssqlReportKind::DatabaseProperties);
+
+/// What a scan says of the server's performance counters, and beside it of one database's.
+pub(crate) fn performance_counters(
+    sections: &crate::SectionSet,
+) -> &[culprit_mssql::resources::performance::report::PerformanceCounterReport] {
+    use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
+    match own_report(sections, crate::EngineReportKind::Mssql(MssqlReportKind::PerformanceCounters)) {
+        Some(crate::EngineReport::Mssql(MssqlReport::PerformanceCounters(reports))) => reports,
+        _ => &[],
+    }
+}

@@ -251,7 +251,7 @@ pub fn shared_sections(shared: &mut Snapshot, owner: Engine, roster: &Roster) ->
 mod tests {
     use super::{Snapshot, context};
     use crate::analysis::labelled::explain_scan;
-    use crate::test_support::{DATABASE_PROPERTIES, own_report};
+    use crate::test_support::{DATABASE_PROPERTIES, own_report, performance_counters};
     use culprit_check_kit::own_reports::ReportBody;
     use culprit_model::EngineId;
     use culprit_model::coverage::{SourceOutcome, SourceState};
@@ -288,7 +288,7 @@ mod tests {
             let report = super::super::Pipeline::builtin().run_admitted(snapshot.clone(), roster, owner).unwrap();
             let reports = report.sections;
             assert!(reports.instance_resources().is_none());
-            assert!(reports.performance_counters().unwrap_or_default().is_empty());
+            assert!(performance_counters(&reports).is_empty());
             assert!(reports.section("memory_clerks").is_none());
             assert!(own_report(&reports, DATABASE_PROPERTIES).is_none());
             assert!(reports.section(culprit_mssql::suspect_pages::SOURCE).is_none());
@@ -339,11 +339,11 @@ mod tests {
         let snapshot = snapshot_with_placeholders(engine.clone());
         let raw = snapshot.clone();
         let access = culprit_model::engine_access::EngineAccess::admitted(owner);
-        let reports = culprit_mssql::own_reports::performance_counters::scanned(&context(&raw, access), &raw);
         let instance = culprit_mssql::own_reports::instance_resources::scanned(&context(&raw, access), &raw);
+        let source = raw.source_outcome(culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id);
         let unavailable = (
             instance.into_iter().next().unwrap().unwrap(),
-            reports.into_iter().collect::<Result<Vec<_>, _>>().unwrap(),
+            vec![culprit_mssql::resources::performance::report::snapshot(&[], source).unwrap().unwrap()],
             explain_scan(LabelledSection::MemoryClerks, &raw).unwrap().unwrap(),
             culprit_mssql::catalog::database_properties::missing_original(SourceState::Unavailable),
             explain_scan(LabelledSection::SuspectPages, &raw).unwrap().unwrap(),
@@ -362,7 +362,7 @@ mod tests {
             let section = reports.section(culprit_mssql::suspect_pages::SOURCE).unwrap().clone();
             let actual = (
                 reports.instance_resources().unwrap(),
-                reports.performance_counters().unwrap_or_default(),
+                performance_counters(&reports),
                 reports.section("memory_clerks").unwrap(),
                 ReportBody(own_report(&reports, DATABASE_PROPERTIES).unwrap()),
                 section,

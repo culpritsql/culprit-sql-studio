@@ -9,14 +9,13 @@ use culprit_protocol::reports::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-// One declaration binds the dataset, native population, typed report and interpreter.
-// Only interpreters that need a resolved engine receive the admitted owner.
+// One declaration binds the dataset and the typed report. Each of these reports has a reader of its own; only the
+// sections of labels and values are made here.
 macro_rules! native_analyses {
-    ($kind:ident, $report:ident $(with $owner:ident)?,
+    ($kind:ident, $report:ident,
      $(sections $section:ident($of:ty) => $section_datasets:path, $explain:path;)?
      specialized { $($other:ident => $plan:expr),* $(,)? },
-     snapshots { $($name:ident($body:ty) => $datasets:expr
-        $(; $reader:ident($selection:ident, $interpret:expr $(, local = $local:path)? $(, owner = $access:ident)? $(, admitted = $reader_in:ident)?))?),* $(,)? }) => {
+     snapshots { $($name:ident($body:ty) => $datasets:expr),* $(,)? }) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
         #[serde(rename_all = "snake_case")]
         #[ts(export)]
@@ -42,11 +41,10 @@ macro_rules! native_analyses {
             pub(crate) fn report_from_snapshot(
                 self,
                 read: &crate::telemetry::CapturedOperationalRead,
-                $($owner: culprit_model::engine_access::EngineAccess,)?
             ) -> culprit_model::Result<$report> {
                 match self {
                     $(Self::$other => Err(culprit_model::error_detail::DeliveryProblem::UnsupportedSchema.error()),)*
-                    $(Self::$name => native_analyses!(@local read, $report, $name $(, $selection, $interpret $(, local = $local)? $(, owner = $access)?)?),)*
+                    $(Self::$name => Err(culprit_model::error_detail::DeliveryProblem::UnsupportedSchema.error()),)*
                     $(Self::$section(section) =>
                         $explain(section, read).map(|report| $report::$section { section, report: Box::new(report) }),)?
                 }
@@ -65,60 +63,6 @@ macro_rules! native_analyses {
                 }
             }
         }
-
-        $($(
-            pub fn $reader(capture: &crate::evidence::EvidenceCapture $(, $access: &culprit_model::Roster)?)
-                -> culprit_model::Result<crate::collected_resource_analysis::CollectedResourceAnalysis<Box<$body>>>
-            {
-                capture.snapshot_report::<crate::Observation, _>(
-                    $datasets,
-                    culprit_evidence::original_projection::state::reports::SnapshotSources::$selection,
-                    native_analyses!(@archive capture, $interpret $(, $access)?),
-                )
-            }
-
-            $(
-                pub fn $reader_in(
-                    capture: &crate::evidence::EvidenceCapture,
-                    roster: &culprit_model::Roster,
-                ) -> culprit_model::Result<crate::collected_resource_analysis::CollectedResourceAnalysis<Box<$body>>> {
-                    capture.snapshot_report::<crate::Observation, _>(
-                        $datasets,
-                        culprit_evidence::original_projection::state::reports::SnapshotSources::$selection,
-                        |rows: crate::evidence::OperationalRows<'_>| {
-                            roster.require(&rows.source.target.engine())?;
-                            culprit_evidence::original_projection::admit_captures_in(std::iter::once(capture), roster)?;
-                            ($interpret)(rows).map(Box::new)
-                        },
-                    )
-                }
-            )?
-        )?)*
-    };
-    (@local $read:ident, $report:ident, $name:ident, $selection:ident, $interpret:expr) => {
-        culprit_evidence::original_projection::state::reports::SnapshotSources::$selection
-            .interpret_local($read, $interpret).map(Box::new).map($report::$name)
-    };
-    (@archive $_capture:ident, $interpret:expr) => {
-        |rows: crate::evidence::OperationalRows<'_>| ($interpret)(rows).map(Box::new)
-    };
-    (@archive $capture:ident, $interpret:expr, $roster:ident) => {
-        |rows: crate::evidence::OperationalRows<'_>| {
-            let engine = $roster.require(&rows.source.target.engine())?;
-            culprit_evidence::original_projection::admit_captures_in(std::iter::once($capture), $roster)?;
-            $interpret(rows, culprit_model::engine_access::EngineAccess::admitted(engine)).map(Box::new)
-        }
-    };
-    (@local $read:ident, $report:ident, $name:ident, $selection:ident, $interpret:expr, owner = $access:ident) => {
-        culprit_evidence::original_projection::state::reports::SnapshotSources::$selection
-            .interpret_local($read, |rows| $interpret(rows, $access)).map(Box::new).map($report::$name)
-    };
-    // Index reports word incomplete local receipts using their own catalog keys.
-    (@local $read:ident, $report:ident, $name:ident, $selection:ident, $interpret:expr, local = $local:path) => {
-        $local($read).map(Box::new).map($report::$name)
-    };
-    (@local $read:ident, $report:ident, $name:ident) => {
-        Err(culprit_model::error_detail::DeliveryProblem::UnsupportedSchema.error())
     };
 }
 

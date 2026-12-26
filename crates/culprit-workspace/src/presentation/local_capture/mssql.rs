@@ -24,7 +24,6 @@ pub(super) fn allows_analysis(kind: MssqlCaptureAnalysis) -> bool {
         | MssqlCaptureAnalysis::ManagedInstanceResources
         | MssqlCaptureAnalysis::InstanceResources => true,
         MssqlCaptureAnalysis::WaitCounters
-        | MssqlCaptureAnalysis::PerformanceCounters
         | MssqlCaptureAnalysis::Compilation
         | MssqlCaptureAnalysis::RequestMemory
         | MssqlCaptureAnalysis::CompletedSpills => false,
@@ -42,10 +41,6 @@ pub(super) fn snapshot_with(
                 super::requires_query_grant(policy)?;
             }
             shown_section(report, policy)
-        }
-        MssqlSnapshotReport::PerformanceCounters(report) => {
-            super::requires_query_grant(policy)?;
-            wire::performance_counters::value(report)
         }
         MssqlSnapshotReport::InstanceResources(report) => match policy {
             Some(policy) => wire::instance_resources::value_with(report, policy),

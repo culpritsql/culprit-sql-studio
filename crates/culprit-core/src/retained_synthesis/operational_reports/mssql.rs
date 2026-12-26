@@ -73,7 +73,7 @@ impl MssqlCaptureAnalysis {
                     culprit_mssql::plan_cache::runtime::spills_report::explain_captured(read.as_read())?,
                 ))))
             }
-            _ => self.report_from_snapshot(read.as_read(), access).map(LocalSnapshotReport::Mssql),
+            _ => self.report_from_snapshot(read.as_read()).map(LocalSnapshotReport::Mssql),
         }
     }
 }

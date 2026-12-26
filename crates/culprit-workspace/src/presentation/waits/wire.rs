@@ -30,13 +30,11 @@ const QUERY_TEXT: usize = 160;
 
 pub mod completed_spills;
 pub mod connection_outcomes;
-pub mod counter_ratios;
 pub mod instance_resources;
 #[cfg(test)]
 mod jobs_tests;
 pub mod page_server_reads;
 mod page_waits;
-pub mod performance_counters;
 #[cfg(test)]
 mod section_tests;
 pub mod source_acquisitions;
@@ -66,8 +64,7 @@ pub fn write_prepared(response: &mut Value, report: &culprit_core::SectionSet, p
             // `write_engine_reports` writes them, for more readers than this one has.
             PreparedSection::Own(_)
             | PreparedSection::HistoricalAcquisition(_)
-            | PreparedSection::ProviderAcquisition(_)
-            | PreparedSection::PerformanceCounters(_) => {}
+            | PreparedSection::ProviderAcquisition(_) => {}
         }
     }
 }
@@ -289,9 +286,7 @@ impl RetainedWaits<'_> {
         completed_spills::attach(response, report, policy);
         page_server_reads::attach(response, report, policy)?;
         connection_outcomes::attach(response, report)?;
-        counter_ratios::attach(response, report);
         wait_counters::attach(response, report);
-        performance_counters::attach(response, report);
         write_prepared(response, &report.sections, policy);
         source_acquisitions::attach(response, report, policy);
         instance_resources::attach(response, report, policy);

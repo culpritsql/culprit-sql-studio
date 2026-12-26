@@ -325,27 +325,7 @@ fn field_context(family: &str, source: &CollectionDescription, records: &[Teleme
             Some(json!({"session_census":report}))
         }
         "database-performance-counters" => {
-            let rows = records
-                .iter()
-                .map(|record| {
-                    let TelemetryRecord::Operational(row) = record else { panic!("original selected counter rows") };
-                    row
-                })
-                .collect::<Vec<_>>();
-            let snapshot = source.observation.snapshot().unwrap();
-            let [coverage] = snapshot.sources.as_slice() else { panic!("one original selected source") };
-            let report = culprit_mssql::resources::performance::report::explain_source(
-                source,
-                coverage,
-                &rows,
-                true,
-                culprit_model::engine_access::EngineAccess::admitted(
-                    culprit_portable_roster::builtin_roster()
-                        .require(&culprit_portable_roster::engine_ids::MSSQL)
-                        .unwrap(),
-                ),
-            )
-            .unwrap();
+            let report = crate::capture_fixtures::own_reports::performance_counters::explained(source, records);
             let SourceObservation::Snapshot {
                 header: None,
                 scope:

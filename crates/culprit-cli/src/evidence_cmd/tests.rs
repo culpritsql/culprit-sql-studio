@@ -921,9 +921,13 @@ fn native_wait_counter_read_selects_its_canonical_family_without_automatic_recov
 
 #[test]
 fn native_counter_ratio_analysis_uses_only_operational_evidence_with_existing_cumulative_budget() {
+    let report = culprit_workspace::evidence::ArchivedReport {
+        name: "counter-ratios",
+        family: EvidenceFamily::OperationalSamples,
+    };
     for (flags, format) in [(&["--json"][..], Format::Json), (&[][..], Format::Text)] {
         let args = analyze_args("counter-ratios", flags);
-        assert!(args.analysis == Analysis::CounterRatios);
+        assert!(args.analysis == Analysis::Report(report));
         args.validate_selection().unwrap();
         let request = args.common.request(args.analysis.families(), format).unwrap();
         assert_eq!(request.families, [EvidenceFamily::OperationalSamples]);

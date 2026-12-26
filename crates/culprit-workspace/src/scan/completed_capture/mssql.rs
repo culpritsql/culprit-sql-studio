@@ -34,11 +34,6 @@ pub(super) fn attachment(kind: Analysis, dataset: Option<SnapshotDataset>) -> Re
         {
             |capture, owner| reads::PROCESS_CPU.completed(capture, owner)
         }
-        Analysis::PerformanceCounters
-            if dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)) =>
-        {
-            |capture, owner| reads::DATABASE_PERFORMANCE_COUNTERS.completed(capture, owner)
-        }
         Analysis::CompletedSpills => {
             |capture, owner| reads::CACHED_RUNTIME.admit(owner, Box::new(capture.into_cached_runtime_read()?))
         }

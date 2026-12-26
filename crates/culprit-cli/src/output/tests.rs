@@ -455,41 +455,31 @@ fn stopped_findings_get_their_own_section_and_text_stays_text() {
 
 #[test]
 fn compact_saved_scan_json_preserves_both_counter_populations_without_private_originals() {
+    use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
+
     let mut report = report();
     let (source, records) = culprit_workspace::fixture_admission::recorded::performance_counter_evidence(
         culprit_workspace::fixture_admission::cases::PerformanceCounterCase::Exact,
     );
-    let coverage = source
-        .observation
-        .snapshot()
-        .unwrap()
-        .sources
-        .iter()
-        .find(|coverage| coverage.source == culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id)
-        .unwrap();
-    let observations = records
-        .iter()
-        .filter_map(|record| {
-            let culprit_core::telemetry::TelemetryRecord::Operational(row) = record else { panic!() };
-            (row.source == coverage.source).then_some(row)
-        })
-        .collect::<Vec<_>>();
-    let engine = culprit_model::engine_access::EngineAccess::admitted(
-        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
-    );
-    let shared =
-        culprit_mssql::resources::performance::report::explain_source(&source, coverage, &observations, true, engine)
-            .unwrap();
+    let rows = records.iter().map(|record| {
+        let culprit_core::telemetry::TelemetryRecord::Operational(row) = record else { panic!() };
+        row
+    });
+    let counters = culprit_core::EngineReportKind::Mssql(MssqlReportKind::PerformanceCounters);
+    let explained =
+        culprit_core::retained_synthesis::operational_reports::explain_rows(counters, &source, rows, true).unwrap();
+    let culprit_core::EngineReport::Mssql(MssqlReport::PerformanceCounters(mut reports)) = explained else {
+        panic!("the counters of this capture")
+    };
     let selected = culprit_mssql::resources::performance::report::unavailable(
         culprit_mssql_portable::reports::performance::PerformanceCounterPopulation::SelectedDatabase,
         &culprit_model::message!("view.performance_counters.invalid"),
     );
-    report.put_native_fixture(culprit_core::NativeDetail::PerformanceCounters(vec![shared, selected]));
+    reports.push(selected);
+    let expected = serde_json::to_value(&reports).unwrap();
+    report.put_engine_fixture(MssqlReport::PerformanceCounters(reports));
     let value = serde_json::to_value(report_json(&report, Some(Path::new("saved-report.json")))).unwrap();
-    assert_eq!(
-        value["performance_counters"],
-        serde_json::to_value(report.sections.performance_counters().unwrap()).unwrap()
-    );
+    assert_eq!(value["performance_counters"], expected);
     assert_eq!(value["performance_counters"][0]["population"], "shared-server");
     assert_eq!(value["performance_counters"][1]["population"], "selected-database");
     assert_eq!(value["performance_counters"][1]["source_state"], "unavailable");
@@ -855,9 +845,8 @@ fn report_json_has_one_version_and_shape_with_or_without_a_saved_path() {
     assert!(analyzed["findings"].is_array());
     assert!(analyzed.get("report_path").is_none());
     assert!(analyzed.get("report").is_none());
-    for key in ["source_acquisitions", "performance_counters"] {
-        assert!(analyzed[key].is_array(), "missing required CLI v1 array {key}");
-    }
+    assert!(analyzed["source_acquisitions"].is_array(), "missing required CLI v1 array");
+    assert!(analyzed.get("performance_counters").is_none(), "SQLite has no such report");
     let generic = report.sections.generic().collect::<Vec<_>>();
     assert_eq!(analyzed.get("sections"), (!generic.is_empty()).then(|| json!(generic)).as_ref());
     assert!(analyzed.get("evidence").is_none());

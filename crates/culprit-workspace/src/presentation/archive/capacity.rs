@@ -24,24 +24,6 @@ impl<P: EvidencePresenter> CaptureView<'_, P> {
         )
     }
 
-    pub(super) fn performance_counters(&mut self) -> Result<()> {
-        let analysis = resources::performance_counters_in(self.capture, self.roster)?;
-        self.output.emit_section(
-            &analysis.context,
-            || wire::performance_counters::value(&analysis.report),
-            || native::performance_counters(&analysis.report),
-        )
-    }
-
-    pub(super) fn counter_ratios(&mut self) -> Result<()> {
-        let analysis = resources::counter_ratios_in(self.capture, self.roster)?;
-        self.output.emit_section(
-            &analysis.context,
-            || wire::counter_ratios::value(&analysis.report),
-            || native::counter_ratios(&analysis.report),
-        )
-    }
-
     pub(super) fn connection_outcomes(&mut self) -> Result<()> {
         let analysis = resources::connection_outcomes_in(self.capture, self.roster)?;
         self.output.emit_projected(

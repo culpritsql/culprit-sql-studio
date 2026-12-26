@@ -181,18 +181,12 @@ async fn native_counter_and_database_property_visibility_remain_separate_from_fu
         let result = analyze(
             &reader(&fixture, CompletedCaptureBudget::default()),
             &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
-            ),
+            own_reports::performance_counters::ANALYSIS,
         )
         .await
         .unwrap();
-        let LocalSnapshotReport::Mssql(culprit_core::local_capture_analysis::MssqlSnapshotReport::PerformanceCounters(
-            report,
-        )) = result.report()
-        else {
-            panic!()
-        };
+        let LocalSnapshotReport::Engine(report) = result.report() else { panic!() };
+        let report = own_reports::performance_counters::only(report);
         assert_eq!(report.native_source.as_ref(), Some(&expected));
         assert_eq!(report.source_state, Some(expected.state));
         assert_eq!(report.read_complete, Some(true));
@@ -237,9 +231,7 @@ async fn same_stream_does_not_authorize_a_different_family_or_omit_its_declared_
     let fixture = LocalCaptureFixture::snapshot(source, rows).await;
     let reader = reader(&fixture, CompletedCaptureBudget::default());
     for kind in [
-        LocalCaptureAnalysisKind::Mssql(
-            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
-        ),
+        own_reports::performance_counters::ANALYSIS,
         own_reports::database_properties::ANALYSIS,
         LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
             culprit_mssql_portable::capture::LabelledSection::ConfiguredLogRates,
@@ -268,9 +260,7 @@ async fn snapshot_budget_boundaries_refuse_a_missing_original_body_and_allow_the
         let error = analyze(
             &reader(&fixture, budget),
             &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
-            ),
+            own_reports::performance_counters::ANALYSIS,
         )
         .await
         .unwrap_err();
@@ -279,9 +269,7 @@ async fn snapshot_budget_boundaries_refuse_a_missing_original_body_and_allow_the
     let result = analyze(
         &reader(&fixture, CompletedCaptureBudget { max_bytes: fixture.original_bytes(), ..Default::default() }),
         &fixture.manifest.capture.observation_id,
-        LocalCaptureAnalysisKind::Mssql(
-            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
-        ),
+        own_reports::performance_counters::ANALYSIS,
     )
     .await
     .unwrap();
@@ -295,9 +283,7 @@ async fn cold_snapshot_reads_preserve_original_proofs_and_reject_tampered_native
     let before = analyze(
         &reader(&fixture, CompletedCaptureBudget::default()),
         &fixture.manifest.capture.observation_id,
-        LocalCaptureAnalysisKind::Mssql(
-            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
-        ),
+        own_reports::performance_counters::ANALYSIS,
     )
     .await
     .unwrap();
@@ -309,15 +295,10 @@ async fn cold_snapshot_reads_preserve_original_proofs_and_reject_tampered_native
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
-    let restored = analyze(
-        &reader,
-        &fixture.manifest.capture.observation_id,
-        LocalCaptureAnalysisKind::Mssql(
-            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
-        ),
-    )
-    .await
-    .unwrap();
+    let restored =
+        analyze(&reader, &fixture.manifest.capture.observation_id, own_reports::performance_counters::ANALYSIS)
+            .await
+            .unwrap();
     assert_eq!(serde_json::to_vec(restored.original().read()).unwrap(), bytes);
     let path = fixture.capture_directory.join(&fixture.manifest.files[0].file);
     let original = std::fs::read_to_string(&path).unwrap();
@@ -325,15 +306,9 @@ async fn cold_snapshot_reads_preserve_original_proofs_and_reject_tampered_native
     assert_ne!(changed, original);
     std::fs::write(path, changed).unwrap();
     assert!(
-        analyze(
-            &reader,
-            &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters
-            )
-        )
-        .await
-        .is_err()
+        analyze(&reader, &fixture.manifest.capture.observation_id, own_reports::performance_counters::ANALYSIS)
+            .await
+            .is_err()
     );
 }
 
@@ -343,21 +318,12 @@ async fn selected_database_counters_reuse_one_original_local_reader_and_keep_the
         let (source, rows) = database_performance_counter_evidence(case);
         let fixture = LocalCaptureFixture::snapshot(source.clone(), rows.clone()).await;
         let reader = reader(&fixture, CompletedCaptureBudget::default());
-        let result = analyze(
-            &reader,
-            &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
-            ),
-        )
-        .await
-        .unwrap();
-        let LocalSnapshotReport::Mssql(culprit_core::local_capture_analysis::MssqlSnapshotReport::PerformanceCounters(
-            report,
-        )) = result.report()
-        else {
-            panic!()
-        };
+        let result =
+            analyze(&reader, &fixture.manifest.capture.observation_id, own_reports::performance_counters::ANALYSIS)
+                .await
+                .unwrap();
+        let LocalSnapshotReport::Engine(report) = result.report() else { panic!() };
+        let report = own_reports::performance_counters::only(report);
         assert_eq!(&result.original().read().description, &source);
         assert_eq!(result.original().read().observations.len(), rows.len());
         assert_eq!(report.database.as_deref(), Some("shop"));

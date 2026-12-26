@@ -188,11 +188,18 @@ fn replay_scope_and_scan_attachment_require_independent_authority() {
     assert!(
         matches!(CompletedCaptureAnalysis::from_dataset(analysis,cpu).plan(),Ok(Attachment::Snapshot{dataset,..}) if dataset == cpu)
     );
-    // An engine's own report is kept if the engine says how. Only its kind decides, never the capture.
+    // An engine's own report is kept if the engine says how. Its kind and its dataset decide, never the rows.
     for kind in culprit_core::EngineReportKind::of_captures() {
         let analysis = LocalCaptureAnalysisKind::Engine(kind);
-        let LocalCaptureReadPlan::Snapshot([dataset]) = analysis.read_plan() else { unreachable!("{kind:?}") };
-        let plan = CompletedCaptureAnalysis::from_dataset(analysis, *dataset).plan();
-        assert_eq!(plan.is_ok(), kind.keep().is_some(), "{kind:?}");
+        let LocalCaptureReadPlan::Snapshot(datasets) = analysis.read_plan() else { unreachable!("{kind:?}") };
+        for &dataset in datasets {
+            let plan = CompletedCaptureAnalysis::from_dataset(analysis, dataset).plan();
+            assert_eq!(plan.is_ok(), kind.keep(dataset).is_some(), "{kind:?} {dataset:?}");
+        }
     }
+    let counters =
+        culprit_core::EngineReportKind::Mssql(culprit_mssql::own_reports::MssqlReportKind::PerformanceCounters);
+    let of_a_database = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::DatabasePerformanceCounters));
+    assert!(counters.keep(of_a_database).is_some());
+    assert!(counters.keep(SnapshotDataset::Operational).is_none(), "a scan reads the server's counters itself");
 }

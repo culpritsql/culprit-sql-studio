@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::reports::mssql::InstanceResourceReport;
-use crate::reports::mssql::PerformanceCounterReport;
 use culprit_check_kit::own_reports::OwnReport;
 use culprit_core::{EngineReport, HistoricalSourceOverhead, ProviderAcquisitionReport, SectionSet};
 use culprit_model::presentation::section::markdown_text_block;
@@ -15,7 +14,6 @@ pub(crate) enum PreparedSection<'a> {
     Own(&'a EngineReport),
     ProviderAcquisition(&'a ProviderAcquisitionReport),
     HistoricalAcquisition(&'a [HistoricalSourceOverhead]),
-    PerformanceCounters(&'a [PerformanceCounterReport]),
 }
 
 pub(crate) fn prepared_sections(report: &SectionSet) -> impl Iterator<Item = PreparedSection<'_>> {
@@ -30,7 +28,6 @@ pub(crate) fn prepared_sections(report: &SectionSet) -> impl Iterator<Item = Pre
         [
             report.provider_acquisition().map(PreparedSection::ProviderAcquisition),
             report.source_acquisitions().filter(|items| !items.is_empty()).map(PreparedSection::HistoricalAcquisition),
-            report.performance_counters().filter(|items| !items.is_empty()).map(PreparedSection::PerformanceCounters),
         ]
         .into_iter()
         .flatten(),
@@ -48,7 +45,6 @@ pub fn scan_text(report: &SectionSet, full: bool) -> Vec<String> {
             PreparedSection::ProviderAcquisition(view) if full => sections.push(provider_acquisition(view)),
             PreparedSection::ProviderAcquisition(view) => sections.push(provider_acquisition_brief(view)),
             PreparedSection::HistoricalAcquisition(views) => sections.push(historical_source_overhead(views)),
-            PreparedSection::PerformanceCounters(views) => sections.push(performance_counter_populations(views)),
         }
     }
     sections

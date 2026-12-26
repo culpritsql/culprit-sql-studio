@@ -22,7 +22,7 @@ fn counter_queries_keep_default_scope_separate_from_governed_reads() {
 
 #[test]
 fn fixed_inventory_fits_the_native_row_ceiling() {
-    let profile = profile_for_owner(&culprit_mssql_portable::PROFILE).unwrap();
+    let profile = &PROFILE;
     assert_eq!(profile.fields.len(), 34);
     let mut fields = std::collections::BTreeSet::new();
     let mut slots = 0;

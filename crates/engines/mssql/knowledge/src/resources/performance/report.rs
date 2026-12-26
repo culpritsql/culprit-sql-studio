@@ -21,7 +21,7 @@ use super::{
 };
 
 mod capture;
-pub use capture::{CapturedCounters, counter_set, explain_database_captured, explain_source};
+pub use capture::{CapturedCounters, counter_set, explain};
 
 pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
     culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.performance_counters.title"));
@@ -91,14 +91,10 @@ pub fn unavailable(population: PerformanceCounterPopulation, reason: &i18n::Mess
 
 /// A pressure snapshot can contain counters belonging to other sources.
 pub fn snapshot(
-    owner: &culprit_model::profile::Profile,
     samples: &[NativeCounterSet],
-    sources: &[SourceOutcome],
+    source: Option<&SourceOutcome>,
 ) -> Result<Option<PerformanceCounterReport>> {
-    let source = sources.iter().find(|source| source.source == crate::read_sources::resources::PERFORMANCE_COUNTERS.id);
-    let Some(profile) = super::profile_for_owner(owner) else {
-        return if source.is_none() { Ok(None) } else { Err(locate_error!(invalid())) };
-    };
+    let profile = &super::PROFILE;
     let samples = samples.iter().filter(|sample| profile.candidate(sample)).collect::<Vec<_>>();
     if samples.is_empty() && source.is_none() {
         return Ok(None);

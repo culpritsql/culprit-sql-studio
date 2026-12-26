@@ -76,22 +76,22 @@ test("measured-empty scheduler coverage carries zero while unavailable coverage 
 
 test("section lookup keeps measured empty details separate from missing and generic sections", () => {
   const report = healthReportFixture({ sections: [
-    nativeSection({ kind: "performance_counters", body: [] }),
+    nativeSection({ kind: "numa_nodes", body: [] }),
     sharedSection({ kind: "source_acquisitions", body: [] }),
-    { kind: "generic", header: { id: "numa_nodes" } },
+    { kind: "generic", header: { id: "storage" } },
   ] });
   for (const section of report.sections) {
     if (section.kind === "native" || section.kind === "shared") expect(section.header.id).toBe(section.detail.kind);
   }
-  expect(sectionBody(report, "native", "performance_counters")).toEqual([]);
+  expect(sectionBody(report, "native", "numa_nodes")).toEqual([]);
   expect(sectionBody(report, "shared", "source_acquisitions")).toEqual([]);
-  expect(sectionBody(report, "native", "numa_nodes")).toBeUndefined();
+  expect(sectionBody(report, "native", "storage")).toBeUndefined();
   expect(sectionBody(report, "shared", "provider_acquisition")).toBeUndefined();
 });
 
 test("a report that only one engine has is found beside the shared ones, and only once it is there", () => {
   const body = taskSpaceReport();
   const own = ownSection({ engine: "mssql", report: { kind: "task_space", body } });
-  expect(ownReport(healthReportFixture({ sections: [nativeSection({ kind: "performance_counters", body: [] }), own] }), "mssql", "task_space")).toEqual(body);
-  expect(ownReport(healthReportFixture({ sections: [nativeSection({ kind: "performance_counters", body: [] })] }), "mssql", "task_space")).toBeUndefined();
+  expect(ownReport(healthReportFixture({ sections: [nativeSection({ kind: "numa_nodes", body: [] }), own] }), "mssql", "task_space")).toEqual(body);
+  expect(ownReport(healthReportFixture({ sections: [nativeSection({ kind: "numa_nodes", body: [] })] }), "mssql", "task_space")).toBeUndefined();
 });

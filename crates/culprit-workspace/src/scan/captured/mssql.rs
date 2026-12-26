@@ -9,7 +9,7 @@ use culprit_core::{
     local_capture_analysis::{MssqlCaptureAnalysis as Analysis, MssqlSnapshotReport},
     telemetry::{
         CachedRuntimeRead, CapturedManagedInstanceResourceRead, CapturedOperationalRead, CapturedPoolSettingsRead,
-        RecordedManagedInstanceResourceRead, RecordedOperationalRead, RecordedPoolSettingsRead,
+        RecordedManagedInstanceResourceRead, RecordedPoolSettingsRead,
     },
 };
 use culprit_model::{Engine, error::Result, error_detail::DeliveryProblem};
@@ -56,16 +56,6 @@ pub(super) const NUMA_NODES: Operational = Operational {
         resources::instance::report::original::explain_captured(read).map(drop)
     },
     append: |snapshot, read| scan::SavedOriginals::NumaNodes.append(snapshot, read),
-};
-
-pub(in crate::scan) const DATABASE_PERFORMANCE_COUNTERS: Operational = Operational {
-    engine: engine_ids::MSSQL,
-    validate: |read, owner| resources::performance::report::explain_database_captured(read, owner).map(drop),
-    append: |snapshot, read| {
-        require_empty(scan::database_performance_counters(snapshot))?;
-        // Never join the independent original into the current scan's shared counters or grading.
-        scan::set_database_performance_counters(snapshot, Some(RecordedOperationalRead::Captured { read }))
-    },
 };
 
 pub(in crate::scan) const CACHED_RUNTIME: RegisteredRead<CachedRuntimeRead> = RegisteredRead {
@@ -150,9 +140,7 @@ pub struct SectionOption {
 
 impl ScanAttachment {
     pub const DATABASE_PERFORMANCE_COUNTERS: Self =
-        Self::new(Kind::Mssql(Analysis::PerformanceCounters), |capture, owner| {
-            DATABASE_PERFORMANCE_COUNTERS.local(capture, owner)
-        });
+        Self::own(EngineReportKind::Mssql(MssqlReportKind::PerformanceCounters));
     pub const TABLE_MEMORY: Self = Self::own(EngineReportKind::Mssql(MssqlReportKind::TableMemory));
     pub const FULL_TEXT_POPULATIONS: Self = Self::own(EngineReportKind::Mssql(MssqlReportKind::FullTextPopulations));
     pub const NUMA_NODES: Self =
