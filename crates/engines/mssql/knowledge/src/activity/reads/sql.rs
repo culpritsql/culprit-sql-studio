@@ -14,10 +14,10 @@ pub use crate::activity::FRAME_CLOCK;
 /// What a poll keeps when there are more sessions than it takes. A blocker comes before those that wait for it, so a
 /// waiter is never shown without the blocker that SQL Server named, as long as that session is visible at all.
 ///
-/// SQL Server reserves memory for this sort. For the poll of an instance SQL Server 2022 reserved 3,904 KB with 53
-/// sessions and up to 4,880 KB with 1,047 sessions, and for the poll of a database 3,168 KB. A statement that wants more
-/// than 5,120 KB waits in the queue for large grants, behind the very queries that a poll has to see. So measure it again
-/// when the poll reads another column.
+/// SQL Server reserves memory for this sort. For the poll of an instance SQL Server 2022 reserved between 3,856 and
+/// 4,640 KB with 51 to 1,051 sessions, and for the poll of a database up to 3,200 KB. A statement that wants more than
+/// 5,120 KB waits in the queue for large grants, behind the very queries that a poll has to see. So measure it again when
+/// the poll reads another column.
 const MOST_USEFUL_FIRST: &str = "ORDER BY CASE WHEN a.reported_blocker=1 THEN 0
   WHEN NULLIF(a.blocking_session_id,a.session_id)<>0 THEN 1
   WHEN a.request_id IS NOT NULL AND a.wait_type IS NOT NULL THEN 2 WHEN a.request_id IS NOT NULL THEN 3
