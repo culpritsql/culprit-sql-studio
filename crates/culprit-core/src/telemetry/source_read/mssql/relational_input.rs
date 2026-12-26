@@ -14,7 +14,7 @@ pub(super) fn definitions<'a>(
     read: &VerifiedRead<'a>,
 ) -> impl Iterator<Item = Result<AnswerFact<'a, MssqlCachedDefinition>>> {
     let source = read.rows.source();
-    read.facts(|fact| scope::cached_definition(fact, source))
+    read.facts(move |fact| scope::cached_definition(fact, source))
 }
 
 pub(super) fn statement_definitions(

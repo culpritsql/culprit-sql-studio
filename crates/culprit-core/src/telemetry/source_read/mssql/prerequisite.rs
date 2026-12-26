@@ -5,7 +5,6 @@ use crate::telemetry::{
     DiagnosticSignal, DiagnosticSourceKind, EngineCondition, EngineDiagnosis, EngineSignal, SourceReadExecutionScope,
     SourceReadPrerequisite, SourceReadQuestion, diagnostic_original_source_kind,
 };
-use culprit_model::error::Result;
 use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::{query_store::failure, source_read::prerequisite::selection::ReadTrigger};
 use culprit_protocol::{ActivityCondition, CollectionTarget, DiagnosticEvidenceRef, QueryIdGeneration};
