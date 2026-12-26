@@ -112,7 +112,7 @@ class DevRunnerTimeout(unittest.TestCase):
 
 class DisposableOwnership(unittest.TestCase):
     def database(self, owner=None):
-        database = smoke.Database(smoke.FIXTURES[0])
+        database = smoke.Database(smoke.FIXTURES[0], files_on_disk=True)
         database.commands = Mock()
         database.commands.run.return_value = (0, (owner or database.owner) + "\n")
         return database
@@ -188,47 +188,22 @@ class DisposableOwnership(unittest.TestCase):
             database.test("culprit-postgres-provider", smoke.RESTART_TEST)
         self.assertIn("CULPRIT_SMOKE_RESTART", run_tests.call_args.args[3])
 
-    def test_extension_setup_refuses_foreign_container_before_installing_packages(self):
-        database = self.database()
-        database.commands.run.side_effect = [(1, "missing control file"), (0, "another-owner\n")]
-        with self.assertRaisesRegex(RuntimeError, "ownership label"):
-            database.prepare_hypopg()
-        self.assertFalse(any("apt-get" in call.args[0] for call in database.commands.run.call_args_list))
-
-    def test_existing_extension_needs_no_package_changes_or_server_restart(self):
-        database = self.database()
-        database.sql = Mock(return_value=(0, ""))
-        database.prepare_hypopg()
-        self.assertEqual(database.commands.run.call_count, 1)
-        database.sql.assert_called_once_with("CREATE DATABASE culprit_hypopg;", database="postgres")
-
-    def test_installed_server_libraries_are_activated_before_extension_sql(self):
-        database = self.database()
-        events = []
-
-        def command(args, **_):
-            events.append(args)
-            if args[1] == "inspect":
-                return (0, database.owner)
-            return (1, "") if "test" in args else (0, "")
-
-        def sql(statement, **_):
-            events.append(statement)
-            return (0, "18.7")
-
-        database.commands.run.side_effect = command
-        database.wait_until_ready = Mock(side_effect=lambda: events.append("ready"))
-        database.sql = Mock(side_effect=sql)
-        output = io.StringIO()
-        with redirect_stdout(output):
-            database.prepare_hypopg()
-        restart = events.index(["docker", "restart", database.name])
-        installed = next(i for i, event in enumerate(events) if isinstance(event, list) and "install" in event)
-        self.assertLess(installed, restart)
-        self.assertLess(restart, events.index("ready"))
-        self.assertLess(events.index("ready"), events.index("SHOW server_version;"))
-        self.assertLess(events.index("SHOW server_version;"), events.index("CREATE DATABASE culprit_hypopg;"))
-        self.assertIn("18.7", output.getvalue())
+    def test_the_extension_package_is_there_before_the_server_starts_with_its_own_settings(self):
+        for database, _ in smoke.servers(smoke.FIXTURES[0], None):
+            plain = smoke.Database(smoke.FIXTURES[0])
+            plain.owner = database.owner
+            commands = []
+            database.commands = Mock()
+            database.commands.run.side_effect = lambda args, **_: commands.append(args) or (0, "")
+            database.wait_until_ready = Mock()
+            with redirect_stdout(io.StringIO()):
+                database.start()
+            [created] = [command for command in commands if command[1] == "create"]
+            image = created.index(database.fixture.image)
+            self.assertEqual(created[created.index("--entrypoint") + 1], "bash")
+            _, setup, _, *server = created[image + 1:]
+            self.assertRegex(setup, r'apt-get install .* postgresql-18-hypopg; } && exec docker-entrypoint.sh "\$@"$')
+            self.assertEqual(server, [*plain.configuration()[1], *database.options])
 
     def test_readiness_deadline_cannot_wait_forever_after_restart(self):
         database = self.database()
@@ -1590,6 +1565,51 @@ class ClusterOwnership(unittest.TestCase):
         self.assertEqual(calls[-1], cluster.compose("down", "--volumes", "--remove-orphans"))
 
 
+class FilesInMemory(unittest.TestCase):
+    fixtures = [fixture for fixture in smoke.FIXTURES if fixture.name in smoke.FILES_IN_MEMORY]
+
+    def test_the_servers_that_sync_most_keep_their_files_in_memory(self):
+        self.assertEqual([fixture.name for fixture in self.fixtures], ["postgres", "yugabyte"])
+
+    def test_only_the_test_of_a_restart_needs_the_files_of_its_server_on_disk(self):
+        for fixture in self.fixtures:
+            provider = f"culprit-{fixture.engine}-provider"
+            restart, other = [provider, smoke.RESTART_TEST], [provider, "wire_tests::live_"]
+            for tests, expected in [(None, [(True, None), (False, [tuple(restart)])]), ([other], [(True, [other])]),
+                                    ([restart], [(False, [restart])]),
+                                    ([restart, other], [(True, [other]), (False, [restart])])]:
+                with self.subTest(fixture=fixture.name, tests=tests):
+                    servers = smoke.servers(fixture, tests)
+                    self.assertEqual([("--tmpfs" in server.container_options, tests) for server, tests in servers], expected)
+
+    def test_a_server_with_its_files_in_memory_leaves_the_restart_to_the_other_one(self):
+        for fixture in self.fixtures:
+            with self.subTest(fixture=fixture.name), patch.object(smoke, "run_tests") as run:
+                smoke.servers(fixture, None)[0][0].verify()
+                self.assertNotIn(smoke.RESTART_TEST, [call.args[2] for call in run.call_args_list])
+
+    def test_a_server_that_has_to_restart_keeps_its_files_on_disk(self):
+        timescale = next(f for f in smoke.FIXTURES if f.name == "timescale")
+        replication = smoke.Fixture("pg-repl-primary", "postgres:18.6", "postgres", 5432, "culprit_replication", "postgres")
+        for fixture in (timescale, replication):
+            self.assertFalse(smoke.Database(fixture).files_in_memory, fixture.name)
+        with patch.object(smoke, "run_tests") as run:
+            smoke.Database(timescale).verify()
+        self.assertEqual(run.call_args.args[2], smoke.RESTART_TEST)
+
+    def test_a_server_with_its_files_in_memory_is_never_restarted(self):
+        for fixture in self.fixtures:
+            in_memory, on_disk = smoke.Database(fixture), smoke.Database(fixture, files_on_disk=True)
+            in_memory.commands = Mock()
+            with self.assertRaisesRegex(RuntimeError, "in memory"):
+                in_memory.restart()
+            in_memory.commands.run.assert_not_called()
+            on_disk.commands = Mock()
+            on_disk.commands.run.return_value = (0, on_disk.owner)
+            on_disk.restart_container()
+            self.assertEqual(on_disk.commands.run.call_args.args[0], ["docker", "restart", on_disk.name])
+
+
 class YugabyteSelections(unittest.TestCase):
     def setUp(self):
         self.database = smoke.Database(next(f for f in smoke.FIXTURES if f.name == "yugabyte"))
@@ -1616,26 +1636,6 @@ class YugabyteSelections(unittest.TestCase):
         defaults = self.selections(self.database)
         self.assertEqual([case[:3] for case in defaults], expected)
         self.assertEqual(self.selections(self.database, [case[:2] for case in expected]), defaults)
-
-    def test_only_the_test_of_a_restart_needs_the_files_of_its_server_on_disk(self):
-        restart, other = ["culprit-yugabyte-provider", smoke.RESTART_TEST], ["culprit-yugabyte-provider", "wire_tests::live_"]
-        for tests, expected in [(None, [(True, None), (False, [tuple(restart)])]), ([other], [(True, [other])]),
-                                ([restart], [(False, [restart])]),
-                                ([restart, other], [(True, [other]), (False, [restart])])]:
-            with self.subTest(tests=tests):
-                servers = smoke.servers(self.database.fixture, tests)
-                self.assertEqual([("--tmpfs" in server.container_options, tests) for server, tests in servers], expected)
-
-    def test_a_server_with_its_files_in_memory_is_never_restarted(self):
-        self.database.commands = Mock()
-        with self.assertRaisesRegex(RuntimeError, "in memory"):
-            self.database.restart()
-        self.database.commands.run.assert_not_called()
-        on_disk = smoke.Database(self.database.fixture, files_on_disk=True)
-        on_disk.commands = Mock()
-        on_disk.commands.run.return_value = (0, on_disk.owner)
-        on_disk.restart_container()
-        self.assertEqual(on_disk.commands.run.call_args.args[0], ["docker", "restart", on_disk.name])
 
     def test_cluster_defaults_and_explicit_filters_use_the_workspace_library(self):
         cluster = "registry::yugabyte::cluster_tests::"

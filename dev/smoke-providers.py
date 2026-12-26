@@ -381,8 +381,10 @@ def run_tests(commands, crate, selection, environment, *, library=True, skip=Non
 
 
 # YugabyteDB syncs one file after another when it first starts, and gives up after 188 s. While other jobs use the disk it
-# can need longer than that. With its files in memory it was ready after 14 s. The size is a limit and reserves nothing.
-FILES_IN_MEMORY = ["--tmpfs", "/home/yugabyte/var:rw,mode=1777,size=4g"]
+# can need longer than that. With its files in memory it was ready after 14 s. PostgreSQL syncs everything when it drops a
+# database, and then the tests gave up after 3 s. The sizes are limits and reserve nothing.
+FILES_IN_MEMORY = {"yugabyte": ["--tmpfs", "/home/yugabyte/var:rw,mode=1777,size=4g"],
+                   "postgres": ["--tmpfs", "/var/lib/postgresql:rw,mode=1777,size=1g"]}
 
 
 class Database:
@@ -407,8 +409,9 @@ class Database:
         # MariaDB makes its ID from the network card, and Docker gives a restarted container another one.
         card = ":".join(["02", *re.findall("..", self.owner[:10])])
         self.container_options = ["--mac-address", card] if fixture.name.startswith("mariadb") else []
-        if fixture.engine == "yugabyte" and not files_on_disk:
-            self.container_options += FILES_IN_MEMORY
+        self.files_in_memory = fixture.name in FILES_IN_MEMORY and not files_on_disk
+        if self.files_in_memory:
+            self.container_options += FILES_IN_MEMORY[fixture.name]
         self.launch_configuration = launch_configuration
 
     def __enter__(self):
@@ -504,7 +507,7 @@ SELECT 1;"""
         return self.find_port()
 
     def restart_container(self):
-        if self.container_options == FILES_IN_MEMORY:
+        if self.files_in_memory:
             raise RuntimeError("a restart would empty this server, because its files are in memory")
         if not self.owns_container():
             raise RuntimeError("the owned fixture disappeared before restart")
@@ -633,21 +636,18 @@ SELECT 1;"""
         # The script independently checks the native cluster marker, database, extension and fresh job schema.
         self.sql((ROOT / "dev" / "timescale" / "jobs.sql").read_text())
 
+    def install_before_start(self, package):
+        """The package may bring a newer minor release of the server along. So it's there before the server first starts,
+        and nothing has to restart for it. Only the owned fixture gets packages. A provider never installs extensions."""
+        setup = (f"dpkg -s {package} >/dev/null 2>&1 || {{ apt-get update && apt-get install -y --no-install-recommends {package}; }}"
+                 ' && exec docker-entrypoint.sh "$@"')
+        environment, command = self.configuration()
+        self.container_options += ["--entrypoint", "bash"]
+        self.launch_configuration = (environment, ["-c", setup, "bash", *command])
+
     def prepare_hypopg(self):
-        status, _ = self.commands.run(["docker", "exec", self.name, "test", "-f",
-                                      "/usr/share/postgresql/18/extension/hypopg.control"], check=False)
-        if status:
-            # Only the owned fixture gets packages. Provider collection never installs extensions.
-            if not self.owns_container():
-                raise RuntimeError("the owned fixture disappeared before extension setup")
-            self.commands.run(["docker", "exec", self.name, "apt-get", "update"], timeout=300)
-            self.commands.run(["docker", "exec", self.name, "apt-get", "install", "-y", "--no-install-recommends",
-                               "postgresql-18-hypopg"], timeout=300)
-            # The package manager can replace server libraries and binaries with a newer minor release.
-            # Restart before loading any extension so the running server and its libraries agree.
-            self.restart()
-            _, version = self.sql("SHOW server_version;", database=self.admin_database())
-            print(f"  PostgreSQL after extension package setup:\n{version.strip()}", flush=True)
+        _, version = self.sql("SHOW server_version;", database=self.admin_database())
+        print(f"  PostgreSQL with its extension package:\n{version.strip()}", flush=True)
         self.sql("CREATE DATABASE culprit_hypopg;", database="postgres")
 
     def create_reader(self, table):
@@ -772,7 +772,7 @@ SELECT 1;"""
             self.test("culprit-yugabyte-provider", "wire_tests::live_ysql_")
             self.test("culprit-yugabyte-provider", "interactive_tests::wire::live::")
             self.test("culprit-workspace", "services::live_native_", library=False)
-        if fixture.engine not in ("mssql", "yugabyte"):
+        if fixture.engine != "mssql" and not self.files_in_memory:
             self.test(f"culprit-{fixture.engine}-provider", RESTART_TEST)
 
     def owns_container(self, *, timeout=COMMAND_BUDGET):
@@ -1197,16 +1197,22 @@ def interrupted(*_):
 def servers(fixture, tests):
     """Every server that this fixture needs, with its tests. `None` stands for all tests of the fixture.
 
-    A restart loses files that are in memory. So the test that restarts YugabyteDB gets a server with its files on disk.
+    A restart loses files that are in memory. So the test that restarts such a server gets one with its files on disk.
     """
-    if fixture.engine != "yugabyte":
-        return [(Database(fixture), tests)]
-    restarts = [("culprit-yugabyte-provider", RESTART_TEST)]
+    def server(**options):
+        database = Database(fixture, **options)
+        if fixture.name == "postgres":
+            database.install_before_start("postgresql-18-hypopg")
+        return database
+
+    if fixture.name not in FILES_IN_MEMORY:
+        return [(server(), tests)]
+    restarts = [(f"culprit-{fixture.engine}-provider", RESTART_TEST)]
     if tests:
         restarts = [test for test in tests if RESTART_TEST in test[1]]
         tests = [test for test in tests if RESTART_TEST not in test[1]]
-    needed = [] if tests == [] else [(Database(fixture), tests)]
-    return needed + ([(Database(fixture, files_on_disk=True), restarts)] if restarts else [])
+    needed = [] if tests == [] else [(server(), tests)]
+    return needed + ([(server(files_on_disk=True), restarts)] if restarts else [])
 
 
 def main():
@@ -1269,7 +1275,8 @@ def main():
     if "postgres-structured-logs" in args.fixtures:
         fixture = next(f for f in FIXTURES if f.name == "postgres")
         with tempfile.TemporaryDirectory() as directory:
-            with Database(replace(fixture, options=postgres_log_rotation.OPTIONS)) as database:
+            # `docker cp` can't read files that are in memory.
+            with Database(replace(fixture, options=postgres_log_rotation.OPTIONS), files_on_disk=True) as database:
                 postgres_log_rotation.capture(database, Path(directory))
             for crate, selection in args.test or [("culprit-native-collector", postgres_log_rotation.TEST)]:
                 run_tests(database.commands, crate, selection, {"CULPRIT_POSTGRES_ROTATED_LOGS": directory},
@@ -1283,7 +1290,8 @@ def main():
         count += 1
     if "postgres-activity-cost" in args.fixtures:
         fixture = next(f for f in FIXTURES if f.name == "postgres")
-        with Database(fixture) as database:
+        # What a poll costs is measured on a server that writes to a disk, like a real one.
+        with Database(fixture, files_on_disk=True) as database:
             database.commands.run(["cargo", "build", "--locked", "-p", "culprit-cli"], timeout=TEST_BUDGET)
             measure_activity_cost(database, ROOT / "target/debug/culprit")
         count += 1
