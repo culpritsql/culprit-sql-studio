@@ -36,7 +36,6 @@ impl<N: Clone + Eq> Scheduler<N> {
     /// A new wait may be over in seconds, so the first question about one goes before a read that is about to lose data.
     /// The next question waits until that read had its turn.
     pub(super) fn goes_before_expiring(&self, question: &FocusedAdmission, read: &ScheduledJob<N>) -> bool {
-        let last = self.resources.values().filter_map(|pool| pool.last_reads.last_question()).max();
-        self.may_hurry(question) && last <= Some(read.in_line_since())
+        self.may_hurry(question) && self.last_question() <= Some(read.in_line_since())
     }
 }

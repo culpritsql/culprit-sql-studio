@@ -1,8 +1,8 @@
 //! A poll that starts late doesn't see what began and ended before it. All reads share one slot, so a read that may
 //! start although a poll comes soon asks here whether every poll behind it would still be in time.
 use super::{
-    CollectionBudget, Duration, FleetSchedule, FocusedAdmission, FocusedJob, Outcome, OutcomeKind, ScheduleClass,
-    ScheduledCollection, ScheduledJob, Scheduler, native_reservation,
+    CollectionBudget, Duration, FleetSchedule, FocusStatus, FocusedAdmission, FocusedJob, Outcome, OutcomeKind,
+    ScheduleClass, ScheduledCollection, ScheduledJob, Scheduler, native_reservation,
 };
 
 /// How long a read that finds no such place goes on looking for one. Then it starts anyway, or it never would beside
@@ -109,18 +109,38 @@ impl<N: Clone + Eq> Scheduler<N> {
         is_first && polled > self.asked_before_polls.get(target).copied()
     }
 
-    /// Whether a poll that is due hasn't had a turn since the last read of another kind or the last question started.
-    pub(super) fn a_poll_is_waiting(&self, now: Duration) -> bool {
+    /// When the first poll is due that hasn't had a turn since the last read of another kind or the last question started.
+    pub(super) fn next_poll_without_turn(&self) -> Option<Duration> {
         let is_poll =
             |pending: &&ScheduledJob<N>| ScheduleClass::for_schedule(&pending.job.schedule) == ScheduleClass::Incident;
-        let other = self.jobs.iter().filter(|pending| !is_poll(pending)).filter_map(|pending| pending.last_start);
-        let questions = self.resources.values().filter_map(|pool| pool.last_reads.last_question());
-        let other = other.chain(questions).max();
-        self.jobs
-            .iter()
-            .filter(is_poll)
-            .filter(|pending| !self.is_held(&pending.job) && self.periodic_ready_at(pending) <= now)
-            .any(|pending| other.is_some() && pending.last_start < other)
+        let other = self.jobs.iter().filter(|pending| !is_poll(pending)).filter_map(|pending| pending.last_start).max();
+        let other = self.last_question().max(other)?;
+        let without_turn = self.polls().filter(|pending| pending.last_start.is_none_or(|last| last < other));
+        without_turn.map(|pending| self.periodic_ready_at(pending)).min()
+    }
+
+    /// Whether a first question about a live request has rested and would go before the polls in the end. A longer one
+    /// never does that, so nothing may wait for it.
+    pub(super) fn a_question_is_waiting(&self, now: Duration, allowed: &impl Fn(&FocusedJob) -> bool) -> bool {
+        self.focused.values().any(|pending| {
+            let job = &pending.job;
+            pending.status == FocusStatus::Pending
+                && self.may_hurry(pending)
+                && ScheduleClass::bounded(&job.budget)
+                && self.focus_ready_at(pending) <= now
+                && !self.holds(&job.resource, &job.target)
+                && allowed(job)
+        })
+    }
+
+    /// When the last question of any pool started in this run.
+    pub(super) fn last_question(&self) -> Option<Duration> {
+        self.resources.values().filter_map(|pool| pool.last_reads.question).max()
+    }
+
+    /// When a read of another kind last had its turn, also one that the server's load refused.
+    pub(super) fn last_other_turn(&self) -> Option<Duration> {
+        self.resources.values().filter_map(|pool| pool.last_reads.read).max()
     }
 
     /// Whether the collector can work for so long on something else, and every poll behind it still starts in time. A poll

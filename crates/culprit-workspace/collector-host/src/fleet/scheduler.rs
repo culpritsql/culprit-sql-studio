@@ -533,6 +533,7 @@ impl<N: Clone + Eq> Scheduler<N> {
                     let rank = deadlines.rank(pending, now);
                     (rank == Rank::Poll && !is_ahead)
                         || (rank == Rank::Expiring && !self.goes_before_expiring(question, pending))
+                        || deadlines.goes_before_question_at(pending).is_some_and(|at| at <= now)
                         || (pending.job.resource == question.job.resource && goes_before_questions(pending))
                 };
                 follow_up.is_none_or(|(_, question)| goes_before(question)) && starts(pending)

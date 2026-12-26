@@ -1640,6 +1640,9 @@ place that leaves the polls in time. After 10 minutes, and once it has been due 
 turn comes after about ten minutes, plus the polls that are due. The other reads, such as tables, indexes or settings,
 have the same promise with a clock of their own. A restart keeps these clocks and how late each read is. The time without
 a collector doesn't count.
+A long row of investigations doesn't take that turn away. Once it has come, the read goes before the next investigation
+of any pool, and then an investigation goes before the next such read. If both would make the same poll late, the read
+waits until that poll has had its turn.
 Some views of a server keep their samples only for a while, for example an hour of resource usage for an Azure SQL
 database and 40 minutes for an elastic pool. Once the oldest samples that nobody has read would be gone within two of its
 periods, a read of them goes before everything but the polls and one first follow-up. The read that would lose samples
@@ -1690,9 +1693,9 @@ like every other one, until a read has measured that load as low enough.
 
 With an activity and a deadlock poll every 60 seconds in each of three databases, a first follow-up can start up
 to 17 seconds after the poll, because other polls that are due at the same moment go first. No other read may run past
-its start, with two exceptions. One that has waited 8 minutes for its turn, or that is late, may hold it up for 15
-seconds at most. After its pool has refused a follow-up, one read can go first, as described above. A first follow-up
-that was refused because the server is at its limit stays a first one. A repeated one waits 60 seconds. When a complete
+its start, with three exceptions. One that has waited 8 minutes for its turn, or that is late, may hold it up for 15
+seconds at most. After its pool has refused a follow-up, one read can go first, as described above. So can a read whose
+pool has waited ten minutes. A first follow-up that was refused because the server is at its limit stays a first one. A repeated one waits 60 seconds. When a complete
 poll shows that the request has ended, its open question is closed as gone and nothing is read for it. A page that many
 requests wait for is different: one poll easily misses such a wait, so its question stays open until the page was quiet
 for 15 minutes.

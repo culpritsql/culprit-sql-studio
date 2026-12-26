@@ -127,21 +127,41 @@ fn after_a_refusal_the_short_pause_comes_back_only_when_the_load_was_measured_as
     }
 }
 
+/// By now each database has had its first large read. Before that, the scheduler can't know how long one takes.
+const SETTLED: u64 = 700;
+
+/// How many seconds everything holds the slot, and what the polls find when.
+struct Row {
+    poll: u64,
+    question: u64,
+    large_read: u64,
+    /// At this time a poll finds so many statements in the first database that need an answer.
+    began: u64,
+    statements: i64,
+    until: u64,
+}
+
 struct Busy {
-    /// How many seconds after the statements were seen each question was asked.
+    /// When each question was asked.
     asked: Vec<u64>,
-    /// The large reads that came before the last question.
-    large_reads: usize,
+    /// When each database had its large read.
+    large_reads: BTreeMap<String, Vec<u64>>,
     /// The longest time from one start of a poll to its next one.
     longest_gap: u64,
 }
 
-/// Two, two and one databases share three pools. A poll holds the slot for 3 s and the large read of each database for
-/// 20 s, as on a slow disk. At `began`, a poll finds ten slow statements in one database.
-fn ten_slow_statements(began: u64) -> Busy {
-    const POLL: u64 = 3;
-    const LARGE_READ: u64 = 20;
-    const QUESTION: u64 = 8;
+impl Busy {
+    fn large_reads_in(&self, during: std::ops::Range<u64>) -> usize {
+        self.large_reads.values().flatten().filter(|at| during.contains(*at)).count()
+    }
+
+    fn last_question(&self) -> u64 {
+        self.asked[self.asked.len() - 1]
+    }
+}
+
+/// Two, two and one databases share three pools. The large read of each database is due every 15 minutes.
+fn play(row: &Row) -> Busy {
     let member = |(index, pool)| {
         let mut target = pools::pool_member(index, pool);
         target.schedules.truncate(3);
@@ -155,13 +175,13 @@ fn ten_slow_statements(began: u64) -> Busy {
     let fleet = FleetInventory { targets: pools.into_iter().enumerate().map(member).collect() };
     let (mut scheduler, mut state) = initialize(&fleet);
     let mut polls = BTreeMap::<String, u64>::new();
-    let mut seen = Busy { asked: vec![], large_reads: 0, longest_gap: 0 };
+    let mut seen = Busy { asked: vec![], large_reads: BTreeMap::new(), longest_gap: 0 };
     let (mut now, mut are_there) = (0, false);
-    while now < began + 1_800 {
-        if now >= began && !are_there {
-            for index in 0..10 {
-                let question = ask(&fleet, &format!("slow-{index}"), slow(100 + index, began as i64, None));
-                enqueue(&mut scheduler, &mut state, question, now);
+    while now < row.until {
+        if now >= row.began && !are_there {
+            for index in 0..row.statements {
+                let found = ask(&fleet, &format!("slow-{index}"), slow(100 + index, row.began as i64, None));
+                enqueue(&mut scheduler, &mut state, found, now);
             }
             are_there = true;
         }
@@ -172,19 +192,19 @@ fn ten_slow_statements(began: u64) -> Busy {
         }
         match reserve(&mut scheduler, &mut state, now) {
             Work::Focused(question) => {
-                seen.asked.push(now - began);
-                now += QUESTION;
+                seen.asked.push(now);
+                now += row.question;
                 finish(&mut scheduler, &mut state, now, done(&question));
             }
             Work::Scheduled(read) if read.schedule.id == "large" => {
-                seen.large_reads += usize::from(are_there && seen.asked.len() < 10);
-                now += LARGE_READ;
+                seen.large_reads.entry(read.target).or_default().push(now);
+                now += row.large_read;
                 finish(&mut scheduler, &mut state, now, Outcome::Complete);
             }
             Work::Scheduled(poll) => {
-                let last = polls.insert(poll.key, now).filter(|last| *last > 300);
+                let last = polls.insert(poll.key, now).filter(|last| *last >= SETTLED);
                 seen.longest_gap = seen.longest_gap.max(last.map_or(0, |last| now - last));
-                now += POLL;
+                now += row.poll;
                 finish(&mut scheduler, &mut state, now, Outcome::Complete);
             }
         }
@@ -194,14 +214,58 @@ fn ten_slow_statements(began: u64) -> Busy {
 
 #[test]
 fn ten_slow_statements_beside_large_reads_leave_every_poll_in_time() {
-    let mut large_reads = 0;
-    // The large reads are due again from about 900 s on.
-    for began in (840..=1_020).step_by(20) {
-        let Busy { asked, large_reads: beside, longest_gap } = ten_slow_statements(began);
-        println!("from {began} s: asked after {asked:?} s beside {beside} large reads, longest gap {longest_gap} s");
-        assert!(longest_gap <= 75, "{longest_gap} s without a poll");
-        assert_eq!(asked.len(), 10);
-        large_reads += beside;
+    // The first large reads are done from 510 to 670 s, so they are due again from 1,410 s on.
+    for began in (1_380..=1_540).step_by(20) {
+        let row = Row { poll: 3, question: 8, large_read: 20, began, statements: 10, until: began + 1_800 };
+        let busy = play(&row);
+        let beside = busy.large_reads_in(began..busy.last_question());
+        println!(
+            "from {began} s: asked at {:?} s, {beside} large reads, longest gap {} s",
+            busy.asked, busy.longest_gap
+        );
+        assert!(busy.longest_gap <= 75, "{} s without a poll", busy.longest_gap);
+        assert_eq!(busy.asked.len(), 10);
+        assert!(beside > 0, "no large read came between them");
     }
-    assert!(large_reads > 0, "no large read came between them");
+}
+
+/// There is always a next statement. The pool of its database rests after each question for as long as that took, which
+/// leaves no time for a large read before the next one.
+#[test]
+fn a_row_of_slow_statements_that_never_ends_keeps_no_database_from_its_large_reads() {
+    for [poll, question, large_read] in [[3, 8, 20], [3, 20, 20], [2, 8, 29]] {
+        let until = 7_000;
+        let busy = play(&Row { poll, question, large_read, began: 1_000, statements: 240, until });
+        let (reads, gap) = (&busy.large_reads, busy.longest_gap);
+        println!("{poll}/{question}/{large_read} s: {} asked, {reads:?}, longest gap {gap} s", busy.asked.len());
+        assert_eq!(reads.len(), 5);
+        for (database, turns) in reads {
+            let waited = super::first_followups::longest_gap(turns, until);
+            assert!(waited <= 1_800, "{poll}/{question}/{large_read} s: {database} waited {waited} s");
+        }
+        assert!(gap <= 75, "{poll}/{question}/{large_read} s: {gap} s without a poll");
+        assert!((50..240).contains(&busy.asked.len()), "there is always a next one");
+        let rows = busy.asked.windows(2).map(|pair| busy.large_reads_in(pair[0]..pair[1]));
+        assert_eq!(rows.max(), Some(1), "{poll}/{question}/{large_read} s: one read, then a question again");
+    }
+}
+
+/// Polls of 5 s leave no opening, so each large read goes before them when its pool has waited too long.
+#[test]
+fn a_new_question_waits_for_the_read_that_has_begun_and_for_no_second_one() {
+    let row = |poll, began| Row { poll, question: 8, large_read: 29, began, statements: 1, until: began + 600 };
+    for poll in [3, 5] {
+        let mut longest = 0;
+        for began in (1_400..2_600).step_by(30) {
+            let busy = play(&row(poll, began));
+            let [asked] = busy.asked[..] else { panic!("one question") };
+            longest = longest.max(asked - began);
+            assert_eq!(
+                busy.large_reads_in(began..asked),
+                0,
+                "polls of {poll} s, found at {began} s, asked at {asked} s"
+            );
+        }
+        println!("polls of {poll} s: asked after {longest} s at most");
+    }
 }

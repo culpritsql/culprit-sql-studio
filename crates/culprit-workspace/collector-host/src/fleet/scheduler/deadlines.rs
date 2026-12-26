@@ -54,12 +54,14 @@ pub(super) enum Rank {
 }
 
 /// When a pool last read query history, and when anything else but a poll. Before the first one, when the first run
-/// began. Also when it was last asked about an incident in this run.
+/// began. Also when it was last asked about an incident in this run, and when any of these reads had its last turn. A
+/// refused one had its turn too.
 #[derive(Clone, Copy, Default)]
 pub(super) struct LastReads {
     pub(super) query_history: Moment,
     pub(super) others: Moment,
     pub(super) question: Option<Duration>,
+    pub(super) read: Option<Duration>,
 }
 
 impl LastReads {
@@ -76,15 +78,12 @@ impl LastReads {
     pub(super) fn record<N>(&mut self, schedule: &FleetSchedule<N>, at: Duration) {
         if let Some(last) = self.slot(schedule) {
             *last = at.into();
+            self.read = Some(at);
         }
     }
 
     pub(super) fn asked(&mut self, at: Duration) {
         self.question = Some(at);
-    }
-
-    pub(super) fn last_question(&self) -> Option<Duration> {
-        self.question
     }
 
     /// From when on a question goes before the polls that are due. The rest that the pool needs between two questions
@@ -148,6 +147,12 @@ pub(super) struct PeriodicDeadlines<'a> {
     free_by: Option<Duration>,
     /// Whether a poll that is due hasn't had a turn since the last other read. Two of those would make one long gap.
     a_poll_is_waiting: bool,
+    /// When the first poll is due that has had no turn since then.
+    next_without_turn: Option<Duration>,
+    /// Whether the last work besides polls was a question.
+    a_question_was_last: bool,
+    /// Whether a question about a live request could start if the polls left it a place, and a read had the last turn.
+    a_question_is_waiting: bool,
 }
 
 impl PeriodicDeadlines<'_> {
@@ -176,7 +181,7 @@ impl PeriodicDeadlines<'_> {
     /// From when on the pool of a read has waited too long for a turn that it owes. Then the read goes before a due poll,
     /// or it never would beside costly ones.
     fn pools_turn_is_over_at<N>(&self, pending: &ScheduledJob<N>) -> Option<Duration> {
-        if self.a_poll_is_waiting {
+        if self.a_poll_is_waiting || self.a_question_is_waiting {
             return None;
         }
         let last = self.last_reads.get(pending.job.resource.as_str())?;
@@ -184,13 +189,25 @@ impl PeriodicDeadlines<'_> {
         last.goes_before_polls_at(&pending.job.schedule).map(|turn| turn.max(looked))
     }
 
+    /// The same beside a row of questions. The rest after each of them can leave no time for a longer read, so without this
+    /// their pool would never read its query history. The read and the questions take turns.
+    pub(super) fn goes_before_question_at<N>(&self, pending: &ScheduledJob<N>) -> Option<Duration> {
+        self.pools_turn_is_over_at(pending).filter(|_| self.a_question_was_last)
+    }
+
     /// From when on a read starts although a poll behind it could be too late.
     fn starts_anyway_at<N>(&self, pending: &ScheduledJob<N>) -> Option<Duration> {
-        if self.a_poll_is_waiting {
+        if self.a_poll_is_waiting || self.a_question_is_waiting {
             return None;
         }
         let own_turn = pending.late_at().map(|at| at.saturating_add(poll_gaps::looks_for(&pending.job.schedule)));
         self.pools_turn_is_over_at(pending).into_iter().chain(own_turn).min()
+    }
+
+    /// Whether a read of this length would make a poll late that has already waited for the last question. Without
+    /// questions, `a_poll_is_waiting` is enough.
+    fn holds_up_twice(&self, start: Duration, takes: Duration) -> bool {
+        self.a_question_was_last && self.next_without_turn.is_some_and(|due| due < start.saturating_add(takes))
     }
 
     /// The same for a question. Polls on a slow disk can take all the time that there is.
@@ -429,7 +446,10 @@ impl<N: Clone + Eq> Scheduler<N> {
     /// The deadlines of one look at the queue, with the start of the next follow-up that hurries.
     pub(super) fn deadlines(&self, now: Duration, allowed: &impl Fn(&FocusedJob) -> bool) -> PeriodicDeadlines<'_> {
         let mut deadlines = self.periodic_deadlines();
-        deadlines.a_poll_is_waiting = self.a_poll_is_waiting(now);
+        deadlines.next_without_turn = self.next_poll_without_turn();
+        deadlines.a_poll_is_waiting = deadlines.next_without_turn.is_some_and(|due| due <= now);
+        deadlines.a_question_was_last = self.last_question() > self.last_other_turn();
+        deadlines.a_question_is_waiting = !deadlines.a_question_was_last && self.a_question_is_waiting(now, allowed);
         deadlines.followup = self
             .focused
             .values()
@@ -479,8 +499,15 @@ impl<N: Clone + Eq> Scheduler<N> {
         });
         let turn = pools_turn.into_iter().chain(own_turn).min()?;
         let takes = pending.expected();
-        let start =
-            if deadlines.leaves_polls(turn, takes) { turn } else { turn.max(deadlines.starts_anyway_at(pending)?) };
-        deadlines.leaves_followup(start, takes, poll_gaps::HOLDS_UP).then_some(start)
+        let start = if deadlines.leaves_polls(turn, takes) {
+            turn
+        } else {
+            let anyway = turn.max(deadlines.starts_anyway_at(pending)?);
+            Some(anyway).filter(|start| !deadlines.holds_up_twice(*start, takes))?
+        };
+        if deadlines.leaves_followup(start, takes, poll_gaps::HOLDS_UP) {
+            return Some(start);
+        }
+        deadlines.goes_before_question_at(pending).map(|first| first.max(start))
     }
 }
