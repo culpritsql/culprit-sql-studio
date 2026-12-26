@@ -172,16 +172,18 @@ impl DiagnosticEpisode {
         }
         Ok(Some(next))
     }
-    /// Since `before`, nothing changed but what was asked and answered.
+    /// Since `before`, nothing changed but what was asked and answered. The step of a question names its own event.
     pub fn only_changed_questions(&self, before: &Self) -> bool {
         let mut others = self.clone();
         (others.source_reads, others.revision) = (before.source_reads.clone(), before.revision);
+        others.investigation_event.clone_from(&before.investigation_event);
         others == *before
     }
     /// Since `before`, this incident got nothing but answers that other ones had asked for.
     pub fn only_took_over_answers(&self, before: &Self) -> bool {
         let known = |stage: &SourceReadStage| before.source_reads.get_focus(&stage.focus) == Some(stage);
         self.only_changed_questions(before)
+            && self.investigation_event == before.investigation_event
             && self.source_reads.iter().all(|stage| stage.asked_as.is_some() || known(stage))
     }
     /// Completion is allowed only for a matching, still-owed question on a valid episode.

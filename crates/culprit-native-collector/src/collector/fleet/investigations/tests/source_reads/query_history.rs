@@ -2,20 +2,21 @@
 
 use culprit_mssql::source_read::query_compilation::{QueryCompilationGap, QueryCompilationSelection};
 
+use super::archive::Archive;
 use super::*;
 use crate::capture_fixtures::diagnostic_originals::DiagnosticOriginalCase;
 use crate::capture_fixtures::diagnostic_originals::diagnostic_original_evidence;
 use crate::capture_fixtures::failing_hours::failing_hour;
 use crate::capture_fixtures::query_compilation_followup::QueryCompilationFollowupCase;
 use crate::capture_fixtures::query_compilation_followup::query_compilation_followup_result;
-use crate::collector::fleet::investigations::tests::support::capture_frame;
+use crate::collector::fleet::investigations::tests::support::{assert_no_lost_change, capture_frame};
 use crate::collector::{
     diagnostics::{DiagnosticPolicies, follow_hour},
     outbox::{Files, Outbox, records::diagnostics::save_hour},
 };
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
-use culprit_model::plan::digest;
+use culprit_model::{ErrorCode, plan::digest};
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticLifecycle, OutboxLimits, SourcePartition, TelemetryStream};
 use std::sync::atomic::Ordering;
@@ -85,6 +86,7 @@ pub(super) async fn follow_failing_hour(outbox: &mut Outbox, inventory: &FleetIn
 
 /// The only incident, which is about the failures of a statement.
 pub(super) async fn failing_statement(outbox: &Outbox) -> DiagnosticEpisode {
+    assert_no_lost_change(outbox);
     let page = outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 8).await.unwrap();
     let mut incidents = page.checkpoints.into_iter().flat_map(|checkpoint| checkpoint.episodes).collect::<Vec<_>>();
     let incident = incidents.pop().unwrap();
@@ -138,6 +140,57 @@ async fn failed_query_history_automatically_captures_one_existing_compilation_re
     assert!(!runtime.enroll().await);
     assert_eq!(runtime.native_calls(), [1; 5]);
     assert!(runtime.fixture.outbox.investigation_parent_keys().await.unwrap().is_empty());
+}
+
+/// The hour that opened the incident is gone when somebody asks about it. Every step of the question is stored all the same,
+/// and a collector that starts with nothing but the archive still has what came of it.
+#[tokio::test]
+async fn the_stored_analysis_of_a_failing_statement_has_each_step_of_its_question_and_the_answer() {
+    use DiagnosticInvestigationOutcome::{Admitted, Captured, Refused};
+    use SourceReadStageState as State;
+    for refusal in [Some(ErrorCode::PermissionDenied), None] {
+        let archive = Archive::new().await;
+        let mut fixture = fixture_with_fence(Some(&archive.owner)).await;
+        fixture.backend.focus_refusal = refusal;
+        let mut runtime = Runtime::from_captured_fixture(fixture).await;
+        let opened = failing_statement(&runtime.fixture.outbox).await;
+        assert!(runtime.enroll().await);
+        let job = runtime.take_focus().await;
+        let ended = runtime.execute(&job).await.outcome;
+        let result = if let Outcome::FocusedComplete { result } = &ended { Some(result.clone()) } else { None };
+        runtime.finish(ended).await;
+        assert_eq!(archive.analyze(&mut runtime).await, u32::from(refusal.is_none()));
+
+        let stored = runtime.stored_revisions(&opened.id).await;
+        assert_eq!(stored[0].episode, opened);
+        for (before, after) in stored.iter().zip(&stored[1..]) {
+            assert_eq!(after.previous_revision, Some(before.episode.revision), "a step is missing");
+            assert!(after.episode.only_changed_questions(&before.episode));
+        }
+        let steps = stored.iter().filter_map(|revision| revision.investigation.as_deref()).map(|event| &event.outcome);
+        let steps = steps.collect::<Vec<_>>();
+        let last = &stored.last().unwrap().episode;
+        match (
+            &last.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory)).unwrap().state,
+            result,
+        ) {
+            (State::Refused { issue }, None) => {
+                assert!(matches!(&steps[..], [Admitted, Refused { issue: told }] if told == issue), "{steps:?}");
+            }
+            (State::Answered { answer }, Some(result)) => {
+                let is_told = matches!(&steps[..], [Admitted, Captured { capture, .. }] if *capture == result);
+                assert!(is_told, "{steps:?}");
+                let SourceReadAnswer::Mssql(MssqlAnswer::QueryCompilation(answer)) = answer.as_ref() else { panic!() };
+                assert_eq!((&answer.result, &answer.basis), (&result, &opened.first));
+                assert!(matches!(answer.selection, QueryCompilationSelection::Observed { .. }));
+            }
+            (state, result) => panic!("{state:?}, {result:?}"),
+        }
+
+        archive.acknowledge(&mut runtime).await;
+        let (cold, _directory) = archive.cold_start().await;
+        assert_eq!(failing_statement(&cold).await, *last);
+    }
 }
 
 #[tokio::test]

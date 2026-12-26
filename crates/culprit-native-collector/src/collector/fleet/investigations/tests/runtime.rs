@@ -366,11 +366,24 @@ impl Runtime {
 
     /// The analysis of an input, and then what became of the questions that it raised.
     pub(super) async fn transitions(&self, parent: &CaptureIdentity) -> Vec<Vec<DiagnosticRevision>> {
+        self.analyses(|input| input == parent).await
+    }
+
+    /// Every state of this incident from the first one on, read back from the files of the queue.
+    pub(super) async fn stored_revisions(&self, incident: &str) -> Vec<DiagnosticRevision> {
+        let stored = self.analyses(|_| true).await.into_iter().flatten();
+        let mut stored = stored.filter(|revision| revision.episode.id == incident).collect::<Vec<_>>();
+        stored.sort_by_key(|revision| revision.episode.revision.get());
+        stored
+    }
+
+    /// What each stored analysis of such an input has changed.
+    async fn analyses(&self, of: impl Fn(&CaptureIdentity) -> bool) -> Vec<Vec<DiagnosticRevision>> {
         let status = self.fixture.outbox.status(100, None).await.unwrap();
         let mut transitions = Vec::new();
         let copies = tempfile::tempdir().unwrap();
         for entry in &status.entries {
-            if !matches!(&entry.request.selection, CollectionSelection::Diagnostics { parent: input, .. } if input.capture == *parent)
+            if !matches!(&entry.request.selection, CollectionSelection::Diagnostics { parent, .. } if of(&parent.capture))
             {
                 continue;
             }

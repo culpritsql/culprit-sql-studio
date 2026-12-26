@@ -47,7 +47,7 @@ use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mysql_knowledge::source_question::MysqlQuestion;
 use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::{
-    CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticEvidenceRef,
+    CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosisRefusal, DiagnosticEvidenceRef,
     EventHistoryDescription, OutboxLimits, SourcePartition, SourceShutdown, SourceWorkState,
     collector_fleet::{ActivityPolicy, DiagnosticAttemptReceipt, IntervalDiscoveryPage, IntervalDiscoveryRequest},
 };
@@ -253,6 +253,12 @@ impl Backend {
             Meanwhile::ShutdownBegins => cancellation.cancel(),
         }
     }
+}
+/// Nothing that happened to a question may be missing in its incident. A lost change only counts, so nothing else shows it.
+pub(in crate::collector::fleet::investigations) fn assert_no_lost_change(outbox: &Outbox) {
+    let is_lost = |(_, refusal): &(String, DiagnosisRefusal)| matches!(refusal, DiagnosisRefusal::Incident { .. });
+    let lost = outbox.delivery().newest_refusals().into_keys().filter(is_lost).collect::<Vec<_>>();
+    assert!(lost.is_empty(), "an incident couldn't take what happened to its question: {lost:?}");
 }
 /// The questions that failed since the last look, for a reason that nobody planned for. Each of them rests now.
 pub(in crate::collector::fleet::investigations) fn failed_questions(outbox: &Outbox) -> usize {

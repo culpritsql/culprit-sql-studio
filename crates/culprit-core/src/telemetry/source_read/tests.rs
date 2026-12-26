@@ -733,6 +733,12 @@ fn the_settled_source_attempt_and_episode_must_name_the_same_result_capture() {
     };
     let revision = seal(result.clone()).unwrap().unwrap();
     assert!(revision.is_valid());
+    // The incident of a statement takes such a step without its hour, which is gone by then.
+    assert!(revision.episode.only_changed_questions(&collecting));
+    assert!(!revision.episode.only_took_over_answers(&collecting), "it has asked itself");
+    let mut seen_later = revision.episode.clone();
+    seen_later.last_seen_at = culprit_model::UtcInstant::parse("2020-01-01T13:00:00Z").unwrap();
+    assert!(!seen_later.only_changed_questions(&collecting));
     let mut other = result;
     other.capture.observation_id = "different-completed-compilation-history".into();
     other.manifest_sha256 = digest(b"another actual result").into();

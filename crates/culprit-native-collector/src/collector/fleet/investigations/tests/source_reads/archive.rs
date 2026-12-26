@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::collector::delivery::{
+    diagnostic_recovery::load_diagnostic_checkpoint,
     object_store::{ObjectRecoveryStore, memory_fixture::MemoryBlobs},
     recovery::{RecoveryStore as _, stage_and_commit},
 };
@@ -9,7 +10,7 @@ use crate::collector::outbox::Outbox;
 use culprit_core::evidence::CommittedRange;
 use culprit_evidence::delivery::{contract::Contract, mutations::Fence};
 use culprit_model::plan::digest;
-use culprit_protocol::DiagnosticLifecycle;
+use culprit_protocol::{DiagnosticLifecycle, OutboxLimits};
 use std::collections::BTreeMap;
 
 pub(in crate::collector::fleet::investigations::tests) struct Archive {
@@ -74,6 +75,19 @@ impl Archive {
         assert_eq!(self.analyze(runtime).await, 1);
         runtime.reconcile().await;
         assert_eq!(still_read(&runtime.fixture.outbox).await, 0);
+    }
+
+    /// A new process that has nothing but this archive, on another computer.
+    pub async fn cold_start(&self) -> (Outbox, tempfile::TempDir) {
+        let directory = tempfile::tempdir().unwrap();
+        let admission = crate::collector::capture::test_capture_admission();
+        let state = directory.path().join("outbox");
+        let mut cold = Outbox::create_remote(admission, &state, OutboxLimits::default(), self.store.id()).unwrap();
+        cold.recover().await.unwrap();
+        for head in self.store.diagnostic_heads(None, 10).await.unwrap().heads {
+            cold.restore_diagnostics(load_diagnostic_checkpoint(&self.store, &head).await.unwrap()).await.unwrap();
+        }
+        (cold, directory)
     }
 
     /// A new process with the same queue and the same archive.
