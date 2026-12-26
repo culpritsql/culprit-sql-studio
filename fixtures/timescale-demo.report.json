@@ -1978,7 +1978,7 @@
             "kind": "catalog"
           },
           "measurement_scope": "database",
-          "scope": "since-startup",
+          "scope": "cumulative",
           "status": "info",
           "unit": "percent",
           "value": 99.95275514485908
@@ -2000,7 +2000,7 @@
             "kind": "catalog"
           },
           "measurement_scope": "database",
-          "scope": "since-startup",
+          "scope": "cumulative",
           "status": "info",
           "unit": "bytes",
           "value": 0.0
@@ -2015,7 +2015,7 @@
             "kind": "catalog"
           },
           "measurement_scope": "database",
-          "scope": "since-startup",
+          "scope": "cumulative",
           "status": "info",
           "unit": "per-second",
           "value": 0.8091071876617698
@@ -2037,7 +2037,7 @@
             "kind": "catalog"
           },
           "measurement_scope": "database",
-          "scope": "since-startup",
+          "scope": "cumulative",
           "status": "info",
           "unit": "percent",
           "value": 0.9041591320072332
@@ -2059,7 +2059,7 @@
             "kind": "catalog"
           },
           "measurement_scope": "database",
-          "scope": "since-startup",
+          "scope": "cumulative",
           "status": "info",
           "unit": "count",
           "value": 0.0
@@ -2165,8 +2165,7 @@
           "unit": "percent",
           "value": 0.0
         }
-      ],
-      "uptime_hours": 0.56440812
+      ]
     },
     "query_families": [],
     "resources": [],
@@ -2545,6 +2544,10 @@
     ],
     "tables": [
       {
+        "counted_from": {
+          "at": "2026-10-23T20:58:53Z",
+          "proof": "server-set-up"
+        },
         "counters_since": null,
         "data_bytes": 12394496.0,
         "dead_rows": null,
@@ -2694,6 +2697,10 @@
         "xid_age": null
       },
       {
+        "counted_from": {
+          "at": "2026-10-23T20:58:53Z",
+          "proof": "server-set-up"
+        },
         "counters_since": null,
         "data_bytes": 16384.0,
         "dead_rows": 0.0,

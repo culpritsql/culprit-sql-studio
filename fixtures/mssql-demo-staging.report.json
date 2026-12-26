@@ -3311,7 +3311,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3341,7 +3341,7 @@
         "columns": [
           "email"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3371,7 +3371,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3401,7 +3401,7 @@
         "columns": [
           "sku"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3431,7 +3431,7 @@
         "columns": [
           "sku"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3461,7 +3461,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3492,7 +3492,7 @@
           "customer_id",
           "created_at"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3522,7 +3522,7 @@
         "columns": [
           "status"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3553,7 +3553,7 @@
           "status",
           "created_at"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3583,7 +3583,7 @@
         "columns": [
           "channel"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3613,7 +3613,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3643,7 +3643,7 @@
         "columns": [
           "product_id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3673,7 +3673,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3703,7 +3703,7 @@
         "columns": [
           "customer_id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3733,7 +3733,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -4373,8 +4373,7 @@
           "unit": "percent",
           "value": 73.97654166666666
         }
-      ],
-      "uptime_hours": null
+      ]
     },
     "query_families": [],
     "resources": [
@@ -7520,6 +7519,10 @@
     ],
     "tables": [
       {
+        "counted_from": {
+          "at": "2026-10-11T12:13:03Z",
+          "proof": "server-start"
+        },
         "counters_since": null,
         "data_bytes": 17506304.0,
         "dead_rows": null,
@@ -7549,6 +7552,10 @@
         "xid_age": null
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T12:13:03Z",
+          "proof": "server-start"
+        },
         "counters_since": null,
         "data_bytes": 64495616.0,
         "dead_rows": null,
@@ -7578,6 +7585,10 @@
         "xid_age": null
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T12:13:03Z",
+          "proof": "server-start"
+        },
         "counters_since": null,
         "data_bytes": 62070784.0,
         "dead_rows": null,
@@ -7607,6 +7618,10 @@
         "xid_age": null
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T12:13:03Z",
+          "proof": "server-start"
+        },
         "counters_since": null,
         "data_bytes": 1646592.0,
         "dead_rows": null,
@@ -7636,6 +7651,10 @@
         "xid_age": null
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T12:13:03Z",
+          "proof": "server-start"
+        },
         "counters_since": null,
         "data_bytes": 27992064.0,
         "dead_rows": null,
@@ -7665,6 +7684,10 @@
         "xid_age": null
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T12:13:03Z",
+          "proof": "server-start"
+        },
         "counters_since": null,
         "data_bytes": 39460864.0,
         "dead_rows": null,

@@ -8884,7 +8884,7 @@
             "kind": "catalog"
           },
           "measurement_scope": "database",
-          "scope": "since-startup",
+          "scope": "cumulative",
           "status": "info",
           "unit": "percent",
           "value": 55.28549966457573
@@ -8906,7 +8906,7 @@
             "kind": "catalog"
           },
           "measurement_scope": "database",
-          "scope": "since-startup",
+          "scope": "cumulative",
           "status": "info",
           "unit": "bytes",
           "value": 692606779.3109461
@@ -8921,7 +8921,7 @@
             "kind": "catalog"
           },
           "measurement_scope": "database",
-          "scope": "since-startup",
+          "scope": "cumulative",
           "status": "info",
           "unit": "per-second",
           "value": 0.7230282232065369
@@ -8943,7 +8943,7 @@
             "kind": "catalog"
           },
           "measurement_scope": "database",
-          "scope": "since-startup",
+          "scope": "cumulative",
           "status": "info",
           "unit": "percent",
           "value": 0.25252525252525254
@@ -8965,7 +8965,7 @@
             "kind": "catalog"
           },
           "measurement_scope": "database",
-          "scope": "since-startup",
+          "scope": "cumulative",
           "status": "info",
           "unit": "count",
           "value": 1.0
@@ -9078,8 +9078,7 @@
           "unit": "seconds",
           "value": 4.189612
         }
-      ],
-      "uptime_hours": 6.9806711
+      ]
     },
     "query_families": [],
     "resources": [],
@@ -9324,6 +9323,10 @@
     ],
     "tables": [
       {
+        "counted_from": {
+          "at": "2026-10-11T04:55:30Z",
+          "proof": "server-set-up"
+        },
         "counters_since": null,
         "data_bytes": 268673024.0,
         "dead_rows": 0.0,
@@ -9361,6 +9364,10 @@
         "xid_age": 78.0
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T04:55:30Z",
+          "proof": "server-set-up"
+        },
         "counters_since": null,
         "data_bytes": 17195008.0,
         "dead_rows": 0.0,
@@ -9398,6 +9405,10 @@
         "xid_age": 80.0
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T04:55:30Z",
+          "proof": "server-set-up"
+        },
         "counters_since": null,
         "data_bytes": 60268544.0,
         "dead_rows": 0.0,
@@ -9435,6 +9446,10 @@
         "xid_age": 77.0
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T04:55:30Z",
+          "proof": "server-set-up"
+        },
         "counters_since": null,
         "data_bytes": 720896.0,
         "dead_rows": 2.0,
@@ -9472,6 +9487,10 @@
         "xid_age": 79.0
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T04:55:30Z",
+          "proof": "server-set-up"
+        },
         "counters_since": null,
         "data_bytes": 50069504.0,
         "dead_rows": 0.0,
@@ -9509,6 +9528,10 @@
         "xid_age": 76.0
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T04:55:30Z",
+          "proof": "server-set-up"
+        },
         "counters_since": null,
         "data_bytes": 175620096.0,
         "dead_rows": 126428.0,
