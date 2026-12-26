@@ -187,11 +187,12 @@ fn bind_mysql_snapshot_row(
             row.key()?,
             ObservationBody::CounterSet(Box::new(row)),
         ))),
-        MysqlSnapshotRow::StatementCounters(sample) => Ok(TelemetryRecord::Operational(Observation::sample(
-            source,
-            sample.key()?,
-            ObservationBody::StatementCounters(sample),
-        ))),
+        MysqlSnapshotRow::StatementCounters(block) => {
+            Observation::statements(source, block).map(TelemetryRecord::Operational)
+        }
+        MysqlSnapshotRow::StatementPopulation(all) => {
+            Ok(TelemetryRecord::Operational(Observation::all_statements(source, all)))
+        }
         MysqlSnapshotRow::StatementDefinition(row) => {
             Ok(TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
                 source.into(),

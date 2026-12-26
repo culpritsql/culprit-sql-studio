@@ -14,6 +14,7 @@ use culprit_evidence::original_projection::{
     window::{PreparedPopulation, history::index::HistoryInput},
 };
 use culprit_model::{
+    NativeQueryIdentity,
     derived_diagnosis::CollectedQueryPopulation,
     finding::{FindingStatement, QueryRef},
     locate_error,
@@ -82,14 +83,15 @@ pub(super) fn of_incident(
     originals: &IncidentReferences<'_>,
     episode: &DiagnosticEpisode,
 ) -> Result<Option<DerivedParticipant>> {
+    let affected = episode.signal.incident_statement();
     let opening = || match originals.resolve(&episode.first)? {
-        Some((original, position)) => from_record(original, position),
+        Some((original, position)) => from_record(original, position, affected),
         None => Ok(None),
     };
     if let Some((original, position)) = originals.resolve(&episode.latest)?
         && episode.latest != episode.first
         && episode.original_observation_matches(original.source(), &original.records()[position].row().record)
-        && let Some(newest) = from_record(original, position)?
+        && let Some(newest) = from_record(original, position, affected)?
     {
         let earlier = if has_text(&newest) { None } else { opening()? };
         return Ok(Some(earlier.filter(has_text).unwrap_or(newest)));
@@ -181,15 +183,24 @@ fn has_text(measured: &DerivedParticipant) -> bool {
     measured.statements.iter().any(|known| known.statement().sql.is_available())
 }
 
-/// `None` for a row that names no statement. A row of the activity names a request, which the first reading shows.
-pub fn from_record(original: &NativeProjection<'_>, position: usize) -> Result<Option<DerivedParticipant>> {
+/// `None` for a row that names no statement. A row of the activity names a request, which the first reading shows. A row
+/// can have the counters of several statements, and then `affected` says which one is meant.
+pub fn from_record(
+    original: &NativeProjection<'_>,
+    position: usize,
+    affected: Option<&NativeQueryIdentity>,
+) -> Result<Option<DerivedParticipant>> {
     let record = original.records().get(position).ok_or_else(|| locate_error!(invalid()))?;
     match &record.row().record {
-        TelemetryRecord::Operational(crate::Observation {
-            key,
-            body: crate::ObservationBody::StatementCounters(sample),
-            ..
-        }) if SourceObservation::accepts_statement_counter(original.source(), sample) && sample.key()? == *key => {
+        TelemetryRecord::Operational(observation) => {
+            let listed = SourceObservation::listed_statements(original.source(), observation);
+            let Some(points) = listed else { return Ok(None) };
+            let sample = match (points.as_slice(), affected) {
+                (points, Some(affected)) => points.iter().find(|point| point.sample().identity == *affected),
+                ([only], None) => Some(only),
+                (_, None) => None,
+            };
+            let Some(sample) = sample.map(|point| point.sample()) else { return Ok(None) };
             let statement = DerivedStatement {
                 identity: Some(DerivedStatementIdentity::StatementCounters(sample.identity.clone())),
                 ..DerivedStatement::new(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected })
@@ -360,7 +371,7 @@ mod tests {
                 Some((position, &definition.sql))
             })
             .unwrap();
-        let measured = from_record(&original, runtime).unwrap().unwrap();
+        let measured = from_record(&original, runtime, None).unwrap().unwrap();
         let [Statement::Suffered { statement: query }] = measured.statements.as_slice() else {
             panic!("one statement")
         };
@@ -393,12 +404,46 @@ mod tests {
 
         let partial = fixture.read_selected(&[EvidenceFamily::QueryRuntime], EvidenceReadBudget::default()).await;
         let original = partial.verified_original().unwrap();
-        let unlinked = from_record(&original, 0).unwrap().unwrap();
+        let unlinked = from_record(&original, 0, None).unwrap().unwrap();
         DerivedParticipants::default().add(unlinked.clone()).unwrap();
         let unlinked = unlinked.statements[0].statement();
         let Some(History::Exact { evidence, .. }) = &unlinked.history else { panic!("the measured query") };
         assert_eq!(evidence, &vec![measurement]);
         assert_eq!(unlinked.sql, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
+    }
+
+    /// One record can carry the counters of up to a hundred statements.
+    #[tokio::test]
+    async fn a_record_of_several_statements_names_the_affected_one_and_never_just_any() {
+        use super::{DerivedStatementIdentity, from_record};
+        use crate::{Observation, ObservationBody, telemetry::SourceObservation};
+        let (mut source, rows) = captures::statement_work();
+        let rows = rows.iter().map(|row| row.operational().unwrap()).collect::<Vec<_>>();
+        let samples = rows.iter().map(|row| match &row.body {
+            ObservationBody::StatementCounters(sample) => (**sample).clone(),
+            _ => panic!("one statement in each row"),
+        });
+        let samples = samples.collect::<Vec<_>>();
+        let [first, second] = [0, 1].map(|at| samples[at].identity.clone());
+        let block = culprit_protocol::StatementCounterBlock { samples, earlier: None };
+        let record = Observation::statements(rows[0].source.as_str(), Box::new(block)).unwrap();
+        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!("one read") };
+        (snapshot.records, snapshot.sources[0].records) = (1, 1);
+
+        let record = vec![TelemetryRecord::Operational(record)];
+        let families = [EvidenceFamily::OperationalSamples];
+        let capture = ReadOnlyFixture::capture_selected(source, record, 496, "2020-01-01T12:00:00Z", &families).await;
+        let original = capture.verified_original().unwrap();
+        let named = |affected: Option<&_>| {
+            let measured = from_record(&original, 0, affected).unwrap()?;
+            measured.statements[0].statement().identity.clone()
+        };
+        for affected in [&first, &second] {
+            assert_eq!(named(Some(affected)), Some(DerivedStatementIdentity::StatementCounters(affected.clone())));
+        }
+        let mut gone = first.clone();
+        gone.query_id.push_str("-gone");
+        assert_eq!([named(Some(&gone)), named(None)], [None, None]);
     }
 
     #[tokio::test]
@@ -417,7 +462,7 @@ mod tests {
         let original = capture.verified_original().unwrap();
         let is_runtime = |row: &TelemetryRecord| matches!(row, TelemetryRecord::QueryRuntime(_));
         let runtime = original.records().iter().position(|row| is_runtime(&row.row().record)).unwrap();
-        let measured = from_record(&original, runtime).unwrap().unwrap();
+        let measured = from_record(&original, runtime, None).unwrap().unwrap();
         assert_eq!(measured.statements[0].statement().sql, not_in_time);
 
         // No check reads a query without its text, and nothing may take that for a healthy one.

@@ -2,8 +2,9 @@
 //! native clock and population before a point can participate in comparisons.
 use super::{CollectionSource, SnapshotProof, SourceObservation};
 use crate::{
-    DatasetFields, PagedCaptureHeader, SourcePartition, StatementCounterRead, StatementCounterSample,
-    StatementCounterSnapshot, StatementObservation, StatementPopulation, invalid_page,
+    CountedStatements, DatasetFields, PagedCaptureHeader, SourcePartition, StatementCounterRead,
+    StatementCounterSample, StatementCounterSnapshot, StatementObservation, StatementPoint, StatementPopulation,
+    invalid_page,
 };
 use culprit_model::{Result, UtcInstant, time::ObservationBounds};
 use std::borrow::Cow;
@@ -27,6 +28,15 @@ impl<D, Settings, Profile, Activity, Blocking, Scope, Fact: SnapshotProof<Datase
             && Self::accepts_statements(source, &sample.observed_at, |partition, owner_qualified| {
                 sample.matches_partition(partition, owner_qualified)
             })
+    }
+
+    /// The statements that a record of this source lists. None if one of them can't be from it.
+    pub fn listed_statements<'a>(
+        source: &impl CollectionSource<Observation = Self>,
+        record: &'a impl StatementObservation,
+    ) -> Option<Vec<StatementPoint<'a>>> {
+        let CountedStatements::Listed(points) = record.counted_statements()? else { return None };
+        points.iter().all(|point| Self::accepts_statement_counter(source, point.sample())).then_some(points)
     }
 
     pub fn accepts_statement_population(

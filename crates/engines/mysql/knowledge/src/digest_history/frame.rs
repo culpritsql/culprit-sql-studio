@@ -2,18 +2,22 @@
 use std::collections::BTreeMap;
 
 use super::reading::DigestCounter;
-use super::{MYSQL_DIGEST_SOURCE, MysqlDigestReading, MysqlDigestRegression, complete_digest_capture, digest_birth};
+use super::{MYSQL_DIGEST_SOURCE, MysqlDigestReading, MysqlDigestRegression, digest_birth, reads_digests};
 use culprit_model::{MeasurementScope, NativeQueryIdentity, ObservationBounds, Result, StateSourceCoverage};
-use culprit_protocol::{DiagnosticEvidenceRef, NativeReadContext, StatementCounterSample};
+use culprit_protocol::{DiagnosticEvidenceRef, NativeReadContext, StatementCounterSample, StatementPoint};
 
 /// The host authenticates the original export, record key, source scope and collection header.
 pub struct DigestOriginal<'a> {
-    pub source: &'a str,
-    pub sample: &'a StatementCounterSample,
-    pub reference: &'a DiagnosticEvidenceRef,
+    source: &'a str,
+    sample: &'a StatementCounterSample,
+    reference: &'a DiagnosticEvidenceRef,
 }
 
-impl DigestOriginal<'_> {
+impl<'a> DigestOriginal<'a> {
+    pub fn new(point: &StatementPoint<'a>, reference: &'a DiagnosticEvidenceRef) -> Self {
+        Self { source: point.source(), sample: point.sample(), reference }
+    }
+
     fn reading(&self, context: &NativeReadContext) -> Option<MysqlDigestReading> {
         let target = context.target.database()?;
         let sample = self.sample;
@@ -53,7 +57,7 @@ pub struct MysqlDigestFrame {
 }
 
 impl MysqlDigestFrame {
-    pub const HISTORY_NAMESPACE: &'static str = "mysql-digest-cost-history-v1";
+    pub const HISTORY_NAMESPACE: &'static str = "mysql-digest-cost-history-v2";
     /// Two adjacent intervals need three observations of the same digest.
     pub const HISTORY_DEPTH: u32 = 2;
 
@@ -63,7 +67,7 @@ impl MysqlDigestFrame {
         rows: impl IntoIterator<Item = DigestOriginal<'a>>,
     ) -> Result<Self> {
         let mut frame = Self { context: context.clone(), rows: BTreeMap::new() };
-        if !complete_digest_capture(sources) {
+        if !reads_digests(sources) {
             return Ok(frame);
         }
         for row in rows {

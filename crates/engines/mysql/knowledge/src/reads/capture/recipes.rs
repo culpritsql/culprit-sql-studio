@@ -73,7 +73,7 @@ reads! {
     "mysql.blocking", 4, Investigation, [ReadKind::Blocking], measured::EVERY, blocking::bounded_budget, rights::EVERY_SESSION, statements::blocking;
     "mysql.metadata-lock-context", 4, Investigation, [ReadKind::MetadataLocks], measured::EVERY, blocking::metadata_budget, rights::EVERY_SESSION, statements::metadata_locks;
     "mysql.deadlock-history", 3, Baseline, [ReadKind::DeadlockHistory], measured::EVERY, DeadlockHistory::budget, rights::PROCESS, statements::deadlocks;
-    "mysql.statement-counters", 2, Baseline, [Snapshot(StatementCounters)], measured::NONE, CollectionBudget::clone, rights::INSTRUMENTS, paged::statements::declared;
+    "mysql.statement-counters", 3, Baseline, [Snapshot(StatementCounters)], measured::NONE, CollectionBudget::clone, rights::INSTRUMENTS, paged::statements::declared;
     "mysql.operational", 6, Baseline, [Snapshot(Operational)], measured::NONE, CollectionBudget::clone, rights::COUNTERS, paged::statements::declared;
     "mysql.replication", 2, Baseline, [Snapshot(Replication)], measured::NONE, CollectionBudget::clone, rights::REPLICATION, paged::statements::declared;
     "mysql.settings", 2, Baseline, [Snapshot(Settings)], measured::EVERY, settings_profile::bounded_budget, rights::OPEN, paged::statements::declared;
@@ -85,7 +85,7 @@ reads! {
     "mariadb.thread-pool", 1, Investigation, [Instance(InstanceRead::ThreadPool)], measured::NONE, ThreadPool::budget, rights::PROCESS, statements::thread_pool;
     "mysql.jobs", 1, Investigation, [ReadKind::Jobs], measured::NONE, ScheduledEvents::budget, rights::EVENTS, statements::jobs;
     "mysql.current-request-work", 3, Investigation, [ReadKind::CurrentRequestWork], measured::EVERY, progress::bounded_budget, rights::INSTRUMENTS, statements::current_request;
-    "mysql.statement-definitions", 2, Investigation, [Snapshot(StatementDefinitions)], measured::NONE, CollectionBudget::clone, rights::INSTRUMENTS, paged::statements::declared;
+    "mysql.statement-definitions", 3, Investigation, [Snapshot(StatementDefinitions)], measured::NONE, CollectionBudget::clone, rights::INSTRUMENTS, paged::statements::declared;
     "mysql.cleanup", 2, Investigation, [Snapshot(Cleanup)], measured::NONE, CollectionBudget::clone, rights::PROCESS, paged::statements::declared;
     "mysql.tables", 1, Investigation, [Snapshot(Catalog(Kind::Tables))], measured::NONE, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
     "mysql.indexes", 1, Investigation, [Snapshot(Catalog(Kind::Indexes))], measured::NONE, CollectionBudget::clone, rights::TABLES, paged::statements::declared;

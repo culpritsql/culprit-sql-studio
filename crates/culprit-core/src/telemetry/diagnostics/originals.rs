@@ -359,6 +359,16 @@ pub(in crate::telemetry) fn scope(source: &CollectionDescription) -> Result<Diag
     scope.is_valid().then_some(scope).ok_or_else(|| culprit_model::locate_error!(invalid()))
 }
 impl DiagnosticSignal {
+    /// The statement that an engine's incident names.
+    pub fn incident_statement(&self) -> Option<&culprit_model::NativeQueryIdentity> {
+        match self {
+            Self::OriginalObservation { condition: DiagnosticOriginalCondition::Provider { incident }, .. } => {
+                incident.native().statement()
+            }
+            _ => None,
+        }
+    }
+
     /// What opened the incident of a statement.
     pub fn heavy_statement(&self) -> Option<&HeavyStatement> {
         match self {

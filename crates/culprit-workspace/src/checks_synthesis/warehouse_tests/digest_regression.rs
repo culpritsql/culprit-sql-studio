@@ -75,7 +75,9 @@ async fn archived_digest_regression_identifies_affected_work_and_requires_its_ex
             .unwrap()
     );
     let last = captures[2].verified_original().unwrap();
-    let measured = queries::from_record(&last, 0).unwrap().unwrap();
+    let affected = revision.episode.signal.incident_statement();
+    assert_eq!(affected, Some(&regression.digest));
+    let measured = queries::from_record(&last, 0, affected).unwrap().unwrap();
     let [Statement::Suffered { statement }] = measured.statements.as_slice() else { panic!("its own totals") };
     assert_eq!(statement.identity, Some(DerivedStatementIdentity::StatementCounters(regression.digest.clone())));
     assert!(measured.actor.is_none() && measured.client.is_none());

@@ -45,7 +45,7 @@ verified delivery path as the original telemetry. This local analysis adds no da
 
 For ClickHouse, the operational schedule can trigger `clickhouse.recorded-execution` when a successful slow query spills a sort, aggregation or join to temporary storage, or records a material worker, CPU-slot or internal lock wait. The follow-up reads the same node and terminal query record. A scheduling failure or deadlock-avoidance exception also qualifies. [ClickHouse evidence and thresholds](providers/clickhouse.md#background-telemetry-and-focused-investigations)
 
-A MySQL or MariaDB statement-counter schedule can identify a digest whose recorded time per execution regressed. Culprit compares two adjacent windows on the same database, server process, observed read/write role and digest entry. It requires at least 20 baseline calls and 10 recent calls, a doubling of the mean, and an increase of at least two milliseconds per call. When available, the incident shows rows examined, sort merge passes and disk temporary tables for both windows. A change in disk-table count supplies evidence of temporary work. Identifying a specific slow operation or changed plan requires evidence from an execution. The incident retains all three original receipts for archive replay. A missing digest, reset, ambiguous entry birth, or incomplete capture interrupts the comparison.
+A MySQL or MariaDB statement-counter schedule can identify a digest whose recorded time per execution regressed. Culprit compares two adjacent windows on the same database, server process, observed read/write role and digest entry. It requires at least 20 baseline calls and 10 recent calls, a doubling of the mean, and an increase of at least two milliseconds per call. When available, the incident shows rows examined, sort merge passes and disk temporary tables for both windows. A change in disk-table count supplies evidence of temporary work. Identifying a specific slow operation or changed plan requires evidence from an execution. The incident retains all three original receipts for archive replay. A missing digest, reset, ambiguous entry birth, or a read that didn't get to its end interrupts the comparison. A digest that is listed counts in full, even if the read had no room for others.
 
 Two complete replication captures within an hour can show growth in retained PostgreSQL WAL or sender replay distance, an undelayed MySQL or MariaDB channel's lag, MySQL Group Replication queues, or Galera node queues. Culprit retains both row references and their acquisition times in the archived change. Coverage, owner, process lifetime and native subject must agree. The change identifies the affected replication component. SQL attribution requires additional evidence.
 
@@ -840,6 +840,14 @@ only IDs and numbers between two reads, never texts, in at most 8 MB for each da
 YugabyteDB does the same from the releases on that are based on PostgreSQL 15. Each node counts only what ran on itself,
 so a read is compared only with an earlier one of the same node. If the address of the connection leads to another node,
 that read lists all statements again. So does every read of an older node, which doesn't say since when it counts.
+
+MySQL and MariaDB do the same with the digests of the selected schema. Work here means time, calls, rows examined, rows
+changed and temporary tables on disk. The read asks the server how many digests there are and what all of them did. Only
+if they don't fit does it rank them, which is one more pass over the server's digest table. If a read took the server
+more than half a second, the next ones don't rank again: they use the limits of the last ranking until the next full
+list. MySQL 5.7 can't rank, so it lists the digests that took the most time, and the report calls that a part.
+The server's own table can be full too. Then the calls of new statements are only counted together, without a digest. The
+report says how many calls that were, and how many since the read before. They belong to all schemas of the server.
 
 Yugabyte points retain the observed node and native user/top-level statement context. Readback requires the same
 qualified member, process generation and observation bounds. Scan summaries attach temporary work only when one
@@ -2669,8 +2677,8 @@ not inferred. This Settings route can use an authenticated native owner with Per
 not enable Performance Schema or make Activity/statement instrumentation available.
 
 MySQL and MariaDB retain exact picosecond counters. Digest entry eviction and independent resets remain unknown
-unless native evidence establishes them. Disabled instrumentation, insufficient visibility and digest overflow
-prevent complete coverage. Column-statistics histogram export contains metadata, never histogram values. The
+unless native evidence establishes them. Disabled instrumentation, insufficient visibility and calls that the server
+counted without a digest since the read before prevent complete coverage. Column-statistics histogram export contains metadata, never histogram values. The
 deadlock source can miss overwritten reports between polls; repeated reads do not create new historical events.
 
 MySQL's separate `runtime-distributions` selection reads existing digest-summary quantiles and duration histograms

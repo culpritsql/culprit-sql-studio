@@ -88,6 +88,7 @@ pub use culprit_mysql_knowledge::reads::acquire::live::LiveReply;
 pub struct MysqlProvider {
     connector: Arc<Connector>,
     environment: Environment,
+    last_digests: telemetry::LastDigests,
 }
 
 impl MysqlProvider {
@@ -107,7 +108,7 @@ impl MysqlProvider {
         }
         let mut connector = Connector::new_in(spec, owner)?;
         connector.observation = observer;
-        Ok(Self { connector: Arc::new(connector), environment: spec.environment })
+        Ok(Self { connector: Arc::new(connector), environment: spec.environment, last_digests: Default::default() })
     }
 
     /// The plan, tagged with the server's version so its notes can say what this version can and can't measure.
@@ -216,7 +217,7 @@ impl MysqlProvider {
             return Err(culprit_protocol::CollectionStop::InvalidPage.error());
         }
         let connector = Arc::new(self.connector.with_profile(profile.approved_for(approved)));
-        telemetry::open_capture(connector, selection, budget)
+        telemetry::open_capture(connector, selection, budget, self.last_digests.clone())
     }
 
     pub fn open_capture(
@@ -224,7 +225,7 @@ impl MysqlProvider {
         selection: culprit_mysql_knowledge::read_request::CaptureSelection,
         budget: &culprit_protocol::CollectionBudget,
     ) -> Result<MysqlNativeSource> {
-        telemetry::open_capture(self.connector.clone(), selection, budget)
+        telemetry::open_capture(self.connector.clone(), selection, budget, self.last_digests.clone())
     }
 
     pub async fn discover_instance<T: Send>(

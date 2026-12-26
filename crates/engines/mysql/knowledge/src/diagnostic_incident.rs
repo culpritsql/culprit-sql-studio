@@ -10,7 +10,7 @@ use crate::{
     thread_pool,
 };
 use culprit_check_kit::incident_limit::{Extent, IncidentLimit, LimitedIncident};
-use culprit_model::{i18n::Message, message};
+use culprit_model::{NativeQueryIdentity, i18n::Message, message};
 use culprit_model::{ids::valid_evidence_key as valid_key, resources::LowSequenceHeadroom};
 use culprit_protocol::NativeRecordIdentity;
 use culprit_protocol::diagnostic_revision::{IncidentRecovery, NativeIncident};
@@ -167,6 +167,13 @@ impl NativeIncident for MysqlDiagnosticIncident {
             Self::GroupMemberError { .. } | Self::GroupMemberUnreachable { .. } => {
                 identity.is_operational_from(crate::group_replication::MYSQL_GROUP_MEMBERS_SOURCE)
             }
+        }
+    }
+
+    fn statement(&self) -> Option<&NativeQueryIdentity> {
+        match self {
+            Self::MysqlDigestRegression { regression } => Some(&regression.digest),
+            _ => None,
         }
     }
 

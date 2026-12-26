@@ -31,6 +31,19 @@ impl ConnectionContext {
             && self.read_only == other.read_only
     }
 
+    /// Whether the statement counters of two reads are of the same database on the same server. Each read has a connection
+    /// of its own, and a server that becomes a replica counts on.
+    fn same_counters(&self, other: &Self) -> bool {
+        let Self { connection_id: _, login: _, at: _, read_only: _, .. } = self;
+        self.database == other.database
+            && self.database_name == other.database_name
+            && self.server_id == other.server_id
+            && self.server_name == other.server_name
+            && self.version == other.version
+            && self.flavor == other.flavor
+            && self.performance_schema == other.performance_schema
+    }
+
     /// Without it the server keeps nothing about its sessions. MariaDB ships with it switched off.
     pub fn require_performance_schema(&self) -> Result<()> {
         if self.performance_schema {
@@ -56,6 +69,15 @@ impl Metadata {
             return Ok(());
         }
         Err(SourceRefusal::missing_right(crate::reads::capture::recipes::rights::PROCESS).into_error())
+    }
+    pub(crate) fn same_counters(&self, other: &Self) -> bool {
+        // A read that falls on the turn of a second doesn't know when the server started.
+        fn same<T: PartialEq>(one: &Option<T>, other: &Option<T>) -> bool {
+            one.as_ref().zip(other.as_ref()).is_none_or(|(one, other)| one == other)
+        }
+        self.connection.same_counters(&other.connection)
+            && same(&self.started_second, &other.started_second)
+            && same(&self.member, &other.member)
     }
     pub fn same_activity_source(&self, other: &Self) -> bool {
         self.connection.same_source(&other.connection)

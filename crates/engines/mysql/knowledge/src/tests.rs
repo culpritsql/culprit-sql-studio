@@ -422,13 +422,17 @@ fn a_list_with_a_limit_has_the_same_first_rows_each_time() {
 /// doesn't have can still be there, and hasn't started again when the next capture has it.
 #[test]
 fn a_capture_that_was_cut_is_not_compared_with_the_one_before() {
-    use crate::digest_history::{MYSQL_DIGEST_SOURCE, complete_digest_capture};
+    use crate::digest_history::{MYSQL_DIGEST_SOURCE, reads_digests};
+    use culprit_model::coverage::{CostliestPart, SourcePart};
     let whole = |source: &str| StateSourceCoverage::collected(source.into(), 5);
-    let cut = |source: &str| whole(source).with_part(Some(culprit_model::coverage::SourcePart::FirstRows));
+    let cut = |source: &str| whole(source).with_part(Some(SourcePart::FirstRows));
     for source in [operations::GLOBAL_STATUS, operations::INNODB_METRICS] {
         assert!(operations::complete_counter_source(&[whole(source)], source));
         assert!(!operations::complete_counter_source(&[cut(source)], source));
     }
-    assert!(complete_digest_capture(&[whole(MYSQL_DIGEST_SOURCE)]));
-    assert!(!complete_digest_capture(&[cut(MYSQL_DIGEST_SOURCE)]));
+    assert!(reads_digests(&[whole(MYSQL_DIGEST_SOURCE)]));
+    assert!(!reads_digests(&[cut(MYSQL_DIGEST_SOURCE)]));
+    // A read that chose the costliest digests ended in good order, and has exact numbers for each of them.
+    let costliest = SourcePart::Costliest(CostliestPart { read: 5, of: 9 });
+    assert!(reads_digests(&[whole(MYSQL_DIGEST_SOURCE).with_part(Some(costliest))]));
 }

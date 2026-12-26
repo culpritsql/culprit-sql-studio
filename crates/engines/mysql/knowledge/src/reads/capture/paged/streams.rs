@@ -74,14 +74,27 @@ impl PagedRead {
         self.statement(recipe).map(Some)
     }
 
-    pub fn decode(&self, row: &Rec, grammar: &GrammarProfile) -> Result<SnapshotRecord<MysqlSnapshotRow>> {
+    /// The records of these rows. `last` says that no more rows of this statement follow.
+    pub fn decode(
+        &mut self,
+        rows: &[Rec],
+        last: bool,
+        grammar: &GrammarProfile,
+    ) -> Result<Vec<SnapshotRecord<MysqlSnapshotRow>>> {
         let recipe = self.streams.as_ref().ok_or_else(native::invalid)?.active()?;
-        let meta = self.metadata()?;
-        Ok(SnapshotRecord {
-            source: recipe.source().into(),
-            record: recipe.decode(row, meta, self.layout.as_ref(), &self.budget, grammar)?,
-            complete_scope: recipe.complete_scope(meta),
-        })
+        let meta = self.metadata.as_ref().ok_or_else(native::invalid)?;
+        if recipe.reads_digests() {
+            self.digests.as_mut().ok_or_else(native::invalid)?.count(rows)?;
+        }
+        let records = if recipe == Recipe::Statements {
+            let (layout, read) = self.layout.as_ref().zip(self.digests.as_mut()).ok_or_else(native::invalid)?;
+            read.counters(rows, last, layout, &meta.connection.database_name)?
+        } else {
+            rows.iter().map(|row| recipe.decode(row, meta, &self.budget, grammar)).collect::<Result<_>>()?
+        };
+        let complete_scope = recipe.complete_scope(meta);
+        let record = |record| SnapshotRecord { source: recipe.source().into(), record, complete_scope };
+        Ok(records.into_iter().map(record).collect())
     }
 
     /// A permission refusal can leave a source unavailable only where its declaration allows it.

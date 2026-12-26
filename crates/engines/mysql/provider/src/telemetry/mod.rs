@@ -12,7 +12,7 @@ use culprit_mysql_knowledge::reads::capture::{events, runtime_distributions};
 mod instance;
 #[cfg(test)]
 mod native_tests;
-use culprit_mysql_knowledge::reads::capture::paged::PagedRead;
+use culprit_mysql_knowledge::reads::capture::paged::{EarlierDigests, PagedRead};
 mod resources;
 #[cfg(test)]
 mod settings_profile;
@@ -63,6 +63,7 @@ pub(crate) fn open_capture(
     connector: Arc<Connector>,
     selection: culprit_mysql_knowledge::read_request::CaptureSelection,
     budget: &CollectionBudget,
+    last: LastDigests,
 ) -> Result<MysqlNativeSource> {
     use culprit_mysql_knowledge::read_request::CaptureSelection;
 
@@ -78,25 +79,36 @@ pub(crate) fn open_capture(
         CaptureSelection::Jobs => database::source(connector, ScheduledEvents, budget),
         CaptureSelection::Instance { identity, read } => instance::source(connector, identity, read, budget)?,
         CaptureSelection::Paged(kind) => {
-            return Ok(MysqlNativeSource::Paged(paged_native_source(connector, kind, budget)));
+            return Ok(MysqlNativeSource::Paged(paged_native_source(connector, kind, budget, last)));
         }
     };
     Ok(MysqlNativeSource::Frozen(reader))
 }
 
-fn paged_native_source(connector: Arc<Connector>, kind: MysqlSnapshotKind, budget: &CollectionBudget) -> PagedReader {
+fn paged_native_source(
+    connector: Arc<Connector>,
+    kind: MysqlSnapshotKind,
+    budget: &CollectionBudget,
+    last: LastDigests,
+) -> PagedReader {
     Box::new(MysqlSnapshotReader {
         io: ReadSession::new(connector.clone(), budget.clone(), Scope::Server),
         connector,
-        read: PagedRead::new(kind, budget),
+        read: PagedRead::new(kind, budget).after(last.get()),
+        last,
     })
 }
 
 pub(crate) use resources::discover;
+
+/// The last complete read of the statement counters. Without one a read lists every digest.
+pub(crate) type LastDigests = culprit_read::LastRead<EarlierDigests>;
+
 struct MysqlSnapshotReader<R = ReadSession> {
     io: R,
     connector: Arc<Connector>,
     read: PagedRead,
+    last: LastDigests,
 }
 impl<R: snapshot_io::SnapshotIo> MysqlSnapshotReader<R> {
     fn check_held_profile(&self) -> Result<()> {
@@ -148,11 +160,7 @@ impl<R: snapshot_io::SnapshotIo> NativePagedCapture for MysqlSnapshotReader<R> {
                 }
             };
             self.check_held_profile()?;
-            let rows = batch
-                .rows
-                .iter()
-                .map(|row| self.read.decode(row, self.connector.owner.grammar()))
-                .collect::<Result<Vec<_>>>()?;
+            let rows = self.read.decode(&batch.rows, batch.complete, self.connector.owner.grammar())?;
             let complete = batch.complete && self.read.finish_stream(Ok(()))?;
             if batch.complete && !complete && rows.is_empty() {
                 continue;
@@ -164,6 +172,12 @@ impl<R: snapshot_io::SnapshotIo> NativePagedCapture for MysqlSnapshotReader<R> {
         self.check_held_profile()?;
         let verified = self.read.recheck(&mut self.io, self.connector.as_ref()).await?;
         self.check_held_profile()?;
+        // Until a read is complete, the next one compares itself with the one before.
+        if verified.unchanged
+            && let Some(read) = self.read.remembered()
+        {
+            self.last.set(read);
+        }
         Ok(verified)
     }
     fn query_count(&self) -> u32 {

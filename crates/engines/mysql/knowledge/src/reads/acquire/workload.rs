@@ -659,7 +659,6 @@ pub(super) mod tests {
             .collect(),
             cpu_enabled: false,
             digest_enabled: true,
-            overflow_calls: 0,
         }
     }
 
@@ -764,13 +763,13 @@ pub(super) mod tests {
 
     #[test]
     fn scan_and_counter_projections_share_native_temp_columns_and_unsupported_columns_are_explicitly_null() {
-        use crate::reads::native::statements;
+        use crate::{digest_history::DigestList, reads::native::statements};
         let mut layout = temporary_layout();
         let columns = statements::temporary_projection(&layout.columns);
         assert_eq!(columns, "SUM_CREATED_TMP_TABLES,SUM_CREATED_TMP_DISK_TABLES,SUM_SORT_MERGE_PASSES");
         let scan = crate::workload::digest_query(&layout.columns);
         assert!(scan.contains(&columns));
-        let counters = layout.query(false, 129, 4096).unwrap();
+        let counters = layout.counters_query(&DigestList::Every, 129).unwrap();
         for column in columns.split(',') {
             assert!(counters.contains(column));
         }
@@ -782,7 +781,7 @@ pub(super) mod tests {
         );
         let scan = crate::workload::digest_query(&layout.columns);
         assert!(scan.contains("NULL AS SUM_CREATED_TMP_DISK_TABLES"));
-        assert!(!layout.query(false, 129, 4096).unwrap().contains("SUM_CREATED_TMP_DISK_TABLES"));
+        assert!(!layout.counters_query(&DigestList::Every, 129).unwrap().contains("SUM_CREATED_TMP_DISK_TABLES"));
     }
 
     #[test]
@@ -802,7 +801,6 @@ pub(super) mod tests {
                 .collect(),
             cpu_enabled: false,
             digest_enabled: true,
-            overflow_calls: 0,
         };
         let exported = statements::counters(&row, &layout, "shop").unwrap();
         let counter = exported

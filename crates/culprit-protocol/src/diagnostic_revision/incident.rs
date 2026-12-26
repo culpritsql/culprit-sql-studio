@@ -1,7 +1,7 @@
 //! An engine supplies the identity, recovery requirements and wording of an original incident.
 //! Only the protocol joins that declaration to a qualified population and its later receipt.
 use crate::{DiagnosticLifecycle, NativeRecordIdentity};
-use culprit_model::i18n::Message;
+use culprit_model::{NativeQueryIdentity, i18n::Message};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum IncidentRecovery {
@@ -19,6 +19,11 @@ pub trait NativeIncident {
     fn recovery_policy(&self) -> IncidentRecovery;
 
     fn group_namespace(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// The statement that it is about. Its record can have others too.
+    fn statement(&self) -> Option<&NativeQueryIdentity> {
         None
     }
 

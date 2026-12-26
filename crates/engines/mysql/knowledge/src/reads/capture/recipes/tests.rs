@@ -35,6 +35,7 @@ use culprit_protocol::{
 use std::{collections::BTreeSet, sync::Arc};
 
 const AT: &str = request::POINT;
+const FIRST_SEEN_US: u64 = 1_500_000_000_000_000;
 const VERSIONS: [&str; 7] =
     ["8.4.6", "11.8.9-MariaDB", "5.7.44", "10.6.18-MariaDB", "8.0.46", "10.6.24-MariaDB", "10.11.15-MariaDB"];
 
@@ -46,11 +47,13 @@ struct Host {
     uptime_denied: bool,
     few_queries: bool,
     without_process: bool,
+    /// The schema has more digests than a read lists, and the server takes long to go through them.
+    many_digests: bool,
 }
 
 impl Host {
     /// Each case takes a branch that sends another statement.
-    fn cases(version: &'static str) -> [Self; 6] {
+    fn cases(version: &'static str) -> [Self; 7] {
         let usual = Self { version, instrumented: true, ..Default::default() };
         [
             usual,
@@ -59,6 +62,7 @@ impl Host {
             Self { uptime_denied: true, ..usual },
             Self { few_queries: true, ..usual },
             Self { without_process: true, ..usual },
+            Self { many_digests: true, ..usual },
         ]
     }
 
@@ -127,6 +131,8 @@ impl SessionHost for Host {
 struct Session {
     host: Host,
     sent: Vec<String>,
+    /// How many reads came before this one.
+    reads: u32,
 }
 
 impl QueryRead for Session {
@@ -166,6 +172,7 @@ impl Session {
             _ if sql == crate::activity::consumers_query(true) => {
                 actor::consumers(true).into_iter().chain([enabled("events_stages_current")]).collect()
             }
+            _ if sql.contains(" AS took_us") => self.digests(),
             _ if sql == crate::galera::GaleraRead::Selected.query() => status_rows(),
             _ if sql == scheduler::layout_query() => scheduler::COLUMNS
                 .iter()
@@ -212,6 +219,31 @@ impl Session {
         })
     }
 
+    fn digests(&self) -> Vec<Rec> {
+        let columns = workload::known_digest_columns().into_iter();
+        let amounts = columns.filter(|name| name.starts_with("SUM_") || name == "COUNT_STAR");
+        let mut row: Vec<_> = amounts.map(|name| (name, "7".into())).collect();
+        row.extend((0..5).map(|kind| (format!("w{kind}"), 7u64.into())));
+        row.extend([
+            ("statements".into(), if self.host.many_digests { 5_001u32 } else { 1 }.into()),
+            ("calls".into(), 0u64.into()),
+            ("counted_since_us".into(), FIRST_SEEN_US.into()),
+            ("first_seen_us".into(), FIRST_SEEN_US.into()),
+            ("took_us".into(), 200_000u64.into()),
+            ("schema_name".into(), "shop".into()),
+            ("digest".into(), "0123456789abcdef0123456789abcdef".into()),
+            ("observed_at".into(), self.now().into()),
+        ]);
+        vec![Rec::from_values(
+            row.iter().map(|(name, value): &(String, Value)| (name.as_str(), value.clone())).collect(),
+        )]
+    }
+
+    /// A later read of the same server.
+    fn now(&self) -> String {
+        AT.replace(".1", &format!(".{}", 1 + self.reads))
+    }
+
     /// One row with every column that a read of a single row can ask for.
     fn point(&self, sql: &str) -> Rec {
         let member = if sql.contains("NULL AS native_member") { Value::Null } else { self.host.member().into() };
@@ -225,7 +257,7 @@ impl Session {
             ("performance_schema", u64::from(self.host.instrumented).into()),
             ("read_only", 0u64.into()),
             ("innodb_read_only", 0u64.into()),
-            ("observed_at", AT.into()),
+            ("observed_at", self.now().into()),
             ("observed_second", 1_577_858_400u64.into()),
             ("uptime", 100u64.into()),
             ("database_wide", 1u64.into()),
@@ -272,7 +304,7 @@ fn sessions() -> [Rec; 3] {
 /// The request was seen while the server still had its instruments, whatever the read meets now.
 async fn blocked_request(host: &Host, metadata: bool) -> Result<BlockingRequest> {
     let host = Host { version: host.version, instrumented: true, ..Default::default() };
-    let mut session = Session { host, sent: vec![] };
+    let mut session = Session { host, sent: vec![], reads: 0 };
     let frame = activity::capture(&mut session, &host, &CollectionBudget::default()).await?;
     let [waiting] = frame.rows.as_slice() else { return Err(crate::invalid()) };
     let origin = RequestOrigin {
@@ -314,16 +346,25 @@ async fn run(read: &ReadDeclaration, session: &mut Session, host: &Host) -> Resu
         ReadKind::Instance(InstanceRead::Galera) => instance::<Galera>(session, host, &budget).await,
         ReadKind::Instance(InstanceRead::ThreadPool) => instance::<ThreadPool>(session, host, &budget).await,
         ReadKind::Snapshot(kind) => {
-            let mut paged = PagedRead::new(kind, &budget);
-            paged.describe(session, host).await?;
-            paged.begin()?;
-            loop {
-                session.sent.push(paged.next_statement()?.ok_or_else(crate::invalid)?.sql);
-                if paged.finish_stream(Ok(()))? {
-                    break;
+            let mut earlier = None;
+            for reads in 0..if matches!(kind, StatementCounters) { 2 } else { 1 } {
+                session.reads = reads;
+                let mut paged = PagedRead::new(kind, &budget).after(earlier);
+                paged.describe(session, host).await?;
+                paged.begin()?;
+                loop {
+                    let sql = paged.next_statement()?.ok_or_else(crate::invalid)?.sql;
+                    let rows = if sql.contains(" AS took_us") { session.digests() } else { vec![] };
+                    session.sent.push(sql);
+                    paged.decode(&rows, true, host.owner().grammar())?;
+                    if paged.finish_stream(Ok(()))? {
+                        break;
+                    }
                 }
+                verified(Ok(paged.recheck(session, host).await?.unchanged))?;
+                earlier = paged.remembered();
             }
-            paged.recheck(session, host).await.map(drop)
+            Ok(())
         }
     }
 }
@@ -368,7 +409,7 @@ fn every_read_sends_exactly_the_statements_of_its_row() {
         for version in VERSIONS {
             let (mut declared, mut sent, mut complete_here) = (BTreeSet::new(), BTreeSet::new(), false);
             for host in Host::cases(version).into_iter().filter(|host| read.is_guarded() || !host.profiled) {
-                let mut session = Session { host, sent: vec![] };
+                let mut session = Session { host, sent: vec![], reads: 0 };
                 let result = complete(run(read, &mut session, &host));
                 let row = read.statements(host.server()).unwrap().iter().map(|sql| shape(sql)).collect::<BTreeSet<_>>();
                 for sql in session.sent.iter().map(|sql| shape(sql)) {
@@ -396,7 +437,7 @@ fn a_poll_hands_on_how_many_sessions_wait_if_the_release_counts_them() {
     let mut counted = BTreeSet::new();
     for version in VERSIONS {
         let host = Host { version, instrumented: true, ..Default::default() };
-        let mut session = Session { host, sent: vec![] };
+        let mut session = Session { host, sent: vec![], reads: 0 };
         let poll = complete(activity::capture(&mut session, &host, &CollectionBudget::default())).unwrap();
         let asks = session.sent.iter().any(|sql| sql.contains("AS waiting_sessions"));
         assert_eq!(poll.snapshot.counted.waiting_for_lock, asks.then_some(1), "{version}");

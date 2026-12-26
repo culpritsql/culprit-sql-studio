@@ -4,11 +4,12 @@ use super::{CollectionDescription, DiagnosticOriginalRow, Result};
 use crate::telemetry::SourceObservation;
 use culprit_mysql_knowledge::digest_history::{DigestOriginal, MysqlDigestFrame, MysqlDigestRegression};
 
-fn recorded_digest<'a>(row: &DiagnosticOriginalRow<'a>, source: &CollectionDescription) -> Option<DigestOriginal<'a>> {
-    let op = row.record.operational()?;
-    let crate::ObservationBody::StatementCounters(sample) = &op.body else { return None };
-    (SourceObservation::accepts_statement_counter(source, sample) && op.key == sample.key().ok()?)
-        .then_some(DigestOriginal { source: &op.source, sample, reference: row.reference })
+fn recorded_digests<'a>(
+    row: &DiagnosticOriginalRow<'a>,
+    source: &CollectionDescription,
+) -> impl Iterator<Item = DigestOriginal<'a>> {
+    let listed = row.record.operational().and_then(|record| SourceObservation::listed_statements(source, record));
+    listed.into_iter().flatten().map(move |point| DigestOriginal::new(&point, row.reference))
 }
 
 impl CollectionDescription {
@@ -18,10 +19,8 @@ impl CollectionDescription {
         record: &super::TelemetryRecord,
     ) -> bool {
         let row = DiagnosticOriginalRow { reference: &regression.end.reference, record };
-        self.observation
-            .snapshot_acquisition_context()
-            .zip(recorded_digest(&row, self))
-            .is_some_and(|(context, original)| regression.confirms_after(context, &original))
+        let Some(context) = self.observation.snapshot_acquisition_context() else { return false };
+        recorded_digests(&row, self).any(|digest| regression.confirms_after(context, &digest))
     }
 }
 
@@ -32,7 +31,7 @@ impl CounterIncidentFrame {
     ) -> Result<Option<Self>> {
         let Some(header) = source.observation.snapshot() else { return Ok(None) };
         let Some(context) = source.observation.snapshot_acquisition_context() else { return Ok(None) };
-        let originals = rows.iter().filter_map(|row| recorded_digest(row, source));
+        let originals = rows.iter().flat_map(|row| recorded_digests(row, source));
         MysqlDigestFrame::from_capture(context, &header.sources, originals)
             .map(|frame| Some(Self::MysqlDigests(Box::new(frame))))
     }

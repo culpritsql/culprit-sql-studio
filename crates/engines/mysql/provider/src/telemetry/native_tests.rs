@@ -370,7 +370,8 @@ async fn every_native_snapshot_preserves_membership_counts_scope_and_native_unit
         assert!(records.iter().all(|row| row.complete_scope));
         assert!(!rows_required || !records.is_empty());
         for record in records {
-            if let MysqlSnapshotRow::StatementCounters(sample) = record.record {
+            let MysqlSnapshotRow::StatementCounters(block) = record.record else { continue };
+            for sample in block.samples {
                 assert!(sample.totals.iter().all(|metric| matches!(metric.total, MeasurementValue::Integer(_))));
                 assert!(
                     sample.totals.iter().any(|metric| metric.key == RuntimeMetricKey::Duration

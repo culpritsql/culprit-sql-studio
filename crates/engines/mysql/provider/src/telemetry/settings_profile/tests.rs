@@ -185,6 +185,7 @@ async fn reader(
             },
             connector,
             read: PagedRead::new(MysqlSnapshotKind::Settings, budget),
+            last: Default::default(),
         },
         active,
     )

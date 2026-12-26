@@ -9,7 +9,8 @@ use culprit_model::{
 };
 use culprit_mysql_knowledge::digest_history::MYSQL_DIGEST_SOURCE;
 use culprit_protocol::{
-    CollectionTarget, NativeReadContext, SourcePartition, StatementCounter, StatementCounterSample,
+    CollectionTarget, NativeReadContext, SourcePartition, StatementCounter, StatementCounterBlock,
+    StatementCounterSample,
 };
 pub const MYSQL_DIGEST_FIXTURE_BIRTH: &str = "1577836800000000";
 pub const MYSQL_DIGEST_FIXTURE_ID: &str = "5428c3a7ac044ed5a14b3b5442f49a08";
@@ -63,13 +64,16 @@ pub fn mysql_digest_sample(
         query_id: MYSQL_DIGEST_FIXTURE_ID.into(),
         qualifiers: [("schema".into(), "shop".into()), ("first_seen_us".into(), birth.into())].into(),
     };
+    let since_midnight =
+        (birth.parse::<u64>().unwrap() - MYSQL_DIGEST_FIXTURE_BIRTH.parse::<u64>().unwrap()) / 1_000_000;
+    let began = format!("2020-01-01T00:00:{since_midnight:02}Z");
     let counter = |key, unit, value: u64| StatementCounter { key, unit, total: MeasurementValue::count(value) };
     let point = StatementCounterSample {
         member: None,
         identity,
         scope: MeasurementScope::Database,
         observed_at: culprit_model::UtcInstant::parse(&source.observation.snapshot().unwrap().observed_from).unwrap(),
-        reset: ResetMarker::Unknown,
+        reset: ResetMarker::At(began),
         distributions: vec![],
         totals: vec![
             counter(RuntimeMetricKey::Executions, RuntimeMetricUnit::Count, calls),
@@ -82,7 +86,10 @@ pub fn mysql_digest_sample(
         vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
             MYSQL_DIGEST_SOURCE,
             point.key().unwrap(),
-            culprit_core::ObservationBody::StatementCounters(Box::new(point)),
+            culprit_core::ObservationBody::StatementCounterBlock(Box::new(StatementCounterBlock {
+                samples: vec![point],
+                earlier: None,
+            })),
         ))],
     )
 }

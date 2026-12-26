@@ -1,14 +1,17 @@
 //! Digest layout is discovered once; counters never fetch statement bodies or application samples.
 use super::*;
 use crate::reads::session::Value;
-use crate::{digest_history::DigestDefinition, workload};
+use crate::{
+    digest_history::{DigestDefinition, DigestList, DigestOverview, LeastWork},
+    workload,
+};
 use culprit_model::{
     Counter,
     waits::{WaitClass, WaitStat},
     workload::StatementTemporaryWork,
 };
 use culprit_model::{NativeQueryIdentity, error::SourceRefusal};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, time::Duration};
 #[cfg(test)]
 pub use workload::{outcome_projection, temporary_projection};
 #[cfg(test)]
@@ -62,27 +65,17 @@ pub struct Layout {
     pub columns: BTreeSet<String>,
     pub cpu_enabled: bool,
     pub digest_enabled: bool,
-    pub overflow_calls: u64,
 }
 impl Layout {
     pub async fn read<R: QueryRead>(reader: &mut R) -> Result<Self> {
         let columns = columns(reader).await?;
         let consumers = reader.read(workload::STATEMENT_CONSUMERS_SQL, vec![], 5).await?;
         let consumers = workload::decode_statement_consumers(&consumers)?;
-        let overflow = reader.read(workload::OVERFLOW_CALLS_SQL, vec![], 2).await?;
-        if overflow.len() > 1 {
-            return Err(invalid());
-        }
-        Ok(Self {
-            columns,
-            cpu_enabled: consumers.cpu_enabled,
-            digest_enabled: consumers.digest_enabled,
-            overflow_calls: overflow.first().map(|row| integer(row, "calls")).transpose()?.unwrap_or(0),
-        })
+        Ok(Self { columns, cpu_enabled: consumers.cpu_enabled, digest_enabled: consumers.digest_enabled })
     }
     /// The layout of a server with every column that a read can use. A server without an optional one sends less.
     pub(crate) fn known() -> Self {
-        Self { columns: workload::known_digest_columns(), cpu_enabled: true, digest_enabled: true, overflow_calls: 0 }
+        Self { columns: workload::known_digest_columns(), cpu_enabled: true, digest_enabled: true }
     }
     pub fn has(&self, name: &str) -> bool {
         self.columns.contains(name)
@@ -97,16 +90,27 @@ impl Layout {
             Err(invalid())
         }
     }
-    pub fn query(&self, definitions: bool, row_limit: usize, sql_limit: usize) -> Result<String> {
+    pub fn counters_query(&self, list: &DigestList, limit: u32) -> Result<String> {
         self.require()?;
-        if !definitions {
-            return workload::statement_counters_query(
-                &self.columns,
-                self.cpu_enabled,
-                u32::try_from(row_limit).map_err(|_| invalid())?,
-            );
-        }
-        Ok(workload::statement_definitions_query(self.has("FIRST_SEEN"), row_limit, sql_limit))
+        workload::statement_counters_query(&self.columns, self.cpu_enabled, list, limit)
+    }
+    pub fn definitions_query(&self, list: &DigestList, limit: u32, sql_limit: usize) -> Result<String> {
+        self.require()?;
+        Ok(workload::statement_definitions_query(&self.columns, list, limit, sql_limit))
+    }
+    /// One pass through the digests of all schemas.
+    pub async fn overview<R: QueryRead>(&self, reader: &mut R, database: &str) -> Result<DigestOverview> {
+        let row = one(reader, &DigestOverview::sql(&self.columns), parameters(database)).await?;
+        DigestOverview::decode(&row, &self.columns)
+    }
+    /// One more pass, for a schema with more digests than a read lists.
+    pub async fn least_work<R: QueryRead>(
+        &self,
+        reader: &mut R,
+        database: &str,
+        listed: u32,
+    ) -> Result<(LeastWork, Duration)> {
+        LeastWork::decode(&one(reader, &LeastWork::sql(&self.columns, listed), parameters(database)).await?)
     }
 }
 

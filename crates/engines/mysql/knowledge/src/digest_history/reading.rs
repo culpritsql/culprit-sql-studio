@@ -2,12 +2,13 @@
 
 use crate::workload::DigestRow;
 use culprit_model::{
-    Counter, GrammarProfile, NativeQueryIdentity, Result,
+    Counter, GrammarProfile, NativeQueryIdentity, ResetMarker, Result,
     plan::{DefinitionPayload, PayloadUnavailable},
     runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit, StatementCounter},
 };
 
 pub const LOCK_TIME_METRIC: &str = "mysql.lock-time";
+const ROWS_AFFECTED_KEY: &str = "mysql.rows-affected";
 
 impl DigestRow {
     pub(crate) fn into_counters(
@@ -18,12 +19,15 @@ impl DigestRow {
             return Err(crate::invalid());
         }
         let totals = project_totals(&self);
+        // The server makes the entry anew when somebody empties the table, and then it counts from zero.
+        let start = super::digest_birth(&identity).map_or(Ok(ResetMarker::Unknown), super::choice::began)?;
+        let reset = super::choice::counting_since(start, &self.observed_at);
         let sample = culprit_protocol::StatementCounterSample {
             member: None,
             scope: culprit_model::MeasurementScope::Database,
             identity,
             observed_at: self.observed_at,
-            reset: culprit_model::time::ResetMarker::Unknown,
+            reset,
             totals,
             distributions: vec![],
         };
@@ -80,17 +84,19 @@ impl DigestDefinition {
     }
 }
 
-/// Projection and replay must agree on every identity and unit used in a regression.
+/// Projection, choice and replay must agree on every identity and unit.
+#[derive(Clone, Copy)]
 pub(super) enum DigestCounter {
     Executions,
     ElapsedPicoseconds,
     DiskTables,
     RowsExamined,
+    RowsAffected,
     SortMergePasses,
 }
 
 impl DigestCounter {
-    fn metric(self) -> (RuntimeMetricKey, RuntimeMetricUnit) {
+    pub(super) fn metric(self) -> (RuntimeMetricKey, RuntimeMetricUnit) {
         use RuntimeMetricKey as Key;
         use RuntimeMetricUnit::{Count, Picoseconds};
         match self {
@@ -98,6 +104,7 @@ impl DigestCounter {
             Self::ElapsedPicoseconds => (Key::Duration, Picoseconds),
             Self::DiskTables => (Key::TemporaryDiskTables, Count),
             Self::RowsExamined => (Key::Native(super::ROWS_EXAMINED_KEY.into()), Count),
+            Self::RowsAffected => (Key::Native(ROWS_AFFECTED_KEY.into()), Count),
             Self::SortMergePasses => (Key::SortMergePasses, Count),
         }
     }
@@ -126,7 +133,7 @@ fn project_totals(measured: &DigestRow) -> Vec<StatementCounter> {
         (Key::Rows, Count, measured.rows_sent),
         (Key::Native(LOCK_TIME_METRIC.into()), Picoseconds, measured.lock_time_ps),
         DigestCounter::RowsExamined.measured(measured.rows_examined),
-        (Key::Native("mysql.rows-affected".into()), Count, measured.rows_affected),
+        DigestCounter::RowsAffected.measured(measured.rows_affected),
         (Key::Native("mysql.full-joins".into()), Count, measured.full_joins),
         (Key::Native("mysql.table-scans".into()), Count, measured.table_scans),
         (Key::Native("mysql.sorted-rows".into()), Count, measured.sorted_rows),

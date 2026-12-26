@@ -32,7 +32,7 @@ fn database(name: &str) -> DatabaseIdentity {
 #[test]
 fn scan_and_collector_reuse_exact_outcome_columns_and_native_count_decoding() {
     let row = row(Value::UInt(9_007_199_254_740_993), Value::UInt(0));
-    let layout = Layout { columns: columns(), cpu_enabled: false, digest_enabled: true, overflow_calls: 0 };
+    let layout = Layout { columns: columns(), cpu_enabled: false, digest_enabled: true };
     let native = counters(&row, &layout, "app").unwrap();
     let (context, source, points) = read_outcomes(&[&row], &layout.columns, database("app")).unwrap().into_parts();
     let [point] = points.as_slice() else { panic!("one native digest") };
@@ -56,7 +56,7 @@ fn scan_and_collector_reuse_exact_outcome_columns_and_native_count_decoding() {
     assert_eq!(context.observed_from, point.observed_at.as_str());
     assert_eq!(context.partition, SourcePartition::Target);
     assert!(!source.complete_scope);
-    let query = layout.query(false, 100, 1024).unwrap();
+    let query = layout.counters_query(&DigestList::Every, 100).unwrap();
     assert_eq!(query.matches("SUM_ERRORS").count(), 1);
     assert_eq!(query.matches("SUM_WARNINGS").count(), 1);
 }
@@ -92,7 +92,7 @@ fn retained_digest_binding_keeps_exact_counts_without_claiming_an_epoch_or_full_
     use culprit_model::{MeasurementScope, ResetMarker};
     let mut columns = columns();
     columns.extend([workload::CREATED_TABLES, workload::DISK_TABLES, workload::SORT_MERGE_PASSES].map(str::to_owned));
-    let layout = Layout { columns, cpu_enabled: false, digest_enabled: true, overflow_calls: 0 };
+    let layout = Layout { columns, cpu_enabled: false, digest_enabled: true };
     let digest = "0123456789abcdef0123456789abcdef";
     let row = Rec::from_values(vec![
         ("schema_name", Value::from("warehouse")),

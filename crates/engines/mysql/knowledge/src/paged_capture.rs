@@ -37,7 +37,9 @@ pub enum MysqlSnapshotRow {
     Catalog(CatalogKind, culprit_model::catalog::CatalogEvidence),
     Replication(NativeCounterSet),
     Operational(NativeCounterSet),
-    StatementCounters(Box<culprit_protocol::StatementCounterSample>),
+    StatementCounters(Box<culprit_protocol::StatementCounterBlock>),
+    /// What a read of the counters says about all statements.
+    StatementPopulation(Box<culprit_protocol::StatementPopulation>),
     StatementDefinition(DigestDefinition),
     Setting(GlobalVariableReading),
 }
