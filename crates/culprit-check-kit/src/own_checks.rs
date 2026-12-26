@@ -21,6 +21,8 @@ pub trait OwnEvidence<'s, Own: OwnChecks> {
     fn server(&self) -> ResolvedServer<'s>;
     fn policies(&self) -> &'s AnalysisPolicies;
     fn facts(&self) -> OwnFacts<'s, Own>;
+    /// What the engine itself measured about the statement in this position of the scan.
+    fn measured(&self, statement: usize) -> Option<&'s Own::Measured>;
     /// The admitted plan of each statement, in the order of the scan's statements.
     fn plans(&self) -> Result<Vec<Option<&'s PortablePlan>>>;
     fn catalog(&self) -> Result<Box<dyn IndexCatalog<'s> + 's>>;
@@ -87,6 +89,8 @@ pub trait OwnChecks: Sized + 'static {
     /// The engine's list of its checks. Each of them has to run.
     type Listed: ListedCheck;
     type Recorded: 'static;
+    /// What it measures about a statement and no other engine does. An empty type is an engine without such figures.
+    type Measured: 'static;
     type Prepared<'s>: Default;
     const CHECKS: &'static [OwnCheck<Self>];
     /// Judges the settings of this scan, for the check about settings that every engine shares. `None` is an engine

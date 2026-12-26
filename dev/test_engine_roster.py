@@ -493,6 +493,18 @@ class EngineRosterTests(unittest.TestCase):
                 self.assertEqual(f"{owner.variant}(Box<{path}>)" in union, known, (place, owner.tag))
                 self.assertEqual(f"Self::{owner.variant}(own) => ::culprit_model::own_facts::ShareOwn::share" in union, known)
 
+    def test_each_engine_s_checks_reach_only_what_that_engine_keeps(self):
+        checking = [owner for owner in self.manifest.owners if owner.knowledge.prepared]
+        self.assertTrue(checking)
+        macro = roster.render_knowledge_union(self.manifest).split("macro_rules! engine_places")[1].split("macro_rules!")[0]
+        places = {owner.tag: place for owner, place in zip(checking, macro.split("Box::new(Place {")[1:], strict=True)}
+        for owner in checking:
+            self.assertIn(f"engine: $crate::{owner.tag}::ID,", places[owner.tag])
+            for kept, field, union in (("scan", "recorded", "$recorded"), ("query", "measured", "$measured")):
+                lends = f"{field}: |fact: &{union}| match fact {{ {union}::{owner.variant}(own) => Some(own), _ => None }},"
+                own = lends if kept in owner.knowledge.kept else f"{field}: |_| None,"
+                self.assertIn(own, places[owner.tag], (owner.tag, field))
+
     def test_manifest_rejects_bad_knowledge_declarations(self):
         cases = (
             ({"package": "culprit-core"}, "must name the engine's own package"),

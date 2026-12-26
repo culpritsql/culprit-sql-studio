@@ -6,6 +6,7 @@ use crate::{
     facts::MssqlFact,
     optimizer_index_check::{self, OptimizerIndexes, advisor},
     optimizer_requests::{observations::OptimizerInputs, permits_table_advice},
+    query_store::compilation::CompileHistory,
     snapshot_facts::MssqlSnapshotFacts,
     workload_advice::tuning::{self, TuningCheck},
 };
@@ -37,6 +38,7 @@ where
 {
     type Listed = crate::MssqlCheck;
     type Recorded = MssqlSnapshotFacts;
+    type Measured = CompileHistory;
     type Prepared<'s> = MssqlPrepared<'s>;
     const CHECKS: &'static [OwnCheck<Self>] = &[
         OwnCheck {

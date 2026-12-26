@@ -156,6 +156,10 @@ impl<'s, Own: OwnIndexAdvice> OwnEvidence<'s, Own> for Evidence<'_, 's, Own> {
         self.place.facts(self.context.source.wire())
     }
 
+    fn measured(&self, statement: usize) -> Option<&'s Own::Measured> {
+        self.place.measured(self.context.source.wire(), statement)
+    }
+
     fn plans(&self) -> Result<Vec<Option<&'s PortablePlan>>> {
         admitted_plans(self.context.base(), self.context.source.wire().queries(), self.plans)
     }

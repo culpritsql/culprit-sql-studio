@@ -583,7 +583,7 @@ macro_rules! engine_reports {
 /// host's unions to the host's own `$place`.
 #[macro_export]
 macro_rules! engine_places {
-    ($vis:vis struct $prepared:ident of $facts:ident and $recorded:ident, placed by $place:ident) => {
+    ($vis:vis struct $prepared:ident of $facts:ident, $recorded:ident and $measured:ident, placed by $place:ident) => {
         #[derive(Default)]
         $vis struct $prepared<'s> {
             mssql: $crate::mssql::own_checks::MssqlPrepared<'s>,
@@ -599,18 +599,21 @@ macro_rules! engine_places {
                         engine: $crate::mssql::ID,
                         fact: |fact: &$facts| match fact { $facts::Mssql(own) => Some(own), _ => None },
                         recorded: |fact: &$recorded| match fact { $recorded::Mssql(own) => Some(own), _ => None },
+                        measured: |fact: &$measured| match fact { $measured::Mssql(own) => Some(own), _ => None },
                         prepared: |prepared| &prepared.mssql,
                     }),
                     Box::new(Place {
                         engine: $crate::sqlite::ID,
                         fact: |fact: &$facts| match fact { $facts::Sqlite(own) => Some(own), _ => None },
                         recorded: |_| None,
+                        measured: |_| None,
                         prepared: |prepared| &prepared.sqlite,
                     }),
                     Box::new(Place {
                         engine: $crate::clickhouse::ID,
                         fact: |fact: &$facts| match fact { $facts::Clickhouse(own) => Some(own), _ => None },
                         recorded: |_| None,
+                        measured: |fact: &$measured| match fact { $measured::Clickhouse(own) => Some(own), _ => None },
                         prepared: |prepared| &prepared.clickhouse,
                     }),
                 ]

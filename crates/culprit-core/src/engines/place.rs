@@ -3,7 +3,7 @@
 //! The generated list has a place for every engine that checks something of its own. Core goes through the list, lends
 //! each engine the scan that it opened, and names none of them.
 use crate::{
-    NativeSnapshotFacts, ObservationBody, SnapshotDraft,
+    NativeQueryCosts, NativeSnapshotFacts, ObservationBody, SnapshotDraft,
     analysis::checks::{KitCheck, context::CheckContext, own},
     engines::OperationalDashboard,
     facts::EngineFact,
@@ -20,7 +20,7 @@ use culprit_model::{BaselineReference, CheckPlans, EngineId, Result, ScanReferen
 use std::sync::LazyLock;
 
 culprit_knowledge_roster::engine_places! {
-    pub(crate) struct EnginePrepared of EngineFact and NativeSnapshotFacts, placed by EnginePlace
+    pub(crate) struct EnginePrepared of EngineFact, NativeSnapshotFacts and NativeQueryCosts, placed by EnginePlace
 }
 
 static ENGINES: LazyLock<Vec<Box<dyn EnginePlace>>> = LazyLock::new(EnginePrepared::engines);
@@ -66,6 +66,7 @@ pub(crate) struct Place<Own: OwnIndexAdvice> {
     engine: EngineId,
     fact: fn(&EngineFact) -> Option<&Own>,
     recorded: fn(&NativeSnapshotFacts) -> Option<&Own::Recorded>,
+    measured: fn(&NativeQueryCosts) -> Option<&Own::Measured>,
     pub(crate) prepared: for<'p, 's> fn(&'p EnginePrepared<'s>) -> &'p Own::Prepared<'s>,
 }
 
@@ -76,6 +77,10 @@ impl<Own: OwnIndexAdvice> Place<Own> {
             recorded: snapshot.native.as_ref().and_then(self.recorded),
             failures: snapshot.log_failures().collect(),
         }
+    }
+
+    pub(crate) fn measured<'s>(&self, snapshot: &'s SnapshotDraft, statement: usize) -> Option<&'s Own::Measured> {
+        (self.measured)(snapshot.queries().get(statement)?.costs.as_ref()?.native.as_ref()?)
     }
 }
 
@@ -146,3 +151,6 @@ where
         own::engine_bound(self, context)
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -20,6 +20,7 @@ pub type SqlitePrepared<'s> = NothingShared<'s>;
 impl OwnChecks for SqliteFact {
     type Listed = crate::SqliteCheck;
     type Recorded = Infallible;
+    type Measured = Infallible;
     type Prepared<'s> = SqlitePrepared<'s>;
     const CHECKS: &'static [OwnCheck<Self>] = &[
         OwnCheck {

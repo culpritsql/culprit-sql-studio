@@ -2,7 +2,7 @@
 
 use crate::{
     disk_space,
-    evidence::{ClickHouseObservation, ClickhouseFact},
+    evidence::{ClickHouseObservation, ClickHouseQueryResources, ClickhouseFact},
     health::{check, operational_dashboard},
 };
 use culprit_check_kit::{
@@ -20,6 +20,7 @@ pub type ClickhousePrepared<'s> = NothingShared<'s>;
 impl OwnChecks for ClickhouseFact {
     type Listed = crate::ClickhouseCheck;
     type Recorded = Infallible;
+    type Measured = ClickHouseQueryResources;
     type Prepared<'s> = ClickhousePrepared<'s>;
     const CHECKS: &'static [OwnCheck<Self>] = &[
         OwnCheck {
