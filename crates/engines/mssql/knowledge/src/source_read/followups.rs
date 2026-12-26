@@ -21,7 +21,7 @@ use culprit_model::{Result, locate_error};
 use culprit_protocol::{
     CollectionStop, CollectionTarget, DiagnosticEvidenceRef, DiagnosticOriginalRow, ExportedRecord,
     LocalResourceReadScope, RetainedRecord,
-    activity::{ActivityLock, RequestPoint, RequestSession},
+    activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
     own_focus::AskingIncident,
     own_followups::{
         CauseQuestions, FollowupCapture, FollowupCause, FollowupHost, FollowupIncident, FollowupRecord, FoundRequest,
@@ -244,6 +244,14 @@ where
             FollowupOrigin::First => Self::client_proof::<Host>(incident, source, row),
             FollowupOrigin::Continuation => Err(locate_error!(invalid())),
         }
+    }
+
+    fn from_asked(
+        _: MssqlQuestion,
+        _: &Host::Incident,
+        _: &ActivityRequestFocus<Host::Activity>,
+    ) -> Result<Option<Nomination<Self::Proof>>> {
+        Ok(None)
     }
 
     fn asked(proof: &Self::Proof) -> MssqlQuestion {

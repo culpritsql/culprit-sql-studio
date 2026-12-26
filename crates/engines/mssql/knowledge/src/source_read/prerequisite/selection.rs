@@ -72,7 +72,7 @@ impl<'a> ReadTrigger<'a> {
             FollowupCause::ClientOutput { key, statement } => Some(Self::ClientOutput { key, statement: statement? }),
             FollowupCause::CurrentWork(observation) => Some(Self::CurrentWork(observation)),
             FollowupCause::FailedRuns { query, query_ids } => Some(Self::History { query, query_ids }),
-            FollowupCause::LockWait(_) => None,
+            FollowupCause::LockWait(_) | FollowupCause::UnseenWork(_) => None,
         }
     }
 

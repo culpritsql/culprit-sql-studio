@@ -266,7 +266,7 @@ class EngineRosterTests(unittest.TestCase):
         followups = text.split("macro_rules! engine_followups")[1].split("macro_rules!")[0]
         # From the question to the comparison of a saved answer, and that nothing but its own proof belongs to its answer.
         steps = ("::questions_about(cause).first()", "::questions_about(cause).includes(own)", "::nominate(own, incident)", "::origin(own, incident)",
-                 "::from_input(own, origin, incident, source, row)", "::asked(own)",
+                 "::from_input(own, origin, incident, source, row)", "::from_asked(own, incident, asked)", "::asked(own)",
                  "::matches_original(own, original, source, record)", "::matches_input(own, original, source, rows)",
                  "::nominated_by(own, source, row)",
                  "::fits_incident(own, basis, incident)", "::matches_scope(own, scope)", "::keeps(own, record)",

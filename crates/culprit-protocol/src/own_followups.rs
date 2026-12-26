@@ -138,6 +138,8 @@ pub enum FollowupCause<'a> {
     ClientOutput { key: &'a ActivityKey, statement: Option<&'a NativeIdentity> },
     /// A request has run for long, and this row shows what it's at work on.
     CurrentWork(&'a DiagnosticEvidenceRef),
+    /// A request has run for long, and nobody has seen yet what it's at work on. It can end before anybody looks.
+    UnseenWork(&'a ActivityKey),
     /// Many more runs of a query fail than usual. Its ID means this query only in that history.
     FailedRuns { query: &'a NativeQueryIdentity, query_ids: QueryIdGeneration },
 }
@@ -388,6 +390,14 @@ pub trait OwnFollowups<Host: FollowupHost>: OwnQuestions {
         incident: &Host::Incident,
         source: &Host::Capture,
         row: (&DiagnosticEvidenceRef, &ExportedRecord<Host::Record>),
+    ) -> Result<Option<Nomination<Self::Proof>>>;
+
+    /// The proof from the request that the general question asked about and didn't find any more. All that is left of it is
+    /// what the poll had seen, so an engine says here whether it can still find out more about work that has ended.
+    fn from_asked(
+        question: Self::Question,
+        incident: &Host::Incident,
+        asked: &ActivityRequestFocus<Host::Activity>,
     ) -> Result<Option<Nomination<Self::Proof>>>;
 
     /// Which of its questions the proof justifies.

@@ -29,7 +29,7 @@ impl OwnFollowups<IncidentJournal> for SecondaryRecovery {
 
     fn questions_about(cause: &FollowupCause<'_>) -> CauseQuestions<()> {
         match cause {
-            FollowupCause::CurrentWork(_) => CauseQuestions::Asks(&[()]),
+            FollowupCause::CurrentWork(_) | FollowupCause::UnseenWork(_) => CauseQuestions::Asks(&[()]),
             FollowupCause::LockWait(_) | FollowupCause::ClientOutput { .. } | FollowupCause::FailedRuns { .. } => {
                 CauseQuestions::NoQuestion
             }
@@ -54,6 +54,11 @@ impl OwnFollowups<IncidentJournal> for SecondaryRecovery {
         let request = episode.request_from_activity_export(source, reference, row)?;
         let reader = request.filter(RequestFocusPolicy::is_readable_secondary_recovery_focus);
         Ok(reader.map(|request| Nomination::of_request(request, |request| SecondaryReader { request })))
+    }
+
+    /// The row of the poll has already started it.
+    fn from_asked((): (), _: &DiagnosticEpisode, _: &ActivityRequestFocus) -> Result<Option<Nomination<Self::Proof>>> {
+        Ok(None)
     }
 
     fn asked(_: &Self::Proof) {}

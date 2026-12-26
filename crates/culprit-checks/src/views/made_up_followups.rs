@@ -137,9 +137,10 @@ where
     fn questions_about(cause: &FollowupCause<'_>) -> CauseQuestions<()> {
         match cause {
             FollowupCause::ClientOutput { .. } => CauseQuestions::Asks(&[()]),
-            FollowupCause::LockWait(_) | FollowupCause::CurrentWork(_) | FollowupCause::FailedRuns { .. } => {
-                CauseQuestions::NoQuestion
-            }
+            FollowupCause::LockWait(_)
+            | FollowupCause::CurrentWork(_)
+            | FollowupCause::UnseenWork(_)
+            | FollowupCause::FailedRuns { .. } => CauseQuestions::NoQuestion,
         }
     }
 
@@ -157,6 +158,14 @@ where
         _: &Host::Incident,
         _: &Host::Capture,
         _: (&DiagnosticEvidenceRef, &ExportedRecord<Host::Record>),
+    ) -> Result<Option<Nomination<Proof>>> {
+        Ok(None)
+    }
+
+    fn from_asked(
+        (): (),
+        _: &Host::Incident,
+        _: &ActivityRequestFocus<Host::Activity>,
     ) -> Result<Option<Nomination<Proof>>> {
         Ok(None)
     }

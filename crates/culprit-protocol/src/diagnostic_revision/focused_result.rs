@@ -80,11 +80,9 @@ impl<Report> FocusResult<Report> {
 
     /// Missing detail at a later guard never establishes recovery from an earlier symptom.
     pub fn missing_detail(binding: FocusedRequestBinding) -> Self {
-        let issue = match binding {
-            FocusedRequestBinding::ParticipantMissing | FocusedRequestBinding::ParticipantChanged => {
-                DiagnosticAnalysisIssue::NativeContextGone
-            }
-            _ => DiagnosticAnalysisIssue::EvidenceUnavailable,
+        let issue = match binding.is_gone() {
+            true => DiagnosticAnalysisIssue::NativeContextGone,
+            false => DiagnosticAnalysisIssue::EvidenceUnavailable,
         };
         Self::partial(None, issue)
     }

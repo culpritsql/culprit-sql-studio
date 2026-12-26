@@ -42,6 +42,11 @@ impl<Row> FocusedRequestResult<Row> {
             self.binding == FocusedRequestBinding::Matched && self.membership == FocusedRequestMembership::Observed;
         Ok(self.focus.as_deref().filter(|_| is_whole && is_there))
     }
+
+    /// The request that the read asked about, if it was over by then.
+    pub fn gone(&self) -> Option<&ActivityRequestFocus<Row>> {
+        self.focus.as_deref().filter(|_| self.binding.is_gone())
+    }
 }
 
 impl<N: RequestSession, L: ActivityLock> FocusedRequestResult<RequestPoint<N, L>> {

@@ -168,7 +168,9 @@ fn nominated_focus(
     {
         return Ok(Some(focus));
     }
-    let Some(reference) = episode.followup_reference(question) else { return Ok(None) };
+    let Some(reference) = episode.followup_reference(question) else {
+        return SourceReadFocus::from_gone_request(question, episode, &input.source);
+    };
     let Some(row) = rows.original(reference) else { return Ok(None) };
     SourceReadFocus::from_followup_input(question, episode, &input.source, reference, row)
 }
@@ -181,7 +183,7 @@ fn input_justifies_enrollment(
 ) -> bool {
     if !focus.requires_original_for_enrollment() {
         let parent = focus.prerequisite.observation().unwrap_or(&episode.first);
-        return parent.belongs_to(&input.parent);
+        return parent.belongs_to(&input.parent) || focus.starts_from_gone_request(&input.source);
     }
     // The native body, not boundary presence or cost qualification, satisfies the shared attention policy.
     rows.original(&focus.basis).is_some_and(|row| focus.matches_original(&input.source, row))

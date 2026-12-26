@@ -10,7 +10,7 @@ use crate::{
 use culprit_model::{Result, locate_error};
 use culprit_protocol::{
     CollectionTarget, DiagnosticEvidenceRef, DiagnosticOriginalRow, ExportedRecord,
-    activity::{ActivityLock, RequestPoint, RequestSession},
+    activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
     own_followups::{
         AnswersQuestion, CauseQuestions, FollowupCause, FollowupHost, FollowupIncident, FollowupRecord, FreshRead,
         Nomination, OwnAnswers, OwnFollowups, ShowsSignal, VerifiedRead,
@@ -101,6 +101,7 @@ where
             FollowupCause::LockWait(_)
             | FollowupCause::ClientOutput { .. }
             | FollowupCause::CurrentWork(_)
+            | FollowupCause::UnseenWork(_)
             | FollowupCause::FailedRuns { .. } => CauseQuestions::NoQuestion,
         }
     }
@@ -119,6 +120,14 @@ where
         _: &Host::Incident,
         _: &Host::Capture,
         _: (&DiagnosticEvidenceRef, &ExportedRecord<Host::Record>),
+    ) -> Result<Option<Nomination<Self::Proof>>> {
+        Ok(None)
+    }
+
+    fn from_asked(
+        _: PostgresQuestion,
+        _: &Host::Incident,
+        _: &ActivityRequestFocus<Host::Activity>,
     ) -> Result<Option<Nomination<Self::Proof>>> {
         Ok(None)
     }

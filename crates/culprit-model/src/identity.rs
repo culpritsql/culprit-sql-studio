@@ -44,6 +44,13 @@ pub enum FocusedRequestBinding {
     ParticipantChanged,
 }
 
+impl FocusedRequestBinding {
+    /// Whether the read that looked for the request found it over, or at work on something else.
+    pub fn is_gone(self) -> bool {
+        matches!(self, Self::ParticipantMissing | Self::ParticipantChanged)
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]

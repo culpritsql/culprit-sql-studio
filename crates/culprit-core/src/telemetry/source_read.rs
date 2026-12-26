@@ -186,6 +186,9 @@ impl FollowupIncident<IncidentJournal> for DiagnosticEpisode {
                 DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. },
                 Some(DiagnosticReport::CurrentRequestWork { observation }),
             ) => FollowupCause::CurrentWork(observation),
+            (DiagnosticSignal::Activity { key, condition: ActivityCondition::LongRunning, .. }, None) => {
+                FollowupCause::UnseenWork(key)
+            }
             (
                 DiagnosticSignal::OriginalObservation {
                     condition: DiagnosticOriginalCondition::HeavyStatement { opened },

@@ -38,9 +38,10 @@ where
     fn questions_about(cause: &FollowupCause<'_>) -> CauseQuestions<MysqlQuestion> {
         match cause {
             FollowupCause::LockWait(_) => CauseQuestions::Asks(&[MysqlQuestion::MetadataLockContext]),
-            FollowupCause::ClientOutput { .. } | FollowupCause::CurrentWork(_) | FollowupCause::FailedRuns { .. } => {
-                CauseQuestions::NoQuestion
-            }
+            FollowupCause::ClientOutput { .. }
+            | FollowupCause::CurrentWork(_)
+            | FollowupCause::UnseenWork(_)
+            | FollowupCause::FailedRuns { .. } => CauseQuestions::NoQuestion,
         }
     }
 
@@ -78,6 +79,14 @@ where
         Ok(request.map(|request| {
             Nomination::of_request(request, |request| MysqlPrerequisite::ObservedMetadataLockWait { request })
         }))
+    }
+
+    fn from_asked(
+        _: MysqlQuestion,
+        _: &Host::Incident,
+        _: &ActivityRequestFocus<Host::Activity>,
+    ) -> Result<Option<Nomination<Self::Proof>>> {
+        Ok(None)
     }
 
     fn asked(proof: &Self::Proof) -> MysqlQuestion {

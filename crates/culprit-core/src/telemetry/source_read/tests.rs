@@ -1068,6 +1068,7 @@ fn every_engine_decides_what_it_asks_about_a_trouble_that_all_of_them_can_have()
                 Mssql(MssqlQuestion::RelationalInputContext),
             ],
         ),
+        (FollowupCause::UnseenWork(key), vec![ReadableSecondaryRecovery]),
         (FollowupCause::FailedRuns { query: &query, query_ids }, vec![Mssql(MssqlQuestion::CompilationHistory)]),
     ] {
         for question in SourceReadQuestion::all() {
