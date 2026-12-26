@@ -21,7 +21,7 @@ pub(super) fn case(engine: &EngineId, answer: &DerivedCase) -> String {
 /// Something that sessions wait for right now because there isn't enough of it, and who has it.
 pub fn live_shortage(engine: &EngineId, shortage: &LiveShortage) -> String {
     let mut output = preview(&shortage.headline);
-    for headline in &shortage.case.headline {
+    if let Some(headline) = &shortage.case.headline {
         append(&mut output, sentences(&[headline.message()]));
     }
     append_case(&mut output, engine, &shortage.case);
