@@ -50,7 +50,7 @@ pub(super) fn activity(id: &str) -> ActivityObservation {
         idle: false,
         database: Some("db".into()),
         command: Some("SELECT".into()),
-        elapsed_ms: Some(culprit_model::Counter::new(90_000)),
+        elapsed_ms: Some(culprit_model::Counter::new(390_000)),
         last_request_age_ms: None,
         open_transactions: Some(0),
         transaction_age_ms: None,

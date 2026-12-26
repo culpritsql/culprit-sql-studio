@@ -2,8 +2,8 @@
 use super::*;
 use crate::reads::{Activity, DeclaredRead, Identity, ProcessRow};
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, Counter, EngineId, NativeActivityIdentity, identity::FocusedRequestBinding,
-    plan::PayloadUnavailable,
+    ActivityKey, ActivityScopeBasis, Counter, EngineId, MaintenanceKind, NativeActivityIdentity,
+    identity::FocusedRequestBinding, plan::PayloadUnavailable,
 };
 use culprit_protocol::{
     activity::{ActivityWait, ActivityWaitClass},
@@ -389,6 +389,15 @@ impl ProcessRow {
             },
             interval,
         })
+    }
+
+    pub fn maintenance(&self) -> Option<MaintenanceKind> {
+        match self.maintenance.as_str() {
+            "OPTIMIZE" => Some(MaintenanceKind::TableOptimize),
+            "BACKUP" => Some(MaintenanceKind::Backup),
+            "CHECK" => Some(MaintenanceKind::IntegrityCheck),
+            _ => None,
+        }
     }
 
     pub fn activity(&self, interval: ClickHouseProcessInterval, observed_at: &str) -> Option<CurrentRequestWork> {

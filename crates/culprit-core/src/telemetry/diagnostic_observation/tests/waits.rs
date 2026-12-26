@@ -123,7 +123,7 @@ fn a_case_ends_only_when_a_complete_poll_shows_that_nobody_waits_behind_its_head
 
 #[test]
 fn whoever_only_waited_opens_no_second_case_and_whoever_ran_for_long_does() {
-    let long = 200_000;
+    let long = 400_000;
     let mut own = waiter("61", Some(session("51")), 1_000);
     own.elapsed_ms = Some(Counter::new(long));
     let rows = vec![waiter("60", Some(session("51")), long), own, idle("51", "9001")];
@@ -296,7 +296,7 @@ fn long_running(update: &DiagnosticObservationUpdate) -> Vec<(&str, DiagnosticLi
 }
 
 /// What the server says about session 70 at that minute.
-fn job(minute: u64, pauses: bool) -> ActivityObservation {
+pub(super) fn job(minute: u64, pauses: bool) -> ActivityObservation {
     let mut row = actor();
     row.key.session.id = "70".into();
     row.elapsed_ms = Some(Counter::new(3 * 86_400_000 + minute * 60_000));

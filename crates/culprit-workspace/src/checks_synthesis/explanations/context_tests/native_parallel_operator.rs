@@ -53,7 +53,7 @@ async fn prove(fixture: &mut ParallelOperatorFixture<'_>, cancellation: &Cancell
 
     let basis =
         Box::pin(capture(&mut captures, &endpoint, CollectionSelection::plain_activity(), cancellation)).await?;
-    let policy = ActivityPolicy { blocked_after_ms: 30_000, running_after_ms: 1000 };
+    let policy = ActivityPolicy { blocked_after_ms: 30_000, running_after_ms: Some(1000) };
     let (episode, participant) = select_parallel_request(&basis, &identity, &policy)?;
 
     let work = Box::pin(capture(

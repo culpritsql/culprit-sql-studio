@@ -138,12 +138,16 @@ impl ActivityRecord {
             observation.code = Some(RequestCode { identity: code.identity, content, phase: code.phase });
             return observation;
         }
-        (observation.statement, observation.statement_maintenance) = match self.current_sql {
-            NativeStatement::Available(text) => (
-                DefinitionPayload::sql_with_grammar(&text, self.grammar),
-                Some(culprit_model::StatementMaintenance::classify_for_grammar(&text, self.grammar)),
-            ),
-            NativeStatement::Unavailable(reason) => (DefinitionPayload::Unavailable { reason }, None),
+        observation.statement = match self.current_sql {
+            NativeStatement::Available(text) => {
+                // The command of the request can name work that its text doesn't show.
+                if !observation.is_maintenance() {
+                    observation.statement_maintenance =
+                        Some(culprit_model::StatementMaintenance::classify_for_grammar(&text, self.grammar));
+                }
+                DefinitionPayload::sql_with_grammar(&text, self.grammar)
+            }
+            NativeStatement::Unavailable(reason) => DefinitionPayload::Unavailable { reason },
         };
         observation
     }

@@ -128,7 +128,7 @@ fn configured(
     assert_eq!(schedule.every_seconds, default_period(&schedule.id));
     assert_eq!(schedule.budget.max_queries, 20, "focused policy cannot enlarge baseline native work");
     let ScheduledCollection::Activity { policy } = &schedule.collection else { panic!() };
-    assert_eq!((policy.blocked_after_ms, policy.running_after_ms), (30_000, 60_000));
+    assert_eq!((policy.blocked_after_ms, policy.running_after_ms), (30_000, None));
     assert!(
         plan.profiles.values().all(|profile| profile.qualification().is_none() && profile.builtin_policy().is_some())
     );

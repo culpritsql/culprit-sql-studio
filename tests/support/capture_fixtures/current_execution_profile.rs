@@ -55,7 +55,7 @@ fn basis_with_exchange_wait(native: Option<&str>) -> (CollectionDescription, Vec
     let Some((_, _, result)) = source.observation.current_request_work_result() else { panic!() };
     let request = result.focus.as_ref().unwrap();
     let mut original = request.original.clone();
-    original.elapsed_ms = Some(Counter::new(120_000));
+    original.elapsed_ms = Some(Counter::new(420_000));
     original.wait = native.map(|native| ActivityWait {
         class: None,
         native_type: Some(native.into()),

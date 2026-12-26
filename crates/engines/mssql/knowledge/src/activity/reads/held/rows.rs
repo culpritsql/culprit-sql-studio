@@ -6,7 +6,9 @@ use crate::row::{NativeRow, Val};
 use crate::row::{RowError, boolean, integer, invalid_data, optional_count, optional_counter, optional_text, text};
 use crate::sql_time::native_time;
 use culprit_model::plan::{ActivityClient, DefinitionPayload, PayloadUnavailable};
-use culprit_model::{ActivityKey, ActivityScopeBasis, ClientName, Engine, NativeActivityIdentity, Result};
+use culprit_model::{
+    ActivityKey, ActivityScopeBasis, ClientName, Engine, NativeActivityIdentity, Result, StatementMaintenance,
+};
 use culprit_protocol::activity::{ActivityCounters, ActivityWait};
 use culprit_protocol::{ActivityBlockingStatus, ActivityWaitOwner, TransactionWaitOwner, UnknownWaitOwner};
 
@@ -99,6 +101,10 @@ fn record_using(
         },
         state: text(row, "state")?,
         database: optional_text(row, "session_database")?,
+        statement_maintenance: command
+            .as_deref()
+            .and_then(culprit_mssql_portable::maintenance_command)
+            .map(|kind| StatementMaintenance::Maintenance { kind }),
         command,
         last_request_age_ms: age(row, "last_request_start")?,
         open_transactions: optional_counter(row, "open_transaction_count")?
@@ -119,7 +125,6 @@ fn record_using(
         }),
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         previous: None,
-        statement_maintenance: None,
     };
     super::blocking::output_context::attach(row, &mut observation)?;
     if !observation.is_valid() {

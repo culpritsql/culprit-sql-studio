@@ -56,7 +56,7 @@ fn stop_rewriting(files: &mut Files) {
 }
 fn change_elapsed(record: &mut TelemetryRecord) {
     match record {
-        TelemetryRecord::Activity(row) => row.elapsed_ms = Some(culprit_model::Counter::new(90_001)),
+        TelemetryRecord::Activity(row) => row.elapsed_ms = Some(culprit_model::Counter::new(390_001)),
         TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -64,7 +64,7 @@ fn change_elapsed(record: &mut TelemetryRecord) {
                 )),
             ..
         }) => {
-            page.request.elapsed_ms = Some(culprit_model::Counter::new(90_001));
+            page.request.elapsed_ms = Some(culprit_model::Counter::new(390_001));
         }
         _ => panic!("elapsed counter fixture"),
     }
@@ -330,7 +330,7 @@ fn restored_originals_stay_on_their_checksummed_journal_path_without_reopening_l
             |row| row.get(0),
         )
         .unwrap();
-    let changed = recorded.replace("90000", "90001");
+    let changed = recorded.replace("390000", "390001");
     assert_ne!(recorded, changed);
     assert_eq!(recorded.len(), changed.len());
     restored

@@ -1,7 +1,9 @@
 //! A batch that waits to be compiled for the first time. SQL Server names its text, but no statement of it yet.
 
 use super::investigation_case::{Case, GENERAL, GENERAL_ANSWER, NEIGHBOR, Told};
-use super::scripted_server::{AZURE, COMPILE_QUEUE, ENTERPRISE, Owner, Reply, Script, Server, Wait, text};
+use super::scripted_server::{
+    AZURE, COMPILE_QUEUE, ENTERPRISE, Owner, Reply, SOON_SLOW_MS, Script, Server, Wait, text,
+};
 use chrono::{DateTime, Utc};
 use culprit_mssql::activity::reads::held::fixture::details;
 use culprit_mssql::request_work::compiler::reads::fixture as gateway;
@@ -38,7 +40,7 @@ fn case(edition: i64, asked: Vec<&'static str>, statements: usize) -> Case {
             session: BATCH,
             kind: COMPILE_QUEUE,
             page: "",
-            ms: 10_000,
+            ms: SOON_SLOW_MS,
             has_statement: false,
             owner: Owner::Nobody,
         },

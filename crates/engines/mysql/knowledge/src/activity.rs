@@ -1,6 +1,6 @@
 //! Foreground requests, process list, open transactions and InnoDB lock observations. A native wait is not a query attribution.
 
-use culprit_model::{ClientName, Counter, EngineOwners, UtcInstant};
+use culprit_model::{ClientName, Counter, EngineOwners, MaintenanceKind, UtcInstant};
 use culprit_mysql_portable::LOCK_WAIT_STATES;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -30,7 +30,7 @@ pub fn waiting_on_lock(state: Option<&str>, known_wait: bool) -> Option<bool> {
 }
 pub const GENERATION_COLUMNS: &str = "t.THREAD_ID AS thread_id, t.TYPE AS thread_type,t.NAME AS thread_name,t.INSTRUMENTED AS instrumented,
         e.EVENT_ID AS event_id, e.TIMER_START AS timer_start, e.TIMER_WAIT AS elapsed_ps, e.END_EVENT_ID AS end_event_id,
-        e.CURRENT_SCHEMA AS request_db, e.DIGEST AS query_hash,
+        e.CURRENT_SCHEMA AS request_db, e.DIGEST AS query_hash, e.EVENT_NAME AS statement_event,
         DATE_FORMAT(UTC_TIMESTAMP(6), '%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at";
 
 /// Joins what each thread runs, or ran last. The list is read once, like InnoDB's open transactions.
@@ -236,6 +236,18 @@ fn selected_query(projection: &str, rows: SelectedRows, limit: usize) -> String 
           AND t.PROCESSLIST_USER<>'system user'
           AND {statement} LIMIT {limit}"
     )
+}
+
+/// The Performance Schema names each statement by its kind, also when its text isn't read.
+pub fn maintenance_event(event: &str) -> Option<MaintenanceKind> {
+    match event {
+        "statement/sql/create_index" => Some(MaintenanceKind::IndexCreate),
+        "statement/sql/optimize" => Some(MaintenanceKind::TableOptimize),
+        "statement/sql/analyze" => Some(MaintenanceKind::Statistics),
+        "statement/sql/repair" => Some(MaintenanceKind::TableRepair),
+        "statement/sql/check" => Some(MaintenanceKind::IntegrityCheck),
+        _ => None,
+    }
 }
 
 /// Performance Schema names encode their instrument class in the path. A lock protecting a redo

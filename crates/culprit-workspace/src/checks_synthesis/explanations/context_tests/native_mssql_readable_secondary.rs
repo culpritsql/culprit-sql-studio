@@ -44,7 +44,7 @@ async fn owned_mssql_ag_readable_secondary_redo_blocker_and_drain_intervention_r
 async fn prove(fixture: &mut AgRedoBlockingFixture, cancellation: &CancellationToken) -> Result<()> {
     let endpoint = fixture.secondary_endpoint();
     let mut captures = OwnedCaptures::new()?;
-    let policy = ActivityPolicy { blocked_after_ms: 1000, running_after_ms: 1000 };
+    let policy = ActivityPolicy { blocked_after_ms: 1000, running_after_ms: Some(1000) };
 
     eprintln!("owned mssql ag secondary phase 1: seed & start paused secondary reader");
     let reader_id = Box::pin(fixture.prepare_and_start_secondary_reader(cancellation)).await?;

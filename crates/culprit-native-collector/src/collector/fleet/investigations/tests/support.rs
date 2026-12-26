@@ -715,7 +715,7 @@ impl Harness {
 
     /// Whether the poll sees a request that has run for long. Its case opens only in the second poll that sees it.
     pub(in crate::collector::fleet::investigations) fn runs_long(&self) -> bool {
-        let limit = u64::from(ActivityPolicy::default().running_after_ms);
+        let limit = u64::from(culprit_protocol::collector_fleet::UNKNOWN_RUN_MS);
         let runs_long = |record: &TelemetryRecord| {
             let elapsed = record.activity_observation().and_then(|row| row.elapsed_ms);
             elapsed.is_some_and(|elapsed| elapsed.get() >= limit)

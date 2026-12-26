@@ -81,6 +81,7 @@ pub fn row_with(id: u64, command: &str, current: bool, changes: &[(&str, Value)]
         ("end_event_id", if current { Value::Null } else { Value::from(3u64) }),
         ("request_db", Value::from("shop")),
         ("query_hash", Value::from("native-digest")),
+        ("statement_event", if current { Value::from("statement/sql/select") } else { Value::Null }),
         ("observed_at", Value::from("2020-01-01T06:00:00.100000Z")),
         ("transaction_id", Value::Null),
         ("transaction_state", Value::Null),

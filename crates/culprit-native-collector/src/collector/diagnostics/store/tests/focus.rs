@@ -276,7 +276,7 @@ fn queued_investigation_parent_is_authenticated_idempotent_and_preserved_across_
     let key = intent.key().unwrap();
     let mut substituted = intent.clone();
     substituted.focus.activity_participant_mut().unwrap().original.elapsed_ms =
-        Some(culprit_model::Counter::new(90_001));
+        Some(culprit_model::Counter::new(390_001));
     assert!(files.pin_investigation_parent(&substituted).is_err());
     assert!(files.investigation_parent_keys().unwrap().is_empty());
     files.pin_investigation_parent(&intent).unwrap();
@@ -402,7 +402,7 @@ fn focus_reservation_authenticates_parent_before_creating_a_native_attempt_and_r
     baseline(&mut files, vec![page_activity()], true, 0);
     let input = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     let mut forged = focus(&input);
-    forged.participant.original.elapsed_ms = Some(culprit_model::Counter::new(90_001));
+    forged.participant.original.elapsed_ms = Some(culprit_model::Counter::new(390_001));
     assert!(files.reserve("fixture", &request(forged)).is_err());
     assert_eq!(files.journal.status(10, None).unwrap().captures, 1);
     let reservation = files.reserve("fixture", &request(focus(&input))).unwrap();

@@ -4,7 +4,7 @@ use super::investigation_case::{
     Case, GENERAL, GENERAL_ANSWER, NEIGHBOR, Told, after_the_counters_of_requests, columns, general, last_revisions,
     running,
 };
-use super::scripted_server::{AZURE, Collector, ENTERPRISE, Owner, Reply, Script, Server, Wait, text, with};
+use super::scripted_server::{AZURE, Collector, ENTERPRISE, Owner, Reply, SLOW_MS, Script, Server, Wait, text, with};
 use chrono::{DateTime, Utc};
 use culprit_admission::disk::slow::{self, Disk};
 use culprit_mssql::activity::reads::held::{
@@ -72,7 +72,7 @@ fn case(edition: i64, plan: NativeRow, says: Vec<&'static str>) -> Case {
         session: SLOW,
         kind: "SOS_SCHEDULER_YIELD",
         page: "",
-        ms: 65_000,
+        ms: SLOW_MS,
         has_statement: true,
         owner: Owner::Nobody,
     };
@@ -125,7 +125,7 @@ async fn a_procedure_of_more_than_2048_characters_still_shows_which_operator_is_
     case(ENTERPRISE, plan(&long), vec![]).holds().await;
 }
 
-/// The first session of the slow statements. They have all run for more than a minute when the first poll sees them.
+/// The first session of the slow statements. They are all slow when the first poll sees them.
 const FIRST: i64 = 51;
 const SESSIONS: i64 = 10;
 /// How long each piece of work on the collector's own disk takes.
@@ -149,7 +149,7 @@ async fn ten_slow_sessions(work: fn(i64) -> i64) -> Seen {
         session,
         kind: "SOS_SCHEDULER_YIELD",
         page: "",
-        ms: 65_000 + session,
+        ms: SLOW_MS + session,
         has_statement: true,
         owner: Owner::Nobody,
     };

@@ -237,7 +237,7 @@ fn activity_episode(capture: &Captured, identity: &NativeActivityIdentity) -> Re
         &capture.capture_ref()?,
         &rows,
         Some(&a_second_earlier(capture.source()?, &capture.capture_ref()?)),
-        &ActivityPolicy { blocked_after_ms: 30000, running_after_ms: 1000 },
+        &ActivityPolicy { blocked_after_ms: 30000, running_after_ms: Some(1000) },
         &chrono::Utc::now().to_rfc3339(),
     )?;
     let mut episodes = update.checkpoint.episodes.into_iter().filter(|episode| {

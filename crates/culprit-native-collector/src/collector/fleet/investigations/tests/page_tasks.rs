@@ -31,7 +31,7 @@ fn activity(long_running: bool, siblings: bool) -> Frame {
     for (index, row) in records.iter_mut().enumerate() {
         let TelemetryRecord::Activity(row) = row else { panic!() };
         row.elapsed_ms =
-            Some(culprit_model::Counter::new(if long_running && (index == 0 || siblings) { 120_000 } else { 1 }));
+            Some(culprit_model::Counter::new(if long_running && (index == 0 || siblings) { 420_000 } else { 1 }));
         // The coordinator waits for its workers. What one of them waits for shows only in the tasks.
         row.wait = Some(ActivityWait {
             class: None,

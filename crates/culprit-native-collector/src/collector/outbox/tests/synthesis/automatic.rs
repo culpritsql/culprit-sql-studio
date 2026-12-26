@@ -330,7 +330,7 @@ async fn an_incident_is_saved_only_with_the_engine_that_its_evidence_was_read_fr
         let TelemetryRecord::Activity(observation) = &mut rows[0] else { panic!("activity") };
         observation.wait = None;
         observation.waiting_on_lock = Some(false);
-        observation.elapsed_ms = Some(culprit_model::Counter::new(120_000));
+        observation.elapsed_ms = Some(culprit_model::Counter::new(420_000));
         observation.client = Some(culprit_model::plan::ActivityClient {
             application: Some("nightly-import".into()),
             user: Some("orders_job".into()),
@@ -958,7 +958,7 @@ async fn a_real_pending_diagnostic_follows_exact_native_ancestry_and_missing_arc
     let seen = Arc::new(Mutex::new(vec![]));
     let observer = automatic(seen.clone(), None);
     install(&mut outbox, &observer).await;
-    let actor:ActivityObservation=serde_json::from_value(serde_json::json!({"key":{"session":{"id":"61","generation":"2020-01-01T07:00:00.1533333"},"request":{"id":"0","generation":"request-1"}},"blocking_status":"known","idle":false,"scope":"request-database","state":"running","open_transactions":0,"elapsed_ms":"120000","session_counters":{},"request_counters":{},"statement":{"state":"unavailable","reason":"not-collected"}})).unwrap();
+    let actor:ActivityObservation=serde_json::from_value(serde_json::json!({"key":{"session":{"id":"61","generation":"2020-01-01T07:00:00.1533333"},"request":{"id":"0","generation":"request-1"}},"blocking_status":"known","idle":false,"scope":"request-database","state":"running","open_transactions":0,"elapsed_ms":"420000","session_counters":{},"request_counters":{},"statement":{"state":"unavailable","reason":"not-collected"}})).unwrap();
     super::super::restored_diagnostics::earlier_poll(&mut outbox, actor.clone(), SourcePartition::Target).await;
     assert!(turns(&outbox, &observer).await > 0);
     let primary = super::super::eviction::activity(&mut outbox, "2020-01-01T06:00:00Z", Some(actor)).await;
@@ -1034,7 +1034,7 @@ async fn automatic_diagnostic_context_is_the_exact_authenticated_original_with_i
     let seen = Arc::new(Mutex::new(vec![]));
     let observer = automatic(seen.clone(), None);
     install(&mut outbox, &observer).await;
-    let actor:ActivityObservation=serde_json::from_value(serde_json::json!({"key":{"session":{"id":"61","generation":"2020-01-01T07:00:00.1533333"},"request":{"id":"0","generation":"request-1"}},"blocking_status":"known","idle":false,"scope":"request-database","state":"running","open_transactions":0,"elapsed_ms":"120000","session_counters":{},"request_counters":{},"statement":{"state":"unavailable","reason":"not-collected"}})).unwrap();
+    let actor:ActivityObservation=serde_json::from_value(serde_json::json!({"key":{"session":{"id":"61","generation":"2020-01-01T07:00:00.1533333"},"request":{"id":"0","generation":"request-1"}},"blocking_status":"known","idle":false,"scope":"request-database","state":"running","open_transactions":0,"elapsed_ms":"420000","session_counters":{},"request_counters":{},"statement":{"state":"unavailable","reason":"not-collected"}})).unwrap();
     super::super::restored_diagnostics::earlier_poll(&mut outbox, actor.clone(), SourcePartition::Target).await;
     let native = super::super::eviction::activity(&mut outbox, "2020-01-01T06:00:00Z", Some(actor)).await;
     let input = outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();

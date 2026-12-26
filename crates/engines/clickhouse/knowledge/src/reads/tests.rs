@@ -437,6 +437,7 @@ fn activity_witness_cannot_bind_a_reused_request_or_restarted_node() {
     let after = Identity { observed_at: "2026-01-02 03:04:01.000000".into(), uptime_s: 501, ..before.clone() };
     let clocks = ActivityClocks::read(&before, &after).unwrap();
     let process = ProcessRow {
+        maintenance: String::new(),
         node: before.node.clone(),
         database: before.database.clone(),
         user: "reader".into(),

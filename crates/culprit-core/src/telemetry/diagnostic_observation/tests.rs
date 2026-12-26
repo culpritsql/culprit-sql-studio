@@ -647,7 +647,7 @@ fn a_native_lock_point_is_independent_of_threshold_policy_changes() {
         .iter()
         .map(|(reference, observation)| DiagnosticActivityRow { reference, observation })
         .collect::<Vec<_>>();
-    let policy = ActivityPolicy { blocked_after_ms: 90000, running_after_ms: 180000 };
+    let policy = ActivityPolicy { blocked_after_ms: 90000, running_after_ms: Some(180_000) };
     let update = observe_diagnostic_activity(
         &later.0,
         &later.1,
@@ -894,16 +894,16 @@ fn a_different_native_row_cannot_borrow_an_authenticated_receipt() {
 fn changing_a_threshold_keeps_the_old_policy_and_cannot_claim_native_recovery() {
     let mut running = actor();
     running.wait = None;
-    running.elapsed_ms = Some(culprit_model::Counter::new(90_000));
+    running.elapsed_ms = Some(culprit_model::Counter::new(390_000));
     let mut first = observe_again(&frame(1, vec![running.clone()], true));
-    running.elapsed_ms = Some(culprit_model::Counter::new(120_000));
+    running.elapsed_ms = Some(culprit_model::Counter::new(420_000));
     let later = frame(2, vec![running], true);
     let rows = later
         .2
         .iter()
         .map(|(reference, observation)| DiagnosticActivityRow { reference, observation })
         .collect::<Vec<_>>();
-    let policy = ActivityPolicy { running_after_ms: 180000, ..Default::default() };
+    let policy = ActivityPolicy { running_after_ms: Some(480_000), ..Default::default() };
     // What the search for its question found stays, unless that ends by itself.
     use DiagnosticAnalysisIssue::{BudgetExhausted, EvidenceUnavailable, NoGapBetweenPolls, PolicyChanged};
     use DiagnosticAnalysisStatus::{Deferred, Partial, Pending};

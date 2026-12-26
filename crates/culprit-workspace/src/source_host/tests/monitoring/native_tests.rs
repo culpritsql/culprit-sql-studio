@@ -77,7 +77,7 @@ fn configured_spec(
     let schedule = inventory.targets[0].schedules.iter().find(|schedule| schedule.id == "postgres.activity").unwrap();
     let ScheduledCollection::Activity { policy } = &schedule.collection else { panic!() };
     assert_eq!(policy.blocked_after_ms, 30_000, "native acceptance pays the actual standard attention threshold");
-    assert_eq!(policy.running_after_ms, 60_000);
+    assert_eq!(policy.running_after_ms, None, "nobody chose a value");
     let backend = plan.backend(&workspace);
     assert_eq!(
         backend

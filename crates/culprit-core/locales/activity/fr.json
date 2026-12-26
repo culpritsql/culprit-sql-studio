@@ -11,7 +11,7 @@
       "activity.cli.no_window": "86ffb266cfb56114c2def4764d19da1b5b888f50fb1070bf29f372379c99d14f",
       "activity.cli.output_failed": "334018b37de0ed77b5bc7ff20109ea2c662949da522028620487cbd16303cd9c",
       "activity.cli.partial": "0effb32683d77b41000260aff9046e1096b83b74f6791eb619a7af113fffdb2d",
-      "activity.cli.running": "5bb567b3606d19ca261e8e64ab19f02127bd69423d786d6ffed6eeb1cb6a026d",
+      "activity.cli.running": "0858ce005fd00feeaed5e7a8730fd2d3b90a29950cb5768e5524f0ce2b9573d5",
       "activity.cli.unknown": "a1e052bd77817b3a49a61a0c15fef432a92239d62daaec2b0f74407eeddfb689",
       "activity.invalid_schedule": "ae17af26d64c7103c9d89ab40780e515a81e46f532177b252d869ad26d3de96d"
     }
@@ -26,7 +26,7 @@
   "activity.cli.no_window": "L’activité actuelle n’a pas de période historique ; omettez --from et --until.",
   "activity.cli.output_failed": "La sortie du moniteur d’activité n’a pas pu être écrite.",
   "activity.cli.partial": "La couverture de l’activité native est incomplète : {active, plural, one {# épisode actif observé} other {# épisodes actifs observés}} ; {uncertain, plural, one {# épisode incertain conservé} other {# épisodes incertains conservés}}. L’activité manquante reste inconnue.",
-  "activity.cli.running": "Démarrer un épisode de longue durée après ce nombre de secondes de durée native.",
+  "activity.cli.running": "Démarrer un épisode de longue durée après ce nombre de secondes de durée native. Sans valeur : 300 secondes, et jamais pour la maintenance.",
   "activity.cli.unknown": "L’activité est inconnue pour cette tentative ; les épisodes de diagnostic existants restent non résolus.",
   "activity.invalid_schedule": "Choisissez un intervalle de collecte entre 60 secondes et un jour, ainsi qu’un nombre maximal de tentatives positif."
 }

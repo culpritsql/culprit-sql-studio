@@ -27,6 +27,10 @@ pub(super) const COMPILE_QUEUE: &str = "RESOURCE_SEMAPHORE_QUERY_COMPILE";
 pub(super) const NAMED: i64 = 55;
 /// A request that already waited this long still waits when a follow-up asks for it. The others have ended.
 pub(super) const LASTING_MS: i64 = 5_000;
+/// A request that has run for so long is slow at the first poll, although nobody knows how long it usually takes.
+pub(super) const SLOW_MS: i64 = culprit_protocol::collector_fleet::UNKNOWN_RUN_MS as i64 + 5_000;
+/// This one is slow at the second poll.
+pub(super) const SOON_SLOW_MS: i64 = SLOW_MS - 45_000;
 /// SQL that a customer wrote. Nobody asked the server for it.
 pub(super) const CUSTOMER_TEXT: &str = "UPDATE orders SET card = '4111-1111'";
 

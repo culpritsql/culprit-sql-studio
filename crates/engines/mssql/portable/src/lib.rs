@@ -24,6 +24,8 @@ pub use statement_markers::mark_mssql_statements;
 
 #[cfg(feature = "native-profile")]
 pub use brief_rules::{BRIEF_RULES, TOTAL_WAIT_METRICS};
+#[cfg(feature = "native-profile")]
+pub use dialect::maintenance_command;
 pub use dialect::{
     GRAMMAR, filter_grammar, mssql_statement_keywords, mssql_statistics_target_for_readings,
     quote_event_session_identifier, quote_unicode_string,

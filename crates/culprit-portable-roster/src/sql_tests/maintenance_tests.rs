@@ -8,11 +8,18 @@ fn each_sql_grammar_classifies_only_its_own_current_maintenance_operations() {
     for fixture_owner in roster.engines() {
         let engine = fixture_owner.id();
         let cases = match engine {
-            ref owner if *owner == culprit_portable_roster::engine_ids::CLICKHOUSE => vec![],
+            ref owner if *owner == culprit_portable_roster::engine_ids::CLICKHOUSE => vec![
+                ("OPTIMIZE TABLE shop.orders FINAL", MaintenanceKind::TableOptimize),
+                ("BACKUP TABLE shop.orders TO Disk('backups', 'orders.zip')", MaintenanceKind::Backup),
+                ("CHECK TABLE shop.orders", MaintenanceKind::IntegrityCheck),
+            ],
             ref owner if *owner == culprit_portable_roster::engine_ids::MSSQL => vec![
                 ("ALTER INDEX [ix] ON [dbo].[orders] REBUILD WITH (ONLINE = ON)", MaintenanceKind::IndexRebuild),
                 ("ALTER INDEX ALL ON dbo.orders REORGANIZE", MaintenanceKind::IndexReorganize),
                 ("UPDATE STATISTICS dbo.orders ix", MaintenanceKind::Statistics),
+                ("BACKUP DATABASE [shop] TO DISK = N'shop.bak' WITH COMPRESSION", MaintenanceKind::Backup),
+                ("BACKUP LOG shop TO URL = 'https://backups.example/shop.trn'", MaintenanceKind::Backup),
+                ("DBCC CHECKDB (N'shop') WITH NO_INFOMSGS", MaintenanceKind::IntegrityCheck),
             ],
             ref owner
                 if *owner == culprit_portable_roster::engine_ids::POSTGRES
@@ -31,6 +38,7 @@ fn each_sql_grammar_classifies_only_its_own_current_maintenance_operations() {
                 ("OPTIMIZE LOCAL TABLE orders", MaintenanceKind::TableOptimize),
                 ("REPAIR NO_WRITE_TO_BINLOG TABLE orders QUICK", MaintenanceKind::TableRepair),
                 ("ANALYZE TABLE orders", MaintenanceKind::Statistics),
+                ("CHECK TABLE orders EXTENDED", MaintenanceKind::IntegrityCheck),
             ],
             ref owner if *owner == culprit_portable_roster::engine_ids::SQLITE => vec![
                 ("REINDEX main.ix", MaintenanceKind::IndexReindex),

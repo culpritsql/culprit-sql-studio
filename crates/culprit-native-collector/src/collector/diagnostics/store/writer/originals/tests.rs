@@ -167,7 +167,7 @@ fn a_verified_view_preserves_original_bytes_but_a_new_commit_rejects_same_length
     let path = files.directory(&capture.observation_id).unwrap().join("activity.ndjson");
     let mut originals = CommitOriginals::new(current).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
-    let changed = text.replace("90000", "90001");
+    let changed = text.replace("390000", "390001");
     assert_ne!(text, changed);
     assert_eq!(text.len(), changed.len());
     std::fs::write(&path, changed).unwrap();
@@ -334,7 +334,7 @@ fn restored_foreign_rows_reuse_their_verified_checksum_and_a_new_scope_refuses_t
             |row| row.get(0),
         )
         .unwrap();
-    let changed = stored.replace("90000", "90001");
+    let changed = stored.replace("390000", "390001");
     assert_ne!(stored, changed);
     assert_eq!(stored.len(), changed.len());
     cold.journal

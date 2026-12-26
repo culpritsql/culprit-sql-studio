@@ -265,7 +265,11 @@ pub fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -> Resul
         }),
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         previous: None,
-        statement_maintenance: None,
+        statement_maintenance: row
+            .native_text("statement_event")?
+            .filter(|_| request.is_some())
+            .and_then(|event| crate::activity::maintenance_event(&event))
+            .map(|kind| culprit_model::StatementMaintenance::Maintenance { kind }),
     };
     if !observation.is_valid() {
         return Err(invalid());

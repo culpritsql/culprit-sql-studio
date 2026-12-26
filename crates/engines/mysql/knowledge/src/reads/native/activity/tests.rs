@@ -425,3 +425,26 @@ fn an_idle_session_says_when_it_began_its_last_statement_and_how_long_that_took(
     let row = row_with(1, "Sleep", false, &[]);
     assert!(decode(&row, "shop", false).unwrap().unwrap().last_request_age_ms.is_none(), "the server records nothing");
 }
+
+#[test]
+fn a_running_statement_is_maintenance_by_its_kind_without_its_text() {
+    use culprit_model::MaintenanceKind::*;
+    for (event, kind) in [
+        ("statement/sql/select", None),
+        ("statement/sql/alter_table", None),
+        ("statement/sql/create_index", Some(IndexCreate)),
+        ("statement/sql/optimize", Some(TableOptimize)),
+        ("statement/sql/analyze", Some(Statistics)),
+        ("statement/sql/repair", Some(TableRepair)),
+        ("statement/sql/check", Some(IntegrityCheck)),
+    ] {
+        let point = decode_point(&row_with(1, "Query", true, &[("statement_event", Value::from(event))]), "shop");
+        assert_eq!(point.statement_maintenance.and_then(|statement| statement.maintenance_kind()), kind, "{event}");
+        assert!(!point.statement.is_available());
+    }
+    let ended = decode_point(
+        &row_with(1, "Sleep", false, &[("statement_event", Value::from("statement/sql/optimize"))]),
+        "shop",
+    );
+    assert!(!ended.is_maintenance(), "the statement of an idle session has ended");
+}

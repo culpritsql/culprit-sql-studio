@@ -5,7 +5,8 @@
 //! and a page wait in another pool.
 
 use super::scripted_server::{
-    AZURE, Collector, Delivered, Owner, Reply, Right, Row, Script, Server, Wait, parsed, roles, string,
+    AZURE, Collector, Delivered, Owner, Reply, Right, Row, SLOW_MS, SOON_SLOW_MS, Script, Server, Wait, parsed, roles,
+    string,
 };
 use chrono::{DateTime, Utc};
 use culprit_mssql::activity::reads::held::current_request_work_fixture as current_work;
@@ -144,9 +145,10 @@ impl Case {
     /// Runs it, checks everything that it names, and returns when each question was asked.
     pub(super) async fn holds(self) -> Vec<(&'static str, DateTime<Utc>)> {
         let neighbor =
-            Wait { session: NEIGHBOR, kind: "OLEDB", page: "", ms: 65_000, has_statement: true, owner: Owner::Nobody };
+            Wait { session: NEIGHBOR, kind: "OLEDB", page: "", ms: SLOW_MS, has_statement: true, owner: Owner::Nobody };
         // It becomes a long-running request too, so it also gets the general question.
-        let page_wait = Wait { session: 101, kind: "PAGELATCH_EX", page: "7:1:4144", ms: 10_000, ..neighbor.clone() };
+        let page_wait =
+            Wait { session: 101, kind: "PAGELATCH_EX", page: "7:1:4144", ms: SOON_SLOW_MS, ..neighbor.clone() };
         let lasts = self.ends_after.unwrap_or(POLLS);
         let session = self.trigger.session;
         let mut shop = Server::new(SHOP, vec![vec![self.trigger, neighbor.clone()]; lasts]);

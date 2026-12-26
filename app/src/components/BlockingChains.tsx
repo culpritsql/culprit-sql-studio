@@ -156,6 +156,10 @@ function maintenanceLabel(kind: MaintenanceKind): string {
       return t("view.maintenance.kind.table_optimize");
     case "table-repair":
       return t("view.maintenance.kind.table_repair");
+    case "backup":
+      return t("view.maintenance.kind.backup");
+    case "integrity-check":
+      return t("view.maintenance.kind.integrity_check");
   }
 }
 

@@ -52,7 +52,7 @@ impl PopulationCase {
             owners: Vec::new(),
             resources: None,
         });
-        first.elapsed_ms = Some(culprit_model::Counter::new(120_000));
+        first.elapsed_ms = Some(culprit_model::Counter::new(420_000));
         let mut second = first.clone();
         second.key.session.id = "52".into();
         let (mut source, parent, _) = frame(1, vec![first.clone(), second.clone()], true);

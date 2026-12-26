@@ -1501,7 +1501,7 @@ fn activity_row() -> culprit_core::telemetry::ActivityObservation {
         command: Some("SELECT".into()),
         last_request_age_ms: None,
         open_transactions: Some(0),
-        elapsed_ms: Some(Counter::new(100_000)),
+        elapsed_ms: Some(Counter::new(400_000)),
         transaction_age_ms: None,
         session_counters: ActivityCounters::default(),
         request_counters: Some(ActivityCounters { cpu_ms: Some(Counter::new(0)), ..ActivityCounters::default() }),
@@ -1531,12 +1531,12 @@ fn activity_rows(scenario: Scenario, step: usize) -> Vec<culprit_core::telemetry
     let mut row = activity_row();
     if matches!(scenario, Scenario::ActivityQualifiedSequence) {
         row.key.session.generation = "2020-01-01T05:00:00.000000Z".into();
-        let request_start = "2020-01-01T05:58:20Z";
+        let request_start = "2020-01-01T05:53:20Z";
         row.key.request = Some(NativeActivityIdentity { id: "statement".into(), generation: request_start.into() });
         row.scope = ActivityScopeBasis::SessionDatabase;
         row.state = "active".into();
         row.command = None;
-        row.elapsed_ms = Some(Counter::new(100_000 + step as u64 * 60_000));
+        row.elapsed_ms = Some(Counter::new(400_000 + step as u64 * 60_000));
         row.statement_identity = Some(culprit_postgres_knowledge::family::activity::statement_identity(
             &row.key.session.id,
             &row.key.session.generation,

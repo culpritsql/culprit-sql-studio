@@ -22,21 +22,35 @@ pub const MIN_ACTIVITY_POLL_SECONDS: u32 = 60;
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct ActivityPolicy {
     pub blocked_after_ms: u32,
-    pub running_after_ms: u32,
+    /// Only what an operator chose. `None` leaves it to [`Self::running_limit_ms`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub running_after_ms: Option<u32>,
 }
+
+/// A request that can't go on for this long is blocked.
+pub const BLOCKED_AFTER_MS: u32 = 30_000;
+/// From when on a request runs for long if nobody chose a value and nobody knows how long it usually takes.
+pub const UNKNOWN_RUN_MS: u32 = 5 * 60 * 1_000;
 impl Default for ActivityPolicy {
     fn default() -> Self {
-        Self { blocked_after_ms: 30_000, running_after_ms: 60_000 }
+        Self { blocked_after_ms: BLOCKED_AFTER_MS, running_after_ms: None }
     }
 }
 impl ActivityPolicy {
     pub fn validate(&self) -> Result<()> {
         if !(1_000..=604_800_000).contains(&self.blocked_after_ms)
-            || !(1_000..=604_800_000).contains(&self.running_after_ms)
+            || self.running_after_ms.is_some_and(|after| !(1_000..=604_800_000).contains(&after))
         {
             return Err(Error::invalid(t!("collection.invalid_budget")));
         }
         Ok(())
+    }
+
+    /// From when on the duration of a request is worth an incident. `None` if it never is: a backup or an index build
+    /// takes as long as the data is large. If it blocks somebody, that opens the incident.
+    pub fn running_limit_ms(&self, is_maintenance: bool) -> Option<u32> {
+        self.running_after_ms.or((!is_maintenance).then_some(UNKNOWN_RUN_MS))
     }
 }
 

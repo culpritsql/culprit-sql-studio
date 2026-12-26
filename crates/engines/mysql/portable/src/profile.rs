@@ -1139,6 +1139,8 @@ fn classify_non_create(tokens: &[Token<'_>]) -> Result<Option<MaintenanceKind>> 
         MaintenanceKind::TableRepair
     } else if word(tokens, 0, "ANALYZE") {
         MaintenanceKind::Statistics
+    } else if word(tokens, 0, "CHECK") && word(tokens, 1, "TABLE") {
+        MaintenanceKind::IntegrityCheck
     } else {
         return Ok(None);
     };

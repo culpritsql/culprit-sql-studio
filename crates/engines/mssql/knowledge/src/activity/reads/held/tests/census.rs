@@ -533,3 +533,15 @@ async fn same_census_reader_retains_unrelated_idle_pool_sessions_and_native_comp
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     assert_eq!(reader.query_count(), 1);
 }
+
+#[test]
+fn a_backup_is_maintenance_by_its_command_also_without_its_text_and_in_the_archive() {
+    for (command, is_maintenance) in [("BACKUP DATABASE", true), ("SELECT", false)] {
+        let row = replace(&census_row(42, Some(0), "Running"), &[("command", Val::Text(command.into()))]);
+        let mut point = rows::record(&row).unwrap().unwrap().into_redacted_point();
+        assert!(!point.statement.is_available());
+        assert_eq!(point.is_maintenance(), is_maintenance, "{command}");
+        point.redact_for_grammar(culprit_mssql_portable::PROFILE.grammar);
+        assert_eq!(point.is_maintenance(), is_maintenance, "{command} in the archive");
+    }
+}

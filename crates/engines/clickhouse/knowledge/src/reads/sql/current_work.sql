@@ -4,7 +4,8 @@ SELECT hostName() AS node, user, query_id, current_database AS database,
     if(memory_usage >= 0, toNullable(toUInt64(memory_usage)), NULL) AS memory_bytes,
     if(mapContains(ProfileEvents, 'UserTimeMicroseconds') AND mapContains(ProfileEvents, 'SystemTimeMicroseconds'),
        ProfileEvents['UserTimeMicroseconds'] + ProfileEvents['SystemTimeMicroseconds'], NULL) AS cpu_us,
-    if(mapContains(ProfileEvents, 'SleepFunctionMicroseconds'), ProfileEvents['SleepFunctionMicroseconds'], NULL) AS slept_us
+    if(mapContains(ProfileEvents, 'SleepFunctionMicroseconds'), ProfileEvents['SleepFunctionMicroseconds'], NULL) AS slept_us,
+    upper(extract(query, '^(?i)\\s*(OPTIMIZE|BACKUP|CHECK)\\s')) AS maintenance
 FROM system.processes
 WHERE is_initial_query = 1 AND current_database = currentDatabase() AND query_id != queryID()
     AND NOT match(query_id, {culprit_id_pattern:String}) AND NOT startsWith(query, '/* culprit */')

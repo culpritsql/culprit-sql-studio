@@ -45,7 +45,7 @@ async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &Cancella
     eprintln!("owned mssql output retention phase: capture basis Activity");
     let basis =
         Box::pin(capture(&mut captures, &endpoint, CollectionSelection::plain_activity(), cancellation)).await?;
-    let policy = ActivityPolicy { blocked_after_ms: 1000, running_after_ms: 1000 };
+    let policy = ActivityPolicy { blocked_after_ms: 1000, running_after_ms: Some(1000) };
     eprintln!("owned mssql output retention phase: select episodes");
     let (output_ep, output_focus, output_exec, lock_ep, lock_focus) =
         select_episodes(&basis, &output_id, &waiter_id, &policy)?;

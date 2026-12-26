@@ -5,7 +5,7 @@ use crate::{
     reads::ProcessRow,
 };
 use culprit_model::{
-    NativeIdentity,
+    NativeIdentity, StatementMaintenance,
     identity::{ActivityKey, ActivityScopeBasis, FocusedRequestBinding, FocusedRequestMembership},
 };
 use culprit_protocol::{
@@ -104,8 +104,13 @@ impl ActivityFrame {
         let rows: Vec<_> = self
             .rows
             .iter()
-            .filter_map(|row| row.activity(self.clocks.processes, &self.context.observed_until))
-            .map(CurrentRequestWork::into_activity_row)
+            .filter_map(|row| {
+                let work = row.activity(self.clocks.processes, &self.context.observed_until)?;
+                let mut request: RequestPoint<Session, Lock> = work.into_activity_row();
+                request.statement_maintenance =
+                    row.maintenance().map(|kind| StatementMaintenance::Maintenance { kind });
+                Some(request)
+            })
             .collect();
         let observations = rows.len() as u32;
         // The native reader can omit other users. Absence cannot establish recovery.

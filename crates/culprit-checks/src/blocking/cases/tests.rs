@@ -1,8 +1,8 @@
 use super::*;
 use crate::blocking::made_up_engine::{Point, idle_session, in_transaction, index, request, session_owner, waits_on};
 use crate::blocking::stopped_waiting;
-use culprit_model::{ActivityScopeBasis, Counter};
-use culprit_protocol::{ActivityBlockingStatus, ActivityWaitOwner, UnknownWaitOwner};
+use culprit_model::{ActivityScopeBasis, Counter, MaintenanceKind, StatementMaintenance};
+use culprit_protocol::{ActivityBlockingStatus, ActivityWaitOwner, UnknownWaitOwner, collector_fleet::ActivityPolicy};
 
 fn session(id: &str) -> ActivityWaitOwner {
     session_owner(&request::<std::convert::Infallible>(id))
@@ -162,29 +162,34 @@ fn waiters_without_a_named_blocker_are_a_case_each() {
 #[test]
 fn whoever_only_waited_is_covered_and_whoever_ran_for_long_is_not() {
     let mut own = waiter("61", Some(session("51")), 1_000);
-    own.elapsed_ms = Some(Counter::new(200_000));
+    own.elapsed_ms = Some(Counter::new(400_000));
     let mut untimed = behind("62", "51");
     untimed.elapsed_ms = None;
     let mut busy = request("63");
-    busy.elapsed_ms = Some(Counter::new(200_000));
+    busy.elapsed_ms = Some(Counter::new(400_000));
     let mut elsewhere = behind("64", "55");
     elsewhere.scope = ActivityScopeBasis::OtherDatabase;
+    let mut build = waiter("65", Some(session("51")), 1_000);
+    build.elapsed_ms = Some(Counter::new(400_000));
+    build.statement_maintenance = Some(StatementMaintenance::Maintenance { kind: MaintenanceKind::IndexCreate });
     let rows = [
-        waiter("60", Some(session("51")), 200_000),
+        waiter("60", Some(session("51")), 400_000),
         own,
         untimed,
         busy,
         elsewhere,
         idle("51", "9001"),
         idle("55", "9004"),
+        build,
     ];
     let index = index(&rows);
     let waits = Waits::for_locks(&index, true);
-    let covered = |condition, at: usize| waits.cover(condition, &rows[at], 60_000);
+    let covered = |condition, at: usize| waits.cover(condition, &rows[at], &ActivityPolicy::default());
     use ActivityCondition::{Blocked, IdleBlocker, LongRunning};
     assert!(covered(Blocked, 0) && !covered(Blocked, 3), "only a lock wait has a case of its group");
     assert!(covered(LongRunning, 0) && !covered(LongRunning, 1) && !covered(LongRunning, 3));
     assert!(!covered(LongRunning, 2), "nobody measured how long it ran");
+    assert!(covered(LongRunning, 7), "an index build takes as long as it takes");
     assert!(covered(IdleBlocker, 5));
     assert!(!covered(IdleBlocker, 6), "only sessions of another database wait for it");
 }

@@ -145,7 +145,7 @@ pub fn readable_secondary_original(engine: EngineId) -> ReadableSecondaryOrigina
         let SourcePartition::InstanceLocal { epoch: actual, .. } = &mut source.partition else { panic!() };
         *actual = Some(epoch);
     }
-    actor.elapsed_ms = Some(culprit_model::Counter::new(120_000));
+    actor.elapsed_ms = Some(culprit_model::Counter::new(420_000));
     actor.wait = None;
     actor.waiting_on_lock = Some(false);
     actor.idle = false;

@@ -236,8 +236,9 @@ mod tests {
             elapsed_ms: Some(culprit_model::Counter::new(60_000)),
             waiting_on_lock: Some(true),
             wait_elapsed_ms,
+            is_maintenance: false,
         };
-        let policy = ActivityPolicy { running_after_ms: 60_000, blocked_after_ms: 30_000 };
+        let policy = ActivityPolicy { running_after_ms: Some(60_000), blocked_after_ms: 30_000 };
         let refused = ActivityIndex::new([&row])
             .unwrap()
             .select_activity(&policy, true, |_| timing(Some(culprit_model::Counter::new(30_000))))
@@ -249,6 +250,30 @@ mod tests {
         let outside =
             index.select_activity(&policy, false, |_| timing(Some(culprit_model::Counter::new(30_000)))).unwrap();
         assert!(outside.keys.is_empty());
+        for (chosen, is_maintenance, elapsed, is_long) in [
+            (None, false, 299_999, false),
+            (None, false, 300_000, true),
+            (None, true, 86_400_000, false),
+            (Some(60_000), false, 59_999, false),
+            (Some(60_000), false, 60_000, true),
+            (Some(60_000), true, 60_000, true),
+            (Some(600_000), false, 599_999, false),
+        ] {
+            let policy = ActivityPolicy { running_after_ms: chosen, ..ActivityPolicy::default() };
+            let seen = index
+                .select_activity(&policy, true, |_| ActivityTiming {
+                    elapsed_ms: Some(culprit_model::Counter::new(elapsed)),
+                    is_maintenance,
+                    ..timing(None)
+                })
+                .unwrap();
+            let found = seen.conditions.get(&row.key).is_some_and(|all| all.contains(&ActivityCondition::LongRunning));
+            assert_eq!(found, is_long, "{chosen:?}, maintenance {is_maintenance}, {elapsed} ms");
+        }
+        let blocked =
+            |_: &_| ActivityTiming { is_maintenance: true, ..timing(Some(culprit_model::Counter::new(30_000))) };
+        let blocked = index.select_activity(&ActivityPolicy::default(), true, blocked).unwrap();
+        assert_eq!(blocked.conditions[&row.key], [ActivityCondition::Blocked], "maintenance that waits for a lock");
         let unknown_wait = index.select_activity(&policy, true, |_| timing(None)).unwrap();
         assert_eq!(unknown_wait.conditions[&row.key], [ActivityCondition::LongRunning]);
         let measured =

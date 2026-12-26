@@ -513,7 +513,26 @@ fn classify_non_create(tokens: &[Token<'_>]) -> Result<Option<MaintenanceKind>> 
         name_end(tokens, 2).ok_or_else(invalid)?;
         return Ok(Some(MaintenanceKind::Statistics));
     }
+    if word(tokens, 0, "BACKUP") && (word(tokens, 1, "DATABASE") || word(tokens, 1, "LOG")) {
+        return Ok(Some(MaintenanceKind::Backup));
+    }
+    let checks = ["CHECKDB", "CHECKTABLE", "CHECKFILEGROUP", "CHECKALLOC", "CHECKCATALOG", "CHECKCONSTRAINTS"];
+    if word(tokens, 0, "DBCC") && checks.iter().any(|check| word(tokens, 1, check)) {
+        return Ok(Some(MaintenanceKind::IntegrityCheck));
+    }
     Ok(None)
+}
+
+/// The work that `sys.dm_exec_requests.command` names. It's there also when the text of the statement isn't.
+#[cfg(feature = "native-profile")]
+pub fn maintenance_command(command: &str) -> Option<MaintenanceKind> {
+    match command {
+        "BACKUP DATABASE" | "BACKUP LOG" => Some(MaintenanceKind::Backup),
+        "CREATE INDEX" => Some(MaintenanceKind::IndexCreate),
+        "UPDATE STATISTICS" => Some(MaintenanceKind::Statistics),
+        _ if command.starts_with("DBCC") && command.contains("CHECK") => Some(MaintenanceKind::IntegrityCheck),
+        _ => None,
+    }
 }
 
 /// Keywords that can only start a T-SQL statement: at the top level after the first word they begin a second one.
@@ -804,6 +823,25 @@ pub fn mssql_statistics_target_for_readings(readings: &[Vec<Token<'_>>]) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "native-profile")]
+    #[test]
+    fn the_command_of_a_request_names_maintenance_and_no_other_work() {
+        use culprit_model::MaintenanceKind::*;
+        for (command, kind) in [
+            ("BACKUP DATABASE", Some(Backup)),
+            ("BACKUP LOG", Some(Backup)),
+            ("DBCC TABLE CHECK", Some(IntegrityCheck)),
+            ("CREATE INDEX", Some(IndexCreate)),
+            ("UPDATE STATISTICS", Some(Statistics)),
+            ("DBCC", None),
+            ("RESTORE DATABASE", None),
+            ("UPDATE", None),
+            ("SELECT", None),
+        ] {
+            assert_eq!(super::maintenance_command(command), kind, "{command}");
+        }
+    }
 
     #[test]
     fn a_definition_shows_its_name_and_hides_its_body() {

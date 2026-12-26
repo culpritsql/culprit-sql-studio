@@ -14,17 +14,18 @@ use culprit_postgres_provider::native_test_support::ReadableSecondaryFixture;
 use culprit_protocol::secondary_recovery::{RecoveryReaderEvidence, RecoveryReaderRole};
 use culprit_protocol::{
     CollectionStatus, CollectionSubject, FleetCollectionEvent, OutboxLimits, SourceShutdown, TelemetryStream,
-    collector_fleet::ActivityPolicy,
 };
 
 const QUESTION: SourceReadQuestion = SourceReadQuestion::ReadableSecondaryRecovery;
 const ACTIVITY: &str = "postgres.activity";
+/// The operator of this server wants to know about a long request after a minute, so the test needn't wait for five.
+const LONG_AFTER_MS: u32 = 60_000;
 
 /// One poll can't know whether a request works in rounds. The first one that sees the reader for long enough after another
 /// poll opens the incident.
 fn polls_until_the_incident() -> usize {
     let period_ms = 1000 * default_period(ACTIVITY);
-    1 + ActivityPolicy::default().running_after_ms.div_ceil(period_ms) as usize
+    1 + LONG_AFTER_MS.div_ceil(period_ms) as usize
 }
 
 #[tokio::test]
@@ -113,8 +114,12 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
     Box::pin(fixture.prepare()).await;
     Box::pin(fixture.wait_for_running_reader()).await;
     let directory = owned::automatic_directory("readable-secondary").unwrap();
-    let (config, workspace, plan) =
+    let (config, workspace, mut plan) =
         configured_spec(&fixture.specification, "CULPRIT_PG_REPLICATION_PASSWORD", &directory);
+    let schedules = &mut plan.inventory.as_mut().unwrap().targets[0].schedules;
+    let activity = schedules.iter_mut().find(|schedule| schedule.id == ACTIVITY).unwrap();
+    let ScheduledCollection::Activity { policy } = &mut activity.collection else { panic!("polls") };
+    policy.running_after_ms = Some(LONG_AFTER_MS);
     let inventory = plan.inventory.as_ref().unwrap();
     let journal = FleetJournal::open(&directory.join("fleet"), inventory, &config.shard).await.unwrap();
     let outbox_path = directory.join("outbox");
@@ -174,7 +179,7 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
     );
     let original=baseline.rows.iter().find(|row| matches!(&row.row.record,TelemetryRecord::Activity(actor) if actor.key.session == fixture.reader_identity)).unwrap();
     let TelemetryRecord::Activity(victim) = &original.row.record else { panic!() };
-    assert!(victim.elapsed_ms.unwrap().get() >= u64::from(ActivityPolicy::default().running_after_ms));
+    assert!(victim.elapsed_ms.unwrap().get() >= u64::from(LONG_AFTER_MS));
     let (observation, point) = selected
         .rows
         .iter()
@@ -353,7 +358,7 @@ fn write_receipt(receipt: RecoveryReceipt<'_>) {
         "source_point":receipt.point,"independent_native_relation_edge":receipt.oracle,
         "same_reset_native_changes_across_actual_points":receipt.changes,"qualification_endpoint_metrics":receipt.endpoint_metrics,"qualification_endpoint_queries_including_setup":receipt.endpoint_queries,
         "ended_identity_metrics":receipt.ended_metrics,"ended_identity_queries_including_setup":receipt.ended_queries,"stored_incident":receipt.incident,
-        "threshold_running_ms":ActivityPolicy::default().running_after_ms,"activity_polls_before_the_question":polls_until_the_incident(),
+        "threshold_running_ms":LONG_AFTER_MS,"activity_polls_before_the_question":polls_until_the_incident(),
         "source_query_ceiling_including_setup":9,"source_cpu":null,"source_cost_measured":false,
         "cross_point_delta_is_not_one_capture":true,"default_cadence_recovery_not_exercised":true,
     })).unwrap();

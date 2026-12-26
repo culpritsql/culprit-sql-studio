@@ -626,8 +626,17 @@ fn sequence_allocation_advice(_server: ServerPolicyInput<'_>) -> SequenceAllocat
 
 #[cfg(feature = "native-profile")]
 fn classify_maintenance(tokens: &[SqlToken<'_>]) -> culprit_model::Result<Option<MaintenanceKind>> {
-    Ok((word(tokens, 0, "OPTIMIZE") && word(tokens, 1, "TABLE") && tokens.len() > 2)
-        .then_some(MaintenanceKind::TableOptimize))
+    Ok(if tokens.len() < 3 {
+        None
+    } else if word(tokens, 0, "OPTIMIZE") && word(tokens, 1, "TABLE") {
+        Some(MaintenanceKind::TableOptimize)
+    } else if word(tokens, 0, "BACKUP") {
+        Some(MaintenanceKind::Backup)
+    } else if word(tokens, 0, "CHECK") && (word(tokens, 1, "TABLE") || word(tokens, 1, "ALL")) {
+        Some(MaintenanceKind::IntegrityCheck)
+    } else {
+        None
+    })
 }
 
 fn leading_wildcard_wording(_: bool, _: &str) -> Message {

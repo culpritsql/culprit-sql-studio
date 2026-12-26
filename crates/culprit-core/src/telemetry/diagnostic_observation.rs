@@ -117,10 +117,11 @@ pub fn observe_diagnostic_activity(
             let mut signals = signals(row, conditions, uncertain, policy, source.target.engine());
             signals.retain(|signal| {
                 let speaks_for_others = longest.contains(&row.key) || *signal != blocked(&row.key);
-                let limit = policy.running_after_ms;
+                let limit = policy.running_limit_ms(row.is_maintenance());
+                let runs_long = limit.is_some_and(|limit| is_long_at_work(row, before, &watch, limit));
                 let covered = matches!(signal, DiagnosticSignal::Activity { condition, .. }
-                    if waits.cover(*condition, row, limit)
-                        || *condition == ActivityCondition::LongRunning && !is_long_at_work(row, before, &watch, limit));
+                    if waits.cover(*condition, row, policy)
+                        || *condition == ActivityCondition::LongRunning && !runs_long);
                 batch.is_ongoing(signal) || speaks_for_others && !covered
             });
             of_requests.extend(signals.into_iter().map(|signal| (signal, row)));

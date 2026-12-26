@@ -91,8 +91,9 @@ pub struct ActivityPoint<Session, Lock> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub previous: Option<PreviousRequest>,
-    /// Typed maintenance classification derived once at ingress from the original statement text
-    /// before S5 cuts maintenance statements. Carries only a closed enum, never SQL text or relation names.
+    /// Typed maintenance classification derived once at ingress, from the original statement text before S5 cuts
+    /// maintenance statements, or from what the server calls the work if it doesn't show the text. Carries only a closed
+    /// enum, never SQL text or relation names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub statement_maintenance: Option<StatementMaintenance>,
@@ -259,16 +260,13 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
         } = self;
         public((session_context, blocking_status, waiting_on_lock, key, idle, scope, state, database, command));
         public((last_request_age_ms, open_transactions, elapsed_ms, transaction_age_ms, session_counters));
-        public((request_counters, wait, query_hash, statement_identity));
+        public((request_counters, wait, query_hash, statement_identity, statement_maintenance));
         if let Some(code) = code {
             code.redact_for_grammar(grammar);
         }
         statement.redact_for_grammar(grammar);
         if let Some(previous) = previous {
             previous.redact_for_grammar(grammar);
-        }
-        if !statement.is_available() {
-            *statement_maintenance = None;
         }
         if let Some(client) = client {
             client.hide_secrets();
@@ -283,8 +281,15 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
             elapsed_ms: self.elapsed_ms,
             waiting_on_lock: self.waiting_on_lock,
             wait_elapsed_ms: self.wait.as_ref().and_then(|wait| wait.elapsed_ms),
+            is_maintenance: self.is_maintenance(),
         }
     }
+
+    /// Only the statement that runs now counts, so a procedure isn't maintenance because of an earlier one.
+    pub fn is_maintenance(&self) -> bool {
+        self.statement_maintenance.and_then(StatementMaintenance::maintenance_kind).is_some()
+    }
+
     pub fn blocking_uncertain(&self, policy: &crate::collector_fleet::ActivityPolicy) -> bool {
         self.timing().blocking_uncertain(&self.key, policy, false)
     }
