@@ -4,8 +4,8 @@ use crate::outbox::{
     repository::CaptureJournal,
 };
 use culprit_model::{
-    Counter, Digest, NativeIdentity, derived_diagnosis::DerivedParticipantRole, plan::DefinitionPayload,
-    wait_resources::WaitResourceKind,
+    CaptureRevision, Counter, Digest, NativeIdentity, derived_diagnosis::DerivedParticipantRole,
+    plan::DefinitionPayload, wait_resources::WaitResourceKind,
 };
 use culprit_protocol::{
     DiagnosticEvidenceRef, EvidenceOrigin, NativeRecordIdentity, REPRESENTATION_VERSION, TelemetryStream, batch_id,
@@ -25,9 +25,9 @@ fn row(id: &str) -> ObservedWaitResource {
     ObservedWaitResource { kind: WaitResourceKind::DataLock, native: NativeIdentity::new(id) }
 }
 
-/// The row of the capture that shows the session.
+/// The row of the capture that shows what waited.
 fn seen_in(capture: &DiagnosticCaptureRef) -> DiagnosticEvidenceRef {
-    let stream = TelemetryStream::ActivityObservations;
+    let stream = TelemetryStream::QueryRuntime;
     DiagnosticEvidenceRef {
         origin: EvidenceOrigin::Capture,
         manifest_sha256: capture.manifest_sha256.clone(),
@@ -49,8 +49,10 @@ fn page(hour: u32, waited_for: Option<ObservedWaitResource>, longest: Option<u64
     let mut session = DerivedParticipant::new(None, DerivedWhen::Unknown, [DerivedParticipantRole::Affected]);
     session.statements.push(DerivedParticipantStatement::Suffered { statement: DerivedStatement::new(sql) });
     let digest = Digest::json(&hour).unwrap().as_str().to_owned();
+    let number = (hour + 1).to_string();
+    let revision = CaptureRevision { outbox_id: digest.clone(), owner_epoch: "1".into(), sequence: number };
     let capture = DiagnosticCaptureRef {
-        capture: CaptureIdentity { observation_id: format!("poll {hour}"), revision: None },
+        capture: CaptureIdentity { observation_id: format!("poll {hour}"), revision: Some(revision) },
         manifest_sha256: digest.as_str().into(),
         source_scope_id: digest,
     };
