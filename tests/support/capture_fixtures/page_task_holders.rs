@@ -184,7 +184,6 @@ pub fn page_task_holder_fixture(case: PageTaskHolderCase) -> PageTaskHolderFixtu
             coverage.error_code = Some(culprit_model::ErrorCode::PermissionDenied);
             coverage.stopped = Some(CollectionStop::SourceUnavailable);
         }
-        PageTaskHolderCase::OversizedSql => coverage.stopped = Some(CollectionStop::ByteLimit),
         _ => {}
     }
     let source = CollectionDescription {

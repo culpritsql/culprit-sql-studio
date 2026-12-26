@@ -45,32 +45,24 @@ impl HolderRead {
         coverage
     }
 
-    /// Task or payload source unavailability takes precedence over oversized payload truncation.
+    /// Whether the server refused a part. A statement that is too large says so itself, and no row is missing then.
     pub fn stopped<'a>(
         task_visibility_unavailable: bool,
         payloads: impl IntoIterator<Item = &'a culprit_model::plan::DefinitionPayload>,
     ) -> Option<CollectionStop> {
         use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
-        let mut oversized = false;
-        let mut source_unavailable = false;
-        for payload in payloads {
-            oversized |= matches!(payload, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized });
-            source_unavailable |= matches!(
+        let is_refused = |payload: &DefinitionPayload| {
+            matches!(
                 payload,
                 DefinitionPayload::Unavailable {
                     reason: PayloadUnavailable::SourceUnavailable
                         | PayloadUnavailable::Restricted
                         | PayloadUnavailable::BeingChanged
                 }
-            );
-        }
-        if task_visibility_unavailable || source_unavailable {
-            Some(CollectionStop::SourceUnavailable)
-        } else if oversized {
-            Some(CollectionStop::ByteLimit)
-        } else {
-            None
-        }
+            )
+        };
+        let is_unread = task_visibility_unavailable || payloads.into_iter().any(is_refused);
+        is_unread.then_some(CollectionStop::SourceUnavailable)
     }
 }
 
@@ -369,15 +361,14 @@ mod tests {
     use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 
     #[test]
-    fn holder_stop_prefers_source_unavailable_over_oversized_payload() {
+    fn a_statement_that_is_too_large_does_not_stop_the_read_of_a_holder() {
         let oversized = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized };
         let unavailable = DefinitionPayload::Unavailable { reason: PayloadUnavailable::SourceUnavailable };
         let not_collected = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
 
         assert_eq!(HolderRead::stopped(true, [&oversized]), Some(CollectionStop::SourceUnavailable));
         assert_eq!(HolderRead::stopped(false, [&oversized, &unavailable]), Some(CollectionStop::SourceUnavailable));
-        assert_eq!(HolderRead::stopped(false, [&oversized]), Some(CollectionStop::ByteLimit));
-        assert_eq!(HolderRead::stopped(false, [&not_collected]), None);
+        assert_eq!(HolderRead::stopped(false, [&oversized, &not_collected]), None);
     }
 
     #[test]

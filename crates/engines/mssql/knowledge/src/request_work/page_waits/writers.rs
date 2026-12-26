@@ -76,28 +76,7 @@ pub struct WriterRead {
 
 impl WriterRead {
     pub fn coverage(&self) -> culprit_model::StateSourceCoverage {
-        let mut coverage = super::capture::page_coverage(1).with_unread_counts(self.unread_counts.clone());
-        coverage.stopped = self.observation.stopped();
-        coverage
-    }
-}
-
-impl NativeWriterObservation {
-    /// Any candidate plan or statement truncated by size limits marks the capture stopped at `ByteLimit`.
-    pub fn stopped(&self) -> Option<CollectionStop> {
-        use culprit_model::plan::PayloadUnavailable;
-        self.candidates
-            .iter()
-            .any(|candidate| {
-                matches!(candidate.plan, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized })
-                    || candidate.request.as_ref().is_some_and(|request| {
-                        matches!(
-                            request.statement,
-                            DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized }
-                        )
-                    })
-            })
-            .then_some(CollectionStop::ByteLimit)
+        super::capture::page_coverage(1).with_unread_counts(self.unread_counts.clone())
     }
 }
 
@@ -340,27 +319,23 @@ mod tests {
     }
 
     #[test]
-    fn stopped_reports_byte_limit_only_when_a_candidate_plan_or_statement_is_oversized() {
-        let not_collected = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+    fn a_plan_or_statement_that_is_too_large_says_so_itself_and_is_no_missing_row() {
         let oversized = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized };
         let available = DefinitionPayload::sql_with_grammar("SELECT 1", culprit_mssql_portable::PROFILE.grammar());
-
-        assert_eq!(observation(vec![]).stopped(), None);
-        assert_eq!(
-            observation(vec![
-                candidate(not_collected.clone(), None),
-                candidate(available.clone(), Some(activity_point(not_collected.clone()))),
-            ])
-            .stopped(),
-            None
-        );
-        assert_eq!(
-            observation(vec![candidate(oversized.clone(), Some(activity_point(available.clone())))]).stopped(),
-            Some(CollectionStop::ByteLimit)
-        );
-        assert_eq!(
-            observation(vec![candidate(available, Some(activity_point(oversized)))]).stopped(),
-            Some(CollectionStop::ByteLimit)
-        );
+        for writer in [
+            candidate(oversized.clone(), Some(activity_point(available.clone()))),
+            candidate(available, Some(activity_point(oversized))),
+        ] {
+            let context = NativeReadContext {
+                target: culprit_model::DatabaseIdentity::server(crate::ID, "shop", "sql.internal", 1433, None).into(),
+                partition: culprit_protocol::SourcePartition::Target,
+                database_writable: Some(true),
+                observed_from: "2026-01-01T00:00:00Z".into(),
+                observed_until: "2026-01-01T00:00:01Z".into(),
+            };
+            let read = WriterRead { context, observation: observation(vec![writer]), unread_counts: Vec::new() };
+            let coverage = read.coverage();
+            assert_eq!((coverage.state, coverage.stopped), (culprit_model::SourceState::Partial, None));
+        }
     }
 }

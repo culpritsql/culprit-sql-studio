@@ -218,10 +218,7 @@ async fn optional_sql_permission_and_size_failures_preserve_native_actor_and_dis
         let (mut source, _) = source(replies, &request, None);
         let description = source.describe().await.unwrap();
         let coverage = &description.observation.snapshot().unwrap().sources[0];
-        assert_eq!(
-            coverage.stopped,
-            Some(if oversized { CollectionStop::ByteLimit } else { CollectionStop::SourceUnavailable })
-        );
+        assert_eq!(coverage.stopped, (!oversized).then_some(CollectionStop::SourceUnavailable));
         assert_eq!(coverage.error_code, (!oversized).then_some(ErrorCode::PermissionDenied));
         let CollectionRead::Page { records, .. } =
             source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
