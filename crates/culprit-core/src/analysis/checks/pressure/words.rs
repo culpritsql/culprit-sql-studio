@@ -18,7 +18,10 @@ use culprit_model::{
     catalog::Setting,
     resources::{OpenTransaction, Signal},
 };
-use culprit_mssql::resources::scan_pressure::signals::{pending_grants_signal, threadpool_now_signal};
+use culprit_mssql::{
+    facts::scan::edit_statement_grants,
+    resources::scan_pressure::signals::{pending_grants_signal, threadpool_now_signal},
+};
 
 /// Every word a finding shows, a part a line, with what it concludes beside: what these tests pin.
 pub(crate) fn words(snapshot: &Snapshot, f: &Finding) -> String {
@@ -217,16 +220,19 @@ fn memory_grant_words() {
     let mut named = with_signals(culprit_portable_roster::engine_ids::MSSQL, vec![pending_grants_signal(6.0)]);
     crate::analysis::statement_grant_fixture::install(&mut named);
     let mut last_balanced = named.clone();
-    let row = &mut last_balanced.pressure.as_mut().unwrap().native.grants[0].observations[0];
-    row.last_grant_kibibytes = Some(Counter::new(102_400));
-    row.last_used_kibibytes = Some(Counter::new(61_440));
-    row.min_grant_kibibytes = Some(Counter::new(102_400));
+    edit_statement_grants(&mut last_balanced, |reads| {
+        let row = &mut reads[0].observations[0];
+        row.last_grant_kibibytes = Some(Counter::new(102_400));
+        row.last_used_kibibytes = Some(Counter::new(61_440));
+        row.min_grant_kibibytes = Some(Counter::new(102_400));
+    });
     let mut unknown = named.clone();
-    let read = &mut unknown.pressure.as_mut().unwrap().native.grants[0];
-    read.description.partition = culprit_protocol::SourcePartition::InstanceLocal { member: None, epoch: None };
-    read.observations[0].statement = culprit_model::plan::DefinitionPayload::Unavailable {
-        reason: culprit_model::plan::PayloadUnavailable::Restricted,
-    };
+    edit_statement_grants(&mut unknown, |reads| {
+        reads[0].description.partition = culprit_protocol::SourcePartition::InstanceLocal { member: None, epoch: None };
+        reads[0].observations[0].statement = culprit_model::plan::DefinitionPayload::Unavailable {
+            reason: culprit_model::plan::PayloadUnavailable::Restricted,
+        };
+    });
     let words = |snapshot: &Snapshot| {
         let finding = memory_grant(snapshot).remove(0);
         // Exact native identity and read isolation are asserted in scope_tests; these pins isolate user wording.

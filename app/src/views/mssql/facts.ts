@@ -59,6 +59,7 @@ export const taskSpace = (snapshot: HasObservations): TaskSpaceSnapshot | null =
 export const requestMemory = (snapshot: HasObservations): MssqlPayloadByKind["request-memory"] | null => firstMssqlOf(snapshot, "request-memory");
 export const instanceResources = (snapshot: HasObservations): MssqlPayloadByKind["instance-resources-read"] | null => firstMssqlOf(snapshot, "instance-resources-read");
 export const compilerAdmission = (snapshot: HasObservations): CompilerAdmissionSnapshot | null => firstMssqlOf(snapshot, "compiler-admission");
+export const statementGrants = (snapshot: HasObservations): MssqlPayloadByKind["statement-grants"][] => allMssqlOf(snapshot, "statement-grants");
 export const cleanupReads = (snapshot: HasObservations): CleanupSnapshot[] => allMssqlOf(snapshot, "cleanup");
 export const storageRead = (snapshot: HasObservations): StorageRead | null => firstMssqlOf(snapshot, "storage");
 export const databasePropertiesRead = (snapshot: HasObservations): DatabasePropertiesRead | null => firstMssqlOf(snapshot, "database-properties-read");

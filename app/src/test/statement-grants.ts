@@ -1,4 +1,5 @@
 import type { CollectionDescription } from "../gen/CollectionDescription";
+import type { Observation } from "../gen/Observation";
 import type { Snapshot } from "../gen/Snapshot";
 import type { StatementGrantReference } from "../gen/StatementGrantReference";
 import type { StatementGrantSnapshot } from "../gen/StatementGrantSnapshot";
@@ -45,11 +46,18 @@ export function statementGrantReference(read: StatementGrantSnapshot<CollectionD
   return { snapshot_key: "b".repeat(64), observation_key: "c".repeat(64), capture: structuredClone(read.capture), identity: structuredClone(row.context.identity) };
 }
 
+export function statementGrantObservation(read: StatementGrantSnapshot<CollectionDescription>): Observation {
+  return {
+    source: GRANT_SOURCE, scope: "database",
+    body: { kind: "engine", data: { engine: "mssql", fact: { kind: "statement-grants", data: read } } },
+  };
+}
+
 export function statementGrantSnapshot(reads = [statementGrantRead()]): Snapshot {
   const first = reads[0]?.description.target;
   return partial<Snapshot>({
     identity: first?.scope === "database" ? structuredClone(first.identity) : null,
-    server: { engine: "mssql", database: "fixture" }, pressure: { grants: reads },
+    server: { engine: "mssql", database: "fixture" }, observations: reads.map(statementGrantObservation),
     sources: [{ source: GRANT_SOURCE, state: "partial", reason: null }],
   });
 }

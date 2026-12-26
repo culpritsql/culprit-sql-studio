@@ -7,13 +7,14 @@ import type { StatementGrantReference } from "../../gen/StatementGrantReference"
 import type { StatementGrantSnapshot } from "../../gen/StatementGrantSnapshot";
 import type { StatementGrantStatistics } from "../../gen/StatementGrantStatistics";
 import { SOURCE_IDS } from "../../lib/health-sources";
+import { statementGrants } from "./facts";
 
 export type OriginalStatementGrant = { read: StatementGrantSnapshot<CollectionDescription>; row: StatementGrantStatistics };
 
 /** Locate one original row in this immutable report. Opaque backend keys are never recreated in the frontend. */
 export function originalStatementGrant(snapshot: Snapshot, reference: StatementGrantReference): OriginalStatementGrant | null {
   if (!reference.snapshot_key || !reference.observation_key) return null;
-  const reads = (snapshot.pressure?.grants ?? []).filter((read) => sameCapture(read.capture, reference.capture));
+  const reads = statementGrants(snapshot).filter((read) => sameCapture(read.capture, reference.capture));
   if (reads.length !== 1) return null;
   const read = reads[0]!;
   if (!eligibleRead(snapshot, read)) return null;

@@ -142,7 +142,7 @@ fn repeated_compilation_keeps_per_query_memory_separate_from_frequency_and_execu
     assert_eq!(memories[1].value, 16777216.0);
     assert_eq!(memories[2].value, 67108864.0);
     assert!(finding.caveats.iter().any(|caveat| caveat.contains("simultaneous memory")));
-    assert_eq!(snapshot.pressure.as_ref().map_or(0, |pressure| pressure.native.grants.len()), 0);
+    assert_eq!(culprit_mssql::facts::scan::statement_grants(&snapshot).count(), 0);
 }
 
 #[test]

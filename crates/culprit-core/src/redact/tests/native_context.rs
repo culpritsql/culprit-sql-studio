@@ -17,6 +17,7 @@ use culprit_model::{
 };
 use culprit_model::{identity::DatabaseIdentity, time::ResetMarker};
 use culprit_mssql::{
+    facts::scan::{edit_statement_grants, statement_grants},
     plan_cache::{grants::StatementGrantStatistics, runtime::CachedStatementContext},
     request_work::memory::{ExecutionGrantQueue, ExecutionGrantState, RequestGrantAssociation},
 };
@@ -255,8 +256,7 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
         captured_plan_id: Some("variant".into()),
         captured_plan: Some(plan.clone()),
     });
-    let pressure = snapshot.pressure.get_or_insert_default();
-    pressure.native.grants = vec![read.clone()];
+    edit_statement_grants(&mut snapshot, |reads| *reads = vec![read.clone()]);
     culprit_mssql::facts::scan::set_request_memory(&mut snapshot, Some(requests.clone())).unwrap();
     snapshot.workload.as_mut().unwrap().contributors = Some(contributors);
     assert!(
@@ -277,8 +277,7 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
         assert_eq!(plan.facts.memory_granted_kb, Some(4096.0));
         assert_eq!(plan.facts.memory_max_used_kb, Some(1024.0));
     }
-    let pressure = shared.pressure.as_ref().unwrap();
-    let shared_read = &pressure.native.grants[0];
+    let shared_read = statement_grants(&shared).next().unwrap();
     assert!(shared_read.is_valid());
     assert_eq!(shared_read.capture, read.capture);
     assert_eq!(shared_read.observations[0].context, read.observations[0].context);
@@ -310,24 +309,17 @@ fn sharing_keeps_unknown_source_owners_unknown_and_retains_their_independent_pos
     let read = grant_read(&context);
     let requests = current_grant(&context);
     assert!(read.is_valid() && requests.is_valid());
-    let pressure = snapshot.pressure.get_or_insert_default();
-    pressure.native.grants = vec![read.clone()];
+    edit_statement_grants(&mut snapshot, |reads| *reads = vec![read.clone()]);
     culprit_mssql::facts::scan::set_request_memory(&mut snapshot, Some(requests)).unwrap();
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-    let pressure = shared.pressure.as_ref().unwrap();
-    assert!(matches!(
-        pressure.native.grants[0].description.partition,
-        SourcePartition::InstanceLocal { member: None, epoch: None }
-    ));
-    assert_eq!(
-        pressure.native.grants[0].observations[0].total_used_kibibytes,
-        read.observations[0].total_used_kibibytes
-    );
+    let shared_read = statement_grants(&shared).next().unwrap();
+    assert!(matches!(shared_read.description.partition, SourcePartition::InstanceLocal { member: None, epoch: None }));
+    assert_eq!(shared_read.observations[0].total_used_kibibytes, read.observations[0].total_used_kibibytes);
     let current = culprit_mssql::facts::scan::request_memory(&shared).unwrap();
     assert!(!current.context.has_qualified_local_owner());
     assert_eq!(current.observations[0].granted_kibibytes, Some(Counter::new(4096)));
     assert_eq!(current.observations[0].scope, None);
-    assert!(pressure.native.grants[0].is_valid() && current.is_valid());
+    assert!(shared_read.is_valid() && current.is_valid());
 }
 
 #[test]

@@ -10,7 +10,6 @@ use crate::{
         CollectionDescription, MemberRules, NativeDataset, ReplicationFact, RowRules, SnapshotDataset,
         SourceObservation, SourceReadQuestion, TelemetryRecord, checked_wait_counters,
     },
-    waits::PressureNative,
 };
 use culprit_check_kit::{captured::Captured, evidence::limit_is_reached, outlook::EarlierLevels};
 use culprit_checks::{
@@ -66,7 +65,7 @@ macro_rules! none_of_its_own {
         })+
     };
 }
-none_of_its_own!(NativeSnapshotFacts, PressureNative, NativeIndexFacts, NativeQueryCosts);
+none_of_its_own!(NativeSnapshotFacts, NativeIndexFacts, NativeQueryCosts);
 
 impl From<NativeIndexFacts> for Option<Infallible> {
     fn from(_: NativeIndexFacts) -> Self {
@@ -368,7 +367,6 @@ where
     EngineFact: From<Own>,
     Recorded<Own>: OwnParts,
     NativeSnapshotFacts: From<<Recorded<Own> as OwnParts>::Scan>,
-    PressureNative: From<<Recorded<Own> as OwnParts>::Pressure>,
     NativeIndexFacts: From<<Recorded<Own> as OwnParts>::Index> + Into<Option<<Recorded<Own> as OwnParts>::Index>>,
     NativeQueryCosts: From<<Recorded<Own> as OwnParts>::Costs>,
 {
@@ -566,7 +564,6 @@ where
     EngineFact: From<Own>,
     Recorded<Own>: OwnParts,
     NativeSnapshotFacts: From<<Recorded<Own> as OwnParts>::Scan>,
-    PressureNative: From<<Recorded<Own> as OwnParts>::Pressure>,
     NativeIndexFacts: From<<Recorded<Own> as OwnParts>::Index> + Into<Option<<Recorded<Own> as OwnParts>::Index>>,
     NativeQueryCosts: From<<Recorded<Own> as OwnParts>::Costs>,
 {
@@ -584,7 +581,6 @@ where
         workload,
         statements,
         recorded,
-        own_pressure,
         catalog,
         measured: selected,
         about,
@@ -607,9 +603,6 @@ where
     }
     if let Some(base) = pressure {
         snapshot.pressure.get_or_insert_with(Pressure::default).base = base;
-    }
-    if let Some(own) = own_pressure {
-        snapshot.pressure.get_or_insert_with(Pressure::default).native = own.into();
     }
     if counts_connections {
         let read = ConnectionOutcomeSnapshot::from_source(source, rows.iter().map(|&(_, row)| row))?;

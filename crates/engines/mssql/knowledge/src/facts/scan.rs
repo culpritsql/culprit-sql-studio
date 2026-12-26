@@ -19,9 +19,10 @@ use crate::{
         full_text_populations::MSSQL_FULL_TEXT_POPULATIONS_SOURCE, table_memory::MSSQL_TABLE_MEMORY_SOURCE,
         transactions::CleanupSnapshot,
     },
-    plan_cache::runtime::read::CachedRuntimeRead,
+    plan_cache::{grants::StatementGrantSnapshot, runtime::read::CachedRuntimeRead},
     plan_capture::cache::CACHED_RUNTIME_READ_SOURCE,
     query_store::compilation::{baseline::CompilationBaseline, capture::CompilationSnapshot},
+    read_sources::activity::STATEMENT_GRANTS,
     request_work::{
         compiler::snapshot::CompilerAdmissionSnapshot, memory::RequestMemorySnapshot, page_waits::PageWaitSnapshot,
         task_space::TaskSpaceSnapshot,
@@ -301,6 +302,27 @@ pub fn set_cleanups<Scan: OwnScan>(scan: &mut Scan, values: Vec<CleanupSnapshot<
     for value in values {
         let source = value.source.clone();
         scan.add(&source, MeasurementScope::Database, MssqlFact::Cleanup(Box::new(value)));
+    }
+}
+
+/// The reads of what the cached statements reserved and used. A scan can have several, each with its own clock and rows.
+pub fn statement_grants<Scan: OwnScan>(scan: &Scan) -> impl Iterator<Item = &StatementGrantSnapshot<SourceOf<Scan>>> {
+    scan.facts().filter_map(|fact| match fact {
+        MssqlFact::StatementGrants(read) => Some(read.as_ref()),
+        _ => None,
+    })
+}
+
+#[cfg(any(test, feature = "native-test-support"))]
+pub fn edit_statement_grants<Scan>(scan: &mut Scan, edit: impl FnOnce(&mut Vec<StatementGrantSnapshot<SourceOf<Scan>>>))
+where
+    Scan: OwnScan<Source: Clone>,
+{
+    let mut reads = statement_grants(scan).cloned().collect();
+    edit(&mut reads);
+    scan.remove(&|fact| matches!(fact, MssqlFact::StatementGrants(_)));
+    for read in reads {
+        scan.add(STATEMENT_GRANTS.id, MeasurementScope::Database, MssqlFact::StatementGrants(Box::new(read)));
     }
 }
 

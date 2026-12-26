@@ -14,6 +14,7 @@ import { nativeSection, ownSection, removeDetail, sharedSection } from "../src/t
 export { changeRequest, getState, setState } from "../src/lib/store";
 export { openEditor, openSchema, openView } from "../src/lib/navigation";
 export { ownReport, sectionBody } from "../src/lib/report-sections";
+export { statementGrants } from "../src/views/mssql/facts";
 export { removeDetail };
 
 export function fixtureProvenance(component: string): Report["provenance"] {

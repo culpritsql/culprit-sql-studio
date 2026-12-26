@@ -107,7 +107,6 @@ pub enum PostgresParts {}
 
 impl OwnParts for PostgresParts {
     type Scan = Infallible;
-    type Pressure = Infallible;
     type Index = Infallible;
     type Costs = Infallible;
 }

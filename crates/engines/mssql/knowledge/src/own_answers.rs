@@ -8,6 +8,7 @@ use crate::{
     labelled::{Attach, SharedRows, labelled},
     operations::storage::FILE_CAPACITY,
     plan_cache::runtime::read::StatementSource,
+    read_sources::activity::STATEMENT_GRANTS,
     redact::{redact_instance_resources, snapshot::cached_runtime_disposition},
     resources::{
         instance::INSTANCE_RESOURCES_SOURCE, log_rates::CONFIGURED_LOG_RATES_SOURCE,
@@ -157,6 +158,11 @@ where
                 read.share_for_database(&database.database, request).is_ok(),
                 (8, CURRENT_REQUEST_MEMORY.name),
                 message!("view.request_memory.invalid_capture"),
+            ),
+            Self::StatementGrants(read) => valid_read(
+                read.redact_for_sharing(grammar).is_ok(),
+                (11, STATEMENT_GRANTS.id),
+                message!("collection.invalid_source"),
             ),
             Self::InstanceResourcesRead(read) => valid_read(
                 redact_instance_resources(read).is_ok(),

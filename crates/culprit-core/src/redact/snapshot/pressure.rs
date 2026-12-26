@@ -72,13 +72,6 @@ impl SnapshotShare<'_> {
         }
     }
 
-    pub(super) fn memory_grants(&self, shared: &mut Snapshot) {
-        let grammar = self.profile.grammar();
-        if let Some(pressure) = &mut shared.pressure {
-            self.redaction.statement_grants(&mut pressure.native.grants, grammar);
-        }
-    }
-
     pub(super) fn replication(&self, shared: &mut Snapshot) {
         let known = self.own.replication.as_ref().and_then(|own| own.known_property);
         project_read(

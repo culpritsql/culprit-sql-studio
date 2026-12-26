@@ -243,8 +243,6 @@ pub enum ScanSources {
 pub trait OwnParts {
     /// Kept once for the whole scan.
     type Scan;
-    /// Kept beside the pressure that every engine can report.
-    type Pressure;
     /// Kept on each index.
     type Index;
     /// Kept beside the costs of a statement that every engine can report.
@@ -254,7 +252,6 @@ pub trait OwnParts {
 /// An engine that has no such part.
 impl OwnParts for Infallible {
     type Scan = Infallible;
-    type Pressure = Infallible;
     type Index = Infallible;
     type Costs = Infallible;
 }
@@ -315,7 +312,6 @@ pub struct ScanParts<Own, Recorded: OwnParts> {
     /// A finding about one of these statements alone shows its text and rests on its row.
     pub statements: Vec<StatementRow>,
     pub recorded: Option<Recorded::Scan>,
-    pub own_pressure: Option<Recorded::Pressure>,
     pub catalog: Option<EditCatalog<Recorded::Index>>,
     pub measured: Vec<MeasuredRow>,
     /// The rows that a finding about this subject rests on, by the key of the subject.
@@ -375,7 +371,6 @@ impl<Own, Recorded: OwnParts> ScanParts<Own, Recorded> {
             workload: None,
             statements: Vec::new(),
             recorded: None,
-            own_pressure: None,
             catalog: None,
             measured: Vec::new(),
             about: Vec::new(),

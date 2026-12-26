@@ -2,12 +2,15 @@
 mod requests;
 
 use culprit_model::redact::redact_native_identity;
-use culprit_model::{ResetMarker, Result, hide_secrets, ids::valid_evidence_key, message};
+use culprit_model::{GrammarProfile, ResetMarker, Result, hide_secrets, ids::valid_evidence_key, message};
 use culprit_protocol::redact::{FactShareDisposition, ShareRows, redact_partition, redact_read_context, redact_target};
-use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
+use culprit_protocol::{CollectionStop, NativeReadContext};
 
 use crate::facts::{MssqlFact, snapshot::OwnRow};
-use crate::plan_cache::runtime::read::{CachedRuntimeRead, ScannedParts, StatementSource};
+use crate::plan_cache::{
+    grants::StatementGrantSnapshot,
+    runtime::read::{CachedRuntimeRead, ScannedParts, StatementSource},
+};
 use crate::plan_capture::cache::CACHED_RUNTIME_READ_SOURCE;
 use crate::request_work::memory::RequestMemorySnapshot;
 use crate::request_work::page_waits::{
@@ -134,18 +137,17 @@ impl<Request> TaskSpaceSnapshot<Request> {
     }
 }
 
-pub fn redact_statement_grant_fields(
-    target: &mut CollectionTarget,
-    partition: &mut SourcePartition,
-    capture: &mut culprit_model::CaptureIdentity,
-    observations: &mut [crate::plan_cache::grants::StatementGrantStatistics],
-    grammar: &culprit_model::dialect::grammar::GrammarProfile,
-) {
-    redact_target(target);
-    redact_partition(partition);
-    capture.hide_secrets();
-    for row in observations {
-        row.statement.redact_for_grammar(grammar);
+impl<Source: StatementSource> StatementGrantSnapshot<Source> {
+    /// Refuses a description that no read of the cache can have, because nobody knows which names it holds.
+    pub(crate) fn redact_for_sharing(&mut self, grammar: &GrammarProfile) -> Result<()> {
+        let Some(ScannedParts { target, partition, .. }) = self.description.scanned_parts() else {
+            return Err(CollectionStop::InvalidPage.error());
+        };
+        redact_target(target);
+        redact_partition(partition);
+        self.capture.hide_secrets();
+        self.observations.iter_mut().for_each(|row| row.statement.redact_for_grammar(grammar));
+        Ok(())
     }
 }
 

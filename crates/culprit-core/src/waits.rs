@@ -35,7 +35,6 @@ pub struct PressureNative {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub connection_outcomes: Option<Box<crate::ConnectionOutcomeSnapshot>>,
-    pub grants: Vec<crate::telemetry::StatementGrantSnapshot>,
     /// Original replication points and native-source visibility; the legacy summary does not replace them.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -45,12 +44,6 @@ pub struct PressureNative {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub resource_counters: Option<Vec<culprit_model::native_counters::NativeCounterSet>>,
-}
-
-impl From<crate::telemetry::StatementGrantSnapshot> for PressureNative {
-    fn from(grants: crate::telemetry::StatementGrantSnapshot) -> Self {
-        Self { grants: vec![grants], ..Default::default() }
-    }
 }
 
 impl std::ops::Deref for Pressure {

@@ -9,6 +9,7 @@ use culprit_model::{
     coverage::{SourceOutcome, SourceState},
     finding::{Category, CheckInfo},
 };
+use culprit_mssql::facts::scan::edit_statement_grants;
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -1436,11 +1437,13 @@ fn cached_grant_changes_and_eviction_do_not_prove_current_pressure_recovery() {
     let verify = |after: &culprit_core::Report| {
         culprit_core::compare_reports(&before, after, &[finding.id.to_string()]).findings[0].status
     };
-    let row = &mut snapshot.pressure.as_mut().unwrap().native.grants[0].observations[0];
-    row.last_grant_kibibytes = Some(Counter::new(0));
-    row.last_used_kibibytes = Some(Counter::new(0));
-    row.min_grant_kibibytes = Some(Counter::new(0));
-    row.min_used_kibibytes = Some(Counter::new(0));
+    edit_statement_grants(&mut snapshot, |reads| {
+        let row = &mut reads[0].observations[0];
+        row.last_grant_kibibytes = Some(Counter::new(0));
+        row.last_used_kibibytes = Some(Counter::new(0));
+        row.min_grant_kibibytes = Some(Counter::new(0));
+        row.min_used_kibibytes = Some(Counter::new(0));
+    });
     assert_eq!(
         verify(&{
             let snapshot = snapshot.clone();
@@ -1452,11 +1455,13 @@ fn cached_grant_changes_and_eviction_do_not_prove_current_pressure_recovery() {
         VerifyStatus::StillPresent,
         "one balanced last execution cannot erase native lifetime imbalance"
     );
-    let row = &mut snapshot.pressure.as_mut().unwrap().native.grants[0].observations[0];
-    row.total_grant_kibibytes = Some(Counter::new(0));
-    row.total_used_kibibytes = Some(Counter::new(0));
-    row.max_grant_kibibytes = Some(Counter::new(0));
-    row.max_used_kibibytes = Some(Counter::new(0));
+    edit_statement_grants(&mut snapshot, |reads| {
+        let row = &mut reads[0].observations[0];
+        row.total_grant_kibibytes = Some(Counter::new(0));
+        row.total_used_kibibytes = Some(Counter::new(0));
+        row.max_grant_kibibytes = Some(Counter::new(0));
+        row.max_used_kibibytes = Some(Counter::new(0));
+    });
     let after = {
         let snapshot = snapshot.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -1487,7 +1492,7 @@ fn cached_grant_changes_and_eviction_do_not_prove_current_pressure_recovery() {
         .iter()
         .any(|entry| entry.id == finding.id.as_str())
     );
-    snapshot.pressure.as_mut().unwrap().native.grants.clear();
+    edit_statement_grants(&mut snapshot, Vec::clear);
     let after = {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();

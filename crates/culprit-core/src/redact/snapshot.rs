@@ -74,7 +74,6 @@ impl<'a> SnapshotShare<'a> {
         self.coverage(shared);
         self.observations(shared);
         self.measured_pressure(shared);
-        self.memory_grants(shared);
         self.replication(shared);
         self.fields(shared);
         Ok(())

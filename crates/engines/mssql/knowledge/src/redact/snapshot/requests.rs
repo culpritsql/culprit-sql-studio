@@ -90,6 +90,7 @@ where
             | Self::FullTextPopulation(_)
             | Self::DatabasePerformanceCounters(_)
             | Self::RequestMemory(_)
+            | Self::StatementGrants(_)
             | Self::InstanceResourcesRead(_)
             | Self::ConfiguredLogRatesRead(_)
             | Self::ChangeCapture(_)

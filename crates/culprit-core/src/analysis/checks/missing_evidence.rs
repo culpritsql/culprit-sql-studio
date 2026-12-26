@@ -76,7 +76,6 @@ fn rows_of(source: &str) -> Option<&'static [&'static str]> {
         "tuning" => &[".native.facts.tuning.recommendations"],
         "suspect_pages" => &[".native.facts.suspect_pages"],
         "plan cache use" => &[".native.facts.plan_cache"],
-        "memory grants per query" => &[".pressure.grants"],
         "table storage" | "partitions" => &[".tables[].storage"],
         "sizes" => &[".tables[].total_bytes", ".tables[].data_bytes", ".tables[].index_bytes", ".indexes[].size_bytes"],
         "indexes" => &[".indexes"],
@@ -101,6 +100,7 @@ fn rows_of(source: &str) -> Option<&'static [&'static str]> {
         | "file_capacity"
         | "foreign-key-check"
         | "log_capacity"
+        | "memory grants per query"
         | "multixacts"
         | "posture"
         | "query compilation"

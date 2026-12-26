@@ -10,7 +10,7 @@ use crate::agent_jobs::{
 use crate::catalog::database_properties::{DatabasePropertiesObservation, DatabasePropertiesRead};
 use crate::operations::change_capture::history::RecordedChangeCaptureHistories;
 use crate::plan_cache::definitions::{MssqlCachedDefinition, MssqlRetainedPlanDefinition};
-use crate::plan_cache::grants::StatementGrantStatistics;
+use crate::plan_cache::grants::{StatementGrantSnapshot, StatementGrantStatistics};
 use crate::plan_cache::memory::{CacheEntryMemoryFocus, MssqlCacheEntryMemory};
 use crate::plan_cache::runtime::{CachedStatementRuntime, read::CachedRuntimeRead};
 use crate::query_store::compilation::MssqlQueryCompilation;
@@ -144,6 +144,8 @@ pub enum MssqlFact<Request, Source, Row> {
     /// Which requests hold memory for their queries or wait for it. Only a scan that was asked for it has it,
     /// so a missing read never means that no request waited.
     RequestMemory(Box<RequestMemorySnapshot<Request>>),
+    /// How much memory the cached statements reserved and used. Each read of the cache is kept by itself.
+    StatementGrants(Box<StatementGrantSnapshot<Source>>),
     /// What the whole server has and uses, kept as read also when it can't be judged for this database.
     InstanceResourcesRead(Box<InstanceResourceRead>),
     /// The log rates that were configured when the scan ran. They say nothing about past use or throttling.
@@ -568,6 +570,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::PageWaits(_)
             | Self::TaskSpaceRead(_)
             | Self::RequestMemory(_)
+            | Self::StatementGrants(_)
             | Self::InstanceResourcesRead(_)
             | Self::ConfiguredLogRatesRead(_)
             | Self::CompilerAdmission(_) => {}
@@ -670,6 +673,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::PageWaits(_)
             | Self::TaskSpaceRead(_)
             | Self::RequestMemory(_)
+            | Self::StatementGrants(_)
             | Self::InstanceResourcesRead(_)
             | Self::ConfiguredLogRatesRead(_)
             | Self::CompilerAdmission(_)
@@ -748,6 +752,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::PageWaits(_)
             | Self::TaskSpaceRead(_)
             | Self::RequestMemory(_)
+            | Self::StatementGrants(_)
             | Self::InstanceResourcesRead(_)
             | Self::ConfiguredLogRatesRead(_)
             | Self::CompilerAdmission(_) => FactShareDisposition::Keep,
@@ -929,6 +934,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::PageWaits(_)
             | Self::TaskSpaceRead(_)
             | Self::RequestMemory(_)
+            | Self::StatementGrants(_)
             | Self::InstanceResourcesRead(_)
             | Self::ConfiguredLogRatesRead(_)
             | Self::CompilerAdmission(_) => {}
@@ -1327,6 +1333,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
             | Self::PageWaits(_)
             | Self::TaskSpaceRead(_)
             | Self::RequestMemory(_)
+            | Self::StatementGrants(_)
             | Self::InstanceResourcesRead(_)
             | Self::ConfiguredLogRatesRead(_)
             | Self::CompilerAdmission(_)

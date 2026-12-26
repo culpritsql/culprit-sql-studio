@@ -2,7 +2,10 @@
 
 use crate::telemetry::NativeDataset;
 use culprit_model::Counter;
-use culprit_mssql::plan_cache::{grants::StatementGrantStatistics, runtime::CachedStatementContext};
+use culprit_mssql::{
+    facts::scan::edit_statement_grants,
+    plan_cache::{grants::StatementGrantStatistics, runtime::CachedStatementContext},
+};
 
 use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 
@@ -101,7 +104,7 @@ pub(crate) fn read(snapshot: &Snapshot) -> StatementGrantSnapshot {
 pub(crate) fn install(snapshot: &mut Snapshot) {
     let read = read(snapshot);
     assert!(read.is_valid());
-    snapshot.pressure.get_or_insert_default().native.grants = vec![read];
+    edit_statement_grants(snapshot, |reads| *reads = vec![read]);
     snapshot.sources.retain(|source| source.source != culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id);
     snapshot.sources.push(culprit_model::coverage::SourceOutcome {
         source: culprit_model::SourceId::parse(culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id)

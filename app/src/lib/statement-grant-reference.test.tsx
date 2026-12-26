@@ -5,7 +5,7 @@ import type { Engine } from "../gen/Engine";
 import type { PayloadUnavailable } from "../gen/PayloadUnavailable";
 import type { Snapshot } from "../gen/Snapshot";
 import type { StatementGrantReference } from "../gen/StatementGrantReference";
-import { ORIGINAL_CACHED_SQL, OTHER_CACHED_SQL, statementGrant, statementGrantRead, statementGrantReference, statementGrantSnapshot } from "../test/statement-grants";
+import { ORIGINAL_CACHED_SQL, OTHER_CACHED_SQL, statementGrant, statementGrantObservation, statementGrantRead, statementGrantReference, statementGrantSnapshot } from "../test/statement-grants";
 import { t } from "./i18n";
 import { originalStatementGrant } from "../views/mssql/statement-grant-reference";
 
@@ -110,7 +110,7 @@ test("wrong dataset source target engine member scope or read coverage never ren
   otherHost.identity.location.host = "other-instance.invalid";
   const scope = statementGrantSnapshot([original]);
   for (const read of invalid) {
-    const snapshot = { ...scope, pressure: { ...scope.pressure!, grants: [read] } };
+    const snapshot = { ...scope, observations: [statementGrantObservation(read)] };
     expect(originalStatementGrant(snapshot, reference)).toBeNull();
     expect(show(snapshot, reference)).not.toContain("cached-grant-canary");
   }

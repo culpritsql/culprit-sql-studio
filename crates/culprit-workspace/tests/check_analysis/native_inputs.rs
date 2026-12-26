@@ -5,6 +5,7 @@ use culprit_core::{
     telemetry::StatementGrantSnapshot,
 };
 use culprit_model::{coverage::SourceOutcome, resources::OpenTransaction};
+use culprit_mssql::facts::scan::edit_statement_grants;
 use culprit_postgres_knowledge::{
     retention::RetentionSnapshot,
     settings::cohort::{PostgresSettingsAcquisition, PostgresSettingsRead},
@@ -15,7 +16,7 @@ pub(super) fn cached_grant(snapshot: &mut SnapshotDraft) {
         serde_json::from_str(include_str!("inputs/cached-grant.json")).unwrap();
     assert!(read.is_valid());
     assert_eq!(read.description.target.database(), Some(&snapshot.database_identity()));
-    snapshot.pressure.get_or_insert_default().native.grants = vec![read];
+    edit_statement_grants(snapshot, |reads| *reads = vec![read]);
     snapshot.sources.retain(|row| row.source != coverage.source);
     snapshot.sources.push(coverage);
 }

@@ -1,7 +1,6 @@
 //! An engine may sanitize its native fields. Core owns the snapshot traversal and coverage.
 
-use crate::telemetry::StatementGrantSnapshot;
-use culprit_model::{GrammarProfile, native_counters::NativeCounterSet};
+use culprit_model::native_counters::NativeCounterSet;
 use culprit_mssql_portable::reports::page_reads::PageServerReadSummary;
 pub use culprit_protocol::redact::SharingGap;
 
@@ -27,9 +26,5 @@ pub trait NativeSnapshotRedaction: Send + Sync {
                 reason: culprit_model::message!("collection.invalid_source"),
             }]
         })
-    }
-
-    fn statement_grants(&self, grants: &mut Vec<StatementGrantSnapshot>, _grammar: &GrammarProfile) {
-        grants.clear();
     }
 }

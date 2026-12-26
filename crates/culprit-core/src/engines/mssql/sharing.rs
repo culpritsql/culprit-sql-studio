@@ -2,8 +2,7 @@
 
 use super::Mssql;
 use crate::engines::{NativeSnapshotRedaction, SharingGap};
-use crate::telemetry::StatementGrantSnapshot;
-use culprit_model::{GrammarProfile, native_counters::NativeCounterSet};
+use culprit_model::native_counters::NativeCounterSet;
 use culprit_mssql::redact;
 use culprit_mssql_portable::reports::page_reads::PageServerReadSummary;
 
@@ -18,17 +17,5 @@ impl NativeSnapshotRedaction for Mssql {
         known: Option<fn(&str) -> bool>,
     ) -> Result<Vec<NativeCounterSet>, Vec<SharingGap>> {
         redact::share_resource_counters(counters, known)
-    }
-
-    fn statement_grants(&self, grants: &mut Vec<StatementGrantSnapshot>, grammar: &GrammarProfile) {
-        for read in grants {
-            redact::snapshot::redact_statement_grant_fields(
-                &mut read.description.target,
-                &mut read.description.partition,
-                &mut read.capture,
-                &mut read.observations,
-                grammar,
-            );
-        }
     }
 }

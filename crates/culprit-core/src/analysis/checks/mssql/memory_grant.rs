@@ -12,7 +12,7 @@ pub(crate) fn bind<'a>(
     base: &culprit_model::SnapshotBase,
 ) -> MemoryGrantDiagnosis<'a> {
     let snapshot = source.wire();
-    let reads = snapshot.pressure.iter().flat_map(|pressure| &pressure.native.grants);
+    let reads = culprit_mssql::facts::scan::statement_grants(snapshot);
     MemoryGrantDiagnosis::bind(
         crate::analysis::portable::scan_origin(source, base),
         reads,

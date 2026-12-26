@@ -16,6 +16,7 @@ use culprit_mssql::{
     catalog::{database_properties::DATABASE_PROPERTIES_SOURCE, projection::CatalogRows},
     cleanup::capture::CleanupSample,
     operations::storage::{FILE_CAPACITY, OperationalScan},
+    read_sources::activity::STATEMENT_GRANTS,
     resources::{instance::INSTANCE_RESOURCES_SOURCE, log_rates::CONFIGURED_LOG_RATES_SOURCE},
     scan::MssqlScanOriginals,
     snapshot_facts::MssqlSnapshotFacts,
@@ -23,7 +24,7 @@ use culprit_mssql::{
     suspect_pages::SuspectPagesRead,
 };
 
-use super::pressure::{bind_pressure, bind_request_memory};
+use super::pressure::{bind_pressure, bind_request_memory, bind_statement_grants};
 
 pub(super) fn attach(
     native: &mut SnapshotNative,
@@ -99,6 +100,14 @@ pub(super) fn attach(
                 CURRENT_REQUEST_MEMORY.name,
                 MeasurementScope::Server,
                 MssqlFact::RequestMemory(Box::new(bind_request_memory(read))),
+            );
+        }
+        for read in std::mem::take(&mut readings.grants) {
+            record(
+                native,
+                STATEMENT_GRANTS.id,
+                MeasurementScope::Database,
+                MssqlFact::StatementGrants(Box::new(bind_statement_grants(read))),
             );
         }
         let pressure = bind_pressure(readings);

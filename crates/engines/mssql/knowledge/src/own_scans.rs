@@ -25,7 +25,7 @@ use crate::{
         self, RecordedMode,
         compilation::{capture::CompilationSample, saved},
     },
-    read_sources::{catalog::SEQUENCE_CAPACITY, resources::FILE_LATENCY},
+    read_sources::{activity::STATEMENT_GRANTS, catalog::SEQUENCE_CAPACITY, resources::FILE_LATENCY},
     request_work::page_waits::shared_thing,
     resources::{
         reads::storage_io,
@@ -39,8 +39,8 @@ use crate::{
 };
 use culprit_check_kit::storage::storage_rows;
 use culprit_model::{
-    Capability, Error, LocalizedText, POSTURE_SOURCE, Result, Source as DeclaredSource, SourceId, SourceState,
-    StateSourceCoverage,
+    Capability, Error, LocalizedText, MeasurementScope, POSTURE_SOURCE, Result, Source as DeclaredSource, SourceId,
+    SourceState, StateSourceCoverage,
     catalog::{MissingIndex, Setting},
     coverage::read_outcome,
     derived_diagnosis::EvidenceUse,
@@ -55,13 +55,13 @@ use culprit_protocol::{
     captured_snapshot::{OperationalSource, history::HistorySource},
     query_definitions::{DefinitionSource, QueryDefinition},
     saved_scan::{
-        CaptureSubject, CopyFact, DatabaseWaits, OnlyLive, OwnParts, RowsBySource, SavedCapture, SavedIndexReads,
-        SavedRow, SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse,
+        CaptureSubject, CopyFact, DatabaseWaits, ObservedFact, OnlyLive, OwnParts, RowsBySource, SavedCapture,
+        SavedIndexReads, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse,
     },
     source_observation::CollectionSource,
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
 };
-use std::{collections::BTreeMap, convert::Infallible, marker::PhantomData};
+use std::{collections::BTreeMap, convert::Infallible};
 
 mod rows;
 
@@ -75,17 +75,16 @@ const SAVED_INTEGRITY_CHECK: DeclaredSource =
     DeclaredSource { name: POSTURE_SOURCE, ..crate::sources::DATABASE_PROPERTIES };
 
 type Fact<Session, Lock, Source, Row> = MssqlFact<RequestPoint<Session, Lock>, Source, Row>;
-type Parts<Session, Lock, Source, Row> = Result<ScanParts<Fact<Session, Lock, Source, Row>, MssqlParts<Source>>>;
+type Parts<Session, Lock, Source, Row> = Result<ScanParts<Fact<Session, Lock, Source, Row>, MssqlParts>>;
 /// A capture whose rows aren't samples of their own.
 type FactCapture<'a, Session, Lock, Source, Row> =
     SavedCapture<'a, Fact<Session, Lock, Source, Row>, Source, Fact<Session, Lock, Source, Row>>;
 
 /// What only a scan of SQL Server has a place for.
-pub struct MssqlParts<Source>(PhantomData<Source>);
+pub enum MssqlParts {}
 
-impl<Source> OwnParts for MssqlParts<Source> {
+impl OwnParts for MssqlParts {
     type Scan = MssqlSnapshotFacts;
-    type Pressure = StatementGrantSnapshot<Source>;
     type Index = MssqlIndexExt;
     type Costs = Infallible;
 }
@@ -145,7 +144,7 @@ where
     Source: ScanSource<Row> + 'static,
     Row: ScanRow<Self> + 'static,
 {
-    type Recorded = MssqlParts<Source>;
+    type Recorded = MssqlParts;
     type Catalog = Self;
 
     fn use_in_scan(source: SavedSource<MssqlDataset>) -> ScanAnswer<Self, Source, Row> {
@@ -499,7 +498,11 @@ where
     for (row, &(position, _)) in grants.observations.iter().zip(&capture.rows) {
         parts.about.push((grants.entry_key(row)?, position));
     }
-    parts.own_pressure = Some(grants);
+    parts.observed.push(ObservedFact {
+        source: STATEMENT_GRANTS.id,
+        scope: MeasurementScope::Database,
+        fact: MssqlFact::StatementGrants(Box::new(grants)),
+    });
     Ok(parts)
 }
 

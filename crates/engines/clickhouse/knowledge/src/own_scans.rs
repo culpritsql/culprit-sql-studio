@@ -55,7 +55,6 @@ pub struct ClickhouseParts;
 
 impl OwnParts for ClickhouseParts {
     type Scan = Infallible;
-    type Pressure = Infallible;
     type Index = Infallible;
     type Costs = ClickHouseQueryResources;
 }

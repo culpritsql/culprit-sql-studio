@@ -22,7 +22,7 @@ fn with_signals(engine: culprit_model::EngineId, signals: Vec<Signal>) -> Snapsh
             oldest_transaction: None,
             ..Default::default()
         },
-        native: crate::waits::PressureNative { grants: vec![], ..Default::default() },
+        ..Default::default()
     });
     s
 }
