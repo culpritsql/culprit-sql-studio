@@ -1,5 +1,12 @@
 //! A missing, cached and pending input have different authority even with identical bodies.
 use super::*;
+
+/// So many are looked at for one read. That is more than half an hour of a poll every few seconds.
+const MAX_OPENINGS: u32 = 512;
+const OPENINGS: &str = "SELECT source_json FROM diagnostic_inputs
+     WHERE connection=?1 AND (acknowledged=0 OR opened=1)
+     ORDER BY opened DESC,rowid DESC LIMIT ?2";
+
 struct StoredDiagnosticInput {
     parent: String,
     source: String,
@@ -141,6 +148,26 @@ pub fn is_restored(conn: &JournalRead<'_>, id: &str) -> Result<bool> {
         })
         .optional()
         .map(|restored| restored.unwrap_or(false))
+        .map_err(failed_here!())
+}
+/// Incidents began with these captures.
+pub fn opened_incidents<'a>(tx: &CaptureTx<'_>, captures: impl IntoIterator<Item = &'a str>) -> Result<()> {
+    for id in captures {
+        tx.db()
+            .execute("UPDATE diagnostic_inputs SET opened=1 WHERE observation_id=?1", [id])
+            .map_err(failed_here!())?;
+    }
+    Ok(())
+}
+/// The sources of the captures of this connection with which incidents began, and of those that nobody has diagnosed yet,
+/// because an incident can turn out to have begun with one. The newest come first in both. Such a capture is here for as
+/// long as its incident is open or an analysis of it waits.
+pub fn openings(conn: &JournalRead<'_>, connection: &str) -> Result<Vec<String>> {
+    let mut query = conn.db().prepare_cached(OPENINGS).map_err(failed_here!())?;
+    query
+        .query_map(params![connection, MAX_OPENINGS], |row| row.get(0))
+        .map_err(failed_here!())?
+        .collect::<rusqlite::Result<_>>()
         .map_err(failed_here!())
 }
 /// The oldest pending input behind this position, with its own.
@@ -303,3 +330,6 @@ fn insert_restored(
         .map_err(failed_here!())?;
     Ok(charge)
 }
+
+#[cfg(test)]
+mod tests;

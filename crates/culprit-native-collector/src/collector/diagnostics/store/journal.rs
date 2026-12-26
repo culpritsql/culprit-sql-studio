@@ -99,6 +99,8 @@ fn complete_step(tx: &CaptureTx<'_>, capture: &capture_journal::Capture, validat
     let broken_rule = broken_answer(validated.manifest.description.as_ref());
     let is_first = !stored::acknowledged(tx, &input_id, checkpoint.controller_version)?;
     stored::complete_step(tx, &input_id, checkpoint.controller_version, &result, broken_rule)?;
+    let openings = update.revisions.iter().map(|revision| revision.episode.opened_in());
+    stored::opened_incidents(tx, openings.map(|opened| opened.capture.observation_id.as_str()))?;
     follow_cases(tx, &scope, &update)?;
     if is_first && is_history_read(tx, &input_id)? {
         stored::add_later_read(tx, &scope, &input_id, &update.analyzed_at)?;

@@ -21,8 +21,7 @@ impl IncidentExplanations<'_> {
         let originals = usable.iter().map(|original| (*original, original.source()));
         let now =
             nearest_to_machines(opened, originals).and_then(|original| Some((original, read_at(original.source())?)));
-        // The collector keeps only the last reads, and an incident can last longer than that. What was read closer to its
-        // beginning stays.
+        // An incident can last longer than the collector keeps a read for it. What was read closer to its beginning stays.
         let before = self.last_answer(episode).and_then(|answer| answer.case.machines.clone());
         let read_before = before.as_ref().and_then(|before| before.read.as_ref());
         let reads = [

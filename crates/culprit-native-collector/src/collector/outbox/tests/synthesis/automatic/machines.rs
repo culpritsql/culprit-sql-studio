@@ -90,6 +90,25 @@ async fn an_incident_gets_the_read_of_the_nodes_that_is_closest_to_its_beginning
     assert_eq!(beside_the_incident(&root, outbox, 5, &opened).await, [closest]);
 }
 
+/// Only the diagnosis is late here. Every capture is analyzed as soon as it's there, so no analysis holds an old read.
+#[tokio::test]
+async fn a_late_diagnosis_still_finds_the_read_of_the_nodes_that_is_closest_to_the_beginning() {
+    let temporary = tempfile::tempdir().unwrap();
+    let (root, mut outbox) = box_at(&temporary);
+    let prompt = automatic(Arc::default(), None);
+    install(&mut outbox, &prompt).await;
+    nodes(&mut outbox, "11:57", true).await;
+    let opened = request_waits(&mut outbox, false).await;
+    let closest = nodes(&mut outbox, "12:01", true).await;
+    for minute in ["12:02", "12:03", "12:04"] {
+        turns(&outbox, &prompt).await;
+        nodes(&mut outbox, minute, true).await;
+    }
+    turns(&outbox, &prompt).await;
+    let (opened, closest) = (original(&root, &opened), original(&root, &closest));
+    assert_eq!(beside_the_incident(&root, outbox, 6, &opened).await, [closest]);
+}
+
 #[tokio::test]
 async fn an_incident_gets_no_read_from_long_ago_and_none_if_its_own_capture_asked_the_nodes() {
     for (minute, asks_the_nodes) in [("11:50", false), ("11:59", true)] {

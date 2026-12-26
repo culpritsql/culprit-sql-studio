@@ -3725,10 +3725,13 @@ Analyses also read captures that were saved before their own, for example yester
 database the outbox keeps the newest two of every kind, up to 64 kinds, so no database can push out what another one
 needs. If analyses are behind, it also keeps what each waiting one compares with, so a setting that changed in between
 is still reported. Of the query history, which is much larger, it keeps only the newest one, because the compile counters
-name their statements without the texts. Together they may hold a quarter of `limits`, in captures and in bytes. Beyond
-that, or when the outbox comes near its limits, the query histories leave first, then older versions, then those of
-databases that nobody has collected for two days, then the largest kind of the database that holds the most. No new
-capture waits for them as long as the archive answers. If one had to leave that an analysis would have read, the
+name their statements without the texts. Of the reads of YugabyteDB's nodes, it also keeps the one closest to the
+beginning of each open incident, and the one closest to each sample that waits for its diagnosis. So an incident that is
+diagnosed late still says what the nodes had left when it began. That is up to 32 reads for each database, and if there
+are more, the ones for the oldest beginnings leave. Together they all may hold a quarter of `limits`, in captures and in
+bytes. Beyond that, or when the outbox comes near its limits, the query histories leave first, then older versions, then
+those of databases that nobody has collected for two days, then the largest kind of the database that holds the most, and
+last what an incident needs. No new capture waits for them as long as the archive answers. If one had to leave that an analysis would have read, the
 analysis gives the reason `catalog-dropped`. If a database has none of a kind any more, the service reports the event
 `outbox-context-dropped` with the number of missing kinds for each connection, and
 `culprit_collector_outbox_dropped_context{connection}` has the same number until the next one is saved. If that

@@ -2,9 +2,11 @@
 
 use super::*;
 use crate::collector::outbox::records::heads as stored;
-pub(super) use crate::collector::outbox::records::heads::dropped;
+use crate::collector::outbox::records::heads::Versions;
+pub(super) use crate::collector::outbox::records::heads::{dropped, keep_for_incidents};
 use crate::collector::outbox::repository::{CaptureTx, JournalRead};
 use crate::collector::synthesis::MAX_SYNTHESIS_RETAINED_VERSIONS;
+use culprit_core::asks_for_machines;
 use culprit_model::locate_error;
 use culprit_model::{time::ObservationBounds, valid_digest};
 use culprit_protocol::DiagnosticCaptureRef;
@@ -49,14 +51,17 @@ pub(super) fn retain(
         return Err(locate_error!(integrity()));
     }
     let goes_first = catalog::holds_statements(source);
-    let family_limit = if goes_first {
-        1
+    let versions = if goes_first {
+        Versions::Newest(1)
     } else if points::replication::series(source)?.is_some() {
-        REPLICATION_PRESSURE_CAPTURE_COUNT
+        Versions::Compared(REPLICATION_PRESSURE_CAPTURE_COUNT)
     } else if points::is_statement_counter(source) {
-        points::STATEMENT_COMPARISON_CAPTURES
+        Versions::Compared(points::STATEMENT_COMPARISON_CAPTURES)
+    } else if asks_for_machines(source) {
+        // An analysis asks for the one closest to its incident, and `keep_for_incidents` keeps that.
+        Versions::Newest(MAX_SYNTHESIS_RETAINED_VERSIONS)
     } else {
-        MAX_SYNTHESIS_RETAINED_VERSIONS
+        Versions::Compared(MAX_SYNTHESIS_RETAINED_VERSIONS)
     };
     stored::retain(
         tx,
@@ -69,7 +74,7 @@ pub(super) fn retain(
             goes_first,
         },
         scope,
-        family_limit,
+        versions,
     )
 }
 

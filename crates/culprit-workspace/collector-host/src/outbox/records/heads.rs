@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// `synthesis_dropped_heads` has each entry that had to go for room, as long as an analysis can miss it.
 pub(crate) const SCHEMA: &str = "
-CREATE TABLE synthesis_context_heads(head_key TEXT PRIMARY KEY,scope_key TEXT NOT NULL,family_key TEXT NOT NULL,observation_id TEXT NOT NULL,capture_json TEXT NOT NULL,source_json TEXT NOT NULL,collected_from TEXT NOT NULL,collected_until TEXT NOT NULL,epoch INTEGER NOT NULL,sequence INTEGER NOT NULL,bytes INTEGER NOT NULL CHECK(bytes>=0),goes_first INTEGER NOT NULL CHECK(goes_first IN (0,1)));
+CREATE TABLE synthesis_context_heads(head_key TEXT PRIMARY KEY,scope_key TEXT NOT NULL,family_key TEXT NOT NULL,observation_id TEXT NOT NULL,capture_json TEXT NOT NULL,source_json TEXT NOT NULL,collected_from TEXT NOT NULL,collected_until TEXT NOT NULL,epoch INTEGER NOT NULL,sequence INTEGER NOT NULL,bytes INTEGER NOT NULL CHECK(bytes>=0),goes_first INTEGER NOT NULL CHECK(goes_first IN (0,1)),needed INTEGER NOT NULL DEFAULT 0 CHECK(needed IN (0,1)));
 CREATE INDEX synthesis_head_scope ON synthesis_context_heads(scope_key,family_key,epoch DESC,sequence DESC);
 CREATE INDEX synthesis_head_bytes ON synthesis_context_heads(bytes);
 CREATE INDEX synthesis_head_capture ON synthesis_context_heads(observation_id);
@@ -25,6 +25,9 @@ const QUEUE_SHARE: u32 = 4;
 const ABANDONED_AFTER_MS: i64 = 2 * 24 * 60 * 60 * 1000;
 /// Whatever is still collected has dropped its newest entry again by then.
 const DROP_REMEMBERED_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+/// So many entries of one scope stay for incidents, however old they are. If somebody reads once a minute, a diagnosis can
+/// be half an hour late.
+const MAX_NEEDED: usize = 32;
 
 pub struct ContextHead {
     pub capture: DiagnosticCaptureRef,
@@ -34,6 +37,15 @@ pub struct ContextHead {
     pub family: String,
     /// It is large and few analyses read it, so it makes room for all others.
     pub goes_first: bool,
+}
+
+/// How many entries of a kind stay, beside those that an incident needs.
+#[derive(Clone, Copy)]
+pub enum Versions {
+    /// The newest ones. They serve an analysis that waits as well as the old ones would.
+    Newest(u32),
+    /// The newest ones, and those that an analysis which still waits compares its capture with.
+    Compared(u32),
 }
 
 /// What an entry costs, and what decides whether it goes first.
@@ -47,6 +59,7 @@ struct Held {
     goes_first: bool,
     is_newest: bool,
     is_abandoned: bool,
+    is_needed: bool,
 }
 
 fn integrity() -> culprit_model::Error {
@@ -64,16 +77,16 @@ fn allowance(limits: &OutboxLimits) -> Space {
     Space { captures: limits.max_captures.div_ceil(QUEUE_SHARE), bytes: limits.max_bytes / u64::from(QUEUE_SHARE) }
 }
 
-/// Keeps the newest `versions` of this kind, and the ones that an analysis which still waits compares with. No database can
-/// push out what another one keeps, and no kind the only entry of a kind that is collected less often.
-pub fn retain(tx: &CaptureTx<'_>, head: ContextHead, scope: &str, versions: u32) -> Result<()> {
+/// Keeps this entry and as many others of its kind as `versions` says. No database can push out what another one keeps, and
+/// no kind the only entry of a kind that is collected less often.
+pub fn retain(tx: &CaptureTx<'_>, head: ContextHead, scope: &str, versions: Versions) -> Result<()> {
     let ContextHead { capture, source, from, until, family, goes_first } = head;
     let original = &capture;
     let Position { epoch, sequence } = position(original)?;
     let key = original.key()?;
     tx.db()
         .execute(
-            "INSERT OR IGNORE INTO synthesis_context_heads VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+            "INSERT OR IGNORE INTO synthesis_context_heads VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,0)",
             params![
                 key,
                 scope,
@@ -92,8 +105,10 @@ pub fn retain(tx: &CaptureTx<'_>, head: ContextHead, scope: &str, versions: u32)
         .map_err(failed_here!())?;
     capture_journal::pin(tx, &pin_owner(&key), &original.capture.observation_id)?;
     forget_dropped(tx, scope, &family)?;
-    // Newer texts serve an analysis as well, so nothing waits for the old ones.
-    let waiting = if goes_first { Vec::new() } else { waiting(tx, scope)? };
+    let (versions, waiting) = match versions {
+        Versions::Newest(versions) => (versions, Vec::new()),
+        Versions::Compared(versions) => (versions, waiting(tx, scope)?),
+    };
     keep_newest(tx, scope, &family, versions, &waiting)?;
     keep_newest_kinds(tx, scope)?;
     let allowed = allowance(&capture_journal::limits(tx)?);
@@ -103,6 +118,18 @@ pub fn retain(tx: &CaptureTx<'_>, head: ContextHead, scope: &str, versions: u32)
     }
     let (held, now) = load(tx)?;
     drop_for_room(tx, &to_release(held, |freed| used.without(freed).fits_in(allowed)), now)
+}
+
+/// These entries stay for incidents, and no other one of this scope does any more. The limit leaves out the last ones.
+pub fn keep_for_incidents(tx: &CaptureTx<'_>, scope: &str, entries: &[String]) -> Result<()> {
+    let needed = &entries[..entries.len().min(MAX_NEEDED)];
+    tx.db()
+        .execute(
+            "UPDATE synthesis_context_heads SET needed=(head_key IN (SELECT value FROM json_each(?2))) WHERE scope_key=?1",
+            params![scope, capture_journal::encode(&needed)?],
+        )
+        .map_err(failed_here!())?;
+    Ok(())
 }
 
 /// The captures whose analyses haven't chosen yet what they read, of every connection that has an entry in this scope.
@@ -117,24 +144,26 @@ fn keep_newest(tx: &CaptureTx<'_>, scope: &str, family: &str, versions: u32, wai
     let mut query = tx
         .db()
         .prepare_cached(
-            "SELECT head_key,epoch,sequence FROM synthesis_context_heads WHERE scope_key=?1 AND family_key=?2
+            "SELECT head_key,epoch,sequence,needed FROM synthesis_context_heads WHERE scope_key=?1 AND family_key=?2
              ORDER BY epoch DESC,sequence DESC",
         )
         .map_err(failed_here!())?;
     let entries = query
-        .query_map([scope, family], |row| Ok((row.get(0)?, Position { epoch: row.get(1)?, sequence: row.get(2)? })))
+        .query_map([scope, family], |row| {
+            Ok((row.get(0)?, Position { epoch: row.get(1)?, sequence: row.get(2)? }, row.get(3)?))
+        })
         .map_err(failed_here!())?
-        .collect::<rusqlite::Result<Vec<(String, Position)>>>()
+        .collect::<rusqlite::Result<Vec<(String, Position, bool)>>>()
         .map_err(failed_here!())?;
     let versions = versions as usize;
-    let mut is_read = vec![false; entries.len()];
+    let mut is_read = entries.iter().map(|(.., is_needed)| *is_needed).collect::<Vec<_>>();
     is_read.iter_mut().take(versions).for_each(|entry| *entry = true);
     for capture in waiting {
-        let newest = entries.partition_point(|(_, entry)| entry > capture);
-        let is_its_own = entries.get(newest).is_some_and(|(_, entry)| entry == capture);
+        let newest = entries.partition_point(|(_, entry, _)| entry > capture);
+        let is_its_own = entries.get(newest).is_some_and(|(_, entry, _)| entry == capture);
         is_read.iter_mut().skip(newest).take(if is_its_own { versions } else { 1 }).for_each(|entry| *entry = true);
     }
-    for ((key, _), is_read) in entries.iter().zip(is_read) {
+    for ((key, ..), is_read) in entries.iter().zip(is_read) {
         if !is_read {
             remove_key(tx, key)?;
         }
@@ -194,7 +223,7 @@ fn load(conn: &JournalRead<'_>) -> Result<(Vec<Held>, i64)> {
     let mut query = conn
         .db()
         .prepare(
-            "SELECT observation_id,head_key,scope_key,family_key,epoch,sequence,bytes,goes_first FROM synthesis_context_heads
+            "SELECT observation_id,head_key,scope_key,family_key,epoch,sequence,bytes,goes_first,needed FROM synthesis_context_heads
              ORDER BY epoch DESC,sequence DESC",
         )
         .map_err(failed_here!())?;
@@ -215,6 +244,7 @@ fn load(conn: &JournalRead<'_>) -> Result<(Vec<Held>, i64)> {
             goes_first: row.get(7).map_err(failed_here!())?,
             is_newest: false,
             is_abandoned: false,
+            is_needed: row.get(8).map_err(failed_here!())?,
         });
     }
     let mut kinds = BTreeSet::new();
@@ -243,23 +273,25 @@ fn to_release(mut held: Vec<Held>, enough: impl Fn(Space) -> bool) -> Vec<Held> 
     released
 }
 
-/// Whatever is marked for it goes first, then older versions, then what nobody collects any more. After that every entry is the only one of its kind, so
-/// the largest one goes from the database that holds the most. That costs the fewest kinds, and no database loses one
-/// to another that holds more.
+/// Whatever is marked for it goes first, then older versions, then what nobody collects any more. After that every entry
+/// is the only one of its kind, so the largest one goes from the database that holds the most. That costs the fewest kinds,
+/// and no database loses one to another that holds more. What an incident needs goes last.
 fn next_to_release(held: &[Held]) -> Option<usize> {
     let oldest = |goes: fn(&Held) -> bool| {
         let going = held.iter().enumerate().filter(|(_, entry)| goes(entry));
         going.min_by_key(|(_, entry)| entry.position).map(|(index, _)| index)
     };
-    let spare = oldest(|entry| entry.goes_first).or_else(|| oldest(|entry| !entry.is_newest));
-    spare.or_else(|| oldest(|entry| entry.is_abandoned)).or_else(|| {
+    let spare = oldest(|entry| entry.goes_first).or_else(|| oldest(|entry| !entry.is_newest && !entry.is_needed));
+    let only = || {
         let mut holds = BTreeMap::<&str, u64>::new();
         for entry in held {
             *holds.entry(&entry.scope).or_default() += entry.bytes;
         }
         let largest = |entry: &Held| (holds[entry.scope.as_str()], entry.bytes, Reverse(entry.position));
-        held.iter().enumerate().max_by_key(|(_, entry)| largest(entry)).map(|(index, _)| index)
-    })
+        let going = held.iter().enumerate().filter(|(_, entry)| !entry.is_needed);
+        going.max_by_key(|(_, entry)| largest(entry)).map(|(index, _)| index)
+    };
+    spare.or_else(|| oldest(|entry| entry.is_abandoned)).or_else(only).or_else(|| oldest(|entry| entry.is_needed))
 }
 
 fn drop_for_room(tx: &CaptureTx<'_>, released: &[Held], now: i64) -> Result<()> {

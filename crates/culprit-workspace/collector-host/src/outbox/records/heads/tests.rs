@@ -27,6 +27,8 @@ const DAILY: [(&str, u64); 9] = [
 ];
 /// The query history that an analysis takes statement texts from.
 const TEXTS: &str = "statement-texts";
+/// What the machines below a server had left. Only an incident asks for an old one.
+const NODES: &str = "nodes";
 const HOURLY: [(&str, u64); 9] = [
     (TEXTS, 7_500 * KIB),
     ("operational", 23 * KIB),
@@ -74,6 +76,14 @@ impl Queue {
             kinds.entry(head.family).or_default().push(head.capture.capture.observation_id);
         }
         kinds
+    }
+
+    /// Incidents need these entries, the most important one first.
+    fn need(&mut self, database: &str, ids: &[String]) {
+        let entries = self.journal.with_conn(|conn| select(conn, database)).unwrap();
+        let entry = |id: &String| entries.iter().find(|head| head.capture.capture.observation_id == *id).unwrap();
+        let keys = ids.iter().map(|id| entry(id).capture.key().unwrap()).collect::<Vec<_>>();
+        self.write(|tx, _| keep_for_incidents(tx, database, &keys).unwrap());
     }
 
     /// The kinds that the analysis of the next capture of this database misses.
@@ -189,7 +199,12 @@ fn keep(tx: &CaptureTx<'_>, sequence: i64, database: &str, kind: &str, at: i64) 
     let (from, until) = (at.to_string(), at.to_string());
     let goes_first = kind == TEXTS;
     let head = ContextHead { capture, source: "{}".into(), from, until, family: kind.into(), goes_first };
-    retain(tx, head, database, if goes_first { 1 } else { MAX_SYNTHESIS_RETAINED_VERSIONS }).unwrap();
+    let versions = match kind {
+        TEXTS => Versions::Newest(1),
+        NODES => Versions::Newest(MAX_SYNTHESIS_RETAINED_VERSIONS),
+        _ => Versions::Compared(MAX_SYNTHESIS_RETAINED_VERSIONS),
+    };
+    retain(tx, head, database, versions).unwrap();
 }
 
 /// Two days of a collector: a poll a minute, which nobody reads later, hourly counters and settings, and the daily
@@ -296,6 +311,52 @@ fn only_an_analysis_that_reads_from_the_same_database_and_has_not_chosen_yet_kee
     let last = queue.retain("shop", "settings", KIB, 6);
     assert_eq!(queue.kinds("shop")["settings"].len(), 2);
     assert_eq!(queue.kinds("shop")["settings"][0], last);
+}
+
+#[test]
+fn an_entry_that_an_incident_needs_stays_until_none_needs_it_any_more() {
+    let mut queue = Queue::new(OutboxLimits::default());
+    let [first, second] = [0, 1].map(|at| queue.retain("shop", NODES, KIB, at));
+    queue.need("shop", std::slice::from_ref(&first));
+    let [third, fourth] = [2, 3].map(|at| queue.retain("shop", NODES, KIB, at));
+    assert_eq!(queue.kinds("shop")[NODES], [fourth.clone(), third.clone(), first.clone()], "{second} is no longer new");
+
+    queue.wait_for_analysis(&third, None);
+    queue.need("shop", &[]);
+    let fifth = queue.retain("shop", NODES, KIB, 4);
+    assert_eq!(queue.kinds("shop")[NODES], [fifth, fourth], "a waiting analysis of something else doesn't need one");
+}
+
+#[test]
+fn incidents_keep_only_so_many_entries_and_the_least_important_ones_go() {
+    let mut queue = Queue::new(OutboxLimits::default());
+    let mut read = Vec::new();
+    for at in 0..MAX_NEEDED as i64 + 8 {
+        let newest_first = queue.kinds("shop").remove(NODES).unwrap_or_default();
+        queue.need("shop", &newest_first);
+        read.insert(0, queue.retain("shop", NODES, KIB, at));
+    }
+    assert_eq!(queue.kinds("shop")[NODES], read[..=MAX_NEEDED], "the new one comes on top of the limit");
+}
+
+#[test]
+fn what_an_incident_needs_goes_last_when_the_room_is_short() {
+    let mut queue = Queue::new(OutboxLimits { max_bytes: 1024 * MIB, max_captures: 12 });
+    let [needed, _] = [0, 1].map(|at| queue.retain("shop", NODES, KIB, at));
+    queue.need("shop", std::slice::from_ref(&needed));
+    let newest = queue.retain("shop", NODES, KIB, 2);
+    let tables = queue.retain("shop", "tables", KIB, 3);
+    let of = |queue: &Queue, kind: &str| queue.kinds("shop").remove(kind).unwrap_or_default();
+    assert_eq!(
+        of(&queue, NODES),
+        [newest, needed.clone()],
+        "three of twelve fit, and the old one that nobody needs goes"
+    );
+    let settings = queue.retain("shop", "settings", KIB, 4);
+    assert_eq!(
+        (of(&queue, NODES), of(&queue, "tables"), of(&queue, "settings")),
+        (vec![needed], vec![tables], vec![settings])
+    );
 }
 
 #[test]

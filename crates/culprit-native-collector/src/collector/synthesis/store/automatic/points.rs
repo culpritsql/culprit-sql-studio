@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::collector::outbox::repository::{CaptureTx, JournalRead};
-use culprit_core::retained_synthesis::collected_evidence::shows_kept_plans;
+use culprit_core::{asks_for_machines, retained_synthesis::collected_evidence::shows_kept_plans};
 use culprit_model::locate_error;
 use culprit_model::{ActivityScopeBasis, time::ObservationBounds};
 use culprit_protocol::replication_pressure::{ReplicationSource, replication_series};
@@ -104,6 +104,9 @@ pub(super) fn retain(
         return Ok(());
     }
     let Some(scope) = retained_scope(source)? else { return Ok(()) };
+    if asks_for_machines(source) {
+        machines::keep_for_incidents(tx, original, source, &scope)?;
+    }
     heads::retain(tx, original, source, &scope, &family(source)?, from, until)
 }
 
