@@ -7,10 +7,7 @@ use culprit_core::{
     analysis::labelled,
     facts::mssql::{attach_options as option, own_reports::MssqlReportKind, scan},
     local_capture_analysis::{MssqlCaptureAnalysis as Analysis, MssqlSnapshotReport},
-    telemetry::{
-        CachedRuntimeRead, CapturedManagedInstanceResourceRead, CapturedOperationalRead, CapturedPoolSettingsRead,
-        RecordedManagedInstanceResourceRead, RecordedPoolSettingsRead,
-    },
+    telemetry::{CachedRuntimeRead, CapturedOperationalRead, CapturedPoolSettingsRead, RecordedPoolSettingsRead},
 };
 use culprit_model::{Engine, error::Result, error_detail::DeliveryProblem};
 use culprit_mssql_portable::capture::LabelledSection;
@@ -47,19 +44,6 @@ pub(in crate::scan) const CACHED_RUNTIME: RegisteredRead<CachedRuntimeRead> = Re
         require_empty(scan::cached_runtime(snapshot))?;
         require_valid(snapshot.matches_captured_database(&read.description.target))?;
         scan::set_cached_runtime(snapshot, Some(read))
-    },
-};
-
-pub(crate) const MANAGED_INSTANCE_RESOURCES: RegisteredRead<CapturedManagedInstanceResourceRead> = RegisteredRead {
-    engine: engine_ids::MSSQL,
-    validate: |read, _| read.verified_rows().map(drop),
-    append: |snapshot, read| {
-        retain_unchanged(
-            snapshot,
-            RecordedManagedInstanceResourceRead::Captured { read },
-            scan::managed_instance_resources,
-            scan::set_managed_instance_resources,
-        )
     },
 };
 
@@ -142,10 +126,5 @@ impl ScanAttachment {
     }
 
     pub const MANAGED_INSTANCE_RESOURCES: Self =
-        Self::new(Kind::Mssql(Analysis::ManagedInstanceResources), |capture, owner| {
-            let LocalCapturedAnalysis::Mssql(Mssql::ManagedInstanceResources(resources)) = capture else {
-                return Err(DeliveryProblem::InvalidContract.error());
-            };
-            MANAGED_INSTANCE_RESOURCES.admit(owner, resources.into_read())
-        });
+        Self::own(EngineReportKind::Mssql(MssqlReportKind::ManagedInstanceResources));
 }

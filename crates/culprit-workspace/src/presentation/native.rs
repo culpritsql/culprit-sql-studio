@@ -1123,9 +1123,6 @@ mod hyperscale_replication_tests {
     }
 }
 
-mod managed_instance_resources;
-pub use managed_instance_resources::managed_instance_resources;
-
 mod provider_acquisition;
 pub use provider_acquisition::{provider_acquisition, provider_acquisition_brief};
 

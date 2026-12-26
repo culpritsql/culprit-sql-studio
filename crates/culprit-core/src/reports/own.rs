@@ -2,9 +2,9 @@
 use crate::{
     SnapshotDraft,
     facts::EngineFact,
-    telemetry::{CapturedOperationalRead, NativeDataset, SnapshotDataset},
+    telemetry::{CapturedOperationalRead, EngineInterval, NativeDataset, SnapshotDataset},
 };
-use culprit_protocol::saved_report::{SavedReport, SavedWindow};
+use culprit_protocol::saved_report::{Archive, SavedHistoryReport, SavedReport, SavedWindow, WithoutQueryGrant};
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 use ts_rs::TS;
@@ -25,20 +25,41 @@ culprit_knowledge_roster::engine_reports! {
 
 type Saved = SavedReport<EngineFact, EngineReportKind, NativeDataset, EngineReport>;
 
+type History = SavedHistoryReport<EngineFact, EngineInterval, EngineReportKind, EngineReport>;
+
 static SAVED: LazyLock<Vec<Saved>> = LazyLock::new(EngineReport::saved);
+static HISTORIES: LazyLock<Vec<History>> = LazyLock::new(EngineInterval::reports);
 
 impl EngineReportKind {
     /// Every report that one saved capture can make.
     pub fn of_captures() -> impl Iterator<Item = Self> {
-        SAVED.iter().map(|saved| saved.kind)
+        SAVED.iter().map(|saved| saved.kind).chain(HISTORIES.iter().map(|history| history.kind))
     }
 
     /// Those that the machine with the capture offers. The archive offers the ones with a name.
     pub(crate) fn of_local_captures() -> impl Iterator<Item = Self> {
-        SAVED.iter().filter(|saved| saved.local.is_some()).map(|saved| saved.kind)
+        let snapshots = SAVED.iter().filter(|saved| saved.local.is_some()).map(|saved| saved.kind);
+        snapshots.chain(HISTORIES.iter().map(|history| history.kind))
     }
 
-    /// `None` is a report that only a scan makes.
+    /// The report about a whole history that a server keeps itself. `None` is a report about something else.
+    pub fn history(self) -> Option<&'static History> {
+        HISTORIES.iter().find(|history| history.kind == self)
+    }
+
+    /// How the archive offers it.
+    pub fn archive(self) -> Archive {
+        let history = self.history().map(|history| history.archive);
+        history.or_else(|| self.saved().map(|saved| saved.archive)).unwrap_or(Archive::NoRoute)
+    }
+
+    /// What an agent without the grant for queries gets of it on the machine with the capture. `None` is no such report.
+    pub fn without_query_grant(self) -> Option<WithoutQueryGrant> {
+        let local = || self.saved()?.local.as_ref().map(|local| local.without_query_grant);
+        self.history().map(|history| history.without_query_grant).or_else(local)
+    }
+
+    /// `None` is a report that only a scan makes, or one about a history.
     pub fn saved(self) -> Option<&'static Saved> {
         SAVED.iter().find(|saved| saved.kind == self)
     }

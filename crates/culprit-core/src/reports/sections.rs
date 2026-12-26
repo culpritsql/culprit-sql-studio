@@ -298,7 +298,6 @@ details! {
 details! {
     Native, NativeDetail {
         storage => Storage(Box<culprit_mssql::resources::space::report::StorageReport>) via sql_server,
-        managed_instance_resources => ManagedInstanceResources(Box<culprit_mssql_portable::reports::managed_instance::ManagedInstanceResourceReport>) via sql_server,
         completed_spills => CompletedSpills(Box<culprit_mssql::plan_cache::runtime::spills_report::CompletedSpillReport>) via sql_server,
         page_server_reads => PageServerReads(Box<crate::page_server_read_report::PageServerReadReport>) via sql_server,
         page_waits => PageWaits(Box<culprit_mssql::request_work::page_waits::report::PageWaitReport>) via sql_server,

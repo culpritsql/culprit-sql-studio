@@ -10,7 +10,7 @@ use crate::capture_fixtures::{
 use culprit_core::Report;
 use culprit_mssql::facts::scan as mssql;
 use culprit_mssql_portable::capture::{LabelledSection, MssqlChangeCaptureFamily};
-use culprit_protocol::captured_snapshot::CapturedSnapshotOrigin;
+use culprit_protocol::{capture_history::RecordedRead, captured_snapshot::CapturedSnapshotOrigin};
 
 async fn scan_and_replay(
     attachment: ScanAttachment,
@@ -93,9 +93,7 @@ async fn registered_resource_and_settings_selections_preserve_their_distinct_rec
         ScanAttachment::MANAGED_INSTANCE_RESOURCES,
         managed_instance_resource_case(ManagedInstanceResourceCase::Complete),
         |report| {
-            let Some(RecordedManagedInstanceResourceRead::Captured { read }) =
-                mssql::managed_instance_resources(&report.snapshot)
-            else {
+            let Some(RecordedRead::Captured { read }) = mssql::managed_instance_resources(&report.snapshot) else {
                 panic!()
             };
             (read.description.clone(), read.origin.clone())

@@ -1,6 +1,5 @@
 use super::*;
 use culprit_protocol::SourceShutdown;
-use culprit_workspace::LocalCaptureAnalysisKind;
 use culprit_workspace::fixture_admission::cases::ManagedInstanceResourceCase;
 use culprit_workspace::fixture_admission::recorded::managed_instance_resource_case;
 #[tokio::test]
@@ -12,14 +11,9 @@ async fn actual_local_cli_history_analysis_reuses_original_source_without_native
         let original = std::fs::read(fixture.capture_directory.join("manifest.json")).unwrap();
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) = analyze(
-            &server,
-            &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ManagedInstanceResources,
-            ),
-        )
-        .await;
+        let (error, value) =
+            analyze(&server, &fixture.manifest.capture.observation_id, own(MssqlReportKind::ManagedInstanceResources))
+                .await;
         assert!(!error, "{value}");
         assert_eq!(value["analysis"], "managed_instance_resources");
         assert_eq!(value["historical_context"], true);

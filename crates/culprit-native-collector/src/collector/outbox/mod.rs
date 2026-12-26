@@ -1012,8 +1012,8 @@ pub(crate) fn capture_directory(root: &Path, id: &str) -> Result<PathBuf> {
     }
     Ok(root.join("captures").join(id))
 }
-mod completed_managed_instance_resources;
-pub use completed_managed_instance_resources::CompletedResourceSamples;
+mod completed_resource_samples;
+pub use completed_resource_samples::CompletedResourceSamples;
 
 pub(crate) fn prepare_native_range(
     directory: &Path,

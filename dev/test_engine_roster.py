@@ -230,6 +230,22 @@ class EngineRosterTests(unittest.TestCase):
             row["knowledge"].pop("reports", None)
         self.assertNotIn("engine_reports", roster.render_knowledge_union(roster.parse_manifest(nobody)))
 
+    def test_only_an_engine_with_a_history_of_its_server_s_resources_keeps_and_explains_one(self):
+        text = roster.render_knowledge_union(self.manifest)
+        histories = text.split("macro_rules! engine_intervals")[1].split("macro_rules!")[0]
+        having = {owner.tag: owner.knowledge.interval for owner in self.manifest.owners if owner.knowledge.interval}
+        self.assertTrue(having)
+        for owner in self.manifest.owners:
+            named = owner.tag in having
+            self.assertEqual(f"{owner.variant}(Box<$crate::{owner.tag}::{owner.knowledge.interval}>)," in histories, named)
+            # Its own rows are checked by its own rule, and only a capture of its server reaches that rule.
+            self.assertEqual(f"if engine == $crate::{owner.tag}::ID {{" in histories, named, owner.tag)
+            self.assertEqual(f"kind: $kinds::{owner.variant}," in histories, named, owner.tag)
+        nobody = deepcopy(self.data)
+        for row in nobody["engines"]:
+            row["knowledge"].pop("interval", None)
+        self.assertNotIn("engine_intervals", roster.render_knowledge_union(roster.parse_manifest(nobody)))
+
     def test_an_engine_that_forgets_its_datasets_does_not_compile(self):
         _, captures = roster.render_knowledge_union(self.manifest).split("macro_rules! engine_captures")
         for owner in self.manifest.owners:
@@ -531,6 +547,7 @@ class EngineRosterTests(unittest.TestCase):
             ({"histories": 2}, "histories must say whether"),
             ({"signal": "signal()"}, "must be the path of a Rust type"),
             ({"gauge": "gauge<Row>"}, "must be the path of a Rust type"),
+            ({"interval": "history()"}, "must be the path of a Rust type"),
             ({"recipe": 7}, "must be the path of a Rust type"),
             ({"focus": "Question<Row>"}, "focus must be the path of a Rust type"),
             ({"diagnosis": "found()"}, "diagnosis must be the path of a Rust type"),

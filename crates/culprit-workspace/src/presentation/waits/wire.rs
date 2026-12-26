@@ -44,23 +44,6 @@ mod engine_report_tests;
 #[cfg(test)]
 mod replication_tests;
 
-/// Bounded projections of the same prepared sections used in terminal and Markdown reports.
-pub fn write_prepared(response: &mut Value, report: &culprit_core::SectionSet, policy: SqlDisclosure) {
-    use crate::presentation::native::{PreparedSection, prepared_sections};
-    for section in prepared_sections(report) {
-        match section {
-            PreparedSection::ManagedInstance(view) => {
-                response["managed_instance_resources"] = managed_instance_resources::value(view, policy)
-            }
-            // Saved paths qualify these against the retained original or its coverage.
-            // `write_engine_reports` writes them, for more readers than this one has.
-            PreparedSection::Own(_)
-            | PreparedSection::HistoricalAcquisition(_)
-            | PreparedSection::ProviderAcquisition(_) => {}
-        }
-    }
-}
-
 /// Acquisition bounds and coverage accompanying a verified selected archive view.
 pub fn collected_context(context: &culprit_core::collected_analysis::CollectedEvidenceContext) -> Value {
     use culprit_core::telemetry::SourceObservationEnvelope;
@@ -228,7 +211,6 @@ pub(crate) fn redacted_sections(report: &Report) -> Value {
     let roster = culprit_portable_roster::builtin_roster();
     let policy = SqlDisclosure::redacted(roster.require(&report.snapshot.server.engine).unwrap());
     let mut response = json!({});
-    write_prepared(&mut response, &report.sections, policy);
     let sections = &report.sections;
     response["query_compilation"] =
         json!(sections.query_compilation().map(|report| compilation_value(report, policy).unwrap()));
@@ -277,7 +259,6 @@ impl RetainedWaits<'_> {
         page_server_reads::attach(response, report, policy)?;
         connection_outcomes::attach(response, report)?;
         wait_counters::attach(response, report);
-        write_prepared(response, &report.sections, policy);
         source_acquisitions::attach(response, report, policy);
         if let Some(native) = snapshot.pressure.as_ref().and_then(|pressure| pressure.native.replication.as_deref()) {
             match culprit_core::analysis::replication::explain_bounded(native, true, REPLICATION_ENTRIES) {
@@ -600,5 +581,3 @@ impl<'a> LiveSample<'a> {
 
 #[cfg(test)]
 mod tests;
-
-pub mod managed_instance_resources;

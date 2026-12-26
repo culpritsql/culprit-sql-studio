@@ -76,6 +76,7 @@ own_reports! {
     database_properties => DatabaseProperties(Box<culprit_mssql::catalog::database_properties::DatabasePropertiesReport>),
     full_text_populations => FullTextPopulations(Vec<culprit_mssql::operations::full_text_populations::FullTextPopulationReport>),
     instance_resources => InstanceResources(Box<InstanceResourceReport>),
+    managed_instance_resources => ManagedInstanceResources(Box<culprit_mssql_portable::reports::managed_instance::ManagedInstanceResourceReport>),
     memory_failures => MemoryFailures(Box<culprit_mssql::own_reports::MemoryFailureReport>),
     numa_nodes => NumaNodes(Vec<InstanceResourceReport>),
     index_configuration => IndexConfiguration(Vec<culprit_mssql::catalog::indexes::configuration_report::IndexConfigurationReport>),

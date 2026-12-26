@@ -808,7 +808,7 @@ fn ensure_source_quiet(provider: &dyn ProviderReads) -> culprit_model::error::Re
     Ok(())
 }
 
-pub use local_captures::LocalManagedInstanceResources;
+pub use local_captures::LocalOwnHistory;
 
 pub use local_captures::LocalIncidentHistory;
 mod provider_reads;

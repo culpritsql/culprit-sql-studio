@@ -4909,7 +4909,7 @@ def verify_typed_capture_envelopes(root, rust):
           "QueryWaits", "Snapshot", "Blocking"}),
         ("crates/culprit-workspace/src/local_captures.rs", "LocalCapturedAnalysis",
          {"IncidentHistory", "SourceOverhead", "QueryWaitFragments", "RuntimeFragments", "Replication",
-          "Snapshot", "Blocking", "SessionCensus", "Catalog"} | ENGINE_VARIANTS),
+          "Snapshot", "Blocking", "SessionCensus", "Catalog", "History"} | ENGINE_VARIANTS),
         ("crates/culprit-core/src/local_capture_analysis.rs", "LocalSnapshotReport",
          {"ConnectionOutcomes", "Jobs", "CurrentRequestWork", "StatementWork", "MaintenanceProgress",
           "Storage", "Engine"} | ENGINE_VARIANTS),

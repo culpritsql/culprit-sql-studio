@@ -1,29 +1,22 @@
 use super::*;
 use crate::capture_fixtures::managed_instance_resources::ManagedInstanceResourceCase;
 use crate::capture_fixtures::managed_instance_resources::managed_instance_resource_case;
-use crate::scan::captured::mssql::MANAGED_INSTANCE_RESOURCES;
+use crate::capture_fixtures::own_reports::managed_instance_resources::{ANALYSIS, KIND, only, section};
+use crate::scan::captured::admit_history;
 use culprit_model::{error::Result, limits::OperationGuard};
-use culprit_protocol::SourceShutdown;
-async fn analyze(
-    reader: &OutboxCaptureReader,
-    connection: &str,
-    id: &str,
-) -> Result<Box<LocalManagedInstanceResources>> {
+use culprit_protocol::{SourceShutdown, capture_history::RecordedRead};
+async fn analyze(reader: &OutboxCaptureReader, connection: &str, id: &str) -> Result<Box<LocalOwnHistory>> {
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let result = reader
         .analyze(LocalCaptureRequest {
             route: Some(fixture_route(connection)),
             connection,
             observation_id: id,
-            analysis: LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ManagedInstanceResources,
-            ),
+            analysis: ANALYSIS,
             operation: guard.handle(),
         })
         .await?;
-    let LocalCapturedAnalysis::Mssql(crate::MssqlCapturedAnalysis::ManagedInstanceResources(result)) = result else {
-        panic!()
-    };
+    let LocalCapturedAnalysis::History(result) = result else { panic!() };
     Ok(result)
 }
 #[tokio::test]
@@ -42,8 +35,8 @@ async fn original_local_history_uses_the_existing_canonical_worker_and_native_wi
         assert!(result.read().is_valid());
         assert_eq!(result.bytes_read(), fixture.original_bytes());
         assert_eq!(result.read().origin.capture.capture, fixture.manifest.capture);
-        assert_eq!(result.report().observed_rows, rows.len() as u32);
-        assert_eq!(result.report().observed_at.as_deref(), Some("2020-01-01T06:10:00Z"));
+        assert_eq!(only(result.report()).observed_rows, rows.len() as u32);
+        assert_eq!(only(result.report()).observed_at.as_deref(), Some("2020-01-01T06:10:00Z"));
     }
 }
 #[tokio::test]
@@ -97,24 +90,27 @@ async fn saved_history_is_independent_idempotent_conflict_checked_and_kept_when_
         Some(culprit_model::EngineRefusal::InvalidSource),
     );
     snapshot.identity.as_mut().unwrap().database = "unrelated-current-db".into();
-    MANAGED_INSTANCE_RESOURCES.admit(owner, read.clone()).unwrap().attach(&mut snapshot).unwrap();
-    MANAGED_INSTANCE_RESOURCES.admit(owner, read.clone()).unwrap().attach(&mut snapshot).unwrap();
+    admit_history(KIND, read.clone(), owner).unwrap().attach(&mut snapshot).unwrap();
+    admit_history(KIND, read.clone(), owner).unwrap().attach(&mut snapshot).unwrap();
     let analyzed = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], &roster, owner).unwrap();
-    assert_eq!(analyzed.sections.managed_instance_resources().unwrap().observed_rows, 1);
-    assert_eq!(
-        culprit_mssql::facts::scan::managed_instance_resources(&snapshot),
-        Some(&RecordedManagedInstanceResourceRead::Captured { read: read.clone() })
-    );
+    assert_eq!(section(&analyzed.sections).unwrap().observed_rows, 1);
+    let Some(RecordedRead::Captured { read: kept }) = culprit_mssql::facts::scan::managed_instance_resources(&snapshot)
+    else {
+        panic!("a scan keeps the whole capture")
+    };
+    // Its positions name the bytes of every row, so a valid one with the same positions has the same rows.
+    assert!(kept.is_valid());
+    assert_eq!((&kept.origin, &kept.description), (&read.origin, &read.description));
     let mut conflict = read;
     conflict.origin.capture.capture.observation_id = "other-original".into();
-    assert!(MANAGED_INSTANCE_RESOURCES.admit(owner, conflict).is_err());
+    assert!(admit_history(KIND, conflict, owner).is_err());
     let checked = culprit_core::ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap();
     let shared = culprit_core::redact::redact_snapshot_in(&checked).unwrap();
     let read = culprit_mssql::facts::scan::managed_instance_resources;
     assert_eq!(read(&shared), read(&snapshot));
     let shared = culprit_core::analysis::analyze_admitted(shared, &[], &roster, owner).unwrap();
     assert_eq!(
-        serde_json::to_value(shared.sections.managed_instance_resources()).unwrap(),
-        serde_json::to_value(analyzed.sections.managed_instance_resources()).unwrap()
+        serde_json::to_value(section(&shared.sections)).unwrap(),
+        serde_json::to_value(section(&analyzed.sections)).unwrap()
     );
 }

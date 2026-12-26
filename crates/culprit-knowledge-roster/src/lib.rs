@@ -2586,6 +2586,120 @@ macro_rules! engine_gauges {
     };
 }
 
+/// Declare the closed union of the intervals in which an engine's own server records what it used of its resources,
+/// and the reports about them.
+#[macro_export]
+macro_rules! engine_intervals {
+    ($(#[$meta:meta])* $vis:vis enum $union:ident of $source:ident in $record:ident,
+     reported as $reports:ident of $kinds:ident, with $facts:ident kept in $scan:ident) => {
+        $(#[$meta])*
+        $vis enum $union {
+            Mssql(Box<$crate::mssql::resources::managed_instance::MssqlManagedInstanceResourceSample>),
+        }
+
+        impl ::culprit_protocol::own_intervals::OwnInterval for $union {
+            fn at(&self) -> &str {
+                match self { Self::Mssql(own) => ::culprit_protocol::own_intervals::OwnInterval::at(&**own), }
+            }
+            fn measurement<Role>(&self) -> ::culprit_model::resources::ResourceMeasurement<Role> {
+                match self { Self::Mssql(own) => ::culprit_protocol::own_intervals::OwnInterval::measurement(&**own), }
+            }
+            fn is_valid(&self) -> bool {
+                match self { Self::Mssql(own) => ::culprit_protocol::own_intervals::OwnInterval::is_valid(&**own), }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may have such intervals")]
+        impl ::culprit_protocol::own_intervals::IntervalsOf<$source> for $union {
+            fn belongs_to(&self, source: &$source) -> ::culprit_model::Result<()> {
+                match self { Self::Mssql(own) => ::culprit_protocol::own_intervals::IntervalsOf::<$source>::belongs_to(&**own, source), }
+            }
+            fn check_all<'a>(
+                source: &'a $source,
+                rows: impl IntoIterator<Item = &'a Self>,
+                complete: bool,
+            ) -> ::culprit_model::Result<()> {
+                let unreadable = || ::culprit_model::locate_error!(::culprit_protocol::CollectionStop::InvalidPage.error());
+                let engine = ::culprit_protocol::source_observation::CollectionSource::target_partition(source).0.engine();
+                if engine == $crate::mssql::ID {
+                    let rows = rows.into_iter().map(|row| match row { $union::Mssql(own) => Some(&**own), _ => None });
+                    let rows: Vec<&$crate::mssql::resources::managed_instance::MssqlManagedInstanceResourceSample> = rows.collect::<Option<_>>().ok_or_else(unreadable)?;
+                    return <$crate::mssql::resources::managed_instance::MssqlManagedInstanceResourceSample as ::culprit_protocol::own_intervals::IntervalsOf<$source>>::check_all(source, rows, complete);
+                }
+                Err(unreadable())
+            }
+        }
+
+        impl ::culprit_protocol::captured_snapshot::CapturedPopulation<$union> for $source {
+            type Members<'a> = Vec<&'a $union>;
+
+            fn validate_population<'a>(
+                &'a self,
+                rows: impl IntoIterator<Item = &'a $union>,
+                complete: bool,
+            ) -> ::culprit_model::Result<Vec<&'a $union>> {
+                ::culprit_protocol::own_intervals::checked_intervals(self, rows, complete)
+            }
+        }
+
+        impl ::culprit_protocol::captured_snapshot::CapturedPopulation<$crate::mssql::resources::managed_instance::MssqlManagedInstanceResourceSample> for $source {
+            type Members<'a> = Vec<&'a $crate::mssql::resources::managed_instance::MssqlManagedInstanceResourceSample>;
+
+            fn validate_population<'a>(
+                &'a self,
+                rows: impl IntoIterator<Item = &'a $crate::mssql::resources::managed_instance::MssqlManagedInstanceResourceSample>,
+                complete: bool,
+            ) -> ::culprit_model::Result<Vec<&'a $crate::mssql::resources::managed_instance::MssqlManagedInstanceResourceSample>> {
+                ::culprit_protocol::own_intervals::checked_intervals(self, rows, complete)
+            }
+        }
+
+        impl From<$crate::mssql::resources::managed_instance::MssqlManagedInstanceResourceSample> for $union {
+            fn from(own: $crate::mssql::resources::managed_instance::MssqlManagedInstanceResourceSample) -> Self {
+                Self::Mssql(Box::new(own))
+            }
+        }
+
+        impl From<$crate::mssql::resources::managed_instance::MssqlManagedInstanceResourceSample> for $record {
+            fn from(own: $crate::mssql::resources::managed_instance::MssqlManagedInstanceResourceSample) -> Self {
+                Self::from($union::from(own))
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may have such intervals")]
+        impl $union {
+            /// What every engine makes of a saved history of its own.
+            $vis fn reports() -> Vec<::culprit_protocol::saved_report::SavedHistoryReport<$facts, Self, $kinds, $reports>> {
+                let mut reports = Vec::new();
+                reports.extend(::culprit_protocol::saved_report::bind_saved_histories(
+                    ::culprit_protocol::saved_report::Place {
+                        engine: $crate::mssql::ID,
+                        fact: |fact: &$facts| match fact { $facts::Mssql(own) => Some(own), _ => None },
+                        kind: $kinds::Mssql,
+                        report: $reports::Mssql,
+                        own_report: |made: &$reports| match made { $reports::Mssql(own) => Some(own), _ => None },
+                    },
+                    |row: &Self| match row { $union::Mssql(own) => Some(&**own), _ => None },
+                ));
+                reports
+            }
+
+            /// A later scan of the same engine keeps the whole history. Its owner says where.
+            $vis fn keep(
+                scan: &mut $scan,
+                read: Box<::culprit_protocol::captured_snapshot::CapturedSnapshotRead<$source, Self>>,
+            ) -> ::culprit_model::Result<()> {
+                let engine = ::culprit_protocol::source_observation::CollectionSource::target_partition(&read.description).0.engine();
+                if engine == $crate::mssql::ID {
+                    let read = ::culprit_protocol::own_intervals::own_intervals(*read, |row: Self| match row { $union::Mssql(own) => Some(*own), _ => None })?;
+                    return ::culprit_protocol::saved_report::keep_history(|fact: &$facts| match fact { $facts::Mssql(own) => Some(own), _ => None }, scan, Box::new(read));
+                }
+                Err(::culprit_model::error_detail::DeliveryProblem::UnsupportedSchema.error())
+            }
+        }
+    };
+}
+
 /// Declare the closed union of the focused questions. The host states the rules of those that every engine can ask,
 /// and leaving one out doesn't compile.
 #[macro_export]

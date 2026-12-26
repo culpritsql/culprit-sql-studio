@@ -132,9 +132,7 @@ pub(super) async fn fixture(analysis: LocalCaptureAnalysisKind) -> LocalCaptureF
             let (source, rows) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
             LocalCaptureFixture::snapshot(source, rows).await
         }
-        LocalCaptureAnalysisKind::Mssql(
-            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ManagedInstanceResources,
-        ) => {
+        crate::capture_fixtures::own_reports::managed_instance_resources::ANALYSIS => {
             let (source, rows) = crate::capture_fixtures::managed_instance_resources::managed_instance_resource_case(
                 crate::capture_fixtures::managed_instance_resources::ManagedInstanceResourceCase::Complete,
             );

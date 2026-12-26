@@ -29,14 +29,14 @@ async fn managed_instance_interval_projection_keeps_exact_totals_and_authenticat
         .zip(schema.project(&input).unwrap())
         .map(|(field, value)| (field.name.into(), value))
         .collect();
-    assert_eq!(values["NativeSample"]["sample"]["io_request"], "9007199254740993");
-    assert_eq!(values["NativeSample"]["sample"]["storage_space_used_mb"], "9007199254740992.25");
+    assert_eq!(values["NativeSample"]["sample"]["interval"]["io_request"], "9007199254740993");
+    assert_eq!(values["NativeSample"]["sample"]["interval"]["storage_space_used_mb"], "9007199254740992.25");
     let decode::Decoded::Record(decoded) = decode::record(&range, batch.stream, &values, &batch.rows[0]).unwrap()
     else {
         panic!()
     };
     assert_eq!(serde_json::to_value(decoded).unwrap(), serde_json::to_value(row).unwrap());
-    assert_eq!(values["NativeSample"]["kind"], "managed-instance");
+    assert_eq!(values["NativeSample"]["sample"]["engine"], "mssql");
     assert_eq!(values["Metrics"][0]["value"], 12.34);
     assert_eq!(values["Metrics"][0]["describes_subject"], true);
     for (field, value) in [
@@ -52,7 +52,7 @@ async fn managed_instance_interval_projection_keeps_exact_totals_and_authenticat
     portable["NativeSample"] = serde_json::Value::Null;
     assert!(decode::record(&range, batch.stream, &portable, &batch.rows[0]).is_err());
     let mut altered = values;
-    altered["NativeSample"]["sample"]["io_bytes_written"] = serde_json::json!("1");
+    altered["NativeSample"]["sample"]["interval"]["io_bytes_written"] = serde_json::json!("1");
     assert!(matches!(
         decode::record(&range, batch.stream, &altered, &batch.rows[0]).unwrap(),
         decode::Decoded::Unavailable(EvidenceGapReason::NativeRepresentationRequired)

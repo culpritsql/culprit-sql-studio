@@ -66,7 +66,7 @@ export function mssqlHealthState(report: Report) {
   const indexConfiguration = ownReport(report, "mssql", "index_configuration") ?? [];
   const indexedViews = ownReport(report, "mssql", "indexed_views") ?? [];
   const tableMemory = ownReport(report, "mssql", "table_memory") ?? [];
-  const managedInstanceResources = sectionBody(report, "native", "managed_instance_resources");
+  const managedInstanceResources = ownReport(report, "mssql", "managed_instance_resources");
   const managedInstanceResourcesRead = managedInstanceResourcesReadOf(report.snapshot);
   const fullTextPopulations = ownReport(report, "mssql", "full_text_populations") ?? [];
   const pageServerReads = sectionBody(report, "native", "page_server_reads");

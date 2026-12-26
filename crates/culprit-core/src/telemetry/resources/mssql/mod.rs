@@ -1,9 +1,8 @@
-use super::CollectionDescription;
 #[cfg(test)]
-use super::SourceObservation;
+use super::{CollectionDescription, SourceObservation};
 
-mod managed_instance;
-pub use managed_instance::{CapturedManagedInstanceResourceRead, RecordedManagedInstanceResourceRead};
+#[cfg(test)]
+mod managed_instance_tests;
 mod readable_member;
 
 #[cfg(test)]

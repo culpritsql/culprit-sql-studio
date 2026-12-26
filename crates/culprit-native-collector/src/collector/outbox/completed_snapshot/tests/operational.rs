@@ -404,7 +404,7 @@ async fn read_at_route(
         let read =
             delivery.completed_resource_samples_for_route_until(route, attempt, budget, cancellation, deadline).await?;
         let bytes = read.bytes_read();
-        let samples = read.into_managed_instance_read()?;
+        let samples = read.into_history_read()?;
         assert!(samples.is_valid());
         Ok((samples.origin.capture, bytes))
     }

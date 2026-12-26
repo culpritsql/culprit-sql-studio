@@ -36,8 +36,8 @@ impl<P: EvidencePresenter> CaptureView<'_, P> {
         let CollectedResourceAnalysis { context, report } =
             resources::engine_report_in(self.capture, self.roster, kind)?;
         let words = || report.text().all().join("\n");
-        match kind.saved().map(|saved| saved.archive) {
-            Some(Archive::Original(_)) => {
+        match kind.archive() {
+            Archive::Original(_) => {
                 self.output.emit(&CollectedResourceAnalysis { context, report: SavedBody(&report) }, words)
             }
             _ => self.redacted_projection(

@@ -181,7 +181,10 @@ impl CaptureProjection {
     }
 
     fn resources(&self, capture: CompletedResourceSamples) -> Result<LocalCapturedAnalysis> {
-        mssql::resource_samples(self.analysis, capture, &self.roster, self.route_engine().as_ref())
+        let LocalCaptureAnalysisKind::Engine(kind) = self.analysis else {
+            return Err(DeliveryProblem::UnsupportedSchema.error());
+        };
+        own_history::explain(kind, capture, &self.roster, self.route_engine().as_ref())
     }
 
     fn replication(&self, capture: CompletedSnapshot) -> Result<LocalCapturedAnalysis> {

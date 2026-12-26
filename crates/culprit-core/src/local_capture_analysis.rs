@@ -138,6 +138,7 @@ impl LocalCaptureAnalysisKind {
             Self::Blocking => Plan::Blocking,
             Self::SessionCensus => Plan::Activity,
             Self::Mssql(kind) => kind.read_plan(),
+            Self::Engine(kind) if kind.history().is_some() => Plan::ResourceSamples,
             Self::Engine(kind) => Plan::Snapshot(kind.datasets()),
         }
     }

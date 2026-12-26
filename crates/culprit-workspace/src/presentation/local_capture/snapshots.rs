@@ -50,14 +50,19 @@ impl<Row> SavedRead<'_, Row> {
             "collected_from":self.collected_from,"collected_until":self.collected_until,
             "local_verification_bytes":self.bytes_read,
         });
-        let name = serde_json::to_value(analysis).map_err(|_| {
-            crate::RequestOperation::presentation_failed();
-            DeliveryProblem::Integrity.error()
-        })?;
-        let name = name.as_str().ok_or_else(|| DeliveryProblem::Integrity.error())?;
-        value[name] = report;
+        value[name_of(analysis)?] = report;
         Ok(value)
     }
+}
+
+/// The name of an analysis, which is also the key of its report.
+pub(super) fn name_of(analysis: LocalCaptureAnalysisKind) -> Result<String> {
+    let name = serde_json::to_value(analysis).ok();
+    let name = name.and_then(|name| name.as_str().map(str::to_owned));
+    name.ok_or_else(|| {
+        crate::RequestOperation::presentation_failed();
+        DeliveryProblem::Integrity.error()
+    })
 }
 
 pub(super) fn captured_with(analysis: &LocalSnapshotAnalysis, policy: Option<SqlDisclosure>) -> Result<Value> {

@@ -564,7 +564,7 @@ async fn outbox_capture_reader_enforces_roster_and_route_engine_equality_across_
     let kinds = [
         LocalCaptureAnalysisKind::IncidentHistory,
         LocalCaptureAnalysisKind::SourceOverhead,
-        LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::ManagedInstanceResources),
+        crate::capture_fixtures::own_reports::managed_instance_resources::ANALYSIS,
         LocalCaptureAnalysisKind::Replication,
         LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::PageServerReads),
         LocalCaptureAnalysisKind::RuntimeFragments,

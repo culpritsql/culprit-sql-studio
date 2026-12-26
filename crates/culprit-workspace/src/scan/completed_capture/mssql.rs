@@ -5,19 +5,6 @@ use culprit_core::local_capture_analysis::MssqlCaptureAnalysis as Analysis;
 use culprit_model::error::Result;
 
 pub(super) fn attachment(kind: Analysis, dataset: Option<SnapshotDataset>) -> Result<Attachment> {
-    if kind == Analysis::ManagedInstanceResources {
-        return Ok(Attachment::ResourceSamples(|capture, owner| {
-            let bytes = capture.bytes_read();
-            let read = capture.into_managed_instance_read()?;
-            culprit_model::engine_access::EngineAccess::admitted(owner)
-                .require_owner(read.description.target.engine())?;
-            Ok(CompletedOriginal {
-                rows: read.observations.len(),
-                bytes,
-                evidence: reads::MANAGED_INSTANCE_RESOURCES.admit(owner, Box::new(read))?,
-            })
-        }));
-    }
     let dataset = dataset.ok_or_else(unsupported)?;
     if let Analysis::Section(section) = kind {
         if labelled(section).attach == Attach::Refused {

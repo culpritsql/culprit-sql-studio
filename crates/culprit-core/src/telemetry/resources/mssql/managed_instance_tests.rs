@@ -1,5 +1,6 @@
-use super::{CapturedManagedInstanceResourceRead, CollectionDescription};
-use crate::telemetry::{ExportedRecord, ResourceSampleRecord, SourceObservation, TelemetryRecord};
+use crate::telemetry::{
+    CollectionDescription, EngineInterval, ExportedRecord, ResourceSampleRecord, SourceObservation, TelemetryRecord,
+};
 use culprit_model::coverage::SourceState;
 use culprit_model::plan::digest;
 use culprit_model::resources::{ResourceLimitBasis, ResourceStatistic};
@@ -10,9 +11,10 @@ use culprit_model::{
 use culprit_mssql::test_support::managed_instance::{layout, measurement};
 use culprit_mssql::{
     read_sources::resources::MANAGED_INSTANCE_RESOURCES,
-    resources::managed_instance::MssqlManagedInstanceResourceHistory,
+    resources::managed_instance::{MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceSample},
 };
-use culprit_protocol::captured_snapshot::CapturedSnapshotPosition;
+use culprit_protocol::captured_snapshot::{CapturedSnapshotPosition, CapturedSnapshotRead};
+use culprit_protocol::own_intervals::OwnInterval;
 use culprit_protocol::{
     CollectionStop, CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext,
     SampleHistoryDescription, SampleHistoryHeader, SourcePartition,
@@ -79,12 +81,13 @@ fn native_interval_totals_and_wide_storage_decimals_are_distinct_from_the_cpu_me
     assert_eq!(row.cpu_metric().statistic, ResourceStatistic::Mean);
     let record = TelemetryRecord::from(row.clone());
     let mut wire = serde_json::to_value(&record).unwrap();
-    assert_eq!(wire["data"]["kind"], "managed-instance");
-    assert_eq!(wire["data"]["sample"]["io_bytes_written"], "0");
-    assert!(wire["data"]["sample"].get("metrics").is_none());
+    assert_eq!(wire["data"]["kind"], "engine");
+    assert_eq!(wire["data"]["sample"]["engine"], "mssql");
+    assert_eq!(wire["data"]["sample"]["interval"]["io_bytes_written"], "0");
+    assert!(wire["data"]["sample"]["interval"].get("metrics").is_none());
     let roundtrip: TelemetryRecord = serde_json::from_value(wire.clone()).unwrap();
     assert_eq!(roundtrip, record);
-    wire["data"]["sample"]["metrics"] = serde_json::json!([]);
+    wire["data"]["sample"]["interval"]["metrics"] = serde_json::json!([]);
     assert!(serde_json::from_value::<TelemetryRecord>(wire).is_err());
     for malformed in ["-1", "01", "1.0", "9223372036854775808"] {
         let mut changed = row.clone();
@@ -127,7 +130,7 @@ fn historical_intervals_never_inherit_current_observer_member_role_or_process() 
     let row = measurement();
     assert!(history.accepts(&row));
     assert_ne!(history.current_reader.as_ref().unwrap().observed_from, row.ended_at);
-    let projection: crate::telemetry::ResourceMeasurement = row.analytical_measurement();
+    let projection: crate::telemetry::ResourceMeasurement = row.measurement();
     assert!(projection.replica_id.is_none());
     assert!(projection.replica_role.is_none());
     assert_eq!(projection.metrics[0].scope, MeasurementScope::Server);
@@ -245,7 +248,9 @@ fn original_receipts_preserve_full_native_rows_and_withdraw_mutated_interval_fac
         DiagnosticEvidenceRef::from_export(&source, &digest(b"original-mi-manifest"), &original, 0).unwrap();
     reference.validate_canonical_record(&source, &original.record).unwrap();
     let mut changed = original.record.clone();
-    let TelemetryRecord::ResourceSample(ResourceSampleRecord::ManagedInstance(row)) = &mut changed else { panic!() };
+    let TelemetryRecord::ResourceSample(ResourceSampleRecord::Engine(EngineInterval::Mssql(row))) = &mut changed else {
+        panic!()
+    };
     row.io_bytes_written = Some("1".into());
     assert!(reference.validate_canonical_record(&source, &changed).is_err());
     let mut unrelated = source.clone();
@@ -270,7 +275,9 @@ fn original_receipts_preserve_full_native_rows_and_withdraw_mutated_interval_fac
     );
 }
 
-fn captured_read() -> CapturedManagedInstanceResourceRead {
+type OwnRead = CapturedSnapshotRead<CollectionDescription, MssqlManagedInstanceResourceSample>;
+
+fn captured_read() -> OwnRead {
     let roster = culprit_portable_roster::builtin_roster();
     let source = source();
     let capture = CaptureIdentity {
@@ -309,7 +316,7 @@ fn saved_history_uses_exact_original_receipts_for_native_values_scope_counts_and
     assert!(original.is_valid());
     assert_eq!(original.description.resource_sample_records(), Some(1));
     let encoded = serde_json::to_value(&original).unwrap();
-    let restored: CapturedManagedInstanceResourceRead = serde_json::from_value(encoded).unwrap();
+    let restored: OwnRead = serde_json::from_value(encoded).unwrap();
     assert!(restored.is_valid());
     assert_eq!(restored, original);
     for label in ["value", "scope", "count", "envelope-count", "ordinal", "digest"] {
@@ -374,7 +381,7 @@ fn partial_body_keeps_original_metadata_and_no_unauthenticated_native_values() {
 #[test]
 fn managed_history_admission_and_publication_require_all_native_header_fields() {
     let original = source();
-    super::super::assert_history_binding(&original, true);
+    super::assert_history_binding(&original, true);
     for field in ["from", "until", "observed_at", "coverage"] {
         let mut changed = original.clone();
         let SourceObservation::SampleHistory {
@@ -391,7 +398,7 @@ fn managed_history_admission_and_publication_require_all_native_header_fields() 
             "coverage" => coverage.records += 1,
             _ => unreachable!(),
         }
-        super::super::assert_history_binding(&changed, false);
+        super::assert_history_binding(&changed, false);
         assert!(changed.resource_sample_records().is_none());
     }
 }

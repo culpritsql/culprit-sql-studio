@@ -1,15 +1,20 @@
 //! Provider-neutral resource samples. Native adapters supply explicit units, scope and aggregation.
-use super::{CollectionDescription, Deserialize, Serialize, SourceObservation, TS, require_rule};
+use super::{CollectionDescription, Deserialize, Serialize, SourceObservation, TS, TelemetryRecord, require_rule};
+use crate::{EngineReport, EngineReportKind, SnapshotDraft, facts::EngineFact};
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 #[cfg(test)]
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::time::canonical_time;
-use culprit_protocol::SampleHistoryHeader;
+use culprit_protocol::{
+    SampleHistoryHeader,
+    captured_snapshot::CapturedSnapshotRead,
+    own_intervals::{IntervalsOf as _, OwnInterval as _},
+};
 use std::borrow::Cow;
 #[cfg(test)]
 use {
-    super::{ExportedRecord, TelemetryRecord},
+    super::ExportedRecord,
     culprit_model::{
         CaptureIdentity, CaptureRevision,
         identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
@@ -20,8 +25,6 @@ use {
 };
 
 pub(in crate::telemetry) mod mssql;
-use culprit_mssql::resources::managed_instance::{self, MssqlManagedInstanceResourceSample};
-pub use mssql::{CapturedManagedInstanceResourceRead, RecordedManagedInstanceResourceRead};
 
 /// A native role observation is independent from the identity of the member that supplied a historical row.
 /// The source tag establishes the native vocabulary; no role supplies physical-member continuity.
@@ -46,20 +49,32 @@ use culprit_mssql::resources::readable_history::MssqlResourceReplicaRole;
 
 pub type ResourceMeasurement = culprit_model::resources::ResourceMeasurement<NativeResourceReplicaRole>;
 
-/// Exact original form of a resource row. Managed-instance metrics are derived from the native sample.
+culprit_knowledge_roster::engine_intervals! {
+    /// One interval of a history that a server keeps itself, in the row of its own engine.
+    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+    #[serde(tag = "engine", content = "interval", rename_all = "lowercase")]
+    #[ts(export)]
+    pub enum EngineInterval of CollectionDescription in TelemetryRecord,
+    reported as EngineReport of EngineReportKind, with EngineFact kept in SnapshotDraft
+}
+
+/// A whole saved history in such rows.
+pub type CapturedHistoryRead = CapturedSnapshotRead<CollectionDescription, EngineInterval>;
+
+/// Exact original form of a resource row. The measurements of an engine's own row are derived from it.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[serde(tag = "kind", content = "sample", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
 pub enum ResourceSampleRecord {
     Portable(ResourceMeasurement),
-    ManagedInstance(Box<MssqlManagedInstanceResourceSample>),
+    Engine(EngineInterval),
 }
 
 impl ResourceSampleRecord {
     pub fn at(&self) -> &str {
         match self {
             Self::Portable(measurement) => &measurement.at,
-            Self::ManagedInstance(sample) => &sample.ended_at,
+            Self::Engine(interval) => interval.at(),
         }
     }
 
@@ -67,21 +82,21 @@ impl ResourceSampleRecord {
     pub fn measurement(&self) -> Cow<'_, ResourceMeasurement> {
         match self {
             Self::Portable(measurement) => Cow::Borrowed(measurement),
-            Self::ManagedInstance(sample) => Cow::Owned(sample.analytical_measurement()),
+            Self::Engine(interval) => Cow::Owned(interval.measurement()),
         }
     }
 
     pub fn replica_id(&self) -> Option<&str> {
         match self {
             Self::Portable(measurement) => measurement.replica_id.as_deref(),
-            Self::ManagedInstance(_) => None,
+            Self::Engine(_) => None,
         }
     }
 
     pub fn is_valid(&self) -> bool {
         match self {
             Self::Portable(measurement) => measurement.is_valid(),
-            Self::ManagedInstance(sample) => sample.is_valid(),
+            Self::Engine(interval) => interval.is_valid(),
         }
     }
 
@@ -96,11 +111,14 @@ impl ResourceSampleRecord {
     pub(super) fn require_source(&self, source: &CollectionDescription) -> Result<()> {
         match self {
             Self::Portable(measurement) => validate_resource_sample(measurement, source),
-            Self::ManagedInstance(sample) => managed_instance::recorded_history(source)?
-                .accepts(sample)
-                .then_some(())
-                .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error())),
+            Self::Engine(interval) => interval.belongs_to(source),
         }
+    }
+}
+
+impl From<EngineInterval> for TelemetryRecord {
+    fn from(interval: EngineInterval) -> Self {
+        Self::ResourceSample(ResourceSampleRecord::Engine(interval))
     }
 }
 

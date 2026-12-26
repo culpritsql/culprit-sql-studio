@@ -27,11 +27,15 @@ pub(crate) fn archived_report(asked: ArchivedReport) -> Option<EngineReportKind>
 }
 
 fn archived_as(kind: EngineReportKind) -> Option<ArchivedReport> {
+    let name = kind.archive().name()?;
+    if kind.history().is_some() {
+        return Some(ArchivedReport { name, family: EvidenceFamily::ResourceSamples });
+    }
     let saved = kind.saved()?;
     let mut families = saved.datasets.iter().map(|dataset| EvidenceFamily::from_stream(dataset.stream()));
     let family = families.next()??;
     // One request opens one family. Datasets of two families would need two reports.
-    families.all(|other| other == Some(family)).then_some(ArchivedReport { name: saved.archive.name()?, family })
+    families.all(|other| other == Some(family)).then_some(ArchivedReport { name, family })
 }
 
 fn archived(section: LabelledSection) -> Option<ArchivedSection> {
@@ -55,7 +59,7 @@ mod tests {
         for &analysis in archive_analyses() {
             assert_eq!(found(archive_analyses(), analysis), Some(analysis), "{} names two", analysis.name());
         }
-        for kind in EngineReportKind::of_captures().filter(|kind| kind.saved().unwrap().archive != Archive::NoRoute) {
+        for kind in EngineReportKind::of_captures().filter(|kind| kind.archive() != Archive::NoRoute) {
             assert_eq!(archived_as(kind).and_then(archived_report), Some(kind), "{kind:?} has a name and no way to it");
         }
     }

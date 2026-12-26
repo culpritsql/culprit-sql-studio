@@ -46,11 +46,9 @@ pub(crate) fn project_into(
                 ResourceSampleRecord::Portable(sample) => {
                     Resource::from_measurement(sample, scope, None::<&ResourceSampleRecord>)
                 }
-                ResourceSampleRecord::ManagedInstance(sample) => Resource::from_measurement(
-                    &sample.analytical_measurement::<NativeResourceReplicaRole>(),
-                    scope,
-                    Some(row),
-                ),
+                ResourceSampleRecord::Engine(interval) => {
+                    Resource::from_measurement(&interval.measurement::<NativeResourceReplicaRole>(), scope, Some(row))
+                }
             }?
             .append_to(output)
         }

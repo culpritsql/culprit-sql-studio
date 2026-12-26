@@ -11,7 +11,7 @@ pub mod full_text_populations;
 pub mod index_configuration;
 pub mod indexed_views;
 mod instance_resources;
-pub mod managed_instance;
+mod managed_instance;
 mod memory_failures;
 mod names;
 pub mod page_server_reads;
@@ -37,7 +37,7 @@ use crate::{
     columnstore_rowgroups::ColumnstoreRowgroupReport,
     facts::{
         MssqlFact,
-        scan::{OwnScan, ReadIn, SavedIn, SavedOriginals},
+        scan::{OwnScan, ReadIn, SavedIn, SavedOriginals, SourceOf},
         snapshot::FactIn,
     },
     operational_sections as slot,
@@ -49,6 +49,7 @@ use crate::{
     report_sections,
     resources::{
         instance::report::{InstanceResourceReport, original::SOURCES as OF_THE_INSTANCE},
+        managed_instance::MssqlManagedInstanceResourceSample,
         performance::report::PerformanceCounterReport,
     },
 };
@@ -64,20 +65,20 @@ use culprit_model::{
 use culprit_mssql_portable::{
     capture::MssqlDataset,
     reports::{
-        admission::CompilerAdmissionReport, performance::CounterRatioReport, task_space::TaskSpaceReport,
-        tuning::TuningReport,
+        admission::CompilerAdmissionReport, managed_instance::ManagedInstanceResourceReport,
+        performance::CounterRatioReport, task_space::TaskSpaceReport, tuning::TuningReport,
     },
 };
 use culprit_protocol::{
     DatasetFields, WindowMemoryGrantKind,
     activity::{ActivityLock, RequestPoint, RequestSession},
     capture_history::{self, OperationalReceipt, RecordedRead},
-    captured_snapshot::CapturedSnapshotRead,
+    captured_snapshot::{CapturedPopulation, CapturedSnapshotRead},
     own_rows::HostRow,
     own_scan::{RowOf, ScanFacts},
     saved_report::{
-        Archive, Keep, LocalReport, ReadSources, ReportPlace, SavedReportDecl, SavedReports, WindowMemory,
-        WithoutQueryGrant,
+        Archive, Keep, LocalReport, ReadSources, ReportPlace, SavedHistories, SavedHistoryDecl, SavedReportDecl,
+        SavedReports, WindowMemory, WithoutQueryGrant,
     },
 };
 
@@ -154,6 +155,12 @@ culprit_check_kit::own_reports! {
             text: instance_resources::text,
             shown: instance_resources::shown,
         },
+        managed_instance_resources => ManagedInstanceResources(Box<ManagedInstanceResourceReport>) {
+            own_screen: "each entry is one interval of the server's own history, with every number that it keeps",
+            header: report_sections::managed_instance_resources,
+            text: managed_instance::text,
+            shown: managed_instance::shown,
+        },
         memory_failures => MemoryFailures(Box<MemoryFailureReport>) {
             own_screen: "each entry keeps the numbers that SQL Server wrote down when the memory ran out",
             header: report_sections::memory_failures,
@@ -212,7 +219,11 @@ culprit_check_kit::own_reports! {
 }
 
 /// What SQL Server makes of a scan.
-impl<Scan: OwnScan + 'static> OwnReports<Scan> for FactIn<RowOf<Scan>> {
+impl<Scan: OwnScan + 'static> OwnReports<Scan> for FactIn<RowOf<Scan>>
+where
+    SourceOf<Scan>:
+        CapturedPopulation<MssqlManagedInstanceResourceSample, Record: From<MssqlManagedInstanceResourceSample>>,
+{
     type Report = MssqlReport;
     const REPORTS: &'static [ReportDecl<Scan, MssqlReport>] = &[
         ReportDecl { slot: slot::CDC, explain: change_capture::scanned::<CdcReport, _> },
@@ -224,6 +235,7 @@ impl<Scan: OwnScan + 'static> OwnReports<Scan> for FactIn<RowOf<Scan>> {
         ReportDecl { slot: slot::INDEX_CONFIGURATION, explain: index_configuration::scanned },
         ReportDecl { slot: slot::INDEXED_VIEWS, explain: indexed_views::scanned },
         ReportDecl { slot: slot::INSTANCE_RESOURCES, explain: instance_resources::scanned },
+        ReportDecl { slot: slot::MANAGED_INSTANCE_RESOURCES, explain: managed_instance::scanned },
         ReportDecl { slot: slot::MEMORY_FAILURES, explain: memory_failures::scanned },
         ReportDecl { slot: slot::NUMA_NODES, explain: instance_resources::scanned_nodes },
         ReportDecl { slot: slot::PERFORMANCE_COUNTERS, explain: performance_counters::scanned },
@@ -515,11 +527,35 @@ where
             | MssqlReportKind::CounterRatios
             | MssqlReportKind::DatabaseProperties
             | MssqlReportKind::ColumnstoreRowgroups
+            // A history isn't made of a dataset. `keep_history` answers for it.
+            | MssqlReportKind::ManagedInstanceResources
             | MssqlReportKind::MemoryFailures
             | MssqlReportKind::RequestMemory
             | MssqlReportKind::TaskSpace
             | MssqlReportKind::Tuning => None,
         }
+    }
+}
+
+/// What SQL Server makes of a history that a server keeps itself.
+impl<Session, Lock, Source, Row> SavedHistories for MssqlFact<RequestPoint<Session, Lock>, Source, Row>
+where
+    Self: SavedReports<Kind = MssqlReportKind, Report = MssqlReport>,
+    Source: PartialEq,
+{
+    type Interval = MssqlManagedInstanceResourceSample;
+    type History = managed_instance::History<Source>;
+    const HISTORIES: &'static [SavedHistoryDecl<Self>] = &[SavedHistoryDecl {
+        kind: MssqlReportKind::ManagedInstanceResources,
+        place: ReportPlace::Shared(&[SharedResourceKind::Instance]),
+        archive: Archive::Masked("managed-instance-resources"),
+        without_query_grant: WithoutQueryGrant::Masked,
+        json: managed_instance::local,
+        explain: managed_instance::saved,
+    }];
+
+    fn keep_history<Scan: ScanFacts<Self>>(scan: &mut Scan, read: Box<Self::History>) -> Result<()> {
+        managed_instance::keep(scan, read)
     }
 }
 

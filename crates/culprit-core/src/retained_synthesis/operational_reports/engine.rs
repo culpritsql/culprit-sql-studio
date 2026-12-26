@@ -1,20 +1,28 @@
 //! Lend a capture to the engine that owns it, which makes a report of it. Whoever asks has a kind, and learns no name.
 
-use super::{SingleSource, VerifiedOperationalRead, invalid};
+use super::{SingleSource, SnapshotEnvelope as _, VerifiedOperationalRead, admit_originals_in, invalid};
 use crate::{
     EngineReport, EngineReportKind, Observation, SnapshotDraft,
     evidence::{EvidenceCapture, NativeProjection},
     facts::EngineFact,
     retained_synthesis::{RetainedAccess, collected_resources::KeyedRow, remap_integrity},
-    telemetry::{self, CapturedOperationalRead, CollectionDescription, NativeDataset, SnapshotDataset},
+    telemetry::{
+        self, CapturedHistoryRead, CapturedOperationalRead, CollectionDescription, EngineInterval, NativeDataset,
+        ResourceSampleRecord, SnapshotDataset, TelemetryRecord,
+    },
 };
-use culprit_evidence::original_projection::state::{CapturedRows, SnapshotRow};
+use culprit_evidence::original_projection::{
+    references::ReferencedRows,
+    state::{CapturedRows, SnapshotRow},
+};
 use culprit_model::{
     Error, MeasurementScope, Result, engine_access::EngineAccess, error_detail::DeliveryProblem, locate_error,
 };
 use culprit_protocol::{
-    DiagnosticCaptureRef, ObservedSample, ObservedSourceId, TelemetryStream, require_capture_owner,
-    saved_report::{Keep, LentRow, ReadBody, SavedRead},
+    DiagnosticCaptureRef, ObservedSample, ObservedSourceId, TelemetryStream,
+    captured_snapshot::CapturedPopulation as _,
+    require_capture_owner,
+    saved_report::{Keep, LentRow, ReadBody, SavedHistory, SavedRead},
 };
 
 /// The local reader has already checked the receipt and the rows.
@@ -73,6 +81,53 @@ pub(in crate::retained_synthesis) fn explain_original(
         }
         _ => Err(DeliveryProblem::UnsupportedSchema.error()),
     }
+}
+
+/// A whole history that a server keeps itself, from the machine that still holds its capture.
+pub fn explain_history(
+    kind: EngineReportKind,
+    read: &CapturedHistoryRead,
+    access: EngineAccess,
+) -> Result<EngineReport> {
+    let rows = read.verified_population()?.into_rows();
+    explain_intervals(kind, &read.description, access, rows, read.read_complete)
+}
+
+/// The same history from the archive. Its stream holds nothing but its intervals.
+pub(in crate::retained_synthesis) fn explain_original_history(
+    kind: EngineReportKind,
+    original: &NativeProjection<'_>,
+    access: RetainedAccess<'_>,
+) -> Result<EngineReport> {
+    let source = original.source();
+    admit_originals_in(&[original], access.roster())?;
+    let owner = source.admitted_access(access.owner(), access.roster())?;
+    let history = source.observation.samples().ok_or_else(|| locate_error!(invalid()))?;
+    let declared = history.expected_records();
+    let rows = ReferencedRows::bind(original, TelemetryStream::ResourceSamples, declared, |row| match &row.record {
+        TelemetryRecord::ResourceSample(ResourceSampleRecord::Engine(interval)) => Ok(interval),
+        _ => Err(locate_error!(invalid())),
+    })?;
+    if original.selected_streams().count() != 1 || rows.entries().len() != original.records().len() {
+        return Err(locate_error!(invalid()));
+    }
+    let complete = rows.is_read_complete();
+    let rows = source.validate_population(rows.entries().iter().map(|(row, _)| *row), complete).map_err(broken)?;
+    explain_intervals(kind, source, owner, rows, complete)
+}
+
+fn explain_intervals(
+    kind: EngineReportKind,
+    source: &CollectionDescription,
+    access: EngineAccess,
+    rows: Vec<&EngineInterval>,
+    complete: bool,
+) -> Result<EngineReport> {
+    let history = kind.history().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
+    history.accepts(&source.target)?;
+    access.require_owner(&history.engine)?;
+    let scope = source.recorded_scope().ok_or_else(|| locate_error!(invalid()))?;
+    history.explain(&SavedHistory { source: &source.source, scope, rows, complete }).map_err(broken)
 }
 
 /// The source and the key that a report names a row by, for rows that keep none.

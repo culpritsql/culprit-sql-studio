@@ -8,7 +8,7 @@ use culprit_model::{
 use culprit_model::{MeasurementScope, coverage::SourceState};
 use culprit_mssql::resources::readable_history::MssqlResourceReplicaRole;
 use culprit_protocol::DiagnosticCaptureRef;
-use culprit_protocol::captured_snapshot::CapturedSnapshotPosition;
+use culprit_protocol::{capture_history::RecordedRead, captured_snapshot::CapturedSnapshotPosition};
 
 fn measurement() -> ResourceMeasurement {
     ResourceMeasurement {
@@ -190,7 +190,8 @@ fn a_shared_scan_keeps_the_managed_instances_resources_and_their_receipt() {
         }),
     };
     let record = ExportedRecord::new_in(&source, &capture, records.pop().unwrap(), owner).unwrap();
-    let TelemetryRecord::ResourceSample(ResourceSampleRecord::ManagedInstance(sample)) = &record.record else {
+    let TelemetryRecord::ResourceSample(ResourceSampleRecord::Engine(EngineInterval::Mssql(sample))) = &record.record
+    else {
         panic!()
     };
     let original = culprit_protocol::captured_snapshot::VerifiedSnapshotRead::captured(
@@ -209,7 +210,7 @@ fn a_shared_scan_keeps_the_managed_instances_resources_and_their_receipt() {
     let mut snapshot = snapshot();
     culprit_mssql::facts::scan::set_managed_instance_resources(
         &mut snapshot,
-        Some(Box::new(RecordedManagedInstanceResourceRead::Captured { read: Box::new(original) })),
+        Some(Box::new(RecordedRead::Captured { read: Box::new(original) })),
     )
     .unwrap();
     let resources = culprit_mssql::facts::scan::managed_instance_resources;

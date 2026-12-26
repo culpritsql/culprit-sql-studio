@@ -122,6 +122,7 @@ fn public_json_inner(analysis: LocalCapturedAnalysis, policy: Option<SqlDisclosu
             requires_query_grant(policy)?;
             replication::captured(&analysis)?
         }
+        LocalCapturedAnalysis::History(analysis) => engine_report::history_with(&analysis, policy)?,
         LocalCapturedAnalysis::Mssql(native) => mssql::captured_with(native, policy)?,
     })
 }

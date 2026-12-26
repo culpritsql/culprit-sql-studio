@@ -54,7 +54,6 @@ pub(super) fn originals(analysis: Analysis) -> (Original, Option<Original>) {
         Analysis::CurrentRequestWork => current_request_work_evidence_cases().remove(0),
         Analysis::Replication => replication_original(),
         Analysis::ConnectionOutcomes => connection_outcome_original(),
-        Analysis::ManagedInstanceResources => managed_instance_resource_case(ManagedInstanceResourceCase::Complete),
         Analysis::Storage => storage_evidence(StorageCase::Exact),
         Analysis::WaitCounters => wait_counter_evidence(WaitCounterCase::Exact),
         Analysis::Cleanup => cases::cleanup::cleanup_evidence(cases::cleanup::CleanupCase::PersistentVersions),
@@ -86,6 +85,7 @@ pub(super) fn originals(analysis: Analysis) -> (Original, Option<Original>) {
             }
             "session-memory" => session_memory_original(),
             "request-memory" => request_memory_evidence_cases().remove(0),
+            "managed-instance-resources" => managed_instance_resource_case(ManagedInstanceResourceCase::Complete),
             "memory-failures" => memory_failure_evidence(),
             "tuning" => cases::tuning::tuning_evidence(cases::tuning::TuningCase::Complete),
             "runtime-distributions" => {

@@ -18,6 +18,7 @@ use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedStreamRows};
 use std::{path::PathBuf, sync::Arc};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 mod blocking;
+mod own_history;
 mod projection;
 use projection::CaptureProjection;
 mod source_overhead;

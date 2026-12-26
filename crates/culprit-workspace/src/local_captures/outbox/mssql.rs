@@ -155,35 +155,3 @@ fn explain_wait_counters(capture: CompletedSnapshot) -> Result<LocalWaitCounters
         bytes_read: capture.bytes_read(),
     })
 }
-
-fn explain_managed_instance_resources(
-    captured: culprit_native_collector::collector::outbox::CompletedResourceSamples,
-    roster: &culprit_model::Roster,
-    route_engine: Option<&culprit_model::EngineId>,
-) -> Result<crate::LocalManagedInstanceResources> {
-    let connection = captured.connection().to_owned();
-    let collected_from = captured.collected_from().to_owned();
-    let collected_until = captured.collected_until().to_owned();
-    let bytes_read = captured.bytes_read();
-    let read = Box::new(captured.into_managed_instance_read()?);
-    crate::local_captures::require_owner(&read.description.target.engine(), roster, route_engine)?;
-    roster.admit_value(&read)?;
-    let report = Box::new(read.verified_rows()?.explain());
-    Ok(crate::LocalManagedInstanceResources { connection, read, report, collected_from, collected_until, bytes_read })
-}
-
-pub(super) fn resource_samples(
-    analysis: LocalCaptureAnalysisKind,
-    capture: culprit_native_collector::collector::outbox::CompletedResourceSamples,
-    roster: &culprit_model::Roster,
-    route_engine: Option<&culprit_model::EngineId>,
-) -> Result<LocalCapturedAnalysis> {
-    match analysis {
-        LocalCaptureAnalysisKind::Mssql(Analysis::ManagedInstanceResources) => {
-            Ok(LocalCapturedAnalysis::Mssql(MssqlCapturedAnalysis::ManagedInstanceResources(Box::new(
-                explain_managed_instance_resources(capture, roster, route_engine)?,
-            ))))
-        }
-        _ => Err(DeliveryProblem::UnsupportedSchema.error()),
-    }
-}

@@ -116,5 +116,3 @@ mod session_census;
 mod storage;
 pub use session_census::{session_census, session_census_in};
 pub use storage::{storage, storage_in};
-
-pub use mssql::managed_instance_resources::{managed_instance_resources, managed_instance_resources_in};

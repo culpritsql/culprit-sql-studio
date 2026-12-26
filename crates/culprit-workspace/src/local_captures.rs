@@ -69,6 +69,8 @@ pub enum LocalCapturedAnalysis {
     Blocking(Box<LocalBlockingAnalysis>),
     SessionCensus(Box<LocalSessionCensus>),
     Replication(Box<LocalReplication>),
+    /// A history that a server keeps itself, in the rows of its own engine.
+    History(Box<LocalOwnHistory>),
     Mssql(MssqlCapturedAnalysis),
 }
 impl LocalCapturedAnalysis {
@@ -84,6 +86,7 @@ impl LocalCapturedAnalysis {
             Self::Blocking(_) => LocalCaptureAnalysisKind::Blocking,
             Self::SessionCensus(_) => LocalCaptureAnalysisKind::SessionCensus,
             Self::Replication(_) => LocalCaptureAnalysisKind::Replication,
+            Self::History(history) => LocalCaptureAnalysisKind::Engine(history.report().kind()),
         }
     }
 
@@ -107,6 +110,7 @@ impl LocalCapturedAnalysis {
             }
             Self::SessionCensus(census) => Ok(census.original.source.target.engine()),
             Self::Replication(replication) => Ok(replication.source.target.engine()),
+            Self::History(history) => Ok(history.read().description.target.engine()),
         }
     }
 
@@ -336,8 +340,8 @@ impl LocalPageServerReads {
     }
 }
 
-mod managed_instance_resources;
-pub use managed_instance_resources::LocalManagedInstanceResources;
+mod own_history;
+pub use own_history::LocalOwnHistory;
 
 /// Exact original wait history, independent of later live database/member/interval metadata.
 #[derive(Debug)]

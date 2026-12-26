@@ -1,8 +1,9 @@
 use super::*;
 use crate::capture_fixtures::managed_instance_resources::ManagedInstanceResourceCase;
 use crate::capture_fixtures::managed_instance_resources::managed_instance_resource_case;
-use culprit_protocol::SourceShutdown;
+use crate::capture_fixtures::own_reports::managed_instance_resources::{ANALYSIS, section};
 use culprit_protocol::provider_observation::ProviderReadKind;
+use culprit_protocol::{SourceShutdown, capture_history::RecordedRead};
 #[tokio::test]
 async fn selected_original_mi_history_settles_once_and_survives_source_free_saved_report_reanalysis() {
     for case in ManagedInstanceResourceCase::ALL {
@@ -15,9 +16,7 @@ async fn selected_original_mi_history_settles_once_and_survives_source_free_save
                     "shop",
                     &options(),
                     CompletedCaptureScanInput {
-                        analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
-                            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ManagedInstanceResources,
-                        )),
+                        analysis: CompletedCaptureAnalysis::new(ANALYSIS),
                         ..captured.input(&captured.outbox.delivery(), &CancellationToken::new())
                     },
                     operation,
@@ -26,7 +25,7 @@ async fn selected_original_mi_history_settles_once_and_survives_source_free_save
         })
         .await
         .unwrap();
-        let Some(RecordedManagedInstanceResourceRead::Captured { read }) =
+        let Some(RecordedRead::Captured { read }) =
             culprit_mssql::facts::scan::managed_instance_resources(&result.requested.snapshot)
         else {
             panic!()
@@ -40,13 +39,13 @@ async fn selected_original_mi_history_settles_once_and_survives_source_free_save
                 &report.snapshot
             )
             .is_none()
-                && report.sections.managed_instance_resources().is_none())
+                && section(&report.sections).is_none())
         );
-        let expected = serde_json::to_value(result.requested.sections.managed_instance_resources()).unwrap();
+        let expected = serde_json::to_value(section(&result.requested.sections)).unwrap();
         let id = result.requested.snapshot.id.clone();
         drop(captured);
         let replay = workspace.reports().at("shop", &id).unwrap();
-        assert_eq!(serde_json::to_value(replay.sections.managed_instance_resources()).unwrap(), expected);
+        assert_eq!(serde_json::to_value(section(&replay.sections)).unwrap(), expected);
         assert_eq!(
             *culprit_workspace::reports::displayed_detail(
                 &serde_json::to_value(culprit_workspace::reports::display(&replay)).unwrap(),
@@ -58,7 +57,7 @@ async fn selected_original_mi_history_settles_once_and_survives_source_free_save
         );
         assert_eq!(state.factories.load(Ordering::SeqCst), 1);
         let shared = shared_replay(&workspace, &replay);
-        assert_eq!(serde_json::to_value(shared.sections.managed_instance_resources()).unwrap(), expected);
+        assert_eq!(serde_json::to_value(section(&shared.sections)).unwrap(), expected);
     }
 }
 #[tokio::test]
@@ -72,9 +71,7 @@ async fn a_foreign_original_receipt_or_connection_is_refused_before_any_scan_fac
                 "shop",
                 &options(),
                 CompletedCaptureScanInput {
-                    analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
-                        culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ManagedInstanceResources,
-                    )),
+                    analysis: CompletedCaptureAnalysis::new(ANALYSIS),
                     ..captured.input(&captured.outbox.delivery(), &CancellationToken::new())
                 },
                 operation,

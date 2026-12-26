@@ -28,7 +28,8 @@ impl CompletedResourceSamples {
     pub fn bytes_read(&self) -> u64 {
         self.completed.bytes_read
     }
-    pub fn into_managed_instance_read(self) -> Result<CapturedManagedInstanceResourceRead> {
+    /// The whole history that a server keeps itself, in the rows of its engine.
+    pub fn into_history_read(self) -> Result<CapturedHistoryRead> {
         if self.completed.records.len() != self.completed.row_ordinals.len() {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
@@ -44,7 +45,7 @@ impl CompletedResourceSamples {
             .records
             .into_iter()
             .map(|row| match row.record {
-                TelemetryRecord::ResourceSample(ResourceSampleRecord::ManagedInstance(value)) => Ok(*value),
+                TelemetryRecord::ResourceSample(ResourceSampleRecord::Engine(interval)) => Ok(interval),
                 _ => Err(locate_error!(DeliveryProblem::UnsupportedSchema.error())),
             })
             .collect::<Result<Vec<_>>>()?;

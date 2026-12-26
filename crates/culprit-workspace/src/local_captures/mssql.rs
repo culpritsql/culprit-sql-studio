@@ -5,7 +5,6 @@ use culprit_core::local_capture_analysis::MssqlCaptureAnalysis;
 use culprit_mssql_portable::capture::LabelledSection;
 #[derive(Debug)]
 pub enum MssqlCapturedAnalysis {
-    ManagedInstanceResources(Box<LocalManagedInstanceResources>),
     PageServerReads(Box<LocalPageServerReads>),
     PoolSettings(Box<LocalPoolSettings>),
     WaitCounters(Box<LocalWaitCounters>),
@@ -16,7 +15,6 @@ impl MssqlCapturedAnalysis {
             Self::PageServerReads(_) => MssqlCaptureAnalysis::PageServerReads,
             Self::PoolSettings(_) => MssqlCaptureAnalysis::Section(LabelledSection::PoolSettings),
             Self::WaitCounters(_) => MssqlCaptureAnalysis::WaitCounters,
-            Self::ManagedInstanceResources(_) => MssqlCaptureAnalysis::ManagedInstanceResources,
         }
     }
 
@@ -24,7 +22,6 @@ impl MssqlCapturedAnalysis {
     pub(super) fn captured_engine(&self) -> Result<culprit_model::EngineId> {
         let owner = culprit_portable_roster::engine_ids::MSSQL;
         let carried = match self {
-            Self::ManagedInstanceResources(resources) => resources.read().description.target.engine(),
             Self::PoolSettings(pool) => pool.read().description.target.engine(),
             Self::PageServerReads(reads) => reads.engine.clone(),
             Self::WaitCounters(counters) => counters.engine.clone(),

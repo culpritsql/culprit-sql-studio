@@ -15,7 +15,7 @@ use culprit_core::local_capture_analysis::{MssqlCaptureAnalysis, MssqlSnapshotRe
 pub(super) fn allows_analysis(kind: MssqlCaptureAnalysis) -> bool {
     match kind {
         MssqlCaptureAnalysis::Section(section) => labelled(section).agent == AgentView::Masked,
-        MssqlCaptureAnalysis::PageServerReads | MssqlCaptureAnalysis::ManagedInstanceResources => true,
+        MssqlCaptureAnalysis::PageServerReads => true,
         MssqlCaptureAnalysis::WaitCounters
         | MssqlCaptureAnalysis::Compilation
         | MssqlCaptureAnalysis::CompletedSpills => false,
@@ -107,9 +107,6 @@ pub(super) fn captured_with(analysis: crate::MssqlCapturedAnalysis, policy: Opti
     use crate::MssqlCapturedAnalysis;
     let kind = LocalCaptureAnalysisKind::Mssql(analysis.kind());
     Ok(match analysis {
-        MssqlCapturedAnalysis::ManagedInstanceResources(analysis) => {
-            wire::managed_instance_resources::captured_with(&analysis, policy)
-        }
         MssqlCapturedAnalysis::PageServerReads(analysis) => wire::page_server_reads::captured_with(&analysis, policy)?,
         MssqlCapturedAnalysis::PoolSettings(analysis) => SavedRead {
             read: analysis.read(),

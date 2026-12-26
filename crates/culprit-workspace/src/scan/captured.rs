@@ -8,7 +8,8 @@ mod source_acquisition;
 use crate::LocalCapturedAnalysis;
 use culprit_core::{
     EngineReportKind, LocalSnapshotReport, SnapshotDraft as Snapshot,
-    retained_synthesis::operational_reports::keep_original, telemetry::CapturedOperationalRead,
+    retained_synthesis::operational_reports::{explain_history, keep_original},
+    telemetry::{CapturedHistoryRead, CapturedOperationalRead, EngineInterval},
 };
 use culprit_model::{Engine, EngineId, engine_access::EngineAccess, error::Result, error_detail::DeliveryProblem};
 use culprit_native_collector::collector::outbox::CompletedSnapshot;
@@ -109,8 +110,12 @@ impl<R: Send + Sync + 'static> RegisteredRead<R> {
 }
 
 fn own_original(captured: LocalCapturedAnalysis, owner: Engine) -> Result<CapturedScanEvidence> {
-    let LocalCapturedAnalysis::Snapshot(snapshot) = captured else {
-        return Err(DeliveryProblem::InvalidContract.error());
+    let snapshot = match captured {
+        LocalCapturedAnalysis::Snapshot(snapshot) => snapshot,
+        LocalCapturedAnalysis::History(history) => {
+            return admit_history(history.report().kind(), history.into_read(), owner);
+        }
+        _ => return Err(DeliveryProblem::InvalidContract.error()),
     };
     let LocalSnapshotReport::Engine(report) = snapshot.report() else {
         return Err(DeliveryProblem::InvalidContract.error());
@@ -126,6 +131,16 @@ fn admit_own(
 ) -> Result<CapturedScanEvidence> {
     let keep = keep_original(kind, &read, EngineAccess::admitted(owner))?;
     Ok(CapturedScanEvidence::authenticated(owner, read, keep))
+}
+
+/// A scan holds a whole history only if its report can be made. The history's engine says where it keeps it.
+pub(crate) fn admit_history(
+    kind: EngineReportKind,
+    read: Box<CapturedHistoryRead>,
+    owner: Engine,
+) -> Result<CapturedScanEvidence> {
+    explain_history(kind, &read, EngineAccess::admitted(owner))?;
+    Ok(CapturedScanEvidence::authenticated(owner, read, EngineInterval::keep))
 }
 
 pub(super) fn completed_own(

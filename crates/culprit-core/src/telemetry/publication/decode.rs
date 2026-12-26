@@ -120,13 +120,13 @@ fn resources(source: &CollectionDescription, values: &Map<String, Value>) -> Res
     let Some(row) = native else {
         return Ok(TelemetryRecord::from(projected));
     };
-    let ResourceSampleRecord::ManagedInstance(sample) = &row else {
+    let ResourceSampleRecord::Engine(interval) = &row else {
         return Err(locate_error!(invalid()));
     };
-    if !sample.is_valid() {
+    if !interval.is_valid() {
         return Err(locate_error!(invalid()));
     }
-    if sample.analytical_measurement() != projected {
+    if interval.measurement() != projected {
         return Err(locate_error!(invalid(), "evidence.resource_sample.projection_matches_original"));
     }
     Ok(TelemetryRecord::ResourceSample(row))

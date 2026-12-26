@@ -14,8 +14,8 @@ use culprit_model::{Engine, engine_access::EngineAccess, error::Error, locate_er
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
 #[cfg(any(test, feature = "test-support"))]
 pub use engine::explain_rows;
-pub use engine::keep_original;
-pub(super) use engine::{explain_original, require_dataset};
+pub use engine::{explain_history, keep_original};
+pub(super) use engine::{explain_original, explain_original_history, require_dataset};
 pub(super) use mssql::{memory_failures, task_space};
 
 pub fn explain_in(

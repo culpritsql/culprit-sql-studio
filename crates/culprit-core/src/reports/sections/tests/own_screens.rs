@@ -15,7 +15,6 @@ const OWN_SCREENS: &[(&str, &str)] = &[
     ("cleanup", "each entry is joined to what holds the cleanup back"),
     ("job_history", "the context that a comparison of two scans needs"),
     ("storage", "a second block that counts the files, with its own source and limits"),
-    ("managed_instance_resources", "a history of intervals with decimals, and why a value is missing"),
     ("completed_spills", "the statement of each entry"),
     ("page_server_reads", "the statement of each entry, and several measures per entry"),
     ("page_waits", "each entry is joined to its recorded request and page"),

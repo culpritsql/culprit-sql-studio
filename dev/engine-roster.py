@@ -75,6 +75,8 @@ class Knowledge:
     histories: bool
     signal: str | None
     gauge: str | None
+    # The type of an interval of a history of its resources that the server keeps itself.
+    interval: str | None
     recipe: str | None
     focus: str | None
     diagnosis: str | None
@@ -169,10 +171,11 @@ TYPE_PATH = re.compile(r"(?:[a-z][a-z0-9_]*::)*[A-Z][A-Za-z0-9]*")
 
 def parse_knowledge(tag: str, row: object) -> Knowledge:
     fields = {"package", "fact", "over", "answers"}
-    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"reports", "prepared", "datasets", "histories", "signal", "gauge", "recipe", "focus", "diagnosis", "incidents", "kept", "conditions", "runs", "counted", "session", "session_of", "settings", "lock"}:
+    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"reports", "prepared", "datasets", "histories", "signal", "gauge", "interval", "recipe", "focus", "diagnosis", "incidents", "kept", "conditions", "runs", "counted", "session", "session_of", "settings", "lock"}:
         raise ValueError(f"{tag}: knowledge must declare {', '.join(sorted(fields))}")
     package, fact, reports = row["package"], row["fact"], row.get("reports")
     prepared, signal, gauge, recipe = row.get("prepared"), row.get("signal"), row.get("gauge"), row.get("recipe")
+    interval = row.get("interval")
     focus, diagnosis, counted = row.get("focus"), row.get("diagnosis"), row.get("counted")
     session, session_of, settings = row.get("session"), row.get("session_of"), row.get("settings")
     lock = row.get("lock")
@@ -181,7 +184,7 @@ def parse_knowledge(tag: str, row: object) -> Knowledge:
         raise ValueError(f"{tag}: kept must name types for {', '.join(KEPT)}")
     if package not in (f"culprit-{tag}-knowledge", f"culprit-{tag}"):
         raise ValueError(f"{tag}: knowledge must name the engine's own package")
-    for field, path in (("fact", fact), ("reports", reports), ("prepared", prepared), ("signal", signal), ("gauge", gauge), ("recipe", recipe), ("focus", focus),
+    for field, path in (("fact", fact), ("reports", reports), ("prepared", prepared), ("signal", signal), ("gauge", gauge), ("interval", interval), ("recipe", recipe), ("focus", focus),
                         ("diagnosis", diagnosis), ("counted", counted), ("session", session), ("settings", settings), ("lock", lock),
                         *kept.items()):
         if field in {*row, *kept} and (not isinstance(path, str) or not TYPE_PATH.fullmatch(path)):
@@ -218,7 +221,7 @@ def parse_knowledge(tag: str, row: object) -> Knowledge:
     if type(row.get("histories", False)) is not bool:
         raise ValueError(f"{tag}: histories must say whether the engine compares its counters over several captures")
     return Knowledge(package, fact, tuple(row["over"]), tuple(row["answers"]), reports, prepared,
-                     Datasets(**datasets) if datasets else None, row.get("histories", False), signal, gauge, recipe, focus, diagnosis,
+                     Datasets(**datasets) if datasets else None, row.get("histories", False), signal, gauge, interval, recipe, focus, diagnosis,
                      Incidents(**incidents) if incidents else None, Conditions(**conditions) if conditions else None,
                      Runs(**runs) if runs else None, counted, session, session_of, settings, lock, kept)
 
@@ -1777,6 +1780,133 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "}",
         ]
 
+    def intervals() -> list[str]:
+        """The histories of its resources that a server keeps itself, in rows that only its own engine reads."""
+        having = [(owner.variant, f"$crate::{owner.tag.replace('-', '_')}", owner.knowledge.interval)
+                  for owner in owners if owner.knowledge.interval]
+        form, saved = "::culprit_protocol::own_intervals", "::culprit_protocol::saved_report"
+        captured = "::culprit_protocol::captured_snapshot::CapturedPopulation"
+
+        def answer(head: str, call: str) -> list[str]:
+            arms = " ".join(f"Self::{variant}(own) => {form}::{call}," for variant, _, _ in having)
+            return [f"            fn {head} {{", f"                match self {{ {arms} }}", "            }"]
+
+        def held(rows: str, check: list[str]) -> list[str]:
+            """The host's captures hold such rows, and their owner says which of them fit."""
+            return [
+                f"        impl {captured}<{rows}> for $source {{",
+                f"            type Members<'a> = Vec<&'a {rows}>;",
+                "",
+                "            fn validate_population<'a>(",
+                "                &'a self,",
+                f"                rows: impl IntoIterator<Item = &'a {rows}>,",
+                "                complete: bool,",
+                f"            ) -> ::culprit_model::Result<Vec<&'a {rows}>> {{",
+                *check,
+                "            }",
+                "        }",
+                "",
+            ]
+
+        def own_rows(variant: str) -> str:
+            return f"match row {{ $union::{variant}(own) => Some(%s), _ => None }}"
+
+        one_engine = '        #[allow(unreachable_patterns, reason = "One engine alone may have such intervals")]'
+        return [
+            "",
+            "/// Declare the closed union of the intervals in which an engine's own server records what it used of its resources,",
+            "/// and the reports about them.",
+            "#[macro_export]",
+            "macro_rules! engine_intervals {",
+            "    ($(#[$meta:meta])* $vis:vis enum $union:ident of $source:ident in $record:ident,",
+            "     reported as $reports:ident of $kinds:ident, with $facts:ident kept in $scan:ident) => {",
+            "        $(#[$meta])*",
+            "        $vis enum $union {",
+            *(f"            {variant}(Box<{module}::{path}>)," for variant, module, path in having),
+            "        }",
+            "",
+            f"        impl {form}::OwnInterval for $union {{",
+            *answer("at(&self) -> &str", "OwnInterval::at(&**own)"),
+            *answer("measurement<Role>(&self) -> ::culprit_model::resources::ResourceMeasurement<Role>", "OwnInterval::measurement(&**own)"),
+            *answer("is_valid(&self) -> bool", "OwnInterval::is_valid(&**own)"),
+            "        }",
+            "",
+            one_engine,
+            f"        impl {form}::IntervalsOf<$source> for $union {{",
+            *answer("belongs_to(&self, source: &$source) -> ::culprit_model::Result<()>", "IntervalsOf::<$source>::belongs_to(&**own, source)"),
+            "            fn check_all<'a>(",
+            "                source: &'a $source,",
+            "                rows: impl IntoIterator<Item = &'a Self>,",
+            "                complete: bool,",
+            "            ) -> ::culprit_model::Result<()> {",
+            "                let unreadable = || ::culprit_model::locate_error!(::culprit_protocol::CollectionStop::InvalidPage.error());",
+            "                let engine = ::culprit_protocol::source_observation::CollectionSource::target_partition(source).0.engine();",
+            *(line for variant, module, path in having for line in (
+                f"                if engine == {module}::ID {{",
+                f"                    let rows = rows.into_iter().map(|row| {own_rows(variant) % '&**own'});",
+                f"                    let rows: Vec<&{module}::{path}> = rows.collect::<Option<_>>().ok_or_else(unreadable)?;",
+                f"                    return <{module}::{path} as {form}::IntervalsOf<$source>>::check_all(source, rows, complete);",
+                "                }",
+            )),
+            "                Err(unreadable())",
+            "            }",
+            "        }",
+            "",
+            *held("$union", [f"                {form}::checked_intervals(self, rows, complete)"]),
+            *(line for variant, module, path in having for line in (
+                *held(f"{module}::{path}", [f"                {form}::checked_intervals(self, rows, complete)"]),
+                f"        impl From<{module}::{path}> for $union {{",
+                f"            fn from(own: {module}::{path}) -> Self {{",
+                f"                Self::{variant}(Box::new(own))",
+                "            }",
+                "        }",
+                "",
+                f"        impl From<{module}::{path}> for $record {{",
+                f"            fn from(own: {module}::{path}) -> Self {{",
+                "                Self::from($union::from(own))",
+                "            }",
+                "        }",
+                "",
+            )),
+            one_engine,
+            "        impl $union {",
+            "            /// What every engine makes of a saved history of its own.",
+            f"            $vis fn reports() -> Vec<{saved}::SavedHistoryReport<$facts, Self, $kinds, $reports>> {{",
+            "                let mut reports = Vec::new();",
+            *(line for variant, module, path in having for line in (
+                f"                reports.extend({saved}::bind_saved_histories(",
+                f"                    {saved}::Place {{",
+                f"                        engine: {module}::ID,",
+                f"                        fact: {variant_of('$facts', variant)},",
+                f"                        kind: $kinds::{variant},",
+                f"                        report: $reports::{variant},",
+                f"                        own_report: |made: &$reports| match made {{ $reports::{variant}(own) => Some(own), _ => None }},",
+                "                    },",
+                f"                    |row: &Self| {own_rows(variant) % '&**own'},",
+                "                ));",
+            )),
+            "                reports",
+            "            }",
+            "",
+            "            /// A later scan of the same engine keeps the whole history. Its owner says where.",
+            "            $vis fn keep(",
+            "                scan: &mut $scan,",
+            "                read: Box<::culprit_protocol::captured_snapshot::CapturedSnapshotRead<$source, Self>>,",
+            "            ) -> ::culprit_model::Result<()> {",
+            "                let engine = ::culprit_protocol::source_observation::CollectionSource::target_partition(&read.description).0.engine();",
+            *(line for variant, module, path in having for line in (
+                f"                if engine == {module}::ID {{",
+                f"                    let read = {form}::own_intervals(*read, |row: Self| {own_rows(variant) % '*own'})?;",
+                f"                    return {saved}::keep_history({variant_of('$facts', variant)}, scan, Box::new(read));",
+                "                }",
+            )),
+            "                Err(::culprit_model::error_detail::DeliveryProblem::UnsupportedSchema.error())",
+            "            }",
+            "        }",
+            "    };",
+            "}",
+        ]
+
     def lifts(name: str, paths: list[tuple[str, str]]) -> list[str]:
         """An engine's own type into the union, and back out of it."""
         return [line for variant, path in paths for line in (
@@ -2271,6 +2401,8 @@ def render_knowledge_union(manifest: Manifest) -> str:
         lines.extend(locks())
     if any(owner.knowledge.gauge for owner in owners):
         lines.extend(gauges())
+    if any(owner.knowledge.interval for owner in owners):
+        lines.extend(intervals())
     if any(owner.knowledge.recipe for owner in owners):
         lines.extend(recipes())
     if any(owner.knowledge.focus for owner in owners):

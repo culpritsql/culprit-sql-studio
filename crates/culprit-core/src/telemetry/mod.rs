@@ -153,7 +153,6 @@ pub use counter_history::{
     counter_history_predecessors, counter_history_series_key, counter_history_source,
 };
 use culprit_model::runtime_measurement::{NativeMeasurementKey, WaitMeasurement};
-use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceSample;
 #[cfg(test)]
 pub(crate) use culprit_plans::redact::plan_in;
 use culprit_protocol::CollectionSubject;
@@ -227,8 +226,7 @@ pub use replication::{ReplicationFact, ReplicationObservation};
 pub use replication_snapshot::{ReplicationReadContext, ReplicationSnapshot};
 pub use replication_trends::{ReplicationGauge, ReplicationPressureTrigger};
 pub use resources::{
-    CapturedManagedInstanceResourceRead, NativeResourceReplicaRole, RecordedManagedInstanceResourceRead,
-    ResourceMeasurement, ResourceSampleRecord,
+    CapturedHistoryRead, EngineInterval, NativeResourceReplicaRole, ResourceMeasurement, ResourceSampleRecord,
 };
 pub use retained_actual::RetainedActualPlan;
 pub use runtime::RuntimeMeasurement;
@@ -374,12 +372,6 @@ impl From<ActivityObservation> for TelemetryRecord {
 impl From<ResourceMeasurement> for TelemetryRecord {
     fn from(measurement: ResourceMeasurement) -> Self {
         Self::ResourceSample(ResourceSampleRecord::Portable(measurement))
-    }
-}
-
-impl From<MssqlManagedInstanceResourceSample> for TelemetryRecord {
-    fn from(sample: MssqlManagedInstanceResourceSample) -> Self {
-        Self::ResourceSample(ResourceSampleRecord::ManagedInstance(Box::new(sample)))
     }
 }
 

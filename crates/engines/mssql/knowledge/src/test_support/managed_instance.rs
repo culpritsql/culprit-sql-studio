@@ -1,7 +1,12 @@
-//! One measured interval of a managed instance.
-use crate::resources::managed_instance::MssqlManagedInstanceResourceSample;
+//! One measured interval of a managed instance, and the history that it is from.
+use crate::{
+    read_sources::resources::MANAGED_INSTANCE_RESOURCES,
+    resources::managed_instance::{MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceSample},
+};
+use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage};
 use culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability;
 use culprit_mssql_portable::reports::managed_instance::MssqlManagedInstanceResourceLayout;
+use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
 pub fn layout() -> MssqlManagedInstanceResourceLayout {
     let value = MssqlCatalogAvailability::Available;
@@ -36,5 +41,35 @@ pub fn measurement() -> MssqlManagedInstanceResourceSample {
         resource_name: Some("private-mi".into()),
         sku: Some("General Purpose".into()),
         hardware_generation: None,
+    }
+}
+
+/// The minute of the history around [`measurement`], read ten minutes later by a process of its own.
+pub fn history() -> MssqlManagedInstanceResourceHistory {
+    let owner = SharedResourceIdentity {
+        engine: crate::ID,
+        kind: SharedResourceKind::Instance,
+        namespace: NativeIdentity::new("private-current-machine"),
+        native: NativeIdentity::new("private-current-instance"),
+    };
+    let observed_at = "2020-01-01T06:10:00Z";
+    MssqlManagedInstanceResourceHistory {
+        from: "2020-01-01T06:00:00Z".into(),
+        until: "2020-01-01T06:01:00Z".into(),
+        native_engine_edition: 8,
+        observed_at: observed_at.into(),
+        current_reader: Some(Box::new(NativeReadContext {
+            target: CollectionTarget::Shared(owner.clone()),
+            partition: SourcePartition::InstanceLocal {
+                member: Some(owner),
+                epoch: Some("private-current-process".into()),
+            },
+            observed_from: observed_at.into(),
+            observed_until: observed_at.into(),
+            database_writable: None,
+        })),
+        coverage: StateSourceCoverage::collected(MANAGED_INSTANCE_RESOURCES.id.into(), 1),
+        native_rows: 1,
+        layout: layout(),
     }
 }
