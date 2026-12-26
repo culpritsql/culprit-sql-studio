@@ -62,10 +62,10 @@ class Rules(unittest.TestCase):
         self.assertEqual(mutation.changed_lines(diff), {"crates/x/src/new.rs": {4, 5, 6, 12}})
 
     def test_only_rule_owners_are_measured(self):
-        self.assertEqual(mutation.package_of("crates/culprit-checks/src/lock_time.rs"), "culprit-checks")
-        self.assertEqual(mutation.package_of("crates/engines/mssql/knowledge/src/hot_rows.rs"), "culprit-mssql")
-        self.assertIsNone(mutation.package_of("crates/engines/mssql/provider/src/lib.rs"))
-        self.assertIsNone(mutation.package_of("crates/culprit-workspace/src/lib.rs"))
+        named = [mutation.package_of(f"crates/{path}/src/lib.rs") for path in (
+            "culprit-checks", "engines/mssql/knowledge", "culprit-pgwire-host",
+            "culprit-pgwire", "engines/mssql/provider", "culprit-workspace")]
+        self.assertEqual(named, ["culprit-checks", "culprit-mssql", "culprit-pgwire-host", None, None, None])
 
     def test_every_package_either_answers_for_its_rules_or_says_why_not(self):
         packages = {path.parent.relative_to(mutation.ROOT).as_posix()

@@ -35,10 +35,10 @@ from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parent.parent
 SURVIVORS = "dev/rule_mutation.toml"
-# The packages that decide what Culprit says about a database, or what it hides.
+# The packages that decide what Culprit says about a database, what it hides, or which reads go on after a failure.
 OWNERS = ("crates/culprit-checks", "crates/culprit-check-kit", "crates/culprit-plans", "crates/engines/*/knowledge",
           "crates/engines/*/portable", "crates/culprit-model", "crates/culprit-protocol", "crates/culprit-evidence",
-          "crates/culprit-synthesis", "crates/culprit-core")
+          "crates/culprit-synthesis", "crates/culprit-core", "crates/culprit-pgwire-host")
 # One change in Core takes about two minutes, because it joins every engine. So the check that fails only asks for this
 # many of its changed rules, always the same ones, and names the others. The weekly sample is picked from all of them.
 SAMPLED = {"culprit-core": 5}
@@ -51,7 +51,7 @@ LEFT_OUT = {
     "It decides how to talk to a server or a file, not what the answer means.": (
         "crates/engines/*/provider", "crates/engines/*/host", "crates/culprit-provider-contract",
         "crates/authentication/*", "crates/culprit-admission", "crates/culprit-cloud", "crates/culprit-driver-stream",
-        "crates/culprit-http", "crates/culprit-pgwire*", "crates/culprit-process", "crates/culprit-read",
+        "crates/culprit-http", "crates/culprit-pgwire", "crates/culprit-process", "crates/culprit-read",
         "crates/culprit-warehouse", "crates/notify/*", "crates/recovery/*", "crates/telemetry/*"),
     "It decides when to collect and what to run, not what a finding says.": (
         "crates/culprit-collector", "crates/culprit-native-collector", "crates/culprit-workspace/*"),
