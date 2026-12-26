@@ -6,8 +6,9 @@
 //!
 //! SQL Server 2025 brings that counter up to date only while somebody takes many locks. It can stay high for a while after
 //! they are gone, and then the list isn't read although it could be.
+use crate::activity::reads::visibility::refused;
 use crate::row::{NativeRow, invalid_data, optional_integer, text};
-use culprit_model::Result;
+use culprit_model::{Error, ErrorCode, Result, error::DatabaseFailure, t};
 
 /// SQL Server lists all locks of the server for each read of them. This many cost about 0.3 seconds of CPU.
 pub const MAX_LISTED_LOCKS: u64 = 250_000;
@@ -37,6 +38,18 @@ impl LockList {
             _ => Err(invalid_data()),
         }
     }
+
+    /// For an answer that is nothing without the list.
+    pub fn require(self) -> Result<()> {
+        match self {
+            Self::Read => Ok(()),
+            Self::Refused => {
+                Err(refused(Error::database(ErrorCode::PermissionDenied, DatabaseFailure::Permission, None)))
+            }
+            Self::TooLong { .. } => Err(Error::new(ErrorCode::Unsupported, t!("provider.mssql.locks.too_many"))),
+            Self::Unknown => Err(Error::new(ErrorCode::QueryFailed, t!("provider.mssql.locks.not_counted"))),
+        }
+    }
 }
 
 /// Runs `read` only if the server holds at most `@most` locks. `@held` and `@list` then say what became of it.
@@ -52,3 +65,6 @@ pub fn if_short_enough(read: &str) -> String {
  END;"
     )
 }
+
+#[cfg(test)]
+mod tests;

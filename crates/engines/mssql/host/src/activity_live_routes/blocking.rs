@@ -433,6 +433,8 @@ fn metadata_endpoint(entries: &[serde_json::Value]) -> Vec<NativeRow> {
         ("ordinal", Val::Int(-1)),
         ("observed_at", Val::Text("2020-01-01T06:00:00Z".into())),
         ("population_visible", Val::Bool(true)),
+        ("list", Val::Text("read".into())),
+        ("locks_held", Val::Int(43)),
         ("lock_payload", Val::Text(serde_json::to_string(entries).unwrap())),
     ])];
     for (ordinal, row) in schema_actors().iter().enumerate() {

@@ -6,7 +6,7 @@ use crate::activity::locks::{
 };
 use crate::activity::reads::held::ActivityReader;
 use crate::activity::reads::held::blocking::fixture::{from_server, lookup_from, lookup_of, reader, waiter};
-use crate::activity::reads::held::blocking::metadata_locks::data::NativeEntry;
+use crate::activity::reads::held::blocking::metadata_locks::data::{NativeEntry, NativeTask};
 use crate::activity::reads::held::fixture::without_statement;
 use crate::activity::reads::held::page_targets::fixture::participant;
 use crate::row::Val;
@@ -216,6 +216,51 @@ async fn permission_denial_and_a_native_prefix_remain_original_gaps_instead_of_h
         let observed = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
         let point = object_points(&observed.frame.rows, "42")[0];
         assert!(point.availability == MssqlObjectLockAvailability::Limited || !point.snapshot_complete);
+        assert_eq!(current.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+/// A distributed transaction can keep its locks after its last session has left. SQL Server calls its holder session -2.
+#[tokio::test]
+async fn a_transaction_that_no_session_has_keeps_the_answer_open_and_the_other_holder_named() {
+    let lookup = crate::activity::reads::held::blocking::fixture::native_lookup().await;
+    let mut entries = entries();
+    let Some(NativeEntry::Task(wait)) = entries.last() else { panic!("the wait of 55 for 66") };
+    let for_nobody = NativeTask { blocking_session_id: Some(-2), ..wait.clone() };
+    entries.push(NativeEntry::Task(for_nobody));
+    let mut current = reader(replies(endpoint(entries.clone()), endpoint(entries)), CollectionBudget::default());
+    let observed = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+    let point = object_points(&observed.frame.rows, "55")[0];
+    assert!(!point.blockers_complete);
+    let named = point.blockers.iter().map(|blocker| blocker.context.owner.session().unwrap().id);
+    assert_eq!(named.collect::<Vec<_>>(), ["66"]);
+}
+
+/// An empty list would look as if the request waited for nothing.
+#[tokio::test]
+async fn a_server_with_more_locks_than_culprit_lists_says_so_instead_of_naming_none() {
+    let lookup = crate::activity::reads::held::blocking::fixture::native_lookup().await;
+    let without_list = |list: &str, held| {
+        vec![fields(&endpoint(Vec::new())[0], &[("list", Val::Text(list.into())), ("locks_held", held)])]
+            .into_iter()
+            .chain(endpoint(Vec::new()).into_iter().skip(1))
+            .collect::<Vec<_>>()
+    };
+    let unread = |list: &str| match list {
+        "too-long" => without_list(list, Val::Int(250_001)),
+        list => without_list(list, Val::Null),
+    };
+    use MssqlObjectLockAvailability::{TooManyLocks, Unavailable};
+    for (first, last, expected) in [
+        (unread("too-long"), unread("too-long"), TooManyLocks),
+        (unread("unknown"), unread("too-long"), Unavailable),
+        (endpoint(entries()), unread("too-long"), TooManyLocks),
+    ] {
+        let mut current = reader(replies(first, last), CollectionBudget::default());
+        let observed = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+        let point = object_points(&observed.frame.rows, "42")[0];
+        assert_eq!(point.availability, expected);
+        assert!(!point.blockers_complete);
         assert_eq!(current.close().await, SourceShutdown::Quiescent);
     }
 }

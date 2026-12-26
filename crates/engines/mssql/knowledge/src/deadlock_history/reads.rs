@@ -10,6 +10,7 @@ use culprit_model::{MeasurementScope, Result, message, t};
 use culprit_protocol::activity::LockWait;
 use std::convert::Infallible;
 
+use crate::activity::locks::list::{LockList, MAX_LISTED_LOCKS, if_short_enough};
 use crate::changing_modules;
 use crate::row::{integer, invalid_data, text};
 use crate::session::rows as query;
@@ -21,33 +22,41 @@ pub mod fixture;
 pub mod native;
 pub mod system_health;
 
+/// The locks that somebody still waits for.
+const LISTED_WAITS: &str = "  INSERT @waits SELECT request_session_id,request_mode,resource_type,resource_database_id,
+   resource_associated_entity_id FROM sys.dm_tran_locks WHERE request_status<>N'GRANT' AND request_session_id<>@@SPID
+   OPTION(MAXDOP 1);";
+
 /// The lock each waiting task asked for. Objects in other databases are named only for whole-object locks; row and
 /// page locks resolve through this database's partitions.
 ///
 /// OBJECT_NAME waits while somebody changes the object, and one of them would then cost every lock of the list. So the
 /// names of this database come from sys.objects, and those of others only from objects that nobody is changing.
 ///
-/// SQL Server lists all locks of the server for each read of them. So they are read once, and only if somebody waits.
+/// The list is read only if somebody waits. A parallel request reports that it waits for its own tasks, and one of those can
+/// wait for a lock.
 fn lock_waits_sql() -> String {
     let named = changing_modules::named("w.database_id", "w.entity");
     format!(
         r#"
 DECLARE /* culprit */ @waits TABLE(session_id smallint,mode nvarchar(60),resource nvarchar(60),database_id int,entity bigint);
-DECLARE @tasks TABLE(id int IDENTITY,session_id smallint,owner varbinary(8),PRIMARY KEY(owner,id));
-INSERT @tasks SELECT session_id,resource_address FROM sys.dm_os_waiting_tasks
-WHERE session_id<>@@SPID AND wait_type LIKE 'LCK[_]M%' AND resource_address IS NOT NULL;
-IF @@ROWCOUNT>0 INSERT @waits SELECT t.session_id,l.request_mode,l.resource_type,l.resource_database_id,
- l.resource_associated_entity_id FROM sys.dm_tran_locks l JOIN @tasks t ON t.owner=l.lock_owner_address
- OPTION(MAXDOP 1,LOOP JOIN,FORCE ORDER);
-{probe}SELECT /* culprit */ CAST(w.session_id AS varchar(10)) AS session_id,w.mode,w.resource,
+DECLARE @most bigint={MAX_LISTED_LOCKS},@held bigint,@list varchar(10)='unknown';
+IF NOT EXISTS(SELECT 1 FROM sys.dm_exec_requests WHERE session_id<>@@SPID AND(wait_type LIKE 'LCK[_]M%' OR wait_type LIKE 'CX%'))
+ SET @list='read';
+ELSE
+BEGIN
+{listed}
+END;
+{probe}SELECT /* culprit */ @list AS list,@held AS locks_held,CAST(w.session_id AS varchar(10)) AS session_id,w.mode,w.resource,
  CASE WHEN w.database_id=DB_ID() THEN {name}
   WHEN w.resource='OBJECT' AND {readable}
   THEN OBJECT_SCHEMA_NAME(w.entity,w.database_id)+'.'+OBJECT_NAME(w.entity,w.database_id) END AS object_name,
  i.name AS index_name
-FROM @waits w
+FROM(SELECT 1 AS one) answer LEFT JOIN @waits w ON 1=1
 LEFT JOIN sys.partitions p ON w.resource IN('KEY','PAGE','RID','HOBT') AND w.database_id=DB_ID() AND p.hobt_id=w.entity
 LEFT JOIN sys.indexes i ON i.object_id=p.object_id AND i.index_id=p.index_id
 OPTION(MAXDOP 1,LOOP JOIN)"#,
+        listed = if_short_enough(LISTED_WAITS),
         name = changing_modules::name_in_this_database!(
             "CASE WHEN w.resource='OBJECT' THEN w.entity ELSE p.object_id END"
         ),
@@ -60,9 +69,11 @@ OPTION(MAXDOP 1,LOOP JOIN)"#,
 
 pub async fn lock_waits(client: &mut impl SqlServerSession) -> Result<Vec<LockWait<Infallible>>> {
     let rows = query(client, &lock_waits_sql()).await?;
+    LockList::read(rows.first().ok_or_else(invalid_data)?)?.require()?;
     let mut out: Vec<LockWait<Infallible>> = Vec::new();
     for r in rows {
-        let session = r.string("session_id");
+        // The one row that says that nobody waits.
+        let Some(session) = r.str("session_id") else { continue };
         // A parallel request has one waiting task per thread; one lock per session is enough to explain it.
         if out.iter().any(|l| l.session == session) {
             continue;

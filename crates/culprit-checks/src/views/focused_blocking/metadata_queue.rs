@@ -125,6 +125,7 @@ fn reason(issue: MetadataQueueIssue) -> ReportText {
         }
         MetadataQueueIssue::PointChanged => ReportText::from(message!("view.metadata_queue.issue.changed")),
         MetadataQueueIssue::LockEvidenceLimited => ReportText::from(message!("view.metadata_queue.issue.limited")),
+        MetadataQueueIssue::TooManyLocks => ReportText::from(message!("view.metadata_queue.issue.too_many_locks")),
         MetadataQueueIssue::UnsupportedResource => ReportText::from(message!("view.metadata_queue.issue.resource")),
         MetadataQueueIssue::UnknownModeOrEdge => ReportText::from(message!("view.metadata_queue.issue.unknown_edge")),
         MetadataQueueIssue::MixedGrantedAndPending => ReportText::from(message!("view.metadata_queue.issue.mixed")),

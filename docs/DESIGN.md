@@ -352,7 +352,7 @@ Two plans of the same statement (two Query Store plans, before and after an inde
 - Lock names are words: `LCK_M_U` → "an update lock", MySQL `X,REC_NOT_GAP` → "an exclusive row lock", a Postgres wait on a transaction id → "a row lock". The raw wait type stays visible as a small code chip.
 - Head kinds: idle in an open transaction (the classic: missing COMMIT, an error path, slow work inside the transaction), running while holding locks, idle but holding locks, not visible to this login. The advice is engine-specific (`SET XACT_ABORT ON`, `idle_in_transaction_session_timeout`, `innodb_lock_wait_timeout`).
 - The head row offers *End session* (and *Cancel its statement* where the engine can) with an inline confirm, on non-production only. Rows are focusable; arrow keys move, Enter (or a click) highlights the session in the table.
-- Lock details are read only when someone waits (one extra query): SQL Server `dm_os_waiting_tasks` + `dm_tran_locks` + partitions; Postgres `pg_locks` (row waits resolve to the table through the waiter's tuple lock); MySQL `performance_schema.data_lock_waits` + `data_locks`. MySQL idle heads show their last statement from `events_statements_current`.
+- Lock details are read only when someone waits (one extra query): SQL Server `dm_tran_locks` + partitions; Postgres `pg_locks` (row waits resolve to the table through the waiter's tuple lock); MySQL `performance_schema.data_lock_waits` + `data_locks`. MySQL idle heads show their last statement from `events_statements_current`.
 
 #### Deadlocks
 
