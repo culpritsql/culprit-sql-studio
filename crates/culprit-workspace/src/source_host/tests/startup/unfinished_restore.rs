@@ -5,14 +5,14 @@
 use super::full_queue::{complete_read, leave_a_kilobyte, refused_read, undiagnosed};
 use super::shard::{self, Archive, Reads, Samples, Warehouse, everything_is_delivered, schedule};
 use super::*;
-use culprit_core::evidence::{NativeRange, settled_diagnostic_parent};
+use culprit_core::evidence::NativeRange;
 use culprit_native_collector::collector::capture::{CaptureAdmission, SourceFactory};
 use culprit_native_collector::collector::delivery::{
     diagnostic_recovery::load_diagnostic_checkpoint,
     recovery::{RecoveryStore as _, stage_and_commit},
 };
 use culprit_protocol::ArchiveOutbox as _;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use tokio::time::Instant;
 
 const DATABASES: [(&str, &str); 5] =
@@ -205,16 +205,11 @@ impl Restart {
         assert_eq!(undiagnosed(&self.config.state), 0, "{case}");
         everything_is_delivered(&self.runtime, &self.config, &self.log).await;
 
-        let mut diagnoses = BTreeMap::<String, usize>::new();
-        for range in self.local.recovery.committed_ranges().await.unwrap() {
-            if let Some(parent) = settled_diagnostic_parent(&range.source) {
-                *diagnoses.entry(parent.capture.observation_id.clone()).or_default() += 1;
-            }
-        }
+        let diagnoses = shard::diagnoses_by_sample(&self.local).await;
         let mut samples = self.undiagnosed.clone();
         samples.extend(self.log.taken.lock().unwrap().values().flatten().map(|(_, sample)| sample.clone()));
         for sample in samples {
-            assert_eq!(diagnoses.get(&sample), Some(&1), "{case}: one diagnosis of {sample}");
+            assert!(diagnoses.contains_key(&sample), "{case}: no diagnosis of {sample}");
         }
         assert!(self.log.refused.lock().unwrap().is_empty(), "{case}");
         assert!(self.incidents().await.is_superset(&self.incidents), "{case}: every incident goes on");

@@ -1,10 +1,9 @@
 //! A start waits for the archive only until it knows what is there. While the archive gives that back, every database is
 //! read, and only the diagnoses that need it wait.
 
-use super::shard::{Reads, Samples, Shard, free_address, get, schedule};
+use super::shard::{self, Reads, Samples, Shard, free_address, get, schedule};
 use super::*;
 use culprit_collector::clock;
-use culprit_evidence::delivery::recovery::TypedRecoveryRecords;
 use culprit_native_collector::collector::delivery::recovery::RecoveryStore as _;
 use culprit_protocol::DiagnosticLifecycle;
 use std::{collections::BTreeMap, sync::atomic::AtomicBool};
@@ -47,18 +46,8 @@ impl Shard<Samples> {
             if !is_diagnosis || range.source.target.name() != database {
                 continue;
             }
-            for batch in &range.batches {
-                let archive = &*self.local.recovery;
-                let mut records = TypedRecoveryRecords::<ExportedRecord>::open(archive, batch).await.unwrap();
-                while let Some(row) = records.next().await.unwrap() {
-                    if let TelemetryRecord::Operational(culprit_core::Observation {
-                        body: culprit_core::ObservationBody::DiagnosticRevision(answer),
-                        ..
-                    }) = row.record
-                    {
-                        incidents.entry(answer.episode.id.clone()).or_default().push(answer);
-                    }
-                }
+            for told in shard::revisions(&self.local, &range).await {
+                incidents.entry(told.episode.id.clone()).or_default().push(told);
             }
         }
         incidents.values_mut().for_each(|told| told.sort_by_key(|answer| answer.episode.revision));

@@ -5,7 +5,7 @@ use super::every_analysis::EveryAnalysis;
 use super::*;
 use chrono::{DateTime, Utc};
 use culprit_collector::clock;
-use culprit_core::evidence::{NativeRange, RangeManifest};
+use culprit_core::evidence::{NativeRange, RangeManifest, settled_diagnostic_parent};
 use culprit_core::telemetry::fixture::recorded::{read_originals, replica_activity_original};
 use culprit_evidence::analytical::write_store::DeliveryAttempt;
 use culprit_evidence::delivery::object_store::transport::{
@@ -15,7 +15,7 @@ use culprit_evidence::delivery::{
     contract::Contract,
     evidence::RowReceipt,
     receipts::ReceiptPage,
-    recovery::{CommittedRange, RecoveryOrder},
+    recovery::{CommittedRange, RecoveryOrder, TypedRecoveryRecords},
     sign_in::SignIn,
 };
 use culprit_model::{
@@ -781,6 +781,54 @@ impl Samples {
     }
 }
 
+/// Every incident that this diagnosis changed, as it leaves it.
+pub(super) async fn revisions(
+    local: &OpenAdapters<Workspace>,
+    diagnosis: &RangeManifest,
+) -> Vec<Box<DiagnosticRevision>> {
+    let mut revisions = vec![];
+    for batch in &diagnosis.batches {
+        let mut records = TypedRecoveryRecords::<ExportedRecord>::open(&*local.recovery, batch).await.unwrap();
+        while let Some(row) = records.next().await.unwrap() {
+            if let TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::DiagnosticRevision(revision),
+                ..
+            }) = row.record
+            {
+                revisions.push(revision);
+            }
+        }
+    }
+    revisions
+}
+
+/// The diagnosis of each sample in the archive. Nobody analyzes a sample twice. But an incident can say later why one of
+/// its questions isn't asked, and that is saved as another diagnosis of the last sample.
+pub(super) async fn diagnoses_by_sample(local: &OpenAdapters<Workspace>) -> BTreeMap<String, RangeManifest> {
+    let mut diagnoses = BTreeMap::<String, RangeManifest>::new();
+    let mut known = BTreeMap::<String, Box<DiagnosticRevision>>::new();
+    let questions = |told: &DiagnosticRevision| {
+        format!("{:?}", (&told.episode.analysis, &told.episode.issue, &told.episode.source_reads))
+    };
+    for range in local.recovery.committed_ranges().await.unwrap() {
+        let Some(sample) = settled_diagnostic_parent(&range.source) else { continue };
+        let sample = sample.capture.observation_id.clone();
+        let changed = revisions(local, &range).await;
+        if diagnoses.contains_key(&sample) {
+            assert!(!changed.is_empty(), "{sample} was analyzed twice");
+            for told in &changed {
+                let before = &known[&told.episode.id];
+                assert_eq!(told.episode.last_seen_at, before.episode.last_seen_at, "{sample} was analyzed twice");
+                assert_ne!(questions(told), questions(before), "{sample} was analyzed twice");
+            }
+        } else {
+            diagnoses.insert(sample, range);
+        }
+        known.extend(changed.into_iter().map(|told| (told.episode.id.clone(), told)));
+    }
+    diagnoses
+}
+
 #[derive(Debug)]
 pub(super) struct Diagnosis {
     pub(super) sampled: Instant,
@@ -791,17 +839,12 @@ pub(super) struct Diagnosis {
 impl Shard<Samples> {
     /// The diagnosis of every sample that a database gave until then, from the archive.
     pub(super) async fn diagnoses(&self, database: &str, until: Instant) -> Vec<Diagnosis> {
-        let mut diagnoses = BTreeMap::new();
-        for range in self.archived().await {
-            if let SourceObservation::Diagnostics(description) = range.source.observation {
-                let parent = description.parent.capture.observation_id.clone();
-                assert!(diagnoses.insert(parent, description).is_none(), "one diagnosis for each sample");
-            }
-        }
+        let mut diagnoses = diagnoses_by_sample(&self.local).await;
         let taken = self.log.taken.lock().unwrap();
         let taken = taken[database].iter().filter(|(at, _)| *at < until);
         let diagnosed = taken.map(|(at, id)| {
             let found = diagnoses.remove(id).unwrap_or_else(|| panic!("{database} has no diagnosis after {at:?}"));
+            let SourceObservation::Diagnostics(found) = found.source.observation else { panic!("not a diagnosis") };
             Diagnosis { sampled: *at, records: found.records.into(), refusals: found.refusals }
         });
         diagnosed.collect()
