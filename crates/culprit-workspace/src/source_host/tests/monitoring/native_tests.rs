@@ -2,9 +2,7 @@
 
 use super::*;
 use crate::checks_synthesis::case_reading::Claimed;
-use crate::{NewConnection, secrets::Memory};
 use culprit_check_kit::incident_limit::WaitLimit;
-use culprit_model::{AuthKind, Environment};
 use culprit_model::{
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
     plan::DefinitionPayload,
@@ -16,9 +14,9 @@ use culprit_native_collector::collector::{
 use culprit_postgres_provider::native_test_support::{self as owned, AutomaticCase, MaintenanceFixture, case};
 use culprit_protocol::{
     ActivityWaitOwner, CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticLifecycle,
-    FleetCollectionEvent, OutboxLimits, collector_fleet::MonitoringPolicy,
+    FleetCollectionEvent, OutboxLimits,
 };
-use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
+use std::{future::Future, pin::Pin, time::Duration};
 
 const NATIVE_CONNECTION: &str = "owned-builtin-pg";
 const BASELINES: [&str; 5] =
@@ -39,7 +37,7 @@ fn most_queries(schedule: &str) -> u32 {
     }
 }
 
-use super::native_support::{archive, default_period, history, synthesis, told};
+use super::native_support::{archive, configured_workspace, default_period, history, synthesis, told};
 mod counted_work;
 mod readable_secondary;
 mod releases;
@@ -96,45 +94,6 @@ fn configured_spec(
         plan.profiles.values().all(|profile| profile.qualification().is_none() && profile.builtin_policy().is_some())
     );
     (config, workspace, plan)
-}
-
-fn configured_workspace(
-    source: &culprit_protocol::connection::ConnectionSpec,
-    password_env: &str,
-    directory: &Path,
-    connection: &str,
-) -> (CollectorConfig, Workspace) {
-    let mut config = super::super::config(directory);
-    config.source_credentials.clear();
-    config.monitoring = MonitoringPolicy::Standard { budget: CollectionBudget::default() };
-    let target = &mut config.inventory.targets[0];
-    target.id = connection.into();
-    target.connection = connection.into();
-    target.admission_group = "owned-native-instance".into();
-    target.schedules.clear();
-    let workspace =
-        Workspace::open_in(&config.workspace, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-            .with_secrets(Arc::new(Memory::default()))
-            .unwrap();
-    workspace
-        .connections()
-        .add(NewConnection {
-            name: connection.into(),
-            input: format!(
-                "postgres://{}@127.0.0.1:{}/{}?sslmode=disable",
-                source.user.as_ref().unwrap(),
-                source.port.unwrap(),
-                source.database.as_ref().unwrap()
-            )
-            .into(),
-            engine: Some(culprit_portable_roster::engine_ids::POSTGRES),
-            environment: Environment::Local,
-            auth: Some(AuthKind::PASSWORD),
-            password_env: Some(password_env.into()),
-            ..Default::default()
-        })
-        .unwrap();
-    (config, workspace)
 }
 
 async fn step(runner: &mut FleetRunner<'_>, cancellation: &CancellationToken, events: &mut Vec<FleetCollectionEvent>) {

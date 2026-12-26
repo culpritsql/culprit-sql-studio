@@ -1,9 +1,7 @@
 //! Same normal enrollment/controller/Gold path, supplied by nonce-owned native MySQL/MariaDB actors.
 
-use super::native_support::{archive, default_period, history, synthesis, told};
+use super::native_support::{archive, configured_workspace, default_period, history, synthesis, told};
 use super::*;
-use crate::{NewConnection, secrets::Memory};
-use culprit_model::{AuthKind, Environment};
 use culprit_model::{
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
     plan::DefinitionPayload,
@@ -17,9 +15,8 @@ use culprit_native_collector::collector::{
 use culprit_protocol::{
     ActivityWaitOwner, CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticEvidenceRef,
     DiagnosticLifecycle, FleetCollectionEvent, OutboxLimits, activity::PreviousRequest,
-    collector_fleet::MonitoringPolicy,
 };
-use std::{collections::BTreeSet, path::Path, sync::Arc, time::Duration};
+use std::{collections::BTreeSet, path::Path, time::Duration};
 
 const CONNECTION: &str = "owned-builtin-mysql";
 mod row_owners;
@@ -95,36 +92,7 @@ fn configured(
     source: &culprit_protocol::connection::ConnectionSpec,
     directory: &Path,
 ) -> (CollectorConfig, Workspace, Enrollment) {
-    let mut config = super::super::config(directory);
-    config.source_credentials.clear();
-    config.monitoring = MonitoringPolicy::Standard { budget: CollectionBudget::default() };
-    let target = &mut config.inventory.targets[0];
-    target.id = CONNECTION.into();
-    target.connection = CONNECTION.into();
-    target.admission_group = "owned-mysql-instance".into();
-    target.schedules.clear();
-    let workspace =
-        Workspace::open_in(&config.workspace, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-            .with_secrets(Arc::new(Memory::default()))
-            .unwrap();
-    workspace
-        .connections()
-        .add(NewConnection {
-            name: CONNECTION.into(),
-            input: format!(
-                "mysql://{}@127.0.0.1:{}/{}?sslmode=disabled",
-                source.user.as_ref().unwrap(),
-                source.port.unwrap(),
-                source.database.as_ref().unwrap()
-            )
-            .into(),
-            engine: Some(culprit_portable_roster::engine_ids::MYSQL),
-            environment: Environment::Local,
-            auth: Some(AuthKind::PASSWORD),
-            password_env: Some("CULPRIT_SMOKE_PASSWORD".into()),
-            ..Default::default()
-        })
-        .unwrap();
+    let (config, workspace) = configured_workspace(source, "CULPRIT_SMOKE_PASSWORD", directory, CONNECTION);
     let plan = Enrollment::resolve(&workspace, &config).unwrap();
     let mut selected = plan.summary.automatic.iter().map(|source| source.recipe_id.as_str()).collect::<Vec<_>>();
     selected.sort_unstable();
