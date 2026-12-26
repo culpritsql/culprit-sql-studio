@@ -12,12 +12,13 @@ use super::{
     waits::WaitWindow,
 };
 use crate::{
-    paged_capture::{PageRead, PageRow, SchemaRead},
+    paged_capture::{PageRead, PageRow, SchemaRead, tests::Capture},
     statements::known_columns,
 };
-use culprit_model::{Result, time::canonical_time, waits::WaitClass};
+use culprit_model::{Result, coverage::UnreadAnswer, time::canonical_time, waits::WaitClass};
 use culprit_protocol::{
-    CollectionBudget, CollectionStop, SnapshotScope,
+    CollectionBudget, CollectionStop, CollectionTarget, SnapshotScope,
+    query_definitions::seen::{SeenStatement, SeenStatements},
     text_query::{ArrayParameter, Row},
 };
 use std::{
@@ -255,6 +256,85 @@ async fn a_node_with_more_statements_than_a_read_lists_gives_the_most_expensive_
             assert_eq!(all.statements, 1);
             assert_eq!(totals[..2], [41, 3].map(MeasurementValue::count));
         }
+    }
+}
+
+/// What the polls have learned from sessions of any node.
+struct Sessions {
+    is_broken: bool,
+}
+
+#[async_trait::async_trait]
+impl SeenStatements for Sessions {
+    async fn known(&self, _: &CollectionTarget, ids: &[String]) -> Result<Vec<Option<SeenStatement>>> {
+        if self.is_broken {
+            return Err(CollectionStop::StorageFailed.error());
+        }
+        let seen = |id: &String| SeenStatement {
+            query_id: id.clone(),
+            user_id: "10".into(),
+            seen_at: culprit_model::UtcInstant::parse(super::fixture::NOW).unwrap(),
+            origin: culprit_model::workload::StatementOrigin::Application,
+            monitoring_template_id: None,
+            source_text_bytes: None,
+            sql: culprit_model::plan::DefinitionPayload::from_redacted_text(format!("SELECT {id}")),
+        };
+        Ok(ids.iter().map(|id| Some(seen(id))).collect())
+    }
+    async fn keep(&self, _: &CollectionTarget, _: Vec<SeenStatement>) -> Result<()> {
+        panic!("a read of the counters only asks what the polls have learned")
+    }
+}
+
+#[tokio::test]
+async fn a_read_of_a_node_brings_the_sql_that_sessions_have_shown_of_its_statements() {
+    let meta = || {
+        let probe = super::fixture::probe(&[("started", Some(STARTED)), ("statement_schema", Some("public"))]);
+        let mut replies = context(NODE, STARTED);
+        replies[0] = Ok(vec![probe]);
+        replies
+    };
+    for is_broken in [false, true] {
+        let mut capture =
+            PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::Statements, CollectionBudget::default());
+        let mut replies = meta();
+        replies.push(Ok(vec![row(&[("trusted", Some("t"))])]));
+        replies.push(Ok(known_columns().iter().map(|name| row(&[("attname", Some(name))])).collect()));
+        replies.push(Ok(vec![survey("2")]));
+        replies.extend(meta());
+        let mut reader = scripted(replies);
+        let mut header = capture.describe(&mut reader).await.unwrap();
+        let rows = ["7", "8"].map(|id| statement(id, super::fixture::NOW, "41", &[]));
+        capture.decode(&rows, true).unwrap();
+        let sessions = Sessions { is_broken };
+        let mut known = async || match capture.known_statements(&sessions).await {
+            Some(PageRow::ShownStatements(known)) => known,
+            Some(_) => panic!("only texts"),
+            None => vec![],
+        };
+        if !is_broken {
+            let shown = header.shown(known().await, &Capture).unwrap();
+            assert!(shown.is_valid() && shown.scope == culprit_model::MeasurementScope::Node);
+            let mut texts: Vec<_> = shown.definitions.iter().map(|one| one.sql.whole_text().unwrap()).collect();
+            texts.sort_unstable();
+            assert_eq!(texts, ["SELECT 7", "SELECT 8"]);
+            assert!(shown.definitions.iter().all(|one| one.matches_source(&Capture).unwrap()));
+        }
+        let known = [known().await, known().await];
+        assert!(known.iter().all(|known| known.is_empty() == is_broken));
+        if !is_broken {
+            let [first, second] = known;
+            header.read = PageRead::Definitions;
+            assert!(header.shown(first, &Capture).is_err());
+            (header.read, header.node) = (PageRead::Statements, OTHER_NODE.into());
+            assert!(header.shown(second, &Capture).is_err(), "each node counts for itself");
+        }
+        let scopes = capture.recheck(&mut reader).await.unwrap().scopes;
+        let [SnapshotScope::Available { complete: true, unread_texts, .. }] = scopes.as_slice() else {
+            panic!("the counters are worth the same without their SQL")
+        };
+        let not_stored = UnreadAnswer::Stopped(CollectionStop::StorageFailed);
+        assert_eq!(*unread_texts, is_broken.then_some(not_stored));
     }
 }
 

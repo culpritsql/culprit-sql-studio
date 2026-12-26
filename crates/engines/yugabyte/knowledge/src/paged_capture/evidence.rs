@@ -2,7 +2,7 @@
 use super::{PLAN_CACHE, PageHeader, PageRead, PageRow, PlanBody, RetainedPlanRow, SchemaRead};
 use crate::{
     catalog_scan::OriginalRelation,
-    family::{settings::SettingRow, statements::CapturedStatement},
+    family::{settings::SettingRow, statement_texts::KnownStatement, statements::CapturedStatement},
     reads::native::invalid,
     statements::counter_member,
 };
@@ -14,8 +14,8 @@ use culprit_model::{
     runtime_measurement::MeasurementValue,
 };
 use culprit_protocol::{
-    CatalogDefinitionKind, DatasetFields, PagedSnapshotDescription, SourcePartition, StatementCounterBlock,
-    StatementCounterSample, StatementPopulation,
+    CatalogDefinitionKind, DatasetFields, PagedSnapshotDescription, ShownStatements, SourcePartition,
+    StatementCounterBlock, StatementCounterSample, StatementPopulation,
     query_definitions::{
         DefinitionSource, NativeDefinitionIdentity, NativeRetainedPlan, PlanDefinition, QueryDefinition,
     },
@@ -74,6 +74,16 @@ impl PageHeader {
             return Err(invalid());
         }
         Ok(all)
+    }
+
+    /// The SQL that goes with the counters of this read. The session that showed it can have been on another node: they all
+    /// count a statement by the same ID.
+    pub fn shown(&self, known: Vec<KnownStatement>, source: &impl DefinitionSource) -> Result<ShownStatements> {
+        if self.read != PageRead::Statements || !known.iter().all(|known| self.owns_query(known.identity())) {
+            return Err(invalid());
+        }
+        let definitions = known.into_iter().map(|known| known.bind(source)).collect::<Result<_>>()?;
+        Ok(ShownStatements { scope: MeasurementScope::Node, definitions })
     }
 
     pub fn statement(&self, original: CapturedStatement, source: &impl DefinitionSource) -> Result<QueryDefinition> {

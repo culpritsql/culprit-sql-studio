@@ -4,6 +4,7 @@ use crate::{
     family::{
         catalog::{CatalogRow, DefinitionIdentity},
         settings::SettingRow,
+        statement_texts::KnownStatement,
         statements::CapturedStatement,
     },
 };
@@ -98,6 +99,8 @@ pub enum PageRow {
     StatementCounters(Box<StatementCounterBlock>),
     /// All statements of a node, if the read lists only some of them.
     StatementPopulation(Box<StatementPopulation>),
+    /// The SQL of the statements that lead the read, as far as sessions have shown it.
+    ShownStatements(Vec<KnownStatement>),
     StatementDefinition(CapturedStatement),
     RetainedPlan(RetainedPlanRow),
 }

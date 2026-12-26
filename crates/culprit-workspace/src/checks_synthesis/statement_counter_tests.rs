@@ -465,7 +465,10 @@ fn with_shown(
     rows.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
         "pg_stat_statements",
         ShownStatements::KEY,
-        culprit_core::ObservationBody::ShownStatements(Box::new(ShownStatements { definitions })),
+        culprit_core::ObservationBody::ShownStatements(Box::new(ShownStatements {
+            scope: MeasurementScope::Database,
+            definitions,
+        })),
     )));
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!("a snapshot") };
     snapshot.records = rows.len() as u32;

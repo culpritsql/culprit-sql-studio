@@ -108,7 +108,7 @@ fn shown(ids: &[&str]) -> ShownStatements {
         source_text_bytes: None,
         sql: DefinitionPayload::from_redacted_text("SELECT 1".into()),
     };
-    ShownStatements { definitions: ids.iter().map(definition).collect() }
+    ShownStatements { scope: MeasurementScope::Database, definitions: ids.iter().map(definition).collect() }
 }
 
 #[test]

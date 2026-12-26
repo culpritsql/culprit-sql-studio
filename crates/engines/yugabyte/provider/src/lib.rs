@@ -260,7 +260,7 @@ pub use telemetry::activity::ActivityReader;
 pub use telemetry::operational::OperationalReader;
 impl YugabyteProvider {
     pub fn read_page_stream(&self, read: PageRead, budget: &culprit_protocol::CollectionBudget) -> PageReader {
-        PageReader::new(self.connector.clone(), read, budget, self.last_statements.clone())
+        PageReader::new(self.connector.clone(), read, budget, self.last_statements.clone(), self.seen.get())
     }
     pub fn read_activity(&self, budget: &culprit_protocol::CollectionBudget) -> ActivityReader {
         ActivityReader::new(self.connector.clone(), budget, self.last_blockers.clone(), self.seen.get())

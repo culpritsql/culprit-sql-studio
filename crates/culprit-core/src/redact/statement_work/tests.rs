@@ -195,7 +195,7 @@ fn the_sql_of_shared_counters_stays_with_its_statement_and_shows_no_value() {
         source_text_bytes: None,
         sql: DefinitionPayload::from_redacted_text("SELECT 1 FROM orders WHERE customer = 'Berta'".into()),
     };
-    let shown = ShownStatements { definitions: vec![definition] };
+    let shown = ShownStatements { scope: MeasurementScope::Database, definitions: vec![definition] };
     let row = crate::ObservationBody::ShownStatements(Box::new(shown));
     original.observations.push(crate::Observation::sample(original.source.clone(), ShownStatements::KEY, row));
     original.coverage.records = 2;

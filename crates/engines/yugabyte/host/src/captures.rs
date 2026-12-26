@@ -12,7 +12,9 @@ use culprit_core::{
     telemetry::*,
 };
 use culprit_model::{error::Result, error_detail::CollectionStop};
-use culprit_protocol::{ObservedSourceId, SourcePartition, StatementPopulation, activity::ActivityFrame};
+use culprit_protocol::{
+    ObservedSourceId, ShownStatements, SourcePartition, StatementPopulation, activity::ActivityFrame,
+};
 use culprit_yugabyte_knowledge::paged_capture::{PageHeader, PageRow};
 
 pub struct YugabytePageBinding;
@@ -42,6 +44,10 @@ impl PageBinding<BuiltinCaptureFiles, PageHeader, PageRow> for YugabytePageBindi
             PageRow::StatementPopulation(all) => {
                 let body = ObservationBody::StatementPopulation(header.population(all)?);
                 TelemetryRecord::Operational(Observation::sample(source, StatementPopulation::KEY, body))
+            }
+            PageRow::ShownStatements(known) => {
+                let body = ObservationBody::ShownStatements(Box::new(header.shown(known, description)?));
+                TelemetryRecord::Operational(Observation::sample(source, ShownStatements::KEY, body))
             }
             PageRow::StatementDefinition(row) => {
                 object(source, ObjectDefinitionFact::Statement(Box::new(header.statement(row, description)?)))?

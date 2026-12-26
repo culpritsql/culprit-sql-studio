@@ -76,7 +76,7 @@ impl StatementObservation for Observation {
                 (own && all.is_valid()).then_some(CountedStatements::All(all))
             }
             ObservationBody::ShownStatements(shown) => {
-                let own = observed.is_plain_at(MeasurementScope::Database) && self.key == ShownStatements::KEY;
+                let own = observed.is_plain_at(shown.scope) && self.key == ShownStatements::KEY;
                 (own && shown.is_valid()).then_some(CountedStatements::Shown(shown))
             }
             _ => None,
@@ -367,12 +367,12 @@ impl ObservationBody {
             Self::StatementCounters(sample) => sample.scope,
             Self::StatementCounterBlock(block) => block.scope(),
             Self::StatementPopulation(all) => all.scope,
+            Self::ShownStatements(shown) => shown.scope,
             Self::CounterSet(set) => set.scope,
             Self::CatalogCounters(point) => point.counters.scope,
             Self::RuntimeDistribution(point) => point.scope,
             Self::Engine(fact) => fact.sample_payload().map_or(MeasurementScope::Unknown, |owner| owner.sample_scope()),
             Self::Sequence(_)
-            | Self::ShownStatements(_)
             | Self::DiagnosticRevision(_)
             | Self::DeclaredSample(_)
             | Self::Space(_)
@@ -636,8 +636,9 @@ impl crate::SnapshotDraft {
 
 #[cfg(test)]
 mod tests {
-    use super::Observation;
-    use culprit_model::MeasurementScope;
+    use super::{Observation, ObservationBody, StatementObservation};
+    use culprit_model::{MeasurementScope, NativeQueryIdentity, plan::DefinitionPayload, workload::StatementOrigin};
+    use culprit_protocol::{CountedStatements, ShownStatements, query_definitions::QueryDefinition};
 
     #[test]
     fn saved_observations_require_explicit_scope_for_database_and_server_evidence() {
@@ -651,6 +652,32 @@ mod tests {
             assert_eq!(serde_json::from_value::<Observation>(saved.clone()).unwrap().scope, expected);
             saved.as_object_mut().unwrap().remove("scope");
             assert!(serde_json::from_value::<Observation>(saved).is_err());
+        }
+    }
+
+    #[test]
+    fn the_sql_of_a_read_counts_for_what_its_counters_count_for() {
+        for (scope, other) in
+            [(MeasurementScope::Database, MeasurementScope::Node), (MeasurementScope::Node, MeasurementScope::Database)]
+        {
+            let definition = QueryDefinition {
+                id: "0".repeat(64),
+                origin: StatementOrigin::Application,
+                monitoring_template_id: None,
+                identity: NativeQueryIdentity { query_id: "7".into(), qualifiers: Default::default() },
+                variant_family: None,
+                context: Default::default(),
+                context_available: false,
+                source_text_bytes: None,
+                sql: DefinitionPayload::from_redacted_text("SELECT 1".into()),
+            };
+            let shown = ShownStatements { scope, definitions: vec![definition] };
+            let row =
+                Observation::sample("statements", ShownStatements::KEY, ObservationBody::ShownStatements(shown.into()));
+            assert_eq!(row.scope, scope);
+            assert!(matches!(row.counted_statements(), Some(CountedStatements::Shown(_))));
+            assert!(Observation { scope: other, ..row.clone() }.counted_statements().is_none());
+            assert!(Observation { key: "all".into(), ..row }.counted_statements().is_none());
         }
     }
 }

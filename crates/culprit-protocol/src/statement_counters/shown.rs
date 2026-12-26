@@ -1,6 +1,7 @@
 //! The SQL of the statements that lead a read of the counters.
 use super::StatementCounterSample;
 use crate::query_definitions::QueryDefinition;
+use culprit_model::MeasurementScope;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -10,6 +11,8 @@ use ts_rs::TS;
 #[serde(deny_unknown_fields)]
 #[engine_owners(api = culprit_model)]
 pub struct ShownStatements {
+    /// What the counters of the read count for.
+    pub scope: MeasurementScope,
     /// Each one has the identity of its counters.
     pub definitions: Vec<QueryDefinition>,
 }

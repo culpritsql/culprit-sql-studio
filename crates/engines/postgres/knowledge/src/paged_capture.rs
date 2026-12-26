@@ -215,7 +215,8 @@ impl PageHeader {
             crate::recorded_statement::record_tables_in_id(&mut definition.context, self.version);
             Ok(definition)
         };
-        Ok(ShownStatements { definitions: known.into_iter().map(bind).collect::<culprit_model::Result<_>>()? })
+        let definitions = known.into_iter().map(bind).collect::<culprit_model::Result<_>>()?;
+        Ok(ShownStatements { scope: MeasurementScope::Database, definitions })
     }
 }
 

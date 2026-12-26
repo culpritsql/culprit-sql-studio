@@ -6,15 +6,23 @@ use super::native::{
 };
 use super::recipes::{Registration, Route};
 use crate::{
-    family::statement_history::{StatementMemory, StatementRead},
+    family::{
+        statement_history::{StatementMemory, StatementRead},
+        statement_texts,
+    },
     paged_capture::{PageHeader, PageRead as Recipe, PageRow},
     probe::Probe,
     statements::{RELATION_COLUMNS_SQL, TRUSTED_EXTENSION_FUNCTION_SQL},
 };
 use culprit_check_kit::statement_changes::{CounterEpoch, MAX_LISTED, StatementRecord, listed_within};
-use culprit_model::{Engine, Error, ErrorCode, MeasurementScope, Result, coverage::SourcePart, t};
+use culprit_model::{
+    Engine, Error, ErrorCode, MeasurementScope, Result,
+    coverage::{SourcePart, UnreadAnswer},
+    t,
+};
 use culprit_protocol::{
     CatalogDefinitionKind, CollectionBudget, CollectionStop, SnapshotRecheck, SnapshotScope, SourcePartition,
+    query_definitions::seen::SeenStatements,
     text_query::{ArrayParameter, NoticeRead, Row, left_out_rows},
 };
 use std::{collections::BTreeSet, convert::Infallible, sync::Arc};
@@ -140,6 +148,7 @@ pub struct PageCapture {
     earlier: Option<Arc<EarlierStatements>>,
     /// Only for the statement counters.
     statements: Option<StatementRead>,
+    unread_texts: Option<UnreadAnswer>,
     /// The read got to its end without leaving out a row, and it was one node with one start all the time.
     complete: bool,
 }
@@ -155,6 +164,7 @@ impl PageCapture {
             rows_read: 0,
             earlier: None,
             statements: None,
+            unread_texts: None,
             complete: false,
         }
     }
@@ -256,6 +266,14 @@ impl PageCapture {
         rows.iter().map(|row| decode(self.recipe, row, &before.metadata, &self.budget)).collect()
     }
 
+    /// The SQL that sessions have shown of the statements that lead this read. The caller asks after the last rows.
+    pub async fn known_statements(&mut self, seen: &dyn SeenStatements) -> Option<PageRow> {
+        let database = self.baseline.as_ref()?.metadata.database.clone().into();
+        let read = self.statements.as_ref()?;
+        let known = statement_texts::known_of(read, seen, &database, &mut self.unread_texts).await?;
+        Some(PageRow::ShownStatements(known))
+    }
+
     pub async fn recheck(&mut self, reader: &mut impl NoticeRead) -> Result<SnapshotRecheck<Infallible>> {
         let before = self.baseline.as_ref().ok_or_else(native::invalid)?;
         let after = metadata::read(reader, &self.host, self.port).await?;
@@ -274,7 +292,7 @@ impl PageCapture {
                 failure: None,
                 unread_counts: Vec::new(),
                 part: cut.then_some(SourcePart::FirstRows),
-                unread_texts: None,
+                unread_texts: self.unread_texts.clone(),
             }],
         })
     }
