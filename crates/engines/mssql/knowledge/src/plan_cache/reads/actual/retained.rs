@@ -6,7 +6,7 @@ use crate::plan_cache::definitions::{MssqlCurrentTypeSchema, MssqlModuleParamete
 use crate::plan_cache::reads::cached_statements;
 use crate::plan_cache::runtime::CachedStatementContext;
 use crate::query_store::reads::payload::Payload;
-use crate::row::{count, integer, invalid_data, optional_integer, optional_text};
+use crate::row::{count, integer, invalid_data, optional_text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::plan::PayloadUnavailable;
@@ -139,7 +139,7 @@ pub fn decode(
     maximum_bytes: usize,
     maximum_statement_bytes: usize,
 ) -> Result<RetainedPlan> {
-    let bytes = optional_integer(row, "plan_bytes")?.map(crate::row::narrow).transpose()?;
+    let bytes = crate::row::optional_code(row, "plan_bytes")?;
     let context = cached_statements::context(row)?;
     let mut statement = match Payload::cached_protection_problem(row)? {
         Some(reason) => Payload::Unavailable(reason),

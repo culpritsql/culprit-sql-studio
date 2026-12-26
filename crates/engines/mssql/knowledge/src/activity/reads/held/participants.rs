@@ -2,7 +2,7 @@ pub mod payloads;
 
 use super::{ActivityFrame, ActivityReader, ActivityRecord, RequestLocator, resources::server_name};
 use crate::row::NativeRow;
-use crate::row::{integer, invalid_data, optional_counter, optional_text, text};
+use crate::row::{invalid_data, optional_counter, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::time::canonical_time;
@@ -64,7 +64,7 @@ impl Check {
 
     pub fn decode(row: &NativeRow) -> Result<Self> {
         Ok(Self {
-            ordinal: crate::row::narrow::<usize>(integer(row, "ordinal")?)?,
+            ordinal: crate::row::code::<usize>(row, "ordinal")?,
             at: canonical_time(&text(row, "observed_at")?)?,
             session: optional_counter(row, "checked_session_id")?,
             login: native_time(row, "checked_session_generation")?,
@@ -239,7 +239,7 @@ fn handle(row: &NativeRow, name: &str, max: usize) -> Result<Option<String>> {
 }
 
 fn signed_integer(row: &NativeRow, name: &str) -> Result<Option<i32>> {
-    crate::row::optional_signed_integer(row, name)?.map(crate::row::narrow::<i32>).transpose()
+    Ok(crate::row::optional_code::<i32>(row, name)?)
 }
 
 pub const CHECK_COLUMNS: &str = r#"a.ordinal,CONVERT(varchar(40),@at,126)+'Z' AS observed_at,

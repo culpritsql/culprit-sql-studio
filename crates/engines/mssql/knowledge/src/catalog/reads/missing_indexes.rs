@@ -2,7 +2,7 @@
 pub mod capture;
 use crate::catalog::missing_indexes::MssqlMissingIndexSnapshot;
 use crate::row::{
-    NativeRow, RowError, count, decode_rows, integer, invalid_data, optional_text, required_nonnegative_number, text,
+    NativeRow, RowError, count, decode_rows, invalid_data, optional_text, required_nonnegative_number, text,
 };
 use culprit_model::catalog::MissingIndex;
 use culprit_model::{Error, Result, coverage::UnreadCount};
@@ -46,7 +46,7 @@ pub(crate) fn templates() -> Vec<String> {
 
 const APPLICATION_RECOMMENDATIONS: usize = 10_000;
 fn decode(row: &NativeRow) -> Result<MssqlMissingIndexSnapshot, RowError> {
-    let narrow = |field| crate::row::narrow(integer(row, field)?);
+    let narrow = |field| crate::row::code(row, field);
     let sample = MssqlMissingIndexSnapshot {
         table: MssqlObjectIdentity {
             database_id: narrow("database_id")?,
@@ -123,7 +123,7 @@ pub async fn read_for_database(
     };
     let mut hashes = vec![Vec::new(); indexes.len()];
     for row in links {
-        let group: u32 = crate::row::narrow(integer(&row, "group_handle")?)?;
+        let group: u32 = crate::row::code(&row, "group_handle")?;
         let hash = text(&row, "query_hash")?;
         if !hash
             .strip_prefix("0x")

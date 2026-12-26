@@ -1,5 +1,5 @@
 //! Partition membership and boundary direction are native facts; converted display text is not a lossless value.
-use crate::row::{NativeRow, boolean, integer, invalid_data, optional_boolean, optional_integer, optional_text, text};
+use crate::row::{NativeRow, boolean, invalid_data, optional_boolean, optional_text, text};
 use culprit_model::{Result, catalog::CatalogExpression, plan::digest};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::CollectionStop;
@@ -111,8 +111,8 @@ impl Boundary {
 
 impl Boundary {
     pub fn decode(row: &NativeRow, maximum_bytes: usize, grammar: &culprit_model::GrammarProfile) -> Result<Boundary> {
-        let narrow = |field| crate::row::narrow(integer(row, field)?);
-        let boundary_id = optional_integer(row, "boundary_id")?.map(crate::row::narrow).transpose()?;
+        let narrow = |field| crate::row::code(row, field);
+        let boundary_id = crate::row::optional_code(row, "boundary_id")?;
         let definition = MssqlPartitionBoundary {
             table: MssqlObjectIdentity {
                 database_id: narrow("database_id")?,
@@ -142,14 +142,14 @@ impl Boundary {
             )?,
             fanout: narrow("fanout")?,
             boundary_on_right: boolean(row, "boundary_value_on_right")?,
-            parameter_id: crate::row::narrow(integer(row, "parameter_id")?)?,
+            parameter_id: crate::row::code(row, "parameter_id")?,
             parameter_type_schema: text(row, "parameter_type_schema")?,
             parameter_type: text(row, "parameter_type")?,
-            parameter_system_type_id: crate::row::narrow(integer(row, "system_type_id")?)?,
+            parameter_system_type_id: crate::row::code(row, "system_type_id")?,
             parameter_user_type_id: narrow("user_type_id")?,
-            parameter_maximum_bytes: crate::row::narrow(integer(row, "max_length")?)?,
-            parameter_precision: crate::row::narrow(integer(row, "precision")?)?,
-            parameter_scale: crate::row::narrow(integer(row, "scale")?)?,
+            parameter_maximum_bytes: crate::row::code(row, "max_length")?,
+            parameter_precision: crate::row::code(row, "precision")?,
+            parameter_scale: crate::row::code(row, "scale")?,
             parameter_collation: optional_text(row, "collation_name")?,
             boundary_id,
             value_is_null: optional_boolean(row, "value_is_null")?,

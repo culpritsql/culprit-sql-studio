@@ -4,7 +4,7 @@ use crate::catalog::indexes::{
 };
 use crate::catalog::sql::{CatalogWindow, index_page};
 use crate::catalog::visibility::index_column_capability as capability;
-use crate::row::{NativeRow, invalid_data, optional_integer};
+use crate::row::{NativeRow, invalid_data};
 use culprit_model::Result;
 use culprit_mssql_portable::plan::MssqlCatalogIndexColumn;
 use serde::Deserialize;
@@ -113,8 +113,7 @@ pub(super) fn configuration(
     columns: Vec<MssqlColumnstoreColumn>,
 ) -> Result<Option<Box<MssqlColumnstoreConfiguration>>> {
     let compression_delay_availability = crate::catalog::visibility::availability(row, "compression_availability")?;
-    let compression_delay_minutes =
-        optional_integer(row, "compression_delay")?.map(crate::row::narrow::<u32>).transpose()?;
+    let compression_delay_minutes = crate::row::optional_code::<u32>(row, "compression_delay")?;
     let column_store_order_availability = crate::catalog::visibility::availability(row, "ordering_availability")?;
     let data_clustering_availability = crate::catalog::visibility::availability(row, "clustering_availability")?;
     let configuration = MssqlColumnstoreConfiguration {

@@ -225,7 +225,13 @@ pub(crate) fn count(row: &NativeRow, name: &str) -> Result<Counter, RowError> {
 pub(crate) fn optional_count(row: &NativeRow, name: &str) -> Result<Option<Counter>, RowError> {
     optional_signed_integer(row, name)?.map(|value| in_range(value, name, true)).transpose()
 }
-/// A native code, or another number with a narrower range than a count. The same rule as for a count applies to it.
+/// A native code or ID, or another number with a narrower range than a count. Out of range, it isn't what the reader
+/// thinks it is, so it ends the read.
+pub(crate) fn code<T: TryFrom<i64>>(row: &NativeRow, name: &str) -> Result<T> {
+    let value = signed_integer(row, name)?;
+    T::try_from(value).map_err(|_| refused(name, ExpectedValue::WholeNumber, FoundValue::OutOfRange))
+}
+/// The same for a number that can be missing. Out of range, it is, by the same rule as a count.
 pub(crate) fn optional_code<T: TryFrom<i64>>(row: &NativeRow, name: &str) -> Result<Option<T>, RowError> {
     let code = |value| T::try_from(value).map_err(|_| RowError::Count { column: name.into(), optional: true });
     optional_signed_integer(row, name)?.map(code).transpose()
@@ -478,12 +484,13 @@ mod tests {
     fn a_refused_column_is_named_with_what_was_expected_and_what_came_but_without_its_value() {
         use {ExpectedValue as E, FoundValue as F};
         type Read = fn(&NativeRow) -> Result<()>;
-        let whole: [Read; 6] = [
+        let whole: [Read; 7] = [
             |row| integer(row, "it").map(drop),
             |row| signed_integer(row, "it").map(drop),
             |row| optional_integer(row, "it").map(drop),
             |row| Ok(count(row, "it").map(drop)?),
             |row| Ok(optional_count(row, "it").map(drop)?),
+            |row| code::<u8>(row, "it").map(drop),
             |row| Ok(optional_code::<u8>(row, "it").map(drop)?),
         ];
         let numbers: [Read; 2] = [

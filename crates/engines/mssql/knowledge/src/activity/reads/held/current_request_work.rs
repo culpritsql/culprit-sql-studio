@@ -16,7 +16,7 @@ use crate::request_work::original::{
     redact_showplan_payload_in,
 };
 use crate::row::NativeRow;
-use crate::row::{integer, invalid_data, optional_count, optional_signed_integer, text};
+use crate::row::{integer, invalid_data, optional_count, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::dialect::GrammarProfile;
@@ -196,12 +196,12 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if check.ordinal != 0 {
             return Err(invalid_data());
         }
-        let signed = |name| optional_signed_integer(row, name)?.map(crate::row::narrow::<i32>).transpose();
-        let native_database_id = crate::row::optional_integer(row, "work_database_id")?;
+        let signed = |name| crate::row::optional_code::<i32>(row, name);
+        let native_database_id = crate::row::optional_code::<u32>(row, "work_database_id")?;
         let work = native_database_id
-            .map(|database| -> Result<_> {
+            .map(|native_database_id| -> Result<_> {
                 Ok(MssqlCurrentRequestWork {
-                    native_database_id: crate::row::narrow::<u32>(database)?,
+                    native_database_id,
                     checked_until: check.at.clone(),
                     elapsed_ms: signed("work_elapsed_ms")?,
                     cpu_ms: signed("work_cpu_ms")?,

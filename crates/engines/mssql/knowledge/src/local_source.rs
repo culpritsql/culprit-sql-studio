@@ -3,7 +3,7 @@
 use crate::activity::reads::{ActivityContext, IdentityDetail, sql};
 use crate::instance;
 use crate::resources::session_read::NativeReadWorkIssue;
-use crate::row::{NativeRow, integer, invalid_data, optional_text, text};
+use crate::row::{NativeRow, invalid_data, optional_text, text};
 use crate::session::{ReadError, SqlServerSession, stops_remaining_reads};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::{
@@ -342,11 +342,11 @@ pub fn decode(
     qualification_error: Option<SourceFailure>,
 ) -> Result<Context> {
     let (activity, database_wide) = ActivityContext::observed(row, host, port, identity)?;
-    let database_id = crate::row::narrow::<u32>(integer(row, "selected_database_id")?)?;
+    let database_id = crate::row::code::<u32>(row, "selected_database_id")?;
     if !(1..=i16::MAX as u32).contains(&database_id) {
         return Err(invalid_data());
     }
-    let catalog_database_id = crate::row::narrow::<u32>(integer(row, "catalog_database_id")?)?;
+    let catalog_database_id = crate::row::code::<u32>(row, "catalog_database_id")?;
     if catalog_database_id == 0
         || i32::try_from(catalog_database_id).is_err()
         || text(row, "catalog_database_name")? != activity.database.database

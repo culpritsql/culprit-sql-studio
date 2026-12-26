@@ -180,7 +180,7 @@ pub fn request_locator_with_prefix(row: &NativeRow, prefix: &str) -> Result<Opti
         handle,
         crate::row::narrow::<i32>(start)?,
         crate::row::narrow::<i32>(end)?,
-        crate::row::narrow(integer(row, &format!("{prefix}request_database_id"))?)?,
+        crate::row::code(row, &format!("{prefix}request_database_id"))?,
     ))
 }
 fn previous_locator(row: &NativeRow) -> Result<Option<PreviousBatchLocator>> {

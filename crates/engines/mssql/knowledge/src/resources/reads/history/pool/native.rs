@@ -7,7 +7,7 @@ use crate::resources::pool::{
     MAX_MSSQL_POOL_MEMBERS, MssqlPoolCurrentAuthority, MssqlPoolNativeAuthority, MssqlPoolNativeLimitation,
     MssqlPoolNativeMember, MssqlPoolNativeScope, MssqlPoolScopeQualification, operational_qualification,
 };
-use crate::row::{integer, invalid_data, text};
+use crate::row::{invalid_data, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::time::canonical_time;
@@ -138,11 +138,11 @@ impl Context {
 }
 fn member(row: &crate::row::NativeRow) -> Result<MssqlPoolNativeMember> {
     Ok(MssqlPoolNativeMember {
-        database_id: crate::row::narrow::<u32>(integer(row, "database_id")?)?,
+        database_id: crate::row::code::<u32>(row, "database_id")?,
         database_name: text(row, "database_name")?,
         identity: NativeIdentity::new(text(row, "server_name")?)
             .qualified("logical_database_guid", text(row, "logical_database_guid")?)
             .qualified("physical_database_guid", text(row, "physical_database_guid")?),
-        workload_group_id: crate::row::narrow::<u32>(integer(row, "primary_group_id")?)?,
+        workload_group_id: crate::row::code::<u32>(row, "primary_group_id")?,
     })
 }

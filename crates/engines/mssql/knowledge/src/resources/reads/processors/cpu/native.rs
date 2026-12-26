@@ -155,7 +155,7 @@ pub async fn read_history(
             return Err(CollectionStop::SourceUnavailable.error());
         }
     }
-    let bytes = crate::row::narrow::<usize>(integer(row, "record_bytes")?)?;
+    let bytes = crate::row::code::<usize>(row, "record_bytes")?;
     if bytes == 0 || bytes > MAX_RING_RECORD_BYTES {
         return Err(CollectionStop::SourceUnavailable.error());
     }

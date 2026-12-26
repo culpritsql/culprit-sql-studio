@@ -182,7 +182,7 @@ fn decode(row: &NativeRow, layout: &Layout, owner: &instance::Context) -> Result
         return Err(CollectionStop::SourceChanged.error());
     }
     let consumer = signed_integer(row, "memory_consumer_id")?.to_string();
-    let kind = crate::row::narrow::<i32>(integer(row, "memory_consumer_type")?)?;
+    let kind = crate::row::code::<i32>(row, "memory_consumer_type")?;
     if kind <= 0 {
         return Err(invalid_data());
     }

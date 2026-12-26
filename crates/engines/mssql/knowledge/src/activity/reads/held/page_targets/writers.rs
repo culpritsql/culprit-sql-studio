@@ -14,7 +14,6 @@ use crate::request_work::page_waits::writers::{
     MAX_PAGE_WAIT_WRITER_CANDIDATES, NativeWriterObservation, PageWaitWriterCandidate as WriterCandidate,
     PageWaitWriterRequest, WriterLookup, WriterRead, WriterWireSize,
 };
-use crate::row::integer;
 use culprit_model::plan::digest;
 
 use crate::request_work::page_waits::budget::{record_limit, writer_record_limit};
@@ -238,7 +237,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         }
         let mut payloads = BTreeMap::new();
         for row in &rows {
-            let ordinal = crate::row::narrow::<usize>(integer(row, "ordinal")?)?;
+            let ordinal = crate::row::code::<usize>(row, "ordinal")?;
             let expected = before.get(&ordinal).filter(|point| point.record.is_some()).ok_or_else(invalid_data)?;
             if ordinal >= focus.candidates.len()
                 || expected.check.identities(&expected.check).and_then(|(_, plan)| plan).is_none()

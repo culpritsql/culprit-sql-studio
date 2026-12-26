@@ -1,7 +1,7 @@
 //! Shared length probes and native-body decoding. A missing body is explicit; text is never truncated.
 use crate::plan_cache::definitions::MssqlCachedPayload;
 use crate::query_store::reads::payload::Payload;
-use crate::row::{NativeRow, invalid_data, optional_integer};
+use crate::row::{NativeRow, invalid_data};
 use culprit_model::Counter;
 use culprit_model::Result;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, digest};
@@ -15,7 +15,7 @@ pub fn columns(expression: &str, bytes_alias: &str, value_alias: &str, limit: &s
 }
 
 pub fn read(row: &NativeRow, bytes_name: &str, value_name: &str, maximum: usize) -> Result<(Payload, Option<usize>)> {
-    let bytes = optional_integer(row, bytes_name)?.map(crate::row::narrow).transpose()?;
+    let bytes = crate::row::optional_code(row, bytes_name)?;
     let body = Payload::read_cached(row, value_name, bytes, maximum)?;
     Ok((body, bytes))
 }

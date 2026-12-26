@@ -3,10 +3,7 @@ use crate::local_source::Context;
 use crate::operations::change_feed::*;
 use crate::operations::reads::change_capture::{local_time, native_id, native_lsn};
 use crate::row::NativeRow;
-use crate::row::{
-    integer, invalid_data, optional_boolean, optional_count, optional_integer, optional_signed_integer, optional_text,
-    text,
-};
+use crate::row::{invalid_data, optional_boolean, optional_count, optional_signed_integer, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::Result;
@@ -89,14 +86,14 @@ pub async fn errors(reader: &mut impl SqlServerSession, database_id: u32, limit:
                 database_id,
                 MssqlChangeFeedData::Error(Box::new(MssqlChangeFeedError {
                     session_id: native_id(row, "session_id")?,
-                    source_task: optional_integer(row, "source_task")?.map(crate::row::narrow).transpose()?,
+                    source_task: crate::row::optional_code(row, "source_task")?,
                     table_id: optional_signed_integer(row, "table_id")?,
                     table_group_id: optional_text(row, "table_group_id")?,
                     capture_phase_number: optional_id(row, "capture_phase_number")?,
                     entered_without_offset: local_time(row, "entered")?,
                     error_number: native_id(row, "error_number")?,
-                    severity: crate::row::narrow(integer(row, "error_severity")?)?,
-                    state: crate::row::narrow(integer(row, "error_state")?)?,
+                    severity: crate::row::code(row, "error_severity")?,
+                    state: crate::row::code(row, "error_state")?,
                     command_id: optional_id(row, "command_id")?,
                     batch_start_lsn: native_lsn(row, "batch_start_lsn")?,
                     batch_end_lsn: native_lsn(row, "batch_end_lsn")?,
@@ -109,7 +106,7 @@ pub async fn errors(reader: &mut impl SqlServerSession, database_id: u32, limit:
         .collect()
 }
 fn optional_id(row: &NativeRow, name: &str) -> Result<Option<u32>> {
-    optional_integer(row, name)?.map(crate::row::narrow).transpose()
+    Ok(crate::row::optional_code(row, name)?)
 }
 fn point(row: &NativeRow, database_id: u32, data: MssqlChangeFeedData) -> Result<Point> {
     if !data.is_valid() {

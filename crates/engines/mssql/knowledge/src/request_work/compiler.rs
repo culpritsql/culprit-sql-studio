@@ -3,7 +3,7 @@ pub mod focus;
 pub mod reads;
 pub mod snapshot;
 use super::participant::RequestObservation;
-use crate::row::{NativeRow, boolean, integer, invalid_data, signed_integer, text};
+use crate::row::{NativeRow, boolean, invalid_data, signed_integer, text};
 use culprit_model::identity::FocusedRequestMembership;
 use culprit_model::{
     ActivityScopeBasis, Error, MeasurementScope, NativeIdentity, Result, SharedResourceIdentity,
@@ -238,12 +238,12 @@ pub struct Gateway {
 impl Gateway {
     fn decode(row: &NativeRow) -> Result<Self> {
         let sample = Self {
-            pool_id: crate::row::narrow(integer(row, "pool_id")?)?,
+            pool_id: crate::row::code(row, "pool_id")?,
             name: text(row, "name")?,
-            maximum: crate::row::narrow(integer(row, "max_count")?)?,
-            active: crate::row::narrow(integer(row, "active_count")?)?,
-            waiting: crate::row::narrow(integer(row, "waiter_count")?)?,
-            threshold_factor: crate::row::narrow(integer(row, "threshold_factor")?)?,
+            maximum: crate::row::code(row, "max_count")?,
+            active: crate::row::code(row, "active_count")?,
+            waiting: crate::row::code(row, "waiter_count")?,
+            threshold_factor: crate::row::code(row, "threshold_factor")?,
             threshold: signed_integer(row, "threshold")?,
             enabled: boolean(row, "is_active")?,
         };

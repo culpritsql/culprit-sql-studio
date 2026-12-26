@@ -3,7 +3,7 @@ pub mod contention;
 pub mod summary;
 
 use super::valid_counter;
-use crate::row::{NativeRow, integer, invalid_data, optional_boolean, optional_count, optional_integer, optional_text};
+use crate::row::{NativeRow, invalid_data, optional_boolean, optional_count, optional_integer, optional_text};
 use culprit_model::{Counter, Result, measurement::CounterUnit, plan::digest};
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
@@ -139,10 +139,10 @@ impl MssqlIndexOperations {
             optional_text(row, "leading_default")?.as_deref().and_then(super::defaults::mssql_default_generator);
         let value = Self {
             identity: MssqlIndexIdentity {
-                database_id: crate::row::narrow(integer(row, "database_id")?)?,
-                object_id: crate::row::narrow(integer(row, "object_id")?)?,
-                index_id: crate::row::narrow(integer(row, "index_id")?)?,
-                partition_number: crate::row::narrow(integer(row, "partition_number")?)?,
+                database_id: crate::row::code(row, "database_id")?,
+                object_id: crate::row::code(row, "object_id")?,
+                index_id: crate::row::code(row, "index_id")?,
+                partition_number: crate::row::code(row, "partition_number")?,
                 hobt_id: optional_integer(row, "hobt_id")?.map(|value| value.to_string()),
             },
             schema: optional_text(row, "schema_name")?,

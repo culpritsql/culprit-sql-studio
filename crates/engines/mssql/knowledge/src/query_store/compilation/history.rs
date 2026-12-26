@@ -2,7 +2,7 @@
 use super::{MssqlCompilationTimings, MssqlQueryCompilation};
 use crate::{
     query_store::identity::query_identity,
-    row::{NativeRow, integer, invalid_data, signed_integer},
+    row::{NativeRow, invalid_data, signed_integer},
 };
 use culprit_model::{
     Counter, NativeQueryIdentity, ResetMarker, Result,
@@ -56,7 +56,7 @@ impl Compilation {
             identity,
             statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
             origin: StatementOrigin::Unknown,
-            count: crate::row::narrow(integer(row, "count_compiles")?)?,
+            count: crate::row::code(row, "count_compiles")?,
             avg_duration_us: crate::row::required_nonnegative_number(row, "avg_compile_duration")?,
             timings: super::decode(row)?,
             memory: memory.is_measured().then_some(memory),

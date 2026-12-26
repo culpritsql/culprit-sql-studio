@@ -4,7 +4,7 @@ use crate::{
     database_identity::{GovernanceProjection, acquisition::DatabaseAcquisition, profile},
     platform::ENGINE_EDITION_AZURE_SQL_DATABASE,
     resources::reads::admission::admit_resources,
-    row::{NativeRow, RowError, decode_rows, integer, invalid_data},
+    row::{NativeRow, RowError, decode_rows, invalid_data},
     session::{Opening, ReadError, SqlServerSession, StreamHolder, StreamQuery, StreamRequest, StreamTime, clock},
 };
 use culprit_model::{
@@ -141,7 +141,7 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
         let original = self.observed.as_mut().ok_or_else(invalid_data)?;
         if let Authority::Local(owner) = &original.authority {
             for row in rows {
-                let database = crate::row::narrow::<u32>(integer(row, "database_id")?)?;
+                let database = crate::row::code::<u32>(row, "database_id")?;
                 owner.require_database_id(database)?;
             }
         }

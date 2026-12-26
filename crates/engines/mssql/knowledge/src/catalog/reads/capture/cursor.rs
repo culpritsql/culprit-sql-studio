@@ -3,7 +3,7 @@
 use crate::{
     capture_room::CaptureRoom,
     catalog::capture::CatalogRead,
-    row::{NativeRow, invalid_data, narrow, optional_integer, signed_integer},
+    row::{NativeRow, code, invalid_data, optional_code},
     session::StreamQuery,
     sql_parameter::{SqlParameter, limit_parameter},
 };
@@ -43,10 +43,10 @@ impl Seek {
     }
 
     fn move_to(&mut self, row: &NativeRow) -> Result<()> {
-        let mut ids = vec![narrow(signed_integer(row, "object_id")?)?];
+        let mut ids = vec![code(row, "object_id")?];
         for member in self.members {
             // The only member without an ID is the boundary of a partition function that has none.
-            ids.push(narrow(optional_integer(row, member)?.unwrap_or(0))?);
+            ids.push(optional_code(row, member)?.unwrap_or(0));
         }
         if self.after.as_ref().is_some_and(|after| ids <= *after) {
             return Err(invalid_data());

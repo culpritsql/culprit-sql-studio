@@ -3,7 +3,7 @@
 use super::*;
 use crate::activity::reads::held::{ActivityRecord, NativeStatement};
 use crate::row::{NativeRow, Val};
-use crate::row::{optional_count, optional_signed_integer, optional_text};
+use crate::row::{optional_count, optional_text};
 use culprit_model::ActivityKey;
 
 #[cfg(any(test, feature = "native-test-support"))]
@@ -85,8 +85,8 @@ pub fn decode(row: &NativeRow, at: &str) -> Result<Option<MssqlPageTaskWait>> {
     let wait_type = crate::row::text(row, "task_wait_type")?;
     let native_resource = crate::row::text(row, "task_resource_description")?;
     let resource = resource(&wait_type, &native_resource).ok_or_else(invalid_data)?;
-    let number = |name| -> Result<u32> { crate::row::narrow(crate::row::integer(row, name)?) };
-    let signed = |name| optional_signed_integer(row, name)?.map(crate::row::narrow::<i32>).transpose();
+    let number = |name| crate::row::code::<u32>(row, name);
+    let signed = |name| crate::row::optional_code::<i32>(row, name);
     let task = MssqlPageTaskWait {
         observed_at: at.into(),
         task_address,

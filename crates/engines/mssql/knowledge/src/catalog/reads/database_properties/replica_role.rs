@@ -140,8 +140,7 @@ pub(super) fn decode(row: &NativeRow) -> Result<MssqlDatabaseReplicaRole> {
     let observed_at = text(row, "local_role_observed_at")?;
     canonical_time(&observed_at)?;
     let state = integer(row, "local_role_state")?;
-    let native_error_number =
-        optional_integer(row, "local_role_error_number")?.map(crate::row::narrow::<u32>).transpose()?;
+    let native_error_number = crate::row::optional_code::<u32>(row, "local_role_error_number")?;
     match state {
         NO_AVAILABILITY_GROUP => no_availability_group(row, observed_at, native_error_number),
         LOCAL_AVAILABILITY_GROUP => local(row, observed_at, native_error_number),

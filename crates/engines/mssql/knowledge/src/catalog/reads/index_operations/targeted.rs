@@ -2,7 +2,7 @@
 //! This reuses the streamed source's native projection and decoder, without visiting every database index.
 use super::{Layout, decode, layout};
 use crate::catalog::index_operations::{MssqlIndexIdentity, MssqlIndexOperations};
-use crate::row::{NativeRow, integer, invalid_data, optional_counter, optional_integer, optional_text, text};
+use crate::row::{NativeRow, invalid_data, optional_counter, optional_integer, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::time::canonical_time;
@@ -78,7 +78,7 @@ pub async fn read<R: SqlServerSession>(
     }
     let mut points = BTreeMap::new();
     for row in &rows {
-        let ordinal = crate::row::narrow::<usize>(integer(row, "target_ordinal")?)?;
+        let ordinal = crate::row::code::<usize>(row, "target_ordinal")?;
         let target = selected.get(ordinal).ok_or_else(invalid_data)?;
         let point = decode_point(row, layout)?;
         if !target.matches(&point.counters.identity)

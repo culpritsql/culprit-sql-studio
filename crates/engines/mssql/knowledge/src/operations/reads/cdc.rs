@@ -3,7 +3,7 @@ use crate::local_source::Context;
 use crate::operations::cdc::*;
 use crate::operations::reads::change_capture::{local_time, native_id, native_lsn};
 use crate::row::NativeRow;
-use crate::row::{integer, invalid_data, optional_boolean, optional_count, optional_integer, optional_text, text};
+use crate::row::{invalid_data, optional_boolean, optional_count, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::Result;
@@ -90,11 +90,11 @@ pub async fn errors(reader: &mut impl SqlServerSession, database_id: u32, limit:
                 database_id,
                 MssqlCdcData::Error(MssqlCdcError {
                     session_id: native_id(row, "session_id")?,
-                    phase_number: optional_integer(row, "phase_number")?.map(crate::row::narrow).transpose()?,
+                    phase_number: crate::row::optional_code(row, "phase_number")?,
                     entered_without_offset: local_time(row, "entered")?,
                     error_number: native_id(row, "error_number")?,
-                    severity: crate::row::narrow(integer(row, "error_severity")?)?,
-                    state: crate::row::narrow(integer(row, "error_state")?)?,
+                    severity: crate::row::code(row, "error_severity")?,
+                    state: crate::row::code(row, "error_state")?,
                     start_lsn: native_lsn(row, "start_lsn")?,
                     begin_lsn: native_lsn(row, "begin_lsn")?,
                     sequence_value: native_lsn(row, "sequence_value")?,

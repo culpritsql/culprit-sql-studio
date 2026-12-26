@@ -139,7 +139,7 @@ impl Summary {
                 logical_reads: counter("logical_reads")?,
                 physical_reads: counter("physical_reads")?,
                 rows: counter("row_total")?,
-                plans: crate::row::narrow(integer(row, "plan_count")?)?,
+                plans: crate::row::code(row, "plan_count")?,
             })
         };
         Ok(Self {

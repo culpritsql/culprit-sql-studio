@@ -10,7 +10,7 @@ use crate::plan_cache::reads::{
     relational_inputs,
 };
 use crate::plan_cache::runtime::CachedStatementLocator;
-use crate::row::{NativeRow, integer, invalid_data, narrow, signed_integer, text};
+use crate::row::{NativeRow, code, invalid_data, text};
 use crate::source_read::statement_definitions::MAX_SELECTED_STATEMENTS;
 use crate::sql_parameter::SqlParameter;
 use culprit_model::Result;
@@ -25,18 +25,18 @@ pub struct Ranking {
 
 fn locator(row: &NativeRow) -> Result<CachedStatementLocator> {
     let found = CachedStatementLocator {
-        database_id: narrow(integer(row, "database_id")?)?,
+        database_id: code(row, "database_id")?,
         plan_handle: text(row, "plan_handle")?,
         sql_handle: text(row, "sql_handle")?,
-        statement_start_bytes: narrow(integer(row, "statement_start_offset")?)?,
-        statement_end_bytes: narrow(signed_integer(row, "statement_end_offset")?)?,
+        statement_start_bytes: code(row, "statement_start_offset")?,
+        statement_end_bytes: code(row, "statement_end_offset")?,
     };
     found.is_valid().then_some(found).ok_or_else(invalid_data)
 }
 
 impl Ranking {
     pub fn decode(rows: &[NativeRow]) -> Result<Self> {
-        let of: u64 = rows.first().map_or(Ok(0), |row| narrow(integer(row, "statements")?))?;
+        let of: u64 = rows.first().map_or(Ok(0), |row| code(row, "statements"))?;
         let statements = rows.iter().map(locator).collect::<Result<Vec<_>>>()?;
         if of < statements.len() as u64 {
             return Err(invalid_data());

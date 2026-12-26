@@ -72,13 +72,11 @@ fn wait(row: &NativeRow, request: Option<ActivityKey>) -> Result<Option<MssqlWor
         elapsed_ms: optional_count(row, "worker_wait_ms")?,
         blocking_task_address: optional_text(row, "worker_blocking_task_address")?,
         blocking_session_id: small(row, "worker_blocking_session_id")?,
-        blocking_execution_context_id: optional_signed_integer(row, "worker_blocking_execution_context_id")?
-            .map(crate::row::narrow::<i32>)
-            .transpose()?,
+        blocking_execution_context_id: crate::row::optional_code::<i32>(row, "worker_blocking_execution_context_id")?,
     }))
 }
 fn small(row: &NativeRow, name: &str) -> Result<Option<i16>> {
-    optional_signed_integer(row, name)?.map(crate::row::narrow::<i16>).transpose()
+    Ok(crate::row::optional_code::<i16>(row, name)?)
 }
 fn unsigned(row: &NativeRow, name: &str) -> Result<Option<u32>> {
     optional_counter(row, name)?.map(|value| value.parse().map_err(|_| invalid_data())).transpose()

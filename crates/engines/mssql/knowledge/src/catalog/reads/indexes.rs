@@ -5,7 +5,7 @@ use crate::catalog::indexes::{
 use crate::catalog::projection::{MssqlIndexPresentation, ProjectedIndex};
 use crate::catalog::sql::CatalogWindow;
 use crate::row::{
-    NativeRow, RowError, boolean, decode_rows, integer, invalid_data, optional_boolean, optional_count, optional_text,
+    NativeRow, RowError, boolean, decode_rows, invalid_data, optional_boolean, optional_count, optional_text,
     optional_text_count, text,
 };
 use crate::session::{ReadError, SqlServerSession};
@@ -46,7 +46,7 @@ pub struct NativeIndex {
     counted_since: Option<String>,
 }
 pub fn decode_in(row: &NativeRow, layout: &Layout, grammar: &GrammarProfile) -> Result<NativeIndex, RowError> {
-    let narrow = |field| crate::row::narrow(integer(row, field)?);
+    let narrow = |field| crate::row::code(row, field);
     let type_code = narrow("type")?;
     let parent_kind = match text(row, "parent_native_type")?.as_str() {
         "U" => MssqlIndexParentKind::Table,

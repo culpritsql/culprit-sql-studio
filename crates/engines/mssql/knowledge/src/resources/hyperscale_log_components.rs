@@ -121,7 +121,7 @@ impl Layout {
         if integer(row, "supported_columns")? != 10 {
             return Err(invalid_data());
         }
-        let database_id = crate::row::narrow::<u32>(integer(row, "database_id")?)?;
+        let database_id = crate::row::code::<u32>(row, "database_id")?;
         if database_id == 0 || database_id > i32::MAX as u32 {
             return Err(invalid_data());
         }
@@ -147,7 +147,7 @@ impl Layout {
             replica_id: optional_text(row, "replica_id")?,
             file_id: optional_counter(row, "file_id")?,
             component_id: text(row, "component_id")?,
-            role: crate::row::narrow::<u8>(integer(row, "role")?)?,
+            role: crate::row::code::<u8>(row, "role")?,
             role_desc: optional_text(row, "role_desc")?,
             current_max_log_rate_bps: count(row, "current_max_log_rate_bps")?,
             catchup_rate_bps: count(row, "catchup_rate_bps")?,
