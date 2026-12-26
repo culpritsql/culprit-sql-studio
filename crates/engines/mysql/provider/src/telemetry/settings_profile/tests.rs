@@ -296,10 +296,7 @@ async fn a_guarded_list_of_tables_names_its_server_and_says_how_many_there_are()
 /// At its end the read asks again which server answers. A list that left nothing for that would lose everything.
 #[tokio::test]
 async fn a_list_that_sends_every_statement_that_it_may_still_ends_with_its_answer() {
-    use culprit_mysql_knowledge::{
-        catalog::Kind,
-        reads::capture::recipes::DECLARED,
-    };
+    use culprit_mysql_knowledge::{catalog::Kind, reads::capture::recipes::DECLARED};
     let list = DECLARED.iter().find(|read| read.id == "mysql.tables").unwrap();
     // The tables, their rows, the tables again, and the rows of the one that somebody created. Each counts twice.
     let max_queries = 17 + 2 * 4;
