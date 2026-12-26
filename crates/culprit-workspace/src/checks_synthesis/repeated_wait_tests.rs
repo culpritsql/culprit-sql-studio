@@ -41,7 +41,11 @@ fn saved(poll: &Poll<'_>, member: Option<SharedResourceIdentity>) -> (Collection
     let CollectionTarget::Database(database) = &mut source.target else { panic!("a database") };
     database.database = poll.database.into();
     let epoch = member.is_some().then(|| "started on monday".to_owned());
-    source.partition = SourcePartition::InstanceLocal { member, epoch: epoch.clone() };
+    // A poll that doesn't name its server is about the database only.
+    source.partition = match member {
+        Some(member) => SourcePartition::InstanceLocal { member: Some(member), epoch: epoch.clone() },
+        None => SourcePartition::Target,
+    };
     source.source = "activity".into();
     source.observation = SourceObservation::plain_activity(ActivitySnapshotDescription {
         epoch,
