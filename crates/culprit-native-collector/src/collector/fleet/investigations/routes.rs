@@ -95,7 +95,8 @@ impl RouteBinding {
             return matches!(self.source.observation, SourceObservation::Snapshot { header: None, scope: None, .. })
                 && self.source.diagnostic_scope().is_ok_and(|current| current == *scope);
         }
-        if matches!(&scope.population, DiagnosticPopulation::Source { .. }) {
+        // An activity poll has the scope of another population, but it knows the server that recorded this one.
+        if !matches!(&scope.population, DiagnosticPopulation::Activity { .. }) {
             return self.source.source_read_context().is_ok_and(|context| {
                 if !context.has_qualified_local_owner()
                     || context.database_writable.is_none()
