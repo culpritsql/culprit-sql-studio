@@ -16,7 +16,7 @@ use super::super::{
     planning::{PreparedInvestigation, Questions, prepare},
 };
 use crate::capture_fixtures::investigations::{investigation_cost_record, investigation_fixture};
-use crate::collector::capture::{ReadAdmission, SourceFactory, collect, collect_diagnosed};
+use crate::collector::capture::{ReadAdmission, SourceFactory, collect_diagnosed};
 use crate::collector::diagnostics::drain_pending;
 use crate::collector::diagnostics::{DiagnosticPolicies, Planted};
 use crate::collector::fleet::FleetBackend;
@@ -1186,7 +1186,7 @@ async fn capture_artifact(outbox: &mut Outbox, frame: Frame) -> (CollectionManif
         .unwrap();
     let capture = lease.identity().clone();
     let directory = lease.directory().to_owned();
-    let manifest = collect(
+    let captured = collect_diagnosed(
         &SourceGate::default(),
         &Factory::manual(frame),
         request,
@@ -1197,7 +1197,8 @@ async fn capture_artifact(outbox: &mut Outbox, frame: Frame) -> (CollectionManif
     )
     .await
     .unwrap();
-    assert_eq!(manifest.status, CollectionStatus::Complete);
+    let manifest = captured.manifest;
+    assert_eq!(manifest.status, CollectionStatus::Complete, "{:?}", captured.diagnostic);
     lease.finish().await.unwrap();
     (manifest, directory)
 }
