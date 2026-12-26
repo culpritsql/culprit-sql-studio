@@ -186,7 +186,7 @@ async fn original_or_final_owner_context_change_stops_publication_without_anothe
 #[tokio::test]
 async fn terminal_budget_or_cancel_stops_have_no_followup_native_work_and_keep_close_ownership() {
     let focus = holder_lookup().await;
-    for stop in [CollectionStop::Cancelled, CollectionStop::TimedOut, CollectionStop::QueryLimit] {
+    for stop in [CollectionStop::Cancelled, CollectionStop::TimedOut] {
         let mut supplied = replies();
         supplied[10] = Err(ReadError::Stopped(stop));
         supplied.truncate(11);
@@ -197,13 +197,16 @@ async fn terminal_budget_or_cancel_stops_have_no_followup_native_work_and_keep_c
         assert_eq!(native.close().await, SourceShutdown::Quiescent);
         assert_eq!(native.session().closed, 1);
     }
-    let mut native = crate::activity::reads::held::page_targets::fixture::reader_with_native(
-        FakeRead::new(replies()).with_query_limit(10),
-    );
-    let error = native.read_page_task_holders(&focus, native_wire_size).await.err().unwrap();
-    assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
-    assert_eq!(native.query_count(), 10);
-    assert_eq!(native.close().await, SourceShutdown::Quiescent);
+    // The eleventh query brings the text. Without the checks after it, the answer proves nothing.
+    for limit in [10, 11] {
+        let mut native = crate::activity::reads::held::page_targets::fixture::reader_with_native(
+            FakeRead::new(replies()).with_query_limit(limit),
+        );
+        let error = native.read_page_task_holders(&focus, native_wire_size).await.err().unwrap();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
+        assert_eq!(native.query_count(), limit);
+        assert_eq!(native.close().await, SourceShutdown::Quiescent);
+    }
 }
 
 #[tokio::test]

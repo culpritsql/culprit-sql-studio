@@ -146,12 +146,7 @@ async fn task_limit_retains_a_bounded_partial_prefix_and_never_silently_truncate
 
 #[tokio::test]
 async fn terminal_errors_do_not_trigger_later_check_enrichment_or_identity_queries() {
-    for reason in [
-        CollectionStop::TimedOut,
-        CollectionStop::CancellationUnconfirmed,
-        CollectionStop::QueryLimit,
-        CollectionStop::ByteLimit,
-    ] {
+    for reason in [CollectionStop::TimedOut, CollectionStop::CancellationUnconfirmed, CollectionStop::ByteLimit] {
         for failed in [1, 2, 3, 4] {
             let mut sequence = replies(vec![task(0)]);
             sequence[failed] = Err(ReadError::Stopped(reason));
@@ -159,6 +154,12 @@ async fn terminal_errors_do_not_trigger_later_check_enrichment_or_identity_queri
             assert_eq!(CollectionStop::from_error(&reader.capture_task_space().await.err().unwrap()), reason);
             assert_eq!(reader.query_count(), failed as u32 + 1);
         }
+    }
+    // A used-up limit stays used up, so the checks after the text can't be sent either.
+    for limit in 1..=5 {
+        let mut reader = reader(replies(vec![task(0)])).map_fixture_session(|session| session.with_query_limit(limit));
+        let error = reader.capture_task_space().await.err().unwrap();
+        assert_eq!((CollectionStop::from_error(&error), reader.query_count()), (CollectionStop::QueryLimit, limit));
     }
 }
 
