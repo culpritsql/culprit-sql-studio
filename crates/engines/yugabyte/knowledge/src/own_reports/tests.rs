@@ -2,7 +2,7 @@ use super::*;
 use crate::{evidence::ysql_operational_source, operational::saved_node};
 use culprit_check_kit::own_reports::{OwnReport, Said};
 use culprit_model::{
-    CaptureIdentity, DatabaseIdentity, MeasurementScope, NativeIdentity, SectionProvenance, SourceContinuity,
+    CaptureIdentity, DatabaseIdentity, MeasurementScope, NativeIdentity, Roster, SectionProvenance, SourceContinuity,
     SourceFailure, StateSourceCoverage, UtcInstant,
     error::ErrorCode,
     native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
@@ -69,6 +69,11 @@ fn report(rows: &[NativeCounterSet], read: StateSourceCoverage) -> NodeResources
     *report
 }
 
+fn redacted() -> SqlDisclosure {
+    let roster = Roster::new([&culprit_yugabyte_portable::PROFILE], &[&crate::ID]).unwrap();
+    SqlDisclosure::redacted(roster.require(&crate::ID).unwrap())
+}
+
 fn headed(report: &NodeResources) -> SectionHeader {
     let origin = SectionProvenance {
         engine: crate::ID,
@@ -92,7 +97,7 @@ fn a_saved_capture_shows_its_nodes_as_a_live_scan_does() {
     for part in [NODE, AT[1], "1.0 GB", "16.0 GB"] {
         assert!(text.contains(part), "{part} is missing in {text}");
     }
-    let Said::Once(shown) = made.shown(SqlDisclosure::Shape) else { panic!("one capture has one answer") };
+    let Said::Once(shown) = made.shown(redacted()) else { panic!("one capture has one answer") };
     assert_eq!((&shown["nodes"][0]["node"], &shown["nodes_retained"]), (&json!(NODE), &json!(1)));
 }
 
