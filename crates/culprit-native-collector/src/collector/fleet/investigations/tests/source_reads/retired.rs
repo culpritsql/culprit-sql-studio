@@ -91,7 +91,8 @@ async fn a_refused_question_is_recorded_after_the_diagnosis_that_its_sample_foll
         assert_eq!(after.id, second.id);
         after.issue.clone()
     };
-    assert_eq!(refused_with(&mut runtime).await, None, "no sample is left that says anything about it");
+    let as_before = Some(DiagnosticAnalysisIssue::Queued);
+    assert_eq!(refused_with(&mut runtime).await, as_before, "no sample is left that the reason can be saved with");
 
     next_sample(&archive, &mut runtime, 9).await;
     assert_eq!(refused_with(&mut runtime).await, Some(DiagnosticAnalysisIssue::CostUnqualified));
