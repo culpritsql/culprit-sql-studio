@@ -42,7 +42,6 @@ fn first_answer() -> JudgedExplanation {
         victim_summary: Some("Session 75 waited.".into()),
         action: Some("Look at session 61.".into()),
         participants: blocked(),
-        machines: machines("Node n1 had 1 GB left."),
         ..IncidentExplanation::default()
     };
     answer.add(said).unwrap();
@@ -68,7 +67,6 @@ fn an_answer_without_its_originals_still_names_who_is_responsible() {
     assert_eq!(next.verdict, first.verdict);
     assert_eq!(next.explanation.participants, first.explanation.participants);
     assert_eq!(next.explanation.claims, first.explanation.claims);
-    assert_eq!(next.explanation.machines, first.explanation.machines);
     let words = |answer: &JudgedExplanation| {
         let said = &answer.explanation;
         [&said.victim_summary, &said.action, &said.verify].map(|text| text.as_ref().map(Message::render))

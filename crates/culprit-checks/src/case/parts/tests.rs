@@ -6,7 +6,7 @@ use culprit_model::{
 };
 use std::collections::BTreeSet;
 
-fn parts() -> [CasePart; 12] {
+fn parts() -> [CasePart; 13] {
     [
         CasePart::EarlierAnswer,
         CasePart::ChainAnswer,
@@ -15,6 +15,7 @@ fn parts() -> [CasePart; 12] {
         CasePart::StatementText,
         CasePart::LaterAnswer(|why| message!("view.secondary_recovery.without_answer", why = why)),
         CasePart::Log,
+        CasePart::Machines,
         CasePart::Pattern,
         CasePart::QueryHistory,
         CasePart::SeenLater,

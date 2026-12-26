@@ -56,11 +56,10 @@ fn not_kept() -> Message {
 
 /// A sentence that is said again takes the place of the one from then. The others still hold: each says what was seen.
 pub(super) fn add_unsaid(now: &mut IncidentExplanation, earlier: IncidentExplanation) {
-    let IncidentExplanation { victim_summary, claims, action, verify, machines, .. } = earlier;
+    let IncidentExplanation { victim_summary, claims, action, verify, .. } = earlier;
     now.victim_summary = now.victim_summary.take().or(victim_summary);
     now.action = now.action.take().or(action);
     now.verify = now.verify.take().or(verify);
-    now.machines = now.machines.take().or(machines);
     let is_unsaid = |(_, claim): &(_, _)| !now.claims.iter().any(|(_, said)| said.restates(claim));
     let unsaid: Vec<_> = claims.into_iter().filter(is_unsaid).collect();
     now.claims.splice(0..0, unsaid);

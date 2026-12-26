@@ -6,7 +6,7 @@ use crate::{
 use culprit_check_kit::own_machines::{HadLeft, OwnMachines};
 use culprit_checks::case::machines::{ReadAt, nearest};
 use culprit_evidence::original_projection::state::CapturedRows;
-use culprit_model::{EngineId, LocalizedText, Result, i18n::Message};
+use culprit_model::{EngineId, LocalizedText, Result, error::ReadInterval, i18n::Message};
 use culprit_protocol::{own_rows::Lends, saved_scan::SavedCapture};
 use std::sync::LazyLock;
 
@@ -42,6 +42,11 @@ impl Machines {
 
 pub(crate) fn read_at(source: &CollectionDescription) -> Option<ReadAt<'_>> {
     source.observation.envelope().snapshot_or_activity_bounds()
+}
+
+/// When this was read, the way an incident remembers it.
+pub fn machines_read_at(source: &CollectionDescription) -> Option<ReadInterval> {
+    read_at(source).map(|(from, until)| ReadInterval { from: from.into(), until: until.into() })
 }
 
 /// Whether this capture asked what the machines below its server had left.

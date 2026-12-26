@@ -540,6 +540,7 @@
   "view.case.without.earlier_answer": "A part of the answer before this one isn't taken over. {why} What only that part knew can be missing here.",
   "view.case.without.end": "The end of this incident isn't proven, because the read that showed it isn't used. {why}",
   "view.case.without.log": "Some of what was read about the transaction log isn't used. {why} What the log did at that time can be missing here.",
+  "view.case.without.machines": "A read of the machines below the server isn't used. {why} What they had left when this incident began can be missing here.",
   "view.case.without.opening": "What was seen when this incident began isn't used. {why} Whoever was seen only then is missing here.",
   "view.case.without.other": "A capture that this incident refers to isn't used. {why}",
   "view.case.without.pattern": "How often this deadlock came back isn't known here, because the read that found it isn't used. {why}",

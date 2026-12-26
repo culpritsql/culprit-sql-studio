@@ -25,6 +25,8 @@ pub enum CasePart {
     LaterAnswer(fn(Message) -> Message),
     /// What was read about the transaction log.
     Log,
+    /// What the machines below the server had left when it began.
+    Machines,
     /// How often it came back.
     Pattern,
     /// What the query history said later.
@@ -49,6 +51,7 @@ impl CasePart {
             Self::StatementText => message!("view.case.without.statement_text", why = why),
             Self::LaterAnswer(without) => without(why),
             Self::Log => message!("view.case.without.log", why = why),
+            Self::Machines => message!("view.case.without.machines", why = why),
             Self::Pattern => message!("view.case.without.pattern", why = why),
             Self::QueryHistory => message!("view.case.without.query_history", why = why),
             Self::SeenLater => message!("view.case.without.seen_later", why = why),

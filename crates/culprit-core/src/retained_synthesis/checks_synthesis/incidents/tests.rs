@@ -33,7 +33,7 @@ use culprit_protocol::{
 
 const TEXT: &str = "UPDATE shop.orders SET state = ? WHERE id = ?";
 
-fn text() -> DefinitionPayload {
+pub(in super::super) fn text() -> DefinitionPayload {
     DefinitionPayload::from_redacted_text(TEXT.into())
 }
 
@@ -127,12 +127,12 @@ async fn capture(sequence: u64, sql: DefinitionPayload, query_compiled_at: &str)
 
 const COMPILED: &str = "2020-01-01T10:00:00.000000000Z";
 
-async fn hour(sequence: u64, sql: DefinitionPayload) -> EvidenceCapture {
+pub(in super::super) async fn hour(sequence: u64, sql: DefinitionPayload) -> EvidenceCapture {
     capture(sequence, sql, COMPILED).await
 }
 
 /// The incident as the collector saves it after each capture of the hour, the oldest first.
-fn versions(captures: &[&NativeProjection<'_>]) -> Vec<DiagnosticEpisode> {
+pub(in super::super) fn versions(captures: &[&NativeProjection<'_>]) -> Vec<DiagnosticEpisode> {
     let mut checkpoint = None;
     let mut versions = Vec::new();
     for original in captures {
@@ -283,7 +283,7 @@ async fn an_earlier_answer_outlives_the_loss_of_its_capture_and_not_what_was_wro
     };
 
     // Whoever read it for the analysis can have refused it already. Then it isn't among the originals.
-    let by_reader = |why, is_intact| [RefusedOriginal { capture: then.clone(), why, is_intact }];
+    let by_reader = |why, is_intact| [RefusedOriginal { capture: then.clone(), why, is_intact, machines_at: None }];
     let damaged = by_reader(OutboxProblem::Integrity.error(), false);
     let contradicts = by_reader(DeliveryProblem::Integrity.error(), true);
 

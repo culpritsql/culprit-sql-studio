@@ -3,7 +3,7 @@
 //! of each incident, so an analysis that comes late finds it too.
 
 use super::*;
-use culprit_core::nearest_to_machines;
+use culprit_core::{machines_read_at, nearest_to_machines};
 
 /// Under which key such a capture is kept. `None` for a capture of something else.
 pub(super) fn scope(source: &CollectionDescription) -> Result<Option<String>> {
@@ -81,15 +81,17 @@ fn near(conn: &JournalRead<'_>, opened: &SynthesisCapture) -> Result<Option<(hea
     let nearest =
         nearest_to_machines(opened.source(), kept.iter().enumerate().map(|(index, hint)| (index, &hint.source)));
     let Some(hint) = nearest.and_then(|index| kept.into_iter().nth(index)) else { return Ok(None) };
+    let Some(read) = machines_read_at(&hint.source) else { return Ok(None) };
     let binding = FrozenPoint {
         point: hint.capture.key()?,
         anchor: opened.original().clone(),
-        witness: PointWitness::MachinesAtTheBeginning,
+        witness: PointWitness::MachinesAtTheBeginning { read },
     };
     Ok(Some((hint, binding)))
 }
 
-/// Whether the read still belongs to the capture that opened the incident.
-pub(super) fn belongs(read: &SynthesisCapture, opened: &SynthesisCapture) -> bool {
-    nearest_to_machines(opened.source(), [((), read.source())]).is_some()
+/// Whether the read still belongs to the capture that opened the incident, and was made when the plan says.
+pub(super) fn belongs(read: &SynthesisCapture, opened: &SynthesisCapture, at: &ReadInterval) -> bool {
+    machines_read_at(read.source()).as_ref() == Some(at)
+        && nearest_to_machines(opened.source(), [((), read.source())]).is_some()
 }

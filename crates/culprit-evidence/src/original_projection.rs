@@ -364,7 +364,8 @@ mod tests {
         let why = DeliveryProblem::UnsupportedSchema.error();
         let selected = || SelectedOriginals { originals: &originals, primary: &here, refused: &[] };
         for is_intact in [true, false] {
-            let by_reader = [RefusedOriginal { capture: asked.clone(), why: why.clone(), is_intact }];
+            let by_reader =
+                [RefusedOriginal { capture: asked.clone(), why: why.clone(), is_intact, machines_at: None }];
             let selection = selected().with_refused(&by_reader).unwrap();
             let index = references::ReferenceIndex::new(selection.all()).with_refused(selection.refused());
             assert_eq!(index.capture(&asked).err().unwrap().detail, why.detail);
@@ -375,7 +376,7 @@ mod tests {
             let other = DiagnosticCaptureRef { manifest_sha256: "c".repeat(64).into(), ..asked.clone() };
             assert!(index.capture(&other).unwrap().is_none() && !index.holds(&other));
         }
-        let twice = [RefusedOriginal { capture: here.original().clone(), why, is_intact: true }];
+        let twice = [RefusedOriginal { capture: here.original().clone(), why, is_intact: true, machines_at: None }];
         assert!(selected().with_refused(&twice).is_err(), "it can't be used and be refused");
     }
 

@@ -2,7 +2,7 @@
 use culprit_evidence::original_projection::references::RefusedOriginal;
 use culprit_model::{
     Error, ErrorCode, ErrorDetail,
-    error::ErrorDiagnostic,
+    error::{ErrorDiagnostic, ReadInterval},
     error_detail::{DeliveryProblem, OutboxProblem},
 };
 use culprit_protocol::DiagnosticCaptureRef;
@@ -13,15 +13,17 @@ use culprit_protocol::DiagnosticCaptureRef;
 pub(super) struct KeptRefusal {
     pub capture: DiagnosticCaptureRef,
     is_intact: bool,
+    machines_at: Option<ReadInterval>,
     code: ErrorCode,
     detail: Option<ErrorDetail>,
     diagnostic: Option<ErrorDiagnostic>,
 }
 
 impl From<&RefusedOriginal> for KeptRefusal {
-    fn from(RefusedOriginal { capture, why, is_intact }: &RefusedOriginal) -> Self {
+    fn from(RefusedOriginal { capture, why, is_intact, machines_at }: &RefusedOriginal) -> Self {
         let (code, detail, diagnostic) = (why.code, why.detail, why.diagnostic().cloned());
-        Self { capture: capture.clone(), is_intact: *is_intact, code, detail, diagnostic }
+        let (is_intact, machines_at) = (*is_intact, machines_at.clone());
+        Self { capture: capture.clone(), is_intact, machines_at, code, detail, diagnostic }
     }
 }
 
@@ -35,7 +37,8 @@ impl From<&KeptRefusal> for RefusedOriginal {
             why = why.with_diagnostic(Box::new(diagnostic.clone()));
         }
         let sentence = why.summary_message();
-        Self { capture: kept.capture.clone(), why: why.with_message(sentence), is_intact: kept.is_intact }
+        let (is_intact, machines_at) = (kept.is_intact, kept.machines_at.clone());
+        Self { capture: kept.capture.clone(), why: why.with_message(sentence), is_intact, machines_at }
     }
 }
 
@@ -47,7 +50,7 @@ pub(super) fn unreadable(capture: DiagnosticCaptureRef, why: Error) -> RefusedOr
         }
         _ => why,
     };
-    RefusedOriginal { capture, why, is_intact: false }
+    RefusedOriginal { capture, why, is_intact: false, machines_at: None }
 }
 
 #[cfg(test)]
@@ -68,12 +71,14 @@ mod tests {
             (Error::internal("PRIVATE-TEXT-OF-A-ROW"), true),
             (OutboxProblem::MissingCapture.error(), false),
         ] {
-            let refused = RefusedOriginal { capture: capture.clone(), why, is_intact };
+            let machines_at = is_intact.then(|| ReadInterval { from: "one".into(), until: "two".into() });
+            let refused = RefusedOriginal { capture: capture.clone(), why, is_intact, machines_at };
             let saved = serde_json::to_string(&KeptRefusal::from(&refused)).unwrap();
             assert!(!saved.contains("PRIVATE"), "{saved}");
             let kept: KeptRefusal = serde_json::from_str(&saved).unwrap();
             let again = RefusedOriginal::from(&kept);
             assert_eq!((&again.capture, again.is_intact), (&refused.capture, is_intact));
+            assert_eq!(again.machines_at, refused.machines_at);
             assert_eq!((again.why.code, again.why.detail), (refused.why.code, refused.why.detail));
             let rule = culprit_collector::failing::rule_of;
             assert_eq!(rule(&again.why), rule(&refused.why));

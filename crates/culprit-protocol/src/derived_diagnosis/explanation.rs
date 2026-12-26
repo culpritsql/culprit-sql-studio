@@ -59,7 +59,8 @@ impl IncidentExplanation {
         Self { victim_summary: Some(summary.message()), ..self }
     }
 
-    /// What a saved incident says. A sentence that stands there only because nobody had a better one is left out.
+    /// What a saved incident says. A sentence that stands there only because nobody had a better one is left out, and so is
+    /// what the machines had left: whether that still holds is decided where the reads of them are compared.
     pub fn said_in(incident: &DerivedIncident) -> Self {
         let messages = &incident.messages;
         let said = |message: &Message, otherwise: &Message| (message != otherwise).then(|| message.clone());
@@ -71,7 +72,6 @@ impl IncidentExplanation {
             verify: said(&messages.verification, &any_verification()),
             limitations: incident.entry.reasons.iter().filter_map(|reason| reason.source().cloned()).collect(),
             participants: incident.case.participants.clone(),
-            machines: incident.case.machines.clone(),
             ..Self::default()
         }
     }

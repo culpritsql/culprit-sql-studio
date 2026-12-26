@@ -147,6 +147,15 @@ impl Selection {
         self.issue(SynthesisContextIssue::UnavailableOriginal { capture: refused.capture.clone() });
         self.refused.push(refused);
     }
+    /// An incident can only say that it goes without a read of the machines if it knows when that was.
+    fn say_when_machines_were_read(&mut self, chosen: &[points::FrozenPoint]) -> Result<()> {
+        for refused in &mut self.refused {
+            let key = refused.capture.key()?;
+            let read = chosen.iter().find(|point| point.point == key).and_then(points::FrozenPoint::machines_at);
+            refused.machines_at = refused.machines_at.take().or_else(|| read.cloned());
+        }
+        Ok(())
+    }
     /// Whether nobody has asked for it yet. Two links can name one capture with two digests. Only reading it shows which of
     /// them is its own, and the wrong one must not cost the right one.
     fn is_new(&mut self, reference: &DiagnosticCaptureRef) -> bool {
@@ -257,6 +266,7 @@ impl Files {
         } else {
             Vec::new()
         };
+        let reads_of_machines: Vec<_> = machines.iter().map(|(_, binding)| binding.clone()).collect();
         for issue in point_issues {
             selection.issue(issue);
         }
@@ -300,7 +310,7 @@ impl Files {
             if !hint.matches(&capture) {
                 // It was chosen for what the queue remembers of it, and it says something else.
                 let why = locate_error!(integrity());
-                selection.refuse(RefusedOriginal { capture: hint.capture, why, is_intact: true });
+                selection.refuse(RefusedOriginal { capture: hint.capture, why, is_intact: true, machines_at: None });
                 continue;
             }
             match kind {
@@ -314,6 +324,7 @@ impl Files {
             }
             selection.context.push(capture);
         }
+        selection.say_when_machines_were_read(&reads_of_machines)?;
         if dropped {
             selection.issue(SynthesisContextIssue::CatalogDropped);
         } else if !has_catalog {
@@ -369,6 +380,7 @@ impl Files {
             }
         }
         self.keep_chosen(plan, &primary, &mut selection, roster)?;
+        selection.say_when_machines_were_read(&plan.points)?;
         let Selection { context, issues, refused, .. } = selection;
         let input = SynthesisInput::new_with_context_issues(primary, context, plan.recorded_at.clone(), issues)?;
         for point in &plan.points {
@@ -465,7 +477,9 @@ impl Files {
     ) -> Result<Result<SynthesisCapture, RefusedOriginal>> {
         Ok(match usable(self.check_content(&capture, read, roster))? {
             Ok(()) => Ok(capture),
-            Err(why) => Err(RefusedOriginal { capture: capture.original().clone(), why, is_intact: true }),
+            Err(why) => {
+                Err(RefusedOriginal { capture: capture.original().clone(), why, is_intact: true, machines_at: None })
+            }
         })
     }
 

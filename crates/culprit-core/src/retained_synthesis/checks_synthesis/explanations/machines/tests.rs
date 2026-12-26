@@ -1,23 +1,31 @@
-use super::super::super::incidents::tests::{answered, later, saved};
+use super::super::{
+    super::incidents::tests::{answered, later, saved},
+    IncidentExplanations,
+};
 use crate::{
     Observation,
+    engines::machines::machines_read_at,
     evidence::{EvidenceCapture, NativeProjection},
-    retained_synthesis::EarlierAnswers,
+    retained_synthesis::{EarlierAnalyses, EarlierAnswers},
     telemetry::{
         CollectionDescription, DiagnosticEpisode, DiagnosticOriginalRow, SourceObservation, TelemetryRecord,
         observe_diagnostic_original,
     },
     test_support::captures::{
         ReadOnlyFixture,
-        yugabyte_nodes::{NODE, Node, node_reading},
+        yugabyte_nodes::{NODE, Node, OTHER_NODE, node_reading},
     },
 };
-use culprit_checks::case::{JudgedExplanation, machines::not_read};
-use culprit_evidence::analytical::evidence::EvidenceFamily;
-use culprit_model::coverage::StateSourceCoverage;
+use culprit_checks::case::{CasePart, JudgedExplanation, machines::not_read};
+use culprit_evidence::{analytical::evidence::EvidenceFamily, original_projection::references::RefusedOriginal};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    error_detail::{DeliveryProblem, OutboxProblem},
+};
 use culprit_protocol::{StateSnapshotDescription, derived_diagnosis::DerivedMachines};
-use culprit_yugabyte_knowledge::storage_wait::{
-    YSQL_ASH_SOURCE, YsqlStorageOperation, YsqlStorageRequest, YsqlStorageWaitEvidence,
+use culprit_yugabyte_knowledge::{
+    evidence::YB_SERVERS_METRICS_SOURCE,
+    storage_wait::{YSQL_ASH_SOURCE, YsqlStorageOperation, YsqlStorageRequest, YsqlStorageWaitEvidence},
 };
 
 const GB: u64 = 1 << 30;
@@ -109,6 +117,71 @@ async fn a_later_answer_keeps_the_closer_read_after_that_is_gone_and_says_it_onc
         let answer = answered(local, &next, &kept);
         assert_eq!(machines(&answer), machines(&first), "{} originals", local.len());
     }
+}
+
+/// The closest read, once with everything that can become of it. Both cases stand side by side: what an earlier answer took
+/// from it stays if nobody can read it any more, and goes if it is the same read and can't be right.
+#[tokio::test]
+async fn what_the_nodes_had_left_outlives_the_loss_of_its_read_and_not_what_was_wrong_in_it() {
+    let captures = [request_waits().await, nodes(2, BEFORE, 1).await, nodes(3, AFTER, 9).await];
+    let [opened, before, after] = captures.each_ref().map(|capture| capture.verified_original().unwrap());
+    let episode = incident(&opened);
+    let kept = [&before, &after].map(|read| {
+        let answer = answered(&[&opened, read], &episode, &EarlierAnswers::default());
+        (machines(&answer).clone(), saved(answer, &episode))
+    });
+    let [(of_the_closest, from_the_closest), (of_the_other, from_the_other)] = kept;
+    let none = EarlierAnswers::default();
+    let next = later(&episode);
+    let roster = culprit_portable_roster::builtin_roster();
+    for (why, is_intact, stays) in [
+        (OutboxProblem::Integrity.error(), false, true),
+        (DeliveryProblem::UnsupportedSchema.error(), true, true),
+        (DeliveryProblem::Integrity.error(), true, false),
+    ] {
+        let capture = before.original().clone();
+        let machines_at = machines_read_at(before.source());
+        let refused = [RefusedOriginal { capture, why: why.clone(), is_intact, machines_at }];
+        let of_the_closest = stays.then_some(&of_the_closest);
+        for (earlier, known) in
+            [(&from_the_closest, of_the_closest), (&from_the_other, Some(&of_the_other)), (&none, None)]
+        {
+            let local = [&opened];
+            let explanations = IncidentExplanations::new(&local)
+                .with_refused(&refused)
+                .after(EarlierAnalyses { answers: Some(earlier), ..EarlierAnalyses::default() });
+            let (answer, reasons) = explanations.from_what_is_usable(&next, &roster).unwrap();
+            assert_eq!(answer.explanation.machines.as_ref(), known, "{why:?}");
+            assert_eq!(reasons.len(), 1, "{reasons:?}");
+            let limits = answer.explanation.limitations.iter();
+            assert_eq!(limits.filter(|limit| **limit == CasePart::Machines.missing(&why)).count(), 1, "{why:?}");
+        }
+    }
+}
+
+/// It counts more nodes than it read. Nobody has refused it before.
+#[tokio::test]
+async fn a_read_of_the_nodes_that_contradicts_itself_costs_only_what_it_says() {
+    let (mut source, rows) = node_reading(BEFORE, Ok(&[Node(NODE, GB, 0.5), Node(OTHER_NODE, GB, 0.5)]));
+    let snapshot = source.observation.snapshot().unwrap().clone();
+    let of = |name: &str| StateSourceCoverage::collected(name.into(), 1);
+    let sources = vec![of(YB_SERVERS_METRICS_SOURCE), of("another-read")];
+    source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription { sources, ..snapshot });
+    let captures = [request_waits().await, captured(2, (source, rows)).await];
+    let [opened, wrong] = captures.each_ref().map(|capture| capture.verified_original().unwrap());
+    let episode = incident(&opened);
+    let roster = culprit_portable_roster::builtin_roster();
+    let explained = |local: &[&NativeProjection<'_>]| {
+        IncidentExplanations::new(local).from_what_is_usable(&episode, &roster).unwrap()
+    };
+    let (mut answer, refused) = explained(&[&opened, &wrong]);
+    let [reason] = refused.as_slice() else { panic!("{refused:?}") };
+    let said = &mut answer.explanation;
+    assert_eq!(said.machines, None);
+    assert_eq!(said.limitations.pop(), Some(CasePart::Machines.missing(reason)));
+    let (mut without, _) = explained(&[&opened]);
+    assert_eq!(without.explanation.machines.take(), Some(not_read()));
+    assert_eq!(answer, without, "everything else stays");
 }
 
 #[tokio::test]

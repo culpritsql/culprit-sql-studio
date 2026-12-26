@@ -393,7 +393,9 @@ impl<'a> IncidentExplanations<'a> {
             let sentences: Vec<_> = earlier.into_iter().chain(gaps).collect();
             sentences.into_iter().for_each(|sentence| answer.case.add_limitation(sentence));
         }
-        answer.add(CasePart::Other, self.machines(episode).map(Some))?;
+        let machines = self.machines(episode)?;
+        machines.refused.into_iter().for_each(|reason| answer.go_without(CasePart::Machines, reason));
+        answer.add(CasePart::Machines, Ok(Some(machines.said)))?;
         answer.observed(hit_most_often);
         let how_often = match &episode.recurrence {
             Some(Recurrence::Wait(seen)) => culprit_checks::blocking::how_often(seen),

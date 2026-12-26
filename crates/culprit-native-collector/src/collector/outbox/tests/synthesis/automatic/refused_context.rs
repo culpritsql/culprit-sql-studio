@@ -33,11 +33,7 @@ async fn a_damaged_poll_costs_an_analysis_only_what_that_poll_would_have_said() 
     let update = super::super::super::restored_diagnostics::pending_update(&input, "damaged-poll");
     let diagnosis = outbox.commit_diagnostics(input, update).await.unwrap();
 
-    let file = &poll.files.last().unwrap().file;
-    let path = root.join("captures").join(&poll.capture.observation_id).join(file);
-    let mut bytes = fs::read(&path).unwrap();
-    bytes.push(b'x');
-    fs::write(path, bytes).unwrap();
+    damage(&root, &poll);
     let poll = original(&root, &poll);
 
     let owner = OperationGuard::new(CompletedCaptureBudget::default().timeout).unwrap();

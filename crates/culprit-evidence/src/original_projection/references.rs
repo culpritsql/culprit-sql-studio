@@ -2,7 +2,8 @@
 use super::{CaptureDomain, ExportCapture, OriginalProjection, OriginalProjectionRecord, invalid};
 use crate::analytical::evidence::{EvidenceCapture, EvidenceDomain, VerifiedEvidenceRecord};
 use culprit_model::{
-    CaptureIdentity, Result, error_detail::DeliveryProblem, locate_error, time::ObservationBounds, valid_digest,
+    CaptureIdentity, Result, error::ReadInterval, error_detail::DeliveryProblem, locate_error, time::ObservationBounds,
+    valid_digest,
 };
 use culprit_protocol::{
     DiagnosticCapturePolicy, DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceGap, ExportedRecord, RetainedRecord,
@@ -154,6 +155,9 @@ pub struct RefusedOriginal {
     pub why: culprit_model::Error,
     /// What was read is what `capture` names, so what it says is wrong. Otherwise nobody can read it any more.
     pub is_intact: bool,
+    /// When that was, if it was chosen to say what the machines below the server had left. No incident refers to such a
+    /// read, so only its time says which one goes without it.
+    pub machines_at: Option<ReadInterval>,
 }
 
 /// A capture selected by its manifest, with the positions of its rows.
@@ -227,6 +231,11 @@ impl<'a, Row: RetainedRecord + 'a> ReferenceIndex<'a, Row> {
 
     pub fn refused(&self) -> &RefusedCaptures {
         &self.refused
+    }
+
+    /// Those that aren't among the originals, because whoever read them has refused them.
+    pub fn refused_by_reader(&self) -> &'a [RefusedOriginal] {
+        self.not_here
     }
 
     /// Whether somebody has read this very content now, usable or not. A capture with the same name and another digest is

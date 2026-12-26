@@ -10,6 +10,7 @@ use culprit_model::{
     derived_diagnosis::{
         DerivedDiagnosisCounts, DerivedInputRole, DerivedOutputCoverage, DerivedOutputCoverageSet, DerivedOutputGap,
     },
+    error::ReadInterval,
     error_detail::{DeliveryProblem, OutboxProblem},
     limits::OperationGuard,
     plan::digest,
@@ -34,6 +35,8 @@ struct Seen {
     issues: Vec<SynthesisContextIssue>,
     /// Each with what is wrong and whether its content is the one that was asked for.
     refused: Vec<(DiagnosticCaptureRef, Option<culprit_model::ErrorDetail>, bool)>,
+    /// Those of them that would have said what the machines had left, with the time of the read.
+    refused_machines: Vec<(DiagnosticCaptureRef, ReadInterval)>,
     primary_rows: usize,
 }
 struct QueueAnalysis {
@@ -56,6 +59,11 @@ impl Synthesizer for QueueAnalysis {
                 .refused()
                 .iter()
                 .map(|refused| (refused.capture.clone(), refused.why.detail, refused.is_intact))
+                .collect(),
+            refused_machines: input
+                .refused()
+                .iter()
+                .filter_map(|refused| Some((refused.capture.clone(), refused.machines_at.clone()?)))
                 .collect(),
             primary_rows: input.primary().records().len(),
         });
@@ -107,6 +115,14 @@ impl Synthesizer for QueueAnalysis {
 }
 fn automatic(seen: Arc<Mutex<Vec<Seen>>>, cancel: Option<Arc<Mutex<Option<OperationGuard>>>>) -> AutomaticSynthesis {
     AutomaticSynthesis::new(Arc::new(QueueAnalysis { seen, cancel }), CompletedCaptureBudget::default()).unwrap()
+}
+/// The last file of a capture isn't the one that was saved any more.
+fn damage(root: &Path, manifest: &CollectionManifest) {
+    let file = &manifest.files.last().unwrap().file;
+    let path = root.join("captures").join(&manifest.capture.observation_id).join(file);
+    let mut bytes = fs::read(&path).unwrap();
+    bytes.push(b'x');
+    fs::write(path, bytes).unwrap();
 }
 async fn install(outbox: &mut Outbox, automatic: &AutomaticSynthesis) {
     let operation = OperationGuard::new(CompletedCaptureBudget::default().timeout).unwrap();
@@ -924,11 +940,7 @@ async fn late_canonical_corruption_never_reaches_analysis_or_installs_a_successf
     let observer = automatic(seen.clone(), None);
     install(&mut outbox, &observer).await;
     let primary = complete(&mut outbox).await;
-    let last = primary.files.last().unwrap();
-    let path = root.join("captures").join(&primary.capture.observation_id).join(&last.file);
-    let mut bytes = fs::read(&path).unwrap();
-    bytes.push(b'x');
-    fs::write(path, bytes).unwrap();
+    damage(&root, &primary);
     assert!(matches!(turn(&outbox, &observer).await, SynthesisTurn::Failed { .. }));
     assert!(seen.lock().unwrap().is_empty());
     assert_eq!(counts(&outbox).await, (0, 1, 0, 0));

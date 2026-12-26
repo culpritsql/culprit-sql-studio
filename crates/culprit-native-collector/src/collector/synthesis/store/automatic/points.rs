@@ -4,7 +4,7 @@ use super::*;
 use crate::collector::outbox::repository::{CaptureTx, JournalRead};
 use culprit_core::{asks_for_machines, retained_synthesis::collected_evidence::shows_kept_plans};
 use culprit_model::locate_error;
-use culprit_model::{ActivityScopeBasis, time::ObservationBounds};
+use culprit_model::{ActivityScopeBasis, error::ReadInterval, time::ObservationBounds};
 use culprit_protocol::replication_pressure::{ReplicationSource, replication_series};
 use culprit_protocol::source_read::ReadQuestion;
 use culprit_protocol::{
@@ -125,7 +125,7 @@ enum PointWitness {
     TransactionMetadata,
     StatementWorkload,
     ReplicationHistory,
-    MachinesAtTheBeginning,
+    MachinesAtTheBeginning { read: ReadInterval },
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -145,6 +145,12 @@ impl FrozenPoint {
                 }
                 _ => true,
             }
+    }
+
+    /// When the machines were read, if that is what this capture was chosen for.
+    pub fn machines_at(&self) -> Option<&ReadInterval> {
+        let PointWitness::MachinesAtTheBeginning { read } = &self.witness else { return None };
+        Some(read)
     }
 
     fn wait<'a>(
@@ -203,7 +209,7 @@ impl FrozenPoint {
                 let series = replication_series(original.source(), [(0, point.source())])?;
                 return Ok(series.preceding.contains(&0));
             }
-            PointWitness::MachinesAtTheBeginning => return Ok(machines::belongs(point, original)),
+            PointWitness::MachinesAtTheBeginning { read } => return Ok(machines::belongs(point, original, read)),
         };
         Ok(matches_bound_anchor(point, Ok(binding)))
     }

@@ -1,6 +1,9 @@
 //! One capture of an incident can't be used, and all the others can.
 use super::{
-    super::IncidentExplanations,
+    super::{
+        super::incidents::tests::{hour, text, versions},
+        IncidentExplanations,
+    },
     blocking::{activity, idle_transaction, opened, poll_at},
 };
 use crate::retained_synthesis::EarlierAnalyses;
@@ -50,6 +53,8 @@ fn refer(part: CasePart) -> Option<Refer> {
         CasePart::LaterAnswer(_) => return None,
         // In Workspace: `a_broken_read_of_the_log_costs_the_incident_only_what_that_one_knew`
         CasePart::Log => return None,
+        // `what_the_nodes_had_left_outlives_the_loss_of_its_read_and_not_what_was_wrong_in_it`
+        CasePart::Machines => return None,
         // `a_deadlock_whose_read_can_not_be_used_does_not_say_how_often_it_came_back`
         CasePart::Pattern => return None,
     })
@@ -75,6 +80,7 @@ async fn a_capture_that_can_not_be_used_costs_only_the_part_that_rests_on_it() {
         CasePart::StatementText,
         CasePart::LaterAnswer(|why| message!("view.secondary_recovery.without_answer", why = why)),
         CasePart::Log,
+        CasePart::Machines,
         CasePart::Pattern,
         CasePart::QueryHistory,
         CasePart::SeenLater,
@@ -103,6 +109,33 @@ async fn a_capture_that_can_not_be_used_costs_only_the_part_that_rests_on_it() {
         seen += 1;
     }
     assert_eq!(seen, 8);
+}
+
+/// The incident is found by the hour that showed it last. Without that one it has none, and everything else stays.
+#[tokio::test]
+async fn an_incident_whose_last_hour_can_not_be_used_has_none_and_keeps_the_rest() {
+    let hours = [hour(1, text()).await, hour(2, text()).await];
+    let [first, last] = hours.each_ref().map(|hour| hour.verified_original().unwrap());
+    let versions = versions(&[&first, &last]);
+    let episode = versions.last().unwrap();
+    assert_eq!((&episode.first.capture, &episode.latest.capture), (first.capture(), last.capture()));
+    let roster = culprit_portable_roster::builtin_roster();
+    let (both, one) = ([&first, &last], [&first]);
+    let whole = IncidentExplanations::new(&both).explain(episode, &roster, None).unwrap();
+    assert_eq!(whole.interval.as_ref().map(|hour| hour.native_id.as_str()), Some("8"));
+
+    let refused = [(last.capture().clone(), DeliveryProblem::Integrity.error())].into();
+    let without = IncidentExplanations::new(&both).refusing(refused);
+    let mut without = without.explain(episode, &roster, None).unwrap();
+    let [reason] = without.refused.as_slice() else { panic!("{:?}", without.refused) };
+    assert_eq!(without.interval, None);
+    let limits = &mut without.explained.explanation.limitations;
+    let all = limits.len();
+    limits.retain(|limit| *limit != CasePart::SeenLater.missing(reason));
+    assert_eq!(limits.len() + 1, all, "it is named once");
+    let gone = IncidentExplanations::new(&one).explain(episode, &roster, None).unwrap();
+    assert!(!gone.explained.explanation.participants.entries.is_empty());
+    assert_eq!(without.explained, gone.explained);
 }
 
 /// Its hours are here, and nobody can say which deadlock to look for in them.

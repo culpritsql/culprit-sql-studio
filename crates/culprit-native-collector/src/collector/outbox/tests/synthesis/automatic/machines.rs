@@ -56,6 +56,7 @@ async fn analyses(root: &Path, mut outbox: Outbox) -> Vec<Seen> {
     let of_a_capture = |twice: &[Seen]| {
         let [stopped, made] = twice else { panic!("each analysis is made twice") };
         assert_eq!((&stopped.primary, &stopped.context), (&made.primary, &made.context), "a restart changes nothing");
+        assert_eq!(stopped.refused_machines, made.refused_machines);
         made.clone()
     };
     seen.chunks(2).map(of_a_capture).collect()
@@ -107,6 +108,28 @@ async fn a_late_diagnosis_still_finds_the_read_of_the_nodes_that_is_closest_to_t
     turns(&outbox, &prompt).await;
     let (opened, closest) = (original(&root, &opened), original(&root, &closest));
     assert_eq!(beside_the_incident(&root, outbox, 6, &opened).await, [closest]);
+}
+
+/// No incident refers to such a read. So whoever explains the incident learns from the queue which one goes without it.
+#[tokio::test]
+async fn an_analysis_knows_when_the_nodes_were_read_if_that_read_can_not_be_used() {
+    let temporary = tempfile::tempdir().unwrap();
+    let (root, mut outbox) = box_at(&temporary);
+    let closest = nodes(&mut outbox, "11:59", true).await;
+    let opened = request_waits(&mut outbox, false).await;
+    diagnose(&mut outbox).await;
+    let whole = automatic(Arc::new(Mutex::new(vec![])), None);
+    install(&mut outbox, &whole).await;
+    assert!(turns(&outbox, &whole).await > 0);
+    damage(&root, &closest);
+    let (opened, closest) = (original(&root, &opened), original(&root, &closest));
+    diagnose(&mut outbox).await;
+    let analyses = analyses(&root, outbox).await;
+    let of_the_incident: Vec<_> = analyses.iter().filter(|seen| seen.context.contains(&opened)).collect();
+    let [incident] = of_the_incident.as_slice() else { panic!("{} incidents", of_the_incident.len()) };
+    assert_eq!(incident.context, [opened]);
+    let read = ReadInterval { from: "2020-01-01T11:59:00Z".into(), until: "2020-01-01T11:59:01Z".into() };
+    assert_eq!(incident.refused_machines, [(closest, read)]);
 }
 
 #[tokio::test]
