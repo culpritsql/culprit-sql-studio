@@ -39,7 +39,7 @@ pub struct Recipe {
 }
 
 impl Recipe {
-    pub fn reads(&self) -> impl ExactSizeIterator<Item = &'static Read> {
+    pub fn reads(&self) -> impl ExactSizeIterator<Item = &'static Read> + use<> {
         if matches!(self.kind, RecipeKind::Activity | RecipeKind::CurrentRequestWork) {
             return vec![&Activity::READ].into_iter();
         }

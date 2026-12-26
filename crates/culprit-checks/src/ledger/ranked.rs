@@ -181,7 +181,9 @@ fn value_of(work: &RecordedWork, measure: LedgerMeasure) -> Option<LedgerValue> 
         LedgerMeasure::Work(measure) => work.amount(measure).map(sum),
         LedgerMeasure::Failures => work.failed_calls.map(sum),
         LedgerMeasure::LongestRun => work.longest_normal_ms.map(|value| LedgerValue::Highest { value }),
-        LedgerMeasure::WaitingAtOnce
+        LedgerMeasure::ActiveEstimate
+        | LedgerMeasure::ActiveSamples
+        | LedgerMeasure::WaitingAtOnce
         | LedgerMeasure::Used
         | LedgerMeasure::SecondsRead
         | LedgerMeasure::SecondsNearLimit

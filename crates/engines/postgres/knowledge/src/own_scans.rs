@@ -240,7 +240,7 @@ fn instance<Own, Source: OperationalSource<Row>, Row: SavedRow>(
     let mut parts = ScanParts::new(ScanSources::Explained(outcomes));
     parts.about = about;
     let read_any = !pressure.base.signals.is_empty() || !pressure.base.files.is_empty();
-    parts.pressure = Some(pressure.base).filter(|_| read_any);
+    parts.pressure = read_any.then_some(pressure.base);
     Ok(parts)
 }
 

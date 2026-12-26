@@ -10,11 +10,9 @@ use culprit_check_kit::{
     workload_finding::number,
 };
 use culprit_model::{
-    EngineId, Fix, Result, SectionProvenance, Severity, Unit,
+    EngineId, FindingId, Fix, Result, SectionProvenance, Severity, Unit,
     cause::CauseSubject,
-    finding::{
-        Actionability, Category, Confidence, DashboardSignalSlot, FindingFacts, FindingId, Subject, SubjectKind,
-    },
+    finding::{Actionability, Category, Confidence, DashboardSignalSlot, FindingFacts, Subject, SubjectKind},
     format, key,
     outlook::{Goes, LimitReading},
     t,

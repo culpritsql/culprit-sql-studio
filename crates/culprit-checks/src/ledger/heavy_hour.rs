@@ -2,7 +2,10 @@
 //!
 //! The statement that costs most of an hour is always a finding. It's an incident only if that isn't normal for it:
 //! every database has a most expensive statement, in every hour.
-use super::{Growth, HoursBefore, Ledger, past::Past};
+use super::{
+    Growth, HoursBefore, Ledger,
+    past::{Past, WorkedHour},
+};
 use culprit_model::{
     cause::CauseSubject,
     ledger::{LedgerKey, LedgerMeasure, Reading, Rest, UtcHour},

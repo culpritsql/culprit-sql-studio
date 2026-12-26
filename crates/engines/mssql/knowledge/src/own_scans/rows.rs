@@ -70,8 +70,8 @@ fn saved_source(selects: Selects) -> Option<SavedSource<MssqlDataset>> {
         Selects::Dataset(dataset) | Selects::Source(dataset, _) => Some(SavedSource::Snapshot(dataset)),
         Selects::Activity => Some(SavedSource::Activity),
         Selects::QueryHistory => Some(SavedSource::QueryHistory),
-        Selects::ResourceHistory => Some(SavedSource::ResourceHistory),
-        Selects::DeadlockHistory => Some(SavedSource::DeadlockHistory),
+        Selects::ResourceHistory { .. } => Some(SavedSource::ResourceHistory),
+        Selects::DeadlockHistory { .. } => Some(SavedSource::DeadlockHistory),
         Selects::Blocking | Selects::CurrentRequestWork | Selects::Focused(_) | Selects::Question(_) => None,
     }
 }
