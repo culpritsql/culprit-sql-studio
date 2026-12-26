@@ -6,10 +6,7 @@ use culprit_mssql::operations::change_capture::ChangeCaptureSource;
 
 use crate::{Observation, read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
-use culprit_mssql::{
-    operations::change_capture::{ChangeCaptureFrame, ChangeCaptureRecord, MssqlChangeCaptureFamily},
-    row::invalid_data,
-};
+use culprit_mssql::operations::change_capture::{ChangeCaptureFrame, ChangeCaptureRecord, MssqlChangeCaptureFamily};
 impl CaptureBinding for MssqlChangeCaptureFamily {
     type Frame = ChangeCaptureFrame;
     const ENVELOPE_BYTES: Option<usize> = None;
@@ -41,13 +38,12 @@ fn bind_frame(frame: ChangeCaptureFrame) -> Result<FrozenObservation> {
         frame.context.target,
         frame.context.partition,
         frame.family.source(),
-        SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::Native(NativeDataset::Mssql(frame.family.dataset())),
-            observed_from: frame.context.observed_from,
-            observed_until: frame.context.observed_until,
-            records: records.len().try_into().map_err(|_| invalid_data())?,
-            sources: frame.sources,
-        }),
+        SourceObservation::plain_snapshot(StateSnapshotDescription::of_rows(
+            SnapshotDataset::Native(NativeDataset::Mssql(frame.family.dataset())),
+            [frame.context.observed_from, frame.context.observed_until],
+            records.len(),
+            frame.sources,
+        )?),
     );
     Ok(FrozenObservation { description, records })
 }

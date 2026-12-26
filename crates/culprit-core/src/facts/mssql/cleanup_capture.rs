@@ -71,13 +71,12 @@ fn bind_cleanup(read: CleanupRead) -> Result<FrozenObservation> {
     use crate::telemetry::*;
     use culprit_protocol::SourcePartition;
     let context = read.context;
-    let snapshot = StateSnapshotDescription {
-        dataset: SnapshotDataset::Cleanup,
-        observed_from: context.observed_from,
-        observed_until: context.observed_until,
-        records: read.observations.len().try_into().map_err(|_| culprit_mssql::row::invalid_data())?,
-        sources: read.sources,
-    };
+    let snapshot = StateSnapshotDescription::of_rows(
+        SnapshotDataset::Cleanup,
+        [context.observed_from, context.observed_until],
+        read.observations.len(),
+        read.sources,
+    )?;
     let observation = if context.partition == SourcePartition::Target {
         SourceObservation::plain_snapshot(snapshot)
     } else {

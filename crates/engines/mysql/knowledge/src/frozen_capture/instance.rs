@@ -82,13 +82,12 @@ impl<D: From<MysqlCaptureDataset> + PartialEq> InstanceHeader<D> {
     ) -> Result<Self> {
         let read = InstanceRead::GroupReplication;
         let context = owner.context();
-        let snapshot = StateSnapshotDescription {
-            dataset: read.dataset(),
-            observed_from: context.observed_from,
-            observed_until: context.observed_until,
-            records: points.len().try_into().map_err(|_| invalid())?,
+        let snapshot = StateSnapshotDescription::of_rows(
+            read.dataset(),
+            [context.observed_from, context.observed_until],
+            points.len(),
             sources,
-        };
+        )?;
         let header = Self::new(subject, read, context.target, context.partition, snapshot)?;
         let scope = ReplicationCaptureScope::Group(metadata, &header.snapshot.sources);
         let context = header.replication_context(&scope)?;

@@ -31,13 +31,12 @@ fn bind_frame(frame: MissingIndexFrame) -> Result<FrozenObservation> {
             )))
         })
         .collect::<Result<Vec<_>>>()?;
-    let snapshot = StateSnapshotDescription {
-        dataset: DATASET,
-        records: u32::try_from(records.len()).map_err(|_| culprit_mssql::row::invalid_data())?,
-        observed_from: frame.window.observed_from.into_string(),
-        observed_until: frame.window.observed_until.into_string(),
-        sources: vec![frame.coverage],
-    };
+    let snapshot = StateSnapshotDescription::of_rows(
+        DATASET,
+        [frame.window.observed_from.into_string(), frame.window.observed_until.into_string()],
+        records.len(),
+        vec![frame.coverage],
+    )?;
     let observation = SourceObservation::snapshot_with_role(snapshot, local_database_writable);
     Ok(FrozenObservation {
         records,

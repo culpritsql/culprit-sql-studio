@@ -24,13 +24,12 @@ impl CaptureBinding for SettingsRequest {
 fn bind_frame(frame: SettingsFrame) -> Result<FrozenObservation> {
     let records = frame.values.into_iter().map(|value| TelemetryRecord::Setting(value.into())).collect::<Vec<_>>();
     let context = frame.context;
-    let snapshot = StateSnapshotDescription {
-        dataset: SnapshotDataset::Settings,
-        observed_from: context.observed_from.clone(),
-        observed_until: context.observed_until.clone(),
-        sources: frame.coverage,
-        records: records.len().try_into().map_err(|_| culprit_mssql::row::invalid_data())?,
-    };
+    let snapshot = StateSnapshotDescription::of_rows(
+        SnapshotDataset::Settings,
+        [context.observed_from.clone(), context.observed_until.clone()],
+        records.len(),
+        frame.coverage,
+    )?;
     let target = context.target.clone();
     let partition = context.partition.clone();
     let observation = match frame.version {

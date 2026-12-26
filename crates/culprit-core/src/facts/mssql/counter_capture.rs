@@ -41,13 +41,12 @@ fn bind_frame(frame: CounterFrame, request: &CollectionRequest) -> Result<Frozen
             })
             .collect::<Result<Vec<_>>>()?,
     };
-    let snapshot = StateSnapshotDescription {
+    let snapshot = StateSnapshotDescription::of_rows(
         dataset,
-        observed_from: frame.context.observed_from,
-        observed_until: frame.context.observed_until,
-        records: records.len().try_into().map_err(|_| culprit_mssql::row::invalid_data())?,
-        sources: vec![frame.coverage],
-    };
+        [frame.context.observed_from, frame.context.observed_until],
+        records.len(),
+        vec![frame.coverage],
+    )?;
     let observation = match frame.pool {
         Some(authority) => SourceObservation::engine_snapshot(
             snapshot,

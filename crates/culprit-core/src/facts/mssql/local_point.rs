@@ -48,13 +48,12 @@ fn bind_frame(frame: LocalPointFrame, request: &CollectionRequest) -> Result<Fro
         ),
         _ => return Err(culprit_mssql::row::invalid_data()),
     };
-    let snapshot = StateSnapshotDescription {
+    let snapshot = StateSnapshotDescription::of_rows(
         dataset,
-        observed_from: context.observed_from,
-        observed_until: context.observed_until,
-        records: records.len().try_into().map_err(|_| culprit_mssql::row::invalid_data())?,
-        sources: vec![frame.coverage],
-    };
+        [context.observed_from, context.observed_until],
+        records.len(),
+        vec![frame.coverage],
+    )?;
     Ok(FrozenObservation {
         records,
         description: CollectionDescription::of_read(

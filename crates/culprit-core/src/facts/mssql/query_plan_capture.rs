@@ -18,13 +18,12 @@ fn bind_frame(frame: QueryPlanFrame, request: &CollectionRequest) -> Result<Froz
     if request.selection != CollectionSelection::plain_snapshot(dataset) {
         return Err(culprit_mssql::row::invalid_data());
     }
-    let snapshot = StateSnapshotDescription {
+    let snapshot = StateSnapshotDescription::of_rows(
         dataset,
-        records: u32::try_from(records.len()).map_err(|_| culprit_mssql::row::invalid_data())?,
-        observed_from: frame.window.observed_from.into_string(),
-        observed_until: frame.window.observed_until.into_string(),
-        sources: frame.sources,
-    };
+        [frame.window.observed_from.into_string(), frame.window.observed_until.into_string()],
+        records.len(),
+        frame.sources,
+    )?;
     Ok(FrozenObservation {
         records,
         description: CollectionDescription::of_read(

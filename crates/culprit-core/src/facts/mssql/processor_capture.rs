@@ -34,13 +34,12 @@ fn bind_frame(frame: ProcessorFrame, request: &CollectionRequest) -> Result<Froz
             }
         }
     }
-    let snapshot = StateSnapshotDescription {
-        dataset: SnapshotDataset::Native(NativeDataset::Mssql(point.dataset())),
-        observed_from: frame.context.observed_from,
-        observed_until: frame.context.observed_until,
-        records: records.len().try_into().map_err(|_| culprit_mssql::row::invalid_data())?,
-        sources: frame.sources,
-    };
+    let snapshot = StateSnapshotDescription::of_rows(
+        SnapshotDataset::Native(NativeDataset::Mssql(point.dataset())),
+        [frame.context.observed_from, frame.context.observed_until],
+        records.len(),
+        frame.sources,
+    )?;
     Ok(FrozenObservation {
         records,
         description: CollectionDescription::of_read(

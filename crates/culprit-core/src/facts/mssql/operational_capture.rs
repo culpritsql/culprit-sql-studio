@@ -56,13 +56,12 @@ fn bind_frame(frame: OperationalFrame) -> Result<FrozenObservation> {
     for batch in frame.batches {
         observations.extend(super::bind_operational_batch(batch)?);
     }
-    let snapshot = StateSnapshotDescription {
-        dataset: SnapshotDataset::Operational,
-        observed_from: frame.context.observed_from,
-        observed_until: frame.context.observed_until,
-        records: observations.len().try_into().map_err(|_| culprit_mssql::row::invalid_data())?,
-        sources: frame.sources,
-    };
+    let snapshot = StateSnapshotDescription::of_rows(
+        SnapshotDataset::Operational,
+        [frame.context.observed_from, frame.context.observed_until],
+        observations.len(),
+        frame.sources,
+    )?;
     let observation = match frame.pool {
         Some(authority) => {
             if !authority.matches_original(
