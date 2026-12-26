@@ -135,6 +135,7 @@ where
         Own::tiles(&DashboardFacts {
             facts: self.facts(snapshot),
             sources: &snapshot.sources,
+            has_signals: dashboard.readings.pressure.is_some_and(|pressure| !pressure.signals.is_empty()),
             product: family_in(&snapshot.server, dashboard.source.engine().spec()),
             headline: &|slot| dashboard.findings.headline(slot),
         })

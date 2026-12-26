@@ -1,6 +1,7 @@
 //! The checks that only YugabyteDB has, and what each reads. Their host goes through this list and names none of them.
 
 use crate::{
+    dashboard::{nodes, terminations},
     evidence::YugabyteFact,
     retry_check::{self, InternalRetriesDiagnosis},
     statement_metrics::DocdbStatementMetrics,
@@ -74,7 +75,10 @@ impl<Read: 'static> OwnHistory for YugabyteFact<Read> {
 }
 
 impl<Read: 'static> OwnDashboard for YugabyteFact<Read> {
-    fn tiles(_: &DashboardFacts<'_, Self>) -> OwnTiles {
-        OwnTiles::default()
+    fn tiles(dashboard: &DashboardFacts<'_, Self>) -> OwnTiles {
+        let DashboardFacts { facts, sources, has_signals, .. } = dashboard;
+        let health = if *has_signals { None } else { nodes(facts.only(Self::node_resources), sources) };
+        let failures = terminations(facts.only(Self::termination_history), sources);
+        OwnTiles { health, replication: None, failures }
     }
 }

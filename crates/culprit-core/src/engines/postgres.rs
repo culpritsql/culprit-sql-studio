@@ -25,7 +25,6 @@ impl NativeEngineSpec for Postgres {
         publication: NativeOperationalPublication,
         query_history: NativeQueryHistory,
         samples: NativeSamples,
-        sections: NativeSections,
         snapshot_redaction: NativeSnapshotRedaction,
         source_scope: NativeSourceScope,
         statements: NativeStatementCounters,

@@ -28,7 +28,6 @@ impl NativeEngineSpec for Mysql {
         requests: NativeRequests,
         retained_settings: NativeRetainedSettings,
         samples: NativeSamples,
-        sections: NativeSections,
         snapshot_redaction: NativeSnapshotRedaction,
         source_scope: NativeSourceScope,
         statements: NativeStatementCounters,

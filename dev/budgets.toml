@@ -45,8 +45,8 @@ one-engine-code = 122
 #   incident rows of its own has to answer it: validate_dataset.
 # - NativeSnapshotRedaction: the default withholds the value.
 # - NativeChecks, NativeCheckEvidence, NativePressure, NativeCommitPipeline, NativeDigest, NativeHistory,
-#   NativeRequests, NativeSections: a reading that only one engine offers today, such
-#   as SQL Server's worker queue or its plan cache. Without it the report has one part less.
+#   NativeRequests: a reading that only one engine offers today, such as SQL Server's worker queue or its plan cache.
+#   Without it the report has one part less.
 # - NativeCachedPlans: SQL Server keeps statements with their cached plans. Shared code may name an engine's data set
 #   or call its code only through a question.
 # - NativeCatalogPolicy, NativeCleanup, NativeRetainedSettings, NativeStatementCounters: one engine differs from the

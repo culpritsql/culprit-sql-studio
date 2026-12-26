@@ -10,7 +10,7 @@ pub mod activity;
 pub mod analysis_policy;
 mod check_list;
 pub mod cluster_waits;
-pub mod dashboard;
+mod dashboard;
 pub mod diagnostic_incident;
 pub mod docdb;
 pub mod evidence;

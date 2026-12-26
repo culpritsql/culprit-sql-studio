@@ -1,6 +1,6 @@
 //! Portable health dashboard tile.
 
-use culprit_check_kit::own_policies::DashboardPolicy;
+use culprit_check_kit::{own_dashboard::OwnTiles, own_policies::DashboardPolicy};
 use culprit_model::{
     catalog_key,
     finding::DashboardSignalSlot,
@@ -25,6 +25,16 @@ pub struct OperationalTiles {
 impl OperationalTiles {
     pub fn new(health: Tile, replication: Tile) -> Self {
         Self { health, replication, failures: None, connection_source: None, statistics_warning: None }
+    }
+
+    /// Put the tiles that an engine fills from its own facts in the place of the shared ones.
+    pub fn with_own(self, findings: &DashboardFindings<'_>, own: OwnTiles) -> Self {
+        Self {
+            health: own.health.map_or(self.health, |health| attach_operational(findings, health)),
+            replication: own.replication.unwrap_or(self.replication),
+            failures: own.failures.or(self.failures),
+            ..self
+        }
     }
 }
 
@@ -174,7 +184,7 @@ impl DashboardReadings<'_> {
     }
 }
 
-pub fn attach_operational(findings: &DashboardFindings<'_>, mut tile: Tile) -> Tile {
+fn attach_operational(findings: &DashboardFindings<'_>, mut tile: Tile) -> Tile {
     let findings = findings.slot(DashboardSignalSlot::OperationalHealth);
     for f in findings.iter().take(3) {
         let status = if f.actionable { severity_status(f.severity) } else { TileStatus::Info };

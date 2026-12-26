@@ -95,6 +95,27 @@ fn a_finding_about_the_server_leads_when_it_is_worse() {
     assert_eq!(tile(TileStatus::Info, Severity::High, Actionability::Information), kept(TileStatus::Info));
 }
 
+/// A made-up shop shows its tills on the health tile and leaves its replicas to the shared one.
+#[test]
+fn an_engine_s_own_tile_takes_the_place_of_the_shared_one_and_keeps_the_findings_about_the_server() {
+    let late = flagged(DashboardSignalSlot::OperationalHealth, "Backups are late", Severity::Medium);
+    let report = report(&[SignalStatus::Good], false, vec![late]);
+    let shared = || report.readings().tiles(&report.evidence(), &DashboardPolicy::UNREADABLE);
+    let tills = Tile::new(TileKey::Health, TileStatus::Info, "Four tills are open");
+    let returns = Tile::new(TileKey::Failures, TileStatus::Info, "Two returns");
+
+    let own = OwnTiles { health: Some(tills), failures: Some(returns.clone()), ..OwnTiles::default() };
+    let tiles = shared().with_own(&report.evidence(), own);
+    assert!(tiles.health.metrics.is_empty(), "the shared counters are gone");
+    assert_eq!((tiles.health.status, tiles.health.takeaway.as_str()), (TileStatus::Watch, "Backups are late"));
+    assert_eq!(tiles.health.items.len(), 1);
+    assert_eq!(tiles.failures, Some(returns));
+    assert_eq!(tiles.replication, shared().replication);
+
+    let without = shared().with_own(&report.evidence(), OwnTiles::default());
+    assert_eq!((without.health, without.failures), (shared().health, None));
+}
+
 #[test]
 fn a_scan_without_counters_says_so() {
     let without = Report { scan: ScanFixture::healthy().admit(), findings: Vec::new() };

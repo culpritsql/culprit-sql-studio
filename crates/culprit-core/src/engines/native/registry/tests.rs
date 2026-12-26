@@ -54,7 +54,6 @@ impl NativeEngineSpec for Seventh {
         retained_settings: NativeRetainedSettings,
         samples: NativeSamples,
         scan: NativeScan,
-        sections: NativeSections,
         snapshot_redaction: NativeSnapshotRedaction,
         source_scope: NativeSourceScope,
         statements: NativeStatementCounters,

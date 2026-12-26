@@ -26,7 +26,6 @@ pub trait NativeEngineSpec: Send + Sync {
     fn samples(&self) -> &dyn NativeSamples;
 
     fn scan(&self) -> &dyn NativeScan;
-    fn sections(&self) -> &dyn NativeSections;
 
     /// Header-qualified setting observations are independent of plain setting snapshots.
     fn settings(&self) -> Option<&dyn NativeSettings>;
@@ -52,7 +51,6 @@ mod requests;
 mod retained_settings;
 mod samples;
 mod scan;
-mod sections;
 mod settings;
 mod snapshot_redaction;
 mod source_scope;
@@ -74,7 +72,6 @@ pub use requests::NativeRequests;
 pub use retained_settings::{NativeRetainedSettings, PreparedSettings};
 pub use samples::NativeSamples;
 pub use scan::NativeScan;
-pub use sections::NativeSections;
 pub use settings::NativeSettings;
 pub use snapshot_redaction::{NativeSnapshotRedaction, SharingGap};
 pub use source_scope::NativeSourceScope;
@@ -127,7 +124,6 @@ impl NativeEngineSpec for Portable {
         retained_settings: NativeRetainedSettings,
         samples: NativeSamples,
         scan: NativeScan,
-        sections: NativeSections,
         snapshot_redaction: NativeSnapshotRedaction,
         source_scope: NativeSourceScope,
         statements: NativeStatementCounters,

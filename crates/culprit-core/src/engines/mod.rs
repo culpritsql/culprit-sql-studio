@@ -50,9 +50,8 @@ pub use native::{
     CommitLogIncreases, DigestEventComparer, NativeCachedPlans, NativeCheckEvidence, NativeChecks, NativeCleanup,
     NativeCommitPipeline, NativeDiagnosticInputs, NativeDigest, NativeDigestIndexes, NativeEngineSpec, NativeHistory,
     NativeIncidentReports, NativeOperationalPublication, NativePageSummarizer, NativePressure, NativeQueryHistory,
-    NativeRequests, NativeRetainedSettings, NativeSamples, NativeScan, NativeSections, NativeSettings,
-    NativeSnapshotRedaction, NativeSourceScope, NativeStatementCounters, PreparedSettings, RetainedJobContext,
-    SharingGap, native_spec,
+    NativeRequests, NativeRetainedSettings, NativeSamples, NativeScan, NativeSettings, NativeSnapshotRedaction,
+    NativeSourceScope, NativeStatementCounters, PreparedSettings, RetainedJobContext, SharingGap, native_spec,
 };
 pub(crate) use native::{EngineEvidence, native_spec_for_id, recorded_capability_label};
 pub use own_policies::own_policies;
@@ -77,4 +76,19 @@ pub struct OperationalDashboard<'a> {
     pub source: &'a crate::ResolvedSnapshot<'a>,
     pub readings: culprit_checks::views::dashboard::evidence::DashboardReadings<'a>,
     pub findings: culprit_checks::views::dashboard::evidence::DashboardFindings<'a>,
+}
+
+impl OperationalDashboard<'_> {
+    /// The tiles that every scan can fill, and those that its engine fills instead.
+    pub(crate) fn tiles(&self) -> culprit_checks::views::dashboard::health::OperationalTiles {
+        let engine = self.source.engine().id();
+        let policy = own_policies(&engine).dashboard.as_ref();
+        let shared = self
+            .readings
+            .tiles(&self.findings, policy.unwrap_or(&culprit_check_kit::own_policies::DashboardPolicy::UNREADABLE));
+        match place::engine_of(&engine) {
+            Some(own) => shared.with_own(&self.findings, own.tiles(self)),
+            None => shared,
+        }
+    }
 }

@@ -1,6 +1,5 @@
 //! YugabyteDB: PostgreSQL's SQL grammar over DocDB's distributed LSM storage.
-use super::{NativeEngineSpec, OperationalDashboard};
-use crate::facts::yugabyte::{node_resources, termination_history};
+use super::NativeEngineSpec;
 
 pub(super) struct Yugabyte;
 
@@ -8,7 +7,6 @@ impl NativeEngineSpec for Yugabyte {
     super::provide_policies! {
         checks: NativeChecks,
         evidence: NativeCheckEvidence,
-        sections: NativeSections,
         statements: NativeStatementCounters,
     }
 
@@ -33,26 +31,6 @@ impl NativeEngineSpec for Yugabyte {
 
     fn settings(&self) -> Option<&dyn super::NativeSettings> {
         None
-    }
-}
-
-impl super::NativeSections for Yugabyte {
-    fn own_tiles(
-        &self,
-        input: &OperationalDashboard<'_>,
-    ) -> Option<culprit_checks::views::dashboard::health::OperationalTiles> {
-        let policy = culprit_yugabyte_knowledge::own_policies::ENGINE.policies.dashboard.as_ref()?;
-        let mut tiles = input.readings.tiles(&input.findings, policy);
-        let snapshot = input.source.wire();
-        if input.readings.pressure.is_none_or(|pressure| pressure.signals.is_empty())
-            && let Some(nodes) =
-                culprit_yugabyte_knowledge::dashboard::nodes(node_resources(snapshot), input.readings.sources)
-        {
-            tiles.health = culprit_checks::views::dashboard::health::attach_operational(&input.findings, nodes);
-        }
-        tiles.failures =
-            culprit_yugabyte_knowledge::dashboard::terminations(termination_history(snapshot), input.readings.sources);
-        Some(tiles)
     }
 }
 
