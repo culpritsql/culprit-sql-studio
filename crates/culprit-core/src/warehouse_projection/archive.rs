@@ -6,7 +6,7 @@ use crate::{
     WindowTelemetry,
     analysis::Pipeline,
     evidence::EvidenceCapture,
-    retained_synthesis::{collected_evidence::analyze_window_with_in, incident_history},
+    retained_synthesis::{ChecksSynthesizer, collected_evidence::analyze_window_with_in, incident_history},
     telemetry::{
         CollectionDescription, DiagnosticRevision, ExportedRecord, NativeRange, TelemetryCollection, TelemetryRecord,
     },
@@ -84,6 +84,10 @@ impl ArchiveDomain for NativeRange {
             return Err(DeliveryProblem::Integrity.error());
         }
         Ok(revision)
+    }
+
+    fn by_current_rules(description: &DerivedDiagnosisDescription) -> bool {
+        ChecksSynthesizer::analyzed(description)
     }
 
     fn ancestry(revision: &DiagnosticRevision) -> Result<Vec<DiagnosticAncestryReference<'_>>> {

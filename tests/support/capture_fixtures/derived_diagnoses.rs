@@ -1,6 +1,7 @@
 //! Controlled derived outputs consume the existing original revision corpus, not invented native observations.
 use super::{CollectionDescription, DiagnosticRevision, ExportedRecord, SourceObservation, TelemetryRecord};
 use crate::capture_fixtures::{
+    analyses_of_a_revision::{self, Case, Shown},
     diagnostics::{diagnostic_evidence, diagnostic_evidence_cases},
     fixture,
 };
@@ -12,7 +13,7 @@ use culprit_core::{
 use culprit_evidence::reader_contract::archive::{ArchiveDomain, ArchivedRow};
 use culprit_model::ComponentVersion;
 use culprit_model::{
-    Severity,
+    DatabaseIdentity, Severity,
     analysis_provenance::AnalysisOrigin,
     derived_diagnosis::{
         DerivedAttributionStatus, DerivedDiagnosisCounts, DerivedDisplayContext, DerivedGuidance, DerivedInputRole,
@@ -67,21 +68,7 @@ pub fn first_observation_evidence(
 ) -> (CollectionDescription, DerivedDiagnosis) {
     let (source, mut records) = diagnostic_evidence_cases().remove(if shared { 2 } else { 0 });
     if matches!(case, FirstObservationCase::LaterActive) {
-        let TelemetryRecord::Operational(row) = &mut records[0] else { unreachable!() };
-        let culprit_core::ObservationBody::DiagnosticRevision(previous) = &row.body else { unreachable!() };
-        let mut next = previous.episode.clone();
-        next.analysis = DiagnosticAnalysisStatus::Deferred;
-        next.issue = Some(DiagnosticAnalysisIssue::CostUnqualified);
-        let next =
-            DiagnosticRevision::between(Some(&previous.episode), next, previous.analyzed_at.as_str()).unwrap().unwrap();
-        assert_eq!(next.episode.lifecycle, DiagnosticLifecycle::Active);
-        row.key = next.id.clone();
-        let episode = next.episode.clone();
-        row.body = culprit_core::ObservationBody::DiagnosticRevision(Box::new(next));
-        let Some(TelemetryRecord::DiagnosticCheckpoint(checkpoint)) = records.get_mut(1) else { unreachable!() };
-        checkpoint.episodes = vec![episode];
-        checkpoint.id = checkpoint.expected_id().unwrap();
-        assert!(checkpoint.is_valid());
+        to_second_revision(&mut records);
     }
     let (mut derived_source, mut output) = from_history(source, records, false);
     if shared {
@@ -108,6 +95,25 @@ pub fn first_observation_evidence(
     (derived_source, output)
 }
 
+/// Turns the first recorded revision of an incident into the one that followed.
+fn to_second_revision(records: &mut [TelemetryRecord]) {
+    let TelemetryRecord::Operational(row) = &mut records[0] else { unreachable!() };
+    let culprit_core::ObservationBody::DiagnosticRevision(previous) = &row.body else { unreachable!() };
+    let mut next = previous.episode.clone();
+    next.analysis = DiagnosticAnalysisStatus::Deferred;
+    next.issue = Some(DiagnosticAnalysisIssue::CostUnqualified);
+    let next =
+        DiagnosticRevision::between(Some(&previous.episode), next, previous.analyzed_at.as_str()).unwrap().unwrap();
+    assert_eq!(next.episode.lifecycle, DiagnosticLifecycle::Active);
+    row.key = next.id.clone();
+    let episode = next.episode.clone();
+    row.body = culprit_core::ObservationBody::DiagnosticRevision(Box::new(next));
+    let Some(TelemetryRecord::DiagnosticCheckpoint(checkpoint)) = records.get_mut(1) else { unreachable!() };
+    checkpoint.episodes = vec![episode];
+    checkpoint.id = checkpoint.expected_id().unwrap();
+    assert!(checkpoint.is_valid());
+}
+
 /// The diagnosis by whose label a warehouse query finds this database.
 pub fn labeled_diagnosis(target: CollectionTarget, label: &str) -> (CollectionDescription, DerivedDiagnosis) {
     let (source, records) = diagnostic_evidence(target);
@@ -115,6 +121,57 @@ pub fn labeled_diagnosis(target: CollectionTarget, label: &str) -> (CollectionDe
     output.description.display.connection_alias = label.into();
     seal(&mut source, &mut output);
     (source, output)
+}
+
+/// The stored analyses of a case, in a database of their own that is found by the returned label. `current` stands for
+/// the rules that the installed views regard as their own.
+pub fn analyses_of_a_revision(
+    case: &Case,
+    current: &DerivedDiagnosisDescription,
+) -> (String, Vec<(CollectionDescription, DerivedDiagnosis)>) {
+    let label = format!("Analyses: {}", case.name);
+    let analyses = case.saved.iter().map(|saved| {
+        let database = DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            &format!("analyses of a revision, {}", case.name),
+            "private-diagnostic-host.internal",
+            54339,
+            None,
+        );
+        let (source, mut records) = diagnostic_evidence(database.into());
+        match saved.revision {
+            1 => {}
+            2 => to_second_revision(&mut records),
+            other => panic!("no original of revision {other}"),
+        }
+        let (mut source, mut output) = from_history(source, records, false);
+        let description = &mut output.description;
+        description.display.connection_alias.clone_from(&label);
+        description.analyzer = current.analyzer.clone();
+        description.rules_version = rules_version(saved.rules, current);
+        description.recorded_at = recorded_on(saved.day).to_rfc3339();
+        seal(&mut source, &mut output);
+        (source, output)
+    });
+    let analyses = analyses.collect();
+    (label, analyses)
+}
+
+/// The rules of a case as they are stored.
+pub fn rules_version(rules: &str, current: &DerivedDiagnosisDescription) -> String {
+    if rules == analyses_of_a_revision::CURRENT { current.rules_version.clone() } else { rules.to_owned() }
+}
+
+/// The other rules that analyzed a shown revision, in alphabetical order.
+pub fn hidden_rules(case: &Case, shown: &Shown) -> String {
+    let others = case.saved.iter().filter(|saved| saved.revision == shown.revision && saved.rules != shown.rules);
+    let others = others.map(|saved| saved.rules).collect::<std::collections::BTreeSet<_>>();
+    others.into_iter().collect::<Vec<_>>().join(",")
+}
+
+/// When the analyses of a case that were made on this day were recorded.
+pub fn recorded_on(day: i64) -> chrono::DateTime<chrono::Utc> {
+    culprit_model::parse_utc_instant("2020-01-01T12:01:00Z").unwrap() + chrono::Duration::days(day)
 }
 
 fn seal(source: &mut CollectionDescription, output: &mut DerivedDiagnosis) {

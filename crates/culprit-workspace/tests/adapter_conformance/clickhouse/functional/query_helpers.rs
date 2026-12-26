@@ -239,4 +239,5 @@ pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
     assert_eq!(count(server,&format!("FriendlySmokeIncidents(resource='{reference_label}',from=toDateTime64('2019-01-01',9,'UTC'),until=fromUnixTimestamp64Nano({after}),asof=fromUnixTimestamp64Nano({after})) WHERE Lifecycle='active' AND Revision=toDecimal128(2,0)")).await,1);
     assert_eq!(count(server,&format!("FriendlySmokeNewIncidents(resource='{reference_label}',from=fromUnixTimestamp64Nano({from}),until=fromUnixTimestamp64Nano({until}),asof=fromUnixTimestamp64Nano({after}))")).await,0,"conflicting first receipts cannot be collapsed into a known onset");
     assert_first_unavailable(server, &reference_label, after).await;
+    super::analyses::assert_shown_once(server, catalog, &output.description).await;
 }

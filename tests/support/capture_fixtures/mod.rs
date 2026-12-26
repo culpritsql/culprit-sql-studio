@@ -23,6 +23,8 @@ use culprit_model::{
 use culprit_protocol::{CollectionTarget, SampleHistoryDescription, activity::ActivityCounters};
 
 pub mod activity;
+#[path = "../analyses_of_a_revision.rs"]
+pub mod analyses_of_a_revision;
 pub mod backup_history;
 #[cfg(test)]
 pub mod baseline_profile;

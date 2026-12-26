@@ -53,6 +53,14 @@ test("an incident says how far the cause is known, who took part, and who waited
   incident.case = { ...incident.case, headline: null, status: "unestablished", confidence: { level: "low", reasons: [reason] }, impact: { score: 0, waiting: null, shares: [] }, claims: [], participants: { ...incident.case.participants, entries: [], edges: [] } };
   const unknown = renderToStaticMarkup(<ArchiveIncident value={value} />); expect(unknown).toContain(t("view.case.status.unestablished").replaceAll("'", "&#x27;")); expect(unknown).toContain(t("ui.archives.mechanism_unknown"));
 });
+test("an incident says where its analysis comes from, and only its own", () => {
+  const value = warehouseIncidentCase(); const incident = value.report.incidents[0]!;
+  const interpretation = { analysis_id: incident.analysis_id, revision_id: incident.entry.revision_id, rules_version: "rules-2", by_current_rules: false, others: [], explanation: "Made by other rules <b>." };
+  value.report.interpretations = [interpretation];
+  expect(renderToStaticMarkup(<ArchiveIncident value={value} />)).toContain("Made by other rules &lt;b&gt;.");
+  value.report.interpretations = [{ ...interpretation, revision_id: "another" }];
+  expect(renderToStaticMarkup(<ArchiveIncident value={value} />)).not.toContain("Made by other rules");
+});
 
 test("a session without SQL still shows its client and what it waited for", () => {
   const value = warehouseIncidentCase();

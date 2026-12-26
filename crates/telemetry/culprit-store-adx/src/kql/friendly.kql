@@ -70,6 +70,16 @@ tostring(pack_array(RevisionId,OriginalRecordedAt,Lifecycle,OriginalReference))
 tostring(pack_array(AnalysisId,DetailSha256,InputReadComplete,OutputCoverage,OutputLimitations,FindingEvaluations,ChangeEvaluations,ContextIssues,OriginalObservedFrom,OriginalObservedUntil,InputReferences,AnalysisOrigin,Language))
 }
 
+.create-or-alter function $NShownAnalyses(Rows:(ResourceId:string,TargetId:string,OriginalScopeId:string,OriginalSource:string,EpisodeId:string,ControllerVersion:long,Revision:decimal,RevisionId:string,RecordedAt:datetime,Analyzer:dynamic,RulesVersion:string,AnalysisId:string)) {
+Rows | where isnotnull(RecordedAt) and isnotnull(Revision)
+| extend ConfiguredRules=coalesce($NConfiguredInterpretation(Analyzer,RulesVersion),false)
+| summarize RecordedAt=max(RecordedAt) by ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision,RevisionId,ConfiguredRules,RulesVersion,AnalysisId
+| order by ResourceId asc,TargetId asc,OriginalScopeId asc,OriginalSource asc,EpisodeId asc,ControllerVersion asc,Revision asc,RevisionId asc,ConfiguredRules desc,RecordedAt desc,AnalysisId desc
+| extend CulpritRow=row_number()
+| extend CulpritShown=CulpritRow == 1 or ResourceId != prev(ResourceId) or TargetId != prev(TargetId) or OriginalScopeId != prev(OriginalScopeId) or OriginalSource != prev(OriginalSource) or EpisodeId != prev(EpisodeId) or ControllerVersion != prev(ControllerVersion) or Revision != prev(Revision) or RevisionId != prev(RevisionId)
+| summarize RecordedAt=take_anyif(RecordedAt,CulpritShown),AnalysisId=take_anyif(AnalysisId,CulpritShown),ConfiguredRules=take_anyif(ConfiguredRules,CulpritShown),OtherAnalyses=countif(not(CulpritShown)),OtherRulesVersions=make_set_if(RulesVersion,not(CulpritShown)) by ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision,RevisionId
+}
+
 .create-or-alter function $NOriginalRevisionCensus(Rows:(ResourceId:string,TargetId:string,OriginalScopeId:string,OriginalSource:string,EpisodeId:string,ControllerVersion:long,Revision:decimal,RevisionId:string,OriginalRecordedAt:datetime,Lifecycle:string,OriginalReference:dynamic)) {
 Rows | extend OriginalReference=tostring(OriginalReference)
 | extend OriginalSignature=$NOriginalSignature(RevisionId,OriginalRecordedAt,Lifecycle,OriginalReference),OriginalKnown=isnotempty(RevisionId) and isnotnull(OriginalRecordedAt) and Lifecycle in ("active","resolved","uncertain") and isnotnull(OriginalReference) and isnotempty(OriginalReference) and OriginalReference !in ("null","{}")
@@ -83,10 +93,10 @@ $NOriginalRevisionCensus(Rows) | where OriginalValid | project ResourceId,Target
 
 .create-or-alter function $NEpisodeCensus(Rows:(ResourceId:string,TargetId:string,OriginalScopeId:string,OriginalSource:string,EpisodeId:string,ControllerVersion:long,Revision:decimal,RevisionId:string,OriginalRecordedAt:datetime,Lifecycle:string,OriginalReference:dynamic,RecordedAt:datetime,Analyzer:dynamic,RulesVersion:string,AnalysisId:string,DetailSha256:string,InputReadComplete:bool,OutputCoverage:dynamic,OutputLimitations:dynamic,FindingEvaluations:dynamic,ChangeEvaluations:dynamic,ContextIssues:dynamic,OriginalObservedFrom:datetime,OriginalObservedUntil:datetime,InputReferences:dynamic,AnalysisOrigin:string,Language:string)) {
 let Interpretations=Rows
-    | extend ConfiguredAt=iff($NConfiguredInterpretation(Analyzer,RulesVersion) and isnotnull(RecordedAt),RecordedAt,datetime(null)),InterpretationSignature=$NInterpretationSignature(AnalysisId,DetailSha256,InputReadComplete,OutputCoverage,OutputLimitations,FindingEvaluations,ChangeEvaluations,ContextIssues,OriginalObservedFrom,OriginalObservedUntil,InputReferences,AnalysisOrigin,Language)
-    | summarize Signatures=make_set_if(InterpretationSignature,isnotnull(ConfiguredAt),2),UnknownSignatures=countif(isnotnull(ConfiguredAt) and isempty(InterpretationSignature)) by ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision,ConfiguredAt
-    | extend InterpretationValid=isnotnull(ConfiguredAt) and array_length(Signatures) == 1 and UnknownSignatures == 0
-    | summarize arg_max(ConfiguredAt,InterpretationValid) by ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision;
+    | join kind=leftsemi ($NShownAnalyses(Rows)) on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision,RevisionId,RecordedAt,AnalysisId
+    | extend InterpretationSignature=$NInterpretationSignature(AnalysisId,DetailSha256,InputReadComplete,OutputCoverage,OutputLimitations,FindingEvaluations,ChangeEvaluations,ContextIssues,OriginalObservedFrom,OriginalObservedUntil,InputReferences,AnalysisOrigin,Language)
+    | summarize Signatures=make_set(InterpretationSignature,2),UnknownSignatures=countif(isempty(InterpretationSignature)) by ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision
+    | project ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision,InterpretationValid=array_length(Signatures) == 1 and UnknownSignatures == 0;
 $NOriginalRevisionCensus(Rows)
 | join kind=leftouter Interpretations on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision
 | extend SelectedInterpretation=OriginalValid and isnotnull(Revision) and coalesce(InterpretationValid,false)
@@ -107,17 +117,17 @@ let Rows=OriginalRows;
 let Versions=Rows | summarize Revision=max(Revision) by ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion;
 Rows | join kind=leftsemi ($NConsistentOriginalKeys(Rows)) on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision
 | join kind=leftsemi Versions on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision
+| join kind=inner ($NShownAnalyses(Rows)) on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision,RevisionId,RecordedAt,AnalysisId
+| project-away ResourceId1,TargetId1,OriginalScopeId1,OriginalSource1,EpisodeId1,ControllerVersion1,Revision1,RevisionId1,RecordedAt1,AnalysisId1
 | join kind=leftsemi CompleteResources on ResourceId
 }
 
 .create-or-alter function $NHeads(asof:datetime) {
-$NHeadBasis(asof) | where $NConfiguredInterpretation(Analyzer,RulesVersion) and isnotnull(RecordedAt)
+$NHeadBasis(asof) | where isnotnull(RecordedAt)
 | extend InterpretationSignature=$NInterpretationSignature(AnalysisId,DetailSha256,InputReadComplete,OutputCoverage,OutputLimitations,FindingEvaluations,ChangeEvaluations,ContextIssues,OriginalObservedFrom,OriginalObservedUntil,InputReferences,AnalysisOrigin,Language)
-| order by ResourceId asc,TargetId asc,OriginalScopeId asc,OriginalSource asc,EpisodeId asc,ControllerVersion asc,RecordedAt desc
+| order by ResourceId asc,TargetId asc,OriginalScopeId asc,OriginalSource asc,EpisodeId asc,ControllerVersion asc
 | extend CulpritHeadRow=row_number()
 | extend CulpritEpStart=CulpritHeadRow == 1 or ResourceId != prev(ResourceId) or TargetId != prev(TargetId) or OriginalScopeId != prev(OriginalScopeId) or OriginalSource != prev(OriginalSource) or EpisodeId != prev(EpisodeId) or ControllerVersion != prev(ControllerVersion)
-| extend CulpritNotLatest=row_cumsum(iff(not(CulpritEpStart) and RecordedAt != prev(RecordedAt),1,0),CulpritEpStart)
-| where CulpritNotLatest == 0
 | extend CulpritEpOrd=row_number(1,CulpritEpStart),
     CulpritSigConflict=iff(isempty(InterpretationSignature) or (not(CulpritEpStart) and InterpretationSignature != prev(InterpretationSignature)),1,0)
 | order by ResourceId desc,TargetId desc,OriginalScopeId desc,OriginalSource desc,EpisodeId desc,ControllerVersion desc,CulpritEpOrd desc
@@ -125,7 +135,7 @@ $NHeadBasis(asof) | where $NConfiguredInterpretation(Analyzer,RulesVersion) and 
 | extend CulpritEpEnd=CulpritRevRow == 1 or ResourceId != prev(ResourceId) or TargetId != prev(TargetId) or OriginalScopeId != prev(OriginalScopeId) or OriginalSource != prev(OriginalSource) or EpisodeId != prev(EpisodeId) or ControllerVersion != prev(ControllerVersion)
 | extend CulpritConflicts=row_cumsum(CulpritSigConflict,CulpritEpEnd)
 | where CulpritEpOrd == 1 and CulpritConflicts == 0
-| project-away InterpretationSignature,CulpritHeadRow,CulpritEpStart,CulpritNotLatest,CulpritEpOrd,CulpritSigConflict,CulpritRevRow,CulpritEpEnd,CulpritConflicts
+| project-away InterpretationSignature,CulpritHeadRow,CulpritEpStart,CulpritEpOrd,CulpritSigConflict,CulpritRevRow,CulpritEpEnd,CulpritConflicts
 }
 
 .create-or-alter function $NIncidentWindow(window_from:datetime,window_until:datetime,asof:datetime) {
@@ -133,7 +143,7 @@ $NHeads(asof) | where window_from >= $FROM and window_from < window_until and wi
 | where (OriginalObservedFrom < window_until and OriginalObservedUntil >= window_from) or (OriginalIntervalFrom < window_until and OriginalIntervalUntil >= window_from) or (OriginalRecordedAt >= window_from and OriginalRecordedAt < window_until)
 | project ResourceId,ConnectionAlias,DatabaseName,DatabaseNameKnown=HasDatabaseName,Environment,EnvironmentKnown=HasEnvironment,Title,Lifecycle,EnrichmentStatus,VictimSummary,AttributionStatus,Participants,WaitEdges,SharedWaits,ResponsibleParts,Headline,HeadlineKnown=HasHeadline,Claims,Score,Waiting,Confidence,ConfidenceReasons,DeveloperAction,Verification,
     OriginalRecordedAt,OriginalObservedFrom,OriginalObservedUntil,OriginalIntervalFrom,OriginalIntervalUntil,OriginalScope,OriginalScopeId,OriginalSource,TargetId,EpisodeId,ControllerVersion,Revision,RevisionId,
-    Details,InterpretationRecordedAt=RecordedAt,RulesVersion,Analyzer,InputReadComplete,OutputCoverage,OutputLimitations,ContextIssues
+    Details,InterpretationRecordedAt=RecordedAt,RulesVersion,Analyzer,InputReadComplete,OutputCoverage,OutputLimitations,ContextIssues,ConfiguredRules,OtherAnalyses,OtherRulesVersions
 }
 
 .create-or-alter function $NIncidents(resource:string,window_from:datetime,window_until:datetime,asof:datetime) {
@@ -143,10 +153,11 @@ $NIncidentWindow(window_from,window_until,asof) | join kind=leftsemi Matches on 
 
 
 .create-or-alter function $NHistoryWindow(window_from:datetime,window_until:datetime,asof:datetime) {
-$NIncidentRows(asof) | where window_from >= $FROM and window_from < window_until and window_until <= asof and ($ANALYZER_MATCH) and RulesVersion == $RULES
-| where OriginalRecordedAt >= window_from and OriginalRecordedAt < window_until
+let Rows=materialize($NIncidentRows(asof) | where window_from >= $FROM and window_from < window_until and window_until <= asof
+    | where OriginalRecordedAt >= window_from and OriginalRecordedAt < window_until);
+Rows | join kind=inner ($NShownAnalyses(Rows)) on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision,RevisionId,RecordedAt,AnalysisId
 | project ResourceId,ConnectionAlias,DatabaseName,DatabaseNameKnown=HasDatabaseName,Title,Lifecycle,EnrichmentStatus,OriginalRecordedAt,OriginalObservedFrom,OriginalObservedUntil,OriginalScope,OriginalScopeId,OriginalSource,TargetId,EpisodeId,ControllerVersion,Revision,RevisionId,
-    VictimSummary,AttributionStatus,Participants,WaitEdges,SharedWaits,ResponsibleParts,Headline,HeadlineKnown=HasHeadline,Claims,Score,Waiting,Confidence,ConfidenceReasons,DeveloperAction,Verification,Details,InterpretationRecordedAt=RecordedAt,RulesVersion,Analyzer,InputReadComplete,OutputCoverage,OutputLimitations,ContextIssues
+    VictimSummary,AttributionStatus,Participants,WaitEdges,SharedWaits,ResponsibleParts,Headline,HeadlineKnown=HasHeadline,Claims,Score,Waiting,Confidence,ConfidenceReasons,DeveloperAction,Verification,Details,InterpretationRecordedAt=RecordedAt,RulesVersion,Analyzer,InputReadComplete,OutputCoverage,OutputLimitations,ContextIssues,ConfiguredRules,OtherAnalyses,OtherRulesVersions
 }
 
 .create-or-alter function $NIncidentHistory(resource:string,window_from:datetime,window_until:datetime,asof:datetime) {
@@ -189,7 +200,7 @@ $NHeads(asof) | where window_from >= $FROM and window_from < window_until and wi
 | join kind=leftsemi CompleteResources on ResourceId
 | join kind=inner First on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion
 | project ResourceId,EpisodeId,ControllerVersion,OriginalScopeId,OriginalSource,TargetId,FirstRecordedObservation,ConnectionAlias,DatabaseName,Title,Lifecycle,EnrichmentStatus,VictimSummary,AttributionStatus,Participants,WaitEdges,SharedWaits,ResponsibleParts,Headline,HeadlineKnown=HasHeadline,Claims,Score,Waiting,Confidence,ConfidenceReasons,DeveloperAction,Verification,
-    OriginalRecordedAt,OriginalObservedFrom,OriginalObservedUntil,OriginalIntervalFrom,OriginalIntervalUntil,Revision,RevisionId,InterpretationRecordedAt=RecordedAt,OutputLimitations,ContextIssues
+    OriginalRecordedAt,OriginalObservedFrom,OriginalObservedUntil,OriginalIntervalFrom,OriginalIntervalUntil,Revision,RevisionId,InterpretationRecordedAt=RecordedAt,OutputLimitations,ContextIssues,ConfiguredRules,OtherAnalyses,OtherRulesVersions
 }
 
 .create-or-alter function $NNewIncidents(resource:string,window_from:datetime,window_until:datetime,asof:datetime) {

@@ -79,6 +79,6 @@ export function warehouseIncidentCase(marker = "", database = "b".repeat(64)): W
     database, from: "2026-11-22T09:55:00Z", until: "2026-11-22T10:05:00Z", recorded_before: "2026-11-22T12:00:00Z", discovery_complete: false,
     incidents: [{ analysis_id: "c".repeat(64), database, display: { connection_alias: "historical", environment: null, database_name: "db" }, entry, original_interval: null, revision_reference: revisionReference,
       messages, victim_summary, engine: "mssql", case: known, earlier: null, developer_action, verification }],
-    analyses: [], history, relationships: [], gaps: [], archive_work: { selected_rows: 0, queries: 1, pages: 1, returned_rows: 0, response_bytes: 2n, expanded_bytes: 0n, proof_bytes: 3n, recovery_objects: 0, recovery_bytes: 0n }, candidate_rows: 1,
+    interpretations: [], analyses: [], history, relationships: [], gaps: [], archive_work: { selected_rows: 0, queries: 1, pages: 1, returned_rows: 0, response_bytes: 2n, expanded_bytes: 0n, proof_bytes: 3n, recovery_objects: 0, recovery_bytes: 0n }, candidate_rows: 1,
   } };
 }

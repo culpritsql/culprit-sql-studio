@@ -28,6 +28,7 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc};
 const USER: &str = "culprit_fixture";
 const PASSWORD: &str = "owned-fixture-password";
+mod analyses;
 mod evidence;
 mod query_store;
 mod waits;

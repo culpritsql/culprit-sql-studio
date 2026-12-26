@@ -78,6 +78,9 @@ pub fn artifact_choices<'a, I: ArchivedIncident + 'a, P: PublishedAnswers>(
 
 pub trait ArchivedIncident: Clone + PartialEq + Serialize + EngineOwners<EngineId> + Send + Sync {
     fn analysis_id(&self) -> &str;
+    /// Whether two analyses of the same revision say the same. Compare the copies that are ready for the reader, so
+    /// that a sentence that was only reworded since is no difference.
+    fn same_result(&self, other: &Self) -> bool;
     fn database(&self) -> Option<&IncidentDatabaseSelector>;
     fn entry(&self) -> &IncidentHistoryEntry;
     /// Refresh only the copy returned after authenticating the archived evidence.
@@ -92,6 +95,13 @@ pub trait ArchivedIncident: Clone + PartialEq + Serialize + EngineOwners<EngineI
 impl ArchivedIncident for DerivedIncident {
     fn analysis_id(&self) -> &str {
         &self.analysis_id
+    }
+    fn same_result(&self, other: &Self) -> bool {
+        // What the database was called at the time says nothing about the incident.
+        let mut other = other.clone();
+        other.analysis_id.clone_from(&self.analysis_id);
+        other.display.clone_from(&self.display);
+        *self == other
     }
     fn database(&self) -> Option<&IncidentDatabaseSelector> {
         self.database.as_ref()
@@ -258,6 +268,8 @@ pub trait ArchiveDomain:
         entry: &IncidentHistoryEntry,
         description: &DerivedDiagnosisDescription,
     ) -> Result<&'a Self::Revision>;
+    /// Whether the rules that this build ships made the analysis.
+    fn by_current_rules(description: &DerivedDiagnosisDescription) -> bool;
     fn ancestry(revision: &Self::Revision) -> Result<Vec<DiagnosticAncestryReference<'_>>>;
     fn history<'a>(
         revisions: impl Iterator<Item = (&'a Self::Revision, &'a DiagnosticEvidenceRef)>,

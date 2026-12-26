@@ -112,6 +112,7 @@ fn report(request: &WarehouseWindowQuery, section: CollectedWindowSection) -> Wa
             recorded_before: request.as_of.clone(),
             discovery_complete: true,
             incidents: vec![],
+            interpretations: vec![],
             analyses: vec![],
             history,
             relationships: vec![],

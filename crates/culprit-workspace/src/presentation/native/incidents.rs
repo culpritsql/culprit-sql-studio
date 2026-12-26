@@ -32,6 +32,9 @@ pub fn incidents(report: &IncidentReadReport) -> String {
             output.push('\n');
         }
         output.push_str(&t!("incident.cli.victim", victim = preview(&incident.victim_summary)));
+        if let Some(interpretation) = report.interpretation(&incident.analysis_id, &incident.entry.revision_id) {
+            append(&mut output, preview(&interpretation.explanation));
+        }
         append_case(&mut output, &incident.engine, &incident.case);
         if incident.case.claims.is_empty() {
             append(&mut output, t!("incident.cli.mechanism_unknown"));
@@ -160,6 +163,7 @@ mod tests {
             recorded_before: "2020-01-01T13:00:00Z".into(),
             discovery_complete: true,
             incidents: vec![incident],
+            interpretations: vec![],
             analyses: vec![],
             history,
             relationships: vec![],

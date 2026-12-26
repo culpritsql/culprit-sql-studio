@@ -5,7 +5,7 @@ use super::*;
 use culprit_core::{DerivedIncident, IncidentAnalysisContext, IncidentEvidenceRelationship, IncidentReadReport};
 use culprit_model::{EngineId, error::Result, time::TelemetryInterval};
 use culprit_protocol::{
-    CollectedEvidenceMetrics, IncidentDatabaseSelector, IncidentReadGap,
+    CollectedEvidenceMetrics, IncidentDatabaseSelector, IncidentInterpretation, IncidentReadGap, OtherInterpretation,
     reports::incident_history_report::{IncidentHistoryEntry, IncidentHistoryEvidence},
 };
 use culprit_protocol::{
@@ -63,7 +63,7 @@ impl<'a> Presentation<'a> {
             source_context: culprit_model::t!("mcp.incident.source_context"),
             incidents_available: report.incidents.len(),
             incidents_omitted: 0,
-            incidents: report.incidents.iter().take(INCIDENT_LIMIT).map(Incident::new).collect(),
+            incidents: report.incidents.iter().take(INCIDENT_LIMIT).map(|row| Incident::new(report, row)).collect(),
             history: History::new(&report.history),
             relationships_available: report.relationships.len(),
             relationships_omitted: 0,
@@ -258,6 +258,8 @@ impl<'a> HistoryEvidence<'a> {
 struct Incident<'a> {
     analysis_id: &'a str,
     engine: &'a EngineId,
+    /// Set if other rules made this analysis or others of the same state exist.
+    interpretation: Option<Interpretation<'a>>,
     entry: HistoryEntry<'a>,
     original_interval: &'a Option<TelemetryInterval>,
     revision_reference: &'a DiagnosticEvidenceRef,
@@ -269,9 +271,10 @@ struct Incident<'a> {
     text_truncated: bool,
 }
 impl<'a> Incident<'a> {
-    fn new(row: &'a DerivedIncident) -> Self {
+    fn new(report: &'a IncidentReadReport, row: &'a DerivedIncident) -> Self {
         Self {
             analysis_id: &row.analysis_id,
+            interpretation: report.interpretation(&row.analysis_id, &row.entry.revision_id).map(Interpretation::new),
             engine: &row.engine,
             entry: HistoryEntry::new(&row.entry),
             original_interval: &row.original_interval,
@@ -286,9 +289,36 @@ impl<'a> Incident<'a> {
         }
     }
     fn complete(&self) -> bool {
-        !self.text_truncated && self.entry.complete() && self.case.complete()
+        !self.text_truncated
+            && self.entry.complete()
+            && self.interpretation.as_ref().is_none_or(Interpretation::complete)
+            && self.case.complete()
     }
     fn trim(&mut self) -> bool {
         self.case.trim()
+    }
+}
+#[derive(Serialize)]
+struct Interpretation<'a> {
+    explanation: String,
+    rules_version: &'a str,
+    by_current_rules: bool,
+    others: Vec<&'a OtherInterpretation>,
+    others_omitted: usize,
+    text_truncated: bool,
+}
+impl<'a> Interpretation<'a> {
+    fn new(row: &'a IncidentInterpretation) -> Self {
+        Self {
+            explanation: preview(&row.explanation),
+            rules_version: &row.rules_version,
+            by_current_rules: row.by_current_rules,
+            others: row.others.iter().take(CONTEXT_LIMIT).collect(),
+            others_omitted: row.others.len().saturating_sub(CONTEXT_LIMIT),
+            text_truncated: truncated(&row.explanation),
+        }
+    }
+    fn complete(&self) -> bool {
+        self.others_omitted == 0 && !self.text_truncated
     }
 }

@@ -1894,6 +1894,7 @@ mod tests {
                 verification: messages.verification.render(),
                 messages,
             }],
+            interpretations: vec![],
             analyses: vec![],
             history,
             relationships: vec![],

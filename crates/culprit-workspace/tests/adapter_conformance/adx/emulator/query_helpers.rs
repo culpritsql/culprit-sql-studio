@@ -1,5 +1,6 @@
 use culprit_core::evidence::CommittedRange;
 use culprit_protocol::{DiagnosticLifecycle, TelemetryStream};
+mod analyses;
 pub(crate) mod census;
 mod deployment;
 mod eligibility;
@@ -440,5 +441,7 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
         vec![vec![json!("ambiguous-label")]],
         "two published native resource targets cannot be selected by one shared display label"
     );
+    analyses::assert_shown_once(emulator, catalog, &output.description).await;
+    census::assert_published_counts(emulator, &after).await;
     query_store::assert_shared_cases(emulator, catalog).await;
 }

@@ -146,7 +146,8 @@ pub(in crate::replay) async fn select<'a, D: ArchiveDomain>(
         return Err(capacity());
     }
     assembly.render_incidents()?;
-    check_size(&(&originals, &published, assembly.incidents.values().collect::<Vec<_>>(), &relationships, &gaps))?;
+    let incidents = (assembly.incidents.values().collect::<Vec<_>>(), &assembly.interpretations);
+    check_size(&(&originals, &published, incidents, &relationships, &gaps))?;
     assembly.session.check()?;
     Ok(SelectedWindow {
         assembly,

@@ -19,8 +19,8 @@ use culprit_model::{
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
 use culprit_protocol::{
-    IncidentDatabaseSelector, PublishedResourceCoverage, PublishedResourceGap, PublishedResourceRequest,
-    PublishedResourceSelector, PublishedResourceTime,
+    IncidentDatabaseSelector, IncidentInterpretation, OtherInterpretation, PublishedResourceCoverage,
+    PublishedResourceGap, PublishedResourceRequest, PublishedResourceSelector, PublishedResourceTime,
     derived_diagnosis::{
         DerivedCase, DerivedClaim,
         participants::{
@@ -286,6 +286,7 @@ pub(in crate::tools) fn report(database: &culprit_model::identity::DatabaseIdent
             verification: messages.verification.render(),
             messages,
         }],
+        interpretations: vec![],
         analyses: vec![],
         history,
         relationships: vec![],
@@ -1023,6 +1024,45 @@ fn a_long_text_is_cut_and_the_answer_says_so() {
     let text = output["incidents"][0]["victim_summary"].as_str().unwrap();
     assert!(text.starts_with('\n') && text.ends_with('…'));
     assert!(text.chars().count() <= 1025);
+}
+
+#[test]
+fn an_analysis_by_other_rules_says_so_and_cut_others_are_counted() {
+    let host = Host::new();
+    let mut report = report(&host.database());
+    assert_eq!(presentation::value(&report).unwrap()["incidents"][0]["interpretation"], Value::Null);
+    let shown = &report.incidents[0];
+    let other = OtherInterpretation {
+        analysis_id: digest(b"another analysis"),
+        rules_version: "rules-1".into(),
+        recorded_at: "2020-01-01T12:00:00Z".into(),
+        same_result: false,
+    };
+    report.interpretations = vec![IncidentInterpretation {
+        analysis_id: shown.analysis_id.clone(),
+        revision_id: shown.entry.revision_id.clone(),
+        rules_version: "rules-2".into(),
+        by_current_rules: false,
+        others: vec![other; 16],
+        explanation: "Made by other rules.".into(),
+    }];
+    let output = presentation::value(&report).unwrap();
+    let interpretation = &output["incidents"][0]["interpretation"];
+    assert_eq!(interpretation["explanation"], "Made by other rules.");
+    assert_eq!(
+        (&interpretation["rules_version"], &interpretation["by_current_rules"]),
+        (&json!("rules-2"), &json!(false))
+    );
+    assert_eq!(interpretation["others"].as_array().unwrap().len(), 16);
+    assert_eq!((&interpretation["others_omitted"], &output["presentation_complete"]), (&json!(0), &json!(true)));
+    let others = &mut report.interpretations[0].others;
+    others.push(others[0].clone());
+    let output = presentation::value(&report).unwrap();
+    assert_eq!(output["incidents"][0]["interpretation"]["others_omitted"], 1);
+    assert_eq!(output["presentation_complete"], false);
+    // An entry about another revision isn't about this incident.
+    report.interpretations[0].revision_id = digest(b"another revision");
+    assert_eq!(presentation::value(&report).unwrap()["incidents"][0]["interpretation"], Value::Null);
 }
 
 struct DelayedResources {

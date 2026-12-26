@@ -35,6 +35,7 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 mod ancestry;
+mod interpretation;
 mod named;
 mod records;
 pub(in crate::replay) mod window;
@@ -157,6 +158,7 @@ struct Assembly<'a, D: ArchiveDomain> {
     incidents: BTreeMap<(String, String), D::Incident>,
     input_captures: BTreeMap<String, (DiagnosticEvidenceRef, DerivedInputReference)>,
     analyses: BTreeMap<String, AnalysisContext>,
+    interpretations: Vec<culprit_protocol::IncidentInterpretation>,
     gaps: Vec<IncidentReadGap>,
     candidate_rows: u32,
     capture_limit: usize,
@@ -174,6 +176,7 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
             incidents: BTreeMap::new(),
             input_captures: BTreeMap::new(),
             analyses: BTreeMap::new(),
+            interpretations: vec![],
             gaps: vec![],
             candidate_rows: 0,
             capture_limit: MAX_INCIDENT_CAPTURES,
@@ -246,7 +249,7 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
             self.session.check()?;
             incident.refresh_for_reader()?;
         }
-        Ok(())
+        self.choose_analyses()
     }
 
     fn admit_retained(&self) -> Result<()> {
@@ -298,6 +301,7 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
             recorded_before: request.recorded_before.clone(),
             discovery_complete: self.gaps.is_empty(),
             incidents: std::mem::take(&mut self.incidents).into_values().collect(),
+            interpretations: std::mem::take(&mut self.interpretations),
             analyses: std::mem::take(&mut self.analyses).into_values().collect(),
             history,
             relationships,

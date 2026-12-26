@@ -18,9 +18,7 @@ impl PublishedAnswers for WindowPublishedAnalysis {
         read_complete: bool,
     ) -> Self {
         use crate::retained_synthesis::{ChecksSynthesizer, checks_synthesis::BUILTIN_RULES_VERSION};
-        let rules = if context.description.rules_version == BUILTIN_RULES_VERSION
-            && context.description.analyzer == ChecksSynthesizer::builtin_analyzer()
-        {
+        let rules = if ChecksSynthesizer::analyzed(&context.description) {
             WindowPublishedRules::MatchesCurrentBuiltin
         } else {
             WindowPublishedRules::OtherRules { expected: BUILTIN_RULES_VERSION.into() }

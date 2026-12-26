@@ -178,6 +178,27 @@ fn normal_packs_bind_human_labels_and_windows_as_typed_values_and_keep_alert_sta
 }
 
 #[test]
+fn each_revision_shows_the_analysis_by_the_configured_rules_or_else_the_newest_and_one_view_says_so() {
+    let assets = configured(binding()).unwrap();
+    let definition = |name: &str| {
+        let start = format!("CREATE OR REPLACE VIEW Pilot{name} ");
+        assets.commands.iter().find(|command| command.starts_with(&start)).unwrap()
+    };
+    let analyses = definition("Analyses");
+    let order = "ORDER BY isNull(RecordedAt),ConfiguredRules DESC,RecordedAt DESC,AnalysisId DESC";
+    assert_eq!(analyses.matches(order).count(), 2);
+    for view in ["HeadBasis", "HistoryWindow"] {
+        assert!(definition(view).contains("AnalysisRank=1 AND isNotNull(RecordedAt)"), "{view}");
+    }
+    let readers = assets.commands.iter().filter(|command| command.contains("FROM PilotAnalyses("));
+    assert_eq!(readers.count(), 2, "the originals and the history");
+    assert!(definition("Heads").contains("BodyVersions=1"), "copies of one analysis that contradict each other");
+    for window in ["IncidentWindow", "HistoryWindow", "NewIncidentWindow"] {
+        assert!(definition(window).contains("OtherRulesVersions"), "{window}");
+    }
+}
+
+#[test]
 fn every_view_is_installed_after_the_ones_that_it_reads() {
     let assets = configured(binding()).unwrap();
     let name = |command: &str| {

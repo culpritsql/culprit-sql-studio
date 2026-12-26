@@ -96,6 +96,10 @@ impl ChecksSynthesizer {
             option_env!("CULPRIT_BUILD_REVISION").or(option_env!("GITHUB_SHA")),
         )
     }
+    /// Whether the rules that this build ships made the analysis.
+    pub fn analyzed(description: &culprit_protocol::derived_diagnosis::DerivedDiagnosisDescription) -> bool {
+        description.rules_version == BUILTIN_RULES_VERSION && description.analyzer == Self::builtin_analyzer()
+    }
     /// The replay service selects the ordered original proofs. Complete the cross-record authority
     /// checks before consulting the roster, running any check or returning a native projection.
     pub fn prepare<'a>(

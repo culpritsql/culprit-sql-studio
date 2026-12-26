@@ -115,6 +115,7 @@ pub(crate) fn incident_report() -> culprit_core::IncidentReadReport {
         recorded_before: "2020-01-01T13:00:00Z".into(),
         discovery_complete: false,
         incidents: vec![incident],
+        interpretations: vec![],
         analyses: vec![],
         history,
         relationships: vec![],
@@ -142,6 +143,24 @@ fn human_incident_output_never_calls_a_candidate_responsible_and_escapes_databas
     }
     assert_eq!(row["case"]["status"], "candidates-only");
     assert_eq!(row["case"]["participants"]["entries"][0]["client"]["application"], "native-app");
+}
+
+#[test]
+fn an_incident_says_when_other_rules_analyzed_it() {
+    let mut report = incident_report();
+    let shown = &report.incidents[0];
+    report.interpretations = vec![culprit_protocol::IncidentInterpretation {
+        analysis_id: shown.analysis_id.clone(),
+        revision_id: shown.entry.revision_id.clone(),
+        rules_version: "rules-2".into(),
+        by_current_rules: false,
+        others: vec![],
+        explanation: "Made by other rules\u{1b}.".into(),
+    }];
+    let text = native::incidents(&report);
+    assert!(text.contains("\nMade by other rules\\u{1b}.\n"), "{text}");
+    report.interpretations[0].analysis_id = "another".into();
+    assert!(!native::incidents(&report).contains("Made by other rules"));
 }
 
 fn analysis_context(report: &culprit_core::IncidentReadReport) -> culprit_core::IncidentAnalysisContext {

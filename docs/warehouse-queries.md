@@ -12,8 +12,9 @@ culprit collect queries --config archive.json --name Pilot \
 ```
 
 Use the actual collector rules/package/build identity; `--analyzer-revision` selects a recorded build revision when
-present. There is no lexical “latest rules” policy. A mismatching interpretation is unavailable, rather than an
-older active incident. `--history-from` is a retained-publication lower bound, not a complete-history assertion.
+present. There is no lexical “latest rules” policy. An incident that these rules have not analyzed yet is shown with
+the newest analysis by other rules, so an open incident stays visible after an upgrade. Findings and changes come
+from the configured rules only. `--history-from` is a retained-publication lower bound, not a complete-history assertion.
 
 Generation opens the configured original-evidence root through the existing bounded evidence session and validates
 the actual namespace. Contract, schema and store IDs are embedded in the functions/views; operators do not enter
@@ -200,10 +201,14 @@ filled from a target, endpoint or current connection. Resource IDs are internal 
 scope remains independent in returned rows. Caller labels are database-supplied claims, not service/team ownership.
 
 Incidents first select the greatest exact controller revision within each original target/source/scope/episode and
-controller version, across all interpretation versions. The configured analyzer/rules then select its interpretation
-of that exact revision. Only an unambiguous latest interpretation body is selected; synthesis time chooses wording
-of the same original revision, never an execution or causal edge. Missing newer interpretation does not revive an
-older active row. Missing incident rows in an already published capture also withhold heads rather than reviving an
+controller version, across all interpretation versions. Each revision then appears once, however many versions of the
+rules analyzed it. It shows the analysis by the configured rules. If there is none, it shows the newest one by other
+rules. `ConfiguredRules` says which of the two it is. `OtherAnalyses` counts the analyses that are not shown and
+`OtherRulesVersions` names their rules. The views only choose a row and don't compare results. When Culprit opens an
+incident, it says whether the other analyses agree. The functions and views whose names end in `Rows` keep a row for
+every analysis. An analysis that was stored twice with different content shows nothing: Status then counts the
+incident in `UnselectedIncidentHeads` and reports `head-interpretation-unavailable`. A newer revision is never given
+up for an older one with an analysis by the configured rules. Missing incident rows in an already published capture also withhold heads rather than reviving an
 older active row. Resolved heads remain readable, and IncidentHistory retains original revisions.
 
 Window filters use explicit original UTC capture/interval/controller-recorded bounds, not native offset-free
