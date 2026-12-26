@@ -274,6 +274,16 @@ known: `unestablished`, `actor-only`, `candidates-only`, `narrowed`, `part-confi
 | `SharedWaits` | In an incident, how many requests waited for one page or lock at one moment, by wait type |
 | `ResponsibleParts` | What is responsible without being a statement: a job, a setting, a schema change, maintenance or a limit |
 
+Every proof and every reason names its `evidence`, the rows that show it. A poll shows who waited for whom. Which
+statement took the lock is asked right after it, and that answer is in no row. The proof then has `said_in`, the read in
+which the server said so. This query opens it with the value of `said_in.capture.observation_id`:
+
+```kusto
+CulpritPublishedRangesV1
+| where ObservationId == "the value of observation_id"
+| project CollectedFrom, CollectedUntil, Locks = SourceDescription.observation.data.locks
+```
+
 ## Alerts over recorded answers
 
 A new-recorded-incident query joins original revision1's collector record time to the latest canonical head. It

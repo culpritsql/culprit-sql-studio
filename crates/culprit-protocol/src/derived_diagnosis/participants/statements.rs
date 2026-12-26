@@ -80,6 +80,15 @@ impl DerivedParticipantStatement {
     }
 
     /// What each reason or proof was seen with.
+    pub fn relations(&self) -> impl Iterator<Item = &DerivedRelation> {
+        let (reasons, proven): (&[DerivedReason], &[DerivedRelation]) = match self {
+            Self::Suffered { .. } | Self::Current { .. } | Self::Previous { .. } => (&[], &[]),
+            Self::Supported { support, .. } => (support, &[]),
+            Self::Disputed { statement, .. } | Self::Responsible { statement } => (&[], &statement.relations),
+        };
+        reasons.iter().flat_map(|reason| &reason.relations).chain(proven)
+    }
+
     pub(super) fn relations_mut(&mut self) -> impl Iterator<Item = &mut DerivedRelation> {
         let (reasons, proven): (&mut [DerivedReason], &mut [DerivedRelation]) = match self {
             Self::Suffered { .. } | Self::Current { .. } | Self::Previous { .. } => (&mut [], &mut []),
@@ -495,6 +504,11 @@ impl DerivedStatementProof {
         }
     }
 
+    /// The server was asked for it after the wait was seen, and no row of the evidence shows what it answered.
+    fn is_an_answer(&self) -> bool {
+        matches!(self, Self::StatementTransaction { .. })
+    }
+
     /// Only a statement that ran has a request, a task, a reservation or a transaction.
     fn fits_identity(&self, identity: &DerivedStatementIdentity) -> bool {
         matches!(self, Self::MeasuredWork) || matches!(identity, DerivedStatementIdentity::Native(_))
@@ -731,6 +745,7 @@ impl ResponsibleStatement {
             && self.statement.identity.as_ref().is_some_and(|identity| self.proof.fits_identity(identity))
             && are_named(&self.relations)
             && cited(&self.evidence)
+            && (!self.proof.is_an_answer() || self.relations.iter().all(|relation| relation.said_in.is_some()))
     }
 
     fn checked(self) -> Result<Self> {

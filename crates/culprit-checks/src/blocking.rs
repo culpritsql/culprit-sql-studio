@@ -23,7 +23,7 @@ mod wording;
 mod worth;
 pub use activity::from_activity;
 pub use cases::{OpenCase, WaitCase};
-pub use earlier_texts::{EarlierRead, about_earlier_texts, earlier_texts};
+pub use earlier_texts::{ChainRead, about_earlier_texts, earlier_texts};
 pub(crate) use focus::focused_root;
 pub use graph::analyze_graph_in;
 pub(crate) use last_request::lock_start;

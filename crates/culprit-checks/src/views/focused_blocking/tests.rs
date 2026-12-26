@@ -1,8 +1,17 @@
 //! What a look at one waiting request says, and which gaps it admits.
 use super::*;
-use crate::views::activity_fixture::{Point, frame, owner, quiet, receipts, running, source, waiting};
-use culprit_model::{coverage::StateSourceCoverage, error::ErrorCode};
-use culprit_protocol::activity::{ActivityRequestFocus, BlockingClosureDescription};
+use crate::views::activity_fixture::{Point, Source, frame, owner, quiet, receipts, running, source, waiting};
+use culprit_model::{
+    NativeIdentity,
+    coverage::StateSourceCoverage,
+    derived_diagnosis::DerivedLockBasis,
+    error::ErrorCode,
+    plan::DefinitionPayload,
+    wait_resources::{ObservedWaitResource, WaitResourceKind},
+};
+use culprit_protocol::activity::{
+    ActivityRequestFocus, BlockingClosureDescription, ChainAnswer, ChainMember, HeldLock, LockTaker,
+};
 
 type Change = fn(&mut Look);
 type Report<Progress = ()> = BlockingReport<(), Progress, (), ()>;
@@ -68,13 +77,20 @@ impl Look {
         }
         let seen = if self.complete { rows } else { &rows[..1] };
         let frame = frame(&source, seen, self.complete);
+        let result = self.read(&source, rows);
+        let maintenance = crate::views::maintenance::explain(&frame, seen).unwrap();
+        let closure = FocusedClosure { frame: &frame, result: &result };
+        closure.report(self.edges, None, maintenance, progress, (), ()).unwrap()
+    }
+
+    fn read(&self, source: &Source, rows: &[Point]) -> ActivityBlockingFocusResult<Point> {
         let original = rows[0].clone();
-        let result = ActivityBlockingFocusResult {
+        ActivityBlockingFocusResult {
             left_out: 0,
             answers: Vec::new(),
             missing: Vec::new(),
             focus: ActivityRequestFocus {
-                parent: receipts(&source, rows).remove(0),
+                parent: receipts(source, rows).remove(0),
                 target: source.target.clone(),
                 partition: source.partition.clone(),
                 database_writable: Some(true),
@@ -93,15 +109,41 @@ impl Look {
                 max_depth: 3,
                 max_participants: 2,
             },
-        };
-        let maintenance = crate::views::maintenance::explain(&frame, seen).unwrap();
-        let closure = FocusedClosure { frame: &frame, result: &result };
-        closure.report(self.edges, None, maintenance, progress, (), ()).unwrap()
+        }
     }
 
     fn admits(self, limit: &ReportText) -> bool {
         self.report().limitations.contains(limit)
     }
+}
+
+/// An incident names this read as its proof. So the operator's store has to show what the server said in it.
+#[test]
+fn the_store_shows_what_the_server_said_about_a_lock_and_no_sql() {
+    let rows = two();
+    let source = source(rows.len());
+    let mut read = Look::default().read(&source, &rows);
+    let published = |read: &ActivityBlockingFocusResult<Point>| {
+        let context = read.published_context(&source.snapshot).unwrap();
+        serde_json::to_value(context).unwrap()["data"]["locks"].clone()
+    };
+    assert_eq!(published(&read), serde_json::Value::Null);
+    let resource = ObservedWaitResource { kind: WaitResourceKind::DataLock, native: NativeIdentity::new("row 7") };
+    let seen_at = source.snapshot.at.clone();
+    let said = LockTaker::Statement { basis: DerivedLockBasis::ServerListed };
+    let about = |row: &Point| ChainAnswer {
+        statement: DefinitionPayload::from_redacted_text("UPDATE orders".into()),
+        ..ChainAnswer::about(&ChainMember::of(row))
+    };
+    let held = HeldLock { seen_at, transaction: "9001".into(), resource, mode: None };
+    let head = ChainAnswer { lock: Some(said.clone()), held: Some(held.clone()), ..about(&rows[1]) };
+    read.answers = vec![about(&rows[0]), head];
+    let shown = published(&read);
+    assert_eq!(shown.as_array().unwrap().len(), 1, "nobody asked about the lock of the one that waits");
+    assert_eq!(shown[0]["key"], serde_json::to_value(&rows[1].key).unwrap());
+    assert_eq!(shown[0]["lock"], serde_json::to_value(&said).unwrap());
+    assert_eq!(shown[0]["held"], serde_json::to_value(&held).unwrap());
+    assert!(!shown.to_string().contains("UPDATE"));
 }
 
 #[test]

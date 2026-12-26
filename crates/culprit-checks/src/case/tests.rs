@@ -127,6 +127,8 @@ pub(super) fn proven_for(
 ) -> Statement {
     let statement = DerivedStatement::new(sql("INSERT INTO totals SELECT ?"));
     let evidence = vec![receipt("7")];
+    // The server is asked about a lock. Its answer stands with that read.
+    let relation = relation.said_in(&evidence[0].capture_ref());
     Statement::Responsible {
         statement: ResponsibleStatement::new(identity, statement, vec![relation], proof, evidence).unwrap(),
     }
@@ -1110,6 +1112,7 @@ fn an_explanation_joins_the_words_and_the_participants_of_its_answers() {
         context_evidence: Vec::new(),
         participants: taken.participants,
         shares: Vec::new(),
+        over_day: Vec::new(),
     };
     let mut told = CaseExplanation::default();
     assert!(!told.has_claims());

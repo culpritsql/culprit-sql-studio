@@ -128,6 +128,11 @@ pub fn status(status: Status) -> Message {
     }
 }
 
+/// Sessions are known to have had a part in it, and not more.
+pub(super) fn contributed(sessions: usize) -> Message {
+    message!("view.case.status.contributed", n = sessions, count = MessageValue::Count(sessions as f64))
+}
+
 /// What a participant is called.
 pub fn who(participant: &DerivedParticipant) -> Message {
     let session = |id: &str| message!("view.case.who.session", id = MessageValue::name(id));

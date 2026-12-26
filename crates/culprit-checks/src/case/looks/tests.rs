@@ -407,6 +407,7 @@ fn a_running_task_is_proven_for_each_look_by_itself() {
         Statement::Responsible { statement } => Some(statement.relations().to_vec()),
         _ => None,
     });
-    assert_eq!(named.unwrap(), [look(&minute(0)), look(&minute(8))]);
+    let times: Vec<_> = named.unwrap().into_iter().map(|relation| relation.when).collect();
+    assert_eq!(times, [look(&minute(0)).when, look(&minute(8)).when]);
     assert_eq!(kept.verdict.status, Status::StatementConfirmed);
 }

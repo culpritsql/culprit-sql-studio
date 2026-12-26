@@ -1,7 +1,7 @@
 //! Who took part in a case, as one read shows it: what each session did and ran, and who waited for whom.
 //!
 //! It blames nobody. The end of a chain is a session, and the statement next to it is only what it ran at that moment.
-use super::earlier_texts::EarlierRead;
+use super::earlier_texts::ChainRead;
 use super::last_request::transaction_start;
 use super::waits::{WaitGroup, Waits, is_own_request, session_party, waited_ms};
 use culprit_model::{
@@ -11,11 +11,10 @@ use culprit_model::{
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
 use culprit_protocol::{
-    ActivityWaitOwner, DiagnosticEvidenceRef,
+    ActivityWaitOwner, DiagnosticCaptureRef, DiagnosticEvidenceRef,
     activity::{
-        ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityIndex, ActivityLock, ActivitySession, AskedChain,
-        ChainAnswer, ChainMember, LockTaker, NativeSessionDetails, PreviousRequest, RequestCode, RequestPoint,
-        RequestWork,
+        ActivityFrameEvidence, ActivityIndex, ActivityLock, ActivitySession, AskedChain, ChainAnswer, ChainMember,
+        LockTaker, NativeSessionDetails, PreviousRequest, RequestCode, RequestPoint, RequestWork,
     },
     blocking::{BlockingClassifier, WaitNode, WaitPosition},
     derived_diagnosis::participants::{
@@ -35,9 +34,9 @@ pub struct SeenAt<'f, 'a, Row> {
     pub at: &'f str,
     pub sees_every_session: bool,
     /// The follow-up that read the texts of what these rows only name.
-    pub answers: Option<&'f ActivityBlockingFocusResult<Row>>,
+    pub answers: Option<ChainRead<'f, Row>>,
     /// A read before this case that has the texts of the same statements.
-    pub earlier: Option<EarlierRead<'f, Row>>,
+    pub earlier: Option<ChainRead<'f, Row>>,
 }
 
 impl<'f, 'a, Row> SeenAt<'f, 'a, Row> {
@@ -60,17 +59,17 @@ impl<'f, 'a, Row: culprit_protocol::activity::ActivityFrameEntry, Source>
 }
 
 impl<'f, N: NativeSessionDetails + Clone, L: Clone> SeenAt<'f, '_, RequestPoint<N, L>> {
-    pub fn with_answers(self, answers: Option<&'f ActivityBlockingFocusResult<RequestPoint<N, L>>>) -> Self {
+    pub fn with_answers(self, answers: Option<ChainRead<'f, RequestPoint<N, L>>>) -> Self {
         Self { answers, ..self }
     }
 
-    pub fn with_earlier(self, earlier: Option<EarlierRead<'f, RequestPoint<N, L>>>) -> Self {
+    pub fn with_earlier(self, earlier: Option<ChainRead<'f, RequestPoint<N, L>>>) -> Self {
         Self { earlier, ..self }
     }
 
     /// The row with its text. One from before this case comes with its receipt, and only if there is no other.
     fn with_text<'r>(&self, row: &'r RequestPoint<N, L>) -> (Cow<'r, RequestPoint<N, L>>, Option<DerivedEarlierText>) {
-        let own = self.answers.and_then(|result| result.texts_for(row));
+        let own = self.answers.as_ref().and_then(|read| read.result.texts_for(row));
         let shown = own.map_or(Cow::Borrowed(row), |answer| Cow::Owned(with_answer(row, answer)));
         let earlier = self.earlier.as_ref().filter(|_| !shows_a_text(&shown));
         match earlier.and_then(|read| Some((read.text_of(row)?, read.receipt()))) {
@@ -367,9 +366,9 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, 
             transaction.id = row.open_transaction().map(str::to_owned);
             transaction.began = transaction_start(row, self.start_times_round_to_ms);
         }
-        let answer = self.seen.answers.and_then(|result| result.answer_about(row));
-        Some(match answer {
-            Some(answer) => with_lock(participant, answer, &receipt),
+        let read = self.seen.answers.as_ref();
+        Some(match read.and_then(|read| Some((read.capture, read.result.answer_about(row)?))) {
+            Some((read, answer)) => with_lock(participant, answer, read, &receipt),
             None => Ok(participant),
         })
     }
@@ -451,7 +450,7 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, 
     /// it only came first.
     fn with_lock_of(&self, owner: &ActivityWaitOwner, mut edge: DerivedWaitEdge) -> DerivedWaitEdge {
         let Some(DerivedWaitResource::Identified { resource }) = &edge.resource else { return edge };
-        let Some(answers) = self.seen.answers else { return edge };
+        let Some(answers) = self.seen.answers.as_ref().map(|read| read.result) else { return edge };
         let held = self.candidates.iter().find(|one| one.party == *owner && one.waiters > 0).and_then(|one| {
             let held = answers.answer_about(one.row?)?.held.as_ref()?;
             held.mode.as_ref().filter(|_| held.resource == *resource)
@@ -477,6 +476,7 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, 
                 }
             }
         }
+        let answers = self.seen.answers.as_ref().map(|read| read.result);
         shared.retain(|(_, rows)| rows.len() > 1);
         shared.sort_by_key(|(resource, rows)| (Reverse(rows.len()), &resource.native.id));
         taken.omitted_shared_waits = count(shared.len().saturating_sub(MAX_SHARED_WAITS));
@@ -491,14 +491,14 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, 
             let longest = rows.iter().max_by_key(|row| waited_ms(row));
             let evidence = longest.and_then(|row| self.seen.receipts.get(&row.key)).map(|&one| one.clone());
             let counted = |(wait_type, waiters): (&str, u32)| DerivedWaitCount { wait_type: wait_type.into(), waiters };
-            let object = self.seen.answers.and_then(|answers| answers.object_behind(resource));
+            let object = answers.and_then(|answers| answers.object_behind(resource));
             taken.share(DerivedSharedWait {
                 observed_at: self.seen.at.into(),
                 resource: resource.clone(),
                 object: object.map(|object| object.name.clone()),
                 object_seen_at: object.map(|object| object.seen_at.clone()),
                 object_kind: object.and_then(|object| object.kind),
-                being_changed: self.seen.answers.and_then(|answers| answers.is_being_changed(resource)),
+                being_changed: answers.and_then(|answers| answers.is_being_changed(resource)),
                 by_type: by_type.into_iter().map(counted).collect(),
                 longest_ms: longest.and_then(|row| waited_ms(row)),
                 evidence: evidence.into_iter().collect(),
@@ -512,15 +512,16 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, 
 /// can have done it is said, and then nobody is blamed for more than being there.
 ///
 /// The server says this after the poll. So the proof names the transaction and the lock, and counts for a wait only where
-/// both are the same.
+/// both are the same. It also names the read with the answer, because the row of the poll shows only who was there.
 fn with_lock(
     participant: DerivedParticipant,
     answer: &ChainAnswer,
+    read: &DiagnosticCaptureRef,
     receipt: &DiagnosticEvidenceRef,
 ) -> Result<DerivedParticipant> {
     let shown = answer.held.as_ref().map(|held| DerivedRelation {
         transaction: Some(held.transaction.clone()),
-        ..DerivedRelation::at(DerivedWhen::look(&held.seen_at)).holding(held.resource.clone())
+        ..DerivedRelation::at(DerivedWhen::look(&held.seen_at)).holding(held.resource.clone()).said_in(read)
     });
     match (&answer.lock, shown) {
         (Some(LockTaker::Unknown { reason }), _) => Ok(participant.unproven_because(reason.clone())),

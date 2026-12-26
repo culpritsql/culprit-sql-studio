@@ -6,7 +6,7 @@ use super::{
     DerivedParticipant, DerivedParticipants, DerivedStatementProof, DerivedStatementSupport, DerivedWaitResource, Role,
     bounded, utc,
 };
-use crate::NativeRecordIdentity;
+use crate::{DiagnosticCaptureRef, NativeRecordIdentity};
 use culprit_model::{
     identity::NativeActivityIdentity, parse_utc_instant, time::ObservationBounds, wait_resources::ObservedWaitResource,
 };
@@ -48,6 +48,11 @@ pub struct DerivedRelation {
     pub request: Option<NativeActivityIdentity>,
     pub transaction: Option<String>,
     pub held: Option<DerivedWaitResource>,
+    /// The read in which the server said so, if none of its rows shows it. The answer stands with that read then, and
+    /// whoever doubts it finds it there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub said_in: Option<DiagnosticCaptureRef>,
 }
 
 /// How long something stays shown after the look that showed it.
@@ -136,7 +141,11 @@ impl DerivedRolesAt {
 
 impl DerivedRelation {
     pub fn at(when: DerivedWhen) -> Self {
-        Self { when, request: None, transaction: None, held: None }
+        Self { when, request: None, transaction: None, held: None, said_in: None }
+    }
+
+    pub fn said_in(self, read: &DiagnosticCaptureRef) -> Self {
+        Self { said_in: Some(read.clone()), ..self }
     }
 
     /// What others waited for, if the server names the thing itself and not only its kind.
@@ -159,6 +168,7 @@ impl DerivedRelation {
             && self.request.as_ref().is_none_or(NativeActivityIdentity::is_valid)
             && self.transaction.as_deref().is_none_or(bounded)
             && self.held.as_ref().is_none_or(DerivedWaitResource::is_valid)
+            && self.said_in.as_ref().is_none_or(DiagnosticCaptureRef::is_valid)
     }
 }
 
@@ -209,6 +219,7 @@ impl DerivedParticipant {
             request: self.request_at(&only.when).cloned(),
             transaction: self.transaction_at(&only.when).cloned(),
             held: None,
+            said_in: None,
         }
     }
 }

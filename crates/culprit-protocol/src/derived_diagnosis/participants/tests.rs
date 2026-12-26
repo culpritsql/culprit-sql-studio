@@ -444,6 +444,14 @@ fn a_proof_without_a_statement_identity_or_a_receipt_cannot_be_made_or_read() {
     assert!(prove(recorded, at_first(), vec![receipt("61")]).is_err());
     let stored = serde_json::to_value(&good).unwrap();
     assert_eq!(serde_json::from_value::<ResponsibleStatement>(stored.clone()).unwrap(), good);
+    // Who took a lock is an answer of the server, and no row has it. So the read with the answer is named.
+    let about_a_lock = DerivedStatementProof::StatementTransaction { basis: DerivedLockBasis::ServerListed };
+    let asked = |relations| {
+        ResponsibleStatement::new(native("s"), statement(), relations, about_a_lock.clone(), vec![receipt("61")])
+    };
+    let answered = |at| DerivedRelation::at(DerivedWhen::look(at)).said_in(&receipt("61").capture_ref());
+    assert!(asked(at_first()).is_err() && asked(vec![answered(FIRST)]).is_ok());
+    assert!(asked(vec![answered(LATER), at_first().remove(0)]).is_err(), "one of the times has no read");
     for path in ["/statement/identity", "/evidence", "/relations"] {
         let mut broken = stored.clone();
         let empty = if path == "/statement/identity" { serde_json::Value::Null } else { serde_json::json!([]) };

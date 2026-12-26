@@ -2,9 +2,9 @@
 //! An incomplete replay never makes a missing owner or a changed statement current.
 
 use super::{
-    ActivityFocusSource, ActivityIndex, ActivityLock, ActivityRequestFocus, AnswerPart, AskedChain,
-    BlockingClosureDescription, BlockingClosureStatus, ChainAnswer, LockedObject, MissingPart, MissingReason,
-    NativeSessionDetails, RequestPoint, RequestSession, WorkKind, all_observed,
+    ActivityFocusSource, ActivityIndex, ActivityKey, ActivityLock, ActivityRequestFocus, AnswerPart, AskedChain,
+    BlockingClosureDescription, BlockingClosureStatus, ChainAnswer, HeldLock, LockTaker, LockedObject, MissingPart,
+    MissingReason, NativeSessionDetails, RequestPoint, RequestSession, WorkKind, WorkName, all_observed,
     chain::{are_valid, is_zero},
     missing_parts,
 };
@@ -233,14 +233,33 @@ enum PublicBlocking<'a> {
         membership: FocusedRequestMembership,
         request_end: BlockingRequestState,
         closure: &'a BlockingClosureDescription,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        locks: Vec<PublicLock<'a>>,
     },
+}
+
+/// What the server said about the lock of a session that was in the way. A confirmed statement rests on it, so whoever has
+/// the incident can look it up. The texts stand in the incident.
+#[derive(Serialize)]
+struct PublicLock<'a> {
+    key: &'a ActivityKey,
+    ran: &'a Option<WorkName>,
+    lock: &'a LockTaker,
+    held: &'a Option<HeldLock>,
+}
+
+impl<'a> PublicLock<'a> {
+    fn of(answer: &'a ChainAnswer) -> Option<Self> {
+        let ChainAnswer { key, ran, lock, held, .. } = answer;
+        lock.as_ref().map(|lock| Self { key, ran, lock, held })
+    }
 }
 
 impl<N: RequestSession, L: ActivityLock> ActivityBlockingFocusResult<RequestPoint<N, L>>
 where
     RequestPoint<N, L>: Serialize,
 {
-    /// A focused observation exposes its own closure and binding. The parent stays behind its opaque key.
+    /// A focused observation exposes its own closure and binding, and what it was told about locks. The parent stays behind its opaque key.
     pub fn published_context<'a>(
         &'a self,
         snapshot: &'a ActivitySnapshotDescription,
@@ -252,6 +271,7 @@ where
             membership: self.membership,
             request_end: self.request_end,
             closure: &self.closure,
+            locks: self.answers.iter().filter_map(PublicLock::of).collect(),
         })
     }
 }

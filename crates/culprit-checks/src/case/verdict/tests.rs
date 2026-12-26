@@ -23,7 +23,7 @@ fn waited(session: &str, at: &str, elapsed_ms: Option<u64>) -> DerivedParticipan
 
 /// How many waited at once, the longest wait, and the score.
 fn cost(case: &Case) -> (Option<u32>, Option<u64>, f64) {
-    let found = Waits::of(&case.participants, Vec::new(), None).impact;
+    let found = Waits::of(&case.participants, Default::default(), None).impact;
     let waiting = found.waiting.as_ref();
     (waiting.map(|one| one.requests), waiting.and_then(|one| one.longest_ms).map(Counter::get), found.score.round())
 }
@@ -72,7 +72,7 @@ fn the_moment_with_most_waiters_is_told_and_the_worst_one_is_scored() {
     let mut entry = waited("75", FIRST, Some(1_000));
     entry.sightings.extend(waited("75", LATER, Some(12_000)).sightings);
     let crowd = case([entry, waited("76", FIRST, Some(500))]);
-    let found = Waits::of(&crowd.participants, Vec::new(), None).impact;
+    let found = Waits::of(&crowd.participants, Default::default(), None).impact;
     let waiting = found.waiting.unwrap();
     assert_eq!((waiting.observed_at.as_str(), waiting.requests), (FIRST, 2));
     assert_eq!((waiting.longest_ms, found.score.round()), (Some(Counter::new(12_000)), 20.0));
@@ -130,6 +130,27 @@ fn how_sure_the_answer_is_follows_what_is_proven() {
         assert_eq!((verdict.status, verdict.confidence.level), (status, level));
         let first = verdict.confidence.reasons[0].message();
         assert_eq!(first.render(), crate::case::words::status(status).render());
+    }
+}
+
+/// A session that wrote much of a log or keeps old rows had a part in it. Whether it is the reason isn't known.
+#[test]
+fn a_session_that_only_contributed_is_never_called_responsible() {
+    let first = |entries: Vec<DerivedParticipant>| {
+        let verdict = case(entries).judge().verdict;
+        assert_eq!((verdict.status, verdict.confidence.level), (Status::ActorOnly, Confidence::Medium));
+        verdict.confidence.reasons[0].text().to_owned()
+    };
+    let contributed = |id: &str| seen(id, Role::Contributor, FIRST, Some(false));
+    let one = first(vec![contributed("61")]);
+    assert_eq!(one, "One session is known to have contributed. Which of its statements did isn't known.");
+    let two = first(vec![contributed("61"), contributed("62")]);
+    assert_eq!(two, "2 sessions are known to have contributed. Which of their statements did isn't known.");
+    let known = crate::case::words::status(Status::ActorOnly).render();
+    let mut both = contributed("61");
+    both.roles[0].roles.insert(Role::Holder);
+    for named in [vec![head("61")], vec![head("61"), contributed("62")], vec![both]] {
+        assert_eq!(first(named), known);
     }
 }
 

@@ -4,7 +4,7 @@ use crate::telemetry::{
     ActivityFrameEvidence, ActivityObservation, CollectionDescription, DiagnosticActivityRow, DiagnosticEpisode,
     DiagnosticInvestigationIntent, DiagnosticReport,
 };
-use culprit_checks::blocking::EarlierRead;
+use culprit_checks::blocking::ChainRead;
 use culprit_model::error::Result;
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
 use culprit_protocol::diagnostic_revision::FocusResult;
@@ -70,7 +70,7 @@ pub fn analyze_diagnostic_blocking(
         },
     )?;
     if let Some(watch) = update.checkpoint.watch.as_mut() {
-        EarlierRead { result, read_at: &read.observed_until, capture: input }.remember_in(watch)?;
+        ChainRead { result, read_at: &read.observed_until, capture: input }.remember_in(watch)?;
     }
     Ok(update)
 }

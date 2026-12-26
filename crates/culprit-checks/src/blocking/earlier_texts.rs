@@ -20,14 +20,14 @@ use culprit_protocol::{
 };
 use std::collections::BTreeSet;
 
-/// An earlier read, when it was taken, and its receipt.
-pub struct EarlierRead<'f, Row> {
+/// A read about the sessions of a chain, when it was taken, and its receipt.
+pub struct ChainRead<'f, Row> {
     pub result: &'f ActivityBlockingFocusResult<Row>,
     pub read_at: &'f str,
     pub capture: &'f DiagnosticCaptureRef,
 }
 
-impl<'f, N: NativeSessionDetails, L> EarlierRead<'f, RequestPoint<N, L>> {
+impl<'f, N: NativeSessionDetails, L> ChainRead<'f, RequestPoint<N, L>> {
     pub(super) fn text_of(&self, row: &RequestPoint<N, L>) -> Option<&'f ChainAnswer> {
         let name = Name::of(row.work_name(), row.query_hash.as_deref())?;
         self.result.answers.iter().find(|answer| answer.has_text() && Name::of_answer(answer).as_ref() == Some(&name))

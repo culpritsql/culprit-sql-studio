@@ -7,7 +7,7 @@ use crate::telemetry::{
 };
 use culprit_check_kit::incident_limit::Trouble;
 use culprit_checks::{
-    blocking::{EarlierRead, SeenAt},
+    blocking::{ChainRead, SeenAt},
     case::{CaseExplanation, JudgedExplanation, Originals},
     views::retained_failures::FailurePoint,
 };
@@ -271,7 +271,7 @@ impl<'a> IncidentExplanations<'a> {
         let recorded = activity::recorded(poll)?;
         let frame = recorded.frame()?;
         let resource = episode.signal.contended_resource();
-        let answers = self.answers(episode)?;
+        let answers = self.texts(episode.statements.as_ref())?;
         let earlier = self.texts(episode.earlier_texts.as_ref())?;
         let seen = SeenAt::from(&frame).with_answers(answers).with_earlier(earlier);
         culprit_checks::blocking::taking_part(&seen, &actor.key, resource, owner.spec()).map(Some)
@@ -286,11 +286,11 @@ impl<'a> IncidentExplanations<'a> {
     fn texts<'r>(
         &'r self,
         capture: Option<&'r DiagnosticCaptureRef>,
-    ) -> Result<Option<EarlierRead<'r, ActivityObservation>>> {
+    ) -> Result<Option<ChainRead<'r, ActivityObservation>>> {
         let Some(capture) = capture else { return Ok(None) };
         let Some(read) = self.originals.capture(capture)? else { return Ok(None) };
         let found = read.projection().source().observation.focused_blocking_result();
-        Ok(found.map(|(point, result)| EarlierRead { result, read_at: &point.observed_until, capture }))
+        Ok(found.map(|(point, result)| ChainRead { result, read_at: &point.observed_until, capture }))
     }
 }
 

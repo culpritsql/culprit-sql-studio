@@ -507,6 +507,11 @@ impl DerivedParticipant {
         self.statements.iter().map(DerivedParticipantStatement::statement).chain(narrowed)
     }
 
+    fn relations(&self) -> impl Iterator<Item = &DerivedRelation> {
+        let narrowed = self.narrowed.iter().flat_map(|narrowing| &narrowing.relations);
+        self.statements.iter().flat_map(DerivedParticipantStatement::relations).chain(narrowed)
+    }
+
     /// Others waited for it, and no reading says what it did. So nothing shows that the chain ended with it.
     fn is_only_named(&self) -> bool {
         self.sightings.is_empty()
@@ -777,10 +782,13 @@ impl DerivedParticipants {
             .chain(self.parts.iter().flat_map(ResponsiblePart::evidence))
     }
 
-    /// The reads before this case that have a text which it shows.
-    pub fn earlier_reads(&self) -> impl Iterator<Item = &DiagnosticCaptureRef> {
-        let statements = self.entries.iter().flat_map(DerivedParticipant::known_statements);
-        statements.filter_map(|statement| Some(&statement.text_from.as_ref()?.capture))
+    /// The reads that have something which no row of the evidence shows: a text from before this case, or what a server said
+    /// about a lock.
+    pub fn answered_in(&self) -> impl Iterator<Item = &DiagnosticCaptureRef> {
+        let texts = self.entries.iter().flat_map(DerivedParticipant::known_statements);
+        let texts = texts.filter_map(|statement| Some(&statement.text_from.as_ref()?.capture));
+        let said = self.entries.iter().flat_map(DerivedParticipant::relations);
+        texts.chain(said.filter_map(|relation| relation.said_in.as_ref()))
     }
 
     /// The captures in which a statement was looked for and not found.

@@ -85,8 +85,8 @@ impl DerivedParticipant {
 
 impl DerivedRelation {
     pub(super) fn redact(&mut self) {
-        let Self { when, request, transaction, held } = self;
-        public((when, request, transaction));
+        let Self { when, request, transaction, held, said_in } = self;
+        public((when, request, transaction, said_in));
         if let Some(held) = held {
             held.redact();
         }

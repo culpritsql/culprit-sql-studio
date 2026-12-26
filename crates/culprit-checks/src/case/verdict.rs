@@ -15,7 +15,10 @@ use culprit_protocol::{
         CaseVerdict, DerivedConfidence, DerivedImpact, DerivedWaiting, participants::DerivedParticipants,
     },
 };
-use std::{cmp::Reverse, collections::BTreeMap};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet},
+};
 
 /// All waiting of one moment added up. So much of it counts as much as a statement that did all the work of its hour.
 const WAITED_LIKE_ALL_WORK_MS: f64 = 5.0 * 60_000.0;
@@ -57,11 +60,22 @@ fn level(status: Status) -> Confidence {
     }
 }
 
+/// Whoever only had a part in it, such as a session that wrote much of a log, isn't known to be the reason. The answer says
+/// so, instead of calling it responsible.
+fn contributed(ends: &[End<'_>], status: Status) -> Option<Message> {
+    let known = || ends.iter().filter(|end| end.status() == status);
+    if status != Status::ActorOnly || known().any(|end| end.role != Role::Contributor) {
+        return None;
+    }
+    let sessions: BTreeSet<_> = known().map(|end| end.entry.id()).collect();
+    Some(words::contributed(sessions.len()))
+}
+
 /// Only what counts for the time at which somebody was the end of a wait. The strongest come first.
 fn reasons(case: &Case, status: Status) -> Vec<culprit_model::LocalizedText> {
-    let mut reasons = vec![words::status(status)];
     let mut ends = case.ends();
     ends.sort_by_key(|end| Reverse(end.status()));
+    let mut reasons = vec![contributed(&ends, status).unwrap_or_else(|| words::status(status))];
     for End { entry, when, known, .. } in &ends {
         let statements = known.proven.iter().chain(&known.disputed).chain(&known.supported);
         let statements = statements.flat_map(|known| words::why(known, entry));

@@ -12,8 +12,9 @@ use culprit_model::{
     profile::{ClassifiedLockKind, LockScope},
 };
 use culprit_protocol::{
-    ActivityBlockingStatus, ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, DiagnosticEvidenceRef,
-    NativeReadContext, NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition, TelemetryStream,
+    ActivityBlockingStatus, ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, DiagnosticCaptureRef,
+    DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition,
+    TelemetryStream,
     activity::{
         ActivityBlockingFocusResult, ActivityIndex, ActivityLock, ActivityRequestFocus, ActivitySessionContext,
         ActivityWait, BlockingClosureDescription, BlockingClosureStatus, NativeSessionDetails, RequestPoint, RunKey,
@@ -284,6 +285,13 @@ pub(crate) fn receipt(point: &Point) -> DiagnosticEvidenceRef {
         representation_version: REPRESENTATION_VERSION,
         row_ordinal: point.key.session.id.parse().unwrap(),
     }
+}
+
+/// Another read than the one with the rows.
+pub(crate) fn capture(id: &str) -> DiagnosticCaptureRef {
+    let mut capture = receipt(&request("1")).capture_ref();
+    capture.capture.observation_id = id.into();
+    capture
 }
 
 /// The row of an event, such as a deadlock. It names no session of its own.

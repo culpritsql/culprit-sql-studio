@@ -1,8 +1,8 @@
 use super::*;
 use crate::{
     blocking::made_up_engine::{
-        ENGINE, Point, after_request, focus_on, idle_session, in_transaction, index, receipt, request, session_owner,
-        text_of, waits_on,
+        ENGINE, Point, after_request, capture, focus_on, idle_session, in_transaction, index, receipt, request,
+        session_owner, text_of, waits_on,
     },
     case::Case as WholeCase,
 };
@@ -17,7 +17,8 @@ use culprit_model::{
 use culprit_protocol::{
     UnknownWaitOwner,
     activity::{
-        ChainAnswer, CodeContent, CodeIdentity, CodePhase, HeldLock, HeldLockMode, LockedObject, MAX_CHAIN_MEMBERS,
+        ActivityBlockingFocusResult, ChainAnswer, CodeContent, CodeIdentity, CodePhase, HeldLock, HeldLockMode,
+        LockedObject, MAX_CHAIN_MEMBERS,
     },
     derived_diagnosis::participants::{DerivedParticipantStatement, DerivedUnproven},
 };
@@ -322,7 +323,13 @@ fn asked(rows: &[Point], answers: &[(&Point, &str)]) -> ActivityBlockingFocusRes
 }
 
 fn read_with(rows: &[Point], result: &ActivityBlockingFocusResult<Point>) -> DerivedParticipants {
-    seen(rows, true, |seen| taking_part(&seen.with_answers(Some(result)), &rows[0].key, None, &ENGINE).unwrap())
+    let read = ChainRead { result, read_at: AT, capture: &follow_up() };
+    seen(rows, true, |seen| taking_part(&seen.with_answers(Some(read)), &rows[0].key, None, &ENGINE).unwrap())
+}
+
+/// The read after the poll, in which the server was asked about the chain.
+fn follow_up() -> DiagnosticCaptureRef {
+    capture("follow-up")
 }
 
 fn shown<'t>(taken: &'t DerivedParticipants, id: &str) -> Option<&'t str> {
@@ -474,6 +481,23 @@ fn only_a_statement_that_took_the_lock_is_responsible() {
                 .iter()
                 .all(|one| { matches!(one, DerivedParticipantStatement::Suffered { .. }) })
         );
+    }
+}
+
+/// The row of the poll shows only that the session was there. Who doubts the answer has to find the read that gave it.
+#[test]
+fn whatever_the_server_said_about_a_lock_names_the_read_in_which_it_said_so() {
+    let basis = DerivedLockBasis::ServerListed;
+    for (end, lock) in [
+        (request("51"), LockTaker::Statement { basis }),
+        (request("51"), LockTaker::ProbablyStatement),
+        (after_request(idle_session("51"), "10:58", "10:59"), LockTaker::LastRequest { basis }),
+    ] {
+        let (taken, _) = judged(end, lock.clone());
+        let head = taken.get("51").unwrap();
+        let said: Vec<_> = head.statements.iter().flat_map(DerivedParticipantStatement::relations).collect();
+        assert!(!said.is_empty() && said.iter().all(|one| one.said_in == Some(follow_up())), "{lock:?}");
+        assert!(said.len() == taken.answered_in().filter(|read| **read == follow_up()).count(), "{lock:?}");
     }
 }
 
