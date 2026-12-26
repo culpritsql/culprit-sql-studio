@@ -440,7 +440,7 @@ async fn a_crowd_at_one_page_is_one_case_with_every_sample_and_blames_nobody_who
 async fn a_deadlock_names_both_statements_and_both_locks_and_blames_nobody_for_being_ended() {
     let mut server = Server::new(SHOP, vec![]);
     let [_, _, _, visits] = SMALLER_ONES;
-    let party = |session, query: Query, row| Party { session, hash: query.hash, sql: query.sql, row };
+    let party = |session, query: Query, row| Party { session, hash: query.hash, sql: query.sql, sent: None, row };
     server.deadlocks = Some(vec![ScriptedDeadlock {
         at: clock::now() + chrono::TimeDelta::seconds(20),
         object: "dbo.stock_days",
@@ -462,6 +462,56 @@ async fn a_deadlock_names_both_statements_and_both_locks_and_blames_nobody_for_b
     let told = answers(&pages);
     let [answer] = told.as_slice() else { panic!("{told:?}") };
     assert_eq!(answer.kind, DerivedAnswerKind::Incident);
+}
+
+/// Long statements are normal, and of a statement in a batch the graph often has only the hash. The answer still has both
+/// of them: the long one whole, and the other one with its hash, until the read of the hour brings its text.
+#[tokio::test(start_paused = true)]
+async fn a_deadlock_has_the_whole_long_statement_and_gets_the_text_that_its_graph_lacks_from_the_query_history() {
+    let columns: Vec<_> = (0..400).map(|column| format!("pages_{column} = 17")).collect();
+    let long: &str = format!("UPDATE dbo.visits SET {} WHERE id = 17", columns.join(", ")).leak();
+    let mut server = Server::new(SHOP, vec![]);
+    server.deadlocks = Some(vec![ScriptedDeadlock {
+        at: clock::now() + chrono::TimeDelta::seconds(20),
+        object: "dbo.stock_days",
+        parties: [
+            Party { session: 81, hash: SMALLER_ONES[3].hash, sql: long, sent: None, row: "8194443284a0" },
+            Party {
+                session: 82,
+                hash: CLOSES_DAYS.hash,
+                sql: CLOSES_DAYS.sql,
+                sent: Some("EXECUTE dbo.close_shop @shop = 17"),
+                row: "61a06abd401c",
+            },
+        ],
+    }]);
+    server.hours = Some(history(3, &[CLOSES_DAYS], vec![vec![ran(CLOSES_DAYS.id, 10, 900, 0)]]).await);
+    let collector = collected(server, 60).await;
+    let shown = |case: &Row, session: &str| {
+        let participants = parsed(case, "Participants");
+        let one = participants.as_array().unwrap().iter().find(|one| one["id"] == session).unwrap().clone();
+        let [statement] = one["statements"].as_array().unwrap().as_slice() else { panic!("{one:#?}") };
+        statement["statement"].clone()
+    };
+    let before = incident(&collector, "Deadlock").await;
+    let [whole, unnamed] = ["81", "82"].map(|session| shown(&before, session));
+    let text = whole["sql"]["text"].as_str().unwrap();
+    assert!(text.len() > 4_096 && text.contains("pages_399 = ") && text.contains("WHERE id = "), "{text}");
+    assert!(!text.contains("17"), "{text}");
+    assert_eq!(unnamed["query_hash"], CLOSES_DAYS.hash);
+    assert!(unnamed["sql"]["text"].is_null(), "the batch isn't the statement: {unnamed:#?}");
+    let batch = unnamed["code"].to_string();
+    assert!(batch.contains("dbo.close_shop") && !batch.contains("17"), "{batch}");
+    assert_eq!(parsed(&before, "WaitEdges").as_array().unwrap().len(), 2);
+
+    works(&collector, UNTIL_THE_HOUR_IS_READ).await;
+    let after = incident(&collector, "Deadlock").await;
+    let [still, named] = ["81", "82"].map(|session| shown(&after, session));
+    assert_eq!(still["sql"], whole["sql"]);
+    let text = named["sql"]["text"].as_str().unwrap();
+    assert!(text.contains("UPDATE dbo.stock_days SET closed = ") && !text.contains("17"), "{text}");
+    assert_eq!((&named["query_hash"], &named["code"]), (&unnamed["query_hash"], &unnamed["code"]));
+    assert!(named["history"].to_string().contains("\"41\""), "the row that has the text: {named:#?}");
 }
 
 /// A session waits for another one that is just committing, and that one waits for the log itself. Both are shown. One

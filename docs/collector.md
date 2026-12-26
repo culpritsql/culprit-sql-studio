@@ -2024,6 +2024,9 @@ start preserves the batch size and the next pending definition.
    not published theirs yet. An interval that leaves the reconciliation window unfinished keeps its
    counters, and its last capture marks every definition that is missing.
 
+Query Store can remove a plan or a query while the collector reads an interval. The capture keeps its counters under
+the IDs that they had and marks only that definition as missing.
+
 The workload view separates application queries from internal and monitoring statements. For each
 query and plan it weights average logical reads by the execution count of each fragment. Physical
 reads are available at query level. Missing values or incompatible units leave a gap in that total.
@@ -3278,7 +3281,7 @@ The generated contract has 13 original-evidence tables, three derived-diagnosis 
 | `CulpritQueryDefinitionsV1`, `CulpritPlanDefinitionsV1` | Versioned native definitions and bounded payload references |
 | `CulpritResourceSamplesV2`, `CulpritWaitCountersV1` | Database/resource scope, aggregation, reset evidence and unknown values |
 | `CulpritActivityV1` | Native session/request generations, statement identities, wait targets and available wait-owner references in one authenticated activity row |
-| `CulpritDeadlocksV1` | Native event position, time, graph identity and recovery references |
+| `CulpritDeadlocksV1` | Native event position and time, and the graph with every session, lock and statement. The statements are whole up to 128 KB for the graph. In a larger one each keeps its first kilobyte, its length and its digest, and the recovery files have the rest |
 | `CulpritOperationalV1`, `CulpritReplicationV1` | Typed operational facts, including diagnostic revisions that reference original native evidence; native counters and replication observations |
 | `CulpritSettingsV1`, `CulpritTuningV1`, `CulpritObjectsV1` | Settings, tuning state and object/catalog facts with per-source coverage |
 | `CulpritIncidentsV1`, `CulpritFindingsV1`, `CulpritChangesV1` | Synthesized developer explanations, original input references, independent output coverage and analysis provenance |

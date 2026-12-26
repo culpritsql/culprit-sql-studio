@@ -10,6 +10,8 @@ pub(super) struct Party {
     pub(super) session: i64,
     pub(super) hash: &'static str,
     pub(super) sql: &'static str,
+    /// Azure SQL Database often shows only what the session sent, and of the statement that waited its hash.
+    pub(super) sent: Option<&'static str>,
     /// The row that it has. The other one waits for it.
     pub(super) row: &'static str,
 }
@@ -48,13 +50,14 @@ impl ScriptedDeadlock {
         let at = self.at.format("%Y-%m-%dT%H:%M:%S%.3fZ");
         let [victim, other] = &self.parties;
         let process = |party: &Party, waits_for: &Party| {
+            let (frame, module) = party.sent.map_or((party.sql, "adhoc"), |_| ("unknown", "unknown"));
             format!(
-                r#"<process id="process{id}" spid="{id}" status="suspended" waitresource="KEY: 7:72057594047234048 ({row})" waittime="2100" lockMode="X" transactionname="user_transaction" clientapp="app" hostname="app_host" loginname="app_user" currentdb="7" currentdbname="{database}"><executionStack><frame procname="adhoc" line="1" stmtstart="0" stmtend="-1" sqlhandle="0x02{id:038x}{zeros}" queryhash="0x{hash}">{sql}</frame></executionStack><inputbuf>{sql}</inputbuf></process>"#,
+                r#"<process id="process{id}" spid="{id}" status="suspended" waitresource="KEY: 7:72057594047234048 ({row})" waittime="2100" lockMode="X" transactionname="user_transaction" clientapp="app" hostname="app_host" loginname="app_user" currentdb="7" currentdbname="{database}"><executionStack><frame procname="{module}" line="1" stmtstart="0" stmtend="-1" sqlhandle="0x02{id:038x}{zeros}" queryhash="0x{hash}">{frame}</frame></executionStack><inputbuf>{sent}</inputbuf></process>"#,
                 id = party.session,
                 row = waits_for.row,
                 zeros = "0".repeat(24),
                 hash = party.hash,
-                sql = party.sql,
+                sent = party.sent.unwrap_or(party.sql),
             )
         };
         let lock = |owner: &Party, waiter: &Party| {
