@@ -7,14 +7,14 @@ use culprit_mssql::operations::reads::cleanup::CleanupFamily;
 use std::collections::BTreeSet;
 
 pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<CleanupReport> {
-    if !super::owns_snapshot(snapshot) || crate::facts::mssql::cleanups(snapshot).next().is_none() {
+    if !super::owns_snapshot(snapshot) || culprit_mssql::facts::scan::cleanups(snapshot).next().is_none() {
         return None;
     }
     let mut sources = selected_sources(snapshot);
     let mut invalid = BTreeSet::new();
     let mut native = Vec::new();
     let mut rejected = BTreeSet::new();
-    for read in crate::facts::mssql::cleanups(snapshot) {
+    for read in culprit_mssql::facts::scan::cleanups(snapshot) {
         if read.is_valid() {
             native.extend(&read.observations);
         } else {
@@ -23,7 +23,7 @@ pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<CleanupReport> {
     }
     let coverage = portable::assess_reads(
         &sources,
-        crate::facts::mssql::cleanups(snapshot).map(|read| read.source.as_str()),
+        culprit_mssql::facts::scan::cleanups(snapshot).map(|read| read.source.as_str()),
         native.iter().copied().map(cleanup::native_row),
     );
     rejected.extend(coverage.rejected);
@@ -38,7 +38,8 @@ pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<CleanupReport> {
 }
 
 fn selected_sources(snapshot: &Snapshot) -> Vec<SourceOutcome> {
-    let names = crate::facts::mssql::cleanups(snapshot).map(|read| read.source.as_str()).collect::<BTreeSet<_>>();
+    let names =
+        culprit_mssql::facts::scan::cleanups(snapshot).map(|read| read.source.as_str()).collect::<BTreeSet<_>>();
     snapshot
         .sources
         .iter()

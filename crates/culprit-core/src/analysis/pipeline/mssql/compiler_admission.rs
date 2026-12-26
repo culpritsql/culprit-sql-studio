@@ -6,7 +6,7 @@ use culprit_model::t;
 pub(crate) fn explain(
     snapshot: &mut Snapshot,
 ) -> Option<culprit_mssql_portable::reports::admission::CompilerAdmissionReport> {
-    let captured = crate::facts::mssql::compiler_admission(snapshot)?;
+    let captured = culprit_mssql::facts::scan::compiler_admission(snapshot)?;
     let source_id = captured.source.clone();
     let source = snapshot.sources.iter().find(|source| *source.source == *source_id);
     let result = if captured.fits_database(&snapshot.server.database) {

@@ -62,7 +62,7 @@ fn scan(source: &CollectionDescription, rows: &[TelemetryRecord]) -> Snapshot {
         state: coverage.state,
         reason: None,
     });
-    culprit_core::facts::mssql::set_page_waits(
+    culprit_mssql::facts::scan::set_page_waits(
         &mut scan,
         Some(PageWaitSnapshot {
             source: coverage.source.clone(),

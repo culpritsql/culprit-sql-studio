@@ -367,7 +367,7 @@ fn a_shared_scan_keeps_every_table_memory_read() {
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
-    crate::facts::mssql::TABLE_MEMORY.replace_for_test(
+    culprit_mssql::facts::scan::SavedOriginals::TableMemory.replace_for_test(
         &mut snapshot,
         vec![
             RecordedOperationalRead::Captured { read: Box::new(captured(source(), point(), "a")) },
@@ -375,7 +375,10 @@ fn a_shared_scan_keeps_every_table_memory_read() {
         ],
     );
     let shared = crate::test_support::shared(&snapshot);
-    assert_eq!(crate::facts::mssql::TABLE_MEMORY.copies(&shared), crate::facts::mssql::TABLE_MEMORY.copies(&snapshot));
+    assert_eq!(
+        culprit_mssql::facts::scan::SavedOriginals::TableMemory.copies(&shared),
+        culprit_mssql::facts::scan::SavedOriginals::TableMemory.copies(&snapshot)
+    );
 }
 
 #[test]

@@ -697,7 +697,8 @@ mod leak {
     /// Reads that a report holds as a whole. They hold names, clocks and counts, so a shared copy keeps them.
     fn add_whole_reads(engine: &EngineId, snapshot: &mut SnapshotDraft) {
         use crate::capture_fixtures::*;
-        use culprit_core::facts::{mssql, mysql};
+        use culprit_core::facts::mysql;
+        use culprit_mssql::facts::scan as mssql;
         let jobs = |(source, records): (CollectionDescription, Vec<TelemetryRecord>)| {
             let rows = records.into_iter().map(|row| match row {
                 TelemetryRecord::Operational(row) => row,
@@ -711,20 +712,20 @@ mod leak {
                 (source, rows)
             };
             for (sequence, (area, (source, rows))) in [
-                (mssql::TABLE_MEMORY, table_memory::table_memory_evidence(TableMemoryCase::Exact)),
+                (mssql::SavedOriginals::TableMemory, table_memory::table_memory_evidence(TableMemoryCase::Exact)),
                 (
-                    mssql::FULL_TEXT_POPULATIONS,
+                    mssql::SavedOriginals::FullTextPopulations,
                     full_text_populations::full_text_population_evidence(FullTextPopulationCase::Processing),
                 ),
                 (
-                    mssql::INDEXED_VIEW_ORIGINALS,
+                    mssql::SavedOriginals::IndexedViews,
                     filtered(indexed_views::indexed_views_evidence(IndexedViewsCase::Present)),
                 ),
                 (
-                    mssql::INDEX_CONFIGURATIONS,
+                    mssql::SavedOriginals::IndexConfigurations,
                     filtered(index_configuration::index_configuration_evidence(IndexConfigurationCase::Mixed)),
                 ),
-                (mssql::NUMA_NODES, numa_nodes::numa_node_evidence(NumaNodeCase::PartialMemory)),
+                (mssql::SavedOriginals::NumaNodes, numa_nodes::numa_node_evidence(NumaNodeCase::PartialMemory)),
             ]
             .into_iter()
             .enumerate()
@@ -803,7 +804,7 @@ mod leak {
                 observed_until: read.observed_until.clone(),
                 observations: vec![*space],
             };
-            culprit_core::facts::mssql::set_task_space(snapshot, Some(tasks)).unwrap();
+            culprit_mssql::facts::scan::set_task_space(snapshot, Some(tasks)).unwrap();
         } else if engine == &engine_ids::POSTGRES {
             let source = "pg_stat_activity";
             snapshot.pressure.get_or_insert_default().native.retention = Some(RetentionSnapshot {

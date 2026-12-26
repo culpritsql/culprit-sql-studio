@@ -372,7 +372,7 @@ fn participant_views_bound_entries_and_retain_task_identity_without_raw_payloads
             })
             .collect(),
     })));
-    culprit_core::facts::mssql::set_page_waits(
+    culprit_mssql::facts::scan::set_page_waits(
         &mut data.snapshot,
         Some(PageWaitSnapshot {
             source: "private-raw-page-source-canary".into(),
@@ -382,7 +382,7 @@ fn participant_views_bound_entries_and_retain_task_identity_without_raw_payloads
         }),
     )
     .unwrap();
-    culprit_core::facts::mssql::set_task_space(
+    culprit_mssql::facts::scan::set_task_space(
         &mut data.snapshot,
         Some(TaskSpaceSnapshot {
             source: "private-raw-task-source-canary".into(),
@@ -547,7 +547,7 @@ fn compilation_report_data(entries: usize) -> Report {
         observations,
     };
     assert!(raw.is_valid());
-    culprit_core::facts::mssql::set_query_compilation(&mut data.snapshot, Some(raw)).unwrap();
+    culprit_mssql::facts::scan::set_query_compilation(&mut data.snapshot, Some(raw)).unwrap();
     data.snapshot.workload.as_mut().unwrap().queries[0].text =
         "SELECT private_value FROM compilation_sql_body_canary".into();
     data.put_native_fixture(culprit_core::NativeDetail::QueryCompilation(Box::new(CompilationReport {
@@ -816,7 +816,7 @@ fn cleanup_output_bounds_entries_and_tied_boundary_references_without_repeating_
         }],
         entries,
     })));
-    culprit_core::facts::mssql::set_cleanups(
+    culprit_mssql::facts::scan::set_cleanups(
         &mut data.snapshot,
         vec![CleanupSnapshot {
             source: "private-cleanup-body-source-canary".into(),
@@ -854,7 +854,7 @@ fn cleanup_output_bounds_entries_and_tied_boundary_references_without_repeating_
             )],
         }],
     );
-    assert!(culprit_core::facts::mssql::cleanups(&data.snapshot).next().unwrap().is_valid());
+    assert!(culprit_mssql::facts::scan::cleanups(&data.snapshot).next().unwrap().is_valid());
     data.snapshot.workload.as_mut().unwrap().queries[0].text =
         "SELECT private_value FROM cleanup_sql_body_canary".into();
     let original = data.sections.cleanup().unwrap();

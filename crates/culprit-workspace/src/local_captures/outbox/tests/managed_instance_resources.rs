@@ -102,7 +102,7 @@ async fn saved_history_is_independent_idempotent_conflict_checked_and_kept_when_
     let analyzed = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], &roster, owner).unwrap();
     assert_eq!(analyzed.sections.managed_instance_resources().unwrap().observed_rows, 1);
     assert_eq!(
-        culprit_core::facts::mssql::managed_instance_resources(&snapshot),
+        culprit_mssql::facts::scan::managed_instance_resources(&snapshot),
         Some(&RecordedManagedInstanceResourceRead::Captured { read: read.clone() })
     );
     let mut conflict = read;
@@ -110,7 +110,7 @@ async fn saved_history_is_independent_idempotent_conflict_checked_and_kept_when_
     assert!(MANAGED_INSTANCE_RESOURCES.admit(owner, conflict).is_err());
     let checked = culprit_core::ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap();
     let shared = culprit_core::redact::redact_snapshot_in(&checked).unwrap();
-    let read = culprit_core::facts::mssql::managed_instance_resources;
+    let read = culprit_mssql::facts::scan::managed_instance_resources;
     assert_eq!(read(&shared), read(&snapshot));
     let shared = culprit_core::analysis::analyze_admitted(shared, &[], &roster, owner).unwrap();
     assert_eq!(

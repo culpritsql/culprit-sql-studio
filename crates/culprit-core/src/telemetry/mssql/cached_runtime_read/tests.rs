@@ -287,7 +287,7 @@ fn snapshot(read: CachedRuntimeRead) -> crate::SnapshotDraft {
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
-    crate::facts::mssql::set_cached_runtime(&mut snapshot, Some(Box::new(read))).unwrap();
+    culprit_mssql::facts::scan::set_cached_runtime(&mut snapshot, Some(Box::new(read))).unwrap();
     snapshot
 }
 
@@ -325,14 +325,14 @@ fn a_shared_runtime_read_is_shown_as_it_was_taken() {
     assert!(read.is_valid());
     let original = snapshot(read);
     let first = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-    let shared = crate::facts::mssql::cached_runtime(&first).unwrap();
+    let shared = culprit_mssql::facts::scan::cached_runtime(&first).unwrap();
     assert!(shared.is_valid());
-    assert_eq!(Some(shared), crate::facts::mssql::cached_runtime(&original));
+    assert_eq!(Some(shared), culprit_mssql::facts::scan::cached_runtime(&original));
     assert_eq!(
-        crate::facts::mssql::cached_runtime(
+        culprit_mssql::facts::scan::cached_runtime(
             &crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &first)).unwrap()
         ),
-        crate::facts::mssql::cached_runtime(&first)
+        culprit_mssql::facts::scan::cached_runtime(&first)
     );
 }
 
@@ -345,7 +345,7 @@ fn counters_that_say_the_role_of_their_database_are_read_and_shared_like_the_oth
     assert!(read.is_valid());
     let original = snapshot(read.clone());
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-    let shared = crate::facts::mssql::cached_runtime(&shared).unwrap();
+    let shared = culprit_mssql::facts::scan::cached_runtime(&shared).unwrap();
     assert_eq!(shared.description.observation.local_resource_writable().map(|(_, writable)| writable), Some(false));
 
     let grants = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::StatementGrants));
@@ -382,7 +382,7 @@ fn invalid_original_rows_are_withheld_before_masking_and_the_explicit_gap_surviv
         assert!(!read.is_valid());
         let original = snapshot(read);
         let first = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-        assert!(crate::facts::mssql::cached_runtime(&first).is_none());
+        assert!(culprit_mssql::facts::scan::cached_runtime(&first).is_none());
         assert!(first.sources.iter().any(|source| source.source == CACHED_RUNTIME_READ_SOURCE
             && source.state == culprit_model::coverage::SourceState::Unavailable));
         assert!(!serde_json::to_string(&first).unwrap().contains("private-foreign-cache-fact"));
@@ -390,7 +390,7 @@ fn invalid_original_rows_are_withheld_before_masking_and_the_explicit_gap_surviv
         let gap = second.sources.iter().find(|source| source.source == CACHED_RUNTIME_READ_SOURCE).unwrap();
         assert_eq!(gap.state, culprit_model::coverage::SourceState::Unavailable);
         assert_eq!(gap.reason_text(), Some(culprit_model::t!("view.completed_spills.invalid").as_str()));
-        assert!(crate::facts::mssql::cached_runtime(&second).is_none());
+        assert!(culprit_mssql::facts::scan::cached_runtime(&second).is_none());
     }
 }
 

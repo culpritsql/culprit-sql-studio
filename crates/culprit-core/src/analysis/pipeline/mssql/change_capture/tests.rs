@@ -18,7 +18,7 @@ fn explicit_withdrawals_preserve_each_raw_family_without_fabricated_native_conte
     let mut snapshot = snapshot();
     let original =
         RecordedOperationalRead::Unavailable { reason: culprit_model::message!("view.change_capture.history.invalid") };
-    crate::facts::mssql::set_change_capture(
+    culprit_mssql::facts::scan::set_change_capture(
         &mut snapshot,
         serde_json::from_value(serde_json::json!({"cdc":[original.clone()],"change_feed":[original.clone()]})).unwrap(),
     )
@@ -37,14 +37,14 @@ fn explicit_withdrawals_preserve_each_raw_family_without_fabricated_native_conte
         assert_eq!(entries, 0);
     }
     assert_eq!(
-        crate::facts::mssql::change_capture_originals(
+        culprit_mssql::facts::scan::change_capture_originals(
             &snapshot,
             culprit_mssql_portable::capture::MssqlChangeCaptureFamily::Cdc
         ),
         std::slice::from_ref(&original)
     );
     assert_eq!(
-        crate::facts::mssql::change_capture_originals(
+        culprit_mssql::facts::scan::change_capture_originals(
             &snapshot,
             culprit_mssql_portable::capture::MssqlChangeCaptureFamily::ChangeFeed
         ),
@@ -61,7 +61,7 @@ fn a_foreign_snapshot_does_not_publish_withdrawn_sql_server_change_history() {
         RecordedOperationalRead::Unavailable { reason: culprit_model::message!("view.change_capture.history.invalid") };
     let saved = snapshot.observations.clone();
     assert!(
-        crate::facts::mssql::set_change_capture(
+        culprit_mssql::facts::scan::set_change_capture(
             &mut snapshot,
             serde_json::from_value(serde_json::json!({"cdc":[original.clone()],"change_feed":[original]})).unwrap(),
         )

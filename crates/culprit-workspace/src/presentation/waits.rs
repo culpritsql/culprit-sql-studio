@@ -5,7 +5,7 @@ use crate::reports::mssql::PageWaitReport;
 use crate::reports::mssql::PerformanceCounterReport;
 use crate::reports::mssql::{CompilationReport, InstanceResourceReport};
 use culprit_core::{
-    Report, ResolvedReport, StatementWorkReport, facts, source_id, telemetry::StatementCounterSnapshot,
+    Report, ResolvedReport, StatementWorkReport, facts::mssql::scan, source_id, telemetry::StatementCounterSnapshot,
 };
 use culprit_model::{cleanup_report::CleanupReport, coverage::SourceOutcome, t};
 use culprit_mssql_portable::reports::{admission::CompilerAdmissionReport, performance::PERFORMANCE_COUNTERS_SOURCE};
@@ -89,8 +89,8 @@ fn completed_spills(report: &Report) -> Result<Option<CompletedSpillReport>, Com
 }
 
 fn completed_spills_unavailable(report: &Report) -> Option<CompletedSpillsUnavailable> {
-    let sources: Vec<_> = facts::mssql::cached_runtime_sources(&report.snapshot).cloned().collect();
-    (facts::mssql::cached_runtime(&report.snapshot).is_some()
+    let sources: Vec<_> = scan::cached_runtime_sources(&report.snapshot.sources).cloned().collect();
+    (scan::cached_runtime(&report.snapshot).is_some()
         || report.sections.completed_spills().is_some()
         || !sources.is_empty())
     .then(|| CompletedSpillsUnavailable { reason: t!("view.completed_spills.invalid"), sources })
@@ -121,7 +121,7 @@ fn performance_counters(report: &Report) -> Result<Option<&[PerformanceCounterRe
 fn instance_resources(report: &Report) -> Result<Option<&InstanceResourceReport>, String> {
     if let Some(view) = report.sections.instance_resources() {
         Ok(Some(view))
-    } else if facts::mssql::has_instance_resource_inputs(&report.snapshot) {
+    } else if culprit_core::analysis::instance_resources::has_inputs(&report.snapshot) {
         Err(t!("view.instance_resources.invalid"))
     } else {
         Ok(None)

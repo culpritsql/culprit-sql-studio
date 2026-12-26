@@ -80,7 +80,7 @@ fn attach_page_waits(original: &mut crate::SnapshotDraft, evidence: &mut PageWai
         row.request.database = Some(original.server.database.clone());
     }
     assert!(evidence.is_valid_for_database(&original.server.database));
-    crate::facts::mssql::set_page_waits(original, Some(evidence.clone())).unwrap();
+    culprit_mssql::facts::scan::set_page_waits(original, Some(evidence.clone())).unwrap();
 }
 
 #[test]
@@ -109,7 +109,7 @@ fn a_shared_page_wait_shows_its_client_and_hides_the_values_of_its_statement() {
     attach_page_waits(&mut original, &mut evidence);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     assert!(!serde_json::to_string(&shared).unwrap().contains("page-query-canary"));
-    let shared_evidence = crate::facts::mssql::page_waits(&shared).unwrap();
+    let shared_evidence = culprit_mssql::facts::scan::page_waits(&shared).unwrap();
     assert!(shared_evidence.is_valid());
     let shared_row = &shared_evidence.observations[0];
     assert_eq!(shared_row.request.client, evidence.observations[0].request.client);
@@ -117,7 +117,7 @@ fn a_shared_page_wait_shows_its_client_and_hides_the_values_of_its_statement() {
     assert_eq!(shared_row.request.key, evidence.observations[0].request.key);
     assert_eq!(shared_row.resource, evidence.observations[0].resource);
     assert_eq!(shared_row.target.as_ref().unwrap().header, evidence.observations[0].target.as_ref().unwrap().header);
-    assert_eq!(crate::facts::mssql::page_waits(&original).unwrap(), &evidence);
+    assert_eq!(culprit_mssql::facts::scan::page_waits(&original).unwrap(), &evidence);
     assert_eq!(
         serde_json::to_value(&shared).unwrap(),
         serde_json::to_value(

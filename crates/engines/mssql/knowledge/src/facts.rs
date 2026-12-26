@@ -80,6 +80,7 @@ use culprit_protocol::{DefinitionFields, DiagnosticCaptureRef, NativeReadContext
 mod catalog;
 mod definitions;
 pub mod pages;
+pub mod scan;
 pub mod selected;
 mod selection;
 pub mod snapshot;

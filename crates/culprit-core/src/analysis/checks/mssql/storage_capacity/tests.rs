@@ -51,7 +51,7 @@ fn snapshot(total: u64, used: u64) -> Snapshot {
         limit_bytes: None,
         reuse_wait: None,
     });
-    crate::facts::mssql::set_storage_read(
+    culprit_mssql::facts::scan::set_storage_read(
         &mut snapshot,
         Some(Box::new(StorageRead {
             target: identity.into(),
@@ -99,7 +99,7 @@ fn the_chart_alone_cannot_issue_an_original_allocation_receipt() {
 #[test]
 fn exact_shared_tempdb_occupancy_remains_information_for_the_shared_population() {
     let mut snapshot = snapshot(1000, 999);
-    let read = crate::facts::mssql::storage_read_mut(&mut snapshot).unwrap();
+    let read = culprit_mssql::facts::scan::storage_read_mut(&mut snapshot).unwrap();
     read.sources[0].source = crate::source_id::TEMP_CAPACITY.into();
     let StoragePoint::OperationalSpace(mut native) = read.observations.remove(0).body else { panic!() };
     native.kind = FileKind::Temp;
@@ -127,7 +127,7 @@ fn missing_foreign_or_conflicting_originals_are_explicit_gaps_and_cannot_reuse_c
     for change in ["missing", "foreign", "scope", "projection"] {
         let mut snapshot = snapshot(1000, 999);
         match change {
-            "missing" => crate::facts::mssql::set_storage_read(&mut snapshot, None).unwrap(),
+            "missing" => culprit_mssql::facts::scan::set_storage_read(&mut snapshot, None).unwrap(),
             "foreign" => snapshot.spaces_mut().next().unwrap().origin.as_mut().unwrap().key = "filegroup:other".into(),
             "scope" => snapshot.spaces_mut().next().unwrap().scope = FileScope::Server,
             _ => snapshot.spaces_mut().next().unwrap().used_bytes = 1.0,

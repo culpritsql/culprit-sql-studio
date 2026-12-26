@@ -34,7 +34,7 @@ fn input<'a>(
 }
 fn assert_original(report: &culprit_core::Report, source: &CollectionDescription) {
     let read =
-        culprit_core::facts::mssql::saved_section(&report.snapshot, LabelledSection::HyperscaleLogComponents).unwrap();
+        culprit_mssql::facts::scan::saved_section(&report.snapshot, LabelledSection::HyperscaleLogComponents).unwrap();
     assert!(read.is_valid());
     assert!(read.read_complete);
     assert_eq!(&read.description, source);
@@ -61,7 +61,7 @@ fn assert_original(report: &culprit_core::Report, source: &CollectionDescription
         }
     }
     assert_eq!(
-        culprit_core::facts::mssql::saved_section(
+        culprit_mssql::facts::scan::saved_section(
             report.evidence.as_ref().unwrap().collected.as_ref().unwrap(),
             LabelledSection::HyperscaleLogComponents,
         ),
@@ -91,10 +91,10 @@ async fn one_completed_component_capture_attaches_once_after_shutdown_and_replay
         assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
         assert!(reports.populations.iter().all(|report| {
             report.sections.section("hyperscale_log_components").is_none()
-                && culprit_core::facts::mssql::saved_section(&report.snapshot, LabelledSection::HyperscaleLogComponents)
+                && culprit_mssql::facts::scan::saved_section(&report.snapshot, LabelledSection::HyperscaleLogComponents)
                     .is_none()
         }));
-        let read = culprit_core::facts::mssql::saved_section(
+        let read = culprit_mssql::facts::scan::saved_section(
             &reports.requested.snapshot,
             LabelledSection::HyperscaleLogComponents,
         )
@@ -119,7 +119,7 @@ async fn one_completed_component_capture_attaches_once_after_shutdown_and_replay
         let reopened = workspace.reports().at("shop", &id).unwrap();
         assert_original(&reopened, &source);
         assert_eq!(
-            culprit_core::facts::mssql::saved_section(&reopened.snapshot, LabelledSection::HyperscaleLogComponents),
+            culprit_mssql::facts::scan::saved_section(&reopened.snapshot, LabelledSection::HyperscaleLogComponents),
             Some(&original)
         );
         assert_eq!(state.factories.load(Ordering::SeqCst), 1, "replay constructs no source");
@@ -205,7 +205,7 @@ async fn an_existing_requested_component_population_is_never_overwritten() {
         .into_operational_read()
         .unwrap()
         .into_read();
-    culprit_core::facts::mssql::set_saved_section(
+    culprit_mssql::facts::scan::set_saved_section(
         &mut batch.requested,
         LabelledSection::HyperscaleLogComponents,
         Some(Box::new(read)),

@@ -14,7 +14,7 @@ pub type CompletedSpillEvidence<'a> = owner::binding::SpillEvidence<'a, Collecti
 /// An independent captured entry may be displayed under unknown scan identity, with an explicit limit.
 /// A known database/engine/endpoint/incarnation conflict cannot borrow the scan's namespace.
 pub fn read_of(snapshot: &crate::SnapshotDraft) -> Result<Option<(&CachedRuntimeRead, bool)>> {
-    let Some(read) = crate::facts::mssql::cached_runtime(snapshot) else { return Ok(None) };
+    let Some(read) = culprit_mssql::facts::scan::cached_runtime(snapshot) else { return Ok(None) };
     let target = &read.description.target;
     let unknown = match read.is_captured() {
         true => snapshot.matches_captured_database(target).then_some(false),

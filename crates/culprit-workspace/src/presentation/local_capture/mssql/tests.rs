@@ -196,7 +196,7 @@ fn bounded_database_property_disclosure_retains_recorded_check_metadata_without_
         )))
         .unwrap();
         point.last_good_checkdb_without_offset = native.map(str::to_owned);
-        culprit_core::facts::mssql::set_database_properties(
+        culprit_mssql::facts::scan::set_database_properties(
             &mut snapshot,
             Some(Box::new(DatabasePropertiesRead {
                 target: culprit_model::identity::DatabaseIdentity::server(

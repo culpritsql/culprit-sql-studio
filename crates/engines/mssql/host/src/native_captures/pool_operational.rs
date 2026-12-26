@@ -50,7 +50,7 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
     let clerks = explain_captured(LabelledSection::MemoryClerks, &original).unwrap();
     assert_eq!(clerks.body.entries.len(), 1);
     let mut scan = empty_scan();
-    culprit_core::facts::mssql::set_saved_section(
+    culprit_mssql::facts::scan::set_saved_section(
         &mut scan,
         LabelledSection::MemoryClerks,
         Some(Box::new(original.clone())),
@@ -91,8 +91,8 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(&scan, &roster).unwrap())
             .unwrap();
     assert_eq!(
-        culprit_core::facts::mssql::saved_section(&public, LabelledSection::MemoryClerks),
-        culprit_core::facts::mssql::saved_section(&scan, LabelledSection::MemoryClerks)
+        culprit_mssql::facts::scan::saved_section(&public, LabelledSection::MemoryClerks),
+        culprit_mssql::facts::scan::saved_section(&scan, LabelledSection::MemoryClerks)
     );
     let mut tampered = original.clone();
     let SourceObservation::Snapshot {

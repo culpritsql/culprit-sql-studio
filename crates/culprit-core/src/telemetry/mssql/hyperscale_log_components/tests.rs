@@ -130,7 +130,7 @@ fn a_shared_scan_keeps_the_log_components() {
     )
     .unwrap();
     let position = CapturedSnapshotPosition::from_export(&exported, 0).unwrap();
-    crate::facts::mssql::set_saved_section(
+    culprit_mssql::facts::scan::set_saved_section(
         &mut snapshot,
         culprit_mssql_portable::capture::LabelledSection::HyperscaleLogComponents,
         Some(Box::new(
@@ -148,7 +148,7 @@ fn a_shared_scan_keeps_the_log_components() {
     .unwrap();
     fn components(snapshot: &crate::SnapshotDraft) -> Option<&crate::telemetry::CapturedOperationalRead> {
         let section = culprit_mssql_portable::capture::LabelledSection::HyperscaleLogComponents;
-        crate::facts::mssql::saved_section(snapshot, section)
+        culprit_mssql::facts::scan::saved_section(snapshot, section)
     }
     assert!(components(&snapshot).is_some());
     assert_eq!(components(&crate::test_support::shared(&snapshot)), components(&snapshot));

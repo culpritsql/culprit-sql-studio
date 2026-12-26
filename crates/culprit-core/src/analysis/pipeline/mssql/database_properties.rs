@@ -18,7 +18,7 @@ pub(crate) fn explain(snapshot: &mut Snapshot, access: EngineAccess) -> Option<B
 }
 
 fn snapshot_report(snapshot: &Snapshot, access: EngineAccess) -> Result<Option<DatabasePropertiesReport>> {
-    if let Some(read) = crate::facts::mssql::database_properties(snapshot) {
+    if let Some(read) = culprit_mssql::facts::scan::database_properties(snapshot) {
         return culprit_mssql::catalog::database_properties::explain(read, access.resolved()).map(Some);
     }
     Ok(snapshot

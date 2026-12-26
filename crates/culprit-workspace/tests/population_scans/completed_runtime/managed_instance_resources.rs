@@ -27,7 +27,7 @@ async fn selected_original_mi_history_settles_once_and_survives_source_free_save
         .await
         .unwrap();
         let Some(RecordedManagedInstanceResourceRead::Captured { read }) =
-            culprit_core::facts::mssql::managed_instance_resources(&result.requested.snapshot)
+            culprit_mssql::facts::scan::managed_instance_resources(&result.requested.snapshot)
         else {
             panic!()
         };
@@ -36,7 +36,7 @@ async fn selected_original_mi_history_settles_once_and_survives_source_free_save
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
         assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
         assert!(
-            result.populations.iter().all(|report| culprit_core::facts::mssql::managed_instance_resources(
+            result.populations.iter().all(|report| culprit_mssql::facts::scan::managed_instance_resources(
                 &report.snapshot
             )
             .is_none()

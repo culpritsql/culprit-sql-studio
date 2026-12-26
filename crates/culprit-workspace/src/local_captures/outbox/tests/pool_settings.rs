@@ -114,7 +114,7 @@ async fn independent_saved_pool_original_is_idempotent_never_rebound_to_current_
     POOL_SETTINGS.admit(owner, original.clone()).unwrap().attach(&mut snapshot).unwrap();
     POOL_SETTINGS.admit(owner, original).unwrap().attach(&mut snapshot).unwrap();
     assert_eq!(snapshot.server.database, current_database);
-    let Some(RecordedPoolSettingsRead::Captured { read }) = culprit_core::facts::mssql::pool_settings(&snapshot) else {
+    let Some(RecordedPoolSettingsRead::Captured { read }) = culprit_mssql::facts::scan::pool_settings(&snapshot) else {
         panic!()
     };
     assert_eq!(read.description, source);

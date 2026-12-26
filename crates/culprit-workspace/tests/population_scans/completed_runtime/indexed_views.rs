@@ -26,7 +26,7 @@ async fn original_view_catalog_is_authenticated_once_and_replayed_independently_
         })
         .await
         .unwrap();
-        let originals = culprit_core::facts::mssql::INDEXED_VIEW_ORIGINALS.copies(&result.requested.snapshot);
+        let originals = culprit_mssql::facts::scan::SavedOriginals::IndexedViews.copies(&result.requested.snapshot);
         let [RecordedOperationalRead::Captured { read }] = originals.as_slice() else { panic!() };
         assert_eq!(read.description, source);
         assert!(read.is_valid());
@@ -35,13 +35,10 @@ async fn original_view_catalog_is_authenticated_once_and_replayed_independently_
             result.requested.sections.indexed_views().unwrap()[0].context.as_ref().unwrap(),
             &read.context().unwrap()
         );
-        assert!(culprit_core::facts::mssql::indexed_views(&result.requested.snapshot).is_none());
-        assert!(
-            result.populations.iter().all(|report| culprit_core::facts::mssql::INDEXED_VIEW_ORIGINALS
-                .iter(&report.snapshot)
-                .next()
-                .is_none())
-        );
+        assert!(culprit_mssql::facts::scan::indexed_views(&result.requested.snapshot).is_none());
+        assert!(result.populations.iter().all(|report| {
+            culprit_mssql::facts::scan::SavedOriginals::IndexedViews.iter(&report.snapshot).next().is_none()
+        }));
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
         assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
         let expected = serde_json::to_value(result.requested.sections.indexed_views().unwrap()).unwrap();
@@ -86,8 +83,8 @@ async fn a_shared_scan_keeps_the_captured_read_and_what_it_says() {
     let shared = shared_replay(&workspace, &report);
     assert_same_section(shared.sections.indexed_views(), report.sections.indexed_views());
     assert_eq!(
-        culprit_core::facts::mssql::INDEXED_VIEW_ORIGINALS.copies(&shared.snapshot),
-        culprit_core::facts::mssql::INDEXED_VIEW_ORIGINALS.copies(&report.snapshot)
+        culprit_mssql::facts::scan::SavedOriginals::IndexedViews.copies(&shared.snapshot),
+        culprit_mssql::facts::scan::SavedOriginals::IndexedViews.copies(&report.snapshot)
     );
 }
 #[tokio::test]

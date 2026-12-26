@@ -103,7 +103,7 @@ async fn scan_snapshot(database: &str, active: i64, retained: i64, taken_at: &st
 async fn operational_scan_binding_preserves_spaces_files_timeouts_unconfirmed_shutdown_and_partial_permission_denial() {
     let snapshot = scan_snapshot("sample", 0, 0, "2026-11-20T06:00:00Z").await;
     assert_eq!(snapshot.spaces().count(), 3);
-    let read = culprit_core::facts::mssql::storage_read(&snapshot).unwrap();
+    let read = culprit_mssql::facts::scan::storage_read(&snapshot).unwrap();
     assert!(read.is_valid());
     assert_eq!(read.observations.len(), 4);
     assert!(read.context.native().is_none());
@@ -116,7 +116,7 @@ async fn operational_scan_binding_preserves_spaces_files_timeouts_unconfirmed_sh
     assert!(timed_out.spaces().next().is_none());
     let history = timed_out.mssql_suspect_pages().unwrap();
     assert!(history.rows.is_empty() && !history.read_complete);
-    let read = culprit_core::facts::mssql::storage_read(&timed_out).unwrap();
+    let read = culprit_mssql::facts::scan::storage_read(&timed_out).unwrap();
     assert!(!read.read_complete);
     assert!(read.observations.is_empty());
     assert!(!read.sources.is_empty());
@@ -133,7 +133,7 @@ async fn operational_scan_binding_preserves_spaces_files_timeouts_unconfirmed_sh
     assert_eq!(shutdown, SourceShutdown::Quiescent);
     assert_eq!(queries, 5);
     let denied_files = denied_files.unwrap();
-    let read = culprit_core::facts::mssql::storage_read(&denied_files).unwrap();
+    let read = culprit_mssql::facts::scan::storage_read(&denied_files).unwrap();
     assert_eq!(read.observations.len(), 2);
     assert_eq!(
         read.sources.iter().find(|source| source.source == culprit_core::source_id::FILE_CAPACITY).unwrap().state,
@@ -272,7 +272,7 @@ async fn owned_storage_acquisition_and_operational_source_compose_valid_storage_
     let fixture = OwnedSourceFixture::open("culprit-storage-source").await.unwrap();
     let driver = MssqlBinding(fixture.provider());
     let snapshot = compose(driver.acquire("fixture", &scan_options()).await.unwrap());
-    let scan_read = culprit_core::facts::mssql::storage_read(&snapshot).unwrap();
+    let scan_read = culprit_mssql::facts::scan::storage_read(&snapshot).unwrap();
     assert!(scan_read.is_valid(), "composed scan StorageRead must be valid: {scan_read:?}");
     assert!(scan_read.observations.iter().all(|row| row.is_valid()));
     assert!(

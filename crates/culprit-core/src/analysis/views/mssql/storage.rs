@@ -11,11 +11,11 @@ pub use culprit_mssql::resources::space::report::explain;
 mod tempdb_log;
 
 pub(crate) fn allocations(snapshot: &Snapshot) -> Result<Vec<AllocationEvidence<'_>>> {
-    AllocationEvidence::from_read(crate::facts::mssql::storage_read(snapshot), snapshot.spaces())
+    AllocationEvidence::from_read(culprit_mssql::facts::scan::storage_read(snapshot), snapshot.spaces())
 }
 
 pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<StorageReport>> {
-    crate::facts::mssql::storage_read(snapshot).map(explain).transpose()
+    culprit_mssql::facts::scan::storage_read(snapshot).map(explain).transpose()
 }
 
 pub fn explain_captured(read: &CapturedOperationalRead) -> Result<StorageReport> {

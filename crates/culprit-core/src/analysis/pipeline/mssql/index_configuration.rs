@@ -21,7 +21,7 @@ pub(crate) fn explain(snapshot: &mut Snapshot) -> Vec<crate::IndexConfigurationR
         }
     }
     if let Some(originals) = super::recorded_operational::explain(
-        crate::facts::mssql::INDEX_CONFIGURATIONS.iter(snapshot),
+        culprit_mssql::facts::scan::SavedOriginals::IndexConfigurations.iter(snapshot),
         crate::analysis::index_configuration::explain_recorded,
         culprit_mssql::catalog::indexes::configuration_report::unavailable,
         culprit_model::message!("view.index_configuration.invalid"),

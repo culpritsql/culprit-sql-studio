@@ -171,7 +171,7 @@ fn malformed_scope_generation_clock_or_source_cannot_be_rendered_as_qualified_ev
 fn public_pipeline_preserves_the_captured_custom_sources_partial_qualification() {
     let captured = evidence(vec![observation(0, 11)]);
     let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
-    crate::facts::mssql::set_memory_failures(&mut snapshot, Some(captured.clone())).unwrap();
+    culprit_mssql::facts::scan::set_memory_failures(&mut snapshot, Some(captured.clone())).unwrap();
     let mut custom = source(&captured, SourceState::Partial);
     custom.reason = Some(culprit_model::LocalizedText::engine("bounded native read was partial"));
     snapshot.sources = vec![custom.clone()];
@@ -184,7 +184,7 @@ fn public_pipeline_preserves_the_captured_custom_sources_partial_qualification()
     assert_eq!(memory.source_state, Some(SourceState::Partial));
     assert_eq!(memory.source_reason.as_deref(), custom.reason_text());
     assert_eq!(memory.entries[0].position, 0);
-    assert_eq!(crate::facts::mssql::memory_failures(&report.snapshot), Some(&captured));
+    assert_eq!(culprit_mssql::facts::scan::memory_failures(&report.snapshot), Some(&captured));
 }
 
 #[test]
@@ -192,7 +192,7 @@ fn malformed_native_capture_withholds_only_its_derived_view_and_retains_raw_evid
     let mut captured = evidence(vec![observation(0, 11)]);
     captured.observed_until = "2020-01-01T00:00:00Z".into();
     let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
-    crate::facts::mssql::set_memory_failures(&mut snapshot, Some(captured.clone())).unwrap();
+    culprit_mssql::facts::scan::set_memory_failures(&mut snapshot, Some(captured.clone())).unwrap();
     let canonical = SourceOutcome {
         source: culprit_model::SourceId::parse(culprit_mssql::read_sources::resources::MEMORY_FAILURES.id)
             .expect("a valid source identifier"),
@@ -206,7 +206,7 @@ fn malformed_native_capture_withholds_only_its_derived_view_and_retains_raw_evid
         crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     assert!(report.sections.memory_failures().is_none());
-    assert_eq!(crate::facts::mssql::memory_failures(&report.snapshot), Some(&captured));
+    assert_eq!(culprit_mssql::facts::scan::memory_failures(&report.snapshot), Some(&captured));
     let custom =
         report.snapshot.sources.iter().find(|source| *source.source == *captured.source).expect("actual source");
     assert_eq!(custom.state, SourceState::Unavailable);

@@ -201,9 +201,9 @@ fn duplicate_positions_cannot_pool_two_native_rows_into_one_captured_ordinal() {
 fn sharing_withholds_the_entire_original_proof_carrier_and_keeps_the_explicit_gap_idempotently() {
     let roster = culprit_portable_roster::builtin_roster();
     let original = snapshot(captured());
-    let before = serde_json::to_vec(&crate::facts::mssql::cached_runtime(&original)).unwrap();
+    let before = serde_json::to_vec(&culprit_mssql::facts::scan::cached_runtime(&original)).unwrap();
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-    assert!(crate::facts::mssql::cached_runtime(&shared).is_none());
+    assert!(culprit_mssql::facts::scan::cached_runtime(&shared).is_none());
     let gap = shared.sources.iter().find(|source| source.source == CACHED_RUNTIME_READ_SOURCE).unwrap();
     assert_eq!(gap.state, culprit_model::coverage::SourceState::Unavailable);
     let encoded = serde_json::to_string(&shared).unwrap();
@@ -211,10 +211,10 @@ fn sharing_withholds_the_entire_original_proof_carrier_and_keeps_the_explicit_ga
         assert!(!encoded.contains(private), "proof field escaped sharing: {private}");
     }
     let repeated = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap();
-    assert!(crate::facts::mssql::cached_runtime(&repeated).is_none());
+    assert!(culprit_mssql::facts::scan::cached_runtime(&repeated).is_none());
     assert_eq!(
         repeated.sources.iter().find(|source| source.source == CACHED_RUNTIME_READ_SOURCE).unwrap().state,
         culprit_model::coverage::SourceState::Unavailable
     );
-    assert_eq!(before, serde_json::to_vec(&crate::facts::mssql::cached_runtime(&original)).unwrap());
+    assert_eq!(before, serde_json::to_vec(&culprit_mssql::facts::scan::cached_runtime(&original)).unwrap());
 }

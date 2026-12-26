@@ -574,7 +574,7 @@ fn a_shared_scan_keeps_a_captured_read_and_the_live_counters_beside_it() {
         properties: Default::default(),
     };
     snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![live]);
-    crate::facts::mssql::set_saved_section(&mut snapshot, LabelledSection::MemoryClerks, Some(Box::new(read())))
+    culprit_mssql::facts::scan::set_saved_section(&mut snapshot, LabelledSection::MemoryClerks, Some(Box::new(read())))
         .unwrap();
     let shared = crate::test_support::shared(&snapshot);
     let live = |snapshot: &crate::SnapshotDraft| {
@@ -582,8 +582,8 @@ fn a_shared_scan_keeps_a_captured_read_and_the_live_counters_beside_it() {
     };
     assert_eq!(live(&shared), live(&snapshot));
     assert_eq!(
-        crate::facts::mssql::saved_section(&shared, LabelledSection::MemoryClerks),
-        crate::facts::mssql::saved_section(&snapshot, LabelledSection::MemoryClerks)
+        culprit_mssql::facts::scan::saved_section(&shared, LabelledSection::MemoryClerks),
+        culprit_mssql::facts::scan::saved_section(&snapshot, LabelledSection::MemoryClerks)
     );
 }
 
@@ -591,7 +591,8 @@ fn a_shared_scan_keeps_a_captured_read_and_the_live_counters_beside_it() {
 fn counters_only_projection_never_includes_captured_proof_or_rows() {
     let mut snap: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
-    crate::facts::mssql::set_saved_section(&mut snap, LabelledSection::MemoryClerks, Some(Box::new(read()))).unwrap();
+    culprit_mssql::facts::scan::set_saved_section(&mut snap, LabelledSection::MemoryClerks, Some(Box::new(read())))
+        .unwrap();
     let encoded = serde_json::to_string(&snap.counters_summary()).unwrap();
     for private in ["memory_clerks", "origin", "source_sha256", "original-private", "private-native-group"] {
         assert!(!encoded.contains(private), "{private}");

@@ -38,7 +38,7 @@ fn snapshot(point: usize) -> Snapshot {
         state: SourceState::Collected,
         reason: None,
     });
-    culprit_core::facts::mssql::set_query_compilation(
+    culprit_mssql::facts::scan::set_query_compilation(
         &mut snapshot,
         Some(CompilationSnapshot {
             source: source_name,
@@ -164,11 +164,11 @@ fn original_namespace_changes_stay_explicit_and_do_not_fall_back_to_endpoint_or_
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let directory = tempfile::tempdir().unwrap();
     let mut previous = snapshot(0);
-    let mut context = culprit_core::facts::mssql::query_compilation(&previous).unwrap().context.clone().unwrap();
+    let mut context = culprit_mssql::facts::scan::query_compilation(&previous).unwrap().context.clone().unwrap();
     let culprit_protocol::CollectionTarget::Database(database) = &mut context.target else { panic!() };
     database.incarnation = Some("another-native-database".into());
     previous.identity = Some(database.clone());
-    culprit_core::facts::mssql::query_compilation_mut(&mut previous).unwrap().context = Some(context);
+    culprit_mssql::facts::scan::query_compilation_mut(&mut previous).unwrap().context = Some(context);
     let mut current = snapshot(1);
     apply(directory.path(), &mut current, Some(&previous), &roster);
     let report = comparison(current, &roster);

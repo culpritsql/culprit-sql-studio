@@ -33,7 +33,7 @@ fn scan(source: &CollectionDescription, records: &[TelemetryRecord]) -> Snapshot
         panic!("snapshot fixture")
     };
     let mut scan: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
-    culprit_core::facts::mssql::set_memory_failures(
+    culprit_mssql::facts::scan::set_memory_failures(
         &mut scan,
         Some(MemoryFailureSnapshot {
             source: native.sources[0].source.clone(),

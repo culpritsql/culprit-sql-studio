@@ -39,7 +39,7 @@ pub(crate) mod table_memory;
 pub(crate) mod table_temporal;
 
 pub(super) fn explained_memory_failures(snapshot: &mut Snapshot) -> Option<crate::RetainedFailureReport> {
-    let captured = crate::facts::mssql::memory_failures(snapshot)?;
+    let captured = culprit_mssql::facts::scan::memory_failures(snapshot)?;
     let source = snapshot.sources.iter().find(|source| *source.source == *captured.source);
     let result = culprit_mssql::memory_failures::explain(
         captured,
@@ -54,7 +54,7 @@ pub(super) fn explained_page_waits(
     snapshot: &mut Snapshot,
     access: culprit_model::engine_access::EngineAccess,
 ) -> Option<culprit_mssql::request_work::page_waits::report::PageWaitReport> {
-    let captured = crate::facts::mssql::page_waits(snapshot)?;
+    let captured = culprit_mssql::facts::scan::page_waits(snapshot)?;
     let source = snapshot.sources.iter().find(|source| *source.source == *captured.source);
     let result = if captured.is_valid_for_database(&snapshot.server.database) {
         let rows: Vec<_> = captured.observations.iter().collect();

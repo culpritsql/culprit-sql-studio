@@ -30,7 +30,7 @@ fn data() -> Report {
             .unwrap()
             .grammar(),
     );
-    culprit_core::facts::mssql::set_compiler_admission(
+    culprit_mssql::facts::scan::set_compiler_admission(
         &mut data.snapshot,
         Some(CompilerAdmissionSnapshot {
             source: culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id.into(),

@@ -531,7 +531,7 @@ fn imported_cpu_original_conflicts_withdraw_interval_even_beyond_display_cap_and
     let mut snapshot: Box<culprit_core::SnapshotDraft> =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
-    culprit_core::facts::mssql::PROCESS_CPU_ORIGINALS.replace_for_test(
+    culprit_mssql::facts::scan::SavedOriginals::ProcessCpu.replace_for_test(
         &mut snapshot,
         vec![
             RecordedOperationalRead::Captured { read: Box::new(a.clone()) },
@@ -545,17 +545,17 @@ fn imported_cpu_original_conflicts_withdraw_interval_even_beyond_display_cap_and
     conflict.origin.positions.remove(0);
     conflict.read_complete = false;
     assert!(conflict.is_valid());
-    let mut cpu_originals = culprit_core::facts::mssql::PROCESS_CPU_ORIGINALS.copies(&snapshot);
+    let mut cpu_originals = culprit_mssql::facts::scan::SavedOriginals::ProcessCpu.copies(&snapshot);
     for _ in 0..MAX_RECORDED_OPERATIONAL_READS {
         cpu_originals
             .push(RecordedOperationalRead::Unavailable { reason: culprit_model::message!("view.process_cpu.invalid") });
     }
     cpu_originals.push(RecordedOperationalRead::Captured { read: Box::new(conflict) });
-    culprit_core::facts::mssql::PROCESS_CPU_ORIGINALS.replace_for_test(&mut snapshot, cpu_originals);
+    culprit_mssql::facts::scan::SavedOriginals::ProcessCpu.replace_for_test(&mut snapshot, cpu_originals);
     let report = replay_cpu_originals(&snapshot, &roster, owner);
     assert!(!report.process_cpu_interval.as_ref().unwrap().available);
     assert_eq!(
-        culprit_core::facts::mssql::PROCESS_CPU_ORIGINALS.iter(&snapshot).count(),
+        culprit_mssql::facts::scan::SavedOriginals::ProcessCpu.iter(&snapshot).count(),
         MAX_RECORDED_OPERATIONAL_READS + 3
     );
     let shared = culprit_core::redact::redact_snapshot_in(
@@ -563,8 +563,8 @@ fn imported_cpu_original_conflicts_withdraw_interval_even_beyond_display_cap_and
     )
     .unwrap();
     assert_eq!(
-        culprit_core::facts::mssql::PROCESS_CPU_ORIGINALS.copies(&shared),
-        culprit_core::facts::mssql::PROCESS_CPU_ORIGINALS.copies(&snapshot)
+        culprit_mssql::facts::scan::SavedOriginals::ProcessCpu.copies(&shared),
+        culprit_mssql::facts::scan::SavedOriginals::ProcessCpu.copies(&snapshot)
     );
     let shared = replay_cpu_originals(&shared, &roster, owner);
     assert_eq!(serde_json::to_value(shared).unwrap(), serde_json::to_value(report).unwrap());

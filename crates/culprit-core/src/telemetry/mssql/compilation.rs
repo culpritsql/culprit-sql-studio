@@ -190,7 +190,7 @@ mod tests {
 
     #[test]
     fn compiled_read_source_joins_are_scoped_once_and_survive_publication() {
-        use crate::facts::mssql::{
+        use culprit_mssql::facts::scan::{
             compiler_admission, query_compilation, set_compiler_admission, set_query_compilation,
         };
 
@@ -245,7 +245,7 @@ mod tests {
 
     #[test]
     fn publication_withdraws_foreign_compilation_samples_before_projecting_any_source_names() {
-        use crate::facts::mssql::{
+        use culprit_mssql::facts::scan::{
             compiler_admission, query_compilation, set_compiler_admission, set_query_compilation,
         };
         let roster = culprit_portable_roster::builtin_roster();
@@ -305,8 +305,8 @@ mod tests {
         let mut snap: crate::SnapshotDraft =
             serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
                 .unwrap();
-        crate::facts::mssql::set_query_compilation(&mut snap, Some(value)).unwrap();
-        assert!(crate::facts::mssql::query_compilation(&snap).is_some());
+        culprit_mssql::facts::scan::set_query_compilation(&mut snap, Some(value)).unwrap();
+        assert!(culprit_mssql::facts::scan::query_compilation(&snap).is_some());
         assert!(serde_json::to_value(snap.counters_summary()).unwrap().get("query_compilation").is_none());
     }
 

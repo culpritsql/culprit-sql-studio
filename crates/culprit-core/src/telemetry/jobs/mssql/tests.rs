@@ -286,9 +286,9 @@ fn a_shared_scan_keeps_the_agent_jobs() {
     let mut snapshot: Snapshot =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
-    crate::facts::mssql::set_agent_jobs(&mut snapshot, Some((Box::new(read), true))).unwrap();
+    culprit_mssql::facts::scan::set_agent_jobs(&mut snapshot, Some((Box::new(read), true))).unwrap();
     let shared = crate::test_support::shared(&snapshot);
-    assert_eq!(crate::facts::mssql::agent_jobs(&shared), crate::facts::mssql::agent_jobs(&snapshot));
+    assert_eq!(culprit_mssql::facts::scan::agent_jobs(&shared), culprit_mssql::facts::scan::agent_jobs(&snapshot));
 }
 
 #[test]

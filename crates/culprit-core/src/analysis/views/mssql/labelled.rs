@@ -15,7 +15,7 @@ use culprit_model::{
 /// What the engine says about each section, for hosts that don't depend on it.
 pub use culprit_mssql::labelled::{AgentView, Archive, Attach, labelled};
 use culprit_mssql::{
-    facts::snapshot::SnapshotSample,
+    facts::{scan, snapshot::SnapshotSample},
     labelled::{AttachedRead, Authority, Explain, InScan, LabelledRead, LabelledRow, ScannedRows},
     resources::{
         pool::{self, operational::PoolPopulation, settings},
@@ -82,7 +82,7 @@ where
 /// Explain what a scan has for a section: the saved read that it carries, or the rows that it read itself.
 pub fn explain_scan(section: LabelledSection, snapshot: &Snapshot) -> Result<Option<GenericSection>> {
     let row = labelled(section);
-    let attached = crate::facts::mssql::attached_section(snapshot, section);
+    let attached = culprit_mssql::facts::scan::attached_section(snapshot, section);
     let own = match row.in_scan {
         InScan::Nothing => None,
         InScan::Rows(explain) => explain(&scanned_rows(snapshot, row.decl.source, attached.is_some())?)?,
@@ -109,8 +109,26 @@ pub fn explain_scan(section: LabelledSection, snapshot: &Snapshot) -> Result<Opt
     }
 }
 
+/// Attach a saved read to a scan that has none, unless the scan read the same numbers itself.
+pub fn attach_section(
+    snapshot: &mut Snapshot,
+    section: LabelledSection,
+    read: Box<CapturedOperationalRead>,
+) -> Result<()> {
+    let Attach::Allowed { scope, .. } = labelled(section).attach else {
+        return Err(DeliveryProblem::InvalidContract.error());
+    };
+    if scan::has_saved_section(snapshot, section)? || !leaves_room_for_saved(section, snapshot) {
+        return Err(DeliveryProblem::Conflict.error());
+    }
+    if scope == MeasurementScope::Database && !snapshot.matches_captured_database(&read.description.target) {
+        return Err(DeliveryProblem::InvalidContract.error());
+    }
+    scan::set_saved_section(snapshot, section, Some(read))
+}
+
 /// Rows that the scan read itself and a saved read of the same section would be counted twice.
-pub(crate) fn leaves_room_for_saved(section: LabelledSection, snapshot: &Snapshot) -> bool {
+fn leaves_room_for_saved(section: LabelledSection, snapshot: &Snapshot) -> bool {
     let row = labelled(section);
     match row.in_scan {
         InScan::Nothing => true,

@@ -38,7 +38,7 @@ async fn owned_system_health_native_failures_roundtrip_scan_and_outbox_without_t
                 .await
                 .and_then(|input| input.compose(db_provider.engine(), &roster))?;
             let outcome = scan.sources.iter().find(|entry| entry.source == NATIVE_FAILURES.id).unwrap();
-            let failures = culprit_core::facts::mssql::extended_events(&scan).unwrap_or_else(|| panic!("{outcome:?}"));
+            let failures = culprit_mssql::facts::scan::extended_events(&scan).unwrap_or_else(|| panic!("{outcome:?}"));
             let deadlocks = failures
                 .observations
                 .iter()
@@ -67,7 +67,7 @@ async fn owned_system_health_native_failures_roundtrip_scan_and_outbox_without_t
                 )
                 .await
                 .and_then(|input| input.compose(db_provider.engine(), &roster))?;
-            assert!(culprit_core::facts::mssql::extended_events(&scan).is_none());
+            assert!(culprit_mssql::facts::scan::extended_events(&scan).is_none());
             let outcome = scan.sources.iter().find(|entry| entry.source == NATIVE_FAILURES.id).unwrap();
             assert_eq!(outcome.state, SourceState::Unavailable);
             assert_eq!(db_provider.0.source_shutdown(), SourceShutdown::Quiescent);
@@ -104,7 +104,7 @@ async fn owned_system_health_native_failures_roundtrip_scan_and_outbox_without_t
                 .await
                 .and_then(|input| input.compose(db_provider.engine(), &roster))?;
             let scan_failures =
-                culprit_core::facts::mssql::extended_events(&scan).expect("system_health native failures snapshot");
+                culprit_mssql::facts::scan::extended_events(&scan).expect("system_health native failures snapshot");
             assert_eq!(scan_failures.resource.as_ref(), Some(&instance));
             assert!(
                 scan_failures.observations.iter().any(|event| {

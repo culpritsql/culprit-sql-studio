@@ -37,7 +37,7 @@ fn snapshot(recorded: RecordedOperationalRead) -> Snapshot {
         serde_json::from_str(include_str!("../../../../../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.sources = vec![outcome(SourceState::Collected)];
     snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![sample()]);
-    crate::facts::mssql::set_database_performance_counters(&mut snapshot, Some(recorded)).unwrap();
+    culprit_mssql::facts::scan::set_database_performance_counters(&mut snapshot, Some(recorded)).unwrap();
     snapshot
 }
 fn captured(read: CapturedOperationalRead) -> RecordedOperationalRead {
@@ -154,7 +154,7 @@ fn edited_original_scope_member_epoch_clock_body_and_receipt_withdraw_only_the_s
         assert_eq!(unavailable.native_observations, None);
         assert!(unavailable.database.is_none() && unavailable.context.is_none() && unavailable.entries.is_empty());
         assert!(matches!(
-            crate::facts::mssql::database_performance_counters(&report.snapshot),
+            culprit_mssql::facts::scan::database_performance_counters(&report.snapshot),
             Some(RecordedOperationalRead::Unavailable { .. })
         ));
     }
@@ -183,7 +183,7 @@ fn missing_original_body_preserves_native_counts_without_zero_or_a_counter_lifet
 fn a_shared_scan_keeps_the_selected_databases_counters() {
     let scan = snapshot(captured(original()));
     let shared = crate::test_support::shared(&scan);
-    let counters = crate::facts::mssql::database_performance_counters;
+    let counters = culprit_mssql::facts::scan::database_performance_counters;
     assert!(counters(&scan).is_some());
     assert_eq!(counters(&shared), counters(&scan));
 }
@@ -228,7 +228,7 @@ fn malformed_shared_counter_rows_cannot_withdraw_or_relabel_an_authenticated_sel
     assert_eq!(report.sections.performance_counters().unwrap_or_default()[1].source_state, Some(SourceState::Partial));
     assert_eq!(report.sections.performance_counters().unwrap_or_default()[1].entries.len(), 1);
     assert!(matches!(
-        crate::facts::mssql::database_performance_counters(&report.snapshot),
+        culprit_mssql::facts::scan::database_performance_counters(&report.snapshot),
         Some(RecordedOperationalRead::Captured { .. })
     ));
 }

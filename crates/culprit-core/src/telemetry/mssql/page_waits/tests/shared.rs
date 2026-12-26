@@ -159,16 +159,16 @@ fn a_shared_page_wait_names_the_instance_it_was_read_from() {
     pages.observations = vec![shared_observation()];
     super::attach_page_waits(&mut original, &mut pages);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-    let public = crate::facts::mssql::page_waits(&shared).unwrap();
+    let public = culprit_mssql::facts::scan::page_waits(&shared).unwrap();
     assert!(public.is_valid());
     assert_eq!(
-        crate::facts::mssql::page_waits(&original).unwrap(),
+        culprit_mssql::facts::scan::page_waits(&original).unwrap(),
         &pages,
         "sharing never mutates native archive evidence"
     );
     assert_eq!(public.observations[0].target, pages.observations[0].target);
     let twice = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap();
-    assert_eq!(crate::facts::mssql::page_waits(&twice), Some(public));
+    assert_eq!(culprit_mssql::facts::scan::page_waits(&twice), Some(public));
 }
 
 #[test]
@@ -246,9 +246,9 @@ fn a_shared_primary_file_witness_keeps_its_facts() {
         .collect();
     super::attach_page_waits(&mut original, &mut pages);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-    let public = crate::facts::mssql::page_waits(&shared).unwrap();
+    let public = culprit_mssql::facts::scan::page_waits(&shared).unwrap();
     assert!(public.is_valid());
-    assert_eq!(crate::facts::mssql::page_waits(&original), Some(&pages));
+    assert_eq!(culprit_mssql::facts::scan::page_waits(&original), Some(&pages));
     for row in &public.observations {
         let target = row.target.as_ref().unwrap();
         assert_eq!(target.identity_basis, PageTargetIdentityBasis::LocalTempdbPrimaryFileEpoch);
@@ -265,7 +265,7 @@ fn a_shared_primary_file_witness_keeps_its_facts() {
         assert_eq!(row.target, original.target);
     }
     assert_eq!(
-        crate::facts::mssql::page_waits(
+        culprit_mssql::facts::scan::page_waits(
             &crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()
         ),
         Some(public)
@@ -284,10 +284,10 @@ fn sharing_cannot_launder_a_primary_file_witness_after_its_basis_was_swapped() {
         assert!(!row.target.as_ref().unwrap().is_valid());
         let mut pages = snapshot();
         pages.observations = vec![row];
-        crate::facts::mssql::set_page_waits(&mut original, Some(pages)).unwrap();
+        culprit_mssql::facts::scan::set_page_waits(&mut original, Some(pages)).unwrap();
         let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
         // An invalid original cannot be turned into a valid observation by removing the witness.
-        assert!(crate::facts::mssql::page_waits(&shared).is_none());
+        assert!(culprit_mssql::facts::scan::page_waits(&shared).is_none());
         let unavailable = shared.sources.iter().find(|source| source.source.as_str() == SOURCE).unwrap();
         assert_eq!(unavailable.state, culprit_model::coverage::SourceState::Unavailable);
         assert_eq!(unavailable.reason_text(), Some(culprit_model::t!("view.page_waits.invalid_capture").as_str()));

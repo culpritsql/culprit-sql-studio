@@ -5,7 +5,7 @@ use crate::{LocalCaptureAnalysisKind as Kind, LocalCapturedAnalysis, MssqlCaptur
 use culprit_core::{
     LocalSnapshotReport,
     analysis::{self, labelled},
-    facts::mssql::{self as facts, operations, resources::processor_capture::ProcessorRead},
+    facts::mssql::{operations, resources::processor_capture::ProcessorRead, scan},
     local_capture_analysis::{MssqlCaptureAnalysis as Analysis, MssqlSnapshotReport},
     telemetry::{
         CachedRuntimeRead, CapturedManagedInstanceResourceRead, CapturedOperationalRead, CapturedPoolSettingsRead,
@@ -46,7 +46,7 @@ pub(in crate::scan) const PROCESS_CPU: Operational = Operational {
         require_valid(ProcessorRead::ProcessCpu.matches_source(&read.description))?;
         analysis::instance_resources::explain_captured(read).map(drop)
     },
-    append: |snapshot, read| facts::PROCESS_CPU_ORIGINALS.append(snapshot, read),
+    append: |snapshot, read| scan::SavedOriginals::ProcessCpu.append(snapshot, read),
 };
 
 pub(super) const NUMA_NODES: Operational = Operational {
@@ -55,52 +55,52 @@ pub(super) const NUMA_NODES: Operational = Operational {
         require_valid(ProcessorRead::NumaNodes.matches_source(&read.description))?;
         analysis::instance_resources::explain_captured(read).map(drop)
     },
-    append: |snapshot, read| facts::NUMA_NODES.append(snapshot, read),
+    append: |snapshot, read| scan::SavedOriginals::NumaNodes.append(snapshot, read),
 };
 
 pub(in crate::scan) const INDEXED_VIEWS: Operational = Operational {
     engine: engine_ids::MSSQL,
     validate: |read, _| analysis::indexed_views::explain_captured(read).map(drop),
-    append: |snapshot, read| facts::INDEXED_VIEW_ORIGINALS.append(snapshot, read),
+    append: |snapshot, read| scan::SavedOriginals::IndexedViews.append(snapshot, read),
 };
 
 pub(in crate::scan) const INDEX_CONFIGURATION: Operational = Operational {
     engine: engine_ids::MSSQL,
     validate: |read, _| analysis::index_configuration::explain_captured(read).map(drop),
-    append: |snapshot, read| facts::INDEX_CONFIGURATIONS.append(snapshot, read),
+    append: |snapshot, read| scan::SavedOriginals::IndexConfigurations.append(snapshot, read),
 };
 
 pub(super) const CDC: Operational = Operational {
     engine: engine_ids::MSSQL,
     validate: |read, _| operations::change_capture::validate_capture(read, MssqlChangeCaptureFamily::Cdc),
-    append: |snapshot, read| facts::append_change_capture(snapshot, MssqlChangeCaptureFamily::Cdc, read),
+    append: |snapshot, read| scan::append_change_capture(snapshot, MssqlChangeCaptureFamily::Cdc, read),
 };
 
 pub(super) const CHANGE_FEED: Operational = Operational {
     engine: engine_ids::MSSQL,
     validate: |read, _| operations::change_capture::validate_capture(read, MssqlChangeCaptureFamily::ChangeFeed),
-    append: |snapshot, read| facts::append_change_capture(snapshot, MssqlChangeCaptureFamily::ChangeFeed, read),
+    append: |snapshot, read| scan::append_change_capture(snapshot, MssqlChangeCaptureFamily::ChangeFeed, read),
 };
 
 pub(in crate::scan) const TABLE_MEMORY: Operational = Operational {
     engine: engine_ids::MSSQL,
     validate: |read, _| operations::table_memory::explain_capture(read).map(drop),
-    append: |snapshot, read| facts::TABLE_MEMORY.append(snapshot, read),
+    append: |snapshot, read| scan::SavedOriginals::TableMemory.append(snapshot, read),
 };
 
 pub(in crate::scan) const FULL_TEXT_POPULATIONS: Operational = Operational {
     engine: engine_ids::MSSQL,
     validate: |read, _| operations::full_text_populations::explain_capture(read).map(drop),
-    append: |snapshot, read| facts::FULL_TEXT_POPULATIONS.append(snapshot, read),
+    append: |snapshot, read| scan::SavedOriginals::FullTextPopulations.append(snapshot, read),
 };
 
 pub(in crate::scan) const DATABASE_PERFORMANCE_COUNTERS: Operational = Operational {
     engine: engine_ids::MSSQL,
     validate: |read, owner| analysis::performance_counters::explain_database_captured(read, owner).map(drop),
     append: |snapshot, read| {
-        require_empty(facts::database_performance_counters(snapshot))?;
+        require_empty(scan::database_performance_counters(snapshot))?;
         // Never join the independent original into the current scan's shared counters or grading.
-        facts::set_database_performance_counters(snapshot, Some(RecordedOperationalRead::Captured { read }))
+        scan::set_database_performance_counters(snapshot, Some(RecordedOperationalRead::Captured { read }))
     },
 };
 
@@ -108,9 +108,9 @@ pub(in crate::scan) const CACHED_RUNTIME: RegisteredRead<CachedRuntimeRead> = Re
     engine: engine_ids::MSSQL,
     validate: |read, _| require_valid(read.is_captured() && read.is_valid()),
     append: |snapshot, read| {
-        require_empty(facts::cached_runtime(snapshot))?;
+        require_empty(scan::cached_runtime(snapshot))?;
         require_valid(snapshot.matches_captured_database(&read.description.target))?;
-        facts::set_cached_runtime(snapshot, Some(read))
+        scan::set_cached_runtime(snapshot, Some(read))
     },
 };
 
@@ -121,8 +121,8 @@ pub(crate) const MANAGED_INSTANCE_RESOURCES: RegisteredRead<CapturedManagedInsta
         retain_unchanged(
             snapshot,
             RecordedManagedInstanceResourceRead::Captured { read },
-            facts::managed_instance_resources,
-            facts::set_managed_instance_resources,
+            scan::managed_instance_resources,
+            scan::set_managed_instance_resources,
         )
     },
 };
@@ -136,7 +136,7 @@ struct SectionRead {
 const SECTION: RegisteredRead<SectionRead> = RegisteredRead {
     engine: engine_ids::MSSQL,
     validate: |saved, _| labelled::explain_captured(saved.section, &*saved.read).map(drop),
-    append: |snapshot, saved| facts::attach_section(snapshot, saved.section, saved.read),
+    append: |snapshot, saved| labelled::attach_section(snapshot, saved.section, saved.read),
 };
 
 fn section_evidence(captured: LocalCapturedAnalysis, owner: Engine) -> Result<CapturedScanEvidence> {
@@ -171,8 +171,8 @@ pub(crate) const POOL_SETTINGS: RegisteredRead<CapturedPoolSettingsRead> = Regis
         retain_unchanged(
             snapshot,
             RecordedPoolSettingsRead::Captured { read },
-            facts::pool_settings,
-            facts::set_pool_settings,
+            scan::pool_settings,
+            scan::set_pool_settings,
         )
     },
 };

@@ -1,9 +1,12 @@
 //! Bind retained native shared-instance resource facts to the owner's pure interpretation.
 
 use crate::telemetry::NativeDataset;
-use culprit_mssql::resources::{
-    instance::report::{operational, snapshot::InstanceSnapshot},
-    processor_capture::ProcessorRead,
+use culprit_mssql::{
+    facts::scan,
+    resources::{
+        instance::report::{operational, snapshot::InstanceSnapshot},
+        processor_capture::ProcessorRead,
+    },
 };
 
 use crate::{SnapshotDraft as Snapshot, telemetry::*};
@@ -67,6 +70,12 @@ fn snapshot_resources(snapshot: &Snapshot) -> InstanceSnapshot<'_> {
 
 pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<InstanceResourceReport>> {
     snapshot_resources(snapshot).explain()
+}
+
+/// Does a missing section leave something unexplained that the scan read?
+pub fn has_inputs(snapshot: &Snapshot) -> bool {
+    let InstanceSnapshot { aggregate, sources, .. } = snapshot_resources(snapshot);
+    scan::has_instance_resource_inputs(snapshot, aggregate.is_some(), sources)
 }
 
 pub fn explain_captured(read: &CapturedOperationalRead) -> Result<InstanceResourceReport> {

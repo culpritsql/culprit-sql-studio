@@ -271,7 +271,7 @@ async fn completed_query_store_identity_replaces_endpoint_only_snapshot_identity
     assert_eq!(batch.requested.identity.as_ref(), Some(&expected_identity));
     assert!(batch.requested.workload.is_none(), "the unselected overview does not fabricate pooled history");
     let expected_context =
-        culprit_core::facts::mssql::query_compilation(&batch.requested).unwrap().context.clone().unwrap();
+        culprit_mssql::facts::scan::query_compilation(&batch.requested).unwrap().context.clone().unwrap();
     assert_eq!(batch.populations.len(), 2);
     for snapshot in &batch.populations {
         assert_eq!(snapshot.identity.as_ref(), Some(&expected_identity));
@@ -279,7 +279,7 @@ async fn completed_query_store_identity_replaces_endpoint_only_snapshot_identity
         let query = &snapshot.workload.as_ref().unwrap().queries[0];
         assert_eq!(query.native_identity.as_ref(), Some(&expected_query_identity));
         assert_eq!(
-            culprit_core::facts::mssql::query_compilation(snapshot).unwrap().context.as_ref(),
+            culprit_mssql::facts::scan::query_compilation(snapshot).unwrap().context.as_ref(),
             Some(&expected_context)
         );
     }

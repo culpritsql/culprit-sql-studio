@@ -33,7 +33,7 @@ fn snapshot(engine: culprit_model::EngineId) -> Snapshot {
     let mut snapshot = snapshot_with(engine);
     snapshot.sources.clear();
     snapshot.pressure = None;
-    crate::facts::mssql::clear_cleanups(&mut snapshot);
+    culprit_mssql::facts::scan::set_cleanups(&mut snapshot, vec![]);
     snapshot
 }
 
@@ -158,7 +158,7 @@ fn retention(snapshot: &Snapshot) -> Option<&RetentionSnapshot> {
 }
 
 fn assert_matches_pure_view(mut snapshot: Snapshot) -> CleanupReport {
-    let raw: Vec<_> = crate::facts::mssql::cleanups(&snapshot).cloned().collect();
+    let raw: Vec<_> = culprit_mssql::facts::scan::cleanups(&snapshot).cloned().collect();
     let retained = retention(&snapshot).cloned();
     let expected = match &retained {
         Some(population) => {
@@ -178,7 +178,7 @@ fn assert_matches_pure_view(mut snapshot: Snapshot) -> CleanupReport {
     let explained = report.sections.cleanup().unwrap();
     assert_eq!(serde_json::to_value(explained).unwrap(), serde_json::to_value(&expected).unwrap());
     assert!(!explained.sources.iter().any(|source| source.source == unrelated.source));
-    assert_eq!(crate::facts::mssql::cleanups(&report.snapshot).cloned().collect::<Vec<_>>(), raw);
+    assert_eq!(culprit_mssql::facts::scan::cleanups(&report.snapshot).cloned().collect::<Vec<_>>(), raw);
     assert_eq!(retention(&report.snapshot), retained.as_ref());
     expected
 }
@@ -191,7 +191,7 @@ fn scan_pipeline_reuses_the_pure_view_for_independent_native_points_and_tied_ret
         reads[0].observed_from, reads[1].observed_from,
         "the pipeline never merges separate acquisition windows"
     );
-    crate::facts::mssql::set_cleanups(&mut sql, reads);
+    culprit_mssql::facts::scan::set_cleanups(&mut sql, reads);
     sql.sources = vec![
         outcome(culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id, SourceState::Collected),
         outcome(source_id::OPEN_TRANSACTIONS, SourceState::Collected),
@@ -216,7 +216,7 @@ fn scan_pipeline_reuses_the_pure_view_for_independent_native_points_and_tied_ret
 #[test]
 fn a_full_roster_does_not_authorize_cross_engine_cleanup_on_a_single_snapshot() {
     let mut mixed = snapshot(MYSQL);
-    crate::facts::mssql::set_cleanups(&mut mixed, vec![persistent(), horizon(false)]);
+    culprit_mssql::facts::scan::set_cleanups(&mut mixed, vec![persistent(), horizon(false)]);
     let holders = vec![holder(&mixed, "42"), holder(&mixed, "43")];
     install_retention(&mut mixed, holders);
     assert_eq!(
@@ -229,7 +229,7 @@ fn a_full_roster_does_not_authorize_cross_engine_cleanup_on_a_single_snapshot() 
 fn semantic_empty_native_horizon_and_failed_canonical_sources_keep_their_original_coverage() {
     for state in [SourceState::Empty, SourceState::Collected] {
         let mut snapshot = snapshot(MSSQL);
-        crate::facts::mssql::set_cleanups(&mut snapshot, vec![horizon(true)]);
+        culprit_mssql::facts::scan::set_cleanups(&mut snapshot, vec![horizon(true)]);
         let mut unavailable =
             outcome(culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id, SourceState::Unavailable);
         unavailable.reason = Some(culprit_model::LocalizedText::engine("original native permission failure"));
@@ -295,19 +295,19 @@ fn invalid_native_wrappers_withhold_only_their_explanation_and_preserve_raw_fact
             }
             _ => unreachable!(),
         }
-        crate::facts::mssql::set_cleanups(&mut snapshot, vec![invalid, horizon(false)]);
+        culprit_mssql::facts::scan::set_cleanups(&mut snapshot, vec![invalid, horizon(false)]);
         snapshot.sources = vec![
             outcome(culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id, SourceState::Collected),
             outcome(source_id::OPEN_TRANSACTIONS, SourceState::Collected),
         ];
-        let raw: Vec<_> = crate::facts::mssql::cleanups(&snapshot).cloned().collect();
+        let raw: Vec<_> = culprit_mssql::facts::scan::cleanups(&snapshot).cloned().collect();
         let report = analyze(snapshot);
         let explained = report.sections.cleanup().unwrap();
         assert_eq!(explained.entries.len(), 1, "{defect}");
         assert_eq!(explained.entries[0].mechanisms, [CleanupMechanism::ConfirmedDatabaseTransaction]);
-        assert_eq!(crate::facts::mssql::cleanups(&report.snapshot).cloned().collect::<Vec<_>>(), raw);
+        assert_eq!(culprit_mssql::facts::scan::cleanups(&report.snapshot).cloned().collect::<Vec<_>>(), raw);
         assert_eq!(
-            crate::facts::mssql::cleanups(&report.evidence.as_ref().unwrap().input).cloned().collect::<Vec<_>>(),
+            culprit_mssql::facts::scan::cleanups(&report.evidence.as_ref().unwrap().input).cloned().collect::<Vec<_>>(),
             raw
         );
         assert!(
@@ -348,7 +348,7 @@ fn unknown_retention_qualification_preserves_native_holders_without_claiming_a_c
 #[test]
 fn invalid_retention_rows_do_not_erase_other_positive_holders_or_independent_pvs_facts() {
     let mut sql = snapshot(MSSQL);
-    crate::facts::mssql::set_cleanups(&mut sql, vec![persistent()]);
+    culprit_mssql::facts::scan::set_cleanups(&mut sql, vec![persistent()]);
     sql.sources
         .push(outcome(culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id, SourceState::Collected));
     let independent = assert_matches_pure_view(sql);
@@ -411,7 +411,7 @@ fn server_scoped_slot_or_walsender_context_can_name_another_database_without_bec
 #[test]
 fn contradictory_unavailable_native_rows_keep_the_original_failure_and_other_positive_sources() {
     let mut snapshot = snapshot(MSSQL);
-    crate::facts::mssql::set_cleanups(&mut snapshot, vec![persistent(), horizon(false)]);
+    culprit_mssql::facts::scan::set_cleanups(&mut snapshot, vec![persistent(), horizon(false)]);
     let mut unavailable =
         outcome(culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id, SourceState::Unavailable);
     unavailable.reason = Some(culprit_model::LocalizedText::engine("original inaccessible source"));
@@ -429,7 +429,7 @@ fn explicit_zero_row_custom_source_keeps_its_failure_but_unrelated_sources_do_no
     let mut snapshot = snapshot(MSSQL);
     let mut source = outcome("embedded.cleanup-source", SourceState::Unavailable);
     source.reason = Some(culprit_model::LocalizedText::engine("native source not available"));
-    crate::facts::mssql::set_cleanups(
+    culprit_mssql::facts::scan::set_cleanups(
         &mut snapshot,
         vec![CleanupSnapshot {
             source: source.source.to_string(),
@@ -441,7 +441,7 @@ fn explicit_zero_row_custom_source_keeps_its_failure_but_unrelated_sources_do_no
     snapshot.sources = vec![source.clone(), outcome("unrelated-native-cpu", SourceState::Unavailable)];
     let report = analyze(snapshot.clone());
     assert_eq!(report.sections.cleanup().unwrap().sources, vec![source]);
-    crate::facts::mssql::clear_cleanups(&mut snapshot);
+    culprit_mssql::facts::scan::set_cleanups(&mut snapshot, vec![]);
     snapshot.sources.remove(0);
     assert!(analyze(snapshot).sections.cleanup().is_none());
 }

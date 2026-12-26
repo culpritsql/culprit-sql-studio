@@ -57,7 +57,7 @@ fn selected(report: &Report) -> &PerformanceCounterReport {
 }
 fn original(report: &Report) -> &CapturedOperationalRead {
     let Some(RecordedOperationalRead::Captured { read }) =
-        culprit_core::facts::mssql::database_performance_counters(&report.snapshot)
+        culprit_mssql::facts::scan::database_performance_counters(&report.snapshot)
     else {
         panic!("the exact captured original must remain retained")
     };
@@ -78,10 +78,10 @@ fn assert_original(report: &Report, source: &CollectionDescription) {
     assert_ne!(context.observed_from, report.snapshot.taken_at);
     assert!(selected(report).limitations.contains(&culprit_model::t!("view.performance_counters.limit.historical")));
     assert_eq!(
-        culprit_core::facts::mssql::database_performance_counters(
+        culprit_mssql::facts::scan::database_performance_counters(
             report.evidence.as_ref().unwrap().collected.as_ref().unwrap()
         ),
-        culprit_core::facts::mssql::database_performance_counters(&report.snapshot),
+        culprit_mssql::facts::scan::database_performance_counters(&report.snapshot),
     );
 }
 
@@ -134,7 +134,7 @@ async fn scoped_counter_populations_attach_once_after_shutdown_and_replay_after_
         );
         assert!(database.ratios.is_none());
         assert!(reports.populations.iter().all(|report| {
-            culprit_core::facts::mssql::database_performance_counters(&report.snapshot).is_none()
+            culprit_mssql::facts::scan::database_performance_counters(&report.snapshot).is_none()
                 && report
                     .sections
                     .performance_counters()
@@ -242,7 +242,7 @@ async fn conflict_or_unconfirmed_scan_shutdown_cannot_publish_a_counter_attachme
         let captured = Captured::from_source("shop", source, rows).await;
         let mut batch = with_shared_counters();
         if conflict {
-            culprit_core::facts::mssql::set_database_performance_counters(
+            culprit_mssql::facts::scan::set_database_performance_counters(
                 &mut batch.requested,
                 Some(RecordedOperationalRead::Unavailable {
                     reason: culprit_model::message!("view.performance_counters.invalid"),

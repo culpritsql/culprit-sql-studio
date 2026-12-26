@@ -42,7 +42,8 @@ async fn completed_full_text_original_attaches_only_after_scan_shutdown_and_repl
         .await
         .unwrap();
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
-        let populations = culprit_core::facts::mssql::FULL_TEXT_POPULATIONS.copies(&result.requested.snapshot);
+        let populations =
+            culprit_mssql::facts::scan::SavedOriginals::FullTextPopulations.copies(&result.requested.snapshot);
         let [RecordedOperationalRead::Captured { read }] = populations.as_slice() else { panic!() };
         assert_eq!(read.description, source);
         assert!(read.is_valid());
@@ -51,13 +52,10 @@ async fn completed_full_text_original_attaches_only_after_scan_shutdown_and_repl
         assert_eq!(reports[0].original.as_ref().unwrap().context, read.context().unwrap());
         assert_eq!(reports[0].source.state, source.observation.snapshot().unwrap().sources[0].state);
         assert_eq!(result.populations.len(), 2);
-        assert!(
-            result.populations.iter().all(|report| culprit_core::facts::mssql::FULL_TEXT_POPULATIONS
-                .iter(&report.snapshot)
-                .next()
-                .is_none()
-                && report.sections.full_text_populations().is_none())
-        );
+        assert!(result.populations.iter().all(|report| {
+            culprit_mssql::facts::scan::SavedOriginals::FullTextPopulations.iter(&report.snapshot).next().is_none()
+                && report.sections.full_text_populations().is_none()
+        }));
         let expected = serde_json::to_value(result.requested.sections.full_text_populations()).unwrap();
         let id = result.requested.snapshot.id.clone();
         drop(captured);
@@ -84,7 +82,7 @@ async fn imported_exact_repeats_and_late_same_identity_conflicts_follow_the_sing
     let first = analysis.original().read().clone();
     let original = RecordedOperationalRead::Captured { read: Box::new(first.clone()) };
     let mut snapshot = snapshots().requested;
-    culprit_core::facts::mssql::FULL_TEXT_POPULATIONS
+    culprit_mssql::facts::scan::SavedOriginals::FullTextPopulations
         .replace_for_test(&mut snapshot, vec![original.clone(), original.clone()]);
     let restored = serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let roster = workspace.roster();
@@ -92,7 +90,7 @@ async fn imported_exact_repeats_and_late_same_identity_conflicts_follow_the_sing
     let replay = culprit_core::analysis::analyze_admitted(restored, &[], roster, owner).unwrap();
     assert_eq!(replay.sections.full_text_populations().unwrap().len(), 1);
     assert_eq!(
-        culprit_core::facts::mssql::FULL_TEXT_POPULATIONS.iter(&replay.snapshot).count(),
+        culprit_mssql::facts::scan::SavedOriginals::FullTextPopulations.iter(&replay.snapshot).count(),
         2,
         "raw repeated originals remain untouched"
     );
@@ -104,8 +102,10 @@ async fn imported_exact_repeats_and_late_same_identity_conflicts_follow_the_sing
     let mut populations = vec![original];
     populations.extend(std::iter::repeat_n(marker, MAX_RECORDED_OPERATIONAL_READS + 1));
     populations.push(RecordedOperationalRead::Captured { read: Box::new(contradictory) });
-    culprit_core::facts::mssql::FULL_TEXT_POPULATIONS.replace_for_test(&mut snapshot, populations);
-    let before = serde_json::to_value(culprit_core::facts::mssql::FULL_TEXT_POPULATIONS.copies(&snapshot)).unwrap();
+    culprit_mssql::facts::scan::SavedOriginals::FullTextPopulations.replace_for_test(&mut snapshot, populations);
+    let before =
+        serde_json::to_value(culprit_mssql::facts::scan::SavedOriginals::FullTextPopulations.copies(&snapshot))
+            .unwrap();
     let replay = culprit_core::analysis::analyze_admitted(
         serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap(),
         &[],
@@ -121,7 +121,8 @@ async fn imported_exact_repeats_and_late_same_identity_conflicts_follow_the_sing
             .all(|report| report.original.is_none() && report.native_rows.is_none() && report.entries.is_empty())
     );
     assert_eq!(
-        serde_json::to_value(culprit_core::facts::mssql::FULL_TEXT_POPULATIONS.copies(&replay.snapshot)).unwrap(),
+        serde_json::to_value(culprit_mssql::facts::scan::SavedOriginals::FullTextPopulations.copies(&replay.snapshot))
+            .unwrap(),
         before
     );
 }
@@ -142,7 +143,7 @@ async fn a_capture_stays_with_its_connection_and_a_shared_scan_keeps_it() {
     let shared = shared_replay(&workspace, &report);
     assert_same_section(shared.sections.full_text_populations(), report.sections.full_text_populations());
     assert_eq!(
-        culprit_core::facts::mssql::FULL_TEXT_POPULATIONS.copies(&shared.snapshot),
-        culprit_core::facts::mssql::FULL_TEXT_POPULATIONS.copies(&report.snapshot)
+        culprit_mssql::facts::scan::SavedOriginals::FullTextPopulations.copies(&shared.snapshot),
+        culprit_mssql::facts::scan::SavedOriginals::FullTextPopulations.copies(&report.snapshot)
     );
 }

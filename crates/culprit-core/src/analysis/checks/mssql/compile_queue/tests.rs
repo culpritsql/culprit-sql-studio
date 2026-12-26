@@ -33,7 +33,7 @@ fn observed_queue() -> Snapshot {
     native.memory =
         Some(CompilationMemory { last_kb: Some(32768.0), maximum_kb: Some(1048576.0), ..Default::default() });
     let identity = native.identity.clone();
-    crate::facts::mssql::set_query_compilation(
+    culprit_mssql::facts::scan::set_query_compilation(
         &mut snapshot,
         Some(CompilationSnapshot {
             source: row.source.to_string(),
@@ -88,7 +88,7 @@ fn application_query(snapshot: &mut Snapshot) -> &mut QueryStat {
 }
 
 fn captured(snapshot: &mut Snapshot) -> &mut CompilationSnapshot {
-    crate::facts::mssql::query_compilation_mut(snapshot).unwrap()
+    culprit_mssql::facts::scan::query_compilation_mut(snapshot).unwrap()
 }
 
 fn compilation(snapshot: &mut Snapshot) -> &mut MssqlQueryCompilation {
@@ -215,7 +215,7 @@ fn original_native_clock_and_memory_survive_client_clock_skew_and_projected_hist
 #[test]
 fn projected_history_missing_native_clocks_and_unqualified_namespaces_cannot_lend_a_candidate() {
     let mut projected_only = observed_queue();
-    crate::facts::mssql::set_query_compilation(&mut projected_only, None).unwrap();
+    culprit_mssql::facts::scan::set_query_compilation(&mut projected_only, None).unwrap();
     queue_without_candidates(&projected_only);
     for missing in
         ["context", "source", "native-incarnation", "workload-incarnation", "foreign-namespace", "query-identity"]

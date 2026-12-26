@@ -34,7 +34,8 @@ async fn original_catalog_configuration_survives_scan_shutdown_and_saved_reanaly
         })
         .await
         .unwrap();
-        let configs = culprit_core::facts::mssql::INDEX_CONFIGURATIONS.copies(&result.requested.snapshot);
+        let configs =
+            culprit_mssql::facts::scan::SavedOriginals::IndexConfigurations.copies(&result.requested.snapshot);
         let [RecordedOperationalRead::Captured { read }] = configs.as_slice() else { panic!() };
         assert_eq!(read.description, source);
         assert!(read.is_valid());
@@ -51,12 +52,9 @@ async fn original_catalog_configuration_survives_scan_shutdown_and_saved_reanaly
         assert_eq!(original.context.as_ref().unwrap(), &expected_context);
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
         assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
-        assert!(
-            result
-                .populations
-                .iter()
-                .all(|report| culprit_core::facts::mssql::INDEX_CONFIGURATIONS.iter(&report.snapshot).next().is_none())
-        );
+        assert!(result.populations.iter().all(|report| {
+            culprit_mssql::facts::scan::SavedOriginals::IndexConfigurations.iter(&report.snapshot).next().is_none()
+        }));
         let expected = serde_json::to_value(result.requested.sections.index_configuration().unwrap()).unwrap();
         let id = result.requested.snapshot.id.clone();
         drop(captured);
@@ -107,8 +105,8 @@ async fn a_shared_scan_keeps_the_captured_read_and_what_it_says() {
     let (source, rows) = index_configuration_evidence(IndexConfigurationCase::Mixed);
     let (report, shared) = scan_and_share(source, rows).await;
     assert_eq!(
-        culprit_core::facts::mssql::INDEX_CONFIGURATIONS.copies(&shared.snapshot),
-        culprit_core::facts::mssql::INDEX_CONFIGURATIONS.copies(&report.snapshot)
+        culprit_mssql::facts::scan::SavedOriginals::IndexConfigurations.copies(&shared.snapshot),
+        culprit_mssql::facts::scan::SavedOriginals::IndexConfigurations.copies(&report.snapshot)
     );
 }
 #[tokio::test]
@@ -122,7 +120,7 @@ async fn a_shared_scan_hides_the_digest_of_a_filters_sql_and_says_it_is_a_copy()
     assert!(!serde_json::to_string(&shared.snapshot).unwrap().contains(&digest));
     let read = |report: &Report| {
         let RecordedOperationalRead::Captured { read } =
-            culprit_core::facts::mssql::INDEX_CONFIGURATIONS.copies(&report.snapshot).remove(0)
+            culprit_mssql::facts::scan::SavedOriginals::IndexConfigurations.copies(&report.snapshot).remove(0)
         else {
             panic!("the read is missing")
         };

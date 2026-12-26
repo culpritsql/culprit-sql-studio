@@ -128,6 +128,6 @@ pub(super) fn recorded_statements() -> SnapshotDraft {
     // 64 MB in each of the 17 runs.
     let mut spills = completed_spills::tests::fixture::Evidence::runtime(Some(17 * 8_192)).runtime_read();
     spills.description.target = scan.database_identity().into();
-    crate::facts::mssql::set_cached_runtime(&mut scan, Some(Box::new(spills))).unwrap();
+    culprit_mssql::facts::scan::set_cached_runtime(&mut scan, Some(Box::new(spills))).unwrap();
     scan
 }

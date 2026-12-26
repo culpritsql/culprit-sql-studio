@@ -22,7 +22,7 @@ pub(crate) fn explain(
         Err(_) => {}
     }
     if let Some(originals) = super::recorded_operational::explain(
-        crate::facts::mssql::INDEXED_VIEW_ORIGINALS.iter(snapshot),
+        culprit_mssql::facts::scan::SavedOriginals::IndexedViews.iter(snapshot),
         crate::analysis::indexed_views::explain_recorded,
         culprit_mssql::catalog::indexes::indexed_views_report::unavailable,
         culprit_model::message!("view.indexed_views.invalid"),

@@ -72,9 +72,9 @@ async fn independent_original_families_replay_idempotently_after_current_databas
         mssql::CDC.admit(owner, read).unwrap().attach(&mut saved).unwrap();
     }
     mssql::CHANGE_FEED.admit(owner, feed.clone()).unwrap().attach(&mut saved).unwrap();
-    assert_eq!(culprit_core::facts::mssql::change_capture_originals(&saved, MssqlChangeCaptureFamily::Cdc).len(), 1);
+    assert_eq!(culprit_mssql::facts::scan::change_capture_originals(&saved, MssqlChangeCaptureFamily::Cdc).len(), 1);
     assert_eq!(
-        culprit_core::facts::mssql::change_capture_originals(&saved, MssqlChangeCaptureFamily::ChangeFeed).len(),
+        culprit_mssql::facts::scan::change_capture_originals(&saved, MssqlChangeCaptureFamily::ChangeFeed).len(),
         1
     );
     let saved: Snapshot = serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
@@ -101,11 +101,11 @@ async fn independent_original_families_replay_idempotently_after_current_databas
         serde_json::to_value(report.sections.change_feed()).unwrap()
     );
     assert_eq!(
-        culprit_core::facts::mssql::change_capture_originals(&report.snapshot, MssqlChangeCaptureFamily::Cdc)[0],
+        culprit_mssql::facts::scan::change_capture_originals(&report.snapshot, MssqlChangeCaptureFamily::Cdc)[0],
         RecordedOperationalRead::Captured { read: cdc }
     );
     assert_eq!(
-        culprit_core::facts::mssql::change_capture_originals(&report.snapshot, MssqlChangeCaptureFamily::ChangeFeed)[0],
+        culprit_mssql::facts::scan::change_capture_originals(&report.snapshot, MssqlChangeCaptureFamily::ChangeFeed)[0],
         RecordedOperationalRead::Captured { read: feed }
     );
 }
@@ -154,10 +154,10 @@ async fn foreign_family_and_changed_original_receipts_never_keep_a_measured_surv
         .unwrap()
         .push(serde_json::to_value(RecordedOperationalRead::Captured { read: changed }).unwrap());
     let saved: Snapshot = serde_json::from_value(imported).unwrap();
-    let raw = culprit_core::facts::mssql::change_capture_originals(&saved, MssqlChangeCaptureFamily::Cdc).to_vec();
+    let raw = culprit_mssql::facts::scan::change_capture_originals(&saved, MssqlChangeCaptureFamily::Cdc).to_vec();
     let report = culprit_core::analysis::analyze_admitted(saved, &[], &roster, engine).unwrap();
     assert_eq!(
-        culprit_core::facts::mssql::change_capture_originals(&report.snapshot, MssqlChangeCaptureFamily::Cdc),
+        culprit_mssql::facts::scan::change_capture_originals(&report.snapshot, MssqlChangeCaptureFamily::Cdc),
         raw
     );
     let cdc = &report.sections.cdc().unwrap()[0];
@@ -177,9 +177,9 @@ async fn a_shared_scan_keeps_both_change_capture_histories() {
     let shared =
         culprit_core::redact::redact_snapshot_in(&ResolvedSnapshot::open(&saved, &roster, owner).unwrap()).unwrap();
     for family in [MssqlChangeCaptureFamily::Cdc, MssqlChangeCaptureFamily::ChangeFeed] {
-        let originals = culprit_core::facts::mssql::change_capture_originals(&saved, family);
+        let originals = culprit_mssql::facts::scan::change_capture_originals(&saved, family);
         assert_eq!(originals.len(), 1);
-        assert_eq!(culprit_core::facts::mssql::change_capture_originals(&shared, family), originals);
+        assert_eq!(culprit_mssql::facts::scan::change_capture_originals(&shared, family), originals);
     }
     let original = culprit_core::analysis::analyze_admitted(saved, &[], &roster, owner).unwrap();
     let shared = culprit_core::analysis::analyze_admitted(shared, &[], &roster, owner).unwrap();

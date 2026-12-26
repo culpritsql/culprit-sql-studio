@@ -8,7 +8,7 @@ use culprit_mssql::{
 };
 
 /// What Workspace still asks SQL Server through Core, until its own files of SQL Server move too.
-pub use culprit_mssql::{operations, resources};
+pub use culprit_mssql::{facts::scan, operations, resources};
 
 mod investigations;
 mod kept;
@@ -16,22 +16,7 @@ mod kept;
 mod reader_work;
 mod replication;
 pub use investigations::{PageWaitTargetCapture, focused_request_memory};
-mod snapshot;
 mod telemetry;
-pub use snapshot::{
-    FULL_TEXT_POPULATIONS, INDEX_CONFIGURATIONS, INDEXED_VIEW_ORIGINALS, NUMA_NODES, PROCESS_CPU_ORIGINALS,
-    TABLE_MEMORY, agent_jobs, append_change_capture, attach_section, attached_section, cached_runtime,
-    cached_runtime_mut, cached_runtime_sources, change_capture, change_capture_originals, cleanups, clear_cleanups,
-    compiler_admission, compiler_admission_mut, database_performance_counters, database_performance_counters_mut,
-    database_properties, extended_events, extended_events_mut, has_instance_resource_inputs, indexed_views,
-    indexed_views_mut, managed_instance_resources, memory_failures, memory_failures_mut, page_waits, page_waits_mut,
-    pool_settings, push_cleanup, query_compilation, query_compilation_mut, saved_section, saved_section_mut,
-    set_agent_jobs, set_cached_runtime, set_change_capture, set_cleanups, set_compiler_admission,
-    set_database_performance_counters, set_database_properties, set_extended_events, set_indexed_views,
-    set_managed_instance_resources, set_memory_failures, set_page_waits, set_pool_settings, set_query_compilation,
-    set_saved_section, set_storage_read, set_task_space, storage_read, storage_read_mut, take_cached_runtime,
-    take_database_properties, take_storage_read, task_space, task_space_mut,
-};
 
 impl EngineFact {
     pub(crate) fn tuning_evidence(&self) -> Option<culprit_mssql::workload_advice::capture::TuningEvidence<'_>> {

@@ -23,7 +23,7 @@ pub(crate) fn install(snapshot: &mut Snapshot) {
     snapshot.identity = Some(database.clone());
     let mut row = measured_recompile();
     row.source = culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id.into();
-    crate::facts::mssql::set_query_compilation(
+    culprit_mssql::facts::scan::set_query_compilation(
         snapshot,
         Some(CompilationSnapshot {
             context: Some(NativeReadContext {
@@ -57,12 +57,13 @@ fn recorded_policy_needs_no_runtime_denominator_and_cannot_borrow_live_waits_or_
     assert!(finding.queries.is_empty());
     assert!(finding.metrics.iter().all(|metric| metric.unit != Unit::Ratio));
     assert!(finding.fix.as_ref().unwrap().sql.is_none());
-    let recorded_statement = match &crate::facts::mssql::query_compilation(&snapshot).unwrap().observations[0].body {
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-            crate::facts::MssqlFact::MssqlQueryCompilation(row),
-        )) => &row.statement,
-        _ => panic!(),
-    };
+    let recorded_statement =
+        match &culprit_mssql::facts::scan::query_compilation(&snapshot).unwrap().observations[0].body {
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                crate::facts::MssqlFact::MssqlQueryCompilation(row),
+            )) => &row.statement,
+            _ => panic!(),
+        };
     assert_eq!(recorded_statement.recompile_on_execution(), Some(true));
     assert_eq!(finding.facts.workload_dependency, Some(WorkloadDependency::Independent));
     assert_eq!(
@@ -80,13 +81,13 @@ fn recorded_policy_needs_no_runtime_denominator_and_cannot_borrow_live_waits_or_
 #[test]
 fn the_compiler_finding_and_report_preserve_identical_native_timings_and_memory() {
     let mut snapshot = recorded();
-    let raw = crate::facts::mssql::query_compilation_mut(&mut snapshot).unwrap();
+    let raw = culprit_mssql::facts::scan::query_compilation_mut(&mut snapshot).unwrap();
     let timings = &mut native(&mut raw.observations[0]).timings;
     timings.last_duration_us = Some(Counter::new(9_007_199_254_740_993));
     timings.binding.last_cpu_us = Some(Counter::new(0));
     timings.optimization.average_duration_us = Some(12.5);
 
-    let read = crate::facts::mssql::query_compilation(&snapshot).unwrap();
+    let read = culprit_mssql::facts::scan::query_compilation(&snapshot).unwrap();
     let report = crate::analysis::views::compilation::tests::explain_native(
         &[&read.observations[0]],
         snapshot.source_outcome(&read.source),
@@ -110,7 +111,7 @@ fn the_compiler_finding_and_report_preserve_identical_native_timings_and_memory(
 #[test]
 fn comparable_material_compilation_keeps_its_supported_severity_and_impact_instead_of_a_historical_case() {
     let mut snapshot = recorded();
-    let raw = crate::facts::mssql::query_compilation_mut(&mut snapshot).unwrap();
+    let raw = culprit_mssql::facts::scan::query_compilation_mut(&mut snapshot).unwrap();
     native(&mut raw.observations[0]).average_duration_us = 10_000_000.0;
     let identity = native(&mut raw.observations[0]).identity.clone();
     let template = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL).workload.unwrap();
@@ -167,12 +168,12 @@ fn comparable_material_compilation_keeps_its_supported_severity_and_impact_inste
 #[test]
 fn incomplete_optional_policy_and_conflicting_native_rows_do_not_become_a_finding() {
     let mut snapshot = recorded();
-    let raw = crate::facts::mssql::query_compilation_mut(&mut snapshot).unwrap();
+    let raw = culprit_mssql::facts::scan::query_compilation_mut(&mut snapshot).unwrap();
     native(&mut raw.observations[0]).statement =
         DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
     assert!(crate::analysis::checks::test_kit_run(&CompilationPolicyCheck, &snapshot).is_empty());
     let mut snapshot = recorded();
-    let raw = crate::facts::mssql::query_compilation_mut(&mut snapshot).unwrap();
+    let raw = culprit_mssql::facts::scan::query_compilation_mut(&mut snapshot).unwrap();
     raw.observations.push(raw.observations[0].clone());
     assert!(
         crate::analysis::checks::test_kit_run(&CompilationPolicyCheck, &snapshot).is_empty(),
@@ -183,7 +184,7 @@ fn incomplete_optional_policy_and_conflicting_native_rows_do_not_become_a_findin
 #[test]
 fn unknown_or_foreign_database_namespace_cannot_lend_a_query_link_or_comparable_cost_suppression() {
     let mut snapshot = recorded();
-    let identity = match &crate::facts::mssql::query_compilation(&snapshot).unwrap().observations[0].body {
+    let identity = match &culprit_mssql::facts::scan::query_compilation(&snapshot).unwrap().observations[0].body {
         crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlQueryCompilation(row),
         )) => row.identity.clone(),
@@ -199,11 +200,11 @@ fn unknown_or_foreign_database_namespace_cannot_lend_a_query_link_or_comparable_
         ..Default::default()
     });
     snapshot.workload = Some(workload);
-    crate::facts::mssql::query_compilation_mut(&mut snapshot).unwrap().context = None;
+    culprit_mssql::facts::scan::query_compilation_mut(&mut snapshot).unwrap().context = None;
     let finding = crate::analysis::checks::test_kit_run(&CompilationPolicyCheck, &snapshot).remove(0);
     assert!(finding.queries.is_empty());
     let mut foreign = recorded();
-    let context = crate::facts::mssql::query_compilation_mut(&mut foreign).unwrap().context.as_mut().unwrap();
+    let context = culprit_mssql::facts::scan::query_compilation_mut(&mut foreign).unwrap().context.as_mut().unwrap();
     if let CollectionTarget::Database(database) = &mut context.target {
         database.incarnation = Some("foreign-native-database".into());
     }
@@ -217,19 +218,19 @@ fn sharing_cannot_make_a_foreign_query_store_namespace_the_recorded_database() {
         crate::redact::redact_snapshot_in(&crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap()).unwrap()
     };
     let local = share(recorded());
-    let admitted = crate::facts::mssql::query_compilation(&local).unwrap();
+    let admitted = culprit_mssql::facts::scan::query_compilation(&local).unwrap();
     assert!(admitted.is_valid());
     assert_eq!(admitted.observations.len(), 1);
 
     let mut foreign = recorded();
-    let context = crate::facts::mssql::query_compilation_mut(&mut foreign).unwrap().context.as_mut().unwrap();
+    let context = culprit_mssql::facts::scan::query_compilation_mut(&mut foreign).unwrap().context.as_mut().unwrap();
     let CollectionTarget::Database(database) = &mut context.target else { panic!() };
     database.incarnation = Some("foreign-native-database".into());
-    let original = crate::facts::mssql::query_compilation(&foreign).unwrap();
+    let original = culprit_mssql::facts::scan::query_compilation(&foreign).unwrap();
     assert!(original.is_valid());
     assert!(!original.fits_database(&foreign.database_identity()));
     let withheld = share(foreign);
-    assert!(crate::facts::mssql::query_compilation(&withheld).is_none());
+    assert!(culprit_mssql::facts::scan::query_compilation(&withheld).is_none());
     assert!(withheld.sources.iter().any(|outcome| {
         outcome.source == culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id
             && outcome.state == SourceState::Unavailable

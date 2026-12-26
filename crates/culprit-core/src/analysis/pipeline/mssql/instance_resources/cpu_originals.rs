@@ -9,7 +9,8 @@ pub(super) fn attach(
     snapshot: &Snapshot,
     current: Option<Box<InstanceResourceReport>>,
 ) -> Option<Box<InstanceResourceReport>> {
-    let entries = RecordedOperationalRead::replay(crate::facts::mssql::PROCESS_CPU_ORIGINALS.iter(snapshot));
+    let entries =
+        RecordedOperationalRead::replay(culprit_mssql::facts::scan::SavedOriginals::ProcessCpu.iter(snapshot));
     let mut interval = unavailable_cpu_interval(CpuIntervalUnavailableReason::Selection);
     // Compare exactly two independent originals. Any withheld or conflicting entry prevents selection.
     if let [

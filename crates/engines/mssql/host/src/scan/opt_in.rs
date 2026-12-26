@@ -428,7 +428,7 @@ async fn opt_in_spec_matches_request_memory_coverage() {
 async fn opt_in_spec_matches_native_failures_and_agent_inventory_binding() {
     let (default, opted_in) = acquire_pair(agent_handler(false), SnapshotOptIn::NativeFailures).await;
     assert_opt_in_contract(SnapshotOptIn::NativeFailures, &default, &opted_in);
-    let (jobs, complete) = culprit_core::facts::mssql::agent_jobs(&opted_in).unwrap();
+    let (jobs, complete) = culprit_mssql::facts::scan::agent_jobs(&opted_in).unwrap();
     assert!(complete && jobs.is_valid_read(true));
 
     let empty_driver = binding("fixture.invalid", agent_handler(true));
@@ -436,7 +436,7 @@ async fn opt_in_spec_matches_native_failures_and_agent_inventory_binding() {
     enabled.plans = 0;
     let empty_snapshot = compose(empty_driver.acquire("fixture", &enabled).await.unwrap());
     assert_eq!(empty_driver.source_shutdown(), SourceShutdown::Quiescent);
-    let (empty_jobs, complete) = culprit_core::facts::mssql::agent_jobs(&empty_snapshot).unwrap();
+    let (empty_jobs, complete) = culprit_mssql::facts::scan::agent_jobs(&empty_snapshot).unwrap();
     assert!(complete && empty_jobs.is_valid_read(true));
 }
 

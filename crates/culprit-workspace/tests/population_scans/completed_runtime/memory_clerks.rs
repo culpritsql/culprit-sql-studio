@@ -53,7 +53,7 @@ async fn analyze(captured: &Captured) -> LocalSnapshotAnalysis {
     result
 }
 fn assert_original(report: &Report, source: &CollectionDescription) {
-    let read = culprit_core::facts::mssql::saved_section(&report.snapshot, LabelledSection::MemoryClerks).unwrap();
+    let read = culprit_mssql::facts::scan::saved_section(&report.snapshot, LabelledSection::MemoryClerks).unwrap();
     assert!(read.is_valid());
     assert_eq!(&read.description, source);
     assert!(read.read_complete);
@@ -71,7 +71,7 @@ fn assert_original(report: &Report, source: &CollectionDescription) {
     assert_eq!(view.body.entries[0].value("pages_kb").unwrap().shown(), "9007199254740993");
     assert_eq!(view.body.entries[0].value("shared_memory_reserved_kb"), Some(&SectionCell::Missing));
     let evidence = report.evidence.as_ref().unwrap().collected.as_ref().unwrap();
-    assert_eq!(culprit_core::facts::mssql::saved_section(evidence, LabelledSection::MemoryClerks), Some(read));
+    assert_eq!(culprit_mssql::facts::scan::saved_section(evidence, LabelledSection::MemoryClerks), Some(read));
     assert!(
         report.snapshot.pressure.as_ref().is_none_or(|pressure| {
             pressure.native.resource_counters.as_deref().is_none_or(|sets| !sets.iter().any(memory_clerk_candidate))
@@ -101,7 +101,7 @@ async fn shared_clerk_originals_attach_after_shutdown_save_and_reanalyze_without
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
     assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
     assert!(reports.populations.iter().all(|report| {
-        culprit_core::facts::mssql::saved_section(&report.snapshot, LabelledSection::MemoryClerks).is_none()
+        culprit_mssql::facts::scan::saved_section(&report.snapshot, LabelledSection::MemoryClerks).is_none()
             && report.sections.section("memory_clerks").is_none()
     }));
     let id = reports.requested.snapshot.id.clone();
@@ -249,7 +249,7 @@ async fn existing_captured_or_live_clerk_evidence_is_not_overwritten_or_merged()
                 .into_operational_read()
                 .unwrap()
                 .into_read();
-            culprit_core::facts::mssql::set_saved_section(
+            culprit_mssql::facts::scan::set_saved_section(
                 &mut batch.requested,
                 LabelledSection::MemoryClerks,
                 Some(Box::new(read)),

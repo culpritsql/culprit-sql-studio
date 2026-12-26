@@ -9,7 +9,7 @@ use crate::capture_fixtures::{
     tempdb_metadata_memory::{TempdbMetadataMemoryCase, tempdb_metadata_memory_evidence},
 };
 use culprit_core::analysis::labelled::labelled;
-use culprit_core::facts::mssql::saved_section;
+use culprit_mssql::facts::scan::saved_section;
 use culprit_mssql_portable::capture::LabelledSection;
 use std::collections::BTreeSet;
 

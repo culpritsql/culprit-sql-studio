@@ -113,7 +113,7 @@ async fn authenticated_task_investigation_reuses_pure_explanations_and_keeps_ori
             reason: None,
         });
         let bounds = source.observation.snapshot().unwrap();
-        culprit_core::facts::mssql::set_task_space(
+        culprit_mssql::facts::scan::set_task_space(
             &mut scan,
             Some(TaskSpaceSnapshot {
                 source: coverage.source.clone(),

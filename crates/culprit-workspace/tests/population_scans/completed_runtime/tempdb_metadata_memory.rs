@@ -13,7 +13,7 @@ use culprit_protocol::{CollectionTarget, SourcePartition, SourceShutdown};
 
 fn assert_original(report: &Report, source: &CollectionDescription) {
     let read =
-        culprit_core::facts::mssql::saved_section(&report.snapshot, LabelledSection::TempdbMetadataMemory).unwrap();
+        culprit_mssql::facts::scan::saved_section(&report.snapshot, LabelledSection::TempdbMetadataMemory).unwrap();
     assert!(read.is_valid() && read.read_complete);
     assert_eq!(&read.description, source);
     assert_eq!(read.captured_references().unwrap().len(), read.observations.len());
@@ -28,7 +28,7 @@ fn assert_original(report: &Report, source: &CollectionDescription) {
     assert_eq!(view.value("feature_observed_at").unwrap().shown(), "2020-01-01T12:00:00.2Z");
     assert_ne!(context.observed_from, report.snapshot.taken_at);
     let retained = report.evidence.as_ref().unwrap().collected.as_ref().unwrap();
-    assert_eq!(culprit_core::facts::mssql::saved_section(retained, LabelledSection::TempdbMetadataMemory), Some(read));
+    assert_eq!(culprit_mssql::facts::scan::saved_section(retained, LabelledSection::TempdbMetadataMemory), Some(read));
 }
 
 #[tokio::test]
@@ -118,7 +118,7 @@ async fn conflicting_original_or_unconfirmed_scan_shutdown_cannot_publish_metada
                 .into_operational_read()
                 .unwrap()
                 .into_read();
-            culprit_core::facts::mssql::set_saved_section(
+            culprit_mssql::facts::scan::set_saved_section(
                 &mut batch.requested,
                 LabelledSection::TempdbMetadataMemory,
                 Some(Box::new(read)),
@@ -157,7 +157,7 @@ async fn a_shared_scan_keeps_the_captured_read_and_what_it_says() {
     assert!(section(&report).is_object());
     assert_eq!(section(&shared), section(&report));
     let read = |report: &Report| {
-        culprit_core::facts::mssql::saved_section(&report.snapshot, LabelledSection::TempdbMetadataMemory).cloned()
+        culprit_mssql::facts::scan::saved_section(&report.snapshot, LabelledSection::TempdbMetadataMemory).cloned()
     };
     assert_eq!(read(&shared), read(&report));
 }

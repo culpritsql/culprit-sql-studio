@@ -5,7 +5,7 @@ pub(crate) fn explain(
     snapshot: &mut Snapshot,
     engine: culprit_model::engine_access::EngineAccess,
 ) -> Option<culprit_mssql::query_store::compilation::report::CompilationReport> {
-    let captured = crate::facts::mssql::query_compilation(snapshot)?;
+    let captured = culprit_mssql::facts::scan::query_compilation(snapshot)?;
     let mut source = snapshot.sources.iter().find(|source| *source.source == *captured.source).cloned();
     // The source can also expose database-wide totals. The validated point independently establishes its own
     // selected row set, including an empty one; a failed or partial read is never upgraded by that projection.

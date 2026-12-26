@@ -549,7 +549,7 @@ mod tests {
             seconds_since_first_compile: 21600,
             reset: ResetMarker::Unknown,
         };
-        crate::facts::mssql::set_query_compilation(
+        culprit_mssql::facts::scan::set_query_compilation(
             &mut snapshot,
             Some(CompilationSnapshot {
                 context: None,
@@ -578,7 +578,7 @@ mod tests {
     fn compilation_replay_uses_the_same_pure_report_and_keeps_native_lifetimes_outside_read_bounds() {
         use culprit_model::time::ObservationBounds;
         let snapshot = compilation_snapshot();
-        let native = crate::facts::mssql::query_compilation(&snapshot).unwrap();
+        let native = culprit_mssql::facts::scan::query_compilation(&snapshot).unwrap();
         let source = snapshot.sources.iter().find(|source| *source.source == *native.source).unwrap();
         assert!(native.is_valid());
         let point = ObservationBounds::new(&native.observed_from, &native.observed_until).unwrap();
@@ -610,7 +610,7 @@ mod tests {
             serde_json::to_value(report.sections.query_compilation().unwrap()).unwrap(),
             serde_json::to_value(expected).unwrap()
         );
-        assert_eq!(crate::facts::mssql::query_compilation(&report.snapshot), Some(&original));
+        assert_eq!(culprit_mssql::facts::scan::query_compilation(&report.snapshot), Some(&original));
         let entry = &report.sections.query_compilation().unwrap().entries[0];
         assert!(
             entry.metrics.iter().any(|metric| metric.is("view.compilation.metric.count")
@@ -639,8 +639,8 @@ mod tests {
     fn a_validated_empty_compilation_point_does_not_rewrite_collected_global_totals() {
         use culprit_model::coverage::SourceState;
         let mut snapshot = compilation_snapshot();
-        crate::facts::mssql::query_compilation_mut(&mut snapshot).unwrap().observations.clear();
-        let native = crate::facts::mssql::query_compilation(&snapshot).cloned().unwrap();
+        culprit_mssql::facts::scan::query_compilation_mut(&mut snapshot).unwrap().observations.clear();
+        let native = culprit_mssql::facts::scan::query_compilation(&snapshot).cloned().unwrap();
         let original_source = snapshot.sources.iter().find(|source| *source.source == *native.source).cloned().unwrap();
         let report = {
             let snapshot = snapshot;
@@ -657,7 +657,7 @@ mod tests {
             report.snapshot.sources.iter().find(|source| *source.source == *native.source),
             Some(&original_source)
         );
-        assert_eq!(crate::facts::mssql::query_compilation(&report.snapshot), Some(&native));
+        assert_eq!(culprit_mssql::facts::scan::query_compilation(&report.snapshot), Some(&native));
     }
 
     #[test]
@@ -670,7 +670,7 @@ mod tests {
             (None, false),
         ] {
             let mut snapshot = compilation_snapshot();
-            let native = crate::facts::mssql::query_compilation_mut(&mut snapshot).unwrap();
+            let native = culprit_mssql::facts::scan::query_compilation_mut(&mut snapshot).unwrap();
             if empty {
                 native.observations.clear();
             }
@@ -680,7 +680,7 @@ mod tests {
             } else {
                 snapshot.sources.retain(|source| *source.source != *source_name);
             }
-            let original = crate::facts::mssql::query_compilation(&snapshot).cloned();
+            let original = culprit_mssql::facts::scan::query_compilation(&snapshot).cloned();
             let report = {
                 let snapshot = snapshot;
                 let roster =
@@ -695,7 +695,7 @@ mod tests {
                 report.snapshot.sources.iter().find(|source| *source.source == *source_name).map(|source| source.state),
                 state
             );
-            assert_eq!(crate::facts::mssql::query_compilation(&report.snapshot), original.as_ref());
+            assert_eq!(culprit_mssql::facts::scan::query_compilation(&report.snapshot), original.as_ref());
         }
     }
 
@@ -780,7 +780,7 @@ mod tests {
 
         for defect in ["clock", "duplicate", "native-key"] {
             let mut snapshot = compilation_snapshot();
-            let native = crate::facts::mssql::query_compilation_mut(&mut snapshot).unwrap();
+            let native = culprit_mssql::facts::scan::query_compilation_mut(&mut snapshot).unwrap();
             match defect {
                 "clock" => native.observed_until = "2026-11-13T09:59:59Z".into(),
                 "duplicate" => {
@@ -807,7 +807,7 @@ mod tests {
                 crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             };
             assert!(report.sections.query_compilation().is_none(), "{defect}");
-            assert_eq!(crate::facts::mssql::query_compilation(&report.snapshot), Some(&original), "{defect}");
+            assert_eq!(culprit_mssql::facts::scan::query_compilation(&report.snapshot), Some(&original), "{defect}");
             let failed = report.snapshot.sources.iter().find(|source| *source.source == *original.source).unwrap();
             assert_eq!(failed.state, SourceState::Unavailable);
             assert_eq!(failed.reason_text(), Some(t!("view.compilation.invalid").as_str()));
@@ -829,7 +829,7 @@ mod tests {
             observed_until: "2026-11-13T10:00:01Z".into(),
             observations: Vec::new(),
         };
-        crate::facts::mssql::set_task_space(&mut snapshot, Some(capture.clone())).unwrap();
+        culprit_mssql::facts::scan::set_task_space(&mut snapshot, Some(capture.clone())).unwrap();
         snapshot.sources.push(SourceOutcome {
             source: culprit_model::SourceId::parse(source).unwrap(),
             state: SourceState::Empty,
@@ -850,9 +850,10 @@ mod tests {
         assert_eq!(explanation.source_state, Some(SourceState::Empty));
         assert_eq!(explanation.source_reason.as_deref(), Some("native task read was empty"));
         assert!(explanation.entries.is_empty());
-        assert_eq!(crate::facts::mssql::task_space(&report.snapshot), Some(&capture));
+        assert_eq!(culprit_mssql::facts::scan::task_space(&report.snapshot), Some(&capture));
 
-        crate::facts::mssql::task_space_mut(&mut snapshot).unwrap().observed_until = "2026-11-13T09:59:59Z".into();
+        culprit_mssql::facts::scan::task_space_mut(&mut snapshot).unwrap().observed_until =
+            "2026-11-13T09:59:59Z".into();
         let report = {
             let snapshot = snapshot;
             let roster =
@@ -864,7 +865,10 @@ mod tests {
         let unavailable = report.snapshot.sources.iter().find(|outcome| outcome.source == source).unwrap();
         assert_eq!(unavailable.state, SourceState::Unavailable);
         assert_eq!(unavailable.reason_text(), Some(t!("view.task_space.invalid_capture").as_str()));
-        assert!(crate::facts::mssql::task_space(&report.snapshot).is_some(), "invalid native input remains available");
+        assert!(
+            culprit_mssql::facts::scan::task_space(&report.snapshot).is_some(),
+            "invalid native input remains available"
+        );
         assert!(report.snapshot.notes.iter().any(|note| note.collector == source));
     }
 
@@ -995,7 +999,7 @@ mod tests {
             observed_until: "2026-11-13T10:00:01Z".into(),
             observations: Vec::new(),
         };
-        crate::facts::mssql::set_page_waits(&mut snapshot, Some(capture.clone())).unwrap();
+        culprit_mssql::facts::scan::set_page_waits(&mut snapshot, Some(capture.clone())).unwrap();
         snapshot.sources.push(SourceOutcome {
             source: culprit_model::SourceId::parse(source).unwrap(),
             state: SourceState::Partial,
@@ -1012,9 +1016,10 @@ mod tests {
         assert_eq!(explanation.source_state, Some(SourceState::Partial));
         assert_eq!(explanation.source_reason.as_deref(), Some("bounded coordinator observations"));
         assert!(explanation.entries.is_empty());
-        assert_eq!(crate::facts::mssql::page_waits(&report.snapshot), Some(&capture));
+        assert_eq!(culprit_mssql::facts::scan::page_waits(&report.snapshot), Some(&capture));
 
-        crate::facts::mssql::page_waits_mut(&mut snapshot).unwrap().observed_until = "2026-11-13T09:59:59Z".into();
+        culprit_mssql::facts::scan::page_waits_mut(&mut snapshot).unwrap().observed_until =
+            "2026-11-13T09:59:59Z".into();
         let report = {
             let snapshot = snapshot;
             let roster =
@@ -1028,7 +1033,7 @@ mod tests {
         assert_eq!(unavailable.reason_text(), Some(t!("view.page_waits.invalid_capture").as_str()));
         assert!(report.snapshot.notes.iter().any(|note| note.collector == source));
         assert!(
-            crate::facts::mssql::page_waits(&report.snapshot).is_some(),
+            culprit_mssql::facts::scan::page_waits(&report.snapshot).is_some(),
             "invalid input remains available for diagnosis"
         );
     }
@@ -1075,7 +1080,7 @@ mod tests {
         let mut page: crate::telemetry::PageWaitObservation =
             culprit_mssql::test_support::page_waits::waiting("61", WaitResourceKind::MemoryPage);
         page.request.database = Some(snapshot.server.database.clone());
-        crate::facts::mssql::set_page_waits(
+        culprit_mssql::facts::scan::set_page_waits(
             &mut snapshot,
             Some(PageWaitSnapshot {
                 source: page.source.clone(),
@@ -1107,7 +1112,7 @@ mod tests {
             .as_mut()
             .unwrap()
             .database = Some("foreign-database-canary".into());
-        crate::facts::mssql::page_waits_mut(&mut foreign).unwrap().observations[0].request.database =
+        culprit_mssql::facts::scan::page_waits_mut(&mut foreign).unwrap().observations[0].request.database =
             Some("foreign-database-canary".into());
         let rejected = {
             let snapshot = foreign;
@@ -1124,7 +1129,10 @@ mod tests {
             );
         }
         assert_eq!(
-            crate::facts::mssql::page_waits(&rejected.snapshot).unwrap().observations[0].request.database.as_deref(),
+            culprit_mssql::facts::scan::page_waits(&rejected.snapshot).unwrap().observations[0]
+                .request
+                .database
+                .as_deref(),
             Some("foreign-database-canary")
         );
 
@@ -1133,7 +1141,7 @@ mod tests {
         grant.scope = None;
         grant.request_association = RequestGrantAssociation::InsufficientEvidence;
         grant.statement_relationship = GrantStatementRelationship::Unresolved;
-        let page = &mut crate::facts::mssql::page_waits_mut(&mut snapshot).unwrap().observations[0];
+        let page = &mut culprit_mssql::facts::scan::page_waits_mut(&mut snapshot).unwrap().observations[0];
         page.request.scope = ActivityScopeBasis::OtherDatabase;
         page.request.database = Some("foreign-database-canary".into());
         page.target = None;

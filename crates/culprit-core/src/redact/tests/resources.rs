@@ -207,11 +207,11 @@ fn a_shared_scan_keeps_the_managed_instances_resources_and_their_receipt() {
     .unwrap()
     .into_read();
     let mut snapshot = snapshot();
-    crate::facts::mssql::set_managed_instance_resources(
+    culprit_mssql::facts::scan::set_managed_instance_resources(
         &mut snapshot,
         Some(Box::new(RecordedManagedInstanceResourceRead::Captured { read: Box::new(original) })),
     )
     .unwrap();
-    let resources = crate::facts::mssql::managed_instance_resources;
+    let resources = culprit_mssql::facts::scan::managed_instance_resources;
     assert_eq!(resources(&crate::test_support::shared(&snapshot)), resources(&snapshot));
 }

@@ -38,7 +38,7 @@ fn recorded<R>(
     unavailable: fn(&culprit_model::i18n::Message) -> R,
 ) -> Option<Vec<R>> {
     super::recorded_operational::explain(
-        crate::facts::mssql::change_capture_originals(snapshot, family),
+        culprit_mssql::facts::scan::change_capture_originals(snapshot, family),
         interpret,
         unavailable,
         culprit_model::message!("view.change_capture.history.invalid"),

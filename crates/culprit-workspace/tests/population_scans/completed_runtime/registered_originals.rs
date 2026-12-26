@@ -7,7 +7,8 @@ use crate::capture_fixtures::{
     numa_nodes::{NumaNodeCase, numa_node_evidence},
     pool_settings::{PoolSettingsCase, pool_settings_evidence},
 };
-use culprit_core::{Report, facts::mssql};
+use culprit_core::Report;
+use culprit_mssql::facts::scan as mssql;
 use culprit_mssql_portable::capture::{LabelledSection, MssqlChangeCaptureFamily};
 use culprit_protocol::captured_snapshot::CapturedSnapshotOrigin;
 
@@ -70,7 +71,7 @@ async fn another_registered_analysis_cannot_reuse_the_same_saved_receipt() {
 #[tokio::test]
 async fn registered_numa_selection_preserves_the_original_node_read() {
     scan_and_replay(ScanAttachment::NUMA_NODES, numa_node_evidence(NumaNodeCase::Exact), |report| {
-        operational(&mssql::NUMA_NODES.copies(&report.snapshot))
+        operational(&mssql::SavedOriginals::NumaNodes.copies(&report.snapshot))
     })
     .await;
 }

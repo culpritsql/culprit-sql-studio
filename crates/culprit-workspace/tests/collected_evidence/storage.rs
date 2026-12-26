@@ -112,7 +112,7 @@ async fn saved_and_shared_storage_keep_the_original_census() {
     let mut snapshot: culprit_core::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
-    culprit_core::facts::mssql::set_storage_read(
+    culprit_mssql::facts::scan::set_storage_read(
         &mut snapshot,
         Some(Box::new(
             StorageRead::from_source(
@@ -150,7 +150,7 @@ async fn saved_and_shared_storage_keep_the_original_census() {
         &culprit_core::ResolvedSnapshot::open(&restored, &roster, owner).unwrap(),
     )
     .unwrap();
-    assert_eq!(culprit_core::facts::mssql::storage_read(&shared), culprit_core::facts::mssql::storage_read(&restored));
+    assert_eq!(culprit_mssql::facts::scan::storage_read(&shared), culprit_mssql::facts::scan::storage_read(&restored));
     let shared = culprit_core::analysis::analyze_admitted(shared, &[], &roster, owner).unwrap();
     assert_eq!(serde_json::to_value(shared.sections.storage()).unwrap(), serde_json::to_value(&report).unwrap());
 }

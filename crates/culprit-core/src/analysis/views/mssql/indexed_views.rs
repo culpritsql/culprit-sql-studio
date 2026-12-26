@@ -8,7 +8,7 @@ use culprit_model::Result;
 use culprit_mssql::catalog::indexes::indexed_views_report::{self as owner, IndexedViewsReport};
 
 pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<IndexedViewsReport>> {
-    crate::facts::mssql::indexed_views(snapshot)
+    culprit_mssql::facts::scan::indexed_views(snapshot)
         .map(|catalog| owner::current(&snapshot.server.engine, &snapshot.sources, catalog))
         .transpose()
 }

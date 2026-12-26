@@ -19,7 +19,7 @@ pub(crate) fn bind<'a>(
     let snapshot = source.wire();
     compilations::bind(
         crate::analysis::portable::scan_origin(source, scan.base()),
-        crate::facts::mssql::query_compilation(snapshot),
+        culprit_mssql::facts::scan::query_compilation(snapshot),
         &snapshot.database_identity(),
         scan,
         culprit_model::CheckEngines::Admitted(source.roster()).plans(),

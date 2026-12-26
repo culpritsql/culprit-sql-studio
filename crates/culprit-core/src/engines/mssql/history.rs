@@ -2,14 +2,7 @@
 
 use super::Mssql;
 use crate::engines::{NativeCachedPlans, NativeHistory, NativeQueryHistory};
-use culprit_mssql::query_store::compilation::baseline::CompilationBaseline;
-
-fn compilation_baseline(prior: &crate::SnapshotDraft) -> Option<CompilationBaseline> {
-    let read = crate::facts::mssql::query_compilation(prior)
-        .filter(|read| read.is_valid_for_database(&prior.database_identity()))?;
-    let source = prior.sources.iter().find(|source| *source.source == *read.source);
-    read.baseline(source.map(|source| source.state), prior.into()).ok()
-}
+use culprit_mssql::facts::scan;
 
 impl NativeHistory for Mssql {
     fn apply_baselines(
@@ -17,14 +10,13 @@ impl NativeHistory for Mssql {
         current: &mut crate::SnapshotDraft,
         previous: &mut dyn Iterator<Item = std::borrow::Cow<'_, crate::SnapshotDraft>>,
     ) {
-        // Compilation counters are query-global. Use one original read, never a sum of population copies.
-        if crate::facts::mssql::query_compilation(current).is_none() {
+        if scan::query_compilation(current).is_none() {
             return;
         }
         let Some(facts) = current.mssql_mut() else { return };
         // Keep the retained baseline if the original report was pruned. The view rechecks its authority.
         for prior in previous {
-            if let Some(baseline) = compilation_baseline(&prior) {
+            if let Some(baseline) = scan::compilation_baseline(&*prior, &prior.sources, (&*prior).into()) {
                 facts.compilations_before = Some(baseline);
                 return;
             }
@@ -32,22 +24,7 @@ impl NativeHistory for Mssql {
     }
 
     fn baseline_references(&self, snapshot: &crate::SnapshotDraft) -> Vec<culprit_model::BaselineReference> {
-        use culprit_model::{BaselinePurpose, BaselineReference};
-        let Some(facts) = snapshot.mssql() else { return Vec::new() };
-        let escalations = facts
-            .escalations_before
-            .as_ref()
-            .map(|b| BaselineReference::new(BaselinePurpose::Escalations, &b.taken_at, b.reference.as_ref()));
-        let compilations = facts
-            .compilations_before
-            .as_ref()
-            .and_then(|b| b.reference.as_ref())
-            .map(|scan| BaselineReference::new(BaselinePurpose::Compilation, &scan.taken_at, Some(scan)));
-        let contention = facts
-            .contention_before
-            .as_ref()
-            .map(|b| BaselineReference::new(BaselinePurpose::Contention, &b.taken_at, b.reference.as_ref()));
-        escalations.into_iter().chain(compilations).chain(contention).collect()
+        snapshot.mssql().map(|facts| facts.baseline_references()).unwrap_or_default()
     }
 
     fn plan_recovery(

@@ -7,7 +7,9 @@ use crate::{
     suspect_pages::SuspectPagesRead,
     workload_advice::TuningAdvice,
 };
-use culprit_model::{DatabaseIdentity, Result, ServerInfo, own_facts::DescribesScan};
+use culprit_model::{
+    BaselinePurpose, BaselineReference, DatabaseIdentity, Result, ServerInfo, own_facts::DescribesScan,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -40,6 +42,24 @@ pub struct MssqlSnapshotFacts {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub contention_before: Option<ContentionBaseline>,
+}
+
+impl MssqlSnapshotFacts {
+    /// The earlier scans that this one is compared with, and for what.
+    pub fn baseline_references(&self) -> Vec<BaselineReference> {
+        let escalations = self.escalations_before.as_ref().map(|before| {
+            BaselineReference::new(BaselinePurpose::Escalations, &before.taken_at, before.reference.as_ref())
+        });
+        let compilations = self
+            .compilations_before
+            .as_ref()
+            .and_then(|before| before.reference.as_ref())
+            .map(|scan| BaselineReference::new(BaselinePurpose::Compilation, &scan.taken_at, Some(scan)));
+        let contention = self.contention_before.as_ref().map(|before| {
+            BaselineReference::new(BaselinePurpose::Contention, &before.taken_at, before.reference.as_ref())
+        });
+        escalations.into_iter().chain(compilations).chain(contention).collect()
+    }
 }
 
 impl DescribesScan for MssqlSnapshotFacts {

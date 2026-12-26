@@ -365,7 +365,7 @@ fn a_shared_comparison_keeps_its_counts_and_its_servers_and_hides_the_statement(
     snapshot.server.database.clone_from(&database.database);
     snapshot.identity = Some(database);
     let row = current(3);
-    crate::facts::mssql::set_query_compilation(
+    culprit_mssql::facts::scan::set_query_compilation(
         &mut snapshot,
         Some(CompilationSnapshot {
             source: row.source.to_string(),
@@ -394,7 +394,7 @@ fn a_shared_comparison_keeps_its_counts_and_its_servers_and_hides_the_statement(
     {
         assert!(json.contains(name), "{name}");
     }
-    let current = crate::facts::mssql::query_compilation(&shared).unwrap();
+    let current = culprit_mssql::facts::scan::query_compilation(&shared).unwrap();
     let previous = shared.mssql().unwrap().compilations_before.as_ref().unwrap();
     assert!(current.is_valid() && previous.is_valid());
     let rows: Vec<_> = current.observations.iter().collect();

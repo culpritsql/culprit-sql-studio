@@ -69,7 +69,7 @@ fn saved_and_shared_storage_say_the_same_as_the_scan() {
     let mut read = read();
     let StoragePoint::DatabaseFile(file) = &mut read.observations[1].body else { panic!() };
     file.file_guid = Some("private-native-file-guid-canary".into());
-    crate::facts::mssql::set_storage_read(&mut snapshot, Some(Box::new(read))).unwrap();
+    culprit_mssql::facts::scan::set_storage_read(&mut snapshot, Some(Box::new(read))).unwrap();
     let original = explain_snapshot(&snapshot).unwrap().unwrap();
     let restored: Snapshot = serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
     for copy in [restored, crate::test_support::shared(&snapshot)] {

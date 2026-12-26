@@ -21,7 +21,7 @@ fn a_shared_point_keeps_its_catalog_names_with_and_without_a_target() {
         evidence.observations = vec![row];
         super::attach_page_waits(&mut original, &mut evidence);
         let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-        let shared = crate::facts::mssql::page_waits(&shared).unwrap();
+        let shared = culprit_mssql::facts::scan::page_waits(&shared).unwrap();
         assert!(shared.is_valid(), "linked={linked}");
         let Some(PageIndexOperations::Observed { counters, object, .. }) = &shared.observations[0].index_operations
         else {
@@ -31,6 +31,6 @@ fn a_shared_point_keeps_its_catalog_names_with_and_without_a_target() {
         assert_eq!(object.as_ref().unwrap().id, "128");
         assert_eq!(object.as_ref().unwrap().qualifiers["native-file"], "point-private-canary");
         assert_eq!(counters.counter(MssqlIndexCounter::PageLatchWaitMs), Some(Counter::new(9_007_199_254_740_993)));
-        assert_eq!(crate::facts::mssql::page_waits(&original).unwrap(), &evidence);
+        assert_eq!(culprit_mssql::facts::scan::page_waits(&original).unwrap(), &evidence);
     }
 }

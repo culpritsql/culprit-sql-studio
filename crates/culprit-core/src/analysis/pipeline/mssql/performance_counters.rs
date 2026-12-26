@@ -19,7 +19,7 @@ pub(crate) fn explain(
         }
     };
     let mut reports = shared.into_iter().collect::<Vec<_>>();
-    if let Some(recorded) = crate::facts::mssql::database_performance_counters_mut(snapshot) {
+    if let Some(recorded) = culprit_mssql::facts::scan::database_performance_counters_mut(snapshot) {
         let report = match crate::analysis::performance_counters::explain_recorded(recorded, engine) {
             Ok(report) => report,
             Err(_) => {

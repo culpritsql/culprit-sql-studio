@@ -198,13 +198,16 @@ fn original_receipts_reject_tampering_and_a_shared_copy_keeps_them() {
     let mut snapshot: Snapshot =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
-    crate::facts::mssql::set_pool_settings(
+    culprit_mssql::facts::scan::set_pool_settings(
         &mut snapshot,
         Some(Box::new(RecordedPoolSettingsRead::Captured { read: Box::new(original) })),
     )
     .unwrap();
     let shared = crate::test_support::shared(&snapshot);
-    assert_eq!(crate::facts::mssql::pool_settings(&shared), crate::facts::mssql::pool_settings(&snapshot));
+    assert_eq!(
+        culprit_mssql::facts::scan::pool_settings(&shared),
+        culprit_mssql::facts::scan::pool_settings(&snapshot)
+    );
 }
 
 fn member_database(server: &str) -> culprit_model::identity::DatabaseIdentity {
