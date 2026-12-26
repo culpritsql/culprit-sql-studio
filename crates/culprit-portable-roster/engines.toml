@@ -44,8 +44,8 @@ plan_rules = [
     "index-ignored",
 ]
 
-# datasets says that an engine has datasets and questions of its own, as variants of the unions of its host. An engine that
-# has some and doesn't say so doesn't compile.
+# datasets names the types of the datasets and questions that only this engine has. They are variants of the unions of its
+# host. An engine that has some and doesn't say so doesn't compile.
 # signal is the type of the signals that open and carry on a case of this engine alone.
 
 # The groups of questions that an engine's own facts answer. An engine answers a group whole or not at all: naming a
@@ -89,7 +89,7 @@ package = "culprit-mssql"
 fact = "facts::MssqlFact"
 over = ["Activity", "Source", "Row"]
 answers = ["samples", "request_work", "jobs", "failures", "questions", "recovery", "failure_files", "wording", "definitions", "investigations", "replication"]
-datasets = true
+datasets = { dataset = "dataset::MssqlDataset", question = "source_read::MssqlQuestion" }
 signal = "diagnostic_signal::MssqlDiagnosticSignal"
 reports = "own_reports::MssqlReport"
 prepared = "own_checks::MssqlPrepared"
@@ -112,7 +112,7 @@ package = "culprit-postgres-knowledge"
 fact = "facts::PostgresFact"
 over = ["Row", "FocusedRequest", "Activity", "RequestFocus", "CounterSet", "ReplicaSample"]
 answers = ["samples", "request_work", "jobs", "failures", "questions", "health", "maintenance", "recovery", "failure_files"]
-datasets = true
+datasets = { dataset = "source_question::PostgresDataset", question = "source_question::PostgresQuestion" }
 signal = "diagnostic_signal::PostgresDiagnosticSignal"
 
 [[engines]]
@@ -153,7 +153,7 @@ package = "culprit-mysql-knowledge"
 fact = "facts::MysqlFact"
 over = ["Row", "SnapshotRead", "BlockingFocus"]
 answers = ["samples", "request_work", "jobs", "failures", "questions", "health"]
-datasets = true
+datasets = { dataset = "capture_dataset::MysqlCaptureDataset", question = "source_question::MysqlQuestion" }
 
 [[engines]]
 package = "culprit-sqlite-portable"

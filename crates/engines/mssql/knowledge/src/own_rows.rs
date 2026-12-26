@@ -28,7 +28,7 @@ use serde::Serialize;
 
 type Fact<Session, Lock, Source, Row> = MssqlFact<RequestPoint<Session, Lock>, Source, Row>;
 
-impl<Session, Lock, Source, Row> FactOwner for Fact<Session, Lock, Source, Row> {
+impl<Request, Source, Row> FactOwner for MssqlFact<Request, Source, Row> {
     type Dataset = MssqlDataset;
     type Question = MssqlQuestion;
 }

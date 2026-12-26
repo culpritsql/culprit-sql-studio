@@ -1,6 +1,11 @@
 //! Native capture populations carried by the host's snapshot dataset tag.
+use crate::facts::MysqlFact;
 use culprit_model::{Result, SharedResourceKind};
-use culprit_protocol::{CollectionStop, CollectionSubject, RetainedPointFamily, TelemetryStream};
+use culprit_protocol::{
+    CollectionStop, CollectionSubject, RetainedPointFamily, TelemetryStream,
+    own_datasets::{OwnDatasets, ReadHeader},
+    source_observation::CollectionSource,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -16,35 +21,50 @@ pub enum MysqlCaptureDataset {
     Galera,
     SessionMemory,
 }
-impl MysqlCaptureDataset {
-    pub fn streams(self) -> &'static [TelemetryStream] {
+
+impl<Row, Read, Focus> OwnDatasets for MysqlFact<Row, Read, Focus> {
+    fn streams(_: MysqlCaptureDataset) -> &'static [TelemetryStream] {
         &[TelemetryStream::OperationalSamples]
     }
 
-    pub fn validate_plain_subject(self, subject: &CollectionSubject) -> Result<()> {
-        match self {
-            Self::Galera | Self::GroupReplication if !matches!(subject, CollectionSubject::Shared {resource} if resource.kind == SharedResourceKind::Instance) => {
+    fn validate_plain_subject(dataset: MysqlCaptureDataset, subject: &CollectionSubject) -> Result<()> {
+        match dataset {
+            MysqlCaptureDataset::Galera | MysqlCaptureDataset::GroupReplication
+                if !matches!(subject, CollectionSubject::Shared { resource }
+                    if resource.kind == SharedResourceKind::Instance) =>
+            {
                 Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
             }
             _ => Ok(()),
         }
     }
 
-    pub fn partition_verdict(self) -> Option<bool> {
-        match self {
-            Self::GroupReplication | Self::Galera => Some(false),
-            Self::RuntimeDistributions | Self::SessionMemory => None,
+    fn permits_plain_capture(_: MysqlCaptureDataset) -> bool {
+        true
+    }
+
+    fn retained_point_family(dataset: MysqlCaptureDataset) -> Option<RetainedPointFamily> {
+        match dataset {
+            MysqlCaptureDataset::GroupReplication | MysqlCaptureDataset::Galera => {
+                Some(RetainedPointFamily::ReplicationGroup)
+            }
+            MysqlCaptureDataset::RuntimeDistributions | MysqlCaptureDataset::SessionMemory => None,
         }
     }
 
-    pub fn retained_point_family(self) -> Option<RetainedPointFamily> {
-        match self {
-            Self::GroupReplication | Self::Galera => Some(RetainedPointFamily::ReplicationGroup),
-            _ => None,
-        }
+    fn admits_incident_original(dataset: MysqlCaptureDataset) -> bool {
+        matches!(dataset, MysqlCaptureDataset::Galera | MysqlCaptureDataset::GroupReplication)
     }
 
-    pub fn admits_incident_original(self) -> bool {
-        matches!(self, Self::Galera | Self::GroupReplication)
+    /// Reads of a group or a cluster record which member answered. One that recorded nothing has no place.
+    fn place_fits<Host: From<MysqlCaptureDataset> + PartialEq>(
+        dataset: MysqlCaptureDataset,
+        _: &impl CollectionSource,
+        _: ReadHeader<'_, Host>,
+    ) -> Option<bool> {
+        match dataset {
+            MysqlCaptureDataset::GroupReplication | MysqlCaptureDataset::Galera => Some(false),
+            MysqlCaptureDataset::RuntimeDistributions | MysqlCaptureDataset::SessionMemory => None,
+        }
     }
 }

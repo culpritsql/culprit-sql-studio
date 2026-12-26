@@ -97,6 +97,14 @@ impl<Dataset: Copy> QuestionDefinition<Dataset> {
         }
     }
 
+    /// The same question, with the dataset in its host's union.
+    pub fn map_dataset<Bound>(self, place: impl FnOnce(Dataset) -> Bound) -> QuestionDefinition<Bound> {
+        match self {
+            Self::Snapshot(question) => QuestionDefinition::Snapshot(question.bind(place(question.dataset))),
+            Self::Activity(policy) => QuestionDefinition::Activity(policy),
+        }
+    }
+
     pub const fn collection(self) -> crate::TelemetryCollection<Dataset> {
         match self {
             Self::Snapshot(question) => crate::TelemetryCollection::Snapshot(question.dataset),

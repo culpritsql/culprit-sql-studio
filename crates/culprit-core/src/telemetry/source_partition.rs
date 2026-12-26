@@ -4,6 +4,7 @@ use super::{CollectionDescription, SnapshotCaptureHeader, SnapshotDataset, Sourc
 use culprit_protocol::CollectionTarget;
 use culprit_protocol::connection_control::COLLECTOR_CONNECTION_SOURCE;
 use culprit_protocol::source_observation::SampleScope;
+use culprit_protocol::{own_datasets::ReadHeader, own_rows::RowSource};
 
 impl CollectionDescription {
     /// A shared pool Operational snapshot needs its native authority even when no rows are read.
@@ -61,7 +62,8 @@ impl CollectionDescription {
             return false;
         }
         if let TelemetryCollection::Snapshot(SnapshotDataset::Native(dataset)) = self.observation.collection()
-            && let Some(valid) = dataset.partition_verdict(self)
+            && let Some(valid) =
+                dataset.place_fits(self, ReadHeader { snapshot: self.observation.snapshot(), is_bare: self.is_bare() })
         {
             return valid;
         }

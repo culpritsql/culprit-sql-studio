@@ -31,6 +31,13 @@ class Codec:
 
 
 @dataclass(frozen=True)
+class Datasets:
+    """The types of the datasets and questions that only this engine has."""
+    dataset: str
+    question: str
+
+
+@dataclass(frozen=True)
 class Knowledge:
     """The package with an engine's own facts, the types of the host they hold, and the questions they answer."""
     package: str
@@ -39,7 +46,7 @@ class Knowledge:
     answers: tuple[str, ...]
     reports: str | None
     prepared: str | None
-    datasets: bool
+    datasets: Datasets | None
     signal: str | None
 
 
@@ -116,6 +123,9 @@ def parse_codecs(field: str, rows: object) -> tuple[Codec, ...]:
     return tuple(sorted(codecs, key=lambda codec: codec.priority))
 
 
+TYPE_PATH = re.compile(r"(?:[a-z][a-z0-9_]*::)*[A-Z][A-Za-z0-9]*")
+
+
 def parse_knowledge(tag: str, row: object) -> Knowledge:
     fields = {"package", "fact", "over", "answers"}
     if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"reports", "prepared", "datasets", "signal"}:
@@ -125,7 +135,7 @@ def parse_knowledge(tag: str, row: object) -> Knowledge:
     if package not in (f"culprit-{tag}-knowledge", f"culprit-{tag}"):
         raise ValueError(f"{tag}: knowledge must name the engine's own package")
     for field, path in (("fact", fact), ("reports", reports), ("prepared", prepared), ("signal", signal)):
-        if field in row and (not isinstance(path, str) or not re.fullmatch(r"(?:[a-z][a-z0-9_]*::)*[A-Z][A-Za-z0-9]*", path)):
+        if field in row and (not isinstance(path, str) or not TYPE_PATH.fullmatch(path)):
             raise ValueError(f"{tag}: {field} must be the path of a Rust type")
     for field in ("over", "answers"):
         values = row.get(field, [])
@@ -134,10 +144,12 @@ def parse_knowledge(tag: str, row: object) -> Knowledge:
         require_unique(f"{tag} {field}", values)
     if any(not re.fullmatch(r"[A-Z][A-Za-z0-9]*", name) for name in row["over"]):
         raise ValueError(f"{tag}: over must name types of the host")
-    if type(row.get("datasets", False)) is not bool:
-        raise ValueError(f"{tag}: datasets must say whether the engine has datasets and questions of its own")
+    datasets = row.get("datasets")
+    if "datasets" in row and (not isinstance(datasets, dict) or datasets.keys() != {"dataset", "question"}
+                              or not all(isinstance(path, str) and TYPE_PATH.fullmatch(path) for path in datasets.values())):
+        raise ValueError(f"{tag}: datasets must be the paths of two Rust types, dataset and question")
     return Knowledge(package, fact, tuple(row["over"]), tuple(row["answers"]), reports, prepared,
-                     row.get("datasets", False), signal)
+                     Datasets(**datasets) if datasets else None, signal)
 
 
 def parse_owner(row: object) -> Owner:
@@ -724,6 +736,127 @@ def render_knowledge_union(manifest: Manifest) -> str:
             ])
         return [*rows, "                ]", "            }", "        }", "    };", "}"]
 
+    def datasets() -> list[str]:
+        """The datasets and questions that only one engine has, and the full match over them. The answers are its owner's."""
+        having = [(owner.variant, f"$crate::{owner.tag.replace('-', '_')}",
+                   f"$crate::{owner.tag.replace('-', '_')}::{owner.knowledge.fact}"
+                   + (f"<{', '.join('()' for _ in owner.knowledge.over)}>" if owner.knowledge.over else ""))
+                  for owner in owners if owner.knowledge.datasets]
+        asked = "::culprit_protocol::own_datasets"
+        words = "::culprit_model::i18n::Message"
+
+        def match(answer, shared: str = "") -> str:
+            arms = " ".join(f"Self::{variant}(own) => {answer(variant, facts)}," for variant, _, facts in having)
+            return f"                match self {{ {shared}{arms} }}"
+
+        def dataset(head: str, call: str) -> list[str]:
+            return [f"            {head} {{", match(lambda _, facts: f"<{facts} as {asked}::OwnDatasets>::{call}"), "            }"]
+
+        def owner_of(shared: str = "") -> list[str]:
+            arms = " ".join(f"Self::{variant}(_) => Some({module}::ID)," for variant, module, _ in having)
+            return ["            fn owner(&self) -> Option<::culprit_model::EngineId> {",
+                    f"                match self {{ {shared}{arms} }}", "            }"]
+
+        def own_type(variant: str, kind: str) -> str:
+            owner = next(owner for owner in owners if owner.variant == variant)
+            return f"$crate::{owner.tag.replace('-', '_')}::{getattr(owner.knowledge.datasets, kind)}"
+
+        def lifted(kind: str) -> list[str]:
+            """The compiler looks up no associated type in the head of an impl, so the list names both types."""
+            return [line for variant, _, _ in having for line in (
+                "",
+                f"        impl From<{own_type(variant, kind)}> for $union {{",
+                f"            fn from(own: {own_type(variant, kind)}) -> Self {{",
+                f"                Self::{variant}(own)",
+                "            }",
+                "        }",
+            )]
+
+        def each(call: str) -> list[str]:
+            return [call.format(variant=variant, questions=f"<{facts} as {asked}::OwnQuestions>::QUESTIONS")
+                    for variant, _, facts in having]
+
+        none = "$(Self::$shared => None,)* "
+        return [
+            "",
+            "/// Declare the closed union of the datasets that only their own engine has, and what they answer.",
+            "#[macro_export]",
+            "macro_rules! engine_datasets {",
+            "    ($(#[$meta:meta])* $vis:vis enum $union:ident) => {",
+            "        $(#[$meta])*",
+            "        $vis enum $union {",
+            *(f"            {variant}({own_type(variant, 'dataset')})," for variant, _, facts in having),
+            "        }",
+            "",
+            "        impl $union {",
+            *owner_of(),
+            "",
+            *dataset("$vis fn admits_incident_original(self) -> bool", "admits_incident_original(own)"),
+            "",
+            *dataset(f"$vis fn place_fits(self, source: &impl ::culprit_protocol::source_observation::CollectionSource, read: {asked}::ReadHeader<'_, Self>) -> Option<bool>",
+                     "place_fits(own, source, read)"),
+            "        }",
+            "",
+            "        impl ::culprit_protocol::NativeDatasetRules for $union {",
+            *dataset("fn validate_plain_subject(self, subject: &::culprit_protocol::CollectionSubject) -> ::culprit_model::Result<()>",
+                     "validate_plain_subject(own, subject)"),
+            "",
+            *dataset("fn streams(self) -> &'static [::culprit_protocol::TelemetryStream]", "streams(own)"),
+            "",
+            *dataset("fn permits_plain_capture(self) -> bool", "permits_plain_capture(own)"),
+            "",
+            *dataset("fn retained_point_family(self) -> Option<::culprit_protocol::RetainedPointFamily>", "retained_point_family(own)"),
+            "        }",
+            *lifted("dataset"),
+            "",
+            "        /// An engine without datasets of its own.",
+            "        impl From<::std::convert::Infallible> for $union {",
+            "            fn from(none: ::std::convert::Infallible) -> Self {",
+            "                match none {}",
+            "            }",
+            "        }",
+            "    };",
+            "}",
+            "",
+            "/// Declare the closed union of the questions about an open incident: those that several engines ask, each with its",
+            "/// definition, and those that only their own engine asks.",
+            "#[macro_export]",
+            "macro_rules! engine_questions {",
+            "    ($(#[$meta:meta])* $vis:vis enum $union:ident on $datasets:ident { $($shared:ident = $defined:expr,)* }) => {",
+            "        $(#[$meta])*",
+            "        $vis enum $union {",
+            "            $($shared,)*",
+            *(f"            {variant}({own_type(variant, 'question')})," for variant, _, facts in having),
+            "        }",
+            "",
+            "        impl $union {",
+            "            $vis const COUNT: usize = [$(Self::$shared,)*].len()" + "".join(each(" + {questions}.len()")) + ";",
+            "",
+            "            $vis fn all() -> impl Iterator<Item = Self> {",
+            "                [$(Self::$shared,)*].into_iter()" + "".join(each(".chain({questions}.iter().copied().map(Self::{variant}))")),
+            "            }",
+            "",
+            *owner_of(none),
+            "",
+            "            fn definition(self) -> ::culprit_protocol::source_read::QuestionDefinition<::culprit_protocol::DatasetFields<$datasets>> {",
+            match(lambda _, facts: f"<{facts} as {asked}::OwnQuestions>::definition(own).map_dataset(|dataset| dataset.map_native($datasets::from))",
+                  "$(Self::$shared => $defined,)* "),
+            "            }",
+            "",
+            "            fn asked_first(self) -> Option<Self> {",
+            match(lambda variant, facts: f"<{facts} as {asked}::OwnQuestions>::admit_before(own).map(Self::{variant})", none),
+            "            }",
+            "",
+            "            /// What a report says when an earlier answer to this question was used again: a label and two details.",
+            f"            $vis fn history_reuse(self) -> Option<({words}, [{words}; 2])> {{",
+            match(lambda _, facts: f"<{facts} as {asked}::OwnQuestions>::history_reuse(own)", none),
+            "            }",
+            "        }",
+            *lifted("question"),
+            "    };",
+            "}",
+        ]
+
     def captures() -> list[str]:
         """Where each engine's facts, datasets and questions stand in the unions of the host that reads its captures."""
         rows = [
@@ -820,6 +953,8 @@ def render_knowledge_union(manifest: Manifest) -> str:
         lines.extend(own_reports())
     if any(owner.knowledge.prepared for owner in owners):
         lines.extend(places())
+    if any(owner.knowledge.datasets for owner in owners):
+        lines.extend(datasets())
     lines.extend(captures())
     if any(owner.knowledge.signal for owner in owners):
         lines.extend(signals())

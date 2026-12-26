@@ -19,7 +19,7 @@ pub mod test_support;
 /// An engine's facts, with the datasets and questions that belong to them.
 pub trait FactOwner: Sized {
     type Dataset: Copy;
-    type Question;
+    type Question: Copy + 'static;
 }
 
 /// The host's capture, as an engine sees it when it judges a row.

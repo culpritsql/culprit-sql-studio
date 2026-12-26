@@ -361,6 +361,134 @@ macro_rules! engine_places {
     };
 }
 
+/// Declare the closed union of the datasets that only their own engine has, and what they answer.
+#[macro_export]
+macro_rules! engine_datasets {
+    ($(#[$meta:meta])* $vis:vis enum $union:ident) => {
+        $(#[$meta])*
+        $vis enum $union {
+            Mssql($crate::mssql::dataset::MssqlDataset),
+            Postgres($crate::postgres::source_question::PostgresDataset),
+            Mysql($crate::mysql::capture_dataset::MysqlCaptureDataset),
+        }
+
+        impl $union {
+            fn owner(&self) -> Option<::culprit_model::EngineId> {
+                match self { Self::Mssql(_) => Some($crate::mssql::ID), Self::Postgres(_) => Some($crate::postgres::ID), Self::Mysql(_) => Some($crate::mysql::ID), }
+            }
+
+            $vis fn admits_incident_original(self) -> bool {
+                match self { Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::admits_incident_original(own), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::admits_incident_original(own), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::admits_incident_original(own), }
+            }
+
+            $vis fn place_fits(self, source: &impl ::culprit_protocol::source_observation::CollectionSource, read: ::culprit_protocol::own_datasets::ReadHeader<'_, Self>) -> Option<bool> {
+                match self { Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::place_fits(own, source, read), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::place_fits(own, source, read), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::place_fits(own, source, read), }
+            }
+        }
+
+        impl ::culprit_protocol::NativeDatasetRules for $union {
+            fn validate_plain_subject(self, subject: &::culprit_protocol::CollectionSubject) -> ::culprit_model::Result<()> {
+                match self { Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::validate_plain_subject(own, subject), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::validate_plain_subject(own, subject), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::validate_plain_subject(own, subject), }
+            }
+
+            fn streams(self) -> &'static [::culprit_protocol::TelemetryStream] {
+                match self { Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::streams(own), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::streams(own), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::streams(own), }
+            }
+
+            fn permits_plain_capture(self) -> bool {
+                match self { Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::permits_plain_capture(own), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::permits_plain_capture(own), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::permits_plain_capture(own), }
+            }
+
+            fn retained_point_family(self) -> Option<::culprit_protocol::RetainedPointFamily> {
+                match self { Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::retained_point_family(own), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::retained_point_family(own), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::retained_point_family(own), }
+            }
+        }
+
+        impl From<$crate::mssql::dataset::MssqlDataset> for $union {
+            fn from(own: $crate::mssql::dataset::MssqlDataset) -> Self {
+                Self::Mssql(own)
+            }
+        }
+
+        impl From<$crate::postgres::source_question::PostgresDataset> for $union {
+            fn from(own: $crate::postgres::source_question::PostgresDataset) -> Self {
+                Self::Postgres(own)
+            }
+        }
+
+        impl From<$crate::mysql::capture_dataset::MysqlCaptureDataset> for $union {
+            fn from(own: $crate::mysql::capture_dataset::MysqlCaptureDataset) -> Self {
+                Self::Mysql(own)
+            }
+        }
+
+        /// An engine without datasets of its own.
+        impl From<::std::convert::Infallible> for $union {
+            fn from(none: ::std::convert::Infallible) -> Self {
+                match none {}
+            }
+        }
+    };
+}
+
+/// Declare the closed union of the questions about an open incident: those that several engines ask, each with its
+/// definition, and those that only their own engine asks.
+#[macro_export]
+macro_rules! engine_questions {
+    ($(#[$meta:meta])* $vis:vis enum $union:ident on $datasets:ident { $($shared:ident = $defined:expr,)* }) => {
+        $(#[$meta])*
+        $vis enum $union {
+            $($shared,)*
+            Mssql($crate::mssql::source_read::MssqlQuestion),
+            Postgres($crate::postgres::source_question::PostgresQuestion),
+            Mysql($crate::mysql::source_question::MysqlQuestion),
+        }
+
+        impl $union {
+            $vis const COUNT: usize = [$(Self::$shared,)*].len() + <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::QUESTIONS.len() + <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::QUESTIONS.len() + <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::QUESTIONS.len();
+
+            $vis fn all() -> impl Iterator<Item = Self> {
+                [$(Self::$shared,)*].into_iter().chain(<$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::QUESTIONS.iter().copied().map(Self::Mssql)).chain(<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::QUESTIONS.iter().copied().map(Self::Postgres)).chain(<$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::QUESTIONS.iter().copied().map(Self::Mysql))
+            }
+
+            fn owner(&self) -> Option<::culprit_model::EngineId> {
+                match self { $(Self::$shared => None,)* Self::Mssql(_) => Some($crate::mssql::ID), Self::Postgres(_) => Some($crate::postgres::ID), Self::Mysql(_) => Some($crate::mysql::ID), }
+            }
+
+            fn definition(self) -> ::culprit_protocol::source_read::QuestionDefinition<::culprit_protocol::DatasetFields<$datasets>> {
+                match self { $(Self::$shared => $defined,)* Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::definition(own).map_dataset(|dataset| dataset.map_native($datasets::from)), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::definition(own).map_dataset(|dataset| dataset.map_native($datasets::from)), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::definition(own).map_dataset(|dataset| dataset.map_native($datasets::from)), }
+            }
+
+            fn asked_first(self) -> Option<Self> {
+                match self { $(Self::$shared => None,)* Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::admit_before(own).map(Self::Mssql), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::admit_before(own).map(Self::Postgres), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::admit_before(own).map(Self::Mysql), }
+            }
+
+            /// What a report says when an earlier answer to this question was used again: a label and two details.
+            $vis fn history_reuse(self) -> Option<(::culprit_model::i18n::Message, [::culprit_model::i18n::Message; 2])> {
+                match self { $(Self::$shared => None,)* Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::history_reuse(own), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::history_reuse(own), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::history_reuse(own), }
+            }
+        }
+
+        impl From<$crate::mssql::source_read::MssqlQuestion> for $union {
+            fn from(own: $crate::mssql::source_read::MssqlQuestion) -> Self {
+                Self::Mssql(own)
+            }
+        }
+
+        impl From<$crate::postgres::source_question::PostgresQuestion> for $union {
+            fn from(own: $crate::postgres::source_question::PostgresQuestion) -> Self {
+                Self::Postgres(own)
+            }
+        }
+
+        impl From<$crate::mysql::source_question::MysqlQuestion> for $union {
+            fn from(own: $crate::mysql::source_question::MysqlQuestion) -> Self {
+                Self::Mysql(own)
+            }
+        }
+    };
+}
+
 /// Hand each engine's place in the host's unions to the host's own `$place`, for the captures that it saved. An
 /// engine that has datasets or questions of its own and doesn't say so in engines.toml doesn't compile.
 #[macro_export]

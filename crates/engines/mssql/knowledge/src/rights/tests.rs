@@ -3,9 +3,9 @@ use crate::activity::reads::visibility;
 use crate::capture_recipes::{CaptureRead, DECLARED, Selects};
 use crate::focused_recipe;
 use crate::platform::{BOXED_EDITIONS, ENGINE_EDITION_AZURE_SQL_DATABASE, ENGINE_EDITION_MANAGED_INSTANCE};
-use crate::source_read::{self, MssqlQuestion, QuestionDataset};
+use crate::source_read::{self, MssqlQuestion};
 use culprit_model::SharedResourceKind;
-use culprit_protocol::{CollectionBudget, DatasetFields, recipes::RecipeSubject};
+use culprit_protocol::{CollectionBudget, recipes::RecipeSubject};
 use std::collections::BTreeSet;
 
 /// Any login that may see a table may also see how old its statistics are.
@@ -98,10 +98,7 @@ fn a_follow_up_that_needs_a_role_on_the_server_says_what_is_known_without_it() {
             Selects::Focused(kind) => focused_recipe::missing_right(kind),
             Selects::Question(question) => source_read::definition(question).policy.missing_right.map(|told| told()),
             Selects::Dataset(dataset) => {
-                let question = asked.iter().find(|question| match question.dataset {
-                    QuestionDataset::RetainedPlans => dataset == DatasetFields::RetainedPlans,
-                    QuestionDataset::Native(asked) => dataset == DatasetFields::Native(asked),
-                });
+                let question = asked.iter().find(|question| question.dataset == dataset);
                 let Some(question) = question else { continue };
                 question.policy.missing_right.map(|told| told())
             }

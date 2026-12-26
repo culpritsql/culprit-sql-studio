@@ -2,11 +2,13 @@
 use super::{CollectionDescription, NativeReadContext, Result, SourceReadFocus, SourceReadQuestion, invalid};
 use crate::telemetry::SourceObservation;
 use culprit_model::StateSourceCoverage;
-use culprit_protocol::{SourcePartition, source_read::QuestionDefinition};
+use culprit_protocol::{
+    SourcePartition,
+    source_read::{QuestionDefinition, ReadQuestion},
+};
 
-pub type SourceReadExecutionScope = culprit_protocol::source_read::SourceReadExecutionScope<
-    <SourceReadQuestion as culprit_protocol::source_read::ReadQuestion>::SharedAuthority,
->;
+pub type SourceReadExecutionScope =
+    culprit_protocol::source_read::SourceReadExecutionScope<<SourceReadQuestion as ReadQuestion>::SharedAuthority>;
 
 impl SourceReadFocus {
     /// The reader names the operation it actually ran. A detached focus cannot relabel its result.
@@ -19,7 +21,7 @@ impl SourceReadFocus {
         if self.question != native || !self.target.same_resource(&context.target) {
             return Err(invalid());
         }
-        let QuestionDefinition::Snapshot(contract) = native.definition() else { return Err(invalid()) };
+        let QuestionDefinition::Snapshot(contract) = native.contract() else { return Err(invalid()) };
         let source = coverage.source.clone();
         let target = context.target.clone();
         let snapshot = contract.single_source(&context, coverage)?;

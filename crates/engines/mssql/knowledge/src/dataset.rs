@@ -1,11 +1,14 @@
 //! Native dataset identities, source membership and stream contracts.
 use culprit_model::{EngineId, MeasurementScope, Result, SharedResourceKind, locate_error};
 use culprit_protocol::{
-    CollectionStop, CollectionSubject, CollectionTarget, DatasetFields, DiagnosticInputIneligibility, SourcePartition,
-    TelemetryStream, saved_scan::ScanUse,
+    CollectionStop, CollectionSubject, CollectionTarget, DatasetFields, DiagnosticInputIneligibility,
+    RetainedPointFamily, SourcePartition, TelemetryStream,
+    own_datasets::{OwnDatasets, ReadHeader},
+    saved_scan::ScanUse,
+    source_observation::CollectionSource,
 };
 
-use crate::resources::processor_capture::ProcessorRead;
+use crate::{facts::MssqlFact, resources::processor_capture::ProcessorRead};
 use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 
 mod focus;
@@ -26,15 +29,8 @@ pub enum UnscopedRead {
 
 pub trait DatasetRules: Sized {
     fn incident_family(self) -> Option<IncidentFamily>;
-    fn admits_incident_original(self) -> bool {
-        self.incident_family().is_some()
-    }
     fn scan_use(self) -> ScanUse<DatabaseAnalysis>;
-    fn streams(self) -> &'static [TelemetryStream];
-    fn validate_plain_subject(self, subject: &CollectionSubject) -> Result<()>;
-    fn permits_plain_capture(self) -> bool;
     fn unscoped_read(self, target: &CollectionTarget, plain_snapshot: bool) -> UnscopedRead;
-    fn is_commit_point(&self) -> bool;
 }
 
 impl DatasetRules for MssqlDataset {
@@ -44,28 +40,6 @@ impl DatasetRules for MssqlDataset {
 
     fn scan_use(self) -> ScanUse<DatabaseAnalysis> {
         row(self).scan
-    }
-
-    fn streams(self) -> &'static [TelemetryStream] {
-        row(self).streams
-    }
-
-    fn validate_plain_subject(self, subject: &CollectionSubject) -> Result<()> {
-        match row(self).plain_subject {
-            PlainSubject::Any => Ok(()),
-            PlainSubject::Database => subject.require_database().map(|_| ()),
-            PlainSubject::Instance
-                if matches!(subject, CollectionSubject::Shared { resource }
-                if resource.engine == crate::ID && resource.kind == SharedResourceKind::Instance) =>
-            {
-                Ok(())
-            }
-            PlainSubject::Instance | PlainSubject::Nobody => Err(locate_error!(CollectionStop::InvalidPage.error())),
-        }
-    }
-
-    fn permits_plain_capture(self) -> bool {
-        row(self).plain_capture
     }
 
     fn unscoped_read(self, target: &CollectionTarget, plain_snapshot: bool) -> UnscopedRead {
@@ -81,9 +55,57 @@ impl DatasetRules for MssqlDataset {
             Unscoped::NeedsInput | Unscoped::RefusedForPool => UnscopedRead::Standard,
         }
     }
+}
 
-    fn is_commit_point(&self) -> bool {
-        row(*self).commit_point
+impl<Request, Source, Row> OwnDatasets for MssqlFact<Request, Source, Row> {
+    fn streams(dataset: MssqlDataset) -> &'static [TelemetryStream] {
+        row(dataset).streams
+    }
+
+    fn validate_plain_subject(dataset: MssqlDataset, subject: &CollectionSubject) -> Result<()> {
+        match row(dataset).plain_subject {
+            PlainSubject::Any => Ok(()),
+            PlainSubject::Database => subject.require_database().map(|_| ()),
+            PlainSubject::Instance
+                if matches!(subject, CollectionSubject::Shared { resource }
+                if resource.engine == crate::ID && resource.kind == SharedResourceKind::Instance) =>
+            {
+                Ok(())
+            }
+            PlainSubject::Instance | PlainSubject::Nobody => Err(locate_error!(CollectionStop::InvalidPage.error())),
+        }
+    }
+
+    fn permits_plain_capture(dataset: MssqlDataset) -> bool {
+        row(dataset).plain_capture
+    }
+
+    fn retained_point_family(dataset: MssqlDataset) -> Option<RetainedPointFamily> {
+        row(dataset).commit_point.then_some(RetainedPointFamily::Commit)
+    }
+
+    fn admits_incident_original(dataset: MssqlDataset) -> bool {
+        dataset.incident_family().is_some()
+    }
+
+    fn place_fits<Host: From<MssqlDataset> + PartialEq>(
+        dataset: MssqlDataset,
+        source: &impl CollectionSource,
+        read: ReadHeader<'_, Host>,
+    ) -> Option<bool> {
+        let (target, _) = source.target_partition();
+        match dataset.unscoped_read(target, read.is_bare) {
+            UnscopedRead::Refused => Some(false),
+            UnscopedRead::Processor(processor) => Some(
+                processor.accepts_header(!read.is_bare)
+                    && read.snapshot.is_some_and(|snapshot| processor.matches_snapshot(source, snapshot)),
+            ),
+            UnscopedRead::ChangeCapture(_)
+            | UnscopedRead::RequestMeasurement
+            | UnscopedRead::NativeMeasurement
+            | UnscopedRead::PlanCacheSummary
+            | UnscopedRead::Standard => None,
+        }
     }
 }
 
@@ -215,6 +237,8 @@ mod tests {
         assert_eq!(MssqlDataset::CachedDefinitions.scan_use(), ScanUse::EvidenceOnly(EvidenceUse::OtherCaptures));
     }
 
+    type Facts = MssqlFact<(), (), ()>;
+
     #[test]
     fn original_incident_datasets_have_one_declared_owner_and_family() {
         assert_eq!(
@@ -226,8 +250,8 @@ mod tests {
             IncidentFamily::for_dataset(DatasetFields::Native(MssqlDataset::MemoryFailures), &crate::ID),
             Some(IncidentFamily::MemoryFailures)
         );
-        assert!(MssqlDataset::TaskSpace.admits_incident_original());
-        assert!(!MssqlDataset::IndexOperations.admits_incident_original());
+        assert!(Facts::admits_incident_original(MssqlDataset::TaskSpace));
+        assert!(!Facts::admits_incident_original(MssqlDataset::IndexOperations));
         assert_eq!(IncidentFamily::for_dataset(DatasetFields::StatementCounters, &crate::ID), None);
         assert_eq!(
             IncidentFamily::for_dataset(DatasetFields::Operational, &EngineId::from_static("test-extension")),

@@ -31,7 +31,7 @@ mod tests {
     use super::*;
     use crate::dataset::MssqlDataset;
     use crate::platform::EngineEdition;
-    use crate::source_read::{self, QuestionDataset};
+    use crate::source_read;
     use culprit_protocol::DatasetFields;
 
     /// A dataset without a recipe compiles, and only a user who asks for it learns that nothing reads it.
@@ -44,7 +44,7 @@ mod tests {
                 | Selects::Source(DatasetFields::Native(dataset), _) => Some(dataset),
                 Selects::Focused(kind) => Some(crate::focused_recipe::rules(kind).dataset),
                 Selects::Question(question) => match source_read::definition(question).dataset {
-                    QuestionDataset::Native(dataset) => Some(dataset),
+                    DatasetFields::Native(dataset) => Some(dataset),
                     _ => None,
                 },
                 _ => None,

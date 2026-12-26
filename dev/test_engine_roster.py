@@ -220,8 +220,8 @@ class EngineRosterTests(unittest.TestCase):
         _, captures = roster.render_knowledge_union(self.manifest).split("macro_rules! engine_captures")
         for owner in self.manifest.owners:
             place = captures.split(f"($crate::{owner.tag}::ID, ")[1].split("})),")[0]
-            self.assertEqual(f"$datasets::{owner.variant}(own)" in place, owner.knowledge.datasets, owner.tag)
-            self.assertEqual("None::<::std::convert::Infallible>" in place, not owner.knowledge.datasets, owner.tag)
+            self.assertEqual(f"$datasets::{owner.variant}(own)" in place, owner.knowledge.datasets is not None, owner.tag)
+            self.assertEqual("None::<::std::convert::Infallible>" in place, owner.knowledge.datasets is None, owner.tag)
 
     def test_only_an_engine_with_a_signal_of_its_own_has_a_place_among_them(self):
         signals = roster.render_knowledge_union(self.manifest).split("macro_rules! engine_signals")[1]
@@ -234,6 +234,18 @@ class EngineRosterTests(unittest.TestCase):
             row["knowledge"].pop("signal", None)
         self.assertNotIn("engine_signals", roster.render_knowledge_union(roster.parse_manifest(nobody)))
 
+    def test_only_an_engine_with_datasets_of_its_own_has_a_place_among_them(self):
+        text = roster.render_knowledge_union(self.manifest)
+        datasets = text.split("macro_rules! engine_datasets")[1].split("macro_rules!")[0]
+        questions = text.split("macro_rules! engine_questions")[1].split("macro_rules!")[0]
+        for owner in self.manifest.owners:
+            for union in (datasets, questions):
+                self.assertEqual(f"Self::{owner.variant}(" in union, owner.knowledge.datasets is not None, owner.tag)
+        nobody = deepcopy(self.data)
+        for row in nobody["engines"]:
+            row["knowledge"].pop("datasets", None)
+        self.assertNotIn("engine_datasets", roster.render_knowledge_union(roster.parse_manifest(nobody)))
+
     def test_manifest_rejects_bad_knowledge_declarations(self):
         cases = (
             ({"package": "culprit-core"}, "must name the engine's own package"),
@@ -243,7 +255,8 @@ class EngineRosterTests(unittest.TestCase):
             ({"answers": ["samples", "samples"]}, "duplicate mssql answers"),
             ({"answers": ["every"]}, "answer groups without a declaration or an engine"),
             ({"reports": "own_reports::reports()"}, "must be the path of a Rust type"),
-            ({"datasets": "some"}, "datasets must say whether"),
+            ({"datasets": True}, "datasets must be the paths of two Rust types"),
+            ({"datasets": {"dataset": "dataset::MssqlDataset"}}, "datasets must be the paths of two Rust types"),
             ({"signal": "signal()"}, "must be the path of a Rust type"),
             ({"limit": 5}, "knowledge must declare"),
         )

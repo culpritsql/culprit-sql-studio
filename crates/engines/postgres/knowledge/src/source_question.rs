@@ -1,27 +1,69 @@
 //! A native question declares a finite read, separately from any host receipt authorizing it.
-use culprit_model::message;
-use culprit_protocol::source_read::{ReadAuthority, ReadPolicy, ReadSource, SnapshotQuestion, SnapshotRows};
+use crate::facts::PostgresFact;
+use culprit_model::{Result, i18n::Message, message};
+use culprit_protocol::{
+    CollectionSubject, DatasetFields, RetainedPointFamily, TelemetryStream,
+    own_datasets::{OwnDatasets, OwnQuestions, ReadHeader},
+    source_observation::CollectionSource,
+    source_read::{QuestionDefinition, ReadAuthority, ReadPolicy, ReadSource, SnapshotQuestion, SnapshotRows},
+};
 
 pub use culprit_postgres_portable::capture::PostgresQuestion;
 
 pub use culprit_postgres_portable::capture::PostgresDataset;
 
-pub trait DatasetRules: Sized {
-    fn retained_point_family(self) -> culprit_protocol::RetainedPointFamily;
-    fn streams(self) -> &'static [culprit_protocol::TelemetryStream];
-}
-
-impl DatasetRules for PostgresDataset {
-    fn retained_point_family(self) -> culprit_protocol::RetainedPointFamily {
-        match self {
-            Self::TransactionMetadata => culprit_protocol::RetainedPointFamily::TransactionMetadata,
+impl<Row, Focus, Actor, Original, Conflicts, Replay> OwnDatasets
+    for PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay>
+{
+    fn streams(dataset: PostgresDataset) -> &'static [TelemetryStream] {
+        match dataset {
+            PostgresDataset::TransactionMetadata => &[TelemetryStream::OperationalSamples],
         }
     }
 
-    fn streams(self) -> &'static [culprit_protocol::TelemetryStream] {
-        match self {
-            Self::TransactionMetadata => &[culprit_protocol::TelemetryStream::OperationalSamples],
+    fn validate_plain_subject(_: PostgresDataset, _: &CollectionSubject) -> Result<()> {
+        Ok(())
+    }
+
+    fn permits_plain_capture(_: PostgresDataset) -> bool {
+        true
+    }
+
+    fn retained_point_family(dataset: PostgresDataset) -> Option<RetainedPointFamily> {
+        match dataset {
+            PostgresDataset::TransactionMetadata => Some(RetainedPointFamily::TransactionMetadata),
         }
+    }
+
+    fn admits_incident_original(_: PostgresDataset) -> bool {
+        false
+    }
+
+    fn place_fits<Host: From<PostgresDataset> + PartialEq>(
+        _: PostgresDataset,
+        _: &impl CollectionSource,
+        _: ReadHeader<'_, Host>,
+    ) -> Option<bool> {
+        None
+    }
+}
+
+impl<Row, Focus, Actor, Original, Conflicts, Replay> OwnQuestions
+    for PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay>
+{
+    const QUESTIONS: &'static [PostgresQuestion] = PostgresQuestion::ALL;
+
+    fn definition(question: PostgresQuestion) -> QuestionDefinition<DatasetFields<PostgresDataset>> {
+        let declared = definition(question);
+        QuestionDefinition::Snapshot(declared.bind(DatasetFields::Native(declared.dataset)))
+    }
+
+    fn admit_before(_: PostgresQuestion) -> Option<PostgresQuestion> {
+        None
+    }
+
+    fn history_reuse(_: PostgresQuestion) -> Option<(Message, [Message; 2])> {
+        None
     }
 }
 

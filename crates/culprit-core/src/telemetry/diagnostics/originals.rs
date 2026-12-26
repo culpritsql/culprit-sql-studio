@@ -5,7 +5,6 @@ use super::{
     DiagnosticRevision, DiagnosticScope, DiagnosticSignal, NativeRecordIdentity, Result, Serialize, SourcePartition,
     TS, TelemetryRecord, invalid,
 };
-use crate::telemetry::NativeDataset;
 use culprit_check_kit::incident_limit::{IncidentLimit, LimitedIncident, RecordedTrouble};
 use culprit_check_kit::who;
 use culprit_checks::work_share::incident;
@@ -17,7 +16,6 @@ use culprit_model::{
     time::ObservationBounds,
     workload::heavy::HeavyStatement,
 };
-use culprit_mssql::dataset::DatasetRules;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::diagnostic_revision::{OriginalAcquisition, RecoveryInventory, RevisionEpisode};
 use culprit_protocol::recipes::{Asks, SharedTrigger, Trigger};
@@ -67,12 +65,7 @@ impl DiagnosticSourceKind {
     /// Eligible collection families only; native original headers/rows still establish actual applicability.
     pub fn supports_collection(collection: TelemetryCollection) -> bool {
         match collection {
-            TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(dataset))) => {
-                dataset.admits_incident_original()
-            }
-            TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mysql(dataset))) => {
-                dataset.admits_incident_original()
-            }
+            TelemetryCollection::Snapshot(SnapshotDataset::Native(dataset)) => dataset.admits_incident_original(),
             _ => matches!(
                 collection,
                 TelemetryCollection::QueryHistory
