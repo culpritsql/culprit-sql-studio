@@ -44,6 +44,7 @@ pub use engines::{
     NativeCommitPipeline, NativeDiagnosticInputs, NativeDigest, NativeDigestIndexes, NativeEngineSpec, NativeHistory,
     NativeIncidentReports, NativeOperationalPublication, NativePageSummarizer, NativePressure, NativeQueryHistory,
     NativeRequests, NativeSamples, NativeScan, NativeSettings, NativeSnapshotRedaction, NativeSourceScope, SharingGap,
+    machines::{asks_for_machines, nearest_to_machines},
     native_spec, own_policies,
 };
 pub use engines::{ResolvedReport, ResolvedSnapshot};

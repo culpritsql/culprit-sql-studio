@@ -37,6 +37,9 @@ pub(super) fn append_case(output: &mut String, engine: &EngineId, answer: &Deriv
     for wait in &case.shared_waits {
         append(output, sentences(&[words::shared_wait(wait)]));
     }
+    for said in &answer.machines {
+        append(output, preview(said));
+    }
     for claim in &answer.claims {
         append(output, sentences(&[words::claim(claim)]));
     }

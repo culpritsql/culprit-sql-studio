@@ -281,6 +281,7 @@
   "ui.archives.invalid_response": "The archive returned an unreadable response. Try refreshing the archive.",
   "ui.archives.investigate": "Open recorded incident",
   "ui.archives.loading": "Loading saved archives…",
+  "ui.archives.machines": "What the machines had left when it began",
   "ui.archives.mechanism": "Mechanism",
   "ui.archives.mechanism_unknown": "The available originals do not establish the mechanism.",
   "ui.archives.mode.fleet": "Estate triage",

@@ -136,6 +136,12 @@ impl DiagnosticEpisode {
             && self.source_reads.iter().all(|stage| stage.matches_episode(self))
     }
 
+    /// The row at which it begins. If no poll shows it, that is the row of a later read, and the request belongs to the poll
+    /// that this read was for.
+    pub fn opened_in(&self) -> &DiagnosticEvidenceRef {
+        self.signal.seen_by_read().map_or(&self.first, |seen| seen.request)
+    }
+
     /// Whether a server's log showed it, which has the errors of failed statements.
     pub fn is_from_failure_log(&self) -> bool {
         let population = &self.scope.population;

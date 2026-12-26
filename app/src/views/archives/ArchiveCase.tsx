@@ -9,13 +9,14 @@ import { claimWords, confidenceWords, gapWords, historyWords, impactWords, narro
 import { t } from "../../lib/i18n";
 import { surroundsStatement } from "../../lib/request-code";
 import { ArchiveSql } from "./ArchiveSql";
+import { MachinesLeft } from "./MachinesLeft";
 
 const text = (value: string) => nativeTextPreview(value, 2000);
 
 /** Who and what took part, with which SQL, and who waited for whom, in an incident and in a finding alike. The sentences say
  * what each of them may be used for. */
 export function ArchiveCase({ answer, onArtifacts }: { answer: DerivedCase; onArtifacts?: InspectArtifacts }) {
-  const { participants, confidence, impact, claims } = answer;
+  const { participants, confidence, impact, claims, machines } = answer;
   const cost = impactWords(impact);
   const waits = [
     ...participants.edges.map((edge) => waitWords(edge, participants)),
@@ -35,6 +36,7 @@ export function ArchiveCase({ answer, onArtifacts }: { answer: DerivedCase; onAr
       <summary>{t("ui.archives.waits")}</summary>
       <ul>{waits.map((words, index) => <li key={index}>{words}</li>)}</ul>
     </details>}
+    <MachinesLeft title={t("ui.archives.machines")} said={machines} />
     {claims.length > 0 && <>
       <h4>{t("ui.archives.mechanism")}</h4>
       <ul>{claims.map((claim, index) => <li key={index}>{claimWords(claim)}</li>)}</ul>

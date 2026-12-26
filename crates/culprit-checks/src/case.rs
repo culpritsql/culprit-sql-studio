@@ -38,6 +38,7 @@ mod hour;
 mod limits;
 pub mod live;
 mod looks;
+pub mod machines;
 mod merge;
 mod ring;
 pub mod scan;

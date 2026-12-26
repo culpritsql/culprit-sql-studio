@@ -367,6 +367,7 @@
   "view.case.limit.one_scan": "One scan has only the totals of the whole time that it covers. It can't say when most of it happened.",
   "view.case.limit.only_in_this_view": "The evidence for this exists only in this view until somebody saves it.",
   "view.case.live.no_answer": "Culprit couldn't work out who is responsible for the blocked sessions: {reason}",
+  "view.case.machines_unread": "{n, plural, one {What the machines below the server had left then isn't known. The collector has no read of them from within {minutes} minute of the beginning.} other {What the machines below the server had left then isn't known. The collector has no read of them from within {minutes} minutes of the beginning.}}",
   "view.case.narrowed": "The lock on {object} can come from one of these statements. {n, plural, one {{count} statement was checked.} other {{count} statements were checked.}}",
   "view.case.part.engine_reported": "The server itself names it as the reason.",
   "view.case.part.found_by_check": "The check read its value from the server and found the problem in it.",

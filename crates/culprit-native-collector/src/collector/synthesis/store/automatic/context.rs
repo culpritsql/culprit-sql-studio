@@ -114,6 +114,8 @@ fn references(capture: &SynthesisCapture) -> Result<ReferencedTargets<'_>> {
 enum RetainedContextKind {
     Catalog,
     NativePoint(points::FrozenPoint),
+    /// An answer without it is still one, so nothing else has to make room for it.
+    Machines(points::FrozenPoint),
 }
 
 struct Selection {
@@ -252,6 +254,12 @@ impl Files {
                 }
             }
         }
+        // Only an incident says what the machines had left. An analysis of one capture has nothing to say it beside.
+        let machines = if matches!(primary.source().observation, SourceObservation::Diagnostics(_)) {
+            self.journal.with_conn(|conn| points::machines::select(conn, &primary, &selection.context))?
+        } else {
+            Vec::new()
+        };
         for issue in point_issues {
             selection.issue(issue);
         }
@@ -261,7 +269,8 @@ impl Files {
         let retained = point_hints
             .into_iter()
             .map(|(hint, binding)| (RetainedContextKind::NativePoint(binding), hint))
-            .chain(hints.into_iter().map(|hint| (RetainedContextKind::Catalog, hint)));
+            .chain(hints.into_iter().map(|hint| (RetainedContextKind::Catalog, hint)))
+            .chain(machines.into_iter().map(|(hint, binding)| (RetainedContextKind::Machines(binding), hint)));
         // Exact ancestry is already selected. Required log endpoints get the remaining finite context slots
         // before optional catalog enrichment; any omitted context still records ContextLimit.
         let mut left_out = Vec::<heads::Hint>::new();
@@ -284,6 +293,10 @@ impl Files {
                 left_out.push(hint);
                 continue;
             }
+            if matches!(kind, RetainedContextKind::Machines(_)) && !self.has_room_for(read, &hint)? {
+                selection.issue(SynthesisContextIssue::ContextLimit);
+                continue;
+            }
             read.select_synthesis_reference(hint.capture.clone())?;
             let capture = self.synthesis_capture(read)?;
             if !hint.matches(&capture) {
@@ -294,7 +307,9 @@ impl Files {
                     has_catalog |= !catalog::holds_statements(&hint.source);
                     selection.catalogs.push(capture.original().key()?);
                 }
-                RetainedContextKind::NativePoint(binding) => selection.points.push(binding),
+                RetainedContextKind::NativePoint(binding) | RetainedContextKind::Machines(binding) => {
+                    selection.points.push(binding);
+                }
             }
             selection.context.push(capture);
         }

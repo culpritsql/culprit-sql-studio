@@ -13,6 +13,7 @@ use culprit_protocol::{
 };
 use std::collections::BTreeMap;
 mod counter_history;
+pub(super) mod machines;
 pub(super) mod replication;
 mod selection;
 
@@ -85,7 +86,10 @@ fn scope(context: &NativeReadContext) -> Result<Option<String>> {
 fn retained_scope(source: &CollectionDescription) -> Result<Option<String>> {
     match native(source) {
         Some(context) => scope(&context),
-        None => replication::series(source),
+        None => match replication::series(source)? {
+            Some(series) => Ok(Some(series)),
+            None => machines::scope(source),
+        },
     }
 }
 pub(super) fn retain(
@@ -118,6 +122,7 @@ enum PointWitness {
     TransactionMetadata,
     StatementWorkload,
     ReplicationHistory,
+    MachinesAtTheBeginning,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -195,6 +200,7 @@ impl FrozenPoint {
                 let series = replication_series(original.source(), [(0, point.source())])?;
                 return Ok(series.preceding.contains(&0));
             }
+            PointWitness::MachinesAtTheBeginning => return Ok(machines::belongs(point, original)),
         };
         Ok(matches_bound_anchor(point, Ok(binding)))
     }

@@ -90,6 +90,11 @@ pub struct DerivedCase {
     pub confidence: DerivedConfidence,
     pub impact: DerivedImpact,
     pub claims: Vec<DerivedClaim>,
+    /// What the machines below the server had left when an incident began, or why nobody knows. Whoever used it up isn't
+    /// known from that, so it's no claim about the cause. Empty for an engine that doesn't measure them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<LocalizedText>>", optional)]
+    pub machines: Vec<LocalizedText>,
     /// Who and what took part, and who waited for whom.
     pub participants: DerivedParticipants,
     /// The captures from which the collector had kept what the case says about them. The analysis didn't read them itself.
@@ -102,7 +107,8 @@ impl DerivedCase {
     pub fn new(verdict: CaseVerdict, claims: Vec<DerivedClaim>, participants: DerivedParticipants) -> Self {
         let CaseVerdict { status, headline, confidence, impact } = verdict;
         let headline = headline.map(LocalizedText::new);
-        Self { headline, status, confidence, impact, claims, participants, kept_captures: Vec::new() }
+        let (machines, kept_captures) = (Vec::new(), Vec::new());
+        Self { headline, status, confidence, impact, claims, machines, participants, kept_captures }
     }
 
     /// Names those of the kept captures that the case cites.
@@ -167,18 +173,18 @@ impl DerivedCase {
 
     fn sentences(&self) -> impl Iterator<Item = &LocalizedText> {
         let claims = self.claims.iter().map(|claim| &claim.text);
-        self.headline.iter().chain(claims).chain(&self.confidence.reasons)
+        self.headline.iter().chain(claims).chain(&self.confidence.reasons).chain(&self.machines)
     }
 
     fn sentences_mut(&mut self) -> impl Iterator<Item = &mut LocalizedText> {
         let claims = self.claims.iter_mut().map(|claim| &mut claim.text);
-        self.headline.iter_mut().chain(claims).chain(&mut self.confidence.reasons)
+        self.headline.iter_mut().chain(claims).chain(&mut self.confidence.reasons).chain(&mut self.machines)
     }
 
     /// For everybody who may not see a value of the customer's data. A new field doesn't compile until somebody has decided
     /// about it.
     pub fn redact_for_grammar(&mut self, grammar: &GrammarProfile) {
-        let Self { headline, status, confidence, impact, claims, participants, kept_captures } = self;
+        let Self { headline, status, confidence, impact, claims, machines, participants, kept_captures } = self;
         let DerivedConfidence { level, reasons } = confidence;
         let DerivedImpact { score, waiting, shares, over_day } = impact;
         public((status, level, score, waiting, shares, over_day, kept_captures));
@@ -186,7 +192,7 @@ impl DerivedCase {
             public(kind);
             text
         });
-        for text in headline.iter_mut().chain(claims).chain(reasons) {
+        for text in headline.iter_mut().chain(claims).chain(reasons).chain(machines) {
             text.redact(|message| redact_words(message, grammar));
         }
         participants.redact_for_grammar(grammar);

@@ -6,7 +6,6 @@ import { PlanView } from "../../components/PlanView";
 import type { DerivedIncident } from "../../gen/DerivedIncident";
 import type { Sha256Digest } from "../../gen/Sha256Digest";
 import type { ListedStatements } from "../../gen/ListedStatements";
-import type { LocalizedText } from "../../gen/LocalizedText";
 import type { RankedAnswers } from "../../gen/RankedAnswers";
 import type { WarehouseWindowReport } from "../../gen/WarehouseWindowReport";
 import type { WindowPublishedFinding } from "../../gen/WindowPublishedFinding";
@@ -19,6 +18,7 @@ import { count, duration } from "../../lib/format";
 import { key, t } from "../../lib/i18n";
 import { ArchiveIncident } from "./ArchiveIncident";
 import { ArchiveCase } from "./ArchiveCase";
+import { MachinesLeft } from "./MachinesLeft";
 import { TimedText } from "../../components/ui/When";
 import { Happened, IncidentTime } from "../../components/IncidentTime";
 const text = (value: string) => nativeTextPreview(value, 2000);
@@ -47,18 +47,9 @@ export function ArchiveWindow({ value, onArtifacts }: { value: WarehouseWindowRe
       <h4>{t("ui.window.native_sections")}</h4><p className="muted">{t("ui.window.native_scope")}</p>
       {value.workload.analysis.sections.map((section) => <NativeSection key={section.analysis_id} section={section} />)}
     </>}
-    <MachinesLeft said={value.telemetry?.machines ?? []} />
+    <MachinesLeft title={t("ui.window.machines")} said={value.telemetry?.machines} />
     {value.telemetry && <ArchiveTelemetryPanels telemetry={value.telemetry} panels={archivePanels()} />}
     {value.next && <p role="status">{t("window.reader.more")}</p>}
-  </section>;
-}
-
-/** The engine words when each machine had the least left. Its own panel has every reading. */
-function MachinesLeft({ said }: { said: LocalizedText[] }) {
-  if (said.length === 0) return null;
-  return <section className="operational-card">
-    <h4>{t("ui.window.machines")}</h4>
-    {said.map((sentence, index) => <p key={index}>{text(sentence.text)}</p>)}
   </section>;
 }
 

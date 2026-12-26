@@ -12,6 +12,7 @@ use culprit_checks::{
 use culprit_protocol::DeadlockEvent;
 
 pub(crate) mod job_history;
+mod machines;
 pub mod mssql;
 use super::IncidentReferences;
 use super::incidents::is_refusal;
@@ -197,7 +198,7 @@ impl<'a> IncidentExplanations<'a> {
         episode: &DiagnosticEpisode,
         roster: &Roster,
     ) -> Result<(CaseExplanation, Option<&'a DerivedIncident>)> {
-        let polls = [opened_in(episode), &episode.latest];
+        let polls = [episode.opened_in(), &episode.latest];
         if !polls.into_iter().all(|row| self.is_its_own(episode, row)) {
             return Ok(Default::default());
         }
@@ -342,6 +343,7 @@ impl<'a> IncidentExplanations<'a> {
             let earlier = culprit_checks::blocking::about_earlier_texts(taken);
             earlier.into_iter().chain(gaps).for_each(|sentence| case.add_limitation(sentence));
         }
+        case.add(self.machines(episode)?)?;
         hit_most_often.into_iter().for_each(|sentence| case.claim(DerivedClaimKind::Observed, sentence));
         let how_often = match &episode.recurrence {
             Some(Recurrence::Wait(seen)) => culprit_checks::blocking::how_often(seen),
@@ -358,7 +360,7 @@ impl<'a> IncidentExplanations<'a> {
             case.claim(DerivedClaimKind::Observed, sentence);
         }
         self.add_later_history(episode, roster, &mut case)?;
-        for poll in episode.peak.iter().chain([&episode.latest]).filter(|poll| *poll != opened_in(episode)) {
+        for poll in episode.peak.iter().chain([&episode.latest]).filter(|poll| *poll != episode.opened_in()) {
             self.seen_later(episode, poll, roster)?.iter().for_each(|seen| case.seen_later(seen));
         }
         say_if_nobody_looks(episode, &mut case);
@@ -414,7 +416,7 @@ impl<'a> IncidentExplanations<'a> {
     ) -> Result<(Explanation, Option<Message>)> {
         let mut opening = Explanation::default();
         let mut hit_most_often = None;
-        if let Some(poll) = self.taking_part(episode, opened_in(episode), roster, texts)? {
+        if let Some(poll) = self.taking_part(episode, episode.opened_in(), roster, texts)? {
             opening.participants = poll.participants;
             poll.lacks.into_iter().for_each(|sentence| opening.add_limitation(sentence));
             hit_most_often = poll.hit_most_often;
@@ -496,11 +498,6 @@ struct SeenInPoll {
     lacks: Vec<Message>,
     /// Whom a wait for the same thing hit most often.
     hit_most_often: Option<Message>,
-}
-
-/// An incident that no poll shows starts at the row of a later read. The request belongs to the poll that this read was for.
-fn opened_in(episode: &DiagnosticEpisode) -> &DiagnosticEvidenceRef {
-    episode.signal.seen_by_read().map_or(&episode.first, |seen| seen.request)
 }
 
 /// The trouble may still be there, so the answer keeps what to do about it. But nobody has looked since.

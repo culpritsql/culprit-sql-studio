@@ -32,6 +32,7 @@ impl CaseExplanation {
             verify,
             limitations,
             context_evidence,
+            machines,
             participants,
             shares,
             over_day,
@@ -52,6 +53,7 @@ impl CaseExplanation {
         claims.into_iter().for_each(|(kind, claim)| words.claim(kind, claim));
         limitations.into_iter().for_each(|limitation| words.add_limitation(limitation));
         words.context_evidence.extend(context_evidence);
+        words.machines.extend(machines);
         words.doubts.extend(doubts);
         Ok(())
     }

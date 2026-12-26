@@ -59,7 +59,9 @@ fn read(row: &NodeResourceRow) -> (NodeResource, Saved) {
     (node, Saved(ObservedSourceId::new(YB_SERVERS_METRICS_SOURCE), counters))
 }
 
-fn nodes(rows: &[Saved], reads: Vec<StateSourceCoverage>) -> Option<NodeResources> {
+type Capture<'a> = SavedCapture<'a, Fact, SavedRead<Infallible>, Saved>;
+
+fn captured<Said>(rows: &[Saved], reads: Vec<StateSourceCoverage>, ask: impl FnOnce(&Capture<'_>) -> Said) -> Said {
     let source = SavedRead::<Infallible> {
         target: DatabaseIdentity::server(crate::ID, "shop", "yb.example.test", 5433, None).into(),
         partition: SourcePartition::Target,
@@ -78,7 +80,7 @@ fn nodes(rows: &[Saved], reads: Vec<StateSourceCoverage>) -> Option<NodeResource
         observation_id: "0f0e0d0c-0b0a-4908-8706-050403020100".into(),
         revision: Some(CaptureRevision { outbox_id: "fixture".into(), owner_epoch: "1".into(), sequence: "1".into() }),
     };
-    let capture = SavedCapture::<Fact, _, _> {
+    ask(&SavedCapture {
         identity: &identity,
         source: &source,
         scope: None,
@@ -87,8 +89,11 @@ fn nodes(rows: &[Saved], reads: Vec<StateSourceCoverage>) -> Option<NodeResource
         before: None,
         rows: rows.iter().enumerate().collect(),
         complete: true,
-    };
-    SavedNodes::of(&capture).unwrap().map(SavedNodes::report)
+    })
+}
+
+fn nodes(rows: &[Saved], reads: Vec<StateSourceCoverage>) -> Option<NodeResources> {
+    captured(rows, reads, |capture| SavedNodes::of(capture).unwrap().map(SavedNodes::report))
 }
 
 fn measured(rows: u32) -> StateSourceCoverage {
@@ -152,4 +157,25 @@ fn a_node_that_never_answered_is_named() {
         said[1].contains(NODE) && said[1].contains("isn't known") && said[1].contains("no numbers once"),
         "{said:?}"
     );
+}
+
+#[test]
+fn an_incident_gets_the_rows_that_it_can_link_to() {
+    let silent = NodeResourceRow { status: "timed out".into(), ..row(OTHER) };
+    let rows = [read(&silent).1, read(&row(NODE)).1];
+    let left = captured(&rows, vec![measured(2)], |capture| Fact::had_left(capture)).unwrap().unwrap();
+    let [node] = &left.machines[..] else { panic!("{:?}", left.machines) };
+    assert_eq!(node.position, 1);
+    assert_eq!(node.label.render(), format!("Memory and CPU of node {NODE}"));
+    assert_eq!(
+        node.said.render(),
+        format!(
+            "At {AT}, node {NODE} had 1.0 GB of its 16.0 GB of memory available, and 88% of its CPU was in use. \
+             YB-TServer kept 5.0 GB there, and its own memory limit is 8.0 GB."
+        )
+    );
+    let missing: Vec<_> = left.missing.iter().map(Message::render).collect();
+    assert_eq!(missing, [format!("At {AT}, node {OTHER} gave no numbers.")]);
+    let never_asked = vec![StateSourceCoverage::collected("pg_stat_database".into(), 0)];
+    assert!(captured(&[], never_asked, |capture| Fact::had_left(capture)).unwrap().is_none());
 }

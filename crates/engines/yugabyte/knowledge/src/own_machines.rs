@@ -1,16 +1,25 @@
 //! What the nodes had left, for somebody who looks back.
 
-use crate::evidence::YugabyteFact;
-use culprit_check_kit::own_machines::OwnMachines;
+use crate::{
+    evidence::{YB_SERVERS_METRICS_SOURCE, YugabyteFact},
+    saved_nodes::SavedNodes,
+};
+use culprit_check_kit::own_machines::{HadLeft, MOST_MACHINES, Machine, OwnMachines};
 use culprit_model::{
-    format,
+    Result, format,
     i18n::{Message, MessageValue},
     message,
+};
+use culprit_protocol::{
+    own_rows::RowSource,
+    saved_scan::{SavedCapture, SavedRow},
 };
 use culprit_yugabyte_portable::reports::{MemoryLimit, NodeResource, NodeResources};
 use std::collections::BTreeMap;
 
 impl<Read> OwnMachines for YugabyteFact<Read> {
+    const SOURCE: &'static str = YB_SERVERS_METRICS_SOURCE;
+
     fn over_time(facts: &[&Self]) -> Vec<Message> {
         let readings: Vec<_> = facts.iter().filter_map(|fact| fact.node_resources()).collect();
         let (Some(first), Some(last)) = (readings.first(), readings.last()) else { return Vec::new() };
@@ -31,6 +40,95 @@ impl<Read> OwnMachines for YugabyteFact<Read> {
         said.extend(unread(&readings));
         said
     }
+
+    fn had_left<Source: RowSource<Row>, Row: SavedRow>(
+        capture: &SavedCapture<'_, Self, Source, Row>,
+    ) -> Result<Option<HadLeft>> {
+        Ok(SavedNodes::of(capture)?.map(at_one_moment))
+    }
+}
+
+fn at_one_moment(read: SavedNodes<'_>) -> HadLeft {
+    let when = read.observed_until;
+    let is_empty = read.nodes.is_empty();
+    let (mut machines, mut silent) = (Vec::new(), Vec::new());
+    for (position, node) in read.nodes {
+        match described(&node, when) {
+            Some((share, said)) => {
+                let label = message!("machines.yugabyte.moment.row", node = &node.node);
+                machines.push((share, Machine { position, label, said }));
+            }
+            None => silent.push(node.node),
+        }
+    }
+    machines.sort_by(|(one, _), (other, _)| one.total_cmp(other));
+    let more = machines.len().saturating_sub(MOST_MACHINES);
+    let others = message!("machines.yugabyte.moment.others", n = more, count = format::count(more as f64));
+    let because = |reason| {
+        let lead = match is_empty {
+            true => message!("machines.yugabyte.moment.unknown", at = at(when)),
+            false => message!("machines.yugabyte.moment.partial", at = at(when)),
+        };
+        Message::paragraph(vec![lead, reason])
+    };
+    HadLeft {
+        machines: machines.into_iter().take(MOST_MACHINES).map(|(_, machine)| machine).collect(),
+        others: (more > 0).then_some(others),
+        missing: read.missing.map(because).into_iter().chain(without_numbers(&silent, when)).collect(),
+    }
+}
+
+fn without_numbers(silent: &[String], when: &str) -> Option<Message> {
+    let named = &silent[..silent.len().min(MOST_MACHINES)];
+    (!silent.is_empty()).then(|| {
+        message!(
+            "machines.yugabyte.moment.silent",
+            n = silent.len(),
+            count = format::count(silent.len() as f64),
+            at = at(when),
+            nodes = MessageValue::list(named),
+        )
+    })
+}
+
+/// What a node had left, after the smallest share of anything that it had. `None` if it gave no numbers.
+fn described(node: &NodeResource, when: &str) -> Option<(f64, Message)> {
+    let node = Some(node).filter(|node| node.available)?;
+    let (memory, cpu, process) = (host_memory(node), busy_cpu(node), process_memory(node));
+    let available = |memory: &Memory| (MessageValue::Bytes(memory.bytes), MessageValue::Bytes(memory.total));
+    let (name, at) = (&node.node, at(when));
+    let said = match (&memory, cpu) {
+        (Some((_, memory)), Some(busy)) => {
+            let ((available, total), busy) = (available(memory), MessageValue::Percent(busy));
+            message!(
+                "machines.yugabyte.moment.memory_and_cpu",
+                at = at,
+                node = name,
+                available = available,
+                total = total,
+                busy = busy,
+            )
+        }
+        (Some((_, memory)), None) => {
+            let (available, total) = available(memory);
+            message!("machines.yugabyte.moment.memory", at = at, node = name, available = available, total = total)
+        }
+        (None, Some(busy)) => {
+            message!("machines.yugabyte.moment.cpu", at = at, node = name, busy = MessageValue::Percent(busy))
+        }
+        (None, None) => return None,
+    };
+    let shares =
+        [memory.map(|(share, _)| share), cpu.map(|busy| 1.0 - busy), process.as_ref().map(|(share, _)| *share)];
+    let least = shares.into_iter().flatten().fold(f64::INFINITY, f64::min);
+    let tserver = process.map(|(_, Memory { bytes, total })| {
+        message!(
+            "machines.yugabyte.moment.process",
+            used = MessageValue::Bytes(bytes),
+            limit = MessageValue::Bytes(total),
+        )
+    });
+    Some((least, Message::paragraph([said].into_iter().chain(tserver).collect())))
 }
 
 /// The readings that found no node at all, with the reason of the last one.

@@ -34,6 +34,8 @@ pub(super) struct Case<'a> {
     confidence: ShownConfidence,
     impact: Said<&'a DerivedImpact>,
     claims: Vec<ShownClaim>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    machines: Vec<String>,
     participants: Cut<Participant<'a>>,
     edges: Cut<Said<&'a DerivedWaitEdge>>,
     shared_waits: Cut<Said<&'a DerivedSharedWait>>,
@@ -45,8 +47,18 @@ pub(super) struct Case<'a> {
 impl<'a> Case<'a> {
     pub fn new(row: &'a DerivedCase) -> Self {
         // Each participant already names the rows that show it.
-        let DerivedCase { headline, status, confidence, impact, claims, participants: case, kept_captures: _ } = row;
-        let texts = headline.iter().chain(&confidence.reasons).chain(claims.iter().map(|claim| &claim.text));
+        let DerivedCase {
+            headline,
+            status,
+            confidence,
+            impact,
+            claims,
+            machines,
+            participants: case,
+            kept_captures: _,
+        } = row;
+        let claimed = claims.iter().map(|claim| &claim.text);
+        let texts = headline.iter().chain(&confidence.reasons).chain(claimed).chain(machines);
         Self {
             headline: headline.as_deref().map(preview),
             attribution_status: *status,
@@ -54,6 +66,7 @@ impl<'a> Case<'a> {
             impact: Said::new(impact, &words::impact(impact)),
             text_truncated: texts.into_iter().any(|text| truncated(text)),
             claims: claims.iter().map(ShownClaim::new).collect(),
+            machines: machines.iter().map(|said| preview(said)).collect(),
             // The most important ones come first, and a cut leaves out the end.
             participants: Cut::new(&case.entries, PARTICIPANT_LIMIT, Participant::new),
             edges: Cut::new(&case.edges, CONTEXT_LIMIT, |edge| Said::new(edge, &words::wait(edge, case))),
