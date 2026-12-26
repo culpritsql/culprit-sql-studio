@@ -23,7 +23,7 @@ fn only_the_end_of_its_own_chain_is_named_by_a_lock_case() {
 
 #[test]
 fn a_session_whose_waiters_are_only_counted_shows_its_case_itself() {
-    let rows = [waited_for(request("51"), 3, 2_000), waited_for(idle_session("52"), 0, 0)];
+    let rows: [Point; 2] = [waited_for(request("51"), 3, 2_000), waited_for(idle_session("52"), 0, 0)];
     let index = index(&rows);
     let waits = Waits::for_locks(&index, true).with_counts(&index, true);
     assert!(waits.end_with(&rows[0], &rows[0]));

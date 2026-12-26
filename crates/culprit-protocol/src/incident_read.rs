@@ -31,7 +31,7 @@ pub struct IncidentEvidenceRelationship<Role, Catalog> {
     pub catalog: Option<Catalog>,
     pub availability: IncidentEvidenceAvailability,
 }
-#[derive(Clone, Debug, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]

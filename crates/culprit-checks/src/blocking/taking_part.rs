@@ -233,7 +233,7 @@ fn having_most<'a, N: NativeSessionDetails, L: ActivityLock>(
 
 /// Whether the request is one of those who have the most of this shortage, so that a case about it names them first. Only
 /// of the memory for queries can somebody have much who does nothing.
-pub fn has_most_of<S: ActivitySession, L>(
+pub fn has_most_of<S: ActivitySession, L: ActivityLock>(
     index: &ActivityIndex<'_, ActivityPoint<S, L>>,
     contended: &Contended,
     row: &ActivityPoint<S, L>,

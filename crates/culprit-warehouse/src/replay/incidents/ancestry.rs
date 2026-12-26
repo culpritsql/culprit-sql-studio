@@ -3,7 +3,7 @@ use super::{
     ArchiveDomain, Assembly, BTreeMap, DerivedInputReference, DerivedInputRole, DiagnosticAncestryReference,
     DiagnosticAncestryRole, DiagnosticAncestryTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceGap,
     EvidenceGapReason, EvidenceRelationship, IncidentEvidenceAvailability, IncidentReadGap,
-    MAX_DIAGNOSTIC_ANCESTRY_LINKS, Result, capacity, digest, invalid, range_id_for, references,
+    MAX_DIAGNOSTIC_ANCESTRY_LINKS, Result, digest, invalid, range_id_for, references,
 };
 
 #[derive(Default)]

@@ -28,6 +28,7 @@ use culprit_protocol::{
     PublishedResourceWindow, TelemetryStream, WarehouseArtifactQuery, WarehouseWindowGap, WarehouseWindowQuery,
     WarehouseWindowView, WindowOriginal, WindowWorkload, batch_id,
     derived_diagnosis::{DerivedDiagnosisDescription, DerivedInputReference},
+    reports::incident_history_report::MAX_INCIDENT_HISTORY_REVISIONS,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},

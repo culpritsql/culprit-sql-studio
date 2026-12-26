@@ -8,7 +8,7 @@ use culprit_evidence::analytical::{
     read_store::AnalyticalReadPage,
 };
 use culprit_evidence::delivery::contract::Contract;
-use culprit_model::{Result, error_detail::DeliveryProblem};
+use culprit_model::{Error, Result, error_detail::DeliveryProblem};
 use culprit_protocol::TelemetryStream;
 use std::collections::BTreeMap;
 
@@ -55,7 +55,7 @@ pub(super) async fn read(
         counts_finding: "1",
     };
     let row_limit = request.selection.page_rows as usize + 1;
-    let table = |stream| Ok(quote(store.catalog.get(stream)?.table()));
+    let table = |stream| Ok::<_, Error>(quote(store.catalog.get(stream)?.table()));
     let text = render_friendly_query(
         include_str!("../sql/window_analyses.sql"),
         &[
