@@ -4,7 +4,7 @@ use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::without_secrets;
 use serde_json::{Value, json};
 
-use crate::presentation::mask::mask_source_outcome;
+use culprit_check_kit::presentation::mask::mask_source_outcome;
 
 const ENTRY_LIMIT: usize = 3;
 const COLUMN_LIMIT: usize = 8;

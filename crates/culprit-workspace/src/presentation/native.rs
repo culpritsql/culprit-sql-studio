@@ -84,7 +84,8 @@ mod page_writers;
 use crate::presentation::statement;
 use culprit_check_kit::presentation::request_labels;
 use culprit_check_kit::presentation::work_summary::{
-    OBSERVATION_DETAIL_CHARS, SourceQualification, Summary, append_native_sources, native_work_summary, render_summary,
+    OBSERVATION_DETAIL_CHARS, SourceQualification, Summary, append_native_sources, append_remaining_limitations,
+    native_work_summary, render_summary,
 };
 pub use page_waits::page_waits;
 pub use page_writers::page_wait_writers;
@@ -393,17 +394,6 @@ pub fn collected_compilation(
         ));
     }
     text
-}
-
-fn append_remaining_limitations(text: &mut String, limitations: &[impl AsRef<str>]) {
-    // Native report qualifications are finite and apply to every row. A finding-count limit must not hide a gap.
-    for limitation in limitations.iter().skip(1) {
-        crate::presentation::text::append_brief_details(
-            text,
-            std::iter::once(limitation.as_ref()),
-            OBSERVATION_DETAIL_CHARS,
-        );
-    }
 }
 
 pub fn compiler_admission(report: &culprit_mssql_portable::reports::admission::CompilerAdmissionReport) -> String {

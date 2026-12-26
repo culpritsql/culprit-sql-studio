@@ -23,7 +23,8 @@ use culprit_model::{
 };
 
 use crate::presentation::findings;
-use crate::presentation::mask::{mask_localized_text, project_generic_section, shown_wait};
+use crate::presentation::mask::{project_generic_section, shown_wait};
+use culprit_check_kit::presentation::mask::mask_localized_text;
 
 fn withhold_invalid_instant(value: &mut String) {
     if !value.is_empty() && culprit_model::parse_utc_instant(value).is_err() {

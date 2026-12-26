@@ -3,7 +3,7 @@ use culprit_model::{disclosure::SqlDisclosure, i18n::ReportText, without_secrets
 use culprit_mssql_portable::reports::instance::SchedulerEntry;
 use serde_json::{Value, json};
 
-use crate::presentation::mask::is_exact_measurement;
+use culprit_check_kit::presentation::mask::is_exact_measurement;
 
 const ENTRY_LIMIT: usize = 5;
 const NUMA_FIELD_LIMIT: usize = 13;

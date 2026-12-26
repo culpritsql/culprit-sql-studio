@@ -52,6 +52,14 @@ pub fn render_summary(report: Summary<'_, impl AsRef<str>>, append_entries: impl
     text
 }
 
+/// Everything after the first one, which `render_summary` has already written.
+pub fn append_remaining_limitations(text: &mut String, limitations: &[impl AsRef<str>]) {
+    // Native report qualifications are finite and apply to every row. A finding-count limit must not hide a gap.
+    for limitation in limitations.iter().skip(1) {
+        text::append_brief_details(text, std::iter::once(limitation.as_ref()), OBSERVATION_DETAIL_CHARS);
+    }
+}
+
 pub fn append_single_source(text: &mut String, state: Option<SourceState>, reason: Option<&str>) {
     let qualification = match state {
         Some(SourceState::Collected | SourceState::Empty) => None,

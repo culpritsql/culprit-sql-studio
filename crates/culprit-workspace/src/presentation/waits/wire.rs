@@ -2,12 +2,15 @@
 
 use crate::presentation::{
     disclosure,
-    mask::{is_exact_measurement, is_timestamp_scan_id, mask_source_outcome, project_report_text},
+    mask::{is_timestamp_scan_id, project_report_text},
     reference,
     sections::ReportSections,
     waits::{self, WaitDetail, overview::RetainedOverview},
 };
-use culprit_check_kit::own_reports::OwnReport;
+use culprit_check_kit::{
+    own_reports::OwnReport,
+    presentation::mask::{is_exact_measurement, mask_replication_field, mask_source_outcome},
+};
 #[cfg(test)]
 use culprit_core::Report;
 use culprit_core::{ResolvedReport, SnapshotDraft, WaitSample};
@@ -559,14 +562,13 @@ pub fn replication_value_with(
             masked.reference.observation_key = without_secrets(&entry.reference.observation_key).into_owned();
             masked.title = policy.report_text(&entry.title);
             masked.explanation = project_report_text(&entry.explanation, policy);
-            masked.fields =
-                entry.fields.iter().map(|f| member_replication::mask_replication_field(f, policy)).collect();
+            masked.fields = entry.fields.iter().map(|f| mask_replication_field(f, policy)).collect();
             masked.groups = entry
                 .groups
                 .iter()
                 .map(|g| culprit_model::replication::ReplicationFieldGroup {
                     title: g.title.clone(),
-                    fields: g.fields.iter().map(|f| member_replication::mask_replication_field(f, policy)).collect(),
+                    fields: g.fields.iter().map(|f| mask_replication_field(f, policy)).collect(),
                 })
                 .collect();
             masked.session =

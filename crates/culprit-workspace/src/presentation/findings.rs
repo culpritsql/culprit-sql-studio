@@ -56,7 +56,7 @@ mod tests {
 
     #[test]
     fn mask_localized_text_uses_bounded_model_validators_for_timestamp_span_and_digits_r46a_m6() {
-        use crate::presentation::mask::mask_localized_text;
+        use culprit_check_kit::presentation::mask::mask_localized_text;
         use culprit_model::LocalizedText;
 
         let roster = culprit_portable_roster::builtin_roster();

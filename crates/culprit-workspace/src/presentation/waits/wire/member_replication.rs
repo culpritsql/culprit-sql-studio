@@ -1,51 +1,10 @@
 //! Bounded compact output omits native identities and authenticated receipt internals.
-use culprit_check_kit::replication::{MemberReportSurface, MemberReportView};
+use culprit_check_kit::{
+    presentation::mask::{mask_replication_field, mask_source_outcome},
+    replication::{MemberReportSurface, MemberReportView},
+};
 use culprit_model::disclosure::SqlDisclosure;
-use culprit_model::hide_secrets;
-use culprit_model::replication::ReplicationField;
 use serde_json::{Value, json};
-
-use crate::presentation::mask::{is_exact_measurement, is_timestamp, mask_source_outcome};
-
-/// A field with one of these words in its key names something, also where its text is an error.
-const NAMING_KEYS: [&str; 16] = [
-    "file",
-    "path",
-    "host",
-    "endpoint",
-    "address",
-    "server",
-    "database",
-    "user",
-    "login",
-    "slot",
-    "channel",
-    "member",
-    "replica",
-    "group_name",
-    "cluster_name",
-    "node_name",
-];
-
-pub(super) fn mask_replication_field(field: &ReplicationField, policy: SqlDisclosure) -> ReplicationField {
-    if policy.allows_original() {
-        return field.clone();
-    }
-    let mut masked = field.clone();
-    if let Some(raw) = masked.value.as_mut()
-        && !is_exact_measurement(raw)
-        && !is_timestamp(raw)
-    {
-        let key = masked.key.to_ascii_lowercase();
-        let names = key == "db" || NAMING_KEYS.iter().any(|word| key.contains(word));
-        if names {
-            hide_secrets([raw]);
-        } else if key.contains("error") && !key.ends_with("_at") && !key.contains("_at_") {
-            *raw = policy.opaque(raw).to_owned();
-        }
-    }
-    masked
-}
 
 pub fn value(report: MemberReportView<'_>, policy: SqlDisclosure) -> Value {
     value_with(report, policy)

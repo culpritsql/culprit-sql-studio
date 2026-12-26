@@ -2,45 +2,13 @@
 
 use culprit_model::redact::public;
 
+use culprit_check_kit::presentation::mask::{is_exact_measurement, mask_localized_text};
 use culprit_core::Finding;
 use culprit_model::{
     GenericSection, JobEntryRow, JobsSection, LocalizedText, Metric, SectionBody, SectionCell, SectionColumn,
-    SectionEntry, SectionHeader, SectionProvenance, SectionReason, SectionTable, SectionValue, coverage::SourceOutcome,
-    disclosure::SqlDisclosure, hide_secrets, plan::ActivityClient, redact::shown_argument, without_secrets,
+    SectionEntry, SectionHeader, SectionProvenance, SectionReason, SectionTable, SectionValue,
+    disclosure::SqlDisclosure, hide_secrets, plan::ActivityClient, without_secrets,
 };
-
-/// True when `value` is a bounded ASCII signed integer, decimal, or grouped integer (such as `format::digits`).
-///
-/// Enforces a strict grammar: optional leading `-`, digits only (1..=39 digits, `<= 64` bytes total),
-/// at most one `.` with digits on both sides, and grouping separators only between integer digits
-/// (never leading, trailing, consecutive, or after `.`).
-pub fn is_exact_measurement(value: &str) -> bool {
-    let trimmed = value.trim();
-    if trimmed.is_empty() || trimmed.len() > 64 {
-        return false;
-    }
-    let body = trimmed.strip_prefix('-').unwrap_or(trimmed);
-    let mut digits = 0usize;
-    let mut saw_dot = false;
-    let mut prev_was_digit = false;
-    for ch in body.chars() {
-        if ch.is_ascii_digit() {
-            digits += 1;
-            if digits > culprit_model::redact::MAX_VALID_DIGITS {
-                return false;
-            }
-            prev_was_digit = true;
-        } else if ch == '.' && !saw_dot && prev_was_digit {
-            saw_dot = true;
-            prev_was_digit = false;
-        } else if matches!(ch, ',' | '_' | ' ' | '\u{a0}' | '\u{202f}') && !saw_dot && prev_was_digit {
-            prev_was_digit = false;
-        } else {
-            return false;
-        }
-    }
-    digits > 0 && prev_was_digit
-}
 
 /// True when `value` is a validated ISO-8601 / RFC-3339 or SQL offset-free timestamp (`YYYY-MM-DD[T ]HH:MM:SS...`).
 pub fn is_timestamp(value: &str) -> bool {
@@ -78,22 +46,6 @@ pub(crate) fn project_report_text(
     policy: SqlDisclosure,
 ) -> culprit_model::i18n::ReportText {
     policy.report_text(text)
-}
-
-/// Write the text again from its recipe. One that has none is hidden.
-pub fn mask_localized_text(text: &mut LocalizedText, policy: SqlDisclosure) {
-    if policy.allows_original() {
-        return;
-    }
-    if text.source().is_none() {
-        *text = LocalizedText::engine(policy.opaque(text.text()).to_owned());
-        return;
-    }
-    text.redact(|message| {
-        culprit_model::redact::redact_message_with(message, &mut |role, value| {
-            shown_argument(role, value, policy.grammar()).unwrap_or_else(|| policy.opaque(value).to_owned())
-        });
-    });
 }
 
 pub fn mask_section_cell(cell: &mut SectionCell, policy: SqlDisclosure) {
@@ -232,22 +184,6 @@ pub fn project_jobs_section(section: &mut JobsSection<JobEntryRow>, policy: SqlD
 /// password is shown to nobody.
 pub(crate) fn shown_client(client: Option<&ActivityClient>) -> Option<ActivityClient> {
     client.map(ActivityClient::shown)
-}
-
-pub fn mask_source_outcome(outcome: &SourceOutcome, policy: SqlDisclosure) -> SourceOutcome {
-    if policy.allows_original() {
-        return outcome.clone();
-    }
-    let mut masked = outcome.clone();
-    masked.reason = masked.reason.and_then(|mut text| {
-        if text.source().is_some() {
-            mask_localized_text(&mut text, policy);
-            Some(text)
-        } else {
-            None
-        }
-    });
-    masked
 }
 
 #[cfg(test)]
