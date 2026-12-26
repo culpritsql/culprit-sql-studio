@@ -143,12 +143,7 @@ pub(super) async fn ten_minutes(
 pub(super) async fn open(harness: &mut Harness) -> FleetJournal {
     let first = &mut harness.inventory.targets[0];
     first.schedules[0].every_seconds = 60;
-    first.schedules[0].budget = CollectionBudget {
-        statement_timeout_ms: 1_000,
-        total_timeout_ms: 15_000,
-        max_queries: 12,
-        ..CollectionBudget::default()
-    };
+    first.schedules[0].budget = test_support::budget_of_a_poll();
     let mut other = first.clone();
     other.schedules.truncate(1);
     other.schedules[0].collection = ScheduledCollection::Snapshot { dataset: SnapshotDataset::Settings };

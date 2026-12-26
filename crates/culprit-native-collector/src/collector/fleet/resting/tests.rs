@@ -6,7 +6,10 @@ use crate::collector::fleet::{scheduler::Outcome, test_support};
 async fn the_status_names_a_pool_from_its_rest_until_one_of_its_databases_answers() {
     let root = tempfile::tempdir().unwrap();
     let mut inventory = test_support::servers(ScheduledCollection::Activity { policy: Default::default() });
-    inventory.targets.iter_mut().for_each(|target| target.admission_group = "sales".into());
+    for target in &mut inventory.targets {
+        target.admission_group = "sales".into();
+        target.schedules[0].budget = test_support::budget_of_a_poll();
+    }
     let journal = FleetJournal::open(&root.path().join("state"), &inventory, "one").await.unwrap();
     let mut outbox = test_support::outbox(&root.path().join("outbox")).await;
     let before = RestingPool {

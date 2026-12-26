@@ -339,6 +339,11 @@ pub(super) fn inventory(collection: ScheduledCollection) -> FleetInventory {
         }],
     }
 }
+/// So small that the scheduler takes the read for a poll that looks for incidents.
+#[cfg(test)]
+pub(super) fn budget_of_a_poll() -> CollectionBudget {
+    CollectionBudget { statement_timeout_ms: 1_000, total_timeout_ms: 15_000, max_queries: 12, ..Default::default() }
+}
 #[cfg(test)]
 pub(super) fn servers(collection: ScheduledCollection) -> FleetInventory {
     let mut inventory = inventory(collection);
