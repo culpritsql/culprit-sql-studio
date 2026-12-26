@@ -4094,9 +4094,12 @@ directory ends with an error that names the file, its format and this page, and 
    this warehouse has drained its delivery, because the old version can't deliver any more after it.
 4. **Choose an unused `persistence.generation` and an unused recovery prefix.** Keep the old ones for now: they may be
    the only copy of what wasn't delivered.
-5. **Start 0.7.4** in the two steps of the [chart setup instructions](../deploy/helm/culprit-collector/README.md). Keep
+5. **Check `limits` in the configuration** if you changed them. The collector refuses to start with limits for its queue
+   that one damaged capture would use up, and names the least that is enough. With the default read budget that is 7
+   captures and 255 MiB. The defaults, 8,192 captures and 1 GiB, are far above it.
+6. **Start 0.7.4** in the two steps of the [chart setup instructions](../deploy/helm/culprit-collector/README.md). Keep
    both values unchanged on later restarts.
-6. **Check that it runs.** `/ready` answers 200, `culprit_collector_starts_within_an_hour` stays where it is, and the
+7. **Check that it runs.** `/ready` answers 200, `culprit_collector_starts_within_an_hour` stays where it is, and the
    first captures are in the warehouse within a few minutes.
 
 **What is lost if you don't drain:** the new version reads neither the old state directory nor the old prefix. So
