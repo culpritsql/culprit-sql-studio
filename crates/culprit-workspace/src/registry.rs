@@ -6,8 +6,6 @@ mod hosts;
 pub(crate) mod mssql;
 #[cfg(all(test, feature = "mysql-native-tests"))]
 pub(crate) mod mysql_server_tests;
-#[cfg(any(feature = "postgres", feature = "yugabyte"))]
-mod pgwire;
 #[cfg(feature = "postgres")]
 pub(crate) mod postgres;
 #[cfg(feature = "yugabyte")]
@@ -155,7 +153,7 @@ fn yugabyte_registration() -> Result<ProviderRegistration> {
             let driver = culprit_yugabyte_provider::YugabyteProvider::new_in(
                 spec,
                 driver_owner(spec, &context, engine_ids::YUGABYTE)?,
-                pgwire::observe(&context),
+                culprit_pgwire_host::observe(&context),
             )?;
             context.complete_reader_coverage();
             Ok(Box::new(yugabyte::YugabyteBinding(driver)))
@@ -173,7 +171,7 @@ fn postgres_registration() -> Result<ProviderRegistration> {
             let driver = culprit_postgres_provider::PostgresProvider::new_in(
                 spec,
                 driver_owner(spec, &context, engine_ids::POSTGRES)?,
-                pgwire::observe(&context),
+                culprit_pgwire_host::observe(&context),
             )?;
             context.complete_reader_coverage();
             Ok(Box::new(postgres::PostgresBinding(driver)))
