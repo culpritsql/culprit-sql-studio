@@ -4,7 +4,7 @@ use culprit_model::{
     runtime_measurement::MeasurementValue,
 };
 use culprit_mssql::resources::performance::PERFORMANCE_COUNTER_ROWS_PROPERTY;
-use culprit_mssql::resources::performance::report::CapturedCounters;
+use culprit_mssql::resources::performance::report::{CapturedCounters, PerformanceCounterReport};
 use culprit_mssql_portable::reports::performance::MssqlResourceGovernorCounterKind;
 use culprit_protocol::TelemetryStream;
 
@@ -15,7 +15,6 @@ use culprit_core::{collected_resource_analysis::CollectedResourceAnalysis, evide
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_model::{MeasurementScope, coverage::SourceState};
-use culprit_mssql_portable::reports::performance::PerformanceCounterReport;
 use culprit_workspace::reports::fixtures::ReportFixture;
 
 fn explain(capture: &EvidenceCapture) -> culprit_model::Result<CollectedResourceAnalysis<PerformanceCounterReport>> {

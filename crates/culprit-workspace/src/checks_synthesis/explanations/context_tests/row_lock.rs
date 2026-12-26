@@ -60,7 +60,7 @@ async fn told(
         let DiagnosticFocus::Blocking { focus, .. } = *focus else { panic!("a question about locks") };
         (episode, focus)
     };
-    let held = ask(focus).await;
+    let held = ask(*focus).await;
     let captured = retained(held.description, held.records, sequence + 1).await;
     let answer = blocking_answer(&basis, &captured, episode, times.answered);
     let history = history_revision(answer, sequence + 2).await;

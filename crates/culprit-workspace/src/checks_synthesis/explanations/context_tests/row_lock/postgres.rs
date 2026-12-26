@@ -96,9 +96,11 @@ async fn ask(which: Result<Vec<Row>>, focus: ActivityRequestFocus) -> FrozenObse
     reader.replies.extend([which].into_iter().chain(text));
     let budget = Route::Blocking.bounded(&CollectionBudget::default());
     let request = of_the_database(CollectionSelection::focused_blocking(focus.clone()), budget);
+    let native = focus.original.session_context.as_deref().and_then(|context| context.native.as_deref());
+    let Some(SessionNativeContext::Postgres(waiter)) = native else { panic!("a session of PostgreSQL") };
     let question = blocking::BlockingSelection {
         origin: focus.request_origin(),
-        original_database_oid: SessionNativeContext::client_database_oid(&focus.original),
+        original_database_oid: waiter.client_database_oid(),
         budget: &request.budget,
         grammar: culprit_postgres_portable::PROFILE.grammar(),
     };

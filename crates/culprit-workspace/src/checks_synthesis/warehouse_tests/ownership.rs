@@ -15,7 +15,6 @@ use culprit_model::{
     },
     error_detail::DeliveryProblem,
     identity::SessionLifecycle,
-    t,
     time::{SourceContinuity, canonical_time},
 };
 use culprit_protocol::{ActivityCondition, CollectionTarget, DiagnosticEvidenceRef, collector_fleet::ActivityPolicy};

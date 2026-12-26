@@ -8,6 +8,7 @@ use super::*;
 use crate::capture_fixtures::{
     object_definitions::tvp_loops::TvpLoopCase, relational_input_question::relational_input_question_fixture,
 };
+use culprit_checks::case::CasePart;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_model::plan::digest;
 use culprit_model::{

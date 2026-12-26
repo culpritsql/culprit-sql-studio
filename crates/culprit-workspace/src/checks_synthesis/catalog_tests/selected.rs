@@ -130,7 +130,7 @@ async fn each_check_without_its_catalog_names_the_read_its_limit_and_how_many_ro
         for check in checks {
             assert!(found(report, check).is_empty(), "{check}");
             let said = told.iter().find(|(name, ..)| name == check);
-            assert_eq!(said, Some(&(*check, culprit_model::CheckStatus::Insufficient, Some(why))), "{told:#?}");
+            assert_eq!(said, Some(&(*check, culprit_model::CheckStatus::InsufficientEvidence, Some(why))), "{told:#?}");
         }
         assert!(report.description.context_issues.contains(&DerivedContextIssue::PartialCatalog));
     }
