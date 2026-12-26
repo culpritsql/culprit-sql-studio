@@ -28,6 +28,8 @@ async fn a_controlled_wait_is_told_with_the_statement_that_the_server_recorded_o
 
     let collector = Collector::of_a_real_server(&database, connection).await;
     collector.samples(setting("CULPRIT_CONTROLLED_SAMPLES").parse().unwrap()).await;
+    // The server is asked nothing more, and the last batch would take a quarter of an hour of real time.
+    tokio::time::pause();
     collector.delivers_the_rest().await;
     let pages = collector.told_about(&database, 1).await;
     let told = answers(&pages);
