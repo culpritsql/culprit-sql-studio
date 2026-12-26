@@ -758,8 +758,11 @@ async fn real_local_originals_pass_writer_provenance_checks_and_seal_settings_ch
     let mut fixture = Box::pin(LocalCaptureFixture::snapshot(source, records)).await;
     assert_eq!(fixture.manifest.status, CollectionStatus::Complete, "initial Settings original");
     let before = fixture.original_reference();
+    // The clock stands still, and two captures of one moment have no order.
+    tokio::time::advance(std::time::Duration::from_secs(1)).await;
     let (source, records) = settings_rows(&primary, "2020-01-01T11:00:00Z", Some("8"), false);
     let after = Box::pin(fixture.append_original(source, records)).await;
+    tokio::time::advance(std::time::Duration::from_secs(1)).await;
     let query = crate::capture_fixtures::query_compilation_followup::query_compilation_followup_original();
     let original_source = query.source.clone();
     assert!(original_source.query_history().unwrap().acquisition_owner.is_some());
