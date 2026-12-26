@@ -21,6 +21,10 @@ pub const WORST_FIRST: &str = "Score desc,SeenUntil desc,Kind desc,CaseId asc";
 /// place of the row decides only between equals, so that the same question has the same answer each time.
 pub const NEWEST_FIRST: &str = "Revision desc,Score desc,EndedAt desc,RangeId asc,RowOrdinal asc";
 
+/// Which analysis of a revision counts when several versions of the rules analyzed it: the one by the current rules, and
+/// otherwise the newest. The warehouse's reader chooses in the same order.
+pub const SHOWN_FIRST: &str = "ConfiguredRules desc,RecordedAt desc,AnalysisId desc";
+
 /// What one analysis says about one case. An incident counts its answers, a finding doesn't.
 #[derive(Clone, Debug)]
 pub struct Reading {

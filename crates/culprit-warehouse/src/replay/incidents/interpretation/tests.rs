@@ -19,6 +19,38 @@ fn read(incidents: &[(&str, &str, &str)], analyses: &[Analysis<'_>]) -> (Vec<Key
     (shown, choice.interpretations)
 }
 
+/// The views sort by these columns, and the reader by the order of [`Analysis`].
+#[test]
+fn the_views_sort_the_analyses_of_a_revision_as_the_reader_does() {
+    use culprit_evidence::analytical::ranked_answers::SHOWN_FIRST;
+    use std::cmp::Ordering;
+    let mut analyses = Vec::new();
+    for by_current_rules in [false, true] {
+        for recorded_at in [day(1), day(2)] {
+            analyses.extend(["a", "b"].map(|id| Analysis {
+                by_current_rules,
+                recorded_at,
+                id,
+                rules_version: "rules",
+            }));
+        }
+    }
+    let by_columns = |one: &Analysis<'_>, other: &Analysis<'_>| {
+        let compared = SHOWN_FIRST.split(',').map(|column| match column {
+            "ConfiguredRules desc" => other.by_current_rules.cmp(&one.by_current_rules),
+            "RecordedAt desc" => other.recorded_at.cmp(&one.recorded_at),
+            "AnalysisId desc" => other.id.cmp(one.id),
+            _ => panic!("{column} has no counterpart in the reader"),
+        });
+        compared.fold(Ordering::Equal, Ordering::then)
+    };
+    for one in &analyses {
+        for other in &analyses {
+            assert_eq!(by_columns(one, other), other.cmp(one), "{one:?} {other:?}");
+        }
+    }
+}
+
 #[test]
 fn each_revision_is_shown_once_in_the_order_that_the_views_use_too() {
     for case in cases::CASES {

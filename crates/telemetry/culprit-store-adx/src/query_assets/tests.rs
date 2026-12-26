@@ -223,6 +223,16 @@ fn each_revision_shows_the_analysis_by_the_configured_rules_or_else_the_newest_a
     let users = assets.commands.iter().filter(|command| command.contains("PilotShownAnalyses(Rows)"));
     let users = users.map(|command| defined_by(command)).collect::<Vec<_>>();
     assert_eq!(users, ["PilotEpisodeCensus", "PilotHeadBasis", "PilotHistoryWindow"]);
+    let cases = definition("AnswerCases");
+    let analysis =
+        cases.find("| order by CaseId asc,Revision asc,ConfiguredRules desc,RecordedAt desc,AnalysisId desc,");
+    assert!(analysis.unwrap() < cases.find("Seen=Found").unwrap(), "one analysis of a revision is one reading");
+    assert!(cases.contains("coalesce(PilotConfiguredInterpretation(Analyzer,RulesVersion),false)"));
+    assert!(
+        cases.contains("| where PilotConfiguredInterpretation(Analyzer,RulesVersion)"),
+        "a finding has no revision"
+    );
+    assert!(!definition("AnswerReads").contains("rules_version"), "an older analysis can be the only one");
     let heads = definition("Heads");
     assert_eq!(heads.matches("PilotHeadBasis(asof)").count(), 1);
     assert!(heads.contains("isnotnull(RecordedAt)"));

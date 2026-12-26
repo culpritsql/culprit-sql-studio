@@ -55,11 +55,15 @@ FROM PilotAnswers(resource='Orders production', window_from=now64(9,'UTC')-INTER
 | `Action`, `Fix`, `Verification` | What to do, and how to see that it helped |
 | `Participants`, `WaitEdges`, `SharedWaits` | Everybody who took part, with and without SQL, and who waited for whom |
 | `SeenFrom`, `SeenUntil`, `Readings`, `IsOpen` | When it was seen, in how many readings, and whether it goes on |
+| `ConfiguredRules` | Whether the rules of this installation gave the answer |
 | `Rank`, `Cases` | The place of the case, and how many there are in all |
 
 A case is returned once, with its last revision. The function returns the worst 50 cases, so `Cases` can be larger than
 the number of rows. An incident that began before the window belongs to it as long as it goes on. If nothing new was
 saved about it for 7 days, it is no longer found.
+
+After an update, an incident keeps the answer of the earlier rules until the new ones have read it, and
+`ConfiguredRules` is false for it. Findings are listed only by the rules of this installation.
 
 A text that isn't known, such as `Sql`, is empty in ADX and `NULL` in ClickHouse.
 

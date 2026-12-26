@@ -74,7 +74,7 @@ tostring(pack_array(AnalysisId,DetailSha256,InputReadComplete,OutputCoverage,Out
 Rows | where isnotnull(RecordedAt) and isnotnull(Revision)
 | extend ConfiguredRules=coalesce($NConfiguredInterpretation(Analyzer,RulesVersion),false)
 | summarize RecordedAt=max(RecordedAt) by ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision,RevisionId,ConfiguredRules,RulesVersion,AnalysisId
-| order by ResourceId asc,TargetId asc,OriginalScopeId asc,OriginalSource asc,EpisodeId asc,ControllerVersion asc,Revision asc,RevisionId asc,ConfiguredRules desc,RecordedAt desc,AnalysisId desc
+| order by ResourceId asc,TargetId asc,OriginalScopeId asc,OriginalSource asc,EpisodeId asc,ControllerVersion asc,Revision asc,RevisionId asc,$SHOWN_FIRST
 | extend CulpritRow=row_number()
 | extend CulpritShown=CulpritRow == 1 or ResourceId != prev(ResourceId) or TargetId != prev(TargetId) or OriginalScopeId != prev(OriginalScopeId) or OriginalSource != prev(OriginalSource) or EpisodeId != prev(EpisodeId) or ControllerVersion != prev(ControllerVersion) or Revision != prev(Revision) or RevisionId != prev(RevisionId)
 | summarize RecordedAt=take_anyif(RecordedAt,CulpritShown),AnalysisId=take_anyif(AnalysisId,CulpritShown),ConfiguredRules=take_anyif(ConfiguredRules,CulpritShown),OtherAnalyses=countif(not(CulpritShown)),OtherRulesVersions=make_set_if(RulesVersion,not(CulpritShown)) by ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision,RevisionId

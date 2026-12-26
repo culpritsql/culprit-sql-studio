@@ -4,6 +4,7 @@ use culprit_evidence::analytical::{
     query_helpers::{
         QueryExample, QueryHelperAssets, QueryHelperBinding, listed, render_friendly_query, statuses_that_show_absence,
     },
+    ranked_answers::SHOWN_FIRST,
     semantics::{EligibilityScope, NAMESPACE_QUERY_STREAMS},
 };
 use culprit_model::Result;
@@ -52,6 +53,7 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
             ("$HEADER_ANALYZER_MATCH", analyzer("Header.analyzer")?),
             ("$ANALYZER_MATCH", analyzer("Analyzer")?),
             ("$RULES", string(&binding.policy.rules_version)?),
+            ("$SHOWN_FIRST", SHOWN_FIRST.into()),
             ("$REGRESSION_CHECKS", listed(&binding.policy.regression_checks, string)?),
             ("$CONCLUSIVE_IF_LIMITED", statuses_that_show_absence(true, string)?),
             ("$CONCLUSIVE", statuses_that_show_absence(false, string)?),
@@ -59,7 +61,7 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     )?;
     commands.extend(split(&text));
     commands.extend(query_store::commands(&catalog, &binding)?);
-    commands.extend(answers::commands(&catalog, &binding, analyzer("Header.analyzer")?)?);
+    commands.extend(answers::commands(&catalog, &binding)?);
     let name = &binding.policy.name;
     let mut examples = vec![
         QueryExample { name: "resources", query: format!("{name}Resources(now())") },

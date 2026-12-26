@@ -49,8 +49,8 @@ FROM $NCompleteness(asof={asof:DateTime64(9, 'UTC')});
 
 CREATE OR REPLACE VIEW $NAnalyses SQL SECURITY INVOKER AS
 WITH Analyses AS (SELECT *,toBool(ifNull(($ANALYZER_MATCH) AND RulesVersion=$RULES,0)) AS ConfiguredRules FROM $NIncidentRows(asof={asof:DateTime64(9, 'UTC')})),
-Ranked AS (SELECT *,rank() OVER (PARTITION BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision,RevisionId ORDER BY isNull(RecordedAt),ConfiguredRules DESC,RecordedAt DESC,AnalysisId DESC) AS AnalysisRank,
-    first_value(AnalysisId) OVER (PARTITION BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision,RevisionId ORDER BY isNull(RecordedAt),ConfiguredRules DESC,RecordedAt DESC,AnalysisId DESC) AS ShownAnalysis FROM Analyses)
+Ranked AS (SELECT *,rank() OVER (PARTITION BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision,RevisionId ORDER BY isNull(RecordedAt),$SHOWN_FIRST) AS AnalysisRank,
+    first_value(AnalysisId) OVER (PARTITION BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision,RevisionId ORDER BY isNull(RecordedAt),$SHOWN_FIRST) AS ShownAnalysis FROM Analyses)
 SELECT * EXCEPT (ShownAnalysis),
     uniqExactIf(AnalysisId,AnalysisId!=ShownAnalysis AND isNotNull(RecordedAt)) OVER (PARTITION BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision,RevisionId) AS OtherAnalyses,
     groupUniqArrayIf(RulesVersion,AnalysisId!=ShownAnalysis AND isNotNull(RecordedAt)) OVER (PARTITION BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision,RevisionId) AS OtherRulesVersions

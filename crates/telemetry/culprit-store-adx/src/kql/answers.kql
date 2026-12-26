@@ -3,20 +3,23 @@ let Matched=toscalar($NResourceSelection(resource,asof) | project ResourceId);
 CulpritPublishedV1($CONTRACT,$STORE,Matched,max_of($FROM,window_from-$OPEN_FOR),asof)
 | where window_from >= $FROM and window_from < window_until and window_until <= asof
 | where tostring(SourceDescription.observation.kind) == "derived-diagnosis"
-| extend Header=SourceDescription.observation.data
-| where ($HEADER_ANALYZER_MATCH) and tostring(Header.rules_version) == $RULES
-| project-away Header
 }
 
 .create-or-alter function $NAnswerCases($PARAMETERS) {
 let Reads=materialize($NAnswerReads($ARGS) | project RangeId);
 let Incidents=CulpritIncidentsV1
     | where ContractId == $CONTRACT and CollectedUntil <= asof and RangeId in (Reads)
-    | project Kind="incident",CaseId,Score,Revision=todecimal(Revision),StartedAt=todatetime(NativeFirstSeenAt),EndedAt=todatetime(NativeLastSeenAt),IsOpen=Lifecycle !in ("resolved","no-longer-observed"),RangeId,BatchId,RowOrdinal
-    | where StartedAt < window_until;
+    | extend ConfiguredRules=coalesce($NConfiguredInterpretation(Analyzer,RulesVersion),false)
+    | project Kind="incident",CaseId,Score,Revision=todecimal(Revision),StartedAt=todatetime(NativeFirstSeenAt),EndedAt=todatetime(NativeLastSeenAt),IsOpen=Lifecycle !in ("resolved","no-longer-observed"),ConfiguredRules,RecordedAt,AnalysisId,RangeId,BatchId,RowOrdinal
+    | where StartedAt < window_until
+    | order by CaseId asc,Revision asc,$SHOWN_FIRST,RangeId asc
+    | extend Analysis=row_number(1,CaseId != prev(CaseId) or Revision != prev(Revision))
+    | where Analysis == 1
+    | project-away Analysis,RecordedAt,AnalysisId;
 let Findings=CulpritFindingsV1
     | where ContractId == $CONTRACT and CollectedUntil <= asof and RangeId in (Reads)
-    | project Kind="finding",CaseId,Score,Revision=todecimal(0),StartedAt=OriginalObservedFrom,EndedAt=OriginalObservedUntil,IsOpen=not(Inactive),RangeId,BatchId,RowOrdinal
+    | where $NConfiguredInterpretation(Analyzer,RulesVersion)
+    | project Kind="finding",CaseId,Score,Revision=todecimal(0),StartedAt=OriginalObservedFrom,EndedAt=OriginalObservedUntil,IsOpen=not(Inactive),ConfiguredRules=true,RangeId,BatchId,RowOrdinal
     | where StartedAt < window_until and EndedAt >= window_from;
 let Found=materialize(union Incidents,Findings);
 let Seen=Found
@@ -33,7 +36,7 @@ let Ranked=materialize(Found
 Ranked
 | extend Cases=toscalar(Ranked | count)
 | where Rank <= $MOST
-| project Rank,Cases,Kind,CaseId,IsOpen,Score,SeenFrom,SeenUntil,Readings,RangeId,BatchId,RowOrdinal
+| project Rank,Cases,Kind,CaseId,IsOpen,ConfiguredRules,Score,SeenFrom,SeenUntil,Readings,RangeId,BatchId,RowOrdinal
 }
 
 $INCIDENT_ROWS
@@ -52,7 +55,7 @@ Listed
 | join kind=leftouter (union Incidents,Findings) on Kind,RangeId,BatchId,RowOrdinal
 | project Rank,Cases,Kind,CaseId,State=iff(isempty(AnalysisId),"rows-missing","complete"),IsOpen,Title,Headline,Summary,Sql,SqlKind,QueryIds,PlanIds,
     AttributionStatus,Confidence,ConfidenceReasons,Score,Shares,SharesOverDay,Waiting,Claims,Action,Fix,Verification,Caveats,Participants,WaitEdges,SharedWaits,ResponsibleParts,
-    SeenFrom,SeenUntil,Readings,ConnectionAlias,DatabaseName,ObservedFrom=OriginalObservedFrom,ObservedUntil=OriginalObservedUntil,InputReadComplete,ContextIssues,AnalysisId,RangeId
+    SeenFrom,SeenUntil,Readings,ConnectionAlias,DatabaseName,ObservedFrom=OriginalObservedFrom,ObservedUntil=OriginalObservedUntil,InputReadComplete,ContextIssues,ConfiguredRules,AnalysisId,RangeId
 | order by Rank asc
 }
 

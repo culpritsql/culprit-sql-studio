@@ -202,8 +202,15 @@ fn each_revision_shows_the_analysis_by_the_configured_rules_or_else_the_newest_a
         assets.commands.iter().find(|command| command.starts_with(&start)).unwrap()
     };
     let analyses = definition("Analyses");
-    let order = "ORDER BY isNull(RecordedAt),ConfiguredRules DESC,RecordedAt DESC,AnalysisId DESC";
+    let order = "ORDER BY isNull(RecordedAt),ConfiguredRules desc,RecordedAt desc,AnalysisId desc";
     assert_eq!(analyses.matches(order).count(), 2);
+    let cases = definition("AnswerCases");
+    let order = "(PARTITION BY CaseId,Revision ORDER BY ConfiguredRules desc,RecordedAt desc,AnalysisId desc,";
+    assert!(
+        cases.find(order).unwrap() < cases.find("AS Readings").unwrap(),
+        "one analysis of a revision is one reading"
+    );
+    assert!(!definition("AnswerReads").contains("rules_version"), "an older analysis can be the only one");
     for view in ["HeadBasis", "HistoryWindow"] {
         assert!(definition(view).contains("AnalysisRank=1 AND isNotNull(RecordedAt)"), "{view}");
     }

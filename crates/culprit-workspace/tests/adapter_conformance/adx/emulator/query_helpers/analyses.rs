@@ -54,5 +54,13 @@ pub(super) async fn assert_shown_once(
             let found = emulator.values(query, BTreeMap::new(), columns.into()).await;
             assert_eq!(found, expected, "{view}: {}", case.name);
         }
+        let query = format!(
+            "FriendlySmokeAnswersAt({label},datetime(2019),datetime({until}),datetime({until})) | where Kind == 'incident' | project State,ConfiguredRules,Readings=tolong(Readings)"
+        );
+        let columns = [("State", "string"), ("ConfiguredRules", "bool"), ("Readings", "long")];
+        let columns = columns.map(|(name, kind)| Column { column_name: name.into(), column_type: kind.into() });
+        let configured = rules_version(case.shown[case.shown.len() - 1].rules, current) == current.rules_version;
+        let expected = vec![vec![json!("complete"), json!(configured), json!(case.shown.len())]];
+        assert_eq!(emulator.values(query, BTreeMap::new(), columns.into()).await, expected, "{}", case.name);
     }
 }

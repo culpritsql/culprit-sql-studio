@@ -4,7 +4,7 @@ use super::{split, string};
 use crate::{catalog::SchemaCatalog, eligibility};
 use culprit_evidence::analytical::{
     query_helpers::{QueryHelperBinding, render_friendly_query},
-    ranked_answers::{MOST_ANSWERS, NEWEST_FIRST, OPEN_WITHOUT_NEWS_DAYS, WORST_FIRST},
+    ranked_answers::{MOST_ANSWERS, NEWEST_FIRST, OPEN_WITHOUT_NEWS_DAYS, SHOWN_FIRST, WORST_FIRST},
 };
 use culprit_model::Result;
 use culprit_protocol::TelemetryStream;
@@ -14,11 +14,7 @@ const ARGS: &str = "resource,window_from,window_until,asof";
 /// Both tables have these, and they mean the same in both.
 const SHARED: &str = "RangeId,BatchId,RowOrdinal,Title,Headline,Sql,SqlKind,QueryIds,PlanIds,AttributionStatus,Confidence,ConfidenceReasons,Shares,SharesOverDay,Waiting,Claims,Caveats,Participants,WaitEdges,SharedWaits,ResponsibleParts,ConnectionAlias,DatabaseName,OriginalObservedFrom,OriginalObservedUntil,InputReadComplete,ContextIssues,AnalysisId";
 
-pub(super) fn commands(
-    catalog: &SchemaCatalog,
-    binding: &QueryHelperBinding,
-    header_analyzer: String,
-) -> Result<Vec<String>> {
+pub(super) fn commands(catalog: &SchemaCatalog, binding: &QueryHelperBinding) -> Result<Vec<String>> {
     let n = &binding.policy.name;
     let contract = string(&binding.contract_id)?;
     let rows = |stream, function: &str| -> Result<String> {
@@ -40,13 +36,12 @@ pub(super) fn commands(
             ("$CONTRACT", contract.clone()),
             ("$STORE", string(&binding.recovery_store_id)?),
             ("$FROM", format!("datetime({})", binding.policy.history_from)),
-            ("$HEADER_ANALYZER_MATCH", header_analyzer),
-            ("$RULES", string(&binding.policy.rules_version)?),
             ("$PARAMETERS", PARAMETERS.into()),
             ("$ARGS", ARGS.into()),
             ("$MOST", MOST_ANSWERS.to_string()),
             ("$WORST_FIRST", WORST_FIRST.into()),
             ("$NEWEST_FIRST", NEWEST_FIRST.into()),
+            ("$SHOWN_FIRST", SHOWN_FIRST.into()),
             ("$OPEN_FOR", format!("{OPEN_WITHOUT_NEWS_DAYS}d")),
         ],
     )?;

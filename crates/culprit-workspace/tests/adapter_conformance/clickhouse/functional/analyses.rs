@@ -47,5 +47,12 @@ pub(super) async fn assert_shown_once(server: &Server, catalog: &SchemaCatalog, 
             let expected = expected.collect::<Vec<_>>();
             assert_eq!(server.values(query, BTreeMap::new(), &columns).await, expected, "{view}: {}", case.name);
         }
+        let query = format!(
+            "SELECT State,ConfiguredRules,toUInt64(Readings) AS Readings FROM FriendlySmokeAnswersAt(resource='{label}',window_from=toDateTime64('2019-01-01',9,'UTC'),window_until=fromUnixTimestamp64Nano({until}),asof=fromUnixTimestamp64Nano({until})) WHERE Kind='incident'"
+        );
+        let columns = [("State", "String"), ("ConfiguredRules", "Bool"), ("Readings", "UInt64")];
+        let configured = rules_version(case.shown[case.shown.len() - 1].rules, current) == current.rules_version;
+        let expected = vec![vec![json!("complete"), json!(configured), json!(case.shown.len())]];
+        assert_eq!(server.values(query, BTreeMap::new(), &columns).await, expected, "{}", case.name);
     }
 }
