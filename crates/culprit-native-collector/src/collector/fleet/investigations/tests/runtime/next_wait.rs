@@ -101,6 +101,7 @@ async fn a_page_is_asked_about_again_after_two_four_and_eight_polls_until_a_ques
             runtime = runtime.restarted_if(restarts).await;
         }
         assert_eq!(asked, expected, "{case}");
-        assert_eq!(runtime.native_calls(), [8 + asked.len(); 5], "{case}: eight polls, and each question once");
+        // The fixture comes with its first poll.
+        assert_eq!(runtime.native_calls(), [7 + asked.len(); 5], "{case}: seven more polls, and each question once");
     }
 }
