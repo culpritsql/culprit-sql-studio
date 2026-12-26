@@ -469,6 +469,10 @@ async fn healthy_activity_skips_lock_detail_and_sql_and_process_epoch_survives_s
 #[ignore = "requires the owned MySQL/MariaDB fixture"]
 async fn a_session_that_builds_an_index_is_in_every_poll_once() {
     use mysql_async::prelude::Queryable;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
     let provider = fixture();
     let mut builder = provider.connector.connect_unconfigured().await.unwrap();
     for sql in [
@@ -484,23 +488,28 @@ async fn a_session_that_builds_an_index_is_in_every_poll_once() {
         builder.query_drop(doubled).await.unwrap();
     }
     let id = builder.id().to_string();
+    let met = Arc::new(AtomicUsize::new(0));
+    let polls_met = met.clone();
     let building = tokio::spawn(async move {
-        for _ in 0..6 {
+        // A busy computer can take longer for a poll than for a build, so it goes on until some polls have met one.
+        for _ in 0..200 {
             builder.query_drop("CREATE INDEX by_value ON culprit_index_build(value)").await.unwrap();
             builder.query_drop("DROP INDEX by_value ON culprit_index_build").await.unwrap();
+            if polls_met.load(Ordering::Relaxed) >= 3 {
+                break;
+            }
         }
         builder.query_drop("DROP TABLE culprit_index_build").await.unwrap();
         builder.disconnect().await.unwrap();
     });
-    let mut in_a_transaction = 0;
     while !building.is_finished() {
         let (frame, _) = activity(&provider).await;
         let listed: Vec<_> = frame.rows.iter().filter(|row| row.key.session.id == id).collect();
         assert!(listed.len() <= 1, "the same session {} times", listed.len());
-        in_a_transaction += listed.iter().filter(|row| row.open_transactions == Some(1)).count();
+        met.fetch_add(listed.iter().filter(|row| row.open_transactions == Some(1)).count(), Ordering::Relaxed);
     }
     building.await.unwrap();
-    assert!(in_a_transaction > 0, "no poll met the build");
+    assert!(met.load(Ordering::Relaxed) > 0, "no poll met the build");
 }
 
 /// Who has a table or the whole server, who else reads the table, who waits first, and the request that Culprit is asked
