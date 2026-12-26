@@ -125,7 +125,7 @@ async fn prove(fixture: &mut SerialInputFixture<'_>, cancellation: &Cancellation
     verify_gold(&positive, &basis, &profiled, &participant, &answer)?;
     eprintln!("owned serial TVP phase: ended Gold synthesis");
     let negative = Box::pin(gold(&input, &episode, &focus, &ended_answer, 992002)).await?;
-    verify_ended_gold(&negative, &profiled)?;
+    verify_ended_gold(&negative, &basis, &profiled)?;
     native_test_support::save_native_receipt(&json!({
         "basis": {"manifest":basis.manifest,"records":basis.records},
         "current_work": {"manifest":work.manifest,"records":work.records},
@@ -167,7 +167,7 @@ async fn capture(
 fn request_focus(capture: &Captured, session: &NativeActivityIdentity) -> Result<ActivityRequestFocus> {
     let source = capture.source()?;
     let native = source.observation.activity().ok_or_else(invalid)?;
-    let context = capture.activity_context().inspect_err(|_| {
+    capture.activity_context().inspect_err(|_| {
         eprintln!("owned serial TVP participant: native Activity context unavailable");
     })?;
     let matches = capture
@@ -203,17 +203,8 @@ fn request_focus(capture: &Captured, session: &NativeActivityIdentity) -> Result
     if row.client.as_ref().and_then(|client| client.application.as_deref()) != Some(APPLICATION) {
         return Err(invalid());
     }
-    let focus = ActivityRequestFocus {
-        target: context.target,
-        partition: context.partition,
-        source: source.source.clone(),
-        database_writable: context.database_writable,
-        parent: capture.reference(*position)?,
-        epoch: native.epoch.clone().ok_or_else(invalid)?,
-        original_observed_at: native.at.clone(),
-        statement_identity: row.statement_identity.clone(),
-        original: (***row).clone(),
-    };
+    let focus =
+        ActivityRequestFocus::from_original(source, row, &capture.reference(*position)?)?.map_err(|_| invalid())?;
     if !CurrentRequestWorkProfile::MssqlRequest.accepts_focus(&focus) {
         return Err(invalid());
     }
@@ -400,7 +391,7 @@ fn verify_gold(
 ) -> Result<()> {
     result.validate()?;
     let [incident] = result.incidents.as_slice() else { return Err(invalid()) };
-    if incident.case.status != DerivedAttributionStatus::Unestablished
+    if !names_the_gate(incident, basis)
         || !incident.blames_no_statement()
         || incident.claimed().is_empty()
         || incident.developer_action.is_empty()
@@ -445,12 +436,19 @@ fn verify_gold(
     }
     Ok(())
 }
-fn verify_ended_gold(result: &DerivedDiagnosis, positive: &Captured) -> Result<()> {
+/// The poll saw the request wait for a lock of the gate, whose transaction is open and which runs nothing. That says
+/// who is to blame, and no statement.
+fn names_the_gate(incident: &DerivedIncident, basis: &Captured) -> bool {
+    let [gate] = incident.others()[..] else { return false };
+    incident.case.status == DerivedAttributionStatus::ActorOnly
+        && gate.all_roles().contains(&Role::HeadBlocker)
+        && gate.sightings.iter().any(|seen| seen.evidence.capture == basis.manifest.capture)
+}
+fn verify_ended_gold(result: &DerivedDiagnosis, basis: &Captured, positive: &Captured) -> Result<()> {
     result.validate()?;
     let [incident] = result.incidents.as_slice() else { return Err(invalid()) };
     if incident.entry.lifecycle == DiagnosticLifecycle::Resolved
-        || !incident.others().is_empty()
-        || incident.case.status != DerivedAttributionStatus::Unestablished
+        || !names_the_gate(incident, basis)
         || incident
             .case
             .participants

@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::capture_fixtures::current_execution_profile::relational_work::{
-    ExecutionRelationalCase as Case, current_execution_profile_relational_fixture,
+    ExecutionRelationalCase as Case, behind_an_open_transaction, current_execution_profile_relational_fixture,
     current_execution_profile_relational_result,
 };
 use culprit_model::{derived_diagnosis::DerivedAttributionStatus, t};
@@ -46,6 +46,34 @@ async fn canonical_serial_tvp_work_stays_with_the_affected_request_and_its_clien
         );
         let roundtrip: DerivedDiagnosis = serde_json::from_slice(&serde_json::to_vec(&result).unwrap()).unwrap();
         assert_eq!(roundtrip, result);
+    }
+}
+
+/// What a request has done and whom it waits for are two answers of one incident. Without a proof of what the idle
+/// session had run, no statement is to blame, and the answer still names the session.
+#[tokio::test]
+async fn a_slow_request_behind_an_open_transaction_shows_its_work_and_who_blocks_it() {
+    for (sequence, case) in [(891_201, Case::TableValuedParameter), (891_211, Case::Ended)] {
+        let (fixture, idle) = behind_an_open_transaction(case);
+        let slow = slow_request_beside(vec![idle], fixture, sequence).await;
+        let result = |focus: &SourceReadFocus, execution: &SourceReadExecutionScope| {
+            current_execution_profile_relational_result(focus, execution, case)
+        };
+        let (basis, work, profile, history) = answered(slow, sequence, false, result).await;
+        let diagnosis = project(&[&history, &basis, &work, &profile], vec![]).unwrap();
+        diagnosis.validate().unwrap();
+        let [incident] = diagnosis.incidents.as_slice() else { panic!("one incident") };
+        assert_eq!(incident.case.status, DerivedAttributionStatus::ActorOnly, "{case:?}");
+        assert_eq!(incident.only(Role::HeadBlocker).session_id().as_deref(), Some("61"), "{case:?}");
+        assert!(incident.others().len() == 1 && incident.blames_no_statement(), "{case:?}");
+        if matches!(case, Case::Ended) {
+            continue;
+        }
+        is_the_profiled_request(incident, &basis, &profile);
+        assert!(incident.claimed().contains("one observed serial scan"));
+        assert!(incident.entry.reasons.contains(&t!("view.execution_profile.input.causality")));
+        assert!(incident.developer_action.contains(&t!("view.execution_profile.input.action")));
+        assert!(incident.verification.contains(&t!("view.execution_profile.input.verify")));
     }
 }
 #[tokio::test]

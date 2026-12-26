@@ -6,7 +6,7 @@ use crate::capture_fixtures::current_execution_profile::{
     same_plan::session_with_plan,
 };
 use culprit_core::telemetry::DiagnosticOriginalRow;
-use culprit_model::t;
+use culprit_model::{StateSourceCoverage, t};
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 async fn captures(
@@ -50,7 +50,18 @@ struct Slow {
 }
 
 async fn slow_request(fixture: ExecutionProfileFixture, sequence: u64) -> Slow {
-    let basis = retained(fixture.basis_source, vec![fixture.basis.record], sequence).await;
+    slow_request_beside(vec![], fixture, sequence).await
+}
+
+/// The poll also saw these sessions.
+async fn slow_request_beside(others: Vec<TelemetryRecord>, fixture: ExecutionProfileFixture, sequence: u64) -> Slow {
+    let mut source = fixture.basis_source;
+    let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { panic!() };
+    snapshot.observations += others.len() as u32;
+    snapshot.native_rows = snapshot.observations;
+    snapshot.coverage = StateSourceCoverage::collected(snapshot.coverage.source.clone(), snapshot.observations);
+    let rows = std::iter::once(fixture.basis.record).chain(others).collect();
+    let basis = retained(source, rows, sequence).await;
     let original = basis.verified_original().unwrap();
     let first = original.reference(0).unwrap();
     let mut work_source = fixture.work_source;
@@ -95,7 +106,16 @@ async fn captures_from_fixture(
     include_context: bool,
     build_result: impl FnOnce(&SourceReadFocus, &SourceReadExecutionScope) -> (CollectionDescription, Vec<TelemetryRecord>),
 ) -> (EvidenceCapture, EvidenceCapture, EvidenceCapture, EvidenceCapture) {
-    let Slow { basis, work, mut episode, focus } = slow_request(fixture, sequence).await;
+    answered(slow_request(fixture, sequence).await, sequence, include_context, build_result).await
+}
+
+async fn answered(
+    slow: Slow,
+    sequence: u64,
+    include_context: bool,
+    build_result: impl FnOnce(&SourceReadFocus, &SourceReadExecutionScope) -> (CollectionDescription, Vec<TelemetryRecord>),
+) -> (EvidenceCapture, EvidenceCapture, EvidenceCapture, EvidenceCapture) {
+    let Slow { basis, work, mut episode, focus } = slow;
     let original = basis.verified_original().unwrap();
     let detail = work.verified_original().unwrap();
     let work_ref = detail.reference(0).unwrap();

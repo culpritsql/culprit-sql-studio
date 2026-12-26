@@ -2,12 +2,12 @@
 #[cfg(test)]
 use super::ExportedRecord;
 use super::{
-    CollectionDescription, ExecutionProfileCase, ExecutionProfileFixture, SourceReadExecutionScope, SourceReadFocus,
-    TelemetryRecord, basis_with_exchange_wait, current_execution_profile_result, fixture_from_basis,
+    ActivityWait, CollectionDescription, ExecutionProfileCase, ExecutionProfileFixture, SourceReadExecutionScope,
+    SourceReadFocus, TelemetryRecord, basis_with_exchange_wait, current_execution_profile_result, fixture_from_basis,
 };
-use culprit_model::Counter;
 use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 use culprit_model::plan::{DefinitionPayload, NodeKind, PayloadUnavailable, digest};
+use culprit_model::{ActivityKey, ActivityScopeBasis, Counter, NativeActivityIdentity};
 use culprit_mssql::request_work::{
     execution_profile::{
         MssqlExecutionOperator, MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles,
@@ -21,6 +21,7 @@ use culprit_mssql::{
         mssql_request_statement_identity,
     },
 };
+use culprit_protocol::ActivityWaitOwner;
 const SQL: &str = "SELECT r.id FROM @Rows r";
 const HEADER: &str = "CREATE PROC dbo.consume @Rows dbo.RowsType READONLY AS ";
 const DECLARE: &str = "DECLARE @Rows TABLE(id int); ";
@@ -70,7 +71,8 @@ impl ExecutionRelationalCase {
         }
     }
 }
-pub fn current_execution_profile_relational_fixture(case: ExecutionRelationalCase) -> ExecutionProfileFixture {
+/// The poll, whose one request has read all rows of its parameter.
+fn poll(case: ExecutionRelationalCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let (source, mut rows) = basis_with_exchange_wait(None);
     let TelemetryRecord::Activity(original) = &mut rows[0] else { panic!() };
@@ -82,9 +84,48 @@ pub fn current_execution_profile_relational_fixture(case: ExecutionRelationalCas
         mssql_request_statement_identity("AABB", (case.prefix().encode_utf16().count() * 2).try_into().unwrap(), -1, 7)
             .unwrap(),
     );
-    fixture_from_basis((source, rows), |focus, execution| {
+    (source, rows)
+}
+pub fn current_execution_profile_relational_fixture(case: ExecutionRelationalCase) -> ExecutionProfileFixture {
+    fixture_from_basis(poll(case), |focus, execution| {
         current_execution_profile_relational_result(focus, execution, case)
     })
+}
+/// The request also waits for a lock of this session, which has an open transaction and runs nothing.
+pub fn behind_an_open_transaction(case: ExecutionRelationalCase) -> (ExecutionProfileFixture, TelemetryRecord) {
+    let (source, mut rows) = poll(case);
+    let TelemetryRecord::Activity(waiter) = &mut rows[0] else { panic!() };
+    let mut idle = waiter.clone();
+    idle.key = ActivityKey {
+        session: NativeActivityIdentity { id: "61".into(), generation: "2020-01-01T10:00:00".into() },
+        request: None,
+        transaction: Some("2020-01-01T11:57:00".into()),
+    };
+    (idle.idle, idle.state) = (true, "sleeping".into());
+    idle.scope = ActivityScopeBasis::TransactionDatabase;
+    (idle.open_transactions, idle.transaction_age_ms) = (Some(1), Some(Counter::new(180_000)));
+    (idle.elapsed_ms, idle.request_counters, idle.command) = (None, None, None);
+    (idle.query_hash, idle.statement_identity, idle.session_context) = (None, None, None);
+    idle.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+    (idle.wait, idle.waiting_on_lock) = (None, Some(false));
+    assert!(idle.is_valid());
+    waiter.waiting_on_lock = Some(true);
+    waiter.wait = Some(ActivityWait {
+        class: None,
+        identified_resources: vec![],
+        native_type: Some("LCK_M_S".into()),
+        elapsed_ms: Some(Counter::new(3_000)),
+        owners: vec![ActivityWaitOwner::Session {
+            id: idle.key.session.id.clone(),
+            generation: Some(idle.key.session.generation.clone()),
+        }],
+        resources: None,
+    });
+    assert!(waiter.is_valid());
+    let fixture = fixture_from_basis((source, rows), |focus, execution| {
+        current_execution_profile_relational_result(focus, execution, case)
+    });
+    (fixture, TelemetryRecord::Activity(idle))
 }
 pub fn current_execution_profile_relational_result(
     focus: &SourceReadFocus,
