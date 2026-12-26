@@ -173,6 +173,7 @@ mod tests {
         for (kind, role) in [
             (Kind::Responsible, t!("view.case.statement.responsible")),
             (Kind::Supported, t!("view.case.statement.supported")),
+            (Kind::SupportedBatch, t!("view.case.statement.supported_batch")),
             (Kind::Possible, t!("view.case.statement.possible")),
             (Kind::Suffered, t!("view.case.statement.suffered")),
             (Kind::Current, t!("view.case.statement.current")),

@@ -48,7 +48,7 @@ FROM PilotAnswers(resource='Orders production', window_from=now64(9,'UTC')-INTER
 |---|---|
 | `Title`, `Summary` | What happened, and to whom |
 | `Headline`, `ResponsibleParts`, `AttributionStatus` | Who or what is responsible, and how far that is known |
-| `Sql`, `SqlKind`, `QueryIds`, `PlanIds` | The statement to look at first, without its values, and what it is in this case: `responsible`, `supported`, `possible`, `suffered`, `current` or `previous` |
+| `Sql`, `SqlKind`, `QueryIds`, `PlanIds` | The statement to look at first, without its values, and what it is in this case: `responsible`, `supported`, `supported-batch` (the text is a whole batch, and nobody knows which of its statements it was), `possible`, `suffered`, `current` or `previous` |
 | `Confidence`, `ConfidenceReasons`, `Caveats` | How sure the answer is, why, and what isn't known |
 | `Shares`, `SharesOverDay`, `Waiting`, `Score` | What it cost, in the newest hour that was measured and over the last day. A share has both numbers that it comes from |
 | `Claims` | The sentences about the cause. Each says whether it was observed, is supported or is only a hypothesis |

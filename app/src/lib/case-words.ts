@@ -80,6 +80,7 @@ const STATEMENT: Record<DerivedParticipantStatement["kind"], string> = {
 const ANSWERED: Record<AnsweredStatementKind, string> = {
   responsible: STATEMENT.responsible,
   supported: STATEMENT.supported,
+  "supported-batch": key("view.case.statement.supported_batch"),
   possible: key("view.case.statement.possible"),
   suffered: STATEMENT.suffered,
   current: STATEMENT.current,

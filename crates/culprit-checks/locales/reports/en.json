@@ -402,6 +402,7 @@
   "view.case.statement.responsible": "This statement is responsible.",
   "view.case.statement.suffered": "This statement waited, failed or was slow.",
   "view.case.statement.supported": "This statement may be responsible.",
+  "view.case.statement.supported_batch": "This batch may be responsible. Which of its statements it was isn't known.",
   "view.case.statement.text_from": "Its text comes from an earlier look, at {at}.",
   "view.case.status.actor_only": "Who is responsible is known. Which of its statements it was isn't.",
   "view.case.status.candidates_only": "Statements that may be responsible are known. None of them is confirmed.",

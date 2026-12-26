@@ -1,5 +1,7 @@
 use super::*;
-use crate::derived_diagnosis::{DerivedDiagnosisDescription, DerivedInputReference};
+use crate::derived_diagnosis::{
+    CaseVerdict, DerivedCase, DerivedConfidence, DerivedDiagnosisDescription, DerivedImpact, DerivedInputReference,
+};
 use crate::{
     Look, NativeRecordIdentity, TelemetryStream,
     activity::{
@@ -11,9 +13,10 @@ use crate::{
 };
 use culprit_model::{
     ActivityScopeBasis, NativeIdentity, NativePlanIdentity, NativeQueryIdentity,
-    derived_diagnosis::{DerivedLockBasis, DerivedPartKind, DerivedPlanLink},
+    derived_diagnosis::{AnsweredStatementKind, DerivedLockBasis, DerivedPartKind, DerivedPlanLink},
     error::{DeclaredRight, SourceRefusal},
     error_detail::CollectionStop,
+    finding::Confidence,
     identity::{CaptureIdentity, CaptureRevision, SessionLifecycle},
     plan::{DefinitionPayload, PayloadUnavailable, digest},
 };
@@ -1125,4 +1128,39 @@ fn a_search_counts_only_in_a_capture_that_the_analysis_read() {
     .unwrap();
     assert!(description.contains_capture(&searched));
     assert!(!description.contains_capture(&receipt("b").capture_ref()));
+}
+
+/// The server can keep the last batch of an idle session and name no statement in it.
+#[test]
+fn an_answer_shows_the_last_batch_of_an_idle_session_and_says_that_it_is_a_whole_one() {
+    let batch = "UPDATE orders SET state = ?; SELECT ? FROM totals";
+    let idle = |text: DefinitionPayload| {
+        let code = RequestCode { content: CodeContent::Batch { text }, ..RequestCode::sent(sql(batch)).unwrap() };
+        let mut idle = row("61");
+        idle.key.request = None;
+        (idle.idle, idle.statement_identity, idle.query_hash) = (true, None, None);
+        idle.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
+        idle.previous = Some(PreviousRequest::Code { code });
+        DerivedParticipant::from_activity(&idle, [Role::HeadBlocker], FIRST, Some(false), receipt("61"))
+    };
+    let answered = |blocker: DerivedParticipant| {
+        let status = Status::CandidatesOnly;
+        let confidence = DerivedConfidence { level: Confidence::Medium, reasons: vec![] };
+        let impact = DerivedImpact { score: 40.0, waiting: None, shares: vec![], over_day: vec![] };
+        let verdict = CaseVerdict { status, headline: None, confidence, impact };
+        let case = DerivedCase::new(verdict, vec![], case([affected("62"), blocker]));
+        (case.first_statement().unwrap().0, case.first_sql().map(|sql| sql.into_owned()))
+    };
+    let suspected = |blocker: DerivedParticipant| {
+        let shown = DerivedRelation::at(DerivedWhen::look(FIRST));
+        blocker.supported_by_its_last_request(shown, &DerivedStatementSupport::LastRequestChangesObject)
+    };
+    let suspected_batch = (AnsweredStatementKind::SupportedBatch, Some(batch.to_owned()));
+    assert_eq!(answered(suspected(idle(sql(batch)))), suspected_batch);
+    // Nobody could read it. Then no answer claims to show one.
+    let unread = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
+    assert_eq!(answered(suspected(idle(unread))), (AnsweredStatementKind::Supported, None));
+    // Without a reason it isn't suspected, and what waited says more.
+    let waited = (AnsweredStatementKind::Suffered, Some("UPDATE orders SET state = ?".to_owned()));
+    assert_eq!(answered(idle(sql(batch))), waited);
 }

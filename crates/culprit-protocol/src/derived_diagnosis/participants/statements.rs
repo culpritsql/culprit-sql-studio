@@ -252,6 +252,15 @@ impl DerivedStatement {
         }
     }
 
+    /// The server named the batch and none of its statements, and the batch can be read.
+    pub(in crate::derived_diagnosis) fn is_only_a_batch(&self) -> bool {
+        !self.sql.is_available() && self.batch().is_some_and(DefinitionPayload::is_available)
+    }
+
+    pub(in crate::derived_diagnosis) fn batch(&self) -> Option<&DefinitionPayload> {
+        self.code.as_ref().and_then(RequestCode::batch)
+    }
+
     /// Whether anything tells which statement it is. Without that there is nothing that could be responsible.
     pub fn is_known(&self) -> bool {
         self.identity.is_some() || self.code.is_some() || self.query_hash.is_some() || self.sql.is_available()
@@ -265,7 +274,7 @@ impl DerivedStatement {
     }
 
     pub(super) fn texts(&self) -> impl Iterator<Item = &DefinitionPayload> {
-        std::iter::once(&self.sql).chain(self.code.as_ref().and_then(RequestCode::batch))
+        std::iter::once(&self.sql).chain(self.batch())
     }
 
     pub fn texts_mut(&mut self) -> impl Iterator<Item = &mut DefinitionPayload> {

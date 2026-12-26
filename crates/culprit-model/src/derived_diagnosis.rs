@@ -412,6 +412,8 @@ pub enum AnsweredStatementKind {
     Responsible,
     /// There is a reason why it may be responsible, and no proof.
     Supported,
+    /// The same about a whole batch. Nobody knows which of its statements it was.
+    SupportedBatch,
     /// One of a few statements is responsible, and nothing says which. Or two proofs name different ones.
     Possible,
     /// It waited or failed.

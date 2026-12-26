@@ -309,6 +309,7 @@ pub fn answered(kind: AnsweredStatementKind) -> Message {
     match kind {
         AnsweredStatementKind::Responsible => message!("view.case.statement.responsible"),
         AnsweredStatementKind::Supported => message!("view.case.statement.supported"),
+        AnsweredStatementKind::SupportedBatch => message!("view.case.statement.supported_batch"),
         AnsweredStatementKind::Possible => message!("view.case.statement.possible"),
         AnsweredStatementKind::Suffered => message!("view.case.statement.suffered"),
         AnsweredStatementKind::Current => message!("view.case.statement.current"),

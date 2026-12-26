@@ -332,7 +332,9 @@ async fn the_last_batch_of_an_idle_session_is_only_suspected_and_only_if_its_tra
         let shown =
             sql(answer).unwrap_or_else(|| panic!("{holder:?}: {answer:?}\n{:#}", parsed(&case, "Participants")));
         assert!(shown.contains("dbo.stock_days"), "{holder:?}: {answer:?}");
-        assert_eq!(role(answer) == Some(AnsweredStatementKind::Supported), holder == Holder::LastBatch, "{answer:?}");
+        // The server keeps the text of the whole batch, and says of no statement in it that it took the lock.
+        let is_suspected = role(answer) == Some(AnsweredStatementKind::SupportedBatch);
+        assert_eq!(is_suspected, holder == Holder::LastBatch, "{answer:?}");
     }
 }
 

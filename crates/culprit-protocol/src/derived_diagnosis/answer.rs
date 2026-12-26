@@ -113,6 +113,9 @@ pub struct DerivedAnswer {
 fn kind_of(known: &DerivedParticipantStatement) -> AnsweredStatementKind {
     match known {
         DerivedParticipantStatement::Responsible { .. } => AnsweredStatementKind::Responsible,
+        DerivedParticipantStatement::Supported { statement, .. } if statement.is_only_a_batch() => {
+            AnsweredStatementKind::SupportedBatch
+        }
         DerivedParticipantStatement::Supported { .. } => AnsweredStatementKind::Supported,
         DerivedParticipantStatement::Disputed { .. } => AnsweredStatementKind::Possible,
         DerivedParticipantStatement::Suffered { .. } => AnsweredStatementKind::Suffered,
@@ -135,7 +138,8 @@ impl DerivedCase {
             own.chain(few.map(|statement| (AnsweredStatementKind::Possible, statement)))
         });
         known.filter(|(_, statement)| statement.is_known()).min_by_key(|(kind, statement)| {
-            (*kind.min(&AnsweredStatementKind::Suffered), !statement.sql.is_available(), *kind)
+            let has_text = statement.sql.is_available() || *kind == AnsweredStatementKind::SupportedBatch;
+            (*kind.min(&AnsweredStatementKind::Suffered), !has_text, *kind)
         })
     }
 

@@ -68,6 +68,7 @@ impl AlertedStatement {
             Self::Case(CaseStatement { kind, .. }) => match kind {
                 AnsweredStatementKind::Responsible => t!("notify.event.statement.responsible"),
                 AnsweredStatementKind::Supported => t!("notify.event.statement.supported"),
+                AnsweredStatementKind::SupportedBatch => t!("notify.event.statement.supported_batch"),
                 AnsweredStatementKind::Possible => t!("notify.event.statement.possible"),
                 AnsweredStatementKind::Suffered => t!("notify.event.statement.suffered"),
                 AnsweredStatementKind::Current => t!("notify.event.statement.current"),

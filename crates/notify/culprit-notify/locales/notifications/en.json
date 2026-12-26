@@ -49,6 +49,7 @@
   "notify.event.statement.slower": "This query became slower",
   "notify.event.statement.suffered": "This statement waited or failed",
   "notify.event.statement.supported": "This statement may be responsible, not confirmed",
+  "notify.event.statement.supported_batch": "This batch may be responsible, not confirmed. Which of its statements it was isn't known",
   "notify.github.created_unknown": "GitHub created the alert issue, but Culprit could not read its number. Find the new issue and make sure it has the {label} label so Culprit can close it on resolution.",
   "notify.github.forbidden_hint": "Check repository access and the token’s permission to write issues.",
   "notify.github.invalid_list": "GitHub returned an unreadable issue list. Culprit could not determine whether the alert already has an open issue.",

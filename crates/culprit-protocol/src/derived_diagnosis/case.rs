@@ -4,7 +4,7 @@ use super::{DerivedParticipants, valid_derived_utc, validation::valid_prose};
 use crate::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 use culprit_model::{
     Counter, LocalizedText, NativeQueryIdentity,
-    derived_diagnosis::{DerivedAttributionStatus, DerivedClaimKind},
+    derived_diagnosis::{AnsweredStatementKind, DerivedAttributionStatus, DerivedClaimKind},
     dialect::grammar::GrammarProfile,
     finding::Confidence,
     i18n::Message,
@@ -139,9 +139,11 @@ impl DerivedCase {
             && kept.iter().enumerate().all(is_named_once)
     }
 
-    /// The text to show first. An ellipsis says where its source has cut it.
+    /// The text to show first. An ellipsis says where its source has cut it. If it's a whole batch, the kind of the answer
+    /// says that.
     pub fn first_sql(&self) -> Option<std::borrow::Cow<'_, str>> {
-        self.first_statement()?.1.sql.shown_text()
+        let (kind, statement) = self.first_statement()?;
+        if kind == AnsweredStatementKind::SupportedBatch { statement.batch()? } else { &statement.sql }.shown_text()
     }
 
     /// The same text for a comparison with other statements. A cut one could be the beginning of several.
