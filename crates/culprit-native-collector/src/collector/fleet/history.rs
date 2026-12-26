@@ -5,6 +5,7 @@ mod definitions;
 mod failing;
 mod missed;
 mod reconciliations;
+mod recorded;
 mod slow;
 mod turn;
 
@@ -29,6 +30,7 @@ use culprit_protocol::{
 pub(super) use failing::Failing;
 pub(super) use missed::Reach;
 pub(super) use reconciliations::Reconciliations;
+pub(super) use recorded::Recorded;
 use serde::{Deserialize, Serialize};
 pub(super) use slow::SlowBodies;
 use tokio_util::sync::CancellationToken;
@@ -333,6 +335,9 @@ async fn look_back(
             // A window can reach further back than the catch-up. What is in it still has its turns there.
             let oldest = window.min(policy.now - missed::LONGEST_CATCH_UP);
             if let Some(lost) = checkpoint.reach.extend(window, oldest) {
+                if let TelemetryRange::TimeWindow { until, .. } = &lost {
+                    checkpoint.recorded.begins(parse_time(until)?);
+                }
                 let gap = work::record_gap(job, &lost, FleetGapReason::BackfillLimit, None, policy.now)?;
                 journal.save_progress(&job.key, checkpoint, [gap]).await?;
                 given_up = Some(lost);
@@ -418,6 +423,15 @@ async fn discover(
         Err(error) => return work::failure(job, FleetWork::DiscoverIntervals, error, ended),
     }
     let is_empty = request.cursor.is_none() && page.intervals.is_empty();
+    // Otherwise the other lane reads what this one misses.
+    let mut hole = None;
+    if goes_back(job) {
+        if request.cursor.is_none() {
+            checkpoint.recorded.looks(&page)?;
+        }
+        checkpoint.recorded.add(&page)?;
+        hole = checkpoint.recorded.take_hole(&checkpoint.reach);
+    }
     let mut vanished = None;
     if aim == Aim::Failed
         && is_empty
@@ -435,10 +449,12 @@ async fn discover(
     checkpoint.history = Some(Scan { request, aim, began, page: Some(page), next: 0, stage: Stage::Ready });
     let more = pass_waiting(checkpoint, job.lane, policy.now)?;
     let mut result = metadata_result(job, FleetWork::DiscoverIntervals, more);
-    let gap =
-        vanished.as_ref().map(|lost| work::record_gap(job, lost, FleetGapReason::NativeRetention, None, policy.now));
-    journal.save_progress(&job.key, checkpoint, gap.transpose()?).await?;
-    result.event.gap = vanished;
+    let vanished = vanished.map(|range| (range, FleetGapReason::NativeRetention));
+    let lost: Vec<_> = vanished.into_iter().chain(hole).collect();
+    let gaps = lost.iter().map(|(range, reason)| work::record_gap(job, range, *reason, None, policy.now));
+    let gaps = gaps.collect::<Result<Vec<_>>>()?;
+    journal.save_progress(&job.key, checkpoint, gaps).await?;
+    result.event.gap = lost.into_iter().next().map(|(range, _)| range);
     Ok(result)
 }
 

@@ -47,6 +47,7 @@ pub struct Checkpoint {
     pub(super) history: Option<history::Scan>,
     pub(super) recent: history::Reconciliations,
     pub(super) reach: history::Reach,
+    pub(super) recorded: history::Recorded,
     pub(super) failing: history::Failing,
     pub(super) slow: history::SlowBodies,
 }

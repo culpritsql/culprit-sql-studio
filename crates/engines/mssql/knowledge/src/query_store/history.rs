@@ -106,6 +106,12 @@ impl HistorySettings {
         IntervalRecording::MaybePartly { because }
     }
 
+    /// `None` if it may be the history of a secondary, which its primary goes on recording.
+    pub fn records_now(&self) -> Option<bool> {
+        let has_stopped = has_stopped(self.layout.mode, self.read_only_reason);
+        (!has_stopped || self.read_only_reason.is_some()).then_some(!has_stopped)
+    }
+
     pub fn native_properties(&self) -> BTreeMap<String, String> {
         use culprit_protocol::QueryHistoryDescription;
         [
@@ -248,6 +254,23 @@ mod tests {
             (settings.layout.mode, settings.read_only_reason) = (mode, Some(reason));
             let (older, newer) = neighbours;
             assert_eq!(settings.recording(Neighbours { older, newer }), expected, "{mode:?} {reason} {neighbours:?}");
+        }
+    }
+
+    #[test]
+    fn query_store_says_that_it_doesnt_record_only_if_no_primary_goes_on_for_it() {
+        for (mode, reason, expected) in [
+            (QueryStoreReadMode::ReadWrite, Some(0), Some(true)),
+            (QueryStoreReadMode::ReadWrite, None, Some(true)),
+            (QueryStoreReadMode::ReadCaptureSecondary, Some(8), Some(true)),
+            (QueryStoreReadMode::ReadOnly, Some(8), Some(true)),
+            (QueryStoreReadMode::ReadOnly, Some(0), Some(false)),
+            (QueryStoreReadMode::ReadOnly, Some(65_536), Some(false)),
+            (QueryStoreReadMode::ReadOnly, None, None),
+        ] {
+            let mut settings = metadata(Vec::new()).settings;
+            (settings.layout.mode, settings.read_only_reason) = (mode, reason);
+            assert_eq!(settings.records_now(), expected, "{mode:?} {reason:?}");
         }
     }
 

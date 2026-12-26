@@ -111,6 +111,7 @@ impl TelemetryProvider for FixtureProvider {
             source: "native-history".into(),
             observed_at: "2026-11-10T08:01:00Z".into(),
             metadata_from: None,
+            records: Some(true),
             intervals: vec![culprit_model::time::TelemetryInterval {
                 native_id: "native-interval-1".into(),
                 from: from.into(),

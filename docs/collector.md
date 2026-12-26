@@ -1734,8 +1734,13 @@ If the collector or its database was away for longer, the intervals that closed 
 last two hours are read, the oldest one first. They make way again for every new hour. The collector goes back 24
 hours at most. Each of these intervals can use the database for up to 12 minutes, so a full day takes less than five
 hours of reading beside the current work. Whatever is older becomes a recorded gap, which
-`culprit collect gaps` lists. Before the first start nothing was missed, so the first read covers two hours. If
-Query Store has already deleted an interval, it looks the same as an hour without any query, and no gap says so.
+`culprit collect gaps` lists. Before the first start nothing was missed, so the first read covers two hours.
+
+Between two intervals there can be a time for which Query Store has none. Because the collector itself sends queries, that
+rarely happens in a database that it watches. `culprit collect gaps` lists that time too. It says that the database didn't
+record anything then only if Query Store was read-only at every look, from within 30 minutes of the start to within 30
+minutes of the end. Otherwise it says that the reason isn't known. The interval may have been deleted, Query Store may have
+been off, or no query may have run.
 
 An interval that can't be read holds back no other one. After three failed tries it makes way, and the collector tries it
 again later: first after five minutes, then after longer pauses of up to an hour. A busy or unreachable server, a refused

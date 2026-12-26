@@ -154,6 +154,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
             source: "query_store".into(),
             observed_at: "2026-11-10T12:00:00Z".into(),
             metadata_from: Some(request.from.clone()),
+            records: Some(true),
             intervals: if same_day { vec![interval(10), interval(11)] } else { vec![] },
             next_cursor: None,
         };

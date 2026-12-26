@@ -197,6 +197,10 @@ pub enum FleetGapReason {
     NativeRetention,
     /// Every try failed until the collector no longer went back that far.
     ReadFailed,
+    /// The source said at that time that it doesn't record.
+    NotRecorded,
+    /// The source has no interval for that time, and nobody knows why.
+    NoInterval,
 }
 
 /// Bounds identify work whose coverage is missing or incomplete, not a fabricated count of lost native events.

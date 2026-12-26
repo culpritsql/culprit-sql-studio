@@ -107,6 +107,7 @@ impl TelemetryProvider for NativeProvider {
             source: "query_store".into(),
             observed_at: culprit_collector::clock::now().to_rfc3339(),
             metadata_from: Some(request.from.clone()),
+            records: Some(true),
             intervals: vec![],
             next_cursor: None,
         })

@@ -83,6 +83,10 @@ struct Shard {
     polls: Mutex<BTreeMap<String, Vec<DateTime<Utc>>>>,
     /// How far back the schedule looks, and what it reconciles, in seconds.
     history: (u32, u32),
+    /// The hours for which the source has no interval.
+    unrecorded: BTreeSet<&'static str>,
+    /// When it says that it doesn't record.
+    stops: Option<std::ops::Range<DateTime<Utc>>>,
     captures: Mutex<Vec<Captured>>,
     /// The plans each read asked for, and whether it got them.
     reads: Mutex<Vec<(Vec<String>, bool)>>,
@@ -106,6 +110,8 @@ impl Shard {
             lists: Mutex::default(),
             polls: Mutex::default(),
             history: (7_200, 7_200),
+            unrecorded: BTreeSet::new(),
+            stops: None,
             captures: Mutex::default(),
             reads: Mutex::default(),
             gate: SourceGate::default(),
@@ -207,10 +213,11 @@ impl FleetBackend<BuiltinCaptureFiles> for Shard {
         let (from, until) = request.bounds()?;
         let mut epoch = self.epoch.lock().unwrap();
         *epoch += u32::from(request.cursor.is_some() && std::mem::take(&mut *self.moves_in_list.lock().unwrap()));
-        let now = self.now.lock().unwrap().to_rfc3339();
+        let now = *self.now.lock().unwrap();
+        let records = Some(self.stops.as_ref().is_none_or(|stops| !stops.contains(&now)));
         // A cursor belongs to the server that wrote it.
         let (observed_at, after) = match &request.cursor {
-            None => (now, 0),
+            None => (now.to_rfc3339(), 0),
             Some(cursor) => {
                 let (owner, observed_at, after): (u32, String, usize) = serde_json::from_str(cursor).unwrap();
                 if owner != *epoch {
@@ -227,6 +234,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Shard {
                 from: start.to_rfc3339(),
                 until: (start + TimeDelta::hours(1)).to_rfc3339(),
             })
+            .filter(|interval| !self.unrecorded.contains(interval.native_id.as_str()))
             .skip(after)
             .collect::<Vec<_>>();
         if self.wrong_lists == Some(connection) {
@@ -245,6 +253,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Shard {
             next_cursor: more.then(|| serde_json::to_string(&(*epoch, &observed_at, after + limit)).unwrap()),
             observed_at,
             metadata_from: None,
+            records,
             intervals,
         })
     }
@@ -709,6 +718,23 @@ async fn an_hour_that_failed_until_its_database_deleted_it_is_a_gap() {
     let [gap] = gaps.as_slice() else { panic!("{gaps:?}") };
     assert_eq!(gap.reason, FleetGapReason::NativeRetention);
     assert!(matches!(&gap.range, TelemetryRange::NativeInterval { interval } if interval.native_id == "09"), "{gap:?}");
+}
+
+#[tokio::test]
+async fn an_hour_that_the_database_didnt_record_is_a_gap_with_the_reason_that_is_known() {
+    for (stops, reason) in
+        [(Some(at("11:05:00")..at("12:10:00")), FleetGapReason::NotRecorded), (None, FleetGapReason::NoInterval)]
+    {
+        let shard = Shard { first_hour: 8, unrecorded: ["11"].into(), stops, ..Shard::new(1) };
+        let root = tempfile::tempdir().unwrap();
+        run_in(root.path(), &shard, &["pool"], at("10:05:00"), at("14:30:00")).await;
+        let gaps = saved_gaps(root.path(), &shard).await;
+        let [gap] = gaps.as_slice() else { panic!("{gaps:?}") };
+        let TelemetryRange::TimeWindow { from, until } = &gap.range else { panic!("{gap:?}") };
+        let hour = [from, until].map(|time| work::parse_time(time).unwrap());
+        assert_eq!((hour, gap.reason), ([at("11:00:00"), at("12:00:00")], reason));
+        assert!(shard.by_hour().contains_key(&("db0".to_owned(), "12".to_owned())), "the next hour is read as usual");
+    }
 }
 
 #[tokio::test]

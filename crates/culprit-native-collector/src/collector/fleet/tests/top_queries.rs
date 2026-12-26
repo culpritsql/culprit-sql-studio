@@ -199,6 +199,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Shard {
             next_cursor: None,
             observed_at: self.now.lock().unwrap().to_rfc3339(),
             metadata_from: None,
+            records: Some(true),
             intervals,
         })
     }

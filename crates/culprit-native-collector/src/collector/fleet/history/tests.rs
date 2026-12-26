@@ -31,6 +31,7 @@ fn scan(until: &str, end: &str, length: TimeDelta) -> Scan {
             source: "query-store".into(),
             observed_at: at(until).to_rfc3339(),
             metadata_from: None,
+            records: Some(true),
             intervals: vec![interval(1), interval(0)],
             next_cursor: None,
         }),

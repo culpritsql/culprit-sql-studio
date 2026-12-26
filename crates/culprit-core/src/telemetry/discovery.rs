@@ -47,6 +47,7 @@ mod tests {
             source: crate::source_id::QUERY_STORE.into(),
             observed_at: "2026-11-10T08:01:00Z".into(),
             metadata_from: Some("2026-11-01T00:00:00Z".into()),
+            records: Some(true),
             intervals: vec![TelemetryInterval {
                 native_id: "17".into(),
                 from: "2026-11-10T06:00:00Z".into(),

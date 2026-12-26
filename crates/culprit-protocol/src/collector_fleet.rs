@@ -106,6 +106,8 @@ pub struct IntervalDiscoveryPage {
     pub observed_at: String,
     /// Earliest native interval metadata still present. It does not establish that runtime or waits were retained.
     pub metadata_from: Option<String>,
+    /// Whether the source records at the moment. `None` if it doesn't say.
+    pub records: Option<bool>,
     pub intervals: Vec<TelemetryInterval>,
     pub next_cursor: Option<String>,
 }
