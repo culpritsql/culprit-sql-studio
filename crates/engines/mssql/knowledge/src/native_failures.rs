@@ -1,6 +1,5 @@
 //! What a retained event establishes about a request.
 
-#[cfg(feature = "plan-codecs")]
 pub mod reads;
 use culprit_check_kit::sections::failures::{FailureView, entry};
 use culprit_model::{i18n::ReportText, message};

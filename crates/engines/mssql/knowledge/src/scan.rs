@@ -1,23 +1,17 @@
 //! Settled native originals from the common scan shared by every selected Query Store population.
-#[cfg(feature = "plan-codecs")]
 pub mod acquisition;
-#[cfg(feature = "plan-codecs")]
 pub mod areas;
 pub mod catalog;
 pub mod coverage;
-#[cfg(feature = "plan-codecs")]
 mod populations;
 pub mod resources;
-#[cfg(feature = "plan-codecs")]
 mod server;
-#[cfg(feature = "plan-codecs")]
 pub mod signals;
 
-#[cfg(all(feature = "plan-codecs", feature = "native-test-support"))]
+#[cfg(feature = "native-test-support")]
 pub mod fixtures {
     pub use super::populations::{WorkloadPart, acquire, collect_workload, failed_part};
 }
-#[cfg(feature = "plan-codecs")]
 fn target(sessions: &impl ScanSessions, probe: &crate::probe::Probe) -> culprit_protocol::CollectionTarget {
     let (host, port) = sessions.endpoint();
     culprit_model::DatabaseIdentity::server(crate::ID, &probe.database, host, port, None).into()

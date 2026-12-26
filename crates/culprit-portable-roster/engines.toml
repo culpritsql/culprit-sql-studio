@@ -91,7 +91,6 @@ over = ["Activity", "Source", "Row"]
 answers = ["samples", "request_work", "jobs", "failures", "questions", "recovery", "failure_files", "wording", "definitions", "investigations", "replication"]
 datasets = true
 signal = "diagnostic_signal::MssqlDiagnosticSignal"
-features = ["plan-codecs"]
 reports = "own_reports::MssqlReport"
 prepared = "own_checks::MssqlPrepared"
 

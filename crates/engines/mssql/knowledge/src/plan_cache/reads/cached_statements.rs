@@ -1,7 +1,6 @@
 //! Native statement identity, database ownership and provenance shared by cache projections.
 pub mod acquisition_frame;
 pub mod details;
-#[cfg(feature = "plan-codecs")]
 mod statement;
 use crate::plan_cache::runtime::{CachedStatementContext, CachedStatementIdentity};
 use crate::row::{NativeRow, RowError, integer, invalid_data, optional_boolean, optional_count, optional_text, text};
@@ -10,7 +9,6 @@ use culprit_model::dialect::GrammarProfile;
 use culprit_protocol::CollectionStop;
 pub use details::read as details;
 pub use details::{selectors_per_read as detail_selectors_per_read, sql as detail_sql};
-#[cfg(feature = "plan-codecs")]
 pub use statement::native_statement_from_prefix;
 
 pub fn relation() -> &'static str {

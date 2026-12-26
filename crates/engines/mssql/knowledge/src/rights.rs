@@ -11,7 +11,7 @@
 use culprit_model::error::DeclaredRight;
 
 // Its tests go through the capture recipes.
-#[cfg(all(test, feature = "plan-codecs"))]
+#[cfg(test)]
 mod tests;
 
 pub(crate) const SINCE_2022: &str = "SQL Server 2022+";

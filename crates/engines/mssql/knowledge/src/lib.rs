@@ -15,7 +15,6 @@ pub mod activity;
 pub mod agent_jobs;
 pub mod analysis_policy;
 pub mod backup_history;
-#[cfg(feature = "plan-codecs")]
 pub mod capture_recipes;
 mod capture_room;
 pub mod catalog;
@@ -51,7 +50,6 @@ mod native_time;
 pub mod operational_sections;
 pub mod operations;
 pub mod own_checks;
-#[cfg(feature = "plan-codecs")]
 mod own_logs;
 pub mod own_reports;
 pub mod own_rows;
@@ -78,7 +76,6 @@ pub mod request_work;
 pub mod resources;
 pub mod rights;
 pub mod row;
-#[cfg(feature = "plan-codecs")]
 pub mod safety;
 pub mod scan;
 pub mod secondary_recovery;

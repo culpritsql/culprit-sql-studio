@@ -70,7 +70,5 @@ pub(super) fn decode(row: &NativeRow) -> Result<Option<NativeCounterSet>> {
     Ok(Some(sample))
 }
 
-#[cfg(feature = "plan-codecs")]
 pub mod native;
-#[cfg(feature = "plan-codecs")]
 pub use native::{read_history, read_pools};

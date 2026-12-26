@@ -54,7 +54,6 @@ impl<'a> Definition<'a> {
 }
 
 impl<'a> StoredStatement<'a> {
-    #[cfg(feature = "plan-codecs")]
     pub(super) fn definition(&self) -> Definition<'a> {
         self.0
     }

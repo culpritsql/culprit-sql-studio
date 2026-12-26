@@ -1,5 +1,4 @@
 //! Rows and authority from streamed SQL Server reads that belong to one database.
-#[cfg(feature = "plan-codecs")]
 pub mod capture;
 use crate::{
     dataset::MssqlDataset, query_store::compilation::MssqlQueryCompilation, read_sources,

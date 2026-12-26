@@ -20,7 +20,6 @@ const LARGEST_PAGE_ROWS: usize = 1_000;
 const MAX_PAGES: u32 = 12;
 const AUTHORITY_AND_RECHECK: u32 = 10;
 /// Each page is charged once for admission and once for the seek.
-#[cfg(any(test, feature = "plan-codecs"))]
 pub(crate) const MAX_QUERIES: u32 = AUTHORITY_AND_RECHECK + 2 * MAX_PAGES;
 
 /// A catalog in the order of its object IDs, and of the IDs of what belongs to an object.

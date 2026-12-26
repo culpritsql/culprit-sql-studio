@@ -9,7 +9,7 @@ publish.workspace = true
 
 [dependencies]
 culprit-clickhouse-knowledge = { path = "../engines/clickhouse/knowledge" }
-culprit-mssql = { path = "../engines/mssql/knowledge", features = ["plan-codecs"] }
+culprit-mssql = { path = "../engines/mssql/knowledge" }
 culprit-mysql-knowledge = { path = "../engines/mysql/knowledge" }
 culprit-postgres-knowledge = { path = "../engines/postgres/knowledge" }
 culprit-sqlite-knowledge = { path = "../engines/sqlite/knowledge" }

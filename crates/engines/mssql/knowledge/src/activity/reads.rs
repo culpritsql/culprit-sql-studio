@@ -1,6 +1,5 @@
 //! Identity, observation authority and SQL for native activity reads.
 pub mod action;
-#[cfg(feature = "plan-codecs")]
 pub mod held;
 pub mod waits;
 use crate::row::{NativeRow, integer, invalid_data, text};

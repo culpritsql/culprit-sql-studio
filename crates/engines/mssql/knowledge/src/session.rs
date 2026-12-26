@@ -249,13 +249,11 @@ pub trait SqlServerSession: Send {
 
 /// Consecutive native reads share a stop condition. Passing an unpolled future
 /// allows the series to skip dispatch entirely after cancellation or owner loss.
-#[cfg(feature = "plan-codecs")]
 #[derive(Default)]
 pub(crate) struct ReadSeries {
     stopped: Option<Error>,
 }
 
-#[cfg(feature = "plan-codecs")]
 impl ReadSeries {
     pub fn stopped(&self) -> bool {
         self.stopped.is_some()

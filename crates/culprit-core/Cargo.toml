@@ -12,7 +12,7 @@ test-support = ["culprit-evidence/test-support", "dep:flate2", "serde_json/raw_v
 [dependencies]
 culprit-model = { path = "../culprit-model", default-features = false, features = ["locales", "native-profile"] }
 culprit-clickhouse-knowledge.workspace = true
-culprit-mssql = { workspace = true, features = ["plan-codecs"] }
+culprit-mssql.workspace = true
 culprit-mysql-knowledge.workspace = true
 culprit-protocol.workspace = true
 culprit-plans.workspace = true

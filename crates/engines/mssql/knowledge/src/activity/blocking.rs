@@ -3,9 +3,7 @@ use super::MssqlActivityPoint;
 use culprit_model::Result;
 use culprit_protocol::{CollectionStop, CollectionTarget, SourcePartition, activity::ACTIVITY_SESSIONS_SOURCE};
 
-#[cfg(feature = "plan-codecs")]
 mod lookup;
-#[cfg(feature = "plan-codecs")]
 pub use lookup::BlockingLookup;
 
 pub const SOURCE: &str = "mssql-blocking";

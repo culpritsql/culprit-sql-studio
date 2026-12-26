@@ -85,7 +85,6 @@ impl Layout {
         )
     }
 
-    #[cfg(feature = "plan-codecs")]
     /// With the option for sequential keys and without it, as on a server before 2019.
     pub(crate) fn declared_layouts() -> [Self; 2] {
         let columns: BTreeSet<_> = Self::column_names().map(str::to_owned).collect();

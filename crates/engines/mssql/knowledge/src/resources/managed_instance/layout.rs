@@ -89,7 +89,6 @@ impl Layout {
         Self::with_every_column(Availability::Unsupported)
     }
     /// A server that lacks an optional column gets NULL in its place.
-    #[cfg(feature = "plan-codecs")]
     pub(crate) fn complete() -> Self {
         Self::with_every_column(Availability::Available)
     }

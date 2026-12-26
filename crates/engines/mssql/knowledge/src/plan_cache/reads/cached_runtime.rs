@@ -25,7 +25,6 @@ pub fn native_suffix(metric: CachedRuntimeMetric) -> &'static str {
         CachedRuntimeMetric::SpilledPages => "spills",
     }
 }
-#[cfg(feature = "plan-codecs")]
 pub(crate) fn templates() -> Vec<String> {
     std::iter::once(Layout::sql()).chain(Layout::ALL.iter().map(acquisition_sql)).collect()
 }

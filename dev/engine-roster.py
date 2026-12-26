@@ -37,7 +37,6 @@ class Knowledge:
     fact: str
     over: tuple[str, ...]
     answers: tuple[str, ...]
-    features: tuple[str, ...]
     reports: str | None
     prepared: str | None
     datasets: bool
@@ -119,7 +118,7 @@ def parse_codecs(field: str, rows: object) -> tuple[Codec, ...]:
 
 def parse_knowledge(tag: str, row: object) -> Knowledge:
     fields = {"package", "fact", "over", "answers"}
-    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"features", "reports", "prepared", "datasets", "signal"}:
+    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"reports", "prepared", "datasets", "signal"}:
         raise ValueError(f"{tag}: knowledge must declare {', '.join(sorted(fields))}")
     package, fact, reports = row["package"], row["fact"], row.get("reports")
     prepared, signal = row.get("prepared"), row.get("signal")
@@ -128,7 +127,7 @@ def parse_knowledge(tag: str, row: object) -> Knowledge:
     for field, path in (("fact", fact), ("reports", reports), ("prepared", prepared), ("signal", signal)):
         if field in row and (not isinstance(path, str) or not re.fullmatch(r"(?:[a-z][a-z0-9_]*::)*[A-Z][A-Za-z0-9]*", path)):
             raise ValueError(f"{tag}: {field} must be the path of a Rust type")
-    for field in ("over", "answers", "features"):
+    for field in ("over", "answers"):
         values = row.get(field, [])
         if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
             raise ValueError(f"{tag}: {field} must be an array of names")
@@ -137,7 +136,7 @@ def parse_knowledge(tag: str, row: object) -> Knowledge:
         raise ValueError(f"{tag}: over must name types of the host")
     if type(row.get("datasets", False)) is not bool:
         raise ValueError(f"{tag}: datasets must say whether the engine has datasets and questions of its own")
-    return Knowledge(package, fact, tuple(row["over"]), tuple(row["answers"]), tuple(row.get("features", ())), reports, prepared,
+    return Knowledge(package, fact, tuple(row["over"]), tuple(row["answers"]), reports, prepared,
                      row.get("datasets", False), signal)
 
 
@@ -495,9 +494,8 @@ def render_knowledge_cargo(manifest: Manifest) -> str:
         "[dependencies]",
     ]
     for owner in owners:
-        features = "".join(f", features = {json.dumps(list(owner.knowledge.features))}" for _ in owner.knowledge.features[:1])
         path = f"../{owner.path.removeprefix('crates/').removesuffix('portable')}knowledge"
-        lines.append(f'{owner.knowledge.package} = {{ path = "{path}"{features} }}')
+        lines.append(f'{owner.knowledge.package} = {{ path = "{path}" }}')
     return "\n".join([*lines, ""])
 
 

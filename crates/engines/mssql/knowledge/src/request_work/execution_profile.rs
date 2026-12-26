@@ -38,7 +38,6 @@ mod input_rows;
 mod operator_context;
 mod operators;
 mod output_rows;
-#[cfg(feature = "plan-codecs")]
 pub mod projection;
 mod proofs;
 mod relational_inputs;

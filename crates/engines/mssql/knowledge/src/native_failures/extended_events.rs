@@ -115,7 +115,6 @@ pub type MssqlExtendedEventsSnapshot =
     culprit_model::native_failures::NativeFailureBatch<MssqlExtendedEventObservation>;
 
 /// Read a supplied file of Extended Events. The file claims no feed and no server.
-#[cfg(feature = "plan-codecs")]
 pub fn decode_supplied<Job>(
     log: &culprit_protocol::own_logs::SuppliedLog<'_>,
     format: culprit_mssql_portable::plan::ExtendedEventsFormat,
