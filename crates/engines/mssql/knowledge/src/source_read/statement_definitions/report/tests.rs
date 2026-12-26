@@ -63,15 +63,13 @@ fn an_expected_number_of_rows_is_never_called_wrong() {
 #[test]
 fn a_plan_that_has_left_the_cache_takes_nothing_back() {
     let gone = "Session 56 had 1.0 MB of query memory reserved. The server had already removed the plan of this \
-                statement when Culprit asked for it, so nobody knows which of its steps needed that much.";
+                statement when Culprit asked for it, so nobody knows its steps.";
     assert_eq!(words(1024, 0, None, SourceState::Empty), gone);
     let mut without_body = plan(0, 0);
     without_body.plan.payload = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
     assert_eq!(words(1024, 0, Some(without_body), SourceState::Collected), gone);
     let unfinished = words(1024, 0, None, SourceState::Partial);
-    assert!(unfinished.ends_with(
-        "The read of the plans didn't finish, so nobody knows which step of this statement needed that much."
-    ));
+    assert!(unfinished.ends_with("The read of the plans didn't finish, so nobody knows the steps of this statement."));
     let mut large = plan(0, 0);
     large.plan.payload = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized };
     let large = words(1024, 0, Some(large), SourceState::Collected);
