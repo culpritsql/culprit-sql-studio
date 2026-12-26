@@ -4518,7 +4518,7 @@
   "core.waits.category.rpc.gist": "Waiting for remote storage operations or catalog requests.",
   "core.waits.category.rpc.label": "Distributed RPCs",
   "core.waits.category.rpc.meaning": "Waiting for remote storage operations or catalog requests. Native session events identify these waits; statement RPC timings can overlap and are not exclusive wait shares.",
-  "core.waits.category.storage.gist": "Waiting for native storage reads or writes, including RocksDB operations.",
+  "core.waits.category.storage.gist": "Waiting for native storage reads or writes.",
   "core.waits.category.storage.label": "Storage I/O",
   "core.waits.category.storage.meaning": "Waiting for native storage reads or writes. These are session observations, not page or buffer measurements.",
   "core.waits.category.workers.gist": "Requests queued for an execution worker.",
