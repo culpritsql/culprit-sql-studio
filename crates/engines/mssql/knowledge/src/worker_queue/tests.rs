@@ -1,16 +1,17 @@
 //! When waiting for a worker is a problem of this database, and how bad it is.
 use super::assess;
 use crate::tests::healthy;
+use culprit_check_kit::test_support::{ScanFixture, counted_for};
 use culprit_check_kit::worker_queue::WorkerQueue;
 use culprit_model::{
-    MeasurementScope, Platform, Severity,
+    CounterStart, MeasurementScope, Platform, Severity,
     finding::Confidence,
     resources::{Signal, SignalUnit, signal_id},
     waits::{SignalScope, WaitClass, WaitStat},
 };
 
-/// `now` tasks of the database wait for a worker. Since the start `hours` ago, the server's tasks waited `an_hour`
-/// milliseconds for each hour, and the statements of this database `own` in all.
+/// `now` tasks of the database wait for a worker. Since the start `hours` ago, which may be unknown, the server's tasks
+/// waited `an_hour` milliseconds for each hour, and the statements of this database `own` in all.
 fn queue(now: Option<f64>, an_hour: Option<f64>, hours: Option<f64>, own: f64, azure: bool) -> Option<WorkerQueue> {
     let scan = healthy()
         .query("orders", "SELECT * FROM app.orders", |query| {
@@ -23,26 +24,27 @@ fn queue(now: Option<f64>, an_hour: Option<f64>, hours: Option<f64>, own: f64, a
             }];
         })
         .pressure(|pressure| {
-            pressure.uptime_hours = hours;
-            let mut push = |key, value, unit, scope, measured| {
-                let mut signal = Signal::new(key, "", value, unit, scope);
-                signal.measurement_scope = Some(measured);
-                pressure.signals.push(signal);
+            let mut push = |key, value, unit, scope, measured, counted_from| {
+                let signal = Signal::new(key, "", value, unit, scope);
+                pressure.signals.push(Signal { measurement_scope: Some(measured), counted_from, ..signal });
             };
             if let Some(now) = now {
                 let (unit, scope) = (SignalUnit::Count, SignalScope::Now);
-                push(signal_id::THREADPOOL_WAITING, now, unit, scope, MeasurementScope::Database);
+                push(signal_id::THREADPOOL_WAITING, now, unit, scope, MeasurementScope::Database, None);
             }
             if let Some(an_hour) = an_hour {
                 let measured = if azure { MeasurementScope::Database } else { MeasurementScope::Server };
-                let (unit, scope) = (SignalUnit::Milliseconds, SignalScope::SinceStartup);
-                push(signal_id::THREADPOOL_WAIT_MS, an_hour * hours.unwrap_or(10.0), unit, scope, measured);
+                let (unit, scope) = (SignalUnit::Milliseconds, SignalScope::Cumulative);
+                let start =
+                    hours.and_then(|hours| counted_for(hours, ScanFixture::TAKEN_AT, CounterStart::ServerStart));
+                push(signal_id::THREADPOOL_WAIT_MS, an_hour * hours.unwrap_or(10.0), unit, scope, measured, start);
             }
         })
         .with(|fields| fields.server.platform = azure.then_some(Platform::AzureSqlDatabase))
         .admit();
     let fields = scan.base().fields();
-    assess(&fields.server, fields.pressure.as_ref().unwrap(), fields.workload.as_ref().unwrap().queries.iter())
+    let queries = fields.workload.as_ref().unwrap().queries.iter();
+    assess(&fields.server, fields.pressure.as_ref().unwrap(), fields.taken_at.as_str(), queries)
 }
 
 const DAY: Option<f64> = Some(24.0);
@@ -63,7 +65,7 @@ fn a_task_that_waits_now_is_reported_with_little_confidence() {
 fn the_servers_history_counts_only_with_waits_of_this_database() {
     let past = |an_hour, hours, own| queue(None, Some(an_hour), hours, own, false);
     let found = past(10_000.0, DAY, OWN).unwrap();
-    assert_eq!((found.waiting, found.per_hour, found.history), (0.0, Some(10_000.0), true));
+    assert_eq!((found.waiting, found.per_hour, found.hours, found.history), (0.0, Some(10_000.0), DAY, true));
     assert_eq!((found.severity, found.confidence), (Severity::Low, Confidence::Medium));
     assert!(past(9_999.0, DAY, OWN).is_none());
     assert!(past(10_000.0, DAY, OWN - 1.0).is_none(), "another database waited");

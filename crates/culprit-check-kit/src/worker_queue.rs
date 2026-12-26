@@ -7,6 +7,8 @@ use culprit_model::{EngineOwners, Severity, finding::Confidence, t};
 pub struct WorkerQueue {
     pub waiting: f64,
     pub total: Option<f64>,
+    /// The hours in which that total was counted, at the most.
+    pub hours: Option<f64>,
     pub per_hour: Option<f64>,
     pub history: bool,
     pub severity: Severity,
@@ -26,4 +28,4 @@ pub struct WorkerPressureWords {
     pub queue: Option<QueueWords>,
 }
 
-pub type QueueWords = fn(WorkerQueue, Option<f64>, &str) -> crate::Words;
+pub type QueueWords = fn(WorkerQueue, &str) -> crate::Words;

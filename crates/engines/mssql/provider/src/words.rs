@@ -479,16 +479,17 @@ fn server_signals() {
     .map(|(k, v)| (k.to_string(), v))
     .collect();
     assert_eq!(
-        signals(&counter_signals(&counters, false)),
+        signals(&counter_signals(&counters, false, None)),
         "Plans compiled: The counter lifetime is unknown, so this ratio does not establish compilation pressure.
 Plans recompiled: -
 Page life expectancy: how long a page stays in memory once read: five minutes or more is healthy; under a minute means pages leave memory soon after they're read, often because of large scans"
     );
     let shared = "covers every database on the server behind this one (its elastic pool's, if it has one), so it isn't graded here";
     assert_eq!(
-        signals(&counter_signals(&counters, true)),
+        signals(&counter_signals(&counters, true, Some(36_000.0))),
         format!(
-            "Plans compiled (whole server): {shared}
+            "Batch requests (whole server): {shared}
+Plans compiled (whole server): {shared}
 Plans recompiled (whole server): {shared}
 Page life expectancy (whole server): {shared}"
         )

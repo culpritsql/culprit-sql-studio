@@ -11,7 +11,7 @@ use crate::{
     session::SqlServerSession,
     sources,
 };
-use culprit_model::{Capability, CountedFrom, CounterStart, Coverage, catalog::MissingIndex};
+use culprit_model::{Capability, Coverage, catalog::MissingIndex};
 
 #[derive(Default)]
 pub struct SchemaPart {
@@ -80,11 +80,7 @@ async fn date_table_usage(
         return;
     }
     match reads::server_start::read(client).await {
-        Ok(at) => {
-            for table in tables {
-                table.row.counted_from = Some(CountedFrom { at: at.clone(), proof: CounterStart::ServerStart });
-            }
-        }
+        Ok(started) => tables.iter_mut().for_each(|table| table.row.counted_from = Some(started.from.clone())),
         Err(error) => outcome.source_failed(&sources::SERVER_START, &error),
     }
 }

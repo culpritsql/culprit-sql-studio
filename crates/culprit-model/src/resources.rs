@@ -441,6 +441,11 @@ pub struct Signal {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub counted_hours: Option<f64>,
+    /// The earliest moment from which the server can have counted this value, so that no rate over it is too high.
+    /// `counted_hours` is the time that is sure instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub counted_from: Option<crate::CountedFrom>,
     pub label_message: crate::i18n::Message,
 }
 
@@ -490,6 +495,7 @@ impl Signal {
             measurement_scope: None,
             limit: None,
             counted_hours: None,
+            counted_from: None,
             label_message: message,
         }
     }
@@ -497,6 +503,11 @@ impl Signal {
     /// A clock that ran backwards says nothing.
     pub fn counted_for(self, hours: Option<f64>) -> Self {
         Self { counted_hours: hours.filter(|hours| hours.is_finite() && *hours >= 0.0), ..self }
+    }
+
+    /// The hours that the server can have counted this value at the most.
+    pub fn hours_at_most(&self, taken_at: &str) -> Option<f64> {
+        self.counted_from.as_ref()?.hours_until(taken_at)
     }
 
     /// Record the source's explanation without grading the value during acquisition.

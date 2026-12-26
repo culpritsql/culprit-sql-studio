@@ -171,9 +171,9 @@ fn decision(case: WorkerCase) -> Decision<WorkerCase> {
     }
 }
 
-fn neutral_queue_words(queue: WorkerQueue, uptime_hours: Option<f64>, engine: &str) -> Words {
+fn neutral_queue_words(queue: WorkerQueue, engine: &str) -> Words {
     use culprit_check_kit::worker_queue::seen_once;
-    let WorkerQueue { waiting, total, per_hour, history, .. } = queue;
+    let WorkerQueue { waiting, total, hours, per_hour, history, .. } = queue;
     let count = format::count(waiting);
     let title = if waiting > 0.0 {
         t!("check.worker_pressure.title.waiting", n = waiting, count = &count)
@@ -181,7 +181,7 @@ fn neutral_queue_words(queue: WorkerQueue, uptime_hours: Option<f64>, engine: &s
         t!(
             "check.worker_pressure.title.waited",
             time = format::duration(total.unwrap_or(0.0)),
-            since = uptime_words(uptime_hours, engine, false)
+            since = uptime_words(hours, engine, false)
         )
     };
     let mut words = Words { title, ..Default::default() };
@@ -189,7 +189,7 @@ fn neutral_queue_words(queue: WorkerQueue, uptime_hours: Option<f64>, engine: &s
     if history {
         parts.push(t!(
             "check.worker_pressure.summary.history",
-            since = uptime_words(uptime_hours, engine, true),
+            since = uptime_words(hours, engine, true),
             time = format::duration(total.unwrap_or(0.0)),
             per_hour = format::duration(per_hour.unwrap_or(0.0))
         ));
@@ -212,8 +212,8 @@ fn words(input: &WorkerCase, server: &ServerInfo, policy: &WorkerPressureWords) 
     let labels = metrics(&input.case).map(|(key, _, _)| culprit_model::i18n::t(key, &[])).collect();
     if let WorkerPressure::Threadpool(queue) = input.case {
         let mut words = match policy.queue {
-            Some(queue_words) => queue_words(queue, input.uptime_hours, engine),
-            None => neutral_queue_words(queue, input.uptime_hours, engine),
+            Some(queue_words) => queue_words(queue, engine),
+            None => neutral_queue_words(queue, engine),
         };
         words.metric_labels = labels;
         return words;

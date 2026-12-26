@@ -1,8 +1,8 @@
-use super::startup_wait;
 use super::{
     Confidence, Finding, MINUTE_MS, Pressure, Snapshot, WaitClass, checkpoint_pressure, compile_pressure, format,
     held_cleanup, memory_grant, memory_queue, network_wait, row_lock_waits, tier_limit, worker_pressure,
 };
+use super::{started, startup_wait};
 use crate::analysis::waits::snapshot_with;
 use crate::{ResourceSample, WaitStat};
 use culprit_model::Counter;
@@ -17,15 +17,10 @@ use culprit_postgres_knowledge::facts as postgres;
 fn with_signals(engine: culprit_model::EngineId, signals: Vec<Signal>) -> Snapshot {
     let mut s = snapshot_with(engine);
     s.pressure = Some(Pressure {
-        base: culprit_model::resources::Pressure {
-            uptime_hours: Some(72.0),
-            signals,
-            oldest_transaction: None,
-            ..Default::default()
-        },
+        base: culprit_model::resources::Pressure { signals, ..Default::default() },
         ..Default::default()
     });
-    s
+    started(s, 72.0)
 }
 
 fn sig(key: &str, value: f64) -> Signal {
@@ -181,6 +176,9 @@ fn resettable_worker_and_grant_wait_totals_do_not_borrow_server_uptime() {
     let owner = crate::analysis::test_engine_access(&snapshot).resolved();
     snapshot.server.set_platform_in(Some(culprit_model::platform::Platform::AzureSqlDatabase), owner).unwrap();
     snapshot.waits.clear();
+    let pressure = snapshot.pressure.as_mut().unwrap();
+    pressure.uptime_hours = Some(72.0);
+    pressure.signals.iter_mut().for_each(|signal| signal.counted_from = None);
     assert!(worker_pressure(&snapshot).is_empty());
     assert!(memory_queue(&snapshot).is_empty());
 }
@@ -218,6 +216,19 @@ fn a_single_pending_grant_is_low_and_grant_history_is_at_most_medium() {
     );
 }
 
+/// One statement that this database sends with 900 different values.
+fn literals() -> Vec<culprit_model::workload::QueryFamily> {
+    vec![culprit_model::workload::QueryFamily {
+        key: "0xAB".into(),
+        sample: "SELECT * FROM orders WHERE id = 42".into(),
+        variants: 900.0,
+        executions: 900.0,
+        total_time_ms: 9_000.0,
+        cached_bytes: None,
+        query_ids: Vec::new(),
+    }]
+}
+
 #[test]
 fn compile_pressure_needs_load_and_ratio() {
     let mut s = with_signals(
@@ -227,15 +238,7 @@ fn compile_pressure_needs_load_and_ratio() {
     // The server-wide ratio alone establishes no compilation problem in this database.
     assert!(compile_pressure(&s).is_empty());
     // This database sends one statement with different literal values: it's a likely source.
-    s.query_families = vec![culprit_model::workload::QueryFamily {
-        key: "0xAB".into(),
-        sample: "SELECT * FROM orders WHERE id = 42".into(),
-        variants: 900.0,
-        executions: 900.0,
-        total_time_ms: 9_000.0,
-        cached_bytes: None,
-        query_ids: Vec::new(),
-    }];
+    s.query_families = literals();
     let f = compile_pressure(&s);
     assert!(f[0].title.contains("31% of batches (about 2.2K a minute)"), "{}", f[0].title);
     // Shared historical context does not attribute CPU cost to this database.
@@ -266,19 +269,16 @@ fn shared_compile_counters_raise_nothing() {
         ..sig("compiles-per-batch", 45.0)
     };
     let mut s = with_signals(culprit_portable_roster::engine_ids::MSSQL, vec![shared, sig("batch-requests", 300.0)]);
+    s.query_families = literals();
+    assert!(!compile_pressure(&s).is_empty());
+    // Under an hour since the start there is no rate to judge.
+    assert!(compile_pressure(&started(s.clone(), 0.4)).is_empty());
     {
         let server = &mut s.server;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(culprit_model::platform::Platform::AzureSqlDatabase), owner).unwrap()
     };
-    assert!(compile_pressure(&s).is_empty());
-    // Under an hour since the start there is no rate to judge.
-    let mut s = with_signals(
-        culprit_portable_roster::engine_ids::MSSQL,
-        vec![graded("compiles-per-batch", 45.0), sig("batch-requests", 300.0)],
-    );
-    s.pressure.as_mut().unwrap().uptime_hours = Some(0.4);
     assert!(compile_pressure(&s).is_empty());
 }
 
@@ -464,8 +464,8 @@ fn threadpool_waits_since_startup_are_totals_not_rates() {
     );
     s.server.platform = Some(culprit_model::platform::Platform::AzureSqlDatabase);
     s.pressure.as_mut().unwrap().signals[0].measurement_scope = Some(MeasurementScope::Database);
-    s.pressure.as_mut().unwrap().uptime_hours = Some(0.5);
-    assert!(worker_pressure(&s).is_empty());
+    assert!(!worker_pressure(&s).is_empty());
+    assert!(worker_pressure(&started(s, 0.5)).is_empty());
 }
 
 #[test]
@@ -664,7 +664,6 @@ fn mysql_row_lock_attribution_uses_the_admitted_statement_and_isolation() {
 #[test]
 fn measured_zero_query_waits_do_not_shorten_the_clock_of_server_memory_waits() {
     let mut s = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
-    s.pressure.get_or_insert_default().uptime_hours = Some(100.0);
     s.workload.as_mut().unwrap().window_hours = Some(1.0);
     s.workload.as_mut().unwrap().queries[0].waits = vec![crate::WaitStat {
         mechanism: None,
@@ -674,24 +673,24 @@ fn measured_zero_query_waits_do_not_shorten_the_clock_of_server_memory_waits() {
         tasks: None,
     }];
     use culprit_check_kit::wait_policy::DatabaseWaitWindow;
-    let window = |snapshot: &Snapshot| {
+    let window = |snapshot: &Snapshot, counted| {
         let pair = snapshot.checked_pair().unwrap();
         let supplied = culprit_check_kit::Contributions::default();
         let engine = crate::analysis::checks::signals::test_access(snapshot).resolved();
         let scan =
             culprit_check_kit::Scan::open(pair.base(), engine, &supplied, crate::engines::builtin_analysis_policies())
                 .unwrap();
-        DatabaseWaitWindow::for_scan(&scan)
+        DatabaseWaitWindow::for_scan(&scan, counted)
     };
-    assert_eq!(window(&s), DatabaseWaitWindow::Uptime(Some(100.0)));
+    assert_eq!(window(&s, Some(100.0)), DatabaseWaitWindow::SinceStart(Some(100.0)));
     let query = &mut s.workload.as_mut().unwrap().queries[0];
     query.waits[0].wait_ms = Some(500.0);
     query.text = "SELECT * FROM sys.dm_exec_requests".into();
-    assert_eq!(window(&s), DatabaseWaitWindow::Uptime(Some(100.0)));
+    assert_eq!(window(&s, Some(100.0)), DatabaseWaitWindow::SinceStart(Some(100.0)));
     s.workload.as_mut().unwrap().queries[0].text = "SELECT * FROM shop.orders".into();
-    assert_eq!(window(&s), DatabaseWaitWindow::Workload(Some(1.0)));
+    assert_eq!(window(&s, Some(100.0)), DatabaseWaitWindow::Workload(Some(1.0)));
     s.workload.as_mut().unwrap().window_hours = Some(0.5);
-    assert_eq!(window(&s), DatabaseWaitWindow::Workload(None));
+    assert_eq!(window(&s, Some(100.0)), DatabaseWaitWindow::Workload(None));
 }
 
 #[test]

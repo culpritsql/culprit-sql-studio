@@ -81,8 +81,24 @@ fn startup_wait(
     use culprit_model::resources::Signal;
     Signal {
         measurement_scope: Some(scope),
-        ..Signal::new(key, key, milliseconds, SignalUnit::Milliseconds, culprit_model::SignalScope::SinceStartup)
+        ..Signal::new(key, key, milliseconds, SignalUnit::Milliseconds, culprit_model::SignalScope::Cumulative)
     }
+}
+
+/// The server started `hours` ago. SQL Server's readers give no time of the server, and each total brings its own start.
+#[cfg(test)]
+fn started(mut snapshot: Snapshot, hours: f64) -> Snapshot {
+    use culprit_check_kit::test_support::counted_for;
+    use culprit_model::{CounterStart, SignalScope, resources::Pressure};
+    let mssql = snapshot.server.engine == culprit_portable_roster::engine_ids::MSSQL;
+    let taken_at = snapshot.taken_at.clone();
+    let Pressure { uptime_hours, signals, .. } = &mut snapshot.pressure.get_or_insert_default().base;
+    *uptime_hours = (!mssql).then_some(hours);
+    for signal in signals.iter_mut().filter(|signal| mssql && signal.scope != SignalScope::Now) {
+        signal.scope = SignalScope::Cumulative;
+        signal.counted_from = counted_for(hours, &taken_at, CounterStart::ServerStart);
+    }
+    snapshot
 }
 
 /// Normalize counters and their periods before checks; queue/cleanup grades then follow the final findings.

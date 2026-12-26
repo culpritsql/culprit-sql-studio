@@ -698,6 +698,7 @@ fn snapshot_base_assesses_tables_statistics_foreign_keys_pressure_settings_deadl
             measurement_scope: None,
             limit: None,
             counted_hours: None,
+            counted_from: None,
             label_message: culprit_model::i18n::Message::from("Fixture signal"),
         }],
         files: vec![FileIo {

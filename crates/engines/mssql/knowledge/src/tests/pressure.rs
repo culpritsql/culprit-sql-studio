@@ -1,10 +1,10 @@
 use culprit_check_kit::{
     Check, Contributed,
-    test_support::{FixtureScan, ScanFixture, assert_reports, findings, severity},
+    test_support::{FixtureScan, ScanFixture, assert_reports, counted_for, findings, severity},
     workload_family,
 };
 use culprit_model::{
-    AdviceDisclosure, MeasurementScope, Severity,
+    AdviceDisclosure, CounterStart, MeasurementScope, Severity,
     catalog::Setting,
     finding::Finding,
     resources::{DataIoAccounting, LimitUse, ResourceSample, Signal, SignalUnit, signal_id},
@@ -40,6 +40,15 @@ fn asynchronous_updates(value: &str, scope: &str) -> Setting {
     }
 }
 
+/// A total of the server since its start `hours` ago, which may be unknown.
+fn total(key: &str, value: f64, unit: SignalUnit, scope: MeasurementScope, hours: Option<f64>) -> Signal {
+    Signal {
+        measurement_scope: Some(scope),
+        counted_from: hours.and_then(|hours| counted_for(hours, ScanFixture::TAKEN_AT, CounterStart::ServerStart)),
+        ..Signal::new(key, "", value, unit, SignalScope::Cumulative)
+    }
+}
+
 /// Statements waited `wait_ms` for statistics to refresh, in `hours` of counters.
 fn waited_for_statistics(wait_ms: f64, hours: Option<f64>, settings: Vec<Setting>) -> FixtureScan {
     healthy()
@@ -47,7 +56,10 @@ fn waited_for_statistics(wait_ms: f64, hours: Option<f64>, settings: Vec<Setting
             fields.waits.push(wait(None, Some(SYNC_STATS_WAIT), wait_ms));
             fields.settings.extend(settings);
         })
-        .pressure(|pressure| pressure.uptime_hours = hours)
+        .pressure(|pressure| {
+            let (key, unit) = (signal_id::THREADPOOL_WAIT_MS, SignalUnit::Milliseconds);
+            pressure.signals.push(total(key, 0.0, unit, MeasurementScope::Server, hours));
+        })
         .admit()
 }
 
@@ -74,9 +86,11 @@ fn compiles(ratio: f64, batches: f64, hours: Option<f64>) -> Vec<Finding> {
                 query_ids: Vec::new(),
             });
         })
-        .signal(signal_id::COMPILES_PER_BATCH, ratio, SignalUnit::Count)
-        .signal(signal_id::BATCH_REQUESTS, batches, SignalUnit::Count)
-        .pressure(|pressure| pressure.uptime_hours = hours)
+        .pressure(|pressure| {
+            let scope = MeasurementScope::Server;
+            pressure.signals.push(total(signal_id::COMPILES_PER_BATCH, ratio, SignalUnit::Percent, scope, hours));
+            pressure.signals.push(total(signal_id::BATCH_REQUESTS, batches, SignalUnit::PerSecond, scope, hours));
+        })
         .admit();
     findings(&fixture, &CompilePressureDiagnosis)
 }

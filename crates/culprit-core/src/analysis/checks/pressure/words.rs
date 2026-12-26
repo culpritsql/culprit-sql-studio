@@ -1,11 +1,11 @@
 //! What each pressure finding says, word for word, in every shape it takes: its messages come from locales/en.json,
 //! and moving them there must not change a word of English.
 
-use super::startup_wait;
 use super::{
     Finding, HeldCleanupCheck, MINUTE_MS, Pressure, SignalUnit, checkpoint_pressure, compile_pressure, format,
     memory_grant, memory_queue, network_wait, row_lock_waits, tier_limit, worker_pressure,
 };
+use super::{started, startup_wait};
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::builtins;
 use crate::analysis::waits::snapshot_with;
@@ -75,10 +75,10 @@ pub(crate) fn pin(scenarios: Vec<(&str, String)>, expected: &[(&str, &str)]) {
 fn with_signals(engine: culprit_model::EngineId, signals: Vec<Signal>) -> Snapshot {
     let mut s = snapshot_with(engine);
     s.pressure = Some(Pressure {
-        base: culprit_model::resources::Pressure { uptime_hours: Some(72.0), signals, ..Default::default() },
+        base: culprit_model::resources::Pressure { signals, ..Default::default() },
         ..Default::default()
     });
-    s
+    started(s, 72.0)
 }
 
 fn sig(key: &str, value: f64) -> Signal {
@@ -88,11 +88,6 @@ fn sig(key: &str, value: f64) -> Signal {
 fn set(s: &mut Snapshot, name: &str, value: &str) {
     s.settings.retain(|x| x.name != name);
     s.settings.push(Setting { name: name.into(), value: value.into(), default_value: None, scope: "server".into() });
-}
-
-fn uptime(mut s: Snapshot, hours: f64) -> Snapshot {
-    s.pressure.as_mut().unwrap().uptime_hours = Some(hours);
-    s
 }
 
 fn azure(mut s: Snapshot) -> Snapshot {
@@ -179,8 +174,8 @@ fn compile_pressure_words() {
     pin(
         vec![
             ("days", said_kit(compile_pressure, &compiles(true))),
-            ("hours", said_kit(compile_pressure, &uptime(compiles(false), 30.0))),
-            ("minutes", said_kit(compile_pressure, &uptime(compiles(false), 1.2))),
+            ("hours", said_kit(compile_pressure, &started(compiles(false), 30.0))),
+            ("minutes", said_kit(compile_pressure, &started(compiles(false), 1.2))),
         ],
         COMPILE_PRESSURE,
     );
@@ -291,7 +286,7 @@ fn row_lock_waits_words() {
         wait_ms: Some(q.total_time_ms * 0.8),
         tasks: None,
     }];
-    let server = uptime(
+    let server = started(
         with_signals(
             culprit_portable_roster::engine_ids::MYSQL,
             vec![sig("row-lock-waits", 90.0), sig("row-lock-avg", 1500.0), sig("row-lock-time", 135_000.0)],
@@ -335,13 +330,20 @@ fn memory_queue_words() {
     let hours = windowed.workload.as_ref().unwrap().window_hours.unwrap();
     let windowed = memory_waits(windowed, 20.0 * MINUTE_MS * hours * 4.0);
     // The instance's totals since it started, with queries queueing now.
-    let shared = memory_waits(pending(2.0), 72.0 * 30.0 * MINUTE_MS * 10.0);
-    // On Azure SQL Database the totals since the start are the database's.
-    let mut database = memory_waits(
-        azure(with_signals(culprit_portable_roster::engine_ids::MSSQL, vec![])),
+    let nobody_granted = |scope| startup_wait("grant-wait-ms", 0.0, scope);
+    let queueing = vec![pending_grants_signal(2.0), nobody_granted(MeasurementScope::Server)];
+    let shared = memory_waits(
+        with_signals(culprit_portable_roster::engine_ids::MSSQL, queueing),
         72.0 * 30.0 * MINUTE_MS * 10.0,
     );
-    database.pressure.as_mut().unwrap().signals.clear();
+    // On Azure SQL Database the totals since the start are the database's.
+    let database = memory_waits(
+        azure(with_signals(
+            culprit_portable_roster::engine_ids::MSSQL,
+            vec![nobody_granted(MeasurementScope::Database)],
+        )),
+        72.0 * 30.0 * MINUTE_MS * 10.0,
+    );
     pin(
         vec![
             ("one-pending", said_kit(memory_queue, &pending(1.0))),

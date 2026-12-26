@@ -2,7 +2,7 @@
 //! and typed context. The health checks alone decide whether an observation warrants a grade.
 use crate::activity::waits::WaitTotals;
 use culprit_model::{
-    SignalScope,
+    MeasurementScope, SignalScope,
     i18n::{Message, MessageValue},
     message,
     resources::{Signal, SignalUnit},
@@ -11,8 +11,9 @@ use std::collections::HashMap;
 
 /// What the server's performance counters say. On Azure SQL Database they describe the server process behind the
 /// database, which an elastic pool shares among all its databases: shown for context, labelled as the whole server's,
-/// and never graded, since another database's scans would turn this one red.
-pub fn counter_signals(c: &HashMap<String, f64>, azure: bool) -> Vec<Signal> {
+/// and never graded, since another database's scans would turn this one red. `seconds` have passed since the server
+/// started, and the counters ran no longer than that.
+pub fn counter_signals(c: &HashMap<String, f64>, azure: bool, seconds: Option<f64>) -> Vec<Signal> {
     let shared = || message!("provider.mssql.signal.shared");
     let whole = if azure { "server" } else { "other" };
     let mut signals = Vec::new();
@@ -24,6 +25,16 @@ pub fn counter_signals(c: &HashMap<String, f64>, azure: bool) -> Vec<Signal> {
         c.get("SQL Re-Compilations/sec").copied().map(|value| compilations.map_or(value, |total| value.min(total)));
     let compiles = compilations.zip(recompiles).map(|(total, repeated)| total - repeated);
     if batches > 0.0 {
+        if let Some(seconds) = seconds.filter(|seconds| *seconds > 0.0) {
+            let rate = Signal::new(
+                culprit_model::resources::signal_id::BATCH_REQUESTS,
+                message!("provider.mssql.signal.batch_requests", whole = MessageValue::keyword(whole)),
+                batches / seconds,
+                SignalUnit::PerSecond,
+                SignalScope::Cumulative,
+            );
+            signals.push(if azure { rate.with_context(shared()) } else { rate });
+        }
         if let Some(compiles) = compiles {
             let ratio = Signal::new(
                 culprit_model::resources::signal_id::COMPILES_PER_BATCH,
@@ -32,11 +43,11 @@ pub fn counter_signals(c: &HashMap<String, f64>, azure: bool) -> Vec<Signal> {
                 SignalUnit::Percent,
                 SignalScope::Cumulative,
             );
-            signals.push(if azure {
-                ratio.with_context(shared())
-            } else {
+            signals.push(match (azure, seconds) {
+                (true, _) => ratio.with_context(shared()),
                 // Counts from this read establish a ratio, but neither its counter lifetime nor sustained load.
-                ratio.with_context(message!("provider.mssql.signal.counter_lifetime_unknown"))
+                (false, None) => ratio.with_context(message!("provider.mssql.signal.counter_lifetime_unknown")),
+                (false, Some(_)) => ratio,
             });
         }
         if let Some(recompiles) = recompiles {
@@ -122,29 +133,38 @@ pub fn pending_grants_signal(pending: f64) -> Signal {
     .with_context(message!("provider.mssql.signal.grants_pending.healthy"))
 }
 
-/// Only an explicitly clocked wait total can use this server's uptime. The native
-/// clearable DMV totals below carry their own cumulative scope.
-pub(crate) fn startup_wait_ms(
+/// What the server counted of a wait, on Azure SQL Database what this database did, and the hours that it counted at the
+/// most. Somebody may have cleared the totals since, so an hour had at least this much. `None` where nothing says since
+/// when, and under an hour.
+pub(crate) fn dated_wait(
     server: &culprit_model::ServerInfo,
     pressure: &culprit_model::resources::Pressure,
     key: &'static str,
-) -> Option<f64> {
-    use culprit_model::MeasurementScope;
+    taken_at: &str,
+) -> Option<(f64, f64)> {
     let reading = pressure.signal(&culprit_model::MetricKey::from_static(key))?;
     let scope = if server.on(culprit_model::Platform::AzureSqlDatabase) {
         MeasurementScope::Database
     } else {
         MeasurementScope::Server
     };
-    (reading.scope == SignalScope::SinceStartup
+    let hours = reading.hours_at_most(taken_at).filter(|hours| *hours >= culprit_model::time::RATE_MIN_HOURS)?;
+    (reading.scope == SignalScope::Cumulative
         && reading.measurement_scope == Some(scope)
         && reading.unit == SignalUnit::Milliseconds
         && reading.value.is_finite()
         && reading.value >= 0.0)
-        .then_some(reading.value)
+        .then_some((reading.value, hours))
 }
 
-/// Recorded cumulative waits retain their totals and shares, without an unproved counter lifetime or rate.
+/// The hours that the server counted its wait totals at the most.
+pub(crate) fn wait_hours(scan: &culprit_check_kit::Scan<'_>) -> Option<f64> {
+    let fields = scan.base().fields();
+    let key = culprit_model::resources::signal_id::THREADPOOL_WAIT_MS;
+    dated_wait(scan.server(), fields.pressure.as_ref()?, key, fields.taken_at.as_str()).map(|(_, hours)| hours)
+}
+
+/// Recorded cumulative waits retain their totals and shares. Who read them adds the time that they can have run.
 /// Waits can be cleared independently of startup: https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-objects/sys-dm-os-wait-stats-transact-sql
 pub fn wait_total_signals(totals: &WaitTotals, azure: bool) -> Vec<Signal> {
     let mut out = Vec::new();
@@ -152,10 +172,14 @@ pub fn wait_total_signals(totals: &WaitTotals, azure: bool) -> Vec<Signal> {
     if wait > 0.0 {
         out.push(scheduling_share(signal, wait, SignalScope::Cumulative));
     }
+    let counted = |signal| Signal {
+        measurement_scope: Some(if azure { MeasurementScope::Database } else { MeasurementScope::Server }),
+        ..signal
+    };
     let threadpool = totals.get("THREADPOOL").map(|t| t.0).unwrap_or(0.0);
     // Totals since the start: one bad hour days ago and a steady trickle average to the same rate, so checks
     // say how much and since when instead of an hourly rate.
-    out.push(Signal::new(
+    out.push(counted(Signal::new(
         culprit_model::resources::signal_id::THREADPOOL_WAIT_MS,
         message!(
             "provider.mssql.signal.threadpool_wait_ms",
@@ -164,10 +188,10 @@ pub fn wait_total_signals(totals: &WaitTotals, azure: bool) -> Vec<Signal> {
         threadpool,
         SignalUnit::Milliseconds,
         SignalScope::Cumulative,
-    ));
+    )));
     // Memory grants alone; the Memory category also holds allocation waits (CMEMTHREAD) and compile memory.
     let grants = totals.get("RESOURCE_SEMAPHORE").map(|t| t.0).unwrap_or(0.0);
-    out.push(Signal::new(
+    out.push(counted(Signal::new(
         culprit_model::resources::signal_id::GRANT_WAIT_MS,
         message!(
             "provider.mssql.signal.grant_wait_ms",
@@ -176,7 +200,7 @@ pub fn wait_total_signals(totals: &WaitTotals, azure: bool) -> Vec<Signal> {
         grants,
         SignalUnit::Milliseconds,
         SignalScope::Cumulative,
-    ));
+    )));
     out
 }
 

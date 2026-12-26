@@ -8,14 +8,16 @@ use culprit_model::waits::{NamedWait, WaitScope};
 
 /// The denominator of measured database waits. A missing duration never turns a short
 /// workload period into a lifetime rate, and a zero does not establish a sampled period.
+/// An hour since the start had at least the rate that comes out.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DatabaseWaitWindow {
     Workload(Option<f64>),
-    Uptime(Option<f64>),
+    SinceStart(Option<f64>),
 }
 
 impl DatabaseWaitWindow {
-    pub fn for_scan(scan: &crate::Scan<'_>) -> Self {
+    /// `since_start` are the hours that the server's totals ran at the most.
+    pub fn for_scan(scan: &crate::Scan<'_>, since_start: Option<f64>) -> Self {
         let fields = scan.base().fields();
         let hours = |duration: Option<f64>| {
             duration.filter(|value| value.is_finite() && *value >= culprit_model::time::RATE_MIN_HOURS)
@@ -27,13 +29,13 @@ impl DatabaseWaitWindow {
         {
             Self::Workload(hours(fields.workload.as_ref().and_then(|workload| workload.measurement_hours())))
         } else {
-            Self::Uptime(hours(fields.pressure.as_ref().and_then(|pressure| pressure.uptime_hours)))
+            Self::SinceStart(hours(since_start))
         }
     }
 
     pub fn hours(self) -> Option<f64> {
         match self {
-            Self::Workload(hours) | Self::Uptime(hours) => hours,
+            Self::Workload(hours) | Self::SinceStart(hours) => hours,
         }
     }
 }

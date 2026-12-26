@@ -47,12 +47,13 @@ fn queue(waiting: f64, total: Option<f64>, history: bool) -> Finding {
     let queue = WorkerQueue {
         waiting,
         total,
+        hours: Some(30.0),
         per_hour: Some(1_000.0),
         history,
         severity: Severity::Medium,
         confidence: Confidence::High,
     };
-    let scan = ScanFixture::healthy().pressure(|pressure| pressure.uptime_hours = Some(30.0)).admit();
+    let scan = ScanFixture::healthy().admit();
     let check = WorkerPressureDiagnosis::bind(Some(scan.contributed(queue)), WorkerPressureWords::default());
     findings(&scan, &check).remove(0)
 }

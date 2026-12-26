@@ -82,6 +82,7 @@ fn a_shared_live_sample_shows_our_sentences_and_withholds_texts_without_a_recipe
             measurement_scope: None,
             limit: None,
             counted_hours: None,
+            counted_from: None,
             label_message: culprit_model::i18n::Message::from("raw-signal-label-canary"),
         }],
         active_sessions: Some(2.0),
@@ -219,6 +220,7 @@ fn saved_waits_report_withholds_untranslatable_signals_and_healthy_on_redacted_p
         measurement_scope: None,
         limit: None,
         counted_hours: None,
+        counted_from: None,
         label_message: culprit_model::i18n::Message::from("raw-saved-signal-label-canary"),
     });
     let roster = culprit_portable_roster::builtin_roster();

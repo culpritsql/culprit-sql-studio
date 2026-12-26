@@ -84,10 +84,8 @@ impl NativePressure for Mssql {
         snapshot: &crate::SnapshotDraft,
         access: culprit_model::engine_access::EngineAccess,
     ) -> Option<culprit_check_kit::worker_queue::WorkerQueue> {
-        culprit_mssql::worker_queue::assess(
-            &snapshot.server,
-            &snapshot.pressure.as_ref()?.base,
-            crate::analysis::support::app_queries_in(snapshot, access),
-        )
+        let pressure = &snapshot.pressure.as_ref()?.base;
+        let applications = crate::analysis::support::app_queries_in(snapshot, access);
+        culprit_mssql::worker_queue::assess(&snapshot.server, pressure, &snapshot.taken_at, applications)
     }
 }

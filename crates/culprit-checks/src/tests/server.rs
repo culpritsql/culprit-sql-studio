@@ -330,6 +330,7 @@ fn a_worker_queue_is_told_by_what_was_seen() {
         let seen = WorkerQueue {
             waiting,
             total,
+            hours: Some(24.0),
             per_hour: total,
             history: total.is_some(),
             severity: Severity::Medium,

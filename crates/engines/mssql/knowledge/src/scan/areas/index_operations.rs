@@ -73,7 +73,10 @@ pub async fn collect(
                 coverage.source_failed(&crate::sources::SERVER_START, error);
             }
             let started = started.and_then(Result::ok);
-            date_forwarded(started.as_ref(), tables.iter_mut().map(|table| &mut table.row));
+            date_forwarded(
+                started.as_ref().map(|started| &started.from.at),
+                tables.iter_mut().map(|table| &mut table.row),
+            );
             for CounterSource { source, rows, gap } in read.summary.sources() {
                 coverage.completed(source, rows);
                 coverage.unread_counts(source, &read.unread_counts(source));
