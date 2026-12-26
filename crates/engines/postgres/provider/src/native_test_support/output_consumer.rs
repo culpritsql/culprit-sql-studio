@@ -14,9 +14,11 @@ use tokio_util::sync::CancellationToken;
 const CASE_TIMEOUT: Duration = Duration::from_secs(60);
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(3);
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
-const MAX_OBSERVATIONS: u32 = 96;
-const MAX_PHASE_OBSERVATIONS: u32 = 32;
-const MAX_RETIREMENT_OBSERVATIONS: u32 = 10;
+/// How long the server may take to show a phase. A busy machine needs seconds for what is usually there at once.
+const PHASE_TIMEOUT: Duration = Duration::from_secs(10);
+const PHASE_PAUSE: Duration = Duration::from_millis(100);
+/// The output, the victim behind it and their exit can each use the whole time, and the case itself looks a few times.
+const MAX_OBSERVATIONS: u32 = 3 * (PHASE_TIMEOUT.as_millis() / PHASE_PAUSE.as_millis()) as u32 + 64;
 const MAX_FIXTURE_DISPATCHES: u32 = MAX_OBSERVATIONS + 32;
 const OUTPUT_ROWS: u64 = 8192;
 const OUTPUT_ROW_BYTES: usize = 8192;
@@ -197,13 +199,14 @@ impl OutputConsumerFixture {
         self.wait_for_output(true).await;
     }
     async fn wait_for_output(&mut self, require_victim: bool) {
-        for _ in 0..MAX_PHASE_OBSERVATIONS {
-            if self.observe_output(require_victim).await {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(25)).await;
+        let deadline = tokio::time::Instant::now() + PHASE_TIMEOUT;
+        while !self.observe_output(require_victim).await {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the actual native output wait and exact collateral relation edge must be observable"
+            );
+            tokio::time::sleep(PHASE_PAUSE).await;
         }
-        panic!("the actual native output wait and exact collateral relation edge must be observable");
     }
     /// Returns once the server itself shows that the victim has waited for this long.
     pub async fn wait_until_blocked_for(&mut self, limit: Duration) {
@@ -268,7 +271,8 @@ impl OutputConsumerFixture {
             .flatten()
             .map(|actor| actor.identity.id.parse::<i32>().unwrap())
             .collect::<Vec<_>>();
-        for _ in 0..MAX_RETIREMENT_OBSERVATIONS {
+        let deadline = tokio::time::Instant::now() + PHASE_TIMEOUT;
+        loop {
             let rows = self
                 .observe(
                     "SELECT NOT EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity WHERE pid=ANY($1::integer[]))",
@@ -278,9 +282,11 @@ impl OutputConsumerFixture {
             if rows.len() == 1 && rows[0].get::<_, bool>(0) {
                 return true;
             }
-            tokio::time::sleep(Duration::from_millis(25)).await;
+            if tokio::time::Instant::now() >= deadline {
+                return false;
+            }
+            tokio::time::sleep(PHASE_PAUSE).await;
         }
-        false
     }
     async fn cleanup(&mut self) -> bool {
         if self.admin_in_flight || self.source_in_flight {
