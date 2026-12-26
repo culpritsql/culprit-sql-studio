@@ -56,7 +56,16 @@ pub fn unresolved_derived_diagnosis_output() -> (CollectionDescription, DerivedD
     let (source, records) = crate::capture_fixtures::incident_history::incident_history_evidence(
         crate::capture_fixtures::incident_history::IncidentHistoryCase::Prefix,
     );
-    from_history(source, records, false)
+    let (mut source, mut output) = from_history(source, records, false);
+    from_a_later_read(&mut output, 41);
+    seal(&mut source, &mut output);
+    (source, output)
+}
+
+/// A later revision comes from a later read. This one took the second before `ended`.
+fn from_a_later_read(output: &mut DerivedDiagnosis, ended: u32) {
+    let second = |second: u32| format!("2020-01-01T12:00:{second:02}Z");
+    (output.description.judged_read_from, output.description.judged_read_until) = (second(ended - 1), second(ended));
 }
 
 /// Warehouse-query controls over the existing diagnostic corpus. Deliberate conflicting derived rows
@@ -96,11 +105,7 @@ pub fn first_observation_evidence(
             let input = output.description.inputs.iter_mut().find(|input| input.capture == previous).unwrap();
             input.capture = next;
         }
-        // A later revision comes from a later read.
-        FirstObservationCase::LaterActive => {
-            output.description.judged_read_from = "2020-01-01T12:00:30Z".into();
-            output.description.judged_read_until = "2020-01-01T12:00:31Z".into();
-        }
+        FirstObservationCase::LaterActive => from_a_later_read(&mut output, 31),
         FirstObservationCase::Original => {}
     }
     seal(&mut derived_source, &mut output);
