@@ -251,7 +251,9 @@ fn exact_positive_owner_row_is_required_and_tampered_receipts_descriptors_or_emp
         }
         let mut asked = original.clone();
         asked.shared_owner = Some(Box::new(reference.clone()));
-        assert!(!asked.matches_shared_owner(&source, &row), "{mutation}");
+        // The comparison takes the manifest's digest from the question. Only the store, which opens the manifest, can
+        // tell that it is another one.
+        assert_eq!(asked.matches_shared_owner(&source, &row), mutation == "hash", "{mutation}");
         let changed = DiagnosticInvestigationIntent::new_shared(
             &shared.scenario.episode,
             &shared.scenario.recipe,
