@@ -4,7 +4,7 @@ use crate::source_question::MetadataLockContextAnswer;
 use culprit_model::i18n::ReportText;
 use culprit_model::reports::blocking_explanations::BlockingExplanation;
 use culprit_model::{
-    Result,
+    ActivityKey, Result,
     derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole as Role},
     error_detail::DeliveryProblem,
     format, t,
@@ -51,6 +51,14 @@ impl culprit_check_kit::lock_advice::MetadataTicket for MetadataQueueCandidate {
     }
 }
 
+/// What a session of the answer has to do with the wait. Nothing, if the queue doesn't name it.
+fn role_of(case: &MetadataQueueCandidate, actor: &ActivityKey) -> Option<Role> {
+    if actor == &case.affected {
+        return Some(Role::Affected);
+    }
+    case.participants().any(|entry| &entry.actor == actor).then_some(Role::Context)
+}
+
 impl<Resource: PartialEq> MetadataLockContextAnswer<MetadataQueueEvidence<Resource, MetadataQueueCandidate>> {
     /// A pending ticket or a granted holder adds context, never a proved blocker.
     /// Walk the authenticated source order, independent of how the graph grouped the actors.
@@ -85,7 +93,6 @@ impl<Resource: PartialEq> MetadataLockContextAnswer<MetadataQueueEvidence<Resour
         )
         .with_victim(&words.victim_summary);
         incident.add_limits(report.limitations);
-        let participants = case.participants().map(|entry| &entry.actor).collect::<std::collections::BTreeSet<_>>();
         for receipt in &self.observations {
             let NativeRecordIdentity::Activity(actor) = &receipt.native_key else {
                 return Err(DeliveryProblem::Integrity.error());
@@ -97,17 +104,48 @@ impl<Resource: PartialEq> MetadataLockContextAnswer<MetadataQueueEvidence<Resour
             if !frame.has_session_generation_authority(&actor.session) {
                 continue;
             }
-            let role = if actor == &case.affected {
-                Role::Affected
-            } else if participants.contains(actor) {
-                Role::Context
-            } else {
-                continue;
-            };
+            let Some(role) = role_of(case, actor) else { continue };
             let at = &frame.native().at;
             let seen = DerivedParticipant::from_activity(row.observation, [role], at, None, receipt.clone());
             incident.participants.add(seen)?;
         }
         Ok(incident)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::metadata_locks::MysqlMetadataLockResource;
+    use culprit_model::{NativeActivityIdentity, blocking::MetadataQueueCandidateActor};
+
+    fn session(id: &str) -> ActivityKey {
+        let session = NativeActivityIdentity { id: id.into(), generation: "1".into() };
+        ActivityKey { session, request: None, transaction: None }
+    }
+
+    #[test]
+    fn only_the_session_that_waits_is_affected_and_the_queue_is_context() {
+        let queued = |id| MetadataQueueCandidateActor {
+            actor: session(id),
+            modes: vec!["EXCLUSIVE".into()],
+            durations: vec!["TRANSACTION".into()],
+            requesting_events: vec!["1".into()],
+        };
+        let case = MetadataQueueCandidate {
+            key: "queue".into(),
+            observed_at: "2020-01-01T00:00:00Z".into(),
+            resource: MysqlMetadataLockResource {
+                object_type: "TABLE".into(),
+                schema: "shop".into(),
+                name: "items".into(),
+            },
+            affected: session("1"),
+            requested_mode: "SHARED_READ".into(),
+            pending_exclusive: vec![queued("2")],
+            granted_holders: vec![queued("3")],
+        };
+        let roles = ["1", "2", "3", "4"].map(|id| role_of(&case, &session(id)));
+        assert_eq!(roles, [Some(Role::Affected), Some(Role::Context), Some(Role::Context), None]);
     }
 }

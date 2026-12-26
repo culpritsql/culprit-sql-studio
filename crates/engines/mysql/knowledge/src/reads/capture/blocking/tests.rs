@@ -1,7 +1,7 @@
 //! Session 1 waits for session 2. Both are read twice, before and after their locks.
 use super::{participants::Frame, *};
 use crate::reads::{
-    native::activity::test_support::{metadata, row, row_with, text},
+    native::activity::test_support::{in_transaction, metadata, row, row_with, text},
     testing::{Read, complete},
 };
 use culprit_model::{
@@ -11,7 +11,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     SourcePartition,
-    activity::{MissingReason, PreviousRequest},
+    activity::{ActivityBlockingStatus, MissingReason, PreviousRequest},
 };
 
 pub(in crate::reads::capture) fn waiter() -> Rec {
@@ -128,6 +128,19 @@ fn an_idle_blocker_shows_its_last_statement() {
     let (frame, failed) = answer(waiter(), true, without_texts).unwrap();
     assert_eq!(frame.rows[1].previous, Some(PreviousRequest::Statement { text: GONE }));
     assert!(failed.is_none());
+}
+
+/// Only then the answer may call it the end of the chain.
+#[test]
+fn a_blocker_that_works_waits_for_nobody_unless_it_is_seen_waiting() {
+    use ActivityBlockingStatus::{Known, Unknown};
+    for (state, waited_ms, told) in
+        [("executing", None, Known), ("executing", Some(5_000), Unknown), ("User lock", None, Unknown)]
+    {
+        let working = || in_transaction(row_with(2, "Query", true, &[("state", state.into())]), 420, 90_000, waited_ms);
+        let seen = blocker(working(), working(), vec![text(2, 3, "DELETE FROM shop.items")]);
+        assert_eq!(seen.blocking_status, told, "{state} {waited_ms:?}");
+    }
 }
 
 #[test]

@@ -483,6 +483,16 @@ fn a_row_names_the_right_that_opens_what_its_statements_read() {
     assert!(wrong.is_empty(), "read, server, rights of its row, rights of its statements: {wrong:#?}");
 }
 
+/// The numbers are the most that one such question costs a server.
+#[test]
+fn a_question_about_a_lock_is_no_regular_read_and_has_a_limit_of_its_own() {
+    assert!(ReadKind::Activity.declared().is_profiled_baseline());
+    for (kind, queries) in [(ReadKind::Blocking, 35), (ReadKind::MetadataLocks, 39)] {
+        assert!(kind.declared().is_guarded() && !kind.declared().is_profiled_baseline());
+        assert_eq!(kind.declared().budget().max_queries, queries);
+    }
+}
+
 /// `docs/collector.md` names the releases of each read, in the same words as the refusal of another one.
 #[test]
 fn the_docs_name_the_releases_that_each_read_is_approved_for() {

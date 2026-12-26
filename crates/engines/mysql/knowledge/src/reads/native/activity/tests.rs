@@ -392,6 +392,16 @@ fn a_limit_cuts_off_the_sessions_that_explain_a_block_last() {
     assert!(places.is_sorted(), "{order}");
 }
 
+#[test]
+fn a_session_whose_statement_is_over_neither_runs_nor_is_idle() {
+    let phase = |command, current| {
+        let point = decode_point(&row(1, command, current), "shop");
+        crate::session_context::MysqlSessionContext::phase(&point).0
+    };
+    use culprit_model::identity::SessionLifecycle::{Idle, Running, Unknown};
+    assert_eq!([phase("Sleep", false), phase("Query", true), phase("Query", false)], [Idle, Running, Unknown]);
+}
+
 /// The server counts the seconds of an idle session from the start of its last statement, not from its end.
 #[test]
 fn an_idle_session_says_when_it_began_its_last_statement_and_how_long_that_took() {
