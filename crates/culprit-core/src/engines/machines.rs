@@ -33,3 +33,6 @@ where
 {
     (engine, |facts| Own::over_time(&facts.iter().filter_map(|fact| fact.lend()).collect::<Vec<&Own>>()))
 }
+
+#[cfg(test)]
+mod tests;

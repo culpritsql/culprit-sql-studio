@@ -5,7 +5,7 @@ import type { EnginePanels } from "../engine-panels";
 import { EvidenceOrIssue } from "../../components/EvidenceOrIssue";
 import { GroupPanels, type HealthLayout, type HealthPanelsProps } from "../../components/health-groups";
 import { DocdbWork } from "@culpritsql/plan-viewer";
-import { NodeResourcesView } from "./NodeResources";
+import { NodeResourcesView, RecordedNodes } from "./NodeResources";
 import { IndexKeyDetail, TableSignalFacts } from "./Placement";
 import { TerminationHistoryView } from "./TerminationHistory";
 import { type ClusterWaits, clusterWaits } from "./health";
@@ -49,5 +49,6 @@ export const panels = Object.freeze<EnginePanels>({
   SchemaTableFacts: TableSignalFacts,
   SchemaIndexKeyDetail: IndexKeyDetail,
   HealthPanels: YugabyteHealthPanels,
+  ArchivePanel: RecordedNodes,
   QueryWork: YugabyteQueryWork,
 });

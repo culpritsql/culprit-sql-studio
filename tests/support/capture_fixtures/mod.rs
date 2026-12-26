@@ -136,6 +136,7 @@ pub mod wait_counters;
 pub mod window;
 pub mod window_parts;
 pub mod worker_starvation;
+pub mod yugabyte_nodes;
 
 pub use culprit_core::telemetry::fixture::{ReadOnlyFixture, Recovery};
 

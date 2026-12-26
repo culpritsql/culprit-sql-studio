@@ -7,7 +7,7 @@ use super::*;
 use culprit_core::{evidence::CommittedRange, telemetry::*, *};
 use culprit_model::plan::digest;
 use culprit_model::{
-    MeasurementScope, Roster,
+    ErrorCode, MeasurementScope, Roster, SourceFailure,
     derived_diagnosis::DerivedDisplayContext,
     error::{ErrorDetail, Result},
     error_detail::{CollectionStop, DeliveryProblem},
@@ -770,6 +770,37 @@ async fn a_window_says_which_read_it_could_not_explain() {
         let told = report.telemetry.map_or(0, |telemetry| telemetry.storage.len() + telemetry.memory_clerks.len());
         let unexplained = |gap: &&WarehouseWindowGap| matches!(gap, WarehouseWindowGap::UnsupportedOriginal { .. });
         assert_eq!((told, report.gaps.iter().filter(unexplained).count()), (explained, 1 - explained));
+    }
+}
+
+/// Whoever looks at a period learns that a node had no memory left, or that nobody could see it.
+#[tokio::test]
+async fn a_window_says_what_the_nodes_of_a_cluster_had_left_or_why_nobody_knows() {
+    use crate::capture_fixtures::yugabyte_nodes::{NODE, Node, OTHER_NODE, node_reading};
+    let nodes = [Node(NODE, 1 << 30, 0.97), Node(OTHER_NODE, 9 << 30, 0.25)];
+    let refused = SourceFailure::coded(ErrorCode::PermissionDenied, &["yb_db_admin"]);
+    for (read, said, measured) in [
+        (Ok(&nodes[..]), ["Node {node} had the least memory left at", "1.0 GB of its 16.0 GB", "97% in use"], 2),
+        (Err(refused), ["One of these reads found no node", "yb_db_admin", ""], 0),
+    ] {
+        let (source, rows) = node_reading(["2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z"], read);
+        let roster = culprit_portable_roster::builtin_roster();
+        let window = ["2020-01-01T11:45:00Z", "2020-01-01T12:15:00Z"];
+        let report = open_window(source, rows, roster, window).await.unwrap();
+        let telemetry = report.telemetry.as_ref().unwrap();
+        let [reading] = &telemetry.recorded[..] else { panic!("{}", telemetry.recorded.len()) };
+        let [EngineFact::Yugabyte(fact)] = &reading.facts[..] else { panic!("one fact for each reading") };
+        assert_eq!(fact.node_resources().unwrap().nodes.len(), measured);
+        // The app gets the sentences as they are, and the terminal prints the same ones.
+        let text = crate::presentation::native::window(&report, &culprit_portable_roster::builtin_roster()).unwrap();
+        for part in said.map(|part| part.replace("{node}", NODE)) {
+            assert!(
+                telemetry.machines.iter().any(|said| said.text().contains(&part)),
+                "{part}: {:#?}",
+                telemetry.machines
+            );
+            assert!(text.contains(&part), "{part}: {text}");
+        }
     }
 }
 
