@@ -274,6 +274,8 @@ fn blocking_reader(owner_pid: &str, owner_backend: &str) -> NativeReader {
     reader.replies[4] = Ok(vec![current_owner(owner_pid, owner_backend)]);
     reader.replies[5] = Ok(vec![maintenance_actor(true)]);
     reader.replies[8] = Ok(vec![lock_point("virtualxid", "ShareLock", &[(owner_pid, true)])]);
+    // Nobody waits for a prepared transaction here, so nobody asks for its name.
+    reader.replies.remove(9);
     reader.replies[9] = Ok(vec![statement()]);
     reader.replies.push_back(Ok(vec![waiting_index()]));
     reader

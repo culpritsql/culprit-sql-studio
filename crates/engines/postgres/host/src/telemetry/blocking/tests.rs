@@ -76,6 +76,18 @@ const LOCK_FIELDS: [&str; 15] = [
     "elapsed_ms",
     "owners",
 ];
+/// The prepared transaction behind the owner 0, as the server's list of its locks has it.
+fn prepared_lock() -> Row {
+    fixture::row(&[
+        ("pid", Some("42")),
+        ("wanted", Some("AccessExclusiveLock")),
+        ("waited", None),
+        ("granted", Some("RowExclusiveLock")),
+        ("number", Some("-1/733")),
+        ("xid", Some("733")),
+        ("gid", Some("order-17")),
+    ])
+}
 fn sql() -> Row {
     statement_of("42", "SELECT id FROM orders", false)
 }
@@ -124,6 +136,7 @@ fn scripted() -> NativeReader {
             Ok(vec![fixture::member("127.0.0.1")]),
             // The chain is complete and checked. The rest only adds to it.
             Ok(vec![lock()]),
+            Ok(vec![prepared_lock()]),
             Ok(vec![sql()]),
         ]),
         ..Default::default()
@@ -171,7 +184,7 @@ async fn original_native_member_and_request_bind_all_owner_roles_through_one_fro
     assert_eq!(snapshot.observations, 2);
     assert!(!snapshot.coverage.complete_scope);
     let native_queries = source.query_count();
-    assert_eq!(native_queries, 10);
+    assert_eq!(native_queries, 11);
     let CollectionRead::Page { records, next_cursor: None } =
         source.read_page(TelemetryStream::ActivityObservations, None).await.unwrap()
     else {
@@ -192,7 +205,7 @@ async fn original_native_member_and_request_bind_all_owner_roles_through_one_fro
     assert_eq!(edges.len(), 2);
     assert!(edges.iter().any(|edge| matches!(
         edge.owner,
-        ActivityWaitOwner::Transaction { owner: TransactionWaitOwner::Prepared, .. }
+        ActivityWaitOwner::Transaction { owner: TransactionWaitOwner::Prepared, ref native_id } if native_id == "xid 733"
     ) && !edge.owner_observed));
     assert!(edges.iter().any(|edge| edge.owner_observed));
     let native_lock = observations[0].wait.as_ref().unwrap().resources.as_ref().unwrap()[0].native.as_deref();
@@ -360,7 +373,7 @@ async fn participant_limit_is_a_partial_positive_while_native_stops_abort_withou
     limited.budget.max_snapshot_rows = 1;
     limited.budget.page_rows = 1;
     let mut reader = scripted();
-    // No owner context or lock detail fits this prefix.
+    // No owner context or lock detail fits this prefix. The one waiter in it still learns which transaction it waits for.
     reader.replies.remove(8);
     reader.replies.remove(4);
     let captured = capture(&mut reader, "fixture.invalid", 9, &limited).await.unwrap();
@@ -369,7 +382,7 @@ async fn participant_limit_is_a_partial_positive_while_native_stops_abort_withou
     assert_eq!(result.closure.status, BlockingClosureStatus::ParticipantLimit);
     assert_eq!(snapshot.coverage.stopped, Some(CollectionStop::RowLimit));
     assert_eq!(captured.records.len(), 1);
-    assert!(reader.calls.iter().all(|sql| !sql.contains("owner_context AS") && !sql.contains("pg_catalog.pg_locks")));
+    assert!(reader.calls.iter().all(|sql| !sql.contains("owner_context AS") && !sql.contains("blockers_complete")));
     for stop in
         [CollectionStop::Cancelled, CollectionStop::TimedOut, CollectionStop::QueryLimit, CollectionStop::ByteLimit]
     {
@@ -395,13 +408,15 @@ async fn a_part_that_does_not_come_costs_the_chain_nothing() {
     let refused = |part, code| MissingPart { part, reason: MissingReason::Refused { code } };
     let late = |part| MissingPart { part, reason: MissingReason::NotInTime };
     for (at, error, missing, calls) in [
-        (8, denied(), vec![refused(Locks, ErrorCode::PermissionDenied)], 10),
-        (8, waited(), vec![refused(Locks, ErrorCode::Timeout)], 10),
-        (9, denied(), vec![refused(Statements, ErrorCode::PermissionDenied)], 10),
+        (8, denied(), vec![refused(Locks, ErrorCode::PermissionDenied)], 11),
+        (8, waited(), vec![refused(Locks, ErrorCode::Timeout)], 11),
+        (9, denied(), vec![refused(TransactionName, ErrorCode::PermissionDenied)], 11),
+        (10, denied(), vec![refused(Statements, ErrorCode::PermissionDenied)], 11),
         // The session ends with a statement that ran out of time, so nothing is asked after it.
-        (8, answered(ErrorCode::Timeout, "57014"), vec![late(Locks), late(Statements)], 9),
-        (8, CollectionStop::TimedOut.error(), vec![late(Locks), late(Statements)], 9),
-        (9, CollectionStop::TimedOut.error(), vec![late(Statements)], 10),
+        (8, answered(ErrorCode::Timeout, "57014"), vec![late(Locks), late(TransactionName), late(Statements)], 9),
+        (8, CollectionStop::TimedOut.error(), vec![late(Locks), late(TransactionName), late(Statements)], 9),
+        (9, CollectionStop::TimedOut.error(), vec![late(TransactionName), late(Statements)], 10),
+        (10, CollectionStop::TimedOut.error(), vec![late(Statements)], 11),
     ] {
         let mut reader = scripted();
         reader.replies[at] = Err(error);
@@ -414,6 +429,12 @@ async fn a_part_that_does_not_come_costs_the_chain_nothing() {
         let TelemetryRecord::Activity(waiter) = &captured.records[0] else { panic!() };
         let wait = waiter.wait.as_ref().unwrap();
         assert!(wait.owners.iter().any(|owner| owner.session().is_some_and(|owner| owner.id == "43")));
+        let prepared = wait.owners.iter().find_map(|owner| match owner {
+            ActivityWaitOwner::Transaction { native_id, owner: TransactionWaitOwner::Prepared } => Some(&**native_id),
+            _ => None,
+        });
+        let is_unnamed = missing.iter().any(|one| one.part == TransactionName);
+        assert_eq!(prepared, Some(if is_unnamed { "0" } else { "xid 733" }), "the waiter still waits for it");
         assert_eq!(wait.resources.is_none(), missing.iter().any(|one| one.part == Locks));
         assert_eq!(!waiter.statement.is_available(), missing.iter().any(|one| one.part == Statements));
     }
@@ -423,7 +444,7 @@ async fn a_part_that_does_not_come_costs_the_chain_nothing() {
 async fn whatever_leaves_the_server_unknown_ends_the_question_after_the_chain_too() {
     let focus = qualified_focus().await;
     for stop in [CollectionStop::Cancelled, CollectionStop::CancellationUnconfirmed, CollectionStop::SourceChanged] {
-        for at in [8, 9] {
+        for at in [8, 9, 10] {
             let mut reader = scripted();
             reader.replies[at] = Err(stop.error());
             let error = capture(&mut reader, "fixture.invalid", 9, &request(focus.clone())).await.err().unwrap();
@@ -458,7 +479,7 @@ impl culprit_pgwire_host::read::QueryRead for TooSlowForTexts {
         (!self.connection_ended()).then_some(1)
     }
     fn connection_ended(&self) -> bool {
-        self.0.calls.len() == 10
+        self.0.calls.len() == 11
     }
     async fn query(&mut self, sql: &str, limit: usize) -> Result<Vec<Row>> {
         self.0.query(sql, limit).await
@@ -495,7 +516,7 @@ async fn a_checked_chain_outlives_the_connection_that_its_last_question_cost() {
     use culprit_read::NativeFrozenCapture;
     let request = request(qualified_focus().await);
     let mut native = scripted();
-    native.replies[9] = Err(CollectionStop::TimedOut.error());
+    native.replies[10] = Err(CollectionStop::TimedOut.error());
     let selected = selected(&request).unwrap();
     let mut reader =
         FocusedReader::from_fixture(TooSlowForTexts(native), selected, request.budget.clone(), None, Ok(None));
@@ -576,7 +597,7 @@ async fn the_generic_capture_owner_requires_confirmed_close_and_never_publishes_
     .await
     .unwrap();
     assert_eq!(complete.status, CollectionStatus::Complete);
-    assert_eq!(complete.source_queries, 10);
+    assert_eq!(complete.source_queries, 11);
     assert_eq!(complete.files.iter().map(|file| file.rows).sum::<u32>(), 2);
     assert!(!gate.is_closed());
 
@@ -593,7 +614,7 @@ async fn the_generic_capture_owner_requires_confirmed_close_and_never_publishes_
     .await
     .unwrap();
     assert_eq!(incomplete.status, CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed));
-    assert_eq!(incomplete.source_queries, 10);
+    assert_eq!(incomplete.source_queries, 11);
     assert!(gate.is_closed(), "an uncertain native owner cannot be reused by another question");
 
     let mut stopped = scripted();
@@ -710,7 +731,7 @@ async fn builtin_focused_blocking_uses_the_same_native_reader_and_refuses_every_
     let request = request(original);
     let recipe = crate::recipes::declarations().into_iter().find(|recipe| recipe.id == "postgres.blocking").unwrap();
     let RecipeAdmission::BuiltinSafety(policy) = recipe.admission else { panic!() };
-    for stop in std::iter::once(None).chain((1..=10).map(Some)) {
+    for stop in std::iter::once(None).chain((1..=11).map(Some)) {
         let active = Arc::new(AtomicBool::new(true));
         let flag = active.clone();
         let admission = SourceProfileAdmission::for_builtin(
@@ -743,7 +764,7 @@ async fn builtin_focused_blocking_uses_the_same_native_reader_and_refuses_every_
             let captured = capture.unwrap();
             let (_, result) = captured.description.observation.focused_blocking_result().unwrap();
             assert_eq!(result.binding, FocusedRequestBinding::Matched);
-            assert_eq!(reader.native.calls.len(), 10);
+            assert_eq!(reader.native.calls.len(), 11);
             assert_eq!(captured.records.len(), 2);
         }
     }
@@ -787,7 +808,7 @@ async fn an_idle_blocker_shows_what_it_ran_last_as_that_and_never_as_what_it_run
         ("<insufficient privilege>", false, Err(PayloadUnavailable::Restricted)),
     ] {
         let mut reader = scripted();
-        reader.replies[9] = Ok(vec![sql(), statement_of("43", last, cut)]);
+        reader.replies[10] = Ok(vec![sql(), statement_of("43", last, cut)]);
         let captured = capture(&mut reader, "fixture.invalid", 9, &request).await.unwrap();
         let rows = captured
             .records
