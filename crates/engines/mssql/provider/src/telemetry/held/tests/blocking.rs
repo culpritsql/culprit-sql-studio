@@ -67,7 +67,7 @@ fn the_follow_up_may_send_every_query_that_a_chain_can_need_and_keeps_every_tigh
     let budget = bounded_budget(&CollectionBudget::default());
     assert_eq!(budget.max_queries, 16);
     let poll = bounded("mssql.activity", &CollectionBudget::default()).max_queries;
-    assert_eq!(poll, 9, "the second try without the memory hint is the only thing beyond eight");
+    assert_eq!(poll, 10, "only the tries without a part that the server refused are beyond eight");
     assert_eq!(ReadSession::budget_after_setup(budget.clone()).unwrap().max_queries, 15);
     assert_eq!(budget.statement_timeout_ms, 1_000);
     assert_eq!(budget.total_timeout_ms, 15_000);
@@ -215,9 +215,9 @@ pub(super) async fn question(server: Server) -> BlockingRequest {
     BlockingRequest { lookup: seen_by(census).await.0, profile: None }
 }
 
-pub(super) async fn script(read: &CaptureRead, server: Server, lacks_memory_hint: bool) -> Captured {
+pub(super) async fn script(read: &CaptureRead, server: Server, lacks: &'static [OptionalPart]) -> Captured {
     let sources = |read: &BlockingRead| vec![read.frame.snapshot.coverage.source.clone()];
     let mut session = server.answering(answers(server));
-    session.lacks_memory_hint = lacks_memory_hint;
+    session.lacks = lacks;
     capture(read, question(server).await, session, sources).await
 }

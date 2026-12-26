@@ -14,13 +14,15 @@ pub(crate) fn open_collection(
     host: String,
     port: u16,
 ) -> Result<ActivityReader> {
+    let refused = pool.refused.clone();
     let io = ReadSession::collection(pool, options.budget.clone())?;
-    Ok(ActivityReader::new(io, options, host, port))
+    Ok(ActivityReader::new(io, options, host, port).sharing(refused))
 }
 pub(crate) fn open(pool: Arc<Pool>, options: ReadOptions, host: String, port: u16) -> Result<ActivityReader> {
     options.budget.validate()?;
+    let refused = pool.refused.clone();
     let io = ReadSession::new(pool, options.budget.clone());
-    Ok(ActivityReader::new(io, options, host, port))
+    Ok(ActivityReader::new(io, options, host, port).sharing(refused))
 }
 
 #[cfg(test)]

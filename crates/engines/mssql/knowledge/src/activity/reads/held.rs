@@ -35,7 +35,7 @@ use crate::sql_parameter::SqlParameter;
 
 use crate::activity::MssqlActivityPoint;
 use crate::statement_texts::{StatementText, WantedText, statement_texts};
-use culprit_model::coverage::UnreadCount;
+use culprit_model::coverage::{UnreadAnswer, UnreadCount};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{ActivityKey, Error, ErrorCode, Result, SourceFailure, StateSourceCoverage};
 use culprit_protocol::activity::{
@@ -43,9 +43,10 @@ use culprit_protocol::activity::{
 };
 use culprit_protocol::activity::{ActivityFrameParticipant, ActivityIndex as NativeActivityIndex};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::Arc, time::Instant};
 
 const DETAIL_METADATA_ALLOWANCE: u32 = 4096;
+use crate::activity::reads::optional_parts::{Asker, Attempt, RefusedParts};
 pub use crate::activity::reads::{ActivityContext, IdentityDetail, page_server_reads, sql};
 pub use crate::activity::reads::{CURRENT_DATABASE_SCOPE, census_scope, session_context, visibility};
 pub struct ReadOptions {
@@ -244,8 +245,13 @@ pub struct ActivityReader<R> {
     statement_names: bool,
     memory_hint: bool,
     census_scope: census_scope::CensusScope,
+    refused: Arc<RefusedParts>,
 }
 impl<R> ActivityReader<R> {
+    /// The other reads of this connection know what this one is refused, and the other way round.
+    pub fn sharing(self, refused: Arc<RefusedParts>) -> Self {
+        Self { refused, ..self }
+    }
     fn request_fields(&self) -> sql::RequestFields {
         sql::RequestFields {
             page_server_reads: self.request_page_server_read_capability,
@@ -268,6 +274,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             statement_names: false,
             memory_hint: false,
             census_scope: census_scope::CensusScope::Database,
+            refused: Arc::default(),
         }
     }
     pub fn select_census_scope(&mut self, scope: census_scope::CensusScope) {
@@ -320,12 +327,13 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 SqlParameter::Integer(i64::from(self.options.budget.max_snapshot_rows) + 1),
                 SqlParameter::Integer(self.census_scope.native_parameter()),
             ],
+            Asker::Poll,
         )
         .await
     }
     pub async fn observe_baseline(&mut self) -> Result<ActivityBaseline> {
         let sql = sql::metadata(self.options.identity, self.request_fields());
-        self.observe_metadata(&sql).await
+        self.observe_metadata(&sql, Asker::Poll).await
     }
     async fn observe_blocking_baseline(
         &mut self,
@@ -340,7 +348,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
             crate::resources::reads::admission::admit_resources(&mut self.io)
                 .await
                 .map_err(crate::session::ReadError::into_error)?;
-            return self.observe_baseline().await;
+            let sql = sql::metadata(self.options.identity, self.request_fields());
+            return self.observe_metadata(&sql, Asker::FollowUp).await;
         }
         let (sql, cohort) = blocking::output_context::query(focus, self.options.identity, self.request_fields())?;
         self.read_baseline_frame(
@@ -350,44 +359,59 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 SqlParameter::Integer(CURRENT_DATABASE_SCOPE),
                 SqlParameter::Text(cohort),
             ],
+            Asker::FollowUp,
         )
         .await
     }
-    async fn observe_metadata(&mut self, sql: &str) -> Result<ActivityBaseline> {
+    async fn observe_metadata(&mut self, sql: &str, asker: Asker) -> Result<ActivityBaseline> {
         self.read_baseline_frame(
             sql,
             vec![
                 SqlParameter::Integer(i64::from(self.options.budget.max_snapshot_rows) + 1),
                 SqlParameter::Integer(CURRENT_DATABASE_SCOPE),
             ],
+            asker,
         )
         .await
     }
 
     async fn read_frame(&mut self, sql: &str, parameters: Vec<SqlParameter>) -> Result<ActivityFrame> {
-        self.read_baseline_frame(sql, parameters).await?.into_complete()
+        self.read_baseline_frame(sql, parameters, Asker::FollowUp).await?.into_complete()
     }
 
-    async fn read_baseline_frame(&mut self, sql: &str, parameters: Vec<SqlParameter>) -> Result<ActivityBaseline> {
+    async fn read_baseline_frame(
+        &mut self,
+        sql: &str,
+        parameters: Vec<SqlParameter>,
+        asker: Asker,
+    ) -> Result<ActivityBaseline> {
         if self.observed {
             return Err(invalid_data());
         }
         self.observed = true;
         let limit = self.options.budget.max_snapshot_rows;
         let most = limit as usize + 1;
-        let mut answer = self.io.query(sql, parameters.clone(), most).await.map_err(ReadError::into_error);
-        // Without its statement a poll shows nothing at all, and the hint only saves memory.
-        if answer.as_ref().is_err_and(crate::session::is_unknown_hint) {
-            let plain = sql.replace(crate::activity::MEMORY_HINT, "");
-            answer = self.io.query(&plain, parameters, most).await.map_err(ReadError::into_error);
-        }
-        let rows = answer?;
+        let known = self.refused.clone();
+        let mut attempt = Attempt::new(sql, &known, asker, Instant::now());
+        let rows = loop {
+            match self.io.query(&attempt.statement(), parameters.clone(), most).await.map_err(ReadError::into_error) {
+                Ok(rows) => break rows,
+                Err(error) if attempt.leaves_out_what(&error) => {}
+                Err(error) => return Err(error),
+            }
+        };
         if rows.len() > limit as usize + 1 {
             return Err(invalid_data());
         }
         let first = rows.first().ok_or_else(invalid_data)?;
         let (context, database_wide) = ActivityContext::observed(first, &self.host, self.port, self.options.identity)?;
+        let without_transactions = attempt.answered(database_wide);
         let restriction = (!database_wide).then(|| ActivityContext::visibility_error(first, &context)).transpose()?;
+        let restriction = match restriction {
+            // An empty answer would look as if nobody were there.
+            Some(sees_only_itself) if without_transactions.is_some() => return Err(sees_only_itself),
+            restriction => restriction,
+        };
         let mut represented_rows = Vec::new();
         let mut native_rows = 0u32;
         let mut represented = true;
@@ -433,6 +457,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
             complete,
         )
         .with_unread_counts(unread_counts);
+        if !frame.records.is_empty() {
+            let refused = without_transactions.clone().map(Box::new).map(UnreadAnswer::Refused);
+            coverage = coverage.with_unread_transactions(refused);
+        }
         if !database_wide {
             coverage = coverage.with_failure(Some(SourceFailure::missing(rights::STATE)));
         }
@@ -446,7 +474,11 @@ impl<R: SqlServerSession> ActivityReader<R> {
             waiting_for_lock: None,
             waiting: counted_rows(first, sql::ROWS_WAITING)?,
             running: counted_rows(first, sql::ROWS_RUNNING)?,
-            idle_in_transaction: counted_rows(first, sql::ROWS_IDLE_IN_TRANSACTION)?,
+            // Without its transactions the server also leaves out sessions that have one here and are in another database.
+            idle_in_transaction: match without_transactions {
+                Some(_) => None,
+                None => counted_rows(first, sql::ROWS_IDLE_IN_TRANSACTION)?,
+            },
         };
         Ok(ActivityBaseline { frame, native_rows, counted, coverage, restriction })
     }

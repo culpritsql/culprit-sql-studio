@@ -27,9 +27,11 @@ pub(crate) fn open_declared<D: HeldRequest + 'static>(
     port: u16,
     profile: Option<NativeProfileGuard>,
 ) -> Result<DeclaredCapture<D>> {
+    let refused = pool.refused.clone();
     let (io, budget) = ReadSession::declared(pool, read, requested, profile)?;
     let options = ReadOptions { budget, identity: IdentityDetail::Endpoint };
-    Ok(Box::new(Reader::new(ActivityReader::new(io, options, host, port), request)))
+    let reader = ActivityReader::new(io, options, host, port).sharing(refused);
+    Ok(Box::new(Reader::new(reader, request)))
 }
 
 pub(crate) struct Reader<R, D: HeldRequest> {

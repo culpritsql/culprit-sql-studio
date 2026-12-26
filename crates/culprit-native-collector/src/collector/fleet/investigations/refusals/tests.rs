@@ -43,7 +43,7 @@ fn what_an_operator_can_change_rests_for_an_hour_and_everything_else_for_a_day()
     ] {
         let mut refusals = Refusals::default();
         refusals.remember("locks", "login", server("monday", true), issue.clone(), SECOND);
-        for (now, rests) in [(HOUR * hours, true), (HOUR * hours + SECOND, false)] {
+        for (now, rests) in [(ASKED_AGAIN_AFTER * hours, true), (ASKED_AGAIN_AFTER * hours + SECOND, false)] {
             refusals.end_rests(now);
             assert_eq!(refusals.answer("locks", "login", &server("monday", true)).is_some(), rests, "{issue:?}");
             assert!(refusals.has("locks", "login"), "{issue:?}");
@@ -70,7 +70,7 @@ fn the_same_refusal_is_new_again_only_after_an_answer_another_reason_or_another_
         if answered {
             refusals.forget("workers");
         }
-        refusals.end_rests(HOUR * 100);
+        refusals.end_rests(ASKED_AGAIN_AFTER * 100);
         refusals.remember("workers", login, server("monday", true), issue, SECOND)
     };
     let news = [

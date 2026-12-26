@@ -6,7 +6,10 @@ use culprit_model::{
     AuthKind, Engine, Error, ErrorCode, Result, authentication_endpoint::entra_host_allowed_for_suffixes, t,
 };
 use culprit_mssql_knowledge::{
-    activity::reads::visibility::is_missing_right, lost_read::SessionIdentity, rights, session::LOCK_WAIT_MS,
+    activity::reads::{optional_parts::RefusedParts, visibility::is_missing_right},
+    lost_read::SessionIdentity,
+    rights,
+    session::LOCK_WAIT_MS,
 };
 use culprit_protocol::connection::{
     ConnectionEndpoint, ConnectionSpec, ConnectionTransport, requires_verified_tls, resolve_ca_option,
@@ -607,6 +610,8 @@ pub(crate) struct Pool {
     pub(crate) observation: Option<Arc<dyn culprit_read::ReaderObserver<crate::ReaderWork>>>,
     engine: Engine,
     pub(crate) sessions: culprit_read::SessionRecord,
+    /// What this server refused to polls. It leaves with the connection's settings, as a new login may have other rights.
+    pub(crate) refused: Arc<RefusedParts>,
 }
 // The driver's configuration holds the password in plain text.
 culprit_model::never_implements!(Pool: std::fmt::Debug);
@@ -653,6 +658,7 @@ impl Pool {
             observation,
             engine,
             sessions: Default::default(),
+            refused: Arc::default(),
         }
     }
 

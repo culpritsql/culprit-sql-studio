@@ -1024,6 +1024,10 @@ pub struct StateSourceCoverage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub unread_blockers: Option<UnreadAnswer>,
+    /// Set when the server doesn't show which transactions the sessions have open. The other rows are complete.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unread_transactions: Option<UnreadAnswer>,
     /// Set when the read that asks for the SQL of statements ended early. The other rows are complete.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -1061,6 +1065,17 @@ impl StateSourceCoverage {
     pub fn with_unread_blockers(mut self, unread: Option<UnreadAnswer>) -> Self {
         self.unread_blockers = unread;
         self
+    }
+
+    /// Every session is there, only which transaction it has open, since when and how much it has written isn't.
+    pub fn with_unread_transactions(mut self, unread: Option<UnreadAnswer>) -> Self {
+        self.unread_transactions = unread;
+        self
+    }
+
+    pub fn unread_transactions_message(&self) -> Option<crate::i18n::Message> {
+        let unread = self.unread_transactions.as_ref()?;
+        Some(unread.message(crate::message!("collection.unread_transactions")))
     }
 
     /// A log that wasn't read to its beginning can't establish that something didn't happen.
@@ -1129,6 +1144,7 @@ impl StateSourceCoverage {
         let waits = self.unread_lock_waits.as_ref().map(UnreadLockWaits::message);
         let blockers = self.unread_blockers.as_ref();
         let blockers = blockers.map(|unread| unread.message(crate::message!("collection.unread_blockers")));
+        let transactions = self.unread_transactions_message();
         let texts = self.unread_texts.as_ref();
         let texts = texts.map(|unread| unread.message(crate::message!("collection.unread_texts")));
         let unplaced = self.unplaced.as_ref().map(UnplacedAnswer::message);
@@ -1136,9 +1152,9 @@ impl StateSourceCoverage {
         // Rows of an unknown server already say which right would show it.
         let right = self.missing_right.as_ref().filter(|_| placed).and_then(MissingRight::message);
         let counts = self.unread_counts_message();
-        let known =
-            [rest, part, costliest, without_entry, log, counts, refused, right, waits, blockers, texts, unplaced];
-        let messages = known.into_iter().flatten().collect::<Vec<_>>();
+        let of_sessions = [waits, blockers, transactions, texts, unplaced];
+        let known = [rest, part, costliest, without_entry, log, counts, refused, right].into_iter().chain(of_sessions);
+        let messages = known.flatten().collect::<Vec<_>>();
         (!messages.is_empty()).then(|| crate::i18n::Message::paragraph(messages))
     }
 
@@ -1206,6 +1222,7 @@ impl StateSourceCoverage {
             unread_lock_waits: None,
             unplaced: None,
             unread_blockers: None,
+            unread_transactions: None,
             unread_texts: None,
             unknown_rest: false,
         }
@@ -1229,6 +1246,7 @@ impl StateSourceCoverage {
             unread_lock_waits: None,
             unplaced: None,
             unread_blockers: None,
+            unread_transactions: None,
             unread_texts: None,
             unknown_rest: false,
         }
@@ -1251,6 +1269,7 @@ impl StateSourceCoverage {
             unread_lock_waits: None,
             unplaced: None,
             unread_blockers: None,
+            unread_transactions: None,
             unread_texts: None,
             unknown_rest: false,
         }
@@ -1296,7 +1315,8 @@ impl StateSourceCoverage {
                 .as_ref()
                 .is_none_or(|locks| self.records > 0 && locks.possible_locks > locks.limit)
             && self.unplaced.as_ref().is_none_or(|answer| self.state == SourceState::Partial && answer.is_valid())
-            && ((self.unread_blockers.is_none() && self.unread_texts.is_none()) || self.records > 0)
+            && (self.records > 0
+                || [&self.unread_blockers, &self.unread_transactions, &self.unread_texts].iter().all(|it| it.is_none()))
             && (!self.unknown_rest || self.state == SourceState::Partial)
     }
 
@@ -1638,6 +1658,24 @@ mod tests {
         let nobody = StateSourceCoverage::collected("sessions".into(), 0);
         assert!(!nobody.with_unread_blockers(Some(late)).is_valid(), "nobody was there to wait");
         assert!(serde_json::to_value(poll).unwrap().get("unread_blockers").is_none());
+    }
+
+    #[test]
+    fn sessions_stay_complete_when_only_their_transactions_were_refused() {
+        let poll = StateSourceCoverage::collected("sessions".into(), 3);
+        assert!(poll.unread_transactions_message().is_none());
+        assert!(serde_json::to_value(&poll).unwrap().get("unread_transactions").is_none());
+        let right = crate::error::DeclaredRight::everywhere("SEE TRANSACTIONS");
+        let refused = UnreadAnswer::because_of(&SourceRefusal::missing_right(&[right]).into_error());
+        let unread = poll.with_unread_transactions(Some(refused.clone()));
+        assert!(unread.is_valid() && unread.fully_observed());
+        let outcome = read_outcome(&unread, 3, true).unwrap();
+        assert_eq!(outcome.state, SourceState::Collected);
+        let said = outcome.reason_text().unwrap();
+        assert!(said.starts_with("The server didn't show which transactions the sessions have open"), "{said}");
+        assert!(said.contains("asks for it again after an hour") && said.contains("the right SEE TRANSACTIONS"));
+        let nobody = StateSourceCoverage::collected("sessions".into(), 0);
+        assert!(!nobody.with_unread_transactions(Some(refused)).is_valid(), "nobody was there to have one");
     }
 
     #[test]

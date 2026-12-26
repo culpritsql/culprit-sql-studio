@@ -11,7 +11,7 @@ pub use locator::NamedRule;
 #[doc(hidden)]
 pub use locator::RuleLocator;
 pub use pressure::PressureReading;
-pub use refusal::{DeclaredRight, SourceRefusal};
+pub use refusal::{ASKED_AGAIN_AFTER, DeclaredRight, SourceRefusal};
 pub use refused_answer::{ExpectedValue, FoundValue, RefusedAnswer};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};

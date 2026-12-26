@@ -377,9 +377,10 @@ impl<'a> IncidentExplanations<'a> {
     ) -> Result<(Explanation, Option<Message>)> {
         let mut opening = Explanation::default();
         let mut hit_most_often = None;
-        if let Some((seen, most)) = self.taking_part(episode, opened_in(episode), roster, texts)? {
-            opening.participants = seen;
-            hit_most_often = most;
+        if let Some(poll) = self.taking_part(episode, opened_in(episode), roster, texts)? {
+            opening.participants = poll.participants;
+            poll.lacks.into_iter().for_each(|sentence| opening.add_limitation(sentence));
+            hit_most_often = poll.hit_most_often;
         } else if episode.signal.heavy_statement().is_none()
             // Its report has the whole hour, and names it with all its queries.
             && let Some(measured) = queries::of_incident(&self.originals, episode)?
@@ -398,7 +399,7 @@ impl<'a> IncidentExplanations<'a> {
     ) -> Result<Option<DerivedParticipants>> {
         match self.taking_part(episode, poll, roster, Texts::default()) {
             Err(error) if is_refusal(&error) => Ok(None),
-            seen => Ok(seen?.map(|(seen, _)| seen)),
+            seen => Ok(seen?.map(|poll| poll.participants)),
         }
     }
 
@@ -409,7 +410,7 @@ impl<'a> IncidentExplanations<'a> {
         seen_in: &DiagnosticEvidenceRef,
         roster: &Roster,
         (answers, earlier): Texts<'_>,
-    ) -> Result<Option<(DerivedParticipants, Option<Message>)>> {
+    ) -> Result<Option<SeenInPoll>> {
         let Some((poll, position)) = self.originals.resolve(seen_in)? else { return Ok(None) };
         let TelemetryRecord::Activity(actor) = &poll.records()[position].row().record else { return Ok(None) };
         if episode.signal.activity_key() != Some(&actor.key) {
@@ -421,8 +422,12 @@ impl<'a> IncidentExplanations<'a> {
         let contended = episode.signal.contended();
         let contended = contended.as_ref();
         let seen = SeenAt::from(&frame).with_answers(&answers).with_earlier(earlier);
-        let most = contended.and_then(|contended| culprit_checks::blocking::hit_most_often(&seen, contended));
-        Ok(Some((culprit_checks::blocking::taking_part(&seen, &actor.key, contended, owner.spec())?, most)))
+        let participants = culprit_checks::blocking::taking_part(&seen, &actor.key, contended, owner.spec())?;
+        Ok(Some(SeenInPoll {
+            lacks: culprit_checks::blocking::about_transactions(&participants, &frame.native().coverage),
+            hit_most_often: contended.and_then(|contended| culprit_checks::blocking::hit_most_often(&seen, contended)),
+            participants,
+        }))
     }
 
     /// What the server said about the chain when it was asked for this incident, the earliest answer first.
@@ -445,6 +450,15 @@ impl<'a> IncidentExplanations<'a> {
         let found = read.source().observation.focused_blocking_result();
         Ok(found.map(|(point, result)| result.read(rows, &point.observed_until, capture)))
     }
+}
+
+/// What one poll says about an incident.
+struct SeenInPoll {
+    participants: DerivedParticipants,
+    /// What the server didn't show about them.
+    lacks: Option<Message>,
+    /// Whom a wait for the same thing hit most often.
+    hit_most_often: Option<Message>,
 }
 
 /// An incident about one task starts at its page. The request belongs to the poll that the page was read for.

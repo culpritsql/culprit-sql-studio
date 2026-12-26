@@ -5,7 +5,7 @@ use crate::{
         MssqlActivityPoint,
         blocking::{BlockingLookup, BlockingRead},
         profile::ActivityBinding,
-        reads::{census_scope::CensusScope, held::census},
+        reads::{census_scope::CensusScope, held::census, optional_parts::OptionalPart},
     },
     row::invalid_data,
 };
@@ -14,8 +14,9 @@ use culprit_protocol::{CollectionBudget, NativeReadContext, activity::ActivityFr
 
 const MAX_BASELINE_ROWS: u32 = 500;
 pub const MAX_BASELINE_READER_QUERIES: u32 = 7;
-/// A server that refuses the hint about the memory of a poll has run nothing of it, and is asked once more without it.
-pub const MAX_POLL_QUERIES: u32 = MAX_BASELINE_READER_QUERIES + 1;
+/// A server that refuses the statement of a poll for one of its optional parts has run nothing of it, and is asked again
+/// without that part.
+pub const MAX_POLL_QUERIES: u32 = MAX_BASELINE_READER_QUERIES + OptionalPart::ALL.len() as u32;
 /// Two local authority checks, the activity, and one participant recheck.
 const CLOSURE_QUERIES: u32 = 8;
 /// Two additional endpoint snapshots for a selected schema-lock victim.

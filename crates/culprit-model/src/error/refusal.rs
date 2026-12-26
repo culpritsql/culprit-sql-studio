@@ -1,10 +1,15 @@
 use super::{DatabaseFailure, FailureClass};
 use crate::{Error, ErrorCode, format, i18n::Message};
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 use ts_rs::TS;
 
 /// A version comes from the server, so its length is the server's choice.
 const MAX_RELEASE_CHARS: usize = 80;
+
+/// After what time a server is asked again for something that its login may not see. The same login gets the same answer
+/// until somebody grants the right, and that needs no restart. Whoever did it because Culprit asked for it waits for this.
+pub const ASKED_AGAIN_AFTER: Duration = Duration::from_secs(60 * 60);
 
 /// A right that a read needs, as the server calls it, and the platforms where it is this one. No platform means all of
 /// them. Two rights of which a read needs both are one text: "VIEW DEFINITION + VIEW DATABASE STATE".

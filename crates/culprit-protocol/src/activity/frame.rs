@@ -202,6 +202,14 @@ impl<'a, Row: ActivityFrameEntry, Source> ActivityFrameEvidence<'a, Row, Source>
         SessionKind::of(key).map_or_else(|| self.sees_every_session(), |kind| self.sees_all(kind))
             && !self.index.by_key().contains_key(key)
             && !self.index.session_generation_is_disqualified(&key.session)
+            && !self.has_a_transaction_without_a_name(key)
+    }
+
+    /// `key` names a transaction. Its session still has one open, and the server didn't say which one.
+    fn has_a_transaction_without_a_name(&self, key: &ActivityKey) -> bool {
+        key.transaction.is_some()
+            && self.native.coverage.unread_transactions.is_some()
+            && self.session_rows(&key.session).any(|row| row.observation.is_kind(SessionKind::IdleInTransaction))
     }
 
     /// The caller authenticates empty capture headers. A nonempty census without receipts

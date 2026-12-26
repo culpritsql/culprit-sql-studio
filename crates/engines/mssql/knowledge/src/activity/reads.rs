@@ -3,6 +3,7 @@ pub mod action;
 pub mod held;
 pub mod waits;
 use crate::row::{NativeRow, integer, invalid_data, text};
+use culprit_model::error::SourceRefusal;
 use culprit_model::plan::digest;
 use culprit_model::time::canonical_time;
 use culprit_model::{DatabaseIdentity, Error, ErrorCode, Result};
@@ -22,6 +23,7 @@ pub const CURRENT_DATABASE_SCOPE: i64 = 1;
 pub mod census_scope;
 pub mod fields;
 mod idle_connections;
+pub mod optional_parts;
 pub mod page_server_reads;
 pub mod session_context;
 pub mod sql;
@@ -73,6 +75,7 @@ impl ActivityContext {
             ErrorCode::PermissionDenied,
             culprit_model::t!("provider.mssql.activity.visibility", grant = grant),
         )
+        .with_refusal(SourceRefusal::missing_right(crate::rights::STATE))
         .with_detail(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::SourceUnavailable)))
     }
     pub fn observed(row: &NativeRow, host: &str, port: u16, identity: IdentityDetail) -> Result<(Self, bool)> {

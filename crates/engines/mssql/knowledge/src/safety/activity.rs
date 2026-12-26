@@ -1,7 +1,9 @@
 //! Compile the same held activity projections as the installed bounded routes. Runtime values
 //! such as session IDs stay bound parameters and never participate in a declaration.
 use super::Admission;
-use crate::activity::reads::{IdentityDetail, held, page_server_reads::Availability, sql};
+use crate::activity::reads::{
+    IdentityDetail, held, optional_parts::OptionalPart, page_server_reads::Availability, sql,
+};
 use crate::catalog::reads::index_operations;
 use crate::replication::reads::native::guarded_sql;
 use crate::request_work::progress::reads::sql as progress;
@@ -27,6 +29,7 @@ pub(crate) fn census(admission: Admission) -> Vec<String> {
     request_fields(page_servers(admission))
         .chain([SQL_SERVER_2012])
         .map(|fields| sql::census_query(IdentityDetail::Endpoint, fields, true))
+        .flat_map(also_without_transactions)
         .collect()
 }
 
@@ -34,6 +37,7 @@ pub(crate) fn instance_census() -> Vec<String> {
     request_fields(&[Availability::NotApplicable])
         .chain([SQL_SERVER_2012])
         .map(|fields| sql::census_query(IdentityDetail::Endpoint, fields, false))
+        .flat_map(also_without_transactions)
         .collect()
 }
 
@@ -45,6 +49,7 @@ pub(crate) fn blocking(admission: Admission) -> Vec<String> {
             request_fields(&[Availability::NotApplicable])
                 .map(|fields| blocking::output_context::statement(IdentityDetail::Endpoint, fields)),
         )
+        .flat_map(also_without_transactions)
         .collect();
     statements.extend([
         blocking::metadata_locks::sql::query(),
@@ -94,6 +99,12 @@ fn page_servers(admission: Admission) -> &'static [Availability] {
         }
         _ => &[Availability::NotApplicable],
     }
+}
+
+/// A login that may not read the views about transactions is asked again without them.
+fn also_without_transactions(statement: String) -> [String; 2] {
+    let smaller = OptionalPart::Transactions.taken_out_of(&statement);
+    [statement, smaller]
 }
 
 /// SQL Server 2014 to 2017 don't know the hint, and a server that refuses it is asked again without.

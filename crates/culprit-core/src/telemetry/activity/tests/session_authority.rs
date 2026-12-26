@@ -6,8 +6,12 @@ use crate::telemetry::CapturedActivity;
 use crate::telemetry::MssqlDiagnosticFocus;
 use crate::telemetry::{ActivityFrameEvidence, ActivityFrameRow, SourceObservation};
 use crate::{blocking, telemetry::activity_frame::tests as frames};
-use culprit_model::NativeIdentity;
-use culprit_model::identity::SessionLifecycle;
+use culprit_model::{
+    NativeIdentity,
+    coverage::UnreadAnswer,
+    error::{DeclaredRight, SourceRefusal},
+    identity::SessionLifecycle,
+};
 use culprit_postgres_knowledge::family::activity_point::BackendSample;
 use std::collections::BTreeSet;
 
@@ -198,6 +202,37 @@ fn a_negative_mars_peer_disqualifies_the_whole_generation_before_any_selection_o
                 .unwrap();
         let owner_edge = edges.iter().find(|edge| edge.waiter.session.id == "44").unwrap();
         assert_eq!(owner_edge.owner_observed, !negative);
+    }
+}
+
+/// A login that may not see the transactions still sees that a session has one open. It can be the one of before.
+#[test]
+fn a_transaction_that_the_server_does_not_name_never_proves_that_another_one_is_over() {
+    let open = idle("42");
+    let mut nameless = open.clone();
+    (nameless.key.transaction, nameless.transaction_age_ms) = (None, None);
+    let mut without = nameless.clone();
+    without.open_transactions = Some(0);
+    let refused = SourceRefusal::missing_right(&[DeclaredRight::everywhere("SEE TRANSACTIONS")]);
+    let refused = UnreadAnswer::Refused(Box::new(refused));
+    for (seen, unread, is_over) in [
+        (nameless.clone(), Some(refused.clone()), false),
+        (nameless, None, true),
+        (without, Some(refused.clone()), true),
+        (idle("43"), Some(refused), true),
+    ] {
+        let rows = [seen];
+        let mut source = frames::source(rows.len());
+        source.partition = super::super::super::native_read_context::tests::read_context().partition;
+        let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut source.observation
+        else {
+            panic!()
+        };
+        native.epoch = source.partition.native_epoch().map(str::to_owned);
+        native.coverage.unread_transactions = unread;
+        let refs = frames::references(&source, &rows);
+        let frame = ActivityFrameEvidence::new(&source, &frames::borrowed(&rows, &refs), true).unwrap();
+        assert_eq!(frame.proves_absence(&open.key), is_over, "{:?}", rows[0].key);
     }
 }
 

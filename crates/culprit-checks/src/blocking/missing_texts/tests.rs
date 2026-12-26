@@ -8,6 +8,7 @@ use crate::blocking::{
 };
 use culprit_model::{
     ErrorCode, NativeIdentity,
+    coverage::UnreadAnswer,
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
 use culprit_protocol::{
@@ -77,6 +78,24 @@ fn an_answer_that_came_speaks_for_itself() {
         DefinitionPayload::Unavailable { reason: PayloadUnavailable::BeingChanged },
     ] {
         assert_eq!(said(&chain(text), DiagnosticAnalysisStatus::Deferred, queued.clone()), None);
+    }
+}
+
+#[test]
+fn a_case_says_that_the_server_hides_the_transactions_if_somebody_in_it_has_one_open() {
+    let text = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+    let mut taken = chain(text);
+    let shown = StateSourceCoverage::collected("sessions".into(), 2);
+    let refused = UnreadAnswer::because_of(&culprit_model::Error::new(ErrorCode::PermissionDenied, "fixture denied"));
+    let hidden = shown.clone().with_unread_transactions(Some(refused));
+    let open = |count| Some(DerivedTransaction { open_count: Some(count), ..Default::default() });
+    for (count, coverage, says_it) in [(1, &hidden, true), (0, &hidden, false), (1, &shown, false)] {
+        for seen in taken.entries.iter_mut().flat_map(|one| &mut one.sightings) {
+            seen.transaction = open(count);
+        }
+        let said = about_transactions(&taken, coverage).map(|message| message.render());
+        assert_eq!(said.is_some(), says_it, "{count}: {said:?}");
+        assert!(said.is_none_or(|said| said.contains("which transactions the sessions have open")));
     }
 }
 

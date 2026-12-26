@@ -3,6 +3,7 @@
 use super::wording::how_to_find_the_name;
 use crate::views::incident_history::issue_message;
 use culprit_model::{
+    coverage::StateSourceCoverage,
     i18n::{Message, MessageValue, ReportText},
     message,
     plan::{DefinitionPayload, PayloadUnavailable},
@@ -11,7 +12,7 @@ use culprit_protocol::{
     DiagnosticAnalysisStatus,
     activity::{AnswerPart, ChainReads, MissingPart, MissingReason, RequestCode},
     collector_fleet::DiagnosticAnalysisIssue,
-    derived_diagnosis::participants::{DerivedParticipants, DerivedStatement},
+    derived_diagnosis::participants::{DerivedParticipants, DerivedStatement, DerivedTransaction},
 };
 
 /// Everything that an incident about a chain doesn't know, with the reason.
@@ -31,6 +32,14 @@ pub fn about_gaps<Row>(
         .chain(missing.into_iter().map(about_missing_part))
         .chain(about_unnamed_object(reads))
         .collect()
+}
+
+/// `None` if the poll shows the transactions of its sessions, or if nobody in the case has one open.
+pub fn about_transactions(taken: &DerivedParticipants, poll: &StateSourceCoverage) -> Option<Message> {
+    let mut seen = taken.entries.iter().flat_map(|one| &one.sightings);
+    let has_one = |open: &DerivedTransaction| open.open_count.is_some_and(|count| count > 0);
+    let is_open = seen.any(|seen| seen.transaction.as_ref().is_some_and(has_one));
+    is_open.then(|| poll.unread_transactions_message()).flatten()
 }
 
 /// A live view keeps its sessions and says which part of the answer about them didn't come.

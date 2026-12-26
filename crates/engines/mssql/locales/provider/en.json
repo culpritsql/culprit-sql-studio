@@ -16,7 +16,7 @@
   "collection.mssql_managed_instance.window": "Choose a resource-history window of at most two hours.",
   "collection.query_store_unavailable": "Query Store is not in a readable state.",
   "provider.memory_failures.not_requested": "Native memory-failure details were not requested.",
-  "provider.mssql.activity.visibility": "Reading activity for this database needs monitoring permissions. Ask an administrator to run {grant}",
+  "provider.mssql.activity.visibility": "This login sees no session but its own, so nobody knows who else works or waits in this database. Ask an administrator to run {grant}",
   "provider.mssql.actual.cache_unreadable": "This login can't read the plan cache",
   "provider.mssql.actual.metadata_unavailable": "Plan statistics metadata is not visible to this login.",
   "provider.mssql.actual.needs_2019": "Keeping the last actual plan needs SQL Server 2019 or newer",

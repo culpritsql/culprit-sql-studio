@@ -7,7 +7,7 @@ use crate::value::{Rec, Val};
 use culprit_model::ErrorCode;
 use culprit_mssql_knowledge::plan_cache::reads::grants::fixture::platform;
 use culprit_mssql_knowledge::{
-    activity::{MEMORY_HINT, reads::page_server_reads::Availability},
+    activity::reads::{optional_parts::OptionalPart, page_server_reads::Availability},
     instance::AUTHORITY_CHECKS,
     local_source::{self, Detail},
     safety::Admission,
@@ -123,7 +123,7 @@ impl Server {
             server: self,
             answers,
             refuses: None,
-            lacks_memory_hint: false,
+            lacks: &[],
             query_limit: u32::MAX,
             sent: Vec::new(),
             stream: Vec::new(),
@@ -139,8 +139,8 @@ pub(in crate::telemetry) struct ScriptedSession {
     answers: Vec<Answer>,
     /// The login lacks the right for every statement with this part.
     pub(super) refuses: Option<&'static str>,
-    /// It runs nothing of a statement with the hint, and is asked once more without it.
-    pub(super) lacks_memory_hint: bool,
+    /// It runs nothing of a statement with one of these parts, and is asked again without it.
+    pub(super) lacks: &'static [OptionalPart],
     pub(in crate::telemetry) query_limit: u32,
     pub(in crate::telemetry) sent: Vec<String>,
     stream: Vec<Rec>,
@@ -179,8 +179,11 @@ impl SqlServerSession for ScriptedSession {
         if let Some(row) = self.server.proves(sql) {
             return Ok(vec![row]);
         }
-        if self.lacks_memory_hint && sql.contains(MEMORY_HINT) {
-            return Err(refusal(ErrorCode::QueryFailed, 10715));
+        if let Some(part) = self.lacks.iter().find(|part| part.taken_out_of(sql) != sql) {
+            return Err(match part {
+                OptionalPart::MemoryHint => refusal(ErrorCode::QueryFailed, 10715),
+                OptionalPart::Transactions => refusal(ErrorCode::PermissionDenied, 300),
+            });
         }
         if self.refuses.is_some_and(|part| sql.contains(part)) {
             return Err(refusal(ErrorCode::PermissionDenied, 300));
@@ -196,6 +199,11 @@ impl SqlServerSession for ScriptedSession {
             let listed =
                 |id| parameters.iter().any(|one| matches!(one, SqlParameter::Integer(listed) if *listed == id));
             rows.retain(|row| listed(crate::read::integer(row, "id").unwrap()));
+        }
+        if self.lacks.contains(&OptionalPart::Transactions) {
+            let unknown =
+                ["transaction_id", "transaction_start", "transaction_opened_by_user", "transaction_log_bytes"];
+            rows = rows.iter().map(|row| replace(row, &unknown.map(|column| (column, Val::Null)))).collect();
         }
         Ok(rows)
     }

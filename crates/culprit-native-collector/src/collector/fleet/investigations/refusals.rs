@@ -10,20 +10,21 @@ use crate::collector::fleet::{
     work::WorkResult,
 };
 use culprit_core::telemetry::{CollectionDescription, DiagnosticInvestigationOutcome};
-use culprit_model::{ErrorCode, error::SourceRefusal};
+use culprit_model::{
+    ErrorCode,
+    error::{ASKED_AGAIN_AFTER, SourceRefusal},
+};
 use culprit_protocol::{SourceWorkState, collector_fleet::DiagnosticAnalysisIssue};
 use std::{collections::BTreeMap, time::Duration};
-
-const HOUR: Duration = Duration::from_secs(60 * 60);
 
 /// A right can be granted and a setting switched on without a restart, and whoever did it because an incident says so
 /// waits for the answer. Another release or role comes with a restart or a failover, which ends the rest earlier.
 pub(super) fn rest(issue: &DiagnosticAnalysisIssue) -> Duration {
     use DiagnosticAnalysisIssue::Refused;
     match issue {
-        _ if issue.lacks_permission() => HOUR,
-        Refused { refusal: SourceRefusal::SwitchedOff { .. } } => HOUR,
-        _ => HOUR * 24,
+        _ if issue.lacks_permission() => ASKED_AGAIN_AFTER,
+        Refused { refusal: SourceRefusal::SwitchedOff { .. } } => ASKED_AGAIN_AFTER,
+        _ => ASKED_AGAIN_AFTER * 24,
     }
 }
 

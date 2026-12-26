@@ -38,6 +38,7 @@
   "collection.unread_log.before": "{source} was read back to {time}. Older entries were left out.",
   "collection.unread_log.newest_file": "The newest file of {source}, {file}, is {size}. That's too large to read within the time limit, so nothing was read.",
   "collection.unread_texts": "Some statements are still without their SQL, because it wasn't read.",
+  "collection.unread_transactions": "The server didn't show which transactions the sessions have open, since when, and how much log they have written. Culprit asks for it again after an hour.",
   "common.bytes.b": "{n} B",
   "common.bytes.gb": "{n} GB",
   "common.bytes.kb": "{n} KB",
