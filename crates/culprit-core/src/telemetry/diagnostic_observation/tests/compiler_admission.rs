@@ -318,7 +318,7 @@ fn a_batch_that_starts_to_run_stays_the_same_incident() {
     };
     assert_eq!(ids(&running), ids(&compiling));
     let another = observe(&polled(2, "CD12", true), Some(&compiling.checkpoint));
-    assert_eq!(ids(&another).len(), 2, "another text is another incident");
+    assert_eq!(ids(&another), ids(&compiling), "whatever it is, it waits because of the same shortage");
 }
 
 /// Most of them have gone on before anybody asks. Their statements still belong into the incident.
