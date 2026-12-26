@@ -2,6 +2,7 @@
 use super::{EngineIncident, OriginalObservationVerdict, ProviderIncidentSource};
 use crate::{
     Observation,
+    evidence::NativeProjection,
     facts::EngineFact,
     telemetry::{
         CollectionDescription, NativeDataset, ReplicationFact, SnapshotCaptureHeader, SourceObservation,
@@ -10,7 +11,7 @@ use crate::{
 };
 use culprit_check_kit::{
     incident_limit::Extent,
-    own_incidents::{IncidentRead, IncidentRow, OwnIncidents, Recorded, ReplicaSample},
+    own_incidents::{CaptureContext, IncidentRead, IncidentRow, OwnIncidents, Recorded, ReplicaSample},
 };
 use culprit_model::{EngineId, MeasurementScope, i18n::Message};
 use culprit_protocol::{
@@ -66,6 +67,7 @@ pub(super) trait IncidentRules: Send + Sync {
         record: &TelemetryRecord,
     ) -> Option<Message>;
     fn extent(&self, source: &CollectionDescription, row: &Observation) -> Option<Extent>;
+    fn context<'a>(&self, original: &'a NativeProjection<'a>) -> Option<Box<dyn CaptureContext + 'a>>;
 }
 
 /// `None` for an engine that finds no incidents by itself. The generated list names the others.
@@ -73,6 +75,11 @@ pub(super) fn rules_of(engine: &EngineId) -> Option<&'static dyn IncidentRules> 
     static ENGINES: LazyLock<Vec<(EngineId, Box<dyn IncidentRules>)>> =
         LazyLock::new(|| culprit_knowledge_roster::each_engine!(incidents, [EngineFact], placed).into());
     ENGINES.iter().find(|(id, _)| id == engine).map(|(_, rules)| &**rules)
+}
+
+/// What the other rows of this capture add to the words about its incidents.
+pub(crate) fn capture_context<'a>(original: &'a NativeProjection<'a>) -> Option<Box<dyn CaptureContext + 'a>> {
+    rules_of(&original.source().target.engine())?.context(original)
 }
 
 fn placed<Own: 'static>(engine: EngineId, _: fn(Own) -> EngineFact) -> (EngineId, Box<dyn IncidentRules>)
@@ -139,7 +146,7 @@ where
 
 impl<Own> IncidentRules for Of<Own>
 where
-    Own: OwnIncidents<CollectionDescription, Observation>,
+    Own: OwnIncidents<CollectionDescription, Observation> + 'static,
     EngineFact: Lends<Own>,
     Option<Own::Dataset>: From<NativeDataset>,
     for<'a> Option<&'a Family<Own>>: From<&'a ProviderIncidentSource>,
@@ -236,5 +243,10 @@ where
 
     fn extent(&self, source: &CollectionDescription, row: &Observation) -> Option<Extent> {
         Own::extent(&read_of(source)?, &view_of(row))
+    }
+
+    fn context<'a>(&self, original: &'a NativeProjection<'a>) -> Option<Box<dyn CaptureContext + 'a>> {
+        let rows = original.records().iter().map(|record| Some(view_of(record.row().record.operational()?)));
+        Own::context(&read_of(original.source())?, rows.collect(), original.is_read_complete())
     }
 }

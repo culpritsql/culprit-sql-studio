@@ -192,7 +192,7 @@ pub use diagnostics::{
     ProviderIncident, ProviderIncidentSource, diagnostic_original_input_qualification,
     diagnostic_original_observed_until, diagnostic_original_source_kind, original_revision,
 };
-pub(crate) use diagnostics::{logged_failure, recorded_meaning};
+pub(crate) use diagnostics::{capture_context, logged_failure, recorded_meaning};
 pub use fleet::{FleetInventory, FleetSchedule, FleetTarget, ScheduledCollection};
 pub use focus::{
     ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, ActivityRequestMemoryFocusResult, ActivityWaitFocus,

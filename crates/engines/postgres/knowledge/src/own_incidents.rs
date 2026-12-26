@@ -9,12 +9,12 @@ use crate::{
     },
     replication::slot::{PostgresSlotLoss, slot_is_usable},
     retention::cleanup::{CleanupCapture, CleanupRow, holder_database},
-    timescale::jobs::evidence::{SchedulerRow, TimescaleJobPoint, TimescaleOriginal},
+    timescale::jobs::evidence::{SchedulerRow, TimescaleOriginal},
     transaction_metadata::TransactionActor,
 };
 use culprit_check_kit::{
     incident_limit::Extent,
-    own_incidents::{IncidentRead, IncidentRow, OwnIncidents, Recorded, ReplicaSample},
+    own_incidents::{CaptureContext, IncidentRead, IncidentRow, OwnIncidents, Recorded, ReplicaSample},
 };
 use culprit_model::{
     ObservationBounds,
@@ -31,16 +31,6 @@ use std::{convert::Infallible, num::NonZeroU16};
 
 type Fact<Observed, Focus, Actor, Original, Conflicts, Replay> =
     PostgresFact<Observed, Focus, Actor, Original, Conflicts, Replay>;
-
-impl<Observed, Focus, Actor, Original, Conflicts, Replay, Row: StoredRow> SchedulerRow
-    for RowView<'_, Fact<Observed, Focus, Actor, Original, Conflicts, Replay>, Row>
-{
-    fn scheduler_point(&self) -> Option<(&str, &str, TimescaleJobPoint<'_>)> {
-        let sample = self.row.sample();
-        let point = self.own.filter(|_| self.row.is_valid())?.as_scheduler_point()?;
-        Some((sample.source, sample.key, point))
-    }
-}
 
 fn jobs<'a, Observed, Focus, Actor, Original, Conflicts, Replay, Row, Source: RowSource<Row>>(
     read: &IncidentRead<'a, Fact<Observed, Focus, Actor, Original, Conflicts, Replay>, Source>,
@@ -77,7 +67,7 @@ impl<Observed, Focus, Actor, Original, Conflicts, Replay, Source, Row> OwnIncide
 where
     Actor: TransactionActor,
     Source: RowSource<Row>,
-    Row: StoredRow,
+    Row: StoredRow + SchedulerRow,
 {
     type Incident = PostgresDiagnosticIncident;
 
@@ -108,7 +98,7 @@ where
         };
         let sample = row.row.sample();
         match (family, row.row.shared_body()) {
-            (Family::TimescaleJobs, _) => PostgresDiagnosticIncident::from_scheduler(jobs(read)?.incident(row)?),
+            (Family::TimescaleJobs, _) => PostgresDiagnosticIncident::from_scheduler(jobs(read)?.incident(row.row)?),
             (Family::Sequences, Some(SharedBody::Catalog(point))) => {
                 let sequence = qualified_sequence(sample.source, point)?;
                 let steps = capacity_steps(sample.key, point, &sequence)?;
@@ -183,7 +173,7 @@ where
         };
         let sample = row.row.sample();
         match (family, row.row.shared_body()) {
-            (Family::TimescaleJobs, _) => jobs(read).is_some_and(|original| original.observes_healthy(row)),
+            (Family::TimescaleJobs, _) => jobs(read).is_some_and(|original| original.observes_healthy(row.row)),
             (Family::Sequences, Some(SharedBody::Catalog(point))) => qualified_sequence(sample.source, point)
                 .is_some_and(|sequence| has_capacity(sample.key, point, &sequence)),
             (Family::Archiver, Some(SharedBody::Counters(point))) => archives_again(sample.source, point),
@@ -213,12 +203,25 @@ where
         };
         let IncidentRow::Operational(row) = row else { return None };
         let original = jobs(read)?;
-        let point = original.freshness(row)?;
+        let point = original.freshness(row.row)?;
         let same = &point.view == view && point.objective()?.max_lag_minutes == *max_lag_minutes;
         (same && point.behind_objective()?).then(|| point.freshness_description()).flatten()
     }
 
     fn extent(_: &IncidentRead<'_, Self, Source>, _: &RowView<'_, Self, Row>) -> Option<Extent> {
         None
+    }
+
+    /// The scheduler keeps the definition of a job beside its runs, and what a view still waits for.
+    fn context<'a>(
+        read: &IncidentRead<'a, Self, Source>,
+        rows: Vec<Option<RowView<'a, Self, Row>>>,
+        complete: bool,
+    ) -> Option<Box<dyn CaptureContext + 'a>>
+    where
+        Self: 'a,
+    {
+        let rows = rows.into_iter().enumerate().filter_map(|(place, row)| Some((place, row?.row)));
+        Some(Box::new(jobs(read)?.policy_catalog(complete, rows)))
     }
 }

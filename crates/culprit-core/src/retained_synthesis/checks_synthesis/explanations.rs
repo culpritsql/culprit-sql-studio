@@ -568,7 +568,7 @@ fn from_report<'a>(
     }
 }
 
-pub(crate) fn operational_point<'a>(
+fn operational_point<'a>(
     original: &'a NativeProjection<'a>,
     position: usize,
 ) -> Result<&'a crate::Observation> {

@@ -219,7 +219,6 @@ fn a_deadline_uses_the_source_clock_and_the_exact_materialization_and_objective(
     assert!(aggregate.behind_objective().is_none() && !aggregate.is_valid());
     aggregate.materialized_only = true;
     row.key = subject;
-    assert!(source.timescale_original().unwrap().freshness(&row).is_some());
     let healthy = TelemetryRecord::Operational(row.clone());
     assert!(
         ProviderIncidentSource::Postgres(PostgresIncidentFamily::TimescaleJobs).observes_healthy(&source, &healthy)
@@ -261,7 +260,6 @@ fn a_deadline_uses_the_source_clock_and_the_exact_materialization_and_objective(
         panic!()
     };
     metadata.extension.as_mut().unwrap().qualifiers.insert("version".into(), "2.32.0".into());
-    assert!(foreign.timescale_original().and_then(|original| original.freshness(&row)).is_none());
     assert!(DiagnosticOriginalCondition::from_record(&foreign, &replay).is_none());
     assert!(
         !ProviderIncidentSource::Postgres(PostgresIncidentFamily::TimescaleJobs).observes_healthy(&foreign, &replay)

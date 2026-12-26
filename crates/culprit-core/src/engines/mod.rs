@@ -54,7 +54,7 @@ pub use native::{
     NativeCommitPipeline, NativeDiagnosticInputs, NativeDigest, NativeDigestIndexes, NativeEngineSpec, NativeHistory,
     NativeIncidentReports, NativeOperationalPublication, NativePageSummarizer, NativePressure, NativeQueryHistory,
     NativeRequests, NativeSamples, NativeScan, NativeSettings, NativeSnapshotRedaction,
-    NativeSourceScope, NativeStatementCounters, RetainedJobContext, SharingGap, native_spec,
+    NativeSourceScope, NativeStatementCounters, SharingGap, native_spec,
 };
 pub(crate) use native::{native_spec_for_id, recorded_capability_label};
 pub use own_policies::own_policies;

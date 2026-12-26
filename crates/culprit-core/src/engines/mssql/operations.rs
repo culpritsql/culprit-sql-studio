@@ -41,13 +41,6 @@ impl NativeIncidentReports for Mssql {
         explanations::mssql::incident_sample(dataset, point)?.explain(original, position, engine)
     }
 
-    fn job_context<'a>(
-        &self,
-        original: &'a crate::evidence::NativeProjection<'a>,
-    ) -> Option<Box<dyn crate::RetainedJobContext<'a> + 'a>> {
-        explanations::mssql::retained_job_context(original)
-    }
-
     fn focused_lock_guidance(
         &self,
         head: &culprit_model::ActivityKey,

@@ -6,7 +6,6 @@ pub(super) struct Postgres;
 
 impl NativeEngineSpec for Postgres {
     super::provide_policies! {
-        incidents: NativeIncidentReports,
         requests: NativeRequests,
         scan: NativeScan,
     }
@@ -19,6 +18,7 @@ impl NativeEngineSpec for Postgres {
         digest: NativeDigest,
         evidence: NativeCheckEvidence,
         history: NativeHistory,
+        incidents: NativeIncidentReports,
         pressure: NativePressure,
         publication: NativeOperationalPublication,
         query_history: NativeQueryHistory,
@@ -41,21 +41,6 @@ impl super::NativeRequests for Postgres {
     }
 }
 
-impl super::NativeIncidentReports for Postgres {
-    fn job_context<'a>(
-        &self,
-        original: &'a crate::evidence::NativeProjection<'a>,
-    ) -> Option<Box<dyn crate::RetainedJobContext<'a> + 'a>> {
-        let scheduler = original.source().timescale_original()?;
-        let rows = original
-            .records()
-            .iter()
-            .enumerate()
-            .filter_map(|(position, record)| Some((position, record.row().record.operational()?)));
-        Some(Box::new(PostgresTimescaleJobContext(scheduler.policy_catalog(original.is_read_complete(), rows))))
-    }
-}
-
 impl super::NativeScan for Postgres {
     fn has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::SnapshotDraft) -> bool {
         use crate::{SnapshotOptIn::*, facts::postgres};
@@ -65,19 +50,5 @@ impl super::NativeScan for Postgres {
             }
             RequestMemory | SessionMemory | PageWaitTargets | TaskSpace | MemoryFailures | SharedResources => false,
         }
-    }
-}
-
-struct PostgresTimescaleJobContext<'a>(culprit_postgres_knowledge::synthesis::timescale::TimescalePolicyCatalog<'a>);
-
-impl<'a> crate::RetainedJobContext<'a> for PostgresTimescaleJobContext<'a> {
-    fn annotate(
-        &self,
-        original: &'a crate::evidence::NativeProjection<'a>,
-        position: usize,
-        answer: &mut crate::retained_synthesis::checks_synthesis::explanations::Explanation,
-    ) -> culprit_model::Result<()> {
-        let point = crate::retained_synthesis::checks_synthesis::explanations::operational_point(original, position)?;
-        self.0.annotate_failed_run(point, answer, |index| original.reference(index))
     }
 }

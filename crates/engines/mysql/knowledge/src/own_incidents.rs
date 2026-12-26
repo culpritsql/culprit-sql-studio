@@ -13,7 +13,7 @@ use crate::{
 };
 use culprit_check_kit::{
     incident_limit::Extent,
-    own_incidents::{IncidentRead, IncidentRow, OwnIncidents, Recorded, ReplicaSample},
+    own_incidents::{CaptureContext, IncidentRead, IncidentRow, OwnIncidents, Recorded, ReplicaSample},
 };
 use culprit_model::{
     i18n::Message,
@@ -194,5 +194,16 @@ where
 
     fn extent(read: &IncidentRead<'_, Self, Source>, row: &RowView<'_, Self, Row>) -> Option<Extent> {
         Some(Extent::times(thread_group(read, row)?.queued))
+    }
+
+    fn context<'a>(
+        _: &IncidentRead<'a, Self, Source>,
+        _: Vec<Option<RowView<'a, Self, Row>>>,
+        _: bool,
+    ) -> Option<Box<dyn CaptureContext + 'a>>
+    where
+        Self: 'a,
+    {
+        None
     }
 }

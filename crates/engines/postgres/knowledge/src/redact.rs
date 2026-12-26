@@ -4,7 +4,10 @@ use culprit_model::redact::redact_resource_identity;
 use culprit_model::{NativeIdentity, Result, error_detail::CollectionStop, hide_secrets, message};
 use culprit_protocol::redact::{FactShareDisposition, redact_read_context};
 
-use crate::facts::PostgresFact;
+use crate::facts::{
+    PostgresFact,
+    rows::{FactIn, OwnRow},
+};
 use crate::native_failures::log::PostgresLogFailuresSnapshot;
 use crate::retention::RetentionCoverage;
 use crate::timescale::jobs::evidence::{
@@ -153,9 +156,18 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
     }
 }
 
-/// A host wrapper binds the native point and its key to a single observation.
+/// A row of the scheduler whose names a shared copy can hide.
 pub trait SharedSchedulerRow: SchedulerRow {
     fn redact_scheduler_row(&mut self) -> Result<()>;
+}
+
+impl<Row: OwnRow> SharedSchedulerRow for Row {
+    fn redact_scheduler_row(&mut self) -> Result<()> {
+        let own: Option<&mut FactIn<Row>> = self.lend_mut();
+        let key = own.ok_or_else(|| CollectionStop::InvalidPage.error())?.redact_scheduler_point()?;
+        self.rename(key);
+        Ok(())
+    }
 }
 
 /// A rewritten key must never repair an invalid input or leave a stale key behind.

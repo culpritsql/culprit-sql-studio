@@ -15,9 +15,7 @@ use culprit_mssql::request_work::compiler::focus::CompilerEvidence;
 use culprit_mssql::request_work::memory::receipts::RecordedGrant;
 use culprit_mssql::request_work::page_waits::focus::PageFollowup;
 use culprit_mssql::request_work::{compiler::report as compiler, memory, page_waits::report::incident, unanswered};
-use culprit_mssql::synthesis::agent_steps::FailedSteps;
 use culprit_mssql::{
-    agent_jobs::incidents,
     dataset::{DatasetRules, IncidentFamily},
     request_work::page_waits::focus,
 };
@@ -129,24 +127,6 @@ pub(crate) enum IncidentSample<'a> {
     TaskSpace(&'a TaskSpaceObservation),
     MemoryFailure(u32),
     NoExplanation,
-}
-
-impl<'a> crate::RetainedJobContext<'a> for FailedSteps<'a> {
-    fn annotate(&self, original: &'a NativeProjection<'a>, position: usize, answer: &mut Explanation) -> Result<()> {
-        self.annotate(position, answer, |index| original.reference(index))
-    }
-}
-
-pub(crate) fn retained_job_context<'a>(
-    original: &'a NativeProjection<'a>,
-) -> Option<Box<dyn crate::RetainedJobContext<'a> + 'a>> {
-    let rows = original
-        .records()
-        .iter()
-        .enumerate()
-        .filter_map(|(position, record)| Some((position, record.row().record.operational()?)));
-    let steps = incidents::recorded_original(original.source())?.failed_steps(original.is_read_complete(), rows)?;
-    Some(Box::new(steps))
 }
 
 pub(crate) fn incident_sample(

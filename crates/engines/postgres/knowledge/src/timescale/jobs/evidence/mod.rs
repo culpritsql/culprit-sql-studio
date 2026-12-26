@@ -1,13 +1,14 @@
 //! Native Timescale scheduler evidence, independent of the host's capture envelope.
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::facts::rows::{FactIn, OwnRow};
 use chrono::DateTime;
 use culprit_model::{
     Counter, Error, NativeIdentity, ObservationBounds, Result, SourceState, StateSourceCoverage, plan::digest,
     time::canonical_time, valid_digest,
 };
 use culprit_postgres_portable::{ID, failure_kind::PostgresFailureKind};
-use culprit_protocol::{CollectionStop, SourcePartition};
+use culprit_protocol::{CollectionStop, SourcePartition, own_rows::StoredRow};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -256,6 +257,17 @@ impl TimescaleJobsMetadata {
 /// The host identifies the original row and supplies the already validated native point.
 pub trait SchedulerRow {
     fn scheduler_point(&self) -> Option<(&str, &str, TimescaleJobPoint<'_>)>;
+}
+
+impl<Row: OwnRow> SchedulerRow for Row {
+    fn scheduler_point(&self) -> Option<(&str, &str, TimescaleJobPoint<'_>)> {
+        if !StoredRow::is_valid(self) {
+            return None;
+        }
+        let sample = self.sample();
+        let own: &FactIn<Row> = self.lend()?;
+        Some((sample.source.as_str(), sample.key, own.as_scheduler_point()?))
+    }
 }
 
 pub type TimescaleJobsSnapshot<Row> = culprit_protocol::scheduler::SchedulerSnapshot<TimescaleJobsMetadata, Row>;

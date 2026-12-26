@@ -1,51 +1,6 @@
-//! Bind Timescale scheduler points to the host's checked capture.
-use crate::telemetry::{CollectionDescription, SourceObservation};
-use culprit_model::error::Result;
-use culprit_postgres_knowledge::timescale::jobs::evidence::TimescaleOriginal;
-use culprit_protocol::scheduler::SchedulerOriginal;
-
-use culprit_postgres_knowledge::timescale::jobs::evidence::TimescaleJobPoint;
-
-impl CollectionDescription {
-    pub(crate) fn timescale_original(&self) -> Option<TimescaleOriginal<'_>> {
-        let SourceObservation::Snapshot {
-            snapshot,
-            header: None,
-            scope: Some(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { metadata })),
-        } = &self.observation
-        else {
-            return None;
-        };
-        metadata.original(SchedulerOriginal::of(self, snapshot)?)
-    }
-}
-
-fn timescale_row_point(row: &crate::Observation) -> Option<TimescaleJobPoint<'_>> {
-    if !row.is_valid() {
-        return None;
-    }
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(fact)) = &row.body else { return None };
-    fact.as_scheduler_point()
-}
-
-impl culprit_postgres_knowledge::redact::SharedSchedulerRow for crate::Observation {
-    fn redact_scheduler_row(&mut self) -> Result<()> {
-        let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(fact)) = &mut self.body else {
-            return Err(culprit_model::error_detail::CollectionStop::InvalidPage.error());
-        };
-        self.key = fact.redact_scheduler_point()?;
-        Ok(())
-    }
-}
-
+//! What TimescaleDB's job scheduler recorded.
 pub type TimescaleJobsSnapshot =
     culprit_postgres_knowledge::timescale::jobs::evidence::TimescaleJobsSnapshot<crate::Observation>;
-
-impl culprit_postgres_knowledge::timescale::jobs::evidence::SchedulerRow for crate::Observation {
-    fn scheduler_point(&self) -> Option<(&str, &str, TimescaleJobPoint<'_>)> {
-        Some((self.source.as_str(), self.key.as_str(), timescale_row_point(self)?))
-    }
-}
 
 #[cfg(test)]
 mod tests;

@@ -4,9 +4,10 @@
 //! engine says which of its captures can hold incidents, which one a row shows, and what shows that it's over.
 
 use crate::incident_limit::{Extent, LimitedIncident};
-use culprit_model::{i18n::Message, replication::NativeReplicationSample};
+use culprit_model::{Result, i18n::Message, replication::NativeReplicationSample};
 use culprit_protocol::{
-    DatasetFields,
+    DatasetFields, DiagnosticEvidenceRef,
+    derived_diagnosis::explanation::IncidentExplanation,
     diagnostic_revision::{Moment, NativeIncident},
     own_incidents::OwnIncident,
     own_rows::{FactOwner, OwnRows, RowView},
@@ -47,6 +48,17 @@ pub enum ReplicaSample<'a, Own> {
     /// In the form that several engines share.
     Shared(&'a NativeReplicationSample),
     Own(&'a Own),
+}
+
+/// What all rows of a capture say together about its incidents. It is worked out once for a capture.
+pub trait CaptureContext {
+    /// Adds to the words about the incident in the row at this position. `cite` names any row of the capture as evidence.
+    fn explain(
+        &self,
+        position: usize,
+        answer: &mut IncidentExplanation,
+        cite: &dyn Fn(usize) -> Result<DiagnosticEvidenceRef>,
+    ) -> Result<()>;
 }
 
 type Family<Own, Source, Row> = <<Own as OwnIncidents<Source, Row>>::Incident as OwnIncident>::Family;
@@ -114,4 +126,14 @@ pub trait OwnIncidents<Source, Row>: OwnRows<Source, Row> {
     /// counters. `None` for every other row. For a queue it is also what a row without anybody in it says, and a part that
     /// nobody could count has no number.
     fn extent(read: &IncidentRead<'_, Self, Source>, row: &RowView<'_, Self, Row>) -> Option<Extent>;
+
+    /// What the other rows of the same capture add to the words about its incidents, such as the step at which a run
+    /// failed. `complete` says whether the host has every row. `None` if they add nothing.
+    fn context<'a>(
+        read: &IncidentRead<'a, Self, Source>,
+        rows: Vec<Option<RowView<'a, Self, Row>>>,
+        complete: bool,
+    ) -> Option<Box<dyn CaptureContext + 'a>>
+    where
+        Self: 'a;
 }

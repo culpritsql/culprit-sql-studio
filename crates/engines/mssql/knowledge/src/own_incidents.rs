@@ -12,7 +12,7 @@ use crate::{
 };
 use culprit_check_kit::{
     incident_limit::Extent,
-    own_incidents::{IncidentRead, IncidentRow, OwnIncidents, Recorded, ReplicaSample},
+    own_incidents::{CaptureContext, IncidentRead, IncidentRow, OwnIncidents, Recorded, ReplicaSample},
 };
 use culprit_model::i18n::Message;
 use culprit_protocol::{
@@ -135,5 +135,18 @@ where
             }
             _ => None,
         }
+    }
+
+    /// The Agent keeps the steps of a run beside the run itself.
+    fn context<'a>(
+        read: &IncidentRead<'a, Self, Source>,
+        rows: Vec<Option<RowView<'a, Self, Row>>>,
+        complete: bool,
+    ) -> Option<Box<dyn CaptureContext + 'a>>
+    where
+        Self: 'a,
+    {
+        let rows = rows.into_iter().enumerate().filter_map(|(place, row)| Some((place, row?.row)));
+        Some(Box::new(agent_jobs(read)?.failed_steps(complete, rows)?))
     }
 }

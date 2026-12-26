@@ -17,6 +17,7 @@ mod sequences_tests;
 mod source;
 mod verdict;
 
+pub(crate) use own::capture_context;
 pub(super) use own::{ByRow, read_of, view_of};
 pub(super) use source::shared_extent;
 

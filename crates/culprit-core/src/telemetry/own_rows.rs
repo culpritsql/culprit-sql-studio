@@ -74,6 +74,10 @@ impl HostRow for Observation {
     type Session = SessionNativeContext;
     type Lock = NativeLockEvidence;
     type Source = CollectionDescription;
+
+    fn rename(&mut self, key: String) {
+        self.key = key;
+    }
 }
 
 impl HostSource for CollectionDescription {

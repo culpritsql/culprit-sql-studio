@@ -9,7 +9,7 @@ use crate::{
 };
 use culprit_check_kit::{
     incident_limit::Extent,
-    own_incidents::{IncidentRead, IncidentRow, OwnIncidents, Recorded},
+    own_incidents::{CaptureContext, IncidentRead, IncidentRow, OwnIncidents, Recorded},
 };
 use culprit_model::{ObservationBounds, UtcInstant, i18n::Message};
 use culprit_protocol::{
@@ -154,5 +154,16 @@ impl<Read, Source: RowSource<Row>, Row: StoredRow> OwnIncidents<Source, Row> for
 
     fn extent(read: &IncidentRead<'_, Self, Source>, row: &RowView<'_, Self, Row>) -> Option<Extent> {
         Some(storage_wait(read, row)?.extent())
+    }
+
+    fn context<'a>(
+        _: &IncidentRead<'a, Self, Source>,
+        _: Vec<Option<RowView<'a, Self, Row>>>,
+        _: bool,
+    ) -> Option<Box<dyn CaptureContext + 'a>>
+    where
+        Self: 'a,
+    {
+        None
     }
 }

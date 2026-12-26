@@ -125,6 +125,9 @@ pub trait HostRow: StoredRow + Clone + PartialEq {
     type Session: RequestSession;
     type Lock: ActivityLock;
     type Source;
+
+    /// The key names what the row is about. A shared copy that hides a part of that name gives the row a new key.
+    fn rename(&mut self, key: String);
 }
 
 /// A request with the host's types for its session and its locks.

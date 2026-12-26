@@ -1,4 +1,5 @@
 //! Retained Timescale policy definitions and continuous-aggregate pending ranges over typed points.
+use culprit_check_kit::own_incidents::CaptureContext;
 use culprit_model::Result;
 use culprit_model::i18n::MessageValue;
 use culprit_model::{derived_diagnosis::DerivedClaimKind, i18n::Message, message};
@@ -8,7 +9,7 @@ use std::collections::BTreeMap;
 use crate::timescale::jobs::evidence::{
     SchedulerIncident, SchedulerRow, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOBS_SOURCE,
     TimescaleContinuousAggregate, TimescaleJobPoint, TimescaleJobProcedure, TimescaleJobProcedureOrigin,
-    TimescaleJobState, TimescaleOriginal, TimescaleReportedJobProcedure,
+    TimescaleJobRun, TimescaleJobState, TimescaleOriginal, TimescaleReportedJobProcedure,
 };
 
 struct Definition<'a> {
@@ -24,7 +25,7 @@ struct Aggregate<'a> {
 /// The index belongs to one admitted scheduler snapshot. A duplicate key
 /// withholds the ambiguous definition without losing historical run details.
 pub struct TimescalePolicyCatalog<'a> {
-    original: TimescaleOriginal<'a>,
+    failed: BTreeMap<usize, &'a TimescaleJobRun>,
     definitions: BTreeMap<&'a str, Option<Definition<'a>>>,
     aggregates: BTreeMap<(&'a str, &'a str), Option<Aggregate<'a>>>,
 }
@@ -36,14 +37,15 @@ impl<'a> TimescaleOriginal<'a> {
         rows: impl Iterator<Item = (usize, &'a Row)>,
     ) -> TimescalePolicyCatalog<'a> {
         let mut catalog =
-            TimescalePolicyCatalog { original: self, definitions: BTreeMap::new(), aggregates: BTreeMap::new() };
-        if !read_complete || !catalog.original.collected(TIMESCALE_JOBS_SOURCE) {
-            return catalog;
-        }
-        let aggregates_complete = catalog.original.collected(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE);
+            TimescalePolicyCatalog { failed: BTreeMap::new(), definitions: BTreeMap::new(), aggregates: BTreeMap::new() };
+        let definitions_complete = read_complete && self.collected(TIMESCALE_JOBS_SOURCE);
+        let aggregates_complete = definitions_complete && self.collected(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE);
         for (position, row) in rows {
-            match catalog.original.accepted(row) {
-                Some(TimescaleJobPoint::State(state)) => {
+            if let Some(SchedulerIncident::JobFailed { run, .. }) = self.incident(row) {
+                catalog.failed.insert(position, run);
+            }
+            match self.accepted(row) {
+                Some(TimescaleJobPoint::State(state)) if definitions_complete => {
                     catalog
                         .definitions
                         .entry(&state.job_id)
@@ -64,14 +66,14 @@ impl<'a> TimescaleOriginal<'a> {
     }
 }
 
-impl TimescalePolicyCatalog<'_> {
-    pub fn annotate_failed_run(
+impl CaptureContext for TimescalePolicyCatalog<'_> {
+    fn explain(
         &self,
-        row: &impl SchedulerRow,
+        position: usize,
         out: &mut IncidentExplanation,
-        reference: impl Fn(usize) -> Result<DiagnosticEvidenceRef>,
+        reference: &dyn Fn(usize) -> Result<DiagnosticEvidenceRef>,
     ) -> Result<()> {
-        let Some(SchedulerIncident::JobFailed { run, .. }) = self.original.incident(row) else { return Ok(()) };
+        let Some(run) = self.failed.get(&position) else { return Ok(()) };
         let historical_advice = run.procedure.as_ref().and_then(|reported| {
             out.claim(DerivedClaimKind::Observed, reported_procedure(reported));
             (reported.origin == TimescaleJobProcedureOrigin::Stored).then(|| policy(&reported.label)).flatten()
