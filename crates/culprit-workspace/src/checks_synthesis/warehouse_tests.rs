@@ -35,6 +35,7 @@ mod references;
 mod relational_inputs;
 mod replication_growth;
 mod tempdb_resources;
+mod times;
 mod timescale_policies;
 use super::case_reading::{Claimed, Ran, TakingPart};
 use super::test_support::{CAPTURE_CHECK, CaptureFinding};

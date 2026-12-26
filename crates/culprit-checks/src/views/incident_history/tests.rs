@@ -37,6 +37,8 @@ fn description() -> DerivedDiagnosisDescription {
         recorded_at: at(5).to_string(),
         observed_from: at(0).to_string(),
         observed_until: at(1).to_string(),
+        judged_read_from: at(0).to_string(),
+        judged_read_until: at(1).to_string(),
         inputs: Vec::new(),
         origin: AnalysisOrigin::Collected,
         input_read_complete: true,

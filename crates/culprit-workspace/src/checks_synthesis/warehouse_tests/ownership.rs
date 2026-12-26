@@ -154,8 +154,13 @@ async fn scoped_replication_redaction_preserves_the_serialized_change() {
     let earlier = rep_gauge_capture(1, 7).await;
     let later = rep_gauge_capture(4, 107).await;
     let (full, scoped) = replay_with_both_policies(&later, &[&earlier]);
-    assert_eq!(full.description.observed_from, canonical_time(earlier.collected_from()).unwrap());
-    assert_eq!(full.description.observed_until, canonical_time(later.collected_until()).unwrap());
+    // The older read is only what the newer one is compared with.
+    let times = |from: &str, until: &str| [from, until].map(|at| canonical_time(at).unwrap());
+    let description = &full.description;
+    let observed = [&description.observed_from, &description.observed_until];
+    assert_eq!(observed.map(Clone::clone), times("2020-01-01T00:04:00Z", "2020-01-01T00:04:01Z"));
+    let read = [&description.judged_read_from, &description.judged_read_until];
+    assert_eq!(read.map(Clone::clone), times(later.collected_from(), later.collected_until()));
     assert_eq!(full.description.output_coverage.changes, DerivedOutputCoverage::Evaluated);
     assert_eq!(
         full.description.output_coverage.incidents,

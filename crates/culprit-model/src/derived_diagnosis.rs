@@ -304,6 +304,7 @@ pub enum DerivedContextIssue {
     AmbiguousPointContext,
     /// The sample saw an incident that didn't take its step, because this broke a rule of Culprit.
     RefusedIncident,
+    UnknownServerTime,
 }
 
 impl DerivedContextIssue {
@@ -332,6 +333,7 @@ impl DerivedContextIssue {
             Self::IndependentPointRole => crate::message!("view.synthesis.context.point_role"),
             Self::AmbiguousPointContext => crate::message!("view.synthesis.context.point_ambiguous"),
             Self::RefusedIncident => crate::message!("view.synthesis.context.refused_incident"),
+            Self::UnknownServerTime => crate::message!("view.synthesis.context.unknown_server_time"),
         }
     }
 }

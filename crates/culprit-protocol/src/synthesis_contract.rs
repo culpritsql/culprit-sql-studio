@@ -1,6 +1,6 @@
 //! Portable inputs and report assembly contracts for selected retained evidence.
 use culprit_model::{
-    CaptureIdentity, Engine, EngineOwners, EngineRefusal, OriginalDigest, OwnerVisitor, Result, Roster,
+    CaptureIdentity, Engine, EngineOwners, EngineRefusal, OriginalDigest, OwnerVisitor, Result, Roster, UtcInstant,
 };
 use serde::Serialize;
 use ts_rs::TS;
@@ -106,6 +106,9 @@ pub enum ReplayOrigin<'a> {
 
 pub trait ReplaySource {
     fn replay_origin(&self) -> Option<ReplayOrigin<'_>>;
+    /// The server's own time of what the capture tells: the interval of a history, or the moment of a snapshot. `None` if
+    /// only the collector's clock is known.
+    fn server_time(&self) -> Option<(&str, &str)>;
 }
 
 use crate::AnalyzedHour;
@@ -175,6 +178,8 @@ pub trait SynthesisProjection: Sized {
 
     fn context_issues(&self) -> Vec<DerivedContextIssue>;
     fn change_evaluations(&self) -> Result<Vec<DerivedChangeEvaluation>>;
+    /// When the polls saw the incidents of the original for the first and for the last time, by the server's clock.
+    fn incidents_seen(&self) -> Option<(&UtcInstant, &UtcInstant)>;
     /// Every row that the evidence supports, the most important ones first. Synthesis keeps those that there is room for.
     fn project(
         self,

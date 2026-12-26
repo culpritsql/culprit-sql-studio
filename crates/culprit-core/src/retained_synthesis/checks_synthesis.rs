@@ -6,7 +6,7 @@ use crate::retained_synthesis::RetainedAccess;
 use crate::{Finding, ResolvedSnapshot, telemetry::*};
 use culprit_model::derived_diagnosis::DerivedContextIssue;
 use culprit_model::{ComponentVersion, Engine, error::Error, finding::SubjectKind, locate_error};
-use culprit_model::{Result, Roster, error_detail::DeliveryProblem, ledger::EarlierPages};
+use culprit_model::{Result, Roster, UtcInstant, error_detail::DeliveryProblem, ledger::EarlierPages};
 use culprit_protocol::{
     blocking::SeenWaits,
     derived_diagnosis::{DerivedChangeEvaluation, DerivedDiagnosisDescription, participants::DerivedWhen},
@@ -176,6 +176,12 @@ impl ReplaySource for CollectionDescription {
             }),
         }
     }
+
+    fn server_time(&self) -> Option<(&str, &str)> {
+        // The collector reads a server's files without asking the server for the time.
+        let is_of_a_file = self.observation.file_feed_range().is_some();
+        self.observation.envelope().observation_window().filter(|_| !is_of_a_file)
+    }
 }
 
 pub struct NativeReplay<'a> {
@@ -211,6 +217,10 @@ impl SynthesisProjection for NativeReplay<'_> {
 
     fn change_evaluations(&self) -> Result<Vec<DerivedChangeEvaluation>> {
         Ok(self.changes.evaluations())
+    }
+
+    fn incidents_seen(&self) -> Option<(&UtcInstant, &UtcInstant)> {
+        self.revisions.as_ref()?.seen()
     }
 
     fn project(

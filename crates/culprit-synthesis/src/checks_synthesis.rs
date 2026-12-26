@@ -1,7 +1,7 @@
 //! Select eligible originals and publish one bounded replay over the registered native projection.
 use culprit_evidence::original_projection::{OriginalProjection, SelectedOriginals};
 use culprit_model::{
-    AnalysisOrigin, ComponentVersion, Result, Roster,
+    AnalysisOrigin, ComponentVersion, Result, Roster, UtcInstant,
     derived_diagnosis::{
         DerivedCatalogProvenance, DerivedCatalogTime, DerivedContextIssue, DerivedDiagnosisCounts,
         DerivedDisplayContext, DerivedInputRole, DerivedOutputCoverage, DerivedOutputCoverageSet, DerivedOutputGap,
@@ -56,9 +56,10 @@ where
             return Err(locate_error!(invalid()));
         }
         let selection = SelectedOriginals::check(request.originals)?;
-        let roster = request.roster;
-        let mut description = description(request)?;
+        let (judged, roster) = (selection.primary(), request.roster);
+        let mut description = description(request, judged)?;
         let projection = prepare(selection, roster)?;
+        set_time(&mut description, judged.source().server_time(), projection.incidents_seen())?;
         for issue in projection.context_issues() {
             if !description.context_issues.contains(&issue) {
                 description.context_issues.push(issue);
@@ -113,15 +114,32 @@ fn publish<P: SynthesisProjection>(mut description: DerivedDiagnosisDescription,
     Ok(Replayed { diagnosis: output, hours: projected.hours, refused: projected.refused })
 }
 
+/// When it happened, by the server's clock: the time of the capture that was judged, or that of its incidents. An hour that
+/// is collected late stays the hour that it was. Whoever knows only the clock of the collector says so.
+fn set_time(
+    description: &mut DerivedDiagnosisDescription,
+    server_time: Option<(&str, &str)>,
+    incidents: Option<(&UtcInstant, &UtcInstant)>,
+) -> Result<()> {
+    let incidents = incidents.map(|(first, last)| (first.as_str(), last.as_str()));
+    match server_time.or(incidents) {
+        Some((from, until)) => {
+            description.observed_from = canonical_time(from)?;
+            description.observed_until = canonical_time(until)?;
+        }
+        None => description.context_issues.push(DerivedContextIssue::UnknownServerTime),
+    }
+    Ok(())
+}
+
 fn description<D: culprit_protocol::RetainedRecord>(
     request: SynthesisRequest<'_, D>,
+    judged: &OriginalProjection<'_, D>,
 ) -> Result<DerivedDiagnosisDescription>
 where
     D::Source: ReplaySource,
 {
     let SynthesisRequest { originals, recorded_at, analyzer, rules_version, display, context_issues, .. } = request;
-    let mut from = None;
-    let mut until = None;
     let mut inputs = Vec::with_capacity(originals.len());
     for original in originals {
         let start =
@@ -129,12 +147,6 @@ where
         let end = culprit_model::parse_utc_instant(original.collected_until()).map_err(|_| locate_error!(invalid()))?;
         if start > end {
             return Err(locate_error!(invalid()));
-        }
-        if from.as_ref().is_none_or(|current| start < *current) {
-            from = Some(start);
-        }
-        if until.as_ref().is_none_or(|current| end > *current) {
-            until = Some(end);
         }
         let (role, catalog) = match original.source().replay_origin().ok_or_else(|| locate_error!(invalid()))? {
             ReplayOrigin::Revision => (DerivedInputRole::Revision, None),
@@ -150,6 +162,8 @@ where
         };
         inputs.push(DerivedInputReference { capture: original.original().clone(), role, catalog });
     }
+    let read_from = canonical_time(judged.collected_from())?;
+    let read_until = canonical_time(judged.collected_until())?;
     let unavailable = |reason| DerivedOutputCoverage::ContextUnavailable { reason };
     Ok(DerivedDiagnosisDescription {
         analysis_id: String::new(),
@@ -158,8 +172,10 @@ where
         language: "en".into(),
         display: display.clone(),
         recorded_at: canonical_time(recorded_at)?,
-        observed_from: canonical_time(&from.ok_or_else(|| locate_error!(invalid()))?.to_rfc3339())?,
-        observed_until: canonical_time(&until.ok_or_else(|| locate_error!(invalid()))?.to_rfc3339())?,
+        observed_from: read_from.clone(),
+        observed_until: read_until.clone(),
+        judged_read_from: read_from,
+        judged_read_until: read_until,
         inputs,
         origin: AnalysisOrigin::RetainedInput,
         input_read_complete: originals.iter().all(|original| original.is_read_complete()),

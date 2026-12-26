@@ -28,8 +28,13 @@ pub struct DerivedDiagnosisDescription {
     /// Explicitly approved labels remain available even when evaluation emits no rows.
     pub display: DerivedDisplayContext,
     pub recorded_at: String,
+    /// When it happened: the server's time of what was judged. Older captures that it's compared with don't move it. Only
+    /// with [`DerivedContextIssue::UnknownServerTime`], it's the time of the read.
     pub observed_from: String,
     pub observed_until: String,
+    /// When the collector read what was judged, which says how fresh the answer is.
+    pub judged_read_from: String,
+    pub judged_read_until: String,
     pub inputs: Vec<DerivedInputReference>,
     pub origin: AnalysisOrigin,
     /// Completeness of the explicitly selected original inputs, never a healthy native population verdict.
@@ -71,6 +76,9 @@ impl DerivedDiagnosisDescription {
             && utc(&self.observed_from)
             && utc(&self.observed_until)
             && ObservationBounds::new(&self.observed_from, &self.observed_until).is_some()
+            && utc(&self.judged_read_from)
+            && utc(&self.judged_read_until)
+            && ObservationBounds::new(&self.judged_read_from, &self.judged_read_until).is_some()
             && !self.inputs.is_empty()
             && self.inputs.len() <= MAX_SYNTHESIS_CAPTURES
             && self.inputs.iter().all(|input| input.is_valid() && refs.insert(&input.capture.capture))

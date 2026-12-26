@@ -5,7 +5,7 @@ use super::{
 use crate::evidence::NativeProjection;
 use crate::telemetry::{DiagnosticOriginalRow, DiagnosticRevision};
 use culprit_checks::case::JudgedExplanation;
-use culprit_model::{Error, ErrorDetail, error_detail::DeliveryProblem};
+use culprit_model::{Error, ErrorDetail, UtcInstant, error_detail::DeliveryProblem};
 use culprit_protocol::{
     DiagnosticAncestryReference, DiagnosticAncestryRole, DiagnosticAncestryTarget, DiagnosticEvidenceRef,
     IncidentDatabaseSelector, RefusedEvidence, derived_diagnosis::DerivedDiagnosisDescription,
@@ -38,6 +38,13 @@ impl<'a> Batch<'a> {
         let explanations = explanations::IncidentExplanations::new(originals).after(earlier);
         let refused = refused_originals(&revisions, &explanations)?;
         Ok(Self { revisions, explanations, refused })
+    }
+
+    /// From the first poll that saw one of them to the last.
+    pub(super) fn seen(&self) -> Option<(&UtcInstant, &UtcInstant)> {
+        let episodes = || self.revisions.entries().iter().map(|(revision, _)| &revision.episode);
+        let first = episodes().map(|episode| &episode.first_seen_at).min_by_key(|at| at.datetime())?;
+        Some((first, episodes().map(|episode| &episode.last_seen_at).max_by_key(|at| at.datetime())?))
     }
 }
 

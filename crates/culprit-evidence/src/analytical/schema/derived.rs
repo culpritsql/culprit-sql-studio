@@ -370,6 +370,8 @@ mod tests {
             recorded_at: "2026-11-21T11:00:00Z".into(),
             observed_from: "2026-11-21T10:00:00Z".into(),
             observed_until: "2026-11-21T10:01:00Z".into(),
+            judged_read_from: "2026-11-21T10:00:00Z".into(),
+            judged_read_until: "2026-11-21T10:01:00Z".into(),
             inputs: vec![DerivedInputReference {
                 capture: capture.clone(),
                 role: DerivedInputRole::Revision,

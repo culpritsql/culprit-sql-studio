@@ -168,9 +168,13 @@ async fn original_affected_query_is_not_relabelled_as_culprit_and_native_clocks_
     assert!(incident.original_interval.is_none());
     assert_eq!(incident.entry.original.as_ref(), Some(&incident.revision_reference));
     assert!(output.description.contains_capture_for(&affected.sightings[0].evidence));
+    // The time of the analysis is that of its incident, from the first poll that saw it to the last.
+    let seen = [&incident.entry.first_seen_at, &incident.entry.last_seen_at].map(|at| at.canonical());
+    assert_eq!([&output.description.observed_from, &output.description.observed_until], seen.each_ref());
+    assert!(!output.description.context_issues.contains(&DerivedContextIssue::UnknownServerTime));
     assert!(
         chrono::DateTime::parse_from_rfc3339(&output.description.recorded_at).unwrap()
-            >= chrono::DateTime::parse_from_rfc3339(&output.description.observed_until).unwrap()
+            >= chrono::DateTime::parse_from_rfc3339(&output.description.judged_read_until).unwrap()
     );
 }
 #[tokio::test(start_paused = true)]

@@ -244,6 +244,8 @@ fn from_history(
         recorded_at: "2020-01-01T12:01:00Z".into(),
         observed_from: AT.into(),
         observed_until: "2020-01-01T12:00:01Z".into(),
+        judged_read_from: AT.into(),
+        judged_read_until: "2020-01-01T12:00:01Z".into(),
         inputs,
         origin: AnalysisOrigin::Collected,
         finding_evaluations: Default::default(),

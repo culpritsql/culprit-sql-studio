@@ -56,6 +56,8 @@ impl Synthesizer for ControlledAnalysis {
             recorded_at: input.recorded_at().into(),
             observed_from: input.primary().collected_from().into(),
             observed_until: input.primary().collected_until().into(),
+            judged_read_from: input.primary().collected_from().into(),
+            judged_read_until: input.primary().collected_until().into(),
             inputs: input
                 .captures()
                 .map(|capture| DerivedInputReference {

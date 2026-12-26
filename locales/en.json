@@ -15114,6 +15114,7 @@
   "view.synthesis.context.scope": "The retained catalog does not establish the same database and native read scope.",
   "view.synthesis.context.settings_comparison": "This comparison checks differences between retained configuration values. Changes between reads, pending configuration, schema and workload changes can remain unknown.",
   "view.synthesis.context.unavailable_original": "Some original evidence could not be read. Related query or cause details may be missing.",
+  "view.synthesis.context.unknown_server_time": "The server's time isn't known for this read. The time given here is the time at which the collector read it.",
   "view.synthesis.limit.analysis_source": "The selected captures do not contain the evidence needed to evaluate findings.",
   "view.synthesis.limit.catalog_comparison": "Comparable before and after catalog captures were unavailable. Changes were not evaluated.",
   "view.synthesis.limit.earlier_answer": "Some originals of this incident were no longer on the collector when this answer was made. What they showed is taken from the answer before it.",

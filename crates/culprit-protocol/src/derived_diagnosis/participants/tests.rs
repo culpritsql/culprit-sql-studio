@@ -1111,6 +1111,8 @@ fn a_search_counts_only_in_a_capture_that_the_analysis_read() {
         "recorded_at": LATER,
         "observed_from": FIRST,
         "observed_until": LATER,
+        "judged_read_from": LATER,
+        "judged_read_until": LATER,
         "inputs": [DerivedInputReference {
             capture: searched.clone(),
             role: culprit_model::derived_diagnosis::DerivedInputRole::Observation,

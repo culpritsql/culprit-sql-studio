@@ -42,6 +42,7 @@ This version is about one question: something is wrong with a database, so who i
 - **The worst first.** `culprit window` begins with the worst case of the time you ask for and says how many it leaves out. If it reaches a limit, you get what was read until then. How long it takes no longer depends on the size of the archive.
 - **One query for the warehouse.** `PilotAnswers` returns the incidents and findings of a database and a time, the worst first, with the SQL and who is responsible. An alert can print `SeenFrom`, the time since when an incident goes on.
 - **Each cause once.** The findings list has one row for a cause, not one for every hour in which it was found again.
+- **The time at which it happened.** An answer about an hour is found under that hour, even if the collector read it much later. Until now, it was found only under the time of the read. If the server's time isn't known, the answer says so.
 
 ### Fixes
 

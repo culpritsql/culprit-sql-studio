@@ -2689,6 +2689,7 @@ keys = [
   "view.synthesis.context.scope",
   "view.synthesis.context.settings_comparison",
   "view.synthesis.context.unavailable_original",
+  "view.synthesis.context.unknown_server_time",
   "view.synthesis.verify",
   "view.waits.mechanisms",
   "view.waits.note.accumulated_totals",

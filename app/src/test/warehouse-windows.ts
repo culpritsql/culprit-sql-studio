@@ -62,6 +62,7 @@ export function warehouseWindowCase(request: WarehouseWindowQuery, marker = "win
       analyzer: { component: "presentation-only", version: "1", revision: null }, rules_version: "presentation-only",
       language: "en", display: { connection_alias: "window archive", environment: null, database_name: null },
       recorded_at: request.as_of, observed_from: request.window.from, observed_until: request.window.until,
+      judged_read_from: request.as_of, judged_read_until: request.as_of,
       inputs: [{ capture: original, role: "observation", catalog: null }], origin: "retained-input", input_read_complete: false,
       counts: { incidents: 0, findings: 1, changes: 1 }, output_coverage: { incidents: { state: "context-unavailable", reason: "no-diagnostic-revisions" }, findings: { state: "evaluated" }, changes: { state: "evaluated" } },
       finding_evaluations: { checks: [], assessments: [], assessment_count: 0, omitted_assessments: 0 }, change_evaluations: [], context_issues: [] } },

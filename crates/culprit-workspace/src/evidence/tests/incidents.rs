@@ -202,6 +202,8 @@ async fn recorded() -> Recorded {
         recorded_at: "2020-01-01T12:01:00Z".into(),
         observed_from: "2020-01-01T12:00:00Z".into(),
         observed_until: "2020-01-01T12:00:01Z".into(),
+        judged_read_from: "2020-01-01T12:00:00Z".into(),
+        judged_read_until: "2020-01-01T12:00:01Z".into(),
         inputs: vec![
             DerivedInputReference {
                 capture: capture_ref(&first_range),
