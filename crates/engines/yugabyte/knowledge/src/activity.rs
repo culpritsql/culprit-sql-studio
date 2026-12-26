@@ -373,9 +373,12 @@ mod tests {
     fn both_polls_keep_the_most_useful_sessions_and_count_no_waiter_that_they_cannot_see() {
         let live = |cluster| live_query(42, &LiveLayout { cluster, node: cluster, transaction: true });
         for sql in [selected_query(150_012, 501), live(false), live(true)] {
-            assert!(sql.contains("count(*) OVER () AS rows_in_scope,NULL::bigint AS waiting_rows FROM"), "{sql}");
+            assert!(sql.contains("count(*) OVER () AS rows_in_scope,NULL::bigint AS lock_waiting_rows,"), "{sql}");
             assert!(sql.find("ORDER BY").unwrap() < sql.find(" LIMIT ").unwrap(), "{sql}");
-            assert!(sql.contains(",a.rows_in_scope::text AS rows_in_scope,a.waiting_rows::text AS waiting_rows"));
+            assert!(
+                sql.contains(",a.rows_in_scope::text AS rows_in_scope,a.lock_waiting_rows::text AS lock_waiting_rows")
+            );
+            assert!(sql.contains(" AS running_rows") && sql.contains(",a.running_rows::text AS running_rows"), "{sql}");
             assert!(
                 sql.contains("pg_get_userbyid") && !sql.contains("a.usename"),
                 "nobody goes through the users: {sql}"

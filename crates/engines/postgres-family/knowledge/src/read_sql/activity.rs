@@ -146,7 +146,7 @@ pub struct ActivityBatch<R> {
     pub rows: Vec<(R, Option<ActivityRow>)>,
     /// How many rows the server had, if the query counted them. Otherwise how many came.
     pub native_rows: u32,
-    /// How many of the server's rows waited for a lock. Unknown when the query or the server doesn't say.
+    /// How many of the server's rows were of each kind. Unknown when the query or the server doesn't say.
     pub counted: CountedSessions,
     /// Set when sessions wait for a lock, but the server can hold too many locks to look up since when.
     pub unread_lock_waits: Option<UnreadLockWaits>,
@@ -173,7 +173,7 @@ where
     let first = rows.first().ok_or_else(invalid)?;
     let observed_at = canonical_time(required(first, "observed_at")?)?;
     let all = counted(first, ROWS_IN_SCOPE)?;
-    let waiting_for_lock = counted_waiters(first, all)?;
+    let counted = counted_sessions(first, all)?;
     let unread_lock_waits = optional_counter(first, POSSIBLE_LOCKS)?
         .map(|locks| UnreadLockWaits { possible_locks: locks.get(), limit: MAX_POSSIBLE_LOCKS });
     let mut native_rows = 0;
@@ -199,7 +199,6 @@ where
         None => is_cut_off(limit, native_rows),
     };
     let native_rows = all.unwrap_or(came);
-    let counted = CountedSessions { waiting_for_lock, ..CountedSessions::default() };
     Ok(ActivityBatch { observed_at, rows: decoded, native_rows, counted, unread_lock_waits, limited })
 }
 
@@ -226,9 +225,17 @@ fn counted(row: &impl NativeRow, name: &str) -> Result<Option<u32>> {
     Ok(count.map(|rows| rows.min(MAX_ACTIVITY_NATIVE_ROWS)))
 }
 
-fn counted_waiters(row: &impl NativeRow, all: Option<u32>) -> Result<Option<u32>> {
-    let waiting = counted(row, WAITING_ROWS)?;
-    if waiting.is_some_and(|waiting| all.is_none_or(|all| waiting > all)) { Err(invalid()) } else { Ok(waiting) }
+fn counted_sessions(row: &impl NativeRow, all: Option<u32>) -> Result<CountedSessions> {
+    let of_a_kind = |name| {
+        let rows = counted(row, name)?;
+        if rows.is_some_and(|rows| all.is_none_or(|all| rows > all)) { Err(invalid()) } else { Ok(rows) }
+    };
+    Ok(CountedSessions {
+        waiting_for_lock: of_a_kind(LOCK_WAITING_ROWS)?,
+        waiting: of_a_kind(WAITING_ROWS)?,
+        running: of_a_kind(RUNNING_ROWS)?,
+        idle_in_transaction: of_a_kind(LEFT_OPEN_ROWS)?,
+    })
 }
 
 pub const BOUND_TARGETS_CTE: &str = "targets(pid,backend_start,query_start) AS (SELECT (($1::text[])[i])::int4,(($1::text[])[i+1])::timestamptz,NULLIF(($1::text[])[i+2],'')::timestamptz FROM pg_catalog.generate_series(1,COALESCE(pg_catalog.array_length($1::text[],1),0),3) AS i)";
@@ -326,8 +333,12 @@ const SELECTED_STATEMENT: TextColumns = TextColumns { text: "query", bytes: "que
 /// Four times the default of `track_activity_query_size`. The blocking read has room for longer ones.
 const MAX_LAST_STATEMENT_BYTES: usize = 4096;
 const LEFT_OPEN: &str = "state IN ('idle in transaction','idle in transaction (aborted)')";
+const RUNS: &str = "state IN ('active','fastpath function call')";
 const ROWS_IN_SCOPE: &str = "rows_in_scope";
+const LOCK_WAITING_ROWS: &str = "lock_waiting_rows";
 const WAITING_ROWS: &str = "waiting_rows";
+const RUNNING_ROWS: &str = "running_rows";
+const LEFT_OPEN_ROWS: &str = "left_open_rows";
 const LOCK_WAIT_MS: &str = "lock_wait_ms";
 /// The columns that name a lock in `pg_locks`, without the empty ones. Its first word says which ones these are.
 const WAITED_LOCK: &str = "waited_lock";
@@ -345,21 +356,29 @@ pub enum LockWaits {
     Hidden,
 }
 
-/// The sessions of a poll in the order in which it keeps them, with their number before its limit: those that wait for
-/// a lock, those that left a transaction open, those that run something, the rest. The oldest of each come first.
+/// The sessions of a poll in the order in which it keeps them: those that wait for a lock, those that left a
+/// transaction open, those that run something, the rest. The oldest of each come first. The server counts all of them
+/// and each kind before the limit, so an incident can also end if the poll had to leave sessions out.
 pub fn most_useful_first(sessions: &str, lock_waits: LockWaits) -> String {
     const WAITS: &str = "wait_event_type='Lock'";
-    let waiting = match lock_waits {
-        // A row without a start is hidden from this login, and so is its wait.
-        LockWaits::Dated | LockWaits::Shown => format!(
-            "CASE WHEN bool_and(backend_start IS NOT NULL) OVER () THEN count(*) FILTER (WHERE {WAITS}) OVER () END"
-        ),
+    // A row without a start is hidden from this login, and so is what it does.
+    const SHOWN: &str = "backend_start IS NOT NULL";
+    // The server doesn't say what a session does that has `track_activities` off.
+    // https://www.postgresql.org/docs/current/monitoring-stats.html#MONITORING-PG-STAT-ACTIVITY-VIEW
+    const TRACKED: &str = "backend_start IS NOT NULL AND state IS DISTINCT FROM 'disabled'";
+    let count = |known: &str, kind: &str| {
+        format!("CASE WHEN bool_and({known}) OVER () THEN count(*) FILTER (WHERE {kind}) OVER () END")
+    };
+    let lock_waiting = match lock_waits {
+        LockWaits::Dated | LockWaits::Shown => count(SHOWN, WAITS),
         LockWaits::Hidden => "NULL::bigint".into(),
     };
+    let waiting = count(TRACKED, &format!("{RUNS} AND wait_event_type IS NOT NULL"));
+    let (running, left_open) = (count(TRACKED, RUNS), count(TRACKED, LEFT_OPEN));
     format!(
-        "SELECT *,count(*) OVER () AS {ROWS_IN_SCOPE},{waiting} AS {WAITING_ROWS} FROM {sessions}
-         ORDER BY CASE WHEN {WAITS} THEN 0 WHEN {LEFT_OPEN} THEN 1
-             WHEN state IN ('active','fastpath function call') THEN 2 ELSE 3 END,
+        "SELECT *,count(*) OVER () AS {ROWS_IN_SCOPE},{lock_waiting} AS {LOCK_WAITING_ROWS},
+             {waiting} AS {WAITING_ROWS},{running} AS {RUNNING_ROWS},{left_open} AS {LEFT_OPEN_ROWS} FROM {sessions}
+         ORDER BY CASE WHEN {WAITS} THEN 0 WHEN {LEFT_OPEN} THEN 1 WHEN {RUNS} THEN 2 ELSE 3 END,
          CASE WHEN {LEFT_OPEN} THEN xact_start ELSE query_start END NULLS LAST,pid"
     )
 }
@@ -396,7 +415,8 @@ fn lock_wait_columns() -> String {
 
 /// The columns that `most_useful_first` adds.
 pub fn counted_columns() -> String {
-    [ROWS_IN_SCOPE, WAITING_ROWS].map(|name| format!(",a.{name}::text AS {name}")).concat()
+    let names = [ROWS_IN_SCOPE, LOCK_WAITING_ROWS, WAITING_ROWS, RUNNING_ROWS, LEFT_OPEN_ROWS];
+    names.map(|name| format!(",a.{name}::text AS {name}")).concat()
 }
 
 /// `query` is text that the server holds already. Only an open transaction that runs nothing sends it.
@@ -586,7 +606,8 @@ mod tests {
         const PIDS: [&str; 4] = ["7", "8", "9", "10"];
         let session = |pid| {
             let [at, id, state, backend, query, oid, database, kind] = actor(NOW, Some(pid), "active").0;
-            Row([at, id, state, backend, query, oid, database, kind, (ROWS_IN_SCOPE, all), (WAITING_ROWS, waiting)])
+            let waiting = (LOCK_WAITING_ROWS, waiting);
+            Row([at, id, state, backend, query, oid, database, kind, (ROWS_IN_SCOPE, all), waiting])
         };
         ready(acquire("42", culprit_yugabyte_portable::PROFILE.grammar(), 3, |_| {
             std::future::ready(Ok(PIDS[..rows].iter().copied().map(session).collect()))
@@ -670,6 +691,43 @@ mod tests {
         }
     }
 
+    /// Two of 700 sessions came. The server says how many of each kind it has.
+    #[test]
+    fn a_poll_that_was_cut_off_hands_on_how_many_sessions_of_each_kind_the_server_has() {
+        let poll = |kinds: [(&'static str, Option<&'static str>); 4]| {
+            let sessions = ["7", "8"].map(|pid| {
+                let [at, id, state, backend, query, oid, database, kind] = actor(NOW, Some(pid), "active").0;
+                let [lock, wait, run, open] = kinds;
+                let all = (ROWS_IN_SCOPE, Some("700"));
+                Row([at, id, state, backend, query, oid, database, kind, all, lock, wait, run, open])
+            });
+            let grammar = culprit_yugabyte_portable::PROFILE.grammar();
+            ready(acquire("42", grammar, 1, |_| std::future::ready(Ok(sessions.into()))))
+        };
+        let of = |lock, wait, run, open| {
+            [(LOCK_WAITING_ROWS, lock), (WAITING_ROWS, wait), (RUNNING_ROWS, run), (LEFT_OPEN_ROWS, open)]
+        };
+        let counted = poll(of(Some("1"), Some("2"), Some("3"), Some("4"))).unwrap().counted;
+        let expected = CountedSessions {
+            waiting_for_lock: Some(1),
+            waiting: Some(2),
+            running: Some(3),
+            idle_in_transaction: Some(4),
+        };
+        assert_eq!(counted, expected);
+        let counted = poll(of(None, None, Some("3"), Some("0"))).unwrap().counted;
+        assert_eq!(
+            counted,
+            CountedSessions { waiting_for_lock: None, waiting: None, idle_in_transaction: Some(0), ..expected }
+        );
+        for too_many in
+            [of(None, Some("701"), None, None), of(None, None, Some("701"), None), of(None, None, None, Some("701"))]
+        {
+            let error = poll(too_many).err().unwrap();
+            assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage, "{too_many:?}");
+        }
+    }
+
     const VIEW: ViewColumns = ViewColumns { query_id: false, user_names: UserNames::InView };
 
     #[test]
@@ -692,10 +750,23 @@ mod tests {
         {
             let sql = query_layout(VIEW, "'client backend'", "", lock_waits, 501);
             let place = |part: &str| sql.find(part).unwrap_or_else(|| panic!("{part} is missing in {sql}"));
-            let classes = ["wait_event_type='Lock' THEN 0", "THEN 1", "'active'", "ELSE 3 END", "LIMIT 501"].map(place);
+            let classes = ["wait_event_type='Lock' THEN 0", "THEN 1", "THEN 2", "ELSE 3 END", "LIMIT 501"].map(place);
             assert!(classes.is_sorted() && place("ORDER BY") < classes[0], "{sql}");
             assert!(place("count(*) OVER ()") < place("ORDER BY"));
-            assert_eq!(sql.contains("count(*) FILTER"), counts_waiters);
+            // Every engine shows what a session does. A hidden one or one that isn't tracked makes the number unknown.
+            for (kind, name) in [
+                ("state IN ('active','fastpath function call') AND wait_event_type IS NOT NULL", "waiting_rows"),
+                ("state IN ('active','fastpath function call')", "running_rows"),
+                ("state IN ('idle in transaction','idle in transaction (aborted)')", "left_open_rows"),
+            ] {
+                let count = format!(
+                    "CASE WHEN bool_and(backend_start IS NOT NULL AND state IS DISTINCT FROM 'disabled') OVER () \
+                     THEN count(*) FILTER (WHERE {kind}) OVER () END AS {name}"
+                );
+                assert!(place(&count) < place("ORDER BY"), "{sql}");
+                assert!(sql.contains(&format!(",a.{name}::text AS {name}")), "{sql}");
+            }
+            assert_eq!(sql.contains("FILTER (WHERE wait_event_type='Lock') OVER ()"), counts_waiters);
             assert!(!sql.contains("pg_blocking_pids"), "a healthy poll asks nobody for blockers");
             // The list of waits is read by the sessions that wait for a lock, and by nobody else.
             let columns = lock_wait_columns();

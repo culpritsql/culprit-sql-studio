@@ -231,8 +231,9 @@ async fn unknown_extension_and_other_native_waits_are_not_a_proven_negative_lock
 }
 #[tokio::test]
 async fn a_drained_row_witness_retains_the_prefix_with_partial_native_coverage() {
-    // The server counted 681 sessions, five of them waiting for a lock, and sent one more than the poll takes.
-    let counted = [("rows_in_scope", "681"), ("waiting_rows", "5")];
+    // The server counted 681 sessions, five of them waiting for a lock, and sent one more than the poll takes. Only one
+    // of them runs something.
+    let counted = [("rows_in_scope", "681"), ("lock_waiting_rows", "5"), ("running_rows", "1")];
     let rows = ["11", "12"].map(|pid| {
         let row = actor(pid, "active", Some("2020-01-01T05:30:00.000000Z"));
         let known = [
@@ -256,7 +257,8 @@ async fn a_drained_row_witness_retains_the_prefix_with_partial_native_coverage()
     let native = capture.description.observation.activity().unwrap();
     assert!(native.is_valid());
     assert_eq!(capture.records.len(), 1);
-    assert_eq!((native.cut_off(), native.counted.waiting_for_lock), (Some((1, 681)), Some(5)));
+    assert_eq!(native.cut_off(), Some((1, 681)));
+    assert_eq!((native.counted.waiting_for_lock, native.counted.running), (Some(5), Some(1)));
     assert_eq!(native.coverage.stopped, Some(CollectionStop::RowLimit));
     assert!(!native.coverage.complete_scope);
     assert_eq!(reader.calls[2].1, 2);

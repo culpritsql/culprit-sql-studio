@@ -800,7 +800,17 @@ async fn the_poll_sees_who_waits_for_a_row_and_who_has_a_transaction_open_withou
     blocked.await.unwrap().unwrap();
     assert!(frame.snapshot.coverage.complete_scope);
     let waiting = frame.rows.iter().filter(|row| row.waiting_on_lock == Some(true)).count();
-    assert_eq!(frame.snapshot.counted.waiting_for_lock, Some(waiting as u32), "the server counts the same waits");
+    let running = frame.rows.iter().filter(|row| row.key.request.is_some()).count();
+    let left_open = frame.rows.iter().filter(|row| row.idle && row.open_transactions == Some(1)).count();
+    let counted = frame.snapshot.counted;
+    assert_eq!(counted.waiting_for_lock, Some(waiting as u32), "the server counts the same waits");
+    assert_eq!(counted.running, Some(running as u32), "and the same requests");
+    assert_eq!(
+        counted.idle_in_transaction,
+        Some(left_open as u32),
+        "and the same transactions that somebody left open"
+    );
+    assert!(left_open >= 1, "the owner runs nothing");
     let waiters: Vec<_> = frame.rows.iter().filter(|row| row.key.session.id == waiter_id).collect();
     let [waiter] = waiters.as_slice() else { panic!("the blocked request once, not {} times", waiters.len()) };
     assert_names_the_idle_owner(&answer, waiter, &owner_id);

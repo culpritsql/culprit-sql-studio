@@ -45,11 +45,19 @@ const CURRENT_STATEMENT: &str =
           FROM performance_schema.events_statements_current WHERE NESTING_EVENT_LEVEL=0 LIMIT 100000) e
           ON e.THREAD_ID=t.THREAD_ID";
 
+/// The columns with the number of sessions in the list, of all and of each kind.
+pub(crate) const SESSIONS: &str = "sessions";
+pub(crate) const LOCK_WAITING_SESSIONS: &str = "lock_waiting_sessions";
+pub(crate) const WAITING_SESSIONS: &str = "waiting_sessions";
+pub(crate) const RUNNING_SESSIONS: &str = "running_sessions";
+pub(crate) const LEFT_OPEN_SESSIONS: &str = "left_open_sessions";
+
 /// Bind the database after establishing instrumentation on this session. The inclusion of a row
 /// does not make the census complete unless the host also proves process-wide visibility.
 ///
 /// With `transactions` the answer also says who waits for a row and who has a transaction open. That needs PROCESS. The
-/// sessions that explain a block come first, so that a limit cuts off the others.
+/// sessions that explain a block come first, so that a limit cuts off the others. The server counts each kind before
+/// the limit, so an incident can also end if the poll had to leave sessions out.
 ///
 /// Both joined lists are read once, so don't join the tables themselves. MariaDB has no index on them, and reads each
 /// again for every session. With 3,000 open transactions a plain join took 1.4 to 2.7 s on average there and up to 3.9 s,
@@ -67,9 +75,16 @@ pub fn instrumented_query(flavor: crate::reads::Flavor, version: &str, limit: u3
     let oldest = if transactions { "trx.trx_started, " } else { "" };
     let mut count = String::new();
     if flavor.has_window_functions(version) {
-        count = ", COUNT(*) OVER() AS sessions".into();
+        count = format!(", COUNT(*) OVER() AS {SESSIONS}");
         if transactions {
-            count += &format!(", COUNT(CASE WHEN {waits} THEN 1 END) OVER() AS waiting_sessions");
+            let kinds = [
+                (LOCK_WAITING_SESSIONS, waits.clone()),
+                (WAITING_SESSIONS, format!("{waits} OR t.PROCESSLIST_STATE='{OWN_PAUSE_STATE}'")),
+                (RUNNING_SESSIONS, "t.PROCESSLIST_COMMAND<>'Sleep'".into()),
+                (LEFT_OPEN_SESSIONS, "t.PROCESSLIST_COMMAND='Sleep' AND trx.trx_id IS NOT NULL".into()),
+            ];
+            count
+                .extend(kinds.map(|(name, is_one)| format!(", COUNT(CASE WHEN {is_one} THEN 1 END) OVER() AS {name}")));
         }
     }
     format!(

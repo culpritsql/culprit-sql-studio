@@ -320,38 +320,66 @@ fn a_login_without_process_gets_its_poll_without_a_verdict_on_row_locks() {
 
 #[test]
 fn a_poll_at_its_limit_says_how_many_sessions_the_server_had() {
-    let with_count =
-        |id| row(id, "Query", true).with_fields(&[("sessions", 1_234u64.into()), ("waiting_sessions", 7u64.into())]);
+    let with_count = |id| {
+        row(id, "Query", true).with_fields(&[
+            ("sessions", 1_234u64.into()),
+            ("lock_waiting_sessions", 7u64.into()),
+            ("waiting_sessions", 8u64.into()),
+            ("running_sessions", 40u64.into()),
+            ("left_open_sessions", 3u64.into()),
+        ])
+    };
     let (frame, sql) = poll(&metadata(), 1, vec![with_count(1), with_count(2)]);
-    assert_eq!((frame.observations.len(), frame.native_rows, frame.waiting_rows), (1, 1_234, Some(7)));
+    let counted = CountedSessions {
+        waiting_for_lock: Some(7),
+        waiting: Some(8),
+        running: Some(40),
+        idle_in_transaction: Some(3),
+    };
+    assert_eq!((frame.observations.len(), frame.native_rows, frame.counted), (1, 1_234, counted));
     assert_eq!(frame.coverage.stopped, Some(CollectionStop::RowLimit));
-    assert!(sql.contains("COUNT(*) OVER()") && sql.contains("COUNT(CASE WHEN trx.trx_state='LOCK WAIT' OR "));
+    assert!(sql.contains("COUNT(*) OVER() AS sessions, COUNT(CASE WHEN trx.trx_state='LOCK WAIT' OR "));
+    for count in [
+        " OR t.PROCESSLIST_STATE='User sleep' THEN 1 END) OVER() AS waiting_sessions",
+        "COUNT(CASE WHEN t.PROCESSLIST_COMMAND<>'Sleep' THEN 1 END) OVER() AS running_sessions",
+        "'Sleep' AND trx.trx_id IS NOT NULL THEN 1 END) OVER() AS left_open_sessions",
+    ] {
+        assert!(sql.contains(count), "{count} in {sql}");
+    }
 
     let mut old = metadata();
     old.connection.version = "5.7.44".into();
     let (frame, sql) = poll(&old, 1, vec![row(1, "Query", true), row(2, "Query", true)]);
     assert_eq!((frame.observations.len(), frame.native_rows), (1, 2), "at least the ones that it sent");
-    assert_eq!(frame.waiting_rows, None, "nobody counted them");
+    assert!(frame.counted.is_empty(), "nobody counted them");
     assert!(!sql.contains("OVER"), "{sql}");
 }
 
 #[test]
-fn a_poll_with_every_session_counts_the_waiting_ones_itself_where_the_server_cant() {
+fn a_poll_with_every_session_counts_each_kind_itself_where_the_server_cant() {
     let waiter = |id| in_transaction(row(id, "Query", true), 420 + id, 45_000, Some(40_000));
     let queued = |id| row_with(id, "Query", true, &[("state", "Waiting for table metadata lock".into())]);
     let mut old = metadata();
     old.connection.version = "5.7.44".into();
-    let counted = |meta: &metadata::Metadata, max_rows, rows| poll(meta, max_rows, rows).0.waiting_rows;
-    let sessions = || vec![waiter(1), queued(2), row(3, "Query", true), row(4, "Sleep", false)];
-    assert_eq!(counted(&old, 4, sessions()), Some(2), "one for a row and one for a table");
-    assert_eq!(counted(&old, 3, sessions()), None, "more could wait among those that it left out");
-    assert_eq!(counted(&old, 4, vec![row(1, "Query", true)]), Some(0));
-    assert_eq!(counted(&old, 4, vec![]), Some(0), "no session, so none that waits");
+    let counted = |meta: &metadata::Metadata, max_rows, rows| poll(meta, max_rows, rows).0.counted;
+    let of = |waiting, running, left_open| CountedSessions {
+        waiting_for_lock: Some(waiting),
+        waiting: Some(waiting),
+        running: Some(running),
+        idle_in_transaction: Some(left_open),
+    };
+    let unknown = CountedSessions::default();
+    let left_open = || in_transaction(row(4, "Sleep", false), 424, 45_000, None);
+    let sessions = || vec![waiter(1), queued(2), row(3, "Query", true), left_open()];
+    assert_eq!(counted(&old, 4, sessions()), of(2, 3, 1), "one waits for a row and one for a table");
+    assert_eq!(counted(&old, 3, sessions()), unknown, "more could wait among those that it left out");
+    assert_eq!(counted(&old, 4, vec![row(1, "Query", true)]), of(0, 1, 0));
+    assert_eq!(counted(&old, 4, vec![]), of(0, 0, 0), "no session, so none of any kind");
 
     let unnamed = waiter(2).with_fields(&[("thread_id", Value::Null)]);
-    assert_eq!(counted(&old, 4, vec![waiter(1), unnamed]), None, "one of them can't be shown");
+    assert_eq!(counted(&old, 4, vec![waiter(1), unnamed]), unknown, "one of them can't be shown");
     old.process_wide = false;
-    assert_eq!(counted(&old, 4, vec![queued(1)]), None, "this login isn't told who waits for a row");
+    assert_eq!(counted(&old, 4, vec![queued(1)]), unknown, "this login isn't told who waits for a row");
 }
 
 #[test]

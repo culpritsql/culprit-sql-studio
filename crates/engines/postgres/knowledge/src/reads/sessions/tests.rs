@@ -312,7 +312,7 @@ fn one_of(pid: &str, waits: bool, all: &str, waiting: Option<&str>) -> Row {
         ("wait_event", event),
         ("elapsed_ms", Some("2000")),
         ("rows_in_scope", Some(all)),
-        ("waiting_rows", waiting),
+        ("lock_waiting_rows", waiting),
     ])
 }
 

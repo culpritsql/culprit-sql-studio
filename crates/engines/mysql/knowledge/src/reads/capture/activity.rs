@@ -22,7 +22,7 @@ use crate::reads::{
 use culprit_model::{MeasurementScope, Result, SourceFailure};
 use culprit_protocol::{
     CollectionStop,
-    activity::{ActivityFrame, ActivityPopulation, ActivitySnapshotDescription, CountedSessions},
+    activity::{ActivityFrame, ActivityPopulation, ActivitySnapshotDescription},
 };
 
 pub async fn capture<R: QueryRead>(
@@ -75,7 +75,7 @@ pub async fn capture<R: QueryRead>(
         scope: MeasurementScope::Database,
         population: ActivityPopulation::DefaultDatabaseConnections,
         native_rows: frame.native_rows,
-        counted: CountedSessions { waiting_for_lock: frame.waiting_rows, ..CountedSessions::default() },
+        counted: frame.counted,
         observations: frame.observations.len() as u32,
         coverage,
     };

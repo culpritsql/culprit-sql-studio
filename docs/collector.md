@@ -2637,12 +2637,14 @@ of each kind:
 | Engine | Counted | What a poll can then end although it stopped at its limit |
 |---|---|---|
 | SQL Server and Azure SQL | Sessions that wait, that run a request, and that run nothing but have a transaction open | Lock waits, page waits and requests that ran for long |
-| PostgreSQL | Sessions that wait for a lock | Lock waits |
-| MySQL 8.0 and MariaDB 10.2, or later | Sessions that wait for a lock, if the login has the PROCESS privilege | Lock waits |
-| YugabyteDB, ClickHouse and earlier releases of MySQL and MariaDB | None | Nothing |
+| PostgreSQL | The same, and those that wait for a lock | The same |
+| YugabyteDB | The same. Those that wait for a lock look like others there | The same, if the poll has everybody who runs a request |
+| MySQL 8.0 and MariaDB 10.2, or later | The same as PostgreSQL, if the login has the PROCESS privilege | The same |
+| ClickHouse and earlier releases of MySQL and MariaDB | None | Nothing |
 
 If the poll has as many sessions of a kind as it counted, nobody of that kind is missing. If one is missing, the
-incident stays open.
+incident stays open. On PostgreSQL and YugabyteDB, a login that doesn't see every session, or a session with
+`track_activities` off, leaves the number unknown.
 
 A statement can spend most of an hour in such waits. So the collector keeps the longest lock waits that the polls of an
 hour saw, each with everybody who took part, for a day. When a statement stands out in the query history of that hour

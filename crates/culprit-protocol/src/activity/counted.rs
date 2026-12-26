@@ -91,6 +91,16 @@ impl CountedSessions {
         counted.all(|rows| rows <= all)
     }
 
+    /// For a server that can't count them, and a read that has all of its sessions.
+    pub fn of_all<'r, S: ActivitySession + 'r, L: ActivityLock + 'r>(
+        rows: impl IntoIterator<Item = &'r ActivityPoint<S, L>>,
+    ) -> Self {
+        let none = Some(0);
+        let mut counted = Self { waiting_for_lock: none, waiting: none, running: none, idle_in_transaction: none };
+        rows.into_iter().for_each(|row| counted.add(row));
+        counted
+    }
+
     /// One session more, which the read found after the server had counted.
     pub fn add<S: ActivitySession, L: ActivityLock>(&mut self, row: &ActivityPoint<S, L>) {
         let Self { waiting_for_lock, waiting, running, idle_in_transaction } = self;

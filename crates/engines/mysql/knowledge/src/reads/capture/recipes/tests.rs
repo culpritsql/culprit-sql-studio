@@ -209,8 +209,8 @@ impl Session {
                 .filter(|row| row.unsigned("id").is_ok_and(|id| parameters.contains(&Value::UInt(id.unwrap()))))
                 .collect(),
             _ if sql.contains("e.THREAD_ID IN (") => vec![actor::text(2, 3, "UPDATE shop.items SET price = 2")],
-            _ if sql.contains("AS waiting_sessions") => {
-                vec![waiter().with_fields(&[("sessions", 1u64.into()), ("waiting_sessions", 1u64.into())])]
+            _ if sql.contains("AS lock_waiting_sessions") => {
+                vec![waiter().with_fields(&[("sessions", 1u64.into()), ("lock_waiting_sessions", 1u64.into())])]
             }
             _ if sql.contains("FROM performance_schema.threads") => vec![waiter()],
             _ if sql.contains("FROM performance_schema.events_statements_histogram_by_digest")
@@ -453,7 +453,7 @@ fn a_poll_of_every_session_hands_on_how_many_wait_even_if_the_release_cannot_cou
         let host = Host { version, instrumented: true, ..Default::default() };
         let mut session = Session { host, sent: vec![], reads: 0 };
         let poll = complete(activity::capture(&mut session, &host, &CollectionBudget::default())).unwrap();
-        let asks = session.sent.iter().any(|sql| sql.contains("AS waiting_sessions"));
+        let asks = session.sent.iter().any(|sql| sql.contains("AS lock_waiting_sessions"));
         assert_eq!(poll.snapshot.counted.waiting_for_lock, Some(1), "{version}");
         let started = culprit_model::UtcInstant::parse("2020-01-01T05:58:20Z").unwrap();
         assert_eq!(poll.snapshot.coverage.server_started_at, Some(started), "100 seconds before: {version}");

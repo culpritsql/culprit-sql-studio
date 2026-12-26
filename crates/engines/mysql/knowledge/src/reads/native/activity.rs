@@ -3,7 +3,10 @@
 use super::*;
 use crate::reads::{capture::recipes::rights::PROCESS, session::Value};
 use crate::{
-    activity::{ActivityRow, OWN_PAUSE_STATE},
+    activity::{
+        ActivityRow, LEFT_OPEN_SESSIONS, LOCK_WAITING_SESSIONS, OWN_PAUSE_STATE, RUNNING_SESSIONS, SESSIONS,
+        WAITING_SESSIONS,
+    },
     innodb_transactions::{LOCK_WAIT, OpenTransaction},
     session_context::MysqlSessionContext,
 };
@@ -16,7 +19,7 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionBudget, CollectionStop,
     activity::{
-        ActivityBlockingStatus, ActivityCounters, ActivityIndex, ActivityWait, ActivityWaitClass,
+        ActivityBlockingStatus, ActivityCounters, ActivityIndex, ActivityWait, ActivityWaitClass, CountedSessions,
         MAX_ACTIVITY_NATIVE_ROWS, PreviousRequest,
     },
 };
@@ -33,9 +36,9 @@ pub use crate::activity::{
 pub struct Frame {
     pub observations: Vec<MysqlActivityPoint>,
     pub native_rows: u32,
-    /// How many of them waited for a lock. `None` if the server didn't show who waits for a row, or if a release that
-    /// can't count them had more sessions than the read has.
-    pub waiting_rows: Option<u32>,
+    /// How many of them were of each kind. Empty if the server didn't show who has a transaction open, or if a release
+    /// that can't count them had more sessions than the read has.
+    pub counted: CountedSessions,
     pub at: String,
     pub coverage: StateSourceCoverage,
 }
@@ -86,13 +89,19 @@ pub async fn observe<R: QueryRead>(
         coverage.stopped = Some(CollectionStop::SourceUnavailable);
     }
     let native_rows = native_rows(&rows)?;
-    // With every session here, its rows are as good as the server's own count, and they follow the same rule.
-    let every_session = meta.process_wide && !limited && observations.len() == rows.len();
-    let waiting_rows = match counted(&rows, "waiting_sessions")? {
-        Some(waiting) => Some(waiting.min(native_rows)),
-        None => every_session.then(|| observations.iter().filter(|row| row.wait.is_some()).count() as u32),
+    let of_a_kind = |column| -> Result<Option<u32>> { Ok(counted(&rows, column)?.map(|rows| rows.min(native_rows))) };
+    let mut counted = CountedSessions {
+        waiting_for_lock: of_a_kind(LOCK_WAITING_SESSIONS)?,
+        waiting: of_a_kind(WAITING_SESSIONS)?,
+        running: of_a_kind(RUNNING_SESSIONS)?,
+        idle_in_transaction: of_a_kind(LEFT_OPEN_SESSIONS)?,
     };
-    Ok(Frame { observations, native_rows, waiting_rows, at, coverage })
+    // With every session here, its rows are as good as the server's own count.
+    let every_session = meta.process_wide && !limited && observations.len() == rows.len();
+    if counted.is_empty() && every_session {
+        counted = CountedSessions::of_all(&observations);
+    }
+    Ok(Frame { observations, native_rows, counted, at, coverage })
 }
 
 /// A count of the server over all its sessions. It's the same in every row.
@@ -103,7 +112,7 @@ fn counted(rows: &[Rec], column: &str) -> Result<Option<u32>> {
 
 /// How many sessions the server had. A release that can't count them has at least the ones that it sent.
 fn native_rows(rows: &[Rec]) -> Result<u32> {
-    let counted = counted(rows, "sessions")?.unwrap_or(0).min(MAX_ACTIVITY_NATIVE_ROWS);
+    let counted = counted(rows, SESSIONS)?.unwrap_or(0).min(MAX_ACTIVITY_NATIVE_ROWS);
     Ok(counted.max(rows.len() as u32))
 }
 
