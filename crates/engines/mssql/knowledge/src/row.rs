@@ -42,6 +42,15 @@ impl NativeRow {
         Self::new(columns.iter().map(|(name, value)| (*name, value.clone())))
     }
 
+    /// The same row with this value, whether it had the column or not.
+    pub(crate) fn with(mut self, name: &str, value: Val) -> Self {
+        match self.cols.iter_mut().find(|(key, _)| key.eq_ignore_ascii_case(name)) {
+            Some((_, known)) => *known = value,
+            None => self.cols.push((name.to_ascii_lowercase(), value)),
+        }
+        self
+    }
+
     pub fn retain_columns(&mut self, mut keep: impl FnMut(&str) -> bool) {
         self.cols.retain(|(name, _)| keep(name));
     }

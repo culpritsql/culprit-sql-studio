@@ -1,13 +1,15 @@
 use super::*;
 use crate::{
     blocking::made_up_engine::{
-        ANYBODY, ENGINE, Point, after_request, behind_unseen, capture, chain_read, focus_on, idle_session,
-        in_transaction, index, receipt, request, session_owner, text_of, waited_for, waits_on, with_log, with_memory,
+        ANYBODY, ENGINE, Point, QUEUE, after_request, behind_unseen, capture, chain_read, focus_on, idle_session,
+        in_transaction, index, receipt, request, session_owner, text_of, waited_for, waits_for_memory, waits_on,
+        with_log, with_memory, with_memory_in,
     },
     case::Case as WholeCase,
 };
 use culprit_model::{
     NativeIdentity,
+    coverage::{UnlistedQueryMemory, UnlistedReservations},
     derived_diagnosis::{
         DerivedAttributionStatus as Status, DerivedLockBasis, DerivedObjectKind, DerivedTransactionStart,
     },
@@ -20,7 +22,7 @@ use culprit_protocol::{
         ActivityBlockingFocusResult, ActivityWaitClass, ChainAnswer, CodeContent, CodeIdentity, CodePhase, HeldLock,
         HeldLockMode, LockedObject, MAX_CHAIN_MEMBERS,
     },
-    derived_diagnosis::participants::{DerivedParticipantStatement, DerivedUnproven},
+    derived_diagnosis::participants::{DerivedEndCount, DerivedHolding, DerivedParticipantStatement, DerivedUnproven},
 };
 
 const AT: &str = "2026-11-13T11:00:00.1Z";
@@ -122,34 +124,79 @@ fn a_read_that_left_somebody_out_knows_no_head() {
     assert!(roles(&taken, Role::HeadBlocker).is_empty());
 }
 
-/// A request that waits for the memory to run its query. Nobody blocks it.
-fn waits_for_memory(id: &str) -> Point {
-    let mut row = behind(id, session("99"), 7_000);
-    row.waiting_on_lock = Some(false);
-    let wait = row.wait.as_mut().unwrap();
-    (wait.owners, wait.native_type) = (Vec::new(), Some("QUERY_MEMORY".into()));
-    wait.class = Some(ActivityWaitClass::ExecutionGrant);
-    with_memory(row, 0)
-}
-
+/// Everybody who had some took it away from the others. Nothing in a poll says that one of them is responsible.
 #[test]
-fn a_wait_for_memory_shows_who_had_some_and_blames_nobody() {
+fn a_wait_for_memory_names_who_had_some_and_blames_nobody() {
     let rows =
         [waits_for_memory("60"), with_memory(request("61"), 512), with_memory(request("62"), 4_096), request("63")];
     let taken = read(&rows, true, &rows[0].key, None);
     let ids: Vec<_> = taken.entries.iter().map(DerivedParticipant::id).collect();
     assert_eq!(ids, ["60", "62", "61"], "the one with the most comes first, and nothing is known of 63");
-    assert_eq!((roles(&taken, Role::Affected), roles(&taken, Role::Context)), (vec!["60"], vec!["62", "61"]));
-    let reserved = |id| taken.get(id).unwrap().sightings[0].reserved_memory_bytes.map(Counter::get);
-    assert_eq!([reserved("60"), reserved("61"), reserved("62")], [Some(0), Some(512), Some(4_096)]);
-    assert!(taken.edges.is_empty() && taken.shared_waits.is_empty());
+    assert_eq!((roles(&taken, Role::Affected), roles(&taken, Role::Contributor)), (vec!["60"], vec!["62", "61"]));
+    assert_eq!((held(&taken, "62"), held(&taken, "61"), held(&taken, "60")), (Some(4_096), Some(512), None));
+    assert!(roles(&taken, Role::Holder).is_empty() && taken.edges.is_empty() && taken.shared_waits.is_empty());
+    assert_eq!(taken.counted_ends, [], "everybody is listed");
+}
+
+/// The name that the engine has for a request that waits until its client takes rows.
+const CLIENT_WAIT: &str = "SENDING_RESULTS";
+
+fn held(taken: &DerivedParticipants, id: &str) -> Option<u64> {
+    match taken.get(id)?.sightings[0].held.as_ref()? {
+        DerivedHolding::Measured(held) => Some(held.amount.get()),
+        DerivedHolding::NotMeasured => None,
+    }
+}
+
+/// Somebody who stands still until its client reads gives the memory back only if the client does something.
+#[test]
+fn who_has_memory_while_its_client_does_not_read_holds_the_others_up() {
+    let mut idle = with_memory(request("61"), 512);
+    waits_on(&mut idle, vec![]);
+    idle.wait.as_mut().unwrap().native_type = Some(CLIENT_WAIT.into());
+    let rows = [waits_for_memory("60"), idle, with_memory(request("62"), 4_096)];
+    let rules = WaitRules { client_output: Some(CLIENT_WAIT), ..WaitRules::NONE };
+    let holders = |rules: &WaitRules| {
+        let taken =
+            seen(&rows, true, |seen| taking_part(&seen.with_wait_rules(rules), &rows[0].key, None, &ENGINE).unwrap());
+        assert_eq!(roles(&taken, Role::Contributor), ["62", "61"]);
+        roles(&taken, Role::Holder).into_iter().map(str::to_owned).collect::<Vec<_>>()
+    };
+    assert_eq!(holders(&rules), ["61"]);
+    assert!(holders(&WaitRules::NONE).is_empty(), "nobody says what this wait is");
+}
+
+#[test]
+fn only_those_in_the_same_queue_took_the_memory_away() {
+    let small = || with_memory_in(request("61"), Some("small"), 9_000);
+    let named = |rows: &[Point]| {
+        let taken = read(rows, true, &rows[0].key, None);
+        let of = |role| roles(&taken, role).into_iter().map(str::to_owned).collect::<Vec<_>>();
+        (of(Role::Contributor), of(Role::Context))
+    };
+    let rows = [waits_for_memory("60"), small(), with_memory(request("62"), 512)];
+    assert_eq!(named(&rows), (vec!["62".to_owned()], vec![]));
+    let unknown =
+        |id: &str, bytes| with_memory_in(if bytes == 0 { waits_for_memory(id) } else { request(id) }, None, bytes);
+    // Its own queue isn't known, but only one queue has both.
+    let rows = [unknown("60", 0), small(), with_memory(request("62"), 512), waits_for_memory("63")];
+    assert_eq!(named(&rows).0, ["62"]);
+    // Of one of them the server couldn't say it, so it isn't blamed and isn't hidden either.
+    let rows = [waits_for_memory("60"), small(), with_memory(request("62"), 512), unknown("65", 700)];
+    assert_eq!(named(&rows), (vec!["62".to_owned()], vec!["65".to_owned()]));
+    // Nobody knows which of the two it was, or the poll names no queue at all.
+    let other = with_memory_in(waits_for_memory("64"), Some("small"), 0);
+    let rows = [unknown("60", 0), small(), with_memory(request("62"), 512), waits_for_memory("63"), other];
+    assert_eq!(named(&rows), (vec![], vec!["61".to_owned(), "62".to_owned()]));
+    let rows = [unknown("60", 0), unknown("61", 512)];
+    assert_eq!(named(&rows), (vec![], vec!["61".to_owned()]));
 }
 
 #[test]
 fn only_a_wait_for_memory_asks_who_had_some() {
     let rows = [behind("60", session("61"), 900), request("61"), with_memory(request("62"), 4_096)];
     let taken = read(&rows, true, &rows[0].key, None);
-    assert_eq!(roles(&taken, Role::Context), Vec::<&str>::new());
+    assert!(roles(&taken, Role::Context).is_empty() && roles(&taken, Role::Contributor).is_empty());
     assert_eq!(taken.entries.len(), 2);
 }
 
@@ -172,7 +219,7 @@ fn everybody_who_waits_for_memory_takes_part_and_nobody_who_waits_for_something_
     ];
     let listed = |same: Option<&Contended>| {
         let taken = read(&rows, true, &rows[0].key, same);
-        assert_eq!(roles(&taken, Role::Context), ["64"], "the one who had some");
+        assert_eq!(roles(&taken, Role::Contributor), ["64"], "the one who had some");
         roles(&taken, Role::Affected).into_iter().map(str::to_owned).collect::<Vec<_>>()
     };
     assert_eq!(listed(Some(&Contended::Shortage(memory))), ["60", "62", "61"], "the longest wait right after the own");
@@ -188,7 +235,7 @@ fn a_crowd_that_waits_for_memory_leaves_room_for_those_who_have_it() {
     let taken = read(&rows, true, &rows[0].key, Some(&memory));
     assert_eq!(taken.entries.len() + taken.omitted_entries as usize, rows.len());
     assert_eq!(taken.entries[0].id(), "200");
-    let holding = roles(&taken, Role::Context);
+    let holding = roles(&taken, Role::Contributor);
     assert_eq!((holding.len(), holding[0]), (LARGEST, "139"));
     assert!(roles(&taken, Role::Affected).len() > 1);
 }
@@ -200,7 +247,30 @@ fn a_crowd_with_memory_is_counted_and_the_largest_stay() {
     let rows: Vec<_> = std::iter::once(waits_for_memory("60")).chain(others).collect();
     let taken = read(&rows, true, &rows[0].key, None);
     assert_eq!(taken.entries.len() + taken.omitted_entries as usize, rows.len());
-    assert!(taken.get("139").is_some() && taken.get("100").is_none(), "{:?}", roles(&taken, Role::Context));
+    assert!(taken.get("139").is_some() && taken.get("100").is_none(), "{:?}", roles(&taken, Role::Contributor));
+    let [counted] = &taken.counted_ends[..] else { panic!("{:?}", taken.counted_ends) };
+    let together = counted.together.as_ref().map(|held| held.amount.get());
+    assert_eq!((counted.role, counted.count, together), (Role::Contributor, 40, Some((1_000..1_040).sum())));
+}
+
+/// The poll has room for some of them, and says how much the others had.
+#[test]
+fn those_whom_the_poll_only_counted_are_part_of_the_count() {
+    let rows = [waits_for_memory("60"), with_memory(request("61"), 4_096)];
+    let counted = |queue: &str, at_least| {
+        let unlisted = UnlistedReservations::of(&NativeIdentity::new(queue), [300, 200].map(Counter::new));
+        let gap = UnlistedQueryMemory { counted: unlisted.into_iter().collect(), at_least, others_are_hidden: false };
+        let gap = gap.gap();
+        let look = |seen: SeenAt<'_, '_, Point>| {
+            taking_part(&SeenAt { query_memory: gap.as_ref(), ..seen }, &rows[0].key, None, &ENGINE).unwrap()
+        };
+        let taken = seen(&rows, true, look);
+        let numbers = |one: &DerivedEndCount| (one.count, one.together.as_ref().unwrap().amount.get(), one.at_least);
+        taken.counted_ends.iter().map(numbers).collect::<Vec<_>>()
+    };
+    assert_eq!(counted(QUEUE, false), [(3, 4_596, false)]);
+    assert_eq!(counted(QUEUE, true), [(3, 4_596, true)]);
+    assert_eq!(counted("small", false), [], "they had memory of another queue");
 }
 
 /// A request that writes and has to wait, because the server limits how much log the database writes in a second. Its open

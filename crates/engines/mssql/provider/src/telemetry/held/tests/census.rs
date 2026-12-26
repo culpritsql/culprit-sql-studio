@@ -7,6 +7,7 @@ use culprit_mssql_knowledge::activity::reads::held::fixture::{census_row, metada
 use culprit_mssql_knowledge::activity::reads::{
     census_scope::CensusScope,
     held::telemetry::participants::{Census, MAX_POLL_QUERIES},
+    query_memory,
 };
 use culprit_mssql_knowledge::session::scripted::refusal;
 
@@ -36,14 +37,30 @@ fn baseline_budget_is_shared_by_native_and_frozen_owners_without_loosening_tight
     assert_eq!(bounded_budget(&strict), strict);
 }
 
-pub(super) async fn script(read: &CaptureRead, server: Server, shared: bool, hides_transactions: bool) -> Captured {
+/// A poll on a calm server, and one that shows somebody who waits for query memory.
+pub(super) async fn scripts(read: &CaptureRead, server: Server, shared: bool) -> Vec<Captured> {
+    let waiting = [("wait_type", Val::Text("RESOURCE_SEMAPHORE".into())), ("blocking_session_id", Val::Int(0))];
+    vec![script(read, server, shared, false, &[]).await, script(read, server, shared, false, &waiting).await]
+}
+
+async fn script(
+    read: &CaptureRead,
+    server: Server,
+    shared: bool,
+    hides_transactions: bool,
+    differs: &[(&str, Val)],
+) -> Captured {
     let (scope, basis) = if shared {
         (CensusScope::Instance(Box::new(super::instance(server).await.0)), 6)
     } else {
         (CensusScope::Database, 1)
     };
-    let session = server.reports(&replace(&metadata(42), &[("scope_basis", Val::Int(basis))]));
-    let mut session = server.answering(vec![(&["sys.dm_exec_sessions"], vec![session])]);
+    let session = replace(&replace(&metadata(42), &[("scope_basis", Val::Int(basis))]), differs);
+    let nobody = query_memory::fixture::answer("");
+    let mut session = server.answering(vec![
+        (&["sys.dm_exec_sessions"], vec![server.reports(&session)]),
+        (&["sys.dm_exec_query_memory_grants"], vec![nobody]),
+    ]);
     session.hides_transactions = hides_transactions;
     let sources = |frame: &<Census as HeldRequest>::Frame| vec![frame.snapshot.coverage.source.clone()];
     capture(read, Census { scope, profile: None }, session, sources).await
@@ -56,9 +73,9 @@ async fn a_poll_sends_the_same_statements_whatever_the_server_refuses() {
         let read = row(id);
         let servers = if shared { &[Server::Boxed(16)][..] } else { Server::admitted_by(read.sql.admission) };
         for &server in servers {
-            let healthy = script(read, server, shared, false).await.statements;
+            let healthy = script(read, server, shared, false, &[]).await.statements;
             assert!(healthy.len() <= MAX_POLL_QUERIES as usize, "{id} sends {server:?} {}", healthy.len());
-            let refused = script(read, server, shared, true).await.statements;
+            let refused = script(read, server, shared, true, &[]).await.statements;
             assert_eq!(refused, healthy, "{id}, {server:?}");
         }
     }

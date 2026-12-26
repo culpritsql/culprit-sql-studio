@@ -35,7 +35,7 @@ use crate::sql_parameter::SqlParameter;
 
 use crate::activity::MssqlActivityPoint;
 use crate::statement_texts::{StatementText, WantedText, statement_texts};
-use culprit_model::coverage::UnreadCount;
+use culprit_model::coverage::{QueryMemoryGap, UnreadCount};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{ActivityKey, Error, ErrorCode, Result, SourceFailure, StateSourceCoverage};
 use culprit_protocol::activity::{
@@ -46,6 +46,7 @@ use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use std::collections::BTreeSet;
 
 const DETAIL_METADATA_ALLOWANCE: u32 = 4096;
+use crate::activity::reads::query_memory::{self, Reservations};
 use crate::activity::reads::roster::{self, Roster};
 pub use crate::activity::reads::{ActivityContext, IdentityDetail, page_server_reads, sql};
 pub use crate::activity::reads::{CURRENT_DATABASE_SCOPE, census_scope, session_context, visibility};
@@ -169,6 +170,8 @@ pub struct ActivityBaseline {
     pub native_rows: u32,
     pub counted: CountedSessions,
     pub coverage: StateSourceCoverage,
+    /// Also of those who have no row here.
+    pub reservations: Reservations,
     restriction: Option<Error>,
 }
 impl ActivityBaseline {
@@ -179,6 +182,7 @@ impl ActivityBaseline {
             native_rows: 0,
             counted: CountedSessions::default(),
             coverage: StateSourceCoverage::observed(blocking::SOURCE.into(), 0, false),
+            reservations: Reservations::default(),
             restriction: None,
         }
     }
@@ -206,7 +210,8 @@ impl ActivityBaseline {
         if limited {
             coverage.stopped = Some(CollectionStop::RowLimit);
         }
-        Ok(Self { frame, native_rows, counted: CountedSessions::default(), coverage, restriction })
+        let (counted, reservations) = (CountedSessions::default(), Reservations::default());
+        Ok(Self { frame, native_rows, counted, coverage, reservations, restriction })
     }
 
     pub fn into_complete(self) -> Result<ActivityFrame> {
@@ -304,6 +309,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
     pub fn session(&self) -> &R {
         &self.io
     }
+    #[cfg(test)]
+    pub fn session_mut(&mut self) -> &mut R {
+        &mut self.io
+    }
     pub fn connection_generation(&self) -> Option<u64> {
         self.io.connection_generation()
     }
@@ -398,7 +407,23 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let mut baseline = ActivityBaseline::observed(context, records, native_rows, chosen.is_cut_off(), restriction)?;
         baseline.coverage = baseline.coverage.with_unread_transactions(unread);
         baseline.counted = chosen.counted;
+        baseline.reservations = roster.reservations();
         Ok(baseline)
+    }
+
+    /// Asks in which queues the requests had memory or waited for some, if somebody in this frame waits. It has to be the
+    /// last question of a read, so that a refusal or a stop costs only this answer.
+    pub async fn ask_memory_queues_last(
+        &mut self,
+        frame: &mut ActivityFrame,
+        seen: Reservations,
+    ) -> Result<Option<QueryMemoryGap>> {
+        if !query_memory::is_awaited(&frame.records) {
+            return Ok(None);
+        }
+        let of_azure_database = frame.context.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE;
+        let answer = self.io.query(&query_memory::query(), Vec::new(), 1).await.map_err(ReadError::into_error);
+        query_memory::give_queues(&mut frame.records, seen, answer, of_azure_database)
     }
 
     /// The rows of requests that the caller names itself.

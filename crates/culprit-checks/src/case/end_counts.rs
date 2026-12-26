@@ -21,6 +21,8 @@ impl Case {
             role,
             count: u32::try_from(ends.len()).unwrap_or(u32::MAX),
             together: held_together(&ends, when),
+            at_least: false,
+            most_unlisted: None,
         });
         let counted: Vec<_> = counted.collect();
         counted.into_iter().for_each(|counted| self.keep_end_count(counted));

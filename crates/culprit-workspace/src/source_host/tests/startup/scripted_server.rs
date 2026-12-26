@@ -13,7 +13,7 @@ use culprit_core::telemetry::{ExportedRecord, RecipeSelector};
 use culprit_evidence::analytical::{catalog::LogicalCatalog, envelope::Envelope};
 use culprit_evidence::delivery::recovery::{TypedRecoveryRecords, reopen};
 use culprit_mssql::activity::reads::held::fixture::{awaiting_command, census_row, details, without_statement};
-use culprit_mssql::activity::reads::roster;
+use culprit_mssql::activity::reads::{query_memory, roster};
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql::sql_parameter::SqlParameter;
 use culprit_mssql::statement_texts;
@@ -334,6 +334,9 @@ impl Server {
         if let Some(rows) =
             deadlocks.and_then(|deadlocks| ScriptedDeadlock::answer(deadlocks, &self.database, sql, self.edition, now))
         {
+            return rows;
+        }
+        if let Some(rows) = query_memory::fixture::nobody(sql) {
             return rows;
         }
         // The wait was over, so this asks only what its page belongs to.

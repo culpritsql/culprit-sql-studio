@@ -4,8 +4,9 @@
 //! So the details belong to a session only if its login time is the same, and to a request only if its number and its
 //! start are the same too. Otherwise the poll shows what the roster says, and that the session has moved on.
 //! If a session waits by then in a request that nobody shows, the chain can go on behind it, and its row says so.
-use super::{Presence, Roster, SeenRequest, SeenSession, SessionNumber};
-use crate::activity::waits::is_lock_wait_type;
+use super::{Presence, RequestNumber, Roster, SeenRequest, SeenSession, SessionNumber};
+use crate::activity::reads::session_context::RESERVED_PAGES;
+use crate::activity::waits::{is_execution_grant_wait, is_lock_wait_type};
 use crate::row::{NativeRow, Val, invalid_data, optional_counter, optional_signed_integer, optional_text};
 use crate::sql_time::native_time;
 use culprit_model::{ActivityScopeBasis, Result};
@@ -15,10 +16,15 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
+/// So many of those with the most memory for queries are never cut off while somebody waits for some. An incident lists no
+/// more, and the rest is counted.
+const MOST_WITH_MEMORY: usize = 32;
+
 /// In the order in which a poll keeps them.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Matters {
     HoldsOthersUp,
+    HasMemory,
     WaitsForSomebody,
     Waits,
     Runs,
@@ -45,13 +51,15 @@ impl Roster {
     /// The sessions that matter most, and how many there are of each kind.
     ///
     /// Whoever holds others up comes first, so a session that waits is never shown without the one that it waits for, as
-    /// long as SQL Server shows that one at all. Then come those that wait for another session, the longest wait first,
+    /// long as SQL Server shows that one at all. If somebody waits for the memory of a query, those that have the most of
+    /// it come next. Then come those that wait for another session, the longest wait first,
     /// those that wait for something else, those that run, those that only have a transaction open, the oldest first, and
     /// at last everybody else.
     pub fn choose(&self, most: usize) -> Chosen<'_> {
         let blockers: BTreeSet<_> = self.requests.values().flatten().map(|request| request.waits_for).collect();
         let here = self.sessions.keys().flat_map(|session| self.requests_here(*session));
         let blockers_here: BTreeSet<_> = here.map(|request| request.waits_for).collect();
+        let with_memory = self.with_awaited_memory();
         let (mut waiting, mut running, mut idle_in_transaction) = (0, 0, 0);
         let mut actors = Vec::new();
         for session in self.sessions.values() {
@@ -67,7 +75,9 @@ impl Roster {
                 runs_here = true;
                 running += 1;
                 waiting += u32::from(request.waits());
-                let (matters, lasts) = if request.waits_for != 0 {
+                let (matters, lasts) = if with_memory.contains(&(request.session, request.id)) {
+                    (Matters::HasMemory, request.reserved_pages)
+                } else if request.waits_for != 0 {
                     (Matters::WaitsForSomebody, request.wait.is_some().then_some(request.wait_ms))
                 } else if request.wait.is_some() {
                     (Matters::Waits, Some(request.elapsed_ms))
@@ -99,6 +109,19 @@ impl Roster {
             idle_in_transaction: self.transactions.is_ok().then_some(idle_in_transaction),
         };
         Chosen { roster: self, actors: actors.into_iter().map(|(_, actor)| actor).collect(), in_scope, counted }
+    }
+
+    /// Those that have the most memory for their queries. Nobody, if no request here waits for some.
+    fn with_awaited_memory(&self) -> BTreeSet<RequestNumber> {
+        let here = || self.sessions.keys().flat_map(|session| self.requests_here(*session));
+        if !here().any(|request| request.wait.as_deref().is_some_and(is_execution_grant_wait)) {
+            return BTreeSet::new();
+        }
+        let having = here().filter_map(|request| Some((request.reserved_pages.filter(|pages| *pages > 0)?, request)));
+        let mut having: Vec<_> =
+            having.map(|(pages, request)| (Reverse(pages), (request.session, request.id))).collect();
+        having.sort_unstable();
+        having.into_iter().take(MOST_WITH_MEMORY).map(|(_, request)| request).collect()
     }
 }
 
@@ -164,13 +187,14 @@ impl Chosen<'_> {
         for row in same_session {
             if actor.is_in(row)? {
                 presence.connection = roster.connections.of(session.number);
-                return Ok(((*row).clone(), presence));
+                return Ok((with_memory((*row).clone(), actor.request), presence));
             }
         }
         presence.moved_on = true;
         // SQL Server resets a pooled session before its next login, and has already ended its request by then.
         let request = actor.request.filter(|request| session.is_signed_in() && is_its_own(&request.started));
-        Ok((self.as_seen(session, request, same_session.first().copied(), details), presence))
+        let seen = self.as_seen(session, request, same_session.first().copied(), details);
+        Ok((with_memory(seen, request), presence))
     }
 
     /// Whether one of these rows of a session waits for somebody and belongs to a request that isn't shown.
@@ -236,6 +260,11 @@ impl Chosen<'_> {
             (name, value.clone())
         }))
     }
+}
+
+/// The second statement doesn't ask for the memory of a request, because the roster has it of everybody at one moment.
+fn with_memory(row: NativeRow, request: Option<&SeenRequest>) -> NativeRow {
+    row.with(RESERVED_PAGES, request.and_then(|request| request.reserved_pages).map_or(Val::Null, Val::Int))
 }
 
 /// A request whose own threads wait for each other names its own session.

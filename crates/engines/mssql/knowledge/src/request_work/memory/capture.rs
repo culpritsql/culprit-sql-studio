@@ -49,12 +49,15 @@ pub struct GrantRead {
 impl GrantRead {
     pub fn coverage(&self) -> Result<culprit_model::StateSourceCoverage> {
         let records = u32::try_from(self.grants.len()).map_err(|_| CollectionStop::InvalidPage.error())?;
+        let part = self.part(records);
+        let unlisted = self.choice.as_ref().filter(|_| part.is_some()).and_then(Choice::unlisted);
         Ok(culprit_model::StateSourceCoverage::observed(
             culprit_model::Source::CURRENT_REQUEST_MEMORY.name.into(),
             records,
             self.complete_scope,
         )
-        .with_part(self.part(records))
+        .with_part(part)
+        .with_query_memory(unlisted)
         .with_unread_counts(self.unread_counts.clone()))
     }
 }

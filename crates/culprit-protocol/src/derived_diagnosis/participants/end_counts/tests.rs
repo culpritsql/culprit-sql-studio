@@ -10,7 +10,9 @@ fn bytes(amount: u64, total: u64) -> HeldAmount {
 }
 
 fn counted(role: Role, at: &str, count: u32) -> DerivedEndCount {
-    DerivedEndCount { when: DerivedWhen::look(at), role, count, together: Some(bytes(30, 100)) }
+    let most_unlisted = Some(Counter::new(24));
+    let (when, together) = (DerivedWhen::look(at), Some(bytes(30, 100)));
+    DerivedEndCount { when, role, count, together, at_least: false, most_unlisted }
 }
 
 fn with(counted_ends: Vec<DerivedEndCount>) -> DerivedParticipants {
@@ -28,6 +30,10 @@ fn a_count_is_about_more_than_the_list_shows() {
         (counted(Role::Holder, LATER, 3), "nobody of that look is listed"),
         (counted(Role::HeadBlocker, FIRST, 3), "nobody of the list had that part"),
         (DerivedEndCount { together: Some(bytes(101, 100)), ..counted(Role::Holder, FIRST, 3) }, "more than all of it"),
+        (
+            DerivedEndCount { most_unlisted: Some(Counter::new(31)), ..counted(Role::Holder, FIRST, 3) },
+            "one had more than all of them",
+        ),
     ] {
         assert!(!with(vec![counted]).is_valid(), "{why}");
     }

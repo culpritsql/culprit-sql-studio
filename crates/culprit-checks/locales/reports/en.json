@@ -1850,5 +1850,13 @@
   "view.waits.note.independent_totals": "Category totals and per-query totals may cover different populations; they are not compared as percentages.",
   "view.waits.note.observed_attribution": "Query attribution includes observed totals; missing categories are not measured zeroes.",
   "view.waits.source.sampled": "{source}; retained observations {first} to {last}",
-  "view.waits.source.unavailable": "unavailable"
+  "view.waits.source.unavailable": "unavailable",
+  "view.blocking.memory.queue_unknown": "Who had the memory for queries that this request waited for isn't known. The server has more than one queue for it, and didn't show in which one the request waited.",
+  "view.case.headline.at_least_more": "{n, plural, one {at least {count} more} other {at least {count} more}}",
+  "view.case.headline.had_a_part": "{who} had some of what ran short.",
+  "view.case.headline.had_a_part_of": "{who} had some of what {least, select, yes {at least } other {}}{n, plural, one {{count} request} other {{count} requests}} waited for.",
+  "view.case.headline.had_a_part_of_for": "{who} had some of what {least, select, yes {at least } other {}}{n, plural, one {{count} request} other {{count} requests}} waited for. The longest had waited {longest}.",
+  "view.case.headline.had_it_at": "{who} had some of it at {at}.",
+  "view.case.held.at_least_part": "Together they held at least {amount} of what ran short.",
+  "view.case.held.at_least_part_of": "Together they held at least {amount} of {total}."
 }

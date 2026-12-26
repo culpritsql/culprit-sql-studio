@@ -2,13 +2,14 @@ use super::*;
 use crate::blocking::{
     SeenAt,
     made_up_engine::{
-        ENGINE, Point, chain_read, focus_on, idle_session, index, receipt, request, session_owner, waits_on,
+        ENGINE, Point, chain_read, focus_on, idle_session, index, receipt, request, session_owner, waits_for_memory,
+        waits_on, with_memory, with_memory_in,
     },
     taking_part,
 };
 use culprit_model::{
-    ErrorCode, NativeIdentity,
-    coverage::UnreadAnswer,
+    Counter, ErrorCode, NativeIdentity,
+    coverage::{QueryMemoryGap, UnlistedQueryMemory, UnlistedReservations, UnreadAnswer},
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
 use culprit_protocol::{
@@ -219,4 +220,31 @@ fn a_live_view_says_what_did_not_come_after_its_other_notes() {
     let said: Vec<_> = said.iter().map(|note| note.as_str()).collect();
     assert_eq!(said[1..], ["Culprit's question about the locks of these sessions ran out of time."]);
     assert_eq!(with_missing_parts(note(), &[]).len(), 1);
+}
+
+#[test]
+fn an_incident_about_memory_says_whom_the_poll_could_not_show() {
+    let said = |rows: &[Point], gap: Option<&QueryMemoryGap>| {
+        let (index, receipts) = (index(rows), BTreeMap::new());
+        let seen = SeenAt { query_memory: gap, ..SeenAt::new(&index, &receipts, "2026-11-13T11:00:00.1Z", true) };
+        about_query_memory(&seen, &rows[0].key).map(|message| message.render())
+    };
+    let refused = UnreadAnswer::because_of(&culprit_model::Error::new(ErrorCode::PermissionDenied, "fixture denied"));
+    let refused = QueryMemoryGap::Unread(refused);
+    let unlisted = UnlistedReservations::of(&NativeIdentity::new("large"), [300, 200].map(Counter::new));
+    let unlisted = UnlistedQueryMemory { counted: vec![unlisted.unwrap()], at_least: false, others_are_hidden: false };
+    let unlisted = unlisted.gap().unwrap();
+
+    let shown = [waits_for_memory("60"), with_memory(request("61"), 512)];
+    assert_eq!(said(&shown, None), None, "everybody is listed");
+    assert!(said(&shown, Some(&unlisted)).unwrap().contains("2 requests that aren't listed had"));
+    let unnamed = |point| with_memory_in(point, None, 0);
+    let without_queue = [unnamed(waits_for_memory("60")), with_memory_in(request("61"), None, 512)];
+    assert!(said(&without_queue, Some(&refused)).unwrap().contains("which requests had memory for their queries"));
+    assert!(said(&without_queue, None).unwrap().contains("The server has more than one queue for it"));
+    // A wait for something else has nothing to do with memory, and an engine that never names it can't lack it.
+    assert_eq!(said(&[request("60"), with_memory(request("61"), 512)], Some(&unlisted)), None);
+    let mut never_told: Point = waits_for_memory("60");
+    never_told.session_context = None;
+    assert_eq!(said(&[never_told], None), None);
 }

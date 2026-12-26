@@ -194,7 +194,7 @@ impl NativeSessionDetails for BackendSample {
         false
     }
 
-    fn reserved_memory(&self) -> Option<culprit_model::Counter> {
+    fn query_memory(&self) -> Option<&[culprit_protocol::activity::QueryMemory]> {
         None
     }
 

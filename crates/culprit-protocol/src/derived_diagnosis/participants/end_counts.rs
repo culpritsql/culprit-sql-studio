@@ -1,6 +1,6 @@
 //! A case lists only a few of those who were the end of a wait at one look. If there were 160, it still has to say 160.
 use super::{DerivedParticipants, DerivedRolesAt, DerivedWhen, HeldAmount};
-use culprit_model::derived_diagnosis::DerivedParticipantRole as Role;
+use culprit_model::{Counter, derived_diagnosis::DerivedParticipantRole as Role};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -15,6 +15,10 @@ pub struct DerivedEndCount {
     pub count: u32,
     /// What all of them had of what ran short. `None` if that isn't known of each.
     pub together: Option<HeldAmount>,
+    /// There were even more. The server has a list of its own, and that one ended at its limit.
+    pub at_least: bool,
+    /// Nobody of those who aren't listed had more. `None` if that isn't known.
+    pub most_unlisted: Option<Counter>,
 }
 
 impl DerivedParticipants {
@@ -32,6 +36,7 @@ impl DerivedParticipants {
             && listed > 0
             && usize::try_from(counted.count).is_ok_and(|count| count > listed)
             && counted.together.as_ref().is_none_or(HeldAmount::is_valid)
+            && counted.most_unlisted.is_none_or(|most| counted.together.as_ref().is_some_and(|all| most <= all.amount))
     }
 }
 

@@ -1,5 +1,5 @@
 //! Finish one admitted census with its original approval and redacted participants.
-use super::capture::PendingActivityFrame;
+use super::capture::{CompletedActivityFrame, PendingActivityFrame};
 use super::{ActivityApproval, ActivityReader, ActivityRecord};
 use crate::activity::MssqlActivityPoint;
 use crate::session::SqlServerSession;
@@ -16,12 +16,10 @@ pub async fn capture<R: SqlServerSession>(
     if !pending.baseline.frame.context.version()?.supports_catalog() {
         return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
-    let completed = pending.finish(reader).await?;
-    Ok(ActivityFrame {
-        context: completed.context,
-        snapshot: completed.snapshot,
-        rows: redacted_points(completed.frame.records),
-    })
+    let CompletedActivityFrame { context, mut snapshot, mut frame, reservations, .. } = pending.finish(reader).await?;
+    // The poll has its answer, so this can only add to it.
+    snapshot.coverage.query_memory = reader.ask_memory_queues_last(&mut frame, reservations).await?;
+    Ok(ActivityFrame { context, snapshot, rows: redacted_points(frame.records) })
 }
 
 pub fn redacted_points(records: Vec<ActivityRecord>) -> Vec<MssqlActivityPoint> {

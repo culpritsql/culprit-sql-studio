@@ -3,7 +3,7 @@
 use super::{Case, DerivedParticipant, Role};
 use culprit_model::Counter;
 use culprit_protocol::derived_diagnosis::participants::{
-    DerivedHolding, DerivedParticipants, DerivedSighting, DerivedSmallHolders, DerivedWhen, HeldAmount,
+    DerivedEndCount, DerivedHolding, DerivedParticipants, DerivedSighting, DerivedSmallHolders, DerivedWhen, HeldAmount,
 };
 use std::collections::BTreeSet;
 
@@ -20,6 +20,13 @@ struct SmallHolders {
     line: DerivedSmallHolders,
 }
 
+/// Those whom a read counted at one moment and didn't list.
+struct Unlisted {
+    holders: u32,
+    amount: u64,
+    most_each: Counter,
+}
+
 impl Case {
     /// Each moment is judged for itself: the same request can be the largest holder at one and a small one at the next.
     pub(super) fn set_small_holders_apart(&mut self) {
@@ -28,6 +35,7 @@ impl Case {
             seen.filter(|seen| measured(seen).is_some()).map(|seen| seen.observed_at.clone()).collect();
         for at in looks {
             let Some(SmallHolders { places, line }) = small_holders(&self.participants, &at) else { continue };
+            self.count_without(&places, &line, &at);
             for place in places {
                 for then in self.participants.entries[place].roles.iter_mut().filter(|then| then.when.is_look_at(&at)) {
                     let before = then.roles.len();
@@ -39,6 +47,30 @@ impl Case {
             }
             self.keep_small_holders(line);
         }
+    }
+
+    /// Whoever is told in the line of the small ones is no longer one of those who stand out.
+    fn count_without(&mut self, places: &[usize], line: &DerivedSmallHolders, at: &str) {
+        let entries = &self.participants.entries;
+        self.participants.counted_ends.retain_mut(|counted| {
+            if !counted.when.is_look_at(at) {
+                return true;
+            }
+            // Nobody but the small ones was left out of the list.
+            if counted.most_unlisted.is_some_and(|most| most <= line.most_each) {
+                return false;
+            }
+            for entry in places.iter().map(|place| &entries[*place]) {
+                if entry.roles.iter().any(|then| then.when.is_look_at(at) && then.roles.contains(&counted.role)) {
+                    counted.count = counted.count.saturating_sub(1);
+                    let held = held_at(entry, at).map_or(0, |held| held.amount.get());
+                    if let Some(all) = &mut counted.together {
+                        all.amount = Counter::new(all.amount.get().saturating_sub(held));
+                    }
+                }
+            }
+            true
+        });
     }
 
     /// The latest look counts. An answer that is made again no longer has everybody whom it counted, so of the same look
@@ -74,23 +106,45 @@ pub(super) fn more_of(known: Option<DerivedHolding>, later: Option<DerivedHoldin
     if known.is_none() || amount(&later) > amount(&known) { later } else { known }
 }
 
+/// `None` if everybody is listed, or if nobody knows how much those who aren't could have.
+fn unlisted(case: &DerivedParticipants, at: &str) -> Option<Unlisted> {
+    let of_look = |counted: &&DerivedEndCount| counted.when.is_look_at(at) && counted.role == Role::Contributor;
+    let counted = case.counted_ends.iter().find(of_look)?;
+    let (all, most_each) = (counted.together.as_ref()?, counted.most_unlisted?);
+    let is_counted = |entry: &&DerivedParticipant| {
+        entry.roles.iter().any(|then| then.when.is_look_at(at) && then.roles.contains(&counted.role))
+    };
+    let listed = case.entries.iter().filter(is_counted);
+    let listed: Vec<_> = listed.filter_map(|entry| held_at(entry, at)).map(|held| held.amount.get()).collect();
+    let amount = all.amount.get().checked_sub(listed.iter().copied().fold(0, u64::saturating_add))?;
+    Some(Unlisted { holders: counted.count.checked_sub(u32::try_from(listed.len()).ok()?)?, amount, most_each })
+}
+
 /// `None` if nobody stands out: all have about the same, or the many small ones have more than the few large ones.
 fn small_holders(case: &DerivedParticipants, at: &str) -> Option<SmallHolders> {
     let held: Vec<_> =
         case.entries.iter().enumerate().filter_map(|(place, entry)| Some((place, held_at(entry, at)?))).collect();
     let (_, largest) = held.iter().max_by_key(|(_, held)| held.amount)?;
+    let is_small = |amount: Counter| amount.get().saturating_mul(SMALL_PART) < largest.amount.get();
     let of_the_same = held.iter().filter(|(_, held)| held.unit == largest.unit);
-    let (small, large): (Vec<_>, Vec<_>) =
-        of_the_same.partition(|(_, held)| held.amount.get().saturating_mul(SMALL_PART) < largest.amount.get());
-    let most_each = small.iter().map(|(_, held)| held.amount).max()?;
-    let sum =
-        |some: &[(usize, &HeldAmount)]| some.iter().map(|(_, held)| held.amount.get()).fold(0_u64, u64::saturating_add);
-    let together = sum(&small);
-    (together < sum(&large)).then(|| SmallHolders {
+    let (small, large): (Vec<_>, Vec<_>) = of_the_same.partition(|(_, held)| is_small(held.amount));
+    let (small_unlisted, large_unlisted) = match unlisted(case, at) {
+        Some(unlisted) if is_small(unlisted.most_each) => (Some(unlisted), None),
+        unlisted => (None, unlisted),
+    };
+    let most_each = small.iter().map(|(_, held)| held.amount).chain(small_unlisted.as_ref().map(|one| one.most_each));
+    let most_each = most_each.max()?;
+    let sum = |some: &[(usize, &HeldAmount)], unlisted: Option<&Unlisted>| {
+        let listed = some.iter().map(|(_, held)| held.amount.get());
+        listed.chain(unlisted.map(|unlisted| unlisted.amount)).fold(0_u64, u64::saturating_add)
+    };
+    let together = sum(&small, small_unlisted.as_ref());
+    let holders = u32::try_from(small.len()).unwrap_or(u32::MAX);
+    (together < sum(&large, large_unlisted.as_ref())).then(|| SmallHolders {
         places: small.iter().map(|(place, _)| *place).collect(),
         line: DerivedSmallHolders {
             observed_at: at.to_owned(),
-            holders: u32::try_from(small.len()).unwrap_or(u32::MAX),
+            holders: holders.saturating_add(small_unlisted.map_or(0, |unlisted| unlisted.holders)),
             most_each,
             together: HeldAmount::new(Counter::new(together), largest.total, largest.unit),
         },

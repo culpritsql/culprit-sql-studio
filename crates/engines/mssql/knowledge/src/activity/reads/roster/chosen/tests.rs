@@ -35,10 +35,16 @@ fn session(number: u16, database: i64, open_transactions: u8) -> String {
 
 /// A request with whom and what it waits for, since when, and how long it has run.
 fn request(session: u16, database: i64, (blocker, wait, wait_ms): (i64, &str, i64), elapsed_ms: i64) -> String {
-    format!("{session},0,{database},{blocker},{wait},{wait_ms},{elapsed_ms},{STARTED},running")
+    format!("{session},0,{database},{blocker},{wait},{wait_ms},{elapsed_ms},{STARTED},running,0")
 }
 
 const RUNS: (i64, &str, i64) = (0, "", 0);
+
+/// The same request with so many pages of memory for its queries.
+fn with_pages(request: String, pages: i64) -> String {
+    let (request, _) = request.rsplit_once(',').unwrap();
+    format!("{request},{pages}")
+}
 
 fn order(roster: &Roster, most: usize) -> Vec<u16> {
     roster.choose(most).actors.iter().map(|actor| actor.session.number).collect()
@@ -72,6 +78,37 @@ fn whoever_holds_others_up_comes_first_and_quiet_sessions_last() {
     let requests = [request(30, elsewhere, (42, "LCK_M_X", 5), 5), request(50, HERE, RUNS, 5)];
     let read = Roster::read(&answer(&sessions, &requests, &transactions), true).unwrap();
     assert_eq!(order(&read, 2), [42, 50]);
+}
+
+/// Whoever has the memory that somebody waits for can run nothing long and hold up nobody by a lock.
+#[test]
+fn those_with_the_most_memory_are_shown_while_somebody_waits_for_some() {
+    let sessions = [50, 51, 52, 53, 60, 61].map(|number| session(number, HERE, 0));
+    let polled = |wait: &str| {
+        let requests = [
+            request(50, HERE, (51, "LCK_M_X", 900), 1_000),
+            request(51, HERE, RUNS, 1),
+            with_pages(request(52, HERE, RUNS, 2), 10),
+            with_pages(request(53, HERE, RUNS, 3), 900),
+            request(60, HERE, RUNS, 9_000),
+            request(61, HERE, (0, wait, 500), 500),
+        ];
+        order(&Roster::read(&answer(&sessions, &requests, &[]), true).unwrap(), 100)
+    };
+    assert_eq!(polled("RESOURCE_SEMAPHORE"), [51, 53, 52, 50, 60, 61]);
+    assert_eq!(polled("RESOURCE_SEMAPHORE_QUERY_COMPILE"), [51, 50, 60, 61, 53, 52], "that is another memory");
+}
+
+#[test]
+fn a_crowd_with_memory_leaves_room_for_the_others() {
+    let everybody = 1..=60_u16;
+    let sessions: Vec<_> = everybody.clone().chain([90]).map(|number| session(number, HERE, 0)).collect();
+    let with_memory = everybody.map(|number| with_pages(request(number, HERE, RUNS, 1), i64::from(number)));
+    let waiter = request(90, HERE, (0, "RESOURCE_SEMAPHORE", 500), 500);
+    let requests: Vec<_> = with_memory.chain([waiter]).collect();
+    let shown = order(&Roster::read(&answer(&sessions, &requests, &[]), true).unwrap(), 40);
+    let largest: Vec<_> = (0..MOST_WITH_MEMORY).map(|place| 60 - place as u16).collect();
+    assert_eq!((&shown[..MOST_WITH_MEMORY], shown[MOST_WITH_MEMORY]), (&largest[..], 90));
 }
 
 /// Of two that are alike in everything else, the older transaction comes first, also among those that run.
@@ -142,7 +179,8 @@ fn the_second_statement_gets_a_one_for_each_chosen_session() {
 #[test]
 fn a_list_that_reached_its_limit_is_named_as_incomplete() {
     let sessions = [session(50, HERE, 0)];
-    let requests = |count| (0..count).map(|id| format!("50,{id},{HERE},0,,0,5,{STARTED},running")).collect::<Vec<_>>();
+    let requests =
+        |count| (0..count).map(|id| format!("50,{id},{HERE},0,,0,5,{STARTED},running,0")).collect::<Vec<_>>();
     for (count, is_cut_off) in [(MOST_ENTRIES, false), (MOST_ENTRIES + 1, true)] {
         let read = Roster::read(&answer(&sessions, &requests(count), &[]), true).unwrap();
         assert_eq!(read.choose(count).is_cut_off(), is_cut_off);
@@ -159,7 +197,7 @@ fn a_damaged_list_of_sessions_or_requests_is_no_poll() {
         (SESSIONS, Val::Text(format!("{0};{0};", session(50, HERE, 0)))),
         (SESSIONS, Val::Null),
         (REQUESTS, Val::Text("50,0,7;".into())),
-        (REQUESTS, Val::Text(format!("50,0,7,x,,0,0,{STARTED},running;"))),
+        (REQUESTS, Val::Text(format!("50,0,7,x,,0,0,{STARTED},running,0;"))),
         (REQUESTS, Val::Text(format!("{0};{0};", request(50, HERE, RUNS, 5)))),
         (REQUESTS, Val::Null),
         (DATABASE, Val::Null),

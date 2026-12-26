@@ -46,7 +46,7 @@ impl NativeSessionDetails for Details {
         false
     }
 
-    fn reserved_memory(&self) -> Option<culprit_model::Counter> {
+    fn query_memory(&self) -> Option<&[crate::activity::QueryMemory]> {
         None
     }
 

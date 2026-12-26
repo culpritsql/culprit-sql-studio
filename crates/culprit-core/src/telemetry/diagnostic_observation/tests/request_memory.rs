@@ -29,7 +29,7 @@ use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_mssql_portable::reports::focus::{FocusSourceState, RequestMemoryMembership};
 use culprit_protocol::ActivityWaitClass;
-use culprit_protocol::activity::{ChainAnswer, ChainMember};
+use culprit_protocol::activity::{ChainAnswer, ChainMember, QueryMemory};
 use culprit_protocol::collector_diagnostics::WholePoll;
 use culprit_protocol::collector_fleet::MissingIdentity;
 
@@ -54,7 +54,10 @@ pub(super) fn reserve(row: &mut ActivityObservation, bytes: u64) {
         statement_handle: None,
         statement_context: None,
         plan_hash: None,
-        reserved_memory_bytes: Some(Counter::new(bytes)),
+        query_memory: Some(vec![QueryMemory {
+            queue: Some(NativeIdentity::new("synthetic-queue")),
+            reserved_bytes: Counter::new(bytes),
+        }]),
     });
 }
 

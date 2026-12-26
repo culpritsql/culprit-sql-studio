@@ -15,7 +15,7 @@ use ts_rs::TS;
 use super::{
     ActivityBlockingStatus, ActivityCounters, ActivityFrameEntry, ActivityFrameParticipant, ActivityLock, ActivityWait,
     ActivityWaitClass, ActivityWaitOwner, CodeIdentity, CodePhase, CountedWaiters, MAX_QUESTION_TEXT_BYTES,
-    PreviousRequest, RequestCode, RequestWork, RunKey, RunningRequest, TransactionLog, WorkName,
+    PreviousRequest, QueryMemory, RequestCode, RequestWork, RunKey, RunningRequest, TransactionLog, WorkName,
 };
 
 /// Only native sessions whose engine is fixed by their type grant unscoped generation authority.
@@ -59,8 +59,12 @@ pub trait ActivitySession {
     /// What the time of the session's request belongs to, so that it can be compared with earlier runs. Empty if the server
     /// names only a part of what the request runs.
     fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey>;
-    /// The memory that the server has set aside for the current statement, if it says so.
-    fn reserved_memory(&self) -> Option<Counter>;
+    /// The memory that the queries of the session's request have or wait for. `None` if this read doesn't say it.
+    fn query_memory(&self) -> Option<&[QueryMemory]>;
+    /// All the memory that the server has set aside for them.
+    fn reserved_memory(&self) -> Option<Counter> {
+        self.query_memory().map(QueryMemory::of_all)
+    }
     /// What the open transaction of the session has written to the log so far, if the server says it.
     fn transaction_log(&self) -> Option<TransactionLog>;
 }
@@ -451,8 +455,8 @@ impl<S: ActivitySession> ActivitySession for Option<Box<S>> {
         self.as_deref().map(|session| session.run_keys(request)).unwrap_or_default()
     }
 
-    fn reserved_memory(&self) -> Option<Counter> {
-        self.as_deref().and_then(S::reserved_memory)
+    fn query_memory(&self) -> Option<&[QueryMemory]> {
+        self.as_deref().and_then(S::query_memory)
     }
 
     fn transaction_log(&self) -> Option<TransactionLog> {
@@ -572,7 +576,7 @@ mod tests {
             false
         }
 
-        fn reserved_memory(&self) -> Option<culprit_model::Counter> {
+        fn query_memory(&self) -> Option<&[crate::activity::QueryMemory]> {
             None
         }
 
@@ -606,7 +610,7 @@ mod tests {
             false
         }
 
-        fn reserved_memory(&self) -> Option<culprit_model::Counter> {
+        fn query_memory(&self) -> Option<&[crate::activity::QueryMemory]> {
             None
         }
 
@@ -641,7 +645,7 @@ mod tests {
             false
         }
 
-        fn reserved_memory(&self) -> Option<culprit_model::Counter> {
+        fn query_memory(&self) -> Option<&[crate::activity::QueryMemory]> {
             None
         }
 

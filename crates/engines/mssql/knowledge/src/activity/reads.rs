@@ -24,6 +24,7 @@ pub mod census_scope;
 pub mod fields;
 mod idle_connections;
 pub mod page_server_reads;
+pub mod query_memory;
 pub mod roster;
 pub mod session_context;
 pub mod sql;

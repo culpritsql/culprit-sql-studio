@@ -5,20 +5,24 @@ use super::earlier_texts;
 use super::last_request::transaction_start;
 use super::waits::{WaitGroup, Waits, is_own_request, session_party, waited_ms};
 use crate::case::{may_be_responsible, shorten_texts};
+use culprit_check_kit::query_memory::{Having, Reservation, awaited_queue, had_at_most};
 use culprit_model::{
-    ActivityKey, Counter, Result,
+    ActivityKey, Counter, NativeIdentity, Result,
+    coverage::QueryMemoryGap,
     derived_diagnosis::{
         DerivedParticipantRole as Role, DerivedSessionState, DerivedUnseen, DerivedWaitBasis, PreparedTransaction,
     },
     plan::{DefinitionPayload, PayloadUnavailable},
     wait_resources::{ObservedWaitResource, WaitResourceKind},
+    waits::WaitMechanism,
 };
 use culprit_protocol::{
     ActivityWaitOwner, DiagnosticCaptureRef, DiagnosticEvidenceRef, TransactionWaitOwner,
     activity::{
         ActivityBlockingStatus, ActivityFrameEvidence, ActivityIndex, ActivityLock, ActivityPoint, ActivitySession,
         ActivityWaitClass, AskedChain, ChainAnswer, ChainMember, ChainRead, ChainReads, LockTaker,
-        NativeSessionDetails, PreviousRequest, RequestCode, RequestPoint, RequestWork, SessionKind, WorkText,
+        NativeSessionDetails, PreviousRequest, QueryMemory, RequestCode, RequestPoint, RequestWork, SessionKind,
+        WorkText,
     },
     blocking::{BlockingClassifier, Contended, WaitNode, WaitPosition},
     derived_diagnosis::participants::{
@@ -26,6 +30,7 @@ use culprit_protocol::{
         DerivedSighting, DerivedStatementProof, DerivedStatementSupport, DerivedWaitBlocker, DerivedWaitCount,
         DerivedWaitEdge, DerivedWaitResource, DerivedWhen, MAX_PARTICIPANTS, MAX_SHARED_WAITS, MAX_WAIT_EDGES,
     },
+    wait_semantics::WaitRules,
 };
 use std::borrow::Cow;
 use std::cmp::Reverse;
@@ -41,6 +46,10 @@ pub struct SeenAt<'f, 'a, Row> {
     pub answers: ChainReads<'f, Row>,
     /// A read before this case that has the texts of the same statements.
     pub earlier: Option<ChainRead<'f, Row>>,
+    /// Who had memory for queries and has no row here.
+    pub query_memory: Option<&'f QueryMemoryGap>,
+    /// What the engine's names of waits mean. Without them nobody is known to wait for its client.
+    pub wait_rules: &'f WaitRules,
 }
 
 impl<'f, 'a, Row> SeenAt<'f, 'a, Row> {
@@ -50,7 +59,20 @@ impl<'f, 'a, Row> SeenAt<'f, 'a, Row> {
         at: &'f str,
         sees_every_waiter: bool,
     ) -> Self {
-        Self { index, receipts, at, sees_every_waiter, answers: ChainReads::default(), earlier: None }
+        Self {
+            index,
+            receipts,
+            at,
+            sees_every_waiter,
+            answers: ChainReads::default(),
+            earlier: None,
+            query_memory: None,
+            wait_rules: &WaitRules::NONE,
+        }
+    }
+
+    pub fn with_wait_rules(self, wait_rules: &'f WaitRules) -> Self {
+        Self { wait_rules, ..self }
     }
 }
 
@@ -58,7 +80,9 @@ impl<'f, 'a, Row: culprit_protocol::activity::ActivityFrameEntry, Source>
     From<&'f ActivityFrameEvidence<'a, Row, Source>> for SeenAt<'f, 'a, Row>
 {
     fn from(frame: &'f ActivityFrameEvidence<'a, Row, Source>) -> Self {
-        Self::new(frame.index(), frame.references(), &frame.native().at, frame.sees_all(SessionKind::Waits))
+        let native = frame.native();
+        let seen = Self::new(frame.index(), frame.references(), &native.at, frame.sees_all(SessionKind::Waits));
+        Self { query_memory: native.coverage.query_memory.as_ref(), ..seen }
     }
 }
 
@@ -129,7 +153,8 @@ pub fn taking_part<N: NativeSessionDetails + Clone, L: ActivityLock + Clone>(
     let waits = Waits::for_anything(seen.index, seen.sees_every_waiter);
     let (groups, candidates) = candidates(seen, &waits, key, contended);
     let start_times_round_to_ms = classifier.start_times_round_to_ms();
-    let case = Case { seen, contended, groups, candidates, start_times_round_to_ms };
+    let queue = awaited_memory(seen, key);
+    let case = Case { seen, contended, groups, candidates, queue, start_times_round_to_ms };
     largest_that_fits(|most| case.listing(most))
 }
 
@@ -192,6 +217,7 @@ fn candidates<'w, 'a, N: NativeSessionDetails, L: ActivityLock>(
     for one in &mut candidates {
         if one.row.is_some_and(|row| writers.contains(&row.key)) {
             one.roles.push(Role::Contributor);
+            one.part = Some(Part::WroteLog);
         }
     }
     candidates.sort_by_key(|one| (one.rank(key), Reverse(one.waiters), Reverse(one.waited()), one.label()));
@@ -242,18 +268,55 @@ fn having_most<'a, N: NativeSessionDetails, L: ActivityLock>(
     known: &[Candidate<'a, RequestPoint<N, L>>],
 ) -> Vec<Candidate<'a, RequestPoint<N, L>>> {
     let own = own_wait(seen, key);
+    let queue = awaited_memory(seen, key);
+    let reserved = |row: &RequestPoint<N, L>, queries: &[QueryMemory]| {
+        let had = Reservation::of(queue.as_ref()?, queries, None)?;
+        let native = row.wait.as_ref().and_then(|wait| wait.native_type.as_deref());
+        let sends =
+            native.and_then(|native| seen.wait_rules.mechanism(native)) == Some(WaitMechanism::ClientResultOutput);
+        Some(had.waiting_for_client(sends))
+    };
     let had = |row: &RequestPoint<N, L>| match own {
-        Some(ActivityWaitClass::ExecutionGrant) => row.session_context.reserved_memory().map_or(0, Counter::get),
-        Some(ActivityWaitClass::LogRateGovernance) => {
-            Some(written(row)).filter(|bytes| *bytes >= MUCH_LOG).unwrap_or(0)
+        Some(ActivityWaitClass::ExecutionGrant) => {
+            let queries = memory_of(row);
+            match reserved(row, queries) {
+                Some(had) => Some((had.held().amount.get(), Some(Part::HadMemory(had)))),
+                // Nobody knows whether they had what this request waited for.
+                None => Some((had_at_most(queue.as_ref(), queries).get(), None)),
+            }
         }
-        _ => 0,
+        Some(ActivityWaitClass::LogRateGovernance) => {
+            Some((written(row), None)).filter(|(bytes, _)| *bytes >= MUCH_LOG)
+        }
+        _ => None,
     };
     let known: BTreeSet<_> = known.iter().filter_map(|one| Some(&one.row?.key)).collect();
     let others = seen.index.by_key().values().filter(|row| !known.contains(&row.key));
-    let mut having: Vec<_> = others.map(|&row| (Reverse(had(row)), row)).filter(|(Reverse(had), _)| *had > 0).collect();
-    having.sort_by_key(|(had, row)| (*had, &row.key));
-    having.into_iter().map(|(_, row)| Candidate { roles: vec![Role::Context], ..Candidate::alone(row) }).collect()
+    let having = others.filter_map(|&row| Some((had(row)?, row))).filter(|((amount, _), _)| *amount > 0);
+    let mut having: Vec<_> = having.map(|((amount, part), row)| (Reverse(amount), row, part)).collect();
+    having.sort_by_key(|(amount, row, _)| (*amount, &row.key));
+    let candidate = |(_, row, part): (_, _, Option<Part>)| {
+        let roles = part.as_ref().and_then(Part::memory).map_or(&[Role::Context][..], Reservation::roles);
+        Candidate { roles: roles.to_vec(), part, ..Candidate::alone(row) }
+    };
+    having.into_iter().map(candidate).collect()
+}
+
+/// The queue in which this request waited for memory. `None` if it waited for something else, or if nobody knows it.
+pub(super) fn awaited_memory<'a, N: NativeSessionDetails, L: ActivityLock>(
+    seen: &SeenAt<'_, 'a, RequestPoint<N, L>>,
+    key: &ActivityKey,
+) -> Option<NativeIdentity> {
+    if own_wait(seen, key) != Some(ActivityWaitClass::ExecutionGrant) {
+        return None;
+    }
+    let rows = seen.index.by_key();
+    awaited_queue(memory_of(rows.get(key)?), rows.values().map(|row| memory_of(row))).cloned()
+}
+
+/// Nothing also if the server doesn't say it.
+fn memory_of<S: ActivitySession, L>(row: &ActivityPoint<S, L>) -> &[QueryMemory] {
+    row.session_context.query_memory().unwrap_or_default()
 }
 
 /// Whether the request is one of those who have the most of this shortage, so that a case about it names them first. Only
@@ -266,10 +329,11 @@ pub fn has_most_of<S: ActivitySession, L: ActivityLock>(
     if *contended != Contended::Shortage(ActivityWaitClass::ExecutionGrant) {
         return false;
     }
-    let reserved = |row: &ActivityPoint<S, L>| row.session_context.reserved_memory().map_or(0, Counter::get);
+    let rows = || index.by_key().values().copied();
+    let awaited = awaited_queue(&[], rows().map(memory_of));
+    let reserved = |row: &ActivityPoint<S, L>| had_at_most(awaited, memory_of(row)).get();
     let own = reserved(row);
-    let more =
-        index.by_key().values().filter(|other| (Reverse(reserved(other)), &other.key) < (Reverse(own), &row.key));
+    let more = rows().filter(|other| (Reverse(reserved(other)), &other.key) < (Reverse(own), &row.key));
     own > 0 && more.count() < LARGEST
 }
 
@@ -312,7 +376,24 @@ struct Case<'c, 'f, 'a, N, L> {
     contended: Option<&'c Contended>,
     groups: Vec<&'c WaitGroup<'a, RequestPoint<N, L>>>,
     candidates: Vec<Candidate<'a, RequestPoint<N, L>>>,
+    /// In which the request itself waited for memory.
+    queue: Option<NativeIdentity>,
     start_times_round_to_ms: u64,
+}
+
+/// What somebody did that made something run short.
+enum Part {
+    WroteLog,
+    HadMemory(Reservation),
+}
+
+impl Part {
+    fn memory(&self) -> Option<&Reservation> {
+        match self {
+            Self::HadMemory(had) => Some(had),
+            Self::WroteLog => None,
+        }
+    }
 }
 
 struct Candidate<'a, Row> {
@@ -322,6 +403,7 @@ struct Candidate<'a, Row> {
     /// All of its requests, if nothing says which of them the others waited for.
     requests: Vec<&'a Row>,
     roles: Vec<Role>,
+    part: Option<Part>,
     waits: Option<bool>,
     unseen: Option<DerivedUnseen>,
     /// How many requests waited for it directly, named or only counted.
@@ -357,6 +439,7 @@ fn parties<'a, N: NativeSessionDetails, L: ActivityLock>(
                 row: only_row,
                 requests: if only_row.is_none() { node.rows.clone() } else { Vec::new() },
                 roles: std::iter::once(position).chain(affected.map(|_| Role::Affected)).collect(),
+                part: None,
                 waits: waited(node.position),
                 unseen: unseen(seen, group, node),
                 waiters: node.waiters,
@@ -437,6 +520,7 @@ impl<'a, N, L> Candidate<'a, RequestPoint<N, L>> {
             row: Some(row),
             requests: Vec::new(),
             roles: vec![if is_own_request(row) { Role::Affected } else { Role::Context }],
+            part: None,
             waits: None,
             unseen: None,
             waiters: 0,
@@ -490,9 +574,26 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, 
             }
         }
         taken.omitted_entries = count(self.candidates.len() - taken.entries.len());
+        self.count_who_had_memory(&listed, &mut taken);
         self.connect(&listed, &mut taken)?;
         self.share(&mut taken)?;
         Ok(taken)
+    }
+
+    /// The list has room for a few, and the poll itself counts those whom it doesn't show.
+    fn count_who_had_memory(&self, listed: &Listed<'_>, taken: &mut DerivedParticipants) {
+        let Some(queue) = &self.queue else { return };
+        let having = self.candidates.iter().filter_map(|one| Some((one.row?, one.part.as_ref()?.memory()?)));
+        let (listed, left_out): (Vec<_>, Vec<_>) = having.partition(|(row, _)| listed.requests.contains_key(&row.key));
+        let reservations = |some: Vec<(_, _)>| some.into_iter().map(|(_, had)| had).collect::<Vec<_>>();
+        let having = Having {
+            when: DerivedWhen::look(self.seen.at),
+            awaited: queue,
+            listed: reservations(listed),
+            left_out: reservations(left_out),
+            gap: self.seen.query_memory,
+        };
+        having.count_in(taken);
     }
 
     fn participant(&self, one: &Candidate<'_, RequestPoint<N, L>>) -> Option<Result<DerivedParticipant>> {
@@ -512,12 +613,17 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, 
         for (statement, read) in participant.statements.iter_mut().zip(text_from) {
             statement.text_came_from(read);
         }
-        if one.roles.contains(&Role::Contributor) {
-            let alone = row.session_context.transaction_log().is_some_and(|log| log.of_current_statement);
-            let why = if alone { DerivedStatementSupport::WritesLogAlone } else { DerivedStatementSupport::WritesLog };
-            for known in participant.statements.iter_mut().filter(|known| known.statement().is_known()) {
-                may_be_responsible(known, why.clone(), &DerivedWhen::look(self.seen.at));
+        match &one.part {
+            Some(Part::WroteLog) => {
+                let alone = row.session_context.transaction_log().is_some_and(|log| log.of_current_statement);
+                let why =
+                    if alone { DerivedStatementSupport::WritesLogAlone } else { DerivedStatementSupport::WritesLog };
+                for known in participant.statements.iter_mut().filter(|known| known.statement().is_known()) {
+                    may_be_responsible(known, why.clone(), &DerivedWhen::look(self.seen.at));
+                }
             }
+            Some(Part::HadMemory(had)) => participant = had.show_on(participant),
+            None => {}
         }
         for transaction in participant.sightings.iter_mut().filter_map(|sighting| sighting.transaction.as_mut()) {
             transaction.id = row.open_transaction().map(str::to_owned);

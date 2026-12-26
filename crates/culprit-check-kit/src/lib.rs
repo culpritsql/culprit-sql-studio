@@ -66,6 +66,7 @@ pub mod predicate_columns;
 pub mod preparation;
 pub mod presentation;
 pub mod query_health;
+pub mod query_memory;
 pub mod recorded_statement;
 pub mod recorded_waits;
 pub mod replication;

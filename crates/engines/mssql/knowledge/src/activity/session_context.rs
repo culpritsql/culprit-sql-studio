@@ -5,7 +5,7 @@ use culprit_model::{
 };
 use culprit_mssql_portable::Handle;
 use culprit_protocol::activity::{
-    ActivitySessionContext, NativeSessionDetails, RunKey, RunningRequest, TransactionLog,
+    ActivitySessionContext, NativeSessionDetails, QueryMemory, RunKey, RunningRequest, TransactionLog,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -83,8 +83,9 @@ pub struct MssqlRequestExecution {
     /// Query Store's ID of the settings that the statement was compiled with.
     pub statement_context: Option<String>,
     pub plan_hash: Option<String>,
-    /// The memory that SQL Server has set aside for the sorts and hashes of the statement. The statement can use less.
-    pub reserved_memory_bytes: Option<Counter>,
+    /// The memory that SQL Server has set aside for the sorts and hashes of its queries, and those that wait for some. A
+    /// query can use less than it has. `None` if the read didn't bring it.
+    pub query_memory: Option<Vec<QueryMemory>>,
 }
 
 /// A transaction that a session has open.
@@ -150,6 +151,7 @@ impl MssqlRequestExecution {
             .all(|id| native_count(id))
             && self.statement_handle.as_ref().is_none_or(|handle| handle.is_bare())
             && self.plan_hash.as_deref().is_none_or(|hash| native_hex(hash, PLAN_HASH_BYTES))
+            && self.query_memory.iter().flatten().all(QueryMemory::is_valid)
     }
 }
 
@@ -208,8 +210,8 @@ impl NativeSessionDetails for MssqlSessionContext {
         hash.bytes().any(|digit| digit != b'0').then_some(hash)
     }
 
-    fn reserved_memory(&self) -> Option<Counter> {
-        self.request.as_ref()?.reserved_memory_bytes
+    fn query_memory(&self) -> Option<&[QueryMemory]> {
+        self.request.as_ref()?.query_memory.as_deref()
     }
 
     fn transaction_log(&self) -> Option<TransactionLog> {
@@ -501,7 +503,7 @@ mod tests {
                 statement_handle: None,
                 statement_context: None,
                 plan_hash: hash.map(str::to_owned),
-                reserved_memory_bytes: None,
+                query_memory: None,
             });
             assert_eq!(session.plan_id(), plan, "{hash:?}");
         }

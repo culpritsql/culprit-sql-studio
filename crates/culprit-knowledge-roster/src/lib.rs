@@ -2297,8 +2297,8 @@ macro_rules! engine_sessions {
             fn run_keys(&self, request: ::culprit_protocol::activity::RunningRequest<'_>) -> Vec<::culprit_protocol::activity::RunKey> {
                 match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::run_keys(own, request), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::run_keys(own, request), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::run_keys(own, request), }
             }
-            fn reserved_memory(&self) -> ::std::option::Option<::culprit_model::Counter> {
-                match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::reserved_memory(own), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::reserved_memory(own), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::reserved_memory(own), }
+            fn query_memory(&self) -> ::std::option::Option<&[::culprit_protocol::activity::QueryMemory]> {
+                match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::query_memory(own), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::query_memory(own), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::query_memory(own), }
             }
             fn transaction_log(&self) -> ::std::option::Option<::culprit_protocol::activity::TransactionLog> {
                 match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::transaction_log(own), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::transaction_log(own), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::transaction_log(own), }

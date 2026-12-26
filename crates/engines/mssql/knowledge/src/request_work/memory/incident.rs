@@ -3,8 +3,9 @@
 use super::{
     ExecutionGrantObservation, choice, participants::invalid, receipts::RecordedGrant, report::RequestMemoryEvidence,
 };
+use culprit_check_kit::query_memory::{Having, Reservation};
 use culprit_model::{
-    Counter, Result, StateSourceCoverage,
+    Counter, NativeIdentity, Result, StateSourceCoverage,
     coverage::read_outcome,
     derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole as Role},
     engine_access::EngineAccess,
@@ -16,10 +17,10 @@ use culprit_model::{
 use culprit_mssql_portable::reports::memory::{OutputGrantRetentionReport, OutputGrantRetentionStatus};
 use culprit_protocol::{
     NativeReadContext,
-    activity::{ActivityLock, NativeSessionDetails, RequestPoint},
+    activity::{ActivityLock, NativeSessionDetails, QueryMemory, RequestPoint},
     derived_diagnosis::{
         explanation::IncidentExplanation,
-        participants::{DerivedHolding, DerivedParticipant, DerivedStatementSupport, HeldAmount, HeldUnit},
+        participants::{DerivedParticipant, DerivedWhen},
     },
 };
 use std::collections::BTreeMap;
@@ -59,7 +60,7 @@ pub fn reservations<N: NativeSessionDetails, L: ActivityLock>(
         })
         .unwrap_or_default();
     if let Some(selected) = selected {
-        append_peers(&mut incident, &report, selected, rows, Symptom::MemoryAdmission)?;
+        append_peers(&mut incident, &report, selected, rows, Symptom::MemoryAdmission { coverage })?;
     }
     incident.add_limits(report.limitations);
     Ok(incident)
@@ -82,8 +83,8 @@ pub(crate) fn output_wait<N: NativeSessionDetails, L: ActivityLock>(
     Ok(incident)
 }
 
-enum Symptom {
-    MemoryAdmission,
+enum Symptom<'a> {
+    MemoryAdmission { coverage: &'a StateSourceCoverage },
     ClientOutput,
 }
 
@@ -92,7 +93,7 @@ fn append_peers<N: NativeSessionDetails, L: ActivityLock>(
     report: &MemoryParticipantsReport,
     affected: &MemoryParticipantExplanation,
     rows: &[RecordedGrant<'_, RequestPoint<N, L>>],
-    symptom: Symptom,
+    symptom: Symptom<'_>,
 ) -> Result<()> {
     let Some(resource) = affected.grant_admission.as_ref() else { return Ok(()) };
     let peers = report
@@ -103,6 +104,7 @@ fn append_peers<N: NativeSessionDetails, L: ActivityLock>(
         })
         .map(|entry| (&entry.observation_identity, entry))
         .collect::<BTreeMap<_, _>>();
+    let mut having = Vec::new();
     for &(receipt, grant) in rows {
         if !grant.has_positive_reservation() {
             continue;
@@ -123,34 +125,43 @@ fn append_peers<N: NativeSessionDetails, L: ActivityLock>(
             let roles = roles.iter().copied();
             DerivedParticipant::from_activity(request, roles, &grant.observed_at, None, receipt.clone())
         };
-        let holds = |roles| seen(roles).holding(reserved(grant));
-        let peer = match symptom {
+        incident.participants.add(match symptom {
             // It has memory, and the original request waits for its client.
             Symptom::ClientOutput => seen(&[Role::Context]),
-            Symptom::MemoryAdmission => {
-                // Its client doesn't read, so nothing it does will give the memory back.
-                let keeps = peer.mechanism == Some(MemoryParticipantMechanism::ReservationDuringClientOutputWait);
-                let peer = holds(if keeps { &[Role::Contributor, Role::Holder] } else { &[Role::Contributor] });
-                match grant.observed_statement() {
-                    Some(_) => peer.supported(&DerivedStatementSupport::HeldScarceResource),
-                    None => peer,
-                }
+            Symptom::MemoryAdmission { .. } => {
+                let sends = peer.mechanism == Some(MemoryParticipantMechanism::ReservationDuringClientOutputWait);
+                let had = reservation(grant, resource)
+                    .ok_or_else(invalid)?
+                    .waiting_for_client(sends)
+                    .of_shown_statement(grant.observed_statement().is_some());
+                let peer = had.show_on(seen(had.roles()));
+                having.push(had);
+                peer
             }
+        })?;
+    }
+    if let (Symptom::MemoryAdmission { coverage }, Some((_, first))) = (symptom, rows.first()) {
+        let having = Having {
+            when: DerivedWhen::look(&first.observed_at),
+            awaited: resource,
+            listed: having.iter().collect(),
+            left_out: Vec::new(),
+            gap: coverage.query_memory.as_ref(),
         };
-        incident.participants.add(peer)?;
+        having.count_in(&mut incident.participants);
     }
     Ok(())
 }
 
 /// What the server reserved for the request, of all the memory that its semaphore had given out or could still give.
-fn reserved<R>(grant: &ExecutionGrantObservation<R>) -> DerivedHolding {
+fn reservation<R>(grant: &ExecutionGrantObservation<R>, awaited: &NativeIdentity) -> Option<Reservation> {
     let bytes = |kibibytes: u64| Counter::new(kibibytes.saturating_mul(1024));
-    let Some(amount) = grant.granted_kibibytes else { return DerivedHolding::NotMeasured };
     let total = grant.resource_observation.as_ref().and_then(|whole| {
         let free: i64 = whole.available_kibibytes.as_deref()?.parse().ok()?;
         whole.granted_kibibytes?.get().checked_add_signed(free)
     });
-    DerivedHolding::Measured(HeldAmount::new(bytes(amount.get()), total.map(bytes), HeldUnit::Bytes))
+    let query = QueryMemory { queue: grant.resource.clone(), reserved_bytes: bytes(grant.granted_kibibytes?.get()) };
+    Reservation::of(awaited, &[query], total.map(bytes))
 }
 
 #[cfg(test)]

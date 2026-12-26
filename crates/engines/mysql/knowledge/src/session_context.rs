@@ -145,7 +145,7 @@ impl NativeSessionDetails for MysqlSessionContext {
         false
     }
 
-    fn reserved_memory(&self) -> Option<Counter> {
+    fn query_memory(&self) -> Option<&[culprit_protocol::activity::QueryMemory]> {
         None
     }
 

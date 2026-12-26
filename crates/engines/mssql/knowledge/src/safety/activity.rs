@@ -1,7 +1,7 @@
 //! Compile the same held activity projections as the installed bounded routes. Runtime values
 //! such as session IDs stay bound parameters and never participate in a declaration.
 use super::Admission;
-use crate::activity::reads::{IdentityDetail, held, page_server_reads::Availability, roster, sql};
+use crate::activity::reads::{IdentityDetail, held, page_server_reads::Availability, query_memory, roster, sql};
 use crate::catalog::reads::index_operations;
 use crate::replication::reads::native::guarded_sql;
 use crate::request_work::progress::reads::sql as progress;
@@ -35,6 +35,7 @@ pub(crate) fn instance_census() -> Vec<String> {
 fn every_session(page_servers: &[Availability]) -> Vec<String> {
     let mut statements = vec![roster::query(Some(IdentityDetail::Endpoint))];
     statements.extend(chosen_sessions(request_fields(page_servers).chain([SQL_SERVER_2012])));
+    statements.push(query_memory::query());
     statements
 }
 

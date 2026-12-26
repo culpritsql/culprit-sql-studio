@@ -19,8 +19,8 @@ use culprit_protocol::{
     TelemetryStream,
     activity::{
         ActivityBlockingFocusResult, ActivityIndex, ActivityLock, ActivityRequestFocus, ActivitySessionContext,
-        ActivityWait, BlockingClosureDescription, BlockingClosureStatus, ChainRead, CountedWaiters,
-        NativeSessionDetails, RequestPoint, RunKey, RunningRequest, TransactionLog,
+        ActivityWait, ActivityWaitClass, BlockingClosureDescription, BlockingClosureStatus, ChainRead, CountedWaiters,
+        NativeSessionDetails, QueryMemory, RequestPoint, RunKey, RunningRequest, TransactionLog,
     },
     batch_id,
     blocking::{BlockingClassifier, Contended, HeadKind},
@@ -121,7 +121,7 @@ impl Trouble for WaitsFor {
 pub(crate) struct Details {
     transaction: Option<String>,
     last_request: Option<[String; 2]>,
-    reserved_memory: Option<Counter>,
+    query_memory: Option<Vec<QueryMemory>>,
     transaction_log: Option<TransactionLog>,
     waiters: Option<CountedWaiters>,
     unseen: BTreeMap<String, DerivedUnseen>,
@@ -165,8 +165,8 @@ impl NativeSessionDetails for Details {
         RunKey::of_statement(request.query_hash).into_iter().collect()
     }
 
-    fn reserved_memory(&self) -> Option<Counter> {
-        self.reserved_memory
+    fn query_memory(&self) -> Option<&[QueryMemory]> {
+        self.query_memory.as_deref()
     }
 
     fn transaction_log(&self) -> Option<TransactionLog> {
@@ -244,10 +244,30 @@ pub(super) fn after_request<Lock>(point: Point<Lock>, began: &str, ended: &str) 
     with_details(point, details)
 }
 
-/// Says how much memory the server has set aside for its statement.
+/// The queue for memory that everybody uses unless a test says otherwise.
+pub(super) const QUEUE: &str = "large";
+
+/// Says how much memory the server has set aside for its statement. Without any it waits for some.
 pub(super) fn with_memory<Lock>(point: Point<Lock>, bytes: u64) -> Point<Lock> {
-    let details = Details { reserved_memory: Some(Counter::new(bytes)), ..details_of(&point) };
+    with_memory_in(point, Some(QUEUE), bytes)
+}
+
+/// The same in another queue, or in one that the server didn't name.
+pub(super) fn with_memory_in<Lock>(point: Point<Lock>, queue: Option<&str>, bytes: u64) -> Point<Lock> {
+    let memory = QueryMemory { queue: queue.map(NativeIdentity::new), reserved_bytes: Counter::new(bytes) };
+    let details = Details { query_memory: Some(vec![memory]), ..details_of(&point) };
     with_details(point, details)
+}
+
+/// A request that waits for the memory to run its query. Nobody blocks it.
+pub(super) fn waits_for_memory<Lock>(id: &str) -> Point<Lock> {
+    let mut point = with_memory(request(id), 0);
+    waits_on(&mut point, Vec::new());
+    point.waiting_on_lock = Some(false);
+    let wait = point.wait.as_mut().expect("a wait");
+    (wait.class, wait.elapsed_ms) = (Some(ActivityWaitClass::ExecutionGrant), Some(Counter::new(7_000)));
+    wait.native_type = Some("QUERY_MEMORY".into());
+    point
 }
 
 /// Says how much its open transaction has written to the log.

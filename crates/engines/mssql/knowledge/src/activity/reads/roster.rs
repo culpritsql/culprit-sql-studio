@@ -5,11 +5,13 @@
 //! also gets its answer while other queries wait for that memory.
 use super::idle_connections::{self, IdleConnections};
 use super::transactions::{self, OpenTransactions};
-use super::{IdentityDetail, text_list};
+use super::{IdentityDetail, query_memory, text_list};
 use crate::activity::session_context::{MssqlIdleSessionConnection, MssqlSessionContext, MssqlSessionTransaction};
+use crate::activity::waits::is_execution_grant_wait;
 use crate::row::{NativeRow, boolean, integer, invalid_data, text};
 use crate::sql_time::native_time;
 use culprit_model::{ActivityScopeBasis, Result, coverage::UnreadAnswer};
+use culprit_protocol::activity::QueryMemory;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod chosen;
@@ -19,6 +21,8 @@ pub use chosen::Chosen;
 
 /// SQL Server numbers its sessions from 1 to 32,767.
 pub type SessionNumber = u16;
+/// A session can run several requests at once.
+pub type RequestNumber = (SessionNumber, i64);
 
 /// SQL Server allows no more connections, and a session has seldom more than one request. If a list has more entries, the
 /// poll says that it isn't complete. An entry takes about 60 bytes for a session and 100 for a request. With 5,000
@@ -62,6 +66,7 @@ SELECT @{REQUESTS}={requests} OPTION(MAXDOP 1);
                 "r.total_elapsed_time",
                 "CONVERT(varchar(40),CAST(r.start_time AS datetime2),126)",
                 "r.status",
+                "r.granted_query_memory",
             ],
             "FROM sys.dm_exec_requests r WHERE r.session_id<>@@SPID",
         ),
@@ -94,6 +99,8 @@ struct SeenRequest {
     elapsed_ms: i64,
     started: String,
     state: String,
+    /// The memory that SQL Server has set aside for its queries, in pages. It's `None` if the server doesn't say it.
+    reserved_pages: Option<i64>,
 }
 
 impl SeenSession {
@@ -114,7 +121,8 @@ impl SeenSession {
 }
 
 impl SeenRequest {
-    fn of([session, id, database, waits_for, wait, wait_ms, elapsed_ms, started, state]: [&str; 9]) -> Option<Self> {
+    fn of(entry: [&str; 10]) -> Option<Self> {
+        let [session, id, database, waits_for, wait, wait_ms, elapsed_ms, started, state, reserved_pages] = entry;
         let session: SessionNumber = session.parse().ok()?;
         let waits_for: i64 = waits_for.parse().ok()?;
         Some(Self {
@@ -127,7 +135,14 @@ impl SeenRequest {
             elapsed_ms: elapsed_ms.parse().ok()?,
             started: native_time(started).ok()?,
             state: state.into(),
+            reserved_pages: if reserved_pages.is_empty() { None } else { Some(reserved_pages.parse().ok()?) },
         })
+    }
+
+    /// What its queries had, and whether one of them waited for more. `None` if the server doesn't say it.
+    fn query_memory(&self) -> Option<Vec<QueryMemory>> {
+        let waits = self.wait.as_deref().is_some_and(is_execution_grant_wait);
+        query_memory::of_request(self.reserved_pages.and_then(|pages| pages.try_into().ok()), waits)
     }
 
     fn waits(&self) -> bool {
@@ -215,6 +230,15 @@ impl Roster {
     /// Why no session of this poll says which transaction it has open.
     pub fn unread_transactions(&self) -> Option<&UnreadAnswer> {
         self.transactions.as_ref().err()
+    }
+
+    /// Everybody who had memory for queries, or waited for some.
+    pub fn reservations(&self) -> query_memory::Reservations {
+        let requests = self.requests.values().flatten();
+        let having = requests.filter_map(|request| {
+            Some(((request.session, request.id), request.started.clone(), request.query_memory()?))
+        });
+        query_memory::Reservations::at(&self.at, having, self.is_cut_off)
     }
 
     fn transaction(&self, session: SessionNumber) -> Option<&MssqlSessionTransaction> {

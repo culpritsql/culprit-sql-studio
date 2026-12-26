@@ -1,7 +1,8 @@
 //! Only the ordinary census requests these native session facts. Focused request projections stay unchanged.
 use super::fields::{age, value};
-use super::roster::Presence;
+use super::{query_memory, roster::Presence};
 use crate::activity::session_context::{MssqlRequestExecution, MssqlSessionContext, MssqlSessionTimeTokens};
+use crate::activity::waits::is_execution_grant_wait;
 use crate::row::{
     NativeRow, RowError, integer, invalid_data, optional_count, optional_counter, optional_signed_integer,
     optional_text, text,
@@ -23,8 +24,10 @@ const COLUMNS: &str = "1 AS session_context_collected,s.database_id AS session_d
  s.client_interface_name,s.host_process_id,s.client_version,s.total_elapsed_time AS session_elapsed_ms,\
  CONVERT(varchar(36),r.connection_id) AS request_connection_id,\
  r.transaction_id AS request_transaction_id,r.nest_level AS request_nest_level,\
- CONVERT(varchar(16),r.query_plan_hash,2) AS request_plan_hash,\
- r.granted_query_memory AS request_reserved_pages";
+ CONVERT(varchar(16),r.query_plan_hash,2) AS request_plan_hash";
+/// The memory that SQL Server has set aside for the queries of a request, in pages. The first statement of a poll sees it
+/// of everybody at once, so a row gets this column from there.
+pub const RESERVED_PAGES: &str = "request_reserved_pages";
 /// What Query Store calls a running statement. SQL Server 2012 doesn't have these columns.
 const STATEMENT_NAMES: &str = "CONVERT(varchar(128),r.statement_sql_handle,2) AS request_statement_handle,\
  r.statement_context_id AS request_statement_context";
@@ -91,18 +94,16 @@ pub fn decode(
     Ok(Some(context))
 }
 
-/// SQL Server counts this memory in pages of 8 KB.
-const PAGE_BYTES: u64 = 8_192;
-
 fn request(row: &NativeRow) -> Result<MssqlRequestExecution, RowError> {
-    let reserved_pages = optional_count(row, "request_reserved_pages")?;
+    let reserved_pages = optional_count(row, RESERVED_PAGES)?;
+    let waits = optional_text(row, "wait_type")?.is_some_and(|wait| is_execution_grant_wait(&wait));
     Ok(MssqlRequestExecution {
         transaction_id: optional_counter(row, "request_transaction_id")?,
         nest_level: optional_counter(row, "request_nest_level")?,
         statement_handle: optional_text(row, "request_statement_handle")?.map(Handle::from),
         statement_context: optional_counter(row, "request_statement_context")?,
         plan_hash: optional_text(row, "request_plan_hash")?,
-        reserved_memory_bytes: reserved_pages.map(|pages| Counter::new(pages.get().saturating_mul(PAGE_BYTES))),
+        query_memory: query_memory::of_request(reserved_pages.map(Counter::get), waits),
     })
 }
 

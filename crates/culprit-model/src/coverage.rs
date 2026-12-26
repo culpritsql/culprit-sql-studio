@@ -15,6 +15,8 @@ mod closed;
 pub(crate) use closed::forget as forget_closed;
 pub use closed::{ClosedSource, ClosedSources};
 use closed::{Refused, RefusedRight};
+mod query_memory;
+pub use query_memory::{QueryMemoryGap, UnlistedQueryMemory, UnlistedReservations};
 
 pub const CATALOG_SOURCE: &str = "catalog";
 
@@ -1321,6 +1323,11 @@ pub struct StateSourceCoverage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub unread_transactions: Option<UnreadAnswer>,
+    /// Set when requests wait for memory for their queries, and the rows don't show everybody who had it. They are
+    /// complete otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub query_memory: Option<QueryMemoryGap>,
     /// Set when the read that asks for the SQL of statements ended early. The other rows are complete.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -1400,6 +1407,12 @@ impl StateSourceCoverage {
     pub fn unread_blockers_message(&self) -> Option<crate::i18n::Message> {
         let unread = self.unread_blockers.as_ref()?;
         Some(unread.message(crate::message!("collection.unread_blockers")))
+    }
+
+    /// Every session is there, only some of those who had the memory for queries aren't among them.
+    pub fn with_query_memory(mut self, gap: Option<QueryMemoryGap>) -> Self {
+        self.query_memory = gap;
+        self
     }
 
     pub fn unread_transactions_message(&self) -> Option<crate::i18n::Message> {
@@ -1489,6 +1502,9 @@ impl StateSourceCoverage {
         let waits = self.unread_lock_waits.as_ref().map(UnreadLockWaits::message);
         let blockers = self.unread_blockers_message();
         let transactions = self.unread_transactions_message();
+        // The sentence about the costliest already says how many are missing.
+        let memory = self.query_memory.as_ref().filter(|_| self.costliest.is_none());
+        let memory = memory.and_then(|gap| gap.message(None));
         let texts = self.unread_texts.as_ref();
         let texts = texts.map(|unread| unread.message(crate::message!("collection.unread_texts")));
         let unplaced = self.unplaced.as_ref().map(UnplacedAnswer::message);
@@ -1497,7 +1513,7 @@ impl StateSourceCoverage {
         let right = self.missing_right.as_ref().filter(|_| placed).and_then(MissingRight::message);
         let counts = self.unread_counts_message();
         let late = self.not_in_time_message();
-        let of_sessions = [waits, blockers, transactions, texts, unplaced];
+        let of_sessions = [waits, blockers, transactions, memory, texts, unplaced];
         let of_rows = [rest, part, costliest, failure_kinds, tables, without_entry, log, counts, refused, right, late];
         let known = of_rows.into_iter().chain(of_sessions);
         let messages = known.flatten().collect::<Vec<_>>();
@@ -1598,6 +1614,7 @@ impl StateSourceCoverage {
             unplaced: None,
             unread_blockers: None,
             unread_transactions: None,
+            query_memory: None,
             unread_texts: None,
             unknown_rest: false,
             server_started_at: None,
@@ -1669,6 +1686,7 @@ impl StateSourceCoverage {
                 .into_iter()
                 .flatten()
                 .all(|unread| self.records > 0 && unread.is_valid())
+            && self.query_memory.as_ref().is_none_or(|gap| self.records > 0 && gap.is_valid())
             && (!self.unknown_rest || self.state == SourceState::Partial)
             && self.all_rows.is_none_or(|all| self.state == SourceState::Partial && all > self.records.into())
             && self.tables.as_ref().is_none_or(|tables| {

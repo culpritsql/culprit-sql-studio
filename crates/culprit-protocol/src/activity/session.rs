@@ -1,5 +1,5 @@
 //! Session metadata acquired by an activity reader, with the originating engine's native facts.
-use super::{ActivitySession, CountedWaiters, RunKey, RunningRequest};
+use super::{ActivitySession, CountedWaiters, QueryMemory, RunKey, RunningRequest};
 use culprit_model::{
     ActivityKey, ClientName, Counter, NativeIdentity,
     derived_diagnosis::DerivedUnseen,
@@ -60,8 +60,8 @@ pub trait NativeSessionDetails: Sized {
     /// What the time of the session's request belongs to, so that it can be compared with earlier runs. Empty if the server
     /// names only a part of what the request runs.
     fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey>;
-    /// The memory that the server has set aside for the current statement, if it says so.
-    fn reserved_memory(&self) -> Option<Counter>;
+    /// The memory that the queries of the session's request have or wait for. `None` if this read doesn't say it.
+    fn query_memory(&self) -> Option<&[QueryMemory]>;
     /// What the open transaction has written to the log so far, if the server says it.
     fn transaction_log(&self) -> Option<TransactionLog>;
     /// Hide what a shared copy may not show. An ordinary export keeps it.
@@ -98,7 +98,7 @@ impl NativeSessionDetails for Infallible {
         match *self {}
     }
 
-    fn reserved_memory(&self) -> Option<Counter> {
+    fn query_memory(&self) -> Option<&[QueryMemory]> {
         match *self {}
     }
 
@@ -158,8 +158,8 @@ impl<S: BareSession> ActivitySession for S {
         NativeSessionDetails::run_keys(self, request)
     }
 
-    fn reserved_memory(&self) -> Option<Counter> {
-        NativeSessionDetails::reserved_memory(self)
+    fn query_memory(&self) -> Option<&[QueryMemory]> {
+        NativeSessionDetails::query_memory(self)
     }
 
     fn transaction_log(&self) -> Option<TransactionLog> {
@@ -290,8 +290,8 @@ impl<Native: NativeSessionDetails> ActivitySession for ActivitySessionContext<Na
         self.native.as_deref().map(|native| native.run_keys(request)).unwrap_or_default()
     }
 
-    fn reserved_memory(&self) -> Option<Counter> {
-        self.native.as_deref().and_then(Native::reserved_memory)
+    fn query_memory(&self) -> Option<&[QueryMemory]> {
+        self.native.as_deref().and_then(Native::query_memory)
     }
 
     fn transaction_log(&self) -> Option<TransactionLog> {

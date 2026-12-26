@@ -1,7 +1,7 @@
 //! One held authority sequence surrounds the same census frame and any explicitly eligible SQL enrichment.
 use super::database_context::Context;
 use super::{ActivityBaseline, ActivityFrame, ActivityReader, database_context};
-use crate::rights;
+use crate::{activity::reads::query_memory::Reservations, rights};
 use culprit_model::{ErrorCode, MeasurementScope, Result, SourceFailure};
 use culprit_protocol::activity::ActivityPopulation;
 use culprit_protocol::{ActivitySnapshotDescription, CollectionStop, NativeReadContext, SourcePartition};
@@ -17,6 +17,7 @@ pub struct CompletedActivityFrame {
     pub context: NativeReadContext,
     pub snapshot: ActivitySnapshotDescription,
     pub frame: ActivityFrame,
+    pub reservations: Reservations,
     pub action_context: Option<NativeReadContext>,
 }
 
@@ -305,7 +306,8 @@ impl PendingActivityFrame {
             }
             profile.guard().verify_final(&context, connection)?;
         }
-        Ok(CompletedActivityFrame { context, snapshot: activity, frame: baseline.frame, action_context })
+        let ActivityBaseline { frame, reservations, .. } = baseline;
+        Ok(CompletedActivityFrame { context, snapshot: activity, frame, reservations, action_context })
     }
 }
 

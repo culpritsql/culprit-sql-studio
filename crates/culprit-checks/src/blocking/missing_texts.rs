@@ -1,8 +1,12 @@
 //! What an incident says about the SQL and the names of a chain that nobody has read. The poll records who waits for
 //! whom, and the texts come with a read of their own, so a server that has no room for that one costs only the texts.
-use super::wording::how_to_find_the_name;
+use super::{
+    taking_part::{SeenAt, awaited_memory},
+    wording::how_to_find_the_name,
+};
 use crate::views::incident_history::issue_message;
 use culprit_model::{
+    ActivityKey,
     coverage::StateSourceCoverage,
     i18n::{Message, MessageValue, ReportText},
     message,
@@ -10,7 +14,10 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DiagnosticAnalysisStatus,
-    activity::{AnswerPart, ChainReads, MissingPart, MissingReason, RequestCode},
+    activity::{
+        ActivityLock, ActivitySession, ActivityWaitClass, AnswerPart, ChainReads, MissingPart, MissingReason,
+        NativeSessionDetails, RequestCode, RequestPoint,
+    },
     collector_fleet::DiagnosticAnalysisIssue,
     derived_diagnosis::participants::{DerivedParticipants, DerivedStatement, DerivedTransaction},
 };
@@ -45,6 +52,23 @@ fn about_transactions(taken: &DerivedParticipants, poll: &StateSourceCoverage) -
     let has_one = |open: &DerivedTransaction| open.open_count.is_some_and(|count| count > 0);
     let is_open = seen.any(|seen| seen.transaction.as_ref().is_some_and(has_one));
     is_open.then(|| poll.unread_transactions_message()).flatten()
+}
+
+/// What an incident about a request that waited for memory can't say about those who had it. `None` if the poll shows all
+/// of them, or if the request waited for something else.
+pub fn about_query_memory<N: NativeSessionDetails, L: ActivityLock>(
+    seen: &SeenAt<'_, '_, RequestPoint<N, L>>,
+    key: &ActivityKey,
+) -> Option<Message> {
+    let row = seen.index.by_key().get(key)?;
+    if row.request_wait()?.class != Some(ActivityWaitClass::ExecutionGrant) {
+        return None;
+    }
+    let queue = awaited_memory(seen, key);
+    let said = seen.query_memory.and_then(|gap| gap.message(queue.as_ref()));
+    // An engine that never says who has memory has nothing to explain.
+    let is_told = said.is_some() || queue.is_some() || row.session_context.query_memory().is_none();
+    said.or_else(|| (!is_told).then(|| message!("view.blocking.memory.queue_unknown")))
 }
 
 /// A live view keeps its sessions and says which part of the answer about them didn't come.

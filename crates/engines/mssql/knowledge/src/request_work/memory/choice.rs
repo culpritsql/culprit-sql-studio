@@ -1,8 +1,8 @@
 //! Which requests a read of query memory describes when the server has more of them than the read takes. Such a queue
 //! comes up exactly in a shortage, and an answer about a part of it is better than none.
 use culprit_model::{
-    NativeIdentity, StateSourceCoverage,
-    coverage::{CostliestPart, SourcePart},
+    Counter, NativeIdentity, StateSourceCoverage,
+    coverage::{CostliestPart, QueryMemoryGap, SourcePart, UnlistedQueryMemory, UnlistedReservations},
     i18n::Message,
     message,
 };
@@ -30,7 +30,8 @@ pub struct Reservation {
 /// Those whom the read describes, and how many others there were.
 pub struct Choice {
     pub requests: BTreeSet<RequestNumber>,
-    left_out: BTreeMap<Option<NativeIdentity>, u64>,
+    /// What each of them had, by the queue.
+    left_out: BTreeMap<Option<NativeIdentity>, Vec<Counter>>,
     /// The list ended at its limit, so there are more.
     ended_early: bool,
 }
@@ -57,7 +58,8 @@ impl Choice {
             {
                 continue;
             }
-            *left_out.entry(row.resource).or_default() += 1;
+            let reserved = Counter::new(row.granted_kibibytes.saturating_mul(1024));
+            left_out.entry(row.resource).or_insert_with(Vec::new).push(reserved);
         }
         Self { requests, left_out, ended_early }
     }
@@ -66,9 +68,10 @@ impl Choice {
     /// number.
     pub fn part(&self, read: u32, resource: Option<&NativeIdentity>) -> Option<SourcePart> {
         let left_out = match resource {
-            Some(_) => self.left_out.get(&resource.cloned()).copied().unwrap_or_default(),
-            None => self.left_out.values().sum(),
+            Some(_) => self.left_out.get(&resource.cloned()).map_or(0, Vec::len),
+            None => self.left_out.values().map(Vec::len).sum(),
         };
+        let left_out = left_out as u64;
         let part = CostliestPart { read: read.into(), of: u64::from(read) + left_out };
         if self.ended_early {
             Some(SourcePart::CostliestOfMore(part))
@@ -84,6 +87,15 @@ impl Choice {
             SourcePart::CostliestOfMore(part) => Some(words(part, true)),
             _ => None,
         }
+    }
+
+    /// Those who had memory and aren't described.
+    pub fn unlisted(&self) -> Option<QueryMemoryGap> {
+        let counted = self.left_out.iter().filter_map(|(queue, reserved)| {
+            UnlistedReservations::of(queue.as_ref()?, reserved.iter().copied().filter(|reserved| reserved.get() > 0))
+        });
+        let counted = counted.collect();
+        UnlistedQueryMemory { counted, at_least: self.ended_early, others_are_hidden: false }.gap()
     }
 }
 

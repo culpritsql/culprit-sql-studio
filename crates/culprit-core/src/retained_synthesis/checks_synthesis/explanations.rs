@@ -3,7 +3,7 @@ use crate::evidence::NativeProjection;
 use crate::facts::EngineFact;
 use crate::retained_synthesis::{LaterHistory, activity, operational_reports::SingleSource};
 use crate::telemetry::{ActivityObservation, EngineDiagnosis, NativeDataset, ProviderIncident, recorded_meaning};
-use culprit_check_kit::{incident_limit::Trouble, sections::failures::RecordedFailure};
+use culprit_check_kit::{incident_limit::Trouble, own_policies::OwnPolicies, sections::failures::RecordedFailure};
 use culprit_checks::{
     blocking::SeenAt,
     case::{CaseExplanation, CasePart, Originals, Refusal, of_failed_runs},
@@ -509,10 +509,13 @@ impl<'a> IncidentExplanations<'a> {
         let frame = recorded.frame()?;
         let contended = episode.signal.contended();
         let contended = contended.as_ref();
-        let seen = SeenAt::from(&frame).with_answers(answers).with_earlier(earlier);
+        let &OwnPolicies { wait_rules, .. } = crate::own_policies(&owner.id());
+        let seen = SeenAt::from(&frame).with_answers(answers).with_earlier(earlier).with_wait_rules(wait_rules);
         let participants = culprit_checks::blocking::taking_part(&seen, &actor.key, contended, owner.spec())?;
+        let of_sessions = culprit_checks::blocking::about_poll(&participants, &frame.native().coverage);
+        let of_memory = culprit_checks::blocking::about_query_memory(&seen, &actor.key);
         Ok(Some(SeenInPoll {
-            lacks: culprit_checks::blocking::about_poll(&participants, &frame.native().coverage),
+            lacks: of_sessions.into_iter().chain(of_memory).collect(),
             hit_most_often: contended.and_then(|contended| culprit_checks::blocking::hit_most_often(&seen, contended)),
             participants,
         }))

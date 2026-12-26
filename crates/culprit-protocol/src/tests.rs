@@ -366,6 +366,7 @@ fn export_protocol_declarations() {
     RecipeQualificationGap::export(&config).unwrap();
     ActivityBlockingStatus::export(&config).unwrap();
     crate::activity::CountedWaiters::export(&config).unwrap();
+    crate::activity::QueryMemory::export(&config).unwrap();
     ActivityCondition::export(&config).unwrap();
     ActivityDetailStatus::export(&config).unwrap();
     crate::activity::AnswerPart::export(&config).unwrap();

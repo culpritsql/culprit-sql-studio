@@ -44,6 +44,8 @@ pub use culprit_model::request_code::{CodeContent, CodeIdentity, CodePhase, Name
 pub use work::{RequestWork, WorkKind, WorkName};
 mod previous;
 pub use previous::PreviousRequest;
+mod query_memory;
+pub use query_memory::QueryMemory;
 mod counted;
 pub use counted::{CountedSessions, SessionKind};
 mod counters;

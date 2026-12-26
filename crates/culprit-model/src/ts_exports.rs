@@ -113,6 +113,9 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::coverage::CallsWithoutEntry::export(&config)?;
     crate::coverage::UnreadLog::export(&config)?;
     crate::coverage::UnreadAnswer::export(&config)?;
+    crate::coverage::QueryMemoryGap::export(&config)?;
+    crate::coverage::UnlistedQueryMemory::export(&config)?;
+    crate::coverage::UnlistedReservations::export(&config)?;
     crate::coverage::UnreadLockWaits::export(&config)?;
     crate::coverage::UnplacedAnswer::export(&config)?;
     crate::coverage::MissingRight::export(&config)?;

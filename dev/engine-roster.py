@@ -1620,7 +1620,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             *answer("remembers_ended_work(&self) -> bool", "remembers_ended_work(own)"),
             *answer("plan_id(&self) -> ::std::option::Option<&str>", "plan_id(own)"),
             *answer(f"run_keys(&self, request: {form}::RunningRequest<'_>) -> Vec<{form}::RunKey>", "run_keys(own, request)"),
-            *answer("reserved_memory(&self) -> ::std::option::Option<::culprit_model::Counter>", "reserved_memory(own)"),
+            *answer(f"query_memory(&self) -> ::std::option::Option<&[{form}::QueryMemory]>", "query_memory(own)"),
             *answer(f"transaction_log(&self) -> ::std::option::Option<{form}::TransactionLog>", "transaction_log(own)"),
             *answer("hide_for_sharing(&mut self)", "hide_for_sharing(own)"),
             "        }",

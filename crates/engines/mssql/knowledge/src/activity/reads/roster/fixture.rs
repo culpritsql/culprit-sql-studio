@@ -3,6 +3,7 @@
 //! These rows carry a few columns more than SQL Server returns, for what only the roster knows: `scope_basis` and
 //! `no_current_request`, the oldest transaction and the connection of an idle session.
 use super::{AT, DATABASE, REQUESTS, Roster, SESSIONS};
+use crate::activity::reads::{query_memory, session_context::RESERVED_PAGES};
 use crate::row::{NativeRow, Val, optional_counter, optional_signed_integer, optional_text};
 use crate::session::ReadResult;
 
@@ -16,8 +17,12 @@ pub fn asks_who_is_there(sql: &str) -> bool {
 }
 
 /// The answer to the first statement of a poll, if `next` is the answer to the second one. A test whose two statements
-/// see different moments gives a roster of its own, and that one isn't answered here.
+/// see different moments gives a roster of its own, and that one isn't answered here. A poll that has no answer left for
+/// its question about query memory learns that nobody has any.
 pub fn answer(sql: &str, next: Option<&ReadResult<Vec<NativeRow>>>) -> Option<Vec<NativeRow>> {
+    if next.is_none() {
+        return query_memory::fixture::nobody(sql);
+    }
     let rows = next.filter(|_| asks_who_is_there(sql))?.as_ref().ok()?;
     let is_its_own = rows.first().is_some_and(|row| row.get(SESSIONS).is_some());
     (!is_its_own).then(|| vec![of(rows)])
@@ -77,12 +82,14 @@ pub fn of(rows: &[NativeRow]) -> NativeRow {
         let numbers = ["blocking_session_id", "wait_ms", "elapsed_ms"].map(|name| number(row, name).unwrap_or(0));
         let started = words(row, "request_generation").unwrap_or_else(|| login.clone());
         let [blocker, wait_ms, elapsed_ms] = numbers;
+        let pages = words(row, RESERVED_PAGES).unwrap_or_default();
         if let Some(request) = request {
             let database = if basis == Some(6) { database } else { OWN_DATABASE };
-            requests +=
-                &format!("{session},{request},{database},{blocker},{wait},{wait_ms},{elapsed_ms},{started},{state};");
+            requests += &format!(
+                "{session},{request},{database},{blocker},{wait},{wait_ms},{elapsed_ms},{started},{state},{pages};"
+            );
         } else if number(row, "no_current_request") == Some(0) {
-            requests += &format!("{session},0,{ELSEWHERE},0,,0,0,{started},{state};");
+            requests += &format!("{session},0,{ELSEWHERE},0,,0,0,{started},{state},0;");
         }
     }
     let first = rows.first();

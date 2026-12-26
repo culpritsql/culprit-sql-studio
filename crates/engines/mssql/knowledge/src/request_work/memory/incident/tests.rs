@@ -13,7 +13,9 @@ use culprit_model::{
 };
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_protocol::{
-    NativeRecordIdentity, activity::ActivityWait, derived_diagnosis::participants::DerivedParticipantStatement,
+    NativeRecordIdentity,
+    activity::ActivityWait,
+    derived_diagnosis::participants::{DerivedParticipantStatement, DerivedStatementSupport, HeldUnit},
 };
 
 fn grant(session: &str, state: ExecutionGrantState) -> NativeExecutionGrant {
