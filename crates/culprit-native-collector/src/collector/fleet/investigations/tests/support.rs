@@ -398,6 +398,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
         let gate = SourceGate::default();
         let mut source_work = SourceWorkState::NotStarted;
         let mut attempt = None;
+        let mut diagnostic = None;
         let result = async {
             assert_eq!(connection, "saved-source");
             assert_eq!(admission.route_revision.as_deref(), Some(self.revision.as_str()));
@@ -678,7 +679,11 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                 (source_work, attempt) = (SourceWorkState::NotStarted, None);
                 return Err(error);
             }
-            let mut captured = captured.map(|captured| captured.manifest);
+            // Like the real one, it says what the read met, for example a load that was too high.
+            let mut captured = captured.map(|captured| {
+                diagnostic = captured.diagnostic;
+                captured.manifest
+            });
             if let (Ok(manifest), Some(mixes_up)) = (&mut captured, self.mixes_up.filter(|_| investigation)) {
                 mixes_up(manifest);
             }
@@ -689,7 +694,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
             captured
         }
         .await;
-        FleetCaptureOutcome { result, diagnostic: None, source_work, attempt }
+        FleetCaptureOutcome { result, diagnostic, source_work, attempt }
     }
 }
 
