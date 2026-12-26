@@ -379,7 +379,9 @@ fn described(source: &CollectionDescription, read: impl IntoIterator<Item = Sour
     let header = source.observation.snapshot();
     let kind = header.map_or(&[][..], |header| canonical_sources(&header.dataset));
     let named = header.into_iter().flat_map(|header| &header.sources);
-    Captured::new(kind, named.filter_map(|part| SourceId::parse(&part.source).ok()).chain(read))
+    let named = named.filter_map(|part| SourceId::parse(&part.source).ok()).chain(read);
+    let rules = crate::engines::native_spec_for_id(&source.target.engine()).evidence().policy();
+    Captured::new(kind, named, rules.plan_cache_source)
 }
 
 fn finish_retained_report(

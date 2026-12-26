@@ -3,7 +3,7 @@
 //! A capture is judged together with the tables, indexes and settings that were saved last. They explain what the checks
 //! find. A check that is only about them has nothing new to say, so it waits for the capture that brings them.
 
-use crate::evidence::requirements::{Requirement, TableMeasure};
+use crate::evidence::requirements::{QueryMeasure, Requirement, TableMeasure};
 use culprit_model::{EngineOwners, SourceId, coverage::same_source, coverage::sources};
 
 /// What is saved beside other captures.
@@ -33,16 +33,24 @@ fn is_a_companion(source: &str) -> bool {
 pub struct Captured {
     sources: Vec<SourceId>,
     measured: bool,
+    /// Whether it brought the totals of the plan cache.
+    has_plan_cache: bool,
 }
 
 impl Captured {
     /// `kind` are the sources that every capture of this kind has. What a capture of tables or settings names beside them
-    /// is a part of the same, such as one group of the settings, and no measurement.
-    pub fn new(kind: &[&'static str], named: impl IntoIterator<Item = SourceId>) -> Self {
+    /// is a part of the same, such as one group of the settings, and no measurement. `plan_cache` is the source from which
+    /// this engine reads the totals of its plan cache, see `EvidencePolicy::plan_cache_source`.
+    pub fn new(
+        kind: &[&'static str],
+        named: impl IntoIterator<Item = SourceId>,
+        plan_cache: Option<&'static str>,
+    ) -> Self {
         let sources: Vec<_> = kind.iter().map(|name| SourceId::from_static(name)).chain(named).collect();
         let of_companions = !kind.is_empty() && kind.iter().all(|name| is_a_companion(name));
         let measured = !of_companions && sources.iter().any(|source| !is_a_companion(source));
-        Self { sources, measured }
+        let has_plan_cache = plan_cache.is_some_and(|name| sources.iter().any(|source| same_source(name, source)));
+        Self { sources, measured, has_plan_cache }
     }
 
     /// Whether a check with these requirements is about this capture. What only a companion can bring counts for a
@@ -80,6 +88,9 @@ impl Captured {
             Requirement::Separate(questions) => {
                 own(questions.iter().any(|question| self.is_for(std::slice::from_ref(question))))
             }
+            Requirement::Query(QueryMeasure::FamiliesOrPlanCache) => {
+                own(self.has_plan_cache || named(&[sources::WORKLOAD]))
+            }
             Requirement::Query(_) => own(named(&[sources::WORKLOAD])),
             Requirement::Deadlocks => own(named(&[sources::DEADLOCKS])),
             Requirement::Pressure { timed_files: true, .. } => own(named(&[sources::FILE_LATENCY])),
@@ -106,10 +117,10 @@ struct Brought {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::evidence::requirements::{Observation, QueryMeasure};
+    use crate::evidence::requirements::Observation;
 
     fn is_for(brought: &[&'static str], requirements: &[Requirement<'_>]) -> bool {
-        Captured::new(&[], brought.iter().map(|name| SourceId::from_static(name))).is_for(requirements)
+        Captured::new(&[], brought.iter().map(|name| SourceId::from_static(name)), None).is_for(requirements)
     }
 
     #[test]
@@ -121,11 +132,11 @@ mod tests {
             for (kind, expected) in
                 [(&[sources::SETTINGS][..], false), (&[sources::SEQUENCE_CAPACITY], true), (&[], true)]
             {
-                let captured = Captured::new(kind, parts());
+                let captured = Captured::new(kind, parts(), None);
                 assert_eq!(captured.is_for(&[requirement]), expected, "{kind:?} {requirement:?}");
             }
         }
-        let settings = Captured::new(&[sources::SETTINGS], parts());
+        let settings = Captured::new(&[sources::SETTINGS], parts(), None);
         assert!(settings.is_for(&[Requirement::Settings]) && settings.is_for(&[Requirement::SettingsGroup("another")]));
         assert!(settings.is_for(&[Requirement::Source("another")]), "a check can still ask for a part");
     }
@@ -165,6 +176,17 @@ mod tests {
         // A gap that is always there decides nothing.
         let grants = [Requirement::Source("grants"), Requirement::Incomplete("evidence.incomplete_coverage")];
         assert!(is_for(&["grants"], &grants) && !is_for(&["another"], &grants));
+    }
+
+    #[test]
+    fn the_totals_of_the_plan_cache_bring_the_check_that_judges_them_and_no_other() {
+        let families = [Requirement::Query(QueryMeasure::FamiliesOrPlanCache)];
+        let statements = [Requirement::Query(QueryMeasure::FilteredScans)];
+        let captured = |plan_cache| Captured::new(&[], [SourceId::from_static("cache totals")], plan_cache);
+        let of_cache = captured(Some("cache totals"));
+        assert!(of_cache.is_for(&families) && !of_cache.is_for(&statements));
+        assert!(!captured(Some("another")).is_for(&families) && !captured(None).is_for(&families));
+        assert!(is_for(&[sources::WORKLOAD], &families), "the statements bring it too");
     }
 
     #[test]

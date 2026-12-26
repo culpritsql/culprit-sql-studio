@@ -303,7 +303,8 @@ pub fn supplied(
         SavedSource::DeadlockHistory => names.push(sources::DEADLOCKS),
         SavedSource::ResourceHistory | SavedSource::Activity => {}
     }
-    (Captured::new(kind, names.into_iter().map(SourceId::from_static)), delivered)
+    let plan_cache = crate::native_spec(engine).evidence().policy().plan_cache_source;
+    (Captured::new(kind, names.into_iter().map(SourceId::from_static), plan_cache), delivered)
 }
 
 /// What the checks do with this capture. `None` for what Culprit writes about itself.
