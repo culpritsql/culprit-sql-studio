@@ -291,11 +291,11 @@ async fn unqualified_task_point_has_no_caller_or_allocating_query_but_checked_ch
 
 #[tokio::test(start_paused = true)]
 async fn injected_pipeline_rules_and_capture_wide_basis_are_preserved_without_the_findings_that_have_no_room() {
-    for many in [false, true] {
+    for too_large in [false, true] {
         let (source, records) = crate::capture_fixtures::queries::query_evidence();
         let fixture = LocalCaptureFixture::query_history(source, records).await;
         let pipeline = Arc::new(culprit_core::analysis::Pipeline::builtin().with_check_in(
-            Arc::new(CaptureFinding { many }),
+            Arc::new(CaptureFinding { too_large }),
             culprit_model::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),
         ));
         let policy = ChecksSynthesizer::new_in(
@@ -306,9 +306,9 @@ async fn injected_pipeline_rules_and_capture_wide_basis_are_preserved_without_th
         .unwrap();
         assert_eq!(policy.rules_version(), "controlled-plugin-policy-2");
         let output = run(&fixture, vec![], policy).await.unwrap();
-        if many {
+        if too_large {
             assert!(output.findings.iter().all(|row| row.finding.check != CAPTURE_CHECK));
-            assert_eq!(output.description.left_out.unwrap().findings[CAPTURE_CHECK], 150);
+            assert_eq!(output.description.left_out.unwrap().findings[CAPTURE_CHECK], 2);
         } else {
             assert_eq!(output.description.left_out, None);
             let finding = output.findings.iter().find(|row| row.finding.check == "controlled-capture").unwrap();
@@ -469,7 +469,7 @@ async fn the_workspace_synthesis_adapter_admits_before_running_checks_and_preser
 
     let full = Arc::new(culprit_portable_roster::builtin_roster());
     let pipeline = Arc::new(culprit_core::analysis::Pipeline::builtin().with_check_in(
-        Arc::new(CaptureFinding { many: false }),
+        Arc::new(CaptureFinding { too_large: false }),
         culprit_model::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),
     ));
     let saved = ChecksSynthesizer::new_in(

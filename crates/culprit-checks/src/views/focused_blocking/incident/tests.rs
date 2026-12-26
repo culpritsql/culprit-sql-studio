@@ -1,9 +1,13 @@
 //! Which explanation a waiting request gets when several fit, and what is said of an idle transaction.
 use super::{super::tests::Look, *};
-use crate::blocking::made_up_engine::{ANYBODY, ENGINE, Point, idle_session, index, request, session_owner, waits_on};
+use crate::blocking::{
+    SeenAt,
+    made_up_engine::{ANYBODY, ENGINE, Point, idle_session, index, request, session_owner, waits_on},
+    taking_part,
+};
 use crate::case::{CaseExplanation, JudgedExplanation};
 use crate::views::{
-    activity_fixture::{self, frame, in_transaction, owner, quiet, running, waiting},
+    activity_fixture::{self, in_transaction, owner, quiet, receipts, recorded, running, waiting},
     focused_blocking::output_retention,
 };
 use culprit_check_kit::test_support::profile::PROFILE;
@@ -208,7 +212,9 @@ fn asked_about_the_lock(taker: LockTaker, reads_slowly: bool) -> JudgedExplanati
         held,
         ..ChainAnswer::about(&ChainMember::of(&rows[1]))
     }];
-    let frame = frame(&source, &rows, true);
+    // Only somebody whom a stored row shows takes part in an incident.
+    let receipts = receipts(&source, &rows);
+    let frame = recorded(&source, &rows, &receipts, true);
     let read = || FocusedClosure { frame: &frame, result: &result };
     let maintenance = crate::views::maintenance::explain(&frame, &rows).unwrap();
     let queue = MetadataQueueReport { limitations: vec![metadata_queue::holder_sql().into()], ..queued(&[]) };
@@ -218,7 +224,13 @@ fn asked_about_the_lock(taker: LockTaker, reads_slowly: bool) -> JudgedExplanati
     };
     let report = read().report(vec![], None, maintenance, None, queue, output).unwrap();
     let said = read().incident::<(), (), _, _, _>(report, &PROFILE, |_, _, _| None).unwrap();
+    // The poll comes first, with what the server said later about those whom it saw.
+    let capture = receipts[0].capture_ref();
+    let answers = [result.read(rows.iter().collect(), &source.snapshot.at, &capture)];
+    let seen = SeenAt::from(&frame).with_answers(&answers);
+    let participants = taking_part(&seen, &rows[0].key, None, &PROFILE).unwrap();
     let mut case = CaseExplanation::default();
+    case.add(IncidentExplanation { participants, ..Default::default() }).unwrap();
     case.add(said).unwrap();
     case.judge(ANYBODY)
 }

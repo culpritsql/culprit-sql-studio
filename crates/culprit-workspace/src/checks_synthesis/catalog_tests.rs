@@ -74,7 +74,7 @@ impl Check for PopulationDependentFinding {
     }
 
     fn info_in(&self, engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
-        Check::info_in(&super::test_support::CaptureFinding { many: false }, engines)
+        Check::info_in(&super::test_support::CaptureFinding { too_large: false }, engines)
     }
     fn run_in(
         &self,
@@ -82,7 +82,8 @@ impl Check for PopulationDependentFinding {
         engine: culprit_model::engine_access::EngineAccess,
         plans: culprit_model::engine_access::CheckPlans<'_>,
     ) -> Vec<Finding> {
-        let mut findings = Check::run_in(&super::test_support::CaptureFinding { many: false }, snapshot, engine, plans);
+        let mut findings =
+            Check::run_in(&super::test_support::CaptureFinding { too_large: false }, snapshot, engine, plans);
         findings[0].summary = format!(
             "Independent native population: {:?}",
             snapshot.workload.as_ref().map(|workload| &workload.population)
@@ -103,7 +104,7 @@ impl Check for CatalogLinkWitness {
     fn info_in(&self, engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
             category: culprit_model::finding::Category::Indexes,
-            ..Check::info_in(&super::test_support::CaptureFinding { many: false }, engines)
+            ..Check::info_in(&super::test_support::CaptureFinding { too_large: false }, engines)
         }
     }
 
@@ -115,7 +116,8 @@ impl Check for CatalogLinkWitness {
     ) -> Vec<Finding> {
         use culprit_model::finding::{CatalogObjectRef, Category, Subject, SubjectKind};
         let [table] = snapshot.tables.as_slice() else { return Vec::new() };
-        let mut findings = Check::run_in(&super::test_support::CaptureFinding { many: false }, snapshot, engine, plans);
+        let mut findings =
+            Check::run_in(&super::test_support::CaptureFinding { too_large: false }, snapshot, engine, plans);
         let finding = &mut findings[0];
         finding.category = Category::Indexes;
         finding.subject = Subject { kind: SubjectKind::Table, name: format!("{}.{}", table.schema, table.name) };

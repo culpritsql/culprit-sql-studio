@@ -37,7 +37,7 @@ mod replication_growth;
 mod tempdb_resources;
 mod timescale_policies;
 use super::case_reading::{Claimed, Ran, TakingPart};
-use super::test_support::CaptureFinding;
+use super::test_support::{CAPTURE_CHECK, CaptureFinding};
 use super::*;
 use culprit_core::evidence::CommittedRange;
 use culprit_core::evidence::ObjectRecoveryReader;
@@ -71,9 +71,9 @@ fn display() -> DerivedDisplayContext {
         database_name: None,
     }
 }
-fn policy(many: bool) -> ChecksSynthesizer {
+fn policy(too_large: bool) -> ChecksSynthesizer {
     let pipeline = culprit_core::analysis::Pipeline::builtin().with_check_in(
-        Arc::new(CaptureFinding { many }),
+        Arc::new(CaptureFinding { too_large }),
         culprit_model::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),
     );
     ChecksSynthesizer::new_in(
@@ -436,7 +436,7 @@ async fn caller_row_and_query_limits_refuse_before_an_authenticated_analysis_han
 }
 
 #[tokio::test]
-async fn explicit_policy_rejects_duplicate_originals_bad_metadata_and_output_overflow_without_rebinding() {
+async fn explicit_policy_rejects_duplicate_originals_and_bad_metadata_and_counts_what_has_no_room_without_rebinding() {
     let (source, rows) = crate::capture_fixtures::queries::query_evidence();
     let warehouse = Warehouse::open(ReadOnlyFixture::capture(source, rows).await, false).await;
     let capture = warehouse.read(QUERY_FAMILIES).await;
@@ -458,8 +458,9 @@ async fn explicit_policy_rejects_duplicate_originals_bad_metadata_and_output_ove
     let oversized = vec![&capture; MAX_DERIVED_CAPTURES];
     let error = policy.synthesize_captures(&capture, &oversized, RECORDED_AT, &display()).unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)));
-    let error = self::policy(true).synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap_err();
-    assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)));
+    let answer = self::policy(true).synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
+    assert!(answer.findings.iter().all(|row| row.finding.check != CAPTURE_CHECK));
+    assert_eq!(answer.description.left_out.unwrap().findings[CAPTURE_CHECK], 2);
     assert_eq!(warehouse.work(), before);
 }
 

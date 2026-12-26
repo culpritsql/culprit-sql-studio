@@ -27,11 +27,11 @@ struct GrantFinding(StatementGrantReference);
 
 impl Check for GrantFinding {
     fn info_in(&self, engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
-        CaptureFinding { many: false }.info_in(engines)
+        CaptureFinding { too_large: false }.info_in(engines)
     }
 
     fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
-        CaptureFinding { many: false }.responsible()
+        CaptureFinding { too_large: false }.responsible()
     }
 
     fn run_in(
@@ -40,7 +40,7 @@ impl Check for GrantFinding {
         engine: culprit_model::engine_access::EngineAccess,
         plans: culprit_model::engine_access::CheckPlans<'_>,
     ) -> Vec<Finding> {
-        let mut findings = CaptureFinding { many: false }.run_in(snapshot, engine, plans);
+        let mut findings = CaptureFinding { too_large: false }.run_in(snapshot, engine, plans);
         findings[0].summary = "Its statement is `SELECT 1 WHERE note = 'fixture-private-literal'`.".into();
         findings[0].facts.statement_grant = Some(self.0.clone());
         findings

@@ -11,7 +11,8 @@ use culprit_model::{
 pub(super) const CAPTURE_CHECK: &str = "controlled-capture";
 
 pub(super) struct CaptureFinding {
-    pub many: bool,
+    /// It reports two that are each too large to be saved.
+    pub too_large: bool,
 }
 impl Check for CaptureFinding {
     fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
@@ -35,7 +36,7 @@ impl Check for CaptureFinding {
         _plans: culprit_model::engine_access::CheckPlans<'_>,
     ) -> Vec<Finding> {
         let check = culprit_model::CheckId::parse(CAPTURE_CHECK).expect("declared check ID");
-        (0..if self.many { 150 } else { 1 })
+        (0..if self.too_large { 2 } else { 1 })
             .map(|number| Finding {
                 base: PortableFinding {
                     id: culprit_model::FindingId::new(&check, &number.to_string()).expect("fixture finding ID"),
@@ -51,8 +52,8 @@ impl Check for CaptureFinding {
                     metrics: vec![],
                     queries: vec![],
                     fix: None,
-                    // The saved copy withholds an unknown check's words, so only their number can fill the output.
-                    verify: vec!["Compare originals".into(); if self.many { 25_000 } else { 1 }],
+                    // The saved copy withholds an unknown check's words, so only their number can make it too large.
+                    verify: vec!["Compare originals".into(); if self.too_large { 25_000 } else { 1 }],
                     verification_basis: VerificationBasis::Rescan,
                     caveats: vec![],
                     last_seen: None,
@@ -68,11 +69,11 @@ impl Check for CaptureFinding {
 pub(super) struct Reports(pub fn(Finding) -> Vec<Finding>);
 impl Check for Reports {
     fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
-        CaptureFinding { many: false }.responsible()
+        CaptureFinding { too_large: false }.responsible()
     }
 
     fn info_in(&self, engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
-        CaptureFinding { many: false }.info_in(engines)
+        CaptureFinding { too_large: false }.info_in(engines)
     }
     fn run_in(
         &self,
@@ -80,6 +81,6 @@ impl Check for Reports {
         engine: culprit_model::engine_access::EngineAccess,
         plans: culprit_model::engine_access::CheckPlans<'_>,
     ) -> Vec<Finding> {
-        CaptureFinding { many: false }.run_in(snapshot, engine, plans).into_iter().flat_map(self.0).collect()
+        CaptureFinding { too_large: false }.run_in(snapshot, engine, plans).into_iter().flat_map(self.0).collect()
     }
 }

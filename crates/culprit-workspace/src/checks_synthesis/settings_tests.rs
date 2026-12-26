@@ -150,7 +150,7 @@ async fn installed_prepare_checks_and_rules_remain_the_single_settings_analysis_
     let pipeline = culprit_core::analysis::Pipeline::builtin()
         .with_prepare(Arc::new(SettingsWitness(entered.clone())))
         .with_check_in(
-            Arc::new(super::test_support::CaptureFinding { many: false }),
+            Arc::new(super::test_support::CaptureFinding { too_large: false }),
             culprit_model::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),
         );
     let policy = ChecksSynthesizer::new_in(
@@ -247,7 +247,7 @@ async fn a_settings_capture_cannot_erase_or_supply_unresolved_original_query_his
         .unwrap();
     let settings = captured(Case::Enabled).await;
     let pipeline = culprit_core::analysis::Pipeline::builtin().with_check_in(
-        Arc::new(super::test_support::CaptureFinding { many: false }),
+        Arc::new(super::test_support::CaptureFinding { too_large: false }),
         culprit_model::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),
     );
     let policy = ChecksSynthesizer::new_in(
