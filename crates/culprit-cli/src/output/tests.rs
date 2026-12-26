@@ -2576,13 +2576,13 @@ fn cli_query_progress_json_names_the_session_hides_the_statement_and_withholds_c
     let ws = saved_workspace(root.path());
     let next = views::query_progress_json(&progress, true, ws.roster()).unwrap();
     assert_eq!(next["session"], progress.session);
-    assert_eq!(next["request_key"], *progress.request_key.as_ref().unwrap());
     assert!(next["plan"].is_null());
 
     let projected = views::query_progress_json(&progress, false, ws.roster()).unwrap();
     let serialized = serde_json::to_string(&projected).unwrap();
     for canary in [
         "CANARY_PROGRESS_SQL_SECRET",
+        "canary-request-key-77",
         "CANARY_PROGRESS_NOTE",
         "CANARY_PSR_PROGRESS_TITLE",
         "CANARY_PSR_PROGRESS_SUMMARY",
