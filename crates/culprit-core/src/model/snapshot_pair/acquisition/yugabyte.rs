@@ -3,7 +3,6 @@ use culprit_model::SnapshotBase;
 use culprit_yugabyte_knowledge::scan::{ScanFacts, YugabyteAcquisition, YugabyteWorkload};
 
 use super::{Acquisition, SnapshotAcquisition};
-use crate::model::snapshot_pair::workload_rows;
 use crate::{
     IndexNative, NativeIndexFacts, NativeTableFacts, Observation, ObservationBody, Snapshot, SnapshotNative,
     TableNative, facts::EngineFact,
@@ -85,39 +84,17 @@ impl YugabytePending {
 fn split_workload(
     workload: Option<YugabyteWorkload>,
 ) -> Result<(Option<culprit_model::workload::Workload>, crate::WorkloadNative)> {
-    let mut native = crate::WorkloadNative::default();
-    let workload = workload
-        .map(|workload| {
-            workload.try_map_queries(|position, query| {
-                let (query, evidence) = split_statement(position, query)?;
-                if let Some(evidence) = evidence {
-                    native.queries.insert(position, evidence);
-                }
-                Ok(query)
-            })
-        })
-        .transpose()?;
-    Ok((workload, native))
-}
-
-fn split_statement(
-    position: usize,
-    query: culprit_yugabyte_knowledge::scan::YugabyteStatement,
-) -> Result<(culprit_model::workload::QueryStat, Option<crate::QueryNative>)> {
-    use crate::{NativeQueryCosts, facts::yugabyte::bind_plan};
-    use culprit_model::workload::{QueryCosts, QueryEvidence};
-    let mut evidence = None;
-    let portable = query.try_map_evidence(|id, plan_id, row| {
-        let bound = workload_rows::split_plans(row.plan, row.plan_history, bind_plan, position, id, plan_id)?;
-        let mut attached = bound.attachments;
-        let costs = row.costs.map(|metrics| {
-            attached.costs = Some(NativeQueryCosts::Yugabyte(metrics));
-            QueryCosts::default()
-        });
-        evidence = attached.into_evidence();
-        Ok(QueryEvidence { plan: bound.direct, plan_history: bound.history, costs, plans: row.plans, waits: row.waits })
-    })?;
-    Ok((portable, evidence))
+    crate::adapter_capture::split_workload(
+        workload,
+        crate::facts::yugabyte::bind_plan,
+        |(costs, plans, waits), native| {
+            let costs = costs.map(|storage| {
+                native.costs = Some(crate::NativeQueryCosts::Yugabyte(storage));
+                Default::default()
+            });
+            (costs, plans, waits)
+        },
+    )
 }
 
 #[cfg(test)]

@@ -3,7 +3,7 @@ use culprit_model::SnapshotBase;
 use culprit_postgres_knowledge::scan::{PostgresAcquisition, PostgresScanParts, PostgresWorkload, ScanOperations};
 
 use super::{Acquisition, SnapshotAcquisition};
-use crate::model::snapshot_pair::workload_rows;
+use crate::adapter_capture::split_workload;
 use crate::{
     Observation, ObservationBody, Snapshot, SnapshotNative, TableNative,
     facts::{EngineFact, PostgresFact},
@@ -68,32 +68,8 @@ impl PostgresPending {
         let mut fields = base.into_fields();
         let PostgresScanBindings { workload, pressure, unencrypted_sessions, jobs } = bindings;
         let mut native = SnapshotNative::empty(engine_ids::POSTGRES);
-        fields.workload = workload
-            .map(|workload| {
-                workload.try_map_queries(|position, query| {
-                    query.try_map_evidence(|id, plan_id, row| {
-                        let bound = workload_rows::split_plans(
-                            row.plan,
-                            row.plan_history,
-                            crate::facts::postgres::bind_plan,
-                            position,
-                            id,
-                            plan_id,
-                        )?;
-                        if let Some(attachments) = bound.attachments.into_evidence() {
-                            native.workload.queries.insert(position, attachments);
-                        }
-                        Ok(culprit_model::workload::QueryEvidence {
-                            plan: bound.direct,
-                            plan_history: bound.history,
-                            costs: row.costs,
-                            plans: row.plans,
-                            waits: row.waits,
-                        })
-                    })
-                })
-            })
-            .transpose()?;
+        (fields.workload, native.workload) =
+            split_workload(workload, crate::facts::postgres::bind_plan, |measured, _| measured)?;
         fields.scan_request = scan_request;
         native.pressure = pressure
             .map(|reads| -> Result<_> {
