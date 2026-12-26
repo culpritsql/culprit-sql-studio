@@ -71,7 +71,13 @@ impl IncidentRecovery {
 
 pub trait NativeIncident {
     fn is_valid(&self) -> bool;
+    /// Whether a row with this identity can show the incident, also a later one.
     fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool;
+    /// Whether the row that opened the incident can have this identity. It's stricter if the incident names that row and
+    /// others may show it later.
+    fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool {
+        self.accepts_identity(identity)
+    }
     fn recovery_policy(&self) -> IncidentRecovery;
 
     /// To what it happens, such as the job that failed or the sequence that has no numbers left. The next read that shows it

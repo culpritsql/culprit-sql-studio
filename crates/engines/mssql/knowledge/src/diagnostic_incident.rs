@@ -113,6 +113,13 @@ impl NativeIncident for MssqlDiagnosticIncident {
         }
     }
 
+    fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool {
+        match self {
+            Self::MovementSuspended { .. } => self.accepts_identity(identity),
+            Self::AgentJobFailed { run, .. } => MssqlAgentHistory::is_the_record_of(run, identity),
+        }
+    }
+
     fn recovery_policy(&self) -> IncidentRecovery {
         match self {
             // Only a person resumes it.
@@ -183,5 +190,16 @@ mod tests {
         };
         assert_eq!(suspended.happens_to(), None);
         assert!(!suspended.recovery_policy().is_moment());
+    }
+
+    #[test]
+    fn an_incident_opens_with_the_run_that_it_names_and_goes_on_with_any_later_one() {
+        let failed = MssqlDiagnosticIncident::AgentJobFailed { job: "backup".into(), run: "431".into() };
+        let record = |run: &str| NativeRecordIdentity::Operational {
+            source: crate::agent_jobs::HISTORY.into(),
+            key: MssqlAgentHistory::instance_key(run),
+        };
+        let judged = |run: &str| (failed.can_open_from(&record(run)), failed.accepts_identity(&record(run)));
+        assert_eq!((judged("431"), judged("441")), ((true, true), (false, true)));
     }
 }

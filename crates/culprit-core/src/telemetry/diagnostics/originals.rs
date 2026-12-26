@@ -234,6 +234,15 @@ impl DiagnosticOriginalCondition {
         }
     }
 
+    /// Like `accepts_identity`, for the row that opened the incident. The incident can name that one.
+    pub(super) fn can_open_from(&self, key: &NativeRecordIdentity) -> bool {
+        let is_the_named_one = match self {
+            Self::Provider { incident } => incident.native().can_open_from(key),
+            Self::Engine(_) | Self::RepeatedFailure { .. } | Self::DeadlockEvent | Self::HeavyStatement { .. } => true,
+        };
+        is_the_named_one && self.accepts_identity(key)
+    }
+
     pub(super) fn accepts_identity(&self, key: &NativeRecordIdentity) -> bool {
         if !self.is_valid() || !key.is_valid() {
             return false;

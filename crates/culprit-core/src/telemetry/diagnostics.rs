@@ -304,7 +304,7 @@ impl DiagnosticSignal {
 
     pub fn is_valid(&self) -> bool {
         match self {
-            Self::OriginalObservation { condition, native_key } => condition.accepts_identity(native_key),
+            Self::OriginalObservation { condition, native_key } => condition.can_open_from(native_key),
             Self::Activity { key, policy, .. } => key.is_valid() && policy.validate().is_ok(),
             Self::LockWait { key, head } => {
                 key.is_valid() && head.as_ref().is_none_or(WaitHead::is_valid) && shows_lock_wait(head.as_ref(), key)
