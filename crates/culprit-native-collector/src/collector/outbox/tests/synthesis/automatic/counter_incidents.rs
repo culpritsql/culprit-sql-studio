@@ -110,8 +110,12 @@ async fn another_server_never_opens_continues_or_ends_an_incident_of_counters_in
             let now = queue.after(&servers, (other, "first start"), quiet, (own, false)).await;
             assert_eq!(now, opened, "{}", own.engine);
         }
-        // Its own hour is one of its own incidents.
-        let both = queue.after(&servers, (other, "first start"), 7, (other, true)).await;
-        assert_eq!((both.len(), both.contains(&opened[0])), (2, true), "{}", own.engine);
+        // Its own hour changes nothing either, because a statement that has to be corrected on both has one incident.
+        assert_eq!(queue.after(&servers, (other, "first start"), 7, (other, true)).await, opened, "{}", own.engine);
+
+        let mut queue = Queue::new().await;
+        let its_own = queue.after(&servers, (other, "first start"), 0, (other, true)).await;
+        let [incident] = its_own.as_slice() else { panic!("one incident on {}: {its_own:#?}", own.engine) };
+        assert_eq!(incident.scope.population.history(), Some(&history(other)));
     }
 }
