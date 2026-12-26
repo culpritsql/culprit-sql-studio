@@ -17,15 +17,21 @@ struct ActivityReader<R = ReadSession> {
     verified: Option<NativeReadContext>,
     budget: CollectionBudget,
     generation: Option<u64>,
+    earlier_polls: LastPolls,
 }
 
-pub(super) fn native_source(connector: Arc<Connector>, budget: &CollectionBudget) -> super::FrozenReader {
+pub(super) fn native_source(
+    connector: Arc<Connector>,
+    budget: &CollectionBudget,
+    earlier_polls: LastPolls,
+) -> super::FrozenReader {
     Box::new(ActivityReader {
         io: ReadSession::new(connector.clone(), budget.clone(), Scope::Server),
         connector,
         verified: None,
         budget: budget.clone(),
         generation: None,
+        earlier_polls,
     })
 }
 
@@ -37,7 +43,9 @@ impl<R: crate::read::OwnedRead> NativeFrozenCapture for ActivityReader<R> {
     async fn observe(&mut self) -> Result<FrozenCapture> {
         self.verified = None;
         self.generation = None;
-        let captured = capture(&mut self.io, self.connector.as_ref(), &self.budget).await?;
+        let mut earlier = self.earlier_polls.get().map_or_else(EarlierPolls::default, |earlier| *earlier);
+        let captured = capture(&mut self.io, self.connector.as_ref(), &self.budget, &mut earlier).await?;
+        self.earlier_polls.set(Arc::new(earlier));
         self.generation = self.io.connection_generation();
         self.verified = Some(captured.context.clone());
         Ok(FrozenCapture::Activity(Box::new(captured)))

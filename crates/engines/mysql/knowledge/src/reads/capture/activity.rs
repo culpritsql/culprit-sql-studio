@@ -2,8 +2,9 @@ use culprit_protocol::CollectionBudget;
 
 const MAX_BASELINE_ROWS: u32 = 500;
 // PREPARE and EXECUTE each consume one native phase: seven owned setup phases, five metadata phases at
-// each bound, one consumer read and two phases for the selected-database frame.
-const MAX_BASELINE_QUERIES: u32 = 20;
+// each bound, one consumer read and two phases for the selected-database frame. Two more only if the server counts more
+// waits for rows than it lists, or if its last list was cut.
+const MAX_BASELINE_QUERIES: u32 = 22;
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     let mut budget = requested.intersection(&CollectionBudget::ordinary_read());
     budget.max_snapshot_rows = budget.max_snapshot_rows.min(MAX_BASELINE_ROWS);
@@ -15,6 +16,7 @@ pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
 }
 
 use super::{profile::CaptureHost, recipes::rights::PROCESS};
+pub use crate::innodb_transactions::gaps::EarlierPolls;
 use crate::reads::{
     native::{self, metadata},
     session::{QueryRead, SameConnection},
@@ -29,6 +31,7 @@ pub async fn capture<R: QueryRead>(
     reader: &mut R,
     host: &impl CaptureHost,
     budget: &CollectionBudget,
+    earlier: &mut EarlierPolls,
 ) -> Result<ActivityFrame<native::activity::MysqlActivityPoint>> {
     host.check_profile()?;
     let opening = reader.connection_generation();
@@ -46,7 +49,7 @@ pub async fn capture<R: QueryRead>(
         // Without the right PROCESS the poll says in its coverage what it couldn't see. It still sees who waits.
         profile.bind_native(&before.activity_context(&before)?, reader.connection_generation())?;
     }
-    let frame = native::activity::observe(reader, &before, budget).await?;
+    let frame = native::activity::observe(reader, &before, budget, earlier).await?;
     let after = metadata::activity(reader, host.target()).await?;
     let context = before.activity_context(&after)?;
     if let Some(profile) = host.profile() {

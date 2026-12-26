@@ -1,8 +1,13 @@
 use super::test_support::{consumers, in_transaction, metadata, row, row_with};
 use super::*;
-use crate::reads::{Flavor, testing::Read};
+use crate::reads::testing::Read;
 use culprit_model::ErrorCode;
 use culprit_protocol::ActivityBlockingStatus;
+
+/// A poll that knows nothing of the ones before it.
+async fn observe(reader: &mut Read, meta: &metadata::Metadata, budget: &CollectionBudget) -> Result<Frame> {
+    super::observe(reader, meta, budget, &mut EarlierPolls::default()).await
+}
 
 fn decode_point(row: &Rec, database: &str) -> MysqlActivityPoint {
     decode(row, database, true).unwrap().unwrap()
@@ -281,6 +286,126 @@ fn an_update_that_waits_for_a_row_is_a_lock_wait_although_the_process_list_says_
     // No transaction in the list isn't the proof that there is none.
     assert!(working.waiting_on_lock.is_none() && working.wait.is_none() && working.open_transactions.is_none());
     assert!(frame.coverage.complete_scope);
+}
+
+/// Another tool can keep InnoDB's list of the transactions old. The list of the locks is never old, but asking for all of
+/// it costs a server with a long queue too much for a poll.
+#[test]
+fn a_request_that_waits_is_found_also_while_the_list_of_the_transactions_is_old() {
+    let after = |id, seconds: u64, now: u64| {
+        let elapsed = seconds * 1_000_000_000_000;
+        row_with(id, "Query", true, &[("state", "updating".into()), ("elapsed_ps", elapsed.into())])
+            .with_fields(&[("row_waits_now", now.into()), ("row_waits_listed", 1u64.into())])
+    };
+    let rows = |now| {
+        let listed = in_transaction(after(1, 40, now), 421, 45_000, Some(40_000));
+        let idle = row(2, "Sleep", false).with_fields(&[("elapsed_ps", 9_000_000_000_000u64.into())]);
+        vec![listed, idle, after(3, 5, now), after(4, 30, now), after(5, 0, now)]
+    };
+    let answer = |thread: u64, waits| Rec::from_values(vec![("thread_id", thread.into()), ("waits", waits)]);
+    crate::reads::testing::complete(async {
+        let answers = vec![answer(103, Value::Null), answer(104, 1u64.into())];
+        let mut reader = Read::with(vec![Ok(consumers(true)), Ok(rows(2)), Ok(answers)]);
+        let frame = observe(&mut reader, &metadata(), &CollectionBudget::default()).await.unwrap();
+        let waits: Vec<_> = frame
+            .observations
+            .iter()
+            .filter_map(|row| Some((row.key.session.id.as_str(), row.waiting_on_lock?, row.wait.as_ref()?.elapsed_ms)))
+            .collect();
+        assert_eq!(waits, [("1", true, Some(Counter::new(40_000))), ("4", true, None)]);
+        assert_eq!(frame.counted.waiting_for_lock, Some(2), "the server's own count has the same gap as its list");
+        let (sql, threads, _) = &reader.queries[2];
+        assert_eq!(*sql, gaps::waiting_threads_query(2));
+        assert_eq!(*threads, [Value::UInt(104), Value::UInt(103)], "whoever runs longest comes first");
+
+        // The list has everybody who waits, so nobody is asked again.
+        let mut reader = Read::with(vec![Ok(consumers(true)), Ok(rows(1))]);
+        let frame = observe(&mut reader, &metadata(), &CollectionBudget::default()).await.unwrap();
+        assert_eq!((reader.queries.len(), frame.counted.waiting_for_lock), (2, Some(1)));
+    });
+}
+
+/// MariaDB writes a warning into its log whenever somebody reads a list that was cut.
+#[test]
+fn a_poll_does_without_a_cut_list_as_long_as_the_queue_is_long() {
+    let mut server = metadata();
+    (server.connection.flavor, server.connection.version) = (Flavor::Mariadb, "11.8.9-MariaDB".into());
+    let many = |now: u64, listed: u64| {
+        let waits =
+            in_transaction(row_with(1, "Query", true, &[("state", "updating".into())]), 421, 45_000, Some(40_000));
+        vec![waits.with_fields(&[("row_waits_now", now.into()), ("row_waits_listed", listed.into())])]
+    };
+    let works = || vec![row_with(1, "Query", true, &[("state", "updating".into())])];
+    let now = |waits: u64| Ok(vec![Rec::from_values(vec![("row_waits_now", waits.into())])]);
+    let mut earlier = EarlierPolls::default();
+    // What the server answers, whether the poll read the list, whether it knows everybody who waits, and who does.
+    for (replies, reads_list, knows_all, waiting) in [
+        (vec![Ok(many(1_500, 1_017))], true, false, 1),
+        (vec![now(1_500), Ok(works())], false, false, 0),
+        (vec![now(1_400), Ok(works())], false, false, 0),
+        (vec![now(1_400), Ok(works())], false, false, 0),
+        (vec![now(1_500), Ok(many(1_500, 1_017))], true, false, 1),
+        (vec![now(3), Ok(many(3, 3))], true, true, 1),
+        (vec![Ok(many(3, 3))], true, true, 1),
+    ] {
+        crate::reads::testing::complete(async {
+            let asked = replies.len() + 1;
+            let mut reader = Read::with([Ok(consumers(true))].into_iter().chain(replies).collect());
+            let budget = CollectionBudget::default();
+            let frame = super::observe(&mut reader, &server, &budget, &mut earlier).await.unwrap();
+            assert_eq!(reader.queries.len(), asked);
+            assert_eq!(reader.queries[asked - 1].0.contains("INNODB_TRX"), reads_list);
+            assert_eq!(frame.coverage.complete_scope, knows_all);
+            assert_eq!(frame.coverage.stopped, (!knows_all).then_some(CollectionStop::RowLimit));
+            assert_eq!(frame.counted.waiting_for_lock, knows_all.then_some(1), "a cut list counts too few");
+            assert_eq!(frame.observations.iter().filter(|row| row.wait.is_some()).count(), waiting);
+        });
+    }
+}
+
+/// The server counts the waits of all its databases together.
+#[test]
+fn a_long_request_that_works_isnt_blamed_for_a_wait_in_another_database() {
+    let running = |id: u64| {
+        row_with(id, "Query", true, &[("state", "updating".into()), ("elapsed_ps", 90_000_000_000_000u64.into())])
+            .with_fields(&[("row_waits_now", 1u64.into()), ("row_waits_listed", 0u64.into())])
+    };
+    let works = |id: u64| Rec::from_values(vec![("thread_id", (100 + id).into()), ("waits", Value::Null)]);
+    crate::reads::testing::complete(async {
+        let mut earlier = EarlierPolls::default();
+        for poll in 1..=5 {
+            let rows = vec![Ok(consumers(true)), Ok(vec![running(1)]), Ok(vec![works(1)])];
+            let mut reader = Read::with(rows);
+            let budget = CollectionBudget::default();
+            let frame = super::observe(&mut reader, &metadata(), &budget, &mut earlier).await.unwrap();
+            let [busy] = frame.observations.as_slice() else { panic!("one session") };
+            assert!(busy.waiting_on_lock.is_none() && busy.wait.is_none(), "poll {poll}");
+            assert_eq!(frame.counted.waiting_for_lock, Some(0), "poll {poll}: nobody of this database waits");
+            assert_eq!(reader.queries.len(), if poll <= 3 { 3 } else { 2 }, "poll {poll}");
+        }
+
+        // With more requests than one poll asks, somebody of this database can wait unseen.
+        let many = 1..=ASKED_AGAIN as u64 + 1;
+        let answers = many.clone().take(ASKED_AGAIN).map(works).collect();
+        let mut reader = Read::with(vec![Ok(consumers(true)), Ok(many.map(running).collect()), Ok(answers)]);
+        let frame = observe(&mut reader, &metadata(), &CollectionBudget::default()).await.unwrap();
+        assert_eq!((reader.queries[2].1.len(), frame.counted.is_empty()), (ASKED_AGAIN, true));
+        assert!(!frame.coverage.fully_observed(), "so nobody can take a wait for ended");
+    });
+}
+
+#[test]
+fn every_server_is_asked_how_many_wait_now_beside_its_list() {
+    for (version, status) in [
+        ("8.4.6", "performance_schema.global_status"),
+        ("5.7.44", "performance_schema.global_status"),
+        ("11.8.9-MariaDB", "information_schema.GLOBAL_STATUS"),
+    ] {
+        let sql = |open| crate::activity::instrumented_query(Flavor::of_version(version), version, 501, open);
+        let counter = format!("FROM {status}\n        WHERE VARIABLE_NAME='Innodb_row_lock_current_waits'");
+        assert!(sql(true).contains(&counter), "{version}");
+        assert!(!sql(false).contains("row_waits_"), "{version}: this poll doesn't read the list");
+    }
 }
 
 #[test]

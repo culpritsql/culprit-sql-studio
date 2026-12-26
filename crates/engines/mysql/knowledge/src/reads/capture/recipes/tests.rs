@@ -3,6 +3,7 @@ use super::*;
 use crate::{
     activity::SOURCE as ACTIVITY,
     blocking_capture::BlockingCapture,
+    innodb_transactions::gaps::{self, EarlierPolls},
     instance as identity, jobs as scheduler,
     lock_capture::{self, SelectedLockFamily},
     operations::GROUP_LAYOUT,
@@ -62,11 +63,13 @@ struct Host {
     limit: Option<u32>,
     /// It lists only the metadata locks that somebody took since then.
     late_list: bool,
+    /// Many wait for a row, and the server's list of the transactions doesn't have them all.
+    short_list: bool,
 }
 
 impl Host {
     /// Each case takes a branch that sends another statement.
-    fn cases(version: &'static str) -> [Self; 10] {
+    fn cases(version: &'static str) -> [Self; 11] {
         let usual = Self { version, instrumented: true, ..Default::default() };
         [
             usual,
@@ -79,6 +82,7 @@ impl Host {
             Self { prepared_owner: true, ..usual },
             Self { in_get_lock: true, ..usual },
             Self { in_get_lock: true, late_list: true, ..usual },
+            Self { short_list: true, ..usual },
         ]
     }
 
@@ -257,6 +261,22 @@ impl Session {
                 vec![actor::text(2, 3, "SELECT GET_LOCK('order 4711', 30)")]
             }
             _ if sql.contains("e.THREAD_ID IN (") => vec![actor::text(2, 3, "UPDATE shop.items SET price = 2")],
+            _ if sql == gaps::waiting_threads_query(1) => {
+                vec![named("thread_id", 101u64).with_fields(&[("waits", 1u64.into())])]
+            }
+            _ if sql == gaps::waits_now_query(self.host.flavor()) => {
+                vec![Rec::from_values(vec![("row_waits_now", 1_500u64.into())])]
+            }
+            _ if sql.contains("AS row_waits_listed") && self.host.short_list => {
+                vec![waiter().with_fields(&[
+                    ("state", "updating".into()),
+                    ("elapsed_ps", 40_000_000_000_000u64.into()),
+                    ("sessions", 1u64.into()),
+                    ("lock_waiting_sessions", 0u64.into()),
+                    ("row_waits_now", 1_500u64.into()),
+                    ("row_waits_listed", 1_017u64.into()),
+                ])]
+            }
             _ if sql.contains("AS lock_waiting_sessions") => {
                 vec![waiter().with_fields(&[("sessions", 1u64.into()), ("lock_waiting_sessions", 1u64.into())])]
             }
@@ -367,7 +387,8 @@ fn sessions() -> [Rec; 3] {
 async fn blocked_request(host: &Host, metadata: bool) -> Result<BlockingRequest> {
     let host = Host { version: host.version, instrumented: true, ..Default::default() };
     let mut session = Session::new(host);
-    let frame = activity::capture(&mut session, &host, &CollectionBudget::default()).await?;
+    let frame =
+        activity::capture(&mut session, &host, &CollectionBudget::default(), &mut EarlierPolls::default()).await?;
     let [waiting] = frame.rows.as_slice() else { return Err(crate::invalid()) };
     let origin = RequestOrigin {
         target: &frame.context.target,
@@ -388,7 +409,13 @@ async fn run(read: &ReadDeclaration, session: &mut Session, host: &Host) -> Resu
         budget.max_queries = 10;
     }
     match read.kind {
-        ReadKind::Activity => activity::capture(session, host, &budget).await.map(drop),
+        ReadKind::Activity => {
+            let mut earlier = EarlierPolls::default();
+            for _ in 0..if host.short_list { 2 } else { 1 } {
+                activity::capture(session, host, &budget, &mut earlier).await?;
+            }
+            Ok(())
+        }
         ReadKind::Blocking | ReadKind::MetadataLocks => {
             let request = blocked_request(host, matches!(read.kind, ReadKind::MetadataLocks)).await?;
             Box::pin(blocking::capture(session, host, &request, &budget)).await.map(drop)
@@ -578,7 +605,13 @@ fn a_poll_of_every_session_hands_on_how_many_wait_even_if_the_release_cannot_cou
     for version in VERSIONS {
         let host = Host { version, instrumented: true, ..Default::default() };
         let mut session = Session::new(host);
-        let poll = complete(activity::capture(&mut session, &host, &CollectionBudget::default())).unwrap();
+        let poll = complete(activity::capture(
+            &mut session,
+            &host,
+            &CollectionBudget::default(),
+            &mut EarlierPolls::default(),
+        ))
+        .unwrap();
         let asks = session.sent.iter().any(|sql| sql.contains("AS lock_waiting_sessions"));
         assert_eq!(poll.snapshot.counted.waiting_for_lock, Some(1), "{version}");
         let started = culprit_model::UtcInstant::parse("2020-01-01T05:58:20Z").unwrap();

@@ -12,6 +12,7 @@ use culprit_mysql_knowledge::reads::capture::{events, runtime_distributions};
 mod instance;
 #[cfg(test)]
 mod native_tests;
+use culprit_mysql_knowledge::reads::capture::activity::EarlierPolls;
 use culprit_mysql_knowledge::reads::capture::paged::{EarlierDigests, PagedRead};
 mod resources;
 #[cfg(test)]
@@ -63,13 +64,13 @@ pub(crate) fn open_capture(
     connector: Arc<Connector>,
     selection: culprit_mysql_knowledge::read_request::CaptureSelection,
     budget: &CollectionBudget,
-    last: LastDigests,
+    remembered: Remembered,
 ) -> Result<MysqlNativeSource> {
     use culprit_mysql_knowledge::read_request::CaptureSelection;
 
     selection.validate_target(connector.target())?;
     let reader = match selection {
-        CaptureSelection::Activity => activity::native_source(connector, budget),
+        CaptureSelection::Activity => activity::native_source(connector, budget, remembered.polls),
         CaptureSelection::DeadlockHistory { from, until } => {
             database::source(connector, DeadlockHistory { from, until }, budget)
         }
@@ -79,7 +80,7 @@ pub(crate) fn open_capture(
         CaptureSelection::Jobs => database::source(connector, ScheduledEvents, budget),
         CaptureSelection::Instance { identity, read } => instance::source(connector, identity, read, budget)?,
         CaptureSelection::Paged(kind) => {
-            return Ok(MysqlNativeSource::Paged(paged_native_source(connector, kind, budget, last)));
+            return Ok(MysqlNativeSource::Paged(paged_native_source(connector, kind, budget, remembered.digests)));
         }
     };
     Ok(MysqlNativeSource::Frozen(reader))
@@ -101,6 +102,15 @@ fn paged_native_source(
 }
 
 pub(crate) use resources::discover;
+
+/// What the reads of one provider leave for the next ones.
+#[derive(Clone, Default)]
+pub(crate) struct Remembered {
+    digests: LastDigests,
+    polls: LastPolls,
+}
+
+type LastPolls = culprit_read::LastRead<EarlierPolls>;
 
 /// The last complete read of the statement counters. Without one a read lists every digest.
 pub(crate) type LastDigests = culprit_read::LastRead<EarlierDigests>;

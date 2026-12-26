@@ -5,6 +5,8 @@ use culprit_model::{Counter, Result};
 
 use crate::{reads::NativeEvidenceRow, server_clock};
 
+pub mod gaps;
+
 /// Joins the open transaction to a row whose column `session` has the number of its session.
 ///
 /// While a session builds an index or a table again, InnoDB opens a second transaction for it, and the list has both. They

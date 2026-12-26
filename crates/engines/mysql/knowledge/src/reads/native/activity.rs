@@ -1,13 +1,16 @@
 //! Current foreground metadata and who has a transaction open or waits for a row. No SQL text and no walk over the locks
 //! precedes baseline persistence.
 use super::*;
-use crate::reads::{capture::recipes::rights::PROCESS, session::Value};
+use crate::reads::{Flavor, capture::recipes::rights::PROCESS, session::Value};
 use crate::{
     activity::{
         ActivityRow, LEFT_OPEN_SESSIONS, LOCK_WAITING_SESSIONS, OWN_PAUSE_STATE, RUNNING_SESSIONS, SESSIONS,
         WAITING_SESSIONS,
     },
-    innodb_transactions::{LOCK_WAIT, OpenTransaction},
+    innodb_transactions::{
+        LOCK_WAIT, OpenTransaction,
+        gaps::{self, CutList, EarlierPolls, UnlistedWaits},
+    },
     session_context::MysqlSessionContext,
 };
 use culprit_model::{
@@ -23,6 +26,7 @@ use culprit_protocol::{
         MAX_ACTIVITY_NATIVE_ROWS, PreviousRequest,
     },
 };
+use std::collections::BTreeSet;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod test_support;
 #[cfg(test)]
@@ -46,17 +50,26 @@ pub async fn observe<R: QueryRead>(
     reader: &mut R,
     meta: &metadata::Metadata,
     budget: &CollectionBudget,
+    earlier: &mut EarlierPolls,
 ) -> Result<Frame> {
     meta.connection.require_performance_schema()?;
     let instrumented = instrumentation_enabled(reader).await?;
     let limit = budget.max_snapshot_rows as usize;
-    let rows = sessions(reader, meta, limit + 1).await?;
+    let server = &meta.connection;
+    let without_list = meta.process_wide && does_without_list(reader, server.flavor, &mut earlier.cut).await?;
+    let rows = sessions(reader, meta, meta.process_wide && !without_list, limit + 1).await?;
     if rows.len() > limit + 1 {
         return Err(invalid());
     }
     let at =
         rows.first().map(|row| text(row, "observed_at")).transpose()?.unwrap_or_else(|| meta.connection.at.clone());
     let at = canonical_time(&at)?;
+    let mut unlisted = UnlistedWaiters::default();
+    if gaps::can_ask_threads(server.flavor, &server.version) {
+        unlisted = unlisted_waiters(reader, rows.get(..limit).unwrap_or(&rows), &mut earlier.unlisted).await?;
+    } else if without_list || rows.first().map(|row| earlier.cut.look_at(row)).transpose()?.unwrap_or(false) {
+        unlisted.are_known = false;
+    }
     let mut observations = Vec::new();
     let mut fully_represented = true;
     for row in rows.iter().take(limit) {
@@ -68,7 +81,10 @@ pub async fn observe<R: QueryRead>(
         if canonical_time(&text(row, "observed_at")?)? != at {
             return Err(invalid());
         }
-        if let Some(observation) = decode(row, &meta.connection.database_name, instrumented)? {
+        if let Some(mut observation) = decode(row, &meta.connection.database_name, instrumented)? {
+            if unlisted.threads.contains(&integer(row, "thread_id")?) {
+                wait_for_a_row(&mut observation);
+            }
             validate_census_row(row, &observation, &meta.connection.database_name, &at)?;
             fully_represented &= observation.idle || observation.key.request.is_some();
             observations.push(observation);
@@ -78,12 +94,12 @@ pub async fn observe<R: QueryRead>(
     }
     ActivityIndex::new(&observations)?;
     let limited = rows.len() > limit;
-    let complete = meta.process_wide && instrumented && fully_represented && !limited;
+    let complete = meta.process_wide && instrumented && fully_represented && !limited && unlisted.are_known;
     let mut coverage = StateSourceCoverage::observed(SOURCE.into(), observations.len() as u32, complete);
     if !meta.process_wide {
         coverage = coverage.with_failure(Some(SourceFailure::missing(PROCESS)));
     }
-    if limited {
+    if limited || !unlisted.are_known {
         coverage.stopped = Some(CollectionStop::RowLimit);
     } else if !complete {
         coverage.stopped = Some(CollectionStop::SourceUnavailable);
@@ -98,10 +114,99 @@ pub async fn observe<R: QueryRead>(
     };
     // With every session here, its rows are as good as the server's own count.
     let every_session = meta.process_wide && !limited && observations.len() == rows.len();
-    if counted.is_empty() && every_session {
+    if unlisted.missing || !unlisted.are_known {
+        // Who waits and who has a transaction open comes from the list, so the server's counts have the same gap.
+        counted = CountedSessions::default();
+    }
+    if counted.is_empty() && every_session && unlisted.are_known {
         counted = CountedSessions::of_all(&observations);
     }
     Ok(Frame { observations, native_rows, counted, at, coverage })
+}
+
+/// How many requests are asked at most whether they wait after all. That's 60 ms of CPU for the server.
+pub(crate) const ASKED_AGAIN: usize = 20;
+/// A shorter wait is no news, and on a busy server somebody nearly always waits for so long.
+const ASKED_AGAIN_AFTER_PS: u64 = 1_000_000_000_000;
+
+/// The threads that wait for a row although the list of InnoDB's transactions doesn't have them.
+struct UnlistedWaiters {
+    threads: BTreeSet<u64>,
+    /// The server counts more waits than it lists.
+    missing: bool,
+    /// Whether nobody else of these sessions can wait unseen for longer than a second.
+    are_known: bool,
+}
+
+impl Default for UnlistedWaiters {
+    fn default() -> Self {
+        Self { threads: BTreeSet::new(), missing: false, are_known: true }
+    }
+}
+
+/// Whether this poll does without the list, because the last one was cut and the queue is still too long for it.
+async fn does_without_list<R: QueryRead>(reader: &mut R, flavor: Flavor, list: &mut CutList) -> Result<bool> {
+    if !list.was_cut() {
+        return Ok(false);
+    }
+    let waits = reader.read(&gaps::waits_now_query(flavor), vec![], 1).await?;
+    Ok(!list.is_read_again(waits.first().ok_or_else(invalid)?)?)
+}
+
+/// Asks the requests that have run longest and don't seem to wait, but only if the server counts more waits than it lists.
+///
+/// The counter is for the whole server, so whoever waits can be in another database. Only the answer says who it is.
+async fn unlisted_waiters<R: QueryRead>(
+    reader: &mut R,
+    rows: &[Rec],
+    earlier: &mut UnlistedWaits,
+) -> Result<UnlistedWaiters> {
+    if !rows.first().map(|row| earlier.has_to_ask(row)).transpose()?.unwrap_or(false) {
+        return Ok(UnlistedWaiters::default());
+    }
+    let mut asked = Vec::new();
+    for row in rows {
+        let runs = row.native_text("command")?.is_some_and(|command| command != "Sleep")
+            && row.unsigned("event_id")?.is_some()
+            && row.unsigned("end_event_id")?.is_none();
+        let transaction = OpenTransaction::from_native(row)?;
+        let waits = transaction.is_some_and(|transaction| transaction.waits_for_a_row)
+            || waiting_on_lock(row.native_text("state")?.as_deref(), false).is_some();
+        let elapsed = row.unsigned("elapsed_ps")?.filter(|elapsed| *elapsed >= ASKED_AGAIN_AFTER_PS);
+        if let (true, false, Some(elapsed), Some(thread)) = (runs, waits, elapsed, row.unsigned("thread_id")?) {
+            asked.push((elapsed, thread));
+        }
+    }
+    asked.sort_unstable_by_key(|(elapsed, thread)| (std::cmp::Reverse(*elapsed), *thread));
+    let are_known = asked.len() <= ASKED_AGAIN;
+    asked.truncate(ASKED_AGAIN);
+    if asked.is_empty() {
+        return Ok(UnlistedWaiters { missing: true, ..UnlistedWaiters::default() });
+    }
+    let threads: Vec<_> = asked.iter().map(|(_, thread)| Value::UInt(*thread)).collect();
+    let sql = gaps::waiting_threads_query(threads.len());
+    let answers = reader.read(&sql, threads, asked.len()).await?;
+    let mut threads = BTreeSet::new();
+    for answer in &answers {
+        if answer.unsigned("waits")?.is_some() {
+            threads.insert(integer(answer, "thread_id")?);
+        }
+    }
+    earlier.asked(!threads.is_empty());
+    Ok(UnlistedWaiters { threads, missing: true, are_known })
+}
+
+/// Since when isn't known: only the list of the transactions has that.
+fn wait_for_a_row(observation: &mut MysqlActivityPoint) {
+    observation.waiting_on_lock = Some(true);
+    observation.wait = Some(ActivityWait {
+        native_type: Some(LOCK_WAIT.to_owned()),
+        elapsed_ms: None,
+        class: None,
+        identified_resources: vec![],
+        owners: vec![],
+        resources: None,
+    });
 }
 
 /// A count of the server over all its sessions. It's the same in every row.
@@ -155,10 +260,15 @@ pub fn target_query() -> String {
     selected_request_query("t.PROCESSLIST_INFO AS info", 1)
 }
 
-async fn sessions<R: QueryRead>(reader: &mut R, meta: &metadata::Metadata, limit: usize) -> Result<Vec<Rec>> {
+async fn sessions<R: QueryRead>(
+    reader: &mut R,
+    meta: &metadata::Metadata,
+    transactions: bool,
+    limit: usize,
+) -> Result<Vec<Rec>> {
     let limit_for_sql = u32::try_from(limit).map_err(|_| invalid())?;
     let server = &meta.connection;
-    let sql = crate::activity::instrumented_query(server.flavor, &server.version, limit_for_sql, meta.process_wide);
+    let sql = crate::activity::instrumented_query(server.flavor, &server.version, limit_for_sql, transactions);
     reader.read(&sql, vec![Value::from(server.database_name.as_str())], limit).await
 }
 

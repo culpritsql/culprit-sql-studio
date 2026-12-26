@@ -1,7 +1,9 @@
 //! The statements of each read, in the order of their first use. Bound values never enter their text.
 use super::{Flavor, Server};
 use crate::{
-    activity as sessions, galera as cluster, group_replication as group, instance, jobs as scheduler,
+    activity as sessions, galera as cluster, group_replication as group,
+    innodb_transactions::gaps,
+    instance, jobs as scheduler,
     lock_capture::{self, SelectedLockFamily},
     metadata_locks as tickets,
     native_failures::error_log as log,
@@ -55,6 +57,11 @@ pub(super) fn activity(read: &ReadDeclaration, server: Server<'_>) -> Statements
         [true, false]
             .map(|transactions| sessions::instrumented_query(server.flavor, server.version, rows, transactions)),
     );
+    statements.push(if gaps::can_ask_threads(server.flavor, server.version) {
+        gaps::waiting_threads_query(native::activity::ASKED_AGAIN)
+    } else {
+        gaps::waits_now_query(server.flavor)
+    });
     Ok(statements)
 }
 

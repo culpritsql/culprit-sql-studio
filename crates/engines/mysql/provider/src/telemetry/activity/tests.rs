@@ -70,6 +70,7 @@ fn reader(after: Result<Vec<Rec>>) -> ActivityReader<Read> {
         verified: None,
         budget: bounded_budget(&CollectionBudget::default()),
         generation: None,
+        earlier_polls: Default::default(),
     }
 }
 #[cfg(test)]

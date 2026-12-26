@@ -75,7 +75,8 @@ pub fn instrumented_query(flavor: crate::reads::Flavor, version: &str, limit: u3
     let mut waits = format!("t.PROCESSLIST_STATE IN ({states})");
     let (mut columns, mut join, mut holds) = (String::new(), String::new(), String::new());
     if transactions {
-        columns = format!(", {}", innodb_transactions::columns());
+        let gaps = innodb_transactions::gaps::waits_now_and_listed(flavor);
+        columns = format!(", {}, {gaps}", innodb_transactions::columns());
         join = innodb_transactions::join("t.PROCESSLIST_ID");
         waits = format!("trx.trx_state='{}' OR {waits}", innodb_transactions::LOCK_WAIT);
         holds = "WHEN trx.trx_id IS NOT NULL THEN 1 ".into();
