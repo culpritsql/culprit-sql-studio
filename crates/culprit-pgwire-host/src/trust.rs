@@ -6,6 +6,8 @@ use futures_util::future::BoxFuture;
 
 /// Culprit's own statements here: the catalog first and only, temporary objects last.
 pub const CATALOG_PATH: &str = "SET LOCAL search_path = pg_catalog, pg_temp";
+/// A person's statement is planned as the database would, also in a session of Culprit's own statements.
+pub const AS_THE_DATABASE: &str = "SET LOCAL search_path TO DEFAULT; SET LOCAL jit TO DEFAULT";
 
 /// Run one selected read on the catalog path. Never expose a successful result if the transaction could not close.
 pub async fn on_catalog<T>(
@@ -43,7 +45,7 @@ pub async fn begin(client: &mut impl QueryRead, elevated: bool, policy: &PlanPol
             return finish(client, Err(e)).await;
         }
     }
-    if let Err(e) = client.batch_execute("SET LOCAL search_path TO DEFAULT").await {
+    if let Err(e) = client.batch_execute(AS_THE_DATABASE).await {
         return finish(client, Err(e)).await;
     }
     Ok(())
@@ -196,7 +198,7 @@ mod tests {
             reader.calls,
             [
                 format!("{}; {}", tagged("BEGIN READ ONLY"), tagged(CATALOG_PATH)),
-                "SET LOCAL search_path TO DEFAULT".to_owned(),
+                AS_THE_DATABASE.to_owned(),
                 "ROLLBACK".to_owned(),
                 "SELECT pg_catalog.pg_advisory_unlock_all()".to_owned(),
             ]

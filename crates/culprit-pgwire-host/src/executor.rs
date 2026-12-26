@@ -63,7 +63,7 @@ impl SqlExecutor {
         self.read_with_limits(
             sql,
             limit,
-            SessionLimits { statement_timeout: culprit_model::limits::PREVIEW_TIMEOUT, catalog_path: false },
+            SessionLimits { statement_timeout: culprit_model::limits::PREVIEW_TIMEOUT, own_statements: false },
         )
         .await
     }

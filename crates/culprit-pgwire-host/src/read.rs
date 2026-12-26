@@ -115,7 +115,7 @@ impl NativeRead for culprit_protocol::text_query::scripted::Reader {
 pub fn telemetry_setup(budget: &CollectionBudget) -> String {
     let mut setup = crate::connect::session_setup(SessionLimits {
         statement_timeout: Duration::from_millis(budget.statement_timeout_ms.into()),
-        catalog_path: true,
+        own_statements: true,
     });
     setup.push_str(
                     "; SET max_parallel_workers_per_gather = 0 /* culprit */; SET work_mem = '4MB' /* culprit */; SET extra_float_digits = 3 /* culprit */",

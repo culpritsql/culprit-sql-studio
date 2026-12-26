@@ -143,10 +143,11 @@ async fn scan_rows_are_bounded_and_drained_before_the_next_source_runs() {
 #[ignore = "requires the owned loopback PostgreSQL provider fixture"]
 async fn native_setup_and_results_keep_read_only_budgets_exact_values_and_unknowns() {
     let mut reader = session(CollectionBudget::default());
-    let row = reader.query("SELECT current_setting('default_transaction_read_only') AS ro, current_setting('max_parallel_workers_per_gather') AS parallel, current_setting('work_mem') AS memory, 9007199254740993::bigint AS exact, NULL::bigint AS unknown", 1).await.unwrap().remove(0);
+    let row = reader.query("SELECT current_setting('default_transaction_read_only') AS ro, current_setting('max_parallel_workers_per_gather') AS parallel, current_setting('work_mem') AS memory, current_setting('jit') AS jit, 9007199254740993::bigint AS exact, NULL::bigint AS unknown", 1).await.unwrap().remove(0);
     assert_eq!(row.string("ro"), "on");
     assert_eq!(row.string("parallel"), "0");
     assert_eq!(row.string("memory"), "4MB");
+    assert_eq!(row.string("jit"), "off");
     assert_eq!(row.string("exact"), "9007199254740993");
     assert_eq!(row.value("unknown"), Some(None));
     assert_eq!(reader.queries(), 2, "setup is an owned, counted native task too");

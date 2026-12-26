@@ -40,7 +40,7 @@ fn normal_setup_preserves_the_original_native_batch_and_independent_collector_se
     let collector = ReadSession::new(connector(), CollectionBudget::default());
     let mut original = crate::connect::session_setup(SessionLimits {
         statement_timeout: Duration::from_millis(CollectionBudget::default().statement_timeout_ms.into()),
-        catalog_path: true,
+        own_statements: true,
     });
     original.push_str("; SET max_parallel_workers_per_gather = 0 /* culprit */; SET work_mem = '4MB' /* culprit */; SET extra_float_digits = 3 /* culprit */");
     assert_eq!(collector.setup_sql(), original);

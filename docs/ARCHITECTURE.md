@@ -1154,7 +1154,8 @@ Rules every source follows:
   read-only transaction that is rolled back. A login that can do more than read statistics plans only its own copy of
   a statement (during a scan, and on demand through `Provider::explain_recorded`), and nothing while functions or
   operators other roles wrote are in reach. Culprit's own statements in a scan resolve names in the catalog only
-  (`search_path = pg_catalog, pg_temp`); a plan uses the database's own search_path.
+  (`search_path = pg_catalog, pg_temp`), and the server doesn't compile them (`jit = off`). A plan uses what the
+  database has for both.
 - **The plan that runs now.** A plan describes the database when it was captured. Query Store keeps a plan's first XML,
   so a plan older than its table is marked in the prepare stage.
 - **Say what kind of source it is.** A provider sets `Workload::kind` (`WorkloadKind`: Query Store, the plan cache,

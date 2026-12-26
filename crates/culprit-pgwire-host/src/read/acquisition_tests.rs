@@ -247,7 +247,7 @@ async fn an_application_session_reconnects_only_after_a_stop_and_with_time_for_a
 #[tokio::test]
 async fn an_application_session_goes_on_after_a_statement_that_ran_out_of_time() {
     use culprit_pgwire::scripted_server::{Reply, Server};
-    let limits = SessionLimits { statement_timeout: Duration::from_millis(200), catalog_path: true };
+    let limits = SessionLimits { statement_timeout: Duration::from_millis(200), own_statements: true };
     for reply in [Reply::Refuse("57014"), Reply::MissFirstStop, Reply::RefuseStops] {
         let confirmed = reply != Reply::RefuseStops;
         let first = reply.clone();

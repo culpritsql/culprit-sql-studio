@@ -41,15 +41,17 @@ pub struct SessionLimits {
     pub statement_timeout: Duration,
     /// Culprit's own statements only (a scan): names resolve in the catalog alone, whatever search_path the database
     /// or role sets, so no schema someone else controls can stand in for a catalog view, function or operator. The
-    /// sessions that run what a person writes keep the database's search_path.
-    pub catalog_path: bool,
+    /// server doesn't compile these statements either: its estimates for the catalog are far too high, and compiling
+    /// the read of the indexes took 50 times as long as running it. The sessions that run what a person writes keep
+    /// both settings of the database.
+    pub own_statements: bool,
 }
 
 pub const INTERACTIVE: SessionLimits =
-    SessionLimits { statement_timeout: culprit_model::limits::OBSERVE_TIMEOUT, catalog_path: false };
-pub const COLLECTOR: SessionLimits = SessionLimits { statement_timeout: Duration::from_secs(20), catalog_path: true };
+    SessionLimits { statement_timeout: culprit_model::limits::OBSERVE_TIMEOUT, own_statements: false };
+pub const COLLECTOR: SessionLimits = SessionLimits { statement_timeout: Duration::from_secs(20), own_statements: true };
 pub const EXECUTION: SessionLimits =
-    SessionLimits { statement_timeout: culprit_model::limits::QUERY_TIMEOUT, catalog_path: false };
+    SessionLimits { statement_timeout: culprit_model::limits::QUERY_TIMEOUT, own_statements: false };
 
 #[derive(Clone)]
 pub struct Connector {
@@ -363,8 +365,9 @@ pub fn session_setup(limits: SessionLimits) -> String {
         "SET lock_timeout = '2s'".to_string(),
         "SET idle_in_transaction_session_timeout = '30s'".to_string(),
     ];
-    if limits.catalog_path {
+    if limits.own_statements {
         setup.push("SET search_path = pg_catalog, pg_temp".to_string());
+        setup.push("SET jit = off".to_string());
     }
     setup.iter().map(|statement| culprit_pgwire::rows::tagged(statement)).collect::<Vec<_>>().join("; ")
 }
@@ -636,6 +639,16 @@ mod tests {
         Connector::new_in(spec, owner, crate::policy::fixture(owner.id()))
     }
     use super::*;
+
+    /// What a person runs finds the names and gets the plan that it has without Culprit.
+    #[test]
+    fn only_culprits_own_statements_leave_the_search_path_and_the_compiler_of_the_database() {
+        for (limits, own) in [(COLLECTOR, true), (INTERACTIVE, false), (EXECUTION, false)] {
+            let setup = session_setup(limits);
+            assert_eq!(setup.contains("SET search_path = pg_catalog, pg_temp"), own, "{setup}");
+            assert_eq!(setup.contains("SET jit = off"), own, "{setup}");
+        }
+    }
 
     #[test]
     fn admitted_wire_constructor_refuses_another_engines_profile() {
